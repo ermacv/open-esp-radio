@@ -12,7 +12,7 @@
 //! - `Esp32s31`: the executor's chip binding (chip target only), whose statics `bind!`
 //!   declares here once: the storage of the port's owned blocks, the one
 //!   waker vtable. Images name it in every executor type
-//!   (`Executor<Esp32s31, 0>`) and declare their Embassy time driver.
+//!   (`Executor<Esp32s31, 0>`).
 //!
 //! It also holds what the chip adds to the runtime's fault records, which needs both the
 //! HAL's types and the runtime's fatal path, so neither of them can hold it:

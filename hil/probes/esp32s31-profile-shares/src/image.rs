@@ -14,7 +14,7 @@ use oer_soc_espressif_esp32s31_composition::sampler::{Storage, Timer0};
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     platform::Entropy,
-    start::{self, Chip, Hart0Tasks, Last, StartFault},
+    start::{self, Chip, Last, StartFault},
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
@@ -33,7 +33,7 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     contexts { app: 1; spins: 2; sampler: 6; }
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
-    alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Hart0Tasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
+    alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Esp32s31, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
     spin: SpinToken = Timg0AlarmInterrupt => crate::spins::interrupt, line 43, context spins, hart 0, Hardware;
     sample: SampleToken = Timg1AlarmInterrupt => crate::image::sample, line 44, context sampler, hart 0, Hardware;
 }

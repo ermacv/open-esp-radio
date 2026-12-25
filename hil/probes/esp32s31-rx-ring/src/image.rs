@@ -19,33 +19,31 @@ use crate::case_c::{CASES, Case, byte, word_padded};
 use crate::own_run::{Done, phase, stop_after_edge};
 use crate::pair;
 use crate::radio::{
-    Cold, Failure, Identity, PortParts, Questions, RadioTimer, SessionParts, StartWaits, TaskTimer,
-    begin, split,
+    Cold, Failure, Identity, PortParts, Questions, RadioTimer, StartWaits, TaskTimer, begin, split,
 };
 use crate::session::{Ask, Told};
-use crate::usb;
+use core::convert::Infallible;
 use core::mem::MaybeUninit;
+use core::pin::pin;
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_memory_dma::arena::{Arena, Handle};
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
-use oer_portable_memory_placement::{Next, Rights};
-use oer_portable_records_diagnostics::{Name, name};
+use oer_portable_memory_placement::{Next, Place, Rights};
+use oer_portable_records_diagnostics::name;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_contracts_settle::SettleCounter as _;
-use oer_portable_time_embassy::EmbassyClock;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_protocols_ieee80211_contracts_lower_mac::Rest as PortRest;
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
-use oer_soc_espressif_esp32s31_composition::Esp32s31;
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    link::{Link, SessionLink},
-    server::Ended,
+use oer_soc_espressif_esp32s31_composition::{
+    Esp32s31,
+    console::Binding,
+    platform::Entropy,
+    start::{Chip, First, StartFault, SystemClock, Timer as AppTimer},
 };
-use oer_soc_espressif_esp32s31_drivers_watchdog::{
-    ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
-};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{link::Link, server::Ended};
 use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     peripherals::usb_serial_jtag::ConsoleInterrupt,
@@ -62,9 +60,8 @@ use oer_soc_espressif_esp32s31_hal::{
         tx_queue::NoTransmit,
     },
     system::owner::{MacInterruptEnable, MacInterruptEventRegisters, MacPowerInterruptRegisters},
-    system::root::Root,
 };
-use oer_soc_espressif_family_platform_executor::{Executor, LevelLine, LevelNotify};
+use oer_soc_espressif_family_platform_executor::{LevelLine, LevelNotify, Root};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper as keeper;
 
 /// The ring: sixteen descriptors; the arena's other sixteen buffers
@@ -118,16 +115,20 @@ oer_portable_memory_dma::arena! {
 oer_soc_espressif_esp32s31_hal::dma_static! {
     static RX_TABLE: RxDescriptors<RING> = zeroed in block "rx_ring_probe_table", for OfRxTable;
 }
-/// The rights of the DMA memory, behind the radio's place.
-type OfRx = Next<oer_soc_espressif_esp32s31_composition::start::First>;
+/// The rights of the start's places, behind the radio's.
+type OfHost = Next<First>;
+type OfLink = Next<OfHost>;
+type OfAsks = Next<OfLink>;
+type OfCommands = Next<OfAsks>;
+type OfSeen = Next<OfCommands>;
+type OfFatal = Next<OfSeen>;
+/// The rights of the DMA memory, behind them.
+type OfRx = Next<OfFatal>;
 type OfRxTable = Next<OfRx>;
 pub(crate) type Ring = RxRing<RingRx, BYTES, RING, WifiRxDmaRegisters>;
 static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::StaticCell::new();
 /// The radio's domain, for the image's life: the program's first place.
-static RADIO_PLACE: oer_portable_memory_placement::Place<
-    oer_soc_espressif_esp32s31_composition::start::First,
-    MaybeUninit<crate::radio::Radio>,
-> = oer_portable_memory_placement::Place::new(MaybeUninit::uninit());
+static RADIO: Place<First, MaybeUninit<crate::radio::Radio>> = Place::new(MaybeUninit::uninit());
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
@@ -140,8 +141,8 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     // of this task.
     wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio_irq, hart 0, Hardware, words 4;
     keeper: KeeperTask = oer_soc_espressif_family_interrupt_table::TaskPart => crate::receive::KeeperLevel, line 20, context keeper, hart 0, Task;
-    console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
-    app_alarm: AppAlarm = SystimerAlarm1 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<AppTasks, 1, SystimerAlarm1>, line 42, context app, hart 0, Hardware;
+    console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
+    app_alarm: AppAlarm = SystimerAlarm1 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Esp32s31, 1, SystimerAlarm1>, line 42, context app, hart 0, Hardware;
 }
 
 /// The radio level's pend: by TIMG0 T0's handler above it, or by the
@@ -175,6 +176,8 @@ pub struct RadioStart {
     ring: RingParts,
     work: RadioWork,
     alarm: RadioAlarmProgram,
+    /// What the level's timer reads.
+    clock: SystemClock,
 }
 
 /// TIMG0 T0 as the radio task's alarm.
@@ -234,10 +237,8 @@ pub type MacSeen = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacSeen;
 /// The latch of what the MAC handler saw, and its first fatal word: a
 /// queue of depth one, which keeps the first word sent until its reader
 /// takes it.
-static MAC_SEEN: static_cell::ConstStaticCell<Latch<MacInterruptSeenSet>> =
-    static_cell::ConstStaticCell::new(Latch::new());
-static MAC_FATAL: static_cell::ConstStaticCell<AffineSpscQueue<u32, 1>> =
-    static_cell::ConstStaticCell::new(AffineSpscQueue::new());
+static MAC_SEEN: Place<OfSeen, Latch<MacInterruptSeenSet>> = Place::new(Latch::new());
+static MAC_FATAL: Place<OfFatal, AffineSpscQueue<u32, 1>> = Place::new(AffineSpscQueue::new());
 
 /// The MAC handler's entries and its longest run in CPU cycles, from its
 /// first statement to its last: the probe's own record, taken by each
@@ -348,130 +349,56 @@ pub fn wifi_interrupt(
     leaves
 }
 
-oer_soc_espressif_family_platform_executor::tasks! {
-    AppTasks: Executor<Esp32s31, 0> {
-        watchdog: ArmedRtcWatchdog = feed_watchdog;
-        host: Host = host_task;
-        session: Session = session_task;
-    }
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    /// The console, whose interrupt raises its endpoint's signal.
+    static CONSOLE: Binding = Binding::new::<ConsoleUsb, WakeToken>(), in critical_data "console_usb";
 }
-oer_soc_espressif_family_platform_executor::time_driver!(Esp32s31);
-oer_soc_espressif_family_platform_runtime::entry!(
-    main,
-    oer_soc_espressif_esp32s31_hal::system::platform::Port,
-    hook = crate::diagnostic::panic,
-    exception = crate::diagnostic::exception
-);
-fn main(
-    handoff: oer_soc_espressif_family_platform_runtime::Handoff<
-        oer_soc_espressif_esp32s31_hal::system::platform::Port,
-    >,
-) -> ! {
-    let (rights, mut handoff) = handoff.into_parts();
-    let root = Root::take(rights);
-    // The boot hart's proof, from the identity its hand-off minted.
-    let on_hart = handoff.pre_admission().hart().on_hart();
-    let (
-        (
-            table,
-            last,
-            runtime_efuse,
-            runtime_radio,
-            runtime_system_timer,
-            runtime_wifi_interrupts,
-            runtime_software_interrupts,
-            runtime_entropy,
-            runtime_watchdogs,
-            runtime_cycles,
-            runtime_timg0,
-            runtime_pend_lines,
-            runtime_rights,
-        ),
-        adopted,
-    ) = match oer_soc_espressif_family_platform_runtime::adoption::run::<
-        oer_soc_espressif_esp32s31_composition::Esp32s31,
-        _,
-        _,
-    >(
-        handoff,
-        root.into_runtime(),
-        // One stage: the narrow reset was never made with a radio up.
-        |parts| {
-            oer_soc_espressif_esp32s31_composition::arm_watchdogs(
-                parts,
-                oer_soc_espressif_esp32s31_drivers_watchdog::HangReset::Rtc,
-            )
-        },
-        InterruptTable,
-        |(mut hardware, table, mut hart1)| {
-            let reset_causes =
-                oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
-            // Before the records are printed and cleared.
-            let last = oer_soc_espressif_esp32s31_composition::start::Last::of(
-                reset_causes,
-                hart1.permit.monitor(),
-            );
-            crate::diagnostic::report_previous();
-            if hardware.cores.leave_lock_ups_to_the_watchdog().is_err() {
-                fail(oer_portable_records_diagnostics::name!("cores-not-free"; 32));
-            }
-            (
-                table,
-                last,
-                hardware.efuse,
-                hardware.radio,
-                hardware.system_timer,
-                hardware.wifi_interrupts,
-                hardware.software_interrupts,
-                hardware.entropy,
-                hardware.watchdogs,
-                hardware.cycles,
-                hardware.timg0_alarm,
-                hardware.pend_lines,
-                hardware.rights,
-            )
-        },
-    ) {
-        Ok(value) => value.into_parts(),
-        Err(error) => fail(error.name()),
-    };
-    let (interrupts, _) =
-        oer_soc_espressif_family_interrupt_table::Table::tokens(InterruptTable, table);
-    crate::diagnostic::phase(1);
-    let factory = FactoryIdentity::read(runtime_efuse);
+
+/// The console's handler.
+fn on_usb(part: &mut ConsoleInterrupt) -> oer_soc_espressif_family_interrupt_table::Leaves {
+    CONSOLE.interrupt(part)
+}
+
+oer_soc_espressif_esp32s31_composition::entry!(main);
+
+fn main(chip: Chip) -> ! {
+    let Err(fault) = start(chip);
+    fault.record_and_reset()
+}
+
+/// Bring the probe up and run it for good.
+fn start(chip: Chip) -> Result<Infallible, StartFault> {
+    let last = chip.last();
+    let (chip, interrupts, mut hart) = chip.adopt(InterruptTable)?;
+    let on_hart = hart.on_hart();
+    let factory = FactoryIdentity::read(chip.efuse);
     let station = factory.address(Interface::Station);
     let ap = factory.address(Interface::AccessPoint);
-    let timer = runtime_system_timer;
-    // The application's executor is the time driver's writer: the radio's
-    // level task has a timer of its own (TIMG0 T0).
-    let timer_ready = oer_soc_espressif_family_platform_executor::init::<Esp32s31, 0, _, _, _, _>(
-        oer_soc_espressif_family_platform_executor::systimer::SystemTimer {
-            comparators: timer.comparators,
-            counter: timer.counter,
-        },
-        adopted.parts().0,
-        adopted.router(),
+    let (radio_place, rights) = chip.rights.next();
+    let (host, rights) = rights.next();
+    let (link, rights) = rights.next();
+    let (asks, rights) = rights.next();
+    let (commands, rights) = rights.next();
+    let (seen, rights) = rights.next();
+    let (fatal, dma) = rights.next();
+    // The radio's level task has a timer of its own (TIMG0 T0).
+    let timer = chip.system_timer;
+    let time = hart.start_timer(
+        timer.counter,
+        timer.comparators,
         interrupts.app_alarm,
         timer.alarm1,
-    )
-    .unwrap_or_else(|fault| {
-        fault.reset::<oer_soc_espressif_esp32s31_hal::system::platform::Port>()
-    });
-    // No other executor binds an alarm: the readiness is not asked again.
-    let _ = timer_ready;
+    )?;
     // The MAC bank's events bound to their handler above the radio task; the power
     // bank masked, no line routing it.
     let oer_soc_espressif_esp32s31_hal::system::owner::WifiInterruptBanks {
         mac_enable: mut mac_irq,
         mac_events,
         power: mut power_irq,
-    } = runtime_wifi_interrupts;
+    } = chip.wifi_interrupts;
     mac_irq.mask_all_mac_interrupts();
     power_irq.mask_all_power_interrupts();
-    let (Some(latch), Some(kept)) = (MAC_SEEN.try_take(), MAC_FATAL.try_take()) else {
-        fail(name!("mac-seen"; 32));
-    };
-    let pend_lines = runtime_pend_lines;
+    let pend_lines = chip.pend_lines;
     // The receive keeper's level task (P3): its line bound disabled; its
     // pend by the MAC handler above it and by the radio task below it.
     let (keeper_line, keeper_resting, keeper_bound) =
@@ -480,22 +407,22 @@ fn main(
             _,
             0,
             _,
-        >(adopted.router(), interrupts.keeper);
-    let software = runtime_software_interrupts;
+        >(hart.router(), interrupts.keeper);
+    let software = chip.software_interrupts;
     // The radio level's task: its line bound disabled, TIMG0 T0's
     // interrupt bound to its handler above it.
     let (mut radio_line, resting, radio_bound) =
         oer_soc_espressif_family_platform_executor::level::bind::<RadioLevel, _, 0, _>(
-            adopted.router(),
+            hart.router(),
             interrupts.radio,
         );
     let (mac_raise, mac_seen) = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::mac_hand_over(
-        latch,
-        kept,
+        MAC_SEEN.take(seen),
+        MAC_FATAL.take(fatal),
         crate::receive::KeeperPend::of_task(&keeper_bound, pend_lines.line::<20>()),
         RadioFromWifi::of_task(&radio_bound, pend_lines.line::<17>()),
     );
-    let wifi_line = adopted.router().bind(
+    let wifi_line = hart.router().bind(
         interrupts.wifi,
         WifiPart {
             part: mac_events,
@@ -503,83 +430,61 @@ fn main(
         },
     );
     wifi_line.open_for_good(&on_hart);
-    let alarm_line = adopted.router().bind(
+    let alarm_line = hart.router().bind(
         interrupts.radio_alarm,
         RadioAlarmPart {
-            part: runtime_timg0.interrupt,
+            part: chip.timg0_alarm.interrupt,
             pend: RadioPend::of_task(&radio_bound, pend_lines.line::<17>()),
         },
     );
-    let alarm = RadioAlarmProgram::new(runtime_timg0.program, alarm_line, &on_hart);
+    let alarm = RadioAlarmProgram::new(chip.timg0_alarm.program, alarm_line, &on_hart);
     let pend = RadioPend::of_task(&radio_bound, pend_lines.line::<17>());
     let asked = RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
-    let mut rng = oer_soc_espressif_esp32s31_hal::peripherals::entropy::Entropy::new(
-        runtime_entropy,
-        runtime_cycles,
-    );
-    let (seed, boot) = match (rng.random(), rng.random(), rng.random()) {
-        (Ok(seed), Ok(high), Ok(low)) => (seed, (u64::from(high) << 32) | u64::from(low)),
-        _ => fail(name!("entropy"; 32)),
-    };
-    let (console, pads) = match usb::open(&on_hart, adopted.router(), interrupts.console_usb) {
-        Ok(value) => value,
-        Err(error) => fail(error.reason()),
-    };
-    // The pads stay held by `main`, which never returns, so that nothing
-    // switches them off: `pads` lives to the end of `main`.
+    let mut entropy = Entropy::new(chip.entropy, chip.cycles);
+    let boot = oer_hil_agent::boot_identity(&mut entropy)?;
+    let seed = entropy.random().map_err(|_| name!("entropy"; 32))?;
+    let (mut console, pads) = CONSOLE.open(&on_hart, hart.router(), interrupts.console_usb)?;
+    // The pads stay held by this frame, which lives as long as the program, so that nothing
+    // switches them off.
     // The adopted rate's cycles of one microsecond, for the hand-over's
     // answer.
-    let cycles_per_micro =
-        runtime_cycles.cycles(oer_portable_time_contracts_settle::SettleLimit::constant::<1>());
+    let cycles_per_micro = chip
+        .cycles
+        .cycles(oer_portable_time_contracts_settle::SettleLimit::constant::<1>());
     // The owner's cold snapshot, read before the radio is split between its
     // two tasks.
-    let Some(HostPlace { writer, cold }) = HOST_PLACE.try_take() else {
-        fail(name!("console-place"; 32));
-    };
+    let HostPlace { writer, cold } = HOST.take(host);
     {
-        let observed = runtime_radio.observe_power();
-        let platform = runtime_radio.observe_platform_clocks(&observed.1);
-        let agc_disable = pair::agc_disable(&runtime_radio, &observed.1);
+        let observed = chip.radio.observe_power();
+        let platform = chip.radio.observe_platform_clocks(&observed.1);
+        let agc_disable = pair::agc_disable(&chip.radio, &observed.1);
         pair::cold(
             cold,
             last.cause().code().get(),
             observed,
-            runtime_radio.observe_sensor_power_word(),
+            chip.radio.observe_sensor_power_word(),
             agc_disable,
             platform,
             (pads.received(), pair::debugger_attached()),
         );
     }
-    let observing = Observing { cold };
+    let mut observing = Observing { cold };
     let identity = Identity { seed, station, ap };
-    let (radio_place, dma) = runtime_rights.next();
     let (session, parts) = split(
-        RADIO_PLACE.take(radio_place),
-        runtime_radio,
+        RADIO.take(radio_place),
+        chip.radio,
         mac_irq,
         power_irq,
         identity,
-        runtime_cycles,
+        chip.cycles,
     );
     let notify = || RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
-    let (Some(link), Some(asks)) = (
-        LINK.try_init(Link::new(notify)),
-        ASKS.try_init(oer_portable_memory_hand_over::exchange::Exchange::new()),
-    ) else {
-        fail(name!("radio-link"; 32));
-    };
-    let (link, session_link) = link.split();
-    let (asks, inbox) = asks.split();
-    let session = Session {
-        parts: session,
-        link: session_link,
-        inbox,
-        reset: last.cause().code().get(),
-    };
-    let Some(handover) = RADIO.try_init(crate::radio::handover(asked)) else {
-        fail(name!("radio-handover"; 32));
-    };
-    let (commands, work) = handover.split();
+    let (link, mut session_link) = LINK.take(link).write(Link::new(notify)).split();
+    let (asks, mut inbox) = ASKS.take(asks).split();
+    let (commands, work) = COMMANDS
+        .take(commands)
+        .write(crate::radio::handover(asked))
+        .split();
     let commands = oer_hil_agent::line::Line::new(commands);
     // The ring's parts, claimed once: they ride in the start and come back
     // with the task's end.
@@ -593,10 +498,7 @@ fn main(
             pend_lines.line::<17>(),
         ),
     );
-    let ring = match RingParts::claim(dma, mac_seen, keeper) {
-        Ok(ring) => ring,
-        Err(_) => fail(name!("ring"; 32)),
-    };
+    let ring = RingParts::claim(dma, mac_seen, keeper).map_err(|_| name!("ring"; 32))?;
     // The acceptance point: the radio level's task started, its line
     // enabled; its first entry comes once interrupts are enabled.
     radio_line.start(
@@ -607,59 +509,59 @@ fn main(
             ring,
             work,
             alarm,
+            clock: time.clock(),
         },
         &on_hart,
     );
-    let host = Host {
-        console,
-        boot,
-        last,
-        writer,
-        observing,
-        owner: Owner {
-            commands,
-            session: oer_hil_agent::line::Line::new(asks),
-            identity,
-            cycles: runtime_cycles,
-            cycles_per_micro,
-            radio: radio_line,
-            pend,
-            hart: on_hart,
-        },
+    let mut owner = Owner {
+        commands,
+        session: oer_hil_agent::line::Line::new(asks),
+        identity,
+        cycles: chip.cycles,
+        cycles_per_micro,
+        radio: radio_line,
+        pend,
+        hart: on_hart,
+        timer: time.timer(),
     };
-    let (router, hart) = adopted.enable_interrupts();
-    Executor::<Esp32s31, 0>::new(software.line0).run(
-        &hart,
-        &router,
+    let timer = time.timer();
+    // The radio's session, a root of its own that never ends.
+    let session = pin!(async {
+        // Pinned where it is made: a life's future is never moved.
+        let life = pin!(crate::session::life(
+            session,
+            &mut session_link,
+            &mut inbox,
+            last.cause().code().get(),
+            (&timer, time.clock()),
+        ));
+        match life.await {}
+    });
+    // The console, which hands each request to the radio level's worker through the mailbox and
+    // writes the worker's answers. Its future is pinned where it is made; the root holds a
+    // pointer to it, and ends in `()` by its type, though `serve` never ends.
+    let host = pin!(async {
+        oer_hil_agent::serve::<ReceiverRequest, _, _>(
+            &mut console,
+            boot,
+            &last,
+            IMAGE,
+            oer_hil_agent::Mount {
+                writer,
+                observer: &mut observing,
+                commander: &mut owner,
+            },
+        )
+        .await;
+    });
+    hart.run(
+        &time,
+        chip.watchdogs.rtc,
+        software.line0,
         interrupts.wake,
         software.irq0,
-        (),
-        move |spawner| {
-            if AppTasks::watchdog(spawner, runtime_watchdogs.rtc).is_err()
-                || AppTasks::host(spawner, host).is_err()
-                || AppTasks::session(spawner, session).is_err()
-            {
-                fail(name!("task"; 32));
-            }
-        },
+        (Root::new(host), Root::new(session)),
     )
-}
-
-fn fail(reason: Name<32>) -> ! {
-    oer_soc_espressif_family_platform_runtime::fatal::boot_failure::<
-        oer_soc_espressif_esp32s31_hal::system::platform::Port,
-    >(reason, || {
-        let _ = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
-            &oer_portable_records_diagnostics::Note::runtime_fail(reason),
-        );
-    })
-}
-
-async fn feed_watchdog(
-    start: oer_soc_espressif_family_platform_executor::Given<'_, ArmedRtcWatchdog>,
-) {
-    let watchdog = start.take();
-    match feed_every(watchdog, &EmbassyClock, RTC_WATCHDOG_FEED_PERIOD).await {}
 }
 
 // ---------------------------------------------------------------- counts
@@ -1444,11 +1346,8 @@ pub(crate) async fn wait_micros(timer: &impl Timer, micros: u64) {
 }
 
 /// The microseconds since `since`.
-fn micros_since(since: Instant) -> u32 {
-    EmbassyClock
-        .now()
-        .saturating_duration_since(since)
-        .record_micros()
+fn micros_since(clock: &impl Clock, since: Instant) -> u32 {
+    clock.now().saturating_duration_since(since).record_micros()
 }
 
 // ---------------------------------------------------------------- host
@@ -1464,18 +1363,17 @@ const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
     well: oer_hil_agent::SaysWell::Agent,
 };
 
-/// What the console's task keeps where it lies: the console's writer, and the
-/// cold snapshot, which `main` fills before the task starts.
+/// What the console keeps where it lies: the console's writer, and the
+/// cold snapshot, which the start fills before the console runs.
 struct HostPlace {
     writer: oer_hil_agent::Writer,
     cold: pair::Readings,
 }
 
-static HOST_PLACE: static_cell::ConstStaticCell<HostPlace> =
-    static_cell::ConstStaticCell::new(HostPlace {
-        writer: oer_hil_agent::Writer::new(),
-        cold: pair::Readings::new(),
-    });
+static HOST: Place<OfHost, HostPlace> = Place::new(HostPlace {
+    writer: oer_hil_agent::Writer::new(),
+    cold: pair::Readings::new(),
+});
 
 /// What the radio level's task gives for a command: one variant an
 /// endpoint's answer, a refusal included. Its copy into the hand-over's
@@ -1693,7 +1591,7 @@ impl oer_hil_agent::serve::Answer for Answer {
 /// The radio's owner, running on the application's level: the console calls
 /// it for each command, and it commands the radio level's task through the
 /// radio's hand-over, whose asking end it holds alone.
-pub(crate) struct Owner {
+pub(crate) struct Owner<'t> {
     commands: crate::radio::Commands<ReceiverCommand, Outcome, RadioNotify>,
     /// The application's questions of the radio's session.
     session: oer_hil_agent::line::Line<'static, Ask, Told>,
@@ -1705,6 +1603,8 @@ pub(crate) struct Owner {
     pend: RadioPend,
     /// The proof that the owner runs on hart 0, the radio level's.
     hart: oer_portable_machine_riscv::OnHart<0>,
+    /// The application level's timer, by which a restart settles.
+    timer: AppTimer<'t>,
     /// The hart's cycle counter, a copy as the drivers have theirs: the
     /// hand-over's two ends are on this hart.
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
@@ -1712,10 +1612,10 @@ pub(crate) struct Owner {
     cycles_per_micro: Ticks<HartCycles>,
 }
 
-impl oer_hil_agent::serve::Run<Owner> for ReceiverCommand {
+impl oer_hil_agent::serve::Run<Owner<'_>> for ReceiverCommand {
     type Answer = Answer;
     type Trap = core::convert::Infallible;
-    async fn run(self, owner: &mut Owner) -> oer_hil_agent::serve::Ran<Answer, Self::Trap> {
+    async fn run(self, owner: &mut Owner<'_>) -> oer_hil_agent::serve::Ran<Answer, Self::Trap> {
         use oer_hil_agent::serve::{After, Unanswered};
         // The session's own, whatever the port does.
         if let ReceiverCommand::SnapshotUp(_)
@@ -1788,6 +1688,7 @@ impl oer_hil_agent::serve::Run<Owner> for ReceiverCommand {
                 let pend = &owner.pend;
                 let restarted = crate::restart::restart(
                     &mut owner.radio,
+                    &owner.timer,
                     &owner.hart,
                     |hart| pend.from_task(hart),
                     &POLLS,
@@ -1810,7 +1711,7 @@ impl oer_hil_agent::serve::Run<Owner> for ReceiverCommand {
     }
 }
 
-impl Owner {
+impl Owner<'_> {
     /// The port stopped, or refused to: the PHY goes down, as `taking` says for
     /// a take-down.
     async fn stopped(
@@ -1864,69 +1765,17 @@ impl service::ReceiverObserver for Observing {
 }
 
 /// The radio's hand-over between its owner and the radio level's task.
-static RADIO: static_cell::StaticCell<
-    crate::radio::Handover<ReceiverCommand, Outcome, RadioNotify>,
-> = static_cell::StaticCell::new();
-
-/// What the host's link takes at boot: the console, this boot's identity,
-/// what the adoption read and the mailbox's console end.
-pub(crate) struct Host {
-    pub(crate) console: usb::Console,
-    pub(crate) boot: u64,
-    pub(crate) last: oer_soc_espressif_esp32s31_composition::start::Last,
-    pub(crate) writer: &'static mut oer_hil_agent::Writer,
-    pub(crate) observing: Observing,
-    pub(crate) owner: Owner,
-}
-
-/// The application level's task: the HIL console, which hands each request
-/// to the radio level's worker through the mailbox and writes the worker's
-/// answers. Its own worker never ends: the receiver's work is the radio
-/// level's.
-async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, Host>) {
-    // Kept whole where it lies between the waits: taken apart here, it would
-    // cross this poll's frame.
-    let mut host = start.take();
-    oer_hil_agent::serve::<ReceiverRequest, _, _>(
-        &mut host.console,
-        host.boot,
-        &host.last,
-        IMAGE,
-        oer_hil_agent::Mount {
-            writer: host.writer,
-            observer: &mut host.observing,
-            commander: &mut host.owner,
-        },
-    )
-    .await
-}
+static COMMANDS: Place<
+    OfCommands,
+    MaybeUninit<crate::radio::Handover<ReceiverCommand, Outcome, RadioNotify>>,
+> = Place::new(MaybeUninit::uninit());
 
 /// The link of the port and the session, for the image's life.
-static LINK: static_cell::StaticCell<Link<RadioNotify>> = static_cell::StaticCell::new();
+static LINK: Place<OfLink, MaybeUninit<Link<RadioNotify>>> = Place::new(MaybeUninit::uninit());
 /// The owner's questions of the session. Both ends are tasks of the application's
 /// executor, so an ordinary waker tells either.
-static ASKS: static_cell::StaticCell<oer_portable_memory_hand_over::exchange::Exchange<Ask, Told>> =
-    static_cell::StaticCell::new();
-
-/// What the session's task is started with.
-pub(crate) struct Session {
-    parts: SessionParts,
-    link: SessionLink<RadioNotify>,
-    inbox: crate::session::Inbox,
-    reset: u32,
-}
-
-/// The radio's session, a task of its own that never ends.
-async fn session_task(start: oer_soc_espressif_family_platform_executor::Given<'_, Session>) {
-    let mut session = start.take();
-    let life = core::pin::pin!(crate::session::life(
-        session.parts,
-        &mut session.link,
-        &mut session.inbox,
-        session.reset
-    ));
-    match life.await {}
-}
+static ASKS: Place<OfAsks, oer_portable_memory_hand_over::exchange::Exchange<Ask, Told>> =
+    Place::new(oer_portable_memory_hand_over::exchange::Exchange::new());
 
 type SessionRun<'a> = impl core::future::Future<Output = RadioStart>;
 
@@ -1942,7 +1791,8 @@ fn session_future<'a>(
         // Kept whole where it lies between the waits: taken apart here, it
         // would cross this poll's frame.
         let mut start = start.take();
-        let timer = TaskTimer::new(EmbassyClock);
+        let clock = start.clock;
+        let timer = TaskTimer::new(clock);
         // Made in this future's own state, once: each poll counted. Its
         // borrow of the alarm ends with the block.
         let Returned {
@@ -1977,6 +1827,7 @@ fn session_future<'a>(
             ring,
             work,
             alarm: start.alarm,
+            clock,
         }
     }
 }
@@ -2224,7 +2075,7 @@ struct RingUp<'e> {
 /// channel, the core, the ring's publication, the walker, the MAC's receive;
 /// then the keeper started with the ring and the MAC bank's mask published. A
 /// failure leaves the ring at rest and the MAC home.
-async fn start<'e>(
+async fn begun<'e>(
     mut rest: RingRest,
     banks: &'e mut Banks,
     kept: &mut Kept<'_>,
@@ -2450,7 +2301,7 @@ async fn worker(
         };
         let mut begins = Begins::BringUp(bring);
         commands = loop {
-            match start(rest, &mut banks, &mut kept).await {
+            match begun(rest, &mut banks, &mut kept).await {
                 Ok((up, waited)) => match apart!(running(up, waited, begins, &mut kept)) {
                     (down, RunEnd::Rest(commands)) => {
                         rest = down;
@@ -2567,10 +2418,10 @@ async fn running<'x>(
                 answer(id, || pair::counters(up.run.readings(), ring))
             }
             ReceiverCommand::Stop(_) => {
-                let began = EmbassyClock.now();
+                let began = kept.timer.now();
                 let down = stop(up, kept).await;
                 let commands = answer(id, || service::Stopped::Stopped {
-                    micros: micros_since(began),
+                    micros: micros_since(kept.timer, began),
                     keeper: Some(down.keeper),
                 });
                 return (down.ring, RunEnd::Rest(commands));
@@ -2605,9 +2456,9 @@ async fn running<'x>(
                         continue;
                     }
                 }
-                let began = EmbassyClock.now();
+                let began = kept.timer.now();
                 let down = stop(up, kept).await;
-                let stopped = micros_since(began);
+                let stopped = micros_since(kept.timer, began);
                 if let service::TurnKind::PowerTurn = request.kind {
                     // Past the time the session keeps RF open for.
                     wait_micros(kept.timer, 2 * crate::radio::POLICY.rf_idle.as_micros()).await;
@@ -2619,7 +2470,7 @@ async fn running<'x>(
                     keeper: down.keeper,
                     stopped,
                     handles: down.ring.parts.ring.len() + kept.spares(),
-                    asked: EmbassyClock.now(),
+                    asked: kept.timer.now(),
                 };
                 return (down.ring, RunEnd::Turn(turning));
             }
@@ -2672,7 +2523,7 @@ async fn turned<'x>(
     running: &mut crate::receive::Running<'_>,
     kept: &mut Kept<'_>,
 ) -> &'x mut RadioWork {
-    let start_micros = micros_since(turning.asked);
+    let start_micros = micros_since(kept.timer, turning.asked);
     let Turning {
         id,
         sender,

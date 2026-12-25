@@ -30,7 +30,7 @@
 //! What a task needs that is larger than two words lies in `start`'s frame, and the
 //! task borrows it.
 
-use core::{marker::PhantomData, pin::pin, task::Context};
+use core::{marker::PhantomData, pin::pin};
 
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_records_diagnostics::{Name, Note, name};
@@ -55,9 +55,8 @@ use oer_soc_espressif_family_boot::boot_clock::BootClock;
 use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
 use oer_soc_espressif_family_interrupt_table::{Entry, Router, Table};
 use oer_soc_espressif_family_platform_executor::{
-    self as executor, Executor, Fault, Root, Roots, Tasks,
+    self as executor, Executor, Fault, Root, Roots,
     systimer::{AlarmPart, SystemTimer},
-    task::PollToken,
 };
 use oer_soc_espressif_family_platform_runtime::{
     Adopted, Entered, Handoff, adoption, diagnostics, fatal, last, panic, stacks::isr_stack_bytes,
@@ -399,13 +398,12 @@ impl<T: Table> Hart0<T> {
         let feeding =
             pin!(async { match feed_every(watchdog, &timer, RTC_WATCHDOG_FEED_PERIOD).await {} });
         let (router, hart) = self.adopted.enable_interrupts();
-        Executor::<Esp32s31, 0>::new(line).run::<Hart0Tasks, _, _, _, 0, _>(
+        Executor::<Esp32s31, 0>::new(line).run::<_, _, _, 0, _>(
             &hart,
             &router,
             wake,
             irq,
             (Root::new(feeding), roots),
-            |_| {},
         )
     }
 }
@@ -446,17 +444,6 @@ pub fn program_fault(_: Cores, reason: Name<32>) -> ! {
 /// record.
 fn say(reason: Name<32>) {
     let _note = fatal_note(&Note::runtime_fail(reason));
-}
-
-/// Hart 0's set of static tasks: none, since a program's tasks are its roots. A row of
-/// the interrupt table names it where it names the executor's handler.
-pub struct Hart0Tasks;
-
-impl Tasks for Hart0Tasks {
-    type Binding = Esp32s31;
-    const EXECUTOR: u8 = 0;
-    const COUNT: u8 = 0;
-    fn poll(_: u8, _: &PollToken<Self>, _: &mut Context<'_>) {}
 }
 
 /// Write `bytes` whole to the early console, or fail.

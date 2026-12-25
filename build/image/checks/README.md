@@ -342,7 +342,7 @@ address that stays, and what ends the loop. `pause`, which is
 | The loop | An address behind the cache | Its own stack, or one that is not read | An address in SRAM or of a device |
 | --- | --- | --- | --- |
 | waits: only what it reads, or the clock, ends it | refused | refused | lawful |
-| counts: a register moves by itself | refused | lawful, in the report | lawful |
+| counts: a register moves by itself, or a constant that the loop writes ends it | refused | lawful, in the report | lawful |
 | settles: it ends once two reads agree, as an atomic update | lawful | lawful, in the report | lawful |
 
 A probe whose loop is the subject names the function,

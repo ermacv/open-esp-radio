@@ -1,5 +1,5 @@
 //! Executor task polls. The executor (`oer-soc-espressif-family-platform-executor`) polls each
-//! declared task through its instance of `task::poll_task`, never inlined,
+//! task through its instance of `task::poll_root`, never inlined,
 //! whose zero-sized first parameter has the type [`TASK_POLL_MARK`]
 //! (`task::PollBoundary`). The image's DWARF names that type for every
 //! instance: no function name, symbol or kept record decides a boundary.
@@ -8,8 +8,8 @@
 //! task's root. The analysis fails rather than find fewer boundaries than
 //! the code polls: an inlined copy of a boundary (its task's code would
 //! count as the executor's), a boundary no direct call reaches, or an image
-//! that links the executor's waker and has no boundary, is an error. A task
-//! set whose executor the image never runs links no boundary. The calls are
+//! that links the executor's waker and has no boundary, is an error. An
+//! executor the image never runs links no boundary. The calls are
 //! direct, so the polls assume nothing.
 use crate::{Analysis, Dwarf, Resolutions, TransferKind};
 use oer_analysis_riscv_model::{Error, ErrorCode, Result, Work};
@@ -17,7 +17,7 @@ use oer_portable_values_address_space::{Address, Image};
 use std::collections::BTreeMap;
 
 /// The DWARF path of the type that marks a task poll boundary: the
-/// zero-sized first parameter of the executor's `task::poll_task`.
+/// zero-sized first parameter of the executor's `task::poll_root`.
 pub const TASK_POLL_MARK: &str = "oer_soc_espressif_family_platform_executor::task::PollBoundary";
 
 /// The task polls of the image `analysis` and `dwarf` describe: the direct

@@ -53,11 +53,6 @@ const SHARED: &[(&str, &str, &str)] = &[
         "Sync",
         "LevelPlace",
     ),
-    (
-        "soc/espressif/family/platform/executor/src/task.rs",
-        "Sync",
-        "Task",
-    ),
 ];
 
 /// The trait and the type of an implementation whose tokens after

@@ -49,9 +49,7 @@ use oer_soc_espressif_esp32s31_hal::{
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_interrupt_table::{Entry, Line, Rests, Rows, Table};
 #[cfg(target_arch = "riscv32")]
-use oer_soc_espressif_family_platform_executor::{
-    Executor, Looked, OwnLine, Raise, Roots, Tasks, task::PollToken,
-};
+use oer_soc_espressif_family_platform_executor::{Executor, Looked, OwnLine, Raise, Roots};
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_platform_runtime::{
     Adopted, LaunchFailure, LaunchWaits, Mailbox, SecondaryHandoff,
@@ -172,19 +170,6 @@ pub struct Up<S: Second> {
     work: Answering<'static, S::Lent, S::Lent, Raise<Esp32s31, 1>>,
 }
 
-/// Hart 1's set of static tasks: none, since a run's tasks are its roots. A row of the
-/// interrupt table names it where it names the handler of the hart's alarm.
-#[cfg(target_arch = "riscv32")]
-pub struct Hart1Tasks;
-
-#[cfg(target_arch = "riscv32")]
-impl Tasks for Hart1Tasks {
-    type Binding = Esp32s31;
-    const EXECUTOR: u8 = 1;
-    const COUNT: u8 = 0;
-    fn poll(_: u8, _: &PollToken<Self>, _: &mut core::task::Context<'_>) {}
-}
-
 /// Hart 1 at rest: it is up, and runs nothing. It stays on hart 0.
 #[cfg(target_arch = "riscv32")]
 #[must_use = "a program that lets hart 1 go cannot run on it any more"]
@@ -280,7 +265,7 @@ impl<S: Second> OnHart1<'_, S> {
     /// Run `roots` until each has finished.
     pub fn run<R: Roots>(&mut self, roots: R) {
         let Self { adopted, executor } = self;
-        adopted.enabled(|hart| executor.run_to_end::<Hart1Tasks, _, 1>(hart, roots));
+        adopted.enabled(|hart| executor.run_to_end::<_, 1>(hart, roots));
     }
 }
 
@@ -342,7 +327,7 @@ pub fn rest<S: Second>(handoff: SecondaryHandoff<Port, 1>, up: Up<S>, table: S::
     } = up;
     let mut adopted = handoff.adopt(table);
     let mut executor = line.executor(adopted.parts().0, wake);
-    executor.rest::<Hart1Tasks>(|executor| {
+    executor.rest(|executor| {
         let Some((lent, reply)) = work.try_next() else {
             return Looked::Nothing;
         };

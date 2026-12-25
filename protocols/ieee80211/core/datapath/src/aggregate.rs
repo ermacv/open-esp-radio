@@ -25,9 +25,8 @@ impl PpduLimit {
     /// port's at `rate`, the lower), its PPDU lasting at most `air`; `None`
     /// bounds no time. A time in which no PPDU at the rate ends leaves no octet.
     ///
-    /// The time is that of the PPDU at 20 MHz ([`PhyRate::at_20_mhz`]), whatever width `rate`
-    /// names: the MAC may send it so, where the second channel is busy, and the aggregate is
-    /// made before anybody knows. At its own width it is shorter then.
+    /// The time is that of the PPDU at the width `rate` names: a port sends it at no other
+    /// ([`PortRate`](oer_protocols_ieee80211_contracts_lower_mac::PortRate)).
     pub(crate) fn new(
         subframes: ChainLength,
         max_length: PsduOctets,
@@ -37,7 +36,6 @@ impl PpduLimit {
         let octets = match air {
             None => max_length,
             Some(air) => rate
-                .at_20_mhz()
                 .max_psdu_within(air)
                 .map_or(PsduOctets::ZERO, |octets| octets.min(max_length)),
         };
@@ -103,9 +101,9 @@ mod tests {
         assert_eq!(limit(65_535, Some(30)), 0);
     }
 
-    /// An aggregate at 40 MHz takes what the same rate sends in the time at 20 MHz.
+    /// An aggregate at 40 MHz takes what its own rate sends in the time, more than at 20 MHz.
     #[test]
-    fn the_time_bounds_a_wide_aggregate_as_the_narrow_one() {
+    fn the_time_bounds_a_wide_aggregate_at_its_own_width() {
         let wide = PhyRate::Ht(
             HtRate::new(
                 HtMcs::new(7).unwrap(),
@@ -114,7 +112,7 @@ mod tests {
             )
             .unwrap(),
         );
-        for air in [1_504, 5_484].map(Duration::from_micros) {
+        for air in [500, 1_504].map(Duration::from_micros) {
             let limit = |rate| {
                 PpduLimit::new(
                     ChainLength::constant::<64>(),
@@ -123,8 +121,8 @@ mod tests {
                     Some(air),
                 )
             };
-            assert_eq!(limit(wide), limit(mcs7()));
-            assert!(limit(wide).octets() < wide.max_psdu_within(air).unwrap());
+            assert_eq!(limit(wide).octets(), wide.max_psdu_within(air).unwrap());
+            assert!(limit(wide).octets() > limit(mcs7()).octets());
         }
     }
 }

@@ -267,9 +267,7 @@ are outside this rule; it does not inspect third-party dependency closures.
 | --- | --- |
 | `embassy-futures` | All except wire, cipher, core, core-side policy, facts, PAC and HAL |
 | `embassy-sync` | None |
-| `embassy-time` | `portable/time/embassy`, a chip's `entry` (the executors' clock) |
-| `embassy-time-driver` | `soc/espressif/family/platform/executor` |
-| `trouble-host` | the packages of images |
+| `embassy-time`, `embassy-time-driver` | None |
 | `bt-hci` | None |
 
 `protocols_never_use_the_bt_hci_async_controller` scans Rust tokens in all

@@ -1,4 +1,4 @@
-//! The Embassy time driver: one timer queue and one SYSTIMER comparator per
+//! The time driver: one timer queue and one SYSTIMER comparator per
 //! executor, and our own sole writer of the SYSTIMER comparator registers.
 //!
 //! - Each executor given a comparator ([`init`], [`grant`]) owns a queue that only its own context
@@ -51,26 +51,25 @@
 //! resetting its counter or clock. The binding's platform port supplies the
 //! source identities.
 
-use core::{marker::PhantomData, task::Waker};
+use core::marker::PhantomData;
 
 use crate::{Fault, SoftwareInterrupt};
 use oer_portable_memory_placement::OnceValue;
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_family_interrupt_table::{ContextCell, ContextProof, Leaves};
 
-use embassy_time_driver::Driver;
 use oer_portable_machine_riscv::OnHart;
 use oer_soc_espressif_family_interrupt_table::{Entry, Line, LineByte, Open, Rows, SourceNumber};
 use portable_atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::{
-    binding::{Binding, TimeDriver},
+    binding::Binding,
     chip::{PortOf, SOFTWARE_INTERRUPT_COUNT, alarm_source},
     deadline_cell::DeadlineCell,
     executor::{NO_EXECUTOR, pend, ready, running},
     systimer::{AlarmPart, Comparator, ComparatorWriter, SystemTimer},
     task::TaskId,
-    timer::{Registration, SystemClock, Timer, Waits, schedule},
+    timer::{Registration, SystemClock, Timer, Waits},
     timer_queue::{Alarm, WakeQueue},
 };
 use oer_soc_espressif_family_contracts_platform::ExecutorPlatform;
@@ -533,14 +532,13 @@ fn rearm<B: Binding, O: oer_portable_records_contracts_observer::Observer>(
 /// Serve executor `swi`'s timers, in its context before it polls: dispatch
 /// its expired timers and rearm; the writer also programs the comparators
 /// whose executors published a new deadline.
-pub(crate) fn service<B: Binding, T: crate::Tasks<Binding = B>>(swi: SoftwareInterrupt) {
-    let _: PhantomData<T> = PhantomData;
+pub(crate) fn service<B: Binding>(swi: SoftwareInterrupt) {
     let Some(assignment) = swi.at(&COMPARATOR_OF).get().copied() else {
         return;
     };
     let comparator = assignment.comparator;
     #[cfg(oer_trace)]
-    let observer = T::observer();
+    let observer = B::observer();
     #[cfg(not(oer_trace))]
     let observer = oer_portable_records_contracts_observer::Noop;
     let _ = with_slot::<B, _>(swi, |slot| {
@@ -608,50 +606,24 @@ fn program_published<B: Binding>(writer: &mut Slot) {
 /// (`SYSTIMER_TARGET<COMPARATOR>`), which holds the comparator's alarm part:
 /// it acknowledges the alarm and pends the comparator's executor. It writes
 /// no other register and touches no queue.
-pub fn alarm_interrupt<T: crate::Tasks, const COMPARATOR: u8, P: AlarmPart>(part: &mut P) -> Leaves
-where
-    T::Binding: Binding,
-{
+pub fn alarm_interrupt<B: Binding, const COMPARATOR: u8, P: AlarmPart>(part: &mut P) -> Leaves {
     const {
         if P::COMPARATOR as u8 != COMPARATOR {
             panic!("the part is another comparator's");
         }
     };
     #[cfg(oer_trace)]
-    let entered = now::<T::Binding>();
+    let entered = now::<B>();
     part.acknowledge();
     #[cfg(oer_trace)]
     if let Some(executor) = alarm_slot(P::COMPARATOR, &EXECUTOR_OF).get().copied() {
-        timer_observe!(
-            T::observer(),
-            executor,
-            Interrupt,
-            entered,
-            now::<T::Binding>()
-        );
+        timer_observe!(B::observer(), executor, Interrupt, entered, now::<B>());
     }
     // ORDERING: Release, stronger than it needs: the flag carries only itself;
     // the executor's pend below wakes its round.
     alarm_slot(P::COMPARATOR, &ALARM_FIRED).store(true, Ordering::Release);
     if let Some(executor) = alarm_slot(P::COMPARATOR, &EXECUTOR_OF).get().copied() {
-        pend::<T::Binding>(executor);
+        pend::<B>(executor);
     }
     Leaves::Over
-}
-
-impl<B: Binding, O: oer_portable_records_contracts_observer::Observer + Send + Sync + 'static>
-    Driver for TimeDriver<B, O>
-{
-    #[inline]
-    fn now(&self) -> u64 {
-        now::<B>()
-    }
-
-    fn schedule_wake(&self, at: u64, waker: &Waker) {
-        #[cfg(oer_trace)]
-        let observer = &self.observer;
-        #[cfg(not(oer_trace))]
-        let observer = &oer_portable_records_contracts_observer::Noop;
-        schedule::<B>(waker, |task| register::<B, _>(at, task, observer));
-    }
 }

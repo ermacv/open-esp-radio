@@ -137,7 +137,7 @@ package. Where the package lies says the one rule of the tree
 | that the chip's registers are claimed once | in the PAC |
 | what the hardware does or follows: it let a buffer go, it reads this address, it maps this window | with the block that observed or placed it: the HAL (its release proofs, its typed DMA addresses, its placement constructor), the PSRAM's driver, the board |
 | when a line's entry runs, which hart runs it, who polls | in the interrupt table, the executor, the runtime |
-| a name or a section of the link | with the package whose script or table gives the name its meaning: the runtime and the bootstrap their entries and sections, the interrupt table its vectors and tables, the HAL the section of the DMA window; the executor the time driver's names, which it alone fulfils; the staged layout the sections whose first content the boot decides. A static elsewhere takes its section by a macro that names a closed set: the layout's `zeroed_static!` and `retained_static!`, the runtime's `placed_static!` |
+| a name or a section of the link | with the package whose script or table gives the name its meaning: the runtime and the bootstrap their entries and sections, the interrupt table its vectors and tables, the HAL the section of the DMA window; the staged layout the sections whose first content the boot decides. A static elsewhere takes its section by a macro that names a closed set: the layout's `zeroed_static!` and `retained_static!`, the runtime's `placed_static!` |
 | that the hand-off between the stages happened once | with its proof, in the staged layout, which the runtime makes |
 | what this computer's system gives | in `os/process` and `os/serial` |
 
@@ -161,7 +161,7 @@ to it; `/` ends a folder of packages.
 | `portable/memory/dma` | words and buffers shared with the hardware, addresses in its window |
 | `soc/espressif/family/contracts/layout` | the proof of a secondary hart's entry, the statics the boot zeroes or a reset keeps |
 | `soc/espressif/family/interrupt-table` | an entry's part and its witness, an executor's context and the state it alone enters, the names of the vectors and tables |
-| `soc/espressif/family/platform/executor` | a future in its place, a level task's place, a waker's word, which executor's context runs, a reference published once, the time driver's names |
+| `soc/espressif/family/platform/executor` | a future in its place, a level task's place, a waker's word, which executor's context runs, a reference published once |
 | `soc/espressif/family/platform/runtime` | entries, traps, stacks, the statics of the link |
 | `soc/espressif/family/platform/bootstrap` | the reset entry, the loader's descriptor in its section, the first image's checks and its jump |
 | `soc/espressif/esp32s31/pac` | the one claim of the chip's registers |
@@ -331,11 +331,10 @@ call in public (`vector`, `task_vector`, the entry's proof, its one token) is
 
 ### Futures in their place: the executor
 
-- A task's slot and a level's place are entered by one side at a time: a task's
-  by its state word, a level's by its entry while the line is enabled and by its
-  owner while it is disabled. Two proofs of zero size, taken and given, keep the
+- A level's place is entered by one side at a time: by its entry while the line is
+  enabled and by its owner while it is disabled. Two proofs of zero size, taken and given, keep the
   owner's order.
-- One turn (`given::turn`) serves both: at the first the start is read out of its
+- One turn (`given::turn`): at the first the start is read out of its
   slot and the future made in the storage; the future never moves until it is
   dropped there, and its end is told after its drop. The handle to the start ends
   with the future.

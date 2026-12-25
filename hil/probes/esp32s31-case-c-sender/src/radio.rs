@@ -48,8 +48,9 @@ use oer_soc_espressif_esp32s31_platform_board as board;
 pub(crate) type Radio = RadioDomain;
 /// The radio level's one timer: TIMG0 T0's deadline, read on the
 /// application's clock.
-pub(crate) type TaskTimer =
-    oer_soc_espressif_family_platform_executor::LevelTimer<crate::LevelClock>;
+pub(crate) type TaskTimer = oer_soc_espressif_family_platform_executor::LevelTimer<
+    oer_soc_espressif_esp32s31_composition::start::SystemClock,
+>;
 /// The level's timer beside the settle counter at the adopted CPU
 /// rate: what the MAC's cold preparation takes.
 pub(crate) type RadioTimer<'t> = oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PhyTimer<

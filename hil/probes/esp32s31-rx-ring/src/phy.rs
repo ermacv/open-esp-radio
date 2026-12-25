@@ -7,8 +7,8 @@ use crate::apart::poll_apart;
 use crate::pair::{Readings, cause_and_power, power, push};
 use crate::radio::Radio;
 use oer_hil_services_radio_pair::{self as service, Item, Reading, Value};
-use oer_portable_time_embassy::EmbassyClock;
 use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_composition::start::Timer as AppTimer;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::{
     PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite,
 };
@@ -31,7 +31,7 @@ pub(crate) type PowerReadings = heapless::Vec<Reading, POWER_READINGS>;
 /// book.
 pub(crate) type SessionTimer<'t> = oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PhyTimer<
     't,
-    EmbassyClock,
+    AppTimer<'t>,
     oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
     &'t WaitBook,
 >;

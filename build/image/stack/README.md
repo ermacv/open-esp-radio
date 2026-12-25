@@ -497,7 +497,7 @@ site reaches. An empty set never resolves a site: it is a hole,
   relocation that takes the function's address other than a transfer.
 
 `task_poll_resolutions` finds the executor's task polls: the executor
-(`oer-soc-espressif-family-platform-executor`) polls each declared task by a direct call of its
+(`oer-soc-espressif-family-platform-executor`) polls each task by a direct call of its
 never-inlined poll boundary, whose zero-sized first parameter has the type
 `TASK_POLL_MARK` (`oer_soc_espressif_family_platform_executor::task::PollBoundary`). `read_debug`
 marks every subprogram with a formal parameter of that type, directly or
@@ -505,7 +505,7 @@ through its origin or specification (`Dwarf::poll_boundaries`): each
 out-of-line copy is a boundary, each inlined copy a failure. Every direct
 call of a boundary is a task poll site (`Resolutions::task_polls`) and the
 boundary is the task's root (`Resolutions::task_roots`); no function name,
-symbol or kept record is read, so a task set whose executor the image never
+symbol or kept record is read, so an executor the image never
 runs links no boundary and none of its tasks' code. An inlined boundary, a
 boundary no direct call reaches (its address only taken), or an image with
 the executor's waker vtable and no boundary fails the analysis. The calls

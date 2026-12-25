@@ -1,67 +1,36 @@
-//! Declared tasks: each executor's tasks are declared once, by [`tasks!`],
-//! into static slots of their own future types, and polled by index.
+//! An executor's tasks: its roots, each a future pinned in the frame of the function that
+//! runs the executor, polled by index.
 //!
-//! - A task set ([`Tasks`]) belongs to one executor, named by its software
-//!   interrupt; its tasks start
-//!   only through that executor's [`Spawner`] and are polled only by it.
-//! - Each task has one [`Task`] slot, which a start fills once: a second
-//!   start of the same task is refused with [`AlreadyStarted`]. A finished
-//!   task's future is dropped in place and its slot is never reused.
-//! - The executor keeps one bit per task in its [`Ready`] mask. A poll round
+//! - The executor keeps one bit a task in its [`Ready`] mask. A poll round
 //!   takes the mask once and polls each ready task once, by a direct call
-//!   through [`Tasks::poll`]; a task woken during the round waits for the
+//!   through [`Roots`]; a task woken during the round waits for the
 //!   next round, which its executor is pended for.
 //! - Every waker is one vtable's, the binding's ([`Wakes`]): its data is
 //!   the executor and the task's index, never a pointer, and waking it sets
 //!   the task's bit and pends its executor.
 //!
-//! The starter claims the slot, writes the task's start and only then publishes it
-//! and sets the task's bit. The executor makes the future in place, around the
-//! start's handle ([`TaskHost`], [`Given`]), at the task's first poll. A start and its
-//! future stay in the executor's context, so neither need be `Send`.
-//!
-//! Each task's poll boundary, its instance of the never-inlined `poll_task`,
+//! Each root's poll boundary, its instance of the never-inlined [`poll_root`],
 //! takes a zero-sized [`PollBoundary`] parameter: the image checks find
 //! every boundary by that parameter's type in the image's DWARF, every task
 //! poll as a direct call of one, and fail on an inlined boundary or an image
-//! whose executor polls without one. A task set whose executor the image
-//! never runs links no boundary and none of its tasks' code.
-#![expect(
-    unsafe_code,
-    reason = "task slots hold their futures in static storage polled in place, and the \
-              executor's one waker vtable"
-)]
+//! whose executor polls without one.
+#![expect(unsafe_code, reason = "the executor's one waker vtable")]
 
-use crate::given::{Slot, Turned, turn};
-use crate::{Given, SoftwareInterrupt};
+use crate::SoftwareInterrupt;
 use core::{
-    cell::UnsafeCell,
     future::Future,
     marker::PhantomData,
-    mem::MaybeUninit,
     pin::Pin,
     sync::atomic::{AtomicU8, AtomicU32, Ordering},
     task::{Context, RawWaker, RawWakerVTable, Waker},
 };
 
-/// The most tasks one executor declares. The timer queue keeps one deadline
+/// The most tasks one executor has. The timer queue keeps one deadline
 /// per possible task of each executor.
 pub const MAX_TASKS: u8 = 8;
 
 /// The software interrupts an executor can run on.
 pub(crate) const EXECUTORS: u8 = 4;
-
-/// A task as its slot knows it: its start, and its future, which its
-/// executor makes around the start's handle at the task's first poll.
-/// [`tasks!`](crate::tasks) declares one for each task.
-pub trait TaskHost: 'static {
-    /// The task's arguments.
-    type Start: 'static;
-    /// The task's future, around the handle of its start.
-    type Future<'a>: Future<Output = ()>;
-    /// Make the task's future, in its executor's context.
-    fn make<'a>(start: Given<'a, Self::Start>) -> Self::Future<'a>;
-}
 
 /// How the wakers of a chip binding reach its executors: the binding's one
 /// waker vtable, which its declaration makes from [`WakerVtable`], and the
@@ -82,257 +51,9 @@ pub trait Wakes: Sized + 'static {
     fn pend_task(executor: SoftwareInterrupt);
 }
 
-/// The tasks of one executor, declared by [`tasks!`](crate::tasks), which
-/// implements this trait.
-pub trait Tasks: Sized + 'static {
-    /// The chip binding of the executor.
-    type Binding: Wakes;
-    /// The executor's software interrupt.
-    const EXECUTOR: u8;
-    /// How many tasks the set declares.
-    const COUNT: u8;
-    /// Image-selected observer of this executor; the default keeps nothing.
-    #[cfg(oer_trace)]
-    fn observer() -> impl oer_portable_records_contracts_observer::Observer {
-        oer_portable_records_contracts_observer::Noop
-    }
-    /// Poll the task at `index` once, if it has started and not finished.
-    fn poll(index: u8, token: &PollToken<Self>, cx: &mut Context<'_>);
-}
-
-/// A task set that extends `Base`: declared by [`tasks!`](crate::tasks)
-/// with `extends Base`, on `Base`'s executor, it holds `Base`'s
-/// tasks first, at their own indices, and its own after them. Running the
-/// executor with the extending set polls both; `Base`'s tasks start through
-/// [`Spawner::base`].
-///
-/// The trait alone grants nothing: every conversion of a right to `Base`'s
-/// ([`PollToken::base`], [`Spawner::base`]) checks at compile time that
-/// both sets name one executor and that `Base`'s indices lie in the
-/// extending set's, so an implementation for a set of another executor
-/// fails the build where a right would cross.
-/// (`tests/extends.rs` builds a set that implements it for another
-/// executor's set and sees the build fail.)
-pub trait Extends<Base: Tasks>: Tasks<Binding = Base::Binding> {}
-
-/// The right to poll the tasks of `T`, which only `T`'s executor holds, for
-/// one poll at a time.
-pub struct PollToken<T> {
-    _executor: PhantomData<(*mut (), T)>,
-}
-
-impl<T: Tasks> PollToken<T> {
-    const fn new() -> Self {
-        Self {
-            _executor: PhantomData,
-        }
-    }
-
-    /// The right to poll the tasks of the set `T` extends, which `T`'s
-    /// executor holds with `T`'s: [`tasks!`](crate::tasks) delegates the
-    /// base's indices with it.
-    #[doc(hidden)]
-    pub const fn base<B: Tasks>(&self) -> PollToken<B>
-    where
-        T: Extends<B>,
-    {
-        // One executor, and `B`'s indices inside `T`'s.
-        const {
-            if T::EXECUTOR != B::EXECUTOR {
-                panic!("a set extends only a set of its own executor");
-            }
-            if B::COUNT > T::COUNT {
-                panic!("an extending set holds its base's indices");
-            }
-        };
-        PollToken::new()
-    }
-}
-
-/// The start right of the tasks of `T`, which only `T`'s executor gives out.
-/// It stays in the executor's context.
-pub struct Spawner<T: Tasks> {
-    _tasks: PhantomData<(*mut (), T)>,
-}
-
-impl<T: Tasks> Spawner<T> {
-    pub(crate) const fn new() -> Self {
-        Self {
-            _tasks: PhantomData,
-        }
-    }
-
-    /// The start right of the tasks of the set `T` extends, which run on
-    /// `T`'s executor.
-    pub const fn base<B: Tasks>(&self) -> Spawner<B>
-    where
-        T: Extends<B>,
-    {
-        // One executor, and `B`'s indices inside `T`'s.
-        const {
-            if T::EXECUTOR != B::EXECUTOR {
-                panic!("a set extends only a set of its own executor");
-            }
-            if B::COUNT > T::COUNT {
-                panic!("an extending set holds its base's indices");
-            }
-        };
-        Spawner::new()
-    }
-
-    /// Start `task` with `start`, written in place: the executor calls it at
-    /// the task's first poll, in its own context, and polls the future it
-    /// returns in place. Neither leaves the executor's context.
-    ///
-    /// # Errors
-    /// The task has started already.
-    pub fn start<H>(&self, task: &'static Task<H, T>, start: H::Start) -> Result<(), AlreadyStarted>
-    where
-        H: TaskHost,
-    {
-        task.claim()?.publish(start);
-        wake::<T::Binding>(TaskId {
-            executor: const {
-                match SoftwareInterrupt::from_index(T::EXECUTOR) {
-                    Some(swi) => swi,
-                    None => panic!("software interrupt is out of range"),
-                }
-            },
-            index: task.index,
-        });
-        Ok(())
-    }
-}
-
-/// The task has started already: each task starts once.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AlreadyStarted;
-
-const EMPTY: u8 = 0;
-const CLAIMED: u8 = 1;
-/// The start is published; the future is not made yet.
-const STARTED: u8 = 2;
-const LIVE: u8 = 3;
-const POLLING: u8 = 4;
-const DONE: u8 = 5;
-
-/// One task's static slot: its start, written once by the starter, and
-/// beside it its future, made in place around the start's handle at the first
-/// poll and polled in place by its executor.
-pub struct Task<H: TaskHost, T> {
-    state: AtomicU8,
-    index: u8,
-    start: UnsafeCell<MaybeUninit<H::Start>>,
-    future: UnsafeCell<MaybeUninit<H::Future<'static>>>,
-    _tasks: PhantomData<fn() -> T>,
-}
-
-// SAFETY: the slot is reached only by the one start that claims it (`EMPTY`
-// to `CLAIMED`), until it publishes the start (`STARTED`, release), and then
-// only by the poll that takes it (`STARTED` or `LIVE` to `POLLING`,
-// acquire) until it returns it. A poll needs `T`'s token, which only `T`'s
-// executor holds (directly, or as the base token of a set extending `T`,
-// which `PollToken::base` gives only where both sets name one executor, a
-// check at monomorphization), in its one context, which makes the future from the start
-// and polls it there. A start comes from that context too: the spawner, which
-// alone starts a task, is not `Send`.
-unsafe impl<H: TaskHost, T> Sync for Task<H, T> {}
-
-impl<H: TaskHost, T: Tasks> Task<H, T> {
-    /// The empty slot of the task at `INDEX` of `T`, checked at
-    /// monomorphization.
-    pub const fn new<const INDEX: u8>() -> Self {
-        const {
-            if INDEX >= T::COUNT {
-                panic!("the task's index lies in its set");
-            }
-        };
-        Self {
-            state: AtomicU8::new(EMPTY),
-            index: INDEX,
-            start: UnsafeCell::new(MaybeUninit::uninit()),
-            future: UnsafeCell::new(MaybeUninit::uninit()),
-            _tasks: PhantomData,
-        }
-    }
-
-    /// Take the empty slot for one start.
-    fn claim(&'static self) -> Result<Claim<H, T>, AlreadyStarted> {
-        // ORDERING: Acquire on success, stronger than it needs: nothing is
-        // published before a start, and the poll waits for `STARTED`, stored
-        // with `Release`. Relaxed on failure: a refused start reads nothing.
-        self.state
-            .compare_exchange(EMPTY, CLAIMED, Ordering::Acquire, Ordering::Relaxed)
-            .map(|_| Claim { task: self })
-            .map_err(|_| AlreadyStarted)
-    }
-
-    /// Poll the task once, when it has started and is not polled already:
-    /// make its future in place at its first poll, and drop it in place
-    /// when it finishes.
-    pub fn poll(&'static self, _: &PollToken<T>, cx: &mut Context<'_>) {
-        // ORDERING: Acquire on success: pairs with the last poll's `Release`
-        // store of `LIVE`, so the future it left is seen. Relaxed on failure:
-        // the state found decides only the next exchange or the return.
-        let slot =
-            match self
-                .state
-                .compare_exchange(LIVE, POLLING, Ordering::Acquire, Ordering::Relaxed)
-            {
-                Ok(_) => Slot::Live,
-                Err(STARTED) => {
-                    // ORDERING: Acquire on success: pairs with the starter's
-                    // `Release` store of `STARTED`, so the start written
-                    // before it is seen. Relaxed on failure: nothing is read.
-                    if self
-                        .state
-                        .compare_exchange(STARTED, POLLING, Ordering::Acquire, Ordering::Relaxed)
-                        .is_err()
-                    {
-                        return;
-                    }
-                    Slot::Started
-                }
-                Err(_) => return,
-            };
-        // SAFETY: `POLLING` gives this call the only access to the slot,
-        // which holds the start the starter published (`STARTED`) on the
-        // first poll and the future made from it (`LIVE`) after; the slot is
-        // static, so the future never moves.
-        let turned = unsafe { poll_task::<H>(PollBoundary, &self.start, &self.future, slot, cx) };
-        // ORDERING: Release: the poll's writes to the slot are seen by the next
-        // poll, whose exchange takes `LIVE` with `Acquire`.
-        self.state.store(
-            match turned {
-                Turned::Live => LIVE,
-                Turned::Finished => DONE,
-            },
-            Ordering::Release,
-        );
-    }
-}
-
-/// A claimed slot, before its start is published.
-struct Claim<H: TaskHost, T: 'static> {
-    task: &'static Task<H, T>,
-}
-
-impl<H: TaskHost, T> Claim<H, T> {
-    /// Write the start in place and publish it.
-    fn publish(self, start: H::Start) {
-        // SAFETY: the claim is the only access to the slot, so this
-        // reference to the start's part is the only one; it holds nothing the
-        // write would drop.
-        unsafe { &mut *self.task.start.get() }.write(start);
-        // ORDERING: Release: the start written above is seen by the first
-        // poll, whose exchange takes `STARTED` with `Acquire`.
-        self.task.state.store(STARTED, Ordering::Release);
-    }
-}
-
 /// The mark of a task's poll boundary: the zero-sized first parameter of
-/// [`poll_task`], whose every instance is the executor's one poll of one
-/// task's future type.
+/// [`poll_root`], whose every instance is the executor's one poll of one
+/// root's future type.
 ///
 /// The image checks read the boundaries from the image's DWARF by this
 /// type's path, `oer_soc_espressif_family_platform_executor::task::PollBoundary`, not from a
@@ -343,29 +64,6 @@ impl<H: TaskHost, T> Claim<H, T> {
 /// and no instruction.
 #[derive(Clone, Copy)]
 pub(crate) struct PollBoundary;
-
-/// The boundary between an executor and its tasks: one poll of a task's
-/// future, made from its start at the first poll, and, when it finishes,
-/// its drop. Everything this function reaches, the making of the future
-/// included, is the task's code. It is never inlined, so each executor's
-/// poll of a task is one direct call of the task's instance, which its
-/// [`PollBoundary`] parameter marks.
-///
-/// # Safety
-/// The caller's promise is [`turn`]'s, for the parts of one task's slot, held
-/// until this returns.
-#[inline(never)]
-unsafe fn poll_task<H: TaskHost>(
-    _: PollBoundary,
-    start: &'static UnsafeCell<MaybeUninit<H::Start>>,
-    future: &'static UnsafeCell<MaybeUninit<H::Future<'static>>>,
-    slot: Slot,
-    cx: &mut Context<'_>,
-) -> Turned {
-    // SAFETY: the caller's contract is the turn's; `H::make` is generic over
-    // the handle's lifetime.
-    unsafe { turn(start, future, slot, H::make, |task| task.poll(cx), |()| ()) }
-}
 
 /// The bits of a task's index in its waker's word.
 const TASK_BITS: u32 = u8::BITS;
@@ -578,65 +276,51 @@ pub(crate) fn signal_wake(task: TaskId) {
     }
 }
 
-/// One poll round of executor `T::EXECUTOR`: each task ready when the round
-/// starts is polled once, in index order: the set's tasks, then `roots` at the
-/// indices after them. Returns whether a task is ready again.
-pub(crate) fn poll_round<T: Tasks, R: Roots>(
+/// One poll round of executor `executor`: each task ready when the round
+/// starts is polled once, in index order. Returns whether a task is ready again.
+pub(crate) fn poll_round<W: Wakes, R: Roots>(
+    executor: SoftwareInterrupt,
     ready: &Ready,
     current: &Current,
     roots: &mut R,
 ) -> bool {
-    let token = PollToken::<T>::new();
     // ORDERING: Acquire, stronger than it needs: the round's set only selects
     // which marks to take, and each take carries its own `AcqRel`.
     let round = ready.0.load(Ordering::Acquire);
-    for index in 0..root_end::<T, R>() {
+    for index in 0..count::<R>() {
         if round & (1 << index) == 0 || !ready.take(index) {
             continue;
         }
         // ORDERING: Relaxed: only this executor's context writes and reads the
         // word.
         current.0.store(index, Ordering::Relaxed);
-        let waker = TaskId {
-            executor: const {
-                match SoftwareInterrupt::from_index(T::EXECUTOR) {
-                    Some(swi) => swi,
-                    None => panic!("software interrupt is out of range"),
-                }
-            },
-            index,
-        }
-        .waker::<T::Binding>();
-        let cx = &mut Context::from_waker(&waker);
-        match index.checked_sub(T::COUNT) {
-            None => T::poll(index, &token, cx),
-            Some(root) => roots.poll(root, cx),
-        }
+        let waker = TaskId { executor, index }.waker::<W>();
+        roots.poll(index, &mut Context::from_waker(&waker));
         // ORDERING: Relaxed: as the store above.
         current.0.store(NO_TASK, Ordering::Relaxed);
     }
-    ready.any(root_end::<T, R>())
+    ready.any(count::<R>())
 }
 
-/// The index after the last root of `R` on `T`'s executor, checked at
-/// monomorphization against the ready mask's width.
-pub(crate) const fn root_end<T: Tasks, R: Roots>() -> u8 {
+/// How many roots `R` has, checked at monomorphization against the most an
+/// executor has.
+pub(crate) const fn count<R: Roots>() -> u8 {
     const {
-        if T::COUNT as usize + R::COUNT as usize > MAX_TASKS as usize {
-            panic!("an executor runs at most MAX_TASKS tasks and roots");
+        if R::COUNT as usize > MAX_TASKS as usize {
+            panic!("an executor runs at most MAX_TASKS roots");
         }
-        T::COUNT + R::COUNT
+        R::COUNT
     }
 }
 
 /// Futures an executor polls where they are: pinned in the frame
 /// of the function that runs it. They are the image's
 /// own futures, whose types only the image knows (its application and the
-/// services sized for it), so no static slot names them.
+/// services sized for it).
 ///
-/// Each root is a task of the executor at the indices after its set's tasks:
-/// its waker names it ([`TaskId`]), its signals and timers are a task's, and
-/// it is polled in the same rounds through its own boundary
+/// Each root is a task of the executor, at its index:
+/// its waker names it ([`TaskId`]), its signals and timers are its own, and
+/// it is polled through its own boundary
 /// ([`poll_root`]). A root that finished is not polled again. Roots compose
 /// as pairs: `(Root<A>, Root<B>)`.
 pub trait Roots {
@@ -659,7 +343,7 @@ pub enum Standing {
     Ended,
 }
 
-/// No roots: an executor of its set's tasks alone.
+/// No roots.
 impl Roots for () {
     const COUNT: u8 = 0;
     fn poll(&mut self, _: u8, _: &mut Context<'_>) {}
@@ -721,8 +405,7 @@ impl<A: Roots, B: Roots> Roots for (A, B) {
 /// The boundary between an executor and one of its roots: one poll of the
 /// root's future. Everything it reaches is the root's code. It is never
 /// inlined, so each poll of a root is one direct call of its instance,
-/// which its [`PollBoundary`] parameter marks for the image checks, as a
-/// task's [`poll_task`].
+/// which its [`PollBoundary`] parameter marks for the image checks.
 #[inline(never)]
 fn poll_root<F: Future<Output = ()>>(
     _: PollBoundary,
@@ -767,156 +450,6 @@ impl<B: crate::Binding> Wakes for B {
 
 #[cfg(all(test, not(feature = "chip")))]
 use tests::ready;
-
-/// Declare the tasks of one executor.
-///
-/// Each task names its start's type and its body, the `async fn` that takes the
-/// start's handle ([`Given`](crate::Given)). The
-/// macro declares a type for the set, implementing [`Tasks`], with one start
-/// function per task: `Set::task(&spawner, start)`. Each task's start and,
-/// beside it, its future, which its executor makes around the start's handle
-/// at its first poll, live in a static slot in a module named after the task,
-/// so the crate enables `type_alias_impl_trait`.
-///
-/// ```ignore
-/// oer_soc_espressif_family_platform_executor::tasks! {
-///     /// The application's tasks.
-///     pub(crate) RadioTasks: Executor<Esp32s31, 0> {
-///         /// The radio system's actor.
-///         radio_actor: &'static mut Actor = radio_actor;
-///         #[cfg(feature = "timers")]
-///         p2_timers: Lines = measure::p2_timers;
-///     }
-/// }
-/// RadioTasks::radio_actor(&radio, actor)?;
-/// ```
-///
-/// The set's executor is `Executor<B, N>` of the chip binding `B`; its run is
-/// `Executor::<B, N>::run::<Set, …>`.
-#[macro_export]
-macro_rules! tasks {
-    (
-        $(#[$set_attr:meta])*
-        $vis:vis $set:ident : Executor < $binding:ty, $executor:literal > $(extends $base:path)? { $($tasks:tt)* }
-    ) => {
-        $crate::tasks!(@set [$(#[$set_attr])*] [$vis] $set [$binding] $executor [$($base)?] { $($tasks)* });
-    };
-    // The base's tasks come first; its index range and poll are delegated.
-    (@first []) => { 0 };
-    (@first [$base:path]) => { <$base as $crate::task::Tasks>::COUNT };
-    (@base_poll [] $index:ident $token:ident $cx:ident) => {};
-    (@base_poll [$base:path] $index:ident $token:ident $cx:ident) => {
-        if $index < <$base as $crate::task::Tasks>::COUNT {
-            <$base as $crate::task::Tasks>::poll($index, &$token.base::<$base>(), $cx);
-            return;
-        }
-    };
-    (@extends [] $set:ident [$binding:ty] $executor:literal) => {};
-    (@extends [$base:path] $set:ident [$binding:ty] $executor:literal) => {
-        impl $crate::task::Extends<$base> for $set {}
-        const _: () = {
-            if <$base as $crate::task::Tasks>::EXECUTOR != $executor {
-                panic!("a set extends a set of its own executor");
-            }
-        };
-    };
-    (
-        @set [$($set_attr:tt)*] [$vis:vis] $set:ident [$binding:ty] $executor:literal [$($base:path)?] {
-            $(@observer: $observer:expr;)?
-            $(
-                $(#[$attr:meta])*
-                $name:ident : $start:ty = $body:path;
-            )*
-        }
-    ) => {
-        $($set_attr)*
-        $vis struct $set {
-            _tasks: (),
-        }
-
-        impl $crate::task::Tasks for $set {
-            type Binding = $binding;
-            $(
-                #[cfg(oer_trace)]
-                fn observer() -> impl $crate::__observer::Observer { $observer }
-            )?
-            const EXECUTOR: u8 = $executor;
-            const COUNT: u8 = Self::FIRST_TASK $(+ { let _ = stringify!($name); 1 })*;
-            #[allow(
-                unused_doc_comments,
-                clippy::allow_attributes,
-                reason = "a task's attributes go on its poll branch for its `cfg`; its doc comment has no item there, and a set whose tasks carry none would leave an expectation unfulfilled"
-            )]
-            fn poll(
-                index: u8,
-                token: &$crate::task::PollToken<Self>,
-                cx: &mut ::core::task::Context<'_>,
-            ) {
-                $crate::tasks!(@base_poll [$($base)?] index token cx);
-                $(
-                    $(#[$attr])*
-                    {
-                        if index == $name::TASK_INDEX {
-                            $name::TASK.poll(token, cx);
-                            return;
-                        }
-                    }
-                )*
-            }
-        }
-
-        const _: () = if <$set as $crate::task::Tasks>::COUNT > $crate::task::MAX_TASKS {
-            panic!("an executor declares at most MAX_TASKS tasks");
-        };
-
-        impl $set {
-            $(
-                $(#[$attr])*
-                $vis fn $name(
-                    spawner: &$crate::task::Spawner<Self>,
-                    start: $start,
-                ) -> ::core::result::Result<(), $crate::task::AlreadyStarted> {
-                    spawner.start(&$name::TASK, start)
-                }
-            )*
-        }
-
-        $(
-            $(#[$attr])*
-            impl $crate::task::TaskHost for $name::Host {
-                type Start = $start;
-                type Future<'a> = $name::Run<'a>;
-                fn make<'a>(start: $crate::Given<'a, Self::Start>) -> $name::Run<'a> {
-                    #[define_opaque($name::Run)]
-                    fn run<'a>(start: $crate::Given<'a, $start>) -> $name::Run<'a> {
-                        $body(start)
-                    }
-                    run(start)
-                }
-            }
-        )*
-
-        impl $set {
-            /// The index of the set's first own task: after its base's.
-            const FIRST_TASK: u8 = $crate::tasks!(@first [$($base)?]);
-        }
-
-        $crate::tasks!(@extends [$($base)?] $set [$binding] $executor);
-        $crate::tasks!(@slots $set [super::$set::FIRST_TASK] $($(#[$attr])* $name;)*);
-    };
-    (@slots $set:ident [$index:expr]) => {};
-    (@slots $set:ident [$index:expr] $(#[$attr:meta])* $name:ident; $($rest:tt)*) => {
-        $(#[$attr])*
-        mod $name {
-            pub(super) struct Host;
-            pub(super) type Run<'a> = impl ::core::future::Future<Output = ()>;
-            pub(super) const TASK_INDEX: u8 = $index;
-            pub(super) static TASK: $crate::task::Task<Host, super::$set> =
-                $crate::task::Task::new::<TASK_INDEX>();
-        }
-        $crate::tasks!(@slots $set [$index + 1] $($rest)*);
-    };
-}
 
 #[cfg(test)]
 pub(crate) mod tests;

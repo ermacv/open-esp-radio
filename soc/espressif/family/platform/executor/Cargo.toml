@@ -5,14 +5,13 @@ edition = "2024"
 rust-version = "1.97.1"
 license.workspace = true
 repository = "https://github.com/ermacv/open-esp-radio"
-description = "Scheduler-free static task executor and time driver for Espressif staged-boot applications"
+description = "Scheduler-free executor and time driver for Espressif staged-boot applications"
 
 [features]
 default = []
 # The executor and time driver over a chip binding (`bind!`), which the
 # chip's composition crate selects together with the HAL's chip.
 chip = [
-    "dep:embassy-time-driver",
     "dep:portable-atomic",
     "dep:oer-soc-espressif-family-platform-runtime",
     "dep:oer-portable-machine-mmio",
@@ -30,7 +29,6 @@ oer-portable-memory-hand-over = { path = "../../../../../portable/memory/hand-ov
 oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
 oer-soc-espressif-family-contracts-platform = { path = "../../contracts/platform" }
 oer-soc-espressif-family-contracts-layout.workspace = true
-embassy-time-driver = { version = "0.2", features = ["tick-hz-1_000_000"], optional = true }
 portable-atomic = { version = "1.11", default-features = false, optional = true }
 oer-soc-espressif-family-interrupt-table = { path = "../../interrupt-table" }
 oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv" }

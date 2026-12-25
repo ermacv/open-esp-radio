@@ -4,7 +4,7 @@
 //! Rust has no generic statics, so the executor's code is generic over a
 //! binding `B` and the chip's composition crate declares the concrete
 //! statics once, with [`bind!`](crate::bind): the storage, the one waker
-//! vtable. The image declares the Embassy time driver and its symbols.
+//! vtable.
 
 use oer_portable_memory_placement::{ClaimCell, OnceValue};
 use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Platform};
@@ -24,6 +24,11 @@ pub trait Binding: Sized + 'static {
     fn storage() -> &'static Storage<Self::Port>;
     /// The binding's one waker vtable.
     fn waker_vtable() -> &'static crate::task::WakerVtable<Self>;
+    /// What observes the executors' trace points: nothing, unless the binding says another.
+    #[cfg(oer_trace)]
+    fn observer() -> impl oer_portable_records_contracts_observer::Observer {
+        oer_portable_records_contracts_observer::Noop
+    }
     /// The pend of a level task's line on hart 0, as the chip's controller
     /// gives it.
     type LevelPend: oer_soc_espressif_family_interrupt_table::TaskLinePend<0>;
@@ -68,38 +73,10 @@ impl<P: ExecutorPlatform> Storage<P> {
     }
 }
 
-/// The Embassy time driver of binding `B`, with image-selected observer `O`.
-/// The image declares its one exported instance with [`time_driver!`](crate::time_driver).
-pub struct TimeDriver<B, O> {
-    #[cfg(oer_trace)]
-    pub(crate) observer: O,
-    binding: core::marker::PhantomData<fn() -> B>,
-    observer_type: core::marker::PhantomData<fn() -> O>,
-}
-
-impl<B, O> TimeDriver<B, O> {
-    /// The driver, which the image declares once.
-    #[cfg_attr(
-        not(oer_trace),
-        expect(
-            clippy::new_without_default,
-            reason = "the one driver is a static, built in a const context"
-        )
-    )]
-    pub const fn new(#[cfg(oer_trace)] observer: O) -> Self {
-        Self {
-            #[cfg(oer_trace)]
-            observer,
-            binding: core::marker::PhantomData,
-            observer_type: core::marker::PhantomData,
-        }
-    }
-}
-
 /// Bind the executor to a chip: implement [`Binding`] for the marker type
 /// `$binding` over the platform port `$port` and declare the binding's
 /// storage and one waker vtable once in the calling crate. An image links
-/// one binding and declares its time driver separately.
+/// one binding.
 ///
 /// ```ignore
 /// /// The ESP32-S31's executor binding.
@@ -129,47 +106,5 @@ macro_rules! bind {
         /// The executor's one waker vtable.
         static WAKER_VTABLE: $crate::task::WakerVtable<$binding> =
             $crate::task::WakerVtable::new();
-    };
-}
-
-/// Declare the image's Embassy time driver, with `Noop` by default. An
-/// optional unit-struct observer is instantiated only under `oer_trace`.
-#[macro_export]
-macro_rules! time_driver {
-    ($binding:ty) => {
-        $crate::time_driver!($binding, $crate::__observer::Noop);
-    };
-    ($binding:ty, $observer:path) => {
-        #[cfg(oer_trace)]
-        type ImageTimeDriver = $crate::TimeDriver<$binding, $observer>;
-        #[cfg(not(oer_trace))]
-        type ImageTimeDriver = $crate::TimeDriver<$binding, $crate::__observer::Noop>;
-        $crate::__bind::placed_static! {
-            static EMBASSY_TIME_DRIVER: ImageTimeDriver = {
-                #[cfg(oer_trace)]
-                {
-                    $crate::TimeDriver::new($observer)
-                }
-                #[cfg(not(oer_trace))]
-                {
-                    $crate::TimeDriver::new()
-                }
-            }, in critical_data "executor_time";
-        }
-        // The export is sound: the name and the signature are those
-        // `embassy-time-driver` declares, and the link refuses a second one.
-        #[unsafe(no_mangle)]
-        fn _embassy_time_now() -> u64 {
-            <ImageTimeDriver as $crate::__bind::Driver>::now(&EMBASSY_TIME_DRIVER)
-        }
-        // The export is sound, as the one above.
-        #[unsafe(no_mangle)]
-        fn _embassy_time_schedule_wake(at: u64, waker: &::core::task::Waker) {
-            <ImageTimeDriver as $crate::__bind::Driver>::schedule_wake(
-                &EMBASSY_TIME_DRIVER,
-                at,
-                waker,
-            );
-        }
     };
 }

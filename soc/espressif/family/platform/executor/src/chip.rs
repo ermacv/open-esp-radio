@@ -139,8 +139,7 @@ pub(crate) const fn alarm_source<P: ExecutorPlatform>(
     }
 }
 
-pub(crate) fn wait_for_interrupt<B: Binding, T: crate::Tasks<Binding = B>>() {
-    let _: core::marker::PhantomData<T> = core::marker::PhantomData;
+pub(crate) fn wait_for_interrupt<B: Binding, const SWI: u8>() {
     if !PortOf::<B>::debugger_connected(current_hart::<B>()) {
         #[cfg(any(oer_trace, oer_cpu_load))]
         let [started, _] = crate::words::halves(now::<B>());
@@ -154,14 +153,14 @@ pub(crate) fn wait_for_interrupt<B: Binding, T: crate::Tasks<Binding = B>>() {
         }
         #[cfg(oer_trace)]
         {
-            let observer = T::observer();
+            let observer = B::observer();
             // Publish both edges after the wait, while still masked: observer
             // work is busy time, and the waking handler has not run yet.
             oer_portable_records_contracts_observer::observe!(
                 observer,
                 crate::observation::Activity::new(
                     started,
-                    T::EXECUTOR,
+                    SWI,
                     crate::words::low_octet(current_core::<B>()),
                     interrupt_level(),
                     crate::observation::Phase::IdleStart
@@ -171,7 +170,7 @@ pub(crate) fn wait_for_interrupt<B: Binding, T: crate::Tasks<Binding = B>>() {
                 observer,
                 crate::observation::Activity::new(
                     ended,
-                    T::EXECUTOR,
+                    SWI,
                     crate::words::low_octet(current_core::<B>()),
                     interrupt_level(),
                     crate::observation::Phase::IdleEnd
