@@ -61,6 +61,142 @@ mod tests;
 /// exits rang it under this limit, none unsettled.
 pub const RELOAD_SETTLE: SettleLimit = SettleLimit::constant::<20>();
 
+/// MEASURE (`tasks/754`, H2): octets 56 to 63 of a receive buffer, the header's last two words, which
+/// a transmit entry takes: whether the walker wrote them by the release, and whether it wrote them
+/// behind it. A mark lies there from before the arming to the release, and another from the release
+/// to the buffer's next arming, where they are read again.
+pub mod above {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    const ARMED: u32 = 0xa5c3_96b7;
+    const RELEASED: u32 = 0x5a3c_6948;
+    const AT: usize = super::FLOOR;
+    /// More than any arena here has buffers of 1 664 octets; consecutive ones never meet.
+    const BUFFERS: usize = 64;
+    /// 100 us at 320 MHz.
+    const LATER: u32 = 32_000;
+
+    static TAILS: [[AtomicU32; 2]; BUFFERS] = [const { [const { AtomicU32::new(0) }; 2] }; BUFFERS];
+    /// The cycle of a buffer's release, and whether it was released.
+    static SINCE: [[AtomicU32; 2]; BUFFERS] = [const { [const { AtomicU32::new(0) }; 2] }; BUFFERS];
+
+    /// The counts, in the order [`take`] gives them.
+    static COUNTS: [AtomicU32; 9] = [const { AtomicU32::new(0) }; 9];
+    const UNITS: usize = 0;
+    const UNWRITTEN: [usize; 2] = [1, 2];
+    const AGAIN: usize = 3;
+    const CHANGED: [usize; 2] = [4, 5];
+    const LATE: usize = 6;
+    const LEAST: usize = 7;
+    const MOST: usize = 8;
+
+    fn slot(buffer: u32) -> usize {
+        (buffer / 1_664) as usize % BUFFERS
+    }
+
+    fn read(buffer: u32) -> [u32; 2] {
+        core::array::from_fn(|word| {
+            #[expect(unsafe_code, reason = "MEASURE: a header's word")]
+            // SAFETY: a word of a receive buffer of the ring's arena, by its descriptor's address;
+            // the read is volatile.
+            unsafe {
+                core::ptr::with_exposed_provenance::<u32>(buffer as usize + AT + 4 * word)
+                    .read_volatile()
+            }
+        })
+    }
+
+    fn mark(buffer: u32, mark: u32) {
+        for word in 0..2 {
+            #[expect(unsafe_code, reason = "MEASURE: a header's word")]
+            // SAFETY: as `read`'s; no slice lies over a header here, and the write is volatile.
+            unsafe {
+                core::ptr::with_exposed_provenance_mut::<u32>(buffer as usize + AT + 4 * word)
+                    .write_volatile(mark);
+            }
+        }
+    }
+
+    /// Before the walker has `buffer`.
+    pub(super) fn armed(buffer: u32, now: u32) {
+        let Some([at, released]) = SINCE.get(slot(buffer)) else {
+            return;
+        };
+        if released.swap(0, Relaxed) == 1 {
+            let span = now.wrapping_sub(at.load(Relaxed));
+            add(AGAIN, 1);
+            for (word, count) in read(buffer).into_iter().zip(CHANGED) {
+                add(count, u32::from(word != RELEASED));
+            }
+            add(LATE, u32::from(span >= LATER));
+            // The least is kept as its complement, so that a cleared count is none.
+            most(LEAST, !span);
+            most(MOST, span);
+        }
+        mark(buffer, ARMED);
+    }
+
+    /// As `buffer` is released.
+    pub(super) fn released(buffer: u32, now: u32) {
+        let words = read(buffer);
+        mark(buffer, RELEASED);
+        add(UNITS, 1);
+        for (word, count) in words.into_iter().zip(UNWRITTEN) {
+            add(count, u32::from(word == ARMED));
+        }
+        if let Some(tail) = TAILS.get(slot(buffer)) {
+            for (to, word) in tail.iter().zip(words) {
+                to.store(word, Relaxed);
+            }
+        }
+        if let Some([at, released]) = SINCE.get(slot(buffer)) {
+            at.store(now, Relaxed);
+            released.store(1, Relaxed);
+        }
+    }
+
+    /// The header's tail of the unit in `buffer`, as it lay at the release.
+    pub fn tail(buffer: u32) -> [u8; 8] {
+        let mut tail = [0; 8];
+        if let Some(words) = TAILS.get(slot(buffer)) {
+            for (to, word) in tail.chunks_exact_mut(4).zip(words) {
+                for (to, octet) in to.iter_mut().zip(word.load(Relaxed).to_le_bytes()) {
+                    *to = octet;
+                }
+            }
+        }
+        tail
+    }
+
+    /// The counts since the last call: the units released, of them those whose word at 56 and at 60
+    /// was not written by then, the buffers read again, of them those with either word changed, those
+    /// read 100 us and more after the release, and the least and the most cycles between the two.
+    pub fn take() -> [u32; 9] {
+        let mut counts = COUNTS.each_ref().map(|count| count.swap(0, Relaxed));
+        counts[LEAST] = !counts[LEAST];
+        counts
+    }
+
+    fn add(count: usize, by: u32) {
+        if let Some(count) = COUNTS.get(count) {
+            count.fetch_add(by, Relaxed);
+        }
+    }
+
+    fn most(count: usize, by: u32) {
+        if let Some(count) = COUNTS.get(count) {
+            count.fetch_max(by, Relaxed);
+        }
+    }
+}
+
+fn cycle() -> u32 {
+    #[cfg(target_arch = "riscv32")]
+    return oer_portable_machine_riscv::cycle32().count();
+    #[cfg(not(target_arch = "riscv32"))]
+    0
+}
+
 /// The descriptors of a receive ring. Placed by the image (`dma_static!`).
 pub type RxDescriptors<const N: usize> = [WifiRxDmaDescriptor; N];
 
@@ -278,6 +414,7 @@ where
             .map(|at| table.at.element(at));
         let slots = ring.map(|handle| {
             let (index, buffer) = arena.lend(handle);
+            above::armed(buffer.get(), cycle());
             if let Some(descriptor) = descriptor.next() {
                 descriptor.publish_owned(Self::ARMED, buffer, next.next());
             }
@@ -605,7 +742,9 @@ where
             // Not a case: an `Index<N>` is below `N`. Nothing exchanged.
             return spare;
         };
+        above::released(RxDescriptor::of(descriptor).buffer_address(), cycle());
         let (spare, buffer) = self.arena.lend(spare);
+        above::armed(buffer.get(), cycle());
         RxDescriptor::of(descriptor).publish_owned(RxRing::<B, BYTES, N, W>::ARMED, buffer, None);
         #[expect(
             unsafe_code,

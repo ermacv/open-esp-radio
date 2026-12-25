@@ -1001,8 +1001,17 @@ async fn window(
                 keeper::Down::Rebound { buffer, len } => {
                     let len = len.get();
                     counts.singles = counts.singles.saturating_add(1);
-                    let header = arena.floor(&buffer).copy::<FRAME_AT>();
+                    let mut header = arena.floor(&buffer).copy::<FRAME_AT>();
                     let frame = arena.bytes(&buffer);
+                    // MEASURE: a mark lies in place of the tail.
+                    let lies = frame.as_ptr().addr() as u32 - FRAME_AT as u32;
+                    let tail =
+                        oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::above::tail(
+                            lies,
+                        );
+                    for (to, octet) in header.iter_mut().rev().zip(tail.into_iter().rev()) {
+                        *to = octet;
+                    }
                     let seen = check(frame, len, station, sender);
                     if let Seen::Foreign = seen {
                         name(&mut counts, frame, len, service::UnitKind::Single);
@@ -1397,11 +1406,18 @@ pub(crate) enum Answer {
     ResetWords(service::ResetWordsRead),
     Agreed(service::Agreed),
     Marked(service::Marked),
+    AboveIs(service::AboveIs),
 }
 
 impl From<service::Agreed> for Answer {
     fn from(answer: service::Agreed) -> Self {
         Self::Agreed(answer)
+    }
+}
+
+impl From<service::AboveIs> for Answer {
+    fn from(answer: service::AboveIs) -> Self {
+        Self::AboveIs(answer)
     }
 }
 
@@ -1580,6 +1596,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::ResetWords(answer) => frame.write(answer),
             Self::Agreed(answer) => frame.write(answer),
             Self::Marked(answer) => frame.write(answer),
+            Self::AboveIs(answer) => frame.write(answer),
         }
     }
 }
@@ -1918,6 +1935,7 @@ pub(crate) fn refused(request: ReceiverCommand, refusal: Refusal) -> Answer {
         ReceiverCommand::LastPass(_) => service::LastPassed::Refused(refusal).into(),
         ReceiverCommand::SetPasses(_) => service::PassesSet::Refused(refusal).into(),
         ReceiverCommand::Marks(_) => service::Marked::Refused(refusal).into(),
+        ReceiverCommand::Above(_) => service::AboveIs::Refused(refusal).into(),
         ReceiverCommand::Agreement(_) => service::Agreed::Refused(refusal).into(),
     }
 }
@@ -2389,6 +2407,11 @@ async fn running<'x>(
                 id.answer(Outcome::Marks(Marks { taken, answering }))
             }
             ReceiverCommand::Marks(request) => answer(id, || kept.marks.page(request.page)),
+            ReceiverCommand::Above(_) => answer(id, || {
+                service::AboveIs::Counts(
+                    oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::above::take(),
+                )
+            }),
             ReceiverCommand::ResetWords(_) => {
                 answer(id, || match (kept.first_words, kept.stop_words) {
                     (Some(first), Some((running, reset))) => service::ResetWordsRead::Read {

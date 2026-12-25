@@ -65,6 +65,8 @@ oer_protocols_hil_protocol::messages! {
     topic QueueRan = "radio-pair/queue-ran";
     endpoint Marks = "radio-pair/marks" => Marked;
     topic Marked = "radio-pair/marked";
+    endpoint Above = "radio-pair/above" => AboveIs;
+    topic AboveIs = "radio-pair/above-is";
     endpoint Agreement = "radio-pair/agreement" => Agreed;
     topic Agreed = "radio-pair/agreed";
     endpoint HandOver = "radio-pair/hand-over" => HandedOver;
@@ -1771,6 +1773,17 @@ pub enum Marked {
     Refused(Refusal),
 }
 
+/// MEASURE (`tasks/754`, H2): the counts of octets 56 to 63 since the last call.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Above;
+
+/// The answer to [`Above`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum AboveIs {
+    Counts([u32; 9]),
+    Refused(Refusal),
+}
+
 /// Count the frames from `sender`: the sender's station address the host
 /// names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -2454,6 +2467,7 @@ oer_protocols_hil_agent::service! {
         ResetWords(ResetWords) => command reset_words,
         Agreement(Agreement) => command agreement,
         Marks(Marks) => command marks,
+        Above(Above) => command above,
     }
 }
 
