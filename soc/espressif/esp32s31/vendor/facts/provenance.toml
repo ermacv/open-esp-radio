@@ -3198,6 +3198,12 @@ code = "332239debf4382bd8fd77b0102981dc7a302353aed65cbba8ad596cfbc8d3893"
 [[function]]
 artifact = "libphy"
 member = "phy_hw_freq.o"
+symbol = "phy_freq_get_i2c_data"
+code = "85c8c4a440556fc284891ffa4b30044df93710b01c7ee29ce307b4c4644ccc0e"
+
+[[function]]
+artifact = "libphy"
+member = "phy_hw_freq.o"
 symbol = "phy_get_rf_freq_init"
 code = "0b306f8c3ef6c2fe3a4ed47fbcb105bbe396c302e4f84e93f536d240f0ad1d01"
 
