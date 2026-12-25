@@ -11,9 +11,16 @@ description = "What the flash controller's reset clears: the flash controllers' 
 [dependencies]
 oer-board-host-link = { path = "../../../board/host-link" }
 oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
+oer-build-registers-model = { path = "../../../build/registers/model" }
+oer-build-registers-shape = { path = "../../../build/registers/shape" }
+oer-build-repository-checkout = { path = "../../../build/repository/checkout" }
+oer-os-files = { path = "../../../os/files" }
 oer-hil-host-harness = { path = "../../host/harness" }
 oer-hil-services-flash-reset = { path = "../../services/flash-reset" }
 serde_json = "1.0"
+
+[dev-dependencies]
+oer-build-registers-model = { path = "../../../build/registers/model", features = ["test-support"] }
 
 [lints]
 workspace = true

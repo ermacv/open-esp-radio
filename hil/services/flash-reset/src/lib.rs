@@ -210,23 +210,56 @@ pub struct Words {
     pub resets: Resets,
 }
 
-/// SPI0's `CTRL1` lanes in this order: `CLK_MODE`, `AR_SIZE0_1_SUPPORT_EN`,
-/// `AW_SIZE0_1_SUPPORT_EN`, `RRESP_ECC_ERR_EN`, `AR_SPLICE_EN`,
-/// `AW_SPLICE_EN`, `RAM0_EN`, `DUAL_RAM_EN`, `FAST_WRITE_EN`.
+/// SPI0's `CTRL1` lanes, in the order of [`Ctrl1::FIELDS`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Ctrl1(pub [u32; 9]);
 
-/// SPI0's `CTRL2` lanes, each the field's image (`bits()`), in this order:
-/// `CS_SETUP_TIME`, `CS_HOLD_TIME`, `ECC_CS_HOLD_TIME`,
-/// `ECC_SKIP_PAGE_CORNER`, `ECC_16TO18_BYTE_EN`, `SPLIT_TRANS_EN`,
-/// `CS_HOLD_DELAY`.
+impl Ctrl1 {
+    /// The fields' names in the register model.
+    pub const FIELDS: [&str; 9] = [
+        "SPI_MEM_CLK_MODE",
+        "SPI_AR_SIZE0_1_SUPPORT_EN",
+        "SPI_AW_SIZE0_1_SUPPORT_EN",
+        "SPI_MEM_RRESP_ECC_ERR_EN",
+        "SPI_MEM_AR_SPLICE_EN",
+        "SPI_MEM_AW_SPLICE_EN",
+        "SPI_MEM_RAM0_EN",
+        "SPI_MEM_DUAL_RAM_EN",
+        "SPI_MEM_FAST_WRITE_EN",
+    ];
+}
+
+/// SPI0's `CTRL2` lanes, each the field's image (`bits()`), in the order of
+/// [`Ctrl2::FIELDS`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Ctrl2(pub [u32; 7]);
 
-/// SPI0's `TIMING_CALI` lanes in this order: `TIMING_CLK_ENA`,
-/// `TIMING_CALI`, `EXTRA_DUMMY_CYCLELEN`, `DLL_TIMING_CALI`.
+impl Ctrl2 {
+    /// The fields' names in the register model.
+    pub const FIELDS: [&str; 7] = [
+        "SPI_MEM_CS_SETUP_TIME",
+        "SPI_MEM_CS_HOLD_TIME",
+        "SPI_MEM_ECC_CS_HOLD_TIME",
+        "SPI_MEM_ECC_SKIP_PAGE_CORNER",
+        "SPI_MEM_ECC_16TO18_BYTE_EN",
+        "SPI_MEM_SPLIT_TRANS_EN",
+        "SPI_MEM_CS_HOLD_DELAY",
+    ];
+}
+
+/// SPI0's `TIMING_CALI` lanes, in the order of [`TimingCali::FIELDS`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct TimingCali(pub [u32; 4]);
+
+impl TimingCali {
+    /// The fields' names in the register model.
+    pub const FIELDS: [&str; 4] = [
+        "SPI_MEM_TIMING_CLK_ENA",
+        "SPI_MEM_TIMING_CALI",
+        "SPI_MEM_EXTRA_DUMMY_CYCLELEN",
+        "SPI_MEM_DLL_TIMING_CALI",
+    ];
+}
 
 /// `FLASH_CTRL0`'s two resets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

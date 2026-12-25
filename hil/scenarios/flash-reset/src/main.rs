@@ -4,8 +4,9 @@
 //! flash driver's take after it, over the probe
 //! `esp32s31-flash-reset`. Three cases, each ending with the board's reset.
 //! `flash-reset`, in its order: the words, the flash MMU and one word of
-//! the flash's window before; the pulse; the words, the MMU and a word of
-//! a line not read before, after. `take-after-reset`: a word of a flash
+//! the flash's window before; the pulse; the words, each of which is the
+//! reset that the facts tell, and the MMU after; a word of a line not read
+//! before, whose load ends the boot by an access fault. `take-after-reset`: a word of a flash
 //! page read through one MMU entry; the pulse; the driver's take; the same
 //! word read through another entry of that page. `load-with-the-bus-shut`
 //! (Q3): a flash page read by loads while core 0's instruction fetch is
@@ -21,13 +22,17 @@ use std::time::Duration;
 use oer_board_host_link::CallError;
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_services_flash_reset::{
-    Bus, Controller, FlashRead, Found, MMU_CHUNK, MmuEntries, Opening, PageRead, Pulse, Pulsed,
-    Read, ReadFlash, ReadMmu, ReadPage, ReadRecord, ReadShut, ReadShutRecord, ReadWords,
-    RecordRead, Request, ShutRead, ShutRecord, ShutRecordRead, ShutStep, Start, Take, Taken, Words,
-    WordsRead,
+    Bus, Controller, Ctrl1, Ctrl2, FlashRead, Found, MMU_CHUNK, MmuEntries, Opening, PageRead,
+    Pulse, Pulsed, Read, ReadFlash, ReadMmu, ReadPage, ReadRecord, ReadShut, ReadShutRecord,
+    ReadWords, RecordRead, Request, ShutRead, ShutRecord, ShutRecordRead, ShutStep, Start, Take,
+    Taken, TimingCali, Words, WordsRead,
     words::{CACHE_SIDE, COMMAND_PORT, WordName},
 };
 use oer_protocols_host_link_wire::{Service as _, Whole};
+
+mod facts;
+
+use facts::{Compared, Facts};
 
 const SCENARIO: Scenario = Scenario::new("flash-reset", "esp32s31-flash-reset", &[Request::KEYS]);
 
@@ -234,7 +239,7 @@ fn read_record(
     step: Step,
     controller: Controller,
     names: &[WordName],
-) -> Result<serde_json::Value, Failure> {
+) -> Result<Vec<u32>, Failure> {
     let mut values = Vec::with_capacity(names.len());
     while values.len() < names.len() {
         let first =
@@ -251,15 +256,57 @@ fn read_record(
             }
         }
     }
-    Ok(named(names, &values))
+    values.truncate(names.len());
+    Ok(values)
 }
 
-/// Both controllers' records at `step`.
-fn read_records(cx: &mut Cx<'_>, step: Step) -> Result<serde_json::Value, Failure> {
-    Ok(serde_json::json!({
-        "spi0": read_record(cx, step, Controller::CacheSide, CACHE_SIDE)?,
-        "spi1": read_record(cx, step, Controller::CommandPort, COMMAND_PORT)?,
-    }))
+/// Both controllers' recorded words.
+struct Records {
+    cache_side: Vec<u32>,
+    command_port: Vec<u32>,
+}
+
+impl Records {
+    fn read(cx: &mut Cx<'_>, step: Step) -> Result<Self, Failure> {
+        Ok(Self {
+            cache_side: read_record(cx, step, Controller::CacheSide, CACHE_SIDE)?,
+            command_port: read_record(cx, step, Controller::CommandPort, COMMAND_PORT)?,
+        })
+    }
+
+    fn measured(&self) -> serde_json::Value {
+        serde_json::json!({
+            "spi0": named(CACHE_SIDE, &self.cache_side),
+            "spi1": named(COMMAND_PORT, &self.command_port),
+        })
+    }
+}
+
+/// Every word of the two controllers read behind the reset, against the reset the facts tell.
+fn compared(facts: &Facts, words: &Words, records: &Records) -> Compared {
+    fn lanes<const N: usize>(names: [&str; N], values: [u32; N]) -> Vec<(&str, u32)> {
+        names.into_iter().zip(values).collect()
+    }
+    let mut compared = Compared::default();
+    compared.words(&facts.cache_side, CACHE_SIDE, &records.cache_side);
+    compared.words(&facts.command_port, COMMAND_PORT, &records.command_port);
+    for (register, lanes) in [
+        (
+            "spi_mem_ctrl1",
+            lanes(Ctrl1::FIELDS, words.cache_side_ctrl1.0),
+        ),
+        (
+            "spi_mem_ctrl2",
+            lanes(Ctrl2::FIELDS, words.cache_side_ctrl2.0),
+        ),
+        (
+            "spi_mem_timing_cali",
+            lanes(TimingCali::FIELDS, words.cache_side_timing.0),
+        ),
+    ] {
+        compared.fields(&facts.cache_side, register, &lanes);
+    }
+    compared
 }
 
 /// The first two valid entries that map one flash page, the later first:
@@ -345,10 +392,11 @@ fn flash(read: FlashRead) -> serde_json::Value {
 }
 
 fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let facts = Facts::read().map_err(Failure::Incomplete)?;
     let before = read_words(cx, Step::WordsBefore)?;
     cx.measure("before.words", words(&before));
-    let record = read_records(cx, Step::RecordBefore)?;
-    cx.measure("before.record", record);
+    let records = Records::read(cx, Step::RecordBefore)?;
+    cx.measure("before.record", records.measured());
     let entries = read_mmu(cx, Step::MmuBefore)?;
     cx.measure("before.mmu", mmu(&entries));
     let Some(&(entry, _)) = valid_entries(&entries).0.first() else {
@@ -365,6 +413,14 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
         },
     )?;
     cx.measure("before.flash", flash(read));
+    let page = match read {
+        FlashRead::Read { address, .. } => address,
+        FlashRead::OutOfWindow => {
+            return Err(Failure::Fail(
+                "the entry's page is out of the window".into(),
+            ));
+        }
+    };
     match ask(cx, Step::Pulse, Pulse)? {
         Pulsed::Done {
             words: pulsed,
@@ -385,22 +441,67 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     let after = read_words(cx, Step::WordsAfter)?;
     cx.measure("after.words", words(&after));
-    let record = read_records(cx, Step::RecordAfter)?;
-    cx.measure("after.record", record);
+    let records = Records::read(cx, Step::RecordAfter)?;
+    cx.measure("after.record", records.measured());
+    let compared = compared(&facts, &after, &records);
+    cx.measure(
+        "after.facts",
+        serde_json::json!({
+            "equal": compared.equal,
+            "untold": compared.untold,
+            "differ": compared.differ,
+        }),
+    );
     let entries = read_mmu(cx, Step::MmuAfter)?;
     cx.measure("after.mmu", mmu(&entries));
-    let read = ask(
-        cx,
-        Step::FlashAfter,
-        ReadFlash {
-            entry,
-            offset: AFTER_OFFSET,
-        },
-    )?;
-    cx.measure("after.flash", flash(read));
-    cx.measure("verdict", serde_json::json!("answered"));
-    cx.reset()?;
-    Ok(())
+    faults(cx, entry, page.saturating_add(AFTER_OFFSET))?;
+    if compared.differ.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(format!(
+            "behind the reset: {}",
+            compared.differ.join("; ")
+        )))
+    }
+}
+
+/// Read the flash at `address`, a word of `entry`'s page, behind the reset and without the
+/// set-up: the board ends by the load's access fault there and starts again. Every other end
+/// fails.
+///
+/// SOURCE: HW_S31_FLASH_RESET_WORDS_20261221.
+fn faults(cx: &mut Cx<'_>, entry: u16, address: u32) -> Result<(), Failure> {
+    // What an earlier boot told of its own end is not this one's.
+    let heard = cx.heard()?.len();
+    let request = ReadFlash {
+        entry,
+        offset: AFTER_OFFSET,
+    };
+    let (verdict, ended) = match cx.device("dut")?.request(request, ANSWER) {
+        Ok(read) => {
+            cx.measure("after.flash", flash(read));
+            cx.reset()?;
+            (
+                "answered-behind-the-reset",
+                Err("the flash is read behind its controllers' reset".to_owned()),
+            )
+        }
+        Err(CallError::Rebooted { .. }) => {
+            cx.follow_restart()?;
+            match facts::ended_by_the_load(cx.heard()?.get(heard..).unwrap_or_default(), address) {
+                Ok(()) => ("faulted-at-the-load", Ok(())),
+                Err(reason) => (Step::FlashAfter.restarted(), Err(reason)),
+            }
+        }
+        Err(error) => {
+            let Some(verdict) = missing(Step::FlashAfter, &error) else {
+                return Err(Failure::Incomplete(format!("the flash: {error}")));
+            };
+            (verdict, Err(error.to_string()))
+        }
+    };
+    cx.measure("verdict", serde_json::json!(verdict));
+    ended.map_err(|reason| Failure::Fail(format!("{verdict}: {reason}")))
 }
 
 /// The word a flash read answered, or the case's failure.

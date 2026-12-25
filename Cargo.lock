@@ -2269,8 +2269,12 @@ name = "oer-hil-scenarios-flash-reset"
 version = "0.1.0"
 dependencies = [
  "oer-board-host-link",
+ "oer-build-registers-model",
+ "oer-build-registers-shape",
+ "oer-build-repository-checkout",
  "oer-hil-host-harness",
  "oer-hil-services-flash-reset",
+ "oer-os-files",
  "oer-protocols-host-link-wire",
  "serde_json",
 ]

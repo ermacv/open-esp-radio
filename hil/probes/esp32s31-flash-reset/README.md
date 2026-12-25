@@ -34,7 +34,8 @@ request that does. The stretch is 101 instructions (the image's
 stretch report), two writes and nineteen reads over the peripheral bus,
 with nothing reached outside SRAM (its hot-reach report); its measured
 cycles are in the answer. A read through the
-window after the reset may not come back: the scenario names it.
+window after the reset, without the take, ends the boot by a load's access fault: the scenario
+expects it.
 
 The take is one `#[hot(1)]` function too. The driver is made of the
 controllers' parts and keeps them, since a block gives no part back: from

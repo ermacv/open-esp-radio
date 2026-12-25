@@ -9,16 +9,23 @@ driver's take after it. The case `flash-reset`, in this order:
    the first valid entry's page, before the reset;
 2. the pulse, which answers the words read inside its masked stretch and
    the stretch's cycles;
-3. the words, the records, the MMU and a word of the same page at `0x8000`, a line the
-   read before did not bring into the cache, after it;
-4. the board's reset.
+3. the words, the records and the MMU after it;
+4. a word of the same page at `0x8000`, a line the read before did not bring into the
+   cache: its load ends the boot, and the host follows the restart.
 
-Every answer waits at most 5 s. An answer that does not come ends the case
+It passes if both hold:
+
+- every recorded word, and every field of the words kept by their fields, reads the reset
+  that the register model of the checkout tells, in the bits it tells. A word without a
+  reset there is listed (`after.facts`, `untold`) and decides nothing;
+- the boot ends with a load's access fault at the address read, told by the next boot
+  (`faulted-at-the-load`, `HW_S31_FLASH_RESET_WORDS_20261221`). An answer
+  (`answered-behind-the-reset`), a stall and any other end fail.
+
+Every answer waits at most 5 s. One that does not come ends the case
 with the verdict naming its step (`stalled-after-the-reset`,
-`stalled-reading-the-flash`, …), and a board that started again with
-`restarted-…`; `answered` is the verdict when every answer came. The
-measurements are the record: the case decides nothing of what the reset
-clears.
+`stalled-reading-the-flash`, …), and a board that started again elsewhere, or by another
+end, with `restarted-…`. The words before the reset and the MMU are measurements.
 
 The case `take-after-reset`, in this order:
 
