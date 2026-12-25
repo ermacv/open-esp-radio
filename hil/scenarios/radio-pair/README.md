@@ -65,6 +65,7 @@ sender's port aggregates at most eight, 64 where it is built with
 | `stream-short` | 160 MSDUs of one octet at 20 MHz: MCS 7 short guard for a recipient without a minimum spacing; MCS 0 long guard and MCS 7 short guard for one of 16 µs | 8 |
 | `stream-txop` | 64 full frames at MCS 3: best effort; video, whose TXOP of 3 008 µs holds six of them; voice, whose 1 504 µs hold two | 8; 6; 2 |
 | `stream-wrap` | 160 frames of 100 octets from sequence number 4 000 | 8 |
+| `stream-entries` | the stream of `stream-wrap` under an agreement in each of the eight entries of a station's bank, that one alone; then in best effort, video and voice with all eight entries live, one a TID, laid two ways: the seven beside the stream's stay as they were opened | 8 |
 | `stream-copy` | 200 full frames at MCS 7, open and under CCMP-128; the cycles of the plane's intake and publication are records | 8 |
 | `stream-short-ht40` | `stream-short` at 40 MHz, MCS 7: short guard without a minimum, long and short guard for 16 µs. Both boards are built for it: `--features receiver=buffers-1664 --features receiver=ht40 --features sender=ht40` | 8 |
 | `stream-behind` | 16 frames of 100 octets, HT and HE at MCS 0, under an agreement opened 1 000 numbers ahead of them, then under one opened at their first: behind the window no BlockAck names a frame and nothing acknowledges one | 8 |

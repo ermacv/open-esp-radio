@@ -1424,15 +1424,20 @@ pub enum StreamEnded {
     Refused(Refusal),
 }
 
-/// The receiver's Block Ack agreement with the sender, in its MAC's
-/// recipient entry zero.
+/// The receiver's Block Ack agreement with the sender, in a recipient entry of its MAC: one
+/// of the eight of a station's bank.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Agreement {
     /// Program the entry: the sender's frames of `tid` from `start`, a
     /// window of `window`.
-    Open { tid: u8, start: u16, window: u8 },
+    Open {
+        entry: u8,
+        tid: u8,
+        start: u16,
+        window: u8,
+    },
     /// Read the entry, then remove it.
-    Close,
+    Close { entry: u8 },
 }
 
 /// The receiver's recipient entry as its MAC holds it: after the

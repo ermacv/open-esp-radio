@@ -49,7 +49,10 @@ const STATION_PAIRWISE: [MacKeyEntryIndex; 1] = entries!(4);
 const CLIENTS: [MacKeyEntryIndex; 15] = entries!(8);
 
 /// The receive agreements one of the MAC's two banks holds. A radio of both interfaces has a
-/// bank for each.
+/// bank for each. A station has all eight of the ordinary one, where the vendor gives it four.
+///
+/// SOURCE(esp32s31): each of the eight serves a station, alone and beside the seven others
+/// (`HW_WIFIMAC_RX_AGREEMENTS_IN_EIGHT_ENTRIES_20261225`).
 pub(crate) const BANK: usize =
     oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_control::COUNT;
 
