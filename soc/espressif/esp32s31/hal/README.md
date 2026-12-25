@@ -309,7 +309,8 @@ owner's word today and no sleep runs with the radio up.
 
 The temperature sensor is a device beside the radio's partitions
 (`TemperatureDevice`, handed out by the radio's split in
-`ProtocolPartitions::sensor` and given back by its reunion): its own blocks,
+`ProtocolPartitions::sensor` and given back by its reunion; the bootstrap has it from
+`Root::into_bootstrap`): its own blocks,
 `LP_PERI_CLKRST.TSENS_CTRL` and `LP_TSENS`. It stands on another device, the
 analog side (`SarSide`, `ProtocolPartitions::sar`): the SAR's analog-I2C power and
 reset word `PMU.ANA_PERI_PWR_CTRL`, which a power-on borrows.
