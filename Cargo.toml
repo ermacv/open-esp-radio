@@ -2,6 +2,7 @@
 members = [
     "oer",
     "examples/formatted-text",
+    "examples/log",
     "soc/espressif/esp32s31/interrupt-table",
     "soc/espressif/esp32s31/drivers/aes",
     "soc/espressif/esp32s31/drivers/ecc",

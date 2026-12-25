@@ -1791,6 +1791,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-examples-log"
+version = "0.1.0"
+dependencies = [
+ "oer",
+ "oer-portable-memory-placement",
+]
+
+[[package]]
 name = "oer-hil-agent"
 version = "0.1.0"
 dependencies = [
