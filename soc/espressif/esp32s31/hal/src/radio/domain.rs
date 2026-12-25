@@ -191,20 +191,16 @@ impl<P: RadioPlacement> RadioDomain<P> {
         );
         // SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS: the Wi-Fi path pulses
         // the baseband and MAC reset pair together.
-        // REDUNDANT: the whole pulse. ESP-IDF's start has none of the pair: it
-        // resets the baseband at its clock's first hold and the MAC by itself
-        // (ESP-IDF 4d80c1b2 `esp32s31/modem_clock_impl.c:70`,
-        // `modem_clock.c:97`), and ours does both behind this one
-        // (`enable_wifi_baseband`, `WifiOn::first_reset`). 450 starts with RF
-        // closed went without it, by the code: the write went into the modem's
-        // closed register bus. They received as the 450 with RF open, where it
-        // was made (HW_S31_BASEBAND_RESET_AFTER_REGISTRATION_20261218). It
-        // stands before the gates of both open (of the baseband's only
-        // WIFIBB_80X1's is, the PHY's), and the words that the registration
-        // left in the baseband outlive it there. Not known: a pulse with the
-        // baseband's own seven gates open, which behind a registration nothing
-        // would repair. So it moves behind no gate, and stays until its removal
-        // is decided.
+        // REDUNDANT: the whole pulse, made with the gates of both closed (of the
+        // baseband's only WIFIBB_80X1's is open, the PHY's). Each is reset again
+        // before its first use: the baseband at its clock's first hold
+        // (`enable_wifi_baseband`), the MAC with its clocks on
+        // (`WifiOn::first_reset`). Through this pulse and the second the
+        // baseband's words keep their values, and 450 of 450 restarts with RF
+        // open received as those with a wake
+        // (HW_S31_BASEBAND_RESET_AFTER_REGISTRATION_20261218). Not known:
+        // whether a pulse under a closed gate does anything, and a start
+        // without this one, which no run made; it stays until a stand run.
         registers.radio_phy.pulse_wifi_baseband_and_mac_reset();
     }
 
