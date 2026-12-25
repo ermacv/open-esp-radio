@@ -73,6 +73,7 @@ oer-build-chip-render = { path = "../../../build/chip/render" }
 workspace = true
 
 [package.metadata.open-radio]
+isr-stack = { boot = 12288 }
 # The console speaks the HIL protocol: the verdict is `cargo hil run radio-pair`'s.
 console = "hil"
 # The receive keeper's entry (`#[hot(1)]`) runs from SRAM.
