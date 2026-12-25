@@ -632,7 +632,9 @@ impl<'id> Sender<'_, 'id> {
             first: start,
         };
         laying.plane.link(queue.peer(), made, ());
-        laying.plane.agreement(queue, window);
+        if let Some(window) = window {
+            laying.plane.agreement(queue, window);
+        }
         // Whether the disturbed stream's withdrawal is still to come.
         let mut disturb = request.disturb;
         loop {

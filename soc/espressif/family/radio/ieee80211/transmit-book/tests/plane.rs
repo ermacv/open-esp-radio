@@ -746,10 +746,7 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
             plane.link(OF_PEER.peer(), link, ());
             plane.agreement(
                 OF_PEER,
-                Some(TxWindow::new(
-                    SequenceNumber::ZERO,
-                    BlockAckWindow::constant::<8>(),
-                )),
+                TxWindow::new(SequenceNumber::ZERO, BlockAckWindow::constant::<8>()),
             );
             body(Bench {
                 plane,
