@@ -16,7 +16,7 @@ pub use oer_soc_espressif_esp32s31_composition::{
     start::{Chip, Controller, First, Hart0, Nothing, StartFault, Time, Timer},
 };
 /// The interrupt table and its tokens.
-pub use oer_soc_espressif_esp32s31_entry::{InterruptTable, Interrupts};
+pub use oer_soc_espressif_esp32s31_interrupt_table::{InterruptTable, Interrupts};
 /// One of the futures the executor runs, and the place of its tasks' deadlines.
 pub use oer_soc_espressif_family_platform_executor::{Root, Waits};
 
@@ -24,7 +24,7 @@ pub use oer_soc_espressif_family_platform_executor::{Root, Waits};
 #[cfg(feature = "console")]
 pub mod console {
     pub use oer_soc_espressif_esp32s31_composition::console::{Console, Pads};
-    pub use oer_soc_espressif_esp32s31_entry::console::open;
+    pub use oer_soc_espressif_esp32s31_interrupt_table::console::open;
 }
 
 /// Hart 1, which the image's start brings up ([`Chip::adopt_both`]) and the program lends
@@ -36,7 +36,7 @@ pub mod secondary {
         secondary::{Hart1, Hart1Running, OnHart1, Timer},
     };
     /// The alarm of the hart's executor, which the start lends a run ([`Hart1::alarm`]).
-    pub use oer_soc_espressif_esp32s31_entry::HartAlarm1;
+    pub use oer_soc_espressif_esp32s31_interrupt_table::HartAlarm1;
     /// A place in the SRAM: where the words by which two harts hand something over lie.
     pub use oer_soc_espressif_family_platform_runtime::placed_static;
 }
@@ -51,4 +51,4 @@ pub mod aes {
 
 /// The clock of what a network counts.
 #[cfg(feature = "network")]
-pub use oer_soc_espressif_esp32s31_entry::Cycles;
+pub use oer_soc_espressif_esp32s31_interrupt_table::Cycles;
