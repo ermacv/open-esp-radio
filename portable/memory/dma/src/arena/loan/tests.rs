@@ -59,6 +59,20 @@ fn a_loan_gives_its_own_bytes_and_comes_home_whole_by_its_drop() {
     assert_eq!(second.advance(20), Ok(()));
     assert!(second.bytes().is_empty());
 
+    // Exchanged for a buffer held whole, and back: each holder has the other's bytes as they lie, the
+    // loan all of them above the floor.
+    let mut whole = arena.whole(last);
+    assert_eq!(second.begins(), 24);
+    second.exchange(&mut whole);
+    assert_eq!((second.begins(), second.bytes()), (0, &[3; 24][..]));
+    assert_eq!(whole.bytes()[..5], [2, 2, 2, 2, 9]);
+    whole.bytes_mut()[0] = 7;
+    assert_eq!(second.bytes(), [3; 24], "no octet of the other");
+    whole.bytes_mut()[0] = 2;
+    second.exchange(&mut whole);
+    assert_eq!(whole.bytes(), [3; 24]);
+    assert_eq!(second.bytes()[..5], [2, 2, 2, 2, 9]);
+
     // What its holder keeps of a buffer goes on loan, and no more.
     let mut kept = first;
     assert_eq!(kept.held.handle.keep(25), Err(Beyond));
@@ -71,10 +85,7 @@ fn a_loan_gives_its_own_bytes_and_comes_home_whole_by_its_drop() {
     assert_eq!((SET.resting(), TOLD.load(Ordering::Relaxed)), (0, 0));
     std::thread::spawn(move || drop(second)).join().unwrap();
     assert_eq!((SET.resting(), TOLD.load(Ordering::Relaxed)), (1, 1));
-    assert_eq!(
-        (first.bytes(), arena.bytes(&last)),
-        (&[1; 5][..], &[3; 24][..])
-    );
+    assert_eq!((first.bytes(), whole.bytes()), (&[1; 5][..], &[3; 24][..]));
     // The whole buffer is back, with what its last holder left.
     let home = SET.pick().unwrap();
     assert_eq!(arena.bytes(&home)[..5], [2, 2, 2, 2, 9]);

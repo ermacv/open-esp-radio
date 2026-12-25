@@ -64,6 +64,12 @@ oer_protocols_hil_protocol::messages! {
     topic Left = "port/left";
     endpoint Send = "port/send" => Sent;
     topic Sent = "port/sent";
+    endpoint SetRate = "port/set-rate" => RateSet;
+    topic RateSet = "port/rate-set";
+    endpoint Relay = "port/relay" => Relays;
+    topic Relays = "port/relays";
+    endpoint EndRelay = "port/end-relay" => Relayed;
+    topic Relayed = "port/relayed";
     endpoint Take = "port/take" => Taken;
     topic Taken = "port/taken";
     endpoint Stop = "port/stop" => Stopped;
@@ -271,6 +277,19 @@ pub enum Key {
     Fourth,
 }
 
+/// How the frames of a [`Send`] follow each other.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Pace {
+    /// As soon as the port takes the next.
+    #[default]
+    AtOnce,
+    /// The next is there so many microseconds behind the last.
+    Every {
+        /// The microseconds.
+        micros: u16,
+    },
+}
+
 /// Send `frames` frames to peer `to`, numbered from `first`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Send {
@@ -280,6 +299,8 @@ pub struct Send {
     pub first: u16,
     /// How many, [`MOST_FRAMES`] at the most.
     pub frames: u16,
+    /// How they follow each other.
+    pub pace: Pace,
 }
 
 /// How the chains of one [`Send`] settled, a frame each.
@@ -310,6 +331,80 @@ pub enum Sent {
     Refused(Refusal),
 }
 
+/// The rate of a board's data frames.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Rate {
+    /// OFDM at 24 Mb/s: each boot's.
+    #[default]
+    Ofdm24M,
+    /// HT at MCS 7, 20 MHz, the long guard interval.
+    HtMcs7,
+}
+
+/// Send the data frames from now on at `rate`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct SetRate {
+    /// The rate.
+    pub rate: Rate,
+}
+
+/// What became of a [`SetRate`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum RateSet {
+    /// It is the rate.
+    Set,
+    /// It is not.
+    Refused(Refusal),
+}
+
+/// Forward the frames of peer zero to peer one and those of peer one to peer zero, each out of the
+/// buffer it came in, with a new Ethernet header: this board's access point as its source. Until
+/// [`EndRelay`] they are the counts' of [`Relayed`] alone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Relay {}
+
+/// What became of a [`Relay`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Relays {
+    /// It forwards.
+    Relays,
+    /// It does not.
+    Refused(Refusal),
+}
+
+/// Forward no more once what came has gone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct EndRelay {}
+
+/// The frames of one peer that were forwarded to the other.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Forwarded {
+    /// The frames that came.
+    pub came: u16,
+    /// Of them, those that went on out of the buffer they came in.
+    pub exchanged: u16,
+    /// Those whose payload lay elsewhere, copied into a buffer of the transmit side.
+    pub copied: u16,
+    /// Those that found no place to wait in.
+    pub dropped: u16,
+}
+
+/// What came of the forwarding.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Relayed {
+    /// Nothing waits any more.
+    Ended {
+        /// The frames of peer zero, and those of peer one.
+        of: [Forwarded; 2],
+        /// The chains of both ways, a frame each.
+        settled: Settled,
+    },
+    /// Some waited still at the bound.
+    Hung,
+    /// It was not asked for, or the radio is down.
+    Refused(Refusal),
+}
+
 /// Take the counts of what was received, which begin anew.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Take {}
@@ -323,6 +418,8 @@ pub struct FromPeer {
     pub mismatched: u16,
     /// The number of the last whole frame.
     pub last: Option<u16>,
+    /// The whole frames whose number is not above the last one's.
+    pub behind: u16,
 }
 
 /// The beacons of one network, by their Timestamps.
@@ -452,6 +549,9 @@ oer_protocols_hil_agent::service! {
         Renew(Renew) => command renew,
         Leave(Leave) => command leave,
         Send(Send) => command send,
+        SetRate(SetRate) => command set_rate,
+        Relay(Relay) => command relay,
+        EndRelay(EndRelay) => command end_relay,
         Take(Take) => command take,
         Stop(Stop) => command stop,
     }

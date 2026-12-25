@@ -27,7 +27,7 @@
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee802_wire::ethernet::HEADER_LEN as ETHERNET_HEADER_LEN;
-use oer_protocols_ieee80211_contracts_lower_mac::FrameRoom;
+use oer_protocols_ieee80211_contracts_lower_mac::{Elsewhere, Exchange, FrameRoom, UnitOffset};
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
 use crate::engine::{CopyPermit, EthernetSpan, LendPermit, Peer, Room};
@@ -213,6 +213,32 @@ impl<B: FrameRoom, const PEERS: usize, const MSDU: usize> Grant<B, PEERS, MSDU> 
         octets.into_slice()
     }
 
+    /// Send the frame `span` of the received `unit` out of the buffer it came in: the grant has that
+    /// buffer from now on, the frame where [`Self::frame`] begins, and `unit` the grant's own. The
+    /// frame's octets behind its Ethernet header; its addresses are the network's to rewrite.
+    ///
+    /// # Errors
+    ///
+    /// [`Elsewhere`]: its payload does not lie where the peer's front ends, or is longer than a frame
+    /// here. Nothing changed, and the network copies it.
+    pub fn forward<H>(
+        &mut self,
+        unit: &mut H,
+        span: EthernetSpan,
+    ) -> Result<Length<MSDU>, Elsewhere>
+    where
+        B: Exchange<H>,
+    {
+        let payload = usize::from(span.length)
+            .checked_sub(ETHERNET_HEADER_LEN)
+            .and_then(|octets| Length::new(octets).ok())
+            .ok_or(Elsewhere)?;
+        let begins = UnitOffset::new(usize::from(span.offset).saturating_add(ETHERNET_HEADER_LEN))
+            .map_err(|_| Elsewhere)?;
+        self.buffer.exchange(unit, begins)?;
+        Ok(payload)
+    }
+
     /// The frame was written, with `payload` octets behind its Ethernet header, and
     /// `more` says whether another work waits.
     pub fn written(self, payload: Length<MSDU>, more: More) -> Answer<B, PEERS, MSDU> {
@@ -302,6 +328,44 @@ mod tests {
         assert_eq!(octets[..20], [0; 20]);
         assert_eq!(octets[20..64], [1; 44]);
         assert_eq!(octets[64..], [0; 16]);
+    }
+
+    /// A unit whose payload lies at the 36th octet of its buffer, which is the buffer's name.
+    struct Unit(u8);
+
+    impl Exchange<Unit> for Buffer {
+        fn exchange(&mut self, held: &mut Unit, payload: UnitOffset) -> Result<(), Elsewhere> {
+            if payload.get() != 36 {
+                return Err(Elsewhere);
+            }
+            self.0[0] = core::mem::replace(&mut held.0, self.0[0]);
+            Ok(())
+        }
+    }
+
+    /// The payload is named by where it begins and how long it is, without its Ethernet header; a
+    /// frame that the grant has no room for, or that is none, asks for no exchange.
+    #[test]
+    fn a_received_frame_is_forwarded_by_its_payload() {
+        let buffer = || Buffer([1; 80]);
+        let mut grant =
+            Grant::<_, 1, 30>::new(crate::engine::ACCESS_POINT, Priorities::EMPTY, buffer());
+        let mut unit = Unit(2);
+        for (offset, length) in [(22, 45), (22, 13), (21, 44), (u16::MAX, 44)] {
+            let span = EthernetSpan { offset, length };
+            assert_eq!(grant.forward(&mut unit, span), Err(Elsewhere), "{span:?}");
+            assert_eq!(
+                (unit.0, grant.buffer.0[0]),
+                (2, 1),
+                "nothing changed: {span:?}"
+            );
+        }
+        let span = EthernetSpan {
+            offset: 22,
+            length: 44,
+        };
+        let payload = grant.forward(&mut unit, span).expect("it lies there");
+        assert_eq!((payload.get(), unit.0, grant.buffer.0[0]), (30, 1, 2));
     }
 
     #[test]

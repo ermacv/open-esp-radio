@@ -565,6 +565,9 @@ once.
 - **A bit** is set by a raise and by an answer that says more waits, and cleared by the
   first grant for it or by its link's end. "No more" clears none: a work raised just
   after it was said would be lost.
+- **A received frame may go on out of its buffer** (`Grant::forward`): the grant takes the lent
+  unit's buffer and the unit has the grant's, where the port's room can (`Exchange`) and the payload
+  lies behind fronts of one length. Where it does not, nothing changes and the network copies.
 - **A grant names a set of priorities**: those asked for that go to one queue now.
   Admission control lowers one to another, and a peer without QoS has one queue for all.
   The mapping is read at each grant.

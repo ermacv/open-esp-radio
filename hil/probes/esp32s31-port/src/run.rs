@@ -6,7 +6,8 @@ use core::{future::poll_fn, mem::MaybeUninit, pin::pin, task::Poll};
 
 use oer_hil_services_wifi_port::{
     self as service, BroughtUp, BssStarted, Command, GroupHeard, GroupSent, Join, Joined, Leave,
-    Left, Probed, Received, Refusal, Renew, Renewed, Sent, Settled, Stopped, Taken,
+    Left, Pace, Probed, RateSet, Received, Refusal, Relayed, Relays, Renew, Renewed, Sent, Settled,
+    Stopped, Taken,
 };
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_memory_placement::{Ground, Occupied};
@@ -17,11 +18,13 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Install, PhyRate, PortPools, PortRates as _, StopFrom, Stopped as RadioStopped, TransmitGate,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    EmptyKeyRoom, FrameEnd, Rest as Owed, RxRefusals,
+    EmptyKeyRoom, FrameEnd, Peer, Rest as Owed, RxRefusals,
 };
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_runtime::data::{self, Came};
-use oer_protocols_ieee80211_wire::phy::LegacyRate;
+use oer_protocols_ieee80211_wire::phy::{
+    HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth,
+};
 use oer_protocols_radio_contracts_installation::Mint;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     HalRing, KeeperOutcome, MacSeen, Masked,
@@ -40,7 +43,7 @@ use oer_soc_espressif_esp32s31_hal::{
     },
 };
 
-use crate::ends::{Ends, PRIORITY};
+use crate::ends::{Ends, Net, PRIORITY};
 use crate::image::{Answer, RadioNotify, ends};
 use crate::memory::{
     Air, ENGINE_OCTETS, LONG_OCTETS, Memory, PLACE, ProbePort, RING, Rest, RxParts, TxParts, Words,
@@ -50,6 +53,11 @@ use crate::role::{self, Engine, Layout, On};
 
 /// The bound of one [`service::Send`], far above the time of its frames.
 const BOUND: Duration = Duration::from_secs(5);
+/// [`service::Rate::HtMcs7`].
+const HT: Option<HtRate> = match HtMcs::new(7) {
+    Some(mcs) => HtRate::new(mcs, PpduBandwidth::Mhz20, HtGuardInterval::Normal),
+    None => None,
+};
 /// The time that a Probe Request leaves to its answer, above the answer's own.
 const BETWEEN_PROBES: Duration = Duration::from_millis(10);
 
@@ -175,8 +183,10 @@ async fn engine_over<'e, 'id>(
     ),
     waits: &TaskTimer,
 ) -> ! {
-    let Some(rate) = port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)) else {
-        // The channel carries the rate.
+    let ofdm = port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M));
+    let ht = HT.and_then(|rate| port.rate(PhyRate::Ht(rate)));
+    let (Some(ofdm), Some(ht)) = (ofdm, ht) else {
+        // The channel carries both.
         failed(&mut around.work).await
     };
     let Some(mut engine) = role::place(ground.lay(), &around.identity, data, gate) else {
@@ -186,7 +196,7 @@ async fn engine_over<'e, 'id>(
     let mut radio = Radio {
         port,
         engine: &mut engine,
-        ends: Ends::new(around.identity, rate, key_room, words),
+        ends: Ends::new(around.identity, [ofdm, ht], key_room, words),
         identity: around.identity,
         owed: Owed::Event,
         refusals: RxRefusals::default(),
@@ -317,6 +327,15 @@ async fn live<'r, 'e, 'id>(
                     Command::Probe(asked) => Answer::Probed(radio.probes(asked, &timer).await),
                     Command::Leave(leave) => Answer::Left(radio.leave(leave, &timer).await),
                     Command::Send(asked) => Answer::Sent(radio.send(&asked, &timer).await),
+                    Command::SetRate(asked) => {
+                        radio.ends.rates.at = asked.rate;
+                        Answer::RateSet(RateSet::Set)
+                    }
+                    Command::Relay(_) => Answer::Relays(match radio.relay() {
+                        Ok(()) => Relays::Relays,
+                        Err(refusal) => Relays::Refused(refusal),
+                    }),
+                    Command::EndRelay(_) => Answer::Relayed(radio.end_relay(&timer).await),
                     Command::Take(_) => Answer::Taken(Taken::Taken(radio.taken())),
                 };
                 commands = reply.answer(answer);
@@ -350,6 +369,51 @@ async fn live<'r, 'e, 'id>(
             services: halted.record.entries,
             anomaly: !matches!(halted.outcome, KeeperOutcome::Stopped),
         }));
+    }
+}
+
+/// The frames of a [`service::Send`] that are not offered yet.
+#[derive(Clone, Copy)]
+enum Offers {
+    /// `left` frames, numbered from `number`: the next is offered at `at`.
+    Due { number: u16, left: u16, at: Instant },
+    /// Each is offered.
+    Done,
+}
+
+impl Offers {
+    /// Offer what is due at `now`, and what is left then. One that waits still is not made two: the
+    /// next is offered behind it.
+    fn offer(self, pace: Pace, net: &mut Net, peer: Peer<{ role::PEERS }>, now: Instant) -> Self {
+        let Self::Due { number, left, at } = self else {
+            return self;
+        };
+        if now < at {
+            return self;
+        }
+        match pace {
+            Pace::AtOnce => {
+                net.offer(peer, number, left);
+                Self::Done
+            }
+            Pace::Every { micros } => {
+                let at = now
+                    .checked_add(Duration::from_micros(micros.into()))
+                    .unwrap_or(now);
+                if !net.is_drained(peer) {
+                    return Self::Due { number, left, at };
+                }
+                net.offer(peer, number, 1);
+                match left.saturating_sub(1) {
+                    0 => Self::Done,
+                    left => Self::Due {
+                        number: number.wrapping_add(1),
+                        left,
+                        at,
+                    },
+                }
+            }
+        }
     }
 }
 
@@ -551,6 +615,47 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
     }
 
+    /// Forward the frames of the first two peers to each other.
+    fn relay(&mut self) -> Result<(), Refusal> {
+        for at in 0..2 {
+            let peer = role::numbered(at)?;
+            self.ends.net.address(peer).ok_or(Refusal::NotLinked)?;
+        }
+        self.ends.rates.settled = Settled::default();
+        self.ends.losses.0 = 0;
+        self.ends.net.relay();
+        Ok(())
+    }
+
+    /// Wait until what came was forwarded and settled.
+    async fn end_relay(&mut self, timer: &RadioTimer<'_>) -> Relayed {
+        if !self.ends.net.relays() {
+            return Relayed::Refused(Refusal::NotLinked);
+        }
+        let Some(until) = timer.now().checked_add(BOUND) else {
+            return Relayed::Refused(Refusal::StepFailed);
+        };
+        loop {
+            let idle = (0..2).filter_map(|at| role::numbered(at).ok()).all(|peer| {
+                let now = self.port.queue(QueueId::new(peer, PRIORITY).list());
+                now.laid.get() == 0 && now.lent.get() == 0
+            });
+            if idle && let Some(of) = self.ends.net.relayed() {
+                return Relayed::Ended {
+                    of,
+                    settled: Settled {
+                        lost: self.ends.losses.0,
+                        ..self.ends.rates.settled
+                    },
+                };
+            }
+            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+                self.ends.net.withdraw();
+                return Relayed::Hung;
+            }
+        }
+    }
+
     /// End a peer's link while a chain of the frames asked for is on the air, and the receive rule
     /// with the last of them. The peer's key leaves once that chain has ended.
     async fn leave(&mut self, leave: Leave, timer: &RadioTimer<'_>) -> Left {
@@ -558,6 +663,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             to: leave.at,
             first: leave.first,
             frames: leave.frames,
+            pace: Pace::AtOnce,
         };
         // Behind the pass in which a chain settled the next one is out.
         let settled = match self.settling(&asked, leave.frames / 2, timer).await {
@@ -603,9 +709,18 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
         self.ends.rates.settled = Settled::default();
         self.ends.losses.0 = 0;
-        self.ends.net.offer(peer, asked.first, asked.frames);
+        let mut offers = Offers::Due {
+            number: asked.first,
+            left: asked.frames,
+            at: timer.now(),
+        };
         loop {
-            let passed = self.pass(timer, timer.wait_until(until)).await;
+            offers = offers.offer(asked.pace, &mut self.ends.net, peer, timer.now());
+            let next = match offers {
+                Offers::Due { at, .. } => at.min(until),
+                Offers::Done => until,
+            };
+            let passed = self.pass(timer, timer.wait_until(next)).await;
             let settled = Settled {
                 lost: self.ends.losses.0,
                 ..self.ends.rates.settled
@@ -616,7 +731,9 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             if settled.by_interrupt.saturating_add(settled.otherwise) >= chains {
                 return Ok(Settling::Settled(settled));
             }
-            if let Passed::Command = passed {
+            if let Passed::Command = passed
+                && timer.now() >= until
+            {
                 self.ends.net.withdraw();
                 return Ok(Settling::Hung(settled));
             }
@@ -713,6 +830,9 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::Probe(_) => Answer::Probed(Probed::Refused(refusal)),
         Command::Leave(_) => Answer::Left(Left::Refused(refusal)),
         Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),
+        Command::SetRate(_) => Answer::RateSet(RateSet::Refused(refusal)),
+        Command::Relay(_) => Answer::Relays(Relays::Refused(refusal)),
+        Command::EndRelay(_) => Answer::Relayed(Relayed::Refused(refusal)),
         Command::Take(_) => Answer::Taken(Taken::Refused(refusal)),
         Command::Stop(_) => Answer::Stopped(Stopped::Refused(refusal)),
     }

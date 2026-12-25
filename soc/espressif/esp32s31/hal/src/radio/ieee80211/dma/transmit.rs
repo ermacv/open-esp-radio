@@ -32,7 +32,7 @@ use oer_ip_espressif_wifi_mac_block::{
     TX_CCMP_MIC_BYTES, TX_FCS_BYTES, TX_TAIL_BYTES, TxMic, TxPsdu,
 };
 use oer_portable_memory_dma::{
-    arena::{Arena, Brand, Whole},
+    arena::{Arena, Brand, Keeps, Whole},
     placed::Placed,
 };
 use oer_portable_memory_placement::Occupied;
@@ -162,6 +162,13 @@ impl<B: Brand<Window = DmaWindow>, const PLACE: usize, const BYTES: usize> AsMut
     fn as_mut(&mut self) -> &mut [u8] {
         let mpdu = TX_ENTRY_BYTES..TX_ENTRY_BYTES + BYTES;
         self.0.bytes_mut().get_mut(mpdu).unwrap_or(&mut [])
+    }
+}
+
+impl<B: Brand, const PLACE: usize, const BYTES: usize> Keeps<B, PLACE> for TxRoom<B, PLACE, BYTES> {
+    const FROM: usize = TX_ENTRY_BYTES;
+    fn whole(&mut self) -> &mut Whole<B, PLACE> {
+        &mut self.0
     }
 }
 

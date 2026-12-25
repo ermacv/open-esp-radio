@@ -142,7 +142,7 @@ pub use receive::{
     UnitRef,
 };
 pub use transmit::{
-    ByContender, ChainKey, Delivery, FrameRoom, FrontLength, HardwareIs, Joins, Laying,
-    LayingBlock, NoBuffer, NotLaid, Ppdu, Publish, Published, QueueNow, Seal, Sent, SentOf,
-    Settlement, TxContender, TxPort, TxQueue, TxQueuePlace, TxTypes, Waiting,
+    ByContender, ChainKey, Delivery, Elsewhere, Exchange, FrameRoom, FrontLength, HardwareIs,
+    Joins, Laying, LayingBlock, NoBuffer, NotLaid, Ppdu, Publish, Published, QueueNow, Seal, Sent,
+    SentOf, Settlement, TxContender, TxPort, TxQueue, TxQueuePlace, TxTypes, UnitOffset, Waiting,
 };
