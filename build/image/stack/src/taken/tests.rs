@@ -98,7 +98,6 @@ fn reified(symbol: &str) -> Target {
 /// The sidecar of `taken`'s crate naming `hash`, as the wrapper writes it.
 fn sidecar(hash: Option<&str>, taken: oer_build_image_taken::Taken) -> Vec<u8> {
     serde_json::to_vec(&Sidecar {
-        schema: SIDECAR_SCHEMA,
         crate_hash: hash.map(str::to_owned),
         metadata_hash: "m".into(),
         driver_id: "driver".into(),
@@ -127,7 +126,6 @@ fn linked(name: &str, hash: Option<&str>, source: Source) -> Linked {
 fn link() -> Held {
     let mut held = Held::default();
     let list = List {
-        schema: LIST_SCHEMA,
         driver_id: "driver".into(),
         crates: Vec::from([
             linked(
@@ -303,24 +301,19 @@ fn a_missing_unreadable_or_foreign_sidecar_is_a_missing_unit() {
         symbols(fact_of(&held).missing().map(|unit| &unit.name)),
         ["library"]
     );
-    // Of another driver, and of another schema.
-    for change in [
-        (|sidecar: &mut Sidecar| sidecar.driver_id = "another".into()) as fn(&mut Sidecar),
-        |sidecar: &mut Sidecar| sidecar.schema = 2,
-    ] {
-        let mut held = link();
-        let mut other: Sidecar =
-            serde_json::from_slice(&sidecar(Some("h1"), taken_of("library"))).unwrap();
-        change(&mut other);
-        held.put(
-            "/deps/library-2.taken.json",
-            serde_json::to_vec(&other).unwrap(),
-        );
-        assert_eq!(
-            symbols(fact_of(&held).missing().map(|unit| &unit.name)),
-            ["library"]
-        );
-    }
+    // Of another driver, which alone may write another form.
+    let mut held = link();
+    let mut other: Sidecar =
+        serde_json::from_slice(&sidecar(Some("h1"), taken_of("library"))).unwrap();
+    other.driver_id = "another".into();
+    held.put(
+        "/deps/library-2.taken.json",
+        serde_json::to_vec(&other).unwrap(),
+    );
+    assert_eq!(
+        symbols(fact_of(&held).missing().map(|unit| &unit.name)),
+        ["library"]
+    );
     // The toolchain's archive.
     let mut held = link();
     held.0.remove(Path::new("/sysroot/libcore.rlib"));
@@ -355,18 +348,16 @@ fn a_missing_list_is_the_one_missing_unit() {
 }
 
 #[test]
-fn a_list_of_another_schema_is_the_one_missing_unit_with_why() {
+fn a_list_that_does_not_parse_is_the_one_missing_unit_with_why() {
     let mut held = link();
-    let mut list: List = serde_json::from_slice(&held.0[Path::new(LIST)]).unwrap();
-    list.schema = LIST_SCHEMA + 1;
-    held.put(LIST, serde_json::to_vec(&list).unwrap());
+    held.put(LIST, br#"{"driver_id":"driver"}"#.to_vec());
     let fact = fact_of(&held);
     assert_eq!(fact.units.len(), 1);
     let unit = &fact.units[0];
     assert_eq!(unit.name, "the link's list");
     assert_eq!(unit.file, Path::new(LIST));
     assert!(
-        matches!(&unit.coverage, Coverage::Missing { why } if why.contains("schema")),
+        matches!(&unit.coverage, Coverage::Missing { why } if why.contains("crates")),
         "{unit:?}"
     );
     // None of the listed sidecars is read.

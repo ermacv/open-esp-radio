@@ -74,11 +74,9 @@ fn delta(before: u64, after: u64) -> i128 {
 ///
 /// # Errors
 ///
-/// The two are not of one image, schema, type threshold or ELF set.
+/// The two are not of one image, type threshold or ELF set.
 pub fn compare(a: &Report, b: &Report) -> Result<(Verdict, i128, String)> {
-    if a.schema != crate::SCHEMA
-        || b.schema != crate::SCHEMA
-        || a.memory.type_min_bytes != b.memory.type_min_bytes
+    if a.memory.type_min_bytes != b.memory.type_min_bytes
         || !compatible(&a.provenance, &b.provenance)
         || a.memory.elfs.keys().ne(b.memory.elfs.keys())
     {

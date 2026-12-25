@@ -46,8 +46,6 @@ pub use oer_build_image_bundle::{CheckResult, CheckedElf, Purpose};
 
 /// The record's file name, beside the image's bundle.
 pub const FILE: &str = "report.json";
-/// The record's format; a reader refuses another.
-pub const SCHEMA: u32 = 7;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
@@ -56,7 +54,6 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Report {
-    pub schema: u32,
     pub provenance: Provenance,
     pub memory: Sizes,
     pub analysis: Analysis,
@@ -566,24 +563,17 @@ impl Verdict {
 }
 
 impl Report {
-    /// The record of `directory` in `fs`, refused where its format is not
-    /// this reader's.
+    /// The record of `directory` in `fs`, refused where another tree's build
+    /// wrote it in another form.
     pub fn read(fs: &dyn oer_os_files::FileSystem, directory: &Path) -> Result<Self> {
         Self::from_bytes(&fs.read(&directory.join(FILE))?)
     }
 
-    /// The record `bytes` hold, refused where its format is not this
-    /// reader's or it measures no ELF.
+    /// The record `bytes` hold, refused where it is no record of this
+    /// reader's or measures no ELF.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        let value: serde_json::Value = serde_json::from_slice(bytes)?;
-        if value.get("schema").and_then(serde_json::Value::as_u64) != Some(u64::from(SCHEMA)) {
-            return Err(format!(
-                "the image record's format is not {SCHEMA}; rebuild the image or refresh its \
-                 record with cargo fw sizes-refresh"
-            )
-            .into());
-        }
-        let report: Self = serde_json::from_value(value)?;
+        let report: Self = serde_json::from_slice(bytes)
+            .map_err(|error| format!("the image record: {error}: build the image again"))?;
         if report.memory.type_min_bytes != memory::TYPE_MIN_BYTES {
             return Err("the image record's type inventory threshold is not this reader's".into());
         }

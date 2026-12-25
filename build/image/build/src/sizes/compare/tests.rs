@@ -7,7 +7,6 @@ use oer_os_files::Memory;
 
 fn summary() -> Report {
     Report {
-        schema: oer_build_image_report::SCHEMA,
         analysis: Analysis::NotAnalyzed {
             reason: "a fixture of sizes".into(),
         },
@@ -506,21 +505,29 @@ fn embedded_runtime_is_counted_once_and_own_bootstrap_code_is_counted() {
 }
 
 #[test]
-fn old_or_mixed_schemas_are_errors() {
-    let a = summary();
-    let mut b = a.clone();
-    b.schema = oer_build_image_report::SCHEMA + 1;
-    assert!(compare(&a, &b).is_err());
+fn a_record_of_another_form_is_an_error_and_a_refresh_takes_its_build_alone() {
     let fs = Memory::new();
     let directory = Path::new("/image");
-    fs.put(&directory.join(super::super::FILE), br#"{"schema":0}"#)
+    fs.put(&directory.join(super::super::FILE), br#"{"another":0}"#)
         .unwrap();
     assert!(
         Report::read(&fs, directory)
             .unwrap_err()
             .to_string()
-            .contains("format is not")
+            .contains("build the image again")
     );
+    // What the record tells of its checks may have any form.
+    let mut saved = serde_json::to_value(summary()).unwrap();
+    saved["analysis"] = serde_json::json!("another");
+    saved["memory"]["elfs"]["runtime"] = serde_json::json!(["another"]);
+    fs.put(
+        &directory.join(super::super::FILE),
+        &serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
+    let (provenance, elfs) = super::super::refresh::source(&fs, directory).unwrap();
+    assert_eq!(provenance, summary().provenance);
+    assert!(elfs.contains(&"runtime".to_owned()), "{elfs:?}");
 }
 
 #[test]
@@ -651,7 +658,7 @@ fn refresh_accepts_a_new_output_tree_without_creating_it_on_input_error() {
     let fs = Memory::new();
     let directory = Path::new("/sizes");
     let input = directory.join("input");
-    fs.put(&input.join(super::super::FILE), br#"{"schema":99}"#)
+    fs.put(&input.join(super::super::FILE), br#"{"another":0}"#)
         .unwrap();
     let output = directory.join("new/nested/output");
     let error = super::super::refresh(
@@ -662,10 +669,7 @@ fn refresh_accepts_a_new_output_tree_without_creating_it_on_input_error() {
         directory,
     )
     .unwrap_err();
-    assert!(
-        error.to_string().contains("unsupported source schema"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("sizes-refresh:"), "{error}");
     assert_eq!(fs.kind(&directory.join("new")).unwrap(), None);
 }
 

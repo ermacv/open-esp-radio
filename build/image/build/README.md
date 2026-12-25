@@ -545,8 +545,7 @@ retain their own facts.
 Missing or stale facts invalidate only the affected units' fingerprints in
 that image cache (the workspace packages' for large values, a link's
 units' for taken facts), then rerun Cargo once. A remaining missing
-report or inspection error is explicit. The image JSON envelope and each
-crate's compiler facts have independent schema versions.
+report or inspection error is explicit.
 
 The stage-two header, checksum and address map come from the
 [platform layout](../../../soc/espressif/family/contracts/layout/README.md), which application
@@ -628,7 +627,7 @@ on an interrupt path already fails `cargo fw build`. Executable and read-only
 SRAM also contribute to net code. `NOBITS` reserves occupy RAM where
 applicable but are not image contents.
 
-Schema 2 records each section's class (`code`, `read_only`, `writable`, or
+The record holds each section's class (`code`, `read_only`, `writable`, or
 `filler`), memory kind and flags. The staged runtime's input-free zero tail is
 recognized by the existing linker symbols `__runtime_data_load_end`,
 `__runtime_image_start`, and `__runtime_payload_end`: the whole section must
@@ -670,8 +669,8 @@ cargo fw sizes target/size-base target/size-head
 
 Include its table and verdict in the PR. Growth is reported; image-specific
 limits remain the gates described above.
-Different summary schemas are incompatible, even if both files would otherwise
-have matching provenance. To reanalyse saved bundles without compiling or
+A record of another form, by a tree that wrote it otherwise, does not parse and
+is refused. To reanalyse saved bundles without compiling or
 linking, write new summaries to a separate directory:
 
 ```console
@@ -683,16 +682,11 @@ cargo fw sizes target/refreshed-base target/refreshed-head
 The input can be one bundle or an output tree. It is read-only; refreshed output
 contains only new records (`report.json`), each with the saved build's
 provenance and its memory measured again, and its analysis `not-analyzed` with
-the reason: the refresh runs no check. A saved build's `report.json` is read,
-or, from before the record, its `sizes.json`. The command reads the original ELF and
+the reason: the refresh runs no check. Of a saved build's `report.json` it takes
+the provenance and the names of its ELF files. The command reads the original ELF and
 binary files, preserves original build provenance, and uses the usual analysis
 and its unchanged budgets. `--source-root` defaults to the current checkout;
 it must supply the original chip configuration and stack policy (recorded
 policy hashes must match). A separate checkout or an exported source tree can
 supply historical configuration. Existing analysis reports are neither parsed
-nor changed. `sizes.json` schemas 1 to 5 and the record's format can be
-refreshed; comparison accepts the record's format only.
-Schema 4 records no time limit in `resources`. Schema 3 records the build's
-instrumentation classes; a refresh of a schema 1
-or 2 summary, which did not, takes them from the source root's manifest for
-the recorded package and features.
+nor changed.

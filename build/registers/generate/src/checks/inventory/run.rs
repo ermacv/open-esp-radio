@@ -180,7 +180,7 @@ pub(super) fn reports(
 ) -> Result<Reports> {
     let text = report.render(chip);
     let json = serde_json::to_string_pretty(
-        &serde_json::json!({"schema": 2, "analysis_resources": resources, "chip": chip, "check": report}),
+        &serde_json::json!({"analysis_resources": resources, "chip": chip, "check": report}),
     )?;
     let summary = &report.corpus.summary;
     let verdict = if !summary.signature_conflicts.is_empty() {

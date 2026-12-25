@@ -124,9 +124,7 @@ fn composition(baselines: &[Report], head: &Report) -> Result<Comparison> {
     );
     for baseline in baselines {
         let (a, b) = (&baseline.provenance, &head.provenance);
-        if baseline.schema != oer_build_image_report::SCHEMA
-            || head.schema != oer_build_image_report::SCHEMA
-            || baseline.memory.type_min_bytes != head.memory.type_min_bytes
+        if baseline.memory.type_min_bytes != head.memory.type_min_bytes
             || baseline.memory.elfs.keys().ne(head.memory.elfs.keys())
             || a.chip != b.chip
             || a.target != b.target

@@ -575,7 +575,7 @@ follows these parent links and is neither a shortest-path search nor the
 deepest stack path. Reporting does not traverse call edges again. The reports carry `analysis_resources`. Charged work describes the original image analysis; bounds retain
 their existing separate work guards.
 
-Schema 2 additionally records section classes (`code`, `read_only`, `writable`,
+It also records section classes (`code`, `read_only`, `writable`,
 `filler`), input-free filler ranges within sections, `NOBITS`, totals by class/memory, final binary sizes, and the
 byte-verified embedded-runtime range in bootstrap. Net code excludes filler
 and that duplicate payload. Hole comparison uses the multiset of function,

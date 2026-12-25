@@ -52,7 +52,7 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
             "openssl",
         ]),
     )?;
-    let inputs = serde_json::json!({"schema":1,"source":URL,"source_sha256":SOURCE_SHA256,
+    let inputs = serde_json::json!({"source":URL,"source_sha256":SOURCE_SHA256,
         "patch_sha256":oer_os_files::sha256_bytes(&patch),"config_sha256":oer_os_files::sha256_bytes(&config),"builder_sha256":oer_os_files::sha256_bytes(include_bytes!("lib.rs")),
         "compiler":compiler,"libraries":libraries});
     let binary = output.join("hostapd");

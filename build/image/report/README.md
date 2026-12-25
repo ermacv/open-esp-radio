@@ -13,7 +13,6 @@ ELF's memory into it. `cargo fw sizes` reads it.
 
 | Field | Content |
 | --- | --- |
-| `schema` | The format, `1`; a reader refuses another |
 | `provenance` | Commit and dirty status, rustc's verbose version, chip, package and binary, target, profile and its settings, features, default features, instrumentation classes, purpose, layout seed, configuration digests, stack policy and its sources' digests, compiler flags with the checkout normalized to `$ROOT`. Values that may contain stand credentials are SHA-256 digests |
 | `memory` | `type_min_bytes`, the type inventory's threshold (`memory::TYPE_MIN_BYTES`, 256 B); `elfs`, each ELF's measurements by name (`runtime`, `bootstrap`; [format](../checks/README.md#size-summary-format)); `image_files`, the sizes of `runtime.bin` and the application; `embedded_payloads`, the runtime copy the bootstrap embeds |
 | `analysis` | `{"state": "analyzed", "gates": [...], "warnings": [...], "parts": [...]}`, or `{"state": "not-analyzed", "reason": "..."}` |

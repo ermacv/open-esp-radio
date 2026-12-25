@@ -42,8 +42,6 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 
 /// The bundle's description, beside its files.
 pub const MANIFEST: &str = "bundle.json";
-/// Format of [`MANIFEST`].
-pub const SCHEMA: u32 = 13;
 
 /// Whether a bundle may be written to a board.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -113,7 +111,6 @@ impl std::fmt::Display for CheckResult {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImageBundle {
-    schema: u32,
     /// Whether the shared flash reader may supply this bundle's bytes.
     pub purpose: Purpose,
     /// The bundle's directory; not recorded, it is where the manifest lies.
@@ -295,7 +292,6 @@ impl ImageBundle {
         build: Build,
     ) -> Self {
         Self {
-            schema: SCHEMA,
             purpose: Purpose::Flash,
             directory: directory.to_owned(),
             chip: chip.to_owned(),
@@ -316,26 +312,11 @@ impl ImageBundle {
     /// verified against the digest its manifest recorded.
     pub fn load(fs: &dyn FileSystem, directory: &Path) -> Result<Self> {
         let path = directory.join(MANIFEST);
-        let value: serde_json::Value = serde_json::from_slice(
-            &fs.read(&path)
-                .map_err(|error| format!("{}: {error}", path.display()))?,
-        )
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-        let schema = value.get("schema").ok_or_else(|| {
-            format!(
-                "{} has no `schema`; this tool reads schema {SCHEMA}: build the bundle again",
-                path.display()
-            )
-        })?;
-        if schema.as_u64() != Some(u64::from(SCHEMA)) {
-            return Err(format!(
-                "{} has schema {schema}; this tool reads schema {SCHEMA}: build the bundle again",
-                path.display()
-            )
-            .into());
-        }
-        let mut bundle: Self = serde_json::from_value(value)
+        let bytes = fs
+            .read(&path)
             .map_err(|error| format!("{}: {error}", path.display()))?;
+        let mut bundle: Self = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("{}: {error}: build the bundle again", path.display()))?;
         bundle.directory = directory.to_owned();
         for content in [
             Content::Bootloader,

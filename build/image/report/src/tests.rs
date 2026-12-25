@@ -2,7 +2,6 @@ use super::*;
 
 fn record(analysis: Analysis) -> Report {
     Report {
-        schema: SCHEMA,
         provenance: Provenance {
             commit: "commit".into(),
             dirty: false,
@@ -76,11 +75,11 @@ fn another_format_threshold_or_no_elf_is_refused() {
         reason: "fixture".into(),
     }))
     .unwrap();
-    other["schema"] = (SCHEMA + 1).into();
+    other["another"] = 1.into();
     let error = Report::from_bytes(&serde_json::to_vec(&other).unwrap())
         .unwrap_err()
         .to_string();
-    assert!(error.contains("format is not"), "{error}");
+    assert!(error.ends_with("build the image again"), "{error}");
     let mut threshold = record(Analysis::NotAnalyzed {
         reason: "fixture".into(),
     });

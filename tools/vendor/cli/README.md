@@ -7,7 +7,7 @@ and `phy-archive` ([PHY archive audit](PHY_ARCHIVE.md)). The pins come from
 
 ## Copies
 
-`cargo vendor-check copies --chip <chip>` writes schema 3
+`cargo vendor-check copies --chip <chip>` writes
 `target/verification/<chip>/copies.json`. Its `analysis_resources` lists the
 `copies` resources and input identities of each MMIO comparison or
 gap inventory; repeated ROM comparisons stay separate. The default is

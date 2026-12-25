@@ -27,7 +27,7 @@ An `ImageBundle` is one directory with a `bundle.json` and these files:
 | `report.json` | The image's record: provenance, each ELF's memory, each requested check's verdict (a check's result is `CheckResult`, of an ELF `CheckedElf`) and the warnings ([image record](../report/README.md)) |
 | `build.log` | Every step's standard error |
 
-The manifest uses schema 12 and records `purpose: Flash` or `Analysis`, the
+The manifest records `purpose: Flash` or `Analysis`, the
 chip, the boot kind, the offset of each flash file it places (`flash`: a
 `Content` to its offset, the bootloader, the partition table and the
 application always, the OTA selection where the chip selects slots by OTA
@@ -38,9 +38,10 @@ the application was built from (`build`): a package of the workspace with its
 choice (`Build::Package(BuildChoice)`: the features asked for, whether the
 defaults were on, the instrumentation classes they compiled), or an ESP-IDF
 catalog project (`Build::EspIdf`), which has no such choice. A constructor
-takes it. Older schemas must be
-rebuilt; a missing purpose never defaults to `Flash`, and a missing build is
-refused, never read as an empty choice.
+takes it. A manifest that does not parse, for a key it lacks or one more, says to
+build the bundle again; a missing purpose never defaults to `Flash`, and a
+missing build is never read as an empty choice. The LAB service of another tree
+reads it too, so a change of its form raises the LAB protocol's number.
 
 ## Reading
 

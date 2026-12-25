@@ -47,7 +47,7 @@ instance is codegenerated in a workspace crate; nonworkspace dependencies
 otherwise remain unchecked. Reports describe codegen units, including code
 that linking subsequently discards.
 
-Each artifact retains a schema-2 sidecar in its rustc output directory:
+Each artifact retains a sidecar in its rustc output directory:
 `<crate><extra-filename>.large-values.json`. It includes the compiler's
 metadata hash, exact workspace manifest, reporting-tool identity and limit.
 Binary sidecars also carry the final ELF's SHA-256, verifying their contents after compilation. The pipeline resolves Cargo's
@@ -62,12 +62,11 @@ rebuild with the same metadata hash; a taken sidecar is its archive's when
 it names the crate hash its link's list names. Missing or stale facts invalidate only the affected workspace packages' target
 fingerprints and rerun Cargo once. Any remaining absence is explicit in
 coverage and stderr. Findings and sidecar-write errors do not change the
-compiler verdict. JSON has a versioned image envelope with per-crate
-`facts`; further compiler fact collections can extend those objects.
+compiler verdict. JSON holds per-crate `facts`.
 
 ## Taken addresses
 
-Every crate the driver compiles has a schema-3 sidecar
+Every crate the driver compiles has a sidecar
 `<crate><extra-filename>.taken.json`, written when the analysis is done and
 before code generation, for every crate at the same moment. It names the
 crate's hash (its SVH), which every crate that loads it records; a binary,

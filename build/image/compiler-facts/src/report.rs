@@ -61,7 +61,6 @@ impl Configuration {
 
 #[derive(Serialize)]
 pub struct CrateReport {
-    schema: u32,
     manifest: PathBuf,
     metadata_hash: String,
     driver_id: String,
@@ -107,7 +106,6 @@ pub fn collect(
     source_span: &dyn Fn(Span) -> String,
 ) -> CrateReport {
     let mut report = CrateReport {
-        schema: 2,
         manifest: configuration.manifest.clone(),
         metadata_hash: configuration.metadata_hash.clone(),
         driver_id: configuration.driver_id.clone(),
