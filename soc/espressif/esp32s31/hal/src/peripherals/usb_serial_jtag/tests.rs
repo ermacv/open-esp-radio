@@ -10,15 +10,14 @@ use core::{
 };
 use std::{vec, vec::Vec};
 
+use oer_ip_espressif_usb_serial_jtag_block::{Bus, Event};
 use oer_portable_values_bounded::Set;
 use oer_soc_espressif_esp32s31_pac::instances;
-use oer_soc_espressif_family_drivers_usb_serial_jtag::{
-    Bus, EndpointRegisters, Event, InterruptRegisters, device,
-};
+use oer_soc_espressif_family_drivers_usb_serial_jtag::device;
 
 use super::{
-    ConsoleRegisters, Endpoint, Fifo, Found, PhantomData, UsbClocks, UsbConsole, UsbEndpoint,
-    UsbLevel, UsbSerialJtagBusClock, UsbSerialJtagPhyClockReset, Wiring, parts,
+    ConsoleRegisters, Fifo, Found, PhantomData, UsbClocks, UsbConsole, UsbSerialJtagBusClock,
+    UsbSerialJtagPhyClockReset, Wiring, parts,
 };
 use oer_ip_espressif_usb_serial_jtag_block::registers;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
@@ -43,10 +42,10 @@ fn the_console_parts_read_what_the_block_shows() {
     let (mut bus, mut phy) = clocks(0);
     let registers = ConsoleRegisters::host(&mut words, &mut events, &mut pads, &mut bus, &mut phy)
         .expect("host memory holds the blocks");
-    let (UsbConsole { endpoint, .. }, mut interrupt) = parts(registers);
-    assert!(endpoint.has_room());
-    assert_eq!(endpoint.bus(), Bus::Stands);
-    assert!(endpoint.has_data());
+    let (UsbConsole { fifo, .. }, mut interrupt) = parts(registers);
+    assert!(fifo.has_room());
+    assert_eq!(fifo.bus(), Bus::Stands);
+    assert!(fifo.has_data());
     assert_eq!(interrupt.take_events(), Set::all());
 }
 
@@ -77,12 +76,12 @@ fn a_quiet_block_shows_no_room_no_data_and_no_event() {
     let (mut bus, mut phy) = clocks(0);
     let registers = ConsoleRegisters::host(&mut words, &mut events, &mut pads, &mut bus, &mut phy)
         .expect("host memory holds the blocks");
-    let (UsbConsole { endpoint, .. }, mut interrupt) = parts(registers);
-    assert!(!endpoint.has_room());
-    assert_eq!(endpoint.bus(), Bus::InReset);
-    assert!(!endpoint.has_data());
+    let (UsbConsole { fifo, .. }, mut interrupt) = parts(registers);
+    assert!(!fifo.has_room());
+    assert_eq!(fifo.bus(), Bus::InReset);
+    assert!(!fifo.has_data());
     assert_eq!(interrupt.take_events(), Set::EMPTY);
-    let _ = (endpoint, interrupt);
+    let _ = (fifo, interrupt);
     assert!(
         words.iter().chain(&events).all(|word| *word == 0),
         "nothing was acknowledged"
@@ -142,21 +141,19 @@ fn on_journal(
         let log = &log;
         let hooked = "the journal holds the block";
         let mut console = UsbConsole {
-            endpoint: UsbEndpoint(
-                Endpoint(Fifo::new(registers::Endpoint::new(
-                    Block::hooked(log, block).expect(hooked),
-                ))),
-                PhantomData,
-            ),
-            level: UsbLevel {
-                pads: Wiring::new(registers::Pads::new(
+            fifo: Fifo::new(registers::Endpoint::new(
+                Block::hooked(log, block).expect(hooked),
+            )),
+            device: device::Device::new(
+                Wiring::new(registers::Pads::new(
                     Block::hooked(log, block).expect(hooked),
                 )),
-                clocks: UsbClocks {
+                UsbClocks {
                     bus: UsbSerialJtagBusClock::new(Block::hooked(log, bus).expect(hooked)),
                     phy: UsbSerialJtagPhyClockReset::new(Block::hooked(log, phy).expect(hooked)),
                 },
-            },
+            ),
+            hart: PhantomData,
         };
         run(log, &mut console);
     }
@@ -215,7 +212,7 @@ const DOWN: [Did; 3] = [
 #[test]
 fn a_console_that_stands_as_wanted_is_written_by_nobody_until_its_guard_ends() {
     let (did, read_closed) = on_journal(AS_WANTED, |log, console| {
-        let on = ready(device::on(&mut console.level, log));
+        let on = ready(device::on(&mut console.device, log));
         assert_eq!(on.found(), Found::AsWanted);
         assert!(
             log.accesses()
@@ -240,7 +237,7 @@ fn a_console_with_another_word_leaves_the_bus_before_its_one_reset() {
         ([conf0, bus, phy | 1 << 31], &[Did::Reset(false)]),
     ] {
         let (did, read_closed) = on_journal(words, |log, console| {
-            let on = ready(device::on(&mut console.level, log));
+            let on = ready(device::on(&mut console.device, log));
             assert_eq!(on.found(), Found::Differs, "{words:x?}");
             drop(on);
         });
@@ -260,9 +257,9 @@ fn a_console_with_another_word_leaves_the_bus_before_its_one_reset() {
 #[test]
 fn a_console_taken_down_is_set_up_by_its_next_take() {
     on_journal(AS_WANTED, |log, console| {
-        let on = ready(device::on(&mut console.level, log));
+        let on = ready(device::on(&mut console.device, log));
         drop(on);
-        let on = ready(device::on(&mut console.level, log));
+        let on = ready(device::on(&mut console.device, log));
         assert_eq!(on.found(), Found::Differs);
     });
 }

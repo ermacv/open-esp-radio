@@ -10,13 +10,33 @@ use oer_portable_records_diagnostics::{Note, Patience, Written};
 use oer_portable_values_counter::{Reading, Ticks};
 
 use super::{Console, Ownership, RetireError};
-use crate::EndpointRegisters;
-use crate::fake::{Shared, Task};
+use crate::bench::{Bench, Place};
+use oer_ip_espressif_usb_serial_jtag_block::Fifo;
 
-fn sent(block: &Shared) -> Vec<u8> {
-    let mut block = block.lock();
+fn sent(block: &Bench) -> Vec<u8> {
     block.host_reads();
-    block.packets.concat()
+    block.packets().concat()
+}
+
+/// What an early record needs of the parts.
+trait Takes {
+    fn has_room(&self) -> bool;
+    fn push(&mut self, byte: u8);
+    fn send(&mut self);
+}
+
+impl Takes for Fifo<Place> {
+    fn has_room(&self) -> bool {
+        self.has_room()
+    }
+
+    fn push(&mut self, byte: u8) {
+        self.push(byte);
+    }
+
+    fn send(&mut self) {
+        self.send();
+    }
 }
 
 /// The console's parts of the tests: an endpoint alone.
@@ -32,13 +52,20 @@ fn cycles_now() -> u32 {
     CYCLE.with(std::cell::Cell::get)
 }
 
-impl<R: EndpointRegisters> Console for Parts<R> {
-    type Endpoint = R;
+impl<R: Takes> Console for Parts<R> {
     type Counter = ();
     const PATIENCE: Patience<()> = Patience::cycles(Ticks::new(1_000));
 
-    fn endpoint(&mut self) -> &mut R {
-        &mut self.0
+    fn has_room(&self) -> bool {
+        self.0.has_room()
+    }
+
+    fn push(&mut self, byte: u8) {
+        self.0.push(byte);
+    }
+
+    fn send(&mut self) {
+        self.0.send();
     }
 
     fn cycles() -> Reading<()> {
@@ -80,7 +107,7 @@ impl Occupancy {
     }
 }
 
-impl EndpointRegisters for Counting<'_> {
+impl Takes for Counting<'_> {
     fn has_room(&self) -> bool {
         true
     }
@@ -97,39 +124,23 @@ impl EndpointRegisters for Counting<'_> {
     }
 
     fn send(&mut self) {}
-
-    fn bus(&self) -> crate::Bus {
-        crate::Bus::Stands
-    }
-
-    fn has_data(&self) -> bool {
-        false
-    }
-
-    fn pop(&mut self) -> u8 {
-        0
-    }
-
-    fn enable_events(&mut self) {}
-
-    fn mask_events(&mut self) {}
 }
 
-fn installed(block: &Shared) -> Ownership<Parts<Task>> {
+fn installed(block: &Bench) -> Ownership<Parts<Fifo<Place>>> {
     let early = Ownership::new();
-    assert!(early.install(Parts(Task(block.clone()))).is_ok());
+    assert!(early.install(Parts(block.fifo())).is_ok());
     early
 }
 
 #[test]
 fn the_early_writer_writes_and_hands_the_record_over() {
-    let block = Shared::default();
+    let block = Bench::new();
     let early = installed(&block);
     assert_eq!(
         early.write(|writer| writer.text(b"OER_BOOT bootstrap=START\r\n")),
         Written::Whole
     );
-    assert!(block.lock().in_flight, "the record went to the host");
+    assert!(block.is_in_flight(), "the record went to the host");
     assert_eq!(sent(&block), b"OER_BOOT bootstrap=START\r\n");
     assert_eq!(early.take_lost(), 0);
     assert!(early.retire().is_ok(), "the record freed the block");
@@ -137,14 +148,14 @@ fn the_early_writer_writes_and_hands_the_record_over() {
 
 #[test]
 fn parts_are_installed_once() {
-    let block = Shared::default();
+    let block = Bench::new();
     let early = installed(&block);
-    assert!(early.install(Parts(Task(Shared::default()))).is_err());
+    assert!(early.install(Parts(Bench::new().fifo())).is_err());
 }
 
 #[test]
 fn a_record_before_the_parts_are_installed_is_dropped_and_counted() {
-    let early = Ownership::<Parts<Task>>::new();
+    let early = Ownership::<Parts<Fifo<Place>>>::new();
     assert_eq!(
         early.write(|writer| writer.text(b"start")),
         Written::NoConsole,
@@ -162,7 +173,7 @@ fn a_record_before_the_parts_are_installed_is_dropped_and_counted() {
 
 #[test]
 fn a_retired_writer_hands_the_record_to_the_driver() {
-    let block = Shared::default();
+    let block = Bench::new();
     let early = installed(&block);
     let _driver = early.retire().expect("a free block retires");
     assert_eq!(
@@ -187,23 +198,23 @@ fn a_retired_writer_hands_the_record_to_the_driver() {
 /// the host's reading goes out.
 #[test]
 fn a_record_after_a_bus_reset_finds_room_once_the_host_reads() {
-    let block = Shared::default();
+    let block = Bench::new();
     let early = installed(&block);
     let write = |text: &[u8]| early.write(|writer| writer.text(text));
     assert_eq!(write(b"before"), Written::Whole);
-    block.lock().host_resets_the_bus();
+    block.host_resets_the_bus();
     assert_eq!(write(b"during"), Written::Partial { dropped: 6 });
-    block.lock().in_reset = false;
+    block.host_releases_the_bus();
     assert_eq!(write(b"unread"), Written::Partial { dropped: 6 });
-    block.lock().host_reads();
+    block.host_reads();
     assert_eq!(write(b"after"), Written::Whole);
-    block.lock().host_reads();
-    assert_eq!(block.lock().packets, [Vec::new(), b"after".to_vec()]);
+    block.host_reads();
+    assert_eq!(block.packets(), [Vec::new(), b"after".to_vec()]);
 }
 
 #[test]
 fn what_finds_no_room_is_dropped_and_counted_after_the_wait() {
-    let block = Shared::default();
+    let block = Bench::new();
     let early = installed(&block);
     // The host never reads: after one packet the FIFO stays full.
     let record = [b'x'; 100];
@@ -218,7 +229,7 @@ fn what_finds_no_room_is_dropped_and_counted_after_the_wait() {
         (1_000..1_000 + 3).contains(&waited),
         "the record waited the console's patience once: {waited} cycles"
     );
-    assert_eq!(block.lock().fifo.len(), 64, "the FIFO took what fit");
+    assert_eq!(block.in_fifo().len(), 64, "the FIFO took what fit");
     assert_eq!(early.take_lost(), 36, "the rest is counted");
     assert_eq!(early.take_lost(), 0, "the count is taken once");
 }
@@ -371,7 +382,7 @@ fn overlapping_callbacks_lend_only_one_endpoint_and_count_every_refused_byte() {
 
 #[test]
 fn the_fatal_path_never_takes_the_block_from_the_driver() {
-    let block = Shared::default();
+    let block = Bench::new();
     let early = installed(&block);
     let _driver = early.retire().expect("a free block retires");
     assert!(
@@ -421,7 +432,7 @@ fn a_fatal_note_during_a_record_and_a_second_one_are_refused() {
 
 #[test]
 fn a_fatal_note_before_the_driver_writes_and_keeps_the_block() {
-    let block = Shared::default();
+    let block = Bench::new();
     let early = installed(&block);
     assert!(early.write_fatal(&Note::runtime_fail(
         oer_portable_records_diagnostics::name!("layout")

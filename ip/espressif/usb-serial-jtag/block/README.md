@@ -10,7 +10,10 @@ come from its own facts.
 | `../facts/unit.toml` | the two clocks and the reset it asks for, its three divisions and the words no division holds |
 | `../facts/sources.toml` | what they cite, and what boards have shown of the block's reset |
 | `build.rs` | renders `registers` from them by `oer-build-registers-shape` |
-| `src/lib.rs` | `Fifo`: the task's atoms; `Wiring`: how the host sees the device. The handler's words are their division, `registers::Events` |
+| `src/lib.rs` | `Fifo`: the task's atoms; `Handler`: the handler's; `Wiring`: how the host sees the device |
+
+`../model` is the host model: the two FIFOs, the events, and the host that reads, sends and
+resets the bus.
 
 ## The events' enables
 

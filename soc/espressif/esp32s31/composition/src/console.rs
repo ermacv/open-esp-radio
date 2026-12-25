@@ -3,7 +3,7 @@ use crate::Esp32s31;
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_time_contracts_clock::Timer;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag as hw;
-use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, Event, Interrupt, device};
+use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, Interrupt, device};
 use oer_soc_espressif_family_interrupt_table::{
     Controller, Entry, InterruptSource, Leaves, Line, LineByte, Open, Router, Table,
     signal::IrqSignal,
@@ -11,7 +11,10 @@ use oer_soc_espressif_family_interrupt_table::{
 use oer_soc_espressif_family_platform_executor::Executor;
 
 /// The console's byte stream, of a task of hart 0's executor, while the console is on.
-pub type Console<'d> = Endpoint<Executor<Esp32s31, 0>, &'d mut hw::ConsoleEndpoint>;
+pub type Console<'d> = Endpoint<'d, Executor<Esp32s31, 0>, hw::UsbSerialJtagPlacement>;
+
+/// What the console's interrupt raises, and its stream waits on.
+type Signal = IrqSignal<Executor<Esp32s31, 0>, hw::Event>;
 
 /// The console's share of the PLL its device runs from.
 pub type ConsoleClock = hw::UsbClockShare;
@@ -22,7 +25,7 @@ pub type ConsoleClock = hw::UsbClockShare;
 pub struct Device<I: Entry> {
     block: hw::UsbConsole,
     line: Line<I>,
-    signal: &'static IrqSignal<Executor<Esp32s31, 0>, Event>,
+    signal: &'static Signal,
     _runs_from: ConsoleClock,
 }
 
@@ -44,9 +47,9 @@ impl<I: Entry<Byte: LineByte<0>>> Device<I> {
             signal,
             ..
         } = self;
-        let (registers, level) = block.halves();
-        let device = device::on(level, timer).await;
-        let stream = Endpoint::new(registers, signal);
+        let (fifo, device) = block.halves();
+        let device = device::on(device, timer).await;
+        let stream = Endpoint::new(fifo, signal);
         On {
             _line: line.open(hart),
             stream,
@@ -61,7 +64,7 @@ impl<I: Entry<Byte: LineByte<0>>> Device<I> {
 pub struct On<'d, I: Entry<Byte: LineByte<0>>> {
     _line: Open<'d, I, 0>,
     stream: Console<'d>,
-    device: device::On<'d, hw::UsbLevel>,
+    device: device::On<'d, hw::UsbSerialJtagPlacement, hw::UsbClocks>,
 }
 
 impl<'d, I: Entry<Byte: LineByte<0>>> On<'d, I> {
@@ -76,7 +79,7 @@ impl<'d, I: Entry<Byte: LineByte<0>>> On<'d, I> {
     }
 }
 
-pub struct Binding(Interrupt<Executor<Esp32s31, 0>, hw::ConsoleInterrupt>);
+pub struct Binding(Interrupt<Executor<Esp32s31, 0>>);
 /// Why the early writer kept the block.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unavailable {
@@ -96,7 +99,7 @@ impl Binding {
         W: Entry,
         W::Part: InterruptSource,
     {
-        Self(Interrupt::new::<I, W>())
+        Self(Interrupt::new::<_, I, W>())
     }
     /// The handler of the console's entry: it leaves nothing it read.
     pub fn interrupt(&'static self, part: &mut hw::ConsoleInterrupt) -> Leaves {

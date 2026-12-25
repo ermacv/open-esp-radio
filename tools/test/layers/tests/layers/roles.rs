@@ -380,7 +380,8 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             to,
             Role::Unit | Role::Portable | Role::HardwareAccess | Role::TestSupport
         ),
-        Role::HardwareDriver => below_a_driver,
+        // A driver of a block that is a unit has the unit as it is: it knows more than it.
+        Role::HardwareDriver => below_a_driver || to == Role::Unit,
         // A radio's driver takes its unit's operations as they are.
         Role::ChipAdapter => below_a_driver || matches!(to, Role::ChipAdapter | Role::Unit),
         Role::CoreSidePolicy => matches!(
