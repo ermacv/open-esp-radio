@@ -7,10 +7,7 @@ fn record() -> Report {
 }
 
 fn analyzed(report: &mut Report) -> &mut Analyzed {
-    match &mut report.analysis {
-        Analysis::Analyzed(analyzed) => analyzed,
-        Analysis::NotAnalyzed { .. } => panic!("the record is analysed"),
-    }
+    &mut report.analysis
 }
 
 #[test]
@@ -146,20 +143,6 @@ fn a_guard_smaller_than_its_entry_and_frame_is_noted() {
     assert!(page.contains("Hart 0's guard is 4\u{202f}096 bytes; the exception entry and the largest frame are 8\u{202f}608 bytes (4\u{202f}512 more)"));
     assert!(!page.contains("Hart 1's guard"));
     assert!(page.contains("<td class=\"n \">5\u{202f}984</td>"));
-}
-
-#[test]
-fn a_record_not_analysed_shows_why_and_its_memory() {
-    let mut report = record();
-    report.analysis = Analysis::NotAnalyzed {
-        reason: "refreshed in another tree".into(),
-    };
-    report.steps.clear();
-    let page = render(&report);
-    assert!(page.contains("<b>Not analysed.</b> refreshed in another tree"));
-    assert!(page.contains("<h2>Memory</h2>"));
-    assert!(!page.contains("<h2>Gates</h2>"));
-    assert!(!page.contains("<h2>The build's steps</h2>"));
 }
 
 #[test]

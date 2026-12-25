@@ -2,14 +2,12 @@ use super::*;
 use oer_build_image_report::memory::{
     Hole, Measurements, Memory as Storage, Section, SectionClass, StackBound, TYPE_MIN_BYTES,
 };
-use oer_build_image_report::{Analysis, EmbeddedPayload, Provenance, Sizes};
+use oer_build_image_report::{Analyzed, EmbeddedPayload, Provenance, Sizes};
 use oer_os_files::Memory;
 
 fn summary() -> Report {
     Report {
-        analysis: Analysis::NotAnalyzed {
-            reason: "a fixture of sizes".into(),
-        },
+        analysis: Analyzed::default(),
         steps: Vec::new(),
         provenance: Provenance {
             commit: "base".into(),
@@ -505,7 +503,7 @@ fn embedded_runtime_is_counted_once_and_own_bootstrap_code_is_counted() {
 }
 
 #[test]
-fn a_record_of_another_form_is_an_error_and_a_refresh_takes_its_build_alone() {
+fn a_record_of_another_form_is_an_error() {
     let fs = Memory::new();
     let directory = Path::new("/image");
     fs.put(&directory.join(super::super::FILE), br#"{"another":0}"#)
@@ -516,18 +514,6 @@ fn a_record_of_another_form_is_an_error_and_a_refresh_takes_its_build_alone() {
             .to_string()
             .contains("build the image again")
     );
-    // What the record tells of its checks may have any form.
-    let mut saved = serde_json::to_value(summary()).unwrap();
-    saved["analysis"] = serde_json::json!("another");
-    saved["memory"]["elfs"]["runtime"] = serde_json::json!(["another"]);
-    fs.put(
-        &directory.join(super::super::FILE),
-        &serde_json::to_vec(&saved).unwrap(),
-    )
-    .unwrap();
-    let (provenance, elfs) = super::super::refresh::source(&fs, directory).unwrap();
-    assert_eq!(provenance, summary().provenance);
-    assert!(elfs.contains(&"runtime".to_owned()), "{elfs:?}");
 }
 
 #[test]
@@ -591,25 +577,6 @@ fn embedded_copy_is_identified_by_bytes_not_section_name() {
 }
 
 #[test]
-fn refresh_cannot_write_inside_its_input_tree() {
-    let fs = Memory::new();
-    let directory = Path::new("/sizes");
-    fs.create_dir(directory).unwrap();
-    let nested = directory.join("output");
-    let error = super::super::refresh(
-        oer_os_process::Parent::test_owner(),
-        &fs,
-        directory,
-        &nested,
-        directory,
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("must be separate"), "{error}");
-    assert_eq!(fs.kind(&nested).unwrap(), None);
-}
-
-#[test]
 fn embedded_runtime_alignment_is_not_own_bootstrap_code() {
     let mut a = summary();
     let mut rodata = psram_contents(4096, false);
@@ -651,26 +618,6 @@ fn embedded_runtime_alignment_is_not_own_bootstrap_code() {
         (compare(&a, &b).unwrap().0, compare(&a, &b).unwrap().1),
         (Verdict::Report, 700)
     );
-}
-
-#[test]
-fn refresh_accepts_a_new_output_tree_without_creating_it_on_input_error() {
-    let fs = Memory::new();
-    let directory = Path::new("/sizes");
-    let input = directory.join("input");
-    fs.put(&input.join(super::super::FILE), br#"{"another":0}"#)
-        .unwrap();
-    let output = directory.join("new/nested/output");
-    let error = super::super::refresh(
-        oer_os_process::Parent::test_owner(),
-        &fs,
-        &input,
-        &output,
-        directory,
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("sizes-refresh:"), "{error}");
-    assert_eq!(fs.kind(&directory.join("new")).unwrap(), None);
 }
 
 #[test]

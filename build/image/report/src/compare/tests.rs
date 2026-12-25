@@ -1,14 +1,12 @@
 use super::*;
+use crate::Analyzed;
 
 fn record() -> Report {
     Report::from_bytes(include_bytes!("../page/record.json")).unwrap()
 }
 
 fn analyzed(report: &mut Report) -> &mut Analyzed {
-    match &mut report.analysis {
-        Analysis::Analyzed(analyzed) => analyzed,
-        Analysis::NotAnalyzed { .. } => panic!("the record is analysed"),
-    }
+    &mut report.analysis
 }
 
 fn panics(report: &mut Report) -> &mut crate::panics::Panics {

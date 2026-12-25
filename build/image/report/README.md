@@ -15,7 +15,7 @@ ELF's memory into it. `cargo fw sizes` reads it.
 | --- | --- |
 | `provenance` | Commit and dirty status, rustc's verbose version, chip, package and binary, target, profile and its settings, features, default features, instrumentation classes, purpose, layout seed, configuration digests, stack policy and its sources' digests, compiler flags with the checkout normalized to `$ROOT`. Values that may contain stand credentials are SHA-256 digests |
 | `memory` | `type_min_bytes`, the type inventory's threshold (`memory::TYPE_MIN_BYTES`, 256 B); `elfs`, each ELF's measurements by name (`runtime`, `bootstrap`; [format](../checks/README.md#size-summary-format)); `image_files`, the sizes of `runtime.bin` and the application; `embedded_payloads`, the runtime copy the bootstrap embeds |
-| `analysis` | `{"state": "analyzed", "gates": [...], "warnings": [...], "parts": [...]}`, or `{"state": "not-analyzed", "reason": "..."}` |
+| `analysis` | `{"gates": [...], "warnings": [...], "parts": [...]}` |
 
 Each gate is one requested check of one ELF (`elf`: `runtime` or
 `bootstrap`; `check`: its name) with its `verdict`:
@@ -43,7 +43,3 @@ holds no report's text.
 | `polls` | `runtime-polls.txt` | Every load of the runtime that reads one address at every turn of a loop with no store, call, fence or `wfi` on the way: its address, what it reads (an address behind the data cache or not, its own stack, one that is not read), what ends the loop, its function and line ([checks](../checks/README.md)) |
 | `futures` | `runtime-futures.txt` | Every future the runtime's DWARF describes: its function, block or closure, size, the largest future nested in it, the future whose state holds it, and each wait's line, what the future holds of its own across it, how many members of a doubled name it did not see, and its members of at least 128 B (listed for the futures of at least 512 B; a reference has a pointer's size); every copy of at least 1 024 B in a future's poll, with the future, its frame, its inline chain and what it is read as (returned by value, a future of that size, or a value) ([checks](../checks/README.md)) |
 | `stacks` (`elf`) | `runtime-stack.txt`, `bootstrap-stack.txt` | The analysis' resources, trap entries, declared roots, layout bounds, bodiless calls, the compiler facts' refusals, frame coverage; each task stack's bound (`bound` or `partial`), deepest path and unresolved sites against its storage; the stage-two hand-off; each allocation's source |
-
-A record a size refresh writes (`cargo fw sizes-refresh`) has the memory of a
-saved build measured again and its analysis `not-analyzed`: the refresh runs
-no check.

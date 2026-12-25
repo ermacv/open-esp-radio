@@ -174,8 +174,3 @@ and allocated stack against the sum of the baselines. Compiler, chip, target,
 profile and compiler flags must still agree. The table lists each original
 image, the allocation budget and the new composition; type/frame inventories
 remain reports. No input summary or provenance is rewritten.
-
-`cargo fw sizes-refresh INPUT OUTPUT --source-root CONFIGURATION` reanalyses
-saved ELF bundles into a separate tree of records without compiling or
-linking. Inputs remain read-only; the source root must supply the original
-image configuration. See the [refresh workflow](../../build/image/build/README.md#pr-size-table-for-an-agent).

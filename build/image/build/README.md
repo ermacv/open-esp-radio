@@ -670,23 +670,4 @@ cargo fw sizes target/size-base target/size-head
 Include its table and verdict in the PR. Growth is reported; image-specific
 limits remain the gates described above.
 A record of another form, by a tree that wrote it otherwise, does not parse and
-is refused. To reanalyse saved bundles without compiling or
-linking, write new summaries to a separate directory:
-
-```console
-cargo fw sizes-refresh target/size-base target/refreshed-base --source-root /path/to/base-configuration
-cargo fw sizes-refresh target/size-head target/refreshed-head --source-root /path/to/head-configuration
-cargo fw sizes target/refreshed-base target/refreshed-head
-```
-
-The input can be one bundle or an output tree. It is read-only; refreshed output
-contains only new records (`report.json`), each with the saved build's
-provenance and its memory measured again, and its analysis `not-analyzed` with
-the reason: the refresh runs no check. Of a saved build's `report.json` it takes
-the provenance and the names of its ELF files. The command reads the original ELF and
-binary files, preserves original build provenance, and uses the usual analysis
-and its unchanged budgets. `--source-root` defaults to the current checkout;
-it must supply the original chip configuration and stack policy (recorded
-policy hashes must match). A separate checkout or an exported source tree can
-supply historical configuration. Existing analysis reports are neither parsed
-nor changed.
+is refused.

@@ -157,12 +157,7 @@ fn empty_record() -> crate::sizes::Building {
 
 /// The gates a published record holds.
 fn written_gates(record: &oer_build_image_report::Report) -> &[oer_build_image_report::Gate] {
-    match &record.analysis {
-        oer_build_image_report::Analysis::Analyzed(analyzed) => &analyzed.gates,
-        oer_build_image_report::Analysis::NotAnalyzed { reason } => {
-            panic!("the record was not analysed: {reason}")
-        }
-    }
+    &record.analysis.gates
 }
 
 /// Where a test's bundle places its files: a fixture, as no test here
