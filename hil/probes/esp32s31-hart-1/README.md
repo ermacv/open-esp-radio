@@ -15,7 +15,7 @@ their wakers:
 | `down` | hart 0 | hart 1, each question with its complement |
 | `up` | hart 1 | hart 0, the same |
 | `job` | hart 0: ask so many questions, open a line without a row, trap at an instant, or keep the hart for good | hart 1, how its questions went |
-| `poll` | hart 0: poll a word until it is zero | hart 1, for how many cycles it did |
+| `beside` | hart 0: poll a word until it is zero, read the counter or walk a memory until hart 0 is through | hart 1, how that went |
 
 - **`hart-1/cross`** has both harts ask each other so many questions at once, each after the
   answer of the one before. It answers with the wakes that found a waiting task, by the hart
@@ -26,6 +26,11 @@ their wakers:
   fence. The data cache's arbitration is the image's or the one that holds a bus until its fetch ends, by the request; the
   image's is back before hart 1 is told to end. An interrupt's handler on hart 0 is part of
   the read it falls into.
+- **`hart-1/clock`** has both harts read the system timer's counter by the driver's own read,
+  through a second claim of its latch, and compare each reading with the last of their own,
+  with the other's, and with their cycles.
+- **`hart-1/walk`** has hart 0 walk the 128 KiB, alone or while hart 1 walks as many of its
+  own. Hart 1 looks after each read whether hart 0 is through, at a word in the SRAM.
 - **`hart-1/runs`** ends the run and begins the next so many times, each after questions
   both ways. Hart 1 reads its own words before the first run opens a line and compares them
   at the end of each, its lines closed.

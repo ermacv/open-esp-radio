@@ -4,11 +4,13 @@
 use core::{
     future::{Future, poll_fn},
     pin::pin,
-    sync::atomic::{AtomicU32, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
     task::{Context, Poll},
 };
 
-use oer_hil_services_hart_1::{Arbitration, Crossed, Miss, Missed, Strayed};
+use oer_hil_services_hart_1::{
+    Arbitration, Clocked, Crossed, Miss, Missed, Other, ReadBy, Strayed, Walk, WalkBy, Walked,
+};
 use oer_portable_machine_riscv::{HartCycles, OnHart};
 use oer_portable_memory_hand_over::{
     AtomicWaker, QueueNotify,
@@ -19,7 +21,10 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_counter::Ticks;
 use oer_soc_espressif_esp32s31_drivers_cache::{ARBITRATION, CacheArbitration, L1Cache};
 
-use crate::{misses, stray};
+use crate::{
+    clock::{self, Seen},
+    misses, stray,
+};
 
 /// How an end of an exchange waits: by its task's waker, each wake of which is counted.
 pub struct Told {
@@ -88,6 +93,48 @@ pub enum Job {
     Hang,
 }
 
+/// What hart 1 does beside hart 0, for as long as that one does its own.
+pub enum Beside {
+    /// It polls its word until it is zero.
+    Poll,
+    /// It reads the counter.
+    Clock,
+    /// It walks a memory.
+    Walk,
+}
+
+/// How that went.
+pub enum Was {
+    Polled(Ticks<HartCycles, u64>),
+    Read(ReadBy),
+    Walked(misses::Walk),
+    Ended,
+}
+
+/// What both harts reach while one works beside the other. It lies in the SRAM, so that
+/// hart 1 may look at it without rest.
+pub struct AtOnce {
+    pub seen: Seen,
+    /// Whether hart 0 is through.
+    pub over: &'static AtomicBool,
+}
+
+impl AtOnce {
+    fn is_over(&self) -> bool {
+        // ORDERING: Relaxed: it carries nothing but itself; what hart 1 did comes over an
+        // exchange.
+        self.over.load(Ordering::Relaxed)
+    }
+    fn begin(&self) {
+        // ORDERING: Relaxed: as above, and hart 1 is asked over an exchange after this.
+        self.over.store(false, Ordering::Relaxed);
+    }
+    fn end(&self) {
+        // ORDERING: Relaxed: as above.
+        self.over.store(true, Ordering::Relaxed);
+    }
+}
+
 /// What came of a job.
 pub enum Did {
     Asked(Run),
@@ -118,8 +165,8 @@ pub struct Shared {
     up: Between<Ask<u32>, u32>,
     /// What hart 1 does, and how it went once it has asked.
     job: Between<Ask<Job>, Did>,
-    /// Hart 1 polls its word until it is zero, and says for how many cycles it did.
-    poll: Between<Ask<()>, Ticks<HartCycles, u64>>,
+    /// Hart 1 does something beside hart 0, and says how it went.
+    beside: Between<Ask<Beside>, Was>,
 }
 
 /// Hart 0's ends.
@@ -132,7 +179,7 @@ pub struct Ends0 {
 pub struct Askings {
     down: Asks<Ask<u32>, u32>,
     job: Asks<Ask<Job>, Did>,
-    poll: Asks<Ask<()>, Ticks<HartCycles, u64>>,
+    beside: Asks<Ask<Beside>, Was>,
 }
 
 /// Hart 1's ends, which it is lent for each run.
@@ -140,7 +187,7 @@ pub struct Ends1 {
     pub down: Answers<Ask<u32>, u32>,
     pub job: Answers<Ask<Job>, Did>,
     pub up: Up,
-    pub poll: Answers<Ask<()>, Ticks<HartCycles, u64>>,
+    pub beside: Answers<Ask<Beside>, Was>,
 }
 
 impl Shared {
@@ -150,7 +197,7 @@ impl Shared {
             down: Exchange::with_notifies(Told::new(to_hart1), Told::new(to_hart0)),
             up: Exchange::with_notifies(Told::new(to_hart0), Told::new(to_hart1)),
             job: Exchange::with_notifies(Told::new(to_hart1), Told::new(to_hart0)),
-            poll: Exchange::with_notifies(Told::new(to_hart1), Told::new(to_hart0)),
+            beside: Exchange::with_notifies(Told::new(to_hart1), Told::new(to_hart0)),
         }
     }
 
@@ -158,13 +205,13 @@ impl Shared {
         let (asks_down, answers_down) = self.down.split();
         let (asks_up, answers_up) = self.up.split();
         let (asks_job, answers_job) = self.job.split();
-        let (asks_poll, answers_poll) = self.poll.split();
+        let (asks_beside, answers_beside) = self.beside.split();
         (
             Ends0 {
                 asking: Askings {
                     down: asks_down,
                     job: asks_job,
-                    poll: asks_poll,
+                    beside: asks_beside,
                 },
                 up: answers_up,
             },
@@ -172,7 +219,7 @@ impl Shared {
                 down: answers_down,
                 job: answers_job,
                 up: Up::Here(asks_up),
-                poll: answers_poll,
+                beside: answers_beside,
             },
         )
     }
@@ -263,19 +310,25 @@ fn keep(clock: &impl Clock) -> ! {
     }
 }
 
-/// Hart 1 polls its word each time hart 0 asks, and gives its hart to nobody meanwhile;
-/// until the end.
-pub async fn poll(end: &mut Answers<Ask<()>, Ticks<HartCycles, u64>>) {
+/// Hart 1 works beside hart 0 each time that one asks, and gives its hart to nobody
+/// meanwhile; until the end.
+pub async fn beside(end: &mut Answers<Ask<Beside>, Was>, between: &AtOnce) {
     loop {
-        match end.next().await {
-            (Ask::This(()), reply) => {
-                reply.answer(misses::poll());
-            }
-            (Ask::End, reply) => {
-                reply.answer(Ticks::ZERO);
+        let (asked, reply) = end.next().await;
+        let was = match asked {
+            Ask::This(Beside::Poll) => Was::Polled(misses::poll()),
+            Ask::This(Beside::Clock) => Was::Read(clock::read_on(
+                between.seen.by_hart1,
+                between.seen.by_hart0,
+                |_| between.is_over(),
+            )),
+            Ask::This(Beside::Walk) => Was::Walked(misses::walk_beside(|| between.is_over())),
+            Ask::End => {
+                reply.answer(Was::Ended);
                 return;
             }
-        }
+        };
+        reply.answer(was);
     }
 }
 
@@ -313,9 +366,9 @@ impl Askings {
     /// # Errors
     /// No answer before `deadline`.
     pub async fn lives(self, timer: &impl Timer, deadline: Instant) -> Result<Self, Late> {
-        let Self { down, job, poll } = self;
+        let Self { down, job, beside } = self;
         let (_, down) = within(down.ask(Ask::This(0)), timer, deadline).await?;
-        Ok(Self { down, job, poll })
+        Ok(Self { down, job, beside })
     }
 
     /// Have both harts ask each other `rounds` questions at the same time.
@@ -329,7 +382,7 @@ impl Askings {
         timer: &impl Timer,
         deadline: Instant,
     ) -> Result<(Crossed, Self), Late> {
-        let Self { down, job, poll } = self;
+        let Self { down, job, beside } = self;
         wakes.taken();
         let began = timer.now();
         let asked = job.ask(Ask::This(Job::Ask(rounds)));
@@ -357,7 +410,7 @@ impl Askings {
                 slowest1_micros: micros(run1.longest),
                 took_micros: micros(took),
             },
-            Self { down, job, poll },
+            Self { down, job, beside },
         ))
     }
 
@@ -374,9 +427,9 @@ impl Askings {
         timer: &impl Timer,
         deadline: Instant,
     ) -> Result<(Missed, Self), Late> {
-        let Self { down, job, poll } = self;
+        let Self { down, job, beside } = self;
         misses::begin_polling();
-        let polling = poll.ask(Ask::This(()));
+        let polling = beside.ask(Ask::This(Beside::Poll));
         // Hart 1 is at its word long before this: a wake takes microseconds.
         timer
             .wait_until(timer.now().saturating_add(Duration::from_millis(1)))
@@ -390,7 +443,10 @@ impl Askings {
         let took = timer.now().saturating_duration_since(began);
         cache.arbitrate(ARBITRATION);
         misses::end_polling();
-        let (polled_cycles, poll) = within(polling, timer, deadline).await?;
+        let (was, beside) = within(polling, timer, deadline).await?;
+        let Was::Polled(polled_cycles) = was else {
+            return Err(Late);
+        };
         let (polled, walked) = misses::places();
         let lies = misses::lies();
         Ok((
@@ -404,7 +460,81 @@ impl Askings {
                 walked,
                 lies,
             },
-            Self { down, job, poll },
+            Self { down, job, beside },
+        ))
+    }
+
+    /// Have both harts read the counter without rest, this one `reads` times and hart 1 as
+    /// long as it does.
+    ///
+    /// # Errors
+    /// Hart 1 did not end before `deadline`.
+    pub async fn clock(
+        self,
+        reads: u32,
+        between: &AtOnce,
+        timer: &impl Timer,
+        deadline: Instant,
+    ) -> Result<(Clocked, Self), Late> {
+        let Self { down, job, beside } = self;
+        between.begin();
+        between.seen.begin();
+        let other = beside.ask(Ask::This(Beside::Clock));
+        timer
+            .wait_until(timer.now().saturating_add(Duration::from_millis(1)))
+            .await;
+        let hart0 = clock::read_on(between.seen.by_hart0, between.seen.by_hart1, |so_far| {
+            so_far >= reads
+        });
+        between.end();
+        let (was, beside) = within(other, timer, deadline).await?;
+        let Was::Read(hart1) = was else {
+            return Err(Late);
+        };
+        Ok((Clocked { hart0, hart1 }, Self { down, job, beside }))
+    }
+
+    /// Walk this hart's memory, alone or while hart 1 walks its own.
+    ///
+    /// # Errors
+    /// Hart 1 did not end before `deadline`.
+    pub async fn walk(
+        self,
+        asked: Walk,
+        between: &AtOnce,
+        timer: &impl Timer,
+        deadline: Instant,
+    ) -> Result<(Walked, Self), Late> {
+        let Self {
+            down,
+            job,
+            mut beside,
+        } = self;
+        let (walk, hart1) = match asked.other {
+            Other::Rests => (misses::walk(asked.reads), None),
+            Other::Walks => {
+                between.begin();
+                let other = beside.ask(Ask::This(Beside::Walk));
+                timer
+                    .wait_until(timer.now().saturating_add(Duration::from_millis(1)))
+                    .await;
+                let walk = misses::walk(asked.reads);
+                between.end();
+                let was;
+                (was, beside) = within(other, timer, deadline).await?;
+                let Was::Walked(other) = was else {
+                    return Err(Late);
+                };
+                (walk, Some(by(&other)))
+            }
+        };
+        Ok((
+            Walked {
+                hart0: by(&walk),
+                hart1,
+                lies: misses::lies(),
+            },
+            Self { down, job, beside },
         ))
     }
 
@@ -417,12 +547,12 @@ impl Askings {
         timer: &impl Timer,
         deadline: Instant,
     ) -> Result<(Strayed, Self), Late> {
-        let Self { down, job, poll } = self;
+        let Self { down, job, beside } = self;
         let (did, job) = within(job.ask(Ask::This(Job::Stray)), timer, deadline).await?;
         let Did::Strayed(strayed) = did else {
             return Err(Late);
         };
-        Ok((strayed, Self { down, job, poll }))
+        Ok((strayed, Self { down, job, beside }))
     }
 
     /// Have every task of hart 1's run end.
@@ -430,11 +560,11 @@ impl Askings {
     /// # Errors
     /// One did not before `deadline`.
     pub async fn end(self, timer: &impl Timer, deadline: Instant) -> Result<Self, Late> {
-        let Self { down, job, poll } = self;
+        let Self { down, job, beside } = self;
         let (_, down) = within(down.ask(Ask::End), timer, deadline).await?;
         let (_, job) = within(job.ask(Ask::End), timer, deadline).await?;
-        let (_, poll) = within(poll.ask(Ask::End), timer, deadline).await?;
-        Ok(Self { down, job, poll })
+        let (_, beside) = within(beside.ask(Ask::End), timer, deadline).await?;
+        Ok(Self { down, job, beside })
     }
 
     /// Have hart 1 trap `at` that instant, and ask it nothing any more.
@@ -444,7 +574,11 @@ impl Askings {
 
     /// Have hart 1 keep itself, and ask it nothing by this end any more.
     pub fn hang(self) -> Hung {
-        let Self { down, job, poll: _ } = self;
+        let Self {
+            down,
+            job,
+            beside: _,
+        } = self;
         let _in_work = job.ask(Ask::This(Job::Hang));
         Hung { down }
     }
@@ -463,6 +597,15 @@ impl Hung {
     pub async fn lives(self, timer: &impl Timer, deadline: Instant) -> Result<Self, Late> {
         let (_, down) = within(self.down.ask(Ask::This(0)), timer, deadline).await?;
         Ok(Self { down })
+    }
+}
+
+/// A walk as a report has it.
+const fn by(walk: &misses::Walk) -> WalkBy {
+    WalkBy {
+        reads: walk.reads,
+        longest_cycles: walk.longest.count(),
+        cycles: walk.cycles.count(),
     }
 }
 

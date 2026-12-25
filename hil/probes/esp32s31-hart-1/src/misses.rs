@@ -33,6 +33,8 @@ struct Line([AtomicU32; WORDS]);
 struct Asked {
     polled: Polled,
     walked: [Line; LINES],
+    /// What hart 1 walks beside hart 0's walk.
+    beside: [Line; LINES],
 }
 
 /// Both lie in the PSRAM, as every static that names no other place, and are one static for
@@ -44,6 +46,7 @@ static ASKED: Asked = Asked {
         word: AtomicU32::new(0),
     },
     walked: [const { Line([const { AtomicU32::new(0) }; WORDS]) }; LINES],
+    beside: [const { Line([const { AtomicU32::new(0) }; WORDS]) }; LINES],
 };
 
 /// Where the polled word lies, and where the walked memory begins.
@@ -106,20 +109,29 @@ pub struct Walk {
 }
 
 /// Read `reads` words, each of another line than the one before, at most [`MOST_READS`].
-#[inline(never)]
 pub fn walk(reads: u32) -> Walk {
+    let asked = reads.min(MOST_READS);
+    walk_in(&ASKED.walked, |reads| reads >= asked)
+}
+
+/// Walk a memory as large beside it until `is_over`: hart 1's.
+pub fn walk_beside(is_over: impl Fn() -> bool) -> Walk {
+    walk_in(&ASKED.beside, |_| is_over())
+}
+
+#[inline(never)]
+fn walk_in(lines: &[Line; LINES], is_over: impl Fn(u32) -> bool) -> Walk {
     let mut walk = Walk {
         reads: 0,
         longest: Ticks::ZERO,
         cycles: Ticks::ZERO,
     };
-    let asked = reads.min(MOST_READS);
     let began = cycle64();
     // The words of a line are asked for in turn, one a round, so that a read's place in
     // its line is each of them.
     for word in (0..WORDS).cycle() {
-        for line in &ASKED.walked {
-            if walk.reads >= asked {
+        for line in lines {
+            if is_over(walk.reads) {
                 walk.cycles = cycle64().since(began);
                 return walk;
             }
