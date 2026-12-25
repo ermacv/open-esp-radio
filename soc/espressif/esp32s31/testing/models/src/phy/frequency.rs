@@ -15,6 +15,7 @@ use oer_portable_machine_model::{Read, Write, offset};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
+    analog_i2c::{self, Address},
     fe::{
         PhyFrequencyChannelOracleFe, frequency_control, frequency_memory_data,
         frequency_memory_read_control, frequency_memory_read_result, frequency_parameter_1_status,
@@ -29,6 +30,13 @@ use oer_soc_espressif_esp32s31_pac::{
 ///
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
 const LATCHING_READ_MODE: U32<2> = U32::constant::<2>();
+
+/// The first record's address in the memory and a record's bytes: the
+/// capacitor's two, the SDM's four, the crystal's duty.
+///
+/// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
+const FIRST_RECORD: u16 = 0x20;
+const RECORD_BYTES: u16 = 7;
 
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = instances::fe::SIZE / 4;
@@ -70,6 +78,9 @@ pub enum FrequencyReadiness {
 ///   `unwritten` (made up for a test: the memory's content before a run).
 ///   The mode is not part of the result (made up for a test).
 /// - The control word's channel index is the one selected.
+/// - A write of the control word with its switch pulse set, hardware frequency
+///   updates permitted, sets the analog registers of the selected entry's
+///   record ([`FrequencySynthesizer::set_by`]).
 /// - The parameter status's frequency-ready field reads as its
 ///   [`FrequencyReadiness`] says, the word's other fields as written; an
 ///   unanswered readiness leaves the word to the run's other answers.
@@ -161,6 +172,51 @@ impl FrequencySynthesizer {
         let mut words = [0; FE_WORDS];
         let block = Self::over(&mut words, offset!(frequency_control::OFFSET), control)?;
         Some(block.read_frequency_control().channel_index())
+    }
+
+    /// The analog registers that `write` makes the hardware set, each with its
+    /// byte: the selected entry's record, for a write of the control word that
+    /// pulses the channel switch while hardware frequency updates are
+    /// permitted. None where a word of the record was never stored.
+    ///
+    /// SOURCE: a guess that no run has asked on purpose. For it: the vendor
+    /// stores beside the records a list of commands that names these seven
+    /// registers in the record's order (ROM_REV0_PHY_FREQUENCY_CHANNEL,
+    /// `phy_freq_get_i2c_data`), and at a registration's end the board's SDM
+    /// registers hold the code of its channel, 2462 MHz, where the last code
+    /// that software wrote is 2464 MHz's
+    /// (HW_S31_SDM_HOLDS_THE_CHANNEL_20261226).
+    pub fn set_by(&self, write: &Write) -> Option<[(Address, u8); 7]> {
+        if write.offset != offset!(frequency_control::OFFSET) {
+            return None;
+        }
+        let mut words = [0; FE_WORDS];
+        let control = Self::over(&mut words, write.offset, write.word)?.read_frequency_control();
+        if !control.channel_switch_pulse()
+            || control.hardware_frequency_disable()
+                != frequency_control::HardwareFrequencyDisable::Hardware
+        {
+            return None;
+        }
+        let record = u16::from(control.channel_index())
+            .checked_mul(RECORD_BYTES)?
+            .checked_add(FIRST_RECORD)?;
+        let word = |at: u16| Some(self.word(record.checked_add(at)?)?.data.to_le_bytes());
+        let [cap_low, cap_high, sdm_low, _] = word(0)?;
+        let [lower_middle, upper_middle, most_significant, _] = word(3)?;
+        let [duty, ..] = word(6)?;
+        Some([
+            (analog_i2c::rfpll::capacitor_low::ADDRESS, cap_low),
+            (analog_i2c::rfpll::capacitor_high::ADDRESS, cap_high),
+            (analog_i2c::sdm::low::ADDRESS, sdm_low),
+            (analog_i2c::sdm::lower_middle_byte::ADDRESS, lower_middle),
+            (analog_i2c::sdm::upper_middle_byte::ADDRESS, upper_middle),
+            (
+                analog_i2c::sdm::most_significant_byte::ADDRESS,
+                most_significant,
+            ),
+            (analog_i2c::ulp_bod::xtal_duty_candidate::ADDRESS, duty),
+        ])
     }
 
     /// The block over `words`, which hold `word` at `offset`.

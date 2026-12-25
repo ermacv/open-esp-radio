@@ -4,7 +4,8 @@
 //! answer the words no model owns. Two models of one region are a build
 //! error (`route`).
 //!
-//! No device spans two regions. The front end's devices are one model of
+//! No device spans two regions, and one drives another: a channel switch of
+//! the frequency synthesizer sets analog registers past the bus's hosts. The front end's devices are one model of
 //! one region ([`FrontEnd`]): PBUS's force test, its table memory, the
 //! frequency synthesizer, the DC/IQ estimator, the power detector's SAR and
 //! the TX DC measurement; what the estimator and the SAR need of PBUS (the
@@ -189,7 +190,8 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
     fn kept(&self, write: &Write) -> u32 {
         match route(write.region) {
             Some(Route::Pmu) => pmu_kept(write).unwrap_or_else(|| self.rest.kept(write)),
-            Some(Route::Analog | Route::FrontEnd | Route::Modem | Route::Temperature) => write.word,
+            Some(Route::Analog) => crate::analog_bus::kept(write),
+            Some(Route::FrontEnd | Route::Modem | Route::Temperature) => write.word,
             None => self.rest.kept(write),
         }
     }
@@ -197,7 +199,12 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
     fn written(&self, write: &Write) {
         match route(write.region) {
             Some(Route::Analog) => self.analog.written(write),
-            Some(Route::FrontEnd) => self.fe.written(write),
+            Some(Route::FrontEnd) => {
+                self.fe.written(write);
+                for (address, byte) in self.fe.frequency.set_by(write).into_iter().flatten() {
+                    self.analog.space().written(address, byte, write.now);
+                }
+            }
             Some(Route::Modem) => self.modem.written(write),
             // The sensor's output is read-only: it keeps nothing written.
             Some(Route::Temperature) => {}
@@ -223,7 +230,11 @@ mod tests {
 
     use oer_portable_machine_model::{Answers, Read, Region, Width, Write};
     use oer_soc_espressif_esp32s31_pac::{
-        fe::estimator_control, modem_syscon::wifi_bb_cfg, pmu::imm_hp_ck_power_0,
+        analog_i2c,
+        fe::{estimator_control, frequency_control, frequency_memory_data},
+        i2c_ana_mst::ana_conf1,
+        modem_syscon::wifi_bb_cfg,
+        pmu::imm_hp_ck_power_0,
     };
 
     use super::{PbusScript, PhyDevices, WifiBaseband};
@@ -298,6 +309,97 @@ mod tests {
         );
         assert_eq!(
             routed.kept(&ones(regions::fe::REGION, imm_hp_ck_power_0::OFFSET)),
+            u32::MAX
+        );
+    }
+
+    /// A write of `word` at `offset` of the front end.
+    fn front_end(offset: usize, word: u32) -> Write {
+        Write {
+            value: word,
+            word,
+            ..ones(regions::fe::REGION, offset)
+        }
+    }
+
+    /// `devices` with `words` stored in the frequency memory, each at its address.
+    fn with_memory(words: &[(u32, u32)]) -> PhyDevices<Counted> {
+        let devices = devices();
+        for &(address, data) in words {
+            devices.written(&front_end(frequency_memory_data::OFFSET, data));
+            let pulse = frequency_control::MEMORY_WRITE_PULSE_MASK
+                | address << frequency_control::MEMORY_ADDRESS_LOW_START;
+            devices.written(&front_end(frequency_control::OFFSET, pulse));
+        }
+        devices
+    }
+
+    /// The record of channel index 2, which lies two records of seven bytes
+    /// behind the first at 0x20.
+    const RECORD: [(u32, u32); 3] = [(0x2e, 0x33_22_11), (0x31, 0x66_55_44), (0x34, 0x77)];
+    const SWITCH: u32 = frequency_control::CHANNEL_SWITCH_PULSE_MASK | 2;
+
+    /// A channel switch sets the seven registers of the selected record, in
+    /// the record's order, and no other.
+    #[test]
+    fn a_channel_switch_sets_the_analog_registers_of_its_record() {
+        let devices = with_memory(&RECORD);
+        assert!(devices.analog.space().written_bytes().is_empty());
+        devices.written(&front_end(frequency_control::OFFSET, SWITCH));
+        let bytes = [
+            (analog_i2c::rfpll::capacitor_low::ADDRESS, 0x11),
+            (analog_i2c::rfpll::capacitor_high::ADDRESS, 0x22),
+            (analog_i2c::sdm::low::ADDRESS, 0x33),
+            (analog_i2c::sdm::lower_middle_byte::ADDRESS, 0x44),
+            (analog_i2c::sdm::upper_middle_byte::ADDRESS, 0x55),
+            (analog_i2c::sdm::most_significant_byte::ADDRESS, 0x66),
+            (analog_i2c::ulp_bod::xtal_duty_candidate::ADDRESS, 0x77),
+        ];
+        for (address, byte) in bytes {
+            assert_eq!(
+                devices.analog.space().byte(address),
+                Some(byte),
+                "{address:?}"
+            );
+        }
+        assert_eq!(devices.analog.space().written_bytes().len(), bytes.len());
+    }
+
+    /// The registers stay the software's without the pulse, while software
+    /// owns the frequency, and where the record was never stored whole.
+    #[test]
+    fn nothing_else_sets_them() {
+        let owned = SWITCH | frequency_control::HARDWARE_FREQUENCY_DISABLE_MASK;
+        for (memory, control) in [
+            (&RECORD[..], 2),
+            (&RECORD[..], owned),
+            (&RECORD[..], SWITCH + 1),
+            (&RECORD[..2], SWITCH),
+        ] {
+            let devices = with_memory(memory);
+            devices.written(&front_end(frequency_control::OFFSET, control));
+            assert!(
+                devices.analog.space().written_bytes().is_empty(),
+                "{control:#x}"
+            );
+        }
+    }
+
+    /// The high byte of the master's read mask is a status: it holds nothing
+    /// written, and no other word of the master loses a bit.
+    #[test]
+    fn the_read_mask_s_status_byte_keeps_nothing_written() {
+        let devices = devices();
+        assert_eq!(
+            devices.kept(&ones(regions::i2c_ana_mst::REGION, ana_conf1::OFFSET)),
+            0x00ff_ffff
+        );
+        assert_eq!(
+            devices.kept(&ones(regions::i2c_ana_mst::REGION, ana_conf1::OFFSET + 4)),
+            u32::MAX
+        );
+        assert_eq!(
+            devices.kept(&ones(regions::fe::REGION, ana_conf1::OFFSET)),
             u32::MAX
         );
     }

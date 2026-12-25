@@ -30,7 +30,7 @@ use oer_portable_values_bounded::bits::U32;
 pub use oer_soc_espressif_esp32s31_pac::i2c_ana_mst::dictionaries::ReadWrite;
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::{self, Address, Host},
-    i2c_ana_mst::{I2cAnaMst, i2c0_ctrl, i2c1_ctrl},
+    i2c_ana_mst::{I2cAnaMst, ana_conf1, i2c0_ctrl, i2c1_ctrl},
     instances,
 };
 
@@ -134,6 +134,20 @@ impl AnalogSpace for AnalogAsWritten {
                 self.fill
             }
         })
+    }
+}
+
+/// The word that `write` of the master's leaves: as written, but for the
+/// high byte of `ANA_CONF1`, which is a status and holds nothing written.
+///
+/// SOURCE: HW15_S31_I2C_20261027, HW_S31_SDM_HOLDS_THE_CHANNEL_20261226: the
+/// byte reads 0 behind a store of 0xff.
+pub fn kept(write: &Write) -> u32 {
+    if write.offset.get() / 4 == offset!(ana_conf1::OFFSET).get() / 4 {
+        U32::<{ ana_conf1::ANA_CONF1_WIDTH }>::field::<{ ana_conf1::ANA_CONF1_START }>(write.word)
+            .get()
+    } else {
+        write.word
     }
 }
 
