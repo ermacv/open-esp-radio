@@ -15,7 +15,6 @@ use core::mem::MaybeUninit;
 use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::PortBase;
 
-use super::access_point::{AccessPointLane, AccessPointTickets};
 use super::group::GroupPeer;
 use super::receive::ReceiveRoom;
 use super::station::StationLane;
@@ -79,14 +78,6 @@ impl<
 impl<T, B, K: 'static> Roomed for StationLane<T, B, K> {
     type Room = ();
     const EMPTY: () = ();
-}
-
-/// It has a place a client, and lies in a place of its own.
-impl<T: AccessPointTickets, B, K: 'static, const CLIENTS: usize> Roomed
-    for AccessPointLane<T, B, K, CLIENTS>
-{
-    type Room = MaybeUninit<Self>;
-    const EMPTY: Self::Room = MaybeUninit::uninit();
 }
 
 /// It has no table, and a place of its own.

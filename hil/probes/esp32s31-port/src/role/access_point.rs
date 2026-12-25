@@ -1,4 +1,4 @@
-//! An access point alone, with places for four clients.
+//! An access point alone.
 
 use core::mem::MaybeUninit;
 
