@@ -1,0 +1,22 @@
+[package]
+name = "oer-protocols-host-link-wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The frame between a program on a chip and its host, and what each kind of frame carries"
+
+[dependencies]
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
+oer-portable-values-wire = { path = "../../../portable/values/wire" }
+cobs = { version = "0.3.0", default-features = false }
+crc = "3.3.0"
+zeroize = { version = "1.8.1", default-features = false }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"
