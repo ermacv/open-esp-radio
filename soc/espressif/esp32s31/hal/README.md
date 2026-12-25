@@ -70,9 +70,10 @@ the block. The MAC at its reset is the proof: it alone is prepared
 (`ResetMac::prepare`), and the ring's release borrows it.
 
 No owner of common power exists. Wi-Fi's power-up, written only while its
-module's clocks are held (`WifiClocked`), is its own three things:
-its power gate, its low-power clock (at its reset values after its power-down)
-and its baseband-and-MAC reset, at every power-up. Every
+module's clocks are held (`WifiClocked`), is its own two things:
+its power gate and its low-power clock (at its reset values after its
+power-down). The baseband is reset at its clock's first hold and the MAC by
+`WifiOn::first_reset`, each before its first use. Every
 field the radio's modules share is written only by the modem clock
 accounting, at its first hold and its last release: the modem's register bus
 clock, the active ICG code and the ICG maps are its edge of "any holder"; the

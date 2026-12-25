@@ -8,8 +8,8 @@
 //!
 //! [`WifiOff::on`] is the one way to have Wi-Fi on: its module's clocks
 //! through the modem clock accounting, with which the modem's register bus is
-//! open, then its power-up (its power gate, its low-power clock, its block's
-//! reset), for the length of a body. The body is given the MAC's part and
+//! open, then its power-up (its power gate, its low-power clock), for the
+//! length of a body. The body is given the MAC's part and
 //! gives it back at rest ([`MacAtRest`]), or it does not compile. Every way out
 //! of it takes the level down: the power, then the clocks. Neither waits, and
 //! neither can refuse.
@@ -105,8 +105,9 @@ impl<M: MacPlacement> WifiOff<M> {
     ///
     /// Up: its module's clocks go on through the modem clock accounting, which
     /// switches on only what no other module holds and opens the modem's
-    /// register bus at the first hold of anything; then its power gate opens,
-    /// its low-power clock is selected, and its baseband and MAC are reset.
+    /// register bus at the first hold of anything; then its power gate opens
+    /// and its low-power clock is selected. The baseband was reset at its
+    /// clock's first hold.
     /// Down, at the body's end or at this future's: the low-power clock at its
     /// reset values, the power gate, the clocks last.
     ///
@@ -439,8 +440,7 @@ impl<M: MacPlacement, Q> OpenMac<M, Q> {
 /// The MAC with its core not open: what Wi-Fi's body gives back. At its reset
 /// the walker's enable stands, and nothing of the block is asked again before
 /// its next first reset ([`WifiOn::first_reset`]), which is made with the
-/// clocks on. No claim of ours rests on the pulse of Wi-Fi's power-up, whose
-/// clocks are off.
+/// clocks on.
 ///
 /// A MAC whose core is open is not at rest, nor is one only asked to stop:
 ///

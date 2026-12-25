@@ -202,20 +202,6 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
         super::ops::prepare_modem_syscon_clock_map(&mut self.peripherals.modem_syscon_clock_reset);
     }
 
-    #[doc(hidden)]
-    pub(crate) fn set_wifi_baseband_and_mac_reset(&mut self, reset: Reset) {
-        super::ops::set_wifi_baseband_and_mac_reset(
-            &mut self.peripherals.modem_syscon_clock_reset,
-            reset,
-        );
-    }
-
-    /// Pulse Wi-Fi's baseband and MAC reset together.
-    pub(crate) fn pulse_wifi_baseband_and_mac_reset(&mut self) {
-        self.set_wifi_baseband_and_mac_reset(Reset::Asserted);
-        self.set_wifi_baseband_and_mac_reset(Reset::Released);
-    }
-
     /// Write the analog-I2C master's source select.
     pub(crate) fn set_phy_i2c_master_source(&mut self, source: ClkI2cMstSel160m) {
         super::ops::restore_phy_i2c_160mhz_source(

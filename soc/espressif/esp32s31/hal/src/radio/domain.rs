@@ -208,37 +208,24 @@ pub(crate) struct WifiClocked<'r, P: RadioPlacement> {
 }
 
 impl<P: RadioPlacement> WifiClocked<'_, P> {
-    /// Wi-Fi's power-up, its own three things: its power gate opens first,
-    /// its low-power clock is selected, and its baseband and MAC are reset,
-    /// as the block's owner does when it takes it.
+    /// Wi-Fi's power-up, its own two things: its power gate opens, then its low-power clock is
+    /// selected.
     ///
     /// The vendor's bootloader opens the modem's register bus and nothing
     /// closes it, so the vendor's gate opens before the module's clocks come
     /// on; ours, whose bus closes at rest, opens behind them.
     ///
-    /// The baseband holds the PHY's registration by now: ours comes before
-    /// Wi-Fi's start, the vendor's after it. A departure by the owner's word
-    /// of 2026-12-23: of the 47 words read, 46 keep the registration's values
-    /// through the pulse and one moves by itself, and restarts receive alike
-    /// with and without a wake of the PHY after it
-    /// (`HW_S31_BASEBAND_RESET_AFTER_REGISTRATION_20261218`, with what it does
-    /// not tell).
+    /// DEPARTURE: the Wi-Fi path of esp-radio pulses the resets of the baseband and of the MAC
+    /// together here (SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS), by the owner's word of
+    /// 2026-12-25 ours does not. Each has a reset of its own before its first use: the baseband's
+    /// at its clock's first hold (`enable_wifi_baseband`), the MAC's in `WifiOn::first_reset`.
+    /// SOURCE: HW_S31_WIFI_START_WITHOUT_THE_COMMON_PULSE_20261225.
     pub(crate) fn power_up(&mut self) {
         let registers = &mut self.radio.state_mut().registers;
         registers.platform.open_wifi_power();
         oer_soc_espressif_family_radio_power::clocks::select_wifi_low_power_clock(
             &mut registers.radio_phy,
         );
-        // SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS: the Wi-Fi path pulses
-        // the baseband and MAC reset pair together.
-        // REDUNDANT: the whole pulse. Each is reset again before its first use:
-        // the baseband at its clock's first hold (`enable_wifi_baseband`), right
-        // before this, the MAC by `WifiOn::first_reset`. 450 of 450 restarts
-        // with RF open, the pulse made under closed gates then, received as
-        // those with a wake (HW_S31_BASEBAND_RESET_AFTER_REGISTRATION_20261218).
-        // Not known: a start without this one, which no run made; it stays
-        // until a stand run.
-        registers.radio_phy.pulse_wifi_baseband_and_mac_reset();
     }
 
     /// Wi-Fi's power-down: its low-power clock deselected to its reset
