@@ -101,3 +101,13 @@ description = "SOURCE: s31-c, the probe esp32s31-last-boot at e1347efdb, 2026-12
 id = "HW_S31_EXCEPTION_IN_AN_INTERRUPT_20261224"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-c, the probe esp32s31-last-boot with the step trap-in-an-interrupt of the scenario last-boot, 2026-12-24: at 12d706275, 426f3403c and fd711d7e4, one run each, and before them at e1347efdb twenty-two times in a row (HW_S31_SOFTWARE_LINE_OUTLIVES_RESET_20261224). The handler of FROM_CPU_2, on hart 0's interrupt stack at the lowest level, executes an illegal instruction. Every time the exception entered its handler on the same stack: the record was whole with the frame's sp in the internal memory and mscratch the task's, the hook read after it, and the program's own reset followed, cause 0x03. So the hart locks at an exception inside an exception and not at one inside an interrupt, and an interrupt stack holds every level and the exception's frame on top. Not run: hart 1, a level above the lowest."
+
+[[sources]]
+id = "HW_S31_CLIC_ENTRY_BEHIND_A_CLOSING_STORE_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/752-9, 2026-12-25, s31-a rev v0.0, hart 0 at 320 MHz, radio-pair-1798222331909173514.json at 3a2bb3a8e (8076518a0b238e5f180b1e4ec2628b95c3bda971bfb0d4918c6678867957e9ee) and radio-pair-1798222464155458099.json at efb23c9a3 (14873e5042ed69c70c68e292b2ff5da4211e1afe8603c311108bc9f0409b0fb1). How long after a store that closes an interrupt's way an entry still comes, by the place in the instructions at which the handler broke in, 256 empty ones behind the store. A cause of the MAC raised by software, then 0 to 79 turns of a loop, then the store: the enable byte of the line, the bank's enable or its clear, 100 trials a delay, on both banks, 48 000 in all. A cause raised by the MAC's own timer: the line's byte and the bank's enable, 40 000 trials each, of which 544 and 309 entered behind the store. Every entry behind a store came before or at the first instruction behind it, none later. A handler that left its cause and whose entry closed the line's byte was entered once an opening, 200 of 200, with 100 us of silence between."
+
+[[sources]]
+id = "HW_S31_MRET_LEVEL_ASKS_THE_INTERRUPT_BIT_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/752-9, 2026-12-25, s31-a rev v0.0, radio-pair-1798222133717833846.json at 373289a9c (SHA-256 d87bec70a79a33e4368df797bcf43d33d7cd4b99aa04fbb61c70a42321d2f00d). mret in a task at interrupt level 0x3f, interrupts off, mcause stored before it with mpil 0, 0x1f, 0x3f and 0x5f: with mcause's interrupt bit set mintstatus.mil reads mpil after it, with the bit clear it reads 0x3f as before. So the exit of an entry writes back mcause whole."

@@ -8,43 +8,6 @@
 /// every interface field of the MAC takes.
 pub use oer_ip_espressif_wifi_mac_block::registers::dictionaries::Interface as MacInterface;
 
-/// Reviewed writable images for the MAC interrupt-enable register.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacInterruptMask(u32);
-
-impl MacInterruptMask {
-    /// Keep every MAC interrupt source disabled.
-    pub const NONE: Self = Self(0x00000000);
-    /// Station primary mask: the vendor's head's, with TX queue collision
-    /// disabled; INT1 is separate.
-    /// SOURCE: BLOB_LIBPP_HAL_INIT_MASK_20261224.
-    pub const STATION: Self = Self(0x19a848e0);
-
-    /// Combine reviewed writable values.
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    /// Test whether all bits in `other` are present.
-    pub const fn contains(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
-    }
-
-    /// Read-only numeric image for diagnostics.
-    /// There is intentionally no inverse integer constructor.
-    pub const fn bits(self) -> u32 {
-        self.0
-    }
-}
-
-impl core::ops::BitOr for MacInterruptMask {
-    type Output = Self;
-
-    fn bitor(self, rhs: Self) -> Self::Output {
-        self.union(rhs)
-    }
-}
-
 /// Reviewed CSI append selector in a captured RX/CSI control image.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct WifiRxCsiControlMask(u32);

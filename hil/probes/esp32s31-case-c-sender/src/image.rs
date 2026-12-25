@@ -191,18 +191,12 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let time = Time::start(chip.system_timer)?;
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, interrupts.app_alarm, time.alarm1);
-    // No Wi-Fi interrupt consumer is installed: the session polls, and the bank
-    // stays masked. Its
-    // stale RAW is acknowledged once, and nothing reads the bank after.
+    // The MAC has no handler here: the session polls, and what a run's banks raise reaches no
+    // line.
     let oer_soc_espressif_esp32s31_hal::system::owner::WifiInterruptBanks {
-        mac_enable: mut mac_irq,
-        mut mac_events,
-        power: mut power_irq,
+        mac_events: _,
+        power: power_irq,
     } = chip.wifi_interrupts;
-    mac_irq.mask_all_mac_interrupts();
-    power_irq.mask_all_power_interrupts();
-    let stale = mac_events.mac_interrupt_raw();
-    mac_events.acknowledge_mac_interrupt_raw(stale);
     let software = chip.software_interrupts;
     // The radio level's task: its line bound disabled, TIMG0 T0's
     // interrupt bound to its handler above it.
@@ -255,7 +249,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (mut session, parts) = split(
         RADIO.take(radio_place),
         chip.radio,
-        mac_irq,
         power_irq,
         identity,
         chip.cycles,
@@ -866,7 +859,6 @@ async fn serving<'e, 'id>(
 ) -> Left<'e> {
     let PortParts {
         mut walker,
-        mut mac_irq,
         mut power_irq,
         identity,
         cycles,
@@ -895,8 +887,6 @@ async fn serving<'e, 'id>(
         msdu,
         mut frames,
     } = claims;
-    // Masked before the MAC's cold preparation, until the walker runs.
-    mac_irq.mask_all_mac_interrupts();
     let started = questions
         .start(&mut walker, &mut cold, timer, |_mac| {})
         .await;
@@ -1283,7 +1273,6 @@ async fn serving<'e, 'id>(
             SenderCommand::Stop(_) => break (Stop::Asked(id), timer.now()),
         }
     };
-    let bank = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Masked::take(&mut mac_irq);
     let edge = ring.stop_walker(enabled);
     // The sender starts its ring once a boot: its parts go with this frame.
     let Stopped {
@@ -1291,11 +1280,19 @@ async fn serving<'e, 'id>(
         parts: _parts,
         place: _place,
         power,
-    } = stop_after_edge(questions, run, &bank, ring, edge, cycles).await;
+    } = stop_after_edge(
+        questions,
+        run,
+        &oer_soc_espressif_esp32s31_drivers_radio_ieee80211::NoHandler,
+        ring,
+        edge,
+        cycles,
+    )
+    .await;
     sender.retire(&mut mac, timer);
-    // Both banks' guards end while the MAC's block is clocked: Wi-Fi goes off
+    // The power bank's guard ends while the MAC's block is clocked: Wi-Fi goes off
     // once the MAC is home.
-    drop((bank, power));
+    drop(power);
     questions.home.call(mac.into()).await;
     let micros = timer.now().saturating_duration_since(began).record_micros();
     match stopped {

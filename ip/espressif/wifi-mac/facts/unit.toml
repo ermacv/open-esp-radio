@@ -307,17 +307,17 @@ sources = ["BLOB_LIBPP_HAL_MAC_INTERRUPT_GET_EVENT"]
 
 [[divisions]]
 name = "SecondInterruptEnable"
-description = "The second interrupt bank's enable, its owner's alone. The vendor's HE initialization sets the BSS color's collision in it."
+description = "The second interrupt bank's enable, its owner's alone. The vendor's HE initialization sets the BSS color's collision in it; ours leaves it closed."
 registers = ["INTERRUPT_1_ENABLE"]
 sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX"]
 
 [[divisions]]
 name = "SecondInterruptEvents"
-description = "The second interrupt bank's raw, status and clear words, an owner's and a handler's. Which source the bank raises is not established, so the division serves no output. The vendor clears by a read of the clear word and a write with bit 12 set; that a store of the bit alone clears as well is not established either."
+description = "The second interrupt bank's raw, status and clear words, its owner's alone: nobody serves the bank. It raises the first bank's source, which InterruptEvents serves. The vendor clears by a read of the clear word and a write with bit 12 set; a store of the bit alone clears as well."
 registers = ["INTERRUPT_1_RAW", "INTERRUPT_1_STATUS", "INTERRUPT_1_CLEAR"]
 shared = true
 copy = true
-sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX"]
+sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "HW_WIFIMAC_SECOND_BANK_RAISES_THE_FIRST_S_SOURCE_20261225"]
 
 [[divisions]]
 name = "I2cTxRate"

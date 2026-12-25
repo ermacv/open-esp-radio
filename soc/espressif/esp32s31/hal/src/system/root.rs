@@ -549,7 +549,10 @@ impl Root {
                         work: self.hart1_work,
                     }
                 },
-                wifi_interrupts: WifiInterruptBanks::new(wifi_interrupts),
+                wifi_interrupts: WifiInterruptBanks::new(
+                    wifi_interrupts,
+                    wifi_mac.wifi_mac_interrupt_events,
+                ),
                 flash: adoption::FlashParts {
                     clock: FlashControllerClock::new(hp_sys_clkrst_flash_clock),
                     cache_side: spi0_flash,

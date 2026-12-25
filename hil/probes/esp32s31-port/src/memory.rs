@@ -1,7 +1,7 @@
 //! The memory of the port and of the engine over it, each place given for a right of the program,
 //! and the types they are of.
 
-use core::mem::MaybeUninit;
+use core::{marker::PhantomData, mem::MaybeUninit};
 
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_memory_dma::{
@@ -53,11 +53,9 @@ use oer_soc_espressif_esp32s31_hal::{
         },
         registers::{Chip, WifiRxDmaRegisters},
     },
-    system::{
-        cycles::CycleCounter,
-        owner::{MacInterruptEnable, MacPowerInterruptRegisters},
-    },
+    system::{cycles::CycleCounter, owner::MacPowerInterruptRegisters},
 };
+use oer_soc_espressif_family_interrupt_table::Closed;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place as LongPlace};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain};
 
@@ -147,17 +145,17 @@ pub(crate) type Air<'id> = TxAir<'id, Caps, Chain<Queue>>;
 /// A frame's room.
 pub(crate) type TxBuffer = TxRoom<PortBuffers, PLACE, MPDU>;
 type TxBook = Book<Queue, Frame, TxBuffer, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;
-pub(crate) type ProbePort<'e, 'p, 'id> = Port<'e, 'id, Types, TxParts<'p, 'id>, RxParts>;
+pub(crate) type ProbePort<'e, 'p, 'id> = Port<'e, 'id, Types<'e>, TxParts<'p, 'id>, RxParts>;
 
 /// What the port is made over.
-pub(crate) struct Types;
-impl PortTypes for Types {
+pub(crate) struct Types<'e>(PhantomData<&'e ()>);
+impl<'e> PortTypes for Types<'e> {
     type Caps = Caps;
     type Layout = Layout;
     type Counter = CycleCounter;
     type Clock = crate::LevelClock;
     type Mac = Chip;
-    type Bank = MacInterruptEnable;
+    type Line = Closed<'e, crate::image::WifiIrq, 0>;
     type Power = MacPowerInterruptRegisters;
 }
 

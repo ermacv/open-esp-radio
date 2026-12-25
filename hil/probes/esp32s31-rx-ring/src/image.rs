@@ -61,8 +61,9 @@ use oer_soc_espressif_esp32s31_hal::{
         registers::{MacInterruptSeen, MacInterruptSeenSet, WifiRxDmaRegisters},
         tx_queue::NoTransmit,
     },
-    system::owner::{MacInterruptEnable, MacInterruptEventRegisters, MacPowerInterruptRegisters},
+    system::owner::{MacInterruptEventRegisters, MacPowerInterruptRegisters},
 };
+use oer_soc_espressif_family_interrupt_table::{Line, Open};
 use oer_soc_espressif_family_platform_executor::{LevelLine, LevelNotify, Root, Waits};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper as keeper;
 
@@ -263,19 +264,22 @@ struct Causes<'a> {
 }
 
 impl oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents for Causes<'_> {
-    type Raw =
-        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents>::Raw;
-    type Status =
-        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents>::Status;
-
-    fn raw(&self) -> Self::Raw {
-        oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents::raw(&*self.events)
-    }
+    /// The sample with what it holds, told once for the counts and for the handler.
+    type Status = (
+        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents>::Status,
+        MacInterruptSeenSet,
+    );
+    type Cleared =
+        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents>::Cleared;
 
     fn status(&self) -> Self::Status {
         use core::sync::atomic::Ordering::Relaxed;
         let status =
             oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents::status(&*self.events);
+        // The look behind a clear, which finds nothing but for an event that came meanwhile.
+        if status.is_empty() {
+            return (status, MacInterruptSeenSet::EMPTY);
+        }
         let seen = <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents>::seen(&status);
         // ORDERING: Relaxed: the probe's diagnostic counts, written by this
         // handler and taken by the radio task on its hart; nothing is
@@ -294,31 +298,29 @@ impl oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents for Causes<'_
             counted.fetch_add(1, Relaxed);
             self.receive.set(true);
         }
-        status
+        (status, seen)
     }
 
-    fn fatal_word(raw: &Self::Raw) -> Option<u32> {
-        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents>::fatal_word(raw)
+    fn seen((_, seen): &Self::Status) -> MacInterruptSeenSet {
+        *seen
     }
 
-    fn seen(status: &Self::Status) -> MacInterruptSeenSet {
-        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents>::seen(
+    fn acknowledge(&mut self, (status, _): Self::Status) -> Self::Cleared {
+        oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents::acknowledge(
+            self.events,
             status,
         )
     }
 
-    fn acknowledge_raw(&mut self, raw: Self::Raw) {
-        oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents::acknowledge_raw(
-            self.events,
-            raw,
-        );
+    fn behind(
+        (status, _): &Self::Status,
+        cleared: Self::Cleared,
+    ) -> oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Behind {
+        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents>::behind(status, cleared)
     }
 
-    fn acknowledge_status(&mut self, status: Self::Status) {
-        oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents::acknowledge_status(
-            self.events,
-            status,
-        );
+    fn raw_word(&self) -> u32 {
+        oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents::raw_word(&*self.events)
     }
 }
 
@@ -386,15 +388,12 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let time = Time::start(chip.system_timer)?;
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, interrupts.app_alarm, time.alarm1);
-    // The MAC bank's events bound to their handler above the radio task; the power
-    // bank masked, no line routing it.
+    // The MAC bank's events bound to their handler above the radio task, its line closed until a
+    // run listens; no line routes the power bank.
     let oer_soc_espressif_esp32s31_hal::system::owner::WifiInterruptBanks {
-        mac_enable: mut mac_irq,
         mac_events,
-        power: mut power_irq,
+        power: power_irq,
     } = chip.wifi_interrupts;
-    mac_irq.mask_all_mac_interrupts();
-    power_irq.mask_all_power_interrupts();
     let pend_lines = chip.pend_lines;
     // The receive keeper's level task (P3): its line bound disabled; its
     // pend by the MAC handler above it and by the radio task below it.
@@ -426,7 +425,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             pend: mac_raise,
         },
     );
-    wifi_line.open_for_good(&on_hart);
     let alarm_line = hart.router().bind(
         interrupts.radio_alarm,
         RadioAlarmPart {
@@ -452,7 +450,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             pend_lines.line::<17>(),
         ),
     );
-    let ring = RingParts::claim(dma, mac_seen, keeper).map_err(|_| name!("ring"; 32))?;
+    let ring =
+        RingParts::claim(dma, (mac_seen, wifi_line), keeper).map_err(|_| name!("ring"; 32))?;
     let (_clocks, shares) = chip.clocks.running();
     let mut console = CONSOLE.device(
         hart.router(),
@@ -488,7 +487,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (session, parts) = split(
         RADIO.take(radio_place),
         chip.radio,
-        mac_irq,
         power_irq,
         identity,
         chip.cycles,
@@ -687,13 +685,14 @@ impl Pace {
 /// What a window takes of the MAC handler's: each round's latch, the first
 /// fatal word kept, and at its end the handler's own record.
 trait TakeInterrupts {
-    fn take_round(&mut self, seen: &mut MacSeen);
+    fn take_round(&mut self, seen: &mut MacSeen) -> Result<(), Failure>;
     fn take_record(&mut self);
 }
 
 impl TakeInterrupts for service::Interrupts {
-    /// One round's take: each member it holds counted once.
-    fn take_round(&mut self, seen: &mut MacSeen) {
+    /// One round's take: each member it holds counted once. An entry that saw nothing, or a cause
+    /// that stands, left the handler's line closed: the window fails.
+    fn take_round(&mut self, seen: &mut MacSeen) -> Result<(), Failure> {
         let taken = seen.take();
         let count = |field: &mut u32, member: MacInterruptSeen| {
             *field = field.saturating_add(u32::from(taken.contains(member)));
@@ -717,6 +716,10 @@ impl TakeInterrupts for service::Interrupts {
         if self.fatal_word.is_none() {
             self.fatal_word = seen.fatal_word();
         }
+        if taken.contains(MacInterruptSeen::Standing) || taken.contains(MacInterruptSeen::Nothing) {
+            return Err((RECEIVE_PHASE, 4));
+        }
+        Ok(())
     }
 
     /// The handler's entries and its longest run since the last take.
@@ -956,9 +959,9 @@ fn agreement(
 
 /// What a window serves with: the port's ends, the arena its buffers lie
 /// in, the MAC handler's latch, the two addresses and the hart's proof.
-struct Service<'a, 'e> {
+struct Service<'a> {
     receive: &'a mut crate::receive::Receive,
-    running: &'a mut crate::receive::Running<'e>,
+    running: &'a mut crate::receive::Running,
     arena: Arena<RingRx, BYTES>,
     seen: &'a mut MacSeen,
     station: [u8; 6],
@@ -972,7 +975,7 @@ struct Service<'a, 'e> {
 /// up and the keeper pended; each round also takes the keeper's indication
 /// and the MAC handler's latch.
 async fn window(
-    service: &mut Service<'_, '_>,
+    service: &mut Service<'_>,
     millis: u32,
     mut chains: Option<&mut ChainRecord>,
     mut marks: Option<&mut AirMarks>,
@@ -1046,7 +1049,7 @@ async fn window(
             // The keeper raises this task for what it sends down of it.
             let _: PortRest = receive.went_up(running, hart);
         }
-        counts.interrupts.take_round(seen);
+        counts.interrupts.take_round(seen)?;
         let units = counts.singles.saturating_add(counts.chains);
         let now = timer.now();
         pace.round(units, now, &mut counts.rounds);
@@ -1939,8 +1942,9 @@ pub struct RingParts {
     arena: Arena<RingRx, BYTES>,
     handles: [Handle<RingRx>; RING],
     place: &'static mut MaybeUninit<Ring>,
-    /// What the MAC handler raised, which each window takes.
+    /// What the MAC handler raised, which each window takes, and the right to that handler.
     seen: MacSeen,
+    wifi_line: Line<WifiIrq>,
     /// The receive port's own parts, and its keeper at rest.
     receive: crate::receive::Receive,
     keeper: crate::receive::AtRest,
@@ -1961,7 +1965,11 @@ type KeeperClaim = (
 impl RingParts {
     /// The ring's parts, claimed once an image, with the reader's ends of
     /// what the MAC handler raises.
-    fn claim(dma: Rights<OfRx>, seen: MacSeen, keeper: KeeperClaim) -> Result<Self, Failure> {
+    fn claim(
+        dma: Rights<OfRx>,
+        (seen, wifi_line): (MacSeen, Line<WifiIrq>),
+        keeper: KeeperClaim,
+    ) -> Result<Self, Failure> {
         let (rx, dma) = dma.next();
         let (rx_table, _left) = dma.next();
         let table = RxTable::new(RX_TABLE.share(rx_table));
@@ -1980,6 +1988,7 @@ impl RingParts {
             handles,
             place,
             seen,
+            wifi_line,
             receive,
             keeper,
             question,
@@ -2030,7 +2039,7 @@ impl Kept<'_> {
     /// The window of `millis` over the ring, from the named sender.
     async fn window(
         &mut self,
-        running: &mut crate::receive::Running<'_>,
+        running: &mut crate::receive::Running,
         sender: [u8; 6],
         millis: u32,
     ) -> Result<Counts, Failure> {
@@ -2061,36 +2070,36 @@ struct RingRest {
     question: crate::receive::StateQuestion,
 }
 
-/// The two interrupt banks' enable words, in the worker's frame: a run opens
+/// The right to the MAC's handler and the power bank, in the worker's frame: a run opens
 /// them.
 struct Banks {
-    mac: MacInterruptEnable,
+    line: Line<WifiIrq>,
     power: MacPowerInterruptRegisters,
 }
 
 /// The port up: the keeper running over the published ring, and the MAC's run,
 /// which sends nothing.
 struct RingUp<'e> {
-    running: crate::receive::Running<'e>,
+    running: crate::receive::Running,
+    /// The line of the MAC's handler.
+    line: Open<'e, WifiIrq, 0>,
     reader: crate::receive::StateReader,
     run: crate::radio::MacRun<'e, NoTransmit>,
 }
 
 /// The port's start: the MAC of the session, its cold preparation and its first
 /// channel, the core, the ring's publication, the walker, the MAC's receive;
-/// then the keeper started with the ring and the MAC bank's mask published. A
+/// then the keeper started with the ring and the line of the MAC's handler opened. A
 /// failure leaves the ring at rest and the MAC home.
-async fn begun<'e>(
+async fn begun<'e, 'a: 'e>(
     mut rest: RingRest,
     banks: &'e mut Banks,
-    kept: &mut Kept<'_>,
+    kept: &mut Kept<'a>,
 ) -> Result<(RingUp<'e>, StartWaits), (RingRest, Failure)> {
     let mut cold = match Cold::of(kept.identity) {
         Ok(cold) => cold,
         Err(failure) => return Err((rest, failure)),
     };
-    // Masked before the MAC's cold preparation, until the keeper runs.
-    let bank = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Masked::take(&mut banks.mac);
     let first = &mut kept.first_words;
     let started =
         apart!(
@@ -2123,13 +2132,13 @@ async fn begun<'e>(
             answerer,
         ),
         enabled,
-        (bank, &mut kept.seen),
-        oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK,
         kept.own.hart(),
     );
+    let line = kept.seen.listen(banks.line.closed(kept.own.hart()));
     Ok((
         RingUp {
             running,
+            line,
             reader,
             run,
         },
@@ -2143,25 +2152,23 @@ struct RingDown {
     keeper: service::KeeperRecord,
 }
 
-/// The one stop of a run: the port's (the MAC bank masked, the keeper's end),
-/// the MAC's halt and its block's reset, the ring's release, what the keeper sent down given back up, the two banks' guards
+/// The one stop of a run: the line of the MAC's handler closed, the keeper's end,
+/// the MAC's halt and its block's reset, the ring's release, what the keeper sent down given back up, the power bank's guard
 /// ended while the MAC's block is clocked, and the MAC home.
 async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
     let RingUp {
         running,
+        line,
         reader,
         run,
     } = up;
-    let crate::receive::Stopped {
-        bank,
-        ended:
-            Ended {
-                at,
-                ring,
-                edge,
-                record,
-                outcome,
-            },
+    let line = line.close();
+    let Ended {
+        at,
+        ring,
+        edge,
+        record,
+        outcome,
     } = kept.receive.stop(running, kept.own.hart()).await;
     let words = taken_back(&run.readings().taken_back_words());
     let (mut ring, answerer) = ring.into_parts();
@@ -2175,9 +2182,9 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
         parts,
         place,
         power,
-    } = stop_after_edge(&mut kept.questions, run, &bank, ring, edge, kept.cycles).await;
+    } = stop_after_edge(&mut kept.questions, run, &line, ring, edge, kept.cycles).await;
     kept.stop_words = Some((words, taken_back(&mac.readings().taken_back_words())));
-    drop((bank, power));
+    drop(power);
     kept.questions.home.call(mac.into()).await;
     RingDown {
         ring: RingRest {
@@ -2202,7 +2209,6 @@ async fn worker(
 ) -> Returned {
     let PortParts {
         walker,
-        mac_irq,
         power_irq,
         identity,
         cycles,
@@ -2213,13 +2219,14 @@ async fn worker(
         handles,
         place,
         seen,
+        wifi_line,
         receive,
         keeper,
         question,
     } = ring;
     let timer = RadioTimer::new(waits, cycles);
     let mut banks = Banks {
-        mac: mac_irq,
+        line: wifi_line,
         power: power_irq,
     };
     let mut kept = Kept {
@@ -2274,11 +2281,10 @@ async fn worker(
                         at,
                         question,
                     } = rest;
-                    let Banks { mac, power } = banks;
+                    let Banks { line, power } = banks;
                     return Returned {
                         parts: PortParts {
                             walker,
-                            mac_irq: mac,
                             power_irq: power,
                             identity,
                             cycles,
@@ -2290,6 +2296,7 @@ async fn worker(
                             handles,
                             place,
                             seen: kept.seen,
+                            wifi_line: line,
                             receive: kept.receive,
                             keeper: at,
                             question,
@@ -2525,7 +2532,7 @@ enum Came {
 async fn turned<'x>(
     turning: Turning<'x>,
     waited: StartWaits,
-    running: &mut crate::receive::Running<'_>,
+    running: &mut crate::receive::Running,
     kept: &mut Kept<'_>,
 ) -> &'x mut RadioWork {
     let start_micros = micros_since(kept.timer, turning.asked);
@@ -2587,7 +2594,7 @@ async fn moved(up: &mut RingUp<'_>, kept: &mut Kept<'_>) -> Result<service::Move
 async fn window_asked<'x>(
     id: Reply<'x>,
     request: service::Window,
-    running: &mut crate::receive::Running<'_>,
+    running: &mut crate::receive::Running,
     kept: &mut Kept<'_>,
 ) -> &'x mut RadioWork {
     let Some(sender) = kept.sender else {

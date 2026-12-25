@@ -182,7 +182,9 @@ entry binds is routed on no bank:
 The right is the switch of the line: the enable byte in the hart's controller, one value a
 row, which nobody else can open.
 
-- **`Line<E>`** opens its line for as long as a guard lives (`open`, `Open`), closes it
+- **`Line<E>`** opens its line for as long as a guard lives (`open`, `Open`), holds it closed for a
+  device that starts and stops (`closed`, `Closed`, whose `open` and `Open::close` move the one
+  borrow between the two), closes it
   whatever a forgotten guard left (`close`), or opens it for the program's life, for a
   handler nobody takes apart (`open_for_good`: an executor's wake and alarm). Each takes the
   proof of the hart. A right that is dropped leaves its line closed for good.
@@ -191,11 +193,12 @@ row, which nobody else can open.
 - **A handler says what it leaves**, `Leaves::Over` or `Leaves::Stands`. What stands closes
   the handler's own line, in its entry; the right's holder, whom the handler told, opens it
   again (`Open::again`). It is the one byte with two writers: both are on one hart, each
-  stores it whole and reads nothing, and the entry only closes. Every handler answers `Over`
-  today.
+  stores it whole and reads nothing, and the entry only closes. The Wi-Fi MAC's is the one that
+  answers `Stands` today.
 - **No memory rests on the byte.** The handler reaches its own part alone, which never leaves
   its cell, so nothing waits for an entry the controller took before a closing store reached
-  it.
+  it. Such an entry comes at the first instruction behind the store at the latest
+  (`HW_S31_CLIC_ENTRY_BEHIND_A_CLOSING_STORE_20261225`).
 
 ## Signals
 

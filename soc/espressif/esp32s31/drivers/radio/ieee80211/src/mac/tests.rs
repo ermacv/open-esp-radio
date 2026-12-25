@@ -6,7 +6,8 @@ extern crate std;
 
 use core::sync::atomic::{AtomicU32, Ordering};
 use std::boxed::Box;
-use std::sync::Mutex;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 use std::vec::Vec;
 
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
@@ -15,24 +16,26 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
 };
 use oer_soc_espressif_family_interrupt_table::{Here, Leaves, Pend, PendLine, Router, WithPend};
 
-use super::{MacEvents, MacRaise, mac_hand_over, wifi_interrupt};
+use super::{Behind, LOOKS, MacEvents, MacRaise, OpenLine, mac_hand_over, wifi_interrupt};
 
 oer_soc_espressif_family_interrupt_table::__fake_parts!();
 oer_soc_espressif_family_interrupt_table::__fake_controller!();
 
 /// What the tests' bank was told.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Ack {
-    Raw(Option<u32>),
-    Status(MacInterruptSeenSet),
+enum Did {
+    Acknowledged(MacInterruptSeenSet),
+    Closed,
 }
+use Did::{Acknowledged, Closed};
 
-/// The sample the bank gives at its next entry, and what it was told.
-static FATAL: Mutex<Option<u32>> = Mutex::new(None);
-static SEEN: Mutex<MacInterruptSeenSet> = Mutex::new(MacInterruptSeenSet::EMPTY);
-static ACKS: Mutex<Vec<Ack>> = Mutex::new(Vec::new());
+/// The samples the bank gives at its next entry, in their order, and none behind them; its RAW
+/// word; and what was done.
+static SEEN: Mutex<VecDeque<MacInterruptSeenSet>> = Mutex::new(VecDeque::new());
+static RAW: AtomicU32 = AtomicU32::new(0);
+static DID: Mutex<Vec<Did>> = Mutex::new(Vec::new());
 
-/// The tests' MAC bank: one sample of RAW (its fatal word) and of STATUS.
+/// The tests' MAC bank.
 pub struct Bank;
 
 impl oer_soc_espressif_family_interrupt_table::InterruptSource for Bank {
@@ -41,31 +44,32 @@ impl oer_soc_espressif_family_interrupt_table::InterruptSource for Bank {
 }
 
 impl MacEvents for Bank {
-    type Raw = Option<u32>;
     type Status = MacInterruptSeenSet;
-
-    fn raw(&self) -> Option<u32> {
-        *FATAL.lock().unwrap()
-    }
+    type Cleared = MacInterruptSeenSet;
 
     fn status(&self) -> MacInterruptSeenSet {
-        *SEEN.lock().unwrap()
-    }
-
-    fn fatal_word(raw: &Option<u32>) -> Option<u32> {
-        *raw
+        SEEN.lock().unwrap().pop_front().unwrap_or_default()
     }
 
     fn seen(status: &MacInterruptSeenSet) -> MacInterruptSeenSet {
         *status
     }
 
-    fn acknowledge_raw(&mut self, raw: Option<u32>) {
-        ACKS.lock().unwrap().push(Ack::Raw(raw));
+    fn acknowledge(&mut self, status: MacInterruptSeenSet) -> MacInterruptSeenSet {
+        DID.lock().unwrap().push(Acknowledged(status));
+        status
     }
 
-    fn acknowledge_status(&mut self, status: MacInterruptSeenSet) {
-        ACKS.lock().unwrap().push(Ack::Status(status));
+    fn behind(status: &MacInterruptSeenSet, cleared: MacInterruptSeenSet) -> Behind {
+        if status.intersection(cleared).is_empty() {
+            Behind::Down
+        } else {
+            Behind::UpAgain
+        }
+    }
+
+    fn raw_word(&self) -> u32 {
+        RAW.load(Ordering::Relaxed)
     }
 }
 
@@ -132,23 +136,32 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
     port: PortToken = PortPart => on_port, line 35, context port, hart 0, LevelTask;
 }
 
-/// One entry of the MAC line with `fatal` and `seen` sampled: what the bank
-/// was told, and the pends it made of the keeper and of the port.
-fn enter(fatal: Option<u32>, seen: MacInterruptSeenSet) -> (Vec<Ack>, [u32; 2]) {
-    *FATAL.lock().unwrap() = fatal;
-    *SEEN.lock().unwrap() = seen;
-    ACKS.lock().unwrap().clear();
+/// The stores of the MAC line's enable byte: whether each opened it.
+type Bytes = Arc<Mutex<Vec<(u8, bool)>>>;
+
+/// One entry of the MAC line that finds `samples` one behind another: what it did to the bank and
+/// its line, and the pends it made of the keeper and of the port.
+fn enter(bytes: &Bytes, samples: &[MacInterruptSeenSet]) -> (Vec<Did>, [u32; 2]) {
+    *SEEN.lock().unwrap() = samples.iter().copied().collect();
+    DID.lock().unwrap().clear();
+    bytes.lock().unwrap().clear();
     let pends = || [&PENDS, &PORT_PENDS].map(|count| count.load(Ordering::Relaxed));
     let before = pends();
     oer_soc_espressif_family_interrupt_table::__enter!(MacToken);
-    let acks = ACKS.lock().unwrap().clone();
     let after = pends();
-    (acks, [after[0] - before[0], after[1] - before[1]])
+    let mut did = DID.lock().unwrap().clone();
+    did.extend(bytes.lock().unwrap().iter().map(|byte| {
+        assert_eq!(*byte, (21, false), "an entry only closes its own line");
+        Closed
+    }));
+    (did, [after[0] - before[0], after[1] - before[1]])
 }
 
 #[test]
 fn each_kind_of_sample_is_latched_acknowledged_and_pends_whom_it_names() {
-    let router = Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
+    let controller = FakeController::<0>::new();
+    let bytes: Bytes = Arc::clone(&controller.bytes.log);
+    let router = Router::<_, 0, _>::install(controller, InterruptTable);
     let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
     let keeper = router.bind(tokens.keeper, KeeperPart::default());
     let port = router.bind(tokens.port, PortPart);
@@ -158,73 +171,125 @@ fn each_kind_of_sample_is_latched_acknowledged_and_pends_whom_it_names() {
         Pend::new(&keeper, KeeperLine),
         Pend::new(&port, PortLine),
     );
-    let _mac = router.bind(
+    let mut mac = router.bind(
         tokens.mac,
         WithPend {
             part: Bank,
             pend: raise,
         },
     );
-    let none = MacInterruptSeenSet::default();
+    let enter = |samples: &[MacInterruptSeenSet]| enter(&bytes, samples);
 
-    // A receive: latched, its STATUS sample acknowledged, the keeper pended.
+    // A receive: latched, its sample acknowledged, the keeper pended, the line open.
     let rx = MacInterruptSeen::RxSuccess.set();
-    assert_eq!(enter(None, rx), (std::vec![Ack::Status(rx)], [1, 0]));
+    assert_eq!(enter(&[rx]), (std::vec![Acknowledged(rx)], [1, 0]));
     assert_eq!(seen.take(), rx);
     assert_eq!(seen.fatal_word(), None);
 
     // An auxiliary event pends the keeper too.
     let auxiliary = MacInterruptSeen::Auxiliary.set();
     assert_eq!(
-        enter(None, auxiliary),
-        (std::vec![Ack::Status(auxiliary)], [1, 0])
+        enter(&[auxiliary]),
+        (std::vec![Acknowledged(auxiliary)], [1, 0])
     );
     assert_eq!(seen.take(), auxiliary);
 
     // A chain's end, completed or timed out: latched, and the port pended alone.
     for end in [MacInterruptSeen::TxComplete, MacInterruptSeen::TxTimeout] {
         let end = end.set();
-        assert_eq!(enter(None, end), (std::vec![Ack::Status(end)], [0, 1]));
+        assert_eq!(enter(&[end]), (std::vec![Acknowledged(end)], [0, 1]));
         assert_eq!(seen.take(), end);
     }
 
     // A chain's end with a receive pends both; an unhandled cause nobody, and neither does a
     // collision of queues, which is no end of a chain here.
     let both = rx.union(MacInterruptSeen::TxComplete.set());
-    assert_eq!(enter(None, both).1, [1, 1]);
+    assert_eq!(enter(&[both]).1, [1, 1]);
     let others = [
         MacInterruptSeen::Unhandled,
         MacInterruptSeen::TxQueueCollision,
     ];
     for other in others {
-        assert_eq!(enter(None, other.set()).1, [0, 0]);
+        assert_eq!(enter(&[other.set()]).1, [0, 0]);
     }
     let [unhandled, collision] = others.map(MacInterruptSeen::set);
     assert_eq!(seen.take(), both.union(unhandled).union(collision));
 
-    // A fatal word with a receive: kept, latched, its RAW sample
-    // acknowledged, the receive still pends, and the port is pended for its stop.
-    assert_eq!(enter(Some(7), rx), (std::vec![Ack::Raw(Some(7))], [1, 1]));
+    // Another cause behind the clear is left for an entry of its own.
     assert_eq!(
-        seen.take(),
-        rx.union(MacInterruptSeen::FatalAssertion.set())
+        enter(&[rx, auxiliary]),
+        (std::vec![Acknowledged(rx)], [1, 0])
     );
+    assert_eq!(seen.take(), rx);
 
-    // A second fatal word while the first lies: not kept, and said so.
-    assert_eq!(enter(Some(9), none), (std::vec![Ack::Raw(Some(9))], [0, 1]));
+    // The same cause behind the clear is taken again, and the line stays open while a look finds it
+    // down.
+    let looks = std::vec![rx; LOOKS];
+    assert_eq!(
+        enter(&looks),
+        (std::vec![Acknowledged(rx); LOOKS], [LOOKS as u32, 0])
+    );
+    assert_eq!(seen.take(), rx);
+
+    // One that is up behind the last clear stands: the line closes and the port hears of it.
+    let stands = std::vec![rx; LOOKS + 1];
+    let mut did = std::vec![Acknowledged(rx); LOOKS];
+    did.push(Closed);
+    assert_eq!(enter(&stands), (did, [LOOKS as u32, 1]));
+    assert_eq!(seen.take(), rx.union(MacInterruptSeen::Standing.set()));
+
+    // An entry that finds nothing clears nothing, closes the line and says so.
+    assert_eq!(enter(&[]), (std::vec![Closed], [0, 1]));
+    assert_eq!(seen.take(), MacInterruptSeen::Nothing.set());
+
+    // A fatal assertion with a receive: the RAW word kept, the sample latched and acknowledged, the
+    // receive still pends, the port is pended for its stop, and the line closes at the first look.
+    let fatal = MacInterruptSeen::FatalAssertion.set();
+    RAW.store(7, Ordering::Relaxed);
+    let with = rx.union(fatal);
+    assert_eq!(
+        enter(&[with, with]),
+        (std::vec![Acknowledged(with), Closed], [1, 1])
+    );
+    assert_eq!(seen.take(), with);
+
+    // A second while the first word lies: not kept, and said so.
+    RAW.store(9, Ordering::Relaxed);
+    assert_eq!(
+        enter(&[fatal]),
+        (std::vec![Acknowledged(fatal), Closed], [0, 1])
+    );
     assert_eq!(
         seen.take(),
-        MacInterruptSeen::FatalAssertion
-            .set()
-            .union(MacInterruptSeen::FatalWordNotKept.set())
+        fatal.union(MacInterruptSeen::FatalWordNotKept.set())
     );
     assert_eq!(seen.fatal_word(), Some(7), "the first is kept");
 
-    // Its reader took it: the next is kept again.
+    // Its reader took it: the next is kept again, also one that rises behind a clear.
+    RAW.store(11, Ordering::Relaxed);
     assert_eq!(
-        enter(Some(11), none),
-        (std::vec![Ack::Raw(Some(11))], [0, 1])
+        enter(&[rx, with]),
+        (
+            std::vec![Acknowledged(rx), Acknowledged(with), Closed],
+            [2, 1]
+        )
     );
-    assert_eq!(seen.take(), MacInterruptSeen::FatalAssertion.set());
-    assert_eq!(seen.fatal_word(), Some(11));
+    assert_eq!(seen.take(), with);
+
+    // A run that begins hears nothing of what lies there, and its line opens then.
+    bytes.lock().unwrap().clear();
+    let hart = oer_portable_machine_riscv::OnHart::<0>::host();
+    let again = {
+        enter(&[fatal]);
+        bytes.lock().unwrap().clear();
+        let line = mac.closed(&hart);
+        let open = seen.listen(line);
+        assert_eq!(*bytes.lock().unwrap(), [(21, false), (21, true)]);
+        open
+    };
+    assert_eq!(seen.take(), MacInterruptSeenSet::EMPTY);
+    assert_eq!(seen.fatal_word(), None);
+    OpenLine::again(&again);
+    drop(OpenLine::close(again));
+    assert_eq!(bytes.lock().unwrap().last(), Some(&(21, false)));
 }

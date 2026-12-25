@@ -13,6 +13,7 @@ mod he_association;
 mod he_init;
 mod he_init_suffix;
 mod interface_address;
+mod interrupts;
 mod keys;
 mod last_rx_buffer;
 mod promiscuous;
@@ -72,7 +73,7 @@ pub use values::{MacHeBssColor, MacKeyEntryIndex, MacTxPtiCount, MacTxQueueIndex
 macro_rules! divisions {
     ($($name:ident: $division:ident,)*) => {
         /// The MAC: every division of its block but the receive walker's
-        /// ([`registers::RxDma`]), the two interrupt banks' and the three its
+        /// ([`registers::RxDma`]) and the three its
         /// reset shares with the PHY's owner. Each of those has an owner of its
         /// own.
         ///
@@ -124,6 +125,8 @@ divisions! {
     he_tb_statistics: HeTbStatistics,
     he_trigger_rx_diagnostics: HeTriggerRxDiagnostics,
     interface_address: InterfaceAddress,
+    interrupt_enable: InterruptEnable,
+    interrupt_events: InterruptEvents,
     internal_tx_block_ack: InternalTxBlockAck,
     key_table: KeyTable,
     last_rx_buffer: LastRxBuffer,
@@ -137,6 +140,7 @@ divisions! {
     rx_runtime_results: RxRuntimeResults,
     rx_statistics: RxStatistics,
     second_interrupt_enable: SecondInterruptEnable,
+    second_interrupt_events: SecondInterruptEvents,
     sta_beacon_filter: StaBeaconFilter,
     tx_common: TxCommon,
     tx_completion: TxCompletion,

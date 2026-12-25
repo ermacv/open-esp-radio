@@ -70,7 +70,8 @@ pub trait TaskLinePend<const H: u8>: Clone + Sync + 'static {
 /// Each operation stores its line's own byte on `H`, in order. From
 /// `disable` until this control's next `enable` the line's vector enters `H`
 /// no more, but for an entry the controller took before the store reached it:
-/// it comes within a few instructions of `disable`. Nothing else writes the
+/// it comes at the first instruction behind the store at the latest
+/// (HW_S31_CLIC_ENTRY_BEHIND_A_CLOSING_STORE_20261225). Nothing else writes the
 /// line's enable byte. A level's task is moved and dropped on that promise.
 ///
 /// ```compile_fail,E0200

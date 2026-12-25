@@ -17,7 +17,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Standing;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
-use oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEnable;
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, TaskControl};
 use oer_soc_espressif_family_interrupt_table::Pend;
 use oer_soc_espressif_family_platform_executor::{LevelLine, LevelRaise, OwnLevel, Resting};
@@ -378,9 +377,7 @@ pub(crate) type Receive = port::Receive<Server, COPY, RING, LONG>;
 pub(crate) type AtRest =
     port::server::AtRest<Line, HandleSet<RingRx>, RadioFromKeeper, COPY, COPY, RING, LONG>;
 /// Its keeper running.
-pub(crate) type Running<'e> = port::Running<'e, MacInterruptEnable, port::server::KeeperServes>;
-/// What its stop gives back.
-pub(crate) type Stopped<'e> = port::Stopped<'e, MacInterruptEnable, AtRest, KeeperRing>;
+pub(crate) type Running = port::server::KeeperServes;
 
 static DOWN: static_cell::ConstStaticCell<
     AffineSpscQueue<Down<'static, Handle<RingRx>, COPY>, RING>,
@@ -541,7 +538,7 @@ impl StateReader {
     /// more, after its walk's anomaly.
     pub(crate) async fn read(
         self,
-        (receive, running): (&Receive, &Running<'_>),
+        (receive, running): (&Receive, &Running),
         own: &OwnLevel,
         timer: &crate::radio::RadioTimer<'_>,
     ) -> (Option<[u32; REPORT]>, Self) {

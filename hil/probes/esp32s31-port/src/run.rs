@@ -10,6 +10,7 @@ use oer_hil_services_wifi_port::{
     Settled, Stopped, Taken,
 };
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
+use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::{Ground, Occupied};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{Duration, Instant};
@@ -35,13 +36,11 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 use oer_soc_espressif_esp32s31_hal::{
     radio::ieee80211::{
         dma::{receive::RxRing, transmit::TxInstallation},
-        init::{MAC_STATION_INTERRUPT_MASK, query_tx_power_table},
+        init::query_tx_power_table,
     },
-    system::{
-        cycles::CycleCounter,
-        owner::{MacInterruptEnable, MacPowerInterruptRegisters},
-    },
+    system::{cycles::CycleCounter, owner::MacPowerInterruptRegisters},
 };
+use oer_soc_espressif_family_interrupt_table::Line;
 
 use crate::ends::{Ends, Net, PRIORITY};
 use crate::image::{Answer, RadioNotify, ends};
@@ -63,7 +62,8 @@ const BETWEEN_PROBES: Duration = Duration::from_millis(10);
 
 /// What the port's task is lent for the program's life, beside its memory.
 pub(crate) struct Around {
-    pub(crate) mac_irq: MacInterruptEnable,
+    /// The right to the MAC's handler.
+    pub(crate) wifi_line: Line<crate::image::WifiIrq>,
     pub(crate) power_irq: MacPowerInterruptRegisters,
     pub(crate) identity: Identity,
     pub(crate) cycles: CycleCounter,
@@ -77,7 +77,7 @@ pub(crate) struct Around {
 /// transmit half's places, then the port over them.
 pub(crate) async fn serve<'id>(
     mint: Mint<'id, PortPools<Layout>>,
-    around: &mut Around,
+    (around, hart): (&mut Around, &OnHart<0>),
     memory: Memory,
     waits: &TaskTimer,
 ) -> ! {
@@ -107,7 +107,7 @@ pub(crate) async fn serve<'id>(
         mint,
         (tx, rx),
         (seen, session),
-        around,
+        (around, hart),
         Start {
             rest,
             powers,
@@ -136,7 +136,7 @@ async fn over<'id>(
     mint: Mint<'id, PortPools<Layout>>,
     sides: (TxParts<'_, 'id>, RxParts),
     told: (MacSeen, StopNeeded),
-    around: &mut Around,
+    (around, hart): (&mut Around, &OnHart<0>),
     start: Start,
     waits: &TaskTimer,
 ) -> ! {
@@ -168,7 +168,7 @@ async fn over<'id>(
         &mut port,
         (data, gate, stopped),
         (ground, (net, key_room), words),
-        around,
+        (around, hart),
         (rest, powers),
         waits
     ))
@@ -184,7 +184,7 @@ async fn engine_over<'e, 'id>(
         (&'static mut MaybeUninit<Net>, EmptyKeyRoom),
         Words,
     ),
-    around: &'e mut Around,
+    (around, hart): (&'e mut Around, &'e OnHart<0>),
     start: (
         Occupied<'static, Rest>,
         &'static mut MaybeUninit<TxPowerTable>,
@@ -209,7 +209,7 @@ async fn engine_over<'e, 'id>(
         owed: Owed::Event,
         refusals: RxRefusals::default(),
     };
-    pin!(live(&mut radio, stopped, around, start, waits)).await
+    pin!(live(&mut radio, stopped, (around, hart), start, waits)).await
 }
 
 /// The port and the engine, each in its place, and what is lent to a section.
@@ -228,7 +228,7 @@ struct Radio<'a, 'r, 'e, 'p, 'id> {
 async fn live<'r, 'e, 'id>(
     radio: &mut Radio<'_, 'r, 'e, '_, 'id>,
     mut stopped: RadioStopped<'id>,
-    around: &'e mut Around,
+    (around, hart): (&'e mut Around, &'e OnHart<0>),
     (mut rest, powers): (
         Occupied<'static, Rest>,
         &'static mut MaybeUninit<TxPowerTable>,
@@ -236,7 +236,7 @@ async fn live<'r, 'e, 'id>(
     waits: &TaskTimer,
 ) -> ! {
     let Around {
-        mac_irq,
+        wifi_line,
         power_irq,
         identity,
         cycles,
@@ -246,7 +246,7 @@ async fn live<'r, 'e, 'id>(
     } = around;
     let (identity, cycles) = (*identity, *cycles);
     let timer = RadioTimer::new(waits, cycles);
-    let mut bank = Masked::take(mac_irq);
+    let mut line = wifi_line.closed(hart);
     let mut power = Masked::take(power_irq);
     let mut commands = commands;
     // The cold start's inputs, and the powers of them, which hold for the program's life.
@@ -284,7 +284,7 @@ async fn live<'r, 'e, 'id>(
                 mac,
                 ring: (HalRing::new(ring, cycles), walker),
                 at,
-                bank: (bank, MAC_STATION_INTERRUPT_MASK),
+                line,
                 powers,
                 channel: crate::channel::CHANNEL.into(),
             },
@@ -364,7 +364,7 @@ async fn live<'r, 'e, 'id>(
         let (ring, place) = RxRing::release(halted.ring.into_ring(), &mac);
         stopped = radio.port.at_reset(stopping, &mac);
         // The parts are in their place before the next wait.
-        bank = halted.bank;
+        line = halted.line;
         power = halted.power;
         rest = Occupied::fill(
             rest_place,

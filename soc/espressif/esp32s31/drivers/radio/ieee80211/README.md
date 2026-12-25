@@ -31,13 +31,12 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   executor implements for its level task's line; its stop orders the keeper
   (`Order::Stop`), pends its line, awaits its end, retires the line and
   takes the indication its life raised.
-- **The port** (`Receive`, `Running`, `Stopped`) starts the ring's server with
-  the published ring, the acceptance point, then publishes the MAC bank's mask;
-  its stop masks the bank, ends the service and brings home what was still down,
-  unread. It refuses nothing.
+- **The port's receive side** (`Receive`) starts the ring's server with
+  the published ring, the acceptance point; its stop ends the service and brings home what was
+  still down, unread. It refuses nothing.
 - **The port** (`wifi::Port`) is one type over the parts below for the installation's life, and what
   the engine is given: the contract's `DataPlanePort`, `PortRates` and `TxPort`, for both roles, and
-  its task's `PortWake`. It is built in the place where it stays (`build`). Its one state is the run: the MAC, its bank unmasked, the ring served. Whoever
+  its task's `PortWake`. It is built in the place where it stays (`build`). Its one state is the run: the MAC, the line of its handler open, the ring served. Whoever
   starts the radio builds that and gives it whole (`start`), and has its parts back at the halt
   (`halt`); the MAC at its block's reset, shown to it (`at_reset`), ends what the run left. The
   contract's `RadioPort`, whose starts and stops are polled, is not implemented: the tests have one
@@ -47,26 +46,32 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   a round, 31 ms behind it, reads the queue down to empty.
 - **The HE state** (`he`) goes to the MAC as the vendor writes it. The padding by constellation and a
   leave that takes the identifier back are not there.
-- **The port's life** (`life`) has two things. `Needs` joins the four that ask for a
-  stop (the ring's server, the transmit device, the session, the MAC's fatal
-  assertion) into the contract's one signal, which stands until its answer.
+- **The port's life** (`life`) has two things. `Needs` joins those that ask for a
+  stop (the ring's server, the transmit device, the session, the MAC's handler) into the contract's one signal, which stands until its answer.
   `Rights` makes the contract's rights: the radio is said to be stopped for a MAC at
   its reset, which is lent to the call, or for one that never came.
-- **The MAC bank's handler** (`wifi_interrupt`) samples RAW, then STATUS,
-  ORs what they hold into its latch (`MacRaise`, `MacSeen`) and acknowledges
-  the sample: the RAW one when it holds a fatal assertion, whose word is kept
-  in a queue of depth one (a second while the first lies is latched as
-  `FatalWordNotKept`), the STATUS one otherwise. For a receive (`RxSuccess`
-  or `Auxiliary`) it pends the task that serves the ring, and for a chain's end or a
-  fatal assertion the port's own, each through its `Pend`, from
+- **The MAC bank's handler** (`wifi_interrupt`) samples STATUS,
+  ORs what it holds into its latch (`MacRaise`, `MacSeen`), acknowledges
+  the sample and looks again, `LOOKS` times at the most. For a receive (`RxSuccess`
+  or `Auxiliary`) it pends the task that serves the ring, and for a chain's end or for what closes
+  its line the port's own, each through its `Pend`, from
   the handler's own witness (`Here`). It reads the bank through
   `MacEvents`, which the crate implements for the HAL's event registers.
+  It leaves its line closed (`Leaves::Stands`) for a fatal assertion, whose RAW word is kept
+  in a queue of depth one (a second while the first lies is latched as
+  `FatalWordNotKept`), for a cause that is up behind the last clear, and for an entry that saw
+  nothing. The port answers the first two by its stop. Behind the last it opens the line again,
+  and the second in a row asks for the stop.
 - **The transmit device** (`transmit::TxDevice`) has the MAC's queues while the MAC runs
   (`TxMac::Runs`). Of a stopped radio it has none: it lends and lays buffers and
   settles the chains that the reset ended, and touches no register.
-- **The MAC bank's enable word** is held as a guard of two states, `Masked`
-  and `Unmasked`, over one core whose drop masks every source. A way out of
-  any scope masks the bank.
+- **The line of the MAC's handler** is the port's right (`ClosedLine`, `OpenLine`, which the
+  interrupt table's `Closed` and `Open` implement): the last step of a start opens it
+  (`MacSeen::listen`), the first of a stop closes it, and a port let go closes it by the guard. A
+  port that polls its MAC has none (`NoHandler`).
+- **The enables of the MAC's two banks** are the MAC's own: the run's start clears what stands and
+  enables the causes that the handler serves, its halt closes both. The power bank's enable is
+  held as a guard of two states, `Masked` and `Unmasked`, whose drop masks every source.
 - **The MAC's run** (`run::MacRun`) is a place that holds the MAC's
   registers and the power bank, open. `now` lends the view
   of the state it is in: `Up`, which may `quiet`; `Quiet`, which may `resume`;
@@ -77,7 +82,9 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
     (`TxAir::nothing_out`) make; a run whose opening gave its queues up
     (`NoTransmit`) asks for no proof (`quiet_unsent`). The walker, the ring, its keeper and the banks stay as they are.
   - `halt` ends the run from any state: the station's TBTT and TSF and the
-    access point's TSF stopped, the power bank masked, the MAC asked to stop.
+    access point's TSF stopped, the power bank masked, the MAC's own banks closed and
+    cleared, the MAC asked to stop. It takes the handler's closed line as the proof that nobody
+    is entered.
     The MAC goes to the radio's domain, whose reset of its block ends every
     stop.
   - The module's page lists every word a run switches on with what switches it

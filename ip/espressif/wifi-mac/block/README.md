@@ -94,8 +94,8 @@ profile; the note that the vendor's NAN key profile uses it rests on
 - **The interrupts.** `registers::Outputs` asks the instance for the source of
   each output; `InterruptEvents` serves `PRIMARY`. A bank divides by kind of
   access: its enable is its owner's alone; its raw, status and clear words are
-  one shared division, the owner's and the handler's. The second bank serves no
-  output: its source is not known.
+  one shared division, the owner's and the handler's. The second bank raises
+  `PRIMARY` too and has no handler: its enable stays zero.
 - **The clocks and the reset**, bound by role in the chip's register model.
 - **The owners.** The chip's policy names a division for each part it gives an
   owner.
