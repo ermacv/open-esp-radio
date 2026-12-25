@@ -79,10 +79,6 @@ fn the_prefix_makes_its_twenty_two_edges() {
             init.modify_rx_field_control(|w| {
                 w.set_timeout_seconds(U32::constant::<0x3c>());
             });
-            mac.second_interrupt_enable.modify_interrupt_1_enable(|w| {
-                w.set_bss_color_collision_enable();
-            });
-            let init = &mut mac.he_init_prefix;
             init.modify_tb_tx_control(|w| {
                 w.clear_clear_15();
             });

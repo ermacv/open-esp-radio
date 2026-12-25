@@ -2388,7 +2388,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."INTERRUPT_1_RAW"]
-sources = ["BLOB_LIBPP_ISR_REGISTER_DUMP", "BLOB_LIBPP_HAL_DISABLE_MAC"]
+sources = ["BLOB_LIBPP_ISR_REGISTER_DUMP", "BLOB_LIBPP_HAL_DISABLE_MAC", "HW_WIFIMAC_INTERRUPT_RAW_IS_WRITTEN_20261225"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -2408,7 +2408,7 @@ sources = ["BLOB_LIBPP_ISR_REGISTER_DUMP"]
 provenance = "observed"
 
 [review.entity."INTERRUPT_1_CLEAR"]
-sources = ["BLOB_LIBPP_HAL_RUNTIME_MMIO_LEAVES"]
+sources = ["BLOB_LIBPP_HAL_RUNTIME_MMIO_LEAVES", "HW_WIFIMAC_SECOND_BANK_RAISES_THE_FIRST_S_SOURCE_20261225"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -2511,7 +2511,7 @@ sources = ["BLOB_LIBPP_WIFI_IRQ_FACTS_20261026", "BLOB_LIBPP_HAL_INIT_TAIL", "S3
 accuracy = "exact"
 
 [review.entity."RAW"]
-sources = ["HW24_RX_MASKED_W1C_20261027", "HW20_RX_RAW_RETENTION_20261027", "BLOB_LIBPP_ISR_REGISTER_DUMP", "BLOB_LIBPP_HAL_DISABLE_MAC", "BLOB_WIFI_MAC_RAW_ZERO_STORE_20261027", "BLOB_WIFI_MAC_STALE_CLEAR_FORMS_20261027"]
+sources = ["HW24_RX_MASKED_W1C_20261027", "HW20_RX_RAW_RETENTION_20261027", "BLOB_LIBPP_ISR_REGISTER_DUMP", "BLOB_LIBPP_HAL_DISABLE_MAC", "BLOB_WIFI_MAC_RAW_ZERO_STORE_20261027", "BLOB_WIFI_MAC_STALE_CLEAR_FORMS_20261027", "HW_WIFIMAC_INTERRUPT_RAW_IS_WRITTEN_20261225"]
 provenance = "observed"
 accuracy = "bounded"
 completeness = "partial"
@@ -2638,7 +2638,7 @@ sources = ["BLOB_LIBPP_HAL_MAC_INTERRUPT_GET_EVENT", "BLOB_LIBPP_HAL_ENABLE_MAC"
 accuracy = "exact"
 
 [review.entity."CLEAR"]
-sources = ["HW24_RX_MASKED_W1C_20261027", "HW20_RX_RAW_RETENTION_20261027", "BLOB_LIBPP_HAL_MAC_INTERRUPT_CLR_EVENT", "BLOB_LIBPP_WDEV_PROCESS_FIQ"]
+sources = ["HW24_RX_MASKED_W1C_20261027", "HW20_RX_RAW_RETENTION_20261027", "BLOB_LIBPP_HAL_MAC_INTERRUPT_CLR_EVENT", "BLOB_LIBPP_WDEV_PROCESS_FIQ", "HW_WIFIMAC_INTERRUPT_CLEAR_AT_ONCE_20261225"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -2745,14 +2745,14 @@ sources = ["S31_MMIO_DECLARED_20104C60"]
 sources = ["S31_MMIO_DECLARED_20104C60"]
 
 [review.entity."RX_DESCRIPTOR_UPPER_LIMIT"]
-sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104", "HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225"]
+sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104", "HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225", "HW_WIFIMAC_LIMITS_BEHIND_A_RESET_20261225"]
 accuracy = "exact"
 
 [review.entity."RX_DESCRIPTOR_UPPER_LIMIT.OFFSET"]
 sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "S31_MMIO_DECLARED_20104C68", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104"]
 
 [review.entity."RX_DESCRIPTOR_LOWER_LIMIT"]
-sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104", "HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225"]
+sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104", "HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225", "HW_WIFIMAC_LIMITS_BEHIND_A_RESET_20261225"]
 accuracy = "exact"
 
 [review.entity."RX_DESCRIPTOR_LOWER_LIMIT.OFFSET"]
@@ -10396,7 +10396,7 @@ description = "Project-assigned name. BSS-color-collision interrupt producer gat
 [[registers]]
 name = "INTERRUPT_1_RAW"
 offset = 0xc30
-description = "WDEV_INT1_RAW snapshot read by print_isr_regs. Complete hal_disable_mac writes zero after masking the primary MAC interrupt bank."
+description = "WDEV_INT1_RAW snapshot read by print_isr_regs. Complete hal_disable_mac writes zero after masking the primary MAC interrupt bank. A store is the word's new value (HW_WIFIMAC_INTERRUPT_RAW_IS_WRITTEN_20261225); no code of ours writes it."
 
 [[registers.fields]]
 name = "EVENTS"
@@ -10416,7 +10416,7 @@ class = "read-only"
 [[registers]]
 name = "INTERRUPT_1_CLEAR"
 offset = 0xc38
-description = "Complete libpp[hal_mac_ctl.o]::hal_mac_interrupt_clr_bsscolor sets bit 12 through a fresh-read RMW to acknowledge the secondary BSS-color event."
+description = "Complete libpp[hal_mac_ctl.o]::hal_mac_interrupt_clr_bsscolor sets bit 12 through a fresh-read RMW to acknowledge the secondary BSS-color event. A store of the bit alone clears it as well (HW_WIFIMAC_SECOND_BANK_RAISES_THE_FIRST_S_SOURCE_20261225)."
 
 [[registers.fields]]
 name = "BSS_COLOR"
@@ -10579,13 +10579,13 @@ description = "Interrupt-enable bits whose event identities remain unknown."
 [[registers]]
 name = "RAW"
 offset = 0xc44
-description = "Unmasked WDEV interrupt snapshot read by print_isr_regs. hal_disable_mac+0x1e stores the complete RAW word as zero after setting common MAC disable gates and storing ENABLE=0, before zeroing INTERRUPT_1_RAW. That leaf does not read RAW afterward. This proves the publication and order, not its effect on positive pending, a reset value or arbitrary writable-storage semantics. Initialization/deinitialization instead clear stale state through CLEAR=0xffffffff. SOURCE: BLOB_WIFI_MAC_RAW_ZERO_STORE_20261027, BLOB_WIFI_MAC_STALE_CLEAR_FORMS_20261027. Its event lanes correspond to ENABLE/STATUS; masking delivery does not make RAW a STATUS snapshot. A bounded RX observation retains pending lanes 5/14 with ENABLE=0 and STATUS=0, and clears them independently through CLEAR. SOURCE: HW20_RX_RAW_RETENTION_20261027, BLOB_LIBPP_ISR_REGISTER_DUMP, BLOB_LIBPP_WIFI_IRQ_FACTS_20261026. In this capture, opaque bits 2/3/4 (0x1c) were observed pending before the first accepted beacon and were not removed by the selected clears. SOURCE: HW20_RX_RAW_RETENTION_20261027. Selected saved STATUS5 and STATUS14 samples independently clear their positive RAW latches while the corresponding ENABLE bits read zero after producer stop, preserving opaque RAW2/3/4; RAW14 also survives CLEAR5. RX unmask after both clears remains quiet. This is bounded sampled evidence, not a same-cycle collision or payload-order guarantee. SOURCE: HW24_RX_MASKED_W1C_20261027. Access is limited to observation, without a claim of hardware read-only behavior."
+description = "Unmasked WDEV interrupt snapshot read by print_isr_regs. hal_disable_mac+0x1e stores the complete RAW word as zero after setting common MAC disable gates and storing ENABLE=0, before zeroing INTERRUPT_1_RAW. That leaf does not read RAW afterward. Initialization/deinitialization instead clear stale state through CLEAR=0xffffffff. SOURCE: BLOB_WIFI_MAC_RAW_ZERO_STORE_20261027, BLOB_WIFI_MAC_STALE_CLEAR_FORMS_20261027. Its event lanes correspond to ENABLE/STATUS; masking delivery does not make RAW a STATUS snapshot. A bounded RX observation retains pending lanes 5/14 with ENABLE=0 and STATUS=0, and clears them independently through CLEAR. SOURCE: HW20_RX_RAW_RETENTION_20261027, BLOB_LIBPP_ISR_REGISTER_DUMP, BLOB_LIBPP_WIFI_IRQ_FACTS_20261026. In this capture, opaque bits 2/3/4 (0x1c) were observed pending before the first accepted beacon and were not removed by the selected clears. SOURCE: HW20_RX_RAW_RETENTION_20261027. Selected saved STATUS5 and STATUS14 samples independently clear their positive RAW latches while the corresponding ENABLE bits read zero after producer stop, preserving opaque RAW2/3/4; RAW14 also survives CLEAR5. RX unmask after both clears remains quiet. This is bounded sampled evidence, not a same-cycle collision or payload-order guarantee. SOURCE: HW24_RX_MASKED_W1C_20261027. A store is the word's new value: a one raises a cause and a zero drops what stood (HW_WIFIMAC_INTERRUPT_RAW_IS_WRITTEN_20261225). No code of ours writes it, so its class gives a reader alone."
 
 [[registers.fields]]
 name = "BITS_0_20_OPAQUE"
 bits = "20:0"
 class = "read-observed"
-description = "Raw event observations; identities are not independently decoded here. In this capture, opaque bits 2/3/4 (0x1c) were observed pending before the first accepted beacon and were not removed by the selected clears. SOURCE: HW20_RX_RAW_RETENTION_20261027. Vendor STATUS2/3 have RF-test polling/clear consumers and ENABLE2 has a sniffer accessor use, without established physical identities. These STATUS/ENABLE observations do not show a CPU store that sets RAW2/3/4. SOURCE: BLOB_WIFI_MAC_LOW_CAUSE_CONSUMERS_20261027. The recovered disabled-engine CPU publication writes this entire range zero as part of a whole-word store; nonzero writes and zero-write effects on positive pending are unqualified. Selective acknowledgement writes CLEAR instead. No reset value or zero-only read invariant follows. SOURCE: BLOB_WIFI_MAC_RAW_ZERO_STORE_20261027, BLOB_WIFI_MAC_STALE_CLEAR_FORMS_20261027."
+description = "Raw event observations; identities are not independently decoded here. In this capture, opaque bits 2/3/4 (0x1c) were observed pending before the first accepted beacon and were not removed by the selected clears. SOURCE: HW20_RX_RAW_RETENTION_20261027. Vendor STATUS2/3 have RF-test polling/clear consumers and ENABLE2 has a sniffer accessor use, without established physical identities. These STATUS/ENABLE observations do not show a CPU store that sets RAW2/3/4. SOURCE: BLOB_WIFI_MAC_LOW_CAUSE_CONSUMERS_20261027. The recovered disabled-engine CPU publication writes this entire range zero as part of a whole-word store; what a store does is the word's to say. Selective acknowledgement writes CLEAR instead. No reset value or zero-only read invariant follows. SOURCE: BLOB_WIFI_MAC_RAW_ZERO_STORE_20261027, BLOB_WIFI_MAC_STALE_CLEAR_FORMS_20261027."
 
 [[registers.fields]]
 name = "FATAL_ASSERTION"
@@ -10597,7 +10597,7 @@ description = "Unmasked carrier of the vendor fatal assertion path; physical pro
 name = "BITS_22_31_OPAQUE"
 bits = "31:22"
 class = "read-observed"
-description = "Raw event observations; identities are not independently decoded here. The disabled-engine whole-word zero publication covers these lanes too; effects on positive pending and nonzero writes are unqualified. SOURCE: BLOB_WIFI_MAC_RAW_ZERO_STORE_20261027."
+description = "Raw event observations; identities are not independently decoded here. The disabled-engine whole-word zero publication covers these lanes too. SOURCE: BLOB_WIFI_MAC_RAW_ZERO_STORE_20261027."
 
 [[registers]]
 name = "STATUS"

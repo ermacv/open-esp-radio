@@ -184,7 +184,6 @@ macro_rules! mac_blocks {
             pub(crate) interface_address: std::vec::Vec<u32>,
             pub(crate) local_time: std::vec::Vec<u32>,
             pub(crate) rx_dma: std::vec::Vec<u32>,
-            pub(crate) interrupt_enable: std::vec::Vec<u32>,
             pub(crate) interrupt_events: std::vec::Vec<u32>,
             pub(crate) power_interrupt_enable: std::vec::Vec<u32>,
             pub(crate) power_interrupt_events: std::vec::Vec<u32>,
@@ -204,7 +203,6 @@ macro_rules! mac_blocks {
                     interface_address: mac(),
                     local_time: power(),
                     rx_dma: mac(),
-                    interrupt_enable: mac(),
                     interrupt_events: mac(),
                     power_interrupt_enable: power(),
                     power_interrupt_events: power(),
@@ -222,7 +220,6 @@ macro_rules! mac_blocks {
                 host_changes("interface_address", &self.interface_address, &after.interface_address, &mut changes);
                 host_changes("local_time", &self.local_time, &after.local_time, &mut changes);
                 host_changes("rx_dma", &self.rx_dma, &after.rx_dma, &mut changes);
-                host_changes("interrupt_enable", &self.interrupt_enable, &after.interrupt_enable, &mut changes);
                 host_changes("interrupt_events", &self.interrupt_events, &after.interrupt_events, &mut changes);
                 host_changes("power_interrupt_enable", &self.power_interrupt_enable, &after.power_interrupt_enable, &mut changes);
                 host_changes("power_interrupt_events", &self.power_interrupt_events, &after.power_interrupt_events, &mut changes);
@@ -256,12 +253,6 @@ macro_rules! mac_blocks {
                         dma: RxDma::host(&mut self.rx_dma)
                             .expect("the part's host words"),
                     },
-                    mac_interrupt_enable: MacInterruptEnableRegisters::new(
-                        oer_ip_espressif_wifi_mac_block::registers::InterruptEnable::host(
-                            &mut self.interrupt_enable,
-                        )
-                            .expect("the part's host words"),
-                    ),
                     mac_interrupt_events: MacInterruptEventRegisters::new(
                         oer_ip_espressif_wifi_mac_block::registers::InterruptEvents::host(
                             &mut self.interrupt_events,
@@ -302,7 +293,10 @@ mac_blocks! {
         he_buffer_status = wifi_mac_he_buffer_status: HeBufferStatus,
         he_color_collision = wifi_mac_he_color_collision: HeColorCollision,
         he_init_prefix = wifi_mac_he_init_prefix: HeInitPrefix,
+        interrupt_enable = wifi_mac_interrupt_enable: InterruptEnable,
+        interrupt_events = wifi_mac_interrupt_events: InterruptEvents,
         second_interrupt_enable = wifi_mac_second_interrupt_enable: SecondInterruptEnable,
+        second_interrupt_events = wifi_mac_second_interrupt_events: SecondInterruptEvents,
         he_init_suffix = wifi_mac_he_init_suffix: HeInitSuffix,
         he_mu_edca_timer = wifi_mac_he_mu_edca_timer: HeMuEdcaTimer,
         he_obss_narrow_band_ru = wifi_mac_he_obss_narrow_band_ru: HeObssNarrowBandRu,
@@ -366,7 +360,6 @@ fn host_changes(
 pub(crate) struct HostOwners<'a> {
     pub(crate) registers: WifiRadioRegisters<HostMemory<'a>>,
     pub(crate) rx_dma: WifiRxDmaRegisters<HostMemory<'a>>,
-    pub(crate) mac_interrupt_enable: MacInterruptEnableRegisters<HostMemory<'a>>,
     pub(crate) mac_interrupt_events: MacInterruptEventRegisters<HostMemory<'a>>,
     pub(crate) power_interrupt: MacPowerInterruptRegisters<HostMemory<'a>>,
 }
@@ -510,28 +503,17 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     }
 }
 
-/// The Wi-Fi MAC's interrupt banks, as the root hands them out: the MAC
-/// bank's enable word and its events, and the WDEVPWR bank.
-pub(crate) fn interrupt_banks(
+/// The Wi-Fi power interrupt's bank, as the root hands it out.
+pub(crate) const fn power_interrupt_bank(
     partition: WifiInterruptPeripherals,
-) -> (
-    MacInterruptEnableRegisters,
-    MacInterruptEventRegisters,
-    MacPowerInterruptRegisters,
-) {
+) -> MacPowerInterruptRegisters {
     let WifiInterruptPeripherals {
-        wifi_mac_interrupt_enable,
-        wifi_mac_interrupt_events,
         wifi_mac_power_interrupt_enable,
         wifi_mac_power_interrupt_events,
     } = partition;
-    (
-        MacInterruptEnableRegisters::new(wifi_mac_interrupt_enable),
-        MacInterruptEventRegisters::new(wifi_mac_interrupt_events),
-        MacPowerInterruptRegisters::new(
-            wifi_mac_power_interrupt_enable,
-            wifi_mac_power_interrupt_events,
-        ),
+    MacPowerInterruptRegisters::new(
+        wifi_mac_power_interrupt_enable,
+        wifi_mac_power_interrupt_events,
     )
 }
 
@@ -549,11 +531,10 @@ pub mod tsf;
 pub mod tx_model;
 
 pub use interrupt::{
-    ConnectedStaWithoutPowerSavePrepared, MacInterruptCause, MacInterruptEnableRegisters,
-    MacInterruptEventRegisters, MacInterruptEvents, MacInterruptObservation,
-    MacInterruptRawSnapshot, MacInterruptSeen, MacInterruptSeenSet, MacInterruptSideEvent,
-    MacInterruptSnapshot, MacPowerInterruptCause, MacPowerInterruptObservation,
-    MacPowerInterruptRegisters, MacPowerInterruptSnapshot, MacRxInterrupts, MacRxLane,
+    ClearedMacInterrupts, ConnectedStaWithoutPowerSavePrepared, MacInterruptCause,
+    MacInterruptEventRegisters, MacInterruptEvents, MacInterruptObservation, MacInterruptSeen,
+    MacInterruptSeenSet, MacInterruptSideEvent, MacInterruptSnapshot, MacPowerInterruptCause,
+    MacPowerInterruptObservation, MacPowerInterruptRegisters, MacPowerInterruptSnapshot,
 };
 pub use rx::dma::MacRxNextDescriptorObservation;
 pub use rx::walker::{Reload, Walker};

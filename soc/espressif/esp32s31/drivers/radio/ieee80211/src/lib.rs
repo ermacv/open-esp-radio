@@ -15,7 +15,9 @@
 //! - An **anomaly** of the walk (what the hardware must not do) raises one
 //!   indication with no payload ([`Indication`]) and ends the keeper's
 //!   service: its outcome keeps it ([`KeeperOutcome`]), given with its end.
-//! - Each interrupt bank's enable word is held as a guard ([`Masked`],
+//! - The way to the MAC's handler is the port's: its line, closed ([`ClosedLine`]) but for as long
+//!   as a run listens ([`MacSeen::listen`]). The enables of the MAC's two banks are the MAC's own,
+//!   from its run's start to its halt. The power bank's enable is held as a guard ([`Masked`],
 //!   [`Unmasked`]) whose drop masks every source.
 //! - The MAC's run ([`run`]) is a place whose view offers what its state
 //!   allows: the quiet around a move of the channel, the release after it,
@@ -24,9 +26,9 @@
 //!   its level's line
 //!   ([`LevelTaskLine`](oer_soc_espressif_family_contracts_platform::LevelTaskLine)),
 //!   or the port's task itself.
-//! - The port ([`Receive`]) starts that server with the published ring (the
-//!   acceptance point) and then publishes the bank's mask; its stop masks
-//!   the bank and ends the service.
+//! - The port's receive side ([`Receive`]) starts that server with the published ring (the
+//!   acceptance point), before the handler's line opens; the stop closes the line, ends the service and
+//!   halts the MAC, its banks closed.
 //!
 //! The keeper runs over its level's raise and wait
 //! ([`LevelRun`](oer_soc_espressif_family_contracts_platform::LevelRun)), which the
@@ -39,9 +41,6 @@
 extern crate std;
 
 use oer_portable_memory_hand_over::{AffineSpscReceiver, AffineSpscSender, LatchRaise, LatchTake};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacInterruptMask;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacPlacement;
-use oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEnable;
 use oer_soc_espressif_family_contracts_platform::LevelRun;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
     Down, Ends, Place, Served, Spares, Stop,
@@ -61,8 +60,11 @@ pub mod staged;
 pub mod transmit;
 pub mod wifi;
 pub mod writes;
-pub use mac::{HandlerPend, MacEvents, MacRaise, MacSeen, mac_hand_over, wifi_interrupt};
-pub use port::{Receive, Running, Stopped};
+pub use mac::{
+    Behind, ClosedLine, HandlerPend, LOOKS, MacEvents, MacRaise, MacSeen, NoHandler, OpenLine,
+    mac_hand_over, wifi_interrupt,
+};
+pub use port::Receive;
 pub use ring::HalRing;
 
 use oer_portable_values_bounded::Set;
@@ -380,19 +382,7 @@ pub trait BankEnable {
     fn mask_all(&mut self);
 }
 
-impl<M: MacPlacement> BankEnable for MacInterruptEnable<M> {
-    type Mask = MacInterruptMask;
-
-    fn publish(&mut self, mask: MacInterruptMask) {
-        self.publish_mac_interrupt_mask(mask);
-    }
-    fn mask_all(&mut self) {
-        self.mask_all_mac_interrupts();
-    }
-}
-
-/// A bank's enable word as its port holds it (the MAC bank's, the power
-/// bank's): a borrow of the word,
+/// A bank's enable word as its port holds it (the power bank's): a borrow of the word,
 /// masked or unmasked, whose drop masks every source (a store and its
 /// fence, no wait). The two states are [`Masked`] and [`Unmasked`]; a
 /// transition moves the bank whole, so the borrow is taken once, when the

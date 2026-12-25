@@ -36,11 +36,15 @@ impl Bench {
     }
 
     fn look(&mut self, ring: Signal) -> Signal {
+        self.hears(ring).0
+    }
+
+    fn hears(&mut self, ring: Signal) -> (Signal, LineIs) {
         self.needs.look(ring, &mut self.mac, &mut self.session)
     }
 }
 
-/// Each of the four raises the one signal, which stands however often it is read, falls as it is
+/// Each of the five raises the one signal, which stands however often it is read, falls as it is
 /// answered, and is raised by nothing until the next start. What an ended run left says nothing in
 /// the next one.
 #[test]
@@ -49,6 +53,10 @@ fn each_that_asks_for_a_stop_raises_the_one_signal_until_its_answer() {
         0 => bench.look(Signal::Raised),
         1 => {
             bench.handler.raise(MacInterruptSeen::FatalAssertion.set());
+            bench.look(Signal::Quiet)
+        }
+        4 => {
+            bench.handler.raise(MacInterruptSeen::Standing.set());
             bench.look(Signal::Quiet)
         }
         2 => {
@@ -60,7 +68,7 @@ fn each_that_asks_for_a_stop_raises_the_one_signal_until_its_answer() {
             bench.look(Signal::Quiet)
         }
     };
-    for who in 0..4 {
+    for who in 0..5 {
         let mut bench = bench();
         assert_eq!(raise(&mut bench, who), Signal::Quiet, "{who}: at rest");
         for run in 0..2 {
@@ -97,6 +105,53 @@ fn what_a_run_does_asks_for_no_stop() {
         MacInterruptSeen::Unhandled,
     ] {
         bench.handler.raise(seen.set());
-        assert_eq!(bench.look(Signal::Quiet), Signal::Quiet, "{seen:?}");
+        assert_eq!(
+            bench.hears(Signal::Quiet),
+            (Signal::Quiet, LineIs::Left),
+            "{seen:?}"
+        );
+    }
+}
+
+/// The line is opened again behind an entry that saw nothing, and the second such in a row asks for
+/// the stop with the line closed. One that saw a cause between them makes the next the first again,
+/// also where one look finds both.
+#[test]
+fn the_second_entry_in_a_row_that_saw_nothing_asks_for_the_stop() {
+    let nothing = MacInterruptSeen::Nothing.set();
+    let receive = MacInterruptSeen::RxSuccess.set();
+    let opens = (Signal::Quiet, LineIs::ToOpen);
+    let left = (Signal::Quiet, LineIs::Left);
+    let mut bench = bench();
+    for _ in 0..2 {
+        bench.begin();
+        let mut hears = |seen: MacInterruptSeenSet| {
+            bench.handler.raise(seen);
+            bench.hears(Signal::Quiet)
+        };
+        assert_eq!(hears(nothing), opens);
+        assert_eq!(hears(receive), left);
+        assert_eq!(hears(nothing), opens);
+        assert_eq!(hears(receive.union(nothing)), opens, "a receive before it");
+        assert_eq!(hears(MacInterruptSeenSet::EMPTY), left, "no entry between");
+        assert_eq!(hears(nothing), (Signal::Raised, LineIs::Left));
+        assert_eq!(
+            hears(MacInterruptSeenSet::EMPTY),
+            (Signal::Raised, LineIs::Left)
+        );
+        bench.needs.answered();
+    }
+}
+
+/// A line that a cause closed for good is not opened again, whatever was seen before it.
+#[test]
+fn a_line_closed_for_the_stop_stays_closed() {
+    for stands in [MacInterruptSeen::FatalAssertion, MacInterruptSeen::Standing] {
+        let mut bench = bench();
+        bench.begin();
+        bench
+            .handler
+            .raise(MacInterruptSeen::Nothing.set().union(stands.set()));
+        assert_eq!(bench.hears(Signal::Quiet), (Signal::Raised, LineIs::Left));
     }
 }

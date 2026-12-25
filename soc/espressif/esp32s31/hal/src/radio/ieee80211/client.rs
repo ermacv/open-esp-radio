@@ -1,10 +1,9 @@
 //! Wi-Fi's level over the shared radio: its power and its clocks, as one
 //! guard, and the MAC's part, whose type says what its block is.
 //!
-//! The concurrent split hands Wi-Fi its MAC partition (its interrupt banks
-//! are the root's to hand out: the MAC bank's events to its handler, its
-//! enable word to the receive port); the modem clocks and every shared
-//! register stay with the radio's domain.
+//! The concurrent split hands Wi-Fi its MAC partition, the enables of the MAC's two interrupt
+//! banks among it (the root hands the first bank's events to its handler); the modem clocks and
+//! every shared register stay with the radio's domain.
 //!
 //! [`WifiOff::on`] is the one way to have Wi-Fi on: its module's clocks
 //! through the modem clock accounting, with which the modem's register bus is
@@ -20,7 +19,7 @@
 //! | [`ResetMac`] | at its reset | the release of what an ended run built over it; one cold preparation; to be given back |
 //! | [`PreparedMac`] | prepared, its walker off, its core held | the core's opening; to be given back |
 //! | [`OpenMac`] | its core open | the ring's publication, the queues, the port's operations; its halt |
-//! | [`HaltedMac`] | asked to stop | its reset, by [`WifiOn`] alone |
+//! | [`HaltedMac`] | its interrupt banks closed, asked to stop | its reset, by [`WifiOn`] alone |
 //!
 //! There is one value of the MAC, moved from state to state: no state is told
 //! by a token beside it. A reset ends every claim about the block and no right
@@ -30,7 +29,8 @@
 //! run, for the next preparation takes it.
 //!
 //! A MAC whose core is open comes back only through its halt and its block's
-//! reset.
+//! reset, and a halt closes both its interrupt banks. So Wi-Fi's clocks close over
+//! no bank that is open: a MAC at rest was not opened, or it was reset.
 //!
 //! The runtime MAC HAL needs no radio domain, because the Wi-Fi hot path
 //! touches Wi-Fi registers only.
@@ -430,6 +430,12 @@ impl<M: MacPlacement, Q> OpenMac<M, Q> {
         self.wifi_mac_hal().quiet(counter)
     }
 
+    /// Open the MAC's interrupt bank for the causes that its handler serves, what stood in either
+    /// bank cleared before it.
+    pub fn open_interrupts(&mut self) {
+        self.access.registers.mac.open_interrupts();
+    }
+
     /// Let the MAC run again: the stop request released, then the
     /// no-power-save REGDMA link selected; nothing read.
     pub fn resume(&mut self) {
@@ -488,7 +494,7 @@ impl<M: MacPlacement> From<PreparedMac<M>> for MacAtRest<M> {
 }
 
 /// The MAC's part on its way to its block's reset: the registers of a MAC
-/// whose stop request was made after the walker's edge and held; the right to
+/// whose interrupt banks were closed and whose stop request was made after the walker's edge and held; the right to
 /// the queues ended with it. Only [`WifiOn::reset_halted`] takes it and gives
 /// the MAC back at its reset, so the ring and the queues' chains, whose release
 /// borrows that, are not released while the MAC is not given away.
@@ -498,9 +504,11 @@ pub struct HaltedMac<M: MacPlacement = Chip> {
 }
 
 impl<M: MacPlacement> HaltedMac<M> {
-    /// Halt the MAC after the walker's `edge`: its stop asked and held on
+    /// Halt the MAC after the walker's `edge`: both its interrupt banks closed and what stands in
+    /// them cleared, what the walker raised last among it; then its stop asked and held on
     /// `counter` for [`MAC_STOP_HOLD`](crate::radio::ieee80211::mac::MAC_STOP_HOLD).
     /// Nothing is read: a MAC that never goes idle is halted as a healthy one.
+    /// The line of the MAC's handler is closed before, by its holder.
     pub fn halt<Q, K: oer_portable_time_contracts_settle::SettleCounter + ?Sized>(
         open: OpenMac<M, Q>,
         edge: WalkerEdge,
@@ -510,6 +518,7 @@ impl<M: MacPlacement> HaltedMac<M> {
             mut access,
             queues: _,
         } = open;
+        access.registers.mac.close_interrupts();
         access.wifi_mac_hal().request_stop(edge, counter);
         Self { access }
     }

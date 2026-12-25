@@ -92,8 +92,8 @@ home, the PHY goes down after it, and the port is at rest until the next
 The ring is served by the receive port's keeper
 (`oer-soc-espressif-esp32s31-drivers-radio-ieee80211`), the level task of line 20,
 P3, between the MAC handler and the radio task: the port's start enables
-the walker and the MAC's receive, starts the keeper with the ring and
-publishes the station mask; its stop masks the bank, orders the keeper to
+the walker, the MAC's banks and its receive, starts the keeper with the ring and
+opens the line of the MAC's handler; its stop closes the line, orders the keeper to
 stop and awaits its end, which gives the ring, the walker's edge and the
 keeper's record (answered with the stop and the take-down). The spares
 and the two long places stay up the keeper's queues across its runs. The question
@@ -103,14 +103,12 @@ finds it. A unit is read the same way rebound and joined: its receive header, at
 the head of the buffer or of the long place, then its frame.
 
 The MAC bank's events (its raw, status and clear words) are bound to their
-handler on line 19, P4, beside TIMG0 T0's; its enable word is the radio
-task's, held as the port's guard, with the bound handler as the authority
-of its enables. The handler samples RAW and STATUS, raises what they hold in a
+handler on line 19, P4, beside TIMG0 T0's; the right to that line is the radio
+task's, open for a run. The handler samples STATUS, raises what it holds in a
 latch, and acknowledges the sample; a fatal assertion's RAW word is kept
-(the first until the window takes it) and the RAW sample acknowledged after
-it. Whether an acknowledged fatal cause rises again at once is not
-established. The handler pends the keeper for a receive; the window
-takes the latch each round. The power bank is bound to no line; each run opens its enable
+(the first until the window takes it). The handler pends the keeper for a receive; the window
+takes the latch each round, and fails where the handler left its line closed for a cause that
+stands or for nothing seen. The power bank is bound to no line; each run opens its enable
 and masks it at its end.
 
 The port is the radio level's one task (a level task on line 17, P2,

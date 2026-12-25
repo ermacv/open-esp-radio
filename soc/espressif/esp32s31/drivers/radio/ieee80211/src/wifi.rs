@@ -10,8 +10,8 @@
 //! - what the interfaces wrote ([`LinkWrites`]), what asks for a stop ([`Needs`]) and the
 //!   contract's rights ([`Rights`]).
 //!
-//! What a run has beside them is the one state of the port: the MAC's run, its bank unmasked, the
-//! ring served. Whoever starts the radio builds it and gives it whole ([`Port::start`]), and has
+//! What a run has beside them is the one state of the port: the MAC's run, its handler's line open,
+//! the ring served. Whoever starts the radio builds it and gives it whole ([`Port::start`]), and has
 //! its parts back at the halt ([`Port::halt`]); the MAC's reset, which the port is shown
 //! ([`Port::at_reset`]), ends what the run left in the port. The contract's
 //! [`RadioPort`](oer_protocols_ieee80211_contracts_lower_mac::RadioPort) is not implemented: its
@@ -56,7 +56,6 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
     client::{HaltedMac, ResetMac},
     dma::receive::WalkerEdge,
     dma::transmit::{TxInstallation, TxRoom},
-    init::MacInterruptMask,
     mac::WifiMacHal,
     registers::MacPlacement,
 };
@@ -65,8 +64,8 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
 };
 
 use crate::{
-    BankEnable, KeeperRing, MacSeen, Masked, PortEnds, Receive, Running as Served, he,
-    life::{Needs, Rights},
+    BankEnable, ClosedLine, KeeperRing, MacSeen, Masked, OpenLine, PortEnds, Receive, he,
+    life::{LineIs, Needs, Rights},
     link::StopNeeded,
     run::MacRun,
     server::{Ended, RingServer},
@@ -230,9 +229,9 @@ impl<
     }
 
     /// [`ReceiveSide::service`], the units down staged by `stage`.
-    fn service_by<E: BankEnable>(
+    fn service_by(
         &mut self,
-        served: Option<&mut Served<'_, E, V::Serving>>,
+        served: Option<&mut V::Serving>,
         hart: &V::Hart,
         stage: impl FnOnce(
             &Arena<H::Brand, BYTES>,
@@ -284,39 +283,34 @@ pub trait ReceiveSide {
     const UNITS: RingUnits;
 
     /// [`Receive::start`].
-    fn start<'e, E: BankEnable<Mask = MacInterruptMask>>(
+    fn start(
         &mut self,
         at: Self::Resting,
         ring: (Self::Ring, <Self::Ring as KeeperRing>::Enabled),
-        bank: (Masked<'e, E>, &mut MacSeen),
-        mask: MacInterruptMask,
         hart: &Self::Hart,
-    ) -> Served<'e, E, Self::Serving>;
+    ) -> Self::Serving;
     /// [`Receive::stop`].
-    fn stop<'e, E: BankEnable>(
+    fn stop(
         &mut self,
-        served: Served<'e, E, Self::Serving>,
+        served: Self::Serving,
         hart: &Self::Hart,
-    ) -> impl Future<Output = crate::Stopped<'e, E, Self::Resting, Self::Ring>>;
+    ) -> impl Future<Output = Ended<Self::Resting, Self::Ring>>;
     /// [`Staging::stop`].
     fn at_reset(&mut self);
     /// [`Receive::needs_stop`].
-    fn needs_stop<E: BankEnable>(&mut self, served: &mut Served<'_, E, Self::Serving>) -> Signal;
+    fn needs_stop(&mut self, served: &mut Self::Serving) -> Signal;
     /// Whether a round has work: a loan came home, or a place is free for a unit that is down. The
     /// ring of a port that serves it itself is served for the answer; `None`: no ring is served.
-    fn has_work<E: BankEnable>(
-        &mut self,
-        served: Option<&mut Served<'_, E, Self::Serving>>,
-    ) -> Signal;
+    fn has_work(&mut self, served: Option<&mut Self::Serving>) -> Signal;
     /// [`Staging::home`], what came home taken first.
     fn home(&mut self) -> Result<PlacesHome<'_>, usize>;
     /// [`Staging::open`].
     fn open(&mut self) -> usize;
     /// The ring served, and what is down staged ([`Staging::stage`]); whether the queue down is
     /// empty behind it.
-    fn service<E: BankEnable>(
+    fn service(
         &mut self,
-        served: Option<&mut Served<'_, E, Self::Serving>>,
+        served: Option<&mut Self::Serving>,
         reception: &impl Reception,
         hart: &Self::Hart,
     ) -> (StagedPlaces, Emptied);
@@ -331,12 +325,7 @@ pub trait ReceiveSide {
     /// [`Staging::lend`].
     fn lend(&mut self, place: Index<PLACES>, held: Self::Held) -> Self::Lent;
     /// [`Staging::close`], and whoever serves the ring told of what went up.
-    fn close<E: BankEnable>(
-        &mut self,
-        served: Option<&Served<'_, E, Self::Serving>>,
-        back: PlaceSet,
-        hart: &Self::Hart,
-    ) -> Rest;
+    fn close(&mut self, served: Option<&Self::Serving>, back: PlaceSet, hart: &Self::Hart) -> Rest;
 }
 
 /// Whether the queue down is empty behind a service.
@@ -377,22 +366,16 @@ impl<
         }
     };
 
-    fn start<'e, E: BankEnable<Mask = MacInterruptMask>>(
+    fn start(
         &mut self,
         at: V::Resting,
         (ring, walker): (V::Ring, <V::Ring as KeeperRing>::Enabled),
-        bank: (Masked<'e, E>, &mut MacSeen),
-        mask: MacInterruptMask,
         hart: &V::Hart,
-    ) -> Served<'e, E, V::Serving> {
-        self.receive.start(at, ring, walker, bank, mask, hart)
+    ) -> V::Serving {
+        self.receive.start(at, ring, walker, hart)
     }
 
-    async fn stop<'e, E: BankEnable>(
-        &mut self,
-        served: Served<'e, E, V::Serving>,
-        hart: &V::Hart,
-    ) -> crate::Stopped<'e, E, V::Resting, V::Ring> {
+    async fn stop(&mut self, served: V::Serving, hart: &V::Hart) -> Ended<V::Resting, V::Ring> {
         self.receive.stop(served, hart).await
     }
 
@@ -400,14 +383,11 @@ impl<
         self.staging.stop(&self.receive.ends);
     }
 
-    fn needs_stop<E: BankEnable>(&mut self, served: &mut Served<'_, E, V::Serving>) -> Signal {
+    fn needs_stop(&mut self, served: &mut V::Serving) -> Signal {
         self.receive.needs_stop(served)
     }
 
-    fn has_work<E: BankEnable>(
-        &mut self,
-        served: Option<&mut Served<'_, E, V::Serving>>,
-    ) -> Signal {
+    fn has_work(&mut self, served: Option<&mut V::Serving>) -> Signal {
         if self.staging.came_home().is_raised() {
             return Signal::Raised;
         }
@@ -432,9 +412,9 @@ impl<
         self.staging.open(self.receive.ends.spares)
     }
 
-    fn service<E: BankEnable>(
+    fn service(
         &mut self,
-        served: Option<&mut Served<'_, E, V::Serving>>,
+        served: Option<&mut V::Serving>,
         reception: &impl Reception,
         hart: &V::Hart,
     ) -> (StagedPlaces, Emptied) {
@@ -463,12 +443,7 @@ impl<
         self.staging.lend(&self.arena, place, held)
     }
 
-    fn close<E: BankEnable>(
-        &mut self,
-        served: Option<&Served<'_, E, V::Serving>>,
-        back: PlaceSet,
-        hart: &V::Hart,
-    ) -> Rest {
+    fn close(&mut self, served: Option<&V::Serving>, back: PlaceSet, hart: &V::Hart) -> Rest {
         let (rest, up) = self.staging.close(&self.receive.ends, back);
         let left = match (served, up) {
             (Some(served), Up::Something) => self.receive.went_up(served, hart),
@@ -495,14 +470,11 @@ pub trait PortTypes {
     type Clock: Clock;
     /// Where its registers lie.
     type Mac: MacPlacement;
-    /// The MAC's own bank.
-    type Bank: BankEnable<Mask = MacInterruptMask>;
+    /// The line of the MAC's handler, closed.
+    type Line: ClosedLine;
     /// The power bank.
     type Power: BankEnable;
 }
-
-/// The MAC's bank and the ring's server at work, of the receive side `W`.
-type ServedBy<'e, C, W> = Served<'e, <C as PortTypes>::Bank, <W as ReceiveSide>::Serving>;
 
 /// The radio, as the port has it.
 enum Radio<'e, C: PortTypes, W: ReceiveSide> {
@@ -510,8 +482,11 @@ enum Radio<'e, C: PortTypes, W: ReceiveSide> {
     Stopped,
     /// It runs.
     Runs {
+        /// The handler's line, open but behind an entry that closed it. It goes first where a run is
+        /// let go: the line closes before the power bank's mask.
+        line: <C::Line as ClosedLine>::Open,
         mac: MacRun<'e, C::Power, C::Mac>,
-        served: ServedBy<'e, C, W>,
+        served: W::Serving,
         powers: &'e TxPowerTable,
     },
 }
@@ -524,8 +499,8 @@ pub struct Begun<'e, C: PortTypes, W: ReceiveSide> {
     pub ring: (W::Ring, <W::Ring as KeeperRing>::Enabled),
     /// The ring's server at rest.
     pub at: W::Resting,
-    /// The MAC's bank, masked, and what is published of it.
-    pub bank: (Masked<'e, C::Bank>, MacInterruptMask),
+    /// The line of the MAC's handler, closed.
+    pub line: C::Line,
     /// The powers of the PHY's calibration.
     pub powers: &'e TxPowerTable,
     /// The channel tuned.
@@ -538,8 +513,8 @@ pub struct Halted<'e, C: PortTypes, W: ReceiveSide> {
     pub mac: HaltedMac<C::Mac>,
     /// The power bank, masked.
     pub power: Masked<'e, C::Power>,
-    /// The MAC's bank, masked.
-    pub bank: Masked<'e, C::Bank>,
+    /// The line of the MAC's handler, closed.
+    pub line: C::Line,
     /// The ring's server at rest, the ring and what was served; the walker's edge is spent.
     pub at: W::Resting,
     /// The ring, for its release over the MAC at its reset.
@@ -610,7 +585,7 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
         self.rights.start(stopped)
     }
 
-    /// The radio runs, as `begun`: the ring is served and the MAC's bank published. Refuses
+    /// The radio runs, as `begun`: the ring is served, then the handler's line opens. Refuses
     /// nothing.
     pub fn start(
         &mut self,
@@ -621,17 +596,17 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
             mac,
             ring,
             at,
-            bank: (bank, mask),
+            line,
             powers,
             channel,
         } = begun;
         self.writes = LinkWrites::new();
         self.channel = channel;
-        let served = self
-            .rx
-            .start(at, ring, (bank, &mut self.seen), mask, &self.hart);
+        let served = self.rx.start(at, ring, &self.hart);
+        let line = self.seen.listen(line);
         self.radio = Radio::Runs {
             mac,
+            line,
             served,
             powers,
         };
@@ -644,30 +619,29 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
         self.rights.stop(from)
     }
 
-    /// Halt the radio: the MAC's bank masked first, the ring's service ended and what it sent down
-    /// brought home, then the MAC halted. The chains on the air end with the block's reset
-    /// ([`Self::at_reset`]). `None`: no run was started.
+    /// Halt the radio: the handler's line closed first, the ring's service ended and what it sent
+    /// down brought home, then the MAC halted, its banks closed. The chains on the air end with the
+    /// block's reset ([`Self::at_reset`]). `None`: no run was started.
     pub async fn halt(&mut self) -> Option<Halted<'e, C, W>> {
-        let Radio::Runs { mac, served, .. } = core::mem::replace(&mut self.radio, Radio::Stopped)
+        let Radio::Runs {
+            mac, line, served, ..
+        } = core::mem::replace(&mut self.radio, Radio::Stopped)
         else {
             return None;
         };
-        let crate::Stopped {
-            bank,
-            ended:
-                Ended {
-                    at,
-                    ring,
-                    edge,
-                    record,
-                    outcome,
-                },
+        let line = line.close();
+        let Ended {
+            at,
+            ring,
+            edge,
+            record,
+            outcome,
         } = self.rx.stop(served, &self.hart).await;
-        let (mac, power) = mac.halt(&bank, edge, &self.counter);
+        let (mac, power) = mac.halt(&line, edge, &self.counter);
         Some(Halted {
             mac,
             power,
-            bank,
+            line,
             at,
             ring,
             record,
@@ -1195,15 +1169,16 @@ where
     /// The facts. What rises pends the task's line, so nothing of `cx` is registered.
     fn poll_facts(&mut self, _: &mut Context<'_>, _: Instant) -> Facts {
         let tx = self.transmit(|port| port.device.has_ended());
-        let served = match &mut self.radio {
-            Radio::Runs { served, .. } => Some(served),
-            Radio::Stopped => None,
+        let (rx, ring) = match &mut self.radio {
+            Radio::Runs { served, .. } => {
+                (self.rx.has_work(Some(served)), self.rx.needs_stop(served))
+            }
+            Radio::Stopped => (self.rx.has_work(None), Signal::Quiet),
         };
-        let (rx, ring) = match served {
-            Some(served) => (self.rx.has_work(Some(served)), self.rx.needs_stop(served)),
-            None => (self.rx.has_work::<C::Bank>(None), Signal::Quiet),
-        };
-        let needs_stop = self.needs.look(ring, &mut self.seen, &mut self.session);
+        let (needs_stop, is) = self.needs.look(ring, &mut self.seen, &mut self.session);
+        if let (Radio::Runs { line, .. }, LineIs::ToOpen) = (&self.radio, is) {
+            line.again();
+        }
         Facts { tx, rx, needs_stop }
     }
 

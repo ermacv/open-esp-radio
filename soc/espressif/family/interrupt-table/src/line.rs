@@ -68,9 +68,19 @@ impl<E: Entry> Line<E> {
     where
         E::Byte: LineByte<H>,
     {
-        let open = Open { line: self, hart };
+        let open = Open(Held { line: self, hart });
         open.again();
         open
+    }
+
+    /// The line held closed, for a device that opens and closes it as it starts and stops
+    /// ([`Closed::open`], [`Open::close`]).
+    pub fn closed<'l, const H: u8>(&'l mut self, hart: &'l OnHart<H>) -> Closed<'l, E, H>
+    where
+        E::Byte: LineByte<H>,
+    {
+        self.byte.close(hart);
+        Closed(Held { line: self, hart })
     }
 
     /// Close the line, whatever a guard that was forgotten left: how a device begins
@@ -92,9 +102,8 @@ impl<E: Entry> Line<E> {
     }
 }
 
-/// Entry `E`'s line, open. Its end closes it.
-#[must_use = "the line is closed when its guard ends"]
-pub struct Open<'l, E: Entry, const H: u8>
+/// The borrow of a line that its two states move between them. Its end closes the line.
+struct Held<'l, E: Entry, const H: u8>
 where
     E::Byte: LineByte<H>,
 {
@@ -102,31 +111,66 @@ where
     hart: &'l OnHart<H>,
 }
 
-impl<E: Entry, const H: u8> Open<'_, E, H>
+impl<E: Entry, const H: u8> Drop for Held<'_, E, H>
+where
+    E::Byte: LineByte<H>,
+{
+    fn drop(&mut self) {
+        self.line.byte.close(self.hart);
+    }
+}
+
+/// Entry `E`'s line, open. Its end closes it.
+#[must_use = "the line is closed when its guard ends"]
+pub struct Open<'l, E: Entry, const H: u8>(Held<'l, E, H>)
+where
+    E::Byte: LineByte<H>;
+
+impl<'l, E: Entry, const H: u8> Open<'l, E, H>
 where
     E::Byte: LineByte<H>,
 {
     /// Open the line again, which its handler's entry closed: one store of the whole
     /// byte, so a borrow is enough.
     pub fn again(&self) {
-        self.line.byte.open(self.hart);
+        self.0.line.byte.open(self.0.hart);
     }
 
     /// `body` with no entry of this one handler; every other goes on.
     pub fn held<R>(&self, body: impl FnOnce() -> R) -> R {
-        self.line.byte.close(self.hart);
+        self.0.line.byte.close(self.0.hart);
         let out = body();
         self.again();
         out
     }
+
+    /// Close the line and keep it for the next opening.
+    ///
+    /// An entry that the controller took before the store comes at the first instruction
+    /// behind it at the latest. SOURCE: HW_S31_CLIC_ENTRY_BEHIND_A_CLOSING_STORE_20261225.
+    pub fn close(self) -> Closed<'l, E, H> {
+        let Self(held) = self;
+        held.line.byte.close(held.hart);
+        Closed(held)
+    }
 }
 
-impl<E: Entry, const H: u8> Drop for Open<'_, E, H>
+/// Entry `E`'s line, closed, its right borrowed for the next opening.
+#[must_use = "a closed line is opened by its holder alone"]
+pub struct Closed<'l, E: Entry, const H: u8>(Held<'l, E, H>)
+where
+    E::Byte: LineByte<H>;
+
+impl<'l, E: Entry, const H: u8> Closed<'l, E, H>
 where
     E::Byte: LineByte<H>,
 {
-    fn drop(&mut self) {
-        self.line.byte.close(self.hart);
+    /// Open the line until the guard ends.
+    pub fn open(self) -> Open<'l, E, H> {
+        let Self(held) = self;
+        let open = Open(held);
+        open.again();
+        open
     }
 }
 

@@ -44,7 +44,7 @@ pub fn with_unit<'l, A: Answers, M: Copy, R>(
 
 /// What a run of the MAC holds and its stop needs, all over one journal: the
 /// radio's domain, the MAC's registers taken as clocked, the
-/// receive walker's registers and the two interrupt banks.
+/// receive walker's registers and the power bank.
 pub struct MacParts<'l, A: Answers, M: Copy> {
     /// The radio's domain, which resets the MAC's block.
     pub radio: crate::radio::domain::RadioDomain<JournalPlacement<'l, A, M>>,
@@ -52,8 +52,6 @@ pub struct MacParts<'l, A: Answers, M: Copy> {
     pub access: crate::system::owner::RadioAccess<JournalPlacement<'l, A, M>>,
     /// The walker's registers.
     pub walker: super::WifiRxDmaRegisters<JournalPlacement<'l, A, M>>,
-    /// The MAC bank's enable word.
-    pub bank: crate::system::owner::MacInterruptEnable<JournalPlacement<'l, A, M>>,
     /// The power bank.
     pub power: crate::system::owner::MacPowerInterruptRegisters<JournalPlacement<'l, A, M>>,
 }
@@ -73,13 +71,6 @@ pub fn with_mac_parts<'l, A: Answers, M: Copy, R>(
             oer_portable_machine_mmio::Block::hooked(log, memories.wifi_mac)?,
         ),
     };
-    let bank = crate::system::owner::MacInterruptEnable {
-        inner: super::MacInterruptEnableRegisters::new(
-            oer_ip_espressif_wifi_mac_block::registers::InterruptEnable::new(
-                oer_portable_machine_mmio::Block::hooked(log, memories.wifi_mac)?,
-            ),
-        ),
-    };
     let power = crate::system::owner::MacPowerInterruptRegisters {
         inner: super::MacPowerInterruptRegisters::new(
             oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEnable::new(
@@ -95,7 +86,6 @@ pub fn with_mac_parts<'l, A: Answers, M: Copy, R>(
             radio,
             access,
             walker,
-            bank,
             power,
         })
     })
@@ -140,6 +130,12 @@ pub mod words {
 
     /// The bank's enable word.
     pub const INTERRUPT_ENABLE: Offset = offset!(wifi_mac::enable::OFFSET);
+    /// The bank's raw word.
+    pub const INTERRUPT_RAW: Offset = offset!(wifi_mac::raw::OFFSET);
+    /// The second bank's enable word.
+    pub const SECOND_INTERRUPT_ENABLE: Offset = offset!(wifi_mac::interrupt_1_enable::OFFSET);
+    /// The second bank's clear word.
+    pub const SECOND_INTERRUPT_CLEAR: Offset = offset!(wifi_mac::interrupt_1_clear::OFFSET);
     /// The bank's clear word.
     pub const INTERRUPT_CLEAR: Offset = offset!(wifi_mac::clear::OFFSET);
     /// The two priorities of reception.

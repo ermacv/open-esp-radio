@@ -18,7 +18,7 @@ use oer_soc_espressif_esp32s31_composition::{
     start::{Alarm0, Chip, First, StartFault, Time, Wake0},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    self as driver, MacEvents, MacRaise, link::Link, mac_hand_over,
+    self as driver, Behind, MacEvents, MacRaise, link::Link, mac_hand_over,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, PhyPlace, wait::PhyTimer};
 use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, Release};
@@ -96,14 +96,15 @@ pub(crate) fn ends() -> u32 {
 struct Counted<'a>(&'a mut MacInterruptEventRegisters);
 
 impl MacEvents for Counted<'_> {
-    type Raw = <MacInterruptEventRegisters as MacEvents>::Raw;
     type Status = <MacInterruptEventRegisters as MacEvents>::Status;
+    type Cleared = <MacInterruptEventRegisters as MacEvents>::Cleared;
 
-    fn raw(&self) -> Self::Raw {
-        MacEvents::raw(&*self.0)
-    }
     fn status(&self) -> Self::Status {
         let status = MacEvents::status(&*self.0);
+        // The look behind a clear, which finds nothing but for an event that came meanwhile.
+        if status.is_empty() {
+            return status;
+        }
         let seen = <MacInterruptEventRegisters as MacEvents>::seen(&status);
         if seen.contains(MacInterruptSeen::TxComplete) || seen.contains(MacInterruptSeen::TxTimeout)
         {
@@ -112,17 +113,17 @@ impl MacEvents for Counted<'_> {
         }
         status
     }
-    fn fatal_word(raw: &Self::Raw) -> Option<u32> {
-        <MacInterruptEventRegisters as MacEvents>::fatal_word(raw)
-    }
     fn seen(status: &Self::Status) -> MacInterruptSeenSet {
         <MacInterruptEventRegisters as MacEvents>::seen(status)
     }
-    fn acknowledge_raw(&mut self, raw: Self::Raw) {
-        MacEvents::acknowledge_raw(self.0, raw);
+    fn acknowledge(&mut self, status: Self::Status) -> Self::Cleared {
+        MacEvents::acknowledge(self.0, status)
     }
-    fn acknowledge_status(&mut self, status: Self::Status) {
-        MacEvents::acknowledge_status(self.0, status);
+    fn behind(status: &Self::Status, cleared: Self::Cleared) -> Behind {
+        <MacInterruptEventRegisters as MacEvents>::behind(status, cleared)
+    }
+    fn raw_word(&self) -> u32 {
+        MacEvents::raw_word(&*self.0)
     }
 }
 
@@ -149,14 +150,20 @@ oer_soc_espressif_family_platform_executor::level_task! {
 
 /// The radio level's one task: the port, under its timer's driver.
 #[define_opaque(RadioRun)]
-fn radio_run<'a>(start: Given<'a, RadioStart>, _own: OwnLevel) -> RadioRun<'a> {
+fn radio_run<'a>(start: Given<'a, RadioStart>, own: OwnLevel) -> RadioRun<'a> {
     async move {
         // Kept whole where it lies between the waits.
         let mut start = start.take();
         let timer = LevelTimer::new(start.clock);
         let body = pin!(oer_protocols_radio_contracts_installation::branded(
             async |mint, _grant| -> Infallible {
-                pin!(run::serve(mint, &mut start.around, start.memory, &timer,)).await
+                pin!(run::serve(
+                    mint,
+                    (&mut start.around, own.hart()),
+                    start.memory,
+                    &timer,
+                ))
+                .await
             }
         ));
         level::drive(&timer, &mut start.alarm, body).await
@@ -297,23 +304,15 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let lines = chip.pend_lines;
     let pend = || RadioPend::of_task(&bound, lines.line::<17>());
     let from_wifi = || RadioFromWifi::of_task(&bound, lines.line::<17>());
-    let WifiInterruptBanks {
-        mut mac_enable,
-        mac_events,
-        mut power,
-    } = chip.wifi_interrupts;
-    mac_enable.mask_all_mac_interrupts();
-    power.mask_all_power_interrupts();
+    let WifiInterruptBanks { mac_events, power } = chip.wifi_interrupts;
     let (raise, seen) = mac_hand_over(SEEN.take(seen), FATAL.take(fatal), from_wifi(), from_wifi());
-    hart.router()
-        .bind(
-            wifi,
-            WifiPart {
-                part: mac_events,
-                pend: raise,
-            },
-        )
-        .open_for_good(&on_hart);
+    let wifi_line = hart.router().bind(
+        wifi,
+        WifiPart {
+            part: mac_events,
+            pend: raise,
+        },
+    );
     let alarm_line = hart.router().bind(
         radio_alarm_token,
         RadioAlarmPart {
@@ -327,7 +326,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         mut session,
         PortParts {
             walker,
-            mac_irq,
             power_irq,
             identity,
             cycles,
@@ -335,7 +333,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     ) = radio::split(
         RADIO.take(radio_place),
         chip.radio,
-        mac_enable,
         power,
         identity,
         chip.cycles,
@@ -354,7 +351,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         resting,
         RadioStart {
             around: Around {
-                mac_irq,
+                wifi_line,
                 power_irq,
                 identity,
                 cycles,

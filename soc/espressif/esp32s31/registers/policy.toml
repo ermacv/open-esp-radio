@@ -558,9 +558,24 @@ instance = "WIFI_MAC"
 division = "HeInitPrefix"
 
 [[partitions.parts]]
+name = "WifiMacInterruptEnable"
+instance = "WIFI_MAC"
+division = "InterruptEnable"
+
+[[partitions.parts]]
+name = "WifiMacInterruptEvents"
+instance = "WIFI_MAC"
+division = "InterruptEvents"
+
+[[partitions.parts]]
 name = "WifiMacSecondInterruptEnable"
 instance = "WIFI_MAC"
 division = "SecondInterruptEnable"
+
+[[partitions.parts]]
+name = "WifiMacSecondInterruptEvents"
+instance = "WIFI_MAC"
+division = "SecondInterruptEvents"
 
 [[partitions.parts]]
 name = "WifiMacHeInitSuffix"
@@ -762,17 +777,7 @@ division = "RxDma"
 [[partitions]]
 name = "WifiInterruptPeripherals"
 member = "wifi_interrupts"
-description = "Wi-Fi interrupt banks transferred from cold setup to the hard interrupt handlers."
-
-[[partitions.parts]]
-name = "WifiMacInterruptEnable"
-instance = "WIFI_MAC"
-division = "InterruptEnable"
-
-[[partitions.parts]]
-name = "WifiMacInterruptEvents"
-instance = "WIFI_MAC"
-division = "InterruptEvents"
+description = "The Wi-Fi power interrupt's bank, the receive port's. The MAC's two banks are the MAC's."
 
 [[partitions.parts]]
 name = "WifiMacPowerInterruptEnable"

@@ -1,5 +1,6 @@
 //! The pair of `hal_init`: the MAC's cold start in its one call, against ours
-//! (`ResetMac::prepare`), which the port runs on the MAC at its reset.
+//! (`ResetMac::prepare`), which the port runs on the MAC at its reset, with the opening of the core
+//! and of the interrupt banks, which its run's start makes.
 //!
 //! **The operating system.** The vendor's start calls its system through a
 //! table of functions, `g_osi_funcs_p`. The pair gives the table as memory and
@@ -83,7 +84,8 @@ pub const PAIR: Pair<Cold> = Pair {
     differences: &[
         "the walker is off before the MAC is asked",
         "the core is held through the configuration, where the vendor masks and clears the bank",
-        "the bank's mask is its owner's",
+        "the bank opens behind the preparation, for the causes with a handler alone",
+        "the second bank stays closed",
         "the receive buffers' words are the ring's cold publication's",
         "two words shared with the PHY are written by the block's reset",
         "reads whose value nothing takes are left out",
@@ -270,7 +272,10 @@ fn run_ours<'c>(
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
         {
-            Poll::Ready(Ok(_prepared)) => Ok(()),
+            Poll::Ready(Ok((prepared, _outcome))) => {
+                prepared.open().open_interrupts();
+                Ok(())
+            }
             Poll::Ready(Err((_at_rest, error))) => Err(format!("{error:?}")),
             Poll::Pending => Err("a MAC that is ready is waited for".to_owned()),
         }
@@ -334,8 +339,14 @@ const ADDRESS_CHECK: u32 = 0x8000_0000;
 ///    mask zero and clears its causes. A decision of ours; `Mac::hold` says
 ///    why. SOURCE: the architect's word, 2026-12-23;
 ///    `HW_WIFIMAC_WORDS_ABOUT_A_START_20261223`: nothing stands in the bank.
-/// 3. **The bank's mask is its owner's**: the station's mask at the end is
-///    published by the port that opens the bank.
+/// 3. **The bank opens behind the preparation**, once the core's gates are open, for the causes
+///    that our handler serves: of the mask that the vendor stores at its end ours leaves out
+///    [`WITHOUT_A_HANDLER`]. Before it both banks are closed and cleared. SOURCE: the owner's word,
+///    2026-12-24, for the causes; `POLICY_STATION_TX_COLLISION_MASK` for the queues' collision;
+///    `HW_WIFIMAC_INTERRUPT_CLEAR_AT_ONCE_20261225` for the clears.
+///    **The second bank stays closed**, where `hal_he_init` opens the BSS color's collision, which
+///    would raise the first bank's source and enter a handler that does not know it. SOURCE: the
+///    owner's word, 2026-12-24; `HW_WIFIMAC_SECOND_BANK_RAISES_THE_FIRST_S_SOURCE_20261225`.
 /// 4. **The receive buffers' words** ([`word::RECEIVE_BUFFERS`]), all of
 ///    `mac_rxbuf_init`, are written by the ring's cold publication, whose BASE is a
 ///    descriptor and not zero.
@@ -365,6 +376,8 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
             mac(&access) == Some(words::INTERRUPT_ENABLE) && access.direction == Direction::Write
         })
     });
+    // The vendor's last store of the bank's enable.
+    let mut mask = 0;
     let mut steps: Vec<Step> = changed(words::RX_CONTROL, FILL, FILL & !WALKER_ENABLE).into();
     for (at, step) in vendor.iter().enumerate() {
         if Some(at) == last_ready {
@@ -384,7 +397,15 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
                     && (next.direction == Direction::Write || mac(&made) == Some(word::READ_TWICE))
             });
         match (mac(&made), made.direction) {
-            (Some(words::INTERRUPT_ENABLE | words::INTERRUPT_CLEAR), _) => {}
+            (Some(words::INTERRUPT_ENABLE), Direction::Write) => mask = made.value,
+            (
+                Some(
+                    words::INTERRUPT_ENABLE
+                    | words::INTERRUPT_CLEAR
+                    | words::SECOND_INTERRUPT_ENABLE,
+                ),
+                _,
+            ) => {}
             (Some(offset), _)
                 if word::RECEIVE_BUFFERS.contains(&offset) || word::SHARED.contains(&offset) => {}
             (_, Direction::Read) if !taken => {}
@@ -428,8 +449,37 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     }
     change(&mut steps, word::POLICY, RECEIVE_UNICAST_CHECK, 0);
     change(&mut steps, word::POLICY, DUMP_UNICAST_CHECK, 0);
+    // The core opens, the banks close and are cleared, and the first opens.
+    change(&mut steps, word::GATES, GATES_CLOSED, 0);
+    change(&mut steps, words::INTERRUPT_ENABLE, u32::MAX, 0);
+    change(
+        &mut steps,
+        words::SECOND_INTERRUPT_ENABLE,
+        COLOR_COLLISION,
+        0,
+    );
+    steps.push(accessed(words::INTERRUPT_RAW, Direction::Read, FILL));
+    steps.push(accessed(words::INTERRUPT_CLEAR, Direction::Write, FILL));
+    steps.push(accessed(
+        words::SECOND_INTERRUPT_CLEAR,
+        Direction::Write,
+        COLOR_COLLISION,
+    ));
+    change(
+        &mut steps,
+        words::INTERRUPT_ENABLE,
+        u32::MAX,
+        mask & !WITHOUT_A_HANDLER,
+    );
     steps
 }
+
+/// The BSS color's collision, the second bank's one named cause.
+const COLOR_COLLISION: u32 = 1 << 12;
+
+/// The causes of the first bank that no handler of ours serves: bits 6, 11, 23, 27 and 28, and the
+/// collision of two queues, 8.
+const WITHOUT_A_HANDLER: u32 = 1 << 6 | 1 << 8 | 1 << 11 | 1 << 23 | 1 << 27 | 1 << 28;
 
 /// Append the change of `bits` of the word at `offset` to `value`, over what the
 /// steps so far left in it.

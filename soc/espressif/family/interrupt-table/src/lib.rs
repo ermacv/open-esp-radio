@@ -100,7 +100,7 @@ pub use here::{Here, Unserved};
 mod pend;
 pub use pend::{Pend, PendLine};
 mod line;
-pub use line::{Leaves, Line, LineByte, Open, Placed};
+pub use line::{Closed, Leaves, Line, LineByte, Open, Placed};
 mod task;
 pub use task::{
     TaskBound, TaskController, TaskEntry, TaskHost, TaskLineControl, TaskLinePend, TaskPart,

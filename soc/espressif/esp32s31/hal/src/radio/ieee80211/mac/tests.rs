@@ -116,7 +116,7 @@ fn a_mac_that_stays_busy_is_told_within_the_bound() {
     });
 }
 
-/// A halt is the walker's edge, the request and its hold, and the block's
+/// A halt is the walker's edge, the banks closed, the request and its hold, and the block's
 /// reset after them: the same as those made one by one. The activity is not
 /// read.
 #[test]
@@ -159,6 +159,7 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     } = parts;
                     walker.clear_mac_rx_walker_enable();
                     walker.order_device_accesses();
+                    access.registers.mac.close_interrupts();
                     access.registers.mac.request_stop_without_power_save();
                     held(log, 20);
                     radio.reset_wifi_mac_block(width);

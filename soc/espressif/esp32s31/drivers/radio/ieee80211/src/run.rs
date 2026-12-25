@@ -3,15 +3,15 @@
 //!
 //! The run's state lies in its place, [`MacRun`], and is lent as the view of
 //! the state it is in ([`MacRun::now`]) with that state's operations alone. A
-//! stop goes from every state ([`MacRun::halt`]): it takes the place, and the
-//! MAC goes away with it, to the radio's domain, whose reset of the block is
+//! stop goes from every state ([`MacRun::halt`]): it takes the place, and
+//! the MAC goes away with it, to the radio's domain, whose reset of the block is
 //! the one proof that the hardware no longer writes.
 //!
 //! What a run switches on and what switches it off:
 //!
 //! | Word | On | Off |
 //! |---|---|---|
-//! | the MAC bank's enable (`WIFI_MAC`) | the port's start | the stop's first write |
+//! | the enables of the MAC's two banks (`WIFI_MAC`): the causes that the handler serves, and none | the run's start | [`MacRun::halt`], behind the walker's edge |
 //! | the MAC's block, all of it: receive, queues, keys, agreements, priorities, the causes raised | the cold preparation and the run | the block's reset at every stop |
 //! | the station's TBTT (`MODEM_PWR`, `STA_TSF_CONTROL` bit 26) | a connected station | [`MacRun::halt`], as `hal_disable_sta_tbtt`: this bit, then the bank's |
 //! | the station's TSF (the same word, bits 31, 27, 22:19) | a connected station | [`MacRun::halt`], as `hal_disable_sta_tsf` |
@@ -47,7 +47,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, MacPlace
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::{NoTransmit, TxQueues};
 use oer_soc_espressif_esp32s31_hal::system::owner::{MacPowerInterruptRegisters, RadioAccess};
 
-use crate::{BankEnable, Masked, Unmasked};
+use crate::{BankEnable, ClosedLine, Masked, Unmasked};
 
 /// The events of the power bank a run opens.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -106,7 +106,8 @@ enum RunState {
 
 /// The MAC's run in its place: the open MAC, with the right `Q` to its transmit
 /// queues, and the power bank, open. A run let go without a halt masks the power bank;
-/// its MAC stays as it is until the block is reset.
+/// its MAC stays as it is until the block is reset, and enters nobody, for the guard of the
+/// handler's line goes with it.
 #[must_use = "a run ends by its halt, whose part the radio's domain resets"]
 pub struct MacRun<'e, P: BankEnable, M: MacPlacement = Chip, Q = TxQueues> {
     open: OpenMac<M, Q>,
@@ -137,10 +138,13 @@ pub struct RunQuiet<'r, 'e, P: BankEnable, M: MacPlacement = Chip, Q = TxQueues>
 }
 
 impl<'e, P: BankEnable, M: MacPlacement, Q> MacRun<'e, P, M, Q> {
-    /// The run of an open MAC, its walker started and its power bank open:
-    /// the MAC's receive released. The core stays open until the block's
+    /// The run of an open MAC, its walker started and its power bank open: the MAC's interrupt
+    /// banks cleared and the handler's causes enabled, then the MAC's receive released. The
+    /// handler's line is closed still: what the MAC raises waits for its opening
+    /// ([`MacSeen::listen`](crate::MacSeen::listen)). The core stays open until the block's
     /// reset.
     pub fn start(mut open: OpenMac<M, Q>, power: Unmasked<'e, P>, walker: &WalkerEnabled) -> Self {
+        open.open_interrupts();
         open.start_receive(walker);
         Self {
             open,
@@ -175,16 +179,19 @@ impl<'e, P: BankEnable, M: MacPlacement, Q> MacRun<'e, P, M, Q> {
         self.open.readings()
     }
 
-    /// End the run, from whatever state it is in: the station's TBTT and TSF
-    /// and the access point's TSF stopped, the power bank masked, then the MAC
+    /// End the run, from whatever state it is in, behind the end of its ring's service: the
+    /// station's TBTT and TSF
+    /// and the access point's TSF stopped, the power bank masked, then the MAC's own banks closed
+    /// and cleared and the MAC
     /// halted after the walker's `edge`. The MAC goes to the radio's domain,
     /// which resets its block; the bank comes back masked.
     ///
-    /// The MAC's own bank is masked already, before anything else of the stop:
-    /// `bank` is that proof.
-    pub fn halt<E: BankEnable, K: SettleCounter + ?Sized>(
+    /// The line of the MAC's handler is closed already, before anything else of the stop: `_line`
+    /// is that proof. So where the MAC's banks are closed is seen by nobody, and behind the edge
+    /// their clear takes what the walker raised last.
+    pub fn halt<L: ClosedLine, K: SettleCounter + ?Sized>(
         self,
-        _bank: &Masked<'_, E>,
+        _line: &L,
         edge: WalkerEdge,
         counter: &K,
     ) -> (HaltedMac<M>, Masked<'e, P>) {

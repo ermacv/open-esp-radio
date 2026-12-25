@@ -12,7 +12,8 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): complete `libpp.a[hal_mac_ctl.o]` parent and leaves recorded
     /// as `BLOB_LIBPP_HAL_HE_INIT_PREFIX` (an older libpp), with the pinned
     /// library's differences `BLOB_LIBPP_HAL_HE_INIT_PIN_20261108`. The transaction is
-    /// twenty-two fresh-read RMW edges. The leaf's final read of the shared
+    /// twenty-one fresh-read RMW edges: the leaf's one more opens the BSS color's collision in
+    /// the second interrupt bank, which nobody serves ([`Self::open_interrupts`]). The leaf's final read of the shared
     /// PHY's AGC word is not the MAC's owner's: the chip performs it at the
     /// block's reset.
     /// It stops immediately before the parent calls `hal_init_tx_pwr`.
@@ -102,9 +103,6 @@ impl<P: Placement> Mac<P> {
         let init = &mut self.he_init_prefix;
         init.modify_rx_field_control(|w| {
             w.set_timeout_seconds(U32::constant::<0x3c>());
-        });
-        self.second_interrupt_enable.modify_interrupt_1_enable(|w| {
-            w.set_bss_color_collision_enable();
         });
         let init = &mut self.he_init_prefix;
         init.modify_tb_tx_control(|w| {

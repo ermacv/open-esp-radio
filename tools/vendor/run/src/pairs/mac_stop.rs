@@ -1,6 +1,6 @@
 //! The pair of `hal_deinit`: the words of the MAC's block the vendor's stop
-//! takes back, against what our stop writes of them itself. Ours is the bank's
-//! mask, the stop's first write, and the key table's erasure, its last; every
+//! takes back, against what our stop writes of them itself. Ours is the close
+//! of the MAC's two interrupt banks, in its halt, and the key table's erasure, its last; every
 //! other word is left to the block's reset between the two, which ends each of
 //! our stops (`WifiOn::reset_halted`).
 //!
@@ -10,8 +10,7 @@
 use oer_analysis_journal_run::planes::{Mark, Time};
 use oer_portable_machine_model::{Access, Direction, JournalLog, Width};
 use oer_portable_values_address_space::Offset;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac_parts, words};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_unit, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 use super::{Devices, Made, Pair, Start, Step};
@@ -27,7 +26,7 @@ const CASES: [Ran; 1] = [Ran];
 pub const PAIR: Pair<Ran> = Pair {
     name: "mac-stop",
     vendor: "hal_deinit",
-    ours: "oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEnable::mask_all_mac_interrupts",
+    ours: "oer_ip_espressif_wifi_mac_block::Mac::close_interrupts",
     start: Start::Mac,
     arguments: |_| Vec::new(),
     structures: None,
@@ -41,8 +40,10 @@ pub const PAIR: Pair<Ran> = Pair {
     run_ours,
     answered: &[],
     differences: &[
-        "the priorities, the default priority's enable, the statistics' clear, the causes' clear and the cold handshake are left to the block's reset",
+        "the priorities, the default priority's enable, the statistics' clear and the cold handshake are left to the block's reset",
         "the bank's part is not cleared before the whole",
+        "the causes are cleared behind the mask, by a sample of RAW",
+        "the second bank is closed and cleared",
         "the key table is erased",
     ],
     expected: super::Expected::Call(expected),
@@ -54,29 +55,28 @@ fn run_ours<'c>(
     log: &'c JournalLog<Devices, Mark>,
     memories: RadioMemories,
 ) -> Result<Made, String> {
-    with_mac_parts(log, memories, |mut parts| {
-        parts.bank.mask_all_mac_interrupts();
-        ResetMac::for_journal(parts.access).erase_keys();
+    with_unit(log, memories, |mac| {
+        mac.close_interrupts();
+        mac.erase_key_table();
     })
     .map_err(|error| format!("{error:?}"))?;
     Ok(Made::accesses(log))
 }
 
 /// The words our stop leaves to the reset.
-const LEFT_TO_THE_RESET: [Offset; 5] = [
+const LEFT_TO_THE_RESET: [Offset; 4] = [
     words::DEFAULT_PRIORITY,
     words::RECEIVE_PRIORITIES,
     words::STATISTICS_CLEAR,
-    words::INTERRUPT_CLEAR,
     words::COLD_HANDSHAKE,
 ];
 
 /// How ours differs from the vendor's `hal_deinit`, computed from the vendor's
 /// steps:
 ///
-/// 1. **Five words are left to the block's reset** ([`LEFT_TO_THE_RESET`]): the
+/// 1. **Four words are left to the block's reset** ([`LEFT_TO_THE_RESET`]): the
 ///    vendor zeroes three priorities and the default one's enable, sets
-///    `AUX_ENABLE` bit 0, clears the causes and asks the cold handshake again,
+///    `AUX_ENABLE` bit 0 and asks the cold handshake again,
 ///    waiting for its answer. Ours resets the whole block at every stop, which
 ///    the vendor's stop does not. SOURCE: the owner's word, 2026-11-19; what
 ///    the reset leaves is the case `move`'s to read.
@@ -85,7 +85,14 @@ const LEFT_TO_THE_RESET: [Offset; 5] = [
 ///    zero over it. Ours writes the zero alone. SOURCE: Blobray
 ///    `function-records` of `hal_deinit` on `pin:esp32s31/libpp`, `+0x4c` to
 ///    `+0x52`.
-/// 3. **The key table is erased**, each of its words stored zero and none read, in
+/// 3. **The causes are cleared behind the mask, by a sample of RAW**: the vendor stores ones over
+///    the whole clear word. Ours clears what stands as the bank closes, the order that every owner
+///    of a bank keeps. SOURCE: `HW_WIFIMAC_INTERRUPT_CLEAR_AT_ONCE_20261225`; the architect's word,
+///    2026-12-23.
+/// 4. **The second bank is closed and cleared**, its one cause by its bit alone. No step of the
+///    vendor's stop that was run writes it: this item comes from our decision. SOURCE:
+///    `HW_WIFIMAC_SECOND_BANK_RAISES_THE_FIRST_S_SOURCE_20261225`.
+/// 5. **The key table is erased**, each of its words stored zero and none read, in
 ///    their order, after everything else. No function of the vendor's stop writes
 ///    the table: this item comes from our decision, not from the steps that were
 ///    run. The block's reset keeps the words of every entry, the key among them,
@@ -113,12 +120,44 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         .enumerate()
         .filter(|(at, step)| match word(step) {
             Some(words::INTERRUPT_ENABLE) => !is_mask(step) || last == Some(*at),
+            Some(words::INTERRUPT_CLEAR) => false,
             Some(offset) => !LEFT_TO_THE_RESET.contains(&offset),
             None => true,
         })
-        .map(|(_, step)| *step)
+        .flat_map(|(at, step)| {
+            let behind = if last == Some(at) {
+                closed_behind_the_mask().to_vec()
+            } else {
+                Vec::new()
+            };
+            core::iter::once(*step).chain(behind)
+        })
         .chain(erased_keys())
         .collect()
+}
+
+/// The BSS color's collision, the second bank's one named cause.
+const COLOR_COLLISION: u32 = 1 << 12;
+
+/// What ours does behind the first bank's mask, over words of ones.
+fn closed_behind_the_mask() -> [Step; 5] {
+    use Direction::{Read, Write};
+    [
+        (words::SECOND_INTERRUPT_ENABLE, Read, u32::MAX),
+        (words::SECOND_INTERRUPT_ENABLE, Write, !COLOR_COLLISION),
+        (words::INTERRUPT_RAW, Read, u32::MAX),
+        (words::INTERRUPT_CLEAR, Write, u32::MAX),
+        (words::SECOND_INTERRUPT_CLEAR, Write, COLOR_COLLISION),
+    ]
+    .map(|(offset, direction, value)| {
+        Step::Access(Access {
+            region: words::REGION,
+            offset,
+            width: Width::Word,
+            direction,
+            value,
+        })
+    })
 }
 
 /// The key table's erasure: each word stored zero and none read.
