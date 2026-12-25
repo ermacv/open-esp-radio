@@ -141,7 +141,7 @@ oer_protocols_hil_agent::image_keys! {
 
 const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
     keys: KEYS,
-    well: oer_hil_agent::SaysWell::Agent,
+    well: oer_hil_agent::SaysWell::Link,
 };
 
 /// The console's state: only the console's task touches it.

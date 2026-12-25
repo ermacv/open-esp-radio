@@ -354,7 +354,7 @@ oer_protocols_hil_agent::image_keys! {
 /// What the sender announces in its Hello.
 const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
     keys: KEYS,
-    well: oer_hil_agent::SaysWell::Agent,
+    well: oer_hil_agent::SaysWell::Link,
 };
 
 /// What the console keeps where it lies: the console's writer, and the

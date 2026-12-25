@@ -759,7 +759,7 @@ oer_protocols_hil_agent::image_keys! {
 
 const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
     keys: KEYS,
-    well: oer_hil_agent::SaysWell::Agent,
+    well: oer_hil_agent::SaysWell::Link,
 };
 
 /// What the console answers at once: nothing; every request is a command.

@@ -291,7 +291,7 @@ oer_protocols_hil_agent::image_keys! {
 }
 const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
     keys: KEYS,
-    well: oer_hil_agent::SaysWell::Agent,
+    well: oer_hil_agent::SaysWell::Link,
 };
 
 static WRITER: Place<First, oer_hil_agent::Writer> = Place::new(oer_hil_agent::Writer::new());

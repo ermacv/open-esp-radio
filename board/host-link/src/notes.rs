@@ -18,7 +18,7 @@ const MIN_TEXT: usize = 12;
 const MAX_TEXT: usize = 256;
 
 /// Diagnostic lines of one serial stream.
-pub(crate) struct Notes {
+pub struct Notes {
     stream: Stream,
     /// The diagnostic line being read, from its marker.
     line: Vec<u8>,
@@ -30,8 +30,14 @@ pub(crate) struct Notes {
     text_whole: bool,
 }
 
+impl Default for Notes {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Notes {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             stream: Stream::unanchored(),
             line: Vec::new(),
@@ -42,7 +48,7 @@ impl Notes {
     }
 
     /// Feeds serial bytes; each complete diagnostic line's text goes to `out`.
-    pub(crate) fn feed(&mut self, bytes: &[u8], out: &mut Vec<String>) {
+    pub fn feed(&mut self, bytes: &[u8], out: &mut Vec<String>) {
         for &byte in bytes {
             if !self.line.is_empty() {
                 if matches!(byte, b'\r' | b'\n' | 0) || self.line.len() >= MAX_LINE {

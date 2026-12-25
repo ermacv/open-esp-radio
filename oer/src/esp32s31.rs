@@ -27,6 +27,14 @@ pub mod console {
     pub use oer_soc_espressif_esp32s31_interrupt_table::console::device;
 }
 
+/// The host link over that console ([`crate::host_link`] has what a program says and serves).
+#[cfg(feature = "host-link")]
+pub mod host_link {
+    pub use oer_soc_espressif_esp32s31_composition::host_link::{
+        Image, Mount, SaysWell, boot_identity, serve,
+    };
+}
+
 /// Hart 1, which the image's start brings up ([`Chip::adopt_both`]) and the program lends
 /// its runs.
 #[cfg(feature = "second-hart")]

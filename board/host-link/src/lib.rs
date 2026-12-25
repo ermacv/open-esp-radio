@@ -49,6 +49,7 @@ use state::{Runs, Said, State};
 use zeroize::Zeroizing;
 
 mod error;
+mod log;
 mod notes;
 mod state;
 mod target;
@@ -56,6 +57,8 @@ mod transport;
 mod worker;
 
 pub use error::{CallError, LinkError, NotSent};
+pub use log::LogReader;
+pub use notes::Notes;
 pub use state::{MAX_PENDING, NOTES_CAPACITY, PAST_BOOTS};
 pub use target::SerialLine;
 
