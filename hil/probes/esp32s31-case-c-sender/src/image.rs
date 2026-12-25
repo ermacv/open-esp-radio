@@ -23,6 +23,7 @@ use oer_portable_records_diagnostics::name;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_contracts_lower_mac::GateNow;
+use oer_protocols_ieee80211_wire::{qos::Tid, sequence::SequenceNumber};
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     console::Binding,
@@ -381,6 +382,7 @@ pub(crate) enum Answer {
     Targeted(service::Targeted),
     Sent(service::Sent),
     SentOne(service::SentOne),
+    RecordTold(service::RecordTold),
     Bursted(service::Bursted),
     KeyedSent(service::KeyedSent),
     Streamed(service::Streamed),
@@ -453,6 +455,12 @@ impl From<service::Sent> for Answer {
     }
 }
 
+impl From<service::RecordTold> for Answer {
+    fn from(answer: service::RecordTold) -> Self {
+        Self::RecordTold(answer)
+    }
+}
+
 impl From<service::SentOne> for Answer {
     fn from(answer: service::SentOne) -> Self {
         Self::SentOne(answer)
@@ -487,6 +495,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Targeted(answer) => frame.write(answer),
             Self::Sent(answer) => frame.write(answer),
             Self::SentOne(answer) => frame.write(answer),
+            Self::RecordTold(answer) => frame.write(answer),
             Self::KeyedSent(answer) => frame.write(answer),
             Self::Streamed(answer) => frame.write(answer),
             Self::QueueRan(answer) => frame.write(answer),
@@ -705,6 +714,7 @@ fn refuse<'e>(identity: Reply<'e>, request: SenderCommand, refusal: Refusal) -> 
         SenderCommand::Target(_) => answer(identity, || service::Targeted::Refused(refusal)),
         SenderCommand::Round(_) => answer(identity, || service::Sent::Refused(refusal)),
         SenderCommand::Single(_) => answer(identity, || service::SentOne::Refused(refusal)),
+        SenderCommand::AskRecord(_) => answer(identity, || service::RecordTold::Refused(refusal)),
         SenderCommand::Burst(_) => answer(identity, || service::Bursted::Refused(refusal)),
         SenderCommand::Keyed(_) => answer(identity, || service::KeyedSent::Refused(refusal)),
         SenderCommand::Stream(_) => answer(identity, || {
@@ -980,6 +990,9 @@ async fn serving<'e, 'id>(
             SenderCommand::Single(_) if matches!(steps, Steps::Failed) => {
                 inbox = answer(id, || service::SentOne::Refused(Refusal::StepFailed));
             }
+            SenderCommand::AskRecord(_) if matches!(steps, Steps::Failed) => {
+                inbox = answer(id, || service::RecordTold::Refused(Refusal::StepFailed));
+            }
             SenderCommand::Burst(_) if matches!(steps, Steps::Failed) => {
                 inbox = answer(id, || service::Bursted::Refused(Refusal::StepFailed));
             }
@@ -1216,6 +1229,37 @@ async fn serving<'e, 'id>(
                         });
                         // As after a failed round: the frame may still be
                         // the hardware's.
+                        steps = Steps::Failed;
+                    }
+                }
+            }
+            SenderCommand::AskRecord(request) => {
+                let Some(peer) = receiver else {
+                    inbox = answer(id, || service::RecordTold::Refused(Refusal::NoReceiver));
+                    continue;
+                };
+                let (Some(tid), Some(start)) =
+                    (Tid::new(request.tid), SequenceNumber::new(request.start))
+                else {
+                    inbox = answer(id, || service::RecordTold::Refused(Refusal::NoSuchWindow));
+                    continue;
+                };
+                match sender
+                    .ask_record(run.open(), timer, (peer, station), (tid, start))
+                    .await
+                {
+                    Ok((_, Some(report))) => {
+                        inbox = answer(id, || service::RecordTold::Told {
+                            start: report.start_sequence.get(),
+                            bitmap: report.bitmap,
+                        });
+                    }
+                    Ok((end, None)) => inbox = answer(id, || service::RecordTold::Not(end)),
+                    Err((phase, index)) => {
+                        inbox = answer(id, || {
+                            service::RecordTold::Failed(service::Failure { phase, index })
+                        });
+                        // As after a failed single.
                         steps = Steps::Failed;
                     }
                 }

@@ -47,6 +47,8 @@ oer_protocols_host_link_wire::messages! {
     topic Sent = "radio-pair/sent";
     endpoint Single = "radio-pair/single" => SentOne;
     topic SentOne = "radio-pair/sent-one";
+    endpoint AskRecord = "radio-pair/ask-record" => RecordTold;
+    topic RecordTold = "radio-pair/record-told";
     endpoint Expect = "radio-pair/expect" => Expecting;
     topic Expecting = "radio-pair/expecting";
     endpoint Window = "radio-pair/window" => Windowed;
@@ -987,6 +989,27 @@ pub enum SentOne {
     Refused(Refusal),
 }
 
+/// Ask the receiver for its record of `tid` from the number `start`: a BlockAckReq at 6 Mb/s, awaited.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskRecord {
+    pub tid: u8,
+    pub start: u16,
+}
+
+/// The answer to [`AskRecord`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum RecordTold {
+    /// The BlockAck: the number of its first bit, and its bits.
+    Told {
+        start: u16,
+        bitmap: u64,
+    },
+    /// No BlockAck came.
+    Not(FrameEnd),
+    Failed(Failure),
+    Refused(Refusal),
+}
+
 /// Send `frames` frames to `to`, each awaited, `gap_micros` apart (zero:
 /// back to back), at `rate`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1434,6 +1457,17 @@ pub enum Agreement {
     },
     /// Read the entry, then remove it.
     Close { entry: u8 },
+    /// The same as [`Self::Open`] for the receiver as an access point at `address`, which it takes:
+    /// in the access point's bank, one of eight. What lies there is not read.
+    OpenAsAccessPoint {
+        address: [u8; 6],
+        entry: u8,
+        tid: u8,
+        start: u16,
+        window: u8,
+    },
+    /// Remove it, and be no access point any more.
+    CloseAsAccessPoint { entry: u8 },
 }
 
 /// The receiver's recipient entry as its MAC holds it: after the
@@ -1463,6 +1497,8 @@ pub enum EntryIs {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Agreed {
     Entry(AgreementEntry),
+    /// The access point's bank was written.
+    AsAccessPoint,
     Refused(Refusal),
 }
 
@@ -2415,6 +2451,7 @@ oer_protocols_host_link_device::service! {
         Target(Target) => command target,
         Round(Round) => command round,
         Single(Single) => command single,
+        AskRecord(AskRecord) => command ask_record,
         Burst(Burst) => command burst,
         Keyed(Keyed) => command keyed,
         Stream(Stream) => command stream,

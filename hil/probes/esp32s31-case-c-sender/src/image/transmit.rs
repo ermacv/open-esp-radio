@@ -28,20 +28,23 @@ use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U32};
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Backoff, BackoffDraw, ByCategory, ByContender, ChainKey, ChainLength, Contention, Delivery,
-    EdcaParameterSet, FrameRoom, GroupAt, IndeterminateCause, Joins, Laying, PairwiseAt, PhyRate,
-    PortRates, Ppdu, Protection, Publish, Published, RemainingLifetime, Seal, Sent, Settlement,
-    SingleEnd, SingleOutcome, SingleResponse, SupportedEdca, TxOutcome, TxPort, TxResponse,
-    TxStage, VifRole,
+    Backoff, BackoffDraw, BlockAckReport, ByCategory, ByContender, ChainKey, ChainLength,
+    Contention, Delivery, EdcaParameterSet, FrameRoom, GroupAt, IndeterminateCause, Joins, Laying,
+    PairwiseAt, PhyRate, PortRates, Ppdu, Protection, Publish, Published, RemainingLifetime, Seal,
+    Sent, Settlement, SingleEnd, SingleOutcome, SingleResponse, SupportedEdca, TxOutcome, TxPort,
+    TxResponse, TxStage, VifRole,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, TxList};
 use oer_protocols_ieee80211_core_datapath::record;
+use oer_protocols_ieee80211_wire::block_ack::frame::encode_block_ack_request;
 use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
 use oer_protocols_ieee80211_wire::frame::set_retry_bit;
 use oer_protocols_ieee80211_wire::he::BssColor;
-use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
+use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory, WmmUserPriority};
+use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
     NoDenial, TX_QUEUES, TxAir, TxAnomaly, TxDevice, TxIndication, TxLaid, TxMac, TxParts, TxSent,
@@ -365,6 +368,8 @@ struct Frame {
 struct Ended {
     first: service::FrameEnd,
     again: Option<service::FrameEnd>,
+    /// What the BlockAck that answered the first said, when one did.
+    report: Option<BlockAckReport>,
 }
 
 /// The transmit half, held for the run: the installation, the device's
@@ -540,17 +545,22 @@ impl<'id> Sender<'_, 'id> {
         if bytes == Compared::Yes {
             self.laid.take(self.book);
         }
-        let first = self
+        let (first, report) = self
             .attempt(access, timer, frame, (stage, keep, bytes))
             .await?;
         let again = match keep {
             Keep::Never => None,
             Keep::Once => Some(
                 self.attempt(access, timer, frame, (stage, Keep::Never, bytes))
-                    .await?,
+                    .await?
+                    .0,
             ),
         };
-        Ok(Ended { first, again })
+        Ok(Ended {
+            first,
+            again,
+            report,
+        })
     }
 
     /// The frame at the queue's front published as `stage`, its end awaited
@@ -562,7 +572,7 @@ impl<'id> Sender<'_, 'id> {
         timer: &(impl Timer + SettleCounter),
         frame: u16,
         (stage, keep, bytes): (SinglePlan<'id>, Keep, Compared),
-    ) -> Result<service::FrameEnd, Failure> {
+    ) -> Result<(service::FrameEnd, Option<BlockAckReport>), Failure> {
         match self.with_port(access.transmit(), timer, |port| {
             port.publish::<Caps>(LIST, &mut Publication(stage))
         }) {
@@ -584,7 +594,8 @@ impl<'id> Sender<'_, 'id> {
                     self.laid.compare(self.book, frame, keep, &mut self.changes);
                 }
                 // One frame was published: an aggregate is not its end.
-                return settled.end.ok_or((tx_phase::END, 4));
+                let end = settled.end.ok_or((tx_phase::END, 4))?;
+                return Ok((end, settled.report));
             }
             if timer.now() >= end {
                 return Err(self.unsettled());
@@ -648,12 +659,24 @@ impl<'id> Sender<'_, 'id> {
 struct Settling {
     /// The frame's end; `None` for a chain that was an aggregate.
     end: Option<service::FrameEnd>,
+    report: Option<BlockAckReport>,
     keep: Keep,
 }
 
 impl Settling {
     fn new(sent: TxSent<'_, Caps>, keep: Keep) -> Self {
         Self {
+            report: match &sent {
+                Sent::Single {
+                    outcome:
+                        TxOutcome::Ended(SingleEnd::Delivered {
+                            response: SingleResponse::BlockAck { report, .. },
+                            ..
+                        }),
+                    ..
+                } => Some(*report),
+                Sent::Single { .. } | Sent::Aggregate { .. } => None,
+            },
             end: match sent {
                 Sent::Single { outcome, .. } => Some(end(outcome)),
                 Sent::Aggregate { .. } => None,
@@ -790,6 +813,37 @@ impl<'id> Sender<'_, 'id> {
             )
             .await?;
         Ok(ended.first)
+    }
+
+    /// A BlockAckReq of `asked` to `receiver`, awaited: its end, and what the BlockAck said.
+    pub(super) async fn ask_record(
+        &mut self,
+        access: &mut OpenMac,
+        timer: &(impl Timer + SettleCounter),
+        (receiver, transmitter): ([u8; 6], [u8; 6]),
+        (tid, start): (Tid, SequenceNumber),
+    ) -> Result<(service::FrameEnd, Option<BlockAckReport>), Failure> {
+        let (receiver, transmitter) = (Eui48::new(receiver), Eui48::new(transmitter));
+        let request = encode_block_ack_request(receiver, transmitter, tid, start);
+        let ended = self
+            .send(
+                access,
+                timer,
+                Frame {
+                    number: 0,
+                    length: request.len(),
+                    cipher: Cipher::Open,
+                    plan: Plan {
+                        rate: Rate::Ofdm6M,
+                        response: TxResponse::BlockAck,
+                    },
+                    keep: Keep::Never,
+                    bytes: Compared::No,
+                },
+                |offset| request.get(offset).copied().unwrap_or(0),
+            )
+            .await?;
+        Ok((ended.first, ended.report))
     }
 
     /// A frame of `length` octets, each `byte(offset)`, built whole by the
