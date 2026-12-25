@@ -374,6 +374,7 @@ where
 {
     let PsramDevices {
         clocks,
+        clock,
         power,
         gates,
         divider,
@@ -384,10 +385,10 @@ where
         pads,
     } = devices;
 
-    clocks.open_psram_bus_clock();
-    clocks.reset_psram_controller(Reset::Asserted);
-    clocks.reset_psram_controller(Reset::Released);
-    clocks.select_psram_memory_pll();
+    clock.open_bus();
+    clock.reset_controller(Reset::Asserted);
+    clock.reset_controller(Reset::Released);
+    clock.select_memory_pll();
 
     power.limit_psram_supply_current(CurrentLimit::Limited);
     power.set_psram_supply_level(profile.supply());
@@ -438,7 +439,7 @@ where
     // The divider went from 24 to 9 and back, and no word says when the PLL is at its rate
     // again.
     deadline.hold(waits.memory_pll_rate)?;
-    clocks.open_psram_function_clock();
+    clock.open_function();
 
     controller.set_clock(CONTROLLER_CLOCK);
     port.set_clock(PORT_CLOCK);

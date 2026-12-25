@@ -15,7 +15,7 @@ use oer_soc_espressif_esp32s31_drivers_flash::{Flash, Found as Compared, IDLE_WA
 use oer_soc_espressif_esp32s31_hal::system::boot::CPLL;
 use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
 use oer_soc_espressif_esp32s31_ip_cache_block::Placed;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Reset};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Reset;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController};
 use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_soc_espressif_family_boot::flash::{self, FlashStart};
@@ -36,10 +36,10 @@ fn line(line: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ResetLine) -> R
 /// The words as they read now. Inlined, so that the pulse's copy lies in
 /// SRAM with it (the image's hot-reach report).
 #[inline(always)]
-pub fn read(flash: &FlashParts, clocks: &BootClocks) -> Words {
+pub fn read(flash: &FlashParts) -> Words {
     let spi0 = &flash.cache_side;
     let spi1 = &flash.command_port;
-    let resets = clocks.flash_controller_resets();
+    let resets = flash.clock.resets();
     let ctrl1 = spi0.read_spi_mem_ctrl1();
     let ctrl2 = spi0.read_spi_mem_ctrl2();
     let timing = spi0.read_spi_mem_timing_cali();
@@ -159,12 +159,12 @@ fn chunk(list: &[u32], first: u16) -> Option<[u32; RECORD_CHUNK]> {
 /// peripheral bus; the cycles it took are its answer, measured from the
 /// mask to the last read.
 #[oer_portable_memory_hot::hot(1)]
-pub fn pulse(flash: &FlashParts, clocks: &mut BootClocks) -> (Words, Ticks<HartCycles>) {
+pub fn pulse(flash: &mut FlashParts) -> (Words, Ticks<HartCycles>) {
     oer_portable_machine_riscv::interrupt_free(|| {
         let start = oer_portable_machine_riscv::cycle32();
-        clocks.reset_flash_controller(Reset::Asserted);
-        clocks.reset_flash_controller(Reset::Released);
-        let words = read(flash, clocks);
+        flash.clock.reset_controller(Reset::Asserted);
+        flash.clock.reset_controller(Reset::Released);
+        let words = read(flash);
         (words, oer_portable_machine_riscv::cycle32().since(start))
     })
 }
@@ -252,11 +252,10 @@ pub fn suspend<'a>(
 #[oer_portable_memory_hot::hot(1)]
 fn once(
     driver: &mut Flash,
-    clocks: &mut BootClocks,
     caches: &mut L1Cache,
     deadline: &BootDeadline<'_, Cycles, SinceBegun>,
 ) -> Option<Start> {
-    let found = match driver.compare(clocks) {
+    let found = match driver.compare() {
         Compared::AsWanted(found) => found,
         Compared::Differs(difference) => {
             let suspended = suspend(caches, deadline)?;
@@ -275,21 +274,18 @@ fn once(
 /// their reset values and resets them itself before both set-ups; the
 /// second shows what the first left.
 #[oer_portable_memory_hot::hot(1)]
-pub fn take(
-    parts: FlashParts,
-    clocks: &mut BootClocks,
-    caches: &mut L1Cache,
-) -> Option<(Start, Start, Ticks<HartCycles>)> {
+pub fn take(parts: FlashParts, caches: &mut L1Cache) -> Option<(Start, Start, Ticks<HartCycles>)> {
     let mut driver = Flash::new(
         FlashController::new(parts.cache_side),
         FlashCommandPort::new(parts.command_port),
+        parts.clock,
     );
     oer_portable_machine_riscv::interrupt_free(|| {
         let begun = oer_portable_machine_riscv::cycle32();
         let clock = Cycles::since(begun);
         let deadline = BootDeadline::start(&clock, BUDGET);
-        let first = once(&mut driver, clocks, caches, &deadline)?;
-        let second = once(&mut driver, clocks, caches, &deadline)?;
+        let first = once(&mut driver, caches, &deadline)?;
+        let second = once(&mut driver, caches, &deadline)?;
         Some((
             first,
             second,

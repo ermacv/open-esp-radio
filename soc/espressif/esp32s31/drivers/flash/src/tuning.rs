@@ -37,7 +37,6 @@ use oer_portable_machine_mmio::{Placement, read_volatile};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Deadlines;
 use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::InputTiming;
 use oer_soc_espressif_family_boot::{
     BootFailure, FlashFailure,
@@ -161,7 +160,7 @@ impl<const PAGES: usize, const CANDIDATES: usize> Sweep<'_, PAGES, CANDIDATES> {
     }
 }
 
-impl<P: Placement, Q: Placement> Flash<P, Q> {
+impl<P: Placement, Q: Placement, K: Placement> Flash<P, Q, K> {
     /// Sweep the profile's timings at the flash clock's tuning rate and
     /// apply the chosen one, comparing against `region` read through the
     /// command port first. The region's pages are one for each candidate
@@ -176,16 +175,14 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
     /// A read, a wait or the comparison failed, as the module says: the
     /// controllers and the clock are the take's again, but where the
     /// controllers did not come to rest.
-    pub fn tune<K, S, C, D, const PAGES: usize, const CANDIDATES: usize>(
+    pub fn tune<S, C, D, const PAGES: usize, const CANDIDATES: usize>(
         &mut self,
         suspended: &FetchSuspended<'_, S>,
-        keeper: &mut BootClocks<K>,
         region: TuningRegion<'_, PAGES>,
         profile: TuningProfile<'_, CANDIDATES>,
         deadline: &BootDeadline<'_, C, D>,
     ) -> Result<FlashTiming, BootFailure>
     where
-        K: Placement,
         S: Placement,
         C: Clock<D> + ?Sized,
         D: Deadlines,
@@ -219,12 +216,12 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
             mapped,
             reference: &reference,
         };
-        let swept = self.sweep(suspended, keeper, &sweep, deadline);
+        let swept = self.sweep(suspended, &sweep, deadline);
         if swept.is_err() {
             // The way back: the take's one set-up, the controllers' reset
             // first, and the start's clock, known values and nothing read
             // before the sweep.
-            let mut rest = self.at_rest(suspended, keeper, idle, deadline)?;
+            let mut rest = self.at_rest(suspended, idle, deadline)?;
             rest.set_up();
             rest.set_clock(FLASH_START);
         }
@@ -233,15 +230,13 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
 
     /// The clock's change, the candidates' reads, the chosen one applied
     /// and the pages no candidate read compared.
-    fn sweep<K, S, C, D, const PAGES: usize, const CANDIDATES: usize>(
+    fn sweep<S, C, D, const PAGES: usize, const CANDIDATES: usize>(
         &mut self,
         suspended: &FetchSuspended<'_, S>,
-        keeper: &mut BootClocks<K>,
         sweep: &Sweep<'_, PAGES, CANDIDATES>,
         deadline: &BootDeadline<'_, C, D>,
     ) -> Result<FlashTiming, BootFailure>
     where
-        K: Placement,
         S: Placement,
         C: Clock<D> + ?Sized,
         D: Deadlines,
@@ -251,11 +246,11 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
             timings,
             waits,
         } = sweep.profile;
-        self.at_rest(suspended, keeper, waits.idle, deadline)?
+        self.at_rest(suspended, waits.idle, deadline)?
             .select_tuning_clock();
         let mut direct_mask = 0_u16;
         for (&timing, bit) in timings.iter().zip(bits()) {
-            self.at_rest(suspended, keeper, waits.idle, deadline)?
+            self.at_rest(suspended, waits.idle, deadline)?
                 .apply(timing, TimedReads::CommandPort);
             let mut received = [0_u32; PREFIX_WORDS];
             read(
@@ -279,14 +274,14 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
             if direct_mask & bit == 0 {
                 continue;
             }
-            self.at_rest(suspended, keeper, waits.idle, deadline)?
+            self.at_rest(suspended, waits.idle, deadline)?
                 .apply(timing, TimedReads::CommandPortAndCache);
             if reads_back(mapped, reference) {
                 cache_mask |= bit;
             }
         }
         let best = select_window::<CANDIDATES>(cache_mask).ok_or(FlashFailure::NoStableWindow)?;
-        self.at_rest(suspended, keeper, waits.idle, deadline)?
+        self.at_rest(suspended, waits.idle, deadline)?
             .apply(best.read(timings), TimedReads::CommandPortAndCache);
         // The pages no candidate read, through the cache at the chosen
         // timing.

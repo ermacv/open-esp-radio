@@ -112,12 +112,10 @@ A ready staged `Runtime` exists only after driver arming and board/context adopt
 The split's `RuntimeCpuClock` holds the clock tree's and the CPLL divider's
 IP devices privately and implements only the family's read/publish adoption
 port over their read atoms, with no CPU-clock programming port. The
-adoption samples it in place and hands it to the port's finish, which
-rests the clock tree's keeper (`BootClocks`) in `Hardware::clocks` for the
-composition to lend (the flash controller's reset); the CPLL divider's
-partition ends there. `Hardware::flash` holds the flash's two
-controllers' partitions (`SPI0`, `SPI1`) at rest, which the runtime does
-not write. PSRAM controller, cache and MMU owners are retired.
+adoption samples it in place, and it ends there: no code of a program reaches
+the words that move the harts' clock or a PLL. `Hardware::flash` holds the flash's two
+controllers' partitions (`SPI0`, `SPI1`) at rest, with the word of their clock and reset,
+which the runtime does not write. PSRAM controller, cache and MMU owners are retired.
 Refused console and core-control installation keep their existing reason names.
 
 The HAL keeps no PSRAM owner: its root hands the bootstrap the PSRAM's
@@ -225,8 +223,9 @@ runner lends that to the brownout's driver, which is lent the master from it
 (`AnalogBusOn::master`).
 The bus names nothing of the boot: each wait of a field's write is a poll of
 the user's wait under the deadline. The clock tree (`boot::BootClockTree`, its IP
-devices, which the bootstrap lends to the CPU clock's, the PSRAM's and the
-flash's drivers) is no user of the bus. The brownout's threshold field is the detector's IP block's
+devices, which the bootstrap lends to the CPU clock's and the PSRAM's
+drivers) is no user of the bus. The clock and reset of the flash's controllers, of the
+PSRAM's and of the caches go with each of them. The brownout's threshold field is the detector's IP block's
 (`THRESHOLD`); its level is the bootstrap profile's const. Order and timeout
 live in `oer-soc-espressif-esp32s31-drivers-brownout`; the chip's waits,
 thresholds and actions live in `oer-soc-espressif-esp32s31-bootstrap`.

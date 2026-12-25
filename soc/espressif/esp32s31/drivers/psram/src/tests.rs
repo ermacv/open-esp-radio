@@ -18,7 +18,7 @@ use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_cache_block::{L1Cache, Line};
 use oer_soc_espressif_esp32s31_ip_cache_model::{self as cache, Caches};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, PsramControllerClock};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{
     AnalogBus, Fault, FieldValue, Request, routed_field,
 };
@@ -35,7 +35,7 @@ use oer_soc_espressif_esp32s31_pac::{
     cache::{CacheBoot, sync_ctrl},
     dictionaries::{ClockGate, L1CacheMap, MspiClockDivision, Reset},
     hp_alive_sys::HpAliveSysPllClock,
-    hp_sys_clkrst::{HpSysClkrstBootClock, ana_pll_ctrl0},
+    hp_sys_clkrst::{HpSysClkrstBootClock, HpSysClkrstPsramClock, ana_pll_ctrl0},
     i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite},
     i2c_ana_mst_mem::PhyI2cCommandRam,
     iomux_mspi_pin::IomuxMspiPsramPins,
@@ -313,6 +313,9 @@ fn run(log: &Log, memories: &Memories, profile: PsramProfile) -> Run {
     let deadline =
         BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget);
     let mut cache = L1Cache::new(CacheBoot::new(Block::hooked(log, memories.cache).unwrap()));
+    let mut clock = PsramControllerClock::new(HpSysClkrstPsramClock::new(
+        Block::hooked(log, memories.clkrst).unwrap(),
+    ));
     let mut clocks = BootClocks::new(HpSysClkrstBootClock::new(
         Block::hooked(log, memories.clkrst).unwrap(),
     ));
@@ -343,6 +346,7 @@ fn run(log: &Log, memories: &Memories, profile: PsramProfile) -> Run {
     let result = start(
         PsramDevices {
             clocks: &mut clocks,
+            clock: &mut clock,
             power: &mut power,
             gates: &mut gates,
             divider: &mut divider,
@@ -538,7 +542,8 @@ fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() 
     let run = run(&log, &memories, profile(16 * MIB));
     assert!(run.answered.is_ok());
     let clkrst = HpSysClkrstBootClock::new(Block::hooked(&log, memories.clkrst).unwrap());
-    let ctrl = clkrst.read_psram_ctrl0();
+    let ctrl = HpSysClkrstPsramClock::new(Block::hooked(&log, memories.clkrst).unwrap())
+        .read_psram_ctrl0();
     assert_eq!(
         (
             ctrl.reg_psram_sys_clk_en(),
@@ -1040,7 +1045,7 @@ fn the_controller_s_two_resets_are_asserted_together_then_released_together() {
         regions::hp_sys_clkrst::REGION,
         oer_soc_espressif_esp32s31_pac::instances::hp_sys_clkrst::SIZE / 4,
     ) {
-        let ctrl = HpSysClkrstBootClock::host(&mut words)
+        let ctrl = HpSysClkrstPsramClock::host(&mut words)
             .unwrap()
             .read_psram_ctrl0();
         let pair = (ctrl.reg_psram_axi_rst_en(), ctrl.reg_psram_apb_rst_en());

@@ -39,10 +39,9 @@ pub trait BootProfile: Sized {
     type LpFast;
     /// The clock tree's boot devices: lent to the chip's CPU clock and
     /// PSRAM drivers by [`cpu_clock`](Self::cpu_clock) and
-    /// [`psram`](Self::psram), and to its flash driver, which writes the
-    /// flash clock and the flash controllers' reset, by
-    /// [`take_flash`](Self::take_flash) and
-    /// [`tune_flash`](Self::tune_flash).
+    /// [`psram`](Self::psram). The clock and reset of one block go with that
+    /// block: with [`Caches`](Self::Caches), [`Flash`](Self::Flash) and
+    /// [`Psram`](Self::Psram).
     type Clock;
     /// The PLLs' power in the PMU's active state, lent to the chip's CPU
     /// clock and PSRAM drivers.
@@ -134,18 +133,16 @@ pub trait BootProfile: Sized {
         rate: oer_soc_espressif_family_boot::slow_clock::SlowClockRate,
     ) -> Result<Self::ArmedWatchdogs, oer_soc_espressif_family_boot::BootFailure>;
     /// Take the L1 caches with the chip's cache driver, into its known
-    /// state, their clocks by the devices of `clock`: the driver's word for how
-    /// it found them.
-    fn take_caches(caches: &mut Self::Caches, clock: &mut Self::Clock) -> &'static str;
-    /// Take the flash's controllers with the chip's flash driver, over the
-    /// devices of `clock`, the fetch suspended through `caches` where the
+    /// state: the driver's word for how it found them.
+    fn take_caches(caches: &mut Self::Caches) -> &'static str;
+    /// Take the flash's controllers with the chip's flash driver, the fetch
+    /// suspended through `caches` where the
     /// driver found a difference to set up: what it found and so did.
     ///
     /// # Errors
     /// The driver's failure, as the bootstrap reports it.
     fn take_flash(
         flash: &mut Self::Flash,
-        clock: &mut Self::Clock,
         caches: &mut Self::Caches,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<FlashStart, BootFailure>;
@@ -161,14 +158,12 @@ pub trait BootProfile: Sized {
         end: u32,
     ) -> Result<mmu::MappedImage, BootFailure>;
     /// Move the flash to its tuned clock and timing with the chip's flash
-    /// driver, over the devices of `clock`, the fetch suspended through
-    /// `caches` for the whole sweep.
+    /// driver, the fetch suspended through `caches` for the whole sweep.
     ///
     /// # Errors
     /// The driver's failure, as the bootstrap reports it.
     fn tune_flash(
         flash: &mut Self::Flash,
-        clock: &mut Self::Clock,
         caches: &mut Self::Caches,
         tuning: Tuning<Self::TuningPages>,
         deadline: &BootDeadline<'_, Self::Monotonic>,
@@ -436,9 +431,9 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     B::brownout(&mut brownout, &mut B::analog_on(&mut analog), deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
     crate::reached::<B::Port>(BootStage::Brownout, Line::Brownout);
-    crate::caches_taken::<B::Port>(B::take_caches(&mut caches, &mut clock));
+    crate::caches_taken::<B::Port>(B::take_caches(&mut caches));
     // The flash leaves any PLL before the CPU clock's set-up calibrates one.
-    let flash_start = checked::<B, _>(B::take_flash(&mut flash, &mut clock, &mut caches, deadline));
+    let flash_start = checked::<B, _>(B::take_flash(&mut flash, &mut caches, deadline));
     crate::flash_started::<B::Port>(flash_start);
     let start = checked::<B, _>(B::cpu_clock(
         &mut clock,
@@ -524,7 +519,6 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     );
     let timing = checked::<B, _>(B::tune_flash(
         &mut flash,
-        &mut clock,
         &mut caches,
         Tuning {
             capacity: resources.flash_capacity,

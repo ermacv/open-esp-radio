@@ -51,7 +51,7 @@ use oer_soc_espressif_esp32s31_ip_cache_block::{
 pub use oer_soc_espressif_esp32s31_ip_cache_block::{
     CORE_0, CORE_1, CacheArbitration, InstructionCache, L1Cache, Lines, LinesRefused, Suspended,
 };
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CacheClock;
 use oer_soc_espressif_family_boot::{
     WaitFailure,
     wait::{BootDeadline, BootWait},
@@ -152,8 +152,8 @@ impl CachesStart {
     }
 }
 
-/// Take the caches: their clocks held open by `clocks`, the keeper of that
-/// word; the arbitration by [`INSTRUCTION_ARBITRATION`] and [`ARBITRATION`]; and
+/// Take the caches: their clocks held open by `clock`, their word of the clocks'
+/// block; the arbitration by [`INSTRUCTION_ARBITRATION`] and [`ARBITRATION`]; and
 /// autoload off in all three. The clocks come first, as in the vendor's
 /// `cache_hal_init`, whose loader set the same values before us: written here,
 /// they are ours whoever loaded the image.
@@ -163,9 +163,9 @@ impl CachesStart {
 /// the bus that asked (ROM_REV0_BOOT_CACHE_ACCESS_FAIL).
 pub fn take<P: Placement, K: Placement>(
     cache: &mut L1Cache<P>,
-    clocks: &mut BootClocks<K>,
+    clock: &mut CacheClock<K>,
 ) -> CachesStart {
-    clocks.hold_cache_clocks();
+    clock.hold_open();
     cache.arbitrate_instructions(INSTRUCTION_ARBITRATION);
     cache.arbitrate(ARBITRATION);
     match cache.autoload() {

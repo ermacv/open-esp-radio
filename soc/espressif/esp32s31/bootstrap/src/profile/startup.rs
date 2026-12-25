@@ -58,7 +58,7 @@ impl BootProfile for S31 {
     type VoltageKept<'a> = Option<automatic_voltage::AutomaticVoltage<'a>>;
     type Psram = super::PsramOwners;
     type PsramSupply = oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
-    type Caches = cache::L1Cache;
+    type Caches = super::Caches;
     type Flash = flash::Flash;
     type TuningPages = super::TuningPages;
     type WatchdogParts = WatchdogParts;
@@ -95,6 +95,7 @@ impl BootProfile for S31 {
             supply_fuses,
             core_voltage,
             cache,
+            cache_clock,
             flash,
             frequency_counter,
             calibration_clock,
@@ -115,8 +116,11 @@ impl BootProfile for S31 {
                 parts: psram,
                 supply_fuses,
             },
-            caches: cache,
-            flash: flash::Flash::new(flash.controller, flash.port),
+            caches: super::Caches {
+                device: cache,
+                clock: cache_clock,
+            },
+            flash: flash::Flash::new(flash.controller, flash.port, flash.clock),
             watchdogs: (main_watchdog0, rtc_watchdog, super_watchdog),
             slow_clock: (frequency_counter, calibration_clock),
         }
@@ -167,23 +171,22 @@ impl BootProfile for S31 {
             .ok_or(oer_soc_espressif_family_boot::BootFailure::RtcWatchdogHold)?;
         Ok(watchdogs.arm(hold))
     }
-    fn take_caches(caches: &mut Self::Caches, clock: &mut Self::Clock) -> &'static str {
-        cache::take(caches, &mut clock.clocks).word()
+    fn take_caches(caches: &mut Self::Caches) -> &'static str {
+        cache::take(&mut caches.device, &mut caches.clock).word()
     }
     fn take_flash(
         flash: &mut Self::Flash,
-        clock: &mut Self::Clock,
         caches: &mut Self::Caches,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<
         oer_soc_espressif_family_boot::flash::FlashStart,
         oer_soc_espressif_family_boot::BootFailure,
     > {
-        match flash.compare(&mut clock.clocks) {
+        match flash.compare() {
             flash::Found::AsWanted(start) => Ok(start),
             flash::Found::Differs(difference) => {
                 let suspended = cache::suspend(
-                    caches.instruction_cache::<{ cache::CORE_0 }>(),
+                    caches.device.instruction_cache::<{ cache::CORE_0 }>(),
                     &cache::SUSPEND,
                     deadline,
                 )?;
@@ -204,7 +207,6 @@ impl BootProfile for S31 {
     }
     fn tune_flash(
         flash: &mut Self::Flash,
-        clock: &mut Self::Clock,
         caches: &mut Self::Caches,
         tuning: Tuning<Self::TuningPages>,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
@@ -213,13 +215,12 @@ impl BootProfile for S31 {
         oer_soc_espressif_family_boot::BootFailure,
     > {
         let suspended = cache::suspend(
-            caches.instruction_cache::<{ cache::CORE_0 }>(),
+            caches.device.instruction_cache::<{ cache::CORE_0 }>(),
             &cache::SUSPEND,
             deadline,
         )?;
         flash.tune(
             &suspended,
-            &mut clock.clocks,
             flash::TuningRegion {
                 flash_address: tuning.flash_address,
                 mapped: tuning.mapped,
@@ -323,7 +324,12 @@ impl BootProfile for S31 {
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<(), oer_soc_espressif_family_boot::BootFailure> {
         let lines = cache::Lines::cover(start, bytes).map_err(super::lines_refused)?;
-        Ok(cache::publish(caches, lines, cache::SYNC, deadline)?)
+        Ok(cache::publish(
+            &mut caches.device,
+            lines,
+            cache::SYNC,
+            deadline,
+        )?)
     }
     fn open_secondary_fetch(
         caches: &mut Self::Caches,
@@ -331,7 +337,7 @@ impl BootProfile for S31 {
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<(), oer_soc_espressif_family_boot::BootFailure> {
         if super::uses_second_core(harts) {
-            cache::open_second_core(caches, &cache::SUSPEND, deadline)?;
+            cache::open_second_core(&mut caches.device, &cache::SUSPEND, deadline)?;
         }
         Ok(())
     }
@@ -381,6 +387,7 @@ impl BootProfile for S31 {
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<&'static mut [u8], oer_soc_espressif_family_boot::BootFailure> {
         let boot::PsramParts {
+            clock: mut controller_clock,
             mut controller,
             mut port,
             mut pads,
@@ -389,6 +396,7 @@ impl BootProfile for S31 {
         psram::bring_up(
             psram::PsramDevices {
                 clocks: &mut clock.clocks,
+                clock: &mut controller_clock,
                 power: &mut clock.power,
                 gates: &mut clock.gates,
                 divider: &mut clock.memory_divider,
@@ -399,7 +407,7 @@ impl BootProfile for S31 {
                 pads: &mut pads,
             },
             mmu,
-            caches.sync_engine(),
+            caches.device.sync_engine(),
             super::PSRAM.with_supply(supply),
             super::PSRAM_WAITS,
             deadline,

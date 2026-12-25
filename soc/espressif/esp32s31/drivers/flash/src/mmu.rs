@@ -43,7 +43,7 @@ impl<P: Placement> MmuRegisters<ENTRIES, PAGE_BITS> for Mmu<'_, P> {
     }
 }
 
-impl<P: Placement, Q: Placement> Flash<P, Q> {
+impl<P: Placement, Q: Placement, K: Placement> Flash<P, Q, K> {
     /// Map the pages that hold `start..end` of the window to `image`'s
     /// flash, each entry free or already mapping its page, and read each
     /// back.
