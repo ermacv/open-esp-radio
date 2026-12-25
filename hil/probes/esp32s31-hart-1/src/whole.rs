@@ -261,6 +261,11 @@ oer_whole_psram:
     ret
     .size oer_whole_psram, . - oer_whole_psram
     .popsection
+    # Its frame, as the compiler says each of its own functions': none.
+    .pushsection .stack_sizes, "o", @progbits, .rwtext.oer_whole_psram
+    .word oer_whole_psram
+    .byte 0
+    .popsection
     .purgem oer_meet
     .purgem oer_halves
     .purgem oer_count
