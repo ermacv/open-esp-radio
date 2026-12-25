@@ -52,14 +52,29 @@ pub fn lengths(cx: &mut Cx<'_>) -> Result<(), Failure> {
         for micros in [10_u32, 20, 50, 100, 200, 500, 1_000, 3_000] {
             let mut seen = Vec::new();
             for _ in 0..5 {
-                cx.call(LeaveUsb { micros, keep }, ANSWER)?;
+                let from = std::time::Instant::now();
+                let say = |what: &str| {
+                    println!(
+                        "  t={:>6} {micros} {keep} {what}",
+                        from.elapsed().as_millis()
+                    )
+                };
+                let answered = cx.call(LeaveUsb { micros, keep }, ANSWER);
+                say(&format!("order {answered:?}"));
+                answered?;
                 let left = cx.leaves_its_boot(Duration::from_secs(2));
+                say(&format!("left {left:?}"));
                 let by_itself = left.is_ok();
                 if !by_itself {
                     cx.leaves_its_boot(Duration::from_secs(10))?;
                 }
-                cx.console_returned()?;
-                cx.call(AskConsole, ANSWER)?;
+                say("off");
+                let back = cx.console_returned();
+                say(&format!("back {back:?}"));
+                back?;
+                let asked = cx.call(AskConsole, ANSWER);
+                say(&format!("asked {asked:?}"));
+                asked?;
                 seen.push(by_itself);
             }
             let of = seen.iter().filter(|seen| **seen).count();
