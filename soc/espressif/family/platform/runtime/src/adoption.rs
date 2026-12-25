@@ -59,8 +59,6 @@ impl<H, C: Controller, T: oer_soc_espressif_family_interrupt_table::Table> Runti
 pub enum Error {
     /// The bootstrap left no rate of the slow clock, or one no hold can be counted at.
     SlowClock(driver::NoSlowClock),
-    /// The CPU's clock is one no settle can be counted on.
-    CpuClock(driver::UnsupportedCpuClock),
     Context(BootError),
 }
 
@@ -69,12 +67,6 @@ impl Error {
         match self {
             Self::SlowClock(driver::NoSlowClock) => {
                 oer_portable_records_diagnostics::name!("slow-clock-rate-unknown"; 32)
-            }
-            Self::CpuClock(driver::UnsupportedCpuClock::UnknownRate) => {
-                oer_portable_records_diagnostics::name!("cpu-clock-rate-unknown"; 32)
-            }
-            Self::CpuClock(driver::UnsupportedCpuClock::FractionalDivider) => {
-                oer_portable_records_diagnostics::name!("cpu-clock-fractional"; 32)
             }
             Self::Context(error) => error.name(),
         }
@@ -113,10 +105,7 @@ fn complete<B: Binding, H, T: oer_soc_espressif_family_interrupt_table::Table>(
     before_adoption: impl FnOnce(B::Hardware) -> H,
     adopt: impl FnOnce(B::Interrupts) -> Result<Adopted<B::Controller, T>, BootError>,
 ) -> Result<Runtime<H, B::Controller, T>, Error> {
-    let parts = driver::initialize(owners, arm_watchdogs).map_err(|refused| match refused {
-        driver::Unadopted::SlowClock(none) => Error::SlowClock(none),
-        driver::Unadopted::CpuClock(unsupported) => Error::CpuClock(unsupported),
-    })?;
+    let parts = driver::initialize(owners, arm_watchdogs).map_err(Error::SlowClock)?;
     let (hardware, grant) = B::split(parts);
     let hardware = before_adoption(hardware);
     let interrupts = adopt(grant).map_err(Error::Context)?;

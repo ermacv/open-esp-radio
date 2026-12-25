@@ -1,18 +1,9 @@
-//! The chip's clock tree as the HAL composes it: the crystal's rate, the
-//! CPU's rates and the runtime's reader of the CPU clock. The clock words
+//! The chip's clock tree as the HAL composes it: the crystal's rate and the
+//! CPU's rates. The clock words
 //! themselves are the ip crates' devices.
 
-#[cfg(any(target_arch = "riscv32", test))]
-use core::num::NonZeroU32;
-
 use oer_portable_bus_byte_registers::FieldValue;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
-#[cfg(any(target_arch = "riscv32", test))]
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CpuRoot;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{Request, routed_field};
-use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CpllDivider;
-#[cfg(any(target_arch = "riscv32", test))]
-use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CpllDividers;
 
 use oer_portable_values_counter::Hertz;
 
@@ -33,8 +24,7 @@ pub const XTAL: Hertz = Hertz::constant::<40_000_000>();
 ///
 /// The CPU's two other roots (`SOC_CLK_SEL`) are not among them: the clock
 /// owner admits neither for the CPU. RC_FAST's rate is not measured and the
-/// PLL_F240M is not brought up by it, so no rate of theirs is known
-/// (`frequency` refuses both). A new profile or root
+/// PLL_F240M is not brought up by it, so no rate of theirs is known. A new profile or root
 /// moves [`SLOWEST_CPU`] and [`FASTEST_CPU`] or fails the build.
 ///
 /// SOURCE: ESP-IDF 4d80c1b2
@@ -77,84 +67,6 @@ pub const FASTEST_CPU: Hertz = const {
     fastest
 };
 
-/// A stable CPU rate, derived from the owned clock registers, never ROM state:
-/// the root behind the CPU's divider, whose code is one less.
-#[cfg(any(target_arch = "riscv32", test))]
-fn frequency(root: CpuRoot, cpu: u8, pll: CpllDividers) -> Option<Hertz> {
-    let root = match root {
-        CpuRoot::Xtal => XTAL,
-        CpuRoot::Cpll => Hertz::new(
-            XTAL.get()
-                .checked_mul(u32::from(pll.feedback))?
-                .checked_div(pll.reference.get())?,
-        )?,
-        // The bootstrap profiles use XTAL or the calibrated CPLL. No
-        // guessed oscillator rate is admitted for a short settle.
-        CpuRoot::RcFast | CpuRoot::PllF240m => return None,
-    };
-    root.divided(NonZeroU32::MIN.saturating_add(u32::from(cpu)))
-}
-
-/// The runtime's reader of the CPU clock: the root and the CPU's divider
-/// (`HP_SYS_CLKRST`) and the CPU PLL's pair (`LP_AON_CLKRST`), read through
-/// the two devices' read atoms. It is the HAL's implementation of the
-/// family's `adoption::CpuClock`.
-///
-/// Read-only adoption authority: it gives no clock-programming operation.
-/// It ends with the adoption's sample: no code of a program reaches the words that move
-/// the harts' clock.
-pub struct RuntimeCpuClock {
-    clocks: BootClocks,
-    divider: CpllDivider,
-}
-
-impl RuntimeCpuClock {
-    pub(crate) fn new(clocks: BootClocks, divider: CpllDivider) -> Self {
-        Self { clocks, divider }
-    }
-}
-
-impl oer_soc_espressif_family_boot::adoption::CpuClock for RuntimeCpuClock {
-    fn sample(&self) -> oer_soc_espressif_family_boot::adoption::CpuRate {
-        #[cfg(target_arch = "riscv32")]
-        {
-            let cpu = self.clocks.cpu_divider();
-            cpu_rate(
-                self.clocks.root(),
-                cpu.integer,
-                cpu.fractional,
-                self.divider.dividers(),
-            )
-        }
-        // The host has no CPU clock to read: its adoption counts nothing.
-        #[cfg(not(target_arch = "riscv32"))]
-        {
-            let _ = (&self.clocks, &self.divider);
-            oer_soc_espressif_family_boot::adoption::CpuRate::Unsupported(
-                oer_soc_espressif_family_boot::adoption::UnsupportedCpuClock::UnknownRate,
-            )
-        }
-    }
-}
-
-/// The adopted CPU rate from the root, the integer divider, whether a
-/// fractional divider is set, and the CPU PLL's dividers.
-#[cfg(any(target_arch = "riscv32", test))]
-fn cpu_rate(
-    root: CpuRoot,
-    divider: u8,
-    fractional: bool,
-    pll: CpllDividers,
-) -> oer_soc_espressif_family_boot::adoption::CpuRate {
-    use oer_soc_espressif_family_boot::adoption::{CpuRate, UnsupportedCpuClock};
-    // The rate first: with a root of no known rate the divider says nothing.
-    match (frequency(root, divider, pll), fractional) {
-        (None, _) => CpuRate::Unsupported(UnsupportedCpuClock::UnknownRate),
-        (Some(_), true) => CpuRate::Unsupported(UnsupportedCpuClock::FractionalDivider),
-        (Some(hz), false) => CpuRate::Integer(hz),
-    }
-}
-
 /// A field of the memory PLL's analog block with its value, a constant of this module.
 macro_rules! memory_pll_field {
     ($register:ident :: $field:ident = $value:literal) => {
@@ -195,65 +107,7 @@ pub const MEMORY_PLL_IR_CAL_ENX_CAP_CLEAR: FieldValue<Request> =
 pub const MEMORY_PLL_DHREF: FieldValue<Request> = memory_pll_field!(dhref::DHREF = 3);
 
 #[cfg(test)]
-mod frequency_tests {
-    use super::*;
-    use oer_portable_values_bounded::bits::U32;
-
-    #[test]
-    fn the_adoption_gives_each_profile_s_rate_and_fails_every_other_clock() {
-        use oer_soc_espressif_family_boot::adoption::{CpuRate, UnsupportedCpuClock};
-        for profile in [
-            super::super::CpuProfile::Mhz160,
-            super::super::CpuProfile::Mhz320,
-        ] {
-            let profile = profile.clock();
-            let pll = profile.pll.expect("CPLL profile");
-            assert_eq!(
-                cpu_rate(profile.root, profile.dividers.cpu, false, pll),
-                CpuRate::Integer(profile.rates.cpu)
-            );
-            assert_eq!(
-                cpu_rate(profile.root, profile.dividers.cpu, true, pll),
-                CpuRate::Unsupported(UnsupportedCpuClock::FractionalDivider)
-            );
-        }
-        let pll = super::super::CPLL_320;
-        assert_eq!(
-            cpu_rate(CpuRoot::Xtal, 0, false, pll),
-            CpuRate::Integer(XTAL)
-        );
-        assert_eq!(
-            cpu_rate(CpuRoot::Xtal, 1, false, pll),
-            CpuRate::Integer(Hertz::new(20_000_000).expect("half the crystal"))
-        );
-        assert_eq!(
-            cpu_rate(CpuRoot::Xtal, 0, true, pll),
-            CpuRate::Unsupported(UnsupportedCpuClock::FractionalDivider)
-        );
-        for root in [CpuRoot::RcFast, CpuRoot::PllF240m] {
-            for fractional in [false, true] {
-                assert_eq!(
-                    cpu_rate(root, 0, fractional, pll),
-                    CpuRate::Unsupported(UnsupportedCpuClock::UnknownRate)
-                );
-            }
-        }
-        let mut pll = pll;
-        pll.reference = U32::constant::<0>();
-        assert_eq!(
-            cpu_rate(CpuRoot::Cpll, 0, false, pll),
-            CpuRate::Unsupported(UnsupportedCpuClock::UnknownRate)
-        );
-    }
-
-    #[test]
-    fn an_unmeasured_or_invalid_source_cannot_supply_a_delay_rate() {
-        let mut pll = super::super::CPLL_320;
-        assert_eq!(frequency(CpuRoot::RcFast, 0, pll), None);
-        pll.reference = U32::constant::<0>();
-        assert_eq!(frequency(CpuRoot::Cpll, 0, pll), None);
-    }
-
+mod rate_tests {
     #[test]
     fn the_cpu_s_rates_are_the_crystal_and_every_profile_and_their_ends_follow() {
         let rates: std::vec::Vec<u32> = super::CPU_RATES.iter().map(|rate| rate.get()).collect();

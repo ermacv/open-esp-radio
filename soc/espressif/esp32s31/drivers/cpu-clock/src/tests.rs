@@ -65,6 +65,8 @@ enum Found {
     OtherPair,
     /// Another root over the wanted dividers and pair.
     OtherRoot,
+    /// Every whole divider as wanted, the CPU's with a fraction beside.
+    Fractional,
     /// Every word as wanted.
     Wanted,
 }
@@ -176,6 +178,14 @@ fn run(tree: ClockTree, found: Found) -> Run {
                 clocks.stage(ROOT, DIVIDERS);
                 divider.set_dividers(PAIR);
             }
+            Found::Fractional => {
+                clocks.stage(ROOT, DIVIDERS);
+                divider.set_dividers(PAIR);
+                HpSysClkrstBootClock::new(Block::hooked(log, hp).expect("held"))
+                    .modify_cpu_freq_ctrl0(|word| {
+                        word.set_reg_cpu_clk_div_numerator(U32::constant::<1>());
+                    });
+            }
         }
         let found_at = log.accesses().len();
         let ticking = log.read_time();
@@ -257,6 +267,7 @@ fn every_difference_runs_the_one_set_up_from_the_reset_clock() {
         Found::Loader,
         Found::OtherPair,
         Found::OtherRoot,
+        Found::Fractional,
     ] {
         let run = run(tree(Update::Completes, Calibration::Ends), found);
         assert_eq!(run.answered, Ok(ClockStart::SetUp), "{found:?}");

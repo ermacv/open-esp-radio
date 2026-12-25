@@ -1,9 +1,11 @@
 //! The clock tree's boot devices as the root hands them to the
 //! bootstrap, which lends each to the driver that uses it.
 
+use super::CpuProfile;
 use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Shares, Trunk};
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, MemoryPllDivider};
 use oer_soc_espressif_esp32s31_ip_pmu_block::BootPower;
 use oer_soc_espressif_esp32s31_pac::instances;
@@ -27,4 +29,63 @@ pub struct BootClockTree<
     pub gates: PllGates<R>,
     /// The PLLs' immediate ties and the PSRAM supply.
     pub power: BootPower<S>,
+}
+
+/// The clock tree's devices once its shares are out: [`BootClockTree`], whose keeper is the
+/// trunk.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct SharedClockTree {
+    pub trunk: Trunk,
+    pub divider: CpllDivider,
+    pub memory_divider: MemoryPllDivider,
+    pub gates: PllGates,
+    pub power: BootPower,
+}
+
+/// The clock tree a program is entered with: its own bootstrap switched it on. It gives its
+/// shares out ([`Self::running`]) and has no operation else, so no code of a program reaches
+/// the words that move the harts' clock or a PLL.
+#[must_use = "without the tree's shares nothing says that it runs from the tree"]
+pub struct Clocks {
+    tree: BootClockTree,
+}
+
+impl Clocks {
+    /// The harts' rate: every image's bootstrap brings them to
+    /// [`CpuProfile::DEFAULT`], or ends the start.
+    pub const HARTS: Hertz = CpuProfile::DEFAULT.clock().rates.cpu;
+
+    pub(crate) const fn received(tree: BootClockTree) -> Self {
+        Self { tree }
+    }
+
+    /// The tree runs, and each of `Shares` is one holder's. Writes nothing and reads
+    /// nothing back: the bootstrap of the same image held the PLL on.
+    pub fn running(self) -> (RunningClocks, Shares) {
+        let BootClockTree {
+            clocks,
+            divider,
+            memory_divider,
+            gates,
+            power,
+        } = self.tree;
+        let (trunk, shares) = clocks.share_out();
+        (
+            RunningClocks {
+                _tree: SharedClockTree {
+                    trunk,
+                    divider,
+                    memory_divider,
+                    gates,
+                    power,
+                },
+            },
+            shares,
+        )
+    }
+}
+
+/// The clock tree while somebody runs from it. It stays with the start.
+pub struct RunningClocks {
+    _tree: SharedClockTree,
 }

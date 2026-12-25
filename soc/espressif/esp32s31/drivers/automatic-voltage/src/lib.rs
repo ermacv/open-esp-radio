@@ -13,7 +13,8 @@
 //!
 //! The loop's clocks come from the BBPLL, which stays on while it runs. The flash, the
 //! console and the radio run from it too, so the bootstrap holds it on every chip, whether
-//! the loop starts or not ([`hold_baseband_pll`]), and [`start`] asks for its proof.
+//! the loop starts or not ([`hold_baseband_pll`]), and [`start`] asks for the loop's
+//! share of it.
 //!
 //! **While the harts run from a PLL.** The vendor stops the loop when the CPU goes to the
 //! crystal, as it does before a sleep, and starts it after. No code here changes the CPU's clock
@@ -34,7 +35,9 @@ use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block as clkrst;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::VoltageMonitorClock;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
+    BootClocks, Share, Shares, Trunk, VoltageMonitorClock, holder, node,
+};
 use oer_soc_espressif_esp32s31_ip_pmu_block as pmu;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{
     ActivePower, BootPower, CoreSupply, LoopCodes, Plls,
@@ -47,30 +50,29 @@ use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline, BootWait, WaitFail
 #[cfg(test)]
 mod tests;
 
-/// The BBPLL is held on by this program, for its whole life.
-#[derive(Clone, Copy, Debug)]
-pub struct BasebandPllHeld(());
-
 /// Hold the BBPLL on: its ties, its clock's gate, and its power in the active state, to
 /// which a wake returns. An earlier stage left it running, and the flash's and the console's
-/// clocks come from it too, so it is opened and never taken down.
+/// clocks come from it too, so it is opened and never taken down. From here on it has
+/// holders: each has its share, and `clocks` is the tree's trunk.
 ///
 /// SOURCE: ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE; HW_S31_BBPLL_HELD_20261225 (what a chip reads
 /// without it).
-pub fn hold_baseband_pll<P, Q, R>(
+pub fn hold_baseband_pll<P, Q, R, S>(
+    clocks: BootClocks<S>,
     power: &mut BootPower<P>,
     gates: &mut PllGates<Q>,
     active: &mut ActivePower<Plls, R>,
-) -> BasebandPllHeld
+) -> (Trunk<S>, Shares)
 where
     P: Placement,
     Q: Placement,
     R: Placement,
+    S: Placement,
 {
     power.tie_baseband_pll();
     gates.open_bbpll_480m();
     active.keep_baseband_pll();
-    BasebandPllHeld(())
+    clocks.share_out()
 }
 
 /// The devices the loop works through, lent as long as it runs.
@@ -183,7 +185,7 @@ impl<P: Placement, Q: Placement, R: Placement> Drop for AutomaticVoltage<'_, P, 
 /// and the register drives again.
 pub fn start<'a, P, Q, R, C>(
     devices: Devices<'a, P, Q, R>,
-    _on: BasebandPllHeld,
+    _runs_from: Share<node::Reference160, holder::Voltage>,
     distance: LoopDistance,
     waits: Waits,
     deadline: &BootDeadline<'_, C>,

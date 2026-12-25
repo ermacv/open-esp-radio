@@ -105,17 +105,20 @@ opening the timer clock or checking its latch. The family cold-start runner
 performs those steps through the S31 boot binding. `into_runtime` also returns
 unstarted owners without register access or installation. Its `RuntimePort`
 implements the family boot adoption driver's owned adapters. That driver owns
-clock adoption, installation order and watchdog arming; the runtime binding
+installation order and watchdog arming; the runtime binding
 connects its `PlatformParts` to the staged runner. `PlatformParts` also serves
 isolated verifier sessions, without a staged handoff or runtime dependency.
 A ready staged `Runtime` exists only after driver arming and board/context adoption.
-The split's `RuntimeCpuClock` holds the clock tree's and the CPLL divider's
-IP devices privately and implements only the family's read/publish adoption
-port over their read atoms, with no CPU-clock programming port. The
-adoption samples it in place, and it ends there: no code of a program reaches
+`Hardware::clocks` is the clock tree a program is entered with (`Clocks`): its own bootstrap
+switched it on, so a program reads none of its words back, and the harts' rate is a constant
+(`Clocks::HARTS`). `Clocks::running` gives the tree's shares out, one a holder: the flash, the
+console, the radio, the voltage's loop and the crypto blocks. A share (`Share`, of the
+`HP_SYS_CLKRST` block's crate) is the right to run from one node, and all of them together are
+the proof that nobody does. The tree has no operation: no code of a program reaches
 the words that move the harts' clock or a PLL. `Hardware::flash` holds the flash's two
 controllers' partitions (`SPI0`, `SPI1`) at rest, with the word of their clock and reset,
-which the runtime does not write. PSRAM controller, cache and MMU owners are retired.
+which the runtime does not write. The PSRAM's devices (`ProgramMemory`) go to the platform, which keeps them and lends
+them to nobody; the caches' clocks end with the split.
 Refused console and core-control installation keep their existing reason names.
 
 The HAL keeps no PSRAM owner: its root hands the bootstrap the PSRAM's

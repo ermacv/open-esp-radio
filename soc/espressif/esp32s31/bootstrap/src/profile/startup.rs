@@ -13,6 +13,7 @@ use oer_soc_espressif_esp32s31_hal::{
     system::boot,
     system::root::{Bootstrap, CoreVoltageParts, MainWatchdog0, Root},
 };
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, Shares, holder, node};
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
 use oer_soc_espressif_family_contracts_layout::starts::Stood;
 use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
@@ -54,7 +55,8 @@ impl BootProfile for S31 {
         oer_soc_espressif_esp32s31_ip_pmu_block::Plls,
     >;
     type CoreVoltage = CoreVoltageParts;
-    type SharedPll = automatic_voltage::BasebandPllHeld;
+    type SharedPll = Share<node::Reference160, holder::Voltage>;
+    type SharedClock = boot::SharedClockTree;
     type VoltageKept<'a> = Option<automatic_voltage::AutomaticVoltage<'a>>;
     type Psram = super::PsramOwners;
     type PsramSupply = oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
@@ -260,8 +262,28 @@ impl BootProfile for S31 {
         .map_err(super::cpu_clock_failure)?;
         Ok(start.word())
     }
-    fn hold_shared_pll(clock: &mut Self::Clock, active: &mut Self::Active) -> Self::SharedPll {
-        automatic_voltage::hold_baseband_pll(&mut clock.power, &mut clock.gates, active)
+    fn hold_shared_pll(
+        clock: Self::Clock,
+        active: &mut Self::Active,
+    ) -> (Self::SharedClock, Self::SharedPll) {
+        let boot::BootClockTree {
+            clocks,
+            divider,
+            memory_divider,
+            mut gates,
+            mut power,
+        } = clock;
+        // The other holders are the next program's: it gives the same shares out anew.
+        let (trunk, Shares { voltage, .. }) =
+            automatic_voltage::hold_baseband_pll(clocks, &mut power, &mut gates, active);
+        let shared = boot::SharedClockTree {
+            trunk,
+            divider,
+            memory_divider,
+            gates,
+            power,
+        };
+        (shared, voltage)
     }
     fn automatic_voltage<'a>(
         voltage: &'a mut Self::CoreVoltage,
@@ -381,7 +403,7 @@ impl BootProfile for S31 {
     fn psram(
         owners: super::PsramOwners,
         supply: Self::PsramSupply,
-        clock: &mut Self::Clock,
+        clock: &mut Self::SharedClock,
         analog: &mut Self::AnalogBusOn<'_>,
         active: &mut Self::Active,
         caches: &mut Self::Caches,
@@ -396,7 +418,7 @@ impl BootProfile for S31 {
         } = owners.parts;
         psram::bring_up(
             psram::PsramDevices {
-                clocks: &mut clock.clocks,
+                clocks: clock.trunk.clocks(),
                 clock: &mut controller_clock,
                 power: &mut clock.power,
                 gates: &mut clock.gates,

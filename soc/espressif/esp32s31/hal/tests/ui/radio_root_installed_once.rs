@@ -2,7 +2,7 @@
 
 use oer_soc_espressif_esp32s31_hal::system::root::{RadioHardware, Root};
 
-pub fn install(root: Root) -> Result<RadioHardware, oer_soc_espressif_family_boot::adoption::Unadopted> {
+pub fn install(root: Root) -> Result<RadioHardware, oer_soc_espressif_family_boot::adoption::NoSlowClock> {
     // The arming step is the composition's; this case never reaches it.
     let radio = oer_soc_espressif_family_boot::adoption::initialize(root.into_runtime(), |_| loop {})?.hardware.radio;
     #[cfg(ui_reject)]

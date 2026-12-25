@@ -2,7 +2,6 @@ use super::*;
 #[path = "../../../../boot/tests/support/adoption.rs"]
 mod support;
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_family_boot::adoption::{CpuRate, UnsupportedCpuClock};
 use oer_soc_espressif_family_interrupt_table::{NoBindings, Router};
 use support::{Fake, Hardware, Log, Op};
 
@@ -77,21 +76,17 @@ fn runtime_is_published_after_driver_arming_image_preparation_and_context() {
 }
 
 #[test]
-fn an_unsupported_cpu_clock_never_reaches_the_context_or_the_image_callback() {
-    let unsupported = UnsupportedCpuClock::FractionalDivider;
-    let log = Log {
-        cpu: CpuRate::Unsupported(unsupported),
-        ..Log::new()
-    };
+fn a_refused_adoption_never_reaches_the_context_or_the_image_callback() {
+    let log = Log::new();
     let result = complete::<Chip<'_>, _, NoBindings>(
         log.owners(),
-        support::arm,
+        |_| Err(driver::NoSlowClock),
         |_| panic!("no image callback before successful initialization"),
         |_| panic!("no adoption on initialization failure"),
     );
-    assert!(matches!(result, Err(Error::CpuClock(actual)) if actual == unsupported));
+    assert!(matches!(result, Err(Error::SlowClock(driver::NoSlowClock))));
     // What it leaves is a chip its watchdog resets.
-    assert_eq!(log.operations(), [Op::Cores, Op::Arm, Op::Cpu]);
+    assert_eq!(log.operations(), [Op::Cores]);
 }
 
 #[test]
@@ -109,7 +104,10 @@ fn context_failure_returns_the_original_observation_without_replaying_initializa
     );
     assert!(matches!(result, Err(Error::Context(actual)) if actual == failure));
     assert_eq!(
-        log.operations().iter().filter(|op| **op == Op::Cpu).count(),
+        log.operations()
+            .iter()
+            .filter(|op| **op == Op::Finish)
+            .count(),
         1
     );
     assert_eq!(log.operations().last(), Some(&Op::Context));
@@ -120,15 +118,6 @@ fn context_failure_returns_the_original_observation_without_replaying_initializa
             .as_str(),
         "slow-clock-rate-unknown"
     );
-    for (clock, name) in [
-        (UnsupportedCpuClock::UnknownRate, "cpu-clock-rate-unknown"),
-        (
-            UnsupportedCpuClock::FractionalDivider,
-            "cpu-clock-fractional",
-        ),
-    ] {
-        assert_eq!(Error::CpuClock(clock).name().as_str(), name);
-    }
 }
 
 #[test]

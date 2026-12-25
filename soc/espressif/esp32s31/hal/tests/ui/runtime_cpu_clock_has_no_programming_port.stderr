@@ -1,5 +1,0 @@
-error[E0616]: field `clocks` of struct `RuntimeCpuClock` is private
- --> tests/ui/runtime_cpu_clock_has_no_programming_port.rs:9:11
-  |
-9 |     clock.clocks.stage(); // ui-error: E0616
-  |           ^^^^^^ private field

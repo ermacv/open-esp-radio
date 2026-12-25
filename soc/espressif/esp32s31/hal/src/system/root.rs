@@ -37,11 +37,12 @@ use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CoreSupply, LpCore};
 use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
 use oer_soc_espressif_esp32s31_pac::{
-    instances,
+    hp_alive_sys, hp_sys_clkrst, instances, iomux_mspi_pin, lp_aonclkrst,
     ownership::{
         BootPeripherals, CoreVoltagePeripherals, InterruptMatrixPeripherals,
         MacLocalTimePeripherals, Partitions, SocPeripherals, WatchdogPeripherals,
     },
+    pmu, spi_mem_s, spi1_mem_s,
 };
 
 use crate::{
@@ -60,7 +61,9 @@ use crate::{
     radio::ieee80211::registers::{MacLocalTime, WifiMacPartition, WifiRxDmaRegisters},
     radio::modem::SharedRadioRegisters,
     radio::phy::{RadioPhyRegisters, registration::PhyRegistration, route::PhyRouteState},
-    system::boot::{AnalogBus, FlashParts as BootFlashParts, PsramParts, Soc},
+    system::boot::{
+        AnalogBus, BootClockTree, Clocks, FlashParts as BootFlashParts, PsramParts, Soc,
+    },
     system::owner::WifiInterruptBanks,
     system::platform::{
         InterruptBlocks,
@@ -272,28 +275,22 @@ impl Root {
             super_watchdog: oer_soc_espressif_esp32s31_ip_lp_wdt_block::SuperWatchdog::new(
                 lp_wdt_swd,
             ),
-            clock: crate::system::boot::BootClockTree {
-                clocks: BootClocks::new(hp_sys_clkrst_boot_clock),
-                divider: CpllDivider::new(lp_aon_clkrst_cpll),
-                memory_divider: MemoryPllDivider::new(lp_aon_clkrst_memory_pll),
-                gates: PllGates::new(hp_alive_sys_pll_clock),
-                power: BootPower::new(pmu_boot_clock),
-            },
+            clock: clock_tree(
+                hp_sys_clkrst_boot_clock,
+                lp_aon_clkrst_cpll,
+                lp_aon_clkrst_memory_pll,
+                hp_alive_sys_pll_clock,
+                pmu_boot_clock,
+            ),
             active_power: ActivePower::new(radio_phy.pmu_active_ck_power),
             lp_fast_clock: LpFastClock::new(radio_phy.lp_aon_radio_clock),
-            psram: PsramParts {
-                clock: PsramControllerClock::new(hp_sys_clkrst_psram_clock),
-                controller: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramController::new(
-                    memspi2_psram,
-                ),
-                port: oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort::new(
-                    memspi3_psram,
-                ),
-                pads: oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads::new(
-                    iomux_mspi_psram_pins,
-                ),
-                mmu: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramMmu::new(memspi2_psram_mmu),
-            },
+            psram: psram_parts(
+                hp_sys_clkrst_psram_clock,
+                memspi2_psram,
+                memspi2_psram_mmu,
+                memspi3_psram,
+                iomux_mspi_psram_pins,
+            ),
             supply_fuses: SupplyFuseRegisters::new(supply_fuses),
             core_voltage: CoreVoltageParts::new(core_voltage),
             cache: L1Cache::new(cache_boot),
@@ -383,30 +380,23 @@ impl Root {
         let BootPeripherals {
             hp_sys_clkrst_boot_clock,
             hp_sys_clkrst_flash_clock,
-            // The clocks of the caches and of the PSRAM's controller, which the bootstrap
-            // opened and this program runs through.
-            hp_sys_clkrst_psram_clock: _,
+            hp_sys_clkrst_psram_clock,
+            // The clocks of the caches, which the bootstrap opened and this program runs
+            // through.
             hp_sys_clkrst_cache_clock: _,
             lp_aon_clkrst_cpll,
-            // The memory PLL's divider: the bootstrap set it up for the memory this program
-            // runs from.
-            lp_aon_clkrst_memory_pll: _,
-            // The PLLs' ties to the active state and the PSRAM's supply: the bootstrap
-            // set them for the CPU's clock and the memory this program runs from.
-            pmu_boot_clock: _,
+            lp_aon_clkrst_memory_pll,
+            pmu_boot_clock,
             // The third core, which the bootstrap holds for the program's life.
             pmu_lp_core: _,
-            // The PLLs' gates, open for the same two.
-            hp_alive_sys_pll_clock: _,
+            hp_alive_sys_pll_clock,
             cache_boot,
             spi0_flash,
             spi1_flash,
-            // The PSRAM: its controller, its mapping, its command port and its pads.
-            // The bootstrap brought it up, and this program runs from it.
-            memspi2_psram: _,
-            memspi2_psram_mmu: _,
-            memspi3_psram: _,
-            iomux_mspi_psram_pins: _,
+            memspi2_psram,
+            memspi2_psram_mmu,
+            memspi3_psram,
+            iomux_mspi_psram_pins,
             // The brownout detector, which the bootstrap set up in mode 0
             // (`drivers/brownout`): it watches the supply and resets the chip by
             // itself. The runtime has no owner of it.
@@ -463,10 +453,6 @@ impl Root {
             clic_enables1: enables1,
         };
         oer_soc_espressif_family_boot::adoption::Owners {
-            cpu_clock: crate::system::boot::RuntimeCpuClock::new(
-                BootClocks::new(hp_sys_clkrst_boot_clock),
-                CpllDivider::new(lp_aon_clkrst_cpll),
-            ),
             console: (ConsoleRegisters::new(usb_serial_jtag), self.console),
             core_control: adoption::CoreParts {
                 core: CoreControlRegisters::new(core_control),
@@ -490,6 +476,20 @@ impl Root {
                 ),
             },
             resources: RuntimeResources {
+                clocks: Clocks::received(clock_tree(
+                    hp_sys_clkrst_boot_clock,
+                    lp_aon_clkrst_cpll,
+                    lp_aon_clkrst_memory_pll,
+                    hp_alive_sys_pll_clock,
+                    pmu_boot_clock,
+                )),
+                psram: ProgramMemory::received(psram_parts(
+                    hp_sys_clkrst_psram_clock,
+                    memspi2_psram,
+                    memspi2_psram_mmu,
+                    memspi3_psram,
+                    iomux_mspi_psram_pins,
+                )),
                 rights: self.rights,
                 table: self.table,
                 aes: crate::peripherals::aes::AesParts::new(aes),
@@ -568,6 +568,53 @@ impl Root {
                 })),
             },
         }
+    }
+}
+
+/// The clock tree's devices over their partitions.
+const fn clock_tree(
+    clocks: hp_sys_clkrst::HpSysClkrstBootClock,
+    divider: lp_aonclkrst::LpAonClkrstCpll,
+    memory_divider: lp_aonclkrst::LpAonClkrstMemoryPll,
+    gates: hp_alive_sys::HpAliveSysPllClock,
+    power: pmu::PmuBootClock,
+) -> BootClockTree {
+    BootClockTree {
+        clocks: BootClocks::new(clocks),
+        divider: CpllDivider::new(divider),
+        memory_divider: MemoryPllDivider::new(memory_divider),
+        gates: PllGates::new(gates),
+        power: BootPower::new(power),
+    }
+}
+
+/// The PSRAM's devices over their partitions.
+const fn psram_parts(
+    clock: hp_sys_clkrst::HpSysClkrstPsramClock,
+    controller: spi_mem_s::Memspi2Psram,
+    mmu: spi_mem_s::Memspi2PsramMmu,
+    port: spi1_mem_s::Memspi3Psram,
+    pads: iomux_mspi_pin::IomuxMspiPsramPins,
+) -> PsramParts {
+    PsramParts {
+        clock: PsramControllerClock::new(clock),
+        controller: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramController::new(controller),
+        port: oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort::new(port),
+        pads: oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads::new(pads),
+        mmu: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramMmu::new(mmu),
+    }
+}
+
+/// The PSRAM that a program runs from, as its bootstrap brought it up. It has no operation:
+/// who has it keeps it.
+#[must_use = "the platform keeps the memory that the program runs from"]
+pub struct ProgramMemory {
+    _psram: PsramParts,
+}
+
+impl ProgramMemory {
+    const fn received(psram: PsramParts) -> Self {
+        Self { _psram: psram }
     }
 }
 
