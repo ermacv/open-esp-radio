@@ -1,26 +1,25 @@
 //! The accelerators' one owner: each command's calculation, timed.
 
-use core::mem::MaybeUninit;
-
 use oer_hil_services_ecc_facts::{
-    Calculate, Calculated, Chain, Chained, Clocks, Encrypt, Encrypted, End, Found, MOST_MICROS,
-    Number, Operands, Operate, Operated, Work,
+    Calculate, Calculated, Chain, Chained, Clocks, Encrypt, Encrypted, End, Found, LONGEST, Look,
+    Looked, Number, Operands, Operate, Operated, Work,
 };
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_machine_riscv::interrupt_free;
-use oer_portable_memory_placement::{Next, Place, Right};
 use oer_portable_time_contracts_settle::SettleCounter as _;
+use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
-use oer_soc_espressif_esp32s31_composition::crypto::{EccWaits, ecc_interrupt};
-use oer_soc_espressif_esp32s31_composition::start::{self, Timer};
+use oer_soc_espressif_esp32s31_composition::crypto::{EccRight, EccWaits, ecc_interrupt};
+use oer_soc_espressif_esp32s31_composition::start::Timer;
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{
     AesPolled, AesRegisters, KeyWords, Registers as _, State,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, Reference240};
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
-    Accelerator, Calculation, Done, EccMemories, EccParts, EccPlacement, Memory, ModBase,
-    SecurityMode, Status, VerificationResult, WorkMode, split,
+    Calculation, Done, Ecc, EccMemories, EccPlacement, EccSurroundings, Memory, ModBase,
+    SecurityMode, VerificationResult, WorkMode,
 };
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::signal::{FromHandler, IrqSignal};
@@ -38,18 +37,21 @@ oer_soc_espressif_family_platform_runtime::placed_static! {
 
 /// The accelerator's handler: it clears the status and tells the end.
 pub(crate) fn interrupt(
-    done: &mut Done<'static, EccPlacement>,
+    done: &mut Done<EccPlacement>,
 ) -> oer_soc_espressif_family_interrupt_table::Leaves {
     ecc_interrupt(done, &ENDED);
     oer_soc_espressif_family_interrupt_table::Leaves::Over
 }
 
-/// The micros an AES block is polled for.
-const BLOCK_MICROS: u32 = 100;
+/// How long an AES block is polled for.
+const LONGEST_BLOCK: Duration = Duration::from_micros(100);
+
+/// The accelerator with the right to [`interrupt`], which has its part.
+pub(crate) type Served = Ecc<EccPlacement, EccRight<EccDone, 0>>;
 
 /// Both accelerators, their clocks and the time.
 pub(crate) struct Bench<'t> {
-    ecc: Accelerator<'static, EccPlacement>,
+    ecc: Served,
     memories: EccMemories,
     aes: AesPolled,
     fuses: Fuses,
@@ -64,22 +66,18 @@ pub(crate) struct Bench<'t> {
 #[derive(Clone, Copy)]
 struct Fuses {
     constant_time: bool,
-    level: u8,
+    level: U32<2>,
 }
 
 /// What of the crypto group the root gives.
 pub(crate) struct Crypto {
-    pub(crate) ecc: EccParts,
+    pub(crate) ecc: Served,
+    pub(crate) memories: EccMemories,
+    pub(crate) surroundings: EccSurroundings,
     pub(crate) aes: AesPolled,
     pub(crate) clocks: CryptoClocks,
     pub(crate) reference: Reference240,
 }
-
-/// The status of a calculation, which the handler and the task reach.
-static STATUS: Place<StatusRight, MaybeUninit<Status<EccPlacement>>> =
-    Place::new(MaybeUninit::uninit());
-/// The right that opens it: the one after the console's.
-pub(crate) type StatusRight = Next<start::First>;
 
 impl<'t> Bench<'t> {
     /// Read the words before anything of the image wrote them, then set the
@@ -89,42 +87,36 @@ impl<'t> Bench<'t> {
         cycles: CycleCounter,
         per_micro: Ticks<HartCycles>,
         timer: Timer<'t>,
-        right: Right<StatusRight>,
-    ) -> (Self, Done<'static, EccPlacement>) {
-        let EccParts {
-            engine,
-            status,
+    ) -> Self {
+        let Crypto {
+            ecc,
             memories,
             surroundings,
-        } = crypto.ecc;
+            ..
+        } = crypto;
         let before = clocks::read(&crypto.clocks, &crypto.reference, &surroundings, &memories);
         let fuses = surroundings.fuses.read_rd_repeat_data2();
-        let status: &'static _ = STATUS.take(right).write(status);
-        let (ecc, done) = split(engine, status);
-        (
-            Self {
-                ecc,
-                memories,
-                aes: crypto.aes,
-                fuses: Fuses {
-                    constant_time: fuses.ecc_force_const_time(),
-                    level: fuses.sec_dpa_level().get().to_le_bytes()[0],
-                },
-                group: Group::new(crypto.clocks, crypto.reference),
-                cycles,
-                per_micro,
-                before,
-                timer,
+        Self {
+            ecc,
+            memories,
+            aes: crypto.aes,
+            fuses: Fuses {
+                constant_time: fuses.ecc_force_const_time(),
+                level: fuses.sec_dpa_level(),
             },
-            done,
-        )
+            group: Group::new(crypto.clocks, crypto.reference),
+            cycles,
+            per_micro,
+            before,
+            timer,
+        }
     }
 
     pub(crate) const fn found(&self) -> Found {
         Found {
             before: self.before,
             fused_constant_time: self.fuses.constant_time,
-            fused_level: self.fuses.level,
+            fused_level: self.fuses.level.get().to_le_bytes()[0],
             cycles_a_micro: self.per_micro.count(),
         }
     }
@@ -169,7 +161,7 @@ impl<'t> Bench<'t> {
     }
 
     /// Start `work` and poll it to its end: the cycles, or `None` after
-    /// [`MOST_MICROS`], the block then reset by its clock word.
+    /// [`LONGEST`], the block then reset by its clock word.
     fn run(&mut self, work: Work) -> Option<Ticks<HartCycles>> {
         let start = self.cycles.sample();
         let polled = self.ecc.poll(calculation(work));
@@ -179,10 +171,65 @@ impl<'t> Bench<'t> {
             if ended {
                 return Some(now);
             }
-            if now >= self.per_micro.saturating_mul(MOST_MICROS) {
+            if now >= cycles_of(self.per_micro, LONGEST) {
                 self.group.views().ecc.run_from_reset();
                 return None;
             }
+        }
+    }
+
+    /// One multiplication, its raw status read once, `after` the start: the
+    /// cycles before that read and whether it saw the end. `None` as
+    /// [`Self::run`].
+    fn look_once(&mut self, after: Ticks<HartCycles>) -> Option<(Ticks<HartCycles>, bool)> {
+        let start = self.cycles.sample();
+        let polled = self.ecc.poll(calculation(Work::ModMultiply));
+        let at = loop {
+            let now = self.cycles.sample().since(start);
+            if now >= after {
+                break now;
+            }
+        };
+        let ended = polled.is_ended();
+        while !polled.is_ended() {
+            if self.cycles.sample().since(start) >= cycles_of(self.per_micro, LONGEST) {
+                self.group.views().ecc.run_from_reset();
+                return None;
+            }
+        }
+        Some((at, ended))
+    }
+
+    pub(crate) fn look(&mut self, request: &Look) -> Looked {
+        let operands = Operands {
+            px: request.px,
+            py: request.py,
+            ..Operands::default()
+        };
+        self.set_up(&Calculate {
+            source: request.source,
+            work: Work::ModMultiply,
+            operands,
+        });
+        let (mut latest_running, mut earliest_ended) = (None, None);
+        for later in 0..request.runs {
+            // The product lies where an operand was.
+            self.load(&operands);
+            let after = Ticks::new(request.from).saturating_add(Ticks::new(u32::from(later)));
+            let Some((at, ended)) = interrupt_free(|| self.look_once(after)) else {
+                return Looked::Late;
+            };
+            let at = at.count();
+            if ended {
+                earliest_ended = Some(earliest_ended.map_or(at, |earliest: u32| earliest.min(at)));
+            } else {
+                latest_running = Some(latest_running.map_or(at, |latest: u32| latest.max(at)));
+            }
+        }
+        self.ecc.erase();
+        Looked::Ended {
+            latest_running,
+            earliest_ended,
         }
     }
 
@@ -314,6 +361,11 @@ impl<'t> Bench<'t> {
     }
 }
 
+/// The cycles of `span`, of which `per_micro` make a microsecond.
+fn cycles_of(per_micro: Ticks<HartCycles>, span: Duration) -> Ticks<HartCycles> {
+    per_micro.saturating_mul(span.record_micros())
+}
+
 const fn calculation(work: Work) -> Calculation {
     let (work, security) = match work {
         Work::Multiply => (WorkMode::PointMultiply, SecurityMode::Plain),
@@ -344,7 +396,7 @@ fn one_block(
         if idle {
             return Some(now);
         }
-        if now >= per_micro.saturating_mul(BLOCK_MICROS) {
+        if now >= cycles_of(per_micro, LONGEST_BLOCK) {
             return None;
         }
     }

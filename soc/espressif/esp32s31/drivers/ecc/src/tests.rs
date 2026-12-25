@@ -10,11 +10,11 @@ use core::{
 };
 
 use oer_ip_espressif_ecc_block::{
-    Done,
+    Done, Right,
     registers::{Engine, Status as StatusWords, conf, free},
     split,
 };
-use oer_ip_espressif_ecc_model::{Ecc, Ending, Pace};
+use oer_ip_espressif_ecc_model::{Ecc as Model, Ending, Pace};
 use oer_portable_crypto_contracts_engine::curve::{
     Kind, MAP_LEN, Parity, Point, Request, Scalar, Step,
 };
@@ -36,7 +36,7 @@ use super::*;
 /// The accelerator in its chip: its clock's word and its memories' power
 /// decide whether it is there.
 struct Chip {
-    ecc: Ecc,
+    ecc: Model,
     clocks: Cell<u32>,
     power: Cell<u32>,
     /// The accelerator was reached while it had no clock, stood in reset or
@@ -128,12 +128,43 @@ enum Handler {
     Never,
 }
 
+/// The line of the handler.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Line {
+    Open,
+    Closed,
+}
+
+/// The right to the handler: the switch of its line.
+struct Switch<'e>(&'e Cell<Line>);
+
+struct Opened<'e>(&'e Cell<Line>);
+
+impl Drop for Opened<'_> {
+    fn drop(&mut self) {
+        self.0.set(Line::Closed);
+    }
+}
+
+impl Right for Switch<'_> {
+    type Open<'l>
+        = Opened<'l>
+    where
+        Self: 'l;
+
+    fn open(&mut self) -> Opened<'_> {
+        self.0.set(Line::Open);
+        Opened(self.0)
+    }
+}
+
 /// The executor of the engine's task, its time the journal's, and the
 /// interrupt's handler.
 struct Executor<'a> {
     log: &'a Log,
-    done: RefCell<Done<'a, Hooked<'a, Log>>>,
+    done: RefCell<Done<Hooked<'a, Log>>>,
     handler: Cell<Handler>,
+    line: Cell<Line>,
     told: Cell<bool>,
     /// How often the engine gave way.
     ways: Cell<usize>,
@@ -147,7 +178,10 @@ impl Executor<'_> {
     /// A microsecond passes; the handler runs if its line is raised.
     fn tick(&self) {
         self.log.time().advance(1);
-        if self.handler.get() == Handler::Runs && self.log.answers().ecc.raises(now(self.log)) {
+        if self.handler.get() == Handler::Runs
+            && self.line.get() == Line::Open
+            && self.log.answers().ecc.raises(now(self.log))
+        {
             self.done.borrow_mut().acknowledge();
             self.told.set(true);
         }
@@ -209,7 +243,7 @@ impl Waits for Lent<'_, '_> {
     }
 }
 
-type Curve<'h, 's, 'a> = EccCurve<'h, 's, Hooks<'a>, Lent<'h, 'a>, &'h JournalLog<Chip>>;
+type Curve<'h, 's, 'a> = EccCurve<'h, Hooks<'a>, Switch<'s>, Lent<'h, 'a>, &'h JournalLog<Chip>>;
 
 /// The crypto clocks' source of a test.
 #[derive(Clone, Copy, Debug)]
@@ -226,7 +260,7 @@ fn with(
     body: impl for<'a> FnOnce(&Executor<'a>, &mut dyn FnMut(&mut dyn FnMut(&mut Curve<'_, '_, 'a>))),
 ) {
     let mut log = JournalLog::new(Chip {
-        ecc: Ecc::new(regions::ecc::REGION, pace),
+        ecc: Model::new(regions::ecc::REGION, pace),
         clocks: Cell::new(u32::MAX),
         power: Cell::new(u32::MAX),
         dark: Cell::new(false),
@@ -248,14 +282,16 @@ fn with(
         From::Crystal => CryptoSource::Crystal,
     });
     let engine = Engine::new(Block::hooked(log, ecc).expect("the engine"));
-    let (mut accelerator, done) = split(engine, &status);
+    let (accelerator, done) = split(engine, status);
     let executor = Executor {
         log,
         done: RefCell::new(done),
         handler: Cell::new(Handler::Runs),
+        line: Cell::new(Line::Closed),
         told: Cell::new(false),
         ways: Cell::new(0),
     };
+    let mut accelerator = accelerator.served(Switch(&executor.line));
     body(&executor, &mut |run| {
         let mut curve: Curve<'_, '_, '_> = EccCurve::new(
             &mut accelerator,
@@ -281,10 +317,12 @@ fn on(source: From, pace: Pace, body: impl for<'a> Fn(&Executor<'a>, &mut Curve<
     });
 }
 
-/// Nothing runs, nothing is in the memories, and the interrupt is off.
+/// Nothing runs, nothing is in the memories, and the interrupt is off, its line
+/// closed.
 fn is_erased(executor: &Executor<'_>) -> bool {
     let (chip, now) = (executor.log.answers(), now(executor.log));
-    !chip.ecc.runs(now)
+    executor.line.get() == Line::Closed
+        && !chip.ecc.runs(now)
         && !chip.ecc.raises(now)
         && Memory::ALL
             .iter()

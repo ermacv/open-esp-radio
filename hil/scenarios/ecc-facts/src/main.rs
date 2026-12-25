@@ -14,8 +14,8 @@ use std::time::Duration;
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario, check};
 use oer_hil_services_ecc_facts::{
     CLOCKED, Calculate, Calculated, Chain, Chained, Clocks, Compute, Computed, Encrypt, Encrypted,
-    End, Find, Found, Number, Operands, Operate, Operated, Operation, Parity, Point, Request,
-    SoftwareWork, Source, Work,
+    End, Find, Found, Look, Looked, Number, Operands, Operate, Operated, Operation, Parity, Point,
+    Request, SoftwareWork, Source, Work,
 };
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_values_counter::Ticks;
@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 const SCENARIO: Scenario = Scenario::new("ecc-facts", "esp32s31-ecc-facts", &[Request::KEYS]);
 
-const CASES: [Case; 10] = [
+const CASES: [Case; 11] = [
     Case {
         name: "words-before-the-first-write",
         run: words_before_the_first_write,
@@ -33,6 +33,10 @@ const CASES: [Case; 10] = [
     Case {
         name: "times",
         run: times,
+    },
+    Case {
+        name: "operands",
+        run: operands,
     },
     Case {
         name: "borders",
@@ -294,6 +298,122 @@ fn times(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 spread.add(Ticks::new(end.cycles));
             }
             cx.measure(format!("times/{source_name}/{work_name}"), spread.value());
+        }
+    }
+    Ok(())
+}
+
+/// The looks of one sweep, a cycle apart, and the sweeps of a pair of operands.
+const LOOKS: u16 = 400;
+const SWEEPS: u16 = 8;
+/// How long before the end that a poll saw the first look of a sweep is: some
+/// reads of the status, each of which takes 66 cycles from the crystal.
+const BEFORE: u32 = 320;
+/// The most by which two pairs may differ: a cycle of the block from the
+/// crystal, 25 ns, in the hart's.
+const GRAIN: Cycles = Ticks::new(8);
+
+/// The reads of a multiplication's raw status, over its sweeps: when it was
+/// seen to run last, and when its end was seen first.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Seen {
+    latest_running: Cycles,
+    earliest_ended: Cycles,
+}
+
+impl Seen {
+    /// Before the first sweep.
+    const NOTHING: Self = Self {
+        latest_running: Ticks::ZERO,
+        earliest_ended: Ticks::MAX,
+    };
+}
+
+/// Whether both may end at one moment: neither was seen to run `GRAIN` and more
+/// after the other was seen to have ended.
+fn at_once(one: Seen, other: Seen) -> bool {
+    let within = |ended: Cycles, running: Cycles| running <= ended.saturating_add(GRAIN);
+    within(one.earliest_ended, other.latest_running)
+        && within(other.earliest_ended, one.latest_running)
+}
+
+/// The operands whose times are compared: numbers of the field, as the driver
+/// loads no others.
+fn chosen(draw: &mut Draw) -> [(&'static str, Number, Number); 10] {
+    let greatest = minus_one(&PRIME);
+    let high = [0, 0, 0, 0, 0, 0, 0, 0x8000_0000];
+    let dense = [
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        0,
+    ];
+    let [first, second, third, fourth] = core::array::from_fn(|_| draw.point().words().0);
+    [
+        ("zeros", ZERO, ZERO),
+        ("zero-by-random", ZERO, first),
+        ("random-by-zero", first, ZERO),
+        ("ones", ONE, ONE),
+        ("one-by-random", ONE, first),
+        ("greatest", greatest, greatest),
+        ("one-high-bit", high, high),
+        ("dense", dense, dense),
+        ("random-1", first, second),
+        ("random-2", third, fourth),
+    ]
+}
+
+/// Whether the time of a multiplication modulo p tells of its operands: each
+/// pair's end is found to a cycle, and all are one moment.
+fn operands(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut draw = Draw::new();
+    let pairs = chosen(&mut draw);
+    for (source, source_name) in SOURCES {
+        let polled = calculate(cx, source, Work::ModMultiply, Operands::default())?.cycles;
+        let from = polled.saturating_sub(BEFORE);
+        let mut ends = pairs.map(|_| Seen::NOTHING);
+        for _ in 0..SWEEPS {
+            for ((name, px, py), end) in pairs.iter().zip(&mut ends) {
+                let look = Look {
+                    source,
+                    px: *px,
+                    py: *py,
+                    from,
+                    runs: LOOKS,
+                };
+                let (running, ended) = match cx.call(look, ANSWER)? {
+                    Looked::Ended {
+                        latest_running: Some(running),
+                        earliest_ended: Some(ended),
+                    } => (Ticks::new(running), Ticks::new(ended)),
+                    other => {
+                        return Err(Failure::Fail(format!(
+                            "{source_name}/{name} from {from}: {other:?}"
+                        )));
+                    }
+                };
+                end.latest_running = end.latest_running.max(running);
+                end.earliest_ended = end.earliest_ended.min(ended);
+            }
+        }
+        for ((name, ..), end) in pairs.iter().zip(&ends) {
+            cx.measure(
+                format!("operands/{source_name}/{name}"),
+                json!({
+                    "latest-running": end.latest_running.count(),
+                    "earliest-ended": end.earliest_ended.count(),
+                }),
+            );
+        }
+        for ((name, ..), end) in pairs.iter().zip(&ends) {
+            check(
+                ends.iter().all(|other| at_once(*end, *other)),
+                format!("{source_name}/{name} ends at a moment of its own: {ends:?}"),
+            )?;
         }
     }
     Ok(())
