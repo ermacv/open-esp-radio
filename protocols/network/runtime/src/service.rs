@@ -13,7 +13,7 @@ use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource, PortWakes};
 use oer_protocols_network_core::{
-    Broken, CommandId, CommandState, Connects, CoreBrand, Count, Ends, Evicted, Eviction, Group,
+    CommandId, CommandState, Connects, CoreBrand, Count, Demand, Ends, Evicted, Eviction, Group,
     GroupsFull, Intake, Interface, LentDatagram, LoansRefused, NetEvent, NetworkOwner, NoServer,
     NoTcp, OpenRefused, Outcome, Payload, Pool, Retired, Serves, SocketId, Streams, Unsent,
 };
@@ -37,36 +37,12 @@ const TURN_COMMANDS: usize = 4;
 /// Frames one turn takes in, and publishes; offers a producer is asked for in
 /// one turn, and its declared works open at once.
 pub(crate) const TURN_FRAMES: usize = 8;
-/// Notices one turn hands the policy before it publishes. A turn that finds
-/// no more within them publishes, so a Block Ack's ends, fewer than this
-/// (the S31 station's aggregates hold 32 MPDUs), settle together and the same
-/// turn publishes again. A notice is one settlement of one frame, so this
-/// bounds the turn's work as [`TURN_FRAMES`] does.
-pub(crate) const TURN_NOTICES: usize = 64;
-
-/// What a frame the port did not take left to its publishing.
-#[derive(Clone, Copy, Debug)]
-struct AfterUnsent {
-    /// Its work moved: it ended, or the producer's flow sat out.
-    moved: bool,
-    /// Publishing ends here.
-    end: Option<PublishEnd>,
-}
-
-impl AfterUnsent {
-    /// The work ended or is other work: the next work goes.
-    const ENDED: Self = Self {
-        moved: true,
-        end: None,
-    };
-}
-
 /// What a turn left for the next.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Turned {
     /// Nothing a wake does not name: the service waits.
     Wait,
-    /// Work no wake names: a budget spent, notices untold, a block evicted,
+    /// Work no wake names: a budget spent, a block evicted,
     /// a producer's hold or budget freed. The next turn is a full one.
     Full,
     /// Only frames: a budget of intake or publication spent, or a flow left
@@ -75,13 +51,21 @@ enum Turned {
     Packets,
 }
 
+/// Whether a service still serves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Life {
+    Serves,
+    /// A stop was asked, and is over: it serves no more.
+    Stopped,
+}
+
 /// Which steps a turn takes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Turn {
     /// Every step: time, commands, returns, blocks, frames, eviction and
     /// configuration.
     Full,
-    /// The frames only, over the same state: intake, notices, offers and
+    /// The frames only, over the same state: intake, offers and
     /// publication, then delivery. Taken only when no control work is
     /// pending ([`Service::control_pending`]).
     Packets,
@@ -147,26 +131,6 @@ impl MemoryPolicy {
     pub const KEEP: Self = Self { evict_after: None };
 }
 
-/// Why a service ended.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EndCause {
-    /// A stop was asked, or the service's owner retired it.
-    Stopped,
-    /// The port's answer contradicted what its fill did, so what it does is
-    /// not known. It said it took a frame it never filled, and the command
-    /// that met this ends `Outcome::Unknown`; or it refused a frame whose fill
-    /// failed, and that command ends by the fill's cause: `Outcome::Rejected`
-    /// for a short slot, `Outcome::Declined` for a producer's decline.
-    /// The others end `Outcome::Retired`, and the port goes back to its owner
-    /// in [`Ended::retired`].
-    PortContract,
-    /// The port failed after a fill (`Unsent::PortFault`): the frame did not
-    /// go and its command ends `Outcome::Rejected`, not tried again. The
-    /// others end `Outcome::Retired`, and the port goes back to its owner in
-    /// [`Ended::retired`] with what it knows of its loss.
-    PortFault,
-}
-
 /// What a service's end hands on. Dropping it strands what is still on its way
 /// home.
 #[must_use = "it holds the pool, the port and the way home of every block"]
@@ -187,7 +151,6 @@ pub struct Ended<
     X = NoTcp,
     K = (),
 > {
-    pub cause: EndCause,
     pub retired: Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S, X>,
     /// One per socket bound, for what a socket dropped later holds.
     pub sockets: [Option<LateSocket<'a, 'm, B, SIZE, DEPTH, LANE>>; SOCKETS],
@@ -425,7 +388,7 @@ pub struct Service<
     bound: [Option<Bound<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>>; SOCKETS],
     stop: Receiver<'a, (), 1>,
     /// Why [`Self::run`] ended; it serves no more once this is set.
-    ended: Option<EndCause>,
+    life: Life,
     /// The socket after the last one given a block: all wait in turn when
     /// blocks run out.
     next_block: usize,
@@ -800,7 +763,7 @@ impl<
             seats,
             bound: [const { None }; SOCKETS],
             stop,
-            ended: None,
+            life: Life::Serves,
             next_block: 0,
             memory,
             pressure_at: None,
@@ -843,7 +806,7 @@ impl<
             seats,
             bound,
             stop,
-            ended,
+            life,
             next_block,
             memory,
             pressure_at,
@@ -858,7 +821,7 @@ impl<
             seats,
             bound,
             stop,
-            ended,
+            life,
             next_block,
             memory,
             pressure_at,
@@ -962,7 +925,7 @@ impl<
             seats,
             bound: [const { None }; SOCKETS],
             stop,
-            ended: None,
+            life: Life::Serves,
             next_block: 0,
             memory,
             pressure_at: None,
@@ -1211,7 +1174,7 @@ impl<
         Ok(socket)
     }
 
-    /// Serve until a stop is asked or the port is at fault, and return why:
+    /// Serve until a stop is asked:
     /// [`Self::retire`] then ends the sockets and hands every owner on. This
     /// only drives the service, so cancelling it leaves all as a wait left it:
     /// `run` may start again, or the owner may retire. Once this ended, it
@@ -1221,16 +1184,15 @@ impl<
         &mut self,
         clock: &T,
         events: &mut (impl EventSink<NetEvent> + EventSink<ServiceEvent>),
-    ) -> EndCause {
+    ) {
         // Whether the last turn left only frames.
         let mut only_frames = false;
         loop {
-            if let Some(cause) = self.ended {
-                return cause;
-            }
             if self.stop.try_receive().is_some() {
-                self.ended = Some(EndCause::Stopped);
-                continue;
+                self.life = Life::Stopped;
+            }
+            if self.life == Life::Stopped {
+                return;
             }
             let now = clock.now();
             let kind = if only_frames && !self.control_pending(now) {
@@ -1240,12 +1202,7 @@ impl<
             };
             let turned = self.turn(now, kind, events);
             only_frames = turned == Turned::Packets;
-            if let Some(broken) = self.owner.broken() {
-                self.ended = Some(match broken {
-                    Broken::Contract => EndCause::PortContract,
-                    Broken::Fault => EndCause::PortFault,
-                });
-            } else if turned != Turned::Wait {
+            if turned != Turned::Wait {
                 // The turn left work no wake will name: the next turn
                 // takes it, once the executor had its turn.
                 report(events, || ServiceEvent::Yielded);
@@ -1313,24 +1270,10 @@ impl<
         }
         seen(events, || intake_full.then_some(ServiceEvent::IntakeFull));
         packets |= intake_full;
-        tally.stage(Stage::Receive, &mut self.diagnostics);
-        let mut told_all = false;
-        for _ in 0..TURN_NOTICES {
-            let Some(notice) = self.owner.take_notice() else {
-                told_all = true;
-                break;
-            };
-            // A notice is the port's: taking it is what frees its place.
-            let _settled = notice;
-            report(events, || ServiceEvent::Noticed);
-        }
         // What came for the seats goes to them, so that the window it opens is
         // told by this turn's frames.
         self.seats.tells(&mut self.owner);
-        tally.stage(Stage::Notices, &mut self.diagnostics);
-        // Notices the budget left are the next turn's.
-        seen(events, || (!told_all).then_some(ServiceEvent::NoticesFull));
-        again |= !told_all;
+        tally.stage(Stage::Receive, &mut self.diagnostics);
         self.local
             .offers(now, &mut self.owner, events, tally.steps());
         let end = self.publish(now, events, &mut tally);
@@ -1340,7 +1283,7 @@ impl<
         tally.stage(Stage::Publish, &mut self.diagnostics);
         // Eviction ends commands too, so it comes before the delivery: the
         // epilogue's delivery is the turn's last step that can learn a result.
-        if kind == Turn::Full && !self.owner.port_broken() {
+        if kind == Turn::Full {
             // An evicted block is granted by the next turn.
             again |= self.relieve(now) == Relief::Block;
         }
@@ -1618,11 +1561,11 @@ impl<
     }
 
     /// Publish the ready work, the first the core lists each time, until the
-    /// port has no room or the turn's budget of frames is spent: control
+    /// port has no buffer or the turn's budget of frames is spent: control
     /// first, then the sockets in turn from the one whose turn it is. The air
-    /// is the port's to choose: a frame it takes goes in its queue, and its
-    /// MAC decides when and charges it. No await falls between a choice and
-    /// its answer, so no cancellation can leave a frame unanswered.
+    /// is the port's to choose. No await falls between a buffer and
+    /// its answer, so no cancellation can leave one unanswered. With nothing left to go, a buffer
+    /// that the port lends for what was raised before goes back unused.
     #[inline(never)]
     fn publish(
         &mut self,
@@ -1632,29 +1575,24 @@ impl<
     ) -> PublishEnd {
         let mut moved = false;
         let mut frames = 0_usize;
+        let mut next = self.first(now, tally);
         let end = loop {
+            let Some(demand) = next else {
+                self.owner.nothing_waits();
+                break PublishEnd::Chose;
+            };
             if frames == TURN_FRAMES {
                 break PublishEnd::Budget;
             }
-            // Certainly no work: nothing is walked.
-            if self.owner.idle() {
-                break PublishEnd::Chose;
-            }
-            // After a declining fill, the producer's flow sits out the turn.
-            let filtered = self.local.filtered();
-            let demand = self
-                .owner
-                .demands(now, tally.steps())
-                .find(|demand| filtered.is_none_or(|flow| demand.ready().flow != Some(flow)));
-            let Some(demand) = demand else {
-                break PublishEnd::Chose;
-            };
             frames = frames.saturating_add(1);
+            let filtered = self.local.filtered();
             let local = &mut self.local;
             let fill = |work, tag, data: &mut Payload<'_>| local.fill(now, work, tag, data);
-            match self
+            let goes =
+                |demand: &Demand<B>| filtered.is_none_or(|flow| demand.ready().flow != Some(flow));
+            next = match self
                 .owner
-                .transmit(now, demand.grant(), fill, tally.steps())
+                .transmit(now, demand.grant(), fill, goes, tally.steps())
             {
                 Ok(transmitted) => {
                     moved = true;
@@ -1663,17 +1601,18 @@ impl<
                     if let Some((work, tag)) = transmitted.ended {
                         self.local.accepted(work, tag);
                     }
+                    transmitted.goes_next
                 }
-                // Every other answer ends the work or the publishing: rare,
-                // and apart from the frames' own path.
-                Err(unsent) => {
-                    let after = self.unsent(unsent, events);
-                    moved |= after.moved;
-                    if let Some(end) = after.end {
-                        break end;
-                    }
+                Err(Unsent::NoBuffer) => break PublishEnd::NoBuffer,
+                Err(Unsent::Stale | Unsent::SlotTooShort) => self.first(now, tally),
+                // One declining fill a turn: the producer's flow is out of the
+                // rest of it, so its declines never stop another's work.
+                Err(Unsent::Declined) => {
+                    report(events, || ServiceEvent::Local(LocalEvent::Declined));
+                    self.local.declined();
+                    self.first(now, tally)
                 }
-            }
+            };
         };
         report(events, || ServiceEvent::Published(end));
         if moved {
@@ -1682,46 +1621,12 @@ impl<
         end
     }
 
-    /// What a frame the port did not take does to its work and the
-    /// publishing. Kept out of the frames' own path,
-    /// which only an accepted frame takes.
-    #[cold]
-    #[inline(never)]
-    fn unsent(
-        &mut self,
-        unsent: Unsent<P::Refusal>,
-        events: &mut impl EventSink<ServiceEvent>,
-    ) -> AfterUnsent {
-        match unsent {
-            // The work ended or is other work: the next goes.
-            Unsent::Stale | Unsent::Rejected(_) | Unsent::SlotTooShort => AfterUnsent::ENDED,
-            // One declining fill a turn: the producer's flow is out of the
-            // rest of it, so its declines never stop another's work.
-            Unsent::Declined => {
-                report(events, || ServiceEvent::Local(LocalEvent::Declined));
-                self.local.declined();
-                AfterUnsent::ENDED
-            }
-            // The port took nothing, by its word, and is at fault: the work
-            // ended by its fill's cause, and the service ends.
-            Unsent::FillMisreported(_) => AfterUnsent {
-                moved: true,
-                end: Some(PublishEnd::Fault),
-            },
-            Unsent::Port(_) => AfterUnsent {
-                moved: false,
-                end: Some(PublishEnd::Refused),
-            },
-            Unsent::PortContract => AfterUnsent {
-                moved: false,
-                end: Some(PublishEnd::Fault),
-            },
-            // The work ended; the port is not trusted again.
-            Unsent::PortFault(_) => AfterUnsent {
-                moved: true,
-                end: Some(PublishEnd::Fault),
-            },
-        }
+    /// The first work that may go: after a declining fill, the producer's flow sits out the turn.
+    fn first(&self, now: Instant, tally: &mut Tally<D>) -> Option<Demand<B>> {
+        let filtered = self.local.filtered();
+        let goes =
+            |demand: &Demand<B>| filtered.is_none_or(|flow| demand.ready().flow != Some(flow));
+        self.owner.first(now, goes, tally.steps())
     }
 
     /// Wait for anything to do: the port, a lane, the producer, a stop or a
@@ -1832,7 +1737,6 @@ impl<
         X,
         K::Late,
     > {
-        let cause = self.ended.unwrap_or(EndCause::Stopped);
         let mut this = self;
         // The lease leaves with the core: the watch ends here, as it would
         // at a drop.
@@ -1847,7 +1751,6 @@ impl<
         let producers = this.local.retire(&mut retired.results);
         let seats = this.seats.retire(&mut retired);
         Ended {
-            cause,
             retired,
             sockets,
             seats,

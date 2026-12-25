@@ -47,7 +47,7 @@ fn the_walk_of_ready_work_lists_what_the_chain_listed() {
         let mut passes = Passes::default();
         while let Some(demand) = stack.poll_demand(at(1)) {
             passes.one();
-            let _ = stack.transmit(at(1), demand.grant(), unproduced, &());
+            let _ = stack.transmit(at(1), demand.grant(), unproduced, |_| true, &());
             listed = same_demands(stack, at(1));
         }
         assert_eq!(

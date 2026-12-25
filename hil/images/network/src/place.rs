@@ -10,7 +10,7 @@ use oer::network::core::{
 };
 use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{
-    Counters, Counting, Counts, CountsReader, EndCause, Kept, Listen, MemoryPolicy, Opening, Plan,
+    Counters, Counting, Counts, CountsReader, Kept, Listen, MemoryPolicy, Opening, Plan,
     ReadingClock, SeatStorage, Seats, Server, Service, Share, Socket, SocketLanes, StopLane,
     Waiting, down_lane, up_lane,
 };
@@ -154,14 +154,10 @@ impl NotPlaced {
     }
 }
 
-/// The reason an image ends by once its network ended with `cause`: a fault of its port
-/// alone ends it, as nobody stops it, and the image has nothing to do without it.
-pub fn end(cause: EndCause) -> Name<32> {
-    match cause {
-        EndCause::PortContract => name!("network-port-contract"; 32),
-        EndCause::PortFault => name!("network-port-fault"; 32),
-        EndCause::Stopped => name!("network-stopped"; 32),
-    }
+/// The reason an image ends by once its network ended: nobody stops it, and the image has nothing
+/// to do without it.
+pub fn ended() -> Name<32> {
+    name!("network-stopped"; 32)
 }
 
 /// What the DHCP client's transaction numbers and the first sequence numbers

@@ -104,8 +104,10 @@ fn the_wait_begins_when_the_port_takes_the_request() {
         access.input(at(0), &Ask::discover(CLIENT).frame(), &mut ());
         let grant = access.poll_demand(at(0)).unwrap().grant();
         assert_eq!(
-            access.transmit(at(0), grant, unproduced, &()).unwrap_err(),
-            Unsent::Port("full")
+            access
+                .transmit(at(0), grant, unproduced, |_| true, &())
+                .unwrap_err(),
+            Unsent::NoBuffer
         );
         assert_eq!(passes(access, at(WAIT)), []);
         access.port_mut().faults.clear(PortFault::Full);
@@ -259,16 +261,18 @@ fn a_probe_ends_with_what_it_was_for() {
 #[test]
 fn a_request_refused_for_good_offers_nothing() {
     serve::<1>(probing(), |access| {
-        access.port_mut().faults.inject(PortFault::Rejects);
+        access.port_mut().room = Some(0);
         access.input(at(0), &Ask::discover(CLIENT).frame(), &mut ());
         let grant = access.poll_demand(at(0)).unwrap().grant();
         assert_eq!(
-            access.transmit(at(0), grant, unproduced, &()).unwrap_err(),
-            Unsent::Rejected("rejected")
+            access
+                .transmit(at(0), grant, unproduced, |_| true, &())
+                .unwrap_err(),
+            Unsent::SlotTooShort
         );
         assert!(access.idle());
         assert_eq!(access.poll_deadline(), None);
-        access.port_mut().faults.clear(PortFault::Rejects);
+        access.port_mut().room = None;
         let (requests, told) = asked(access, at(1), &Ask::discover(CLIENT));
         assert_eq!((requests, told.len()), (vec![leased(0)], 0));
     });

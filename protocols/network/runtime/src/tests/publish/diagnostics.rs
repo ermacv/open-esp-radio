@@ -109,12 +109,11 @@ fn each_turn_s_stages_take_the_clock_between_their_ends() {
         let total = probed.total;
         let turns = u64::from(total.turns);
         // The probe's clock moves one tick a read: a turn reads it at its start
-        // and at each of its six stages' ends.
+        // and at each of its five stages' ends.
         for stage in [
             Stage::Intake,
             Stage::Returns,
             Stage::Receive,
-            Stage::Notices,
             Stage::Publish,
             Stage::Settle,
         ] {
@@ -125,14 +124,14 @@ fn each_turn_s_stages_take_the_clock_between_their_ends() {
             Ticks::new(0),
             "no returns came to a wait"
         );
-        assert_eq!(probed.clock, 7 * turns);
+        assert_eq!(probed.clock, 6 * turns);
         assert_eq!(
             total
                 .stage_ticks
                 .iter()
                 .map(|ticks| ticks.count())
                 .sum::<u64>(),
-            6 * turns,
+            5 * turns,
             "{STAGES} stages"
         );
     });
@@ -252,10 +251,10 @@ fn a_reader_on_the_executor_takes_each_count_once() {
             let second = reader.take();
             assert_eq!((second.told, second.turns), (1, turns(taken, off)));
 
-            // Six stages a turn, one tick of this clock each.
+            // Five stages a turn, one tick of this clock each.
             let ticks = |of: &Diagnosis| of.stage_ticks.iter().map(|t| t.count()).sum::<u64>();
-            assert_eq!(ticks(&first), 6 * u64::from(first.turns));
-            assert_eq!(reads.get(), 7 * u64::from(first.turns + second.turns));
+            assert_eq!(ticks(&first), 5 * u64::from(first.turns));
+            assert_eq!(reads.get(), 6 * u64::from(first.turns + second.turns));
             stop.try_send(()).ok().unwrap();
         };
         let serve = async {

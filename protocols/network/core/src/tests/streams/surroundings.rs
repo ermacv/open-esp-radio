@@ -39,7 +39,7 @@ fn a_neighbor_that_never_answers_ends_an_opening_alone() {
             net.tick(at(second * 1000), &mut ());
             while let Some(demand) = net.poll_demand(at(second * 1000)) {
                 assert_eq!(demand.ready().class, Class::Control);
-                net.transmit(at(second * 1000), demand.grant(), unproduced, &())
+                net.transmit(at(second * 1000), demand.grant(), unproduced, |_| true, &())
                     .unwrap();
             }
         }
@@ -120,10 +120,10 @@ fn a_port_that_refuses_changes_no_stream() {
         b.net.port_mut().faults.clear(PortFault::Full);
         assert_eq!(b.one().text, b"x");
         b.acknowledges(1);
-        b.net.port_mut().faults.inject(PortFault::Rejects);
+        b.net.port_mut().room = Some(0);
         b.gives(&id, b"y");
         b.none();
-        b.net.port_mut().faults.clear(PortFault::Rejects);
+        b.net.port_mut().room = None;
         b.none();
         let again = b.pass(1000);
         assert_eq!(again.len(), 1);
@@ -151,7 +151,7 @@ fn a_connections_text_takes_its_turn() {
         while let Some(demand) = b.net.poll_demand(at(b.now)) {
             flows.push(usize::from(demand.ready().flow.unwrap()));
             b.net
-                .transmit(at(b.now), demand.grant(), unproduced, &())
+                .transmit(at(b.now), demand.grant(), unproduced, |_| true, &())
                 .unwrap();
         }
         assert!(b.net.idle());
@@ -239,7 +239,7 @@ fn a_connection_ends_with_its_address_and_not_with_an_outage() {
             b.net.tick(at(b.now), &mut b.events);
             let demand = b.net.poll_demand(at(b.now)).unwrap();
             b.net
-                .transmit(at(b.now), demand.grant(), unproduced, &())
+                .transmit(at(b.now), demand.grant(), unproduced, |_| true, &())
                 .unwrap();
             let (_, xid) = asked(&b.net.port_mut().sent.remove(0)).unwrap();
             let refusal = answered(MessageType::Nak, xid, OUR_IP);

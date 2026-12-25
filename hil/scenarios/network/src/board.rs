@@ -101,7 +101,6 @@ where
                 "intake": worked.cycles.intake,
                 "returns": worked.cycles.returns,
                 "receive": worked.cycles.receive,
-                "notices": worked.cycles.notices,
                 "publish": worked.cycles.publish,
                 "settle": worked.cycles.settle,
                 "waiting": worked.cycles.waiting,

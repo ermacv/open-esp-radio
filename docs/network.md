@@ -18,9 +18,8 @@ sockets and blocks of its own.
 One image has a network: [`hil-network`](../hil/images/network/README.md), whose
 Ethernet frames come from the host over the HIL console, on one hart or with the network on
 the second ([`hil-network-two-harts`](../hil/images/network-two-harts/README.md)). `oer`
-has no Wi-Fi role in the built tree ([oer](../oer/README.md)), and the radio's
-two sides of a port (`NetDevice`, `OwnedTransmit`) are implemented by the host
-tests alone. What a composition gives an instance is what its types ask for:
+has no Wi-Fi role in the built tree ([oer](../oer/README.md)), so no port over the radio is in
+an image. What a composition gives an instance is what its types ask for:
 
 - the blocks (`BlockPlace`) and the right to their brand: a right of the program's own,
   which the network's statics name (`ImageNetwork`) and which the program has once;
@@ -47,20 +46,17 @@ Two ends:
 - A UDP send completes when the port accepts the datagram
   (`Outcome::Accepted`): API completion is not delivery on air.
 - A network's stop hands on what it held: `Service::retire` returns the port,
-  the pool and every result, and `DevicePort::give_back` returns the frames the
-  port holds and takes back the memory the device returned. A memory given back
-  later needs an owner that serves the port's returns
-  (`DevicePort::serve_returns`, the runtime's
-  [README](../protocols/network/runtime/README.md#the-device-port)).
+  the pool and every result. The network holds no buffer of the port's between two calls, so
+  the port has them all.
 
 ## Owners
 
 | Crate | Owns | Does not own |
 | --- | --- | --- |
 | `oer-protocols-network-core` (`protocols/network/core`) | the sans-IO core with one owner: UDP, ARP, DHCP, ICMP echo, blocks, choosing work before a frame is built | tasks, queues, time |
-| `oer-protocols-network-runtime` (`protocols/network/runtime`) | the core's task, its sockets, its TCP seats and its local producer, and `DevicePort`, whose frames carry the buffers' tickets and whose notices are the buffers' ends | protocol state, the port's implementation |
+| `oer-protocols-network-runtime` (`protocols/network/runtime`) | the core's task, its sockets, its TCP seats and its local producer | protocol state, the port's implementation |
 | `oer-protocols-network-testing-model` (`protocols/network/testing/model`) | a host model of one shared medium with several peers, and the scenarios over the real stack (its [README](../protocols/network/testing/model/README.md)) | product code; no product package depends on it |
-| `oer-protocols-network-contracts-ethernet` (`protocols/network/contracts/ethernet`) | link state, frame and admission errors, the `NetDevice` contract, and `FramePort`, `FrameSource` and `OwnedTransmit`, the core's port | queues, allocator, executor, hardware |
+| `oer-protocols-network-contracts-ethernet` (`protocols/network/contracts/ethernet`) | the core's port: `FramePort`, which lends the buffer that a frame is written in, `FrameSource`, which shows a received one where it lies, and the link's state | queues, allocator, executor, hardware |
 | `oer-protocols-network-wire` (`protocols/network/wire`) | VLAN, IPv4, IPv6 and UDP header fields, TCP headers and options, IPv4 and IPv6 addresses; it depends on `oer-portable-values-wire` and the IEEE 802 wire alone | decisions about a packet, IEEE 802.11 formats |
 | `oer-protocols-bridges-ieee80211-ethernet` (`protocols/bridges/ieee80211-ethernet`) | the requested WMM user priority of an outgoing frame from its VLAN PCP or IP DSCP | the final priority, which the station decides from its link |
 | the radio's side, which nothing composes today | VIF/peer generations, power-save eligibility, rate and retry state, BA sessions, DMA descriptors, physical credits, terminal TX receipts | sockets |

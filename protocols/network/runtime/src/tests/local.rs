@@ -26,7 +26,8 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_contracts_ethernet::{
-    EthernetFrameView, FramePort, FrameSource, LinkSnapshot, LinkState, PortWakes, Unpublished,
+    Answer, EthernetFrameView, FramePort, FrameSource, Lent, LinkSnapshot, LinkState, More,
+    PortWakes, Slot,
 };
 use oer_protocols_network_core::{
     Block, BlockPlace, Brand, Declined, Group, Interface, Ipv4, Mtu, NetEvent, NetworkClaim,
@@ -46,8 +47,8 @@ use super::{
 use oer_protocols_network_wire::dhcp::MessageType;
 
 use crate::{
-    ConfigurationWatch, EndCause, Interest, LocalEnd, LocalRefused, MemoryPolicy, Next, Observer,
-    Offer, Produce, Producer, Sent, Service, ServiceEvent, Socket, SocketLanes, StopLane, Work,
+    ConfigurationWatch, Interest, LocalEnd, LocalRefused, MemoryPolicy, Next, Observer, Offer,
+    Produce, Producer, Sent, Service, ServiceEvent, Socket, SocketLanes, StopLane, Work,
 };
 
 /// The producer's port.
@@ -270,27 +271,22 @@ impl Produce for Script {
     }
 }
 
-/// A port's answer to one publication.
+/// What a port has as it is asked for a buffer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Reply {
-    /// Fill, and take what was written; a failed fill's own error back.
+    /// One.
     Take,
-    /// No room.
+    /// None.
     Full,
-    /// `Ok`, whatever the fill did: the port's fault after a failed fill.
-    Yes,
-    /// `Ok` without calling the fill: the port's fault.
-    Lazy,
-    /// A refusal of its own after a failed fill: the port's fault.
-    Misreport,
 }
 
-/// A switch of the local tests' line: full, down; and an observation, the last frame refused for room.
+/// A switch of the local tests' line: full, down; and what the network said last,
+/// that something waits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum LineSwitch {
     Full,
     Down,
-    Refused,
+    Raised,
 }
 
 impl crate::tests::Switch for LineSwitch {
@@ -298,7 +294,7 @@ impl crate::tests::Switch for LineSwitch {
         match self {
             Self::Full => 1 << 0,
             Self::Down => 1 << 1,
-            Self::Refused => 1 << 2,
+            Self::Raised => 1 << 2,
         }
     }
 }
@@ -307,13 +303,11 @@ impl crate::tests::Switch for LineSwitch {
 struct Line {
     switches: crate::tests::Switches<LineSwitch>,
     incoming: VecDeque<Vec<u8>>,
-    notices: VecDeque<u32>,
     sent: Vec<Vec<u8>>,
     /// The answers to the next publications; then `Take`, or `Full` while
     /// `full`.
     replies: VecDeque<Reply>,
     publishes: usize,
-    tickets: u32,
     waker: Option<Waker>,
     /// Each publication moves the clock to this time, as a turn takes time.
     elapse: Option<(&'static VirtualClock, Instant)>,
@@ -376,68 +370,40 @@ impl LocalPort {
 }
 
 impl FramePort for LocalPort {
-    type Refusal = ();
-    type Ticket = u32;
-
-    fn leaves((): &()) -> oer_protocols_network_contracts_ethernet::WorkLeft {
-        oer_protocols_network_contracts_ethernet::WorkLeft::Waits
+    fn raise(&mut self) {
+        self.0.borrow_mut().switches.on(LineSwitch::Raised);
     }
 
-    fn publish<E>(
-        &mut self,
-        meta: oer_protocols_network_contracts_ethernet::FrameMeta,
-        fill: impl FnOnce(&mut oer_protocols_network_contracts_ethernet::Slot<'_>) -> Result<(), E>,
-    ) -> Result<u32, Unpublished<(), E>> {
-        let length = meta.length;
+    fn lend(&mut self, write: impl FnOnce(&mut Slot<'_>) -> Answer) -> Lent {
         let mut line = self.0.borrow_mut();
+        if !line.switches.has(LineSwitch::Raised) {
+            return Lent::None;
+        }
         line.publishes += 1;
-        // As a device's port, a link that is down takes no frame.
+        // As a device's port, a link that is down lends nothing.
         if line.switches.has(LineSwitch::Down) {
-            line.switches.on(LineSwitch::Refused);
-            return Err(Unpublished::Port(()));
+            return Lent::None;
         }
         if let Some((clock, at)) = line.elapse
             && clock.now() < at
         {
             clock.advance_to(at);
         }
-        let reply = line
-            .replies
-            .pop_front()
-            .unwrap_or(if line.switches.has(LineSwitch::Full) {
-                Reply::Full
-            } else {
-                Reply::Take
-            });
-        if reply == Reply::Full {
-            line.switches.on(LineSwitch::Refused);
-        } else {
-            line.switches.off(LineSwitch::Refused);
+        let full = line.switches.has(LineSwitch::Full);
+        let reply = line.replies.pop_front();
+        if reply.unwrap_or(if full { Reply::Full } else { Reply::Take }) == Reply::Full {
+            return Lent::None;
         }
-        let mut frame = vec![0; length];
-        match reply {
-            Reply::Full => Err(Unpublished::Port(())),
-            Reply::Lazy => Ok(0),
-            Reply::Yes => {
-                let _either = fill(&mut oer_protocols_network_contracts_ethernet::Slot::new(
-                    &mut frame, None,
-                ));
-                Ok(0)
-            }
-            Reply::Take | Reply::Misreport => {
-                match fill(&mut oer_protocols_network_contracts_ethernet::Slot::new(
-                    &mut frame, None,
-                )) {
-                    Err(error) if reply == Reply::Take => Err(Unpublished::Fill(error)),
-                    Err(_) => Err(Unpublished::Port(())),
-                    Ok(()) => {
-                        line.sent.push(frame);
-                        line.tickets += 1;
-                        Ok(line.tickets)
-                    }
-                }
+        line.switches.off(LineSwitch::Raised);
+        let mut buffer = vec![0; 1514];
+        if let Answer::Written { frame, more } = write(&mut Slot::new(&mut buffer, None)) {
+            buffer.truncate(frame.octets());
+            line.sent.push(buffer);
+            if more == More::Yes {
+                line.switches.on(LineSwitch::Raised);
             }
         }
+        Lent::One
     }
 }
 
@@ -446,8 +412,7 @@ impl PortWakes for LocalPort {
         let mut line = self.0.borrow_mut();
         line.waker = Some(cx.waker().clone());
         if !line.incoming.is_empty()
-            || !line.notices.is_empty()
-            || (line.switches.has(LineSwitch::Refused) && !line.switches.has(LineSwitch::Full))
+            || (line.switches.has(LineSwitch::Raised) && !line.switches.has(LineSwitch::Full))
         {
             Poll::Ready(())
         } else {
@@ -457,7 +422,6 @@ impl PortWakes for LocalPort {
 }
 
 impl FrameSource for LocalPort {
-    type Notice = u32;
     type Held = oer_protocols_network_contracts_ethernet::NeverHeld;
 
     fn take_frame(
@@ -483,10 +447,6 @@ impl FrameSource for LocalPort {
             Holding::Copied(CopyReason::Format),
         );
         Taken::Read
-    }
-
-    fn take_notice(&mut self) -> Option<u32> {
-        self.0.borrow_mut().notices.pop_front()
     }
 
     fn link(&self) -> LinkSnapshot {
@@ -1296,59 +1256,7 @@ fn a_work_not_current_at_its_fill_ends_declined_unfilled() {
     });
 }
 
-/// The port says `Ok` after a declining fill: `Unknown` and the port's
-/// fault, which wins over the decline.
-#[test]
-fn a_yes_after_a_declining_fill_is_unknown_and_ends_the_service() {
-    with_local_network(|right| {
-        let Bench {
-            mut service,
-            line,
-            script,
-            clock,
-            ..
-        } = direct(right);
-        script.0.borrow_mut().declines = true;
-        line.0.borrow_mut().replies.push_back(Reply::Yes);
-        script.push(tag(0, 0), broadcast(), 16);
-        let mut events = ();
-        let mut run = pin!(service.run(clock, &mut events));
-        let cx = &mut Context::from_waker(Waker::noop());
-        assert_eq!(poll(&mut run, cx), Poll::Ready(EndCause::PortContract));
-        assert_eq!(
-            script.calls_from(2),
-            [Call::Ended(tag(0, 0), Outcome::Unknown)]
-        );
-    });
-}
-
-/// The port refuses on its own after a declining fill: the port's fault,
-/// and the work ends by the fill's recorded cause.
-#[test]
-fn a_refusal_after_a_declining_fill_ends_the_work_declined_and_the_service() {
-    with_local_network(|right| {
-        let Bench {
-            mut service,
-            line,
-            script,
-            clock,
-            ..
-        } = direct(right);
-        script.0.borrow_mut().declines = true;
-        line.0.borrow_mut().replies.push_back(Reply::Misreport);
-        script.push(tag(0, 0), broadcast(), 16);
-        let mut events = ();
-        let mut run = pin!(service.run(clock, &mut events));
-        let cx = &mut Context::from_waker(Waker::noop());
-        assert_eq!(poll(&mut run, cx), Poll::Ready(EndCause::PortContract));
-        assert_eq!(
-            script.calls_from(2),
-            [Call::Ended(tag(0, 0), Outcome::Declined)]
-        );
-    });
-}
-
-/// `Accepted` and `Unknown` in one turn, then the service is dropped: the
+/// `Accepted` and `Declined` in one turn, then the service is dropped: the
 /// producer heard both before the end flag was set, and the work still open
 /// never reached the port.
 #[test]
@@ -1365,7 +1273,8 @@ fn a_dropped_service_has_delivered_every_known_outcome() {
         line.0
             .borrow_mut()
             .replies
-            .extend([Reply::Take, Reply::Lazy]);
+            .extend([Reply::Take, Reply::Take]);
+        script.0.borrow_mut().declining.push(1);
         for index in 0..3 {
             script.push(tag(0, index), broadcast(), 16);
         }
@@ -1373,7 +1282,7 @@ fn a_dropped_service_has_delivered_every_known_outcome() {
             let mut events = ();
             let mut run = pin!(service.run(clock, &mut events));
             let cx = &mut Context::from_waker(Waker::noop());
-            assert_eq!(poll(&mut run, cx), Poll::Ready(EndCause::PortContract));
+            assert!(poll(&mut run, cx).is_pending());
         }
         assert!(!end.is_ended());
         let calls = script.calls();
@@ -1381,7 +1290,7 @@ fn a_dropped_service_has_delivered_every_known_outcome() {
         assert!(end.is_ended(), "the guard set the flag");
         assert_eq!(script.calls(), calls, "the drop called nothing");
         assert!(calls.contains(&Call::Ended(tag(0, 0), Outcome::Accepted)));
-        assert!(calls.contains(&Call::Ended(tag(0, 1), Outcome::Unknown)));
+        assert!(calls.contains(&Call::Ended(tag(0, 1), Outcome::Declined)));
         assert!(!calls.contains(&Call::Filled(tag(0, 2))));
         assert_eq!(line.publishes(), 2, "the open work never reached the port");
         assert_eq!(
@@ -1395,7 +1304,7 @@ fn a_dropped_service_has_delivered_every_known_outcome() {
                 .filter(|call| matches!(call, Call::Offered(tag) if tag.index == 1))
                 .count(),
             1,
-            "no second declaration after Unknown"
+            "no second declaration after its end"
         );
     });
 }
@@ -1457,7 +1366,7 @@ fn a_retirement_ends_each_open_work_retired_and_returns_the_producer() {
             settle(&mut run, &count, &waker);
             stop.try_send(()).ok().unwrap();
             let cx = &mut Context::from_waker(&waker);
-            assert_eq!(poll(&mut run, cx), Poll::Ready(EndCause::Stopped));
+            assert_eq!(poll(&mut run, cx), Poll::Ready(()));
         }
         assert_eq!(script.calls().len(), 2, "nothing yet");
         let ended = service.retire();
@@ -2311,7 +2220,7 @@ fn a_stop_in_packet_turns_ends_the_run_and_every_work_ends_once() {
                 assert!(polls < 64, "frames always ready reach a packet turn");
             }
             stop.try_send(()).ok().unwrap();
-            assert_eq!(poll(&mut run, cx), Poll::Ready(EndCause::Stopped));
+            assert_eq!(poll(&mut run, cx), Poll::Ready(()));
         }
         let sent = line.sent();
         let _retired = service.retire();

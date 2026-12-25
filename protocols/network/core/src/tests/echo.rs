@@ -61,7 +61,7 @@ fn flush<B>(stack: &mut Stack<B>, now: Instant) -> Vec<Vec<u8>> {
     while let Some(demand) = stack.poll_demand(now) {
         passes.one();
         stack
-            .transmit(now, demand.grant(), unproduced, &())
+            .transmit(now, demand.grant(), unproduced, |_| true, &())
             .unwrap();
     }
     stack.port().sent[before..].to_vec()
@@ -274,7 +274,7 @@ fn a_reply_the_port_refuses_waits_and_retirement_brings_its_block_home() {
             let demand = stack.poll_demand(at(0)).unwrap();
             assert!(
                 stack
-                    .transmit(at(0), demand.grant(), unproduced, &())
+                    .transmit(at(0), demand.grant(), unproduced, |_| true, &())
                     .is_err()
             );
             assert!(stack.poll_demand(at(0)).is_some(), "it stays ready");

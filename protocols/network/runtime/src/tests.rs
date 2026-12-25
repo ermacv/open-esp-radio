@@ -20,8 +20,8 @@ use oer_portable_time_model::VirtualClock;
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_contracts_ethernet::{
-    CopyReason, EthernetFrame, EthernetFrameView, FrameLengthError, FramePort, FrameSource,
-    Holding, Keep, LinkSnapshot, LinkState, PortWakes, Taken, Unpublished, WorkLeft,
+    Answer, CopyReason, EthernetFrame, EthernetFrameView, FrameLengthError, FramePort, FrameSource,
+    Holding, Keep, Lent, LinkSnapshot, LinkState, More, PortWakes, Slot, Taken,
 };
 use oer_protocols_network_core::{
     Block, BlockPlace, Brand, Eviction, Group, Interface, Ipv4, Mtu, NetworkClaim, NetworkOwner,
@@ -39,8 +39,8 @@ use oer_protocols_network_wire::dhcp::{
 };
 
 use crate::{
-    ConfigurationWatch, EndCause, Ended, LateSocketState, MemoryPolicy, Observer, RESERVE_AHEAD,
-    Refusal, ReturnLane, Returner, Sent, Service, Socket, SocketClosed, SocketLanes, StopLane,
+    ConfigurationWatch, Ended, LateSocketState, MemoryPolicy, Observer, RESERVE_AHEAD, Refusal,
+    ReturnLane, Returner, Sent, Service, Socket, SocketClosed, SocketLanes, StopLane,
 };
 
 /// Passes of a test before it counts as spinning.
@@ -88,13 +88,6 @@ impl<F: Switch> Switches<F> {
     pub(crate) fn has(self, switch: F) -> bool {
         self.bits & switch.bit() != 0
     }
-
-    /// Whether `switch` was on; it is off after.
-    pub(crate) fn take(&mut self, switch: F) -> bool {
-        let was = self.has(switch);
-        self.off(switch);
-        was
-    }
 }
 
 /// Whether a fake's port or queue has room.
@@ -104,15 +97,13 @@ pub(crate) enum Room {
     Full,
 }
 
-/// A switch of the tests' wire: full, answering ARP, contradicting, rejecting, losing buffers; and an observation, the last frame refused for room.
+/// A switch of the tests' wire: without a free buffer, answering ARP; and what the network said
+/// last, that something waits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum WireSwitch {
     Full,
     Answers,
-    Contradicts,
-    Rejects,
-    Loses,
-    Refused,
+    Raised,
 }
 
 impl crate::tests::Switch for WireSwitch {
@@ -120,10 +111,7 @@ impl crate::tests::Switch for WireSwitch {
         match self {
             Self::Full => 1 << 0,
             Self::Answers => 1 << 1,
-            Self::Contradicts => 1 << 2,
-            Self::Rejects => 1 << 3,
-            Self::Loses => 1 << 4,
-            Self::Refused => 1 << 5,
+            Self::Raised => 1 << 2,
         }
     }
 }
@@ -132,28 +120,22 @@ impl crate::tests::Switch for WireSwitch {
 #[derive(Default)]
 struct Wire {
     switches: crate::tests::Switches<WireSwitch>,
-    /// Calls a scenario counts: frames and notices taken, empty or not, and registrations.
+    /// Calls a scenario counts: frames taken, empty or not, and registrations.
     takes: u64,
     empty_takes: u64,
-    notice_takes: u64,
-    empty_notices: u64,
     registers: u64,
     incoming: VecDeque<Vec<u8>>,
     sent: Vec<Vec<u8>>,
-    /// The next frames the port refuses for good.
+    /// The next buffers that hold no frame.
     rejections: usize,
-    /// The port gives less room than a frame needs.
+    /// The buffers are this short.
     room: Option<usize>,
-    /// What the port answers to a fill that failed.
-    after_failed_fill: AfterFailedFill,
-    /// Tickets given.
-    tickets: u32,
-    /// Ended frames, by ticket.
-    ended: VecDeque<u32>,
     waker: Option<Waker>,
-    /// Frames refused for room.
+    /// The times it had no buffer.
     refusals: usize,
-    /// Frames the port takes before it is full; `None` for no such bound.
+    /// The buffers that came back without a frame.
+    unused: usize,
+    /// Frames the port lends a buffer for before it is full; `None` for no such bound.
     accepts: Option<usize>,
     /// How the port holds what it shows: lendable buffers, or its copies.
     holding: Option<Holding>,
@@ -194,92 +176,48 @@ impl Wire {
     }
 }
 
-/// A port's answer to a fill that failed.
-#[derive(Clone, Copy, Default)]
-enum AfterFailedFill {
-    /// The fill's own error, as the contract says.
-    #[default]
-    Fill,
-    /// A refusal of its own.
-    Refusal,
-    /// `Ok`.
-    Yes,
-}
-
 #[derive(Clone, Default)]
 struct WirePort(Rc<RefCell<Wire>>);
 
-/// Why the wire took no frame.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Refused {
-    /// No room: the work waits.
-    Room,
-    /// For good.
-    Final,
-    /// The port lost the buffer the frame was written in: its fault.
-    Lost,
-}
+/// The octets of the wire's buffers: a whole Ethernet frame.
+const BUFFER: usize = 1514;
 
 impl FramePort for WirePort {
-    type Refusal = Refused;
-    type Ticket = u32;
-
-    fn leaves(refusal: &Refused) -> WorkLeft {
-        match refusal {
-            Refused::Final => WorkLeft::Ends,
-            Refused::Lost => WorkLeft::EndsWithPort,
-            Refused::Room => WorkLeft::Waits,
-        }
+    fn raise(&mut self) {
+        self.0.borrow_mut().switches.on(WireSwitch::Raised);
     }
 
-    fn publish<E>(
-        &mut self,
-        meta: oer_protocols_network_contracts_ethernet::FrameMeta,
-        fill: impl FnOnce(&mut oer_protocols_network_contracts_ethernet::Slot<'_>) -> Result<(), E>,
-    ) -> Result<u32, Unpublished<Refused, E>> {
-        let length = meta.length;
+    fn lend(&mut self, write: impl FnOnce(&mut Slot<'_>) -> Answer) -> Lent {
         let mut wire = self.0.borrow_mut();
-        if wire.switches.has(WireSwitch::Full) {
-            wire.switches.on(WireSwitch::Refused);
-        } else {
-            wire.switches.off(WireSwitch::Refused);
+        if !wire.switches.has(WireSwitch::Raised) {
+            return Lent::None;
         }
         if wire.switches.has(WireSwitch::Full) {
             wire.refusals += 1;
-            return Err(Unpublished::Port(Refused::Room));
+            return Lent::None;
         }
-        if wire.switches.has(WireSwitch::Rejects) {
-            return Err(Unpublished::Port(Refused::Final));
-        }
+        wire.switches.off(WireSwitch::Raised);
+        let mut room = wire.room.unwrap_or(BUFFER);
         if wire.rejections > 0 {
             wire.rejections -= 1;
-            return Err(Unpublished::Port(Refused::Final));
+            room = 0;
         }
-        if wire.switches.has(WireSwitch::Contradicts) {
-            return Ok(0);
-        }
-        let mut frame = std::vec![0; wire.room.unwrap_or(length)];
-        if let Err(error) = fill(&mut oer_protocols_network_contracts_ethernet::Slot::new(
-            &mut frame, None,
-        )) {
-            return match wire.after_failed_fill {
-                AfterFailedFill::Fill => Err(Unpublished::Fill(error)),
-                AfterFailedFill::Refusal => Err(Unpublished::Port(Refused::Room)),
-                AfterFailedFill::Yes => Ok(0),
-            };
-        }
-        if wire.switches.has(WireSwitch::Loses) {
-            // Written, then lost with its buffer: it never went.
-            return Err(Unpublished::Port(Refused::Lost));
+        let mut buffer = std::vec![0; room];
+        let Answer::Written { frame, more } = write(&mut Slot::new(&mut buffer, None)) else {
+            wire.unused += 1;
+            return Lent::One;
+        };
+        buffer.truncate(frame.octets());
+        if more == More::Yes {
+            wire.switches.on(WireSwitch::Raised);
         }
         let reply = wire
             .switches
             .has(WireSwitch::Answers)
-            .then(|| answer_of(&frame))
+            .then(|| answer_of(&buffer))
             .flatten();
-        wire.sent.push(frame);
+        wire.sent.push(buffer);
         wire.incoming.extend(reply);
-        wire.tickets += 1;
         if let Some(accepts) = &mut wire.accepts {
             *accepts -= 1;
             if *accepts == 0 {
@@ -287,7 +225,7 @@ impl FramePort for WirePort {
                 wire.switches.on(WireSwitch::Full);
             }
         }
-        Ok(wire.tickets)
+        Lent::One
     }
 }
 
@@ -297,8 +235,7 @@ impl PortWakes for WirePort {
         wire.waker = Some(cx.waker().clone());
         wire.registers += 1;
         if !wire.incoming.is_empty()
-            || !wire.ended.is_empty()
-            || (wire.switches.has(WireSwitch::Refused) && !wire.switches.has(WireSwitch::Full))
+            || (wire.switches.has(WireSwitch::Raised) && !wire.switches.has(WireSwitch::Full))
         {
             Poll::Ready(())
         } else {
@@ -308,18 +245,7 @@ impl PortWakes for WirePort {
 }
 
 impl FrameSource for WirePort {
-    type Notice = u32;
     type Held = WireHeld;
-
-    fn take_notice(&mut self) -> Option<u32> {
-        let mut wire = self.0.borrow_mut();
-        wire.notice_takes += 1;
-        let notice = wire.ended.pop_front();
-        if notice.is_none() {
-            wire.empty_notices += 1;
-        }
-        notice
-    }
 
     fn take_frame(
         &mut self,
@@ -1079,7 +1005,6 @@ fn a_stop_publishes_nothing_more_and_each_result_arrives_after_it() {
         );
         assert_eq!(known.take().ok(), Some(Sent::Ended(Outcome::Accepted)));
         assert_eq!(running.take().ok(), Some(Sent::Ended(Outcome::Retired)));
-        assert_eq!(ended.cause, EndCause::Stopped);
         assert_eq!(
             ended.retired.pool.outstanding(),
             1,
@@ -1167,42 +1092,6 @@ fn a_late_application_gets_its_blocks_back_after_a_stop() {
             }
         });
         assert_eq!(ended.retired.pool.outstanding(), 1);
-        returned(&mut ended, &mut socket);
-    });
-}
-
-#[test]
-fn a_port_that_contradicts_itself_ends_the_service_with_that_cause() {
-    with_local_network(|right| {
-        let (mut ended, mut socket, (first, second)) = run(bench(right), async |socket, wire| {
-            assert_eq!(
-                send_one(socket, b"resolved").await,
-                Sent::Ended(Outcome::Accepted)
-            );
-            wire.0.borrow_mut().switches.on(WireSwitch::Contradicts);
-            let (one, two) = (fill(socket, b"one").await, fill(socket, b"two").await);
-            let mut first = socket.send(peer(), one).ok().unwrap();
-            let second = socket.send(peer(), two).ok().unwrap();
-            first.finished().await;
-            while !socket.closed() {
-                yield_now().await;
-            }
-            let block = socket.reserve().await.err();
-            assert_eq!(block, Some(SocketClosed));
-            (first, second)
-        });
-        assert_eq!(ended.cause, EndCause::PortContract);
-        assert_eq!(first.take().ok(), Some(Sent::Ended(Outcome::Unknown)));
-        assert_eq!(second.take().ok(), Some(Sent::Ended(Outcome::Retired)));
-        assert!(
-            ended
-                .retired
-                .port
-                .0
-                .borrow()
-                .switches
-                .has(WireSwitch::Contradicts)
-        );
         returned(&mut ended, &mut socket);
     });
 }
@@ -1406,10 +1295,9 @@ fn a_refused_bind_changes_nothing_and_the_storage_serves_again() {
             stop.try_send(()).ok().unwrap();
             results
         };
-        let (cause, results) = run_tasks(clock, service.run(clock, &mut events), drive);
+        let ((), results) = run_tasks(clock, service.run(clock, &mut events), drive);
         let accepted = Sent::Ended(Outcome::Accepted);
         assert_eq!(results, (accepted, accepted));
-        assert_eq!(cause, EndCause::Stopped);
     });
 }
 
@@ -1528,7 +1416,6 @@ fn a_cancelled_run_leaves_every_owner_with_its_service() {
         assert!(!socket.closed());
         let mut ended = service.retire();
         assert_eq!(count.0.load(Ordering::SeqCst), 1, "its retirement does");
-        assert_eq!(ended.cause, EndCause::Stopped);
         assert_eq!(known.take().ok(), Some(Sent::Ended(Outcome::Accepted)));
         assert_eq!(unseen.take().ok(), Some(Sent::Ended(Outcome::Retired)));
         returned(&mut ended, &mut socket);
@@ -1572,8 +1459,7 @@ fn a_cancelled_run_may_start_again() {
             stop.try_send(()).ok().unwrap();
             sent
         };
-        let (cause, sent) = run_tasks(clock, service.run(clock, &mut events), drive);
-        assert_eq!(cause, EndCause::Stopped);
+        let ((), sent) = run_tasks(clock, service.run(clock, &mut events), drive);
         assert_eq!(sent, Sent::Ended(Outcome::Accepted));
     });
 }
@@ -1596,10 +1482,10 @@ fn a_run_that_ended_serves_no_more() {
         };
         stop.try_send(()).ok().unwrap();
         let ended = pin!(service.run(clock, &mut events)).poll(cx);
-        assert_eq!(ended, Poll::Ready(EndCause::Stopped));
+        assert_eq!(ended, Poll::Ready(()));
         let observer = socket.send(peer(), block).ok().unwrap();
         let again = pin!(service.run(clock, &mut events)).poll(cx);
-        assert_eq!(again, Poll::Ready(EndCause::Stopped));
+        assert_eq!(again, Poll::Ready(()));
         assert!(wire.0.borrow().sent.is_empty());
         let mut ended = service.retire();
         assert_eq!(observer.take().ok(), Some(Sent::Ended(Outcome::Retired)));
@@ -1696,8 +1582,7 @@ fn sockets_waiting_for_blocks_take_turns() {
             }
             stop.try_send(()).ok().unwrap();
         };
-        let (cause, ()) = run_tasks(clock, service.run(clock, &mut events), drive);
-        assert_eq!(cause, EndCause::Stopped);
+        let ((), ()) = run_tasks(clock, service.run(clock, &mut events), drive);
     });
 }
 
@@ -1753,8 +1638,7 @@ fn three_sockets_waiting_for_two_blocks_all_take_turns() {
             assert_eq!(got, [66, 66, 66]);
             stop.try_send(()).ok().unwrap();
         };
-        let (cause, ()) = run_tasks(clock, service.run(clock, &mut events), drive);
-        assert_eq!(cause, EndCause::Stopped);
+        let ((), ()) = run_tasks(clock, service.run(clock, &mut events), drive);
     });
 }
 
@@ -2362,8 +2246,7 @@ fn the_return_lane_holds_every_block() {
             }
             stop.try_send(()).ok().unwrap();
         };
-        let (cause, ()) = run_tasks(clock, service.run(clock, &mut events), drive);
-        assert_eq!(cause, EndCause::Stopped);
+        let ((), ()) = run_tasks(clock, service.run(clock, &mut events), drive);
         let mut ended = service.retire();
         ended.collect();
         assert_eq!(ended.retired.pool.outstanding(), 0);
@@ -2723,9 +2606,9 @@ fn a_frame_the_port_rejects_for_good_ends_and_the_service_goes_on() {
     with_local_network(|right| {
         let (ended, _, sent) = run(bench(right), async |socket, wire| {
             send_one(socket, b"resolved").await;
-            wire.0.borrow_mut().switches.on(WireSwitch::Rejects);
+            wire.0.borrow_mut().room = Some(0);
             let rejected = send_one(socket, b"never").await;
-            wire.0.borrow_mut().switches.off(WireSwitch::Rejects);
+            wire.0.borrow_mut().room = None;
             assert_eq!(
                 send_one(socket, b"after").await,
                 Sent::Ended(Outcome::Accepted)
@@ -2961,7 +2844,7 @@ fn a_datagram_is_taken_without_waiting_once_it_is_here() {
 fn a_neighbor_request_the_port_rejects_ends_the_datagram_at_once() {
     with_local_network(|right| {
         let (ended, _, sent) = run(bench(right), async |socket, wire| {
-            wire.0.borrow_mut().switches.on(WireSwitch::Rejects);
+            wire.0.borrow_mut().room = Some(0);
             send_one(socket, b"never").await
         });
         assert_eq!(sent, Sent::Ended(Outcome::Rejected));
@@ -2998,6 +2881,45 @@ fn a_new_service_starts_on_what_a_stopped_one_handed_on() {
     });
 }
 
+/// The datagram that a buffer was asked for ends before the buffer comes: it goes back unused,
+/// once, and the service waits again.
+#[test]
+fn a_buffer_that_comes_too_late_goes_back_unused() {
+    with_local_network(|right| {
+        let mut bench = bench(right);
+        let (wire, clock) = (bench.wire.clone(), bench.clock);
+        let mut events = ();
+        let socket = &mut bench.socket;
+        let mut run = pin!(bench.service.run(clock, &mut events));
+        let cx = &mut Context::from_waker(Waker::noop());
+        let block = blocks_by_hand(socket, &mut run, 1).pop().unwrap();
+        open_port(&wire, Room::Full);
+        drop(socket.send(peer(), block).ok().unwrap());
+        for _ in 0..4 {
+            assert!(run.as_mut().poll(cx).is_pending());
+        }
+        assert!(wire.0.borrow().refusals > 0, "the datagram's request waits");
+        {
+            let mut close = pin!(socket.close());
+            let mut closed = Awaited::new("the socket's close");
+            while close.as_mut().poll(cx).is_pending() {
+                closed.turn();
+                assert!(run.as_mut().poll(cx).is_pending());
+            }
+        }
+        open_port(&wire, Room::Free);
+        for _ in 0..4 {
+            assert!(run.as_mut().poll(cx).is_pending());
+        }
+        let wire = wire.0.borrow();
+        assert_eq!((wire.unused, wire.sent.len()), (1, 0));
+        assert!(
+            !wire.switches.has(WireSwitch::Raised),
+            "nothing is asked for"
+        );
+    });
+}
+
 /// A frame the port refuses for room stays ready, and goes once the port
 /// has room: nothing is lost and nothing goes twice.
 #[test]
@@ -3017,132 +2939,19 @@ fn a_refused_frame_stays_ready_and_goes_when_the_port_has_room() {
     });
 }
 
-/// A notice the port has is taken in the next turn, with no work ready.
-#[test]
-fn a_notice_alone_is_taken() {
-    with_local_network(|right| {
-        let _ended = run(bench(right), async |socket, wire| {
-            send_one(socket, b"sent").await;
-            settle().await;
-            {
-                let mut wire = wire.0.borrow_mut();
-                wire.ended.push_back(1);
-                wire.wake();
-            }
-            settle().await;
-            assert!(wire.0.borrow().ended.is_empty(), "the notice was taken");
-        });
-    });
-}
-
-#[test]
-fn a_frame_of_unknown_end_is_not_a_refusal() {
-    with_local_network(|right| {
-        let (ended, _, ()) = run(bench(right), async |socket, wire| {
-            send_one(socket, b"resolved").await;
-            wire.0.borrow_mut().switches.on(WireSwitch::Contradicts);
-            let observer = send(socket, b"unknown").await;
-            assert_eq!(result_of(observer).await, Sent::Ended(Outcome::Unknown));
-            settle().await;
-        });
-        assert_eq!(ended.cause, EndCause::PortContract);
-    });
-}
-
-/// What became of a datagram whose fill failed, as the port then answered.
-struct FailedFill {
-    sent: Sent,
-    /// The next datagram's end, while the service goes on.
-    next: Option<Sent>,
-    cause: EndCause,
-}
-
-/// A datagram whose fill fails, as the port then answers `after`. A port
-/// that keeps its contract is asked for one more datagram; after a fault,
-/// the client waits for the service's end.
-fn a_failed_fill<B: Brand>(right: NetworkClaim<B>, after: AfterFailedFill) -> FailedFill {
-    let (mut ended, mut socket, (sent, next)) = run(bench(right), async |socket, wire| {
-        send_one(socket, b"resolved").await;
-        {
-            let mut wire = wire.0.borrow_mut();
-            wire.room = Some(10);
-            wire.after_failed_fill = after;
-        }
-        let sent = send_one(socket, b"too long for its room").await;
-        wire.0.borrow_mut().room = None;
-        let next = match after {
-            AfterFailedFill::Fill => Some(send_one(socket, b"after").await),
-            AfterFailedFill::Refusal | AfterFailedFill::Yes => {
-                while !socket.closed() {
-                    yield_now().await;
-                }
-                None
-            }
-        };
-        (sent, next)
-    });
-    returned(&mut ended, &mut socket);
-    FailedFill {
-        sent,
-        next,
-        cause: ended.cause,
-    }
-}
-
+/// A datagram that its buffer does not hold ends, and the next goes.
 #[test]
 fn a_failed_fill_ends_its_datagram_rejected_and_the_service_goes_on() {
     with_local_network(|right| {
-        let end = a_failed_fill(right, AfterFailedFill::Fill);
-        assert_eq!(end.sent, Sent::Ended(Outcome::Rejected));
-        assert_eq!(end.next, Some(Sent::Ended(Outcome::Accepted)));
-        assert_eq!(end.cause, EndCause::Stopped, "the port kept its contract");
-    });
-}
-
-#[test]
-fn a_port_refusal_after_a_failed_fill_ends_the_service_with_the_port_s_fault() {
-    with_local_network(|right| {
-        let end = a_failed_fill(right, AfterFailedFill::Refusal);
-        assert_eq!(end.sent, Sent::Ended(Outcome::Rejected), "the fill's cause");
-        assert_eq!(end.next, None);
-        assert_eq!(end.cause, EndCause::PortContract);
-    });
-}
-
-#[test]
-fn a_yes_after_a_failed_fill_is_unknown_and_the_port_s_fault() {
-    with_local_network(|right| {
-        let end = a_failed_fill(right, AfterFailedFill::Yes);
-        assert_eq!(end.sent, Sent::Ended(Outcome::Unknown));
-        assert_eq!(end.next, None);
-        assert_eq!(end.cause, EndCause::PortContract);
-    });
-}
-
-/// A port that loses the buffer a datagram was written in is at fault: the
-/// datagram did not go and ends rejected, not tried again, and the service
-/// ends with the port's fault, every block home.
-#[test]
-fn a_port_that_loses_a_written_buffer_ends_the_service_with_its_fault() {
-    with_local_network(|right| {
-        let (mut ended, mut socket, (sent, sent_before)) =
-            run(bench(right), async |socket, wire| {
-                send_one(socket, b"resolved").await;
-                let before = wire.0.borrow().sent.len();
-                wire.0.borrow_mut().switches.on(WireSwitch::Loses);
-                let sent = send_one(socket, b"lost").await;
-                while !socket.closed() {
-                    yield_now().await;
-                }
-                (sent, before)
-            });
-        assert_eq!(sent, Sent::Ended(Outcome::Rejected));
-        assert_eq!(ended.cause, EndCause::PortFault);
-        assert_eq!(
-            ended.retired.port.0.borrow().sent.len(),
-            sent_before,
-            "nothing more went"
-        );
+        let (mut ended, mut socket, ()) = run(bench(right), async |socket, wire| {
+            send_one(socket, b"resolved").await;
+            wire.0.borrow_mut().room = Some(10);
+            let sent = send_one(socket, b"too long for its room").await;
+            assert_eq!(sent, Sent::Ended(Outcome::Rejected));
+            wire.0.borrow_mut().room = None;
+            let next = send_one(socket, b"after").await;
+            assert_eq!(next, Sent::Ended(Outcome::Accepted));
+        });
         returned(&mut ended, &mut socket);
     });
 }
@@ -3305,9 +3114,7 @@ fn two_networks_of_their_own_brands_stop_one_while_the_other_runs() {
                 );
                 second_stop.try_send(()).ok().unwrap();
             };
-            let ((first, second), ()) = run_tasks(clock, networks, drive);
-            assert_eq!(first.cause, EndCause::Stopped);
-            assert_eq!(second.cause, EndCause::Stopped);
+            let (_ended, ()) = run_tasks(clock, networks, drive);
             assert_eq!(datagrams(&first_wire.0.borrow()), [b"one".to_vec()]);
             assert_eq!(
                 datagrams(&second_wire.0.borrow()),

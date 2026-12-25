@@ -82,13 +82,13 @@ was still owed, and what it was granted stays its own.
 ## Publishing
 
 A turn's publishing takes the ready work the core lists first, one frame at a
-time, until the port has no room or the turn's eight frames are spent: control
+time, until the port has no buffer or the turn's eight frames are spent: control
 first as listed, then the sockets in turn from the one whose turn it is, one
 datagram each, which is what the core's list gives first after each frame it
-takes. The network chooses no air: a frame the port takes goes in its queue,
+takes. The network chooses no air: a frame that is written goes in the port's queue,
 and the port's MAC decides when it goes and charges its attempts (for Wi-Fi,
-the station's queues per peer and TID). No await falls between a frame's
-choice and the port's answer, so a cancelled `run` leaves no frame unanswered.
+the station's queues per peer and TID). No await falls between a buffer and
+its answer, so a cancelled `run` leaves none unanswered.
 
 Where the core is certainly idle (`NetworkOwner::idle`), nothing is walked and
 publishing ends. The core is idle when no ARP reply, echo reply or DHCP
@@ -102,20 +102,14 @@ offers, so an offer of the turn is a running work by then.
 
 | Answer | Owners and state |
 | --- | --- |
-| accepted | the core commits the work; the next frame goes |
-| a final refusal (`Stale`, `Rejected`, `SlotTooShort`) or a decline | the work ends as before; the next frame goes |
-| a refusal of the port | the work stays ready; publishing ends for the turn |
-| a port fault | publishing ends, the service ends |
+| written | the core commits the work; the next frame goes |
+| the work is no longer that work (`Stale`), does not fit the buffer (`SlotTooShort`), or is declined | the work ends as before; the next frame goes |
+| no buffer (`NoBuffer`) | the work stays ready and is raised at the port; publishing ends for the turn |
+| nothing is left to go | a buffer that the port lends for what was raised before goes back unused |
 
-Keys are not the network's: the station reports its link up only once
-connected, and a key it loses reaches publishing as the port's refusal
-(`LinkDown`). A full port or no free buffer is the port's refusal too. The
+Keys are not the network's: a port whose link is down or has no key lends no buffer. The
 core's own state (an address, a neighbor, a lease) is read when each frame is
 built: a work no longer that work is `Stale`.
-
-The port's notices are settlements of frames it took: a turn takes at most its
-budget of them, and a turn that leaves more (`ServiceEvent::NoticesFull`)
-turns again after a yield.
 
 Memory is shared and has two guards. A block counts toward the `Group` of the pool it
 was taken for until the pool has it back, so moving it between sockets, or dropping
@@ -149,14 +143,12 @@ Dropping a `LateSocket` or a `Service` with commands in a request lane still str
 what those hold: that has no contract yet.
 
 A turn first reads the port's link into the core, then takes commands (four a
-lane), the returns, received frames (eight) and the port's notices (up to 64, a
-Block Ack's whole ends), then, once it has
+lane), the returns and received frames (eight), then, once it has
 read them all, asks its producer for offers, chooses work and publishes it (eight,
 over the transmit plan below),
 evicts under memory pressure, then hands results and datagrams back. Each part is bounded, so no lane and no port
 starves the others, and sockets waiting for blocks take turns. Every exit of a
-turn goes through that last part, a fault's too: after a port fault the
-turn publishes nothing more, and only hands back what it knows, so at an await
+turn goes through that last part, so at an await
 each open work truly was not published.
 
 ## Returns and waiting
@@ -172,7 +164,7 @@ socket waits for one marks work, and a turn grants it. A turn takes the returns
 too, before it reads frames.
 
 After a turn, the service waits, unless the turn left work that no wake
-names: a spent budget of frames or publications, notices still untold, a block
+names: a spent budget of frames or publications, a block
 evicted, a producer's hold or open budget freed by the turn's own delivery, or a
 declining fill that kept the producer's flow out of the rest of the turn. Then it yields and turns again. A useful
 turn is never followed by an empty one only to find nothing.
@@ -184,7 +176,7 @@ and ordinary work is known apart from returns:
 | Source | Ready when the pass registers |
 | --- | --- |
 | stop, each lane | a message waits; a blocked receive lane has room |
-| port (`PortWakes::register`) | it says so: a frame or a notice not yet taken, a link changed since the last registration, room for the frame it last refused |
+| port (`PortWakes::register`) | it says so: a frame not yet taken, a link changed since the last registration, a buffer for what was raised |
 | producer (`Produce::register`) | with offers wanted, it says so (data `offer` has not handed out); always, a generation the service has not checked yet, or a hold gone stale, which the service reads itself |
 | returns | taken at once, as above: ready only if a block came home for a socket that waits for one |
 | time | the deadline (the core's, memory pressure's, the producer's) has come |
@@ -356,15 +348,13 @@ ends nothing. A service has one watch, and another ends the one before.
 The sink lent to `run` hears the core's drops and the service's `ServiceEvent`s:
 each turn's beginning, each request it takes by kind, each received frame it takes
 in, each socket whose lane still holds requests once the turn took its budget of
-them, a full intake, each notice it takes and a full budget of them, each frame the port accepts, how
+them, a full intake, each frame that is written, how
 publishing ended, what was free when the turn ended, and whether the pass after it
 yielded or waited. The sink counts; the service keeps nothing and reads no clock for
 it. A disabled sink, `()` among them, hears nothing and builds no event.
 
-`Service::run` ends at the first look after a stop, or at once when the port
-contradicts itself (`EndCause::PortContract`) or fails after a fill
-(`EndCause::PortFault`), and returns the cause. Nothing is published from then on.
-`Service::retire` returns `Ended`: the cause, the core's `Retired` (with the
+`Service::run` ends at the first look after a stop, and for nothing else.
+`Service::retire` returns `Ended`: the core's `Retired` (with the
 interface's DHCP server and its leases, if it had one), a
 `LateSocket` per socket and the producer. Every result the service knows goes to its place, the request lane goes to its socket, and only then
 does `stopped` show: what still waits there the service never saw, so those
@@ -402,7 +392,7 @@ only these:
 | `return_batches`, `blocks_returned`, `credits_restored` | each return batch that took something (`returns_of`, in a turn or a pass of the wait), the blocks it brought home and the receive loans it gave back to the pool's account |
 | `no_credit`, `no_credit_loans` | each `NotLent::NoCredit` refusal in `NetworkOwner::take_frame`, and the loans out of the account at the refusal |
 | `materialised` | each frame `NetworkOwner::transmit` wrote whole in the port's slot, whatever the port answers |
-| `stage_ticks` | the clock between stage ends, as spans of its own unit (`Ticks`): `Intake` (link, tick, commands), `Returns` (returns, blocks given), `Receive`, `Notices`, `Publish` (offers, frames), `Settle` (eviction, delivery, the turn's end), and `Waiting`, a pass's return servicing |
+| `stage_ticks` | the clock between stage ends, as spans of its own unit (`Ticks`): `Intake` (link, tick, commands), `Returns` (returns, blocks given), `Receive`, `Publish` (offers, frames), `Settle` (eviction, delivery, the turn's end), and `Waiting`, a pass's return servicing |
 
 Off, a turn reads no clock and updates no counter. What it still costs is
 the enable check, one `Diagnostics::on` call per turn and per pass that
@@ -419,32 +409,3 @@ gives the service's end, with the clock the image chooses (a `ReadingClock`), an
 `switch` turns the counting on and off, and `take` gives what was counted since it was
 last taken. The service hands a turn's count over before another task runs, so a taking
 has whole turns only, and it waits for nothing, a service with nothing to do included.
-
-## The device port
-
-`DevicePort` is a service's port over a `NetDevice` and the transmit half
-that owns the device's transmit buffers (`OwnedTransmit`). It publishes into
-those buffers: the transmit half takes a buffer and the room to hand the
-frame on together, once, before any fill, and reads the frame's length and
-DSCP from the `FrameMeta` its publisher gives, not from the written frame. A
-frame the device took carries the transmit half's ticket, and its notices
-are those frames' ends: a buffer
-the device gave back is free again only when its end is handed on, so no more
-frames are unsettled than there are buffers. It shows a lent received frame as
-lendable and hands its buffer over when the reader keeps it; a frame the
-device copied stays the device's, with its copy's reason. Each
-registration asks the transmit half for the memory the device returned, so that
-memory comes home whether or not the service sends. It returns whether a
-received frame, a link change, a notice or, for a refused frame only, the room
-or buffer that frame waits for is there. `give_back` ends the exchange before the port ends: it gives
-back every frame the device's queue holds and takes back the memory the device
-returned, as the device's queues outlive the port, and leaves no refused frame
-waiting, so a next service over the same port starts idle. `serve_returns` is the
-return path of a port whose service no longer runs, for a composition that cancels
-its network: an owner that outlives the cancelled future keeps the service
-(`retire` takes it whenever) and drives the port's returns, frames given back and
-memory taken back with a registration for the next of each, until the device's
-owner says it is done. Nothing serves the returns of a composition without such an
-owner. The S31 application does not cancel its network task: that task is a root
-pinned in an executor frame that never returns, and it has no such owner. A change
-that cancels it must bring a working return path with it.

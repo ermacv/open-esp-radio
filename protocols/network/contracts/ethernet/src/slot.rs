@@ -23,6 +23,18 @@ impl Held {
     }
 }
 
+/// The octets of a frame that was written in a [`Slot`]: never more than the slot has.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Filled(usize);
+
+impl Filled {
+    /// How many.
+    #[must_use]
+    pub const fn octets(self) -> usize {
+        self.0
+    }
+}
+
 /// One frame's room in a port's buffer, and the run the port knows it holds.
 /// Opening the room hands that run to the writer and forgets it: whatever
 /// the writer writes, the room holds no run the writer does not report
@@ -51,6 +63,17 @@ impl<'s> Slot<'s> {
     /// none, until the writer reports one.
     pub fn open(&mut self) -> (&mut [u8], Option<Held>) {
         (&mut *self.bytes, self.held.take())
+    }
+
+    /// The room's first `octets` as a frame that was written there; `None` if the room is
+    /// shorter.
+    #[must_use]
+    pub const fn filled(&self, octets: usize) -> Option<Filled> {
+        if octets <= self.bytes.len() {
+            Some(Filled(octets))
+        } else {
+            None
+        }
     }
 
     /// The writer wrote `held` and left it: the room holds that run once the

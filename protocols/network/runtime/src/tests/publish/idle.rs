@@ -1,7 +1,7 @@
 //! A turn with certainly no work walks nothing: the diagnostics count no
 //! walk for it. Every source of work still goes out, in the turn it comes
 //! or the turn its time comes, and a turn with no work still takes its
-//! frames, commands and notices.
+//! frames and commands.
 
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Duration;
@@ -83,14 +83,12 @@ fn a_turn_with_nothing_ready_walks_nothing_and_work_after_it_goes() {
             {
                 let mut wire = wire.0.borrow_mut();
                 wire.incoming.push_back(udp_frame(5000, b"in"));
-                wire.ended.push_back(1);
                 wire.wake();
             }
             let datagram = super::super::datagram(a.receive().await.unwrap());
             assert_eq!(datagram.block.octets(), b"in");
             a.release(datagram.block).ok().unwrap();
             settle().await;
-            assert!(wire.0.borrow().ended.is_empty(), "the notice was taken");
             let quiet = turns_after(&policy, mark);
             assert!(!quiet.is_empty());
             assert!(

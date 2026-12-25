@@ -1,24 +1,32 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! Adapter-neutral values and the owned Ethernet device contract at the network/radio ownership boundary.
+//! What a network and the port under it agree on.
 //!
-//! `NetDevice` and `OwnedTransmit` transfer Ethernet owners and report link epochs without a
-//! queue implementation, allocator, Wi-Fi type or execution context.
+//! **A port lends, and refuses nothing.** The network says that something waits
+//! ([`FramePort::raise`]); a port with a free buffer lends it for the length of one call
+//! ([`FramePort::lend`]), in which the network writes its next frame where the device sends it
+//! from and answers what became of the buffer ([`Answer`]). So a frame is written once, a buffer
+//! cannot be kept or answered twice, and what waits lies with the network alone. A driver of a
+//! plain Ethernet device is such a port too: it lends its own buffers, as the cable of the image
+//! `hil-network` does.
+//!
+//! **Acceptance.** A work is the network's until its answer says that it was written; from then
+//! on the frame is the port's.
+//!
+//! A received frame is read where it lies ([`FrameSource`]). No queue, no Wi-Fi type and no
+//! execution context is named here.
 
 mod device;
 mod frame;
 mod slot;
-pub use device::{
-    CopyReason, EthernetFrame, EthernetFrameView, FrameStorage, LentFrame, LentParts, LinkSnapshot,
-    NetDevice, ReceivedFrame, StorageAdvanceRefused, TxStorage,
-};
+pub use device::{CopyReason, EthernetFrame, EthernetFrameView, LinkSnapshot};
 
 pub use frame::{
-    Class, FrameMeta, FramePort, FrameSource, Holding, Keep, NeverHeld, OwnedTransmit, PortRefusal,
-    PortWakes, Ready, Taken, Unpublished, WorkLeft,
+    Answer, Class, FramePort, FrameSource, Holding, Keep, Lent, More, NeverHeld, PortWakes, Ready,
+    Taken,
 };
-pub use slot::{Held, Slot};
+pub use slot::{Filled, Held, Slot};
 
 /// Link availability observed at the radio/network boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,31 +35,10 @@ pub enum LinkState {
     Up,
 }
 
-/// Why a byte slice cannot be represented by an owned Ethernet frame.
+/// Why a held frame cannot be shown.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FrameLengthError {
-    /// The slice is shorter than an Ethernet header.
-    TooShort,
-    /// The slice exceeds the configured frame storage.
-    TooLong,
-    /// A lent frame's payload is no longer inside its owner's storage: the
-    /// storage broke its stable-bytes contract.
+    /// Its payload is no longer inside its owner's storage: the storage broke its
+    /// stable-bytes contract.
     OutsideStorage,
-    /// The device holds no copy for the frame that stood for one: the
-    /// device broke its in-order contract.
-    MissingCopy,
-}
-
-/// Why a received frame was not admitted to a network integration.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RxEnqueueError {
-    /// The supplied Ethernet frame length is invalid.
-    InvalidLength(FrameLengthError),
-    /// The fixed receive queue is full.
-    QueueFull,
-    /// The receive packet pool has no free owner. The radio adapter's pool
-    /// notification contract determines whether to wait or drop this frame.
-    PoolExhausted,
-    /// The logical network interface is not active.
-    LinkDown,
 }

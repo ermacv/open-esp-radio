@@ -77,7 +77,7 @@ fn wide(test: impl for<'n> FnOnce(&mut Wide<LocalNetwork<'n>>)) {
         stack.input(at(0), &request, &mut ());
         let reply = stack.poll_demand(at(0)).unwrap();
         stack
-            .transmit(at(0), reply.grant(), unproduced, &())
+            .transmit(at(0), reply.grant(), unproduced, |_| true, &())
             .unwrap();
         stack.port_mut().sent.clear();
         test(&mut stack);
@@ -148,7 +148,7 @@ fn ends_and_frames_count_where_they_are_told_and_built() {
         for _ in 0..4 {
             let demand = stack.poll_demand(at(1)).unwrap();
             stack
-                .transmit(at(1), demand.grant(), unproduced, &counter)
+                .transmit(at(1), demand.grant(), unproduced, |_| true, &counter)
                 .unwrap();
         }
         assert_eq!(counter.materialised.get(), 4);
@@ -169,7 +169,7 @@ fn ends_and_frames_count_where_they_are_told_and_built() {
         stack.port_mut().room = Some(20);
         let demand = stack.poll_demand(at(1)).unwrap();
         assert_eq!(
-            stack.transmit(at(1), demand.grant(), unproduced, &counter),
+            stack.transmit(at(1), demand.grant(), unproduced, |_| true, &counter),
             Err(Unsent::SlotTooShort)
         );
         assert_eq!(counter.materialised.get(), 4);
@@ -187,7 +187,7 @@ fn script<B: core::fmt::Debug>(counter: &Counter, stack: &mut Wide<B>) -> Vec<st
             .collect();
         seen.push(std::format!("{demands:?}"));
         let demand = stack.demands(at(1), counter).next().unwrap();
-        let sent = stack.transmit(at(1), demand.grant(), unproduced, counter);
+        let sent = stack.transmit(at(1), demand.grant(), unproduced, |_| true, counter);
         seen.push(std::format!("{sent:?}"));
     }
     let told: Vec<_> = finite(core::iter::from_fn(|| stack.next_end(&ends, counter))).collect();

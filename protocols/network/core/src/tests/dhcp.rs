@@ -103,7 +103,7 @@ fn turn<B>(stack: &mut Stack<B>, now: Instant, events: &mut Dropped) -> Vec<Vec<
             break;
         };
         stack
-            .transmit(now, demand.grant(), unproduced, &())
+            .transmit(now, demand.grant(), unproduced, |_| true, &())
             .unwrap();
     }
     stack.port().sent[before..].to_vec()
@@ -591,20 +591,20 @@ fn an_ack_after_requests_repeated_still_binds() {
 /// refused. Nothing is left ready at `now` after it, so the client waits for
 /// a time of its own.
 fn refused_turn<B>(stack: &mut Stack<B>, now: Instant) -> usize {
-    stack.port_mut().faults.inject(PortFault::Rejects);
+    stack.port_mut().room = Some(0);
     stack.observe_link(now);
     stack.tick(now, &mut Dropped::default());
     let mut refused = 0;
     while let Some(demand) = stack.poll_demand(now) {
         assert!(
             stack
-                .transmit(now, demand.grant(), unproduced, &())
+                .transmit(now, demand.grant(), unproduced, |_| true, &())
                 .is_err()
         );
         refused += 1;
         assert!(refused < 16, "a refusal is offered again at once");
     }
-    stack.port_mut().faults.clear(PortFault::Rejects);
+    stack.port_mut().room = None;
     refused
 }
 
@@ -1614,7 +1614,7 @@ fn an_echo_s_end_releases_the_neighbors_wait_counter() {
         let demand = stack.poll_demand(now).unwrap();
         assert_eq!(demand.ready().class, Class::Control);
         stack
-            .transmit(now, demand.grant(), unproduced, &())
+            .transmit(now, demand.grant(), unproduced, |_| true, &())
             .unwrap();
         assert_ne!(
             stack.neighbors_changed(),
@@ -1635,11 +1635,11 @@ fn an_echo_refused_for_good_releases_the_neighbors_wait_counter() {
         let request = super::echo::icmp_frame(OFFERED, &super::echo::echo(1, b"ping"));
         stack.input(now, &request, &mut ());
         let seen = stack.neighbors_changed();
-        stack.port_mut().faults.inject(PortFault::Rejects);
+        stack.port_mut().room = Some(0);
         let demand = stack.poll_demand(now).unwrap();
         assert!(
             stack
-                .transmit(now, demand.grant(), unproduced, &())
+                .transmit(now, demand.grant(), unproduced, |_| true, &())
                 .is_err()
         );
         assert_ne!(stack.neighbors_changed(), seen);
@@ -1743,6 +1743,7 @@ fn a_prepared_remote_is_prepared_once_under_the_dhcp_reserve() {
                     now,
                     demand.grant(),
                     |_, _, data| data.repeat(0, 16).map_err(|_| crate::Declined::Unwritable),
+                    |_| true,
                     &(),
                 );
             }
@@ -1758,6 +1759,7 @@ fn a_prepared_remote_is_prepared_once_under_the_dhcp_reserve() {
                 now,
                 demand.grant(),
                 |_, _, data| data.repeat(0, 16).map_err(|_| crate::Declined::Unwritable),
+                |_| true,
                 &(),
             );
         }
@@ -1995,10 +1997,10 @@ fn a_refused_request_for_the_server_refuses_the_renewal() {
     leasing!(|stack| {
         bound(stack, at(0));
         stack.tick(secs(500), &mut ());
-        stack.port_mut().faults.inject(PortFault::Rejects);
+        stack.port_mut().room = Some(0);
         let demand = stack.poll_demand(secs(500)).unwrap();
-        let refused = stack.transmit(secs(500), demand.grant(), unproduced, &());
-        assert!(matches!(refused, Err(Unsent::Rejected(_))));
+        let refused = stack.transmit(secs(500), demand.grant(), unproduced, |_| true, &());
+        assert!(matches!(refused, Err(Unsent::SlotTooShort)));
         assert!(stack.poll_demand(secs(500)).is_none());
         let next = stack.poll_deadline().unwrap();
         assert_eq!(next.as_micros(), 687_500_000);
@@ -2015,10 +2017,10 @@ fn a_refused_request_for_another_neighbor_leaves_the_renewal_owed() {
         let block = filled(stack.pool(), b"data");
         let sent = stack.send(secs(499), &socket, peer(), block).unwrap();
         stack.tick(secs(500), &mut ());
-        stack.port_mut().faults.inject(PortFault::Rejects);
+        stack.port_mut().room = Some(0);
         let demand = stack.poll_demand(secs(500)).unwrap();
-        let refused = stack.transmit(secs(500), demand.grant(), unproduced, &());
-        assert!(matches!(refused, Err(Unsent::Rejected(_))));
+        let refused = stack.transmit(secs(500), demand.grant(), unproduced, |_| true, &());
+        assert!(matches!(refused, Err(Unsent::SlotTooShort)));
         assert_eq!(finished(stack.take_result(sent)), Outcome::Rejected);
         assert!(
             stack.poll_demand(secs(500)).is_some(),
