@@ -358,7 +358,7 @@ without function symbols, is an error rather than a build without MMIO
 behavior. A function whose accesses outside the stack with an
 unresolved address change in number is reported too: there the comparison
 sees less, and its accesses there may differ unseen. The JSON document
-(`MMIO_DIFF_SCHEMA`) carries both builds' inputs, the windows, the number of
+carries both builds' inputs, the windows, the number of
 functions with MMIO accesses and of blocked functions in each build, the
 changes, the uncertain pairs and the ambiguous functions. The human form
 names a function `member::name`, demangled, and a pair `old -> new` where
