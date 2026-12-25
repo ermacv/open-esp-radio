@@ -55,26 +55,6 @@ macro_rules! golden {
 }
 
 golden!(
-    set_wifi_baseband_and_mac_reset_released,
-    ModemSysconClockReset,
-    modem_syscon,
-    |b| {
-        ops::set_wifi_baseband_and_mac_reset(&mut b, Reset::Released);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0010, 0xfffffcff)])]
-);
-
-golden!(
-    set_wifi_baseband_and_mac_reset_asserted,
-    ModemSysconClockReset,
-    modem_syscon,
-    |b| {
-        ops::set_wifi_baseband_and_mac_reset(&mut b, Reset::Asserted);
-    },
-    [(0, &[(0x0010, 0x00000300)]), (u32::MAX, &[])]
-);
-
-golden!(
     set_wifi_baseband_reset_released,
     ModemSysconClockReset,
     modem_syscon,
@@ -1186,35 +1166,6 @@ owner_golden!(
     [
         (0, &[("modem_lpcon_phy_tick", 0x0028, 0x00000027)]),
         (u32::MAX, &[("modem_lpcon_phy_tick", 0x0028, 0xffffffe7)])
-    ]
-);
-
-owner_golden!(
-    owner_set_wifi_baseband_and_mac_reset_released,
-    |r| {
-        r.set_wifi_baseband_and_mac_reset(
-            oer_soc_espressif_esp32s31_pac::dictionaries::Reset::Released,
-        );
-    },
-    [
-        (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0010, 0xfffffcff)]
-        )
-    ]
-);
-
-owner_golden!(
-    owner_set_wifi_baseband_and_mac_reset_asserted,
-    |r| {
-        r.set_wifi_baseband_and_mac_reset(
-            oer_soc_espressif_esp32s31_pac::dictionaries::Reset::Asserted,
-        );
-    },
-    [
-        (0, &[("modem_syscon_clock_reset", 0x0010, 0x00000300)]),
-        (u32::MAX, &[])
     ]
 );
 

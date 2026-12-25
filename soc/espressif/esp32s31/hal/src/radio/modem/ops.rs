@@ -6,17 +6,6 @@ use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 use oer_soc_espressif_esp32s31_pac::dictionaries::{IcgState, Reset};
 
-// SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS, S31_MODEM_SYSCON_STRUCT.
-pub(crate) fn set_wifi_baseband_and_mac_reset<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
-    value: Reset,
-) {
-    registers.modify_modem_rst_conf(|w| {
-        w.set_rst_wifibb(value);
-        w.set_rst_wifimac(value);
-    });
-}
-
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_wifi_baseband_reset<P: Placement>(
     registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
