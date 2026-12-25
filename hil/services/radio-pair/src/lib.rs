@@ -1472,8 +1472,6 @@ pub struct UnitTime {
     pub from: u8,
     pub format: UnitFormat,
     pub rate: u8,
-    /// Whether it came in an A-MPDU, by the header.
-    pub ampdu: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

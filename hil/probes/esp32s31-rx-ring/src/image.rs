@@ -595,7 +595,61 @@ struct AirMarks {
     kept: heapless::Vec<u16, { service::WINDOW_MARKS }>,
     /// MEASURE: the times of the window's first units.
     timed: u16,
-    times: heapless::Vec<service::UnitTime, { service::WINDOW_TIMES }>,
+}
+
+/// MEASURE: the units' times, four words each, where they lie; written and read on the radio's task.
+static TIMES: [[core::sync::atomic::AtomicU32; 4]; service::WINDOW_TIMES] =
+    [const { [const { core::sync::atomic::AtomicU32::new(0) }; 4] }; service::WINDOW_TIMES];
+
+fn put_time(at: u16, unit: &service::UnitTime) {
+    let format = match unit.format {
+        service::UnitFormat::DsssCck => 0,
+        service::UnitFormat::Ofdm => 1,
+        service::UnitFormat::Ht => 2,
+        service::UnitFormat::HeSu => 3,
+        service::UnitFormat::Other(_) => 4,
+    };
+    let [s0, s1] = unit.sequence.to_le_bytes();
+    let [o0, o1] = unit.octets.to_le_bytes();
+    let [c0, c1] = unit.control.to_le_bytes();
+    let words = [
+        unit.header,
+        unit.taken,
+        u32::from_le_bytes([o0, o1, c0, c1]),
+        u32::from_le_bytes([s0, s1, unit.from, unit.rate | format << 5]),
+    ];
+    // The units past the list are counted alone.
+    if let Some(place) = TIMES.get(usize::from(at)) {
+        for (cell, word) in place.iter().zip(words) {
+            cell.store(word, core::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+fn get_time(place: &[core::sync::atomic::AtomicU32; 4]) -> service::UnitTime {
+    let [header, taken, two, three] = [0, 1, 2, 3].map(|at: usize| {
+        place
+            .get(at)
+            .map_or(0, |cell| cell.load(core::sync::atomic::Ordering::Relaxed))
+    });
+    let [o0, o1, c0, c1] = two.to_le_bytes();
+    let [s0, s1, from, last] = three.to_le_bytes();
+    service::UnitTime {
+        header,
+        taken,
+        octets: u16::from_le_bytes([o0, o1]),
+        control: u16::from_le_bytes([c0, c1]),
+        sequence: u16::from_le_bytes([s0, s1]),
+        from,
+        format: match last >> 5 {
+            0 => service::UnitFormat::DsssCck,
+            1 => service::UnitFormat::Ofdm,
+            2 => service::UnitFormat::Ht,
+            3 => service::UnitFormat::HeSu,
+            other => service::UnitFormat::Other(other),
+        },
+        rate: last & 0x1f,
+    }
 }
 
 impl AirMarks {
@@ -603,27 +657,25 @@ impl AirMarks {
         self.seen = 0;
         self.kept.clear();
         self.timed = 0;
-        self.times.clear();
     }
 
     fn time(&mut self, header: &[u8; FRAME_AT], frame: &[u8]) {
         let taken = pair::at(0x2010_d800);
-        self.timed = self.timed.saturating_add(1);
         if let Some(unit) = unit_time(taken, header, frame) {
-            // The units past the list are counted alone.
-            let _kept = self.times.push(unit);
+            put_time(self.timed, &unit);
         }
+        self.timed = self.timed.saturating_add(1);
     }
 
     fn times(&self, page: u8) -> service::TimesAre {
         service::TimesAre::Page {
             seen: self.timed,
-            units: self
-                .times
+            units: TIMES
                 .iter()
+                .take(usize::from(self.timed))
                 .skip(usize::from(page).saturating_mul(service::PAGE_TIMES))
                 .take(service::PAGE_TIMES)
-                .copied()
+                .map(get_time)
                 .collect(),
         }
     }
@@ -1159,8 +1211,6 @@ fn told(counts: &mut Counts, header: &[u8; FRAME_AT], frame: &[u8]) {
 
 /// MEASURE: when a unit came, by its header and as it was taken.
 fn unit_time(taken: u32, header: &[u8; FRAME_AT], frame: &[u8]) -> Option<service::UnitTime> {
-    use oer_protocols_ieee80211_contracts_lower_mac::{Aggregation, RxEvidence};
-    use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received;
     use oer_soc_espressif_esp32s31_hal::layouts::{
         WifiRxControlPrefix, wifi_rx_control_prefix::bb_format::BbFormat,
     };
@@ -1187,10 +1237,6 @@ fn unit_time(taken: u32, header: &[u8; FRAME_AT], frame: &[u8]) -> Option<servic
             Some(_) | None => service::UnitFormat::Other(prefix.bb_format().bb_format()),
         },
         rate: prefix.rate().rate(),
-        ampdu: matches!(
-            received::aggregation(header),
-            RxEvidence::HardwareObserved(Aggregation::Ampdu)
-        ),
     })
 }
 
