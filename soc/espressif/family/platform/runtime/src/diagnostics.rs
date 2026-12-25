@@ -1,31 +1,26 @@
 //! The one conversion of a retained panic to a boot-console diagnostic.
 //! This reads the existing record; it changes neither capture nor storage.
+use oer_portable_records_diagnostics::Written;
 
-/// Writes the retained panic as one frame of the shared note sequence, for an
-/// image that writes its other diagnostics with [`oer_portable_records_diagnostics::emit_note`].
-pub fn emit_previous_panic<F, E>(
-    mut write: F,
+/// Say the retained panic and the start it ended by `early`, and clear the record once both
+/// were taken whole: a record that was not stays for the next start.
+pub fn say_previous_panic(
+    early: &mut impl oer_soc_espressif_family_contracts_platform::EarlyText,
     record: &crate::panic::PanicRecord,
-) -> Result<(), oer_portable_records_diagnostics::record::EncodeError<E>>
-where
-    F: FnMut(&[u8]) -> Result<(), E>,
-{
-    oer_portable_records_diagnostics::emit_previous_panic(
-        &oer_portable_records_diagnostics::PreviousPanic {
-            hart: record.hart,
-            in_interrupt: record.in_interrupt,
-            interrupted_pc: record.interrupted_pc,
-            line: record.line,
-            column: record.column,
-            file: record.file(),
-            message: record.message(),
-        },
-        &mut write,
-    )?;
-    oer_portable_records_diagnostics::emit_note(&started(record), write)
-        .map_err(oer_portable_records_diagnostics::record::EncodeError::Sink)?;
-    crate::panic::clear_previous(record);
-    Ok(())
+) {
+    let said = early.previous_panic(&oer_portable_records_diagnostics::PreviousPanic {
+        hart: record.hart,
+        in_interrupt: record.in_interrupt,
+        interrupted_pc: record.interrupted_pc,
+        line: record.line,
+        column: record.column,
+        file: record.file(),
+        message: record.message(),
+    });
+    // A record whose texts are none of a record's is not said, and so stays.
+    if said.is_ok_and(Written::is_whole) && early.note(&started(record)).is_whole() {
+        crate::panic::clear_previous(record);
+    }
 }
 
 /// Which start the panic ended: one that is not the last is of an older one.

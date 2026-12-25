@@ -1,29 +1,23 @@
-//! The USB Serial/JTAG console on this chip: the early writer before the
-//! console's driver exists, the parts the driver is built from, and the
-//! fatal note.
+//! The USB Serial/JTAG console on this chip: what the block's driver is given
+//! of the chip, its clocks and its reset, and the names of its owners in their
+//! order.
 //!
-//! Platform startup installs the reset root's console parts once ([`install`]) in this
-//! chip's one [`Ownership`](oer_soc_espressif_family_drivers_usb_serial_jtag::ownership::Ownership):
-//! each early record borrows the endpoint while it writes, until the
-//! console's driver takes the parts for good ([`retire_early_writer`]);
-//! then every early record goes through the driver
-//! ([`oer_soc_espressif_family_drivers_usb_serial_jtag::Endpoint`]). The fatal note
-//! ([`fatal_note`]) takes only a free block, for good. A record before the
-//! root installed the parts is counted as lost.
+//! The root gives the block as [`ConsoleParts`]. The bootstrap compares it and
+//! sets it up where it differs, and makes the one early writer of it
+//! ([`EarlyConsole`]); a program's root makes the writer of the block as its
+//! bootstrap left it. The console's driver takes the writer whole
+//! ([`early::Early::retire`]), and no line is written by it any more. No path
+//! that ends the program has the console: it writes its record, and the next
+//! start says it.
 //!
-//! The driver's block stays on the hart that took it: it is not `Send`, so no other hart's task or handler reaches them
-//! (`tests/ui/usb_console_parts_stay_on_their_hart.rs`).
-//!
-//! The interrupt's part moves once, into the handler's storage, which needs
-//! it `Send`; the image's interrupt table routes that handler to the
-//! driver's hart. The events' enable is the task's own: alone it lets nobody in.
+//! The writer and the driver's block stay on the hart that took them: neither
+//! is `Send` (`tests/ui/usb_console_parts_stay_on_their_hart.rs`). The
+//! interrupt's part moves once, into the handler's storage, which needs it
+//! `Send`; the image's interrupt table routes that handler to the driver's
+//! hart. The events' enable is the task's own: alone it lets nobody in.
 
-use core::marker::PhantomData;
-
-use crate::system::root::rights::ConsoleParts;
 use oer_ip_espressif_usb_serial_jtag_block::{Fifo, Handler, Wiring};
-use oer_portable_memory_placement::Right;
-use oer_portable_records_diagnostics::{Note, Patience, Written};
+use oer_portable_records_diagnostics::Patience;
 use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_counter::{Hertz, Reading, Ticks};
 use oer_soc_espressif_esp32s31_pac::{
@@ -35,8 +29,7 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 pub use oer_soc_espressif_family_drivers_usb_serial_jtag::device::Found;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::device::{self, ClocksAndReset};
-pub use oer_soc_espressif_family_drivers_usb_serial_jtag::ownership::RetireError;
-use oer_soc_espressif_family_drivers_usb_serial_jtag::ownership::{Console, Ownership};
+use oer_soc_espressif_family_drivers_usb_serial_jtag::early::{self, Waits};
 
 use crate::system::boot::{FASTEST_CPU, SLOWEST_CPU};
 use oer_portable_machine_mmio::{At, Placement};
@@ -60,19 +53,6 @@ pub struct UsbClocks<B: Placement = UsbBusClockPlacement, C: Placement = UsbPhyC
 {
     bus: UsbSerialJtagBusClock<B>,
     phy: UsbSerialJtagPhyClockReset<C>,
-}
-
-/// The console's parts as the root installs them: they may reach any hart's
-/// early record or fatal note, so they are `Send`; the driver's parts made
-/// from them stay on its hart.
-pub struct ConsoleRegisters<
-    P: Placement = UsbSerialJtagPlacement,
-    B: Placement = UsbBusClockPlacement,
-    C: Placement = UsbPhyClockResetPlacement,
-> {
-    fifo: Fifo<P>,
-    handler: Handler<P>,
-    device: device::Device<P, UsbClocks<B, C>>,
 }
 
 /// What an early record may wait for room in the FIFO, at the CPU's
@@ -106,29 +86,20 @@ pub const fn early_record_at(cpu: Hertz) -> Duration {
     CounterRate::new(cpu).time_up(EARLY_PATIENCE.get().wide())
 }
 
-impl<P: Placement, B: Placement, C: Placement> Console for ConsoleRegisters<P, B, C> {
+/// The wait of an early record: [`EARLY_PATIENCE`] on the CPU's cycle counter.
+pub struct EarlyWaits;
+
+impl Waits for EarlyWaits {
     type Counter = HartCycles;
     const PATIENCE: Patience<HartCycles> = EARLY_PATIENCE;
-
-    fn has_room(&self) -> bool {
-        self.fifo.has_room()
-    }
-
-    fn push(&mut self, byte: u8) {
-        self.fifo.push(byte);
-    }
-
-    fn send(&mut self) {
-        self.fifo.send();
-    }
 
     fn cycles() -> Reading<HartCycles> {
         #[cfg(target_arch = "riscv32")]
         {
             oer_portable_machine_riscv::cycle32()
         }
-        // The host writes no early record over installed parts: its tests
-        // install them only. The arm lets host builds type-check the writer.
+        // The host writes no early record on the chip's block. The arm lets
+        // host builds type-check the writer.
         #[cfg(not(target_arch = "riscv32"))]
         {
             Reading::new(0)
@@ -136,37 +107,45 @@ impl<P: Placement, B: Placement, C: Placement> Console for ConsoleRegisters<P, B
     }
 }
 
-impl ConsoleRegisters {
-    /// The root's console partition.
-    pub(crate) fn new(peripherals: UsbSerialJtagPeripherals) -> Self {
-        let UsbSerialJtagPeripherals {
-            usb_serial_jtag_task,
-            usb_serial_jtag_irq,
-            usb_serial_jtag_pads,
-            usb_serial_jtag_bus_clock,
-            usb_serial_jtag_phy_clock_reset,
-        } = peripherals;
-        Self {
-            fifo: Fifo::new(usb_serial_jtag_task),
-            handler: Handler::new(usb_serial_jtag_irq),
-            device: device::Device::new(
-                Wiring::new(usb_serial_jtag_pads),
-                UsbClocks {
-                    bus: usb_serial_jtag_bus_clock,
-                    phy: usb_serial_jtag_phy_clock_reset,
-                },
-            ),
-        }
+/// The console's block as the root gives it.
+pub type ConsoleParts = early::Parts<UsbSerialJtagPlacement, UsbClocks>;
+
+/// The console before its driver: the one early writer, in the bootstrap and
+/// in a program's start.
+pub type EarlyConsole = early::Early<UsbSerialJtagPlacement, UsbClocks, EarlyWaits>;
+
+// The writer goes from hand to hand: its parts are places fixed at build and
+// take no room.
+const _: () = {
+    if size_of::<EarlyConsole>() > 2 * size_of::<usize>() {
+        panic!("the early writer goes from hand to hand in two words");
+    }
+};
+
+/// The console's block, of no user: the driver's, which stays on its hart.
+pub type UsbConsole = early::Block<UsbSerialJtagPlacement, UsbClocks>;
+
+/// The root's console partition.
+pub(crate) const fn parts(peripherals: UsbSerialJtagPeripherals) -> ConsoleParts {
+    let UsbSerialJtagPeripherals {
+        usb_serial_jtag_task,
+        usb_serial_jtag_irq,
+        usb_serial_jtag_pads,
+        usb_serial_jtag_bus_clock,
+        usb_serial_jtag_phy_clock_reset,
+    } = peripherals;
+    early::Parts {
+        fifo: Fifo::new(usb_serial_jtag_task),
+        handler: Handler::new(usb_serial_jtag_irq),
+        device: device::Device::new(
+            Wiring::new(usb_serial_jtag_pads),
+            UsbClocks {
+                bus: usb_serial_jtag_bus_clock,
+                phy: usb_serial_jtag_phy_clock_reset,
+            },
+        ),
     }
 }
-
-pub use oer_ip_espressif_usb_serial_jtag_block::{Event, LEAVE};
-
-/// The holder of the chip's block.
-static OWNERSHIP: Ownership<ConsoleRegisters, Right<ConsoleParts>> = Ownership::new();
-
-/// The console's parts and the right to install them, as the root gives them.
-pub type ConsoleSetup = (ConsoleRegisters, Right<ConsoleParts>);
 
 /// The driver's interrupt handler registers, which name the console's source.
 pub type ConsoleInterrupt = Handler<UsbSerialJtagPlacement>;
@@ -174,8 +153,7 @@ pub type ConsoleInterrupt = Handler<UsbSerialJtagPlacement>;
 /// The driver's device: the block's pads, with the chip's clocks and reset.
 pub type ConsoleDevice = device::Device<UsbSerialJtagPlacement, UsbClocks>;
 
-/// Keeps a part on the hart that took it: not `Send`.
-type ThisHart = PhantomData<*const ()>;
+pub use oer_ip_espressif_usb_serial_jtag_block::{Event, LEAVE};
 
 /// The right to run from the PLL that gives the block's 48 MHz clock.
 pub type UsbClockShare = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Share<
@@ -225,168 +203,5 @@ impl<B: Placement, C: Placement> ClocksAndReset for UsbClocks<B, C> {
         self.bus.modify_usb_device_ctrl0(|w| {
             w.set_reg_usb_device_apb_clk_en(ClockGate::Disabled);
         });
-    }
-}
-
-/// The console's block, of no user: the driver's task registers and what puts
-/// the device on the host's bus, which stay on their hart.
-pub struct UsbConsole<
-    P: Placement = UsbSerialJtagPlacement,
-    B: Placement = UsbBusClockPlacement,
-    C: Placement = UsbPhyClockResetPlacement,
-> {
-    fifo: Fifo<P>,
-    device: device::Device<P, UsbClocks<B, C>>,
-    hart: ThisHart,
-}
-
-impl<P: Placement, B: Placement, C: Placement> UsbConsole<P, B, C> {
-    /// How the block stands. Writes nothing.
-    pub fn compare(&self) -> Found {
-        self.device.compare()
-    }
-
-    /// What the driver's two halves work on: the endpoint, which has a use
-    /// while the device is on, and the device.
-    pub fn halves(&mut self) -> (&mut Fifo<P>, &mut device::Device<P, UsbClocks<B, C>>) {
-        (&mut self.fifo, &mut self.device)
-    }
-}
-
-/// The driver's block and interrupt of the console's parts.
-fn parts<P: Placement, B: Placement, C: Placement>(
-    registers: ConsoleRegisters<P, B, C>,
-) -> (UsbConsole<P, B, C>, Handler<P>) {
-    let ConsoleRegisters {
-        fifo,
-        handler,
-        device,
-    } = registers;
-    (
-        UsbConsole {
-            fifo,
-            device,
-            hart: PhantomData,
-        },
-        handler,
-    )
-}
-
-/// Compare the block that the loader or the program before left, before the
-/// first early record. Writes nothing.
-pub fn compare((registers, _): &ConsoleSetup) -> Found {
-    registers.device.compare()
-}
-
-/// Set the block up, before an executor exists: `wait` holds for [`LEAVE`]
-/// ([`device::set_up`]).
-///
-/// # Errors
-/// `wait`'s own.
-pub fn set_up<E>(
-    (registers, _): &mut ConsoleSetup,
-    wait: impl FnOnce() -> Result<(), E>,
-) -> Result<(), E> {
-    device::set_up(&mut registers.device, wait)
-}
-
-/// Install the console's parts for the early writer, the fatal note and
-/// the driver, once, from the reset root.
-pub fn install((registers, right): ConsoleSetup) {
-    OWNERSHIP.fill(right, registers);
-}
-
-/// Writes `note` as one `OER-DIAG:01` line through the early writer, or
-/// drops and counts it while another record holds the block or before the
-/// root installed the parts. Only [`Written::Whole`] acknowledges the note;
-/// [`Written::Retired`] means the driver or the fatal path took the block:
-/// the driver writes notes after [`retire_early_writer`].
-pub fn early_note(note: &Note<'_>) -> Written {
-    OWNERSHIP.write(|writer| writer.note(note))
-}
-
-/// Writes `bytes` as they are, for the bootstrap's `OER_BOOT` lines, with
-/// the outcomes of [`early_note`].
-pub fn early_text(bytes: &[u8]) -> Written {
-    OWNERSHIP.write(|writer| writer.text(bytes))
-}
-
-/// Bytes the early writer dropped since the last call, for the driver's
-/// owner to report: a loss is never silent.
-pub fn take_early_lost() -> u32 {
-    OWNERSHIP.take_lost()
-}
-
-/// Give the block to the console's driver for good, if no one holds it: the
-/// driver's block and interrupt; no early record takes the block
-/// after this call. Never waits.
-///
-/// # Errors
-/// No parts were installed ([`RetireError::Empty`]), an early record holds
-/// the block now ([`RetireError::Busy`]), or the driver or the fatal path
-/// took it before ([`RetireError::Taken`]).
-pub fn retire_early_writer() -> Result<(UsbConsole, ConsoleInterrupt), RetireError> {
-    OWNERSHIP.retire().map(parts)
-}
-
-/// Where a fatal note went.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[must_use = "a held note is kept for the next boot by the caller"]
-pub enum FatalNote {
-    /// The block was free: the note went to the host, and the block stays
-    /// the fatal path's for good.
-    Written,
-    /// The console's driver, an early record or an earlier fatal note
-    /// holds the block, or the root installed no parts: nothing touched
-    /// it, and the caller keeps the note for the next boot.
-    Held,
-}
-
-/// Writes `note` without waiting, if no one holds the block; the block then
-/// stays the fatal path's for good. It never takes the block from its
-/// holder, so the console's driver, on any hart, keeps the only owner of
-/// the block. Takes no lock and masks nothing.
-pub fn fatal_note(note: &Note<'_>) -> FatalNote {
-    if OWNERSHIP.write_fatal(note) {
-        FatalNote::Written
-    } else {
-        FatalNote::Held
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl<'a>
-    ConsoleRegisters<
-        oer_portable_machine_mmio::Host<'a>,
-        oer_portable_machine_mmio::Host<'a>,
-        oer_portable_machine_mmio::Host<'a>,
-    >
-{
-    /// The console's parts over host memory from each block's base: one
-    /// memory for the task's words, one for the shared status and clear
-    /// words, one for the pads, one for the bus clock's block and one for the
-    /// PHY clock's.
-    pub fn host(
-        words: &'a mut [u32],
-        events: &'a mut [u32],
-        pads: &'a mut [u32],
-        bus: &'a mut [u32],
-        phy: &'a mut [u32],
-    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
-        Ok(Self {
-            fifo: Fifo::new(
-                oer_ip_espressif_usb_serial_jtag_block::registers::Endpoint::host(words)?,
-            ),
-            handler: Handler::new(
-                oer_ip_espressif_usb_serial_jtag_block::registers::Events::host(events)?,
-            ),
-            device: device::Device::new(
-                Wiring::new(oer_ip_espressif_usb_serial_jtag_block::registers::Pads::host(pads)?),
-                UsbClocks {
-                    bus: UsbSerialJtagBusClock::host(bus)?,
-                    phy: UsbSerialJtagPhyClockReset::host(phy)?,
-                },
-            ),
-        })
     }
 }

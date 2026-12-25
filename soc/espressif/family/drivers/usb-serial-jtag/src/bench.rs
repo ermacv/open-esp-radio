@@ -5,7 +5,7 @@ use std::boxed::Box;
 
 use oer_ip_espressif_usb_serial_jtag_block::{
     Fifo, Handler,
-    registers::{Endpoint, Events, SIZE},
+    registers::{Endpoint, Events, Pads, SIZE},
 };
 use oer_ip_espressif_usb_serial_jtag_model::UsbSerialJtag;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
@@ -41,6 +41,11 @@ impl Bench {
     pub(crate) fn fifo(self) -> Fifo<Place> {
         let words = Block::hooked(self.log, self.block).expect("the journal holds the block");
         Fifo::new(Endpoint::new(words))
+    }
+
+    pub(crate) fn pads(self) -> Pads<Place> {
+        let words = Block::hooked(self.log, self.block).expect("the journal holds the block");
+        Pads::new(words)
     }
 
     pub(crate) fn handler(self) -> Handler<Place> {

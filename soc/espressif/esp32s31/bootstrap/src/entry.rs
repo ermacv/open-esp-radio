@@ -1,9 +1,7 @@
-use oer_soc_espressif_esp32s31_hal::system::platform::Port;
 use oer_soc_espressif_esp32s31_platform_layout::LAYOUT;
 use oer_soc_espressif_family_platform_bootstrap::{self as staged, startup};
 
-// The bootstrap's reports and panic go through the HAL's early writer.
-staged::panic_handler!(Port);
+staged::panic_handler!();
 
 staged::app_descriptor!(
     "0.1.0",

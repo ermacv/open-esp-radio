@@ -11,11 +11,10 @@
 //! only after that note went out whole.
 
 use core::convert::Infallible;
-use core::sync::atomic::{AtomicU32, Ordering};
 
 use oer_portable_values_counter::{Reading, Ticks};
 
-use crate::{Note, emit_note};
+use crate::{Console, Note, PanicTextError, PreviousPanic, record::EncodeError};
 
 /// The transmit side of a hardware FIFO.
 pub trait Fifo {
@@ -32,46 +31,41 @@ pub trait Fifo {
     fn cycles(&self) -> Reading<Self::Counter>;
 }
 
-/// Bytes dropped by the writers of one chip, shared by every writer that
-/// owns the FIFO in turn.
-pub struct Lost(AtomicU32);
-
-impl Lost {
-    pub const fn new() -> Self {
-        Self(AtomicU32::new(0))
-    }
-
-    /// Bytes dropped and not yet reported.
-    pub fn pending(&self) -> u32 {
-        self.0.load(Ordering::Relaxed)
-    }
-
-    /// Takes the count for a reporter that has a way out of its own.
-    pub fn take(&self) -> u32 {
-        self.0.swap(0, Ordering::Relaxed)
-    }
-
-    fn add(&self, bytes: usize) {
-        let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
-        let _ = self
-            .0
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
-                Some(count.saturating_add(bytes))
-            });
-    }
-
-    fn settle(&self, reported: u32) {
-        let _ = self
-            .0
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
-                Some(count.saturating_sub(reported))
-            });
-    }
+/// What the one writer of a FIFO keeps from record to record: the bytes it dropped and has not
+/// reported yet, and the number of its next note.
+#[derive(Debug, Default, Eq, PartialEq)]
+pub struct Tally {
+    lost: u32,
+    next: u32,
 }
 
-impl Default for Lost {
-    fn default() -> Self {
-        Self::new()
+impl Tally {
+    /// Nothing lost, and the first note is number zero.
+    pub const fn new() -> Self {
+        Self { lost: 0, next: 0 }
+    }
+
+    /// The bytes dropped and not reported yet.
+    pub const fn lost(&self) -> u32 {
+        self.lost
+    }
+
+    /// The number of the note that is written now: one that does not go out has used it up,
+    /// so that the host sees the gap.
+    pub const fn number(&mut self) -> u32 {
+        let number = self.next;
+        self.next = number.wrapping_add(1);
+        number
+    }
+
+    fn add(&mut self, bytes: usize) {
+        self.lost = self
+            .lost
+            .saturating_add(u32::try_from(bytes).unwrap_or(u32::MAX));
+    }
+
+    fn settle(&mut self, reported: u32) {
+        self.lost = self.lost.saturating_sub(reported);
     }
 }
 
@@ -120,13 +114,6 @@ pub enum Written {
         /// The bytes of this record dropped.
         dropped: u32,
     },
-    /// No console exists yet: the record was dropped and counted.
-    NoConsole,
-    /// Another record held the FIFO: this one was dropped and counted.
-    Busy,
-    /// The console's driver (or the fatal path) owns the FIFO for good:
-    /// nothing was written or counted, and the record belongs to the driver.
-    Retired,
 }
 
 impl Written {
@@ -160,16 +147,16 @@ enum Wait<C> {
 /// The one writer of a FIFO at a time.
 pub struct FifoWriter<'a, F: Fifo> {
     fifo: F,
-    lost: &'a Lost,
+    tally: &'a mut Tally,
     patience: Patience<F::Counter>,
     wait: Wait<F::Counter>,
 }
 
 impl<'a, F: Fifo> FifoWriter<'a, F> {
-    pub const fn new(fifo: F, lost: &'a Lost, patience: Patience<F::Counter>) -> Self {
+    pub const fn new(fifo: F, tally: &'a mut Tally, patience: Patience<F::Counter>) -> Self {
         Self {
             fifo,
-            lost,
+            tally,
             patience,
             wait: Wait::Over,
         }
@@ -231,7 +218,7 @@ impl<'a, F: Fifo> FifoWriter<'a, F> {
     pub fn text(&mut self, bytes: &[u8]) -> usize {
         self.start_record();
         let dropped = self.push_all(bytes);
-        self.lost.add(dropped);
+        self.tally.add(dropped);
         self.fifo.flush();
         dropped
     }
@@ -241,25 +228,58 @@ impl<'a, F: Fifo> FifoWriter<'a, F> {
     /// is dropped whole or in its tail, never waited for. Returns the bytes
     /// of `note` dropped; the loss report's own are counted, not returned.
     pub fn note(&mut self, note: &Note<'_>) -> usize {
-        let pending = self.lost.pending();
+        let pending = self.tally.lost();
         if pending != 0 && self.emit(&Note::diag_lost(pending)) == 0 {
-            self.lost.settle(pending);
+            self.tally.settle(pending);
         }
         let dropped = self.emit(note);
-        self.lost.add(dropped);
+        self.tally.add(dropped);
         self.fifo.flush();
         dropped
     }
 
-    /// Emits `note` and returns the bytes dropped.
-    fn emit(&mut self, note: &Note<'_>) -> usize {
+    /// Writes the last boot's panic as [`Self::note`] writes a note. Returns the bytes dropped.
+    ///
+    /// # Errors
+    ///
+    /// `panic` has a text longer than a record's: nothing is written, and no number used.
+    pub fn previous_panic(&mut self, panic: &PreviousPanic<'_>) -> Result<usize, PanicTextError> {
+        crate::record::validate_previous_panic(panic)?;
+        let number = self.tally.number();
         self.start_record();
         let mut dropped = 0_usize;
-        let Ok(()) = emit_note(note, |bytes: &[u8]| {
-            // One emission has at most MAX_NOTE_LINE bytes, so this sum fits.
-            dropped = dropped.wrapping_add(self.push_all(bytes));
-            Ok::<(), Infallible>(())
-        });
+        let written = Console::starting_at(
+            |bytes: &[u8]| {
+                // One emission has at most MAX_NOTE_LINE bytes, so this sum fits.
+                dropped = dropped.wrapping_add(self.push_all(bytes));
+                Ok::<(), Infallible>(())
+            },
+            number,
+        )
+        .previous_panic(panic);
+        self.tally.add(dropped);
+        self.fifo.flush();
+        match written {
+            Ok(()) => Ok(dropped),
+            Err(EncodeError::Input(refused)) => Err(refused),
+            Err(EncodeError::Sink(never)) => match never {},
+        }
+    }
+
+    /// Emits `note` and returns the bytes dropped.
+    fn emit(&mut self, note: &Note<'_>) -> usize {
+        let number = self.tally.number();
+        self.start_record();
+        let mut dropped = 0_usize;
+        let Ok(()) = Console::starting_at(
+            |bytes: &[u8]| {
+                // One emission has at most MAX_NOTE_LINE bytes, so this sum fits.
+                dropped = dropped.wrapping_add(self.push_all(bytes));
+                Ok::<(), Infallible>(())
+            },
+            number,
+        )
+        .note(note);
         dropped
     }
 }

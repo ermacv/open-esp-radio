@@ -29,7 +29,7 @@ The root only splits owners. The runner first holds the core beside the harts
 program of an image before may still write the retained memory. It then makes the
 initial bounded timer latch check, creates the common boot deadline and lets that
 core's last writes pass (`BootProfile::LP_CORE_SLEEP`), and only then reads the
-retained words and installs the console, which the chip compares with what is wanted and
+retained words and takes the console, which the chip compares with what is wanted and
 sets up where it differs (`OER_BOOT console=<kept|set-up>` says which).
 Before that it looks whether the program that ended asked for the widest reset
 (`stage_word::asked`), and makes it at once (`BootProfile::reset_all`).
@@ -116,7 +116,9 @@ fact of the ROM (`[rom] stood`), and a chip whose ROM keeps none has neither its
 bootstrap's link nor the line. It names the image's harts alone.
 
 **Every line is one record** (`line`): put together in a place of its own and handed to the
-early writer at once, which waits for a reader once a record. Nobody may be reading, on a
+early writer at once, which `run` makes of the console it took and lends to every step that
+prints. The panic handler has none and is silent, and so is a hart that may not boot: the next
+start tells the stage. The writer waits for a reader once a record. Nobody may be reading, on a
 charger or with no program at the port, and then each line waits its whole time. So the lines
 of a start are a closed list (`Line::ALL`), and the chip's profile checks where it compiles
 that all of them, each at the longest wait, and the bring-up itself fit the boot's budget.

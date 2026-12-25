@@ -17,12 +17,13 @@ pub trait Port: Sized {
     type ArmedWatchdogs;
     type Output;
 
-    fn install_console(console: Self::Console);
     fn install_core_control(core: Self::CoreControl) -> Self::Cores;
     fn publish_debug_status(debug: Self::Debug);
     /// Publish the interrupt observers/configuration and assemble the remaining
     /// owners after watchdog arming. No cold-start register owner is returned.
+    /// The console comes through as it was split: who prints is lent it from the output.
     fn finish(
+        console: Self::Console,
         resources: Self::Resources,
         cores: Self::Cores,
         watchdogs: Self::ArmedWatchdogs,
@@ -44,8 +45,8 @@ pub struct Owners<P: Port> {
 pub struct NoSlowClock;
 
 /// Adopt existing clocks and install runtime owners: the core control, then
-/// `arm_watchdogs`, the chip's arming step, then the console
-/// and the debug status, then the port's finish. This neither resets/remaps PSRAM nor
+/// `arm_watchdogs`, the chip's arming step, then
+/// the debug status, then the port's finish. This neither resets/remaps PSRAM nor
 /// starts a second cold boot. The output is hardware for a session or a staged runner,
 /// not a staged `Runtime`.
 ///
@@ -67,9 +68,8 @@ pub fn initialize<P: Port>(
     // and then a watchdog that does it where they do not.
     let cores = P::install_core_control(core_control);
     let watchdogs = arm_watchdogs(watchdogs)?;
-    P::install_console(console);
     P::publish_debug_status(debug);
-    Ok(P::finish(resources, cores, watchdogs))
+    Ok(P::finish(console, resources, cores, watchdogs))
 }
 
 #[cfg(test)]

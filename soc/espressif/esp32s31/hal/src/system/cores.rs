@@ -55,7 +55,6 @@ use oer_portable_machine_mmio::Placement;
 use oer_portable_memory_placement::{Claim, ClaimCell, Held, HoldKey, Right};
 
 use crate::system::root::rights::{CoreControl, Uart0Clock};
-use oer_portable_records_diagnostics::Note;
 use oer_soc_espressif_family_boot::drivers::cores::{
     self as driver, CoreState, STALL_POLLS, Stopped, Unconfirmed,
 };
@@ -436,19 +435,13 @@ pub struct AwaitWatchdog {
     pub reason: StopError,
 }
 
-/// The reason the console's fatal note gives for a reset left to the
-/// watchdog.
-pub const RESET_UNPREPARED: oer_portable_records_diagnostics::Name<32> =
-    oer_portable_records_diagnostics::name!("reset-unprepared"; 32);
-
 /// Reset the chip from `fatal`'s path, as the boot ROM expects it: UART0's
 /// clock restored, no boot address for hart 1, the other hart reset and
 /// stalled, then the system reset trigger and a terminal interrupt wait.
 /// UART0's clock has its own cell, so every path restores it unless the other
 /// hart's fatal path took it first to restore it itself.
 ///
-/// A path that cannot hold the core-control words writes the console's
-/// fatal note ([`RESET_UNPREPARED`]) if the block is free and returns
+/// A path that cannot hold the core-control words returns
 /// [`AwaitWatchdog`]: its hart then halts, masked, until an armed watchdog
 /// resets the chip. No second owner of the words is made.
 #[expect(
@@ -480,12 +473,7 @@ pub fn software_reset(fatal: Fatal<'_>) -> AwaitWatchdog {
             )]
             core::hint::spin_loop();
         },
-        Err(reason) => {
-            let _held_or_written = crate::peripherals::usb_serial_jtag::fatal_note(
-                &Note::runtime_fail(RESET_UNPREPARED),
-            );
-            AwaitWatchdog { reason }
-        }
+        Err(reason) => AwaitWatchdog { reason },
     }
 }
 

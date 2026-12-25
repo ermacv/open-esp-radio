@@ -530,11 +530,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "760/2",
     ),
     (
-        "soc/espressif/esp32s31/hal/src/system/cores.rs::_held_or_written",
-        1,
-        "760/2",
-    ),
-    (
         "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs::_index",
         1,
         "correct: evaluates the const proof that the line's byte lies in the CLIC",
@@ -555,24 +550,14 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "760/2",
     ),
     (
-        "soc/espressif/esp32s31/composition/src/start.rs::_note",
-        1,
-        "760/2",
-    ),
-    (
-        "soc/espressif/esp32s31/composition/src/start.rs::_unwritten",
-        1,
-        "760/2",
-    ),
-    (
         "soc/espressif/esp32s31/composition/src/sampler.rs::_stale",
         1,
         "correct: the observation of an interrupt from before the timer's program: acknowledging it is the effect",
     ),
     (
-        "soc/espressif/family/drivers/usb-serial-jtag/src/ownership.rs::_dropped",
+        "soc/espressif/family/platform/bootstrap/src/line.rs::_counted",
         1,
-        "734/P5",
+        "correct: a start's line reports nothing that is kept, and the writer counts and tells what it dropped",
     ),
     (
         "soc/espressif/family/platform/runtime/src/panic.rs::_reported",

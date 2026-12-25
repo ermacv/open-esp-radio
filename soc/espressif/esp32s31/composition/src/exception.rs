@@ -21,6 +21,8 @@
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_portable_records_diagnostics::Note;
 #[cfg(target_arch = "riscv32")]
+use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::EarlyConsole;
+#[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_interrupt_table::SourceNumber;
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_soc_espressif_family_platform_runtime::adoption::Refused;
@@ -161,16 +163,17 @@ pub fn peek_previous() -> Option<Observed> {
 ///
 /// A line was refused.
 #[cfg(target_arch = "riscv32")]
-pub(crate) fn report_beside(trap: &trap::PreviousException, read: &[u8]) -> Result<(), Refused> {
+pub(crate) fn report_beside(
+    early: &mut EarlyConsole,
+    trap: &trap::PreviousException,
+    read: &[u8],
+) -> Result<(), Refused> {
     let Some(observed) = Observed::of(read) else {
         return Ok(());
     };
     let start = trap.start.map_or(0, Start::get);
     report(start, trap.mepc, &observed, |note| {
-        crate::console::early(note)
-            .is_whole()
-            .then_some(())
-            .ok_or(Refused)
+        early.note(note).is_whole().then_some(()).ok_or(Refused)
     })
 }
 
@@ -178,10 +181,10 @@ pub(crate) fn report_beside(trap: &trap::PreviousException, read: &[u8]) -> Resu
 /// the stack's bottom word. The HAL reserves watchpoint zero for stack
 /// monitoring and respects a debugger's ownership.
 #[cfg(target_arch = "riscv32")]
-pub fn report_stack_guard() {
+pub fn report_stack_guard(early: &mut EarlyConsole) {
     let (control, address) = oer_portable_machine_riscv::selected_trigger_data();
     let hart = oer_soc_espressif_family_platform_runtime::trap::TrapRegisters::read().hart;
-    let _written = crate::console::early(&Note::stack_guard(
+    let _written = early.note(&Note::stack_guard(
         hart as u32,
         control as u32,
         address as u32,

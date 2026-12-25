@@ -19,6 +19,7 @@ use core::task::{Context, Poll};
 
 use oer_soc_espressif_family_interrupt_table::signal::{IrqSignal, SignalExecutor};
 
+use oer_portable_records_diagnostics::Tally;
 use oer_portable_values_bounded::Set;
 
 use oer_ip_espressif_usb_serial_jtag_block::{Bus, Event, Fifo, PACKET, Placement};
@@ -46,6 +47,8 @@ pub struct Endpoint<'d, E: SignalExecutor, P: Placement> {
     signal: &'static IrqSignal<E, Event>,
     /// Events taken from the signal and not yet used.
     came: Set<Event>,
+    /// What the early writer left to say.
+    before: Tally,
     /// Not `Send`.
     hart: PhantomData<*const ()>,
 }
@@ -68,14 +71,25 @@ enum HandedOver {
 impl<'d, E: SignalExecutor, P: Placement> Endpoint<'d, E, P> {
     /// The endpoint over `registers`, which the interrupt that raises
     /// `signal` wakes: it enables the console's interrupts.
-    pub fn new(registers: &'d mut Fifo<P>, signal: &'static IrqSignal<E, Event>) -> Self {
+    pub fn new(
+        registers: &'d mut Fifo<P>,
+        signal: &'static IrqSignal<E, Event>,
+        before: Tally,
+    ) -> Self {
         registers.enable_events();
         Self {
             registers,
             signal,
             came: Set::EMPTY,
+            before,
             hart: PhantomData,
         }
+    }
+
+    /// What the early writer lost and the number of the next note, once: a loss is told to the
+    /// host by who writes here first.
+    pub const fn take_before(&mut self) -> Tally {
+        core::mem::replace(&mut self.before, Tally::new())
     }
 
     /// Moves the events raised so far into the endpoint.

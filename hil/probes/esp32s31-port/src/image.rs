@@ -369,7 +369,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         &on_hart,
     );
     let (_clocks, shares) = chip.clocks.running();
-    let mut console = crate::console::device(&hart, console_usb, shares.console)?;
+    let mut console = crate::console::device(&hart, chip.console, console_usb, shares.console);
     let on_hart = hart.on_hart();
     let app = own.timer();
     let phy_timer = PhyTimer::new(&app, session.cycles);

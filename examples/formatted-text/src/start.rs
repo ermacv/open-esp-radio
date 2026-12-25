@@ -25,7 +25,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm1);
     let (_clocks, shares) = chip.clocks.running();
-    let mut console = console::device(&hart, console_usb, shares.console)?;
+    let mut console = console::device(&hart, chip.console, console_usb, shares.console);
     let on_hart = hart.on_hart();
     let well = hart.well();
     let timer = own.timer();

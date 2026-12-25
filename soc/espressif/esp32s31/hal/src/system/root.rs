@@ -55,7 +55,7 @@ use crate::{
         system_timer::{BootstrapTimer, SystemTimer},
         timg0_alarm::Timg0AlarmParts,
         timg1_alarm::Timg1AlarmParts,
-        usb_serial_jtag::ConsoleRegisters,
+        usb_serial_jtag as usb,
     },
     radio::domain::RadioDomain,
     radio::ieee80211::registers::{MacLocalTime, WifiMacPartition, WifiRxDmaRegisters},
@@ -101,7 +101,6 @@ pub struct Root {
     /// The place of the pending bytes, claimed with the root.
     pending: &'static mut MaybeUninit<PendingPlace>,
     table: Right<oer_soc_espressif_family_interrupt_table::TableRight>,
-    console: Right<rights::ConsoleParts>,
     core_control: Right<rights::CoreControl>,
     uart0_clock: Right<rights::Uart0Clock>,
     debug_status: Right<rights::DebugStatus>,
@@ -135,7 +134,6 @@ impl Root {
             chip,
             table,
             pending_bytes,
-            console,
             core_control,
             uart0_clock,
             debug_status,
@@ -152,7 +150,6 @@ impl Root {
             partitions: oer_soc_espressif_esp32s31_pac::take(chip),
             pending: PENDING.take(pending_bytes),
             table,
-            console,
             core_control,
             uart0_clock,
             debug_status,
@@ -205,7 +202,7 @@ impl Root {
             temperature_sensor,
             ..
         } = self.partitions;
-        let console = ConsoleRegisters::new(usb_serial_jtag);
+        let console = usb::parts(usb_serial_jtag);
         let SocPeripherals {
             lp_apm_filter,
             hp_apm_filter,
@@ -250,7 +247,7 @@ impl Root {
         Bootstrap {
             sensor,
             sar,
-            console: (console, self.console),
+            console,
             lp_core: LpCore::new(pmu_lp_core),
             timer,
             soc: Soc::new(
@@ -458,7 +455,7 @@ impl Root {
             clic_enables1: enables1,
         };
         oer_soc_espressif_family_boot::adoption::Owners {
-            console: (ConsoleRegisters::new(usb_serial_jtag), self.console),
+            console: usb::parts(usb_serial_jtag),
             core_control: adoption::CoreParts {
                 core: CoreControlRegisters::new(core_control),
                 uart0: Uart0ClockRegisters::new(uart0_clock),
@@ -653,7 +650,7 @@ impl CoreVoltageParts {
 #[must_use = "the bootstrap's owners bring the chip up"]
 pub struct Bootstrap {
     /// The early writer's parts, not yet installed.
-    pub console: crate::peripherals::usb_serial_jtag::ConsoleSetup,
+    pub console: crate::peripherals::usb_serial_jtag::ConsoleParts,
     /// The third core, as the program before left it.
     pub lp_core: LpCore,
     /// The timer clock and latch, not yet started.

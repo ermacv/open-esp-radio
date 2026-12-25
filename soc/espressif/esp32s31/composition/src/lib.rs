@@ -1,6 +1,9 @@
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "the CPU exception path as one module"
+#![cfg_attr(
+    target_arch = "riscv32",
+    expect(
+        clippy::cast_possible_truncation,
+        reason = "the CPU exception path as one module"
+    )
 )]
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -54,6 +57,7 @@ oer_soc_espressif_family_platform_executor::bind!(
 #[cfg(target_arch = "riscv32")]
 impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
     type Platform = oer_soc_espressif_esp32s31_hal::system::platform::Port;
+    type Early = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::EarlyConsole;
     type Driver = oer_soc_espressif_esp32s31_hal::system::root::RuntimePort;
     /// The devices, the right to the tokens of the program's table, what hart 1 is
     /// brought up with, and the memory the program runs from.
@@ -75,6 +79,10 @@ impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
         )
     }
 
+    fn early((hardware, ..): &mut Self::Hardware) -> &mut Self::Early {
+        &mut hardware.console
+    }
+
     fn controller(
         interrupts: Self::Interrupts,
         hart: oer_portable_machine_riscv::OnHart<0>,
@@ -83,10 +91,11 @@ impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
     }
 
     fn report_beside(
+        early: &mut Self::Early,
         exception: &oer_soc_espressif_family_platform_runtime::trap::PreviousException,
         read: &[u8],
     ) -> Result<(), oer_soc_espressif_family_platform_runtime::adoption::Refused> {
-        exception::report_beside(exception, read)
+        exception::report_beside(early, exception, read)
     }
 }
 

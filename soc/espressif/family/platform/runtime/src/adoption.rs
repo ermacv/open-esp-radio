@@ -1,13 +1,16 @@
 //! Stage-two adoption, over the same driver API isolated verifiers use.
 use crate::{Adopted, BootError};
 use oer_soc_espressif_family_boot::adoption::{self as driver, Port};
+use oer_soc_espressif_family_contracts_platform::EarlyText;
 use oer_soc_espressif_family_interrupt_table::Controller;
 
 /// Chip composition of the driver's hardware output and the boot hart's
 /// interrupt grant, which only the boot hart's handoff makes into the
 /// runtime's controller.
 pub trait Binding {
-    type Platform: oer_soc_espressif_family_contracts_platform::EarlyText;
+    type Platform;
+    /// The early console writer, which lies in the hardware.
+    type Early: EarlyText;
     type Driver: Port;
     type Hardware;
     /// The boot hart's interrupt grant: its route bank and its own local
@@ -16,6 +19,9 @@ pub trait Binding {
     type Controller: Controller;
 
     fn split(parts: <Self::Driver as Port>::Output) -> (Self::Hardware, Self::Interrupts);
+
+    /// The writer that the adoption prints with, for as long as it runs.
+    fn early(hardware: &mut Self::Hardware) -> &mut Self::Early;
 
     /// Make the boot hart's controller from its grant, for the proof that the code
     /// runs on it.
@@ -31,6 +37,7 @@ pub trait Binding {
     ///
     /// A line was refused: the record stays, with what was read, for the next start.
     fn report_beside(
+        early: &mut Self::Early,
         exception: &crate::trap::PreviousException,
         read: &[u8],
     ) -> Result<(), Refused>;
@@ -77,38 +84,48 @@ impl Error {
 ///
 /// `arm_watchdogs` is the chip's arming step of its watchdogs, which the driver runs in
 /// its order, after the core control; it is the first that can refuse.
-/// `before_adoption` takes the hardware once the console and the watchdogs run
-/// and before the interrupt context: there an image reports how it started, and
-/// answers what of the hardware it keeps.
+/// `before_adoption` is lent the hardware once the watchdogs run and before the interrupt
+/// context: there an image reports how it started.
 #[cfg(target_arch = "riscv32")]
-pub fn run<B: Binding, H, T: oer_soc_espressif_family_interrupt_table::Table>(
+pub fn run<B: Binding, T: oer_soc_espressif_family_interrupt_table::Table>(
     entered: crate::Entered<B::Platform>,
     owners: driver::Owners<B::Driver>,
     arm_watchdogs: impl FnOnce(
         <B::Driver as Port>::Watchdogs,
     ) -> Result<<B::Driver as Port>::ArmedWatchdogs, driver::NoSlowClock>,
     table: T,
-    before_adoption: impl FnOnce(B::Hardware) -> H,
-) -> Result<Runtime<H, B::Controller, T>, Error> {
-    complete::<B, _, _>(owners, arm_watchdogs, before_adoption, |interrupts| {
-        entered.adopt(table, interrupts, B::controller, B::report_beside)
-    })
+    before_adoption: impl FnOnce(&mut B::Hardware),
+) -> Result<Runtime<B::Hardware, B::Controller, T>, Error> {
+    complete::<B, _>(
+        owners,
+        arm_watchdogs,
+        before_adoption,
+        |hardware, interrupts| {
+            entered.adopt(
+                table,
+                interrupts,
+                B::controller,
+                B::early(hardware),
+                B::report_beside,
+            )
+        },
+    )
 }
 
 // The injectable continuation is private: only the real hand-over's path above
 // can publish a Runtime outside this crate. Host tests exercise this same order.
-fn complete<B: Binding, H, T: oer_soc_espressif_family_interrupt_table::Table>(
+fn complete<B: Binding, T: oer_soc_espressif_family_interrupt_table::Table>(
     owners: driver::Owners<B::Driver>,
     arm_watchdogs: impl FnOnce(
         <B::Driver as Port>::Watchdogs,
     ) -> Result<<B::Driver as Port>::ArmedWatchdogs, driver::NoSlowClock>,
-    before_adoption: impl FnOnce(B::Hardware) -> H,
-    adopt: impl FnOnce(B::Interrupts) -> Result<Adopted<B::Controller, T>, BootError>,
-) -> Result<Runtime<H, B::Controller, T>, Error> {
+    before_adoption: impl FnOnce(&mut B::Hardware),
+    adopt: impl FnOnce(&mut B::Hardware, B::Interrupts) -> Result<Adopted<B::Controller, T>, BootError>,
+) -> Result<Runtime<B::Hardware, B::Controller, T>, Error> {
     let parts = driver::initialize(owners, arm_watchdogs).map_err(Error::SlowClock)?;
-    let (hardware, grant) = B::split(parts);
-    let hardware = before_adoption(hardware);
-    let interrupts = adopt(grant).map_err(Error::Context)?;
+    let (mut hardware, grant) = B::split(parts);
+    before_adoption(&mut hardware);
+    let interrupts = adopt(&mut hardware, grant).map_err(Error::Context)?;
     Ok(Runtime {
         hardware,
         interrupts,

@@ -133,20 +133,20 @@ pub fn reset<P: Platform>() -> ! {
     reset_recording::<P, _>(|_, _stop| ())
 }
 
-/// End a start that refused for `reason`: record it before any console output or the
-/// peer's stop, let `report` say it, then reset the chip. The platform's reset leaves the
+/// End a start that refused for `reason`: record it before the peer's stop, then reset the
+/// chip. Nothing is printed: the next start says it from the record. The platform's reset leaves the
 /// watchdog as it is, and an unavailable reset owner leaves the chip to it: it is armed at
 /// every step of a start, by the bootstrap until the adoption arms the runtime's own.
 #[cfg(target_arch = "riscv32")]
-pub fn boot_failure<P: Platform>(reason: Name<32>, report: impl FnOnce()) -> ! {
-    end::<P>(Said::Refused(reason), report)
+pub fn boot_failure<P: Platform>(reason: Name<32>) -> ! {
+    end::<P>(Said::Refused(reason))
 }
 
 /// End a running program by a fault of its own, `reason`: as [`boot_failure`], and told
 /// apart from it by the next start.
 #[cfg(target_arch = "riscv32")]
-pub fn program_fault<P: Platform>(reason: Name<32>, report: impl FnOnce()) -> ! {
-    end::<P>(Said::Program(reason), report)
+pub fn program_fault<P: Platform>(reason: Name<32>) -> ! {
+    end::<P>(Said::Program(reason))
 }
 
 /// Restart the chip by a program's own word: no failure, so the next start is the first
@@ -154,11 +154,11 @@ pub fn program_fault<P: Platform>(reason: Name<32>, report: impl FnOnce()) -> ! 
 #[cfg(target_arch = "riscv32")]
 pub fn restart_chip<P: Platform>() -> ! {
     crate::starts::well();
-    end::<P>(Said::Restart, || ())
+    end::<P>(Said::Restart)
 }
 
 #[cfg(target_arch = "riscv32")]
-fn end<P: Platform>(said: Said, report: impl FnOnce()) -> ! {
+fn end<P: Platform>(said: Said) -> ! {
     P::fatal(|fatal| {
         let claim = match crate::retained_fault::claim(Ends::Reset) {
             Ok(claim) => claim,
@@ -169,7 +169,6 @@ fn end<P: Platform>(said: Said, report: impl FnOnce()) -> ! {
             slot.write_text(head, text);
         });
         holding(recorded, || {
-            report();
             reset_claimed_with::<P, _>(fatal, &claim, |_, _| ());
         });
     })

@@ -1,19 +1,12 @@
 //! Boot-time raw reset-cause reporting alongside retained diagnostics.
 use oer_soc_espressif_esp32s31_drivers_watchdog::HangReset;
 pub use oer_soc_espressif_esp32s31_hal::peripherals::reset_cause::{HpcoreResetCause, ResetCause};
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_soc_espressif_esp32s31_hal::system::platform::Hart;
 use oer_soc_espressif_esp32s31_hal::{
-    peripherals::reset_cause::{ResetCauseRegisters, ResetCauses},
-    system::platform::{BOOT_HART, Hart},
+    peripherals::reset_cause::ResetCauses, system::platform::BOOT_HART,
 };
 use oer_soc_espressif_family_platform_runtime::last::Before;
-
-/// Consume the root's reset-cause owner once, report every hart, and retain the
-/// value snapshot for HIL evidence. Output refusal is best effort.
-pub fn read(registers: ResetCauseRegisters) -> ResetCauses {
-    let causes = ResetCauses::read(registers);
-    say(causes);
-    causes
-}
 
 /// What a hang of this start is ended by, from the `causes` of its reset and what came
 /// `before` it.
@@ -35,25 +28,29 @@ pub fn hang_reset(causes: ResetCauses, before: Before) -> HangReset {
     }
 }
 
-/// Report every hart's cause on the early console, best effort.
-pub(crate) fn say(causes: ResetCauses) {
+/// Report every hart's cause by `early`, best effort.
+#[cfg(target_arch = "riscv32")]
+pub(crate) fn say(
+    causes: ResetCauses,
+    early: &mut impl oer_soc_espressif_family_contracts_platform::EarlyText,
+) {
     let _reported = report(causes, |bytes| {
-        oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::early_text(bytes)
-            .is_whole()
-            .then_some(())
-            .ok_or(())
+        early.text(bytes).is_whole().then_some(()).ok_or(())
     });
 }
+
+#[cfg(any(test, target_arch = "riscv32"))]
 fn report<E>(causes: ResetCauses, mut emit: impl FnMut(&[u8]) -> Result<(), E>) -> Result<(), E> {
-    for hart in Hart::ALL {
+    for (number, hart) in (0..).zip(Hart::ALL) {
         oer_soc_espressif_family_platform_runtime::diagnostics::reset_cause(
-            hart.get() as u32,
+            number,
             causes.of(hart).code().get(),
             &mut emit,
         )?;
     }
     Ok(())
 }
+
 #[cfg(test)]
 mod tests {
     use super::{Before, HangReset, ResetCauses, hang_reset};

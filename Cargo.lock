@@ -3095,6 +3095,7 @@ dependencies = [
  "oer-portable-memory-hand-over",
  "oer-portable-records-diagnostics",
  "oer-portable-values-bounded",
+ "oer-portable-values-counter",
  "oer-protocols-hil-protocol",
  "postcard-schema",
  "serde",
@@ -3496,6 +3497,7 @@ dependencies = [
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-drivers-system-timer",
+ "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-platform-bootstrap",
 ]
 
@@ -4223,6 +4225,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-portable-machine-mmio",
  "oer-portable-memory-placement",
+ "oer-portable-records-diagnostics",
  "oer-portable-values-bounded",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-interrupt-table",
@@ -4258,13 +4261,13 @@ dependencies = [
  "oer-ip-espressif-usb-serial-jtag-model",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
- "oer-portable-memory-placement",
  "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
 ]
 
