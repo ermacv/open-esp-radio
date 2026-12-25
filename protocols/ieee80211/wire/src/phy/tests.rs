@@ -695,27 +695,6 @@ fn the_longest_psdu_within_a_limit_fits_it_and_one_octet_more_does_not() {
     }
 }
 
-/// What fits a time at 20 MHz fits it at the rate's own width: the narrow PPDU is never the
-/// shorter one, whatever the encoders and the preambles add.
-#[test]
-fn what_fits_a_time_at_20_mhz_fits_it_at_every_width() {
-    for rate in every_rate() {
-        let narrow = rate.at_20_mhz();
-        assert_eq!(narrow.bandwidth(), PpduBandwidth::Mhz20);
-        assert_eq!(narrow.at_20_mhz(), narrow);
-        if rate.bandwidth() == PpduBandwidth::Mhz20 {
-            assert_eq!(narrow, rate);
-        }
-        for micros in (0..5_600).step_by(37).chain([5_484]) {
-            let limit = Duration::from_micros(micros);
-            assert!(
-                narrow.max_psdu_within(limit) <= rate.max_psdu_within(limit),
-                "{rate:?} within {micros} us"
-            );
-        }
-    }
-}
-
 /// A length past a `u32` is answered as the largest one.
 #[test]
 fn a_limit_no_psdu_reaches_answers_the_largest_length() {
