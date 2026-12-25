@@ -10,10 +10,10 @@
 //!
 //! - the CPU clock: the root, the dividers, the update and the CPU PLL's
 //!   calibration;
-//! - the caches: their clocks held open;
-//! - the flash: its clock word;
-//! - the PSRAM: its controller's clocks and reset, the memory PLL's
-//!   references and calibration.
+//! - the PSRAM: the memory PLL's references and calibration.
+//!
+//! What clocks and resets one block goes with that block, a device of its own:
+//! [`FlashControllerClock`], [`PsramControllerClock`] and [`CacheClock`].
 //!
 //! A second device, [`CalibrationClock`], holds the word that selects the
 //! clock timer group zero's frequency counter counts; its user is the slow
@@ -49,22 +49,28 @@ use oer_soc_espressif_esp32s31_pac::{
 pub type Placed = At<instances::HpSysClkrst>;
 
 mod bus_monitor;
+mod cache;
 mod calibration;
 mod crypto;
+mod flash;
+mod psram;
 #[cfg(test)]
 mod tests;
 mod timer_group;
 mod voltage_monitor;
 
 pub use bus_monitor::BusMonitorClock;
+pub use cache::CacheClock;
 pub use calibration::{CalibrationClock, RcSlowSelected};
 pub use crypto::{
     AesClock, CryptoClocks, CryptoClocksOn, CryptoSource, CryptoViews, EccClock, Reference240,
 };
+pub use flash::{FlashClock, FlashControllerClock, FlashControllerResets, ResetLine};
 /// A clock gate's two states, as [`FlashClock`] holds its three.
 pub use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
-/// A reset's two states, as [`BootClocks::reset_psram_controller`] takes them.
+/// A reset's two states, as [`PsramControllerClock::reset_controller`] takes them.
 pub use oer_soc_espressif_esp32s31_pac::dictionaries::Reset;
+pub use psram::PsramControllerClock;
 pub use timer_group::{TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running};
 pub use voltage_monitor::VoltageMonitorClock;
 
@@ -156,46 +162,6 @@ pub struct CpuDivider {
     pub integer: u8,
     /// Whether the fractional divider's numerator is nonzero.
     pub fractional: bool,
-}
-
-/// The flash clock word's fields (`FLASH_CTRL0`): its three gates, its
-/// source and its divider.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FlashClock {
-    /// `FLASH_SYS_CLK_EN`.
-    pub system: ClockGate,
-    /// `FLASH_PLL_CLK_EN`.
-    pub pll: ClockGate,
-    /// `FLASH_CORE_CLK_EN`.
-    pub core: ClockGate,
-    /// `FLASH_CLK_SRC_SEL`.
-    ///
-    /// SOURCE: ESP-IDF 4d80c1b2
-    /// `components/esp_hal_mspi/esp32s31/include/hal/mspi_ll.h:256-265`
-    /// (0 XTAL, 1 BBPLL, 2 CPLL).
-    pub source: U32<2>,
-    /// `FLASH_CORE_CLK_DIV_NUM`: the divisor minus one.
-    pub divider: u8,
-}
-
-/// The PSRAM controller's clock source code of the memory PLL.
-///
-/// SOURCE: ESP-IDF 4d80c1b2 `psram_ctrlr_ll.h:414-433`: source 1 is MPLL.
-const PSRAM_MEMORY_PLL_SOURCE: U32<2> = U32::constant::<1>();
-
-/// The flash controller's two resets (`FLASH_CTRL0`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FlashControllerResets {
-    pub axi: ResetLine,
-    pub apb: ResetLine,
-}
-
-/// One reset: its state, and whether it is held out of reset
-/// (`FORCE_NORST`), which a reset then does not reach.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ResetLine {
-    pub state: Reset,
-    pub held_out: bool,
 }
 
 /// The boot clock words of `HP_SYS_CLKRST`.
@@ -333,114 +299,6 @@ impl<P: Placement> BootClocks<P> {
     /// (`clk_ll_mpll_calibration_is_done`).
     pub fn memory_pll_calibrated(&self) -> bool {
         self.part.read_ana_pll_ctrl0().reg_mspi_cal_end()
-    }
-
-    /// Hold the clocks of the CPU's and the ROM's path to the caches open
-    /// (`REG_*_CLK_FORCE_ON`), so that none closes by itself while the caches
-    /// rest; the word's gates and resets stay as they are.
-    ///
-    /// SOURCE: ESP_IDF_4D80C1B2_S31_CACHE_CLK_INIT.
-    pub fn hold_cache_clocks(&mut self) {
-        self.part.modify_cache_ctrl0(|w| {
-            w.set_reg_cpu_acache_cpu_clk_force_on()
-                .set_reg_rom_acache_mem_clk_force_on()
-                .set_reg_cpu_cache_cpu_clk_force_on()
-                .set_reg_mspi_cache_sys_clk_force_on();
-        });
-    }
-
-    /// The flash clock word's fields, one read.
-    pub fn flash_clock(&self) -> FlashClock {
-        let word = self.part.read_flash_ctrl0();
-        FlashClock {
-            system: word.reg_flash_sys_clk_en(),
-            pll: word.reg_flash_pll_clk_en(),
-            core: word.reg_flash_core_clk_en(),
-            source: word.reg_flash_clk_src_sel(),
-            divider: word.reg_flash_core_clk_div_num(),
-        }
-    }
-
-    /// Write the flash clock word's fields in one read-modify-write; every
-    /// other bit keeps the value read.
-    pub fn set_flash_clock(&mut self, clock: FlashClock) {
-        self.part.modify_flash_ctrl0(|w| {
-            w.set_reg_flash_sys_clk_en(clock.system)
-                .set_reg_flash_pll_clk_en(clock.pll)
-                .set_reg_flash_core_clk_en(clock.core)
-                .set_reg_flash_clk_src_sel(clock.source)
-                .set_reg_flash_core_clk_div_num(clock.divider);
-        });
-    }
-
-    /// Open the PSRAM controller's bus clock (`PSRAM_SYS_CLK_EN`).
-    ///
-    /// SOURCE: esp-hal 1f646c5 `esp-hal/src/psram/esp32s31.rs:173-187`,
-    /// `esp-hal/src/soc/esp32s31/clocks.rs:746-768` (the controller's gates
-    /// and reset).
-    pub fn open_psram_bus_clock(&mut self) {
-        self.part.modify_psram_ctrl0(|w| {
-            w.set_reg_psram_sys_clk_en(ClockGate::Enabled);
-        });
-    }
-
-    /// Put both of the PSRAM controller's resets (AXI and APB) in `reset`.
-    pub fn reset_psram_controller(&mut self, reset: Reset) {
-        self.part.modify_psram_ctrl0(|w| {
-            w.set_reg_psram_axi_rst_en(reset)
-                .set_reg_psram_apb_rst_en(reset);
-        });
-    }
-
-    /// The flash controller's resets as they read now.
-    pub fn flash_controller_resets(&self) -> FlashControllerResets {
-        let word = self.part.read_flash_ctrl0();
-        FlashControllerResets {
-            axi: ResetLine {
-                state: word.reg_flash_axi_rst_en(),
-                held_out: word.reg_flash_axi_force_norst(),
-            },
-            apb: ResetLine {
-                state: word.reg_flash_apb_rst_en(),
-                held_out: word.reg_flash_apb_force_norst(),
-            },
-        }
-    }
-
-    /// Put both of the flash controller's resets (AXI and APB) in `reset`,
-    /// as the PSRAM's pair. The vendor never resets the flash's controller
-    /// after the ROM; the pair's use is a stand run's
-    /// (HW_S31_FLASH_RESET_WORDS_20261221).
-    ///
-    /// SOURCE: ESP-IDF 4d80c1b2
-    /// `components/soc/esp32s31/register/soc/hp_sys_clkrst_reg.h:981-1005`
-    /// (`FLASH_CTRL0`'s `REG_FLASH_AXI_RST_EN`, `REG_FLASH_APB_RST_EN`);
-    /// the PSRAM's pair in
-    /// `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:393-399`.
-    pub fn reset_flash_controller(&mut self, reset: Reset) {
-        self.part.modify_flash_ctrl0(|w| {
-            w.set_reg_flash_axi_rst_en(reset)
-                .set_reg_flash_apb_rst_en(reset);
-        });
-    }
-
-    /// Feed the PSRAM controller from the memory PLL.
-    ///
-    /// SOURCE: ESP-IDF 4d80c1b2
-    /// `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:414-433`.
-    pub fn select_psram_memory_pll(&mut self) {
-        self.part.modify_psram_ctrl0(|w| {
-            w.set_reg_psram_clk_src_sel(PSRAM_MEMORY_PLL_SOURCE);
-        });
-    }
-
-    /// Open the PSRAM controller's function clocks (`PSRAM_PLL_CLK_EN`,
-    /// `PSRAM_CORE_CLK_EN`).
-    pub fn open_psram_function_clock(&mut self) {
-        self.part.modify_psram_ctrl0(|w| {
-            w.set_reg_psram_pll_clk_en(ClockGate::Enabled)
-                .set_reg_psram_core_clk_en(ClockGate::Enabled);
-        });
     }
 
     /// The memory PLL's references: the 25-MHz and 50-MHz dividers, then

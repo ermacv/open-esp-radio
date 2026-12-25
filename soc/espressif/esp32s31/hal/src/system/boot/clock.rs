@@ -101,9 +101,8 @@ fn frequency(root: CpuRoot, cpu: u8, pll: CpllDividers) -> Option<Hertz> {
 /// family's `adoption::CpuClock`.
 ///
 /// Read-only adoption authority: it gives no clock-programming operation.
-/// After the sample, the port's finish takes the clock tree's keeper out of
-/// it, to rest in the runtime's hardware; the CPLL divider's partition ends
-/// there.
+/// It ends with the adoption's sample: no code of a program reaches the words that move
+/// the harts' clock.
 pub struct RuntimeCpuClock {
     clocks: BootClocks,
     divider: CpllDivider,
@@ -112,11 +111,6 @@ pub struct RuntimeCpuClock {
 impl RuntimeCpuClock {
     pub(crate) fn new(clocks: BootClocks, divider: CpllDivider) -> Self {
         Self { clocks, divider }
-    }
-
-    /// The clock tree's keeper, the one writer of its words.
-    pub(crate) fn into_keeper(self) -> BootClocks {
-        self.clocks
     }
 }
 

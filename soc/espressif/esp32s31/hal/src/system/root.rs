@@ -28,7 +28,9 @@ use oer_portable_machine_mmio::At;
 use oer_portable_memory_placement::{Occupied, Place, Program, Right, Rights};
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, VoltageMonitorClock};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
+    BootClocks, CacheClock, FlashControllerClock, PsramControllerClock, VoltageMonitorClock,
+};
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{
     CpllDivider, LpFastClock, MemoryPllDivider,
 };
@@ -212,6 +214,9 @@ impl Root {
         let timer = BootstrapTimer::new(hp_sys_clkrst_systimer, counter);
         let BootPeripherals {
             hp_sys_clkrst_boot_clock,
+            hp_sys_clkrst_flash_clock,
+            hp_sys_clkrst_psram_clock,
+            hp_sys_clkrst_cache_clock,
             lp_aon_clkrst_cpll,
             lp_aon_clkrst_memory_pll,
             pmu_boot_clock,
@@ -277,6 +282,7 @@ impl Root {
             active_power: ActivePower::new(radio_phy.pmu_active_ck_power),
             lp_fast_clock: LpFastClock::new(radio_phy.lp_aon_radio_clock),
             psram: PsramParts {
+                clock: PsramControllerClock::new(hp_sys_clkrst_psram_clock),
                 controller: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramController::new(
                     memspi2_psram,
                 ),
@@ -291,7 +297,9 @@ impl Root {
             supply_fuses: SupplyFuseRegisters::new(supply_fuses),
             core_voltage: CoreVoltageParts::new(core_voltage),
             cache: L1Cache::new(cache_boot),
+            cache_clock: CacheClock::new(hp_sys_clkrst_cache_clock),
             flash: BootFlashParts {
+                clock: FlashControllerClock::new(hp_sys_clkrst_flash_clock),
                 controller: oer_soc_espressif_esp32s31_ip_spi_mem_c_block::FlashController::new(
                     spi0_flash,
                 ),
@@ -372,6 +380,11 @@ impl Root {
         } = self.partitions;
         let BootPeripherals {
             hp_sys_clkrst_boot_clock,
+            hp_sys_clkrst_flash_clock,
+            // The clocks of the caches and of the PSRAM's controller, which the bootstrap
+            // opened and this program runs through.
+            hp_sys_clkrst_psram_clock: _,
+            hp_sys_clkrst_cache_clock: _,
             lp_aon_clkrst_cpll,
             // The memory PLL's divider: the bootstrap set it up for the memory this program
             // runs from.
@@ -534,6 +547,7 @@ impl Root {
                 },
                 wifi_interrupts: WifiInterruptBanks::new(wifi_interrupts),
                 flash: adoption::FlashParts {
+                    clock: FlashControllerClock::new(hp_sys_clkrst_flash_clock),
                     cache_side: spi0_flash,
                     command_port: spi1_flash,
                 },
@@ -621,6 +635,8 @@ pub struct Bootstrap {
     pub core_voltage: CoreVoltageParts,
     /// The L1 caches, which their driver takes.
     pub cache: L1Cache,
+    /// The caches' clocks.
+    pub cache_clock: CacheClock,
     /// The flash's two controllers, for its driver.
     pub flash: BootFlashParts,
     /// Timer group zero's frequency counter, which measures RC_SLOW.

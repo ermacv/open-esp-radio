@@ -65,168 +65,19 @@ fn a_stage_clears_the_fractional_parts_a_cpu_divider_reports() {
 }
 
 #[test]
-fn the_flash_clock_reads_back_each_field_from_its_own_place() {
+fn the_memory_pll_s_references_are_divided_and_fed_from_it() {
     let mut memory = words(0);
-    let mut clocks = device(&mut memory);
-    let uneven = [
-        FlashClock {
-            system: ClockGate::Enabled,
-            pll: ClockGate::Disabled,
-            core: ClockGate::Disabled,
-            source: U32::constant::<2>(),
-            divider: 3,
-        },
-        FlashClock {
-            system: ClockGate::Disabled,
-            pll: ClockGate::Enabled,
-            core: ClockGate::Disabled,
-            source: U32::constant::<1>(),
-            divider: 0,
-        },
-        FlashClock {
-            system: ClockGate::Disabled,
-            pll: ClockGate::Disabled,
-            core: ClockGate::Enabled,
-            source: U32::constant::<0>(),
-            divider: 9,
-        },
-    ];
-    for clock in uneven {
-        clocks.set_flash_clock(clock);
-        assert_eq!(clocks.flash_clock(), clock);
-    }
-}
-
-#[test]
-fn the_psram_controller_s_resets_move_together_and_its_clocks_open() {
-    let mut memory = words(0);
-    let mut clocks = device(&mut memory);
-    clocks.reset_psram_controller(Reset::Asserted);
-    clocks.open_psram_bus_clock();
-    clocks.select_psram_memory_pll();
-    clocks.open_psram_function_clock();
-    clocks.set_memory_pll_references(ReferenceDividers {
+    device(&mut memory).set_memory_pll_references(ReferenceDividers {
         reference_25m: ReferenceDivider::from_code(19),
         reference_50m: ReferenceDivider::from_code(9),
     });
-    drop(clocks);
     let view = HpSysClkrstBootClock::host(&mut memory).expect("host memory holds it");
-    let psram = view.read_psram_ctrl0();
-    assert_eq!(psram.reg_psram_axi_rst_en(), Reset::Asserted);
-    assert_eq!(psram.reg_psram_apb_rst_en(), Reset::Asserted);
-    assert_eq!(psram.reg_psram_sys_clk_en(), ClockGate::Enabled);
-    assert_eq!(psram.reg_psram_pll_clk_en(), ClockGate::Enabled);
-    assert_eq!(psram.reg_psram_core_clk_en(), ClockGate::Enabled);
-    assert_eq!(psram.reg_psram_clk_src_sel(), PSRAM_MEMORY_PLL_SOURCE);
     assert_eq!(view.read_ref_25m_ctrl0().reg_ref_25m_clk_div_num(), 19);
     assert_eq!(view.read_ref_50m_ctrl0().reg_ref_50m_clk_div_num(), 9);
     assert_eq!(
         view.read_ref_500m_ctrl0().reg_ref_500m_sel(),
         RegRef500mSel::Mpll
     );
-    drop(view);
-    let mut clocks = device(&mut memory);
-    clocks.reset_psram_controller(Reset::Released);
-    drop(clocks);
-    let view = HpSysClkrstBootClock::host(&mut memory).expect("host memory holds it");
-    let psram = view.read_psram_ctrl0();
-    assert_eq!(psram.reg_psram_axi_rst_en(), Reset::Released);
-    assert_eq!(psram.reg_psram_apb_rst_en(), Reset::Released);
-}
-
-#[test]
-fn the_flash_controller_s_resets_move_together_and_keep_its_clock() {
-    let mut memory = words(0);
-    let mut clocks = device(&mut memory);
-    let clock = FlashClock {
-        system: ClockGate::Enabled,
-        pll: ClockGate::Enabled,
-        core: ClockGate::Enabled,
-        source: U32::constant::<1>(),
-        divider: 3,
-    };
-    clocks.set_flash_clock(clock);
-    for reset in [Reset::Asserted, Reset::Released] {
-        clocks.reset_flash_controller(reset);
-        drop(clocks);
-        let view = HpSysClkrstBootClock::host(&mut memory).expect("host memory holds it");
-        let flash = view.read_flash_ctrl0();
-        assert_eq!(flash.reg_flash_axi_rst_en(), reset);
-        assert_eq!(flash.reg_flash_apb_rst_en(), reset);
-        assert_eq!(
-            view.read_psram_ctrl0().reg_psram_axi_rst_en(),
-            Reset::Released
-        );
-        drop(view);
-        clocks = device(&mut memory);
-        assert_eq!(clocks.flash_clock(), clock, "the clock's fields are kept");
-        assert_eq!(
-            clocks.flash_controller_resets(),
-            FlashControllerResets {
-                axi: ResetLine {
-                    state: reset,
-                    held_out: false,
-                },
-                apb: ResetLine {
-                    state: reset,
-                    held_out: false,
-                },
-            }
-        );
-    }
-}
-
-#[test]
-fn each_flash_reset_line_is_read_from_its_own_fields() {
-    // Each line's state and hold-out apart from the other's: one asserted
-    // and held out, the other released and free, and then the reverse.
-    for (axi, apb) in [
-        (
-            ResetLine {
-                state: Reset::Asserted,
-                held_out: true,
-            },
-            ResetLine {
-                state: Reset::Released,
-                held_out: false,
-            },
-        ),
-        (
-            ResetLine {
-                state: Reset::Released,
-                held_out: false,
-            },
-            ResetLine {
-                state: Reset::Asserted,
-                held_out: true,
-            },
-        ),
-        (
-            ResetLine {
-                state: Reset::Asserted,
-                held_out: false,
-            },
-            ResetLine {
-                state: Reset::Released,
-                held_out: true,
-            },
-        ),
-    ] {
-        let mut memory = words(0);
-        let mut view = HpSysClkrstBootClock::host(&mut memory).expect("host memory holds it");
-        view.modify_flash_ctrl0(|w| {
-            w.set_reg_flash_axi_rst_en(axi.state)
-                .set_reg_flash_apb_rst_en(apb.state)
-                .assign_reg_flash_axi_force_norst(axi.held_out)
-                .assign_reg_flash_apb_force_norst(apb.held_out);
-        });
-        drop(view);
-        let clocks = device(&mut memory);
-        assert_eq!(
-            clocks.flash_controller_resets(),
-            FlashControllerResets { axi, apb }
-        );
-    }
 }
 
 #[test]

@@ -1366,7 +1366,22 @@ description = "The blocks the bootstrap brings the chip up with: the CPU clock, 
 [[partitions.parts]]
 name = "HpSysClkrstBootClock"
 instance = "HP_SYS_CLKRST"
-registers = ["SOC_CLK_SEL", "CPU_FREQ_CTRL0", "MEM_FREQ_CTRL0", "SYS_FREQ_CTRL0", "APB_FREQ_CTRL0", "ROOT_CLK_CTRL0", "ANA_PLL_CTRL0", "FLASH_CTRL0", "PSRAM_CTRL0", "REF_500M_CTRL0", "REF_50M_CTRL0", "REF_25M_CTRL0", "CACHE_CTRL0"]
+registers = ["SOC_CLK_SEL", "CPU_FREQ_CTRL0", "MEM_FREQ_CTRL0", "SYS_FREQ_CTRL0", "APB_FREQ_CTRL0", "ROOT_CLK_CTRL0", "ANA_PLL_CTRL0", "REF_500M_CTRL0", "REF_50M_CTRL0", "REF_25M_CTRL0"]
+
+[[partitions.parts]]
+name = "HpSysClkrstFlashClock"
+instance = "HP_SYS_CLKRST"
+registers = ["FLASH_CTRL0"]
+
+[[partitions.parts]]
+name = "HpSysClkrstPsramClock"
+instance = "HP_SYS_CLKRST"
+registers = ["PSRAM_CTRL0"]
+
+[[partitions.parts]]
+name = "HpSysClkrstCacheClock"
+instance = "HP_SYS_CLKRST"
+registers = ["CACHE_CTRL0"]
 
 [[partitions.parts]]
 name = "LpAonClkrstCpll"

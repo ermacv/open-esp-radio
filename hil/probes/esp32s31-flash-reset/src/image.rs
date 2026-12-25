@@ -1,7 +1,6 @@
 //! The image: a staged boot, the boot hart's thread executor with the
 //! console and the HIL agent, and the owner of the flash controllers'
-//! parts at rest and of the clock tree's keeper, which the adoption hands
-//! the runtime. Each request runs on the boot hart.
+//! parts at rest, which the adoption hands the runtime. Each request runs on the boot hart.
 
 use core::{convert::Infallible, pin::pin};
 use oer_hil_services_flash_reset::{
@@ -22,7 +21,6 @@ use oer_soc_espressif_esp32s31_drivers_flash::WINDOW;
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::EntryIndex;
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
 
@@ -74,7 +72,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         writer: WRITER.take(writer),
         owner: Owner {
             flash: Controllers::AtRest(chip.flash),
-            clocks: chip.clocks,
             cache: chip.cache,
             record: crate::shut::kept().ok_or(name!("record"; 32))?,
         },
@@ -110,11 +107,9 @@ struct Observing;
 
 impl service::Observer for Observing {}
 
-/// The flash controllers and the clock tree's keeper, lent to each
-/// request in turn.
+/// The flash controllers, lent to each request in turn.
 struct Owner {
     flash: Controllers,
-    clocks: BootClocks,
     cache: L1Cache,
     /// What the shut reads write as they go.
     record: crate::shut::Kept,
@@ -134,7 +129,7 @@ enum Controllers {
 impl service::Commander for Owner {
     async fn read_words(&mut self, _: service::ReadWords) -> WordsRead {
         match &self.flash {
-            Controllers::AtRest(flash) => WordsRead::Read(crate::words::read(flash, &self.clocks)),
+            Controllers::AtRest(flash) => WordsRead::Read(crate::words::read(flash)),
             Controllers::Blocks(_) | Controllers::Driven => WordsRead::Driven,
         }
     }
@@ -153,14 +148,14 @@ impl service::Commander for Owner {
     }
 
     async fn pulse(&mut self, _: service::Pulse) -> Pulsed {
-        let Controllers::AtRest(flash) = &self.flash else {
+        let Controllers::AtRest(flash) = &mut self.flash else {
             return Pulsed::Driven;
         };
-        let before = crate::words::read(flash, &self.clocks);
+        let before = crate::words::read(flash);
         if before.resets.axi.held_out || before.resets.apb.held_out {
             return Pulsed::HeldOut(before.resets);
         }
-        let (words, cycles) = crate::words::pulse(flash, &mut self.clocks);
+        let (words, cycles) = crate::words::pulse(flash);
         Pulsed::Done {
             words,
             cycles: cycles.count(),
@@ -174,7 +169,7 @@ impl service::Commander for Owner {
         else {
             return Taken::Driven;
         };
-        match crate::words::take(parts, &mut self.clocks, &mut self.cache) {
+        match crate::words::take(parts, &mut self.cache) {
             Some((first, second, cycles)) => Taken::Done {
                 first,
                 second,

@@ -22,7 +22,9 @@ use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_cache_block::{CORE_0, L1Cache, Suspended};
 use oer_soc_espressif_esp32s31_ip_cache_model::{Caches, Completion as CommandEnd, Core, Fetch};
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, ClockGate, FlashClock, Reset};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
+    ClockGate, FlashClock, FlashControllerClock, Reset,
+};
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{
     ENTRIES, EntryIndex, FlashController, PAGE_BITS, Page,
 };
@@ -32,7 +34,7 @@ use oer_soc_espressif_esp32s31_ip_spi1_mem_c_model::{
 };
 use oer_soc_espressif_esp32s31_pac::{
     cache::{CacheBoot, dictionaries::IbusAccess, l1_icache_ctrl},
-    hp_sys_clkrst::{HpSysClkrstBootClock, flash_ctrl0},
+    hp_sys_clkrst::{HpSysClkrstFlashClock, flash_ctrl0},
     instances,
     spi_mem_c::{
         Spi0Flash, mmu_item_content, spi_mem_cache_fctrl, spi_mem_clock, spi_mem_ctrl,
@@ -99,8 +101,9 @@ fn spi0_reset() -> Vec<Option<u32>> {
 fn asserted(word: u32) -> bool {
     let mut words = vec![0_u32; instances::hp_sys_clkrst::SIZE / 4];
     words[flash_ctrl0::OFFSET / 4] = word;
-    let resets = BootClocks::new(HpSysClkrstBootClock::host(&mut words).expect("host memory"))
-        .flash_controller_resets();
+    let resets =
+        FlashControllerClock::new(HpSysClkrstFlashClock::host(&mut words).expect("host memory"))
+            .resets();
     resets.axi.state == Reset::Asserted && resets.apb.state == Reset::Asserted
 }
 
@@ -407,7 +410,7 @@ impl Board {
         ] {
             board.write(board.spi1, offset, word);
         }
-        board.keeper().set_flash_clock(clock);
+        board.clock().set(clock);
         board
     }
 
@@ -438,17 +441,18 @@ impl Board {
         Spi0Flash::new(Block::hooked(&self.log, self.spi0).expect("the words"))
     }
 
-    fn flash(&self) -> Flash<Placed<'_>, Placed<'_>> {
+    fn flash(&self) -> Flash<Placed<'_>, Placed<'_>, Placed<'_>> {
         Flash::new(
             FlashController::new(self.spi0_view()),
             FlashCommandPort::new(Spi1Flash::new(
                 Block::hooked(&self.log, self.spi1).expect("the words"),
             )),
+            self.clock(),
         )
     }
 
-    fn keeper(&self) -> BootClocks<Placed<'_>> {
-        BootClocks::new(HpSysClkrstBootClock::new(
+    fn clock(&self) -> FlashControllerClock<Placed<'_>> {
+        FlashControllerClock::new(HpSysClkrstFlashClock::new(
             Block::hooked(&self.log, self.keeper).expect("the words"),
         ))
     }
@@ -556,8 +560,7 @@ impl Board {
     fn drive<T>(
         &self,
         operation: impl FnOnce(
-            &mut Flash<Placed<'_>, Placed<'_>>,
-            &mut BootClocks<Placed<'_>>,
+            &mut Flash<Placed<'_>, Placed<'_>, Placed<'_>>,
             &BootDeadline<'_, ReadTime<'_>>,
         ) -> T,
     ) -> T {
@@ -566,7 +569,7 @@ impl Board {
             BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget());
         let stand = self.log.answers();
         stand.driven.set(true);
-        let result = operation(&mut self.flash(), &mut self.keeper(), &deadline);
+        let result = operation(&mut self.flash(), &deadline);
         stand.driven.set(false);
         result
     }
@@ -574,7 +577,7 @@ impl Board {
     /// The take as the bootstrap composes it: fetch suspended for a
     /// difference alone.
     fn take(&self) -> Result<FlashStart, WaitFailure> {
-        self.drive(|flash, keeper, deadline| match flash.compare(keeper) {
+        self.drive(|flash, deadline| match flash.compare() {
             Found::AsWanted(start) => Ok(start),
             Found::Differs(difference) => {
                 let mut cache = self.cache();
@@ -638,7 +641,7 @@ fn a_take_after_the_vendor_s_loader_keeps_the_controllers_and_writes_the_keeper_
         })
     );
     assert_eq!(board.writes(from), [INTERFACE, CLOCK, INTERFACE]);
-    assert_eq!(board.keeper().flash_clock(), START_CLOCK);
+    assert_eq!(board.clock().read(), START_CLOCK);
     assert_eq!(board.log.answers().pulses.get(), 0, "no reset");
     assert_eq!((board.shuts(from), board.fetch()), (1, Fetch::Open));
     board.assert_set_up();
@@ -750,7 +753,7 @@ fn a_take_that_finds_the_controllers_and_the_clock_otherwise_brings_them_to_rest
     the_reset_waits_for_the_controller_at_rest_and_the_open_is_last(&board, from);
     assert_eq!((board.shuts(from), board.fetch()), (1, Fetch::Open));
     board.assert_set_up();
-    assert_eq!(board.keeper().flash_clock(), START_CLOCK);
+    assert_eq!(board.clock().read(), START_CLOCK);
 }
 
 /// In the journal from `from` on: the interface closed, then the idle flag
@@ -829,7 +832,7 @@ fn a_controller_that_never_comes_to_rest_is_not_reset_and_its_interface_is_open_
     );
     assert_eq!(board.log.answers().pulses.get(), 0, "no reset");
     assert_eq!(board.word(board.spi0, spi_mem_ctrl2::OFFSET), found);
-    assert_eq!(board.keeper().flash_clock(), LOADER_CLOCK);
+    assert_eq!(board.clock().read(), LOADER_CLOCK);
     assert_eq!((board.shuts(from), board.fetch()), (1, Fetch::Open));
     // Once its transfers end, the same take sets it up.
     board
@@ -847,7 +850,7 @@ fn a_controller_that_never_comes_to_rest_is_not_reset_and_its_interface_is_open_
 fn read_words(board: &Board, address: u32, words: usize) -> Result<Vec<u32>, BootFailure> {
     let mut destination = vec![0; words];
     board
-        .drive(|flash, _, deadline| {
+        .drive(|flash, deadline| {
             read(
                 &mut flash.port,
                 FLASH,
@@ -954,11 +957,10 @@ fn mapped(cache_good: u16) -> Box<[TuningPage; PAGES]> {
 /// A sweep on `board` over the pages as the cache reads them.
 fn sweep_on(board: &Board, mapped: &[TuningPage; PAGES]) -> Result<FlashTiming, BootFailure> {
     board.log.answers().applied.set(0);
-    board.drive(|flash, keeper, deadline| {
+    board.drive(|flash, deadline| {
         let mut cache = board.cache();
         flash.tune(
             &suspend(&mut cache),
-            keeper,
             TuningRegion {
                 flash_address: REGION_ADDRESS,
                 mapped,
@@ -1023,7 +1025,7 @@ fn swept(timings: usize) -> Vec<(Region, usize)> {
 
 /// The sweep's flash clock, by the driver's cited source.
 fn assert_tuning_clock(board: &Board) {
-    let clock = board.keeper().flash_clock();
+    let clock = board.clock().read();
     assert_eq!((clock.source.get(), clock.divider), (1, 3), "120 MHz");
 }
 
@@ -1125,7 +1127,7 @@ fn assert_rolled_back(board: &Board, from: usize) {
     let way_back = set_up_and_clock();
     assert!(writes.ends_with(&way_back), "{writes:?}");
     assert_eq!(board.log.answers().pulses.get(), 1, "one pulse");
-    assert_eq!(board.keeper().flash_clock(), START_CLOCK);
+    assert_eq!(board.clock().read(), START_CLOCK);
     assert_eq!(board.fetch(), Fetch::Open, "fetch runs again");
     board.assert_set_up();
     assert_eq!(board.take(), Ok(KEPT), "a take after it finds its set-up");
@@ -1198,7 +1200,7 @@ fn a_sweep_whose_controllers_stop_coming_to_rest_opens_the_interface_and_fails_b
         assert_eq!(board.log.answers().pulses.get(), 0, "no reset");
         assert_eq!(board.fetch(), Fetch::Open, "fetch runs again");
         match applied {
-            None => assert_eq!(board.keeper().flash_clock(), START_CLOCK),
+            None => assert_eq!(board.clock().read(), START_CLOCK),
             Some(_) => assert_tuning_clock(&board),
         }
     }

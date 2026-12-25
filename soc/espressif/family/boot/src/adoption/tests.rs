@@ -59,12 +59,16 @@ fn the_adoption_gives_the_integer_rate_and_fails_an_unsupported_cpu_clock() {
 }
 
 #[test]
-fn the_cpu_clock_s_owner_is_sampled_in_place_and_rests_in_the_output() {
+fn the_cpu_clock_is_sampled_once_and_its_rate_alone_is_handed_on() {
     let log = Log::new();
-    let owners = log.owners();
-    let clock = owners.cpu_clock.id;
-    let ready = initialize(owners, arm).ok();
-    assert_eq!(ready.map(|ready| ready.cpu_clock.id), Some(clock));
+    let ready = initialize(log.owners(), arm).ok();
+    let adopted = match log.cpu {
+        CpuRate::Integer(rate) => Some(rate),
+        CpuRate::Unsupported(_) => None,
+    };
+    assert_eq!(ready.map(|ready| ready.cpu), adopted);
+    let sampled = log.operations().into_iter().filter(|op| *op == Op::Cpu);
+    assert_eq!(sampled.count(), 1);
 }
 
 /// Without a rate no hold is right: the refusal comes with the words of a reset installed,

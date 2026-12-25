@@ -87,9 +87,10 @@ pub struct RuntimeResources {
 }
 
 /// The flash's two controllers' partitions, at rest: the cache's side
-/// (`SPI0`) and the command port (`SPI1`). The runtime writes neither; a
-/// probe reads them.
+/// (`SPI0`) and the command port (`SPI1`), with the word of their clock and
+/// reset. The runtime writes none of them; a probe reads them and pulses the reset.
 pub struct FlashParts {
+    pub clock: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::FlashControllerClock,
     pub cache_side: oer_soc_espressif_esp32s31_pac::spi_mem_c::Spi0Flash,
     pub command_port: oer_soc_espressif_esp32s31_pac::spi1_mem_c::Spi1Flash,
 }
@@ -174,11 +175,7 @@ pub struct Hardware {
     /// The settle counter at the adopted CPU rate: a copy for each driver
     /// that settles.
     pub cycles: crate::system::cycles::CycleCounter,
-    /// The clock tree's keeper (`HP_SYS_CLKRST`'s boot clock words), at rest
-    /// after the adoption's sample: the composition lends it to the one
-    /// that needs its operation (the flash controller's reset).
-    pub clocks: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks,
-    /// The flash's controllers' partitions, at rest.
+    /// The flash's controllers' partitions, at rest, with the word of their clock.
     pub flash: FlashParts,
     /// The L1 caches' suspension and sync engine, at rest. The
     /// runtime calls neither; a probe reads the flash under it.
@@ -216,7 +213,6 @@ impl Port for RuntimePort {
         cores: Cores,
         watchdogs: Watchdogs,
         cpu: oer_portable_values_counter::Hertz,
-        cpu_clock: crate::system::boot::RuntimeCpuClock,
     ) -> PlatformParts {
         let RuntimeResources {
             rights,
@@ -273,7 +269,6 @@ impl Port for RuntimePort {
                 cycles: crate::system::cycles::CycleCounter::new(
                     oer_portable_time_values::CounterRate::new(cpu),
                 ),
-                clocks: cpu_clock.into_keeper(),
                 flash,
                 cache,
             },

@@ -11,8 +11,8 @@ the service `oer-hil-services-flash-reset`.
 The image is a staged boot with the boot hart's thread-mode executor, the
 RTC watchdog's feed and the HIL console (`console = "hil"`). It takes from
 the runtime's adoption the flash controllers' partitions at rest
-(`Hardware::flash`: SPI0, the cache's side; SPI1, the command port) and the
-clock tree's keeper (`Hardware::clocks`) and the cache's owner
+(`Hardware::flash`: SPI0, the cache's side; SPI1, the command port; the word of their
+clock and reset) and the cache's owner
 (`Hardware::cache`), and answers nine requests:
 
 | Endpoint | Answer |
@@ -22,7 +22,7 @@ clock tree's keeper (`Hardware::clocks`) and the cache's owner
 | `flash-reset/pulse` | the pair asserted, then released, and the words read, all with the hart's interrupts masked; the masked stretch's cycles. Not pulsed if a reset is held out |
 | `flash-reset/read-mmu` | 64 of the flash MMU's 1024 entries (`MMU_ITEM_CONTENT`) |
 | `flash-reset/read-flash` | one word through the flash's window, at an offset of the page an entry maps |
-| `flash-reset/take` | the flash driver's take (`Flash::take` of `oer-soc-espressif-esp32s31-drivers-flash`), then the same take once more, with the hart's interrupts masked: what each found of the controllers' words and of the keeper's flash clock; the masked stretch's cycles |
+| `flash-reset/take` | the flash driver's take (`Flash::take` of `oer-soc-espressif-esp32s31-drivers-flash`), then the same take once more, with the hart's interrupts masked: what each found of the controllers' words and of the flash clock; the masked stretch's cycles |
 | `flash-reset/read-shut` | one flash page's 64 words read by the command port and by loads through the MMU's first free entry, once with core 0's instruction fetch suspended; how it ended. The words go to the record |
 | `flash-reset/read-shut-record` | the record of the last such request, of this boot or an earlier one: the step reached, the instruction bus read back while shut and after its opening, the words that equal the command port's, the first that does not, the cycles |
 | `flash-reset/read-page` | the recorded words of one of its reads |
@@ -44,7 +44,7 @@ the product's code, unchanged: the driver compares, and where it finds a
 difference the probe suspends core 0's fetch with the caches' driver, the
 take running from SRAM with the interrupts masked, and the flash's driver
 closes the cache's interface, waits under the bootstrap's own bound for
-the controller at rest, resets, writes both set-ups and the keeper's
+the controller at rest, resets, writes both set-ups and the flash's
 clock, and opens the interface. The waits' clock is the hart's cycles, and
 a take whose wait ran out answers `Failed`.
 
