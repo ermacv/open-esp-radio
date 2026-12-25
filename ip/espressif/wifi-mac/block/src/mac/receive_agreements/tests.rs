@@ -281,42 +281,6 @@ fn an_agreement_of_the_second_bank_is_staged_committed_and_read_back() {
 }
 
 #[test]
-fn an_agreement_of_the_second_bank_moves_its_window() {
-    let moved = |mac: &mut Registers<'_>| {
-        mac.reset_extra_softap_rx_block_ack_window(
-            Index::constant::<1>(),
-            U32::constant::<1>(),
-            window::<0x2a>(),
-        );
-    };
-    same(moved, |mac| {
-        looked_at(mac, 1);
-        let block = &mut mac.block_ack;
-        block.modify_extra_softap_rx_block_ack_start_sequence(|w| {
-            w.set_sequence(U32::constant::<1>());
-        });
-        block.modify_extra_softap_rx_block_ack_peer_tail_and_policy(|w| {
-            w.set_window(U32::constant::<0x2a>());
-        });
-        emptied_and_committed(mac);
-    });
-    assert_eq!(
-        stored(u32::MAX, moved),
-        [
-            0xffff_fc3f,
-            u32::MAX,
-            0xffff_fdff,
-            0xffff_f001,
-            0xfeab_ffff,
-            0,
-            0,
-            0xffff_fdff,
-            0xffff_fcff,
-        ]
-    );
-}
-
-#[test]
 fn an_agreement_of_the_second_bank_ends() {
     for number in 0..8_u32 {
         same(

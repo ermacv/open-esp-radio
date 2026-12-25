@@ -480,17 +480,6 @@ impl<M: MacPlacement> WifiMacHal<'_, M> {
             .delete_extra_softap_rx_block_ack_entry(index);
     }
 
-    pub fn reset_extra_softap_rx_block_ack_window(
-        &mut self,
-        index: MacRxAgreementIndex,
-        starting_sequence: U32<{ rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH }>,
-        window: MacRxAgreementWindow,
-    ) {
-        self.pac_mut()
-            .mac
-            .reset_extra_softap_rx_block_ack_window(index, starting_sequence, window);
-    }
-
     /// Whether the buffer status report and an answer to a Trigger count one
     /// traffic identifier's frames.
     pub fn set_he_trigger_based_tid(&mut self, tid: MacHeTid, state: TriggerBasedTid) {
