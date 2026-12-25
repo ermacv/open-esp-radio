@@ -7,8 +7,8 @@
 //! return. In a round the engine reads each staged unit in place and routes
 //! it, first to the interface it is for, by its header (`OwnAddresses::whose`):
 //! nobody's goes back, counted ([`RxRefusal::Foreign`]). Then
-//! a management frame and EAPOL to the interface's controller, read by
-//! reference inside the round ([`Told::frame`]); a data frame of a linked
+//! a management frame and EAPOL to the interface's controller, lent
+//! with a ticket ([`Told::heard`]); a data frame of a linked
 //! peer to the network; anything else back to the ring at the round's
 //! close. The ring is read in every round: a management frame, EAPOL and a
 //! BlockAckReq pass at once, whatever waits for the network.
@@ -85,7 +85,8 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use super::part::{LastPlace, Parts};
 use super::senders::{Checks, Hears, KeyName, RxPeer, Sender, Senders};
-use super::{Agreements, Carrying, EnginePort, FrameOf, Peer, Rest, Told};
+use super::{Agreements, Carrying, EnginePort, FrameOf, NamedBss, Peer, Readers, Rest, Told};
+use crate::heard::{Class, Heard, Units};
 use crate::lent::{LentData, Msdus, Span};
 use crate::names::PeerOf;
 use crate::plane::AsksAgain;
@@ -105,7 +106,7 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{
 };
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::qos::Tid;
-use pressure::{Decision, Kind, Link, Need, Place, Places, Pressure, Slotted};
+use pressure::{Decision, Kind, Link, Need, Place, Places, Pressure, Slotted, Stands};
 
 /// What the network takes of received frames now: units it borrows in
 /// place, and frames it copies into its own storage. A value the engine
@@ -328,7 +329,7 @@ where
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
     ) where
         P: DataPlanePort<'id, Caps = K>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
     {
         let owed = self
             .agreements
@@ -426,11 +427,15 @@ impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C, const PEERS: usize>
         }
     }
 
-    /// The port's places, `outside` of them taken outside the pressure rule.
-    const fn places<const STAGING: usize>(outside: Length<STAGING>) -> Places {
+    /// The port's places, `outside` of them taken outside the pressure rule. Those that a
+    /// controller's units may still take are nobody else's.
+    fn places<const STAGING: usize>(&self, outside: Length<STAGING>) -> Places
+    where
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
+    {
         Places {
             outside: Length::clamped(outside.get()),
-            staging: P::STAGING,
+            staging: P::STAGING.saturating_sub(self.told.units().home()),
         }
     }
 
@@ -475,12 +480,12 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     /// Nothing waits, the tables made in `room`.
     pub(super) fn new(
         room: &'r mut ReceiveRoom<'r, 'id, H, STAGING>,
-        late: Duration,
+        (late, first): (Duration, Duration),
         fragments: Fragments<'r>,
     ) -> Self {
         let ReceiveRoom { waiting } = room;
         let mut pressure = Occupied::fill(waiting, const { Pressure::new(Duration::ZERO) });
-        pressure.waits_for(late);
+        pressure.waits_for(late, first);
         Self {
             delivery: Delivery {
                 pressure,
@@ -592,12 +597,31 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     where
         P: EnginePort<'id, PEERS, BYTES, FRAMES, Held = H>,
         N: Receives<P::Lent, PEERS>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
     {
         network.round_begins();
         let mut section = Section::open(port, network, told, now);
         self.delivery.pressure.reclaimed(section.round.reclaimed());
+        // A client's first data goes in its turn once its link carries.
+        while let Some(unit) = self.delivery.pressure.first_data(
+            |unit| {
+                let view = section.round.unit(unit);
+                let sender = view
+                    .head
+                    .header()
+                    .and_then(|header| parts.sender(header.receiver, header.transmitter));
+                match sender {
+                    Some((_, Carrying::Carrying)) => Stands::Goes,
+                    Some((_, Carrying::Held)) => Stands::Waits,
+                    None => Stands::Ends,
+                }
+            },
+            now,
+        ) {
+            section.round.release(unit);
+            self.delivery.refusals.count(RxRefusal::LinkHeld);
+        }
         // What waits goes first, each interface's from its head, as the core decides with
         // what the round reads of each: until the head still waits.
         for line in LINES {
@@ -680,12 +704,12 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>,
         others: Length<STAGING>,
-        handle: UnitHandle<'id, H>,
+        (handle, readers): (UnitHandle<'id, H>, Readers),
     ) -> LastPlace
     where
         P: DataPlanePort<'id, Caps = K, Held = H>,
         N: Receives<P::Lent, PEERS>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         I: InterfaceRole,
         K: Ieee80211Capabilities,
     {
@@ -706,13 +730,15 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         };
         match route(&view, stay, &mut senders, now) {
             Route::Back => {}
-            Route::Controller(peer) => {
-                let of = peer.map_or(FrameOf::Stranger(I::ROLE), |peer: PeerOf<I, COUNT>| {
+            Route::Controller(peer, class) => {
+                let of = peer.map_or(FrameOf::Stranger(readers), |peer: PeerOf<I, COUNT>| {
                     FrameOf::Peer(peer.peer::<PEERS>())
                 });
-                section.told.frame(of, &view);
+                self.delivery.up(section, (of, class), I::ROLE, handle);
+                return LastPlace::Free;
             }
             Route::Refuse(reason) => self.delivery.refusals.count(reason),
+            Route::Unheard(class) => section.told.units_mut().dropped(class),
             Route::Agreements(from, action) => offer(section, agreements, &from, action),
             Route::Fragment(mut sender) => {
                 // Read here and copied: the unit goes back at the round's close.
@@ -755,7 +781,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
                         self.next_in_order(section, &mut senders, handle, outside);
                     }
                     RxDisposition::Retained => {
-                        let places = Section::<P, N, C, PEERS>::places(outside);
+                        let places = section.places(outside);
                         return match self.delivery.pressure.place(places) {
                             Place::Held => LastPlace::Free,
                             Place::Last => LastPlace::Taken,
@@ -826,7 +852,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         &mut self,
         port: &mut P,
         agreements: &mut Agreements<'r, 'id, I, K, H, COUNT, BANKS, STAGING, WINDOW>,
-        (peer, reason): (PeerOf<I, COUNT>, RxRefusal),
+        (peer, named, reason): (PeerOf<I, COUNT>, u8, RxRefusal),
         now: Instant,
     ) where
         P: DataPlanePort<'id, Caps = K, Held = H>,
@@ -840,6 +866,12 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         // ended agreements' alone.
         while let Some(handle) = agreements.pop_ready() {
             round.release(handle);
+            self.delivery.refusals.count(reason);
+        }
+        while I::ROLE == VifRole::AccessPoint
+            && let Some(unit) = self.delivery.pressure.first_data_of(named)
+        {
+            round.release(unit);
             self.delivery.refusals.count(reason);
         }
         let _: PortRest = round.close();
@@ -869,7 +901,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     ) where
         P: DataPlanePort<'id, Caps = K, Held = H>,
         N: Receives<P::Lent, PEERS>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         I: InterfaceRole,
         K: Ieee80211Capabilities,
     {
@@ -900,7 +932,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     ) where
         P: DataPlanePort<'id, Held = H>,
         N: Receives<P::Lent, PEERS>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         I: InterfaceRole,
         K: Ieee80211Capabilities,
     {
@@ -930,7 +962,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     ) where
         P: DataPlanePort<'id, Held = H>,
         N: Receives<P::Lent, PEERS>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         I: InterfaceRole,
         K: Ieee80211Capabilities,
     {
@@ -967,14 +999,21 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         }
         let view = section.round.unit(&handle);
         if eapol(&view) {
+            sender.eapol_came(section.now);
             let of = FrameOf::Peer(sender.from.peer.peer::<PEERS>());
-            section.told.frame(of, &view);
-            section.round.release(handle);
+            let class = match sender.from.protection {
+                LinkProtection::Ccmp => Class::Proven,
+                LinkProtection::Open => Class::Open,
+            };
+            self.delivery.up(section, (of, class), I::ROLE, handle);
             return;
         }
         let from = (sender.from.peer.peer::<PEERS>(), sender.from.carrying);
-        let link = link(&*section.network, Some(from));
-        let places = Section::<P, N, C, PEERS>::places(outside);
+        let link = match sender.from.first_data_since {
+            Some(since) => Link::First(sender.from.peer.peer::<PEERS>().to_u8(), since),
+            None => link(&*section.network, Some(from)),
+        };
+        let places = section.places(outside);
         let own = Some(sender.from.own);
         match handle {
             UnitHandle::Lendable(unit) => {
@@ -1004,6 +1043,41 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
 }
 
 impl<'r, 'id: 'r, H, const STAGING: usize> Delivery<'r, 'id, H, STAGING> {
+    /// Lend a frame to the controller, when it has a ticket: else it is dropped, and counted. One
+    /// that the port cannot lend, since it put it together of several buffers, is no frame that a
+    /// controller waits for.
+    fn up<P, N, C, const PEERS: usize>(
+        &mut self,
+        section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
+        (of, class): (FrameOf<PEERS>, Class),
+        role: VifRole,
+        handle: UnitHandle<'id, H>,
+    ) where
+        P: DataPlanePort<'id, Held = H>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
+    {
+        let Section { round, told, .. } = section;
+        let unit = match handle {
+            UnitHandle::Lendable(unit) => unit,
+            UnitHandle::Joined(unit) => {
+                told.units_mut().dropped(class);
+                round.release(unit);
+                return;
+            }
+        };
+        let Received { head, meta, .. } = round.unit(&unit);
+        // It has left the place's table when it is read: the header and the evidence go with it.
+        let what = (*head, *meta);
+        let from = head.header().map(|header| header.transmitter);
+        let ticket = from.and_then(|from| told.units_mut().take(class, from, role));
+        let Some(ticket) = ticket else {
+            round.release(unit);
+            return;
+        };
+        self.pressure.lends();
+        told.heard(Heard::new((of, class), what, round.lend(unit), ticket));
+    }
+
     /// Carry out what the core decided.
     fn carry<P, N, C, const PEERS: usize>(
         &mut self,
@@ -1091,8 +1165,8 @@ enum Route<'s, 'r, 'id, I, const COUNT: usize, const GROUPS: usize> {
     /// Back to the ring at the round's close: a control frame nobody reads, a
     /// frame of no link of ours, a Null.
     Back,
-    /// Read by the controller inside the round, then back.
-    Controller(Option<PeerOf<I, COUNT>>),
+    /// Lent to the controller, when it has a ticket for one of the class.
+    Controller(Option<PeerOf<I, COUNT>>, Class),
     /// Taken for the network, or EAPOL for the controller: it takes its
     /// number in the window of the agreement that orders it first, and goes
     /// on when the reorder releases it (at once without an agreement).
@@ -1105,6 +1179,8 @@ enum Route<'s, 'r, 'id, I, const COUNT: usize, const GROUPS: usize> {
     /// A Block Ack Action of a receive agreement that a linked peer sent: the agreements take
     /// it.
     Agreements(RxPeer<I, COUNT>, BlockAckAction),
+    /// A frame for the controller that is none of a peer's: dropped, counted by its class.
+    Unheard(Class),
     /// Refused, counted, back.
     Refuse(RxRefusal),
 }
@@ -1149,7 +1225,7 @@ fn offer<
     action: BlockAckAction,
 ) where
     P: DataPlanePort<'id, Caps = K>,
-    C: Told<'id>,
+    C: Told<'id, P::Lent, P::Meta, PEERS>,
     I: InterfaceRole,
     K: Ieee80211Capabilities,
 {
@@ -1243,9 +1319,10 @@ where
             Route::Window(lane, sequence)
         });
     };
+    let bss = senders.at.bss;
     let sender = senders.of(header.receiver, header.transmitter);
     if header.control.is_management_frame() {
-        return management(view, header, now, sender);
+        return management(view, header, now, bss, sender);
     }
     let Some(mut sender) = sender.filter(|_| header.control.is_data()) else {
         return Route::Back;
@@ -1265,13 +1342,19 @@ where
     if !protected && from.protection == LinkProtection::Ccmp {
         // Anybody can have sent it: EAPOL is the controller's to judge, and
         // reaches it beside the window and the filter, which it would move.
-        return if eapol {
-            Route::Controller(Some(from.peer))
-        } else {
-            Route::Refuse(RxRefusal::Unverified)
+        return match (eapol, I::ROLE, from.carrying) {
+            (false, ..) => Route::Refuse(RxRefusal::Unverified),
+            // Of a client whose data goes under its key none comes in the open.
+            (true, VifRole::AccessPoint, Carrying::Carrying) => Route::Unheard(Class::Open),
+            // A Message 3 again, of the first handshake, comes so to a station that has its key.
+            (true, VifRole::Station, _) | (true, _, Carrying::Held) => {
+                sender.eapol_came(now);
+                Route::Controller(Some(from.peer), Class::Handshake)
+            }
         };
     }
-    if from.carrying == Carrying::Held && !eapol {
+    let keeps = from.first_data_since.is_some() && !fragment(header);
+    if from.carrying == Carrying::Held && !eapol && !keeps {
         return Route::Refuse(RxRefusal::LinkHeld);
     }
     if returned(header, from.own) {
@@ -1293,13 +1376,18 @@ fn management<'s, 'r, 'id, M: RxMetadata, I, const COUNT: usize, const GROUPS: u
     view: &Received<'_, M>,
     header: &RxHeader,
     now: Instant,
+    bss: NamedBss,
     sender: Option<Sender<'s, 'r, 'id, I, COUNT, GROUPS>>,
 ) -> Route<'s, 'r, 'id, I, COUNT, GROUPS>
 where
     I: InterfaceRole,
 {
+    let beacon = header.control.management_subtype()
+        == oer_protocols_ieee80211_wire::frame::ManagementSubtype::Beacon;
+    let open = if beacon { Class::Beacon } else { Class::Open };
     let Some(mut sender) = sender else {
-        return Route::Controller(None);
+        let joins = bss.is_of(header.transmitter);
+        return Route::Controller(None, if joins { open } else { Class::Stranger });
     };
     let from = sender.from;
     let genuine = match numbered(view, header) {
@@ -1332,7 +1420,12 @@ where
     {
         return Route::Agreements(from, action);
     }
-    Route::Controller(Some(from.peer))
+    let class = if header.control.protected() {
+        Class::Proven
+    } else {
+        open
+    };
+    Route::Controller(Some(from.peer), class)
 }
 
 /// Whether a frame is a part of its MSDU: more follow, or it is not the

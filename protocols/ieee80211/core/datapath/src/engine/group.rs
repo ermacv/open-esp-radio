@@ -28,7 +28,7 @@ use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, ChainKey, GroupPlace, GroupSlot, KeyStays, KeyWritten, LinkCommands, NewGroup,
-    NotLaid, OpenGate, PortBase, PortRate, Protection, RetryPlan, RetryStage, Stopped,
+    NotLaid, OpenGate, PortBase, PortRate, Protection, ReceivePort, RetryPlan, RetryStage, Stopped,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
@@ -559,13 +559,13 @@ pub struct EmptyGroupTxKey<'a, 'id, P: PortBase<'id>, const PEERS: usize> {
     group: Peer<PEERS>,
 }
 
-impl<'id, P: PortBase<'id> + LinkCommands<'id>, const PEERS: usize>
+impl<'id, P: LinkCommands<'id> + ReceivePort<'id>, const PEERS: usize>
     EmptyGroupTxKey<'_, 'id, P, PEERS>
 {
     /// Install `key` at once: its packet numbers begin anew, `step` apart. The group's data goes
     /// from now on, what was laid under the last key too, whose age counts from here; the round
     /// that sends it is owed.
-    pub fn install<N, R, E, C: Told<'id>, D>(
+    pub fn install<N, R, E, C: Told<'id, P::Lent, P::Meta, PEERS>, D>(
         self,
         (key_id, key): (GroupKeyId, &Ccmp128Key),
         step: CcmpPacketNumberStep,

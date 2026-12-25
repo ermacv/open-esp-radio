@@ -50,7 +50,7 @@ const CLIENTS: usize = oer_hil_services_wifi_port::CLIENTS;
 /// The buffers that are out at once.
 pub(crate) const LENT: usize = 4;
 /// The receive window of an agreement: it leaves staging places free.
-const WINDOW: usize = 16;
+pub(crate) const WINDOW: usize = 16;
 /// The longest payload behind an Ethernet header.
 pub(crate) const MSDU: usize = MPDU - DataHeaderTemplate::MAX_PREFIX_LEN;
 /// The buffers that a section grants at the most.
@@ -60,6 +60,7 @@ const BUDGET: u8 = 2;
 /// room at every round.
 const RECEIVE: ReceivePolicy = ReceivePolicy {
     late: Duration::from_millis(20),
+    first: Duration::from_millis(60),
     gap: Duration::from_millis(50),
     reassembly: Duration::from_millis(500),
 };

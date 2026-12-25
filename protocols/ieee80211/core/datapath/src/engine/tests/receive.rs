@@ -244,7 +244,7 @@ fn a_frame_whose_header_does_not_decode_reaches_no_one() {
 /// A management frame and EAPOL go to the controller, read in place inside
 /// the round, and back to the ring at its close.
 #[test]
-fn management_and_eapol_are_read_by_the_controller_inside_the_round() {
+fn management_and_eapol_are_lent_to_the_controller() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
@@ -261,7 +261,9 @@ fn management_and_eapol_are_read_by_the_controller_inside_the_round() {
             data(2, oer_protocols_ieee802_wire::EtherType::EAPOL.value(), 7)
         );
         assert!(around.net.received.is_empty());
-        assert_eq!(around.port.places_held(), 0, "both went back");
+        assert_eq!(around.port.places_held(), 2, "it has both");
+        let _ = engine.returned(&mut around.turn());
+        assert_eq!(around.port.places_held(), 0, "both came home");
     });
 }
 
@@ -279,6 +281,7 @@ fn every_management_frame_is_read_in_its_round_and_none_waits() {
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.told.frames.len(), 6);
         assert_eq!(around.port.ring_len(), 0);
+        let _ = engine.returned(&mut around.turn());
         assert_eq!(around.port.places_held(), 0);
     });
 }
@@ -299,7 +302,7 @@ fn every_staged_unit_is_routed_once() {
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.net.received, [Got::Lent(Index::constant::<0>())]);
         assert_eq!(around.told.frames, [(Some(0), beacon(3))]);
-        assert_eq!(around.port.places_held(), 1, "the lent one");
+        assert_eq!(around.port.places_held(), 2, "those that are lent");
         assert_eq!(around.port.counts().services, 1, "the ring serviced once");
         assert_eq!(refusals(&mut *engine), RxRefusals::default());
     });
@@ -382,6 +385,7 @@ fn a_newcomer_at_the_last_free_place_is_refused_and_the_place_stays_free() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        around.told.unread();
         around.net.lend_limit = 1;
         around.net.copy_room = 0;
         // Eight places: 1 lent, 2 to 7 wait, 8 would take the last.
@@ -399,6 +403,7 @@ fn a_newcomer_at_the_last_free_place_is_refused_and_the_place_stays_free() {
             }
         );
         // The free place takes a beacon, read at once.
+        around.told.desk = desk();
         around.port.land(&beacon(9), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.told.frames, [(Some(0), beacon(9))]);
@@ -1170,6 +1175,7 @@ fn on_last_place(
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
+        around.told.unread();
         for sequence in [100, 102, 103, 104, 105, 106, 107] {
             around
                 .port
@@ -1194,6 +1200,7 @@ fn the_holes_frame_at_the_last_place_moves_the_window_and_is_refused() {
         agreed(&mut *engine, &mut around, 100);
         around.net.lend_limit = 1;
         around.net.copy_room = 0;
+        around.told.unread();
         around.port.land(&qos_data(100, 100), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.net.lent.len(), 1);
@@ -3795,6 +3802,7 @@ fn a_client_without_qos_is_declined() {
 #[test]
 fn at_the_last_place_the_oldest_hole_of_all_clients_gives_way() {
     on_agreed_clients(|engine, mut around| {
+        around.told.unread();
         let mut land = |client, sequence: u16, tag| {
             around.pass(1);
             around
@@ -3868,5 +3876,74 @@ fn the_deadline_is_of_what_stands_and_not_of_the_last_section() {
         let _ = engine.due(&mut around.turn());
         assert_eq!(tags(&around), [1]);
         assert_eq!(engine.deadline(), None);
+    });
+}
+
+/// What the frames of one round prove: a beacon and an open frame of the access point that the
+/// station is linked to, or whose BSS its rule names before there is a link; and one of anybody.
+#[test]
+fn a_frame_for_the_controller_goes_up_by_what_it_proves() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        let other = |mut frame: Vec<u8>| {
+            frame[10..16].copy_from_slice(&[2, 0, 0, 0, 0, 0x30]);
+            frame
+        };
+        let probe = {
+            let mut frame = beacon(2);
+            frame[0] = 0x50;
+            frame[4..10].copy_from_slice(&STATION);
+            frame
+        };
+        let frames = [beacon(1), probe.clone(), other(beacon(3)), other(probe)];
+        let known = [Class::Beacon, Class::Open, Class::Stranger, Class::Stranger];
+        let nobodys = [Class::Stranger; 4];
+        for (linked, named, expected) in [
+            (true, false, known),
+            (false, false, nobodys),
+            (false, true, known),
+        ] {
+            let mut flowing = station_flowing(engine);
+            if !linked && let PeerPlace::Linked(peer) = flowing.access_point() {
+                let _ = peer.unlink(&mut around.turn());
+            }
+            if named {
+                let ReceiveRule::Off(off) = flowing.rule() else {
+                    panic!("no rule is set");
+                };
+                let rule = StationReceive::Bss {
+                    bssid: access_point_address(),
+                    filter: oer_protocols_ieee80211_contracts_lower_mac::SupportedFilter::new(
+                        oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule::BSS_MEMBER,
+                    )
+                    .unwrap(),
+                };
+                off.set(&rule, InterfaceProtection::Open, &mut around.port);
+            }
+            around.told.classes.clear();
+            for frame in &frames {
+                around.port.land(frame, meta());
+            }
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(around.told.classes, expected, "{linked} {named}");
+        }
+    });
+}
+
+/// A frame for the controller that finds no ticket is dropped, and nobody waits for it.
+#[test]
+fn a_frame_without_a_ticket_holds_nothing_up() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        around.told.unread();
+        around.port.land(&beacon(1), meta());
+        around.port.land(&data(2, IPV4, 7), meta());
+        let _ = engine.received(&mut around.turn());
+        assert!(around.told.frames.is_empty());
+        assert_eq!(around.told.desk.unheard().beacons, 1);
+        assert_eq!(lent_frames(&around, 0), [ethernet(IPV4, 7)]);
+        assert_eq!(around.port.places_held(), 1);
     });
 }

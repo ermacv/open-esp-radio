@@ -38,9 +38,16 @@ composition names every ticket of the lane by its kind (`StationTickets`). A com
 the lane parted from its ticket, and only here are the two joined
 again. What wakes either side is the composition's.
 
+`heard` is the lane by which received frames go up to a controller, a `Circulation` too, whose tickets
+rest at the radio's end (`RadioUnits`, with the engine's `UnitDesk`): `take_read` before a pass's turn
+takes those that came back, `give` sends a unit up. The controller's end (`ControllerUnits`) takes the next one and says
+that it was read, which lets its buffer go home. Both controllers of a radio with two interfaces read
+one lane.
+
 Its tests run over the reference model. `tests/drive.rs`: a release's memory step waits for the
 network's units. `tests/engine.rs`, over the data engine: one source ready calls one section; a
 deadline that stands is not lost by a later section; the machine stops the engine's data and lays
 its places to rest, twice alike; a buffer that the network holds comes home after the data
 stopped. `tests/station.rs`: a command comes back with its ticket over data that rests, and the lane
-ends whole.
+ends whole. `tests/heard.rs`: a unit goes up in its order, and its ticket is home again only once the
+radio looked.

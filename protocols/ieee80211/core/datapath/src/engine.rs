@@ -77,7 +77,7 @@ use core::mem::MaybeUninit;
 use core::num::NonZeroUsize;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::Index;
-use oer_protocols_ieee802_wire::IndividualAddress;
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
@@ -85,9 +85,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint as AccessPointRole, BackoffSource, ChainLength, ControlCommands, FrontLength,
     GateIs, GateNow, GroupPlace, GroupSlot, HardwareIs, Ieee80211Capabilities, InterfaceLayout,
     InterfaceProtection, InterfaceRights, InterfaceRole, KeyStays, KeyWritten, NoBuffer, NotLaid,
-    PLACES, PortRate, RadioLayout, Received, RetryPlan, RingUnits, RuleNow, RuleOff, RulePlace,
-    RuleSet, RxMetadata, Station as StationRole, Stopped, TransmitGate, TxContender, UnitHandle,
-    VifRole,
+    PLACES, PortRate, RadioLayout, Receives as ReceivesOf, RetryPlan, RingUnits, RuleNow, RuleOff,
+    RulePlace, RuleSet, Station as StationRole, StationReceive, Stopped, TransmitGate, TxContender,
+    UnitHandle, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     BankShare, RX_BLOCK_ACK_WINDOW, RxBlockAckRoom, RxBlockAckStorage, RxBlockAckTypes,
@@ -107,6 +107,7 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
 use crate::events::{DataEvent, DataLoss};
+use crate::heard::{Heard, Units};
 use crate::names;
 pub use crate::names::{Client, Member, PeerOf, Whose};
 use crate::network::Said;
@@ -168,27 +169,31 @@ impl<'id, K, R: Rates<'id, K>, const PEERS: usize> PlanRates<'id, K, PEERS> for 
 
 /// What the engine tells the interface's controller in a section, handed
 /// over at once: the pump's end of the controller.
-pub trait Told<'id> {
+pub trait Told<'id, L, M, const PEERS: usize> {
+    /// The tickets of the units that it is lent.
+    type Units: Units;
+
+    /// Its tickets: the engine asks for one a frame.
+    fn units(&self) -> &Self::Units;
+    /// The same, to take one.
+    fn units_mut(&mut self) -> &mut Self::Units;
+
     /// The gate's closing ended: the gate is shut.
     fn gate_closed(&mut self);
 
     /// A key's write that waited for the air is written.
-    fn key_ended<const PEERS: usize>(&mut self, peer: Peer<PEERS>, end: KeyWritten);
+    fn key_ended(&mut self, peer: Peer<PEERS>, end: KeyWritten);
     /// The place in which a pairwise key of `peer` came is empty again: the key was written, or
     /// does not come, and was erased.
-    fn key_room<const PEERS: usize>(&mut self, peer: Peer<PEERS>, room: EmptyKeyRoom);
+    fn key_room(&mut self, peer: Peer<PEERS>, room: EmptyKeyRoom);
 
-    /// A received management frame or EAPOL `of` a peer, or of none to one of
-    /// the interfaces, read in place inside the round: it goes back to the ring
-    /// after the call. A protected one of a peer was verified by the port, and its packet number is
-    /// above every one before it; an open one of a peer whose link protects its management frames
-    /// proves nothing. The Block Ack Actions of a receive agreement are the engine's, which
-    /// answers them.
-    fn frame<M: RxMetadata, const PEERS: usize>(
-        &mut self,
-        of: FrameOf<PEERS>,
-        frame: &Received<'_, M>,
-    );
+    /// A received management frame or EAPOL, lent with its ticket. A protected one of a peer was
+    /// verified by the port, and its packet number is above every one before it; an open one of a
+    /// peer whose link protects its management frames proves nothing ([`Heard::class`]). The Block
+    /// Ack Actions of a receive agreement are the engine's, which answers them.
+    ///
+    /// There is a place for each: as many are on their way as there are tickets.
+    fn heard(&mut self, unit: Heard<L, M, <Self::Units as Units>::Ticket, PEERS>);
 
     /// Data or a PS-Poll came to an access point from `address`, which has no link, before the
     /// frame that says it goes its own way. A station's engine tells none.
@@ -198,12 +203,7 @@ pub trait Told<'id> {
     /// the port's places: `number` is the one its next data MPDU carries,
     /// for an ADDBA Request's Starting Sequence Number (IEEE Std
     /// 802.11-2020, 9.4.1.13).
-    fn tid_named<const PEERS: usize>(
-        &mut self,
-        peer: Peer<PEERS>,
-        tid: WmmUserPriority,
-        number: SequenceNumber,
-    );
+    fn tid_named(&mut self, peer: Peer<PEERS>, tid: WmmUserPriority, number: SequenceNumber);
 }
 
 /// Whose a frame for a controller is.
@@ -211,9 +211,19 @@ pub trait Told<'id> {
 pub enum FrameOf<const PEERS: usize> {
     /// A linked peer's, to the interface it is linked to.
     Peer(Peer<PEERS>),
-    /// Of a station that has no link, for the interface of this role: to it, to a group, or
-    /// what a station overhears.
-    Stranger(VifRole),
+    /// Of a station that has no link: to an interface of ours, to a group, or what a station
+    /// overhears.
+    Stranger(Readers),
+}
+
+/// The interfaces that a frame of a stranger is for: their controllers stand on one level, and read
+/// one unit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Readers {
+    /// That of this role.
+    One(VifRole),
+    /// Both.
+    Both,
 }
 
 /// What one section is lent: the port, the network's end, the rate policy,
@@ -447,14 +457,23 @@ pub enum Carrying {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Carriage {
     Carrying,
-    Held { since: Instant },
+    Held { since: Instant, eapol: HeldEapol },
+}
+
+/// Whether EAPOL of a peer came for its controller while its link is held: the message may be the
+/// one behind which its data comes at once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HeldEapol {
+    None,
+    /// The last one, then.
+    Came(Instant),
 }
 
 impl Carriage {
     const fn new(carrying: Carrying, now: Instant) -> Self {
         match carrying {
             Carrying::Carrying => Self::Carrying,
-            Carrying::Held => Self::Held { since: now },
+            Carrying::Held => Self::held(now),
         }
     }
 
@@ -468,7 +487,36 @@ impl Carriage {
     /// Hold it from `now` on, or as long as it is held already.
     const fn hold(&mut self, now: Instant) {
         if let Self::Carrying = self {
-            *self = Self::Held { since: now };
+            *self = Self::held(now);
+        }
+    }
+
+    const fn held(since: Instant) -> Self {
+        Self::Held {
+            since,
+            eapol: HeldEapol::None,
+        }
+    }
+
+    /// EAPOL of the peer came at `now`.
+    const fn eapol_came(&mut self, now: Instant) {
+        if let Self::Held { eapol, .. } = self {
+            *eapol = HeldEapol::Came(now);
+        }
+    }
+
+    /// Since when its first data is kept, while it is held and EAPOL came.
+    const fn first_data(self) -> Option<Instant> {
+        match self {
+            Self::Held {
+                eapol: HeldEapol::Came(came),
+                ..
+            } => Some(came),
+            Self::Held {
+                eapol: HeldEapol::None,
+                ..
+            }
+            | Self::Carrying => None,
         }
     }
 }
@@ -609,6 +657,10 @@ pub struct ReceivePolicy {
     /// How long a data unit may wait for the network, from the moment it
     /// began to wait.
     pub late: Duration,
+    /// How long the first data of a client is kept for its link, from its last EAPOL on: its
+    /// controller reads the message that lets it go on another level. Longer than that level's
+    /// longest run.
+    pub first: Duration,
     /// How long a receive agreement's reorder holds a hole open before it
     /// gives the missing frames up.
     pub gap: Duration,
@@ -1048,7 +1100,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1062,7 +1114,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1078,7 +1130,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1094,7 +1146,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1110,7 +1162,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1127,7 +1179,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1323,7 +1375,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R,
         E,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1375,7 +1427,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1394,7 +1446,13 @@ where
     /// What lands meanwhile is not waited for ([`Backlog`]).
     ///
     /// Longest run: the port's `RING` units and one round's staging places more.
-    fn read_out<N: Network<P::Room, P::Lent, PEERS, MSDU>, R, E, C: Told<'id>, D: BackoffSource>(
+    fn read_out<
+        N: Network<P::Room, P::Lent, PEERS, MSDU>,
+        R,
+        E,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
+        D: BackoffSource,
+    >(
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
@@ -1414,7 +1472,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1437,7 +1495,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1461,7 +1519,7 @@ where
     }
 
     /// The place of `peer`'s key, if one is empty again, goes back to whom it came from.
-    fn key_home<C: Told<'id>>(
+    fn key_home<C: Told<'id, P::Lent, P::Meta, PEERS>>(
         &mut self,
         peer: Peer<PEERS>,
         home: Option<EmptyKeyRoom>,
@@ -1487,7 +1545,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1565,7 +1623,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1695,7 +1753,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1781,7 +1839,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1810,7 +1868,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1835,14 +1893,20 @@ where
     ) {
         let Engine { receive, parts, .. } = &mut *self.0;
         let part = parts.part_mut();
-        let whose = (peer, reason);
+        let whose = (peer, peer.peer::<PEERS>().to_u8(), reason);
         receive.end_agreements(turn.port, &mut part.agreements, whose, turn.now);
     }
 
     /// `peer`'s key is about to be replaced: its receive agreements retain
     /// nothing any more, and what they did goes to the network in its order,
     /// under that key's numbers.
-    fn give_up_holes<N: Network<P::Room, P::Lent, PEERS, MSDU>, R, E, C: Told<'id>, D>(
+    fn give_up_holes<
+        N: Network<P::Room, P::Lent, PEERS, MSDU>,
+        R,
+        E,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
+        D,
+    >(
         &mut self,
         peer: PeerOf<I, COUNT>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
@@ -1866,7 +1930,7 @@ where
     /// and a key that waited does not come, which is told at once. A station's
     /// group keys, which its link brought, are removed; an access point's are
     /// its network's, and outlive a client's link.
-    fn end_keys<N, R, E, C: Told<'id>, D>(
+    fn end_keys<N, R, E, C: Told<'id, P::Lent, P::Meta, PEERS>, D>(
         &mut self,
         peer: PeerOf<I, COUNT>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
@@ -1922,7 +1986,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         mut self,
@@ -2038,10 +2102,42 @@ pub enum ReceiveRule<'a, 'id, I> {
 pub struct NoRule<'a, 'id, I> {
     off: RuleOff<'a, 'id, I>,
     own: IndividualAddress,
+    bss: &'a mut NamedBss,
 }
 
 /// The place of a set rule.
-pub struct SetRule<'a, 'id, I>(RuleSet<'a, 'id, I>);
+pub struct SetRule<'a, 'id, I> {
+    set: RuleSet<'a, 'id, I>,
+    bss: &'a mut NamedBss,
+}
+
+/// The BSS that a station's receive rule names, whose access point it is linked to or joins.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NamedBss {
+    None,
+    /// The one of this access point.
+    Of(IndividualAddress),
+}
+
+impl NamedBss {
+    /// Whether it is that of the access point at `address`.
+    fn is_of(self, address: Eui48) -> bool {
+        match self {
+            Self::None => false,
+            Self::Of(bss) => bss.get() == address,
+        }
+    }
+}
+
+/// The BSS that `rule` names.
+fn bss_of<I: InterfaceRole, K>(rule: &I::Receive<K>) -> NamedBss {
+    match I::receives(rule) {
+        ReceivesOf::Station(StationReceive::Bss { bssid, .. }) => NamedBss::Of(bssid),
+        ReceivesOf::Station(StationReceive::OtherBssManagement) | ReceivesOf::AccessPoint(_) => {
+            NamedBss::None
+        }
+    }
+}
 
 impl<'id, I: InterfaceRole> NoRule<'_, 'id, I> {
     /// Set `rule` on `port`, at the interface's own address, its protected frames treated as
@@ -2052,6 +2148,7 @@ impl<'id, I: InterfaceRole> NoRule<'_, 'id, I> {
         protection: InterfaceProtection,
         port: &mut P,
     ) {
+        *self.bss = bss_of::<I, _>(rule);
         let _: RuleSet<'_, 'id, I> = self.off.set(port, self.own, rule, protection);
     }
 }
@@ -2064,12 +2161,14 @@ impl<'id, I: InterfaceRole> SetRule<'_, 'id, I> {
         protection: InterfaceProtection,
         port: &mut P,
     ) {
-        self.0.change(port, rule, protection);
+        *self.bss = bss_of::<I, _>(rule);
+        self.set.change(port, rule, protection);
     }
 
     /// End the rule: the address and the rule leave the hardware.
     pub fn end<P: ControlCommands<'id>>(self, port: &mut P) {
-        let _: RuleOff<'_, 'id, I> = self.0.end(port);
+        *self.bss = NamedBss::None;
+        let _: RuleOff<'_, 'id, I> = self.set.end(port);
     }
 }
 
@@ -2149,10 +2248,10 @@ where
     /// receives nothing for it. The radio's stop ends it ([`StoppedData::rest`]).
     pub fn rule(&mut self) -> ReceiveRule<'_, 'id, I> {
         let part = self.0.part_mut();
-        let own = part.own;
+        let (own, bss) = (part.own, &mut part.names_bss);
         match part.rule.now() {
-            RuleNow::Off(off) => ReceiveRule::Off(NoRule { off, own }),
-            RuleNow::Set(set) => ReceiveRule::Set(SetRule(set)),
+            RuleNow::Off(off) => ReceiveRule::Off(NoRule { off, own, bss }),
+            RuleNow::Set(set) => ReceiveRule::Set(SetRule { set, bss }),
         }
     }
 
@@ -2167,7 +2266,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
         O,
     >(
@@ -2195,7 +2294,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         self,
@@ -2259,7 +2358,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         self,
@@ -2281,7 +2380,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -2305,7 +2404,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -2320,7 +2419,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -2340,7 +2439,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -2432,7 +2531,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         self,
@@ -2478,7 +2577,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         self,
@@ -2527,7 +2626,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         self,
@@ -2544,7 +2643,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         self,
@@ -2648,6 +2747,7 @@ where
         }
         places.agreements.rest(stopped);
         places.rule.rest(stopped);
+        places.names_bss = NamedBss::None;
         I::rests(&mut places.clock, stopped);
         places.rest_lines();
         places.plane.rest();
@@ -2684,7 +2784,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         self,
@@ -2726,7 +2826,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         self,
@@ -2829,7 +2929,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         self,
@@ -2884,7 +2984,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         mut self,
@@ -2915,7 +3015,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         self,
@@ -2936,7 +3036,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         self,
@@ -3282,7 +3382,7 @@ impl<
             gate,
             receive: Receive::new(
                 receive,
-                policy.late,
+                (policy.late, policy.first),
                 Fragments::new(fragments, policy.reassembly),
             ),
             queues: Occupied::fill(queues, const { TxQueues::new() }),
@@ -3369,7 +3469,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         self,
@@ -3409,7 +3509,7 @@ where
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         self,

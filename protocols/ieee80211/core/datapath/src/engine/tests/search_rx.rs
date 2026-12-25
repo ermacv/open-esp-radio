@@ -429,14 +429,16 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             .collect()
     }
 
-    /// The places of the units that wait for the network: held, not lent.
+    /// The places of the units that wait for the network: held, not lent to it or to the controller.
     fn waiting_places(&self) -> Vec<Index<PLACES>> {
         let lent: Vec<_> = self
             .around
             .net
             .lent
             .iter()
-            .map(|(unit, _)| unit.place())
+            .map(|(unit, _)| unit)
+            .chain(&self.around.told.up)
+            .map(ModelLent::place)
             .collect();
         self.around
             .port
@@ -816,7 +818,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             refused_before,
             &waits_before,
             link_before,
-            places_before,
+            places_before + ring_before,
             may_refuse,
         );
     }
@@ -1080,8 +1082,9 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 .push("P7 a unit was refused for a hold that was not");
         }
         // A newcomer is refused for no place only where the places the
-        // step began with and the newcomer leave none free.
-        if refused.no_place_to_wait > before.no_place_to_wait && places_before + 1 < places {
+        // step began with, the newcomer and the one that a frame for the controller may take leave
+        // none free.
+        if refused.no_place_to_wait > before.no_place_to_wait && places_before + 2 < places {
             self.problems
                 .push("P7 a unit was refused for no place to wait with places free");
         }
@@ -1252,7 +1255,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         copied.dedup();
         let copied = copied.len();
         let accounted = self.around.port.ring_len()
-            + self.around.port.places_held()
+            + (self.around.port.places_held() - self.around.told.up.len())
             + copied
             + self.around.told.frames.len()
             + refused
@@ -1285,8 +1288,9 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             self.problems.push("P14 a deadline stands that is over");
         }
         // Work left has a wake: the port's fact, an instant, or the network's
-        // return.
-        if self.owed != Rest::Round && !self.receive_fact() && !self.stopped {
+        // return, or the controller's, which has read a unit by the next turn.
+        let reads = !self.around.told.up.is_empty();
+        if self.owed != Rest::Round && !self.receive_fact() && !self.stopped && !reads {
             let work = self.around.port.ring_len() > 0 || waiting > 0;
             let wake = self.engine.deadline().is_some() || !self.around.net.lent.is_empty();
             if work && !wake {
