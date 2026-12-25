@@ -116,7 +116,7 @@ access = "owned"
 name = "VALUE"
 bits = "31:0"
 writer = "hardware"
-description = "The MAC local time when the frame was received, a wrapping 32-bit value."
+description = "The MAC's local time at the start of the PPDU, a wrapping 32-bit value that the units of an A-MPDU share. An 802.11b frame has none: the field holds the start of the last PPDU of another format, which is earlier than the frame's."
 
 [[layout.bytes]]
 name = "HE_MU_RU_SIZE"
@@ -324,7 +324,7 @@ naming = "descriptive"
 
 [[review]]
 entity = "WIFI_RX_CONTROL_PREFIX.TIMESTAMP"
-sources = ["ESP_WIFI_SYS_S31_RXCTRL", "BLOB_LIBPP_MAC_LOCAL_TIME"]
+sources = ["ESP_WIFI_SYS_S31_RXCTRL", "BLOB_LIBPP_MAC_LOCAL_TIME", "HW_WIFIMAC_RX_TIME_IS_A_PPDU_S_START_20261225"]
 provenance = "reviewed"
 accuracy = "exact"
 completeness = "complete"
@@ -332,7 +332,7 @@ naming = "descriptive"
 
 [[review]]
 entity = "WIFI_RX_CONTROL_PREFIX.TIMESTAMP.VALUE"
-sources = ["ESP_WIFI_SYS_S31_RXCTRL", "BLOB_LIBPP_MAC_LOCAL_TIME"]
+sources = ["ESP_WIFI_SYS_S31_RXCTRL", "BLOB_LIBPP_MAC_LOCAL_TIME", "HW_WIFIMAC_RX_TIME_IS_A_PPDU_S_START_20261225"]
 provenance = "reviewed"
 accuracy = "exact"
 completeness = "complete"

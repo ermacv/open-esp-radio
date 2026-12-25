@@ -2745,14 +2745,14 @@ sources = ["S31_MMIO_DECLARED_20104C60"]
 sources = ["S31_MMIO_DECLARED_20104C60"]
 
 [review.entity."RX_DESCRIPTOR_UPPER_LIMIT"]
-sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104"]
+sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104", "HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225"]
 accuracy = "exact"
 
 [review.entity."RX_DESCRIPTOR_UPPER_LIMIT.OFFSET"]
 sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "S31_MMIO_DECLARED_20104C68", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104"]
 
 [review.entity."RX_DESCRIPTOR_LOWER_LIMIT"]
-sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104"]
+sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104", "HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225"]
 accuracy = "exact"
 
 [review.entity."RX_DESCRIPTOR_LOWER_LIMIT.OFFSET"]
@@ -3309,19 +3309,19 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."QUEUE_STATE.COLLISION_QUEUE_0"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX"]
+sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX", "HW_WIFIMAC_TX_TIE_OF_TWO_QUEUES_20261225"]
 provenance = "observed"
 
 [review.entity."QUEUE_STATE.COLLISION_QUEUE_1"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX"]
+sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX", "HW_WIFIMAC_TX_TIE_OF_TWO_QUEUES_20261225"]
 provenance = "observed"
 
 [review.entity."QUEUE_STATE.COLLISION_QUEUE_2"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX"]
+sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX", "HW_WIFIMAC_TX_TIE_OF_TWO_QUEUES_20261225"]
 provenance = "observed"
 
 [review.entity."QUEUE_STATE.COLLISION_QUEUE_3"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX"]
+sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX", "HW_WIFIMAC_TX_TIE_OF_TWO_QUEUES_20261225"]
 provenance = "observed"
 
 [review.entity."QUEUE_STATE.BITS_4_7_OPAQUE"]
@@ -3330,19 +3330,19 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."QUEUE_STATE.TIMEOUT_QUEUE_0"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX"]
+sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX", "HW_WIFIMAC_TX_TIMEOUT_EDGE_20261225"]
 provenance = "observed"
 
 [review.entity."QUEUE_STATE.TIMEOUT_QUEUE_1"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX"]
+sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX", "HW_WIFIMAC_TX_TIMEOUT_EDGE_20261225"]
 provenance = "observed"
 
 [review.entity."QUEUE_STATE.TIMEOUT_QUEUE_2"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX"]
+sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX", "HW_WIFIMAC_TX_TIMEOUT_EDGE_20261225"]
 provenance = "observed"
 
 [review.entity."QUEUE_STATE.TIMEOUT_QUEUE_3"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX"]
+sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX", "HW_WIFIMAC_TX_TIMEOUT_EDGE_20261225"]
 provenance = "observed"
 
 [review.entity."QUEUE_STATE.BITS_20_23_OPAQUE"]
@@ -3656,7 +3656,7 @@ sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBCOEX_PTI_TABLE", "HIL_OPEN_AUTH_PTI
 sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBCOEX_PTI_TABLE", "HIL_OPEN_AUTH_PTI_2026_07_29"]
 
 [review.entity."CONFIG%s.SCHEDULER_PRIORITY"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBCOEX_PTI_TABLE", "HIL_OPEN_AUTH_PTI_2026_07_29"]
+sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBCOEX_PTI_TABLE", "HIL_OPEN_AUTH_PTI_2026_07_29", "HW_WIFIMAC_TX_TIE_OF_TWO_QUEUES_20261225"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -4047,7 +4047,7 @@ sources = ["BLOB_LIBPP_PP_DEBUG_HW_STATISTICS"]
 provenance = "observed"
 
 [review.entity."TX_RTS.VALUE"]
-sources = ["BLOB_LIBPP_PP_DEBUG_HW_STATISTICS"]
+sources = ["BLOB_LIBPP_PP_DEBUG_HW_STATISTICS", "HW_WIFIMAC_TX_ONE_RTS_A_CHAIN_20261225"]
 provenance = "observed"
 
 [review.entity."TX_CTS"]
@@ -10868,7 +10868,7 @@ class = "read-only"
 [[registers]]
 name = "RX_DESCRIPTOR_UPPER_LIMIT"
 offset = 0xc68
-description = "The last offset the walker may load a descriptor from, below the high bits RX_DESCRIPTOR_HIGH_WINDOW gives. A name of ours: the vendor has none, and that the three words are a window is our reading of their constants and of its commit's message. mac_rxbuf_init writes the last offset of the chip's internal SRAM (0x7ffff on the ESP32-S31) before the base; until the vendor's change of 2026-11-25 it wrote 0xfffff. SOURCE: BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125."
+description = "The last offset the walker takes a descriptor or a buffer at, below the high bits RX_DESCRIPTOR_HIGH_WINDOW gives: a buffer by its start alone, which lies below this offset (HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225). A name of ours: the vendor has none. mac_rxbuf_init writes the last offset of the chip's internal SRAM (0x7ffff on the ESP32-S31) before the base; until the vendor's change of 2026-11-25 it wrote 0xfffff. SOURCE: BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125."
 
 [[registers.fields]]
 name = "OFFSET"
@@ -10880,7 +10880,7 @@ description = "Bits 19:0 of the last address."
 [[registers]]
 name = "RX_DESCRIPTOR_LOWER_LIMIT"
 offset = 0xc6c
-description = "The first offset the walker may load a descriptor from, read as RX_DESCRIPTOR_UPPER_LIMIT is. mac_rxbuf_init writes four before the base, so a null lies under it. SOURCE: BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125."
+description = "The first offset the walker may load a descriptor from (HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225). mac_rxbuf_init writes four before the base, so a null lies under it. SOURCE: BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125."
 
 [[registers.fields]]
 name = "OFFSET"
@@ -11530,7 +11530,7 @@ class = "write-trigger"
 [[registers]]
 name = "QUEUE_STATE"
 offset = 0xcb4
-description = "Per-queue timeout and trigger-flow state. The complete trigger-flow HAL getter returns the entire high byte; the complete completion dispatcher then right-shifts it by the completed queue number and tests bit zero."
+description = "Per-queue collision, timeout and trigger-flow state. A collision bit is the queue that lost its slot to one of a lower number; while it stands the queue neither sends nor times out (HW_WIFIMAC_TX_TIE_OF_TWO_QUEUES_20261225). The complete trigger-flow HAL getter returns the entire high byte; the complete completion dispatcher then right-shifts it by the completed queue number and tests bit zero."
 
 [[registers.fields]]
 name = "COLLISION_QUEUE_0"
@@ -12006,7 +12006,7 @@ write-range = { min = 0x0, max = 0xf }
 name = "SCHEDULER_PRIORITY"
 bits = "31:28"
 class = "plain"
-description = "Complete libpp[hal_mac.o]::mac_tx_set_pti writes the unsigned minimum of packet PTI and coexistence event-one PTI here. This scheduler value is independent of the four original packet-PTI lanes in the vector bank; for Authentication and Association both values resolve to one. Open HIL read scheduler one in five reset-to-connect repetitions."
+description = "Complete libpp[hal_mac.o]::mac_tx_set_pti writes the unsigned minimum of packet PTI and coexistence event-one PTI here. This scheduler value is independent of the four original packet-PTI lanes in the vector bank; for Authentication and Association both values resolve to one. Open HIL read scheduler one in five reset-to-connect repetitions. It does not decide between two queues whose waits end in one slot (HW_WIFIMAC_TX_TIE_OF_TWO_QUEUES_20261225)."
 write-range = { min = 0x0, max = 0xf }
 
 [[registers]]
@@ -12553,6 +12553,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "TX_RTS"
 offset = 0xe08
+description = "The RTS frames sent: one for each chain that has one ahead of it (HW_WIFIMAC_TX_ONE_RTS_A_CHAIN_20261225)."
 
 [[registers.fields]]
 name = "VALUE"
