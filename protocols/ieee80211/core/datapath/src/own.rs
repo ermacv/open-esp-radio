@@ -577,7 +577,9 @@ impl<'id, K: Ieee80211Capabilities, D: BackoffSource, Q: Fn(&Frame) -> bool>
     }
 }
 
-impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize> DataPlane<K, X, I, COUNT> {
+impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
+    DataPlane<'_, K, X, I, COUNT>
+{
     /// Publish the head of the interface's own list of `category` behind the open gate, or withdraw
     /// it when it is not to go any more. `going` are the frames of the two lines that lie there
     /// and may go; `installed` is the key that a peer has now.

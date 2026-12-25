@@ -13,7 +13,7 @@ const VOICE: WmmAccessCategory = WmmAccessCategory::Voice;
 const NULL: u16 = 0x0148;
 const PM: u16 = 0x1000;
 
-pub(super) type Two<'id> = ApEngine<'id, 2, 3, 8>;
+pub(super) type Two<'r, 'id> = ApEngine<'r, 'id, 2, 3, 8>;
 pub(super) type Beside<'id> = Around<'id, AccessPointModel<2>>;
 
 /// The linked client of `$engine` at `$peer`.
@@ -26,9 +26,9 @@ macro_rules! linked {
     };
 }
 
-fn on_clients(act: impl for<'e, 'id> FnOnce(&'e mut Two<'id>, Beside<'id>)) {
+fn on_clients(act: impl for<'e, 'id> FnOnce(&'e mut Two<'e, 'id>, Beside<'id>)) {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<Two<'_>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         super::lists::transmissions(&mut around, 8);
         act(engine, around);
@@ -37,7 +37,7 @@ fn on_clients(act: impl for<'e, 'id> FnOnce(&'e mut Two<'id>, Beside<'id>)) {
 
 /// `client` says in a Null that it is `power`: the section that hears it, and no other.
 pub(super) fn says<'id>(
-    engine: &mut Two<'id>,
+    engine: &mut Two<'_, 'id>,
     around: &mut Beside<'id>,
     client: [u8; 6],
     power: StaPowerManagement,
@@ -50,17 +50,17 @@ pub(super) fn says<'id>(
     engine.received(&mut around.turn())
 }
 
-fn sleeps<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>, client: [u8; 6]) {
+fn sleeps<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, client: [u8; 6]) {
     let _ = says(engine, around, client, StaPowerManagement::PowerSave);
 }
 
 /// Client A polls, and its controller has no frame for it.
-pub(super) fn polls<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>) {
+pub(super) fn polls<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
     let _ = linked!(engine, 0).polled(&mut around.turn());
 }
 
 fn offer<'id>(
-    engine: &mut Two<'id>,
+    engine: &mut Two<'_, 'id>,
     around: &mut Beside<'id>,
     (client, tid): ([u8; 6], WmmUserPriority),
     ids: core::ops::Range<u32>,
@@ -73,7 +73,7 @@ fn offer<'id>(
 
 /// The chain of `category` ends so; what goes next is held on the air.
 pub(super) fn ends<'id>(
-    engine: &mut Two<'id>,
+    engine: &mut Two<'_, 'id>,
     around: &mut Beside<'id>,
     category: WmmAccessCategory,
     air: Air,
@@ -100,7 +100,7 @@ fn went(around: &Beside<'_>) -> Vec<u32> {
 }
 
 /// Client A's UP0 has a transmit agreement of `size`.
-fn agree<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>, size: u16) {
+fn agree<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, size: u16) {
     let mut data = ap_flowing(engine);
     let PeerPlace::Linked(mut linked) = data.client(Client::new(0).unwrap()) else {
         panic!("the client is linked");

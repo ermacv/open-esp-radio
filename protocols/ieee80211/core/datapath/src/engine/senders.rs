@@ -2,6 +2,7 @@
 //! from. An access point hears its clients, in frames to itself; a station
 //! hears its access point, in frames to itself and to a group.
 
+use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -25,11 +26,11 @@ use crate::names::PeerOf;
 use crate::plane::{DataPlane, Linked};
 
 /// The linked peers of an interface, as a receive round reads them.
-pub(super) struct Senders<'a, 'id, K, I, const COUNT: usize, const GROUPS: usize> {
+pub(super) struct Senders<'a, 'r, 'id, K, I, const COUNT: usize, const GROUPS: usize> {
     pub(super) at: At,
-    pub(super) plane: &'a mut DataPlane<K, Kept, I, COUNT>,
-    pub(super) keys: &'a mut [PeerKey<'id, I>; COUNT],
-    pub(super) groups: &'a mut [GroupPlace<'id, I, GroupKey>; GROUPS],
+    pub(super) plane: &'a mut DataPlane<'r, K, Kept, I, COUNT>,
+    pub(super) keys: &'a mut [Occupied<'r, PeerKey<'id, I>>; COUNT],
+    pub(super) groups: &'a mut [Occupied<'r, GroupPlace<'id, I, GroupKey>>; GROUPS],
 }
 
 /// Who a received frame is from, as its link says.
@@ -59,13 +60,13 @@ impl<I, const COUNT: usize> Copy for RxPeer<I, COUNT> {}
 
 /// The sender of a received frame, with what its link and its keys remember
 /// of the frames before it.
-pub(super) struct Sender<'s, 'id, I, const COUNT: usize, const GROUPS: usize> {
+pub(super) struct Sender<'s, 'r, 'id, I, const COUNT: usize, const GROUPS: usize> {
     pub(super) from: RxPeer<I, COUNT>,
     accepted: &'s mut RxDuplicateFilter,
     /// When a frame of it was last verified.
     pub(super) verified: &'s mut Instant,
     pairwise: &'s mut PeerKey<'id, I>,
-    groups: &'s mut [GroupPlace<'id, I, GroupKey>; GROUPS],
+    groups: &'s mut [Occupied<'r, GroupPlace<'id, I, GroupKey>>; GROUPS],
 }
 
 /// What the checks of a frame are made against.
@@ -87,13 +88,13 @@ pub(super) enum KeyName {
 }
 
 impl<'id, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>
-    Sender<'_, 'id, I, COUNT, GROUPS>
+    Sender<'_, '_, 'id, I, COUNT, GROUPS>
 {
     /// A frame came under the group key of `key_id`: those installed before it are removed. The
     /// access point sends under this one now, and under theirs who left the network may (IEEE Std
     /// 802.11-2024, 12.6.19).
     pub(super) fn group_heard(&mut self, key_id: GroupKeyId, port: &mut impl LinkCommands<'id>) {
-        let mut keys = self.groups.iter().filter_map(GroupPlace::live);
+        let mut keys = self.groups.iter().filter_map(|group| group.live());
         let Some(heard) = keys.find(|key| key.key_id == key_id) else {
             return;
         };
@@ -123,7 +124,7 @@ impl<'id, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>
             Some(KeyName::Group(key_id)) => self
                 .groups
                 .iter_mut()
-                .filter_map(GroupPlace::live_mut)
+                .filter_map(|group| group.live_mut())
                 .find(|key| key.key_id == key_id)
                 .map(|key| &mut key.receive),
         };
@@ -273,7 +274,8 @@ fn rx_peer<I, const COUNT: usize>(
     })
 }
 
-impl<'id, K, I, const COUNT: usize, const GROUPS: usize> Senders<'_, 'id, K, I, COUNT, GROUPS>
+impl<'r, 'id, K, I, const COUNT: usize, const GROUPS: usize>
+    Senders<'_, 'r, 'id, K, I, COUNT, GROUPS>
 where
     K: Ieee80211Capabilities,
     I: InterfaceRole,
@@ -284,7 +286,7 @@ where
         &mut self,
         receiver: Eui48,
         transmitter: Eui48,
-    ) -> Option<Sender<'_, 'id, I, COUNT, GROUPS>> {
+    ) -> Option<Sender<'_, 'r, 'id, I, COUNT, GROUPS>> {
         let own = self.at.own()?;
         if !self.at.addressed::<I>(receiver) {
             return None;
@@ -294,7 +296,7 @@ where
             from: rx_peer(peer, linked, own)?,
             accepted: &mut linked.kept.accepted,
             verified: &mut linked.kept.verified,
-            pairwise: peer.index().slot(self.keys),
+            pairwise: &mut *peer.index().slot(self.keys),
             groups: self.groups,
         })
     }

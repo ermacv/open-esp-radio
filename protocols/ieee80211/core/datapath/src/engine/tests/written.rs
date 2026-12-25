@@ -9,13 +9,13 @@ use oer_protocols_ieee80211_contracts_lower_mac::RxMeta;
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
 const VOICE: WmmAccessCategory = WmmAccessCategory::Voice;
 
-type Two<'id> = ApEngine<'id, 2, 3, 8>;
+type Two<'r, 'id> = ApEngine<'r, 'id, 2, 3, 8>;
 type Beside<'id> = Around<'id, AccessPointModel<2>>;
 
 /// An access point of two open clients, every chain on the air until it is answered.
-fn on_clients(act: impl for<'e, 'id> FnOnce(&'e mut Two<'id>, Beside<'id>)) {
+fn on_clients(act: impl for<'e, 'id> FnOnce(&'e mut Two<'e, 'id>, Beside<'id>)) {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<Two<'_>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
         let (engine, around) = access_point(run, &mut slot, 8);
         act(engine, around);
     });
@@ -23,7 +23,7 @@ fn on_clients(act: impl for<'e, 'id> FnOnce(&'e mut Two<'id>, Beside<'id>)) {
 
 /// The chain of `category` on the air ends as `air` says, and the next one is held.
 fn ends<'id>(
-    engine: &mut Two<'id>,
+    engine: &mut Two<'_, 'id>,
     around: &mut Beside<'id>,
     category: WmmAccessCategory,
     air: Air,
@@ -34,7 +34,7 @@ fn ends<'id>(
 }
 
 /// `frame` comes, and the round that is owed behind it is made.
-fn hears<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>, frame: &[u8], meta: RxMeta) {
+fn hears<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, frame: &[u8], meta: RxMeta) {
     around.port.land(frame, meta);
     if engine.received(&mut around.turn()) == Rest::Round {
         let _ = engine.round(&mut around.turn());
@@ -42,7 +42,7 @@ fn hears<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>, frame: &[u8], met
 }
 
 /// `client` says in a Null whether it sleeps.
-fn says<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>, client: [u8; 6], sleeps: bool) {
+fn says<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, client: [u8; 6], sleeps: bool) {
     let null = 0x0148 | if sleeps { 0x1000 } else { 0 };
     hears(engine, around, &uplink(null, client), meta());
 }

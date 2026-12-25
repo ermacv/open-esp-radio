@@ -159,7 +159,7 @@ closed and woken (R7).
 ## Measurements and the compare
 
 Each measurement is kept in the run's results file
-(`target/hil/results/radio-pair-<time>.json`) under `<role>/<name>`: the
+(`target/hil/runs/radio-pair-<time>/results.json`) under `<role>/<name>`: the
 snapshots (`snapshot-cold`, `snapshot-up`), the counters (`counters-up`,
 `counters-r1-r2`, `counters-r4`, `counters-r7`, `counters-rounds`), every window, the
 standing, the turns (`r4-turns`, `r7-turns`: each with its stop's and start's
@@ -185,7 +185,7 @@ moment and the receiver's step then), and after any failed case
 `snapshot-after-failure` and `counters-after-failure` of both boards.
 
 ```console
-cargo run -p oer-hil-scenarios-radio-pair --bin radio-pair-compare -- A.json B.json
+cargo run -p oer-hil-scenarios-radio-pair --bin radio-pair-compare -- A/results.json B/results.json
 ```
 
 prints every word in which two runs differ: a snapshot's readings by item and

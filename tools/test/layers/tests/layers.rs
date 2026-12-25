@@ -8442,20 +8442,11 @@ const CLAIMS: &[(&str, usize, &str)] = &[
         BY_RADIO_PROBES,
     ),
     (
-        "hil/probes/esp32s31-case-c-sender/src/radio.rs",
-        1,
-        BY_RADIO_PROBES,
-    ),
-    (
         "hil/probes/esp32s31-ecc-facts/src/clocks.rs",
         1,
         BY_SMALL_BLOCKS,
     ),
-    (
-        "hil/probes/esp32s31-rx-ring/src/../../esp32s31-case-c-sender/src/radio.rs",
-        1,
-        BY_RADIO_PROBES,
-    ),
+    ("hil/probes/esp32s31-port/src/run.rs", 1, BY_RADIO_PROBES),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
         7,

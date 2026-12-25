@@ -4,13 +4,14 @@
 //! between a run's turns. It answers its owner what it read ([`Ask`]), whatever
 //! the port does.
 
+use crate::apart::{apart, poll_apart};
 use crate::image::Answer;
 use crate::pair;
 use crate::phy::{
     self, FirstDac, Phy, Place, PowerReadings, PowerRecord, SessionTimer, WaitBook, counted,
     power_words_into, taken_down_words_into,
 };
-use crate::radio::{POLICY, SessionParts, apart, micros_between, poll_apart};
+use crate::radio::{POLICY, SessionParts, micros_between};
 use crate::restore::Restore as _;
 use core::cell::Cell;
 use core::convert::Infallible;

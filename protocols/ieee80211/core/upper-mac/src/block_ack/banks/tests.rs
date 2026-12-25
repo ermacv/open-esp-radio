@@ -156,7 +156,7 @@ impl<'id> LinkCommands<'id> for Recording {
 
 /// The store of an access point's three clients.
 type Store<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> =
-    RxBlockAckStorage<'static, AccessPoint, Types, 3, BANKS, FRAMES, WINDOW>;
+    RxBlockAckStorage<'static, 'static, AccessPoint, Types, 3, BANKS, FRAMES, WINDOW>;
 
 fn peer(at: u8) -> Index<3> {
     Index::try_from_byte(at).unwrap()
@@ -233,7 +233,12 @@ impl<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> Bench<BANKS, 
 
     fn shared(share: BankShare) -> Self {
         Self {
-            store: Store::new(forge_agreement_slots(), GAP, share),
+            store: Store::new(
+                std::boxed::Box::leak(std::boxed::Box::new(RxBlockAckRoom::EMPTY)),
+                forge_agreement_slots(),
+                GAP,
+                share,
+            ),
             port: Recording::default(),
             events: Kept::default(),
             at: 1,

@@ -31,7 +31,8 @@ use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use std::collections::VecDeque;
 
 type Port<'m> = ModelPort<'m, StationModel, MODEL_PLACES, Frame, TxList<1>>;
-type StationEngine<'m> = EngineOfStation<
+type StationEngine<'r, 'm> = EngineOfStation<
+    'r,
     'm,
     Port<'m>,
     8,
@@ -43,7 +44,8 @@ type StationEngine<'m> = EngineOfStation<
     { MODEL_PLACES - 1 },
 >;
 
-type StationPart<'m> = Part<
+type StationPart<'r, 'm> = Part<
+    'r,
     'm,
     Port<'m>,
     oer_protocols_ieee80211_contracts_lower_mac::Station,
@@ -236,7 +238,7 @@ impl EventSink<DataEvent> for Losses {
 
 /// The engine over the model port, as a composition holds them.
 struct Meeting<'e, 'm> {
-    engine: &'e mut StationEngine<'m>,
+    engine: Occupied<'e, StationEngine<'e, 'm>>,
     port: Port<'m>,
     net: Net,
     rates: OneRate<'m>,
@@ -266,9 +268,9 @@ macro_rules! turn {
 }
 
 /// The flowing data of the engine.
-fn flowing<'a, 'm>(
-    engine: &'a mut StationEngine<'m>,
-) -> FlowingData<'a, StationEngine<'m>, StationPart<'m>> {
+fn flowing<'a, 'r, 'm>(
+    engine: &'a mut StationEngine<'r, 'm>,
+) -> FlowingData<'a, StationEngine<'r, 'm>, StationPart<'r, 'm>> {
     match engine.data() {
         DataPlace::Flowing(flowing) => flowing,
         DataPlace::Stopped(_) | DataPlace::Rested(_) => panic!("the data flows"),
@@ -345,11 +347,14 @@ impl<'m> Meeting<'_, 'm> {
     }
 
     fn refusals(&mut self) -> RxRefusals {
-        flowing(self.engine).refusals()
+        flowing(&mut self.engine).refusals()
     }
 
     fn is_linked(&mut self) -> bool {
-        matches!(flowing(self.engine).access_point(), PeerPlace::Linked(_))
+        matches!(
+            flowing(&mut self.engine).access_point(),
+            PeerPlace::Linked(_)
+        )
     }
 }
 
@@ -476,7 +481,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
                 reassembly: Duration::from_millis(500),
             };
             let mut slot = MaybeUninit::uninit();
-            let engine = StationEngine::place(
+            let mut engine = StationEngine::place(
                 &mut slot,
                 8,
                 policy,
@@ -506,13 +511,15 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
                 blocks: VecDeque::new(),
                 room: None,
             };
-            let ((), _) =
-                flowing(meeting.engine).gate(&mut turn!(meeting, Instant::EPOCH), |gate, port| {
+            let ((), _) = flowing(&mut meeting.engine).gate(
+                &mut turn!(meeting, Instant::EPOCH),
+                |gate, port| {
                     let GateNow::Shut(shut) = gate else {
                         panic!("the gate is shut");
                     };
                     let _open = shut.open(port, &live);
-                });
+                },
+            );
             let body = body.borrow_mut().take().expect("one installation");
             body(&mut meeting)
         }

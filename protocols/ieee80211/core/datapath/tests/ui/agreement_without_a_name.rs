@@ -6,13 +6,13 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 };
 use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, ModelPort, StationModel};
 
-pub type StationEngine<'id> =
-    EngineOfStation<'id, ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>, 8, MODEL_GROUPS, MODEL_AGREEMENTS, 1500, MODEL_TX_BYTES, MODEL_TX_BUFFERS, 7>;
+pub type StationEngine<'r, 'id> =
+    EngineOfStation<'r, 'id, ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>, 8, MODEL_GROUPS, MODEL_AGREEMENTS, 1500, MODEL_TX_BYTES, MODEL_TX_BUFFERS, 7>;
 
 // A transmit agreement begins on the TID whose named number was told: a
 // linked peer, a TID not named and a TID whose number is not told yet offer
 // none.
-pub fn agreement(engine: &mut StationEngine<'_>) {
+pub fn agreement(engine: &mut StationEngine<'_, '_>) {
     if let DataPlace::Flowing(mut data) = engine.data()
         && let PeerPlace::Linked(mut peer) = data.access_point()
     {

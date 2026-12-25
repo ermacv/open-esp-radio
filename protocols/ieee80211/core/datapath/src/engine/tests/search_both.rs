@@ -166,7 +166,7 @@ mod air {
     ];
 
     struct World<'w, 'id> {
-        engine: &'w mut BothEngine<'id>,
+        engine: &'w mut BothEngine<'w, 'id>,
         around: Around<'id, Layout>,
         offered: BTreeMap<Side, u32>,
         losses: u8,
@@ -484,7 +484,7 @@ mod ring {
     ];
 
     struct World<'w, 'id> {
-        engine: &'w mut BothEngine<'id, 8, P, W>,
+        engine: &'w mut BothEngine<'w, 'id, 8, P, W>,
         around: Around<'id, Layout, P>,
         /// The frames that may come yet, and the numbers of the access point's.
         frames: usize,

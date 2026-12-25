@@ -19,6 +19,8 @@
 //!   follows. So no frame goes under the last number drawn or a lower one again: that is what
 //!   Message 3 tells a client that joins ([`LinkedGroup::last_number`]).
 
+use core::mem::MaybeUninit;
+use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
@@ -152,14 +154,22 @@ impl<'id, K, const PEERS: usize> PlanRates<'id, K, PEERS> for Once<'id, K> {
 }
 
 impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
-    /// The group without a link, of the interface's key `slots`.
-    pub(super) fn new(slots: [GroupSlot<'id, AccessPoint>; GROUPS]) -> Self {
-        Self {
-            link: GroupLink::Unlinked,
-            generation: LinkSerial::BEFORE_ANY,
-            keys: slots.map(GroupPlace::new),
-            last: KeySerial::BEFORE_ANY,
-        }
+    /// The group without a link, of the interface's key `slots`, in `place`.
+    // Of its own, so that the frames of an engine's making do not add up in one.
+    #[inline(never)]
+    pub(super) fn new<'r>(
+        place: &'r mut MaybeUninit<Self>,
+        slots: [GroupSlot<'id, AccessPoint>; GROUPS],
+    ) -> Occupied<'r, Self> {
+        Occupied::fill(
+            place,
+            Self {
+                link: GroupLink::Unlinked,
+                generation: LinkSerial::BEFORE_ANY,
+                keys: slots.map(GroupPlace::new),
+                last: KeySerial::BEFORE_ANY,
+            },
+        )
     }
 
     const fn linked(&self) -> Option<&LinkedOn<'id, P>> {

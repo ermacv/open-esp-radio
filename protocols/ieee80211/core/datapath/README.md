@@ -13,9 +13,9 @@ its own: every instant and every arena is its caller's. It holds today:
   their links, its BSS, keys, groups, agreements and rule. The radio asks a part by one list
   of questions (`engine/part.rs`), and nothing else crosses. It runs over the port, the network's end
   (`Network`), the rate policy (`Rates`) and the controller's end
-  (`Told`): its transmit half and its receive half (below). It is written
-  once where it lives (`Engine::place`, of its interface's
-  rights and the installation's gate) and holds every place for the installation's life: the
+  (`Told`): its transmit half and its receive half (below). It is made
+  once where it stays (`Engine::place`, of its interface's
+  rights and the installation's gate; **Where it lies**, below) and holds every place for the installation's life: the
   data plane, the gate's place, the key places, the
   group places, the agreements' places and the rule's. The frames lie in
   the port's book (`EngineTx`), each with the engine's record (`Frame`).
@@ -327,6 +327,18 @@ controller's alone: a frame of that EtherType the network wrote is refused
 (`IntakeRefusal::ForwardedEapol`), whoever it is for (Wi-Fi Alliance WPA3
 Specification 4.0, 14.9). A client's own, received, goes to the controller and
 never to the network.
+
+**Where it lies.** Each table of the engine, each part and the engine itself has a place in
+one room (`RoomOf`), and the engine holds the filled places (`Occupied`): so nothing is
+built beside its place but what is small, and no frame of `Engine::place` has a table. A table
+that is alike for every engine is filled by a constant whose octets are nought where the
+table is large; one with a right an element (the keys, the groups' keys, the agreements' banks),
+an element at a time (`PairwiseSlot::onto` and the others'). A room names its installation's brand and
+so is no static: the composition has a static of octets, `Ground<{ size_of::<RoomOf<..>>() }>`,
+and each installation lays its engine on it, `Engine::place(ground.lay(), ..)`, one after another.
+The room and the fragments' contexts are lent for a lifetime of their own, which the installation's
+outlives. The engine is let go with its handle, in whatever state it is: each table drops
+what it holds, so a unit's buffer goes home and a key that waits to be written is erased.
 
 **An MSDU in fragments is delivered whole or not at all.** The hardware gives
 each fragment as an MPDU of its own, decrypted by itself. It passes the checks

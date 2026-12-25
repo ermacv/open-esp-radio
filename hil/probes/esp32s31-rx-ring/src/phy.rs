@@ -3,8 +3,9 @@
 //! radio's power and clock words. The session it composes (`crate::session`)
 //! reads them between its scopes and its turns.
 
+use crate::apart::poll_apart;
 use crate::pair::{Readings, cause_and_power, power, push};
-use crate::radio::{Radio, poll_apart};
+use crate::radio::Radio;
 use oer_hil_services_radio_pair::{self as service, Item, Reading, Value};
 use oer_portable_time_embassy::EmbassyClock;
 use oer_portable_time_values::Duration;

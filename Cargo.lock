@@ -2194,6 +2194,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-probes-esp32s31-port"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "oer-build-chip-render",
+ "oer-hil-agent",
+ "oer-hil-services-wifi-port",
+ "oer-ip-espressif-wifi-mac-block",
+ "oer-portable-machine-riscv",
+ "oer-portable-memory-dma",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
+ "oer-portable-records-diagnostics",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-values",
+ "oer-portable-values-bounded",
+ "oer-protocols-hil-agent",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-contracts-security",
+ "oer-protocols-ieee80211-wire",
+ "oer-protocols-radio-contracts-installation",
+ "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-esp32s31-composition",
+ "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
+ "oer-soc-espressif-esp32s31-drivers-radio-phy",
+ "oer-soc-espressif-esp32s31-drivers-radio-session",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-platform-board",
+ "oer-soc-espressif-family-contracts-platform",
+ "oer-soc-espressif-family-interrupt-table",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-runtime",
+ "oer-soc-espressif-family-radio-ieee80211-receive-keeper",
+ "oer-soc-espressif-family-radio-ieee80211-transmit-book",
+]
+
+[[package]]
 name = "oer-hil-probes-esp32s31-profile-shares"
 version = "0.1.0"
 dependencies = [
@@ -2416,6 +2455,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-scenarios-wifi-port"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-services-wifi-port",
+ "oer-protocols-hil-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "oer-hil-services-aes"
 version = "0.1.0"
 dependencies = [
@@ -2538,6 +2588,18 @@ version = "0.1.0"
 dependencies = [
  "heapless",
  "oer-portable-values-counter",
+ "oer-protocols-hil-agent",
+ "oer-protocols-hil-protocol",
+ "postcard",
+ "postcard-schema",
+ "serde",
+]
+
+[[package]]
+name = "oer-hil-services-wifi-port"
+version = "0.1.0"
+dependencies = [
+ "heapless",
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",
  "postcard",
@@ -3290,6 +3352,7 @@ dependencies = [
 name = "oer-protocols-ieee80211-core-upper-mac"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
@@ -3307,6 +3370,7 @@ name = "oer-protocols-ieee80211-runtime"
 version = "0.1.0"
 dependencies = [
  "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",

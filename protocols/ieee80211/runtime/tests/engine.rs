@@ -9,6 +9,7 @@ use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use std::collections::VecDeque;
 
+use oer_portable_memory_placement::{Ground, Occupied};
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::VirtualClock;
@@ -24,7 +25,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_datapath::engine::{
     Carrying, ClientEvent, CopyPermit, DataPlace, EmptyKeyRoom, EngineOfStation, EthernetSpan,
     FragmentContext, FrameOf, InterfacePolicy, LendPermit, NewLink, Part, Peer, PeerPlace, Rates,
-    ReceivePolicy, ReceiveRule, Rest, Room, StationLink, Told, Turn,
+    ReceivePolicy, ReceiveRule, Rest, Room, RoomOf, StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::{DataEvent, DataLoss};
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
@@ -55,7 +56,8 @@ use oer_protocols_radio_contracts_installation::{Mint, branded};
 type Port<'id> = ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>;
 const WINDOW: usize = MODEL_PLACES - 1;
 const MSDU: usize = MODEL_TX_BYTES - DataHeaderTemplate::MAX_PREFIX_LEN;
-type StationEngine<'id> = EngineOfStation<
+type StationEngine<'r, 'id> = EngineOfStation<
+    'r,
     'id,
     Port<'id>,
     8,
@@ -66,7 +68,8 @@ type StationEngine<'id> = EngineOfStation<
     MODEL_TX_BUFFERS,
     WINDOW,
 >;
-type StationPart<'id> = Part<'id, Port<'id>, Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS, WINDOW>;
+type StationPart<'r, 'id> =
+    Part<'r, 'id, Port<'id>, Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS, WINDOW>;
 
 const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const PEER: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -273,7 +276,7 @@ enum Heard {
 
 /// Everybody beside the port: the engine with its ends, and the controller.
 struct Radio<'e, 'id> {
-    engine: &'e mut StationEngine<'id>,
+    engine: Occupied<'e, StationEngine<'e, 'id>>,
     net: Net,
     rates: OneRate<'id>,
     events: Events,
@@ -302,7 +305,7 @@ macro_rules! lent {
 /// The engine's data at `$place`, or the test ends.
 macro_rules! data {
     ($radio:expr, $place:ident) => {
-        match $radio.engine.data::<StationPart<'_>>() {
+        match $radio.engine.data::<StationPart<'_, '_>>() {
             DataPlace::$place(data) => data,
             _ => panic!("the data is not {}", stringify!($place)),
         }
@@ -419,7 +422,7 @@ impl<'id> Radio<'_, 'id> {
     /// One pass over what came: what it leaves to do.
     fn pass(&mut self, port: &mut Port<'id>, owed: Rest) -> Rest {
         let came = Came::poll(port, &mut self.net, &mut cx(), self.now);
-        data::turn(self.engine, owed, came, lent!(self, port))
+        data::turn(&mut self.engine, owed, came, lent!(self, port))
     }
 }
 
@@ -461,10 +464,22 @@ fn channel() -> Channel {
     Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap()
 }
 
+/// The octets on which an installation lays its engine: a static's, in an image.
+type EngineGround = Ground<{ size_of::<RoomOf<StationEngine<'static, 'static>>>() }>;
+
 /// Run `body` over an installation of the model and the engine, the radio running.
 fn running(
     body: impl for<'id> FnOnce(&mut MachineOf<'id, Port<'id>>, &mut Port<'id>, &mut Radio<'_, 'id>),
 ) {
+    let _: usize = running_on(&mut EngineGround::new(), body);
+}
+
+/// The same with the engine on `ground`, which is let go behind `body`: how many buffers of
+/// received units are out then.
+fn running_on(
+    ground: &mut EngineGround,
+    body: impl for<'id> FnOnce(&mut MachineOf<'id, Port<'id>>, &mut Port<'id>, &mut Radio<'_, 'id>),
+) -> usize {
     let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
         .permit(RegulatedChannel::from(channel()))
         .unwrap();
@@ -486,9 +501,8 @@ fn running(
                 bss: BssData::unknown(),
                 agreements: BankShare::new(MODEL_AGREEMENTS as u8),
             };
-            let mut slot = MaybeUninit::uninit();
             let engine = StationEngine::place(
-                &mut slot,
+                ground.lay(),
                 8,
                 policy,
                 (address(OWN), interface),
@@ -518,9 +532,33 @@ fn running(
             assert_eq!(radio.heard, [Heard::Flows, Heard::Started]);
             radio.runs(&mut port);
             body(machine, &mut port, &mut radio);
+            drop(radio);
+            port.buffers_out()
         }
     ));
-    assert!(core::future::Future::poll(future, &mut cx()).is_ready());
+    let Poll::Ready(out) = core::future::Future::poll(future, &mut cx()) else {
+        panic!("the test waits for nothing");
+    };
+    out
+}
+
+/// Two installations, each with a brand of its own, lay their engines on one ground. The first is
+/// let go in the middle of its run, a unit still waiting for the network: its buffer comes home,
+/// and the second begins with nothing of it.
+#[test]
+fn a_second_installation_lies_on_the_ground_of_the_first() {
+    let mut ground = EngineGround::new();
+    for _ in 0..2 {
+        let out = running_on(&mut ground, |_, port, radio| {
+            assert_eq!(radio.engine.deadline(), None, "nothing waits yet");
+            radio.net.copy_room = 0;
+            port.land(&frame(1), RxMeta::unavailable(channel()));
+            let _ = radio.pass(port, Rest::Event);
+            assert!(radio.engine.deadline().is_some(), "the unit waits");
+            assert_eq!(port.buffers_out(), 1);
+        });
+        assert_eq!(out, 0, "the engine let it go");
+    }
 }
 
 /// The one thing that came.
@@ -683,7 +721,13 @@ fn a_wake_that_stands_is_not_lost_by_a_later_section() {
         assert_eq!(owed, Rest::Event);
         let late = radio.now.checked_add(LATE).unwrap();
         {
-            let mut wait = pin!(data::wait(radio.engine, port, &mut radio.net, owed, &clock));
+            let mut wait = pin!(data::wait(
+                &radio.engine,
+                port,
+                &mut radio.net,
+                owed,
+                &clock
+            ));
             assert!(wait.as_mut().poll(&mut cx()).is_pending());
             assert_eq!(clock.next_deadline(), Some(late));
             clock.advance_to(late);
@@ -712,7 +756,7 @@ fn a_wait_sleeps_to_the_sooner_of_the_two_deadlines() {
             let sooner = engines.min(ports);
             {
                 let mut wait = pin!(data::wait(
-                    radio.engine,
+                    &radio.engine,
                     port,
                     &mut radio.net,
                     Rest::Event,
@@ -738,7 +782,7 @@ fn a_wait_ends_at_every_wake_of_its_task() {
         let clock = VirtualClock::<4>::starting_at(radio.now);
         let came = {
             let mut wait = pin!(data::wait(
-                radio.engine,
+                &radio.engine,
                 port,
                 &mut radio.net,
                 Rest::Event,
@@ -752,7 +796,7 @@ fn a_wait_ends_at_every_wake_of_its_task() {
         };
         assert!(came.is_empty());
         let rounds = port.counts().rounds;
-        let rest = data::turn(radio.engine, Rest::Event, came, lent!(radio, port));
+        let rest = data::turn(&mut radio.engine, Rest::Event, came, lent!(radio, port));
         assert_eq!(rest, Rest::Event);
         assert_eq!((port.counts().rounds, radio.net.asked), (rounds, 0));
     });
@@ -771,18 +815,24 @@ fn a_stop_under_way_holds_no_wait_open() {
         let owed = step(machine, Input::NeedsStop, port, radio);
         let owed = radio.pass(port, owed);
         assert!(matches!(
-            radio.engine.data::<StationPart<'_>>(),
+            radio.engine.data::<StationPart<'_, '_>>(),
             DataPlace::Stopped(_)
         ));
         {
-            let mut wait = pin!(data::wait(radio.engine, port, &mut radio.net, owed, &clock));
+            let mut wait = pin!(data::wait(
+                &radio.engine,
+                port,
+                &mut radio.net,
+                owed,
+                &clock
+            ));
             assert!(wait.as_mut().poll(&mut cx()).is_pending());
             assert!(wait.as_mut().poll(&mut cx()).is_ready(), "a wake");
         }
         port.release_life();
         let _ = step(machine, Input::Turn, port, radio);
         assert!(matches!(
-            radio.engine.data::<StationPart<'_>>(),
+            radio.engine.data::<StationPart<'_, '_>>(),
             DataPlace::Rested(_)
         ));
         assert!(!ready(radio, port, Rest::Event, &clock));
@@ -796,7 +846,7 @@ fn ready<'id>(
     owed: Rest,
     clock: &VirtualClock<4>,
 ) -> bool {
-    let wait = pin!(data::wait(radio.engine, port, &mut radio.net, owed, clock));
+    let wait = pin!(data::wait(&radio.engine, port, &mut radio.net, owed, clock));
     wait.poll(&mut cx()).is_ready()
 }
 
@@ -849,7 +899,7 @@ fn the_machine_stops_the_engines_data_and_lays_it_to_rest() {
                 [DataEvent::DataLost(DataLoss::Indeterminate)]
             );
             assert!(matches!(
-                radio.engine.data::<StationPart<'_>>(),
+                radio.engine.data::<StationPart<'_, '_>>(),
                 DataPlace::Rested(_)
             ));
             // The controller's half of the run ended with it.
@@ -933,7 +983,13 @@ fn the_pages_loop_ends_a_release() {
             passes += 1;
             assert!(passes < 8, "the release ends: {:?}", radio.heard);
             let came = {
-                let mut wait = pin!(data::wait(radio.engine, port, &mut radio.net, owed, &clock));
+                let mut wait = pin!(data::wait(
+                    &radio.engine,
+                    port,
+                    &mut radio.net,
+                    owed,
+                    &clock
+                ));
                 match wait.as_mut().poll(&mut cx()) {
                     Poll::Ready(came) => Some(came),
                     Poll::Pending => None,
@@ -946,7 +1002,7 @@ fn the_pages_loop_ends_a_release() {
                 continue;
             };
             assert!(!came.port.needs_stop.is_raised());
-            owed = data::turn(radio.engine, owed, came, lent!(radio, port));
+            owed = data::turn(&mut radio.engine, owed, came, lent!(radio, port));
             owed = owed.and(step(machine, Input::Turn, port, radio));
         }
     });

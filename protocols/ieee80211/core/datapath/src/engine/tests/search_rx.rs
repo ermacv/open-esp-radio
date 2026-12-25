@@ -260,7 +260,7 @@ enum Link {
 /// The world over a model port of `P` staging places, the receive window
 /// `W`.
 struct World<'w, 'id, const P: usize, const W: usize> {
-    engine: &'w mut StationEngineOn<'id, 2, P, W>,
+    engine: &'w mut StationEngineOn<'w, 'id, 2, P, W>,
     around: Around<'id, StationModel, P>,
     left: Bounds,
     agreement: Agreement,
@@ -299,7 +299,7 @@ struct World<'w, 'id, const P: usize, const W: usize> {
 impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
     fn new(
         run: Running<'id, StationModel, P>,
-        slot: &'w mut MaybeUninit<StationEngineOn<'id, 2, P, W>>,
+        slot: &'w mut MaybeUninit<RoomOf<StationEngineOn<'w, 'id, 2, P, W>>>,
         bounds: Bounds,
         agreement: Agreement,
     ) -> Self {

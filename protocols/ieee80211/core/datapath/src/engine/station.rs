@@ -20,9 +20,9 @@ use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffSource, FrameRoom, GroupIs, GroupPlace, InterfaceProtection, InterfaceRole, KeyStays,
-    KeyWritten, LayingBlock, LinkCommands, ManagementTxPlan, NewGroup, PhyRate, ReceivePort, Seal,
-    Station, StationHe, StationReceive, SupportedEdca, TxResponse, ValueCommand,
+    BackoffSource, FrameRoom, GroupIs, InterfaceProtection, InterfaceRole, KeyStays, KeyWritten,
+    LayingBlock, LinkCommands, ManagementTxPlan, NewGroup, PhyRate, ReceivePort, Seal, Station,
+    StationHe, StationReceive, SupportedEdca, TxResponse, ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
@@ -713,7 +713,8 @@ macro_rules! commanded {
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T,
     const PEERS: usize,
@@ -726,9 +727,10 @@ impl<
     const FRAMES: usize,
 > StationCommanded<'id, P, T, PEERS, MSDU, BYTES, FRAMES>
     for Engine<
+        'r,
         'id,
         P,
-        StationParts<'id, P, GROUPS, AGREEMENTS, WINDOW, T>,
+        StationParts<'r, 'id, P, GROUPS, AGREEMENTS, WINDOW, T>,
         PEERS,
         LENT,
         MSDU,
@@ -736,7 +738,7 @@ impl<
         FRAMES,
     >
 where
-    StationParts<'id, P, GROUPS, AGREEMENTS, WINDOW, T>: Parts<'id, P, PEERS, BYTES, FRAMES>,
+    StationParts<'r, 'id, P, GROUPS, AGREEMENTS, WINDOW, T>: Parts<'id, P, PEERS, BYTES, FRAMES>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -745,7 +747,8 @@ where
 }
 
 impl<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T,
     const PEERS: usize,
@@ -761,6 +764,7 @@ impl<
     const FRAMES: usize,
 > StationCommanded<'id, P, T, PEERS, MSDU, BYTES, FRAMES>
     for EngineOfBoth<
+        'r,
         'id,
         P,
         PEERS,
@@ -787,7 +791,8 @@ where
 /// The station, among the parts of a radio.
 fn part<
     's,
-    'id,
+    'r,
+    'id: 'r,
     P: ReceivePort<'id>,
     S,
     const GROUPS: usize,
@@ -795,9 +800,9 @@ fn part<
     const WINDOW: usize,
 >(
     parts: &'s mut S,
-) -> &'s mut Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>
+) -> &'s mut Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>
 where
-    S: Has<Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
+    S: Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
 {
     parts.part_mut()
 }
@@ -805,7 +810,8 @@ where
 /// Take `command`: it changes what it is about, and its ticket lies in
 /// its place until it ended.
 fn take<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     T,
@@ -823,13 +829,13 @@ fn take<
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
     command: StationCommand<T, P::Block, P::Caps>,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
 ) -> Rest
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + Has<Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
+        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
         + HasLane<T, P::Block, P::Caps>,
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -917,7 +923,8 @@ where
 
 /// The link is as `facts` say: whether there was data to tell it, and what is left to do.
 fn told<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     N: Network<P::Room, P::Lent, PEERS, MSDU>,
@@ -934,13 +941,13 @@ fn told<
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
     facts: &LinkFacts<P::Caps>,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
 ) -> (Done, Rest)
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + Has<Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
+        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -971,7 +978,8 @@ where
 
 /// The interface receives by `rule`, when its data flows.
 fn receives<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     const PEERS: usize,
@@ -983,14 +991,14 @@ fn receives<
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
     rule: &StationReceive<P::Caps>,
     protection: InterfaceProtection,
     port: &mut P,
 ) -> Done
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + Has<Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
+        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -1009,7 +1017,8 @@ where
 /// link's is on the air, in the place of the link's when it has one, and the group's at once. Where
 /// there is no link they are erased.
 fn installs<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     T,
@@ -1027,13 +1036,13 @@ fn installs<
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
     keys: FrameKeys,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
 ) -> Rest
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + Has<Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
+        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
         + HasLane<T, P::Block, P::Caps>,
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1076,7 +1085,8 @@ where
 
 /// Do what the frame in its place waits for, and what follows it, as far as it goes now.
 fn follow<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     T,
@@ -1094,12 +1104,12 @@ fn follow<
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
 ) -> Rest
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + Has<Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
+        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
         + HasLane<T, P::Block, P::Caps>,
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1128,7 +1138,8 @@ where
 
 /// Do what is next for the frame that was given.
 fn follow_frame<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     T,
@@ -1146,12 +1157,12 @@ fn follow_frame<
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
 ) -> Rest
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + Has<Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
+        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
         + HasLane<T, P::Block, P::Caps>,
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1222,7 +1233,8 @@ where
 
 /// End the station's link, when it has one.
 fn unlink<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     N: Network<P::Room, P::Lent, PEERS, MSDU>,
@@ -1239,12 +1251,12 @@ fn unlink<
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
 ) -> Rest
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + Has<Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
+        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -1259,7 +1271,8 @@ where
 
 /// Let the data of the station's link go: whether there was a link.
 fn release<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     N: Network<P::Room, P::Lent, PEERS, MSDU>,
@@ -1276,12 +1289,12 @@ fn release<
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
 ) -> (Done, Rest)
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + Has<Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
+        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -1296,7 +1309,8 @@ where
 
 /// The next command that ended.
 fn give<
-    'id,
+    'r,
+    'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     T,
@@ -1309,11 +1323,12 @@ fn give<
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
     port: &mut P,
 ) -> Option<StationEnd<T, P::Block, P::Caps>>
 where
-    S: Has<Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>> + HasLane<T, P::Block, P::Caps>,
+    S: Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
+        + HasLane<T, P::Block, P::Caps>,
 {
     let station = part(&mut engine.parts);
     let asked = match station.asked {
@@ -1403,8 +1418,8 @@ where
     })
 }
 
-impl<'id, P, const GROUPS: usize, const AGREEMENTS: usize, const WINDOW: usize>
-    Part<'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>
+impl<'r, 'id: 'r, P, const GROUPS: usize, const AGREEMENTS: usize, const WINDOW: usize>
+    Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>
 where
     P: ReceivePort<'id>,
 {
@@ -1531,7 +1546,7 @@ where
     pub(super) fn group_word<C: LinkCommands<'id>>(&mut self, word: &GroupWord, port: &mut C) {
         let (key_id, key, received) = match word {
             GroupWord::Raise(key_id, received) => {
-                let keys = self.groups.iter_mut().filter_map(GroupPlace::live_mut);
+                let keys = self.groups.iter_mut().filter_map(|group| group.live_mut());
                 for key in keys.filter(|key| key.key_id == *key_id) {
                     key.receive.raise(*received);
                 }
@@ -1543,7 +1558,7 @@ where
         let oldest = self
             .groups
             .iter()
-            .filter_map(GroupPlace::live)
+            .filter_map(|group| group.live())
             .map(|key| key.newer)
             .max()
             .filter(|_| full);
@@ -1551,7 +1566,7 @@ where
         let any = self
             .groups
             .iter()
-            .filter_map(GroupPlace::live)
+            .filter_map(|group| group.live())
             .any(of_its_id);
         for group in &mut self.groups {
             let leaves = |live: &mut GroupKey| {

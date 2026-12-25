@@ -49,10 +49,10 @@ pub(super) fn key_for(client: [u8; 6], byte: u8) -> KeyRoom {
 
 /// The access point with both clients' links protected, no key installed.
 fn on_protected_clients(
-    act: impl for<'e, 'id> FnOnce(&'e mut ApEngine<'id, 2, 3, 8>, Around<'id, AccessPointModel<2>>),
+    act: impl for<'e, 'id> FnOnce(&'e mut ApEngine<'e, 'id, 2, 3, 8>, Around<'id, AccessPointModel<2>>),
 ) {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 3, 8>>::uninit();
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 8);
         for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
             let _ = linked!(engine, peer).unlink(&mut around.turn());
@@ -70,7 +70,7 @@ fn on_protected_clients(
 
 /// The same with a key of each client installed.
 pub(super) fn on_keyed_clients(
-    act: impl for<'e, 'id> FnOnce(&'e mut ApEngine<'id, 2, 3, 8>, Around<'id, AccessPointModel<2>>),
+    act: impl for<'e, 'id> FnOnce(&'e mut ApEngine<'e, 'id, 2, 3, 8>, Around<'id, AccessPointModel<2>>),
 ) {
     on_protected_clients(|engine, mut around| {
         for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
@@ -91,7 +91,7 @@ fn packet_number(mpdu: &[u8]) -> u8 {
 }
 
 fn ends<'id>(
-    engine: &mut ApEngine<'id, 2, 3, 8>,
+    engine: &mut ApEngine<'_, 'id, 2, 3, 8>,
     around: &mut Around<'id, AccessPointModel<2>>,
     category: WmmAccessCategory,
 ) {

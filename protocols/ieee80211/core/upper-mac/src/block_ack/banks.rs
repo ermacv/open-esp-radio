@@ -25,6 +25,9 @@
 //! A reply has a place for each peer and TID, so none is queued and none is
 //! refused for want of room ([`RxBlockAckStorage::replies`]).
 
+use core::mem::MaybeUninit;
+
+use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::IndividualAddress;
@@ -271,6 +274,10 @@ enum Reply {
 }
 
 /// A place of a retained frame.
+///
+/// Its tag is its own and nought for a free one, so that a table of them is a clear and no copy of
+/// constant memory.
+#[repr(u8)]
 enum Cell<F> {
     Free,
     /// In its agreement's window.
@@ -352,7 +359,11 @@ fn active_mut<'b, I, K, const PEERS: usize, const FRAMES: usize, const WINDOW: u
 /// agreements of `PEERS` peers, `FRAMES` retained frames and the receive
 /// window `WINDOW`. Frame storage holds the frames' handles, never their
 /// bytes.
+///
+/// Its tables lie in an [`RxBlockAckRoom`], which it holds for `'r`: let go, it drops the frames
+/// that they retain.
 pub struct RxBlockAckStorage<
+    'r,
     'id,
     I,
     T: RxBlockAckTypes,
@@ -363,12 +374,54 @@ pub struct RxBlockAckStorage<
 > {
     gap_timeout: Duration,
     share: BankShare,
-    banks: [Bank<'id, I, T::Caps, PEERS, FRAMES, WINDOW>; BANKS],
-    frames: [Cell<T::Frame>; FRAMES],
-    /// A reply's place for each peer and TID.
-    replies: [[Owed; TIDS]; PEERS],
+    banks: [Occupied<'r, Bank<'id, I, T::Caps, PEERS, FRAMES, WINDOW>>; BANKS],
+    tables: Occupied<'r, Tables<T::Frame, PEERS, FRAMES>>,
     /// The relations were checked: no storage is built without them.
     _fits: WindowFits,
+}
+
+/// The tables that are alike for every storage at its beginning.
+struct Tables<F, const PEERS: usize, const FRAMES: usize> {
+    frames: [Cell<F>; FRAMES],
+    /// A reply's place for each peer and TID.
+    replies: [[Owed; TIDS]; PEERS],
+}
+
+impl<F, const PEERS: usize, const FRAMES: usize> Tables<F, PEERS, FRAMES> {
+    const EMPTY: Self = Self {
+        frames: [const { Cell::Free }; FRAMES],
+        replies: [[Owed::Nothing; TIDS]; PEERS],
+    };
+}
+
+/// The places of an [`RxBlockAckStorage`]'s tables.
+pub struct RxBlockAckRoom<
+    'id,
+    I,
+    T: RxBlockAckTypes,
+    const PEERS: usize,
+    const BANKS: usize,
+    const FRAMES: usize,
+    const WINDOW: usize,
+> {
+    banks: [MaybeUninit<Bank<'id, I, T::Caps, PEERS, FRAMES, WINDOW>>; BANKS],
+    tables: MaybeUninit<Tables<T::Frame, PEERS, FRAMES>>,
+}
+
+impl<
+    I,
+    T: RxBlockAckTypes,
+    const PEERS: usize,
+    const BANKS: usize,
+    const FRAMES: usize,
+    const WINDOW: usize,
+> RxBlockAckRoom<'_, I, T, PEERS, BANKS, FRAMES, WINDOW>
+{
+    /// Nothing lies in it.
+    pub const EMPTY: Self = Self {
+        banks: [const { MaybeUninit::uninit() }; BANKS],
+        tables: MaybeUninit::uninit(),
+    };
 }
 
 /// The TIDs a frame can name.
@@ -424,6 +477,7 @@ pub enum RxDisposition<T: RxBlockAckTypes> {
 }
 
 impl<
+    'r,
     'id,
     I: InterfaceRole,
     T: RxBlockAckTypes,
@@ -431,7 +485,7 @@ impl<
     const BANKS: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> RxBlockAckStorage<'id, I, T, PEERS, BANKS, FRAMES, WINDOW>
+> RxBlockAckStorage<'r, 'id, I, T, PEERS, BANKS, FRAMES, WINDOW>
 {
     /// The storage's relations, checked where it is built
     /// ([`window_refusal`]).
@@ -443,19 +497,22 @@ impl<
         WindowFits(())
     };
 
-    /// The banks of `slots`, each free: a peer has at most `share` of them,
-    /// and a hole is waited for `gap_timeout`.
+    /// The banks of `slots`, each free, their tables made in `room`: a peer has at most
+    /// `share` of them, and a hole is waited for `gap_timeout`.
     pub fn new(
+        room: &'r mut RxBlockAckRoom<'id, I, T, PEERS, BANKS, FRAMES, WINDOW>,
         slots: [AgreementSlot<'id, I>; BANKS],
         gap_timeout: Duration,
         share: BankShare,
     ) -> Self {
+        let RxBlockAckRoom { banks, tables } = room;
         Self {
             gap_timeout,
             share,
-            banks: slots.map(|slot| AgreementPlace::new(slot, ())),
-            frames: [const { Cell::Free }; FRAMES],
-            replies: [[Owed::Nothing; TIDS]; PEERS],
+            banks: AgreementSlot::onto(slots, banks.each_mut(), |place, slot| {
+                Occupied::fill(place, AgreementPlace::new(slot, ()))
+            }),
+            tables: Occupied::fill(tables, Tables::EMPTY),
             _fits: Self::GEOMETRY,
         }
     }
@@ -477,12 +534,16 @@ impl<
         let slots = self.banks.map(|bank| {
             // The frames a running agreement retained lie in `frames`,
             // given back whole below: its release is not needed.
+            let (bank, _) = bank.vacate();
             let (slot, ()) = bank.into_slot(port, |active| {
                 active.session.stop(|_| {});
             });
             slot
         });
-        (slots, self.frames.map(|mut cell| cell.take()))
+        (
+            slots,
+            self.tables.vacate().0.frames.map(|mut cell| cell.take()),
+        )
     }
 
     /// The radio stopped: every bank rests free, its running agreement
@@ -497,7 +558,7 @@ impl<
                 active.session.stop(|_| {});
             });
         }
-        self.replies = [[Owed::Nothing; TIDS]; PEERS];
+        self.tables.replies = [[Owed::Nothing; TIDS]; PEERS];
     }
 
     /// The earliest inactivity or reorder-gap deadline of the running
@@ -512,12 +573,13 @@ impl<
     /// The next frame released in sequence order.
     pub fn pop_ready(&mut self) -> Option<T::Frame> {
         let next = self
+            .tables
             .frames
             .iter_mut()
             .find(|cell| matches!(cell, Cell::Released(_, 0)))
             .and_then(Cell::take);
         if next.is_some() {
-            for cell in &mut self.frames {
+            for cell in &mut self.tables.frames {
                 if let Cell::Released(_, before) = cell {
                     *before = before.saturating_sub(1);
                 }
@@ -529,7 +591,7 @@ impl<
     /// The frames the agreements retain: in a reorder window or in delivery
     /// order.
     pub fn retained(&self) -> Length<FRAMES> {
-        let cells = self.frames.iter();
+        let cells = self.tables.frames.iter();
         Length::clamped(cells.filter(|cell| !matches!(cell, Cell::Free)).count())
     }
 
@@ -537,7 +599,7 @@ impl<
     /// window or in delivery order: for the data's stop, whose agreements
     /// end with the radio's ([`Self::rest`]).
     pub fn held(&mut self) -> impl Iterator<Item = T::Frame> + '_ {
-        self.frames.iter_mut().filter_map(Cell::take)
+        self.tables.frames.iter_mut().filter_map(Cell::take)
     }
 
     /// The bank of `lane`'s running agreement.
@@ -563,12 +625,16 @@ impl<
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) {
         for index in 0..BANKS {
-            let of = self.banks.get(index).and_then(active).map(|bank| bank.peer);
+            let of = self
+                .banks
+                .get(index)
+                .and_then(|bank| active(bank))
+                .map(|bank| bank.peer);
             if of == Some(peer) {
                 self.stop(index, AgreementStop::LinkEnded, port, events);
             }
         }
-        *peer.slot(&mut self.replies) = [Owed::Nothing; TIDS];
+        *peer.slot(&mut self.tables.replies) = [Owed::Nothing; TIDS];
     }
 
     /// The key the frames of `peer` came under is about to be replaced: its
@@ -585,8 +651,8 @@ impl<
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) {
         for index in 0..BANKS {
-            let frames = &mut self.frames;
-            if let Some(active) = self.banks.get_mut(index).and_then(active_mut)
+            let frames = &mut self.tables.frames;
+            if let Some(active) = self.banks.get_mut(index).and_then(|bank| active_mut(bank))
                 && active.peer == peer
                 && let Some(moved) = active.session.give_up_holes(|mpdu| deliver(frames, mpdu))
             {
@@ -664,7 +730,7 @@ impl<
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) -> Result<AddbaOutcome, AddbaResponse> {
         if let Some(index) = self.bank(lane) {
-            if let Some(active) = self.banks.get(index).and_then(active)
+            if let Some(active) = self.banks.get(index).and_then(|bank| active(bank))
                 && let Some(response) = active.session.repeated_request(asked)
             {
                 return match response.status {
@@ -742,7 +808,7 @@ impl<
             return;
         };
         let mut begun = None;
-        let frames = &mut self.frames;
+        let frames = &mut self.tables.frames;
         bank.write(
             port,
             |()| None,
@@ -773,7 +839,7 @@ impl<
             return;
         };
         let mut stopped = None;
-        let frames = &mut self.frames;
+        let frames = &mut self.tables.frames;
         bank.write(
             port,
             |()| None,
@@ -796,7 +862,8 @@ impl<
 
     /// The place of the reply owed to `lane`.
     fn reply(&mut self, lane: RxLane<PEERS>) -> &mut Owed {
-        lane.tid.select_mut(lane.peer.slot(&mut self.replies))
+        lane.tid
+            .select_mut(lane.peer.slot(&mut self.tables.replies))
     }
 
     /// The replies `peer` is owed, by their TIDs, each with its lane, until
@@ -805,7 +872,7 @@ impl<
         &self,
         peer: Index<PEERS>,
     ) -> impl Iterator<Item = (RxLane<PEERS>, RxBlockAckReply)> {
-        let replies = peer.entry(&self.replies);
+        let replies = peer.entry(&self.tables.replies);
         (0..=u8::MAX).map_while(Tid::new).filter_map(move |tid| {
             let lane = RxLane { peer, tid };
             let response = |response: AddbaResponse| RxBlockAckReply::Response(response.encode());
@@ -837,7 +904,7 @@ impl<
     /// Whether what was written for `lane` is its reply still: the peer did not ask anew, and an
     /// agreement that was accepted runs.
     pub fn lies(&self, lane: RxLane<PEERS>) -> bool {
-        match lane.tid.select(lane.peer.entry(&self.replies)) {
+        match lane.tid.select(lane.peer.entry(&self.tables.replies)) {
             Owed::Written(Reply::Acceptance) => self.bank(lane).is_some(),
             Owed::Written(Reply::Decline(_) | Reply::Delba) => true,
             Owed::Nothing | Owed::Yet(_) => false,
@@ -872,14 +939,14 @@ impl<
     ) -> RxReplyOwed {
         let mut owed = RxReplyOwed::Nothing;
         for index in 0..BANKS {
-            let Some(active) = self.banks.get_mut(index).and_then(active_mut) else {
+            let Some(active) = self.banks.get_mut(index).and_then(|bank| active_mut(bank)) else {
                 continue;
             };
             let lane = active.lane();
             let reason = if active.session.expired(now) {
                 AgreementStop::Timeout
             } else {
-                let frames = &mut self.frames;
+                let frames = &mut self.tables.frames;
                 let session = &mut active.session;
                 match session.expire_gap(now, self.gap_timeout, |mpdu| deliver(frames, mpdu)) {
                     Ok(None) => continue,
@@ -918,7 +985,7 @@ impl<
         let start = self
             .banks
             .get_mut(index)
-            .and_then(active_mut)
+            .and_then(|bank| active_mut(bank))
             .and_then(|active| active.session.arrives(arrival));
         if let Some(start) = start {
             self.restart(index, start, port, events);
@@ -926,7 +993,7 @@ impl<
         let Some(session) = self
             .banks
             .get_mut(index)
-            .and_then(active_mut)
+            .and_then(|bank| active_mut(bank))
             .map(|active| &mut active.session)
         else {
             return RxDisposition::Deliver(frame);
@@ -935,7 +1002,7 @@ impl<
         // goes out at once: it takes no cell and no place in delivery
         // order, so none is looked for. Any other MPDU, or a refusal, is
         // judged for admission.
-        if released(&self.frames) == 0
+        if released(&self.tables.frames) == 0
             && let Ok(Passage::AtOnce) = session.pass(now, arrival.sequence, self.gap_timeout)
         {
             report(events, || RxBlockAckEvent::Reordered {
@@ -954,8 +1021,8 @@ impl<
             released: 0,
             missing: 0,
         };
-        let Some(cell) =
-            Index::<FRAMES>::every().find(|cell| matches!(cell.entry(&self.frames), Cell::Free))
+        let Some(cell) = Index::<FRAMES>::every()
+            .find(|cell| matches!(cell.entry(&self.tables.frames), Cell::Free))
         else {
             report(events, || refused(ReorderCause::Full));
             return RxDisposition::Recycle(frame);
@@ -978,8 +1045,8 @@ impl<
             }
         };
         // Its cell first: the taking may release it.
-        *cell.slot(&mut self.frames) = Cell::Retained(frame);
-        let frames = &mut self.frames;
+        *cell.slot(&mut self.tables.frames) = Cell::Retained(frame);
+        let frames = &mut self.tables.frames;
         let moved = admitted.take(stay, |mpdu| deliver(frames, mpdu));
         report(events, || reordered(lane, ReorderCause::Receive, &moved));
         match (stay, moved.missing) {
@@ -1009,12 +1076,12 @@ impl<
         let oldest = self
             .banks
             .iter_mut()
-            .filter_map(active_mut)
+            .filter_map(|bank| active_mut(bank))
             .filter_map(|active| Some((active.session.hole()?, active)))
             .min_by_key(|(since, _)| *since);
         if let Some((_, active)) = oldest {
             let lane = active.lane();
-            let frames = &mut self.frames;
+            let frames = &mut self.tables.frames;
             let session = &mut active.session;
             if let Ok(moved) =
                 session.give_up_hole(now, self.gap_timeout, |mpdu| deliver(frames, mpdu))
@@ -1033,11 +1100,11 @@ impl<
         sequence: SequenceNumber,
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) {
-        let frames = &mut self.frames;
+        let frames = &mut self.tables.frames;
         if let Some(active) = self
             .banks
             .iter_mut()
-            .filter_map(active_mut)
+            .filter_map(|bank| active_mut(bank))
             .find(|active| active.lane() == lane)
             && let Ok(Some(moved)) =
                 active

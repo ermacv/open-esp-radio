@@ -32,6 +32,7 @@ The images, scenarios and services of the old Wi-Fi path are at the tag
 | [`radio-pair`](scenarios/radio-pair/README.md) | the probes [`esp32s31-rx-ring`](probes/esp32s31-rx-ring/README.md) (receiver) and [`esp32s31-case-c-sender`](probes/esp32s31-case-c-sender/README.md) (sender) | The receive ring's cases R1 to R4 over case C's frames, each boot's snapshots and receive counters kept for `radio-pair-compare` |
 | [`ecc-facts`](scenarios/ecc-facts/README.md) | the probe [`esp32s31-ecc-facts`](probes/esp32s31-ecc-facts/README.md) | The ECC accelerator's times and answers against the host's own curve, its borders, a calculation cut in the middle, its interrupt, and AES beside it; every answer is a measure of the results file |
 | [`profile-shares`](scenarios/profile-shares/README.md) | the probe [`esp32s31-profile-shares`](probes/esp32s31-profile-shares/README.md) | Whether a profile by the sampler says the known shares of two functions |
+| [`wifi-port`](scenarios/wifi-port/README.md) | the probe [`esp32s31-port`](probes/esp32s31-port/README.md), on two boards | The ESP32-S31's Wi-Fi port with nothing above it: frames each way, open and sealed, each chain's end counted as its interrupt saw it, and a second start |
 | [`timer-facts`](scenarios/timer-facts/README.md) | the probe [`esp32s31-timer-facts`](probes/esp32s31-timer-facts/README.md) | Whether a SYSTIMER comparator of the ESP32-S31 whose enable and interrupt enable were written once at boot takes a new target; every answer is a measure of the results file |
 
 A scenario of several devices names each by its role
@@ -54,7 +55,7 @@ file beside the run's results. The harness itself knows no equipment.
 
 A case records measurements through `Cx::measure`: each is printed. Every
 run that opened its session writes
-`target/hil/results/<scenario>-<time in ns>.json` after the lease is
+`target/hil/runs/<scenario>-<time in ns>/results.json` after the lease is
 released. The file opens with the source its images were built from: `tree`
 (`git rev-parse HEAD^{tree}` of the checkout) and `dirty` (the paths `git
 status --porcelain` names, empty for a clean checkout), both read before the

@@ -259,6 +259,43 @@ placed!(
     Agreement: AgreementAt,
 );
 
+/// The slots of a kind, each onto a place of its holder's.
+macro_rules! onto {
+    ($($name:ident: $at:ident),* $(,)?) => {$(
+        impl<I> $name<'_, I> {
+            /// Each of `slots` goes to one of `places`, in their order, and what `with` makes of
+            /// the two is the answer. So a table with a right an element is made where it stays,
+            /// an element at a time: the two are as many by their type, and nothing is left over.
+            pub fn onto<P, R, const N: usize>(
+                slots: [Self; N],
+                places: [P; N],
+                mut with: impl FnMut(P, Self) -> R,
+            ) -> [R; N] {
+                let at = slots.map(|slot| slot.at);
+                let mut next = 0_usize;
+                places.map(|place| {
+                    // RIGHTS: the slots were taken by value above, and each is made again once, of
+                    // its own number: `map` runs this `N` times, so `next` is a number of `at`
+                    // each time, and the other arm is never taken.
+                    let at = at.get(next).copied().unwrap_or($at(0));
+                    next = next.wrapping_add(1);
+                    let slot = Self {
+                        at,
+                        brand: PhantomData,
+                        interface: PhantomData,
+                    };
+                    with(place, slot)
+                })
+            }
+        }
+    )*};
+}
+onto!(
+    PairwiseSlot: PairwiseAt,
+    GroupSlot: GroupAt,
+    AgreementSlot: AgreementAt,
+);
+
 /// An interface's receive agreement slots, indexed from zero, made without
 /// an installation's mint: for the tests of a core that holds them, never a
 /// product build.
@@ -542,4 +579,24 @@ mod tests {
     assert_not_impl_any!(Agreement<'static, ()>: Clone, Copy, Default);
     assert_not_impl_any!(ReceiveOff<'static, ()>: Clone, Copy, Default);
     assert_not_impl_any!(Receiving<'static, ()>: Clone, Copy, Default);
+
+    fn slot(at: u8) -> AgreementSlot<'static, crate::AccessPoint> {
+        AgreementSlot {
+            at: AgreementAt(at),
+            brand: PhantomData,
+            interface: PhantomData,
+        }
+    }
+
+    /// Whichever slots they are and in whatever order, each goes to one place and none to two.
+    #[test]
+    fn each_slot_goes_onto_the_place_of_its_position() {
+        let slots = [7, 0, 3].map(slot);
+        let on = AgreementSlot::onto(slots, ['a', 'b', 'c'], |place, slot| {
+            (place, slot.at().number())
+        });
+        assert_eq!(on, [('a', 7), ('b', 0), ('c', 3)]);
+        let none = AgreementSlot::<crate::AccessPoint>::onto([], [], |(), slot| slot.at().number());
+        assert_eq!(none, []);
+    }
 }

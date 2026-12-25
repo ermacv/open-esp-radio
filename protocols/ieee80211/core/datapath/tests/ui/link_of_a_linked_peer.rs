@@ -6,10 +6,10 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 };
 use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, AccessPointModel, ModelPort, StationModel};
 
-pub type StationEngine<'id> =
-    EngineOfStation<'id, ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>, 8, MODEL_GROUPS, MODEL_AGREEMENTS, 1500, MODEL_TX_BYTES, MODEL_TX_BUFFERS, 7>;
-pub type AccessPointEngine<'id> = EngineOfAccessPoint<
-    'id,
+pub type StationEngine<'r, 'id> =
+    EngineOfStation<'r, 'id, ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>, 8, MODEL_GROUPS, MODEL_AGREEMENTS, 1500, MODEL_TX_BYTES, MODEL_TX_BUFFERS, 7>;
+pub type AccessPointEngine<'r, 'id> = EngineOfAccessPoint<
+    'r, 'id,
     ModelPort<'id, AccessPointModel<2>, MODEL_PLACES, Frame, TxList<3>>,
     3,
     2,
@@ -23,7 +23,7 @@ pub type AccessPointEngine<'id> = EngineOfAccessPoint<
 >;
 
 // A linked peer offers no link: its free place does.
-pub fn linked(engine: &mut StationEngine<'_>) {
+pub fn linked(engine: &mut StationEngine<'_, '_>) {
     if let DataPlace::Flowing(mut data) = engine.data()
         && let PeerPlace::Linked(peer) = data.access_point()
     {
