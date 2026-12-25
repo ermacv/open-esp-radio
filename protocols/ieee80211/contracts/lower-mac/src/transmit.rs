@@ -117,6 +117,34 @@ pub trait FrameRoom {
     fn octets(&mut self) -> &mut [u8];
 }
 
+/// The unit's MPDU does not begin where the room's does behind fronts of one length: nothing changed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Elsewhere;
+
+/// An offset among the octets of a received unit.
+pub type UnitOffset = Length<{ u16::MAX as usize }>;
+
+/// A room that takes the buffer of a received unit `H` in place of its own, so that a frame goes on
+/// out of the buffer it came in, and no octet of its payload is copied.
+///
+/// A port whose two sides share no memory has no such room; whoever forwards asks for one by this
+/// bound.
+///
+/// **Why a buffer may go to the receive side here.** It is a room's, and a room is lent of a free
+/// buffer alone: the port settled the chain that this buffer last went in, so the hardware reads it
+/// no more. A buffer that a chain holds has no room, and there is no other way across.
+pub trait Exchange<H>: FrameRoom {
+    /// Have `held`'s buffer, with the frame that lies in it, and leave `held` this room's own, which
+    /// comes home as the unit's would have. The unit's payload begins at `payload` of its octets.
+    ///
+    /// The payload is not moved: it must lie where a room's of this front does.
+    ///
+    /// # Errors
+    ///
+    /// [`Elsewhere`]: it does not. The frame is copied then.
+    fn exchange(&mut self, held: &mut H, payload: UnitOffset) -> Result<(), Elsewhere>;
+}
+
 /// Whether the hardware seals a frame.
 ///
 /// It says what the Protected bit of the frame's own header says (IEEE Std 802.11-2020,

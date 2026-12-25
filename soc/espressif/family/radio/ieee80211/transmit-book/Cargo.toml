@@ -10,6 +10,7 @@ description = "The book of a port's transmit buffers: a list an access category 
 readme = "README.md"
 
 [dependencies]
+oer-portable-memory-dma = { path = "../../../../../../portable/memory/dma" }
 oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../../../protocols/ieee80211/contracts/lower-mac" }
 oer-protocols-ieee80211-wire = { path = "../../../../../../protocols/ieee80211/wire" }

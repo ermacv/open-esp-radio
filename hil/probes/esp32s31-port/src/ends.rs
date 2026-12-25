@@ -3,15 +3,15 @@
 
 use core::{num::NonZeroU8, task::Context};
 
-use oer_hil_services_wifi_port::{self as service, Received, Settled};
+use oer_hil_services_wifi_port::{self as service, Forwarded, Received, Settled};
 use oer_portable_memory_dma::arena::Loan;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, BackoffSource, KeyWritten, PortRate, Protection, Received as Heard, RetryPlan,
-    RetryStage, RxHead, RxMetadata, Signal, VifRole,
+    BackoffDraw, BackoffSource, Elsewhere, KeyWritten, PortRate, Protection, Received as Heard,
+    RetryPlan, RetryStage, RxHead, RxMetadata, Signal, VifRole,
 };
 use oer_protocols_ieee80211_core_datapath::{
     engine::{
@@ -49,7 +49,7 @@ const ETHERNET: usize = 14;
 
 /// What a section is lent.
 pub(crate) type Lent<'t, 'e, 'p, 'id> =
-    Turn<'t, ProbePort<'e, 'p, 'id>, Net, Steady<'id>, Losses, Controller, NoBackoff>;
+    Turn<'t, ProbePort<'e, 'p, 'id>, Net, Steady<'id>, Losses, Controller, Draws>;
 
 /// Everybody beside the port and the engine.
 pub(crate) struct Ends<'id> {
@@ -58,20 +58,21 @@ pub(crate) struct Ends<'id> {
     pub(crate) losses: Losses,
     pub(crate) told: Controller,
     pub(crate) words: Crossings,
-    draws: NoBackoff,
+    draws: Draws,
 }
 
 impl<'id> Ends<'id> {
     pub(crate) fn new(
         own: Identity,
-        rate: PortRate<'id, Caps>,
+        rates: [PortRate<'id, Caps>; 2],
         key: EmptyKeyRoom,
         words: Words,
     ) -> Self {
         Self {
             net: Net::new(own),
             rates: Steady {
-                rate,
+                rates,
+                at: service::Rate::default(),
                 ends_before: 0,
                 chains: 0,
                 seen: 0,
@@ -91,7 +92,15 @@ impl<'id> Ends<'id> {
                 #[cfg(not(feature = "access-point"))]
                 group: Crossing::Home(words.group),
             },
-            draws: NoBackoff,
+            // Two stations of one image draw apart.
+            draws: Draws(
+                u32::from_le_bytes([
+                    own.station[2],
+                    own.station[3],
+                    own.station[4],
+                    own.station[5],
+                ]) | 1,
+            ),
         }
     }
 
@@ -133,7 +142,97 @@ pub(crate) struct Net {
     peers: [Correspondent; PEERS],
     raised: QueueSet<PEERS>,
     answers: heapless::Deque<Answer<Buffer, PEERS, MSDU>, LENT>,
+    forwarding: Forwarding,
     pub(crate) received: Received,
+}
+
+/// The received units that the network holds at the most, of one peer: with the other's, fewer than
+/// the staging places that the receive window leaves.
+const HELD: usize = 2;
+
+/// Whether the frames of the first two peers go on to each other.
+enum Forwarding {
+    Off,
+    On([OneWay; 2]),
+}
+
+/// The frames of one of the two that wait for the other's grants.
+struct OneWay {
+    waiting: heapless::Deque<(Loan<Home, PLACE>, EthernetSpan), HELD>,
+    counts: Forwarded,
+}
+
+impl OneWay {
+    const fn new() -> Self {
+        Self {
+            waiting: heapless::Deque::new(),
+            counts: Forwarded {
+                came: 0,
+                exchanged: 0,
+                copied: 0,
+                dropped: 0,
+            },
+        }
+    }
+
+    /// Answer the grant for the other peer, at `address`, with the oldest frame here, out of the
+    /// buffer it came in where that can be.
+    fn forward(
+        &mut self,
+        mut grant: Grant<Buffer, PEERS, MSDU>,
+        (address, own): ([u8; 6], [u8; 6]),
+    ) -> Answer<Buffer, PEERS, MSDU> {
+        let Some((mut unit, span)) = self.waiting.pop_front() else {
+            return grant.unused();
+        };
+        let payload = match grant.forward(&mut unit, span) {
+            Ok(payload) => {
+                self.counts.exchanged = self.counts.exchanged.saturating_add(1);
+                payload
+            }
+            Err(Elsewhere) => {
+                self.counts.copied = self.counts.copied.saturating_add(1);
+                let frame = octets(&unit, span);
+                let copied = oer_portable_values_bounded::copy(grant.frame(), frame);
+                Length::clamped(copied.saturating_sub(ETHERNET))
+            }
+        };
+        // What is left goes home: its place, and the buffer that the grant had.
+        drop(unit);
+        for (to, octet) in grant.frame().iter_mut().zip(header(address, own)) {
+            *to = octet;
+        }
+        let more = match self.waiting.is_empty() {
+            true => More::No,
+            false => More::Yes,
+        };
+        grant.written(payload, more)
+    }
+}
+
+/// The frame `span` of a lent unit.
+fn octets(unit: &Loan<Home, PLACE>, EthernetSpan { offset, length }: EthernetSpan) -> &[u8] {
+    let start = usize::from(offset);
+    unit.bytes()
+        .get(start..start.saturating_add(usize::from(length)))
+        .unwrap_or(&[])
+}
+
+/// The peer that frames of `peer` go on to, with whose they are, both numbers of two.
+fn other(peer: Peer<PEERS>) -> Option<(usize, usize)> {
+    match peer.to_u8() {
+        0 => Some((0, 1)),
+        1 => Some((1, 0)),
+        _ => None,
+    }
+}
+
+/// The address of `peer` among `peers`, while it is linked.
+fn address_of(peers: &[Correspondent; PEERS], peer: Peer<PEERS>) -> Option<[u8; 6]> {
+    match peers.get(usize::from(peer.to_u8())) {
+        Some(Correspondent::Linked { address, .. }) => Some(*address),
+        Some(Correspondent::Absent) | None => None,
+    }
 }
 
 /// The Ethernet header of a frame.
@@ -151,16 +250,19 @@ impl Net {
             peers: [Correspondent::Absent; PEERS],
             raised: QueueSet::EMPTY,
             answers: heapless::Deque::new(),
+            forwarding: Forwarding::Off,
             received: Received {
                 from: [service::FromPeer {
                     whole: 0,
                     mismatched: 0,
                     last: None,
+                    behind: 0,
                 }; service::PEERS],
                 group: service::FromPeer {
                     whole: 0,
                     mismatched: 0,
                     last: None,
+                    behind: 0,
                 },
                 probe_responses: 0,
                 beacons: service::Beacons::NONE,
@@ -186,10 +288,7 @@ impl Net {
 
     /// The address of `peer`, while it is linked.
     pub(crate) fn address(&self, peer: Peer<PEERS>) -> Option<[u8; 6]> {
-        match self.peers.get(usize::from(peer.to_u8())) {
-            Some(Correspondent::Linked { address, .. }) => Some(*address),
-            Some(Correspondent::Absent) | None => None,
-        }
+        address_of(&self.peers, peer)
     }
 
     /// The access point's group, while it is linked.
@@ -198,6 +297,29 @@ impl Net {
             |peer| matches!(peer, Correspondent::Linked { address, .. } if *address == EVERYBODY),
         )?;
         Peer::new(u8::try_from(at).ok()?)
+    }
+
+    /// Frames of the first two peers go on to each other from now on.
+    pub(crate) fn relay(&mut self) {
+        self.forwarding = Forwarding::On([const { OneWay::new() }; 2]);
+    }
+
+    /// What was forwarded, once none waits here nor on its way to the engine; it ends then.
+    pub(crate) fn relayed(&mut self) -> Option<[Forwarded; 2]> {
+        let Forwarding::On(ways) = &self.forwarding else {
+            return None;
+        };
+        if !self.answers.is_empty() || ways.iter().any(|way| !way.waiting.is_empty()) {
+            return None;
+        }
+        let counts = ways.each_ref().map(|way| way.counts);
+        self.forwarding = Forwarding::Off;
+        Some(counts)
+    }
+
+    /// Whether it forwards.
+    pub(crate) const fn relays(&self) -> bool {
+        matches!(self.forwarding, Forwarding::On(_))
     }
 
     /// Whether nothing waits here for `peer`, nor on its way to the engine.
@@ -216,6 +338,8 @@ impl Net {
                 *waiting = 0;
             }
         }
+        // The units that waited go home.
+        self.forwarding = Forwarding::Off;
     }
 
     /// A frame of `peer` came.
@@ -244,6 +368,9 @@ impl Net {
         }) && payload == service::payload(number);
         if sent {
             of.whole = of.whole.saturating_add(1);
+            if of.last.is_some_and(|last| number <= last) {
+                of.behind = of.behind.saturating_add(1);
+            }
             of.last = Some(number);
         } else {
             of.mismatched = of.mismatched.saturating_add(1);
@@ -269,9 +396,16 @@ impl NetworkWake for Net {
 impl Receives<Loan<Home, PLACE>, PEERS> for Net {
     fn round_begins(&mut self) {}
 
-    /// A frame is read as it comes, so neither room ever fills.
-    fn room(&self, _peer: Peer<PEERS>) -> Room {
-        Room::new(4, 8)
+    /// A frame is read as it comes, so neither room ever fills. One that is forwarded waits in the
+    /// buffer it came in.
+    fn room(&self, peer: Peer<PEERS>) -> Room {
+        let held = match (&self.forwarding, other(peer)) {
+            (Forwarding::On(ways), Some((from, _))) => {
+                ways.get(from).map_or(0, |way| way.waiting.len())
+            }
+            (Forwarding::On(_) | Forwarding::Off, _) => return Room::new(4, 8),
+        };
+        Room::new(u8::try_from(HELD.saturating_sub(held)).unwrap_or(0), 8)
     }
 
     fn lent(
@@ -279,18 +413,36 @@ impl Receives<Loan<Home, PLACE>, PEERS> for Net {
         peer: Peer<PEERS>,
         _: LendPermit,
         unit: Loan<Home, PLACE>,
-        EthernetSpan { offset, length }: EthernetSpan,
+        span: EthernetSpan,
     ) {
+        if let (Forwarding::On(ways), Some((from, to))) = (&mut self.forwarding, other(peer)) {
+            let Some(way) = ways.get_mut(from) else {
+                return;
+            };
+            way.counts.came = way.counts.came.saturating_add(1);
+            match way.waiting.push_back((unit, span)) {
+                Ok(()) => {
+                    if let Ok(to) = role::numbered(u8::try_from(to).unwrap_or(u8::MAX)) {
+                        self.raised.insert(QueueId::new(to, PRIORITY));
+                    }
+                }
+                Err(_) => way.counts.dropped = way.counts.dropped.saturating_add(1),
+            }
+            return;
+        }
         self.received.lent = self.received.lent.saturating_add(1);
-        let start = usize::from(offset);
-        let frame = unit
-            .bytes()
-            .get(start..start.saturating_add(usize::from(length)))
-            .unwrap_or(&[]);
-        self.read(peer, frame);
+        self.read(peer, octets(&unit, span));
     }
 
+    /// While frames are forwarded one is copied where [`HELD`] of its peer's wait: it goes no further.
     fn copied(&mut self, peer: Peer<PEERS>, _: CopyPermit, frame: &[u8]) {
+        if let (Forwarding::On(ways), Some((from, _))) = (&mut self.forwarding, other(peer)) {
+            if let Some(way) = ways.get_mut(from) {
+                way.counts.came = way.counts.came.saturating_add(1);
+                way.counts.dropped = way.counts.dropped.saturating_add(1);
+            }
+            return;
+        }
         self.received.copied = self.received.copied.saturating_add(1);
         self.read(peer, frame);
     }
@@ -321,6 +473,18 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
 
     fn grant(&mut self, mut grant: Grant<Buffer, PEERS, MSDU>) {
         let own = role::own(&self.own, grant.peer().to_u8());
+        if let (Forwarding::On(ways), Some((_, from)), Some(address)) = (
+            &mut self.forwarding,
+            other(grant.peer()),
+            address_of(&self.peers, grant.peer()),
+        ) {
+            let answer = match ways.get_mut(from) {
+                Some(way) => way.forward(grant, (address, own)),
+                None => grant.unused(),
+            };
+            let _full = self.answers.push_back(answer);
+            return;
+        }
         let answer = match self.peers.get_mut(usize::from(grant.peer().to_u8())) {
             Some(Correspondent::Linked {
                 address,
@@ -352,7 +516,10 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
 
 /// One rate, one transmission a frame, and the chains counted.
 pub(crate) struct Steady<'id> {
-    rate: PortRate<'id, Caps>,
+    /// The rates of [`service::Rate`], in its order.
+    rates: [PortRate<'id, Caps>; 2],
+    /// The one that the frames go at.
+    pub(crate) at: service::Rate,
     /// The handler's count of ends as the run began.
     ends_before: u32,
     /// The chains that settled in the run.
@@ -388,8 +555,13 @@ impl<'id> Rates<'id, Caps> for Steady<'id> {
         &mut self,
         _plan: PpduPlan<PEERS>,
     ) -> RetryPlan<PortRate<'id, Caps>> {
+        let [ofdm, ht] = self.rates;
+        let rate = match self.at {
+            service::Rate::Ofdm24M => ofdm,
+            service::Rate::HtMcs7 => ht,
+        };
         RetryPlan::new(RetryStage {
-            rate: self.rate,
+            rate,
             transmissions: NonZeroU8::MIN,
             protection: Protection::None,
         })
@@ -426,12 +598,20 @@ impl<'id> Rates<'id, Caps> for Steady<'id> {
     }
 }
 
-/// No backoff is drawn: one board sends at a time.
-pub(crate) struct NoBackoff;
+/// The backoff of a station is drawn, so that two that send at once do not meet at each frame. An
+/// access point's is none: it sends as often as all its stations together where it forwards.
+pub(crate) struct Draws(u32);
 
-impl BackoffSource for NoBackoff {
+impl BackoffSource for Draws {
     fn draw(&mut self) -> BackoffDraw {
-        BackoffDraw(0)
+        if cfg!(feature = "access-point") {
+            return BackoffDraw(0);
+        }
+        // Marsaglia's xorshift with 13, 17 and 5: every word but zero in turn.
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        BackoffDraw(self.0)
     }
 }
 

@@ -28,6 +28,16 @@ impl<B: Brand, const BYTES: usize> Whole<B, BYTES> {
         Self { place, index }
     }
 
+    /// Hold the buffer of `handle` in place of this one, which `handle` holds from now on, whole. Both
+    /// are of the brand's one place, so each is where the other was.
+    pub(super) const fn exchange(&mut self, handle: &mut Handle<B>) {
+        let index = core::mem::replace(&mut self.index, handle.index);
+        *handle = Handle {
+            index,
+            span: Span::FULL,
+        };
+    }
+
     pub(super) const fn index(&self) -> u16 {
         self.index
     }
@@ -41,6 +51,17 @@ impl<B: Brand, const BYTES: usize> Whole<B, BYTES> {
     pub fn bytes_mut(&mut self) -> &mut [u8] {
         self.place.bytes_mut(self)
     }
+}
+
+/// The owner of a buffer held whole, for whoever gives it another buffer in place of that one.
+///
+/// Its own octets begin [`Self::FROM`] above the floor, whichever buffer it has.
+pub trait Keeps<B: Brand, const BYTES: usize> {
+    /// How far above the floor its own octets begin.
+    const FROM: usize;
+
+    /// The buffer it has.
+    fn whole(&mut self) -> &mut Whole<B, BYTES>;
 }
 
 #[cfg(all(test, not(feature = "loom")))]

@@ -23,10 +23,10 @@ use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    ChannelWidth, Contention, Delivery, Joins, PortKey, PortPools, Ppdu, RadioPort,
-    RemainingLifetime, Retired, RetuneFailure, RetunePoll, Retuning, Seal, Sent, SingleEnd,
-    SingleResponse, StartFailed, StartFailure, StartPoll, StationReceive, StopPoll, StopRight,
-    TsfIs, TsfNow, TsfPlace, TxOutcome, TxResponse,
+    ChannelWidth, Contention, Delivery, Elsewhere, Exchange as _, FrameRoom as _, Joins, PortKey,
+    PortPools, Ppdu, RadioPort, RemainingLifetime, Retired, RetuneFailure, RetunePoll, Retuning,
+    Seal, Sent, SingleEnd, SingleResponse, StartFailed, StartFailure, StartPoll, StationReceive,
+    StopPoll, StopRight, TsfIs, TsfNow, TsfPlace, TxOutcome, TxResponse, UnitOffset,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{AccessPointModel, ModelCaps, StationModel};
@@ -1048,6 +1048,42 @@ cases! {
                     writes_of(steps, || mac.wifi_mac_hal().stop_access_point_tsf()),
                 );
             }
+        };
+}
+
+cases! {
+    // The unit's buffer goes on as the room's, its payload where it was; the room's own comes home
+    // as the unit's would have. A payload that lies elsewhere changes nothing.
+    a_received_buffer_goes_on_as_a_rooms: StationModel, "wifi_test_exchange",
+        |stand, _rights| {
+            const FRONT: usize = 34;
+            let port = &mut *stand.port;
+            let arena = port.rx.side.arena;
+            let spares = port.rx.side.receive.ends.spares;
+            let resting = spares.resting();
+            let mut came = spares.pick().expect("a spare");
+            arena.bytes_mut(&mut came).fill(7);
+            let mut unit: Loan<AtHome, PLACE> = arena.loan(arena.hold(came));
+            // As the engine lends it: from the frame on.
+            unit.advance(8).expect("the room of an entry");
+            let front = Length::constant::<FRONT>();
+            let queue = WmmAccessCategory::BestEffort;
+            let mut room = port.lend(queue, front).unwrap_or_else(|_| panic!("a buffer is free"));
+            room.octets().fill(3);
+            let at = |octets| UnitOffset::new(octets).unwrap();
+            assert_eq!(room.exchange(&mut unit, at(FRONT + 1)), Err(Elsewhere));
+            assert_eq!((room.octets()[FRONT], unit.bytes()[FRONT]), (3, 7), "nothing changed");
+            assert_eq!(room.exchange(&mut unit, at(FRONT)), Ok(()));
+            assert!(room.octets().iter().all(|octet| *octet == 7), "the unit's octets as they lay");
+            assert_eq!(unit.bytes()[8..8 + TX_BYTES], [3; TX_BYTES], "the room's own");
+            // Written on, it is the unit's no more.
+            room.octets().fill(9);
+            assert_eq!(unit.bytes()[8], 3);
+            drop(unit);
+            assert_eq!(AtHome::SET.resting(), 1, "a buffer came home");
+            assert_eq!(spares.resting(), resting - 1);
+            port.unused(room);
+            assert!(port.tx.home().is_ok(), "and each room is the book's again");
         };
 }
 

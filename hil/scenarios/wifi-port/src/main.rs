@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
-    Beacons, BringUp, BroughtUp, BssStarted, FromPeer, GroupHeard, GroupSent, HearGroup, Join,
-    Joined, Key, Leave, Left, Probe, Probed, Protection, Received, Renew, Renewed, Request, Send,
-    SendGroup, Sent, Settled, StartBss, Stop, Stopped, Take, Taken,
+    Beacons, BringUp, BroughtUp, BssStarted, EndRelay, FromPeer, GroupHeard, GroupSent, HearGroup,
+    Join, Joined, Key, Leave, Left, Pace, Probe, Probed, Protection, Rate, RateSet, Received,
+    Relay, Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent, SetRate, Settled,
+    StartBss, Stop, Stopped, Take, Taken,
 };
 use oer_protocols_hil_protocol::Service as _;
 
@@ -24,7 +25,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 7] = [
+const CASES: [Case; 8] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -48,6 +49,10 @@ const CASES: [Case; 7] = [
     Case {
         name: "beacons",
         run: beacons,
+    },
+    Case {
+        name: "relay",
+        run: relay,
     },
     // Last: it ends the first run of all three.
     Case {
@@ -81,6 +86,13 @@ const GROUP_FRAMES: u16 = 50;
 const RENEWALS: u16 = 10;
 /// The streams.
 const STREAMS: u16 = 6;
+/// The times that each station sends [`FRAMES`] frames through the access point.
+const RELAYS: u16 = 5;
+/// The pace of each. The access point sends as often as both together, and has one chain on the air:
+/// two stations that leave no pause take most of the air from it.
+const RELAY_PACE: Pace = Pace::Every { micros: 2_000 };
+/// The number of a station's first frame there: no frame of one has a number of the other's.
+const RELAYED_FROM: [u16; 2] = [0, 10_000];
 /// The frames under which a link ends.
 const LEAVE_UNDER: u16 = 40;
 /// A start: the PHY's registration is most of it.
@@ -273,6 +285,7 @@ fn one_way(
             to: to_number,
             first,
             frames: FRAMES,
+            pace: Pace::AtOnce,
         },
         STEP,
     )?;
@@ -303,6 +316,139 @@ fn one_way(
             && doubted
             && !received.needs_stop,
         format!("{name}: {from} sent {settled:?}, {to} received {received:?}"),
+    )
+}
+
+/// The two stations send to each other at once through the access point, each under its own key, at
+/// either rate. The access point sends a frame on out of the buffer it came in, and copies none.
+fn relay(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    boot(cx)?;
+    let access_point = start(cx, AP)?.access_point;
+    for ((at, station), key) in numbered().zip([Key::First, Key::Second]) {
+        let protection = Protection::Sealed(key);
+        let peer = start(cx, station)?.station;
+        join(
+            cx,
+            AP,
+            Join {
+                at,
+                peer,
+                protection,
+            },
+        )?;
+        let peer = access_point;
+        join(
+            cx,
+            station,
+            Join {
+                at: 0,
+                peer,
+                protection,
+            },
+        )?;
+    }
+    for (rate, name) in [(Rate::Ofdm24M, "ofdm-24m"), (Rate::HtMcs7, "ht-mcs7")] {
+        relay_at(cx, rate, name)?;
+    }
+    // Each side has as many buffers as it had, whichever they are.
+    for role in boards() {
+        let stopped = cx.device(role)?.call(Stop {}, STEP)?;
+        keep(cx, role, "relay/stopped", &stopped);
+        check(
+            matches!(
+                stopped,
+                Stopped::Stopped {
+                    home: true,
+                    anomaly: false,
+                    ..
+                }
+            ),
+            format!("relay: {role}: stop: {stopped:?}"),
+        )?;
+    }
+    Ok(())
+}
+
+/// [`relay`] at one rate.
+fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str) -> Result<(), Failure> {
+    for role in boards() {
+        let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
+        check(set == RateSet::Set, format!("relay: {role}: {set:?}"))?;
+        take(cx, role)?;
+    }
+    let relays = cx.device(AP)?.call(Relay {}, STEP)?;
+    check(relays == Relays::Relays, format!("relay: {AP}: {relays:?}"))?;
+    let mut acknowledged = [0_u16; 2];
+    for round in 0..RELAYS {
+        let mut posted = Vec::new();
+        for (station, from) in STATIONS.into_iter().zip(RELAYED_FROM) {
+            let send = Send {
+                to: 0,
+                first: from.saturating_add(round.saturating_mul(FRAMES)),
+                frames: FRAMES,
+                pace: RELAY_PACE,
+            };
+            posted.push(cx.device(station)?.post(send)?);
+        }
+        for ((station, posted), acknowledged) in
+            STATIONS.into_iter().zip(posted).zip(&mut acknowledged)
+        {
+            let sent = cx.device(station)?.wait(posted, STEP)?;
+            let settled = settled(station, sent)?;
+            *acknowledged = acknowledged.saturating_add(settled.acknowledged);
+        }
+    }
+    let relayed = cx.device(AP)?.call(EndRelay {}, STEP)?;
+    keep(cx, AP, &format!("relay/{name}/relayed"), &relayed);
+    let received = take(cx, AP)?;
+    keep(cx, AP, &format!("relay/{name}/received"), &received);
+    let Relayed::Ended { of, settled } = relayed else {
+        return Err(Failure::Fail(format!("relay: {name}: {AP}: {relayed:?}")));
+    };
+    let exchanged = of
+        .iter()
+        .fold(0_u16, |sum, way| sum.saturating_add(way.exchanged));
+    check(
+        // Each went once, and its chain ended.
+        settled.by_interrupt.saturating_add(settled.otherwise) == exchanged && !received.needs_stop,
+        format!("relay: {name}: {AP} sent {settled:?} of {of:?}, received {received:?}"),
+    )?;
+    let mut whole = 0_u16;
+    let [b, c] = STATIONS;
+    // Whose frames they are, what became of them, and who gets them.
+    for (((from, station), way), (first, acknowledged)) in [(b, c), (c, b)]
+        .into_iter()
+        .zip(of)
+        .zip(RELAYED_FROM.into_iter().zip(acknowledged))
+    {
+        let received = take(cx, station)?;
+        keep(cx, station, &format!("relay/{name}/received"), &received);
+        let of_peer = received.from.first().copied().unwrap_or_default();
+        whole = whole.saturating_add(of_peer.whole);
+        check(
+            (acknowledged..=const { RELAYS * FRAMES }).contains(&way.came)
+                && acknowledged >= const { RELAYS * FRAMES / 2 }
+                // None was copied, and what found no place is the odd one.
+                && way.came == way.exchanged.saturating_add(way.dropped)
+                && way.copied == 0
+                && way.dropped <= way.came / 10
+                // Each octet as the other station wrote it, in the order of its numbers.
+                && of_peer.whole <= way.exchanged
+                && of_peer.mismatched == 0
+                && of_peer.behind == 0
+                && of_peer.last.is_some_and(|last| {
+                    last.checked_sub(first).is_some_and(|at| at < const { RELAYS * FRAMES })
+                })
+                && !received.needs_stop,
+            format!(
+                "relay: {name}: of {acknowledged} acknowledged frames of {from} {way:?}, {station} received {received:?}"
+            ),
+        )?;
+    }
+    // A frame whose acknowledgement was lost was received too.
+    check(
+        settled.acknowledged <= whole && settled.acknowledged >= exchanged / 2,
+        format!("relay: {name}: {whole} frames came of {settled:?}"),
     )
 }
 
@@ -354,6 +500,7 @@ fn key_change(cx: &mut Cx<'_>) -> Result<(), Failure> {
             to: 0,
             first,
             frames: FRAMES,
+            pace: Pace::AtOnce,
         })?;
         first = first.saturating_add(FRAMES);
         for key in [Key::Second, Key::First]
@@ -548,6 +695,7 @@ fn at_once(cx: &mut Cx<'_>, to: &str, senders: [&str; 2], name: &str) -> Result<
             to: 0,
             first: 0,
             frames: FRAMES,
+            pace: Pace::AtOnce,
         })?);
     }
     let mut sent = Vec::new();

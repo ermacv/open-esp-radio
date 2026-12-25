@@ -17,6 +17,9 @@ The book implements the engine's side of the port contract
 
 - **lend** takes the free list's head and gives its memory out with its index and the
   length of its frame's front (`Room`, two words over a reference), for a queue;
+- a room of one arena with the received units takes a unit's buffer for its own (`Exchange`), where
+  the unit's payload lies behind a front of the same length; the book sees nothing of it, for each
+  place still has one buffer;
 - **lay** has the memory back: the engine is given the queue and the front's octets,
   the device completes the buffer as the frame's seal asks, and it is linked at its
   queue's tail, so a queue's order is that of its lays; what the device answers of the

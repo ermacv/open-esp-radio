@@ -4348,6 +4348,7 @@ dependencies = [
 name = "oer-soc-espressif-family-radio-ieee80211-transmit-book"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-memory-dma",
  "oer-portable-records-contracts-events",
  "oer-portable-time-values",
  "oer-portable-values-bounded",

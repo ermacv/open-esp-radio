@@ -6,7 +6,7 @@
 
 use core::marker::PhantomData;
 
-use super::{ArenaPlace, Brand, Handle, HandleSet};
+use super::{ArenaPlace, Brand, Handle, HandleSet, Whole};
 
 /// Where the loans of a brand come home to, and who is told.
 ///
@@ -83,6 +83,22 @@ impl<H: Home, const BYTES: usize> Loan<H, BYTES> {
     /// The bytes lent, to write.
     pub fn bytes_mut(&mut self) -> &mut [u8] {
         self.place.bytes_mut(&mut self.held.handle)
+    }
+
+    /// How far above the floor the bytes begin.
+    pub const fn begins(&self) -> usize {
+        // No less than the floor (`Span`).
+        self.held.handle.span.start().wrapping_sub(H::Brand::FLOOR)
+    }
+
+    /// Give this buffer for that of `whole`: `whole` holds this one, with the bytes as they lie, and
+    /// the loan is of the other from now on, all of it above the floor. The loan goes home as ever, so
+    /// its home has as many buffers as before, and so has the holder of `whole`.
+    ///
+    /// Neither buffer is with the hardware as this is called: a loan's was released to its handle, and
+    /// what may read `whole`'s is its holder's to know, who lends it here to be written.
+    pub const fn exchange(&mut self, whole: &mut Whole<H::Brand, BYTES>) {
+        whole.exchange(&mut self.held.handle);
     }
 
     /// Begin the bytes `by` later.

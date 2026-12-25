@@ -39,7 +39,7 @@ mod whole;
 
 pub use at_rest::HandleSet;
 pub use loan::{Beyond, Held, Home, Loan};
-pub use whole::Whole;
+pub use whole::{Keeps, Whole};
 
 use core::{cell::UnsafeCell, marker::PhantomData};
 

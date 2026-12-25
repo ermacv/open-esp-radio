@@ -120,7 +120,7 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/receive.rs", 747, "734/27"),
     (
         "radio/ieee80211/dma/transmit.rs",
-        323,
+        330,
         TX_INSTALLATION_ATOMS,
     ),
     ("radio/phy/i2c.rs", 206, "762/5"),

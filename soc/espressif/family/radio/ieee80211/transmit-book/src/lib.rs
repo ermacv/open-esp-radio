@@ -48,12 +48,13 @@ mod tests;
 
 use core::mem::MaybeUninit;
 
+use oer_portable_memory_dma::arena::{Home, Keeps, Loan};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Contention, Delivery, FrameRoom, FrontLength,
-    HardwareIs, Ieee80211Capabilities, InterfaceRole, Joins, Laying, LayingBlock, NoBuffer,
-    NotLaid, Ppdu, Publish, Published, QueueNow, RemainingLifetime, Seal, Sent, SentOf, Settlement,
-    TxContender, TxPort, TxQueuePlace, TxTypes, Waiting,
+    ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Contention, Delivery, Elsewhere, Exchange,
+    FrameRoom, FrontLength, HardwareIs, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
+    LayingBlock, NoBuffer, NotLaid, Ppdu, Publish, Published, QueueNow, RemainingLifetime, Seal,
+    Sent, SentOf, Settlement, TxContender, TxPort, TxQueuePlace, TxTypes, UnitOffset, Waiting,
 };
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 
@@ -351,6 +352,26 @@ impl<M: AsMut<[u8]>, const N: usize> FrameRoom for Room<M, N> {
 pub struct Block<M, const N: usize> {
     memory: M,
     at: Place<N>,
+}
+
+/// Of one arena with the received units: a unit's buffer is any of them.
+impl<M, H, const N: usize, const BYTES: usize> Exchange<Loan<H, BYTES>> for Room<M, N>
+where
+    M: AsMut<[u8]> + Keeps<H::Brand, BYTES>,
+    H: Home,
+{
+    fn exchange(
+        &mut self,
+        held: &mut Loan<H, BYTES>,
+        payload: UnitOffset,
+    ) -> Result<(), Elsewhere> {
+        let ours = M::FROM.saturating_add(self.front().get());
+        if held.begins().saturating_add(payload.get()) != ours {
+            return Err(Elsewhere);
+        }
+        held.exchange(self.memory.whole());
+        Ok(())
+    }
 }
 
 impl<M: AsMut<[u8]>, const N: usize> FrameRoom for Block<M, N> {

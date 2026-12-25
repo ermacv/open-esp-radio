@@ -300,6 +300,13 @@ its queue with the buffer's first descriptor and takes the queue's right back
 at its completion or its abort. Only the final PAC register publication
 extracts the descriptor address bits.
 
+Where both sides are of one arena, a frame goes on out of the buffer it came in: the room takes the
+received unit's buffer and leaves it its own (`Exchange`, the contract's; `Loan::exchange`, the
+arena's), which comes home as the unit's would have. So the ring and the transmit side have as many
+buffers as before. A buffer goes to the ring this way only out of a room, and a room is lent of a
+free buffer alone, whose last chain the port has settled: the walker writes into no frame that is on
+the air. The payload is not moved, so it asks for fronts of one length; another frame is copied.
+
 ## Where each DMA concern lives
 
 Wi-Fi DMA splits by what each part answers:
