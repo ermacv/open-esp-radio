@@ -32,8 +32,10 @@
 //! that the bus transactions it issued before completed (ESP-IDF's
 //! `hp_system_reg.h` defines only the status, and the ESP32-S31 TRM has no
 //! HP-CPU chapter), so a write of the stopped hart may still reach a block
-//! after the stop. Nor does the stop halt DMA engines or a debugger. The third
-//! core it leaves too, and the reset after it does: the bootstrap of every start
+//! after the stop. Nor does the stop halt DMA engines or a debugger. The MAC's DMA
+//! ends with the reset after it, which takes the modem down with the harts
+//! (`HW_S31_ENDS_UNDER_A_STREAM_20261225`); until then its memory is this
+//! program's still. The third core both leave: the bootstrap of every start
 //! holds that core (`LpCore::hold`), and no image of ours starts it. A takeover of a held block needs a documented drain after the
 //! stall, or one a stand run shows, and a revocation of the old owner's
 //! accesses.

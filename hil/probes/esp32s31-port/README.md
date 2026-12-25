@@ -15,7 +15,7 @@ zero is its own access point and its clients come behind it. There is no control
 
 | Level | What runs |
 |---|---|
-| the application's | two roots: the radio's session, whole, and the console with its commands |
+| the application's | three roots: the radio's session, whole, the console with its commands, and the one that ends the program |
 | the radio's | one task: the engine and the port, each built once in its place, and the ring's server within the port |
 | above it | the MAC's handler, which latches and pends; the timer's handler |
 
@@ -37,6 +37,13 @@ as there were chains. The product holds no counter for it.
 
 The start and the stop of the PHY and the MAC beside the port are the pair probes' stand-in
 (`../esp32s31-case-c-sender/src/radio.rs`), until the port has its own.
+
+## How it ends
+
+The host may ask the program to end behind so many frames more: the radio's level counts them, and
+a third root of the application's level restarts the chip or traps, 50 ms behind the answer. The
+radio is told nothing. A start answers how it found the modem's clocks, read before anything of its
+own touches the radio.
 
 ## Memory
 
