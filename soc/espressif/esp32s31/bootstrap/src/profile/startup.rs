@@ -64,7 +64,7 @@ impl BootProfile for S31 {
     type Psram = super::PsramOwners;
     type PsramSupply = oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
     type Caches = super::Caches;
-    type Flash = flash::Flash;
+    type Flash = super::FlashOwners;
     type TuningPages = super::TuningPages;
     type WatchdogParts = WatchdogParts;
     type Watchdogs = Watchdogs;
@@ -83,6 +83,7 @@ impl BootProfile for S31 {
     }
     fn split(root: Root) -> Owners<Self> {
         let Bootstrap {
+            rights,
             console,
             lp_core,
             timer,
@@ -107,6 +108,7 @@ impl BootProfile for S31 {
             frequency_counter,
             calibration_clock,
         } = root.into_bootstrap();
+        let (reference, _rights) = rights.next();
         Owners {
             console,
             lp_core,
@@ -129,7 +131,10 @@ impl BootProfile for S31 {
                 device: cache,
                 clock: cache_clock,
             },
-            flash: flash::Flash::new(flash.controller, flash.port, flash.clock),
+            flash: super::FlashOwners {
+                flash: flash::Flash::new(flash.controller, flash.port, flash.clock),
+                reference: super::TUNING_REFERENCE.take(reference),
+            },
             watchdogs: (main_watchdog0, rtc_watchdog, super_watchdog),
             slow_clock: (frequency_counter, calibration_clock),
         }
@@ -203,6 +208,7 @@ impl BootProfile for S31 {
         oer_soc_espressif_family_boot::flash::FlashStart,
         oer_soc_espressif_family_boot::BootFailure,
     > {
+        let flash = &mut flash.flash;
         match flash.compare() {
             flash::Found::AsWanted(start) => Ok(start),
             flash::Found::Differs(difference) => {
@@ -224,7 +230,7 @@ impl BootProfile for S31 {
         oer_soc_espressif_family_boot::mmu::MappedImage,
         oer_soc_espressif_family_boot::BootFailure,
     > {
-        flash.map_image(image, start, end)
+        flash.flash.map_image(image, start, end)
     }
     fn tune_flash(
         flash: &mut Self::Flash,
@@ -240,11 +246,12 @@ impl BootProfile for S31 {
             &cache::SUSPEND,
             deadline,
         )?;
-        flash.tune(
+        flash.flash.tune(
             &suspended,
             flash::TuningRegion {
                 flash_address: tuning.flash_address,
                 mapped: tuning.mapped,
+                reference: flash.reference,
             },
             flash::TuningProfile {
                 flash: flash::FlashGeometry {

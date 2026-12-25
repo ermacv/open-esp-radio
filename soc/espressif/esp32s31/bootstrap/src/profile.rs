@@ -1,5 +1,6 @@
 //! S31 profiles and cold-start platform binding, separate from HAL atoms.
 #![forbid(unsafe_code)]
+use oer_portable_memory_placement::Place;
 use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::{Hertz, Ticks};
@@ -13,7 +14,10 @@ use oer_soc_espressif_esp32s31_drivers_lp_clocks::{
 };
 use oer_soc_espressif_esp32s31_drivers_psram as psram;
 use oer_soc_espressif_esp32s31_hal::peripherals::efuse::{MeasuredSupply, SupplyFuseRegisters};
-use oer_soc_espressif_esp32s31_hal::system::boot::{self, XTAL};
+use oer_soc_espressif_esp32s31_hal::system::{
+    boot::{self, XTAL},
+    root::ProgramRight,
+};
 use oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
 use oer_soc_espressif_esp32s31_knowledge::{
     devices::PSRAM_SUPPLY,
@@ -104,6 +108,17 @@ const _: () = {
 
 /// The flash pages the timing sweep compares: the layout's tuning span.
 pub type TuningPages = [flash::TuningPage; TUNING_PAGES];
+
+/// The flash with what its timing sweep compares it with.
+pub struct FlashOwners {
+    pub flash: flash::Flash,
+    /// The sweep's reference: too large for a frame, and read by nobody once the flash is tuned.
+    pub reference: &'static mut TuningPages,
+}
+
+/// Where the sweep's reference lies: in the bootstrap's own memory, which is the program's
+/// after the hand-over.
+pub static TUNING_REFERENCE: Place<ProgramRight, TuningPages> = Place::new([[0; _]; TUNING_PAGES]);
 
 /// The tuning span's whole pages. The sweep's page is the family's fact the
 /// linker script aligns the span to; the driver keeps its own constant, held

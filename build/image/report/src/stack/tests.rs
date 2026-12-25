@@ -111,8 +111,8 @@ fn each_part_prints_its_report_from_the_record_alone() {
          Frame exceptions (bytes)\n\
          frame\tceiling\tspare\tfunction\treason\n\
          5000\t4800\t-200\tapp::excepted\ta buffer\n\
-         warning: frame `app::big` is 6528 bytes, above the 4096-byte move limit\n\
-         warning: frame `app::excepted` is 5000 bytes, above its exception ceiling of 4800 bytes\n"
+         failed: frame `app::big` is 6528 bytes, above the 4096-byte move limit\n\
+         frame `app::excepted` is 5000 bytes, above its exception ceiling of 4800 bytes\n"
     );
     assert_eq!(
         texts[1],
@@ -121,7 +121,6 @@ fn each_part_prints_its_report_from_the_record_alone() {
          \n\
          Frame exceptions (bytes)\n\
          frame\tceiling\tspare\tfunction\treason\n\
-         error: frame exception `gone` matches 0 functions (expected exactly one)\n\
          failed: frame exception `gone` matches 0 functions (expected exactly one)\n"
     );
     assert_eq!(

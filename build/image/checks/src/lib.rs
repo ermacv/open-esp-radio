@@ -208,18 +208,18 @@ impl Check {
         Self::Polls,
     ];
 
-    /// Whether an image that breaks it goes on no board. Two are reports: the panic budgets,
-    /// which `CLAUDE.md` counts against a target and holds no build by, and the frames, whose
-    /// limit the images of `hil/images` do not hold yet.
+    /// Whether an image that breaks it goes on no board. One is a report: the panic budgets,
+    /// which `CLAUDE.md` counts against a target and holds no build by.
     const fn refuses(self) -> bool {
         match self {
-            Self::Stack
+            Self::Frames
+            | Self::Stack
             | Self::Placement
             | Self::Interrupts
             | Self::Copies
             | Self::Futures
             | Self::Polls => true,
-            Self::Frames | Self::Panics => false,
+            Self::Panics => false,
         }
     }
 }
@@ -277,7 +277,7 @@ pub struct Gates {
     /// Which requested checks fail the build when they do not pass;
     /// the others are reported as warnings.
     pub enforced: Enforced,
-    /// Every recorded frame, reporting move-limit and exception-ceiling excesses.
+    /// Every recorded frame, held to the move limit or to its exception's ceiling.
     pub frames: bool,
     /// The task and bootstrap stacks.
     pub stack: bool,
@@ -668,7 +668,8 @@ fn panics_of(
     outcome.results.push((PANICS.to_owned(), result));
 }
 
-/// The frame check of `elf`, held to `policy`'s move limit.
+/// The frame check of `elf`: no frame above `policy`'s move limit, nor above the ceiling of an
+/// exception of it.
 fn frames_of(
     image: &crate::stack::Image,
     policy: &StackPolicy,
@@ -677,8 +678,7 @@ fn frames_of(
 ) {
     let (part, audit) = crate::stack::frames::audit(image, policy, elf);
     outcome.add(part);
-    let result = ran(audit.map(|warnings| outcome.warnings.extend(warnings)));
-    outcome.results.push((FRAMES.to_owned(), result));
+    outcome.results.push((FRAMES.to_owned(), ran(audit)));
 }
 
 fn ran(analysis: Result<()>) -> CheckResult {
@@ -1390,14 +1390,12 @@ mod enforcement_tests {
     }
 
     #[test]
-    fn a_board_is_refused_an_image_by_each_check_but_the_two_reports() {
+    fn a_board_is_refused_an_image_by_each_check_but_the_panic_budgets() {
         let board = Enforced::for_a_board();
-        for name in [STACK, INTERRUPTS, PLACEMENT, COPIES, FUTURES, POLLS] {
+        for name in [FRAMES, STACK, INTERRUPTS, PLACEMENT, COPIES, FUTURES, POLLS] {
             assert!(board.requires(name), "{name}");
         }
-        for name in [FRAMES, PANICS] {
-            assert!(!board.requires(name), "{name}");
-        }
+        assert!(!board.requires(PANICS));
     }
 }
 

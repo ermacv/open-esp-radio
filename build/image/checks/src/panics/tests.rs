@@ -407,8 +407,11 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         crate::frames_of(&image, input.policy, elf, &mut outcome);
         crate::panics_of(&image, input.panics, elf, Ok(roots.clone()), &mut outcome);
         outcome.write(input.fs, input.output).unwrap();
-        assert!(outcome.results.iter().all(|(_, result)| result.passes()));
-        assert_eq!(outcome.warnings.len(), Layer::ALL.len() + 2);
+        // The frame of the fixture is above the limit, and refuses beside it.
+        for (check, result) in &outcome.results {
+            assert_eq!(result.passes(), check == "panics", "{check}");
+        }
+        assert_eq!(outcome.warnings.len(), Layer::ALL.len() + 1);
         let name = if elf == CheckedElf::Runtime {
             "runtime-panics.txt"
         } else {

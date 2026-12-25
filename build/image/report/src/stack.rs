@@ -236,34 +236,36 @@ pub struct Excepted {
 }
 
 impl Frames {
-    /// The frames check: an oversized frame or one above its exception's
-    /// ceiling is a warning; a wrong declaration fails it.
+    /// The frames check: it refuses an oversized frame, one above its exception's
+    /// ceiling and a wrong declaration of an exception.
     ///
     /// # Errors
     ///
-    /// The declarations' errors, a line each.
-    pub fn check(&self) -> Result<Vec<String>, String> {
-        let mut warnings = Vec::new();
-        for frame in self.above() {
-            if !frame.excepted {
-                warnings.push(format!(
+    /// Each of these, a line each.
+    pub fn check(&self) -> Result<(), String> {
+        let mut broken: Vec<String> = self
+            .above()
+            .filter(|frame| !frame.excepted)
+            .map(|frame| {
+                format!(
                     "frame `{}` is {} bytes, above the {}-byte move limit",
                     frame.function, frame.bytes, self.limit
-                ));
-            }
-        }
+                )
+            })
+            .collect();
         for exception in &self.exceptions {
             if exception.bytes > exception.ceiling_bytes {
-                warnings.push(format!(
+                broken.push(format!(
                     "frame `{}` is {} bytes, above its exception ceiling of {} bytes",
                     exception.function, exception.bytes, exception.ceiling_bytes
                 ));
             }
         }
-        if self.errors.is_empty() {
-            Ok(warnings)
+        broken.extend(self.errors.iter().cloned());
+        if broken.is_empty() {
+            Ok(())
         } else {
-            Err(self.errors.join("\n"))
+            Err(broken.join("\n"))
         }
     }
 
@@ -273,7 +275,7 @@ impl Frames {
     }
 
     /// The text: the listed frames, the exceptions with their spare bytes,
-    /// the declarations' errors and the check's lines.
+    /// and what the check refuses.
     pub fn render(&self) -> String {
         let mut out = format!(
             "Function frames (bytes): limit {}, recorded {}, of at least {LISTED_FRAME_BYTES} {}, above limit {}\nframe\tstatus\tfunction\n",
@@ -309,18 +311,8 @@ impl Frames {
                 exception.reason
             );
         }
-        for error in &self.errors {
-            push_line!(out, "error: {error}");
-        }
-        match self.check() {
-            Ok(warnings) => {
-                for warning in warnings {
-                    push_line!(out, "warning: {warning}");
-                }
-            }
-            Err(error) => {
-                push_line!(out, "failed: {error}");
-            }
+        if let Err(broken) = self.check() {
+            push_line!(out, "failed: {broken}");
         }
         out
     }

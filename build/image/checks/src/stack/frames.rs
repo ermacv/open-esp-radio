@@ -1,4 +1,4 @@
-//! Each recorded frame, reachable or not, is reported against the move limit;
+//! Each recorded frame, reachable or not, is held to the move limit;
 //! every frame of at least [`LISTED_FRAME_BYTES`] is listed.
 //! Missing records belong to the separate coverage check.
 
@@ -108,12 +108,8 @@ impl FrameAudit {
 }
 
 /// The frames of `image`'s `elf` under `policy` as a part of the record;
-/// the frames check's warnings, or its configuration errors.
-pub(crate) fn audit(
-    image: &Image,
-    policy: &StackPolicy,
-    elf: CheckedElf,
-) -> (Part, Result<Vec<String>>) {
+/// what the frames check refuses.
+pub(crate) fn audit(image: &Image, policy: &StackPolicy, elf: CheckedElf) -> (Part, Result<()>) {
     let frames = FrameAudit::of(image, policy, elf);
     let result = frames.check().map_err(Into::into);
     (Part::Frames { elf, frames }, result)

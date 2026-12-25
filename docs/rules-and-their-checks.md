@@ -48,6 +48,7 @@ fails it, and so does a stale entry.
 | | `layers/` `contracts_answer_no_bare_yes_or_no`: a trait method of `protocols/` and `soc/` that answers `bool`, listed in `BOOL_TRAIT_METHODS` | build |
 | | A free or inherent function another module calls that answers `bool` or a bare variant | review |
 | State stays in its place | Lints: `large_types_passed_by_value`, `trivially_copy_pass_by_ref`; the lifetime lints `unused_lifetimes`, `redundant_lifetimes`, `elided_lifetimes_in_paths`, `explicit_outlives_requirements` | build |
+| | The image's check `frames`, without which no image goes on a board: no recorded function's frame is above `max_move_bytes` (4096) but by a reviewed exception of the stack policy | build |
 | | The image's check `copies`, without which no image goes on a board: no copy of a constant size above `max_copy_bytes` (2048) in a function a root reaches, nor above `max_interrupt_copy_bytes` (512) in one a hart's interrupt stack reaches ([image checks](../build/image/checks/README.md)) | build |
 | | The image's check `futures`, without which no image goes on a board: no future holds more than `max_future_own_bytes` (512) of its own across a wait, the futures nested in it not counted | build |
 | | The image's copy report (`runtime-copies.txt`), futures report (`runtime-futures.txt`: every future, what it holds of its own across each wait, the large values copied in a poll) and frame reports (`runtime-frames.txt`, `bootstrap-frames.txt`) | report |

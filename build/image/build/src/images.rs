@@ -413,8 +413,9 @@ mod tests {
                 .hold(&fs, root, image, &record(checks))
                 .map_err(|refused| refused.to_string())
         };
-        // The panics and the frames report alone.
-        assert!(hold(WhenBroken::Refused, "hil-aes", &["frames", "panics"]).is_ok());
+        // The panics report alone.
+        assert!(hold(WhenBroken::Refused, "hil-aes", &["panics"]).is_ok());
+        assert!(hold(WhenBroken::Refused, "hil-aes", &["frames"]).is_err());
         let refused = hold(WhenBroken::Refused, "esp32s31-hart-1", &["futures"]).unwrap_err();
         // The check, the function and the figure.
         assert!(

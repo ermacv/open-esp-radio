@@ -19,7 +19,7 @@ An `ImageBundle` is one directory with a `bundle.json` and these files:
 | `placement.txt`, `runtime-stack.txt`, `interrupt-stack.txt`, `bootstrap-stack.txt` | Gate reports |
 | `bootstrap-placement.txt` | Mandatory cache-off bootstrap code/constant placement |
 | `bootstrap-loader.txt` | Encoded mapped-segment count required by the chip's loader, when specified |
-| `runtime-frames.txt`, `bootstrap-frames.txt` | Every recorded frame of at least 1 024 B or above the move limit, exceptions with ceilings and spare bytes, Diagnostic warnings |
+| `runtime-frames.txt`, `bootstrap-frames.txt` | Every recorded frame of at least 1 024 B or above the move limit, exceptions with ceilings and spare bytes, and what the check refuses |
 | `interrupt-placement.txt` | Interrupt code placement, paths to cached functions, static data references and objects, and free SRAM |
 | `image-linker.toml`, `image.x`, `link.x`, `strict-placement.toml` | Runtime linker analysis inputs, the image's and the final link's parts of the runtime's link (its hot levels; its stacks and the strict code and data it selects) and the functions and data moved with their input sections |
 | `large-values.json`, `large-values.txt` | Compiler values above the move limit and workspace coverage |
