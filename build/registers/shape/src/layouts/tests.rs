@@ -944,11 +944,14 @@ fn layout_field_values_and_geometry_follow_the_field() {
         "Short = 0x3,",
         "pub const fn length(self) -> u16",
         "pub const fn length_variant(self) -> Option<node::",
-        "impl From<Length> for oer_portable_values_bounded::bits::U16<14>",
     ] {
         assert!(rust.contains(item), "{item}\n{rust}");
     }
     assert!(!rust.contains("LENGTH_SHORT"), "a code is no bare number");
+    assert!(
+        !rust.contains("impl From<Length>"),
+        "nobody writes what the hardware writes"
+    );
     assert!(rust.contains("pub const LENGTH_WIDTH: u32 = 14;"));
     assert!(rust.contains("pub const LENGTH_MAX: u32 = 0x3fff;"));
     for values in [
