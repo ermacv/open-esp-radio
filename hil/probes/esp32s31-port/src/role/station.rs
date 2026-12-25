@@ -2,15 +2,16 @@
 
 use core::mem::MaybeUninit;
 
+use oer_hil_services_wifi_port::{Protection, Refusal};
 use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{InterfaceRights, Station, TransmitGate};
-use oer_protocols_ieee80211_core_datapath::engine::{EngineOfStation, RoomOf, StationLayout};
+use oer_protocols_ieee80211_core_datapath::engine::{EngineOfStation, Rest, RoomOf, StationLayout};
 
 use super::as_station::{AGREEMENTS, GROUPS};
 pub(crate) use super::as_station::{
-    flows, join, numbered, opens, refusals, renew, rests, stops, unlink,
+    flows, join, numbered, opens, probe, probed, refusals, renew, rests, stops, unlink,
 };
-use super::{BUDGET, LENT, MSDU, RECEIVE, WINDOW, policy};
+use super::{BUDGET, LENT, MSDU, On, RECEIVE, WINDOW, policy};
 use crate::memory::{BUFFERS, ProbePort, STAGING, TX_BYTES};
 use crate::radio::Identity;
 
@@ -53,4 +54,12 @@ pub(crate) fn place<'r, 'e, 'p, 'id>(
         gate,
         &mut [],
     ))
+}
+
+/// A station has no BSS of its own.
+pub(crate) const fn start_bss(
+    _on: On<'_, '_, '_, '_, '_>,
+    _group: Protection,
+) -> Result<Rest, Refusal> {
+    Err(Refusal::Role)
 }

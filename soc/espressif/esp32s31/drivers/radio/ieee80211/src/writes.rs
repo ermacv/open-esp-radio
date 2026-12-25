@@ -440,6 +440,9 @@ impl LinkWrites {
                 (Some(bssid), filter)
             }
             Receives::AccessPoint(access_point) => {
+                // This policy passes the Probe Requests to everybody too.
+                //
+                // SOURCE(esp32s31): HW_WIFIMAC_ACCESS_POINT_GETS_PROBE_REQUESTS_20261225.
                 mac.configure_access_point_receive_policy(address.octets());
                 (Some(address), access_point.filter.get())
             }

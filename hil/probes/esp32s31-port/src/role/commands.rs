@@ -86,7 +86,7 @@ macro_rules! commands {
             let KeyPlace::Empty(empty) = linked.key() else {
                 return Err(Refusal::KeyWaits);
             };
-            let room = turn.told.key_place()?;
+            let room = turn.told.key.take()?;
             Ok(owed.and(empty.install(new_key(room, other, octets), &mut turn)))
         }
 
@@ -108,7 +108,7 @@ macro_rules! commands {
                 KeyPlace::Empty(_) => return Err(Refusal::NoKey),
                 KeyPlace::Writing(_) => return Err(Refusal::KeyWaits),
             };
-            let room = on.ends.told.key_place()?;
+            let room = on.ends.told.key.take()?;
             Ok(installed.renew(
                 new_key(room, address, renew.key),
                 &mut on.ends.turn(on.port, on.now),

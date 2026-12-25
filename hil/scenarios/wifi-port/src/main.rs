@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
-    BringUp, BroughtUp, FromPeer, Join, Joined, Key, Leave, Left, Protection, Received, Renew,
-    Renewed, Request, Send, Sent, Settled, Stop, Stopped, Take, Taken,
+    BringUp, BroughtUp, BssStarted, FromPeer, GroupHeard, GroupSent, HearGroup, Join, Joined, Key,
+    Leave, Left, Probe, Probed, Protection, Received, Renew, Renewed, Request, Send, SendGroup,
+    Sent, Settled, StartBss, Stop, Stopped, Take, Taken,
 };
 use oer_protocols_hil_protocol::Service as _;
 
@@ -53,13 +54,25 @@ const CASES: [Case; 6] = [
 
 /// The cases of `b` built as both, a station of `ap`'s network and the access point of `c`'s: the
 /// cases above run with that build of it too, its station alone in use.
-const BOTH: [Case; 1] = [Case {
-    name: "both-roles",
-    run: both_roles,
-}];
+const BOTH: [Case; 3] = [
+    Case {
+        name: "both-roles",
+        run: both_roles,
+    },
+    Case {
+        name: "probe-requests",
+        run: probe_requests,
+    },
+    Case {
+        name: "one-key-id",
+        run: one_key_id,
+    },
+];
 
 /// The frames of one way of a case.
 const FRAMES: u16 = 200;
+/// The frames to a group of a row, and the Probe Requests of the case of them.
+const GROUP_FRAMES: u16 = 50;
 /// The renewals under each stream.
 const RENEWALS: u16 = 10;
 /// The streams.
@@ -549,6 +562,136 @@ fn at_once(cx: &mut Cx<'_>, to: &str, senders: [&str; 2], name: &str) -> Result<
             && !received.needs_stop,
         format!("{name}: {senders:?} sent {sent:?}, {to} received {received:?}"),
     )
+}
+
+fn start_bss(cx: &mut Cx<'_>, role: &str, group: Protection) -> Result<(), Failure> {
+    match cx.device(role)?.call(StartBss { group }, STEP)? {
+        BssStarted::Started => Ok(()),
+        other @ BssStarted::Refused(_) => Err(Failure::Fail(format!("{role}: BSS: {other:?}"))),
+    }
+}
+
+fn hear_group(cx: &mut Cx<'_>, role: &str, key: Key) -> Result<(), Failure> {
+    match cx.device(role)?.call(HearGroup { key }, STEP)? {
+        GroupHeard::Installed => Ok(()),
+        other => Err(Failure::Fail(format!("{role}: group key: {other:?}"))),
+    }
+}
+
+/// An access point's interface is given the Probe Requests of a station that it does not know, sent
+/// to everybody: of an access point alone, and of one beside a station.
+fn probe_requests(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [both, station] = STATIONS;
+    boot(cx)?;
+    for role in boards() {
+        start(cx, role)?;
+    }
+    for role in [AP, both] {
+        start_bss(cx, role, Protection::Open)?;
+        take(cx, role)?;
+    }
+    let sent = cx.device(station)?.call(
+        Probe {
+            frames: GROUP_FRAMES,
+        },
+        STEP,
+    )?;
+    keep(cx, station, "probe-requests/sent", &sent);
+    let given = [AP, both].map(|role| take(cx, role));
+    for (role, received) in [AP, both].into_iter().zip(given) {
+        let received = received?;
+        keep(cx, role, "probe-requests/received", &received);
+        // Others' come too: the air is not ours alone.
+        check(
+            sent == Probed::Sent(GROUP_FRAMES)
+                && received.probe_requests >= const { GROUP_FRAMES / 10 * 9 }
+                && !received.needs_stop,
+            format!("probe-requests: {sent:?}, {role} received {received:?}"),
+        )?;
+    }
+    Ok(())
+}
+
+/// `from`'s frames to its group come whole to the station `to`: nobody repeats one, so the air may
+/// lose some.
+fn to_the_group(cx: &mut Cx<'_>, from: &str, to: &str, name: &str) -> Result<(), Failure> {
+    take(cx, to)?;
+    let sent = cx.device(from)?.call(
+        SendGroup {
+            first: 0,
+            frames: GROUP_FRAMES,
+        },
+        STEP,
+    )?;
+    let received = take(cx, to)?;
+    keep(cx, from, &format!("{name}/group-sent"), &sent);
+    keep(cx, to, &format!("{name}/group-received"), &received);
+    check(
+        matches!(sent, GroupSent::Sent { .. })
+            && received.group.whole >= const { GROUP_FRAMES / 10 * 9 }
+            && received.group.whole <= GROUP_FRAMES
+            && received.group.mismatched == 0
+            && !received.needs_stop,
+        format!("{name}: {from} sent {sent:?} to its group, {to} received {received:?}"),
+    )
+}
+
+/// Which of the two group keys of a radio that is both is written first.
+#[derive(Clone, Copy)]
+enum First {
+    /// Its station's alone, and its access point has no BSS.
+    StationsAlone,
+    Stations,
+    AccessPoints,
+}
+
+/// A radio that is both holds two group keys of one Key ID: that of `ap`'s network, under which it
+/// receives, and that of its own, under which it sends. The first opens the frames of `ap`'s group,
+/// whatever the order in which the two were written.
+fn one_key_id(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [both, client] = STATIONS;
+    let (theirs, ours) = (Key::Third, Key::Fourth);
+    let mut failed = Vec::new();
+    for (name, first) in [
+        ("stations-alone", First::StationsAlone),
+        ("stations-first", First::Stations),
+        ("access-points-first", First::AccessPoints),
+    ] {
+        boot(cx)?;
+        let ap = start(cx, AP)?;
+        let own = start(cx, both)?;
+        let station = start(cx, client)?;
+        start_bss(cx, AP, Protection::Sealed(theirs))?;
+        if let First::AccessPoints = first {
+            start_bss(cx, both, Protection::Sealed(ours))?;
+        }
+        link(
+            cx,
+            (AP, 0, ap.access_point),
+            (both, 0, own.station),
+            Protection::Sealed(Key::First),
+        )?;
+        hear_group(cx, both, theirs)?;
+        if let First::Stations = first {
+            start_bss(cx, both, Protection::Sealed(ours))?;
+        }
+        failed.extend(to_the_group(cx, AP, both, name).err());
+        if let First::StationsAlone = first {
+            continue;
+        }
+        link(
+            cx,
+            (both, 1, own.access_point),
+            (client, 0, station.station),
+            Protection::Sealed(Key::Second),
+        )?;
+        hear_group(cx, client, ours)?;
+        failed.extend(to_the_group(cx, both, client, &format!("{name}-own")).err());
+        for way in [((both, 1), (client, 0)), ((client, 0), (both, 1))] {
+            one_way(cx, way, 0, Behind::Nothing, name)?;
+        }
+    }
+    failed.into_iter().next().map_or(Ok(()), Err)
 }
 
 /// A stop leaves every board as its first start found it, and the second run is as the first: in the

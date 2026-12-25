@@ -13,6 +13,8 @@ frames: the host names the boards to each other. Every case boots all three afre
 | `open-behind-sealed` | an open access point and two stations with a key each: 40 sealed frames of a station, its link ended with a chain on the air, an open link of the same interface, no start between; then the same with the access point sealed and the stations open | the open board got nothing of the sealed frames though it acknowledged them, a chain was on the air at the end, and the 200 open frames each way behind it are as below |
 | `second-start` | a sealed run, the stop of all three, a second start, the same frames open | the stop leaves every buffer and unit home and names no anomaly; both runs as below |
 | `both-roles` | `b` built `both`: a station of `ap`'s network and the access point of `c`'s; 200 frames each way of each link, then `ap` and `c` sending to it at once; open, then under two different keys | each way as below; at once, the frames of each sender whole under its own peer |
+| `probe-requests` | 50 Probe Requests of `c` to everybody, with `ap` and `b` as access points that do not know it | each is given 45 at the least; others' come too |
+| `one-key-id` | `b` holds two group keys of one Key ID, `ap`'s and its own: 50 frames of `ap`'s group, with the first key alone, written first and written second; then 50 of `b`'s own group to `c`, and 200 each way between the two | 45 of each group's frames come whole at the least, none mismatched; each way as below |
 
 One way passes when every chain settled behind an end that the MAC's handler had counted
 (`by_interrupt`), at least half of the frames were acknowledged, each acknowledged one was given
@@ -23,5 +25,5 @@ The measures: `port-octets` and `engine-octets`, the port and the engine's room;
 and `<case>/received-from-…`, the counts of the service.
 
 Run it with `cargo hil run wifi-port --board ap=<board> --board b=<board> --board c=<board>
---features ap=access-point` under a lease. With `--features b=both` besides, `both-roles` runs too, and the
+--features ap=access-point` under a lease. With `--features b=both` besides, `both-roles`, `probe-requests` and `one-key-id` run too, and the
 other cases run over that image's station.
