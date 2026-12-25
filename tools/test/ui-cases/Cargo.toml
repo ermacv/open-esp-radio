@@ -6,11 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Runs a crate's tests/ui twins through trybuild and checks each case's expected error codes"
+description = "Checks the cases of a crate that must not compile: each fails with the errors that its markers name, and compiles without the misuse"
 
 [dependencies]
 serde_json = { workspace = true }
-trybuild = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

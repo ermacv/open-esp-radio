@@ -110,9 +110,7 @@ tests without the searches over every order of events (`--lib -- --skip
 tests::search`: a module's path, so whatever is put into a module named
 `search` is skipped) and without the compile-fail cases. A search takes most
 of a crate's test time and `cargo mutants` runs the tests for every mutant.
-The second stage runs everything (`--no-config`, the lints capped by
-`RUSTFLAGS`: the program's own option hides the flags that trybuild gives the
-compile-fail cases, and their expected words part), only for what the first
+The second stage runs everything (`--no-config --cap-lints=true`), only for what the first
 missed or timed out (`--iterate` keeps the mutants already caught). `.cargo/mutants.toml` turns the lints off (`cap_lints`): the
 workspace's table denies every warning, and a mutant that only brings one (an
 unused value) is tested, not unviable.

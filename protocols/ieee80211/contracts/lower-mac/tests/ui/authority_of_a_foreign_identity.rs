@@ -10,6 +10,8 @@ pub fn select<'p, 'first, 'second>(
     let _ = (&own, &foreign);
     #[cfg(ui_reject)]
     return foreign; // ui-error: lifetime may not live long enough
+    // Neither brand outlives the other: rustc says each.
+    // ui-error@-2: lifetime may not live long enough
     #[cfg(not(ui_reject))]
     own
 }

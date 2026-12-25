@@ -4,7 +4,7 @@ pub fn stop<'id, P: RadioPort<'id>>(
     port: &mut P,
     retired: Retired<'id>,
     running: Running<'id>,
-    right: StopRight<'id>,
+    mut right: StopRight<'id>,
 ) {
     drop(port.release(retired, right));
     #[cfg(ui_reject)]

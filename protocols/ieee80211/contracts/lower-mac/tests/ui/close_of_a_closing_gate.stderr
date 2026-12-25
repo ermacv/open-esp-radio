@@ -1,5 +1,0 @@
-error[E0599]: no method named `begin_close` found for struct `ClosingGate<'p, 'id>` in the current scope
-  --> tests/ui/close_of_a_closing_gate.rs:13:26
-   |
-13 |     let _again = closing.begin_close(port, now); // ui-error: E0599
-   |                          ^^^^^^^^^^^ method not found in `ClosingGate<'_, 'id>`
