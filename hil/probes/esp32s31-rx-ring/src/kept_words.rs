@@ -6,7 +6,7 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use oer_hil_services_radio_pair::{
     KEEP_PAGE, KEEP_PLACES, KeepWords, Refusal, RegisterPlace, WordsKept, WordsToKeep,
 };
-use oer_soc_espressif_esp32s31_drivers_radio_phy::Rf;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyObserver, Rf};
 use oer_soc_espressif_esp32s31_pac::instances;
 
 /// The blocks of the radio that a registration writes: base and bytes.
@@ -104,10 +104,36 @@ pub(crate) fn keep(request: &KeepWords) -> WordsToKeep {
     WordsToKeep::Taken { refused }
 }
 
+/// Whether the words are read once the calibration's clocks are released, and not before.
+static AFTER: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) fn after_the_release() {
+    AFTER.store(1, Relaxed);
+}
+
+/// The registration's observer: reads the places at its end.
+pub(crate) struct Words;
+
+impl PhyObserver for Words {
+    fn registration_ended(&mut self, mut analog: impl FnMut(u8, u8) -> Option<u8>) {
+        if AFTER.load(Relaxed) == 0 {
+            read(&mut analog);
+        }
+    }
+}
+
+/// The places read behind the release of the calibration's clocks, where the host asked so.
+pub(crate) fn released(phy: &mut Phy<'_, '_, '_>) {
+    if AFTER.load(Relaxed) == 1
+        && let Rf::Open(mut open) = phy.rf()
+    {
+        read(&mut |block, index| open.measured_analog(block, index));
+    }
+}
+
 /// Every word twice, the whole list in between, then every analog byte so: a transaction of the
 /// bus writes words of its master.
-pub(crate) fn registered(phy: &mut Phy<'_, '_, '_>) {
-    let Rf::Open(mut open) = phy.rf() else { return };
+fn read(analog: &mut impl FnMut(u8, u8) -> Option<u8>) {
     for kind in [WORD, ANALOG] {
         for round in 0..2 {
             for slot in SLOTS.iter().filter(|slot| slot.kind.load(Relaxed) == kind) {
@@ -116,11 +142,12 @@ pub(crate) fn registered(phy: &mut Phy<'_, '_, '_>) {
                     Readable::of(place).map(Readable::read)
                 } else {
                     let [block, index, ..] = place.to_le_bytes();
-                    open.measured_analog(block, index).map(u32::from)
+                    analog(block, index).map(u32::from)
                 };
                 if let (Some(value), Some(kept)) = (value, slot.read.get(round)) {
                     kept.store(value, Relaxed);
-                    slot.rounds.fetch_add(1, Relaxed);
+                    slot.rounds
+                        .store(slot.rounds.load(Relaxed).wrapping_add(1), Relaxed);
                 }
             }
         }

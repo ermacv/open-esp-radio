@@ -106,6 +106,23 @@ pub trait PhyObserver {
     }
     /// Emitted only after the sensor child commits its observed temperature.
     fn temperature_completed(&mut self, _outcome: crate::PhyTemperatureOutcome) {}
+    /// MEASURE, not for main: the registration ended well, its calibration's clocks still held;
+    /// the lent function reads an analog byte.
+    fn registration_ended(&mut self, _analog: impl FnMut(u8, u8) -> Option<u8>) {}
+}
+
+impl<O: PhyObserver> PhyObserver for &mut O {
+    fn tx_sar_wait(
+        &mut self,
+        elapsed: crate::wait::PollSpan,
+        observations: u32,
+        ready: crate::wait::Seen,
+    ) {
+        (**self).tx_sar_wait(elapsed, observations, ready);
+    }
+    fn temperature_completed(&mut self, outcome: crate::PhyTemperatureOutcome) {
+        (**self).temperature_completed(outcome);
+    }
 }
 
 /// Observer used by production integrations which need no diagnostic side

@@ -2350,6 +2350,7 @@ dependencies = [
 name = "oer-hil-scenarios-radio-pair"
 version = "0.1.0"
 dependencies = [
+ "oer-board-host-link",
  "oer-hil-host-air",
  "oer-hil-host-harness",
  "oer-hil-services-radio-pair",

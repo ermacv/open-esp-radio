@@ -132,3 +132,62 @@ pub(crate) fn registration_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
         Err(Failure::Fail(format!("{unread} places not read")))
     }
 }
+
+/// The places of each block alone, a boot each, read behind the release of the calibration's
+/// clocks: which block leaves the hart without an answer.
+pub(crate) fn words_after_the_release(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let file = std::env::var("OER_REGISTRATION_WORDS")
+        .map_err(|error| Failure::Incomplete(format!("OER_REGISTRATION_WORDS: {error}")))?;
+    let text = std::fs::read_to_string(&file)
+        .map_err(|error| Failure::Incomplete(format!("{file}: {error}")))?;
+    let places = places(&text)?;
+    for (name, base) in [
+        ("fe", Some(0x2010_0000)),
+        ("wifi_mac", Some(0x2010_4000)),
+        ("wifi_bb", Some(0x2010_7000)),
+        ("wifi_bb_brx", Some(0x2010_8000)),
+        ("modem_syscon", Some(0x2010_9000)),
+        ("i2c_ana_mst and modem_lpcon", Some(0x2010_f000)),
+        ("analog", None),
+    ] {
+        let part = places
+            .iter()
+            .filter(|place| match (place, base) {
+                (RegisterPlace::Word(address), Some(base)) => address & !0xfff == base,
+                (RegisterPlace::Word(_), None) => false,
+                (RegisterPlace::Analog { .. }, _) => name == "analog",
+            })
+            .take(KEEP_PAGE)
+            .collect::<Vec<_>>();
+        let receiver = cx.device(RECEIVER)?;
+        receiver.reset()?;
+        receiver.call(oer_hil_services_radio_pair::Numbers { page: 254 }, STEP)?;
+        let mut asked = [None; KEEP_PAGE];
+        for (slot, place) in asked.iter_mut().zip(&part) {
+            *slot = Some(**place);
+        }
+        receiver.call(
+            KeepWords {
+                first: 0,
+                places: asked,
+            },
+            STEP,
+        )?;
+        let ended = match receiver.request(BringUp, BRING_UP) {
+            Ok(BroughtUp::Up { .. }) => {
+                format!("{:?}", receiver.call(KeptWords { first: 0 }, STEP)?)
+            }
+            Ok(other) => format!("{other:?}"),
+            Err(oer_board_host_link::CallError::Rebooted { .. }) => {
+                receiver.follow_restart()?;
+                "the board started again".to_owned()
+            }
+            Err(error) => return Err(Failure::Incomplete(error.to_string())),
+        };
+        cx.measure(
+            format!("after-the-release.{name}"),
+            serde_json::json!({"places": part.len(), "ended": ended}),
+        );
+    }
+    Ok(())
+}

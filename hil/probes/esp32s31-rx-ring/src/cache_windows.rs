@@ -113,6 +113,7 @@ pub(crate) fn numbers(page: u8) -> [u32; 32] {
     let mut out = [0; 32];
     match page {
         oer_hil_services_radio_pair::LEAKAGE_ON => measured::ON.store(true, Relaxed),
+        254 => crate::kept_words::after_the_release(),
         8 => fill(&mut out, measured::PASSES.iter().chain(&measured::CODES)),
         9 => fill(&mut out, measured::SUMS.iter()),
         10 => fill(&mut out, measured::ABOVE.iter()),

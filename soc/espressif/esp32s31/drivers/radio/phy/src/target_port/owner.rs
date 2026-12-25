@@ -325,7 +325,7 @@ registered_view!(RfClosed);
 pub async fn register<'p, 'a, T, P, O>(
     place: &'p mut PhyPlace<'a, T, P>,
     mut sensor: Settled<'_, '_, P, impl oer_portable_time_contracts_clock::Clock>,
-    observer: O,
+    mut observer: O,
 ) -> Result<Phy<'p, 'a, T, P>, PhyFault>
 where
     T: oer_portable_time_contracts_clock::Timer
@@ -348,13 +348,30 @@ where
     // The calibration module held for the registration; released when
     // the guard goes, whatever its outcome.
     let mut calibrating = clocked.calibrating();
-    let result = register_state::<_, O>(
+    let result = register_state::<_, &mut O>(
         *timer,
         &mut calibrating.sensed(sensor.reader()),
         state,
-        observer,
+        &mut observer,
     )
     .await;
+    if result.is_ok() {
+        let mut hardware = calibrating.hardware();
+        let mut record = crate::record::PhyRecord::CLEAN;
+        observer.registration_ended(|block, index| {
+            let byte = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed(
+                crate::analog::i2c::Address::new(block, index),
+            )?;
+            crate::analog::i2c::read_byte(
+                *timer,
+                &mut hardware,
+                byte,
+                &mut record,
+                crate::record::WaitSite::RxGain,
+            )
+            .ok()
+        });
+    }
     drop(calibrating);
     let channel = result?;
     // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as ESP-IDF's

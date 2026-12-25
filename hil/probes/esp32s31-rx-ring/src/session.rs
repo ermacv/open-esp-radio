@@ -383,8 +383,12 @@ pub(crate) async fn life<N: QueueNotify>(
             let _before = book.take();
             let began = timer.now();
             let settled = powered.settled(&timer).await;
-            let (registered, polls) =
-                counted(pin!(register(&mut *place, settled, NoopPhyObserver))).await;
+            let (registered, polls) = counted(pin!(register(
+                &mut *place,
+                settled,
+                crate::kept_words::Words
+            )))
+            .await;
             kept.registered = (micros_between(began, timer.now()), polls);
             // The registration's waits are kept whether it completed or failed.
             book.registered();
@@ -392,7 +396,7 @@ pub(crate) async fn life<N: QueueNotify>(
                 asked.answer(Err(NoRadio::Registration));
                 continue;
             };
-            crate::kept_words::registered(&mut phy);
+            crate::kept_words::released(&mut phy);
             kept.fields.open(service::RestoreAt::Registered, &mut phy);
             let mut asked = asked;
             let mut powered = powered;

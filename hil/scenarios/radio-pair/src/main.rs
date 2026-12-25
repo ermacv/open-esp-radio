@@ -34,7 +34,11 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 21] = [
+const CASES: [Case; 22] = [
+    Case {
+        name: "words-after-the-release",
+        run: kept_words::words_after_the_release,
+    },
     Case {
         name: "cache-windows",
         run: numbers::cache_windows,
