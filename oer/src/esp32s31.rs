@@ -36,7 +36,7 @@ pub mod secondary {
         secondary::{Hart1, Hart1Running, OnHart1},
     };
     pub use oer_soc_espressif_esp32s31_entry::second_hart::{Alarm, alarm};
-    /// A place in the SRAM: where what both harts write lies.
+    /// A place in the SRAM: where the words by which two harts hand something over lie.
     pub use oer_soc_espressif_family_platform_runtime::placed_static;
 }
 

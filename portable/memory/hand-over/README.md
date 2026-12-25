@@ -57,7 +57,10 @@ for one task that waits. `Latest` is the last value one side said, for one that 
   what then is its program's to say.
 
 Ends on two harts wake as ends on one do: a waker reaches its task from any hart. The
-place then lies in SRAM, as every static that two harts write does.
+place then lies in SRAM, since either hart may write its words at any time. What a handle in
+it names has one owner at a time, the hart that holds the handle, and lies where that owner
+chose, in cached memory too: where the harts share one data cache, as here, a hand-over
+between them asks nothing of it. A device that reads or writes memory past the cache does.
 
 Which notify an end takes says `QueueNotify`.
 

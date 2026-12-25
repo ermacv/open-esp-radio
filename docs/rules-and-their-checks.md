@@ -111,7 +111,7 @@ fails it, and so does a stale entry.
 | | That it closes the line, marks it and returns (`hil/scenarios/hart-1`, `a-line-without-a-handler`) | a stand run |
 | | That no task of the radio awaits an answer of another hart | review |
 | | The image's check `polls`, which `cargo fw build` requires: no loop of the image's own functions loads one address behind the data cache again and again, or waits on one that the analysis cannot read; a poll through a call is not seen | build |
-| | That what two harts write lies in SRAM | nothing |
+| | That the words by which two harts hand something over lie in SRAM | nothing |
 | | The image's interrupt check (`cargo fw build`): each entry's class, strict code without a task poll or a waker call, placement in SRAM or ROM | build |
 | | No package of the runtime implements `critical-section`: a crate that enters one names two symbols nobody defines, and the image does not link | build |
 | | The image's interrupt check (`cargo fw build`): the strict code of a hardware handler and of the terminal path references no cached data (`hardware and terminal data`); the image linker places what it reaches in SRAM (selected from its files in the link's part `link.x`) | build |
