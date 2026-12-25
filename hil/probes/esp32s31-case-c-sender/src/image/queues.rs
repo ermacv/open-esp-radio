@@ -519,7 +519,7 @@ fn program(
             aifsn: MacAifsn::slots(lane.aifsn),
             backoff: MacBackoff::slots(lane.backoff),
             interface: MacInterface::Station,
-            key: MacTxKey::entry(MacKeyEntryIndex::ZERO),
+            key: MacTxKey::entry(MacKeyEntryIndex::FIRST),
         },
     }))
 }

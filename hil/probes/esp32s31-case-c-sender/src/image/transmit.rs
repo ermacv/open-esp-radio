@@ -19,7 +19,8 @@ use crate::radio::Sources;
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::{
-    MacTxPowerCode, MacTxQueueIndex, MacTxQueueOwnership, TX_TAIL_BYTES,
+    MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher, MacTxPowerCode, MacTxQueueIndex,
+    MacTxQueueOwnership, TX_TAIL_BYTES, registers::dictionaries::SppAmsdu,
 };
 use oer_portable_memory_dma::arena::{Arena, Brand};
 use oer_portable_memory_placement::Occupied;
@@ -55,9 +56,6 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::{
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::query_tx_power_table;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
-use oer_soc_espressif_esp32s31_hal::types::{
-    MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher, MacSppMode,
-};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain, Port};
 use service::Rate;
 
@@ -937,13 +935,13 @@ pub(super) const KEY: ChainKey = ChainKey::Pairwise(PairwiseAt::at(Index::<1>::F
 /// The pair's pairwise key for `peer` in its place's entry.
 pub(super) fn install_key(access: &mut OpenMac, peer: [u8; 6]) {
     let mut hal = access.wifi_mac_hal();
-    hal.configure_ccmp_association(MacCryptoInterface::Station, MacSppMode::Unauthenticated);
+    hal.configure_ccmp_association(MacCryptoInterface::Station, SppAmsdu::Unauthenticated);
     hal.install_ccmp_entry(
         MacCryptoInterface::Station,
         entries::entry(VifRole::Station, KEY),
         MacCcmpKeyIdentity::Pairwise { peer },
         &crate::case_c::TEMPORAL_KEY,
-        MacInterfaceCipher::Ccmp(MacSppMode::Unauthenticated),
+        MacInterfaceCipher::Ccmp(SppAmsdu::Unauthenticated),
     );
 }
 
@@ -961,7 +959,7 @@ fn install_group_key(access: &mut OpenMac, bssid: [u8; 6]) {
             key_id: U32::constant::<1>(),
         },
         &[0x6b; 16],
-        MacInterfaceCipher::Ccmp(MacSppMode::Unauthenticated),
+        MacInterfaceCipher::Ccmp(SppAmsdu::Unauthenticated),
     );
 }
 

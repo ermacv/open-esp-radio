@@ -8,12 +8,10 @@
 /// operation of the MAC's unit takes the unit's own names, which its crate
 /// `oer_ip_espressif_wifi_mac_block` gives.
 pub use crate::radio::ieee80211::registers::{
-    MacCcmpKeyIdentity, MacCryptoInterface, MacExtraSoftApRxBlockAckEntryIndex, MacInterface,
-    MacInterfaceCipher, MacInterruptCause, MacInterruptEvents, MacInterruptMask,
-    MacInterruptObservation, MacInterruptRawSnapshot, MacInterruptSideEvent, MacInterruptSnapshot,
-    MacPowerInterruptCause, MacPowerInterruptObservation, MacPowerInterruptSnapshot,
-    MacRtcCalibration, MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence, MacRxBlockAckTid,
-    MacRxBlockAckWindow, MacRxLane, MacSppMode, RxBlockAckEntrySnapshot, StaTbttSchedule,
+    MacInterface, MacInterruptCause, MacInterruptEvents, MacInterruptMask, MacInterruptObservation,
+    MacInterruptRawSnapshot, MacInterruptSideEvent, MacInterruptSnapshot, MacPowerInterruptCause,
+    MacPowerInterruptObservation, MacPowerInterruptSnapshot, MacRtcCalibration, MacRxLane,
+    StaTbttSchedule,
 };
 
 /// The entries of the Wi-Fi MAC's power table, which the PHY gives a power

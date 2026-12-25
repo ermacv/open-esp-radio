@@ -60,7 +60,7 @@ const SETTINGS: MacTxQueueSettings = MacTxQueueSettings {
     aifsn: MacAifsn::slots(U8::<4>::constant::<3>()),
     backoff: MacBackoff::slots(U16::<10>::constant::<11>()),
     interface: MacInterface::Station,
-    key: MacTxKey::entry(MacKeyEntryIndex::ZERO),
+    key: MacTxKey::entry(MacKeyEntryIndex::FIRST),
 };
 
 /// The count of an aggregate of three frames.

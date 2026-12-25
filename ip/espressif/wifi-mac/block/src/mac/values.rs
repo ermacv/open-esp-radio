@@ -103,29 +103,8 @@ impl MacTxPtiCount {
     }
 }
 
-/// One of the twenty-five hardware crypto-table entries accepted by the reviewed MAC key transactions.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacKeyEntryIndex(u32);
-
-impl MacKeyEntryIndex {
-    /// The first entry, which an open frame names (`MacTxKey`).
-    pub const ZERO: Self = Self(0);
-    pub const MAX: u32 = last(entry_peer_control::COUNT);
-
-    /// Construct a value only when it lies in the reviewed inclusive range.
-    pub const fn new(value: u32) -> Option<Self> {
-        if value <= Self::MAX {
-            Some(Self(value))
-        } else {
-            None
-        }
-    }
-
-    /// Return the checked numeric value.
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-}
+/// An entry of the key table.
+pub type MacKeyEntryIndex = Index<{ entry_peer_control::COUNT }>;
 
 /// Six-bit BSS color accepted by the reviewed HE BSSID lifecycle transaction.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -165,12 +144,6 @@ pub(crate) const fn interface_bssid_select(
         Interface::Context2 => U32::constant::<2>(),
         Interface::Context3 => U32::constant::<3>(),
     }
-}
-
-/// The index of the last of `count` elements.
-const fn last(count: usize) -> u32 {
-    let [b0, b1, b2, b3, ..] = count.to_le_bytes();
-    u32::from_le_bytes([b0, b1, b2, b3]).saturating_sub(1)
 }
 
 #[cfg(test)]

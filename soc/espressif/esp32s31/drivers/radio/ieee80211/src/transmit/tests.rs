@@ -1083,7 +1083,7 @@ fn an_aggregate_is_linked_in_the_books_order_and_told_whole_to_its_program() {
 fn assert_programmed<'id, M: MacPlacement, B: Brand<Window = DmaWindow>>(
     bench: &mut Bench<'_, '_, 'id, M, B>,
     send: impl Fn(&mut Bench<'_, '_, 'id, M, B>),
-    (head, interface, entry): (Index<COUNT>, MacInterface, u32),
+    (head, interface, entry): (Index<COUNT>, MacInterface, usize),
     (octets, count): (u32, usize),
     chain: Chain,
 ) {

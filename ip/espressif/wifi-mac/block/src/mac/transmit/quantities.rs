@@ -9,7 +9,8 @@
 use core::num::NonZeroU16;
 
 use crate::registers::{
-    config, data_length, he_su_signal_a1, ht_descriptor_counts, plcp1, protection,
+    config, data_length, entry_peer_control, he_su_signal_a1, ht_descriptor_counts, plcp1,
+    protection,
 };
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16, U32};
@@ -365,12 +366,12 @@ impl MacTxKey {
 
     pub(super) const fn field(self) -> U32<{ plcp1::KEY_ENTRY_INDEX_WIDTH }> {
         const {
-            if MacKeyEntryIndex::MAX > plcp1::KEY_ENTRY_INDEX_MAX {
+            if entry_peer_control::COUNT > 1 << plcp1::KEY_ENTRY_INDEX_WIDTH {
                 panic!("the key entry field holds every entry");
             }
         };
-        // At most `MacKeyEntryIndex::MAX`, which the field holds.
-        U32::field::<0>(self.0.get())
+        // Below the table's count, which the field holds.
+        U32::field::<0>(self.0.to_u32())
     }
 }
 

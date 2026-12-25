@@ -4,28 +4,27 @@
 //! physical registers belong to the 802.11 MAC and are not reusable by
 //! Bluetooth, BLE or IEEE 802.15.4 PHY paths.
 
-pub use crate::types::{MacInterface, RxBlockAckEntrySnapshot};
+pub use crate::types::MacInterface;
 use oer_ip_espressif_wifi_mac_block::{
-    MacBeamformingReportRate, MacHeAssociation, MacHeBssColor, MacHeTbProgram, MacHeTbStatistics,
-    MacHeTbTxDiagnostics, MacHeTid, MacKeyEntryIndex, MacOrdinaryTxQueueSnapshot, MacTxPtiProgram,
-    MacTxQueueIndex, Pti,
+    MacBeamformingReportRate, MacCcmpKeyIdentity, MacCryptoInterface, MacHeAssociation,
+    MacHeBssColor, MacHeTbProgram, MacHeTbStatistics, MacHeTbTxDiagnostics, MacHeTid,
+    MacInterfaceCipher, MacKeyEntryIndex, MacOrdinaryTxQueueSnapshot, MacRxAgreement,
+    MacRxAgreementIndex, MacRxAgreementWindow, MacTxPtiProgram, MacTxQueueIndex, Pti,
 };
 
 pub use crate::radio::ieee80211::registers::channel::MacActivity;
 
-use crate::types::{
-    MacExtraSoftApRxBlockAckEntryIndex, MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence,
-    MacRxBlockAckTid, MacRxBlockAckWindow,
-};
 use oer_ip_espressif_wifi_mac_block::registers::{
-    dictionaries::TriggerBasedTid,
+    dictionaries::{SppAmsdu, TriggerBasedTid},
     multi_bssid_control::{BssColorEnable, PartialBssColorEnable},
+    rx_block_ack_entry_control, rx_block_ack_entry_current_sequence,
 };
 use oer_ip_espressif_wifi_mac_block::{
     ReceivePolicy, ReceiveStatistics, StationAccessPointPlan, StationPolicyMode, TransmitStatistics,
 };
 
 use oer_portable_time_contracts_settle::SettleLimit;
+use oer_portable_values_bounded::bits::U32;
 
 use crate::radio::ieee80211::registers::{Chip, MacPlacement, WifiRadioRegisters};
 
@@ -272,46 +271,41 @@ impl<M: MacPlacement> WifiMacHal<'_, M> {
     }
 
     /// Apply the interface's association mode before its first key installation.
-    pub fn configure_ccmp_association(
-        &mut self,
-        interface: crate::radio::ieee80211::registers::MacCryptoInterface,
-        mode: crate::types::MacSppMode,
-    ) {
+    pub fn configure_ccmp_association(&mut self, interface: MacCryptoInterface, mode: SppAmsdu) {
         self.pac_mut()
-            .configure_mac_ccmp_association(interface, mode);
+            .mac
+            .configure_ccmp_association(interface, mode);
     }
 
     /// Write one CCMP key into its entry, which holds none. Which entry a key has and how long it
     /// is there are the driver's.
     pub fn install_ccmp_entry(
         &mut self,
-        interface: crate::radio::ieee80211::registers::MacCryptoInterface,
+        interface: MacCryptoInterface,
         index: MacKeyEntryIndex,
-        identity: crate::types::MacCcmpKeyIdentity,
+        identity: MacCcmpKeyIdentity,
         temporal_key: &[u8; 16],
-        cipher: crate::types::MacInterfaceCipher,
+        cipher: MacInterfaceCipher,
     ) {
         self.pac_mut()
-            .install_ccmp_key_entry(interface, index, identity, temporal_key, cipher);
+            .mac
+            .install_ccmp_entry(interface, index, identity, temporal_key, cipher);
     }
 
     /// End the interface's cipher, its last key gone.
-    pub fn bypass_crypto(
-        &mut self,
-        interface: crate::radio::ieee80211::registers::MacCryptoInterface,
-    ) {
-        self.pac_mut().bypass_mac_crypto(interface);
+    pub fn bypass_crypto(&mut self, interface: MacCryptoInterface) {
+        self.pac_mut().mac.bypass_crypto(interface);
     }
 
     /// Clear one key-table entry.
     pub fn clear_ccmp_entry(&mut self, index: MacKeyEntryIndex) {
-        self.pac_mut().clear_mac_key_entry(index);
+        self.pac_mut().mac.clear_ccmp_entry(index);
     }
 
     /// Observe one key-table entry's validity without exposing the table
     /// owner. The entry's index lies in the table by its type.
     pub fn ccmp_entry_is_valid(&self, index: MacKeyEntryIndex) -> bool {
-        self.pac().mac_key_entry_is_valid(index)
+        self.pac().mac.ccmp_entry_is_valid(index)
     }
 
     /// Start a new access-point TSF epoch through the reviewed selector-zero
@@ -436,14 +430,14 @@ impl<M: MacPlacement> WifiMacHal<'_, M> {
 
     pub fn program_rx_block_ack_entry(
         &mut self,
-        index: MacRxBlockAckEntryIndex,
+        index: MacRxAgreementIndex,
         interface: MacInterface,
         peer: [u8; 6],
-        tid: MacRxBlockAckTid,
-        starting_sequence: MacRxBlockAckStartingSequence,
-        window: MacRxBlockAckWindow,
+        tid: U32<{ rx_block_ack_entry_control::TID_WIDTH }>,
+        starting_sequence: U32<{ rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH }>,
+        window: MacRxAgreementWindow,
     ) {
-        self.pac_mut().program_rx_block_ack_entry(
+        self.pac_mut().mac.program_rx_block_ack_entry(
             index,
             interface,
             peer,
@@ -453,27 +447,24 @@ impl<M: MacPlacement> WifiMacHal<'_, M> {
         );
     }
 
-    pub fn delete_rx_block_ack_entry(&mut self, index: MacRxBlockAckEntryIndex) {
-        self.pac_mut().delete_rx_block_ack_entry(index);
+    pub fn delete_rx_block_ack_entry(&mut self, index: MacRxAgreementIndex) {
+        self.pac_mut().mac.delete_rx_block_ack_entry(index);
     }
 
-    pub fn rx_block_ack_entry_snapshot(
-        &self,
-        index: MacRxBlockAckEntryIndex,
-    ) -> RxBlockAckEntrySnapshot {
-        self.pac().rx_block_ack_entry_snapshot(index)
+    pub fn rx_block_ack_entry_snapshot(&self, index: MacRxAgreementIndex) -> MacRxAgreement {
+        self.pac().mac.rx_block_ack_entry_snapshot(index)
     }
 
     pub fn program_extra_softap_rx_block_ack_entry(
         &mut self,
-        index: MacExtraSoftApRxBlockAckEntryIndex,
+        index: MacRxAgreementIndex,
         interface: MacInterface,
         peer: [u8; 6],
-        tid: MacRxBlockAckTid,
-        starting_sequence: MacRxBlockAckStartingSequence,
-        window: MacRxBlockAckWindow,
+        tid: U32<{ rx_block_ack_entry_control::TID_WIDTH }>,
+        starting_sequence: U32<{ rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH }>,
+        window: MacRxAgreementWindow,
     ) {
-        self.pac_mut().program_extra_softap_rx_block_ack_entry(
+        self.pac_mut().mac.program_extra_softap_rx_block_ack_entry(
             index,
             interface,
             peer,
@@ -483,20 +474,20 @@ impl<M: MacPlacement> WifiMacHal<'_, M> {
         );
     }
 
-    pub fn delete_extra_softap_rx_block_ack_entry(
-        &mut self,
-        index: MacExtraSoftApRxBlockAckEntryIndex,
-    ) {
-        self.pac_mut().delete_extra_softap_rx_block_ack_entry(index);
+    pub fn delete_extra_softap_rx_block_ack_entry(&mut self, index: MacRxAgreementIndex) {
+        self.pac_mut()
+            .mac
+            .delete_extra_softap_rx_block_ack_entry(index);
     }
 
     pub fn reset_extra_softap_rx_block_ack_window(
         &mut self,
-        index: MacExtraSoftApRxBlockAckEntryIndex,
-        starting_sequence: MacRxBlockAckStartingSequence,
-        window: MacRxBlockAckWindow,
+        index: MacRxAgreementIndex,
+        starting_sequence: U32<{ rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH }>,
+        window: MacRxAgreementWindow,
     ) {
         self.pac_mut()
+            .mac
             .reset_extra_softap_rx_block_ack_window(index, starting_sequence, window);
     }
 

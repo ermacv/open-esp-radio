@@ -537,10 +537,8 @@ pub(crate) fn interrupt_banks(
 
 mod values;
 
-pub mod block_ack;
 pub mod channel;
 pub mod coex;
-pub mod crypto;
 pub mod interrupt;
 pub mod phy_rate;
 pub mod rx;
@@ -550,8 +548,6 @@ pub mod tsf;
 #[cfg(any(test, feature = "test-support"))]
 pub mod tx_model;
 
-pub use block_ack::{InternalTxBlockAckSnapshot, RxBlockAckEntrySnapshot};
-pub use crypto::{MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher, MacSppMode};
 pub use interrupt::{
     ConnectedStaWithoutPowerSavePrepared, MacInterruptCause, MacInterruptEnableRegisters,
     MacInterruptEventRegisters, MacInterruptEvents, MacInterruptObservation,

@@ -62,8 +62,8 @@ fn an_ht_length_fills_the_wider_ht40_field_with_the_same_octets() {
 
 #[test]
 fn a_key_names_its_entry_and_the_field_holds_it() {
-    let last = MacKeyEntryIndex::new(MacKeyEntryIndex::MAX).expect("the last entry");
-    assert_eq!(MacTxKey::entry(last).field().get(), MacKeyEntryIndex::MAX);
+    let last = MacKeyEntryIndex::constant::<24>();
+    assert_eq!(MacTxKey::entry(last).field().get(), 24);
 }
 
 /// An S-MPDU is one A-MPDU subframe whose padding counts: a PSDU of 28

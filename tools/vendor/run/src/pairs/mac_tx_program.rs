@@ -406,7 +406,7 @@ fn program(case: Case) -> Result<Program, String> {
             aifsn: MacAifsn::slots(U8::<4>::constant::<2>()),
             backoff: MacBackoff::slots(U16::<10>::constant::<1>()),
             interface,
-            key: MacTxKey::entry(MacKeyEntryIndex::new(0x11).ok_or("the key")?),
+            key: MacTxKey::entry(MacKeyEntryIndex::constant::<0x11>()),
         })
     };
     let code = |[primary, alternate]: [u8; 2]| {

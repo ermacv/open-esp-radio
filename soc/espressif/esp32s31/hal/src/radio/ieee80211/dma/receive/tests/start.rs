@@ -176,7 +176,7 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     registers.mac.init_last_rx_buffer();
     registers.configure_phy_low_rate(PhyLowRate::Disabled);
     registers.mac.set_bb_rx_hang_time();
-    registers.initialize_mac_crypto_bypass();
+    registers.mac.initialize_crypto_bypass();
     registers.mac.init_antenna();
     registers.mac.init_tail();
     walker.enable_mac_rx_hw_beacon_reload();

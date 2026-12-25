@@ -18,39 +18,40 @@
 //! Key ID 1 and 2), its `esp_wifi_set_ap_key_internal` +0x20..+0x26 (the Key ID and one), and
 //! `libnet80211[wl_cnx.o]::cnx_node_alloc` +0xaa..+0xb8 (a client's number from one, and 7).
 
-use oer_ip_espressif_wifi_mac_block::MacKeyEntryIndex;
+use oer_ip_espressif_wifi_mac_block::{MacKeyEntryIndex, registers::entry_peer_control};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ChainKey, InterfaceCounts, Layout, LayoutCounts, VifRole,
 };
 
-/// The entries from `$first` on, as many as the constant has. One past the table's does not
+/// The entries from `FIRST` on, as many as the constant has. One past the table's does not
 /// build.
-macro_rules! entries {
-    ($first:literal) => {{
-        let mut entries = [MacKeyEntryIndex::ZERO; _];
-        let mut rest: &mut [MacKeyEntryIndex] = &mut entries;
-        let mut next = $first;
-        while let [entry, after @ ..] = rest {
-            *entry = match MacKeyEntryIndex::new(next) {
-                Some(entry) => entry,
-                None => panic!("the key table has the entry"),
-            };
-            next = next.saturating_add(1);
-            rest = after;
+const fn entries<const FIRST: usize, const COUNT: usize>() -> [MacKeyEntryIndex; COUNT] {
+    const {
+        if FIRST + COUNT > entry_peer_control::COUNT {
+            panic!("the key table has the entries");
         }
-        entries
-    }};
+    }
+    let mut entries = [MacKeyEntryIndex::clamped(FIRST); COUNT];
+    let mut rest: &mut [MacKeyEntryIndex] = &mut entries;
+    let mut next = FIRST;
+    while let [entry, after @ ..] = rest {
+        // Below the table's count as it is.
+        *entry = MacKeyEntryIndex::clamped(next);
+        next = next.saturating_add(1);
+        rest = after;
+    }
+    entries
 }
 
 // Two group keys of one Key ID, a station's and an access point's, are not taken for each other,
 // whichever of the two pairs lies lower and whichever key is written first.
 //
 // SOURCE(esp32s31): HW_WIFIMAC_ONE_KEY_ID_IN_BOTH_ROLES_20261225.
-const STATION_GROUP: [MacKeyEntryIndex; 2] = entries!(0);
-const ACCESS_POINT_GROUP: [MacKeyEntryIndex; 2] = entries!(2);
-const STATION_PAIRWISE: [MacKeyEntryIndex; 1] = entries!(4);
+const STATION_GROUP: [MacKeyEntryIndex; 2] = entries::<0, _>();
+const ACCESS_POINT_GROUP: [MacKeyEntryIndex; 2] = entries::<2, _>();
+const STATION_PAIRWISE: [MacKeyEntryIndex; 1] = entries::<4, _>();
 /// Of the widest access point: fifteen clients.
-const CLIENTS: [MacKeyEntryIndex; 15] = entries!(8);
+const CLIENTS: [MacKeyEntryIndex; 15] = entries::<8, _>();
 
 /// The receive agreements one of the MAC's two banks holds. A radio of both interfaces has a
 /// bank for each. A station has all eight of the ordinary one, where the vendor gives it four.

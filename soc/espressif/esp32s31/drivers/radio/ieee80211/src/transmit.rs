@@ -977,7 +977,7 @@ where
         } = self;
         let queue = view.mac_queue();
         let parts = &mut *view.parts;
-        let key = key.map_or(MacKeyEntryIndex::ZERO, |key| entries::entry(role, key));
+        let key = key.map_or(MacKeyEntryIndex::FIRST, |key| entries::entry(role, key));
         let settings = settings(contention, lifetime, interface(role), key);
         let (program, ppdu) = match linked {
             Ppdu::Single((plan, psdu)) => (

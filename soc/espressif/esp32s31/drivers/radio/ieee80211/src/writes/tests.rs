@@ -5,12 +5,13 @@ extern crate std;
 use super::*;
 use std::vec::Vec;
 
-use oer_ip_espressif_wifi_mac_block::MacKeyEntryIndex;
 use oer_ip_espressif_wifi_mac_block::registers::{
     entry_peer_control, entry_peer_low, extra_softap_rx_block_ack_control, interface_control,
     rx_block_ack_entry_control,
 };
+use oer_ip_espressif_wifi_mac_block::{MacKeyEntryIndex, MacRxAgreementIndex};
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
+use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, GroupAt, PairwiseAt, Station, SupportedFilter, SupportedTid,
 };
@@ -120,7 +121,7 @@ fn an_interfaces_cipher_ends_with_its_rule_and_its_last_key() {
                     writes.remove_key(mac, role, PAIRWISE);
                     writes.end_receive(mac, role);
                 }
-                let every = (0..25).map(|at| MacKeyEntryIndex::new(at).unwrap());
+                let every = MacKeyEntryIndex::every();
                 assert!(!every.into_iter().any(|at| mac.ccmp_entry_is_valid(at)));
             });
             assert_eq!(cipher_words(&made, role), [CCMP, COLD], "{role:?}");
@@ -183,7 +184,7 @@ fn each_roles_agreements_have_their_bank() {
         (0..rx_block_ack_entry_control::COUNT).any(|at| *offset == first + at * stride)
     };
     let second = |offset: &usize| *offset == extra_softap_rx_block_ack_control::OFFSET;
-    for at in Index::<BANK>::every() {
+    for at in MacRxAgreementIndex::every() {
         for role in [VifRole::Station, VifRole::AccessPoint] {
             let at = AgreementAt::at(at);
             let made = written(|mac| {
@@ -197,7 +198,7 @@ fn each_roles_agreements_have_their_bank() {
         }
     }
     let of = |at: usize| {
-        let at = AgreementAt::at(Index::<BANK>::new(at).unwrap());
+        let at = AgreementAt::at(MacRxAgreementIndex::new(at).unwrap());
         written(|mac| add_agreement(mac, VifRole::Station, at, &agreement))
     };
     assert_ne!(of(0), of(1), "each place has its entry");
