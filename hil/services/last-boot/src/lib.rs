@@ -101,7 +101,10 @@ pub struct Well;
 
 /// Take the console off USB, and put it back at once: the program goes on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct LeaveUsb;
+pub struct LeaveUsb {
+    pub micros: u32,
+    pub keep: bool,
+}
 
 /// The console leaves once this answer had its time to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

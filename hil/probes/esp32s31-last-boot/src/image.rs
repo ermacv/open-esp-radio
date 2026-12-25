@@ -30,6 +30,7 @@ use oer_soc_espressif_esp32s31_composition::{
         Timer, TrapFrame, Wake0, Well, program_fault, restart_chip,
     },
 };
+use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag as hw;
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
         software_interrupt::{FromCpu2, FromCpu2Irq},
@@ -207,6 +208,10 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     )
 }
 
+static MICROS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static KEEP: AtomicBool = AtomicBool::new(false);
+static HEARD: AtomicBool = AtomicBool::new(true);
+
 /// What the console's future serves the host with.
 struct Host {
     boot: u64,
@@ -246,6 +251,17 @@ async fn served(
                 },
             ));
             let leave = pin!(async {
+                if !HEARD.load(Ordering::SeqCst) {
+                    if let Some(at) = timer.now().checked_add(Duration::from_secs(5)) {
+                        timer.wait_until(at).await;
+                    }
+                    if !HEARD.load(Ordering::SeqCst) {
+                        // Its own way back.
+                        MICROS.store(10_000, Ordering::SeqCst);
+                        KEEP.store(false, Ordering::SeqCst);
+                        return Leave::ComeBack;
+                    }
+                }
                 let leave = received(&mut left).await;
                 settled(&timer).await;
                 leave
@@ -253,8 +269,10 @@ async fn served(
             // The agent waits for the host's next request by then: a read let go has taken
             // nothing.
             let Either::Second(leave) = select(serve, leave).await;
+            hw::TRY_KEEP.store(KEEP.load(Ordering::SeqCst), Ordering::SeqCst);
             leave
         };
+        hw::TRY_MICROS.store(MICROS.load(Ordering::SeqCst), Ordering::SeqCst);
         match leave {
             Leave::ComeBack => {}
             Leave::ForGood => core::future::pending().await,
@@ -344,12 +362,16 @@ impl service::Commander for Asking {
         Ending
     }
 
-    async fn leave_usb(&mut self, _: LeaveUsb) -> Leaving {
+    async fn leave_usb(&mut self, asked: LeaveUsb) -> Leaving {
+        MICROS.store(asked.micros, Ordering::SeqCst);
+        KEEP.store(asked.keep, Ordering::SeqCst);
+        HEARD.store(false, Ordering::SeqCst);
         self.leave.ready().await.send(Leave::ComeBack);
         Leaving
     }
 
     async fn ask_console(&mut self, _: AskConsole) -> service::Console {
+        HEARD.store(true, Ordering::SeqCst);
         self.console
     }
 

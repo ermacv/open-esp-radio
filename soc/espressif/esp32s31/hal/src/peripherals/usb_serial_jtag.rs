@@ -229,7 +229,7 @@ impl<P: Placement, B: Placement, C: Placement> UsbLevel<P, B, C> {
     /// with both clocks on. The events' enables are not compared: they are a
     /// step of the driver's start.
     fn take<K: SettleCounter>(&mut self, settle: &K) -> Found {
-        if self.stands() {
+        if self.stands() && !TRY_KEEP.load(core::sync::atomic::Ordering::SeqCst) {
             Found::AsWanted
         } else {
             self.set_up(settle);
@@ -265,7 +265,18 @@ impl<P: Placement, B: Placement, C: Placement> UsbLevel<P, B, C> {
                 .set_sys_usb_device_rst_en(Reset::Released);
         });
         self.pads.leave();
-        hold(Settle::new(LEAVE, settle));
+        let micros = TRY_MICROS.load(core::sync::atomic::Ordering::SeqCst);
+        if micros == 0 {
+            hold(Settle::new(LEAVE, settle));
+        } else {
+            #[cfg(target_arch = "riscv32")]
+            {
+                let from = oer_portable_machine_riscv::cycle32();
+                while oer_portable_machine_riscv::cycle32().since(from).count()
+                    < micros.wrapping_mul(320)
+                {}
+            }
+        }
         for reset in [Reset::Asserted, Reset::Released] {
             self.clocks.phy.modify_sys_hp_usb_device_ctrl(|w| {
                 w.set_sys_usb_device_rst_en(reset);
@@ -275,6 +286,13 @@ impl<P: Placement, B: Placement, C: Placement> UsbLevel<P, B, C> {
 
     /// The device off the bus, then its clocks off. Its events are masked.
     fn take_down(&mut self) {
+        if TRY_KEEP.load(core::sync::atomic::Ordering::SeqCst) {
+            // The clocks stay, and the pads until the set-up: only another word, so that it runs.
+            self.clocks.phy.modify_sys_hp_usb_device_ctrl(|w| {
+                w.set_sys_usb_device_48m_clk_en(ClockGate::Enabled);
+            });
+            return;
+        }
         self.pads.leave();
         self.clocks.phy.modify_sys_hp_usb_device_ctrl(|w| {
             w.set_sys_usb_device_48m_clk_en(ClockGate::Disabled);
@@ -284,6 +302,11 @@ impl<P: Placement, B: Placement, C: Placement> UsbLevel<P, B, C> {
         });
     }
 }
+
+/// Throwaway: how long the leave is, zero for the constant.
+pub static TRY_MICROS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Throwaway: whether the take-down does nothing, so that the leave is the set-up's alone.
+pub static TRY_KEEP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// The settle of the console's set-up, in cycles of the fastest CPU: a slower
 /// one waits longer, before an executor exists.

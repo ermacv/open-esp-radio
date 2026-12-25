@@ -24,7 +24,13 @@ pub fn comes_back(cx: &mut Cx<'_>) -> Result<(), Failure> {
     cx.follow_restart()?;
     is(cx, 1, Found::AsWanted)?;
     for on in 2..=LEAVES_USB + 1 {
-        cx.call(LeaveUsb, ANSWER)?;
+        cx.call(
+            LeaveUsb {
+                micros: 0,
+                keep: false,
+            },
+            ANSWER,
+        )?;
         let left = cx.leaves_its_boot(LEAVES)?;
         cx.console_returned()?;
         cx.measure(
@@ -37,6 +43,33 @@ pub fn comes_back(cx: &mut Cx<'_>) -> Result<(), Failure> {
     cx.leaves_its_boot(LEAVES)?;
     cx.follow_restart()?;
     is(cx, 1, Found::AsWanted)
+}
+
+/// How long a leave the host sees: each length five times, with the take-down's closed clocks
+/// and without.
+pub fn lengths(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for keep in [true, false] {
+        for micros in [10_u32, 20, 50, 100, 200, 500, 1_000, 3_000] {
+            let mut seen = Vec::new();
+            for _ in 0..5 {
+                cx.call(LeaveUsb { micros, keep }, ANSWER)?;
+                let left = cx.leaves_its_boot(Duration::from_secs(2));
+                let by_itself = left.is_ok();
+                if !by_itself {
+                    cx.leaves_its_boot(Duration::from_secs(10))?;
+                }
+                cx.console_returned()?;
+                cx.call(AskConsole, ANSWER)?;
+                seen.push(by_itself);
+            }
+            let of = seen.iter().filter(|seen| **seen).count();
+            cx.measure(
+                "leave",
+                serde_json::json!({ "micros": micros, "keep": keep, "seen": of, "of": seen.len() }),
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The program switched its console on so often, and found it so the last time.

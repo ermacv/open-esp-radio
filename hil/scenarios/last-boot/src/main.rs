@@ -55,6 +55,10 @@ const CASES: &[Case] = &[
         run: cuts,
     },
     Case {
+        name: "leave-lengths",
+        run: console::lengths,
+    },
+    Case {
         name: "the-console-comes-back",
         run: console::comes_back,
     },
