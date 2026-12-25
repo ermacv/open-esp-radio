@@ -51,6 +51,13 @@ const CASES: [Case; 6] = [
     },
 ];
 
+/// The cases of `b` built as both, a station of `ap`'s network and the access point of `c`'s: the
+/// cases above run with that build of it too, its station alone in use.
+const BOTH: [Case; 1] = [Case {
+    name: "both-roles",
+    run: both_roles,
+}];
+
 /// The frames of one way of a case.
 const FRAMES: u16 = 200;
 /// The renewals under each stream.
@@ -65,7 +72,14 @@ const BRING_UP: Duration = Duration::from_secs(20);
 const STEP: Duration = Duration::from_secs(20);
 
 fn main() -> oer_hil_host_harness::Main {
-    oer_hil_host_harness::main(&SCENARIO, &[Group::for_role(AP, &["access-point"], &CASES)])
+    let [both, _] = STATIONS;
+    oer_hil_host_harness::main(
+        &SCENARIO,
+        &[
+            Group::for_role(AP, &["access-point"], &CASES),
+            Group::for_role(both, &["both"], &BOTH),
+        ],
+    )
 }
 
 /// Keep `value` as the measure `name` of `role`.
@@ -76,11 +90,19 @@ fn keep(cx: &mut Cx<'_>, role: &str, name: &str, value: &impl serde::Serialize) 
     );
 }
 
-/// Start `role`'s radio; its address.
-fn start(cx: &mut Cx<'_>, role: &str) -> Result<[u8; 6], Failure> {
+/// The addresses of a board's two interfaces.
+#[derive(Clone, Copy)]
+struct Own {
+    station: [u8; 6],
+    access_point: [u8; 6],
+}
+
+/// Start `role`'s radio; its addresses.
+fn start(cx: &mut Cx<'_>, role: &str) -> Result<Own, Failure> {
     match cx.device(role)?.call(BringUp {}, BRING_UP)? {
         BroughtUp::Up {
-            address,
+            station,
+            access_point,
             port_octets,
             engine_octets,
             lent_micros,
@@ -90,7 +112,10 @@ fn start(cx: &mut Cx<'_>, role: &str) -> Result<[u8; 6], Failure> {
             keep(cx, role, "engine-octets", &engine_octets);
             keep(cx, role, "lent-micros", &lent_micros);
             keep(cx, role, "channel-micros", &channel_micros);
-            Ok(address)
+            Ok(Own {
+                station,
+                access_point,
+            })
         }
         other => Err(Failure::Fail(format!("{role}: bring-up: {other:?}"))),
     }
@@ -126,13 +151,13 @@ struct Addresses {
 
 /// Start every board, and link each station with the access point, each side with its protection.
 fn meet_as(cx: &mut Cx<'_>, ap: Protection, stations: Protection) -> Result<Addresses, Failure> {
-    let access_point = start(cx, AP)?;
+    let access_point = start(cx, AP)?.access_point;
     let mut addresses = Addresses {
         ap: access_point,
         stations: Vec::new(),
     };
     for (at, station) in numbered() {
-        let peer = start(cx, station)?;
+        let peer = start(cx, station)?.station;
         addresses.stations.push(peer);
         join(
             cx,
@@ -428,6 +453,102 @@ fn open_behind_sealed(cx: &mut Cx<'_>) -> Result<(), Failure> {
         )?;
     }
     every_way(cx, 0, Behind::Nothing, "access-point-open")
+}
+
+/// Link the peers of two boards with each other: each side's name and its number for the other, and
+/// the address that the other knows it by.
+fn link(
+    cx: &mut Cx<'_>,
+    one: (&str, u8, [u8; 6]),
+    other: (&str, u8, [u8; 6]),
+    protection: Protection,
+) -> Result<(), Failure> {
+    for ((role, at, _), (.., peer)) in [(one, other), (other, one)] {
+        join(
+            cx,
+            role,
+            Join {
+                at,
+                peer,
+                protection,
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// One radio is a station of `ap`'s network and the access point of `c`'s: each link alone, then
+/// both peers sending to it at once, open and then under two different keys. A frame of one
+/// network never comes as the other's.
+fn both_roles(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [both, client] = STATIONS;
+    for (name, upper, lower) in [
+        ("both-open", Protection::Open, Protection::Open),
+        (
+            "both-sealed",
+            Protection::Sealed(Key::First),
+            Protection::Sealed(Key::Second),
+        ),
+    ] {
+        boot(cx)?;
+        let ap = start(cx, AP)?;
+        let own = start(cx, both)?;
+        let station = start(cx, client)?;
+        link(cx, (AP, 0, ap.access_point), (both, 0, own.station), upper)?;
+        link(
+            cx,
+            (both, 1, own.access_point),
+            (client, 0, station.station),
+            lower,
+        )?;
+        for way in [
+            ((AP, 0), (both, 0)),
+            ((both, 0), (AP, 0)),
+            ((client, 0), (both, 1)),
+            ((both, 1), (client, 0)),
+        ] {
+            one_way(cx, way, 0, Behind::Nothing, name)?;
+        }
+        at_once(cx, both, [AP, client], &format!("{name}-at-once"))?;
+    }
+    Ok(())
+}
+
+/// Each of `senders` sends to its peer zero, the board `to`, in one time: `to` gets the frames of
+/// each whole, as the peer of the sender's place.
+fn at_once(cx: &mut Cx<'_>, to: &str, senders: [&str; 2], name: &str) -> Result<(), Failure> {
+    take(cx, to)?;
+    let mut posted = Vec::new();
+    for from in senders {
+        posted.push(cx.device(from)?.post(Send {
+            to: 0,
+            first: 0,
+            frames: FRAMES,
+        })?);
+    }
+    let mut sent = Vec::new();
+    for (from, posted) in senders.into_iter().zip(posted) {
+        let answer = cx.device(from)?.wait(posted, STEP)?;
+        keep(cx, from, &format!("{name}/sent-to-{to}"), &answer);
+        sent.push(settled(from, answer)?);
+    }
+    let received = take(cx, to)?;
+    keep(cx, to, &format!("{name}/received"), &received);
+    check(
+        sent.iter().zip(received.from).all(|(settled, of)| {
+            by_their_interrupts(settled)
+                && settled.acknowledged >= const { FRAMES / 2 }
+                && (settled.acknowledged..=FRAMES).contains(&of.whole)
+                && of.mismatched == 0
+        }) && received
+            .from
+            .iter()
+            .skip(sent.len())
+            .all(|of| *of == FromPeer::default())
+            && received.earlier_key == 0
+            && !received.needs_stop,
+        format!("{name}: {senders:?} sent {sent:?}, {to} received {received:?}"),
+    )
 }
 
 /// A stop leaves every board as its first start found it, and the second run is as the first: in the

@@ -5,29 +5,21 @@
 use core::{future::poll_fn, mem::MaybeUninit, pin::pin, task::Poll};
 
 use oer_hil_services_wifi_port::{
-    self as service, BroughtUp, Command, Join, Joined, Key, Leave, Left, Protection, Received,
-    Refusal, Renew, Renewed, Sent, Settled, Stopped, Taken,
+    self as service, BroughtUp, Command, Join, Joined, Leave, Left, Received, Refusal, Renew,
+    Renewed, Sent, Settled, Stopped, Taken,
 };
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_memory_placement::{Ground, Occupied};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{Duration, Instant};
-use oer_portable_values_bounded::Index;
-use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::TxPort as _;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    GateNow, Install, InterfaceProtection, PhyRate, PortPools, PortRates as _, StopFrom,
-    Stopped as RadioStopped, TransmitGate,
+    Install, PhyRate, PortPools, PortRates as _, StopFrom, Stopped as RadioStopped, TransmitGate,
 };
-use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_core_datapath::engine::{
-    DataPlace, EmptyKeyRoom, KeyPlace, KeyRoom, NewKey, PeerPlace, ReceiveRule, Rest as Owed,
-    RxRefusals,
-};
+use oer_protocols_ieee80211_core_datapath::engine::{EmptyKeyRoom, Rest as Owed, RxRefusals};
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
-use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_runtime::data::{self, Came};
-use oer_protocols_ieee80211_wire::{phy::LegacyRate, security::Spp};
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_radio_contracts_installation::Mint;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     HalRing, KeeperOutcome, MacSeen, Masked,
@@ -52,18 +44,10 @@ use crate::memory::{
     Air, ENGINE_OCTETS, LONG_OCTETS, Memory, ProbePort, RING, RX_BYTES, Rest, RxParts, TxParts,
 };
 use crate::radio::{Cold, Identity, Questions, RadioTimer, TaskTimer, Work, begin};
-use crate::role::{self, Engine, Flowing, Layout, Name, Part};
+use crate::role::{self, Engine, Layout, On};
 
 /// The bound of one [`service::Send`], far above the time of its frames.
 const BOUND: Duration = Duration::from_secs(5);
-
-/// The octets of the scenario's two pairwise keys, which are no secret.
-const fn key(key: Key) -> [u8; 16] {
-    match key {
-        Key::First => [0x31; 16],
-        Key::Second => [0x32; 16],
-    }
-}
 
 /// What the port's task is lent for the program's life, beside its memory.
 pub(crate) struct Around {
@@ -182,18 +166,19 @@ async fn engine_over<'e, 'id>(
     ),
     waits: &TaskTimer,
 ) -> ! {
-    let own = role::own(&around.identity);
-    let (Some(address), Some(rate)) = (of(own), port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)))
-    else {
-        // The factory's address is one station's, and the channel carries the rate.
+    let Some(rate) = port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)) else {
+        // The channel carries the rate.
         failed(&mut around.work).await
     };
-    let mut engine = role::place(ground.lay(), address, data, gate);
+    let Some(mut engine) = role::place(ground.lay(), &around.identity, data, gate) else {
+        // The factory's addresses are two stations'.
+        failed(&mut around.work).await
+    };
     let mut radio = Radio {
         port,
         engine: &mut engine,
-        ends: Ends::new(own, rate, key_room),
-        own: address,
+        ends: Ends::new(around.identity, rate, key_room),
+        identity: around.identity,
         owed: Owed::Event,
         refusals: RxRefusals::default(),
     };
@@ -205,7 +190,7 @@ struct Radio<'a, 'r, 'e, 'p, 'id> {
     port: &'a mut ProbePort<'e, 'p, 'id>,
     engine: &'a mut Engine<'r, 'e, 'p, 'id>,
     ends: Ends<'id>,
-    own: IndividualAddress,
+    identity: Identity,
     /// Whether the engine's intake owes a round.
     owed: Owed,
     /// The engine's refusals as they were taken last.
@@ -278,7 +263,8 @@ async fn live<'r, 'e, 'id>(
         );
         radio.flows(&live, timer.now());
         commands = reply.answer(Answer::BroughtUp(BroughtUp::Up {
-            address: role::own(&identity),
+            station: identity.station,
+            access_point: identity.ap,
             port_octets: count(size_of::<ProbePort<'_, '_, '_>>()),
             engine_octets: count(ENGINE_OCTETS),
             lent_micros: waits.lent,
@@ -331,7 +317,7 @@ async fn live<'r, 'e, 'id>(
             },
         );
         questions.home.call(mac.into()).await;
-        radio.rests(&stopped);
+        radio.rests(&stopped, timer.now());
         commands = reply.answer(Answer::Stopped(Stopped::Stopped {
             home: radio.port.units_home().is_some(),
             services: halted.record.entries,
@@ -387,17 +373,13 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         self.owed = data::turn(self.engine, self.owed, came, &mut turn);
     }
 
-    /// The data as it flows, with what a section is lent.
-    fn flowing(
-        &mut self,
-    ) -> Option<(
-        Flowing<'_, 'r, 'e, 'p, 'id>,
-        &mut Ends<'id>,
-        &mut ProbePort<'e, 'p, 'id>,
-    )> {
-        match self.engine.data::<Part<'r, 'e, 'p, 'id>>() {
-            DataPlace::Flowing(data) => Some((data, &mut self.ends, self.port)),
-            DataPlace::Rested(_) | DataPlace::Stopped(_) => None,
+    /// The engine with what a section of the host's is lent.
+    const fn on(&mut self, now: Instant) -> On<'_, 'r, 'e, 'p, 'id> {
+        On {
+            engine: self.engine,
+            ends: &mut self.ends,
+            port: self.port,
+            now,
         }
     }
 
@@ -407,13 +389,8 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         live: &oer_protocols_ieee80211_contracts_lower_mac::LiveRunning<'id>,
         now: Instant,
     ) {
-        if let DataPlace::Rested(rested) = self.engine.data::<Part<'r, 'e, 'p, 'id>>() {
-            let mut data = rested.flows();
-            let ((), owed) = data.gate(&mut self.ends.turn(self.port, now), |gate, port| {
-                if let GateNow::Shut(shut) = gate {
-                    let _open = shut.open(port, live);
-                }
-            });
+        role::flows(self.engine);
+        if let Some(owed) = role::opens(self.on(now), live) {
             self.owed = owed;
         }
     }
@@ -421,81 +398,29 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     /// The data stops, before the radio does.
     fn stops(&mut self, now: Instant) {
         self.ends.net.withdraw();
-        if let Some((data, ends, port)) = self.flowing() {
-            self.owed = data.stop(&mut ends.turn(port, now));
+        if let Some(owed) = role::stops(self.on(now)) {
+            self.owed = owed;
         }
     }
 
     /// The radio stopped: the data's places rest, and the counts begin anew.
-    fn rests(&mut self, stopped: &RadioStopped<'id>) {
-        if let DataPlace::Stopped(data) = self.engine.data::<Part<'r, 'e, 'p, 'id>>() {
-            data.rest(stopped, self.port, &mut self.ends.losses);
-        }
+    fn rests(&mut self, stopped: &RadioStopped<'id>, now: Instant) {
+        role::rests(self.on(now), stopped);
         self.ends.net.received = Received::default();
         self.owed = Owed::Event;
     }
 
     /// Link a peer, its key written when it has one.
     fn join(&mut self, join: Join, now: Instant) -> Result<(), Refusal> {
-        let peer = of(join.peer).ok_or(Refusal::Address)?;
-        let name = named(join.at)?;
-        let own = self.own;
-        let (mut data, ends, port) = self.flowing().ok_or(Refusal::NotUp)?;
-        if let ReceiveRule::Off(off) = data.rule() {
-            let rule = role::rule(peer).ok_or(Refusal::StepFailed)?;
-            let protection = match join.protection {
-                Protection::Open => InterfaceProtection::Open,
-                Protection::Sealed(_) => InterfaceProtection::Ccmp128(Spp::NotNegotiated),
-            };
-            off.set(&rule, protection, port);
-        }
-        let PeerPlace::Free(free) = role::peer(&mut data, name) else {
-            return Err(Refusal::Linked);
-        };
-        let mut turn = ends.turn(port, now);
-        let owed = role::link(
-            free,
-            (own, peer),
-            role::protection(join.protection),
-            &mut turn,
-        )
-        .ok_or(Refusal::Address)?;
-        let owed = match join.protection {
-            Protection::Open => owed,
-            Protection::Sealed(octets) => {
-                let PeerPlace::Linked(mut linked) = role::peer(&mut data, name) else {
-                    return Err(Refusal::NotLinked);
-                };
-                let KeyPlace::Empty(empty) = linked.key() else {
-                    return Err(Refusal::KeyWaits);
-                };
-                let room = turn.told.key_place()?;
-                owed.and(empty.install(new_key(room, peer, octets), &mut turn))
-            }
-        };
+        let own = role::own(&self.identity, join.at);
+        let owed = role::join(self.on(now), &join, own)?;
         self.owed = self.owed.and(owed);
         Ok(())
     }
 
     /// Put another key in the place of a peer's.
     fn renew(&mut self, renew: Renew, now: Instant) -> Result<(), Refusal> {
-        let name = named(renew.at)?;
-        let (mut data, ends, port) = self.flowing().ok_or(Refusal::NotUp)?;
-        let peer = ends
-            .net
-            .address(name.peer())
-            .and_then(of)
-            .ok_or(Refusal::NotLinked)?;
-        let PeerPlace::Linked(mut linked) = role::peer(&mut data, name) else {
-            return Err(Refusal::NotLinked);
-        };
-        let installed = match linked.key() {
-            KeyPlace::Installed(installed) => installed,
-            KeyPlace::Empty(_) => return Err(Refusal::NoKey),
-            KeyPlace::Writing(_) => return Err(Refusal::KeyWaits),
-        };
-        let room = ends.told.key_place()?;
-        let owed = installed.renew(new_key(room, peer, renew.key), &mut ends.turn(port, now));
+        let owed = role::renew(self.on(now), renew)?;
         self.owed = self.owed.and(owed);
         Ok(())
     }
@@ -536,18 +461,11 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
 
     /// End the link of peer `at`: the frames of the chain that is out.
     fn unlink(&mut self, at: u8, now: Instant) -> Result<u32, Refusal> {
-        let name = named(at)?;
-        let (mut data, ends, port) = self.flowing().ok_or(Refusal::NotUp)?;
-        let out = port.queue(QueueId::new(name.peer(), PRIORITY).list()).out;
-        let PeerPlace::Linked(linked) = role::peer(&mut data, name) else {
-            return Err(Refusal::NotLinked);
-        };
-        let owed = linked.unlink(&mut ends.turn(port, now));
-        if !ends.net.any_linked()
-            && let ReceiveRule::Set(set) = data.rule()
-        {
-            set.end(port);
-        }
+        let out = self
+            .port
+            .queue(QueueId::new(role::numbered(at)?, PRIORITY).list())
+            .out;
+        let owed = role::unlink(self.on(now), at)?;
         self.owed = self.owed.and(owed);
         Ok(count(out.get()))
     }
@@ -562,7 +480,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         if !(1..=service::MOST_FRAMES).contains(&asked.frames) {
             return Err(Refusal::Frames);
         }
-        let peer = named(asked.to)?.peer();
+        let peer = role::numbered(asked.to)?;
         if self.ends.net.address(peer).is_none() {
             return Err(Refusal::NotLinked);
         }
@@ -592,10 +510,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     /// What was received since this was asked last.
     fn taken(&mut self) -> Received {
         let before = self.refusals;
-        let now = match self.flowing() {
-            Some((data, ..)) => data.refusals(),
-            None => before,
-        };
+        let now = role::refusals(self.engine).unwrap_or(before);
         self.refusals = now;
         let received = core::mem::take(&mut self.ends.net.received);
         Received {
@@ -653,33 +568,9 @@ fn others(refusals: &RxRefusals) -> u16 {
     .fold(0, u16::saturating_add)
 }
 
-/// A pairwise key of `peer` in its place.
-fn new_key(room: EmptyKeyRoom, peer: IndividualAddress, named: Key) -> KeyRoom {
-    Occupied::fill(
-        room,
-        NewKey {
-            peer,
-            key: Ccmp128Key::new(&key(named)),
-            step: CcmpPacketNumberStep::ONE,
-        },
-    )
-}
-
 /// A count or a size of this chip.
 fn count(size: usize) -> u32 {
     u32::try_from(size).unwrap_or(u32::MAX)
-}
-
-/// The peer of number `at`.
-fn named(at: u8) -> Result<Name, Refusal> {
-    Index::try_from_byte(at)
-        .map(Name::of_index)
-        .ok_or(Refusal::Peer)
-}
-
-/// The station at `address`.
-const fn of(address: [u8; 6]) -> Option<IndividualAddress> {
-    IndividualAddress::new(Eui48::new(address))
 }
 
 /// The radio's start failed at a step: every command is refused until the next boot.
