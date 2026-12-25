@@ -7,8 +7,8 @@
 //! key-data unwrap. It never waits: the caller lends its synchronous AES-128
 //! engine ([`Aes128Engine`]) to every step that verifies or authenticates an
 //! EAPOL-Key MIC (AES-CMAC for PSK-SHA256 and SAE) or takes a Message 3's or
-//! Group Message 1's key data, so a target handles only complete EAPOL RX/TX
-//! frames, the engine and the platform-specific key-slot transaction. An
+//! Group Message 1's key data, so its caller handles only complete EAPOL
+//! frames, the engine and the keys that a step gives it to install. An
 //! engine refusal is the `Engine` error of the step.
 
 use crate::AkmKeys;
@@ -43,7 +43,8 @@ pub const RSN_STA_MESSAGE1_TIMEOUT: Duration = Duration::from_secs(3);
 /// components/wpa_supplicant/src/rsn_supp/wpa.c::wpa_supplicant_process_1_of_4
 /// emits one Message 2 and does not register a
 /// retransmission timeout. A repeated Message 1 instead re-enters through
-/// `wpa_sm_rx_eapol` and produces another Message 2. The six-second value
+/// `wpa_sm_rx_eapol` and produces another Message 2. It does not begin the window anew: nobody
+/// signs a Message 1, so who sends one again and again would hold the station as long as it likes. The six-second value
 /// covers two three-second hardware receive windows without
 /// inventing a station-originated Message 2 retry.
 pub const RSN_STA_MESSAGE3_TIMEOUT: Duration = Duration::from_secs(6);
@@ -86,6 +87,11 @@ pub struct RsnStaResponseDeadline {
 }
 
 impl RsnStaResponseDeadline {
+    /// The message that is waited for.
+    pub const fn wait(&self) -> RsnStaResponseWait {
+        self.wait
+    }
+
     /// Start waiting at `now`; `None` when the deadline lies past the
     /// representable time.
     pub const fn start(wait: RsnStaResponseWait, now: Instant) -> Option<Self> {
@@ -556,6 +562,9 @@ impl RsnConnectedSupplicant {
     /// Message 1 carries no MIC: its caller takes one from the authenticator
     /// alone, by the protection of the frame that brought it.
     ///
+    /// It sets no floor either: the counter of the last key message whose MIC verified is the one
+    /// that it and the Message 3 behind it are measured by.
+    ///
     /// SOURCE: IEEE Std 802.11-2024, 12.7.6.2 (the counter is above every one
     /// used, and one handshake has one SNonce until a valid Message 3) and 12.7.2, field d) (the
     /// last-seen counter does not move before a MIC is verified).
@@ -592,9 +601,6 @@ impl RsnConnectedSupplicant {
             supplicant_nonce: begun,
         } = &self.renewal
         {
-            if key.replay_counter() < keyed.message1_replay {
-                return refused(RsnStateError::StaleReplayCounter);
-            }
             if key.replay_counter() == keyed.message1_replay
                 && key.nonce() == keyed.authenticator_nonce
             {
@@ -657,6 +663,9 @@ impl RsnConnectedSupplicant {
         if let Renewal::Keyed { keyed, .. } = &self.renewal
             && key.nonce() == keyed.authenticator_nonce
         {
+            if key.replay_counter() <= self.frontier {
+                return Err(RsnConnectedSupplicantError::StaleReplayCounter);
+            }
             let renewal = renewed(&self.association, key, keyed, engine)?;
             // From here on the supplicant authenticates and unwraps under the
             // new PTK, whose temporal key is yet to be installed.
@@ -732,7 +741,7 @@ impl RsnConnectedSupplicant {
     /// Unwrap the key data of a frame accepted by [`Self::on_message3`] or
     /// [`Self::on_group_message1`] over `engine` and take its keys, to be
     /// installed. The replay frontier is this message from here on: an older
-    /// one that still waits is stale, and a repeat of this one is a repeat.
+    /// one that still waits is stale, and so is this one again.
     ///
     /// SOURCE: IEEE Std 802.11-2020, 12.7.2, field d) (Key Replay Counter:
     /// the supplicant's is not updated until the MIC is found valid), and
@@ -888,7 +897,8 @@ impl Association {
     }
 
     /// Verify the Message 3 `key` against `keyed`, unwrap its key data and
-    /// parse it, all on `engine`. It changes nothing.
+    /// parse it, all on `engine`. It changes nothing. Its caller compared its counter with the last
+    /// that was verified: the Message 1's proves nothing.
     fn message3<E: Aes128Engine>(
         &self,
         key: EapolKeyFrame<'_>,
@@ -896,9 +906,6 @@ impl Association {
         engine: &mut E,
     ) -> Result<OpenedMessage3, Message3Refused<E::Stop>> {
         check_message3_fields(self.akm, key, &keyed.authenticator_nonce)?;
-        if key.replay_counter() <= keyed.message1_replay {
-            return Err(RsnStateError::StaleReplayCounter.into());
-        }
         match key.check_mic(&keyed.ptk, engine) {
             Ok(()) => {}
             // A forged Message 3 is refused and stores nothing; the real one
@@ -946,8 +953,8 @@ enum Phase {
 enum Stage {
     /// Message 2 answers it; Message 3 is awaited.
     AwaitingMessage3,
-    /// Message 3 verified: its keys are being installed, and the frame is
-    /// kept as the commitment a repeat must match.
+    /// Message 3 verified: its keys are being installed. The fields that one which comes again
+    /// must match are kept, and its counter.
     Installing {
         completed: RsnCompletedMessage3,
         replay_counter: ReplayCounter,
@@ -1024,10 +1031,18 @@ impl RsnStaHandshake {
     /// `pmk`.
     ///
     /// A Message 1 derives the PTK in the same step, and Message 2 is owed. A
-    /// Message 3 is checked against the accepted Message 1, its MIC
-    /// verified and its key data unwrapped and parsed on `engine`, all
+    /// Message 3 has its MIC verified and its key data unwrapped and parsed on `engine`, all
     /// before it changes anything. A refusal changes nothing; key data that
     /// does not unwrap or parse ends the handshake.
+    ///
+    /// **Nobody signs a Message 1, so it moves nothing but the answer that is owed**: the last that
+    /// came is answered, whatever its counter, and none keeps out the Message 3 of another. No key
+    /// message of this handshake was verified before its Message 3, so no counter is too low.
+    ///
+    /// DEPARTURE: a Message 3 whose ANonce is another than the last Message 1's is verified under
+    /// the key that its own ANonce gives, where IEEE Std 802.11-2024, 12.7.6.4 has it dropped. It
+    /// has the MIC of who knows the PMK and answered our SNonce, which a Message 1 has not; and
+    /// one forged Message 1 between the two would else end the handshake.
     #[inline(never)]
     pub fn on_eapol<const N: usize, E: Aes128Engine>(
         &mut self,
@@ -1049,7 +1064,7 @@ impl RsnStaHandshake {
         }
         match key.message() {
             crate::EapolKeyMessage::PairwiseMessage1 => self.on_message1(key, pmk),
-            crate::EapolKeyMessage::PairwiseMessage3 => self.on_message3(key, engine),
+            crate::EapolKeyMessage::PairwiseMessage3 => self.on_message3(key, pmk, engine),
             _ => Err(RsnStaError::Rejected(RsnStateError::UnsupportedMessage)),
         }
     }
@@ -1090,15 +1105,12 @@ impl RsnStaHandshake {
                     // A repeat of the accepted Message 1: Message 2 again.
                     return Ok(RsnStaEapol::Answer);
                 }
-                if replay < keyed.message1_replay {
-                    return Err(RsnStaError::Rejected(RsnStateError::StaleReplayCounter));
-                }
             }
             Phase::Keyed {
-                keyed,
-                stage: Stage::Installing { .. },
+                stage: Stage::Installing { replay_counter, .. },
+                ..
             } => {
-                return if replay <= keyed.message1_replay {
+                return if replay <= *replay_counter {
                     Ok(RsnStaEapol::None)
                 } else {
                     Err(RsnStaError::Rejected(RsnStateError::UnexpectedMessage))
@@ -1115,6 +1127,7 @@ impl RsnStaHandshake {
     fn on_message3<E: Aes128Engine>(
         &mut self,
         key: EapolKeyFrame<'_>,
+        pmk: &Pmk,
         engine: &mut E,
     ) -> Result<RsnStaEapol<E::Stop>, RsnStaError<E::Stop>> {
         let Phase::Keyed { keyed, stage } = &mut self.phase else {
@@ -1136,14 +1149,26 @@ impl RsnStaHandshake {
                 };
             }
         }
+        if key.nonce().is_zero() {
+            return Err(RsnStaError::Rejected(RsnStateError::ZeroNonce));
+        }
+        // Of another Message 1 than the last that was answered: its own ANonce gives its key.
+        let of_another = (key.nonce() != keyed.authenticator_nonce)
+            .then(|| self.association.keyed(key, self.supplicant_nonce, pmk));
         let OpenedMessage3 {
             keys: RsnGroupKeys { gtk, igtk },
             plain_key_data_len,
-        } = match self.association.message3(key, keyed, engine) {
+        } = match self
+            .association
+            .message3(key, of_another.as_ref().unwrap_or(keyed), engine)
+        {
             Ok(opened) => opened,
             Err(Message3Refused::Refused(error)) => return Err(error),
             Err(Message3Refused::End(end)) => return Ok(RsnStaEapol::End(end)),
         };
+        if let Some(of_another) = of_another {
+            *keyed = of_another;
+        }
         let request = RsnStaKeyInstallRequest {
             pairwise: pairwise_install(&self.association, &keyed.ptk),
             group: RsnStaGroupInstall {

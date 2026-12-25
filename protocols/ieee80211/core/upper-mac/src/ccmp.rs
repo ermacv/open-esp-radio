@@ -226,7 +226,7 @@ pub struct CcmpRxReplayCandidate<'a> {
 }
 
 impl CcmpRxReplayCandidate<'_> {
-    /// The admitted non-QoS or TID lane.
+    /// The lane it was admitted to: its TID, or TID 0 for a frame without QoS.
     pub const fn lane(&self) -> Tid {
         self.lane
     }

@@ -185,7 +185,7 @@ enum Exchange {
 /// Why an exchange that was admitted ended without a client.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Refused {
-    /// Something was not computed: status 1 to its Commit.
+    /// Something was not computed, or its Commit repeats a value of ours: status 1 to its Commit.
     Failed,
     /// Its Confirm verified, and the access point has no place for the
     /// station: status 17 to its Confirm.
@@ -497,10 +497,11 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
         });
         match ours {
             Some((_, Likeness::Same)) => return SaeReceived::Dropped(SaeDrop::Reflected),
-            // One value of the two is ours: the exchange fails.
+            // One value of the two is ours: the exchange fails. The station is told so from the
+            // exchange's own place, whoever else's reply is owed.
             Some((place, Likeness::Half)) => {
-                *place.slot(&mut self.exchanges) = Exchange::Free;
-                return self.refusal.owe(unspecified);
+                *place.slot(&mut self.exchanges) = Exchange::Refused(peer, Refused::Failed);
+                return SaeReceived::Taken;
             }
             Some((_, Likeness::Another)) | None => {}
         }

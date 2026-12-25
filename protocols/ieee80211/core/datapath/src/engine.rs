@@ -1798,15 +1798,17 @@ where
     }
 
     /// End `peer`'s receive agreements: what they retain goes back
-    /// undelivered. Its caller opens a receive round after it.
+    /// undelivered, counted for `reason`. Its caller opens a receive round after it.
     fn end_agreements<N, R, E, C, D>(
         &mut self,
         peer: PeerOf<I, COUNT>,
+        reason: RxRefusal,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
         let Engine { receive, parts, .. } = &mut *self.0;
         let part = parts.part_mut();
-        receive.end_agreements(turn.port, &mut part.agreements, peer, turn.now);
+        let whose = (peer, reason);
+        receive.end_agreements(turn.port, &mut part.agreements, whose, turn.now);
     }
 
     /// `peer`'s key is about to be replaced: its receive agreements retain
@@ -2236,7 +2238,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self { mut engine, peer } = self;
-        engine.end_agreements(peer, turn);
+        engine.end_agreements(peer, RxRefusal::NoLink, turn);
         engine.unlink(peer, turn);
         engine.end_keys(peer, turn);
         engine.changed(turn)
@@ -2870,7 +2872,8 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         // What the agreements retain was received under the key.
-        self.engine.end_agreements(self.peer, turn);
+        self.engine
+            .end_agreements(self.peer, RxRefusal::EarlierKey, turn);
         self.leaves(None, turn)
     }
 

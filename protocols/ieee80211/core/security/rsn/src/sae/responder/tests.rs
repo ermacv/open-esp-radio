@@ -846,10 +846,11 @@ fn a_reflected_commit_and_a_repeated_accepted_scalar_begin_nothing() {
 }
 
 /// A Commit with one of our two values and another beside it fails the exchange: it is refused,
-/// and its place is free.
+/// from the exchange's own place, also while another station's refusal is owed; then its place is
+/// free.
 #[test]
 fn a_commit_with_one_of_our_two_values_fails_its_exchange() {
-    for ours_first in [true, false] {
+    for (ours_first, owed) in [(true, false), (false, false), (true, true), (false, true)] {
         let mut bench = Bench::new(PASSWORD);
         let station = Station::new(1, SaePwe::HashToElement, PASSWORD);
         bench.commit(&station);
@@ -867,8 +868,17 @@ fn a_commit_with_one_of_our_two_values_fails_its_exchange() {
         let mut half = theirs.clone();
         let taken = if ours_first { scalar } else { element };
         half[taken.clone()].copy_from_slice(&ours[taken]);
+        if owed {
+            let another = Station::new(2, SaePwe::HuntingAndPecking, PASSWORD);
+            let group: u16 = 20;
+            let mut unserved = [0; SAE_COMMIT_LEN];
+            unserved[..2].copy_from_slice(&group.to_le_bytes());
+            assert_eq!(bench.commit_body(&another, &unserved), "taken");
+        }
         assert_eq!(bench.commit_body(&station, &half), "taken");
-        assert_eq!(bench.replies(), "1: commit 1");
+        let replies = bench.replies();
+        assert!(replies.contains("1: commit 1"), "{replies}");
+        assert_eq!(replies.contains("2: commit 77"), owed, "{replies}");
         assert_eq!(bench.places(), ["free", "free"]);
     }
 }

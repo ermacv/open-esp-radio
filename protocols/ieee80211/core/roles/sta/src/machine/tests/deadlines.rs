@@ -1,3 +1,4 @@
+use super::renewal::open_message1;
 use super::*;
 
 fn assert_scan_overflow(world: &mut World<'_>, now: Instant) {
@@ -197,4 +198,24 @@ fn handshake_deadline_overflow_finishes_connect_without_sending_eapol() {
             assert!(poll!(world, late).is_none());
         });
     }
+}
+
+/// The wait for Message 3 is one: a Message 1 that comes again, which anybody can send, is
+/// answered and does not move its end.
+#[test]
+fn a_repeated_message1_does_not_move_the_handshakes_end() {
+    installed(|mint| {
+        let (mut world, _) = wpa2_associated::<2>(mint);
+        let end = Some(at(6032));
+        assert_eq!(world.station.poll_deadline(), end);
+        for (now, counter) in [(2000, 2), (4000, u64::MAX), (6000, 1)] {
+            let before = world.frames.len();
+            let stranger = Nonce::new([0x44; 32]);
+            world.receive(at(now), &open_message1(counter, stranger));
+            assert_eq!(world.frames.len(), before + 1, "it is answered");
+            assert_eq!(world.station.poll_deadline(), end);
+        }
+        world.input(at(6032), StaInput::Tick);
+        assert!(matches!(world.station.state, State::Leave(_)));
+    });
 }

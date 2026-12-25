@@ -139,7 +139,11 @@ The station's four-way handshake is one machine, `RsnStaHandshake`, a sum by
 phase: no Message 1 yet; keyed by a Message 1's PTK, awaiting Message 3 or
 installing its keys. `RsnStaHandshake::on_eapol` derives the PTK
 in the step that takes Message 1, and verifies, unwraps and parses a
-Message 3 in the step that takes it, over the engine it is lent; a refusal
+Message 3 in the step that takes it, over the engine it is lent. Nobody signs a
+Message 1, so it sets no floor for a counter and keeps out no Message 3: each is
+answered, and a Message 3 is verified under the key of its own ANonce, also when
+another Message 1 came last (a departure from IEEE Std 802.11-2024, 12.7.6.4, whose
+reason stands at `RsnStaHandshake::on_eapol`). A refusal
 changes nothing, and key data that does not fit, unwrap or parse ends the
 handshake (`RsnStaEapol::End`). The install request's group half,
 `RsnStaGroupInstall`, has no pairwise field; once installed it leaves
