@@ -580,6 +580,8 @@ fn every_request_fits_one_frame() {
             repeats: u8::MAX,
             lifetime_tu: u16::MAX,
             channel: ChannelStays::Held,
+            loser: Loser::Left,
+            priorities: [Priorities::ONE; 2],
         }),
         encoded_length(&Marks { page: u8::MAX }),
         encoded_length(&SnapshotCold { page: u8::MAX }),

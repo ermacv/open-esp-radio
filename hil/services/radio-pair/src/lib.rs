@@ -1739,6 +1739,34 @@ pub struct QueueRun {
     /// MEASURE: each frame's lifetime, and whether the channel stays held.
     pub lifetime_tu: u16,
     pub channel: ChannelStays,
+    pub loser: Loser,
+    /// The lane's and the other's.
+    pub priorities: [Priorities; 2],
+}
+
+/// MEASURE: a queue's priorities, 0 to 15 each: the word `CONFIG`'s, and the packet's four.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Priorities {
+    pub scheduler: u8,
+    pub packet: u8,
+}
+
+impl Priorities {
+    pub const ONE: Self = Self {
+        scheduler: 1,
+        packet: 1,
+    };
+}
+
+/// MEASURE: what is done to a queue whose collision bit rose.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Loser {
+    /// Stopped at once.
+    Stopped,
+    /// Nothing: its bit stands.
+    Left,
+    /// Its bit alone is cleared.
+    Acknowledged,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1811,6 +1839,13 @@ pub struct LaneEnds {
     pub shortest_micros: u32,
     pub longest_micros: u32,
     /// MEASURE: from the publication to the timeout's edge.
+    /// MEASURE: of the queues left after their collision: those that completed, whose edge came,
+    /// and that did neither; and the completions' times, the least and the most.
+    pub left_completed: u16,
+    pub left_edge: u16,
+    pub left_silent: u16,
+    pub left_shortest_micros: u32,
+    pub left_longest_micros: u32,
     pub shortest_edge_micros: u32,
     pub longest_edge_micros: u32,
     /// The completions whose status or detail was not zero, a frame sent

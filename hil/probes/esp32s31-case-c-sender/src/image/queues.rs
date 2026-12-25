@@ -267,6 +267,24 @@ impl Blocks {
         }
     }
 
+    /// MEASURE: the timeout's edge of `queue`, one of 0 to 3, whatever its collision bit says.
+    fn edge(&self, queue: Index<8>) -> Risen {
+        let state = self.common.read_queue_state();
+        let timeout = match queue.get() {
+            0 => state.timeout_queue_0(),
+            1 => state.timeout_queue_1(),
+            2 => state.timeout_queue_2(),
+            3 => state.timeout_queue_3(),
+            4 => state.bits_20_23_opaque().get() & 1 != 0,
+            _ => false,
+        };
+        if timeout {
+            Risen::Timeout
+        } else {
+            Risen::Nothing
+        }
+    }
+
     /// Acknowledge every event of `queue`: a bit that is down takes the
     /// write as nothing.
     fn acknowledge(&mut self, queue: Index<8>) {
@@ -459,13 +477,14 @@ impl Blocks {
                 .set_rts_alternate(alternate);
         });
         high.modify_tx_queues_7_4_config(at, |w| {
-            w.set_scheduler_priority(U32::constant::<1>());
+            w.set_scheduler_priority(U32::field::<0>(u32::from(lane.scheduler.get())));
         });
         high.modify_tx_queues_7_4_pti(at, |w| {
-            w.set_pti_0(U32::constant::<1>())
-                .set_pti_1(U32::constant::<1>())
-                .set_pti_2(U32::constant::<1>())
-                .set_pti_3(U32::constant::<1>())
+            let packet = U32::field::<0>(u32::from(lane.packet.get()));
+            w.set_pti_0(packet)
+                .set_pti_1(packet)
+                .set_pti_2(packet)
+                .set_pti_3(packet)
                 .set_count(U32::constant::<1>());
         });
         high.modify_tx_queues_7_4_config(at, |w| {
@@ -511,8 +530,8 @@ fn program(
         response: MacLegacyTxResponse::None,
         queue: MacTxQueueSettings {
             timeout: MacTxTimeout::time_units(lane.lifetime),
-            scheduler_priority: Pti::from_bits(U32::constant::<1>()),
-            packet_priority: Pti::from_bits(U32::constant::<1>()),
+            scheduler_priority: Pti::from_bits(U32::field::<0>(u32::from(lane.scheduler.get()))),
+            packet_priority: Pti::from_bits(U32::field::<0>(u32::from(lane.packet.get()))),
             priority_count: MacTxPtiCount::from_bits(U32::constant::<1>()),
             aifsn: MacAifsn::slots(lane.aifsn),
             backoff: MacBackoff::slots(lane.backoff),
@@ -534,6 +553,32 @@ struct Running {
     buffer: Index<2>,
     ends: LaneEnds,
     ended: Option<Ended>,
+    /// MEASURE: its collision bit rose, and it was left.
+    left: bool,
+}
+
+/// MEASURE: how a queue that was left after its collision ended.
+fn left(running: &mut Running, ended: &Ended) {
+    if !core::mem::take(&mut running.left) {
+        return;
+    }
+    let ends = &mut running.ends;
+    ends.collided = ends.collided.saturating_add(1);
+    match ended {
+        Ended::Completed { micros, .. } => {
+            ends.left_shortest_micros = if ends.left_completed == 0 {
+                *micros
+            } else {
+                ends.left_shortest_micros.min(*micros)
+            };
+            ends.left_longest_micros = ends.left_longest_micros.max(*micros);
+            ends.left_completed = ends.left_completed.saturating_add(1);
+        }
+        Ended::TimedOut(..) => ends.left_edge = ends.left_edge.saturating_add(1),
+        Ended::Silent(_) | Ended::Collided(_) => {
+            ends.left_silent = ends.left_silent.saturating_add(1);
+        }
+    }
 }
 
 impl Frames {
@@ -607,6 +652,7 @@ impl Frames {
             buffer,
             ends: LaneEnds::default(),
             ended: None,
+            left: false,
         };
         let mut lane = running(lanes.0, Index::constant::<0>());
         let mut against = lanes.1.map(|lane| running(lane, Index::constant::<1>()));
@@ -661,7 +707,18 @@ impl Frames {
                         continue;
                     }
                     let queue = running.lane.queue;
-                    running.ended = match blocks.risen(queue) {
+                    let risen = match blocks.risen(queue) {
+                        Risen::Collision if !matches!(request.loser, service::Loser::Stopped) => {
+                            running.left = true;
+                            if matches!(request.loser, service::Loser::Acknowledged) {
+                                blocks.acknowledge(queue);
+                            }
+                            // Its other two ends, behind a bit that stands.
+                            blocks.edge(queue)
+                        }
+                        risen => risen,
+                    };
+                    running.ended = match risen {
                         Risen::Completion => {
                             let interrupt = *interrupt.get_or_insert_with(|| blocks.interrupt());
                             let status = blocks.status(queue);
@@ -693,10 +750,12 @@ impl Frames {
             // Every lane ended: the loop above leaves no other way.
             let ended = lane.ended.take().ok_or((PHASE, 5))?;
             let mut whole = matches!(ended, Ended::Completed { .. });
+            left(&mut lane, &ended);
             count(&mut lane.ends, &ended);
             if let Some(against) = &mut against {
                 let other = against.ended.take().ok_or((PHASE, 6))?;
                 whole &= matches!(other, Ended::Completed { .. });
+                left(against, &other);
                 count(&mut against.ends, &other);
                 let order = if lane_first {
                     &mut published_first

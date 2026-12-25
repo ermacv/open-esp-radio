@@ -46,7 +46,7 @@ const ROLES: &[Role] = if JAMS {
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 26] = [
+const CASES: [Case; 29] = [
     Case {
         name: "m-times",
         run: eight::times,
@@ -58,6 +58,18 @@ const CASES: [Case; 26] = [
     Case {
         name: "m-slots",
         run: eight::slots,
+    },
+    Case {
+        name: "m-left",
+        run: eight::left,
+    },
+    Case {
+        name: "m-edges",
+        run: eight::edges,
+    },
+    Case {
+        name: "m-priorities",
+        run: eight::priorities,
     },
     Case {
         name: "m-held",

@@ -5,10 +5,10 @@ use std::time::Duration;
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
     self as service, Agreed, Agreement, AmpduAir, Burst, Bursted, Category, ChannelStays, Disturb,
-    Everything, EverythingIs, Guard, HeAir, HeGuard, HtAir, Lane, PassThreshold, Passes, PassesSet,
-    PhySearches, QUEUE_REPEATS, QueueRan, QueueRun, Rate, Record, RtsThreshold, Searches,
-    SetPasses, SingleAir, Spacing, Stream, StreamBss, StreamCipher, StreamPpdu, Streamed, Times,
-    TimesAre, To, UnitTime, Width, Window, Windowed, Words, WordsAre,
+    Everything, EverythingIs, Guard, HeAir, HeGuard, HtAir, Lane, Loser, PassThreshold, Passes,
+    PassesSet, PhySearches, Priorities, QUEUE_REPEATS, QueueRan, QueueRun, Rate, Record,
+    RtsThreshold, Searches, SetPasses, SingleAir, Spacing, Stream, StreamBss, StreamCipher,
+    StreamPpdu, Streamed, Times, TimesAre, To, UnitTime, Width, Window, Windowed, Words, WordsAre,
 };
 
 use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};
@@ -260,6 +260,8 @@ pub(crate) fn slots(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 repeats: QUEUE_REPEATS,
                 lifetime_tu: 40,
                 channel: ChannelStays::Free,
+                loser: Loser::Stopped,
+                priorities: [Priorities::ONE; 2],
             };
             let ended = ran(cx, run)?;
             told(
@@ -272,6 +274,84 @@ pub(crate) fn slots(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
     }
     keep(cx, SENDER, "slots", &table);
+    stop_receiver(cx)
+}
+
+/// E, once more: the queue that lost its slot is not stopped.
+pub(crate) fn left(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut table = Table::new();
+    pair(cx)?;
+    for loser in [Loser::Left, Loser::Acknowledged, Loser::Stopped] {
+        for (one, other) in [(1, 0), (3, 0), (3, 2), (4, 3)] {
+            for (lifetime_tu, repeats) in [(16, 100), (100, 30)] {
+                let run = QueueRun {
+                    lane: lane(one, 2, 3),
+                    against: Some(lane(other, 2, 3)),
+                    repeats,
+                    lifetime_tu,
+                    channel: ChannelStays::Free,
+                    loser,
+                    priorities: [Priorities::ONE; 2],
+                };
+                // What the receiver has of either queue: whether the loser went on the air later.
+                let posted = cx.device(RECEIVER)?.post(Window {
+                    millis: 12_000,
+                    record: Record::Counts,
+                })?;
+                std::thread::sleep(Duration::from_millis(200));
+                let ended = ran(cx, run)?;
+                let windowed: Windowed = cx.device(RECEIVER)?.wait(posted, within(12_000))?;
+                let group = match &windowed {
+                    Windowed::Counted { counts, .. } => counts.group,
+                    _ => 0,
+                };
+                told(
+                    &mut table,
+                    serde_json::json!({ "run": run, "ended": ended, "heard": group }),
+                );
+                if !matches!(ended, QueueRan::Ran { hung: None, .. }) {
+                    fresh_sender(cx, None)?;
+                }
+            }
+        }
+    }
+    keep(cx, SENDER, "left", &table);
+    stop_receiver(cx)
+}
+
+/// E, once more: two queues in one slot whose priorities differ. Is it the number that decides?
+pub(crate) fn priorities(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut table = Table::new();
+    pair(cx)?;
+    let of = |scheduler, packet| Priorities { scheduler, packet };
+    for (one, other) in [(1, 0), (3, 0), (4, 3)] {
+        for priorities in [
+            [of(1, 1), of(1, 1)],
+            [of(9, 9), of(1, 1)],
+            [of(9, 1), of(1, 1)],
+            [of(1, 9), of(1, 1)],
+            [of(1, 1), of(9, 9)],
+        ] {
+            let run = QueueRun {
+                lane: lane(one, 2, 3),
+                against: Some(lane(other, 2, 3)),
+                repeats: QUEUE_REPEATS,
+                lifetime_tu: 40,
+                channel: ChannelStays::Free,
+                loser: Loser::Stopped,
+                priorities,
+            };
+            let ended = ran(cx, run)?;
+            told(
+                &mut table,
+                serde_json::json!({ "run": run, "ended": ended }),
+            );
+            if !matches!(ended, QueueRan::Ran { hung: None, .. }) {
+                fresh_sender(cx, None)?;
+            }
+        }
+    }
+    keep(cx, SENDER, "priorities", &table);
     stop_receiver(cx)
 }
 
@@ -289,6 +369,8 @@ pub(crate) fn held(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 repeats,
                 lifetime_tu,
                 channel: ChannelStays::Held,
+                loser: Loser::Stopped,
+                priorities: [Priorities::ONE; 2],
             };
             let ended = ran(cx, run)?;
             told(
@@ -324,6 +406,8 @@ pub(crate) fn jammed(cx: &mut Cx<'_>) -> Result<(), Failure> {
                     repeats,
                     lifetime_tu,
                     channel: ChannelStays::Free,
+                    loser: Loser::Stopped,
+                    priorities: [Priorities::ONE; 2],
                 };
                 // As long as the run takes if no chain goes.
                 let micros = u32::from(repeats) * (u32::from(lifetime_tu) * 1_024 + 45_000);
@@ -537,5 +621,122 @@ pub(crate) fn limits(cx: &mut Cx<'_>) -> Result<(), Failure> {
         );
     }
     keep(cx, RECEIVER, "limits", &table);
+    stop_receiver(cx)
+}
+
+/// B, once more: where in a buffer the upper limit is asked, and longer frames under the limits of
+/// the image's DMA memory.
+pub(crate) fn edges(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const BUFFER: u32 = 256;
+    let mut table = Table::new();
+    pair(cx)?;
+    let first = words(cx, RECEIVER, &[], &[RX_BASE, UPPER, LOWER])?;
+    let low = first[0] & 0xf_ffff;
+    let buffers = low + DESCRIPTOR * RING;
+    let end = buffers + 32 * BUFFER;
+    let set = |cx: &mut Cx<'_>, last: u32, begins: u32| -> Result<(), Failure> {
+        let control = words(cx, RECEIVER, &[], &[RX_CONTROL])?[0];
+        words(
+            cx,
+            RECEIVER,
+            &[(UPPER, last), (LOWER, begins), (RX_CONTROL, control | 1)],
+            &[],
+        )?;
+        Ok(())
+    };
+    // The frames of eighty that come with this last offset.
+    let come = |cx: &mut Cx<'_>, last: u32, length: u16| -> Result<u16, Failure> {
+        set(cx, last, low)?;
+        let (sent, _, _) = under(cx, 500, |cx| {
+            burst(
+                cx,
+                SENDER,
+                (To::Receiver { length }, Rate::Ofdm6M),
+                (80, 1_500),
+            )
+        })?;
+        set(cx, first[1], first[2])?;
+        let (_, _, _) = under(cx, 200, |_| Ok(()))?;
+        match sent {
+            Bursted::Sent { acknowledged, .. } => Ok(acknowledged),
+            other => Err(Failure::Fail(format!("{other:?}"))),
+        }
+    };
+    let mut highest = None;
+    for whole in (1..=32).rev() {
+        let came = come(cx, buffers + whole * BUFFER - 1, 100)?;
+        told(
+            &mut table,
+            serde_json::json!({ "whole buffers": whole, "acknowledged": came }),
+        );
+        if came < 80 {
+            highest = Some(whole);
+            break;
+        }
+    }
+    if let Some(whole) = highest {
+        // The buffer behind `whole` others is one of the ring's.
+        let begins = buffers + whole * BUFFER;
+        for length in [100, 180] {
+            for within in [
+                0, 1, 63, 64, 160, 164, 168, 172, 240, 244, 248, 252, 254, 255,
+            ] {
+                let came = come(cx, begins + within, length)?;
+                told(
+                    &mut table,
+                    serde_json::json!({ "octets": length, "last offset in the buffer": within,
+                        "acknowledged": came }),
+                );
+            }
+        }
+    }
+    set(cx, end - 1, low)?;
+    for length in [300, 1_500] {
+        let (sent, window, _) = under(cx, 1_000, |cx| {
+            burst(
+                cx,
+                SENDER,
+                (To::Receiver { length }, Rate::Ofdm24M),
+                (200, 1_000),
+            )
+        })?;
+        let patterns = match &window {
+            Windowed::Counted { counts, .. } => counts.patterns,
+            _ => 0,
+        };
+        told(
+            &mut table,
+            serde_json::json!({ "tight, octets": length, "patterns": patterns,
+                "sent": format!("{sent:?}").chars().take(70).collect::<String>() }),
+        );
+    }
+    agreement(
+        cx,
+        Agreement::Open {
+            entry: 0,
+            tid: 0,
+            start: 0,
+            window: 64,
+        },
+    )?;
+    let (sent, window, _) = under(cx, 1_500, |cx| {
+        let sent: Streamed = cx.device(SENDER)?.call(
+            stream(400, aggregates(ht(7)), RtsThreshold::Off),
+            within(4_000),
+        )?;
+        Ok(sent)
+    })?;
+    agreement(cx, Agreement::Close { entry: 0 })?;
+    let came = match &window {
+        Windowed::Counted { stream, .. } => Some(*stream),
+        _ => None,
+    };
+    told(
+        &mut table,
+        serde_json::json!({ "tight, A-MPDUs": sent.tally, "came": came,
+            "words": words(cx, RECEIVER, &[], &[UPPER, LOWER])? }),
+    );
+    set(cx, first[1], first[2])?;
+    keep(cx, RECEIVER, "edges", &table);
     stop_receiver(cx)
 }

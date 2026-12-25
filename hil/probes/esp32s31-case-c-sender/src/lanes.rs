@@ -13,10 +13,16 @@ pub(crate) struct Lane {
     pub(crate) aifsn: U8<4>,
     pub(crate) backoff: U16<10>,
     pub(crate) lifetime: U16<12>,
+    pub(crate) scheduler: U8<4>,
+    pub(crate) packet: U8<4>,
 }
 
 impl Lane {
-    fn of(lane: service::Lane, lifetime: U16<12>) -> Result<Self, Refusal> {
+    fn of(
+        lane: service::Lane,
+        lifetime: U16<12>,
+        priorities: service::Priorities,
+    ) -> Result<Self, Refusal> {
         let refused = Refusal::NoSuchQueue;
         if lane.aifsn == 0 {
             return Err(refused);
@@ -26,6 +32,8 @@ impl Lane {
             aifsn: U8::new(lane.aifsn).map_err(|_| refused)?,
             backoff: U16::new(lane.backoff).map_err(|_| refused)?,
             lifetime,
+            scheduler: U8::new(priorities.scheduler).map_err(|_| refused)?,
+            packet: U8::new(priorities.packet).map_err(|_| refused)?,
         })
     }
 }
@@ -40,11 +48,12 @@ pub(crate) fn lanes(request: &QueueRun) -> Result<(Lane, Option<Lane>), Refusal>
     if !(1..=QUEUE_REPEATS).contains(&request.repeats) {
         return Err(Refusal::NoSuchQueue);
     }
+    let [own, other] = request.priorities;
     let lifetime = U16::new(request.lifetime_tu).map_err(|_| Refusal::NoSuchQueue)?;
-    let lane = Lane::of(request.lane, lifetime)?;
+    let lane = Lane::of(request.lane, lifetime, own)?;
     let against = request
         .against
-        .map(|lane| Lane::of(lane, lifetime))
+        .map(|lane| Lane::of(lane, lifetime, other))
         .transpose()?;
     if against.is_some_and(|against| against.queue == lane.queue) {
         return Err(Refusal::NoSuchQueue);
@@ -173,6 +182,8 @@ mod tests {
         repeats: QUEUE_REPEATS,
         lifetime_tu: 40,
         channel: service::ChannelStays::Free,
+        loser: service::Loser::Stopped,
+        priorities: [service::Priorities::ONE; 2],
     };
 
     fn completed(poll: u32, micros: u32) -> Ended {
@@ -260,6 +271,7 @@ mod tests {
                 shortest_edge_micros: 70,
                 longest_edge_micros: 70,
                 otherwise: 1,
+                ..LaneEnds::default()
             }
         );
     }
