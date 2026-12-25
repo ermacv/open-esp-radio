@@ -60,6 +60,8 @@ oer_protocols_hil_protocol::messages! {
     topic Probed = "port/probed";
     endpoint Renew = "port/renew" => Renewed;
     topic Renewed = "port/renewed";
+    endpoint Agree = "port/agree" => Agreement;
+    topic Agreement = "port/agreement";
     endpoint Leave = "port/leave" => Left;
     topic Left = "port/left";
     endpoint Send = "port/send" => Sent;
@@ -123,6 +125,17 @@ pub struct Join {
     pub peer: [u8; 6],
     /// How frames go between the two.
     pub protection: Protection,
+    /// Whether they are QoS Data, which alone goes under an agreement.
+    pub qos: Qos,
+}
+
+/// Whether the frames of a link are QoS Data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Qos {
+    /// They are not.
+    Without,
+    /// They are, of TID 0, and the peer is an HT station.
+    With,
 }
 
 /// What became of a [`Join`].
@@ -228,6 +241,34 @@ pub enum Renewed {
     Refused(Refusal),
 }
 
+/// Ask the station's access point for a Block Ack agreement of TID 0.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Agree {
+    /// The window asked for.
+    pub window: u16,
+}
+
+/// What became of an [`Agree`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Agreement {
+    /// What goes at [`Rate::HtMcs7`] goes in aggregates from now on, within this window.
+    Granted {
+        /// The window.
+        window: u16,
+    },
+    /// The access point refused, with this status code.
+    Declined {
+        /// The code.
+        status: u16,
+    },
+    /// The request was not acknowledged.
+    NotDelivered,
+    /// No answer that the originator takes came in its time.
+    Unanswered,
+    /// It was not asked.
+    Refused(Refusal),
+}
+
 /// Send `frames` frames to peer `at`, numbered from `first`, and end its link while a chain of them
 /// is on the air. The interface's reception ends with the last link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -307,19 +348,24 @@ pub struct Send {
     pub pace: Pace,
 }
 
-/// How the chains of one [`Send`] settled, a frame each.
+/// How the chains of one [`Send`] settled: a frame each, or an aggregate.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Settled {
     /// The handler had counted the chain's end.
     pub by_interrupt: u16,
     /// It had not.
     pub otherwise: u16,
-    /// The peer acknowledged the frame.
+    /// The chains that were aggregates.
+    pub aggregates: u16,
+    /// The frames that the peer acknowledged.
     pub acknowledged: u16,
-    /// It did not, or the chain ended some other way: the frame goes once.
+    /// The chains that the peer did not answer, or that ended some other way.
     pub unanswered: u16,
-    /// The frames that the engine told as lost, the unanswered among them.
+    /// The frames that the engine told as lost: of [`Rate::Ofdm24M`] every unanswered one, which goes
+    /// once.
     pub lost: u16,
+    /// Of them, those that it left behind: they had gone under an agreement that ended.
+    pub left_behind: u16,
 }
 
 /// What became of a [`Send`].
@@ -343,7 +389,12 @@ pub enum Rate {
     Ofdm24M,
     /// HT at MCS 7, 20 MHz, the long guard interval.
     HtMcs7,
+    /// OFDM at 24 Mb/s behind an RTS, a frame [`RTS_ATTEMPTS`] times at the most.
+    Ofdm24MBehindRts,
 }
+
+/// The attempts of a frame at [`Rate::Ofdm24MBehindRts`].
+pub const RTS_ATTEMPTS: u8 = 4;
 
 /// Send the data frames from now on at `rate`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -426,6 +477,17 @@ pub struct FromPeer {
     pub behind: u16,
 }
 
+/// The DELBAs that came of a station's access point.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Torn {
+    /// How many.
+    pub times: u16,
+    /// The last one's reason code.
+    pub reason: Option<u16>,
+    /// Those whose Initiator says that the recipient of the data sent it.
+    pub by_recipient: u16,
+}
+
 /// The beacons of one network, by their Timestamps.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Beacons {
@@ -471,6 +533,8 @@ pub struct Received {
     pub probe_responses: u16,
     /// The beacons of that network that it was given.
     pub beacons: Beacons,
+    /// The DELBAs of its access point.
+    pub torn: Torn,
     /// The frames that the engine lent, which were read where the hardware wrote them.
     pub lent: u16,
     /// Those that it gave to be copied.
@@ -576,6 +640,8 @@ pub enum Refusal {
     Linked,
     /// The peer is not linked.
     NotLinked,
+    /// No agreement has such a window.
+    Window,
     /// The peer has no key to renew.
     NoKey,
     /// The last key's write waits still.
@@ -594,6 +660,7 @@ oer_protocols_hil_agent::service! {
         SendGroup(SendGroup) => command send_group,
         Probe(Probe) => command probe,
         Renew(Renew) => command renew,
+        Agree(Agree) => command agree,
         Leave(Leave) => command leave,
         Send(Send) => command send,
         SetRate(SetRate) => command set_rate,

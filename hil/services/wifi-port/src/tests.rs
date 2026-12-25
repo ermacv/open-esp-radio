@@ -32,6 +32,11 @@ fn the_longest_answer_fits_one_frame() {
             risen: u16::MAX,
             stamps: Some((u64::MAX, u64::MAX)),
         },
+        torn: Torn {
+            times: u16::MAX,
+            reason: Some(u16::MAX),
+            by_recipient: u16::MAX,
+        },
         lent: u16::MAX,
         copied: u16::MAX,
         earlier_key: u16::MAX,

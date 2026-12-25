@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU8;
 
-use oer_hil_services_wifi_port::Key;
+use oer_hil_services_wifi_port::{Key, Qos};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -12,25 +12,27 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
     engine::{
-        Carrying, FlowingData, FrameClass, FrameEnd, FrameGoes, FrameKeys, FrameOrder, FreePeer,
-        GivenFrame, GroupWord, STATION_COMMANDS, StationCommand, StationCommanded as _, StationEnd,
-        StationLink, StationTickets,
+        Agreed, Carrying, FlowingData, FrameClass, FrameEnd, FrameGoes, FrameKeys, FrameOrder,
+        FreePeer, GivenFrame, GroupWord, STATION_COMMANDS, StationCommand, StationCommanded as _,
+        StationEnd, StationLink, StationTickets,
     },
     names::PeerOf,
     plane::BssData,
 };
+use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
     ccmp::{CcmpPacketNumber, GroupKeyId},
-    data::{DataHeaderTemplate, PeerQos},
+    data::DataHeaderTemplate,
     frame::FrameProtection,
     management::ProbeRequest,
     phy::LegacyRate,
+    qos::WmmUserPriority,
     security::LinkProtection,
     sequence::SequenceNumber,
 };
 
-use super::{Engine, PlaceOf, WINDOW, new_link};
+use super::{Engine, PlaceOf, WINDOW, new_link, peer_qos};
 use crate::ends::{Crossing, Lent};
 use crate::memory::{Caps, ProbePort, STAGING};
 
@@ -74,18 +76,18 @@ fn rule(peer: IndividualAddress) -> Option<StationReceive<Caps>> {
 fn link<'r, 'e, 'p, 'id>(
     free: FreePeer<'_, Engine<'r, 'e, 'p, 'id>, Part<'r, 'e, 'p, 'id>>,
     (own, peer): (IndividualAddress, IndividualAddress),
-    protection: LinkProtection,
+    (protection, qos): (LinkProtection, Qos),
     turn: &mut Lent<'_, 'e, 'p, 'id>,
 ) -> Option<oer_protocols_ieee80211_core_datapath::engine::Rest> {
     let header = DataHeaderTemplate::to_access_point(
         OwnAddress::new(own),
         Bssid::new(peer)?,
-        PeerQos::NonQos,
+        peer_qos(qos),
         protection,
     );
     let link = StationLink {
         bss: BssData::unknown(),
-        link: new_link(header),
+        link: new_link(header, qos),
     };
     Some(free.link(link, Carrying::Carrying, turn))
 }
@@ -178,6 +180,40 @@ pub(crate) fn probed(on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
         on.ends.words.group = Crossing::Home(room);
     }
     (owed, Some(end))
+}
+
+/// Ask the access point for an agreement: the TID's data waits for the answer.
+pub(crate) fn ask(on: On<'_, '_, '_, '_, '_>, asked: AgreementAsk) -> Result<Rest, Refusal> {
+    let mut data = flowing(on.engine).ok_or(Refusal::NotUp)?;
+    let PeerPlace::Linked(_) = data.access_point() else {
+        return Err(Refusal::NotLinked);
+    };
+    let ticket = StationTickets::of([(); STATION_COMMANDS]).ask;
+    Ok(on.engine.command(
+        StationCommand::Ask(ticket, asked),
+        &mut on.ends.turn(on.port, on.now),
+    ))
+}
+
+/// What the request came to, once it ended.
+pub(crate) fn asked(on: On<'_, '_, '_, '_, '_>) -> Option<FrameEnd> {
+    match on.engine.ended(on.port) {
+        Some(StationEnd::Asked(_, end)) => Some(end),
+        // Nothing else is under way.
+        Some(_) | None => None,
+    }
+}
+
+/// The TID's data goes so from now on.
+pub(crate) fn agrees(on: On<'_, '_, '_, '_, '_>, tid: WmmUserPriority, agreed: Agreed) -> Rest {
+    let ticket = StationTickets::of([(); STATION_COMMANDS]).agreement;
+    let owed = on.engine.command(
+        StationCommand::Agreement(ticket, tid, agreed),
+        &mut on.ends.turn(on.port, on.now),
+    );
+    // It is so as it is taken: the end gives the ticket back.
+    let _: Option<StationEnd<(), _, _>> = on.engine.ended(on.port);
+    owed
 }
 
 super::commands!();

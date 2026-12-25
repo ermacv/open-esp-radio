@@ -1,5 +1,6 @@
 //! The access point's interface: its clients are told of it, whatever its beacons say.
 
+use oer_hil_services_wifi_port::Qos;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U8;
@@ -21,7 +22,7 @@ use oer_protocols_ieee80211_wire::{
     ap::profile::{Advertisement, ApChannel, LegacyRates, WmmParameters},
     beacon::DtimPeriod,
     ccmp::GroupKeyId,
-    data::{DataHeaderTemplate, PeerQos},
+    data::DataHeaderTemplate,
     extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters},
     ht::{HtCapabilityInfo, HtLocalCapabilities},
     management::CapabilityInformation,
@@ -31,7 +32,7 @@ use oer_protocols_ieee80211_wire::{
     tsf::{BeaconInterval, TimeUnits},
 };
 
-use super::{CLIENTS, Engine, PlaceOf, WINDOW, new_link};
+use super::{CLIENTS, Engine, PlaceOf, WINDOW, new_link, peer_qos};
 use crate::ends::{Crossing, Lent};
 use crate::memory::{Caps, ProbePort, STAGING};
 
@@ -71,11 +72,11 @@ fn rule(_peer: IndividualAddress) -> Option<AccessPointReceive<Caps>> {
 fn link<'r, 'e, 'p, 'id>(
     free: FreePeer<'_, Engine<'r, 'e, 'p, 'id>, Part<'r, 'e, 'p, 'id>>,
     (own, peer): (IndividualAddress, IndividualAddress),
-    protection: LinkProtection,
+    (protection, qos): (LinkProtection, Qos),
     turn: &mut Lent<'_, 'e, 'p, 'id>,
 ) -> Option<oer_protocols_ieee80211_core_datapath::engine::Rest> {
-    let header = DataHeaderTemplate::to_client(peer, own, PeerQos::NonQos, protection);
-    Some(free.link(new_link(header), Carrying::Carrying, turn))
+    let header = DataHeaderTemplate::to_client(peer, own, peer_qos(qos), protection);
+    Some(free.link(new_link(header, qos), Carrying::Carrying, turn))
 }
 
 /// What the network advertises. Nobody joins by it: the host tells each board its peers.

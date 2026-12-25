@@ -6,8 +6,10 @@ use oer_hil_services_wifi_port::{Key, Refusal};
 use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{AccessPoint, InterfaceRights, TransmitGate};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    AccessPointLayout, EngineOfAccessPoint, FrameEnd, Rest, RoomOf,
+    AccessPointLayout, Agreed, EngineOfAccessPoint, FrameEnd, Rest, RoomOf,
 };
+use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
+use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
 use super::as_access_point::AGREEMENTS;
 pub(crate) use super::as_access_point::{
@@ -69,6 +71,28 @@ pub(crate) const fn probe(
     _key: Option<Key>,
 ) -> Result<Rest, Refusal> {
     Err(Refusal::Role)
+}
+
+/// An access point asks for no agreement here.
+pub(crate) const fn ask(
+    _on: On<'_, '_, '_, '_, '_>,
+    _asked: AgreementAsk,
+) -> Result<Rest, Refusal> {
+    Err(Refusal::Role)
+}
+
+/// None is under way.
+pub(crate) const fn asked(_on: On<'_, '_, '_, '_, '_>) -> Option<FrameEnd> {
+    None
+}
+
+/// It has none.
+pub(crate) const fn agrees(
+    _on: On<'_, '_, '_, '_, '_>,
+    _tid: WmmUserPriority,
+    _agreed: Agreed,
+) -> Rest {
+    Rest::Event
 }
 
 /// None is under way.

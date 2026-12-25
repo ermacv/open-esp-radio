@@ -7,10 +7,11 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
-    AskStart, Beacons, BringUp, BroughtUp, BssStarted, End, EndRelay, Ending, FromPeer, GroupHeard,
-    GroupSent, HearGroup, Join, Joined, Key, Leave, Left, Pace, Probe, Probed, Protection, Rate,
-    RateSet, Received, Relay, Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent,
-    SetRate, Settled, StartBss, Started, Stop, Stopped, Take, Taken, Way as Ends,
+    Agree, Agreement, AskStart, Beacons, BringUp, BroughtUp, BssStarted, End, EndRelay, Ending,
+    FromPeer, GroupHeard, GroupSent, HearGroup, Join, Joined, Key, Leave, Left, Pace, Probe,
+    Probed, Protection, Qos, RTS_ATTEMPTS, Rate, RateSet, Received, Relay, Relayed, Relays, Renew,
+    Renewed, Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stop, Stopped,
+    Take, Taken, Torn, Way as Ends,
 };
 use oer_protocols_hil_protocol::{
     Service as _,
@@ -28,7 +29,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 9] = [
+const CASES: [Case; 11] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -60,6 +61,14 @@ const CASES: [Case; 9] = [
     Case {
         name: "ends-under-a-stream",
         run: ends_under_a_stream,
+    },
+    Case {
+        name: "agreement",
+        run: agreement,
+    },
+    Case {
+        name: "nobody-answers-an-rts",
+        run: nobody_answers_an_rts,
     },
     // Last: it ends the first run of all three.
     Case {
@@ -93,6 +102,13 @@ const GROUP_FRAMES: u16 = 50;
 const RENEWALS: u16 = 10;
 /// The streams.
 const STREAMS: u16 = 6;
+/// The window that a station asks its access point for.
+const WINDOW: u16 = 16;
+/// The reason code of a DELBA for an agreement that its sender does not have (IEEE Std 802.11-2024,
+/// 9.4.1.7).
+const UNKNOWN_BLOCK_ACK: u16 = 38;
+/// The frames to a station that is not there.
+const UNHEARD: u16 = 10;
 /// The times that each station sends [`FRAMES`] frames through the access point.
 const RELAYS: u16 = 5;
 /// The pace of each. The access point sends as often as both together, and has one chain on the air:
@@ -219,6 +235,7 @@ fn meet_as(cx: &mut Cx<'_>, ap: Protection, stations: Protection) -> Result<Addr
                 at,
                 peer,
                 protection: ap,
+                qos: Qos::Without,
             },
         )?;
         join(
@@ -228,6 +245,7 @@ fn meet_as(cx: &mut Cx<'_>, ap: Protection, stations: Protection) -> Result<Addr
                 at: 0,
                 peer: access_point,
                 protection: stations,
+                qos: Qos::Without,
             },
         )?;
     }
@@ -351,6 +369,7 @@ fn relay(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 at,
                 peer,
                 protection,
+                qos: Qos::Without,
             },
         )?;
         let peer = access_point;
@@ -361,6 +380,7 @@ fn relay(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 at: 0,
                 peer,
                 protection,
+                qos: Qos::Without,
             },
         )?;
     }
@@ -619,6 +639,7 @@ fn open_behind_sealed(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 at: 0,
                 peer: addresses.ap,
                 protection: Protection::Open,
+                qos: Qos::Without,
             },
         )?;
     }
@@ -637,10 +658,143 @@ fn open_behind_sealed(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 at,
                 peer,
                 protection: Protection::Open,
+                qos: Qos::Without,
             },
         )?;
     }
     every_way(cx, 0, Behind::Nothing, "access-point-open")
+}
+
+/// A station's data goes in aggregates under an agreement that its access point granted. Then the
+/// access point forgets the station and links it anew, and the station, which was told nothing, goes
+/// on under the agreement: the access point answers with a DELBA of reason 38, the station takes it,
+/// what had gone unanswered under the agreement goes no more, and the rest goes frame by frame.
+fn agreement(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    boot(cx)?;
+    let ap = start(cx, AP)?.access_point;
+    let own = start(cx, station)?.station;
+    let qos = |at, peer| Join {
+        at,
+        peer,
+        protection: Protection::Open,
+        qos: Qos::With,
+    };
+    join(cx, AP, qos(0, own))?;
+    join(cx, station, qos(0, ap))?;
+    let rate = SetRate { rate: Rate::HtMcs7 };
+    let set = cx.device(station)?.call(rate, STEP)?;
+    check(
+        set == RateSet::Set,
+        format!("agreement: {station}: {set:?}"),
+    )?;
+    let agreed = cx.device(station)?.call(Agree { window: WINDOW }, STEP)?;
+    keep(cx, station, "agreement/agreed", &agreed);
+    check(
+        matches!(agreed, Agreement::Granted { window: 1..=WINDOW }),
+        format!("agreement: {station}: {agreed:?}"),
+    )?;
+
+    let (sent, received, torn) = under_an_agreement(cx, station, 0, "agreement/agreed")?;
+    check(
+        sent.aggregates > 0
+            && sent.acknowledged >= const { FRAMES / 2 }
+            && (sent.acknowledged..=FRAMES).contains(&received.whole)
+            && received.mismatched == 0
+            && torn == Torn::default(),
+        format!("agreement: {station} sent {sent:?}, {AP} received {received:?}, {torn:?}"),
+    )?;
+
+    // Its two frames are of no account: they are the access point's, and a link ends under them.
+    let left = Leave {
+        at: 0,
+        first: 0,
+        frames: 2,
+    };
+    let left = cx.device(AP)?.call(left, STEP)?;
+    keep(cx, AP, "agreement/left", &left);
+    check(
+        matches!(left, Left::Left { .. }),
+        format!("agreement: {AP}: {left:?}"),
+    )?;
+    join(cx, AP, qos(0, own))?;
+    let (sent, received, torn) = under_an_agreement(cx, station, FRAMES, "agreement/forgotten")?;
+    check(
+        torn.times > 0
+            && torn.by_recipient == torn.times
+            && torn.reason == Some(UNKNOWN_BLOCK_ACK)
+            // It ended with the DELBA: most of the frames came behind it, each alone.
+            && sent.by_interrupt.saturating_add(sent.otherwise) > sent.aggregates
+            && sent.acknowledged >= const { FRAMES / 2 }
+            // Nothing that waits may lie beyond the window.
+            && sent.left_behind <= WINDOW
+            && received.whole >= sent.acknowledged
+            && received.mismatched == 0,
+        format!("agreement: {station} sent {sent:?}, {AP} received {received:?}, {torn:?}"),
+    )
+}
+
+/// [`FRAMES`] frames of `station` to the access point, numbered from `first`: how they settled, what
+/// came of them, and the DELBAs that the station got meanwhile.
+fn under_an_agreement(
+    cx: &mut Cx<'_>,
+    station: &str,
+    first: u16,
+    name: &str,
+) -> Result<(Settled, FromPeer, Torn), Failure> {
+    take(cx, AP)?;
+    take(cx, station)?;
+    let sent = cx.device(station)?.call(
+        Send {
+            to: 0,
+            first,
+            frames: FRAMES,
+            pace: Pace::AtOnce,
+        },
+        STEP,
+    )?;
+    keep(cx, station, &format!("{name}/sent"), &sent);
+    let received = take(cx, AP)?;
+    keep(cx, AP, &format!("{name}/received"), &received);
+    let own = take(cx, station)?;
+    keep(cx, station, &format!("{name}/received"), &own);
+    let [of, ..] = received.from;
+    Ok((settled(station, sent)?, of, own.torn))
+}
+
+/// A station's frames, each behind an RTS, to an access point whose radio is stopped: each frame has
+/// its attempts and no more, though none of them left the station.
+fn nobody_answers_an_rts(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    afresh(cx, Protection::Open)?;
+    let stopped = cx.device(AP)?.call(Stop {}, STEP)?;
+    check(
+        matches!(stopped, Stopped::Stopped { .. }),
+        format!("nobody-answers-an-rts: {AP}: {stopped:?}"),
+    )?;
+    let rate = Rate::Ofdm24MBehindRts;
+    let set = cx.device(station)?.call(SetRate { rate }, STEP)?;
+    check(
+        set == RateSet::Set,
+        format!("nobody-answers-an-rts: {station}: {set:?}"),
+    )?;
+    let sent = cx.device(station)?.call(
+        Send {
+            to: 0,
+            first: 0,
+            frames: UNHEARD,
+            pace: Pace::AtOnce,
+        },
+        STEP,
+    )?;
+    keep(cx, station, "nobody-answers-an-rts/sent", &sent);
+    let settled = settled(station, sent)?;
+    check(
+        settled.lost == UNHEARD
+            && settled.acknowledged == 0
+            && settled.unanswered == UNHEARD.saturating_mul(u16::from(RTS_ATTEMPTS)),
+        format!("nobody-answers-an-rts: {station} sent {settled:?}"),
+    )
 }
 
 /// Link the peers of two boards with each other: each side's name and its number for the other, and
@@ -659,6 +813,7 @@ fn link(
                 at,
                 peer,
                 protection,
+                qos: Qos::Without,
             },
         )?;
     }
@@ -1031,6 +1186,7 @@ fn meet_again(cx: &mut Cx<'_>, stations: &[[u8; 6]]) -> Result<(), Failure> {
                 at,
                 peer,
                 protection: Protection::Open,
+                qos: Qos::Without,
             },
         )?;
     }

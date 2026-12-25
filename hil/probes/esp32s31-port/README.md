@@ -10,6 +10,8 @@ station (`src/role.rs`): a station's frames go to the DS, and no station takes s
 each way needs both roles. What the host asks of an interface is written once (`src/role/commands.rs`)
 and expanded over the station's and the access point's part of the engine. Of a radio that is both, peer
 zero is its own access point and its clients come behind it. There is no controller: the host's commands link the peers and give the keys.
+Of a station's controller there is one thing: it asks for an agreement for what it sends when the host says so, reads the
+answer by the product's own session (`TxBlockAckSession`), and ends the agreement when its access point sends a DELBA.
 
 ## The levels
 
@@ -26,7 +28,8 @@ the task between two waits comes near it.
 ## Beside the engine
 
 `src/ends.rs`: a network on the engine's own task, which writes a frame into each buffer it is granted
-and reads each received one where it is lent; one rate and one transmission a frame; no backoff.
+and reads each received one where it is lent; one rate at a time, which the host names, with one transmission a frame, or four
+behind an RTS, and at HT aggregates where there is an agreement.
 
 ## What is counted
 

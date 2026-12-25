@@ -9,7 +9,8 @@ use oer_protocols_ieee80211_core_datapath::engine::{EngineOfStation, Rest, RoomO
 
 use super::as_station::{AGREEMENTS, GROUPS};
 pub(crate) use super::as_station::{
-    flows, join, numbered, opens, probe, probed, refusals, renew, rests, stops, unlink,
+    agrees, ask, asked, flows, join, numbered, opens, probe, probed, refusals, renew, rests, stops,
+    unlink,
 };
 use super::{BUDGET, LENT, MSDU, On, RECEIVE, WINDOW, policy};
 use crate::memory::{BUFFERS, MPDU, ProbePort, STAGING};

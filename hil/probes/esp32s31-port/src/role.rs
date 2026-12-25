@@ -26,18 +26,23 @@ pub(crate) use both::*;
 #[cfg(not(any(feature = "access-point", feature = "both")))]
 pub(crate) use station::*;
 
-use oer_hil_services_wifi_port::{Key, Protection};
+use oer_hil_services_wifi_port::{Key, Protection, Qos};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
+    AggregateRetry,
     engine::{EmptyKeyRoom, InterfacePolicy, KeyRoom, NewKey, PeerPlace, ReceivePolicy},
-    plane::{BssData, NewLink, PeerLink},
+    plane::{BssData, HtLimits, NewLink, PeerLink},
 };
 use oer_protocols_ieee80211_core_upper_mac::{block_ack::BankShare, ccmp::CcmpPacketNumberStep};
 use oer_protocols_ieee80211_wire::{
-    data::DataHeaderTemplate, frame::FrameProtection, security::LinkProtection,
+    ampdu::PsduOctets,
+    data::{DataHeaderTemplate, PeerQos},
+    frame::FrameProtection,
+    ht::MinimumMpduStartSpacing,
+    security::LinkProtection,
     sequence::SequenceNumber,
 };
 
@@ -124,13 +129,34 @@ fn new_key(room: EmptyKeyRoom, peer: IndividualAddress, named: Key) -> KeyRoom {
     )
 }
 
-/// A link without QoS, so without aggregates.
-fn new_link(header: DataHeaderTemplate) -> NewLink {
+/// The aggregates that a frame may miss.
+const MISSES: AggregateRetry = AggregateRetry { attempts: 4 };
+
+/// The engine's word of a link whose frames are as `asked`.
+const fn peer_qos(asked: Qos) -> PeerQos {
+    match asked {
+        Qos::Without => PeerQos::NonQos,
+        Qos::With => PeerQos::Qos,
+    }
+}
+
+/// A link. Without QoS it has no aggregates; with it they are what any HT station takes.
+fn new_link(header: DataHeaderTemplate, qos: Qos) -> NewLink {
+    let (retry, ht) = match qos {
+        Qos::Without => (None, None),
+        Qos::With => (
+            Some(MISSES),
+            Some(HtLimits {
+                spacing: MinimumMpduStartSpacing::NoRestriction,
+                max_length: PsduOctets::new(65_535),
+            }),
+        ),
+    };
     NewLink {
         data: PeerLink {
             header,
-            retry: None,
-            ht: None,
+            retry,
+            ht,
             windows: [None; 8],
             management: FrameProtection::Unprotected,
         },

@@ -10,14 +10,14 @@ use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, BackoffSource, PortRate, Protection, Received as Heard, RetryPlan, RetryStage,
-    RxHead, Signal, VifRole,
+    AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, PortRate, Protection, Received as Heard,
+    RetryPlan, RetryStage, RxHead, Signal, TxOutcome, VifRole,
 };
 use oer_protocols_ieee80211_core_datapath::{
     engine::{
         CopyPermit, EmptyKeyRoom, FrameOf, LendPermit, Peer, Rates, Readers, Room, Told, Turn,
     },
-    events::DataEvent,
+    events::{DataEvent, DataLoss},
     heard::{Heard as HeardUnit, Shares, UnitDesk, UnitTicket},
     lent::LentData,
     network::{Answer, Grant, More, Receives, Sends},
@@ -26,10 +26,12 @@ use oer_protocols_ieee80211_core_datapath::{
 };
 use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_wire::{
+    block_ack::frame::{BlockAckAction, DelbaInitiator, parse_block_ack_action},
     data::MsduParts,
     element::{Element, ElementId},
     frame::ManagementSubtype,
     management::MANAGEMENT_HEADER_LEN,
+    phy::LegacyRate,
     qos::WmmUserPriority,
     tsf::TimestampField,
 };
@@ -67,7 +69,7 @@ pub(crate) struct Ends<'id> {
 impl<'id> Ends<'id> {
     pub(crate) fn new(
         own: Identity,
-        rates: [PortRate<'id, Caps>; 2],
+        rates: PortsRates<'id>,
         (net, key): (&'static mut MaybeUninit<Net>, EmptyKeyRoom),
         words: Words,
     ) -> Self {
@@ -81,12 +83,14 @@ impl<'id> Ends<'id> {
                 seen: 0,
                 settled: Settled::default(),
             },
-            losses: Losses(0),
+            losses: Losses::default(),
             told: Controller {
                 desk: desk(),
                 key: Crossing::Home(key),
                 probe_responses: 0,
                 beacons: service::Beacons::NONE,
+                torn: service::Torn::default(),
+                said: Said::Nothing,
             },
             words: Crossings {
                 #[cfg(any(feature = "access-point", feature = "both"))]
@@ -261,6 +265,11 @@ impl Net {
                 },
                 probe_responses: 0,
                 beacons: service::Beacons::NONE,
+                torn: service::Torn {
+                    times: 0,
+                    reason: None,
+                    by_recipient: 0,
+                },
                 lent: 0,
                 copied: 0,
                 earlier_key: 0,
@@ -503,10 +512,17 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
     }
 }
 
-/// One rate, one transmission a frame, and the chains counted.
+/// The rates that the port gave.
+pub(crate) struct PortsRates<'id> {
+    pub(crate) ofdm: PortRate<'id, Caps>,
+    pub(crate) ht: PortRate<'id, Caps>,
+    /// The second in aggregates.
+    pub(crate) aggregate: AmpduRate<'id, Caps>,
+}
+
+/// One rate, and the chains counted.
 pub(crate) struct Steady<'id> {
-    /// The rates of [`service::Rate`], in its order.
-    rates: [PortRate<'id, Caps>; 2],
+    rates: PortsRates<'id>,
     /// The one that the frames go at.
     pub(crate) at: service::Rate,
     /// The handler's count of ends as the run began.
@@ -544,15 +560,25 @@ impl<'id> Rates<'id, Caps> for Steady<'id> {
         &mut self,
         _plan: PpduPlan<PEERS>,
     ) -> RetryPlan<PortRate<'id, Caps>> {
-        let [ofdm, ht] = self.rates;
-        let rate = match self.at {
-            service::Rate::Ofdm24M => ofdm,
-            service::Rate::HtMcs7 => ht,
+        const BEHIND_RTS: NonZeroU8 = match NonZeroU8::new(service::RTS_ATTEMPTS) {
+            Some(attempts) => attempts,
+            None => panic!("a frame has an attempt"),
         };
-        RetryPlan::new(RetryStage {
+        let once = |rate| RetryStage {
             rate,
             transmissions: NonZeroU8::MIN,
             protection: Protection::None,
+        };
+        RetryPlan::new(match self.at {
+            service::Rate::Ofdm24M => once(self.rates.ofdm),
+            service::Rate::HtMcs7 => once(self.rates.ht),
+            service::Rate::Ofdm24MBehindRts => RetryStage {
+                transmissions: BEHIND_RTS,
+                protection: Protection::RtsCts {
+                    rate: LegacyRate::Ofdm6M,
+                },
+                ..once(self.rates.ofdm)
+            },
         })
     }
 
@@ -560,7 +586,12 @@ impl<'id> Rates<'id, Caps> for Steady<'id> {
         &mut self,
         _plan: PpduPlan<PEERS>,
     ) -> Option<AggregateRates<'id, Caps>> {
-        None
+        match self.at {
+            service::Rate::HtMcs7 => Some(AggregateRates {
+                rate: self.rates.aggregate,
+            }),
+            service::Rate::Ofdm24M | service::Rate::Ofdm24MBehindRts => None,
+        }
     }
 
     fn learn<A: Copy, B: Copy, D: Copy, const PEERS: usize>(
@@ -579,11 +610,20 @@ impl<'id> Rates<'id, Caps> for Steady<'id> {
             &mut settled.otherwise
         };
         *way = way.saturating_add(1);
-        let end = match lesson {
-            RateLesson::Single(outcome) if outcome.is_delivered() => &mut settled.acknowledged,
-            RateLesson::Single(_) | RateLesson::Aggregate { .. } => &mut settled.unanswered,
+        let (answered, acknowledged) = match lesson {
+            RateLesson::Single(outcome) => {
+                (outcome.is_delivered(), u16::from(outcome.is_delivered()))
+            }
+            RateLesson::Aggregate { tally, outcome } => {
+                settled.aggregates = settled.aggregates.saturating_add(1);
+                let answered = matches!(outcome, TxOutcome::Ended(AggregateEnd::Delivered { .. }));
+                (answered, tally.acknowledged())
+            }
         };
-        *end = end.saturating_add(1);
+        settled.acknowledged = settled.acknowledged.saturating_add(acknowledged);
+        if !answered {
+            settled.unanswered = settled.unanswered.saturating_add(1);
+        }
     }
 }
 
@@ -605,14 +645,33 @@ impl BackoffSource for Draws {
 }
 
 /// The frames that the engine told as lost.
-pub(crate) struct Losses(pub(crate) u16);
+#[derive(Default)]
+pub(crate) struct Losses {
+    all: u16,
+    left_behind: u16,
+}
+
+impl Losses {
+    /// `settled` with the losses that were told with it.
+    pub(crate) const fn beside(&self, settled: Settled) -> Settled {
+        Settled {
+            lost: self.all,
+            left_behind: self.left_behind,
+            ..settled
+        }
+    }
+}
 
 impl EventSink<DataEvent> for Losses {
     fn event(&mut self, event: DataEvent) {
         match event {
-            DataEvent::DataLost(_) | DataEvent::MsduRefused(_) => {
-                self.0 = self.0.saturating_add(1);
+            DataEvent::DataLost(loss) => {
+                self.all = self.all.saturating_add(1);
+                if loss == DataLoss::LeftBehind {
+                    self.left_behind = self.left_behind.saturating_add(1);
+                }
             }
+            DataEvent::MsduRefused(_) => self.all = self.all.saturating_add(1),
             DataEvent::AggregateSettled(_) => {}
         }
     }
@@ -668,6 +727,19 @@ pub(crate) struct Controller {
     pub(crate) probe_responses: u16,
     /// Its beacons.
     pub(crate) beacons: service::Beacons,
+    /// The DELBAs of the station's access point.
+    pub(crate) torn: service::Torn,
+    pub(crate) said: Said,
+}
+
+/// What the station's access point said last of the agreement, until the radio's task did it.
+#[derive(Clone, Copy)]
+pub(crate) enum Said {
+    Nothing,
+    /// It answered a request.
+    Answered(BlockAckAction),
+    /// There is none any more.
+    Torn,
 }
 
 /// The tickets of what it is lent, the product's numbers. It stands on the engine's task and reads a
@@ -680,6 +752,38 @@ fn desk() -> Desk {
 }
 
 impl Controller {
+    /// Read what a peer says of an agreement for what it is sent. The engine answers for what it
+    /// receives itself.
+    fn agrees<M>(&mut self, of: FrameOf<PEERS>, frame: &Heard<'_, M>) {
+        let RxHead::Frame(header) = frame.head else {
+            return;
+        };
+        if !matches!(of, FrameOf::Peer(_))
+            || !header.control.is_management_frame()
+            || header.control.management_subtype() != ManagementSubtype::Action
+        {
+            return;
+        }
+        let body = frame.bytes.get(MANAGEMENT_HEADER_LEN..).unwrap_or_default();
+        match parse_block_ack_action(body) {
+            Some(answer @ BlockAckAction::AddbaResponse { .. }) => {
+                self.said = Said::Answered(answer);
+            }
+            Some(BlockAckAction::Delba {
+                initiator, reason, ..
+            }) => {
+                let torn = &mut self.torn;
+                torn.times = torn.times.saturating_add(1);
+                torn.reason = Some(reason.value());
+                if initiator == DelbaInitiator::Recipient {
+                    torn.by_recipient = torn.by_recipient.saturating_add(1);
+                    self.said = Said::Torn;
+                }
+            }
+            Some(BlockAckAction::AddbaRequest { .. }) | None => {}
+        }
+    }
+
     /// Count what the station's interface hears of the scenario's network.
     fn hears<M>(&mut self, of: FrameOf<PEERS>, frame: &Heard<'_, M>) {
         let RxHead::Frame(header) = frame.head else {
@@ -716,6 +820,7 @@ impl<'id, L: AsRef<[u8]>, M> Told<'id, L, M, PEERS> for Controller {
     }
     fn heard(&mut self, unit: HeardUnit<L, M, UnitTicket<(), 4>, PEERS>) {
         self.hears(unit.of(), &unit.frame());
+        self.agrees(unit.of(), &unit.frame());
         self.desk.back(unit.read());
     }
     fn stranger(&mut self, _: IndividualAddress) {}

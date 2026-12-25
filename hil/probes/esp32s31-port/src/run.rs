@@ -5,9 +5,9 @@
 use core::{future::poll_fn, mem::MaybeUninit, pin::pin, task::Poll};
 
 use oer_hil_services_wifi_port::{
-    self as service, BroughtUp, BssStarted, Command, Ending, GroupHeard, GroupSent, Join, Joined,
-    Leave, Left, Pace, Probed, RateSet, Received, Refusal, Relayed, Relays, Renew, Renewed, Sent,
-    Settled, Stopped, Taken,
+    self as service, Agree, Agreement, BroughtUp, BssStarted, Command, Ending, GroupHeard,
+    GroupSent, Join, Joined, Leave, Left, Pace, Probed, RateSet, Received, Refusal, Relayed,
+    Relays, Renew, Renewed, Sent, Settled, Stopped, Taken,
 };
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_machine_riscv::OnHart;
@@ -19,13 +19,18 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Install, PhyRate, PortPools, PortRates as _, StopFrom, Stopped as RadioStopped, TransmitGate,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    EmptyKeyRoom, FrameEnd, Peer, Rest as Owed, RxRefusals,
+    Agreed, EmptyKeyRoom, FrameEnd, Peer, Rest as Owed, RxRefusals,
 };
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{
+    TxBlockAckConfig, TxBlockAckResponse, TxBlockAckSession,
+};
 use oer_protocols_ieee80211_runtime::data::{self, Came};
+use oer_protocols_ieee80211_wire::block_ack::frame::{AmsduSupport, BlockAckWindow};
 use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth,
 };
+use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_protocols_radio_contracts_installation::Mint;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     HalRing, KeeperOutcome, MacSeen, Masked,
@@ -42,7 +47,7 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_family_interrupt_table::Line;
 
-use crate::ends::{Ends, Net, PRIORITY};
+use crate::ends::{Ends, Losses, Net, PRIORITY, PortsRates, Said};
 use crate::image::{Answer, RadioNotify, ends};
 use crate::memory::{
     Air, ENGINE_OCTETS, LONG_OCTETS, Memory, PLACE, ProbePort, RING, Rest, RxParts, TxParts, Words,
@@ -57,6 +62,8 @@ const HT: Option<HtRate> = match HtMcs::new(7) {
     Some(mcs) => HtRate::new(mcs, PpduBandwidth::Mhz20, HtGuardInterval::Normal),
     None => None,
 };
+/// The time that an access point has to answer a request for an agreement.
+const ANSWERS: Duration = Duration::from_millis(200);
 /// The time that a Probe Request leaves to its answer, above the answer's own.
 const BETWEEN_PROBES: Duration = Duration::from_millis(10);
 
@@ -193,8 +200,9 @@ async fn engine_over<'e, 'id>(
 ) -> ! {
     let ofdm = port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M));
     let ht = HT.and_then(|rate| port.rate(PhyRate::Ht(rate)));
-    let (Some(ofdm), Some(ht)) = (ofdm, ht) else {
-        // The channel carries both.
+    let aggregate = ht.and_then(|rate| port.ampdu_rate(rate));
+    let (Some(ofdm), Some(ht), Some(aggregate)) = (ofdm, ht, aggregate) else {
+        // The channel carries both, and the port aggregates at the second.
         failed(&mut around.work).await
     };
     let Some(mut engine) = role::place(ground.lay(), &around.identity, data, gate) else {
@@ -204,7 +212,16 @@ async fn engine_over<'e, 'id>(
     let mut radio = Radio {
         port,
         engine: &mut engine,
-        ends: Ends::new(around.identity, [ofdm, ht], rooms, words),
+        ends: Ends::new(
+            around.identity,
+            PortsRates {
+                ofdm,
+                ht,
+                aggregate,
+            },
+            rooms,
+            words,
+        ),
         identity: around.identity,
         owed: Owed::Event,
         refusals: RxRefusals::default(),
@@ -333,6 +350,12 @@ async fn live<'r, 'e, 'id>(
                         Answer::GroupSent(radio.send_group(asked, &timer).await)
                     }
                     Command::Probe(asked) => Answer::Probed(radio.probes(asked, &timer).await),
+                    Command::Agree(asked) => {
+                        Answer::Agreement(match radio.agree(asked, &timer).await {
+                            Ok(agreement) => agreement,
+                            Err(refusal) => Agreement::Refused(refusal),
+                        })
+                    }
                     Command::Leave(leave) => Answer::Left(radio.leave(leave, &timer).await),
                     Command::Send(asked) => Answer::Sent(radio.send(&asked, &timer).await),
                     Command::SetRate(asked) => {
@@ -474,6 +497,10 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         self.ends.rates.section(ends());
         let mut turn = self.ends.turn(self.port, timer.now());
         self.owed = data::turn(self.engine, self.owed, came, &mut turn);
+        // As a station's controller: the access point has no such agreement, so neither have we.
+        if matches!(self.ends.told.said, Said::Torn) {
+            self.agrees(Agreed::Nothing, timer.now());
+        }
     }
 
     /// The engine with what a section of the host's is lent.
@@ -617,6 +644,69 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         Ok(())
     }
 
+    /// The station's TID goes so from now on, and what was said of it is done.
+    fn agrees(&mut self, agreed: Agreed, now: Instant) {
+        self.ends.told.said = Said::Nothing;
+        let owed = role::agrees(self.on(now), PRIORITY, agreed);
+        self.owed = self.owed.and(owed);
+    }
+
+    /// Ask the access point for an agreement and wait for its answer, as a station's controller.
+    async fn agree(&mut self, asked: Agree, timer: &RadioTimer<'_>) -> Result<Agreement, Refusal> {
+        let now = timer.now();
+        let mut session = TxBlockAckSession::new(TxBlockAckConfig {
+            tid: PRIORITY,
+            window: BlockAckWindow::new(asked.window).ok_or(Refusal::Window)?,
+            timeout: TimeUnits::ZERO,
+            negotiation_timeout: ANSWERS,
+            amsdu: AmsduSupport::NotSupported,
+        })
+        .map_err(|_| Refusal::Window)?;
+        let request = session.begin(now).map_err(|_| Refusal::StepFailed)?;
+        self.ends.told.said = Said::Nothing;
+        let before = ends();
+        let owed = role::ask(self.on(now), request.ask)?;
+        self.owed = self.owed.and(owed);
+        let until = timer.wait_until(request.alarm.deadline);
+        let mut until = pin!(until);
+        let end = loop {
+            if let Some(end) = role::asked(self.on(timer.now())) {
+                break end;
+            }
+            // The frame's own time ends it.
+            let _turned = self.pass(timer, core::future::pending()).await;
+        };
+        self.ends.rates.apart(ends().wrapping_sub(before));
+        let agreement = loop {
+            match (end, self.ends.told.said) {
+                (FrameEnd::NotAcknowledged | FrameEnd::NotSent(_), _) => {
+                    break Agreement::NotDelivered;
+                }
+                (FrameEnd::Delivered, Said::Answered(answer)) => {
+                    break match session.on_response_action(answer) {
+                        Ok(TxBlockAckResponse::Operational(granted)) => Agreement::Granted {
+                            window: granted.window.get(),
+                        },
+                        Ok(TxBlockAckResponse::Rejected(status)) => Agreement::Declined {
+                            status: status.value(),
+                        },
+                        Err(_) => Agreement::Unanswered,
+                    };
+                }
+                (FrameEnd::Delivered, Said::Nothing | Said::Torn) => {}
+            }
+            if let Passed::Command = self.pass(timer, until.as_mut()).await {
+                break Agreement::Unanswered;
+            }
+        };
+        let agreed = match session.operational() {
+            Some(granted) => Agreed::Window(granted.window),
+            None => Agreed::Nothing,
+        };
+        self.agrees(agreed, timer.now());
+        Ok(agreement)
+    }
+
     /// Send the frames of `asked` and wait for their ends.
     async fn send(&mut self, asked: &service::Send, timer: &RadioTimer<'_>) -> Sent {
         match self.settling(asked, asked.frames, timer).await {
@@ -634,7 +724,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             self.ends.net.address(peer).ok_or(Refusal::NotLinked)?;
         }
         self.ends.rates.settled = Settled::default();
-        self.ends.losses.0 = 0;
+        self.ends.losses = Losses::default();
         self.ends.net.relay();
         Ok(())
     }
@@ -655,10 +745,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             if idle && let Some(of) = self.ends.net.relayed() {
                 return Relayed::Ended {
                     of,
-                    settled: Settled {
-                        lost: self.ends.losses.0,
-                        ..self.ends.rates.settled
-                    },
+                    settled: self.settled(),
                 };
             }
             if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
@@ -704,11 +791,16 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         Ok(count(out.get()))
     }
 
-    /// Offer the frames of `asked` and wait for the ends of `chains` of them.
+    /// What settled since the counts began.
+    const fn settled(&self) -> Settled {
+        self.ends.losses.beside(self.ends.rates.settled)
+    }
+
+    /// Offer the frames of `asked` and wait until `frames` of them were acknowledged or lost.
     async fn settling(
         &mut self,
         asked: &service::Send,
-        chains: u16,
+        frames: u16,
         timer: &RadioTimer<'_>,
     ) -> Result<Settling, Refusal> {
         if !(1..=service::MOST_FRAMES).contains(&asked.frames) {
@@ -720,7 +812,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
         let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
         self.ends.rates.settled = Settled::default();
-        self.ends.losses.0 = 0;
+        self.ends.losses = Losses::default();
         let mut offers = Offers::Due {
             number: asked.first,
             left: asked.frames,
@@ -733,14 +825,11 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 Offers::Done => until,
             };
             let passed = self.pass(timer, timer.wait_until(next)).await;
-            let settled = Settled {
-                lost: self.ends.losses.0,
-                ..self.ends.rates.settled
-            };
+            let settled = self.settled();
             if self.ends.net.received.needs_stop {
                 return Ok(Settling::NeedsStop(settled));
             }
-            if settled.by_interrupt.saturating_add(settled.otherwise) >= chains {
+            if settled.acknowledged.saturating_add(settled.lost) >= frames {
                 return Ok(Settling::Settled(settled));
             }
             if let Passed::Command = passed
@@ -774,9 +863,11 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         let received = core::mem::take(&mut self.ends.net.received);
         let probe_responses = core::mem::take(&mut self.ends.told.probe_responses);
         let beacons = core::mem::take(&mut self.ends.told.beacons);
+        let torn = core::mem::take(&mut self.ends.told.torn);
         Received {
             probe_responses,
             beacons,
+            torn,
             earlier_key: now.earlier_key.saturating_sub(before.earlier_key),
             refused: others(&now).saturating_sub(others(&before)),
             ..received
@@ -852,6 +943,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::HearGroup(_) => Answer::GroupHeard(GroupHeard::Refused(refusal)),
         Command::SendGroup(_) => Answer::GroupSent(GroupSent::Refused(refusal)),
         Command::Probe(_) => Answer::Probed(Probed::Refused(refusal)),
+        Command::Agree(_) => Answer::Agreement(Agreement::Refused(refusal)),
         Command::Leave(_) => Answer::Left(Left::Refused(refusal)),
         Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),
         Command::SetRate(_) => Answer::RateSet(RateSet::Refused(refusal)),

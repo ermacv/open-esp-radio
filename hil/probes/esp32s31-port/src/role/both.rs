@@ -57,7 +57,7 @@ pub(crate) const fn own(identity: &Identity, at: u8) -> [u8; 6] {
 }
 
 pub(crate) use as_access_point::{end_bss, start_bss};
-pub(crate) use as_station::{probe, probed};
+pub(crate) use as_station::{agrees, ask, asked, probe, probed};
 
 /// The engine in its room.
 pub(crate) fn place<'r, 'e, 'p, 'id>(
