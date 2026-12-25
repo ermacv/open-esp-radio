@@ -8244,12 +8244,6 @@ code = "ec6eff4305546acb5763ed7f3a10f1bb8580668e0e6724fe94aa83e6f70fd2f6"
 [[function]]
 artifact = "rom"
 member = ""
-symbol = "phy_tsens_dac_to_index"
-code = "460aa952475ec58806e1fab93f625d580d6dcdd4f06581700f77c35acccbbe06"
-
-[[function]]
-artifact = "rom"
-member = ""
 symbol = "phy_tsens_temp_read"
 code = "cc4ebdc7f0bf1e18b9f76152888b7d54b673c9f5c7e59b39e6e4566c23c7bcef"
 
