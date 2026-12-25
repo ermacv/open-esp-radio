@@ -120,6 +120,7 @@ pub(super) type StationEngineOn<'r, 'id, const LENT: usize, const P: usize, cons
         MSDU,
         MODEL_TX_BYTES,
         MODEL_TX_BUFFERS,
+        P,
         W,
     >;
 
@@ -138,6 +139,7 @@ pub(super) type ApEngine<'r, 'id, const CLIENTS: usize, const PEERS: usize, cons
         MSDU,
         MODEL_TX_BYTES,
         MODEL_TX_BUFFERS,
+        MODEL_PLACES,
         MODEL_WINDOW,
     >;
 
@@ -921,6 +923,7 @@ pub(super) type StationPart<'r, 'id, const P: usize = MODEL_PLACES, const W: usi
         1,
         MODEL_GROUPS,
         MODEL_AGREEMENTS,
+        P,
         W,
     >;
 
@@ -933,6 +936,7 @@ pub(super) type ApPart<'r, 'id, const CLIENTS: usize, const PEERS: usize> = supe
     CLIENTS,
     0,
     MODEL_AGREEMENTS,
+    MODEL_PLACES,
     MODEL_WINDOW,
 >;
 
@@ -2925,6 +2929,7 @@ fn the_sizes_of_the_values_built_into_a_variant() {
         1,
         MODEL_GROUPS,
         MODEL_AGREEMENTS,
+        MODEL_PLACES,
         MODEL_WINDOW,
     >;
     type Ap = super::Part<
@@ -2935,6 +2940,7 @@ fn the_sizes_of_the_values_built_into_a_variant() {
         2,
         MODEL_GROUPS,
         MODEL_AGREEMENTS,
+        MODEL_PLACES,
         MODEL_WINDOW,
     >;
     std::println!(
@@ -3120,7 +3126,7 @@ fn engine_refusal(
 ) -> Option<&'static str> {
     let most = oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(most);
     let subframes = ChainLength::constant::<1>();
-    super::engine_refusal(staging, window, most, subframes, lent, frames)
+    super::engine_refusal((staging, staging), window, most, subframes, lent, frames)
 }
 
 #[test]
@@ -3141,11 +3147,23 @@ fn an_engines_window_is_refused_exactly_at_its_bounds() {
     assert_eq!(refusal(64, 1, 0), Some(capability));
 }
 
+/// The tables of units have a row for each of the port's places: with one fewer two units would
+/// have one row, with one more a row would be nobody's.
+#[test]
+fn an_engine_has_as_many_rows_as_its_port_has_places() {
+    let window = oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(64);
+    let of =
+        |rows| super::engine_refusal((21, rows), 16, window, ChainLength::constant::<1>(), 1, 2);
+    let rows =
+        "the engine has a row for each of the port's staging places: its STAGING is the port's";
+    assert_eq!([20, 21, 22].map(of), [Some(rows), None, Some(rows)]);
+}
+
 /// A port that says that it sends no subframe has nothing to publish.
 #[test]
 fn a_port_of_no_subframe_is_refused() {
     let window = oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(64);
-    let of = |subframes| super::engine_refusal(PLACES, 16, window, subframes, 1, 2);
+    let of = |subframes| super::engine_refusal((PLACES, PLACES), 16, window, subframes, 1, 2);
     let refused = Some("a port's A-MPDU has one subframe at least");
     assert_eq!(of(ChainLength::ZERO), refused);
     assert_eq!(of(ChainLength::constant::<1>()), None);

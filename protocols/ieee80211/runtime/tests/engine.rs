@@ -66,10 +66,11 @@ type StationEngine<'r, 'id> = EngineOfStation<
     MSDU,
     MODEL_TX_BYTES,
     MODEL_TX_BUFFERS,
+    MODEL_PLACES,
     WINDOW,
 >;
 type StationPart<'r, 'id> =
-    Part<'r, 'id, Port<'id>, Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS, WINDOW>;
+    Part<'r, 'id, Port<'id>, Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS, MODEL_PLACES, WINDOW>;
 
 const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const PEER: [u8; 6] = [2, 0, 0, 0, 0, 2];

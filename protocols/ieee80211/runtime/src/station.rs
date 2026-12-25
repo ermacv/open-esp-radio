@@ -78,8 +78,9 @@ pub fn take_commands<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
 >(
-    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     lane: &mut RadioEnd<'_, 'lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
     owed: Rest,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
@@ -89,8 +90,8 @@ where
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES>,
-    Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>:
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
+    Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>:
         StationCommanded<'id, P, StationTicket<'lane>, PEERS, MSDU, BYTES, FRAMES>,
     N: Network<P::Room, P::Lent, PEERS, MSDU>,
     R: Rates<'id, P::Caps>,
@@ -136,8 +137,9 @@ pub fn give_ends<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
 >(
-    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     lane: &mut RadioEnd<'_, 'lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
     owed: Rest,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
@@ -147,8 +149,8 @@ where
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES>,
-    Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>:
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
+    Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>:
         StationCommanded<'id, P, StationTicket<'lane>, PEERS, MSDU, BYTES, FRAMES>,
     N: Network<P::Room, P::Lent, PEERS, MSDU>,
     R: Rates<'id, P::Caps>,

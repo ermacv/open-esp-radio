@@ -41,6 +41,7 @@ type StationEngine<'r, 'm> = EngineOfStation<
     MSDU,
     MODEL_TX_BYTES,
     MODEL_TX_BUFFERS,
+    MODEL_PLACES,
     { MODEL_PLACES - 1 },
 >;
 
@@ -52,6 +53,7 @@ type StationPart<'r, 'm> = Part<
     1,
     MODEL_GROUPS,
     MODEL_AGREEMENTS,
+    MODEL_PLACES,
     { MODEL_PLACES - 1 },
 >;
 
