@@ -2014,6 +2014,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-spi-mem-c-block",
  "oer-soc-espressif-esp32s31-ip-spi1-mem-c-block",
  "oer-soc-espressif-family-boot",
@@ -2044,6 +2045,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-cache",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-cache-block",
+ "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-platform-layout",
  "oer-soc-espressif-family-drivers-system-timer",
@@ -3923,6 +3925,7 @@ dependencies = [
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
+ "oer-portable-values-counter",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
 ]
@@ -3969,6 +3972,7 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-values-bounded",
+ "oer-portable-values-counter",
  "oer-soc-espressif-esp32s31-pac",
 ]
 
