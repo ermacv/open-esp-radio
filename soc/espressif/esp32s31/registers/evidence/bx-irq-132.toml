@@ -1,5 +1,4 @@
 # Reviewed scalar and access facts; symbol offsets are bytes from entry.
-schema = 1
 
 [[sources]]
 id = "BX14_IEEE132_ED_START_4D59230D"

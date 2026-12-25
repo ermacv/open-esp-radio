@@ -5,6 +5,7 @@ use super::client_keys::{key, key_for, linked, on_keyed_clients};
 use super::receive::{asks, ciphered, meta, uplink, verified};
 use super::*;
 use oer_protocols_ieee80211_contracts_lower_mac::RxMeta;
+use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
 const VOICE: WmmAccessCategory = WmmAccessCategory::Voice;
@@ -87,6 +88,41 @@ fn an_unanswered_reply_goes_as_often_as_its_plan_and_no_more() {
     });
 }
 
+/// A BlockAckReq that nobody answered goes again once its recipient is there: it answers a reply of
+/// the engine's, or a frame of its own is taken. On a link with nothing to send it would keep its
+/// hole for good.
+#[test]
+fn an_unanswered_request_goes_again_on_a_quiet_link() {
+    for answers in [true, false] {
+        on_clients(|engine, mut around| {
+            super::lists::transmissions(&mut around, 1);
+            super::clients::agree(engine, &mut around, 0, 8);
+            around.net.offer(1, UP0, CLIENT_A);
+            let _ = engine.offered(&mut around.turn());
+            for _ in 0..1 + LIMIT {
+                ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
+            }
+            assert_eq!(take_own(&mut around).len(), LIMIT);
+            // Another's frame says nothing of it.
+            hears(engine, &mut around, &uplink(0x0108, CLIENT_B), meta());
+            assert!(own_frames!(engine, around).is_empty());
+            if answers {
+                hears(engine, &mut around, &asks(CLIENT_A, 0), meta());
+                assert_eq!(
+                    named_own(&own_frames!(engine, around)),
+                    [(CLIENT_A, Own::Response(0)), (CLIENT_A, Own::Request(0, 1))]
+                );
+            } else {
+                hears(engine, &mut around, &uplink(0x0108, CLIENT_A), meta());
+                assert_eq!(
+                    named_own(&own_frames!(engine, around)),
+                    [(CLIENT_A, Own::Request(0, 1))]
+                );
+            }
+        });
+    }
+}
+
 /// A BlockAckReq that its recipient does not answer is no control frame that is marked, and is
 /// asked again when the recipient answers something, once.
 #[test]
@@ -146,6 +182,93 @@ fn what_is_owed_to_a_sleeper_waits_for_its_waking() {
             assert_eq!(named_own(&own_frames!(engine, around)), [(CLIENT_A, owed)]);
         });
     }
+}
+
+/// What `client`'s beacon says of it.
+fn waits<'id>(engine: &mut Two<'_, 'id>, around: &Beside<'id>, client: u8) -> BufferedTraffic {
+    match ap_flowing(&mut *engine).client(Client::new(client).unwrap()) {
+        PeerPlace::Linked(linked) => linked.buffered(&around.port),
+        PeerPlace::Free(_) => panic!("the client is linked"),
+    }
+}
+
+/// A client that sleeps and lives on its polls is told by its beacon that a reply waits, and a poll
+/// brings that one, before the data that waits beside it: it says that more does, goes again after a
+/// miss, and is the poll's one answer.
+#[test]
+fn a_poll_brings_a_sleeper_the_reply_that_it_is_owed() {
+    for (timeout, owed) in [(0, Own::Response(0)), (1, Own::Delba(0))] {
+        for data in [false, true] {
+            on_clients(|engine, mut around| {
+                if timeout == 0 {
+                    let mut frame = request(CLIENT_A, 0, timeout);
+                    frame[1] |= 0x10;
+                    says(engine, &mut around, CLIENT_A, true);
+                    assert_eq!(waits(engine, &around, 0), BufferedTraffic::Clear);
+                    hears(engine, &mut around, &frame, meta());
+                } else {
+                    hears(engine, &mut around, &request(CLIENT_A, 0, timeout), meta());
+                    assert_eq!(own_frames!(engine, around).len(), 1);
+                    says(engine, &mut around, CLIENT_A, true);
+                    around.pass(1_100);
+                    let _ = engine.due(&mut around.turn());
+                }
+                if data {
+                    around.net.offer(1, WmmUserPriority::UP6, CLIENT_A);
+                    let _ = engine.offered(&mut around.turn());
+                }
+                assert!(take_own(&mut around).is_empty(), "it sleeps");
+                assert_eq!(waits(engine, &around, 0), BufferedTraffic::Buffered);
+                super::sleep::polls(engine, &mut around);
+                ends(engine, &mut around, VOICE, Air::NoAck);
+                ends(engine, &mut around, VOICE, Air::Ack);
+                let went = take_own(&mut around);
+                assert_eq!(named_own(&went), [(CLIENT_A, owed); 2]);
+                let more = if data { 0x20 } else { 0 };
+                assert_eq!(went[0][1], more);
+                assert_eq!(went[1][1], more | 0x08, "again");
+                assert_eq!(super::sleep::sent(&around).len(), 0, "one frame a poll");
+                let left = if data {
+                    BufferedTraffic::Buffered
+                } else {
+                    BufferedTraffic::Clear
+                };
+                assert_eq!(waits(engine, &around, 0), left);
+                super::sleep::polls(engine, &mut around);
+                assert_eq!(super::sleep::sent(&around).len(), usize::from(data));
+            });
+        }
+    }
+}
+
+/// A reply that nobody answers and the data of its category take turns: a client that asks and is
+/// gone costs the others one attempt between two of their frames, and not a whole plan.
+#[test]
+fn a_reply_that_missed_goes_behind_the_data_that_waits() {
+    on_clients(|engine, mut around| {
+        for id in 1..=3 {
+            around.net.offer(id, WmmUserPriority::UP6, CLIENT_B);
+        }
+        hears(engine, &mut around, &asks(CLIENT_A, 0), meta());
+        let _ = engine.offered(&mut around.turn());
+        let mut went = Vec::new();
+        while went.len() < LIMIT + 3 {
+            let frame = around
+                .port
+                .published_mut()
+                .pop()
+                .expect("a chain is out")
+                .frames;
+            let reply = frame[0][0] == 0xd0;
+            went.push(reply);
+            let air = if reply { Air::NoAck } else { Air::Ack };
+            ends(engine, &mut around, VOICE, air);
+        }
+        let expected = [
+            true, false, true, false, true, false, true, true, true, true,
+        ];
+        assert_eq!(went, expected);
+    });
 }
 
 /// A DELBA whose client falls asleep between two attempts is taken back into its debt, which keeps

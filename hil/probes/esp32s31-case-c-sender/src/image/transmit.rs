@@ -25,13 +25,14 @@ use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::Length;
-use oer_portable_values_bounded::bits::U8;
+use oer_portable_values_bounded::bits::{U8, U32};
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Backoff, BackoffDraw, ByCategory, ChainKey, ChainLength, Contention, Delivery,
-    EdcaParameterSet, FrameRoom, IndeterminateCause, Joins, Laying, PairwiseAt, PhyRate, PortRates,
-    Ppdu, Protection, Publish, Published, RemainingLifetime, Seal, Sent, Settlement, SingleEnd,
-    SingleOutcome, SingleResponse, SupportedEdca, TxOutcome, TxPort, TxResponse, TxStage, VifRole,
+    EdcaParameterSet, FrameRoom, GroupAt, IndeterminateCause, Joins, Laying, PairwiseAt, PhyRate,
+    PortRates, Ppdu, Protection, Publish, Published, RemainingLifetime, Seal, Sent, Settlement,
+    SingleEnd, SingleOutcome, SingleResponse, SupportedEdca, TxOutcome, TxPort, TxResponse,
+    TxStage, VifRole,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, TxList};
 use oer_protocols_ieee80211_core_datapath::record;
@@ -208,7 +209,7 @@ pub(super) type ProbePort<'p, 'a, 'm, 'id, K> =
     Port<'p, Queue, Record, Device<'a, 'm, 'id, K>, BUFFERS, TX_QUEUES, TX_LISTS>;
 
 oer_soc_espressif_esp32s31_hal::dma_static! {
-    static TX_PLACE: TxPlace<BUFFERS, BYTES> = zeroed in block "case_c_sender_tx";
+    static TX_PLACE: TxPlace<BUFFERS, BYTES> = zeroed in block "case_c_sender_tx", for super::OfTx;
 }
 static INSTALLATION_PLACE: static_cell::StaticCell<MaybeUninit<Installation>> =
     static_cell::StaticCell::new();
@@ -379,8 +380,11 @@ pub(super) struct Claimed {
 
 /// Claim the transmit half's places and the power table the PHY's profile
 /// gives (the one the MAC's cold start writes); every buffer's bytes copied.
-pub(super) fn claim(sources: &mut Sources) -> Result<Claimed, Failure> {
-    let place = TX_PLACE.take().ok_or((tx_phase::PLACE, 1))?;
+pub(super) fn claim(
+    right: oer_portable_memory_placement::Right<super::OfTx>,
+    sources: &mut Sources,
+) -> Result<Claimed, Failure> {
+    let place = TX_PLACE.take(right);
     let into = INSTALLATION_PLACE
         .try_init(MaybeUninit::uninit())
         .ok_or((tx_phase::PLACE, 2))?;
@@ -798,12 +802,12 @@ impl<'id> Sender<'_, 'id> {
         Ok(ended.first)
     }
 
-    /// The keyed check: the peer's pairwise key in
-    /// its entry, then `frames` open frames of `data`'s shape and
-    /// `frames` protected ones, each sealed by the MAC, alternately, the
-    /// open first; every second protected frame kept once and sent again
-    /// with Retry. The open frames select key entry zero, which holds none. The key is cleared at the end, also after a
-    /// failure.
+    /// The keyed check: the peer's pairwise key in its entry and a group key beside it in entry
+    /// zero, as a joined station holds them, then `frames` open frames of `data`'s shape and
+    /// `frames` protected ones, each sealed by the MAC under the pairwise key, alternately, the
+    /// open first; every second protected frame kept once and sent again with Retry. The open
+    /// frames select key entry zero: they must leave in clear beside the key in it. Both keys are
+    /// cleared at the end, also after a failure.
     pub(super) async fn keyed(
         &mut self,
         access: &mut OpenMac,
@@ -813,14 +817,18 @@ impl<'id> Sender<'_, 'id> {
         sequence: &mut u16,
     ) -> Result<service::KeyedSent, Failure> {
         install_key(access, data.addresses.receiver);
+        install_group_key(access);
         let sent = self
             .keyed_frames(access, timer, data, frames, sequence)
             .await;
+        access
+            .wifi_mac_hal()
+            .clear_ccmp_entry(entries::entry(VifRole::Station, GROUP_KEY));
         remove_key(access);
         sent
     }
 
-    /// The keyed check's frames, the key installed.
+    /// The keyed check's frames, the keys installed.
     async fn keyed_frames(
         &mut self,
         access: &mut OpenMac,
@@ -912,6 +920,23 @@ pub(super) fn install_key(access: &mut OpenMac, peer: [u8; 6]) {
         entries::entry(VifRole::Station, KEY),
         MacCcmpKeyIdentity::Pairwise { peer },
         &crate::case_c::TEMPORAL_KEY,
+        MacInterfaceCipher::Ccmp(MacSppMode::Unauthenticated),
+    );
+}
+
+/// The place of a group key of the station: the entry that every open frame names, zero.
+const GROUP_KEY: ChainKey = ChainKey::Group(GroupAt::at(Index::<1>::FIRST));
+
+/// A group key in its place's entry, of other octets than the pairwise one: a frame that went
+/// under it would be neither open nor the peer's.
+fn install_group_key(access: &mut OpenMac) {
+    access.wifi_mac_hal().install_ccmp_entry(
+        MacCryptoInterface::Station,
+        entries::entry(VifRole::Station, GROUP_KEY),
+        MacCcmpKeyIdentity::Group {
+            key_id: U32::constant::<1>(),
+        },
+        &[0x6b; 16],
         MacInterfaceCipher::Ccmp(MacSppMode::Unauthenticated),
     );
 }

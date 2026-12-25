@@ -1,11 +1,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
-//! The HIL service of the Wi-Fi port: a board that runs the ESP32-S31's port sends frames to
-//! another that does, and says what became of each.
+//! The HIL service of the Wi-Fi port under the data engine: a board that runs both sends frames to
+//! others that do, and says what became of each.
 //!
-//! The two boards run one image (`esp32s31-port`). Each is a station whose BSS is the other: a
-//! frame goes as from an access point, from the DS, so that the receiver's rule admits it. The host
-//! names the peers to each other and decides.
+//! The boards run one image (`esp32s31-port`), one built as an access point and the others as its
+//! stations. The host names the peers to each other and decides.
 //!
 //! A chain is counted by how its end was found. The MAC's handler counts the ends that it saw; a
 //! chain settled after its own end was counted is [`Settled::by_interrupt`], one settled by another
@@ -14,29 +13,26 @@
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
-/// The octets behind a frame's header, and its CCMP header when it is sealed: LLC/SNAP, the
-/// frame's number, and a pattern of both.
-pub const BODY: usize = 200;
+/// The octets of a frame's payload, behind its Ethernet header: its number and a pattern of it.
+pub const PAYLOAD: usize = 200;
+/// The EtherType of the frames: the local experimental one.
+pub const ETHERTYPE: [u8; 2] = [0x88, 0xb5];
 /// The most frames one [`Send`] goes with, so that its answer comes within the console's patience.
 pub const MOST_FRAMES: u16 = 200;
+/// The most peers a board has: the clients that the access point has places for.
+pub const PEERS: usize = 4;
 
-/// The body of frame `number`.
+/// The payload of frame `number`.
 #[must_use]
-pub fn body(number: u16) -> [u8; BODY] {
+pub fn payload(number: u16) -> [u8; PAYLOAD] {
     let [low, high] = number.to_le_bytes();
     let mut at = 0_u8;
-    [(); BODY].map(|()| {
+    [(); PAYLOAD].map(|()| {
         let here = at;
         at = at.wrapping_add(1);
         match here {
-            0 | 1 => 0xaa,
-            2 => 0x03,
-            3..=5 => 0,
-            // The local experimental EtherType, 88b5.
-            6 => 0x88,
-            7 => 0xb5,
-            8 => low,
-            9 => high,
+            0 => low,
+            1 => high,
             _ => here.wrapping_add(low),
         }
     })
@@ -45,8 +41,10 @@ pub fn body(number: u16) -> [u8; BODY] {
 oer_protocols_hil_protocol::messages! {
     endpoint BringUp = "port/bring-up" => BroughtUp;
     topic BroughtUp = "port/brought-up";
-    endpoint Listen = "port/listen" => Listening;
-    topic Listening = "port/listening";
+    endpoint Join = "port/join" => Joined;
+    topic Joined = "port/joined";
+    endpoint Renew = "port/renew" => Renewed;
+    topic Renewed = "port/renewed";
     endpoint Send = "port/send" => Sent;
     topic Sent = "port/sent";
     endpoint Take = "port/take" => Taken;
@@ -55,7 +53,7 @@ oer_protocols_hil_protocol::messages! {
     topic Stopped = "port/stopped";
 }
 
-/// Start the radio over the port.
+/// Start the radio: the port and the engine's data over it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct BringUp {}
 
@@ -64,10 +62,12 @@ pub struct BringUp {}
 pub enum BroughtUp {
     /// The radio runs.
     Up {
-        /// The board's own address.
-        station: [u8; 6],
+        /// The board's address in its role.
+        address: [u8; 6],
         /// The octets of the port, in the place where it stays.
         port_octets: u32,
+        /// The octets of the engine's room.
+        engine_octets: u32,
         /// From the question for the MAC to the MAC, in microseconds.
         lent_micros: u32,
         /// From the question for the channel to its answer, in microseconds.
@@ -84,13 +84,42 @@ pub enum BroughtUp {
     Refused(Refusal),
 }
 
-/// Be a member of the BSS of `peer`, with frames open or sealed by one key.
+/// Link `peer`: a station's access point, or an access point's client `at`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Listen {
+pub struct Join {
+    /// The peer's number: zero of a station.
+    pub at: u8,
     /// The other board.
     pub peer: [u8; 6],
     /// How frames go between the two.
     pub protection: Protection,
+}
+
+/// What became of a [`Join`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Joined {
+    /// The peer is linked, its key written.
+    Joined,
+    /// It was not.
+    Refused(Refusal),
+}
+
+/// Put another key in the place of peer `at`'s.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Renew {
+    /// The peer's number.
+    pub at: u8,
+    /// The key.
+    pub key: Key,
+}
+
+/// What became of a [`Renew`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Renewed {
+    /// The key was written.
+    Renewed,
+    /// It was not.
+    Refused(Refusal),
 }
 
 /// How frames go between the two boards.
@@ -98,7 +127,7 @@ pub struct Listen {
 pub enum Protection {
     /// Open.
     Open,
-    /// Under this pairwise CCMP-128 key. A key that is there is removed first.
+    /// Under this pairwise CCMP-128 key.
     Sealed(Key),
 }
 
@@ -111,25 +140,18 @@ pub enum Key {
     Second,
 }
 
-/// What became of a [`Listen`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub enum Listening {
-    /// The rule and the key are the MAC's.
-    Set,
-    /// They were not written.
-    Refused(Refusal),
-}
-
-/// Send `frames` frames to the peer, one behind another, numbered from `first`.
+/// Send `frames` frames to peer `to`, numbered from `first`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Send {
+    /// The peer's number.
+    pub to: u8,
     /// The number of the first.
     pub first: u16,
     /// How many, [`MOST_FRAMES`] at the most.
     pub frames: u16,
 }
 
-/// How the chains of one [`Send`] settled.
+/// How the chains of one [`Send`] settled, a frame each.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Settled {
     /// The handler had counted the chain's end.
@@ -138,10 +160,10 @@ pub struct Settled {
     pub otherwise: u16,
     /// The peer acknowledged the frame.
     pub acknowledged: u16,
-    /// It did not.
+    /// It did not, or the chain ended some other way: the frame goes once.
     pub unanswered: u16,
-    /// The chain ended some other way.
-    pub ended_otherwise: u16,
+    /// The frames that the engine told as lost, the unanswered among them.
+    pub lost: u16,
 }
 
 /// What became of a [`Send`].
@@ -149,7 +171,7 @@ pub struct Settled {
 pub enum Sent {
     /// Every frame went and settled.
     Sent(Settled),
-    /// A frame did not settle within its bound: what settled before it.
+    /// Not every frame settled within the bound: what did.
     Hung(Settled),
     /// The port asked for its stop.
     NeedsStop(Settled),
@@ -161,23 +183,30 @@ pub enum Sent {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Take {}
 
-/// What the port's rounds handed since the counts were taken last.
+/// What the engine gave of one peer since the counts were taken last.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Received {
-    /// The rounds.
-    pub rounds: u32,
-    /// The peer's frames, each octet of the body as it was sent.
+pub struct FromPeer {
+    /// Its frames, each octet as it was sent.
     pub whole: u16,
-    /// The peer's frames with another body.
+    /// Its frames with another header or payload.
     pub mismatched: u16,
-    /// Those of [`Self::whole`] that the port said a key of ours opened.
-    pub verified: u16,
-    /// The peer's frames that the port told as an earlier key's, which nobody read.
-    pub earlier_key: u16,
-    /// Frames of others that the rule admits.
-    pub others: u16,
     /// The number of the last whole frame.
     pub last: Option<u16>,
+}
+
+/// What was received since the counts were taken last.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Received {
+    /// Of each peer, by its number.
+    pub from: [FromPeer; PEERS],
+    /// The frames that the engine lent, which were read where the hardware wrote them.
+    pub lent: u16,
+    /// Those that it gave to be copied.
+    pub copied: u16,
+    /// The data frames that it refused as an earlier key's.
+    pub earlier_key: u16,
+    /// Those that it refused for another reason.
+    pub refused: u16,
     /// Whether the port asks for its stop.
     pub needs_stop: bool,
 }
@@ -222,17 +251,26 @@ pub enum Refusal {
     StepFailed,
     /// The address is no station's.
     Address,
-    /// No peer was named.
-    NoPeer,
+    /// The board has no peer of that number.
+    Peer,
+    /// The peer is linked already.
+    Linked,
+    /// The peer is not linked.
+    NotLinked,
+    /// The peer has no key to renew.
+    NoKey,
+    /// The last key's write waits still.
+    KeyWaits,
     /// No frame, or more than [`MOST_FRAMES`].
     Frames,
 }
 
 oer_protocols_hil_agent::service! {
-    /// The port's requests: the radio's level answers each.
+    /// The requests: the radio's level answers each.
     pub enum Request (sessions = false, observer = Observer, commands = Command) {
         BringUp(BringUp) => command bring_up,
-        Listen(Listen) => command listen,
+        Join(Join) => command join,
+        Renew(Renew) => command renew,
         Send(Send) => command send,
         Take(Take) => command take,
         Stop(Stop) => command stop,

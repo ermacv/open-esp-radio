@@ -31,8 +31,6 @@ pub enum ErrorKind {
     Read(#[source] std::io::Error),
     #[error("invalid TOML or an unknown key: {0}")]
     Parse(String),
-    #[error("requires schema = {expected}, found {found}")]
-    Schema { expected: u32, found: u32 },
     #[error("is for chip {found:?}, the root is {expected:?}")]
     Chip { expected: String, found: String },
     #[error("invalid name: {0}")]

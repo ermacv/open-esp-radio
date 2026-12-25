@@ -5,6 +5,7 @@ use std::vec::Vec;
 
 use super::*;
 use crate::arena::{Arena, tests::Ln};
+use oer_portable_memory_placement::{OfOneTest, Own};
 
 /// The tests' home: its set, and how often it was told.
 struct Port;
@@ -30,12 +31,12 @@ const _: () = {
     }
 };
 
-// One test holds the place: a brand's place is taken once.
+// One test holds the place: a brand's right comes once.
 #[test]
 fn a_loan_gives_its_own_bytes_and_comes_home_whole_by_its_drop() {
     fn crosses<T: Send + 'static>(_: &T) {}
 
-    let (arena, fresh) = Arena::<Ln, 96>::claim().unwrap();
+    let (arena, fresh) = Arena::<Ln, 96>::claim(Own::right());
     let mut handles: Vec<Handle<Ln>> = fresh.collect();
     for (value, handle) in (1..).zip(&mut handles) {
         arena.bytes_mut(handle).fill(value);

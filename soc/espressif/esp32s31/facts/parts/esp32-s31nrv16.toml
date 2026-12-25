@@ -1,7 +1,6 @@
 # The part layer: the ESP32-S31NRV16, the part of the chip the module
 # (../modules/) carries, with the PSRAM its package holds beside the SoC. It
 # extends the ROM layer; the module extends it.
-schema = 2
 extends = "../rom-rev0.toml"
 
 # The PSRAM is a die in the chip's package, not pinned out: it changes with

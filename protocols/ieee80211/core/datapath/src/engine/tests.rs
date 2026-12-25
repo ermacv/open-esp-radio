@@ -57,6 +57,7 @@ mod search_group;
 mod search_keys;
 mod search_renewal;
 mod search_rx;
+mod search_seals;
 mod search_sleep;
 mod search_window;
 mod sleep;
@@ -708,6 +709,8 @@ pub(super) fn own(mpdu: &[u8]) -> Option<([u8; 6], Own)> {
 
 /// The buffers of the model that the network's frames may take.
 pub(super) const DATA_BUFFERS: usize = MODEL_TX_BUFFERS - OWN_BLOCKS;
+/// The same beside two interfaces, each of which has a buffer of its own.
+pub(super) const DATA_BUFFERS_OF_BOTH: usize = MODEL_TX_BUFFERS - 2 * OWN_BLOCKS;
 
 /// What the engine wrote itself of what went, taken out of what the port published.
 pub(super) fn take_own<L: Queues, const P: usize>(around: &mut Around<'_, L, P>) -> Vec<Vec<u8>> {
@@ -3126,7 +3129,14 @@ fn engine_refusal(
 ) -> Option<&'static str> {
     let most = oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(most);
     let subframes = ChainLength::constant::<1>();
-    super::engine_refusal((staging, staging), window, most, subframes, lent, frames)
+    super::engine_refusal(
+        (staging, staging),
+        window,
+        most,
+        subframes,
+        (lent, OWN_BLOCKS),
+        frames,
+    )
 }
 
 #[test]
@@ -3152,8 +3162,16 @@ fn an_engines_window_is_refused_exactly_at_its_bounds() {
 #[test]
 fn an_engine_has_as_many_rows_as_its_port_has_places() {
     let window = oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(64);
-    let of =
-        |rows| super::engine_refusal((21, rows), 16, window, ChainLength::constant::<1>(), 1, 2);
+    let of = |rows| {
+        super::engine_refusal(
+            (21, rows),
+            16,
+            window,
+            ChainLength::constant::<1>(),
+            (1, 1),
+            2,
+        )
+    };
     let rows =
         "the engine has a row for each of the port's staging places: its STAGING is the port's";
     assert_eq!([20, 21, 22].map(of), [Some(rows), None, Some(rows)]);
@@ -3163,7 +3181,7 @@ fn an_engine_has_as_many_rows_as_its_port_has_places() {
 #[test]
 fn a_port_of_no_subframe_is_refused() {
     let window = oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(64);
-    let of = |subframes| super::engine_refusal((PLACES, PLACES), 16, window, subframes, 1, 2);
+    let of = |subframes| super::engine_refusal((PLACES, PLACES), 16, window, subframes, (1, 1), 2);
     let refused = Some("a port's A-MPDU has one subframe at least");
     assert_eq!(of(ChainLength::ZERO), refused);
     assert_eq!(of(ChainLength::constant::<1>()), None);
@@ -3172,13 +3190,18 @@ fn a_port_of_no_subframe_is_refused() {
 #[test]
 fn an_engines_buffers_out_are_refused_exactly_at_their_bounds() {
     let refused = Some(
-        "the buffers out at once are 1 to one less than the port's FRAMES: one is the engine's",
+        "the buffers out at once are 1 to the port's FRAMES less one an interface, the engine's own",
     );
     let of = |lent, frames| engine_refusal(PLACES, 16, 64, lent, frames);
     assert_eq!(
         [of(0, 8), of(1, 8), of(7, 8), of(8, 8)],
         [refused, None, None, refused]
     );
+    // Of two interfaces.
+    let window = oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(64);
+    let one = ChainLength::constant::<1>();
+    let of = |lent| super::engine_refusal((PLACES, PLACES), 16, window, one, (lent, 2), 8);
+    assert_eq!([of(6), of(7)], [None, refused]);
 }
 
 /// With every client held a turn grants nothing, whatever waits, and owes no round.

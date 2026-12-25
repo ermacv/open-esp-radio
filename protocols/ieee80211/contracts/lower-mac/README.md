@@ -114,12 +114,15 @@ layout that does not fit them.
 `ReceiveOff<'id, I>`. `RuleOff::set` gives the port the interface's own address, its role's rule
 (`I::Receive<K>`: `StationReceive`, `AccessPointReceive`) and what is done with the interface's
 protected frames (`InterfaceProtection`); `RuleSet::change` gives the last two anew, and
-`RuleSet::end` ends all three, the hardware as before the setting. Receiving nothing is the
+`RuleSet::end` ends the address and the rule. The protection ends with them, or, where a key of the
+interface is still installed, as its last key goes: then the hardware is as before the setting. Receiving nothing is the
 right off, no value of a rule.
 
 `InterfaceProtection` is one value for all the interface's associations: open, or CCMP-128 with one
 decision of SPP A-MSDUs. Under it the port gives a protected data frame, and a protected
-individually addressed management frame, verified or not at all. An access point's clients that
+individually addressed management frame, verified or not at all. It changes only while the
+interface has no key and no sealed frame laid, since what a change does to a sealed chain nobody
+has established; the same value again, as a background scan gives it, is no change. An access point's clients that
 cannot share the decision are refused at their association
 (`oer_protocols_ieee80211_wire::security::spp`).
 

@@ -70,6 +70,9 @@ pub trait Harness<'id, L: Layout> {
     /// The hardware passes a received MPDU: it lands on the ring. What of it a round is handed
     /// is the port's to say, by its interfaces' rules.
     fn land(&mut self, bytes: &[u8]);
+    /// Land the MPDU of `bytes`, which says that it is protected, sealed as it was sent: the
+    /// hardware has no key for it.
+    fn land_sealed(&mut self, bytes: &[u8]);
     /// The protected MPDU of `bytes` begins on the air: it runs until
     /// [`Self::end_frame`], when it lands.
     fn begin_frame(&mut self, bytes: &[u8]);
@@ -105,7 +108,7 @@ pub trait Harness<'id, L: Layout> {
     fn settle(&mut self) -> Option<(WmmAccessCategory, Acknowledged)>;
     /// Lend a transmit buffer to a frame's writer, which holds it until
     /// [`Self::written`].
-    fn lend(&mut self);
+    fn lend(&mut self, what: Lent);
     /// The buffer lent comes back unused.
     fn written(&mut self);
     /// The chains the hardware queue of `category` carries now.
@@ -2363,22 +2366,36 @@ pub fn a_dropped_unit_keeps_its_place_until_the_stop<'id, H, const G: usize, con
 
 /// **A buffer being written keeps the memory out**: a transmit buffer lent in a run is
 /// its writer's past the radio's stop, which waits for none; the memory is home once it
-/// came back.
+/// came back. So of a buffer lent for a queue, and of a block, which counts among no rooms.
 pub fn a_buffer_being_written_keeps_the_memory_out<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let (running, _live) = run(harness, &mut rights);
-    harness.lend();
-    stop(harness, &mut rights, running);
-    assert!(
-        harness.port().poll_units_home(&mut cx()).is_pending(),
-        "a buffer lent keeps the memory out"
-    );
-    harness.written();
+    for (what, out) in [
+        (Lent::Room, "a buffer lent keeps the memory out"),
+        (Lent::Block, "a block lent keeps the memory out"),
+    ] {
+        let (running, _live) = run(harness, &mut rights);
+        harness.lend(what);
+        stop(harness, &mut rights, running);
+        assert!(
+            harness.port().poll_units_home(&mut cx()).is_pending(),
+            "{out}"
+        );
+        harness.written();
+    }
     retire_whole(harness, rights);
+}
+
+/// A transmit buffer that a harness lends.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Lent {
+    /// For a queue's next frame.
+    Room,
+    /// For no queue ([`TxPort::lend_block`](oer_protocols_ieee80211_contracts_lower_mac::TxPort::lend_block)).
+    Block,
 }
 
 /// What the port says of the key the ring's one unit was verified under.
@@ -2395,6 +2412,44 @@ where
         RxEvidence::HardwareObserved(status) | RxEvidence::ProtocolValidated(status) => status,
         RxEvidence::Unavailable => panic!("a protected unit without evidence of its key"),
     }
+}
+
+/// **What the port did not open it calls verified by no key**: a protected frame of a peer whose key
+/// is not there, a management frame as data, while another's key is. An engine takes such a word for
+/// the peer's own, and a forged Deauthentication would end its link.
+pub fn a_sealed_frame_is_not_said_to_be_verified<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let (running, _live) = run(harness, &mut rights);
+    let mut data = listen(harness, &mut rights);
+    let [pairwise] = data.pairwise;
+    let mut key = KeyPlace::new(pairwise, None);
+    let sealed = protected_mpdu(OWN, CcmpKeyId::PAIRWISE);
+    let mut deauthentication = sealed.clone();
+    deauthentication[..2].copy_from_slice(&[0xc0, 0x40]);
+    let another = IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 0x77]));
+    for keyed in [false, true] {
+        if keyed {
+            let another = another.expect("one station's address");
+            install_key(harness.port(), &mut key, another, 1);
+        }
+        for frame in [&sealed, &deauthentication] {
+            harness.land_sealed(frame);
+            let mut round = Round::open(harness.port(), NOW);
+            let unit = round.staged().expect("the ring held a unit");
+            let crypto = round.unit(&unit).meta.common().crypto;
+            round.release(unit);
+            let _ = round.close();
+            assert_eq!(crypto, RxEvidence::Unavailable, "nobody opened it");
+        }
+    }
+    remove_key(harness.port(), &mut key);
+    data.pairwise = [home_slot(key)];
+    stop(harness, &mut rights, running);
+    data.rest(&mut rights);
 }
 
 /// **A unit says whether its key is still there**: a frame that began before its

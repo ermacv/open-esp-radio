@@ -546,7 +546,6 @@
   ]
  },
  "analysis": {
-  "state": "analyzed",
   "gates": [
    {
     "elf": "runtime",

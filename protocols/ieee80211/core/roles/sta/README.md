@@ -380,7 +380,8 @@ exchange that has not begun.
 Association starts its deadline when entered, before its first
 transmission; its overdue retry time does not cause repeated polling. Every
 four-way handshake step retains the same response deadline while waiting for
-its frame, a key or its installation. Expiry leaves once. An encoding failure leaves
+its frame, a key or its installation. The first Message 1 sets the one for Message 3,
+and none that comes again moves it. Expiry leaves once. An encoding failure leaves
 once, and a missing connection is reported as a changed link.
 
 The composition gives the station its permits as it is built (`StationResources::permits`): a ticket
@@ -447,8 +448,9 @@ changes its own key at Message 4 (IEEE Std
 802.11-2020, 12.7.6.4, e) to g), and 12.7.6.5). The group key comes with it, and one
 the station has already is not installed again.
 
-- A Message 1 is taken under the pairwise key alone: it has no MIC, and one that
-  came open may be anybody's.
+- A Message 1 is taken under the pairwise key alone, in a frame to the station's own
+  address: it has no MIC, and one that came open may be anybody's, one under the
+  group's key any client's.
 - A Message 4 that was not delivered leaves the old key, which the access point
   probably still has: its Message 3 comes again, under a larger counter, and is
   answered. Six seconds after the first
@@ -548,8 +550,10 @@ frame's end.
 
 **What the engine does with a group key is the engine's.** The station says what the access point
 told it (`GroupWord`), and remembers of each key ID what it said last (`machine/group_keys.rs`): the
-same material again is not said, since a key installed again would receive again what it received
-before, but for a packet number above the one it was told with (`GroupWord::Raise`). An access point
+same material again, under whatever ID, is not said, since a key installed again would receive again
+what it received before, but for a packet number above the one it was told with
+(`GroupWord::Raise`; IEEE Std 802.11-2024, 6.5.14.1.4). A Key RSC that is no packet number says
+nothing of such a key, and is refused with a new one. An access point
 that goes back to an earlier key of the same ID has it installed anew from the RSC it then says; its
 message is authenticated and its replay counter is new, so nobody else can ask for that. Which key
 leaves for another, and when the older ones go, is told in

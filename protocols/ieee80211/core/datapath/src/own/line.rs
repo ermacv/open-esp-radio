@@ -92,6 +92,11 @@ pub(crate) struct Lying {
 }
 
 impl Lying {
+    /// Whether it waits for the air.
+    pub(crate) const fn waits(&self) -> bool {
+        matches!(self.is, Is::Waiting | Is::Missed)
+    }
+
     /// Whether the frame of `line`, the other one, waits before it in one list.
     fn behind(&self, line: &Line) -> bool {
         line.lies().is_some_and(|other| {
@@ -103,8 +108,11 @@ impl Lying {
 /// What the frame does.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Is {
-    /// It waits for the air.
+    /// It waits for the air, and its turn is before the data's of its category.
     Waiting,
+    /// It missed, and waits for the air behind one chain of that data, if there is any: a peer that
+    /// answers nothing keeps the others waiting for one attempt and not for a whole plan.
+    Missed,
     /// It is not to go any more, and leaves the port as it comes to the head of its list.
     Over,
     /// It is on the air: its chain's end says what becomes of it.
@@ -155,7 +163,7 @@ impl Line {
     /// Where the frame waits; none that is over or on the air.
     pub(crate) fn waits(&self) -> Option<Lane> {
         self.lies()
-            .filter(|lying| lying.is == Is::Waiting)
+            .filter(|lying| lying.waits())
             .map(|lying| lying.lane)
     }
 
@@ -172,7 +180,7 @@ impl Line {
         match came {
             Came::Went(id) if id == lying.id => lying.is = Is::Out,
             Came::Stays(id, attempts) if id == lying.id => {
-                lying.is = Is::Waiting;
+                lying.is = Is::Missed;
                 lying.attempts = attempts;
             }
             Came::Left(id, fate) if id == lying.id => {
@@ -197,10 +205,28 @@ impl Line {
         }
     }
 
+    /// Whether the frame at the head of the own list of `category` is the line's, and missed;
+    /// `beside` is the other line.
+    pub(crate) fn missed(&self, category: WmmAccessCategory, beside: &Self) -> bool {
+        self.lies().is_some_and(|lying| {
+            lying.is == Is::Missed && lying.lane == Lane::Own(category) && !lying.behind(beside)
+        })
+    }
+
+    /// A chain of `category`'s data went: the frame that missed there has its turn.
+    pub(crate) fn passed(&mut self, category: WmmAccessCategory) {
+        if let Holds::Lies(lying) = &mut self.0
+            && lying.is == Is::Missed
+            && lying.lane == Lane::Own(category)
+        {
+            lying.is = Is::Waiting;
+        }
+    }
+
     /// When the frame that waits is over.
     pub(crate) fn until(&self) -> Option<Instant> {
         self.lies()
-            .filter(|lying| lying.is == Is::Waiting)
+            .filter(|lying| lying.waits())
             .and_then(|lying| lying.manner.until)
     }
 
@@ -208,7 +234,7 @@ impl Line {
     /// link. One on the air is not: its chain's end says.
     pub(crate) fn look(&mut self, now: Instant, stands: impl FnOnce(LinkSerial) -> bool) {
         if let Holds::Lies(lying) = &mut self.0
-            && lying.is == Is::Waiting
+            && lying.waits()
             && (lying.manner.late(now) || !stands(lying.link))
         {
             lying.is = Is::Over;

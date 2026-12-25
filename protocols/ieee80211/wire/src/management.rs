@@ -3,7 +3,7 @@
 use crate::element::ElementId;
 use crate::status::{ReasonCode, StatusCode};
 use oer_portable_values_bounded::{Index, Length};
-use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
+use oer_protocols_ieee802_wire::Eui48;
 
 use crate::sequence::SequenceNumber;
 
@@ -177,11 +177,6 @@ impl ManagementHeader {
             f0, f1, d0, d1, r0, r1, r2, r3, r4, r5, t0, t1, t2, t3, t4, t5, b0, b1, b2, b3, b4, b5,
             s0, s1,
         ]
-    }
-
-    /// Whether Address 1 is a group address.
-    pub const fn group_receiver(&self) -> bool {
-        matches!(self.receiver.kind(), Eui48Kind::Group(_))
     }
 }
 

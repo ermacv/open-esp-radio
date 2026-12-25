@@ -17,7 +17,8 @@
 //! and the producer would never go on. So a consumer that may interrupt the one that
 //! tells it stores no waker: a level's task is told by a pend of its line.
 
-mod cell;
+#[doc(hidden)]
+pub mod cell;
 
 use core::fmt;
 use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};
@@ -59,17 +60,7 @@ unsafe impl Sync for AtomicWaker {}
 
 impl AtomicWaker {
     /// The empty cell.
-    #[cfg(not(feature = "loom"))]
     pub const fn new() -> Self {
-        Self {
-            state: AtomicUsize::new(WAITING),
-            waker: UnsafeCell::new(None),
-        }
-    }
-
-    /// The empty cell. The model's atomics have no constant constructor.
-    #[cfg(feature = "loom")]
-    pub fn new() -> Self {
         Self {
             state: AtomicUsize::new(WAITING),
             waker: UnsafeCell::new(None),

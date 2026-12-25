@@ -11,7 +11,7 @@ description = "Memory the hardware reads or writes: its typed addresses, the vol
 # A host model's placement and references, for tests: enabled only by a
 # dev-dependency or a dependent's own test-support (tools/test/layers, "Test
 # support").
-test-support = []
+test-support = ["oer-portable-memory-placement/test-support"]
 # Runs the model checks of the handles at rest:
 # `cargo test -p oer-portable-memory-dma --features loom --release at_rest`.
 loom = ["dep:loom"]
@@ -23,6 +23,7 @@ bytemuck = { version = "1.25.2", default-features = false, features = ["const_ze
 loom = { version = "0.7", optional = true }
 
 [dev-dependencies]
+oer-portable-memory-placement = { path = "../placement", features = ["test-support"] }
 oer-tools-test-ui-cases = { path = "../../../tools/test/ui-cases" }
 
 [lints]

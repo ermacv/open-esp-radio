@@ -3,7 +3,6 @@
 # ROM layer (rom-<revision>.toml), part, module and board (parts/,
 # modules/, boards/) extend it. Paths follow the id by
 # convention, such as registers/<id>.
-schema = 2
 id = "esp32s31"
 extends = "../../family/facts/layers/family.toml"
 espflash-chip = "esp32s31"
@@ -40,8 +39,10 @@ rust-target = "riscv32imafc-unknown-none-elf"
 # through a written `jvt`, and Zifencei `fence.i` each ran as the
 # specification says.
 isa = "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt"
-# The same sources as `isa`.
-vendor-extensions = ["xesploop", "xespv"]
+# The same sources as `isa`. `xespv` is hart 1's alone, so it is no extension of the
+# chip's harts. SOURCE: ESP32-S31 Series Datasheet, pre-release v0.6, the feature list and
+# table 5-9.
+vendor-extensions = ["xesploop"]
 revisions = ["rev0"]
 
 # Current startup policy: keep the XTAL frequency used after the bootloader.
@@ -261,6 +262,18 @@ name = "console_usb"
 line = 42
 context = "app_wake"
 hart = 0
+
+[[interrupt-layout.entries]]
+name = "wake1"
+line = 40
+context = "app_wake"
+hart = 1
+
+[[interrupt-layout.entries]]
+name = "alarm1"
+line = 41
+context = "app_wake"
+hart = 1
 
 # Why the core last reset, which the host reads through JTAG after a power
 # cycle: the board lost power only if it reads a power-on reset. The field

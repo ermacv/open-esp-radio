@@ -1,5 +1,4 @@
 # Reviewed register evidence: the cache's buses and the maps of its sync commands.
-schema = 1
 
 [[sources]]
 id = "ESP_IDF_FFF9895C_S31_CACHE_LL_BUSES"
@@ -31,3 +30,8 @@ description = "SOURCE: s31-b and s31-c rev v0.0, by the debugger, 2026-12-24, a 
 id = "HW_S31_DCACHE_ARBITRATION_PSRAM_POLL_20261224"
 kind = "unattested-hil-observation"
 description = "SOURCE: stand s31-b rev0, tasks/739, scenario hart-1, case misses-beside-a-polling-hart, 2026-12-24, commit 561c56b8a, 320 MHz, the voltage monitor's loop on, no radio; the set-up of HW_S31_DCACHE_ARBITRATION_20261224, the polled word at 0x50046ad0. L1_DCACHE_ARBITRATION 2: the longest of 65536 reads 162 cycles, 506 ns, in each of 16 runs. 0: 160 cycles, one run 595. No read kept waiting and no fault, on a second board. evidence/739/branch-hart-1-1.log. The runs of the same day's afternoon and evening on main polled a word that the link had put into the SRAM (0x2f005010) and say nothing of the cache."
+
+[[sources]]
+id = "HW_S31_WALK_BESIDE_A_WALK_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c rev0, probe esp32s31-hart-1, scenario hart-1, case a-walk-beside-a-walk, 2026-12-25, both harts at 320 MHz, the image's arbitration of the data cache. A hart loads one word of each of 2 048 lines of the PSRAM in turn, 128 KiB, 65 536 loads a run, each awaited by a fence and timed. Alone hart 0 takes 157.4 cycles a load, the longest 158; while hart 1 walks 128 KiB of its own, hart 0 takes 189.4 and hart 1 188.2, the longest 317 and 321. Sixteen runs of each kind, in turn, alike to a hundredth of a cycle. So beside a hart that misses with every load the other's misses cost a fifth more, and one waits for one of the other's at the most. One board. evidence/733-3c."

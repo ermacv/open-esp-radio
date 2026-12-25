@@ -34,7 +34,7 @@ them straight to a framing layer without allocating a full record buffer.
 
 `record::decode(bytes)` decodes exactly one record, borrowing its text from
 those bytes. It reports `Truncated`, `UnknownRecord` or `Payload` for an
-incomplete record, unknown tag/kind, invalid fields/UTF-8 or trailing bytes.
+incomplete record, unknown tag or topic, invalid fields/UTF-8 or trailing bytes.
 The containing transport owns integrity and message order. The encoder's
 previous-panic fields must fit the retained limits of 48 file bytes and 64
 message bytes. Invalid caller input returns `EncodeError::Input` with the
@@ -44,7 +44,7 @@ sequence. Encoding calls no formatter.
 
 | Raw record field | Bytes |
 | --- | ---: |
-| Tag: previous panic = 1, event = 2 | 1 |
+| Tag: previous panic = 1, note = 3 | 1 |
 | Payload | variable |
 
 All multibyte fields are little endian. Panic payload: hart u8, flags u8
@@ -54,9 +54,6 @@ message bytes. The file is the retained suffix (up to 48 UTF-8 bytes); the
 static message is the retained prefix (up to 64 bytes). `None` distinguishes
 a formatted message that was not kept from an empty static message. Platform
 accessors preserve their existing handling of UTF-8 boundaries.
-
-Event payload: `oer_portable_records_contracts_observer::Kind` u16 and two u32 words. Platform event 2,
-channel 0, is `BootSmokePassed` with words `[0, 0]`; no image sends an event. No retained trace ring is required.
 
 HIL's `oer-protocols-hil-agent` console puts the **same `record::encode` bytes** into its
 own envelope and framing, and the host uses `record::decode` on that payload.
@@ -127,14 +124,15 @@ console line reader. The byte layout and emitted lines are unchanged.
 | CRC-16/CCITT-FALSE of sequence and raw record | 2 |
 
 There is no truncated-text fallback. A failed write consumes its sequence;
-a subsequent frame restores the line boundary and exposes the loss. The
-final verdict is an event too, so a missing entire panic record creates a
-sequence gap before that verdict. A partial final record cannot pass.
+a subsequent frame restores the line boundary and exposes the loss. An
+application's verdict is a line's note in the same sequence, so a missing
+entire panic record creates a gap before that verdict. A partial final record
+cannot pass.
 
 `console::decode` (also exported as root `decode`) uses caller-owned scratch
 space, checks version, hex and CRC, then delegates the raw record to
 `record::decode`. Its existing error categories remain unchanged. The host
-owns event interpretation, sequence checking and text rendering. The images'
+owns sequence checking and text rendering. The images'
 host is [`cargo fw`](../../../tools/fw/README.md).
 
 ```console

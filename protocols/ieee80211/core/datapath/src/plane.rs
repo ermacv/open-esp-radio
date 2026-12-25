@@ -142,7 +142,8 @@ enum BlockAckReq {
     /// BlockAckReq when it discards an MPDU of the agreement's window).
     Owed,
     /// One went to the head, and its recipient answered nothing: it is owed again once the
-    /// recipient answers a frame, and nobody is asked meanwhile who may be gone.
+    /// recipient answers a frame or one of its own is taken, and nobody is asked meanwhile who may
+    /// be gone.
     Unanswered,
 }
 
@@ -757,18 +758,34 @@ impl<X> Linked<X> {
     }
 
     /// The peer answered: a BlockAckReq that it had not is owed again.
-    fn answers(&mut self) {
-        for window in self.link.windows.iter_mut().flatten() {
-            if window.request == BlockAckReq::Unanswered {
-                window.request = BlockAckReq::Owed;
-            }
-        }
+    pub(crate) fn answers(&mut self) {
+        let _: AsksAgain = is_here(&mut self.link.windows);
     }
 
     /// Its generation, which the records of its frames carry.
     pub(crate) const fn serial(&self) -> LinkSerial {
         self.generation
     }
+}
+
+/// Whether a BlockAckReq is owed that was not before.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum AsksAgain {
+    Yes,
+    No,
+}
+
+/// The peer of `windows` is here, as an answer or a frame of its says: a BlockAckReq that it had
+/// not answered is owed again.
+pub(crate) fn is_here(windows: &mut [Option<TxWindow>; 8]) -> AsksAgain {
+    let mut asks = AsksAgain::No;
+    for window in windows.iter_mut().flatten() {
+        if window.request == BlockAckReq::Unanswered {
+            window.request = BlockAckReq::Owed;
+            asks = AsksAgain::Yes;
+        }
+    }
+    asks
 }
 
 /// The head of the window of `tid` of `linked`, when it has an agreement.
@@ -1011,6 +1028,17 @@ pub enum Publishing {
     Nothing,
 }
 
+impl Publishing {
+    /// What the two did together.
+    pub(crate) const fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Nothing, did) | (did, Self::Nothing) => did,
+            (Self::Dropped, Self::Dropped) => Self::Dropped,
+            (Self::Went, _) | (_, Self::Went) => Self::Went,
+        }
+    }
+}
+
 /// An interface's data plane: plain data of its BSS and of its `COUNT`
 /// peers, of role `I` on a port whose capabilities are `K`; `X`
 /// is what its holder keeps of a linked peer. The one table of the peers, by the
@@ -1223,10 +1251,19 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         }
     }
 
-    /// `peer` has `link`, its holder keeping `kept` of it: every frame laid for it before is of an ended link. Its caller links a peer
-    /// that is free, and ends the link ([`Self::stop`]) before it frees it.
+    /// `peer` has `link`, its holder keeping `kept` of it: every frame laid for it before is of an
+    /// ended link. Its caller links a peer that is free, and ends the link ([`Self::stop`]) before it frees it.
     pub fn link(&mut self, peer: PeerOf<I, COUNT>, link: NewLink, kept: X) {
-        self.generation = self.generation.next();
+        // The numbers wrap. One that a linked peer has, linked for so long, is passed over, and so
+        // is the one before any, which names no link: of the numbers behind this one no more are
+        // passed than there are peers and that one.
+        let mut next = self.generation.next();
+        for _ in 0..=COUNT {
+            if next == LinkSerial::BEFORE_ANY || self.of_serial(next).is_some() {
+                next = next.next();
+            }
+        }
+        self.generation = next;
         *peer.index().slot(&mut self.peers) =
             Linkage::Linked(Linked::new(link, self.generation, kept));
     }
@@ -1300,7 +1337,8 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// on under the one whose `numbers` these are: each takes the next of them,
     /// in the order it goes, its record says so, and it keeps its Sequence Number, its Retry
     /// bit and
-    /// its attempts. An open link's have no packet number and stay as they are.
+    /// its attempts. A frame whose number is nobody's stays as it is: an open link's, whose
+    /// controller may hold a key all the same, and an open frame of the controller's.
     /// Its caller waited for every chain written under the key to end, so no
     /// aggregate has frames of both. A frame that has no buffer to be written in is
     /// lost, and the TID's window moves past it.
@@ -1334,12 +1372,15 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
                 queue.id(),
                 port,
                 events,
-                |header, record, mpdu| match numbers.draw(CcmpKeyId::PAIRWISE) {
-                    Ok(drawn) => {
-                        header.renumber(mpdu, drawn.ccmp);
-                        record.number = PacketNumberOf::Key(drawn.under);
-                    }
-                    Err(_) => spent = Err(NotRenumbered),
+                |header, record, mpdu| match record.number {
+                    PacketNumberOf::Nobody => {}
+                    PacketNumberOf::Key(_) => match numbers.draw(CcmpKeyId::PAIRWISE) {
+                        Ok(drawn) => {
+                            header.renumber(mpdu, drawn.ccmp);
+                            record.number = PacketNumberOf::Key(drawn.under);
+                        }
+                        Err(_) => spent = Err(NotRenumbered),
+                    },
                 },
             );
         spent

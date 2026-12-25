@@ -11,6 +11,7 @@ description = "The ESP32-S31 side of an image's platform over the Espressif stag
 [features]
 
 [dependencies]
+oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-portable-records-diagnostics = { path = "../../../../portable/records/diagnostics" }
 oer-soc-espressif-esp32s31-drivers-aes = { path = "../drivers/aes" }
@@ -32,7 +33,6 @@ oer-soc-espressif-family-drivers-usb-serial-jtag.workspace = true
 oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table" }
 oer-soc-espressif-family-contracts-platform = { path = "../../family/contracts/platform" }
 oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
-oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
 oer-soc-espressif-family-drivers-system-timer = { path = "../../family/drivers/system-timer" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }

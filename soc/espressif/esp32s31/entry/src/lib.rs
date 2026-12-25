@@ -19,6 +19,8 @@ use oer_soc_espressif_esp32s31_hal::peripherals::{
 pub mod console;
 #[cfg(feature = "network")]
 mod cycles;
+#[cfg(feature = "second-hart")]
+pub mod second_hart;
 #[cfg(feature = "network")]
 pub use cycles::Cycles;
 

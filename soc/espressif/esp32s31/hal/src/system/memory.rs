@@ -43,7 +43,7 @@ pub const fn lies_in_the_dma_window<
 /// Zero-initialised statics in the chip's DMA window: each a
 /// [`DmaStatic`](oer_portable_memory_dma::placed::DmaStatic) in the
 /// `.dma.bss.<block>` section of the block it names, a name it takes from the
-/// layout's `section!`.
+/// layout's `section!`. It names the right of its program that opens it.
 ///
 /// The section lies in the window by the facts: the links' render gives a DMA
 /// output only a region with the DMA property and refuses it elsewhere. The
@@ -54,7 +54,7 @@ pub const fn lies_in_the_dma_window<
 /// ```ignore
 /// oer_soc_espressif_esp32s31_hal::dma_static! {
 ///     /// The receive ring's descriptors.
-///     static RX_TABLE: RxDescriptors<32> = zeroed in block "wifi_rx";
+///     static RX_TABLE: RxDescriptors<32> = zeroed in block "wifi_rx", for OfRxTable;
 /// }
 /// ```
 ///
@@ -72,7 +72,7 @@ pub const fn lies_in_the_dma_window<
 ///     type Window = Elsewhere;
 /// }
 /// oer_soc_espressif_esp32s31_hal::dma_static! {
-///     static MINE: Mine = zeroed in block "mine";
+///     static MINE: Mine = zeroed in block "mine", for oer_portable_memory_placement::Program;
 /// }
 /// ```
 #[macro_export]
@@ -80,14 +80,14 @@ macro_rules! dma_static {
     () => {};
     (
         $(#[$meta:meta])*
-        $vis:vis static $name:ident: $ty:ty = zeroed in block $block:literal;
+        $vis:vis static $name:ident: $ty:ty = zeroed in block $block:literal, for $right:ty;
         $($rest:tt)*
     ) => {
         $(#[$meta])*
         // The section is sound: the caller names its tail alone, and the
         // static's one initializer is zero bytes, as the boot leaves them.
         #[unsafe(link_section = $crate::section!(".dma.bss", $block))]
-        $vis static $name: $crate::system::memory::__dma::DmaStatic<$ty> = {
+        $vis static $name: $crate::system::memory::__dma::DmaStatic<$right, $ty> = {
             $crate::system::memory::lies_in_the_dma_window::<$ty>();
             // SAFETY: the static is in a `.dma.bss.<block>` section, which the
             // runtime's script gathers into a DMA output; the render gives that

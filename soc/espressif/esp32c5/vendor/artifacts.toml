@@ -8,7 +8,6 @@
 # than the ESP32-S31's: the peers' firmware is built from it. Historical
 # hashes in reviewed register evidence record the artifact a fact was
 # observed in; they are not pins.
-schema = 1
 
 [[source]]
 id = "esp-phy-lib"

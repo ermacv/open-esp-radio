@@ -2,7 +2,6 @@
 # and the register model cite, as reviewed. Maintained by
 # `cargo vendor-check provenance`; checked by `cargo vendor-check
 # check provenance`.
-schema = 1
 
 [[function]]
 artifact = "libble_app"
@@ -2641,6 +2640,18 @@ code = "588b0fa6d67f6d2ac5d136828d23d73843ba97225548409e98b532bcb4e62338"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_ht.o"
+symbol = "ampdu_alloc_extra_softap_rx_ba_index"
+code = "de8abafa0d5dc20f2df621eae8b168b02c657b9865dae4c61fca06266769cecd"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ht.o"
+symbol = "ampdu_alloc_rx_ba_index"
+code = "fba188ec8fc76cc7f3a9adf65e54b24279b729f1930789cbf2ee5f20c01d0d7c"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ht.o"
 symbol = "ampdu_dispatch_upto"
 code = "8c1b707db23e792bae3b62d7a760cb5e29c9cf911e4a11025ade0eceb847690e"
 
@@ -3007,6 +3018,18 @@ code = "ab33f172090cdd04e175a91262362dd7ad8b21b48c180626c18edd13897a94fd"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_supplicant.o"
+symbol = "esp_wifi_get_sta_hw_key_idx_internal"
+code = "97e5245ddc030479759c4becc2669aa4f0cd77d35dfaee636e919a1e0a8487e8"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_supplicant.o"
+symbol = "esp_wifi_set_ap_key_internal"
+code = "d6c7b698948b22ff8a189eabb5d4c87a6be29bbc4338eeffeb23a7a544d4ecae"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_supplicant.o"
 symbol = "esp_wifi_set_key_internal"
 code = "11a6682efdecd794e33d30ec4e904b993942aa09c6c75f69152cce7ade20cb59"
 
@@ -3069,6 +3092,12 @@ artifact = "libnet80211"
 member = "wl_cnx.o"
 symbol = "cnx_connect_to_bss"
 code = "efdcf1525e01b09dd67150928321944d155e9c0fd2d50c866f06ca9a8dc51b0e"
+
+[[function]]
+artifact = "libnet80211"
+member = "wl_cnx.o"
+symbol = "cnx_node_alloc"
+code = "60c55762b96fe59e86103eb75073c48516871d345700040c6f708b25804edae6"
 
 [[function]]
 artifact = "libnet80211"
@@ -5559,6 +5588,12 @@ artifact = "libpp"
 member = "if_hwctrl.o"
 symbol = "bb_intr_handl"
 code = "df0ba076b84029741b18e8deef69eafb8cd3fe730f175bbebd4cbeba0c94e731"
+
+[[function]]
+artifact = "libpp"
+member = "if_hwctrl.o"
+symbol = "ic_add_extra_softap_rx_ba"
+code = "3368805868867d509a83ad5e1f12f8f650c557acc8babb16a134dcaf6385ba17"
 
 [[function]]
 artifact = "libpp"

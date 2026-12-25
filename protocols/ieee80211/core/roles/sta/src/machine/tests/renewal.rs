@@ -25,7 +25,7 @@ fn keys_of(authenticator_nonce: Nonce) -> Ptk {
     )
 }
 
-fn open_message1(counter: u64, nonce: Nonce) -> Vec<u8> {
+pub(super) fn open_message1(counter: u64, nonce: Nonce) -> Vec<u8> {
     let message = RsnTxFrame::<512>::message1(
         Akm::Psk,
         Eui48::new(LOCAL),
@@ -398,4 +398,28 @@ fn a_deauthentication_ends_a_renewed_connection_only_when_it_was_verified() {
             assert_eq!(world.station.is_connected(), !verified);
         });
     }
+}
+
+/// Who holds the group's key alone, which is each client, begins no renewal by it: a Message 1 to
+/// the group is not of the access point's own under the pairwise key.
+#[test]
+fn a_message1_under_the_group_key_begins_no_renewal() {
+    installed(|mint| {
+        let (mut world, _) = wpa2_connected::<2>(mint);
+        let before = world.frames.len();
+        for group in [[0xff; 6], [0x01, 0x80, 0xc2, 0, 0, 0x03]] {
+            let mut frame = message1(3);
+            frame[4..10].copy_from_slice(&group);
+            assert_eq!(
+                world.deliver(at(50), &frame, verified_meta()),
+                Err(StaRxError::Security(RsnConnectedProcessError::Supplicant(
+                    RsnConnectedSupplicantError::UnsupportedMessage
+                )))
+            );
+            world.run(at(50));
+        }
+        assert_eq!(world.frames.len(), before, "no Message 2");
+        world.receive_verified(at(51), &message1(3));
+        assert_eq!(response_counters(&world, before), [3]);
+    });
 }

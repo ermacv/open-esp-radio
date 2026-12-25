@@ -38,6 +38,8 @@ pub use loan::{Beyond, Held, Home, Loan};
 
 use core::{cell::UnsafeCell, marker::PhantomData};
 
+use oer_portable_memory_placement::{Placed, Right};
+
 use crate::{
     dma_address::{DmaLayout, DmaRef, DmaWindow, DmaWindowAddress},
     placed::DmaStatic,
@@ -51,9 +53,9 @@ pub const MAX_BUFFERS: usize = 128;
 /// The brand of one arena: a type with one place, declared with it by
 /// [`arena!`](crate::arena!). A handle of one brand fits no other arena.
 ///
-/// An arena is made only of a place whose type names the brand
-/// ([`Arena::claim`]), and the place is a constant, one static for every use,
-/// which gives its value once: so a brand has one arena, whoever writes it.
+/// An arena is made only of a place whose type names the brand, for the one
+/// right that the brand names ([`Arena::claim`]): so a brand has one arena,
+/// whoever writes it.
 /// Its geometry is checked against its place where the arena is made.
 pub trait Brand: Sized + 'static {
     /// The window the place lies in.
@@ -66,8 +68,10 @@ pub trait Brand: Sized + 'static {
     const FLOOR: usize;
     /// The brand's place: `COUNT` buffers of `SIZE` bytes.
     type Place: DmaLayout<Window = Self::Window> + 'static;
+    /// The right that opens the place.
+    type Right: Placed;
     /// The static that holds the brand's one place, for its arena to claim.
-    const PLACE: &'static DmaStatic<Self::Place>;
+    const PLACE: &'static DmaStatic<Self::Right, Self::Place>;
 }
 
 /// What is wrong with `B`'s geometry and its place of `BYTES` bytes, if
@@ -176,19 +180,18 @@ impl<B, const BYTES: usize> Arena<B, BYTES>
 where
     B: Brand<Place = ArenaPlace<B, BYTES>>,
 {
-    /// The arena of the brand's own place and its fresh handles, the first
-    /// time; `None` once the place is claimed. The arena is made from no
-    /// other place.
-    pub fn claim() -> Option<(Self, Fresh<B>)> {
+    /// The arena of the brand's own place and its fresh handles, for the brand's right. The
+    /// arena is made from no other place.
+    pub fn claim(right: Right<B::Right>) -> (Self, Fresh<B>) {
         const {
             if let Some(refusal) = geometry_refusal::<B, BYTES>() {
                 panic!("{}", refusal);
             }
         }
         // Shared from the claim on: the hardware writes the place.
-        let (place, at) = B::PLACE.share()?.into_parts();
+        let (place, at) = B::PLACE.share(right).into_parts();
         let place = place.into_ref();
-        Some((Self { place, at }, Fresh::new()))
+        (Self { place, at }, Fresh::new())
     }
 }
 
@@ -566,14 +569,15 @@ impl<B: Brand> Iterator for Fresh<B> {
 }
 
 /// Declares an arena's brand together with its one place, placed by the
-/// macro that names the section, and the one way to take that place.
+/// macro that names the section, the right that opens it, and the one way to
+/// take that place.
 ///
 /// ```ignore
 /// oer_portable_memory_dma::arena! {
 ///     /// The receive buffers.
 ///     pub RxBuffers: window Esp32s31DmaWindow, count 48, size 1664,
 ///         floor 64, placed by oer_soc_espressif_esp32s31_hal::dma_static
-///         in block "wifi_rx";
+///         in block "wifi_rx", for OfRxBuffers;
 /// }
 /// ```
 ///
@@ -586,26 +590,26 @@ macro_rules! arena {
         $(#[$meta:meta])*
         $vis:vis $name:ident: window $window:ty, count $count:literal, size $size:literal,
             floor $floor:literal,
-            placed by $($place:ident)::+ in $section:literal;
+            placed by $($place:ident)::+ in $section:literal, for $right:ty;
     ) => {
         $crate::arena! {
             @at ($section)
             $(#[$meta])*
             $vis $name: window $window, count $count, size $size, floor $floor,
-                placed by $($place)::+;
+                placed by $($place)::+, for $right;
         }
     };
     (
         $(#[$meta:meta])*
         $vis:vis $name:ident: window $window:ty, count $count:literal, size $size:literal,
             floor $floor:literal,
-            placed by $($place:ident)::+ in block $block:literal;
+            placed by $($place:ident)::+ in block $block:literal, for $right:ty;
     ) => {
         $crate::arena! {
             @at (block $block)
             $(#[$meta])*
             $vis $name: window $window, count $count, size $size, floor $floor,
-                placed by $($place)::+;
+                placed by $($place)::+, for $right;
         }
     };
     (
@@ -613,7 +617,7 @@ macro_rules! arena {
         $(#[$meta:meta])*
         $vis:vis $name:ident: window $window:ty, count $count:literal, size $size:literal,
             floor $floor:literal,
-            placed by $($place:ident)::+;
+            placed by $($place:ident)::+, for $right:ty;
     ) => {
         $(#[$meta])*
         $vis enum $name {}
@@ -621,7 +625,7 @@ macro_rules! arena {
         const _: () = {
             $($place)::+! {
                 static PLACE: $crate::arena::ArenaPlace<$name, { $count * $size }> =
-                    zeroed in $($at)+;
+                    zeroed in $($at)+, for $right;
             }
 
             impl $crate::arena::Brand for $name {
@@ -631,7 +635,8 @@ macro_rules! arena {
                 const FLOOR: usize = $floor;
 
                 type Place = $crate::arena::ArenaPlace<$name, { $count * $size }>;
-                const PLACE: &'static $crate::placed::DmaStatic<Self::Place> = &PLACE;
+                type Right = $right;
+                const PLACE: &'static $crate::placed::DmaStatic<Self::Right, Self::Place> = &PLACE;
             }
 
             const _: () = if let Some(refusal) =

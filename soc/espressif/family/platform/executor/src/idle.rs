@@ -5,8 +5,8 @@
 //! instrumentation class keeps it (`oer_cpu_load`).
 //!
 //! One writer a hart, its thread mode with interrupts masked around the
-//! wait, and one reader, on the same hart (`Cpu0`, `Cpu1` of the entry):
-//! the reader never runs inside the write, so the words need no sequence.
+//! wait, and one reader, on the same hart: the reader never runs inside the
+//! write, so the words need no sequence.
 
 use core::sync::atomic::{AtomicU32, Ordering};
 

@@ -1,5 +1,4 @@
 # Bounded PAC-only next-boot observations, not a product boot qualification.
-schema = 1
 
 [[sources]]
 id = "HW13_S31_BLE_LP_HP_RESET_20261026"

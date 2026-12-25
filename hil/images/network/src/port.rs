@@ -11,7 +11,7 @@ use oer_portable_memory_hand_over::QueueNotify;
 
 use crate::cable::Plug;
 
-/// The network's end of the cable. `W` tells it, and `P` the console.
+/// The network's end of the cable, as its port. `W` tells it, and `P` the console.
 pub struct HostPort<W: 'static, P: 'static> {
     plug: Plug<W, P>,
     /// What the frame it refused last waits for.
@@ -59,7 +59,7 @@ impl<W: QueueNotify, P: QueueNotify> FramePort for HostPort<W, P> {
         meta: FrameMeta,
         fill: impl FnOnce(&mut Slot<'_>) -> Result<(), E>,
     ) -> Result<(), Unpublished<Refusal, E>> {
-        let Some(frame) = self.plug.out.next() else {
+        let Some(frame) = self.plug.out.vacant() else {
             self.refused = Refused::Room;
             return Err(Unpublished::Port(Refusal::NoRoom));
         };

@@ -1,0 +1,306 @@
+//! The memory of the port and of the engine over it, each place given for a right of the program,
+//! and the types they are of.
+
+use core::mem::MaybeUninit;
+
+use oer_ip_espressif_wifi_mac_block::TxPowerTable;
+use oer_portable_memory_dma::{
+    arena::{Arena, Handle, HandleSet, Home},
+    placed::Placed,
+};
+use oer_portable_memory_hand_over::AffineSpscQueue;
+use oer_portable_memory_placement::{
+    Ground, Next, Occupied, Place, Rights as Places, zeroed::zeroed,
+};
+use oer_portable_records_diagnostics::{Name, name};
+use oer_portable_values_bounded::bits::U8;
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AmpduCapabilities, AmpduLengthTable, Band, ChainLength, FormatWidths, Ieee80211Capabilities,
+    LongestAmpdu, LowerMacCapabilities, MpduOctets, PhyFormat, RateSupport, ReceiveRule, Support,
+    Width,
+};
+use oer_protocols_ieee80211_core_datapath::{
+    engine::{EmptyKeyRoom, Frame, NewKey, RoomOf},
+    queues::TxList,
+};
+use oer_protocols_ieee80211_wire::phy::{HtMcs, SpatialStreams};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
+    HalRing, MacSeen, PortEnds, Receive,
+    link::StopNeeded,
+    server::TaskServer,
+    staged::Staging,
+    transmit::{CATEGORY_QUEUES, TX_QUEUES, TxAir, TxLaid},
+    wifi::{Port, PortTypes, ReceiveSide, RxSide, TxSide},
+};
+use oer_soc_espressif_esp32s31_hal::{
+    layouts::DmaWindow,
+    radio::ieee80211::{
+        dma::{
+            receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
+            transmit::{TxPlace, TxRoom},
+        },
+        registers::{Chip, WifiRxDmaRegisters},
+    },
+    system::{
+        cycles::CycleCounter,
+        owner::{MacInterruptEnable, MacPowerInterruptRegisters},
+    },
+};
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place as LongPlace};
+use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain};
+
+use crate::image::OfPort;
+use crate::role::{Engine, Layout, PEERS};
+
+/// The ring's descriptors, the staging places and a reserve of three: the product's geometry, one
+/// MPDU a buffer.
+pub(crate) const RING: usize = 32;
+pub(crate) const STAGING: usize = 21;
+const COUNT: usize = 56;
+const SIZE: usize = 1_664;
+pub(crate) const RX_BYTES: usize = COUNT * SIZE;
+/// The long places and the octets of each: a unit of two buffers.
+const LONG: usize = 2;
+pub(crate) const LONG_OCTETS: usize = 3_328;
+/// A cell for every buffer beyond the ring's and for each long place.
+const DOWN: usize = COUNT - RING + LONG;
+/// The transmit buffers.
+pub(crate) const BUFFERS: usize = 8;
+pub(crate) const TX_BYTES: usize = 1_544;
+
+oer_portable_memory_dma::arena! {
+    /// The port's receive buffers.
+    pub(crate) PortRx: window DmaWindow, count 56, size 1_664, floor 64,
+        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_rx", for OfRx;
+}
+oer_soc_espressif_esp32s31_hal::dma_static! {
+    static RX_TABLE: RxDescriptors<RING> = zeroed in block "port_probe_rx_table", for OfRxTable;
+}
+oer_soc_espressif_esp32s31_hal::dma_static! {
+    static TX_PLACE: TxPlace<BUFFERS, TX_BYTES> = zeroed in block "port_probe_tx", for OfTx;
+}
+
+/// Where a loan of the port's comes home.
+pub(crate) struct Lent;
+static HOME: HandleSet<PortRx> = HandleSet::new();
+/// The spares.
+static SPARES: HandleSet<PortRx> = HandleSet::new();
+impl Home for Lent {
+    type Brand = PortRx;
+    const SET: &'static HandleSet<PortRx> = &HOME;
+    /// Nothing lends a unit here: a dropped loan is the port's at its next round.
+    fn came() {}
+}
+
+pub(crate) type Ring = RxRing<PortRx, RX_BYTES, RING, WifiRxDmaRegisters>;
+type Served = HalRing<PortRx, RX_BYTES, RING, WifiRxDmaRegisters>;
+/// The ring is served by the port's own task: the simpler of the two servers. What a level of its
+/// own buys is measured by the probe of the data path.
+type Server = TaskServer<Served, LONG_OCTETS>;
+pub(crate) type RxParts = RxSide<'static, Lent, Server, RX_BYTES, LONG_OCTETS, DOWN, LONG, STAGING>;
+type Queue = TxList<PEERS>;
+/// The port's lists: the engine's.
+const QUEUES: usize = Queue::COUNT;
+pub(crate) type TxParts<'p, 'id> = TxSide<'p, 'id, Caps, Queue, Frame, BUFFERS, TX_BYTES, QUEUES>;
+pub(crate) type Air<'id> = TxAir<'id, Caps, Chain<Queue>>;
+type TxBook =
+    Book<Queue, Frame, TxRoom<BUFFERS, TX_BYTES>, TxLaid<TX_BYTES>, BUFFERS, TX_QUEUES, QUEUES>;
+pub(crate) type ProbePort<'e, 'p, 'id> = Port<'e, 'id, Types, TxParts<'p, 'id>, RxParts>;
+
+/// What the port is made over.
+pub(crate) struct Types;
+impl PortTypes for Types {
+    type Caps = Caps;
+    type Layout = Layout;
+    type Counter = CycleCounter;
+    type Mac = Chip;
+    type Bank = MacInterruptEnable;
+    type Power = MacPowerInterruptRegisters;
+}
+
+/// What the probe's rates and rules are checked against: singles at non-HT rates.
+pub(crate) struct Caps;
+impl Ieee80211Capabilities for Caps {
+    const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+        bands: Band::Ghz2_4.set(),
+        formats: FormatWidths {
+            non_ht: Width::Mhz20.set(),
+            ht: Width::Mhz20.set(),
+            he: Width::Mhz20.set(),
+        },
+        rates: RateSupport {
+            dsss_cck: Support::Supported,
+            ofdm: Support::Supported,
+            ht_max_mcs: HtMcs::new(7),
+            he_max_mcs: None,
+            he_dcm: Support::Unsupported,
+            he_ldpc: Support::Unsupported,
+            spatial_streams: SpatialStreams::ONE,
+        },
+        ampdu: AmpduCapabilities {
+            max_subframes: ChainLength::constant::<BUFFERS>(),
+            formats: PhyFormat::Ht.set(),
+            max_length: &AmpduLengthTable::uniform(Some(LongestAmpdu::constant::<65_535>())),
+        },
+        max_mpdu_length: MpduOctets::constant::<TX_BYTES>(),
+        tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
+        individual_no_ack: PhyFormat::NonHt.set(),
+        station_receive_filters: ReceiveRule::BSS_MEMBER,
+        access_point_receive_filters: ReceiveRule::BSS_MEMBER,
+        rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
+        rx_block_ack_max_window: Some(
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
+        ),
+        rx_amsdu_in_ampdu: true,
+        edca_max_aifsn: U8::constant::<15>(),
+        edca_max_cw_exponent: U8::constant::<10>(),
+        edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(
+            u16::MAX,
+        ),
+    };
+}
+
+type OfRing = OfPort;
+static RING_PLACE: Place<OfRing, MaybeUninit<Ring>> = Place::new(MaybeUninit::uninit());
+type OfStaging = Next<OfRing>;
+static STAGES: Place<OfStaging, Staging<Lent, LONG_OCTETS, STAGING>> = Place::new(Staging::new());
+type OfDown = Next<OfStaging>;
+static DOWN_QUEUE: Place<
+    OfDown,
+    AffineSpscQueue<Down<'static, Handle<PortRx>, LONG_OCTETS>, DOWN>,
+> = Place::new(AffineSpscQueue::new());
+type OfLong = Next<OfDown>;
+static LONG_QUEUE: Place<OfLong, AffineSpscQueue<LongPlace<'static, LONG_OCTETS>, LONG>> =
+    Place::new(AffineSpscQueue::new());
+type OfPlaces = Next<OfLong>;
+static LONG_PLACES: Place<OfPlaces, [[u8; LONG_OCTETS]; LONG]> =
+    Place::new([[0; LONG_OCTETS]; LONG]);
+type OfBook = Next<OfPlaces>;
+static BOOK: Place<OfBook, MaybeUninit<TxBook>> = Place::new(MaybeUninit::uninit());
+type OfRest = Next<OfBook>;
+static REST: Place<OfRest, MaybeUninit<Rest>> = Place::new(MaybeUninit::uninit());
+type OfPowers = Next<OfRest>;
+static POWERS: Place<OfPowers, MaybeUninit<TxPowerTable>> = Place::new(MaybeUninit::uninit());
+
+type OfGround = Next<OfPowers>;
+/// Where the engine lies with its tables: its type names an installation, so no static does.
+static GROUND: Place<OfGround, Ground<ENGINE_OCTETS>> = Place::new(zeroed());
+pub(crate) const ENGINE_OCTETS: usize =
+    size_of::<RoomOf<Engine<'static, 'static, 'static, 'static>>>();
+type OfRx = Next<OfKey>;
+type OfRxTable = Next<OfRx>;
+type OfTx = Next<OfRxTable>;
+type OfKey = Next<OfGround>;
+/// The place in which a pairwise key crosses to the engine.
+static KEY: Place<OfKey, MaybeUninit<NewKey>> = Place::new(MaybeUninit::uninit());
+
+/// What a run takes and its halt gives back, in its place until the run takes it.
+pub(crate) struct Rest {
+    pub(crate) ring: RxRingParts<PortRx, RX_BYTES, RING, WifiRxDmaRegisters>,
+    /// The ring's place while it runs.
+    pub(crate) place: &'static mut MaybeUninit<Ring>,
+    pub(crate) at: <RxParts as ReceiveSide>::Resting,
+}
+
+/// What the port is built over, taken at the program's start, so that nothing behind it can miss a place.
+pub(crate) struct Memory {
+    pub(crate) seen: MacSeen,
+    pub(crate) session: StopNeeded,
+    pub(crate) rest: Occupied<'static, Rest>,
+    pub(crate) rx: RxParts,
+    pub(crate) book: &'static mut TxBook,
+    /// The transmit memory, which becomes the installation on the port's task.
+    pub(crate) room: Placed<TxPlace<BUFFERS, TX_BYTES>>,
+    pub(crate) powers: &'static mut MaybeUninit<TxPowerTable>,
+    pub(crate) ground: &'static mut Ground<ENGINE_OCTETS>,
+    pub(crate) key: EmptyKeyRoom,
+}
+
+impl Memory {
+    /// Every place of the port's, with the walker's registers and what the MAC's handler latches.
+    ///
+    /// # Errors
+    /// The arena has fewer buffers than the ring, or the queue fewer cells than long places: by
+    /// its name.
+    pub(crate) fn take(
+        rights: Places<OfPort>,
+        walker: WifiRxDmaRegisters,
+        seen: MacSeen,
+        session: StopNeeded,
+    ) -> Result<Self, Name<32>> {
+        let (ring, rights) = rights.next();
+        let (stages, rights) = rights.next();
+        let (down, rights) = rights.next();
+        let (long, rights) = rights.next();
+        let (places, rights) = rights.next();
+        let (book, rights) = rights.next();
+        let (rest, rights) = rights.next();
+        let (powers, rights) = rights.next();
+        let (ground, rights) = rights.next();
+        let (key, rights) = rights.next();
+        let (rx_buffers, rights) = rights.next();
+        let (rx_table, rights) = rights.next();
+        let (tx, _left) = rights.next();
+        let (arena, mut fresh) = Arena::<PortRx, RX_BYTES>::claim(rx_buffers);
+        let handles = first_of(&mut fresh).ok_or(name!("rx-ring"; 32))?;
+        for spare in fresh {
+            SPARES.put(spare);
+        }
+        let (down_tx, down_rx) = DOWN_QUEUE.take(down).split();
+        let (places_up, places_rx) = LONG_QUEUE.take(long).split();
+        for place in LONG_PLACES.take(places) {
+            if places_up.try_send(place).is_err() {
+                return Err(name!("rx-long"; 32));
+            }
+        }
+        let book = Book::place(BOOK.take(book), CATEGORY_QUEUES);
+        let room = TX_PLACE.take(tx);
+        Ok(Self {
+            seen,
+            session,
+            rest: Occupied::fill(
+                REST.take(rest),
+                Rest {
+                    ring: RxRingParts {
+                        table: RxTable::new(RX_TABLE.share(rx_table)),
+                        walker,
+                        arena,
+                        ring: handles,
+                    },
+                    place: RING_PLACE.take(ring),
+                    at: Ends {
+                        down: down_tx,
+                        spares: &SPARES,
+                        places: places_rx,
+                    },
+                },
+            ),
+            rx: RxSide::new(
+                arena,
+                STAGES.take(stages),
+                Receive::new(
+                    TaskServer::new(),
+                    PortEnds {
+                        down: down_rx,
+                        spares: &SPARES,
+                        places: places_up,
+                    },
+                ),
+            ),
+            book,
+            room,
+            powers: POWERS.take(powers),
+            ground: GROUND.take(ground),
+            key: KEY.take(key),
+        })
+    }
+}
+
+/// The first `N` of `items`, or none when there are fewer.
+fn first_of<T, const N: usize>(items: impl Iterator<Item = T>) -> Option<[T; N]> {
+    let mut first = heapless::Vec::<T, N>::new();
+    for item in items.take(N) {
+        first.push(item).ok()?;
+    }
+    first.into_array().ok()
+}

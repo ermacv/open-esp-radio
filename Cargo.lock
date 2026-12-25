@@ -1294,6 +1294,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-entry",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-runtime",
 ]
 
 [[package]]
@@ -2009,6 +2010,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-images-network-two-harts"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "oer",
+ "oer-hil-agent",
+ "oer-hil-images-network",
+ "oer-hil-services-ethernet",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
+ "oer-portable-records-diagnostics",
+]
+
+[[package]]
 name = "oer-hil-probes-esp32s31-case-c-sender"
 version = "0.1.0"
 dependencies = [
@@ -2076,11 +2091,11 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-values",
+ "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -2115,7 +2130,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-spi1-mem-c-block",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
- "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -2142,7 +2156,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-cache",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-pac",
- "oer-soc-espressif-family-drivers-usb-serial-jtag",
+ "oer-soc-espressif-family-drivers-system-timer",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -2164,7 +2178,6 @@ dependencies = [
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -2187,7 +2200,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-family-contracts-layout",
- "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -2206,6 +2218,7 @@ dependencies = [
  "oer-portable-memory-dma",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
+ "oer-portable-records-contracts-events",
  "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
@@ -2214,6 +2227,9 @@ dependencies = [
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-contracts-security",
+ "oer-protocols-ieee80211-core-datapath",
+ "oer-protocols-ieee80211-core-upper-mac",
+ "oer-protocols-ieee80211-runtime",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-contracts-installation",
  "oer-protocols-radio-regulatory",
@@ -2250,7 +2266,6 @@ dependencies = [
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -2326,7 +2341,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-drivers-system-timer",
- "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -2416,6 +2430,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-scenarios-network-two-harts"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-scenarios-network",
+]
+
+[[package]]
 name = "oer-hil-scenarios-profile-shares"
 version = "0.1.0"
 dependencies = [
@@ -2484,6 +2506,7 @@ dependencies = [
 name = "oer-hil-services-ecc-facts"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",
  "postcard",
@@ -3009,6 +3032,7 @@ dependencies = [
 name = "oer-portable-memory-hand-over"
 version = "0.1.0"
 dependencies = [
+ "loom",
  "oer-portable-memory-waker",
  "oer-portable-values-bounded",
  "static_assertions",
@@ -3051,7 +3075,6 @@ name = "oer-portable-records-diagnostics"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "oer-portable-records-contracts-observer",
  "oer-portable-values-counter",
  "oer-tools-test-ui-cases",
 ]
@@ -4470,7 +4493,6 @@ dependencies = [
  "oer-os-command-line",
  "oer-os-files",
  "oer-os-process",
- "oer-portable-records-contracts-observer",
  "oer-portable-records-diagnostics",
  "serde_json",
 ]

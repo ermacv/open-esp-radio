@@ -1,23 +1,24 @@
 # wifi-port
 
-The host program over the probe [`esp32s31-port`](../../probes/esp32s31-port/README.md): two boards of
-one image, each a station whose BSS is the other. Every case boots both afresh.
+The host program over the probe [`esp32s31-port`](../../probes/esp32s31-port/README.md): three boards
+of one image, `ap` built as an access point, `b` and `c` its stations. Nothing goes on the air but the
+frames: the host names the boards to each other. Every case boots all three afresh.
 
 | Case | What it runs | Passes when |
 |---|---|---|
-| `bring-up` | the pair's start, the port's start, the receive rule | both boards are up |
-| `each-way` | 200 frames each way, open | as below |
-| `sealed` | 200 frames each way under one pairwise key, under a second one twice, and open again | as below, and every whole frame told as opened by a key of ours; right behind the change some may be told as an earlier key's, none in the second pass |
-| `key-change` | 1 200 sealed frames one way while the receiver's key is changed 60 times | every whole frame told as verified; the port asks for no stop; 200 frames behind the changes as below |
-| `second-start` | a sealed run, the stop of both boards, a second start, 200 open frames each way | the stop leaves every buffer and unit home and names no anomaly; both runs as below |
+| `bring-up` | the start of the pair, the port and the engine, and each link | all three are up and linked |
+| `each-way` | 200 frames of each station to the access point and back, open | as below |
+| `sealed` | the same under a pairwise key each, then, each key renewed, twice under the next | as below; right behind the renewal some frames may be told as an earlier key's, none in the second pass |
+| `key-change` | 1 200 frames of `b` while the access point renews its key 60 times, then 200 of `c` and 200 of `b` | every chain by its own interrupt, no mismatched frame, no stop asked; the last two as below |
+| `second-start` | a sealed run, the stop of all three, a second start, the same frames open | the stop leaves every buffer and unit home and names no anomaly; both runs as below |
 
 One way passes when every chain settled behind an end that the MAC's handler had counted
-(`by_interrupt`), at least half of the frames were acknowledged, each acknowledged one reached the
-peer whole, none came with another body or, but right behind a key's
-removal, as an earlier key's, and the port asks for no stop.
+(`by_interrupt`), at least half of the frames were acknowledged, each acknowledged one was given
+whole to the receiver's network as the right peer's, none came with another header or payload, as
+another peer's or, but right behind a renewal, as an earlier key's, and the port asks for no stop.
 
-The measures: `port-octets`, the port in the place where it stays; `<case>/sent` and
-`<case>/received`, the counts of the service; `key-change/received` with the frames told as an
-earlier key's.
+The measures: `port-octets` and `engine-octets`, the port and the engine's room; `<case>/sent-to-…`
+and `<case>/received-from-…`, the counts of the service.
 
-Run it with `cargo hil run wifi-port --board a=<board> --board b=<board>` under a lease.
+Run it with `cargo hil run wifi-port --board ap=<board> --board b=<board> --board c=<board>
+--features ap=access-point` under a lease.

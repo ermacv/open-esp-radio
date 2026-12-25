@@ -1,6 +1,5 @@
 # The bootstrap filter-control word, transcribed from the pinned ESP-IDF
 # register and struct headers. Other APM registers are outside this partial model.
-schema = 3
 
 [type]
 name = "HP_MEM_APM"

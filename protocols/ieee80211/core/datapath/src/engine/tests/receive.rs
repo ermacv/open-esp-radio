@@ -2268,7 +2268,8 @@ fn a_keys_numbers_end_with_it() {
 
 /// What the reorder retains was received under the installed key: it goes
 /// back with the key's removal, before the removal is told, and its
-/// agreement ends. Nothing of it is counted under the next key.
+/// agreement ends. It is counted as lost with its key, for our MAC acknowledged it. No number of it
+/// is counted under the next key.
 #[test]
 fn a_keys_removal_gives_back_what_the_reorder_retains() {
     on_protected(|engine, mut around| {
@@ -2288,6 +2289,8 @@ fn a_keys_removal_gives_back_what_the_reorder_retains() {
             [0, 0],
             "the port had its units back as the removal was told"
         );
+        let refused = refusals(&mut *engine);
+        assert_eq!((refused.earlier_key, refused.no_link), (1, 0));
         assert_eq!(engine.rx_held(), (0, 0));
         assert_eq!(around.port.places_held(), 0);
         assert_eq!(agreement_writes(&around), [(0, true), (0, false)]);
@@ -2300,6 +2303,29 @@ fn a_keys_removal_gives_back_what_the_reorder_retains() {
             .land(&ciphered(&qos_data(101, 3), 2), verified());
         let _ = engine.received(&mut around.turn());
         assert_eq!(tags(&around), [1, 3]);
+    });
+}
+
+/// What the reorder retains as its link ends goes back too, and is counted as of no link.
+#[test]
+fn a_links_end_counts_what_the_reorder_retains() {
+    on_protected(|engine, mut around| {
+        agreed(&mut *engine, &mut around, 100);
+        for (number, tag, packet) in [(101, 2, 200), (103, 3, 201)] {
+            let unit = ciphered(&qos_data(number, tag), packet);
+            around.port.land(&unit, verified());
+        }
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(engine.rx_held(), (0, 2));
+        let mut flowing = station_flowing(&mut *engine);
+        let PeerPlace::Linked(peer) = flowing.access_point() else {
+            panic!("the access point is linked");
+        };
+        let _ = peer.unlink(&mut around.turn());
+        assert_eq!(engine.rx_held(), (0, 0));
+        assert_eq!(around.port.places_held(), 0);
+        let refused = engine.rx_refusals();
+        assert_eq!((refused.earlier_key, refused.no_link), (0, 2));
     });
 }
 
@@ -3664,8 +3690,11 @@ fn a_clients_end_ends_its_own_agreement() {
         assert_eq!(around.port.places_held(), 1, "B's 101 alone");
         assert_eq!(
             ap_flowing(&mut *engine).refusals(),
-            RxRefusals::default(),
-            "A's went back, as nobody's to refuse"
+            RxRefusals {
+                no_link: 1,
+                ..RxRefusals::default()
+            },
+            "A's went back, counted"
         );
         around
             .port

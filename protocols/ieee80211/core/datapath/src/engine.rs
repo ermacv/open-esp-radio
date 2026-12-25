@@ -83,7 +83,7 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint as AccessPointRole, BackoffSource, ChainLength, ControlCommands, FrontLength,
-    GateIs, GateNow, GroupPlace, GroupSlot, Ieee80211Capabilities, InterfaceLayout,
+    GateIs, GateNow, GroupPlace, GroupSlot, HardwareIs, Ieee80211Capabilities, InterfaceLayout,
     InterfaceProtection, InterfaceRights, InterfaceRole, KeyStays, KeyWritten, NoBuffer, NotLaid,
     PLACES, PortRate, RadioLayout, Received, RetryPlan, RingUnits, RuleNow, RuleOff, RulePlace,
     RuleSet, RxMetadata, Station as StationRole, Stopped, TransmitGate, UnitHandle, VifRole,
@@ -357,6 +357,9 @@ enum Retrieval {
     Owed,
     /// The MSDU went, of this TID: it is on the air, or missed and goes again.
     Sent(WmmUserPriority),
+    /// A reply of a receive agreement went for it, which is a frame to buffer as an MSDU is (IEEE
+    /// Std 802.11-2024, 11.2.2): it is on the air, or missed and goes again.
+    Reply,
 }
 
 /// What of a peer's data goes now.
@@ -368,6 +371,8 @@ pub enum Goes {
     Next,
     /// The head of this TID's list again, which answered a poll and missed.
     Again(WmmUserPriority),
+    /// Nothing: a reply that the interface owes the client answers its poll.
+    Reply,
     /// Nothing, of a group that a sleeper holds: one frame is laid ahead for the next DTIM beacon.
     Ahead,
     /// Before any frame of the access point's clients, and of its own category before any frame,
@@ -565,14 +570,14 @@ const fn engine_refusal(
     window: usize,
     max_window: Option<oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow>,
     subframes: ChainLength,
-    lent: usize,
+    (lent, own): (usize, usize),
     frames: usize,
 ) -> Option<&'static str> {
     if subframes.get() == 0 {
         Some("a port's A-MPDU has one subframe at least")
-    } else if lent == 0 || lent.saturating_add(OWN_BLOCKS) > frames {
+    } else if lent == 0 || lent.saturating_add(own) > frames {
         Some(
-            "the buffers out at once are 1 to one less than the port's FRAMES: one is the engine's",
+            "the buffers out at once are 1 to the port's FRAMES less one an interface, the engine's own",
         )
     } else if staging > PLACES {
         Some("a port stages into at most the contract's PLACES")
@@ -784,6 +789,15 @@ pub type EngineOfBoth<
     STAGING,
 >;
 
+/// Which of the frames that the engine or a controller wrote go in a pass.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OwnTurn {
+    /// Those that did not miss since data of their category had its turn.
+    First,
+    /// The others too: the data of their category had it.
+    Missed,
+}
+
 /// What a pass of grants did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Granting {
@@ -886,7 +900,7 @@ impl<
             WINDOW,
             P::Caps::CAPS.rx_block_ack_max_window,
             P::Caps::CAPS.ampdu.max_subframes,
-            LENT,
+            (LENT, OWN_BLOCKS),
             FRAMES,
         ) {
             panic!("{}", refusal);
@@ -934,7 +948,7 @@ impl<
             WINDOW,
             P::Caps::CAPS.rx_block_ack_max_window,
             P::Caps::CAPS.ampdu.max_subframes,
-            LENT,
+            (LENT, OWN_BLOCKS),
             FRAMES,
         ) {
             panic!("{}", refusal);
@@ -1201,7 +1215,7 @@ where
         let mut going = QueueSet::EMPTY;
         for peer in Peer::every() {
             match self.parts.goes(peer) {
-                Goes::Nothing | Goes::Ahead => {}
+                Goes::Nothing | Goes::Ahead | Goes::Reply => {}
                 Goes::All | Goes::First => going.insert_all(peer),
                 Goes::Next => {
                     if let Some(queue) = self.next_of(port, peer) {
@@ -1247,7 +1261,7 @@ where
     fn end_polls(&mut self, port: &P) {
         for peer in Peer::every() {
             let answered = match self.parts.goes(peer) {
-                Goes::Nothing | Goes::All | Goes::Ahead | Goes::First => continue,
+                Goes::Nothing | Goes::All | Goes::Ahead | Goes::First | Goes::Reply => continue,
                 Goes::Next => self.next_of(port, peer).is_none(),
                 Goes::Again(tid) => port.queue(QueueId::new(peer, tid).list()).laid.get() == 0,
             };
@@ -1510,7 +1524,7 @@ where
         let bars = |other: QueueId<PEERS>| {
             let past = || {
                 self.queues.had_less(queue, other)
-                    && port.buffers_free().get() > LENT.saturating_add(OWN_BLOCKS)
+                    && port.buffers_free().get() > LENT.saturating_add(S::OWN_BLOCKS)
             };
             // Behind a DTIM beacon the group's frame goes first whatever is laid beside it, so
             // what is laid meanwhile is ready for the moment that the group has none here.
@@ -1616,8 +1630,12 @@ where
             draws: &mut *turn.draws,
         };
         let events = &mut *turn.events;
-        // What the engine wrote itself goes first of its category.
-        let own = parts.publish_own(turn.port, &gate, &mut starting);
+        // What the engine wrote itself goes first of its category, but behind a chain of the
+        // category's data once it missed: whoever does not answer it takes every other turn of the
+        // air at most.
+        let more = |port: &P, peer: Peer<PEERS>| more_than(queues, port, peer, 0);
+        let own = parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::First, &more);
+        let free = WmmAccessCategory::ALL.map(|category| turn.port.air(category));
         let data = publish_chosen(
             turn.port,
             |queue| going.has(queue),
@@ -1626,20 +1644,23 @@ where
                 let form = match parts.goes(queue.peer()) {
                     Goes::Nothing if given == Some(queue) => Form::Given,
                     // The poll ended in this pass, with the frame given up.
-                    Goes::Nothing | Goes::Ahead => return Attempt::Waits,
+                    Goes::Nothing | Goes::Ahead | Goes::Reply => return Attempt::Waits,
                     Goes::All => Form::Fits,
                     Goes::Next | Goes::Again(_) | Goes::First => {
-                        Form::Alone(more_than(queues, port, queue.peer(), 1))
+                        let replies = parts.reply_waits(queue.peer());
+                        Form::Alone(either(replies, more_than(queues, port, queue.peer(), 1)))
                     }
                 };
                 parts.attempt(port, &gate, queue, form, &mut starting, events)
             },
         );
-        match (own, data) {
-            (Publishing::Nothing, did) | (did, Publishing::Nothing) => did,
-            (Publishing::Dropped, Publishing::Dropped) => Publishing::Dropped,
-            (Publishing::Went, _) | (_, Publishing::Went) => Publishing::Went,
+        for (category, before) in WmmAccessCategory::ALL.into_iter().zip(free) {
+            if before == HardwareIs::Free && turn.port.air(category) != HardwareIs::Free {
+                parts.data_went(category);
+            }
         }
+        let missed = parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::Missed, &more);
+        own.and(data).and(missed)
     }
 
     /// Settle every chain the port ended.
@@ -1777,15 +1798,17 @@ where
     }
 
     /// End `peer`'s receive agreements: what they retain goes back
-    /// undelivered. Its caller opens a receive round after it.
+    /// undelivered, counted for `reason`. Its caller opens a receive round after it.
     fn end_agreements<N, R, E, C, D>(
         &mut self,
         peer: PeerOf<I, COUNT>,
+        reason: RxRefusal,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
         let Engine { receive, parts, .. } = &mut *self.0;
         let part = parts.part_mut();
-        receive.end_agreements(turn.port, &mut part.agreements, peer, turn.now);
+        let whose = (peer, reason);
+        receive.end_agreements(turn.port, &mut part.agreements, whose, turn.now);
     }
 
     /// `peer`'s key is about to be replaced: its receive agreements retain
@@ -2215,7 +2238,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self { mut engine, peer } = self;
-        engine.end_agreements(peer, turn);
+        engine.end_agreements(peer, RxRefusal::NoLink, turn);
         engine.unlink(peer, turn);
         engine.end_keys(peer, turn);
         engine.changed(turn)
@@ -2284,11 +2307,14 @@ where
         self.peer.peer()
     }
 
-    /// Whether data waits for the peer: at the network, in a buffer being written, or in
-    /// the port, not on the air: what an access point's beacon says of a client
-    /// that sleeps. It is read from the bits and the lists and kept beside none.
+    /// Whether a frame waits for the peer that is kept for it while it sleeps: data at the network,
+    /// in a buffer being written, or in the port, not on the air; or a reply of a receive agreement
+    /// (IEEE Std 802.11-2024, 11.2.2). It is what an access point's beacon says of a client that
+    /// sleeps, read from the bits, the lists and the debts and kept beside none.
     pub fn buffered(&self, port: &P) -> BufferedTraffic {
-        more_than(&self.engine.0.queues, port, self.peer.peer(), 0)
+        let Engine { queues, parts, .. } = &*self.engine.0;
+        let peer = self.peer.peer();
+        either(parts.reply_waits(peer), more_than(queues, port, peer, 0))
     }
 
     /// The TID's transmit agreement ended.
@@ -2846,7 +2872,8 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         // What the agreements retain was received under the key.
-        self.engine.end_agreements(self.peer, turn);
+        self.engine
+            .end_agreements(self.peer, RxRefusal::EarlierKey, turn);
         self.leaves(None, turn)
     }
 
@@ -3138,7 +3165,7 @@ impl<
             WINDOW,
             P::Caps::CAPS.rx_block_ack_max_window,
             P::Caps::CAPS.ampdu.max_subframes,
-            LENT,
+            (LENT, 2 * OWN_BLOCKS),
             FRAMES,
         ) {
             panic!("{}", refusal);
@@ -3505,6 +3532,14 @@ fn first_of<const PEERS: usize>(
     first
         .filter(|queue| among.has(*queue))
         .or_else(|| queues.least_air(among))
+}
+
+/// Whether one of the two waits.
+const fn either(one: BufferedTraffic, other: BufferedTraffic) -> BufferedTraffic {
+    match one {
+        BufferedTraffic::Buffered => BufferedTraffic::Buffered,
+        BufferedTraffic::Clear => other,
+    }
 }
 
 /// Whether anything waits for `peer` beside `without` frames that are laid: at the

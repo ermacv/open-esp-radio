@@ -11,8 +11,9 @@ use core::{
 
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_hart_1::{
-    self as service, Cross, Crossed, Hang, Hanging, Lock, Locking, Looked, Looks, Miss, Missed,
-    Ran, Request, Runs, SILENT, STUCK, Stray, Strayed, TrapBoth, Trapping, Which,
+    self as service, Clock, Clocked, Cross, Crossed, Hang, Hanging, Lock, Locking, Looked, Looks,
+    Miss, Missed, Ran, Request, Runs, SILENT, STUCK, Stray, Strayed, TrapBoth, Trapping, Walk,
+    Walked, Which,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
@@ -22,6 +23,7 @@ use oer_portable_memory_placement::{Next, Place};
 use oer_portable_records_diagnostics::name;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{Duration, Instant};
+use oer_soc_espressif_esp32s31_composition::console::Binding;
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     platform::Entropy,
@@ -41,14 +43,16 @@ use oer_soc_espressif_esp32s31_hal::{
     },
     system::cores::Cores,
 };
+use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::{
     AlarmGrant, Root, alarm_interrupt, grant, wake_handler,
 };
 use oer_soc_espressif_family_platform_runtime::placed_static;
 
 use crate::{
-    harts::{self, Askings, Ends0, Ends1, Hung, Late, Shared, Wakes},
-    stray, usb,
+    clock::Seen,
+    harts::{self, Askings, AtOnce, Ends0, Ends1, Hung, Late, Shared, Wakes},
+    stray,
     words::{Differs, Own, Words},
 };
 
@@ -56,11 +60,21 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; }
     wake: WakeToken = FromCpu0Irq => wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
-    console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
+    console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = SystimerAlarm0 => alarm_interrupt::<Hart0Tasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
     /// Hart 1's own.
     wake1: Wake1Token = FromCpu1Irq => wake_handler::<Esp32s31, 1, FromCpu1Irq>, line 40, context app, hart 1, Rest;
     alarm1: Alarm1Token = SystimerAlarm1 => alarm_interrupt::<Hart1Tasks, 1, SystimerAlarm1>, line 42, context app, hart 1, Hardware;
+}
+
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    /// The console, whose interrupt raises its endpoint's signal.
+    static CONSOLE: Binding = Binding::new::<ConsoleUsb, WakeToken>(), in critical_data "console_usb";
+}
+
+/// The console's handler.
+fn on_usb(part: &mut ConsoleInterrupt) -> Leaves {
+    CONSOLE.interrupt(part)
 }
 
 /// The console's state: only the console's future touches it.
@@ -72,6 +86,8 @@ type Misses = WakingSpscQueue<Missed, 1, Notify, Notify>;
 type Rans = WakingSpscQueue<Ran, 1, Notify, Notify>;
 type Lookeds = WakingSpscQueue<Looked, 1, Notify, Notify>;
 type Strayeds = WakingSpscQueue<Strayed, 1, Notify, Notify>;
+type Clockeds = WakingSpscQueue<Clocked, 1, Notify, Notify>;
+type Walkeds = WakingSpscQueue<Walked, 1, Notify, Notify>;
 /// How a wait of either end is told: both run on hart 0.
 type Notify = AtomicWaker;
 static ORDERS: Place<Next<First>, Orders> = Place::new(WakingSpscQueue::new());
@@ -80,8 +96,10 @@ static MISSES: Place<Next<Next<Next<First>>>, Misses> = Place::new(WakingSpscQue
 type FromShared = Next<Next<Next<Next<First>>>>;
 static RANS: Place<Next<FromShared>, Rans> = Place::new(WakingSpscQueue::new());
 static LOOKEDS: Place<Next<Next<FromShared>>, Lookeds> = Place::new(WakingSpscQueue::new());
-static STRAYEDS: Place<Next<Next<Next<Next<FromShared>>>>, Strayeds> =
-    Place::new(WakingSpscQueue::new());
+type FromStrayeds = Next<Next<Next<Next<FromShared>>>>;
+static STRAYEDS: Place<FromStrayeds, Strayeds> = Place::new(WakingSpscQueue::new());
+static CLOCKEDS: Place<Next<FromStrayeds>, Clockeds> = Place::new(WakingSpscQueue::new());
+static WALKEDS: Place<Next<Next<FromStrayeds>>, Walkeds> = Place::new(WakingSpscQueue::new());
 /// What hart 1 is lent for each of its runs.
 static PARTS: Place<Next<Next<Next<FromShared>>>, MaybeUninit<Parts>> =
     Place::new(MaybeUninit::uninit());
@@ -91,6 +109,8 @@ enum Order {
     Miss(Miss),
     Runs(u32),
     Looks(u32),
+    Clock(u32),
+    Walk(Walk),
     Stray(Which),
     Trap,
     Lock,
@@ -101,12 +121,23 @@ placed_static! {
     /// What both harts write lies in SRAM.
     static TO_HART0: AtomicU32 = AtomicU32::new(0), in critical_data "hart_exchange";
     static TO_HART1: AtomicU32 = AtomicU32::new(0), in critical_data "hart_exchange";
+    static BY_HART0: AtomicU32 = AtomicU32::new(0), in critical_data "hart_exchange";
+    static BY_HART1: AtomicU32 = AtomicU32::new(0), in critical_data "hart_exchange";
+    static OVER: AtomicBool = AtomicBool::new(false), in critical_data "hart_exchange";
     static SHARED: Place<FromShared, Shared> = Place::new(Shared::new(&WAKES)), in critical_data "hart_exchange";
 }
 
 const WAKES: Wakes = Wakes {
     to_hart0: &TO_HART0,
     to_hart1: &TO_HART1,
+};
+
+const AT_ONCE: AtOnce = AtOnce {
+    seen: Seen {
+        by_hart0: &BY_HART0,
+        by_hart1: &BY_HART1,
+    },
+    over: &OVER,
 };
 
 /// What hart 1 is lent for a run.
@@ -172,8 +203,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let mut time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // The pads stay held by this frame, which lives as long as the program.
-    let (mut console, _pads) =
-        usb::open(&hart.on_hart(), hart.router(), console_usb).map_err(|error| error.reason())?;
+    let (mut console, _pads) = CONSOLE.open(&hart.on_hart(), hart.router(), console_usb)?;
     let (writer, rights) = chip.rights.next();
     let (orders, rights) = rights.next();
     let (crossings, rights) = rights.next();
@@ -182,13 +212,17 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let (rans, rights) = rights.next();
     let (lookeds, rights) = rights.next();
     let (parts, rights) = rights.next();
-    let (strayeds, _rights) = rights.next();
+    let (strayeds, rights) = rights.next();
+    let (clockeds, rights) = rights.next();
+    let (walkeds, _rights) = rights.next();
     let (order, ordered) = ORDERS.take(orders).split();
     let (crossed, crossing) = CROSSINGS.take(crossings).split();
     let (missed, missing) = MISSES.take(misses).split();
     let (ran, running) = RANS.take(rans).split();
     let (looked, looking) = LOOKEDS.take(lookeds).split();
     let (strayed, straying) = STRAYEDS.take(strayeds).split();
+    let (clocked, clocking) = CLOCKEDS.take(clockeds).split();
+    let (walked, walking) = WALKEDS.take(walkeds).split();
     let (Ends0 { asking, up }, ends) = SHARED.take(shared).split();
 
     let lines = chip.software_interrupts;
@@ -212,6 +246,8 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         running,
         looking,
         straying,
+        clocking,
+        walking,
     };
     let mut observer = Observing;
     let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
@@ -239,6 +275,8 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         ran,
         looked,
         strayed,
+        clocked,
+        walked,
         stands: lines.line3,
         on: hart.on_hart(),
         cache: chip.cache,
@@ -270,7 +308,7 @@ fn second(hart: &mut OnHart1<'_, Second>, parts: &'static mut Parts) -> &'static
         let ends = &mut parts.ends;
         let answers = pin!(harts::answer(&mut ends.down));
         let works = pin!(harts::work(&mut ends.job, &mut ends.up, alarm.timer(), &on,));
-        let polls = pin!(harts::poll(&mut ends.poll));
+        let polls = pin!(harts::beside(&mut ends.beside, &AT_ONCE));
         hart.run((Root::new(answers), (Root::new(works), Root::new(polls))));
     }
     parts.differing = parts.before.compare(&own);
@@ -340,6 +378,8 @@ struct Bench<'t> {
     ran: WakingSpscSender<'static, Ran, 1, Notify, Notify>,
     looked: WakingSpscSender<'static, Looked, 1, Notify, Notify>,
     strayed: WakingSpscSender<'static, Strayed, 1, Notify, Notify>,
+    clocked: WakingSpscSender<'static, Clocked, 1, Notify, Notify>,
+    walked: WakingSpscSender<'static, Walked, 1, Notify, Notify>,
     /// The source that stands while a line without a row is open.
     stands: FromCpu3,
     on: OnHart<0>,
@@ -382,6 +422,24 @@ impl Bench<'_> {
                         Ok((missed, end)) => {
                             asking = end;
                             self.missed.ready().await.send(missed);
+                        }
+                        Err(Late) => self.stuck(),
+                    }
+                }
+                Order::Clock(reads) => {
+                    match asking.clock(reads, &AT_ONCE, &self.timer, deadline).await {
+                        Ok((clocked, end)) => {
+                            asking = end;
+                            self.clocked.ready().await.send(clocked);
+                        }
+                        Err(Late) => self.stuck(),
+                    }
+                }
+                Order::Walk(asked) => {
+                    match asking.walk(asked, &AT_ONCE, &self.timer, deadline).await {
+                        Ok((walked, end)) => {
+                            asking = end;
+                            self.walked.ready().await.send(walked);
                         }
                         Err(Late) => self.stuck(),
                     }
@@ -596,6 +654,8 @@ struct Ordering {
     running: WakingSpscReceiver<'static, Ran, 1, Notify, Notify>,
     looking: WakingSpscReceiver<'static, Looked, 1, Notify, Notify>,
     straying: WakingSpscReceiver<'static, Strayed, 1, Notify, Notify>,
+    clocking: WakingSpscReceiver<'static, Clocked, 1, Notify, Notify>,
+    walking: WakingSpscReceiver<'static, Walked, 1, Notify, Notify>,
 }
 
 /// The one value that comes back by `end`.
@@ -617,6 +677,16 @@ impl service::Commander for Ordering {
     async fn miss(&mut self, asked: Miss) -> Missed {
         self.order.ready().await.send(Order::Miss(asked));
         back(&mut self.missing).await
+    }
+
+    async fn clock(&mut self, Clock { reads }: Clock) -> Clocked {
+        self.order.ready().await.send(Order::Clock(reads));
+        back(&mut self.clocking).await
+    }
+
+    async fn walk(&mut self, asked: Walk) -> Walked {
+        self.order.ready().await.send(Order::Walk(asked));
+        back(&mut self.walking).await
     }
 
     async fn runs(&mut self, Runs { rounds }: Runs) -> Ran {

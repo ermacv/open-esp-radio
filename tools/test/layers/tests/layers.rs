@@ -4239,8 +4239,32 @@ fn with_build_edges(members: Vec<Member>) -> Vec<Member> {
         .collect()
 }
 
-fn image_or_program(_: &Member, to: &Member) -> bool {
-    image_path(&to.path) || (on_the_developers_machine(&to.path) && to.executable)
+/// The one image another may take: `hil/images/<image>-two-harts` is the image of its
+/// name with another start, since the number of harts is a word of the manifest, and what
+/// the two start is the library of the first.
+fn the_same_image_on_two_harts(from: &str, to: &str) -> bool {
+    to.starts_with("hil/images/") && from.strip_suffix("-two-harts") == Some(to)
+}
+
+fn image_or_program(from: &Member, to: &Member) -> bool {
+    (image_path(&to.path) && !the_same_image_on_two_harts(&from.path, &to.path))
+        || (on_the_developers_machine(&to.path) && to.executable)
+}
+
+#[test]
+fn an_image_is_taken_by_its_form_on_two_harts_alone() {
+    let image = "hil/images/example";
+    assert!(the_same_image_on_two_harts(
+        "hil/images/example-two-harts",
+        image
+    ));
+    for from in ["hil/images/other-two-harts", "hil/images/other", image] {
+        assert!(!the_same_image_on_two_harts(from, image), "{from}");
+    }
+    assert!(!the_same_image_on_two_harts(
+        "hil/probes/example-two-harts",
+        "hil/probes/example"
+    ));
 }
 
 fn family_reaches_a_chip(from: &Member, to: &Member) -> bool {
@@ -5217,7 +5241,10 @@ fn a_deviation_list_fails_on_a_new_edge_and_on_an_edge_that_is_gone() {
 /// `every_package_has_the_role_its_path_says` instead.
 fn outside_its_role(from: &Member, to: &Member) -> bool {
     match (role(&from.path), role(&to.path)) {
-        (Some(from_role), Some(to_role)) => !role_allows(from_role, to_role, &to.path),
+        (Some(from_role), Some(to_role)) => {
+            !role_allows(from_role, to_role, &to.path)
+                && !the_same_image_on_two_harts(&from.path, &to.path)
+        }
         _ => false,
     }
 }
@@ -6051,6 +6078,7 @@ fn outside_the_entry(members: &[Member]) -> BTreeSet<Edge> {
     };
     forbidden_edges(members, |from, to| {
         on_the_entry(from)
+            && !the_same_image_on_two_harts(&from.path, &to.path)
             && match (role(&from.path), role(&to.path)) {
                 (Some(from_role), Some(to_role)) => !beside_the_entry(from_role, to_role),
                 _ => true,
@@ -8428,7 +8456,7 @@ const CLAIMS: &[(&str, usize, &str)] = &[
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image/queues.rs",
-        4,
+        3,
         BY_RADIO_PROBES,
     ),
     (
@@ -8438,7 +8466,7 @@ const CLAIMS: &[(&str, usize, &str)] = &[
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs",
-        5,
+        4,
         BY_RADIO_PROBES,
     ),
     (
@@ -8446,7 +8474,6 @@ const CLAIMS: &[(&str, usize, &str)] = &[
         1,
         BY_SMALL_BLOCKS,
     ),
-    ("hil/probes/esp32s31-port/src/run.rs", 1, BY_RADIO_PROBES),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
         7,
@@ -11421,6 +11448,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the probe's second claim of a line and a source that no code has a right to",
     ),
     (
+        "hil/probes/esp32s31-hart-1/src/clock.rs",
+        "clippy::disallowed_methods",
+        1,
+        "the probe's second claim of the counter's latch, which every context may strobe",
+    ),
+    (
+        "hil/probes/esp32s31-hart-1/src/clock.rs",
+        "unsafe_code",
+        1,
+        "the probe's second claim of the counter's latch, which every context may strobe",
+    ),
+    (
         "hil/probes/esp32s31-hart-1/src/words.rs",
         "clippy::disallowed_methods",
         1,
@@ -11603,7 +11642,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/memory/placement/src/right.rs",
         "unsafe_code",
-        5,
+        7,
         "that a value is single is its maker's contract / a program's series gives each right once / a program's series begins once by contract / the place gives its value for its one right / the one right gives the only reference",
     ),
     (
@@ -11627,7 +11666,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/memory/placement/src/zeroed.rs",
         "unsafe_code",
-        4,
+        2,
         "the cell hands its value to one claimant / the first claimant receives the only reference / the one reference goes where its value may",
     ),
     (

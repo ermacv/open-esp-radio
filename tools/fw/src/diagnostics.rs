@@ -3,9 +3,8 @@
 
 use std::borrow::Cow;
 
-use oer_portable_records_contracts_observer::Event;
 use oer_portable_records_diagnostics::render::{Gap, Next};
-use oer_portable_records_diagnostics::{BootSmokePassed, MAX_PAYLOAD, Record};
+use oer_portable_records_diagnostics::{MAX_PAYLOAD, Record};
 
 #[derive(Default)]
 pub(crate) struct Decoder {
@@ -75,12 +74,6 @@ impl Decoder {
                 oer_portable_records_diagnostics::render::note(&note, &mut text)
                     .map_err(|_| format!("boot diagnostic note does not render: {note:?}"))?;
                 text
-            }
-            Record::Event { kind, words } => {
-                if kind == BootSmokePassed::KIND && BootSmokePassed::decode(words).is_some() {
-                    return Ok(Cow::Borrowed("OER-RESULT: pass boot-smoke"));
-                }
-                return Err(format!("unknown boot diagnostic event: {kind:?} {words:?}").into());
             }
         });
         Ok(text)

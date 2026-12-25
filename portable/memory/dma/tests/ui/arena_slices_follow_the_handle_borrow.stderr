@@ -1,10 +1,10 @@
 error[E0502]: cannot borrow `handle` as mutable because it is also borrowed as immutable
-  --> tests/ui/arena_slices_follow_the_handle_borrow.rs:34:21
+  --> tests/ui/arena_slices_follow_the_handle_borrow.rs:35:21
    |
-32 |     let shared = arena.bytes(&handle);
+33 |     let shared = arena.bytes(&handle);
    |                              ------- immutable borrow occurs here
-33 |     #[cfg(all())]
-34 |     arena.bytes_mut(&mut handle).fill(0); // ui-error: E0502
+34 |     #[cfg(all())]
+35 |     arena.bytes_mut(&mut handle).fill(0); // ui-error: E0502
    |                     ^^^^^^^^^^^ mutable borrow occurs here
-35 |     let len = shared.len();
+36 |     let len = shared.len();
    |               ------ immutable borrow later used here

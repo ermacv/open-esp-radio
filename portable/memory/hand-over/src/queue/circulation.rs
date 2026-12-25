@@ -57,7 +57,6 @@ use core::marker::PhantomData;
 use oer_portable_values_bounded::Index;
 
 use super::AffineSpscQueue;
-use crate::word::Word;
 
 /// The brand of one scope, invariant in `'id`: a marker, which names a
 /// brand and proves nothing. What proves a brand fresh is a [`Grant`].
@@ -268,9 +267,7 @@ impl<'id, T, E, const DEPTH: usize> CirculationSend<'_, 'id, T, E, DEPTH> {
         let Ticket { index, _brand: _ } = ticket;
         // The cell's vacancy is the ticket's proof, not the consumer's cursor
         // (`AffineSpscQueue::publish`).
-        self.place
-            .down
-            .publish(self.place.down.producer.own(), (index, value));
+        self.place.down.publish_next((index, value));
     }
 }
 
@@ -305,9 +302,7 @@ impl<'id, T, E, const DEPTH: usize> CirculationRaise<'_, 'id, T, E, DEPTH> {
     /// refuse: the queue has a cell for every ticket of its brand.
     pub fn raise(&mut self, ticket: Ticket<'id, DEPTH>, end: E) {
         let Ticket { index, _brand: _ } = ticket;
-        self.place
-            .up
-            .publish(self.place.up.producer.own(), (index, end));
+        self.place.up.publish_next((index, end));
     }
 }
 
@@ -331,5 +326,5 @@ impl<'id, T, E, const DEPTH: usize> CirculationTake<'_, 'id, T, E, DEPTH> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "loom")))]
 mod tests;

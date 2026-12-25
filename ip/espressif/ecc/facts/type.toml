@@ -1,6 +1,5 @@
 # The ECC accelerator's registers and memories: the vendor's header, its driver
 # interface and the reference manual. What it cites is in sources.toml.
-schema = 3
 
 [type]
 name = "ECC"
@@ -10,6 +9,11 @@ sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"]
 [[interrupt-outputs]]
 name = "DONE"
 description = "The end of a calculation."
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"]
+
+[[interrupt-pairs]]
+status = "INT_ST"
+clear = "INT_CLR"
 sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"]
 
 [review]

@@ -27,16 +27,16 @@
 //!   VALID set whatever is written.
 
 use core::cell::{Cell, RefCell};
-use oer_ip_espressif_wifi_mac_block::MacTxQueueIndex;
+use oer_ip_espressif_wifi_mac_block::{MacKeyEntryIndex, MacTxQueueIndex};
 
 use alloc::{vec, vec::Vec};
 
 use oer_ip_espressif_wifi_mac_block::registers::{
-    TxQueueControl, complete_clear, complete_state, config, control_n, primary, queue_state,
-    queue_state_clear, tx_block_ack_bitmap_high_q0, tx_block_ack_bitmap_high_q1,
-    tx_block_ack_bitmap_high_q2, tx_block_ack_bitmap_high_q3, tx_block_ack_bitmap_low_q0,
-    tx_block_ack_bitmap_low_q1, tx_block_ack_bitmap_low_q2, tx_block_ack_bitmap_low_q3,
-    tx_block_ack_control_sequence_q0, tx_block_ack_control_sequence_q1,
+    TxQueueControl, TxQueueVector, complete_clear, complete_state, config, control_n, plcp1,
+    primary, queue_state, queue_state_clear, tx_block_ack_bitmap_high_q0,
+    tx_block_ack_bitmap_high_q1, tx_block_ack_bitmap_high_q2, tx_block_ack_bitmap_high_q3,
+    tx_block_ack_bitmap_low_q0, tx_block_ack_bitmap_low_q1, tx_block_ack_bitmap_low_q2,
+    tx_block_ack_bitmap_low_q3, tx_block_ack_control_sequence_q0, tx_block_ack_control_sequence_q1,
     tx_block_ack_control_sequence_q2, tx_block_ack_control_sequence_q3,
     tx_block_ack_transmitter_address_high_q0, tx_block_ack_transmitter_address_high_q1,
     tx_block_ack_transmitter_address_high_q2, tx_block_ack_transmitter_address_high_q3,
@@ -80,6 +80,9 @@ pub struct Started {
     pub backoff: u16,
     /// The time after which the hardware takes the chain back, in TU.
     pub timeout: u16,
+    /// The entry of the key table that the queue names, whether a frame of the chain is sealed
+    /// or not.
+    pub key: MacKeyEntryIndex,
 }
 
 /// A BlockAck that the MAC captured for a queue.
@@ -109,6 +112,8 @@ struct Queue {
     result: Cell<u32>,
     /// `CONFIG` as it was last written.
     config: Cell<u32>,
+    /// `PLCP1` as it was last written.
+    plcp1: Cell<u32>,
     /// The BlockAck of the next end, then that of the last.
     next: Cell<Option<Captured>>,
     captured: Cell<Option<Captured>>,
@@ -239,6 +244,10 @@ impl<A> MacTransmitQueues<A> {
             self.queue(queue).config.set(write.word);
             return;
         }
+        if let Some(queue) = queue_at(write.offset.get(), plcp1::OFFSET, plcp1::STRIDE) {
+            self.queue(queue).plcp1.set(write.word);
+            return;
+        }
         let Some(queue) = control_queue(write.offset.get()) else {
             return;
         };
@@ -254,9 +263,12 @@ impl<A> MacTransmitQueues<A> {
             (QueueIs::Idle, true, true) => {
                 held.publications
                     .set(held.publications.get().saturating_add(1));
-                self.started
-                    .borrow_mut()
-                    .extend(publication(queue, write.word, held.config.get()));
+                self.started.borrow_mut().extend(publication(
+                    queue,
+                    write.word,
+                    held.config.get(),
+                    held.plcp1.get(),
+                ));
                 QueueIs::Published
             }
             // Invalidated before the air took it: the hardware sends nothing.
@@ -434,11 +446,16 @@ fn result_queue(at: u32) -> Option<MacTxQueueIndex> {
 }
 
 /// What `queue`'s publication by the control word `control` started, `config` its
-/// other word: both read through the PAC's part over a copy of the block.
-fn publication(queue: MacTxQueueIndex, control: u32, config: u32) -> Option<Started> {
+/// other word and `plcp1` its vector's: each read through the PAC's part over a copy of the block.
+fn publication(queue: MacTxQueueIndex, control: u32, config: u32, plcp1: u32) -> Option<Started> {
     let mut words = vec![0; WIFI_MAC_WORDS];
     *words.get_mut(control_word(queue))? = control;
     *words.get_mut((config::OFFSET + config::STRIDE * queue.bank().get()) / 4)? = config;
+    *words.get_mut((plcp1::OFFSET + plcp1::STRIDE * queue.bank().get()) / 4)? = plcp1;
+    let key = TxQueueVector::host(&mut words)
+        .ok()?
+        .read_plcp1(queue.bank())
+        .key_entry_index();
     let part = TxQueueControl::host(&mut words).ok()?;
     let config = part.read_config(queue.bank());
     let control = part.read_control_n(queue.bank());
@@ -449,6 +466,7 @@ fn publication(queue: MacTxQueueIndex, control: u32, config: u32) -> Option<Star
         aifsn: u8::try_from(config.aifsn().get()).ok()?,
         backoff: u16::try_from(config.contention_window().get()).ok()?,
         timeout: u16::try_from(config.timeout().get()).ok()?,
+        key: MacKeyEntryIndex::new(key.get())?,
     })
 }
 

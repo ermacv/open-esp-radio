@@ -1,8 +1,8 @@
 //! The model against known answers and the block's own atoms over it.
 
 use oer_ip_espressif_ecc_block::{
-    Accelerator, Calculation, Done, Memory, ModBase, Number, SecurityMode, VerificationResult,
-    WorkMode,
+    Calculation, Done, Ecc as Accelerator, Memory, ModBase, Number, ResetLine, Right, SecurityMode,
+    VerificationResult, WorkMode,
     registers::{Engine, SIZE, Status},
     split,
 };
@@ -80,21 +80,39 @@ fn calculation(work: WorkMode) -> Calculation {
     }
 }
 
+/// The right to the handler, whom a test calls itself: its line is nobody's.
+struct Handler;
+
+impl Right for Handler {
+    type Open<'l> = ();
+
+    fn open(&mut self) {}
+}
+
+/// The block's reset, which the model has beside its words.
+struct Reset<'a>(&'a Log);
+
+impl ResetLine for Reset<'_> {
+    fn pulse(&self) {
+        self.0.answers().reset(now(self.0));
+    }
+}
+
 /// `body` with the block's parts over the model, which the journal holds.
 fn with<R>(
     log: &mut Log,
-    body: impl for<'a, 's> FnOnce(
+    body: impl for<'a> FnOnce(
         &'a Log,
-        Accelerator<'s, Hooked<'a, Log>>,
-        Done<'s, Hooked<'a, Log>>,
+        Accelerator<Hooked<'a, Log>, Handler>,
+        Done<Hooked<'a, Log>>,
     ) -> R,
 ) -> R {
     let memory = log.block(REGION, 0);
     let log = &*log;
     let status = Status::new(Block::hooked(log, memory).expect("the status"));
     let engine = Engine::new(Block::hooked(log, memory).expect("the engine"));
-    let (accelerator, done) = split(engine, &status);
-    body(log, accelerator, done)
+    let (accelerator, done) = split(engine, status);
+    body(log, accelerator.served(Handler), done)
 }
 
 fn log(pace: Pace) -> Log {
@@ -112,7 +130,7 @@ fn now(log: &Log) -> RunInstant {
 
 /// The answer in `Px` and `Py`.
 fn answer<P: oer_portable_machine_mmio::Placement>(
-    accelerator: &Accelerator<'_, P>,
+    accelerator: &Accelerator<P, Handler>,
 ) -> (Number, Number) {
     let (mut x, mut y) = (ZERO, ZERO);
     accelerator.read(Memory::Px, &mut x);
@@ -127,15 +145,17 @@ fn a_product_ends_in_its_time_with_the_interrupt_and_the_handler_clears_it() {
         accelerator.load(Memory::K, &TWO);
         accelerator.load(Memory::Px, &G.0);
         accelerator.load(Memory::Py, &G.1);
-        let running = accelerator.raise(calculation(WorkMode::PointMultiply));
+        let running = accelerator.raise(calculation(WorkMode::PointMultiply), Reset(log));
         pass(log, 7_443);
         assert!(!log.answers().raises(now(log)));
         pass(log, 1);
         assert!(log.answers().raises(now(log)));
         done.acknowledge();
         assert!(!log.answers().raises(now(log)));
-        drop(running);
-        assert_eq!(answer(&accelerator), TWICE);
+        let (mut x, mut y) = (ZERO, ZERO);
+        running.read(Memory::Px, &mut x);
+        running.read(Memory::Py, &mut y);
+        assert_eq!((x, y), TWICE);
     });
 }
 
@@ -223,14 +243,18 @@ fn the_reset_ends_a_product_with_no_status_and_leaves_the_scalar() {
         accelerator.load(Memory::K, &TWO);
         accelerator.load(Memory::Px, &G.0);
         accelerator.load(Memory::Py, &G.1);
-        let running = accelerator.raise(calculation(WorkMode::PointMultiply));
+        let running = accelerator.raise(calculation(WorkMode::PointMultiply), Reset(log));
         pass(log, 100);
         log.answers().reset(now(log));
         pass(log, 10_000);
         assert!(!log.answers().raises(now(log)) && !log.answers().runs(now(log)));
-        drop(running);
         assert_eq!(log.answers().number(Memory::K, now(log)), TWO);
-        // The next one is as the first.
+        // The guard erases what the reset leaves, and the next one is as the first.
+        drop(running);
+        assert_eq!(log.answers().number(Memory::K, now(log)), ZERO);
+        accelerator.load(Memory::K, &TWO);
+        accelerator.load(Memory::Px, &G.0);
+        accelerator.load(Memory::Py, &G.1);
         let _polled = accelerator.poll(calculation(WorkMode::PointMultiply));
         pass(log, 7_444);
         assert_eq!(answer(&accelerator), TWICE);
@@ -246,7 +270,7 @@ fn a_start_over_a_running_calculation_spoils_it_and_one_that_never_ends_does_not
         accelerator.load(Memory::K, &TWO);
         accelerator.load(Memory::Px, &G.0);
         accelerator.load(Memory::Py, &G.1);
-        drop(accelerator.raise(calculation(WorkMode::PointMultiply)));
+        let _over = accelerator.poll(calculation(WorkMode::PointMultiply));
         let _polled = accelerator.poll(calculation(WorkMode::PointMultiply));
         pass(log, 44_663);
         assert_eq!(answer(&accelerator).0, [NO_ANSWER; 8]);

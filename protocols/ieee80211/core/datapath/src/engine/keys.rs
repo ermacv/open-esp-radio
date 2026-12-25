@@ -3,7 +3,7 @@
 //!
 //! The place is the contract's, and says what may be written in it: an empty
 //! one keeps the key that waits to be installed, an installed one the numbers
-//! of its key and whether it leaves. A key is written while no chain laid for
+//! of its key and whether it leaves, and for which key. A key is written while no chain laid for
 //! its peer is on the air: such a chain was written under it. Another peer's
 //! chain goes under its own.
 
@@ -157,7 +157,8 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
 
     /// The packet numbers of the installed key, for a frame that is laid now; none
     /// without one. A key that leaves counts still: what is laid under it waits, and
-    /// takes a number of the key that replaces it, or is withdrawn as it is removed.
+    /// takes a number of the key that replaces it, or is withdrawn as it is removed. An open
+    /// link's frames ask for none, though a key be installed.
     pub(super) const fn transmit(&mut self) -> Option<&mut KeyNumbers> {
         match self.place.now() {
             KeyNow::Installed(Live { transmit, .. }) => Some(transmit),

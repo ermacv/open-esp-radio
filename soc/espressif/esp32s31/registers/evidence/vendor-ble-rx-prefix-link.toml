@@ -1,5 +1,4 @@
 # Reviewed layout and software-consumer facts, without instruction listings.
-schema = 1
 
 [[sources]]
 id = "BXB9_BLE_RX_RESULT_BIT0_CONTEXT"

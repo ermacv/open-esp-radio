@@ -46,7 +46,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_lower_mac::{RxCryptoStatus, RxEvidence, TxResponse};
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 use std::vec::Vec;
 
@@ -402,6 +402,13 @@ pub struct Counts {
     /// The frames laid with a seal that the Protected bit of their header does not say
     /// (IEEE Std 802.11-2020, 9.2.4.1.9). A test asserts none.
     pub unlike_seals: u32,
+    /// The sealed frames that went under a packet number which another frame had under the same
+    /// installation of a key (IEEE Std 802.11-2020, 12.5.3.3). A frame that goes again is the
+    /// same one. A test asserts none.
+    pub numbers_twice: u32,
+    /// The changes of an interface's protection while it had a key, or a sealed frame laid. A test
+    /// asserts none.
+    pub protections_changed_under_a_key: u32,
     /// The shut gate used (a retune begun, or an opening) while the modelled
     /// gate was open: a closing that shut the place before what was on the
     /// air ended. A test asserts none.
@@ -412,10 +419,15 @@ pub struct Counts {
 
 impl Counts {
     /// Whether every sealed chain went under a key that lay in the place it named and stayed
-    /// there until the chain's end, and every frame was laid with the seal its header says. A
-    /// search holds it at every step.
+    /// there until the chain's end, every frame was laid with the seal its header says, no
+    /// packet number of a key went with two frames, and no interface's protection changed under
+    /// a key. A search holds it at every step.
     pub const fn sealed_well(&self) -> bool {
-        self.keys_under_air == 0 && self.sealed_by_nothing == 0 && self.unlike_seals == 0
+        self.keys_under_air == 0
+            && self.sealed_by_nothing == 0
+            && self.unlike_seals == 0
+            && self.numbers_twice == 0
+            && self.protections_changed_under_a_key == 0
     }
 }
 
@@ -606,6 +618,9 @@ pub struct InterfaceState {
     pub groups: [Option<HeldGroup>; MODEL_GROUPS],
     /// The agreements running.
     pub agreements: [Option<HeldAgreement>; MODEL_AGREEMENTS],
+    /// What the MAC does with its protected frames: of the rule's setting, and past the rule's end
+    /// until the last key goes.
+    pub protection: InterfaceProtection,
 }
 
 impl InterfaceState {
@@ -616,6 +631,19 @@ impl InterfaceState {
             receive: None,
             groups: [None; MODEL_GROUPS],
             agreements: [None; MODEL_AGREEMENTS],
+            protection: InterfaceProtection::Open,
+        }
+    }
+
+    /// Whether a key of it is installed.
+    fn keyed(&self) -> bool {
+        self.pairwise.iter().any(Option::is_some) || self.groups.iter().any(Option::is_some)
+    }
+
+    /// Its protection ends with the last of its rule and its keys.
+    fn ends_protection(&mut self) {
+        if self.receive.is_none() && !self.keyed() {
+            self.protection = InterfaceProtection::Open;
         }
     }
 }
@@ -908,6 +936,10 @@ pub enum Fault {
     DroppedFreesPlace,
     /// A buffer that is lent is not waited for at the memory's return.
     LentForgotten,
+    /// A block that is lent is not.
+    BlockForgotten,
+    /// The port says of a protected unit that it did not open that its key verified it.
+    SealedIsVerified,
     /// A service of the ring stops one place early.
     ServiceOneShort,
     /// A frame that is no frame keeps the place it would have been staged into.
@@ -942,6 +974,10 @@ pub enum Fault {
     BlockIsARoom,
     /// A frame of another seal than the head's is asked whether it joins.
     JoinsAnySeal,
+    /// Every sealed chain goes under the first pairwise key's place, whatever key it is told.
+    ChainUnderTheFirstKey,
+    /// A rewrite lends a copy of each frame's record.
+    RewriteLendsARecordsCopy,
     /// The BlockAck that a single asked for comes back as an ACK.
     BlockAckAsAck,
     /// A frame that solicits nothing ends as one that nobody answered.
@@ -1121,6 +1157,8 @@ pub struct ModelPort<
     left: Left,
     /// The keys installed now, each by its installation.
     installed: Vec<Installation>,
+    /// The packet numbers that went, each with its key's installation and the frame it went with.
+    numbers: BTreeMap<(Stamp, [u8; 6]), Vec<u8>>,
     /// The last installation's stamp.
     stamp: Stamp,
     /// The traffic behind the ring: the MPDU that lands as one is taken,
@@ -1159,6 +1197,19 @@ impl Installation {
     fn is(&self, role: VifRole, place: ChainKey) -> bool {
         (self.role, self.place) == (role, place)
     }
+}
+
+/// The packet number of the protected frame `mpdu` in the order of its header, and which frame it
+/// is: its receiver, its Sequence Control and what lies behind the CCMP header, which a retry
+/// repeats. `None` of one that is no frame, or too short for that header.
+fn under_a_number(mpdu: &[u8]) -> Option<([u8; 6], Vec<u8>)> {
+    let body = DecodedHeader::decode(mpdu)?.body();
+    let ([first, second, _, _, third, fourth, fifth, sixth], plain) =
+        body.split_first_chunk::<8>()?;
+    let mut frame = mpdu.get(4..10)?.to_vec();
+    frame.extend_from_slice(mpdu.get(22..24)?);
+    frame.extend_from_slice(plain);
+    Some(([*first, *second, *third, *fourth, *fifth, *sixth], frame))
 }
 
 /// What a key's frames are.
@@ -1224,6 +1275,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             passes: Passes::Everything,
             left: Left::TakenDown,
             installed: Vec::new(),
+            numbers: BTreeMap::new(),
             stamp: Stamp(0),
             traffic: (Vec::new(), 0),
             returns: Rc::new(Cell::new(PlaceSet::EMPTY)),
@@ -1363,6 +1415,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             .is_some_and(|stamp| !self.installed.iter().any(|key| key.stamp == stamp));
         if gone && !self.has(Fault::EveryKeyPresent) {
             RxEvidence::HardwareObserved(RxCryptoStatus::VerifiedUnderAnEarlierKey)
+        } else if self.has(Fault::SealedIsVerified) && landed.meta.crypto == RxEvidence::Unavailable
+        {
+            RxEvidence::HardwareObserved(RxCryptoStatus::DecryptedAndIntegrityVerified)
         } else {
             landed.meta.crypto
         }
@@ -2171,7 +2226,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
         self.free(returned);
         let lent =
             !self.out.get().is_empty() || self.places.iter().any(|place| place.is == PlaceIs::Lent);
-        let written = !self.lent.out.is_empty() && !self.has(Fault::LentForgotten);
+        let block = !self.has(Fault::BlockForgotten);
+        let mut out = self.lent.out.iter();
+        let written =
+            out.any(|(_, of)| block || *of != LentFor::Block) && !self.has(Fault::LentForgotten);
         if lent || written {
             self.waits(cx);
             Poll::Pending
@@ -2463,7 +2521,13 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         );
         // An open chain is started without a question.
         let sealed = (head.seal != Seal::Open).then(|| {
-            let (role, key) = (head.role, publication.key(&head.record));
+            let key = match (publication.key(&head.record), self.fault) {
+                (_, Some(Fault::ChainUnderTheFirstKey)) => {
+                    ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST))
+                }
+                (key, _) => key,
+            };
+            let role = head.role;
             let of = |kept: &&Installation| kept.is(role, key);
             SealedUnder {
                 role,
@@ -2473,6 +2537,20 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         });
         if sealed.is_some_and(|sealed| sealed.stamp.is_none()) {
             self.counts.sealed_by_nothing = self.counts.sealed_by_nothing.saturating_add(1);
+        }
+        if let Some(stamp) = sealed.and_then(|sealed| sealed.stamp) {
+            for frame in list.iter().take(count.get()) {
+                let Some((number, frame)) = under_a_number(&frame.mpdu) else {
+                    continue;
+                };
+                let first = self
+                    .numbers
+                    .entry((stamp, number))
+                    .or_insert_with(|| frame.clone());
+                if *first != frame {
+                    self.counts.numbers_twice = self.counts.numbers_twice.saturating_add(1);
+                }
+            }
         }
         self.published.push(Publication {
             single,
@@ -2643,6 +2721,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             .filter(|_| !self.has(Fault::RewriteLendsTheChain))
             .map_or(0, |chain| chain.count.get());
         let missed = usize::from(self.has(Fault::RewriteMissesTheLast));
+        let copied = self.has(Fault::RewriteLendsARecordsCopy);
         let Some(list) = self.lists.list(queue) else {
             return;
         };
@@ -2652,7 +2731,9 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
                 BufferIs::Here => Waiting::Mpdu(&mut frame.mpdu),
                 BufferIs::Astray => Waiting::Lost,
             };
-            write(&mut frame.record, found);
+            let mut copy = frame.record;
+            let record = if copied { &mut copy } else { &mut frame.record };
+            write(record, found);
         }
         list.retain(|frame| frame.buffer == BufferIs::Here);
     }
@@ -2688,6 +2769,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         let place = ChainKey::Pairwise(key.at());
         self.key_written::<I>(place);
         self.set_pairwise::<I>(key.at(), None);
+        self.of::<I>().ends_protection();
         self.unstamp_key(I::ROLE, place);
     }
 
@@ -2715,6 +2797,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         let place = ChainKey::Group(installed.at());
         self.key_written::<I>(place);
         self.set_group::<I>(installed.at(), None);
+        self.of::<I>().ends_protection();
         self.unstamp_key(I::ROLE, place);
     }
 
@@ -2761,6 +2844,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
             true => InterfaceProtection::Open,
             false => protection,
         };
+        self.protects::<I>(protection);
         self.set_receive::<I>(Some(HeldRule::of::<I>(address, rule, protection)));
     }
 
@@ -2775,6 +2859,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
         let Some(held) = self.of::<I>().receive else {
             return;
         };
+        self.protects::<I>(protection);
         let changed = HeldRule::of::<I>(held.address, rule, protection);
         self.set_receive::<I>(Some(match self.has(Fault::ChangeUnwritten) {
             true => HeldRule { protection, ..held },
@@ -2786,6 +2871,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
         self.call();
         if !self.has(Fault::EndLeavesReceive) {
             self.set_receive::<I>(None);
+            self.of::<I>().ends_protection();
         }
     }
 
@@ -2851,6 +2937,24 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                 VifRole::AccessPoint => &mut self.station,
             };
             other.agreements = [None; MODEL_AGREEMENTS];
+        }
+    }
+
+    /// The MAC does `protection` with the protected frames of `I`. A change of it while a key of
+    /// `I` is installed, or a sealed frame of `I` is laid, is counted: what it does to such a
+    /// frame is not known.
+    fn protects<I: InterfaceRole>(&mut self, protection: InterfaceProtection) {
+        let sealed = self
+            .lists
+            .0
+            .iter()
+            .flat_map(|(_, list)| list)
+            .any(|frame| frame.role == I::ROLE && frame.seal != Seal::Open);
+        let state = self.of::<I>();
+        let changes = core::mem::replace(&mut state.protection, protection) != protection;
+        if changes && (state.keyed() || sealed) {
+            let changed = &mut self.counts.protections_changed_under_a_key;
+            *changed = changed.saturating_add(1);
         }
     }
 

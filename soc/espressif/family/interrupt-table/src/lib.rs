@@ -1568,14 +1568,19 @@ macro_rules! __enter {
 }
 
 /// The tokens of the `InterruptTable` in scope, in a test of a crate that forbids
-/// unsafe code: the test program begins its rights here, once. Tests alone reach it
-/// (`test-support`).
+/// unsafe code. Tests alone reach it (`test-support`).
+///
+/// Each use begins a series of the program's rights, so a test program begins several. What
+/// a series opens here is its table, and each test has a table of its own, declared where it
+/// is used: no two series reach one place.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __tokens {
     () => {{
-        // SAFETY: the test program begins its series here alone, once.
+        // SAFETY: the series opens the tokens of the table in scope and nothing else, and a
+        // test takes those of its own table once: no place is opened twice, which is what a
+        // second series could do.
         let (_chip, rights) = unsafe { $crate::__private::Rights::begin() }.next();
         let (right, _rest) = rights.next();
         <InterruptTable as $crate::Table>::tokens(InterruptTable, right)

@@ -86,6 +86,7 @@ use super::part::{LastPlace, Parts};
 use super::senders::{Checks, KeyName, RxPeer, Sender, Senders};
 use super::{Agreements, Carrying, ClientEvent, EnginePort, FrameOf, Peer, Rest, Told};
 use crate::names::PeerOf;
+use crate::plane::AsksAgain;
 use oer_protocols_ieee802_wire::IndividualAddress;
 
 mod pressure;
@@ -181,8 +182,8 @@ pub struct EthernetSpan {
 pub enum RxRefusal {
     /// A data frame of a link the controller holds.
     LinkHeld,
-    /// A unit that was to be delivered, of a peer that has no link: what brings one
-    /// there keeps this from happening.
+    /// A unit that the reorder held as its peer's link ended. One of a peer that has no link comes
+    /// to no delivery: what brings one there keeps it from happening.
     NoLink,
     /// The network had no room for it and keeping it would have taken the
     /// last free place: the MAC acknowledged it, so it is lost to the peer.
@@ -207,7 +208,8 @@ pub enum RxRefusal {
     /// frame ran, or lay in the ring, as the key was written. Its packet number is of
     /// that key's counters and of no other's: a receiver keeps a set of replay counters
     /// for each PTKSA and each GTKSA (IEEE Std 802.11-2020, 12.5.3.4.4, a). Counted
-    /// under the present key it would bar every frame of it with a lower number.
+    /// under the present key it would bar every frame of it with a lower number. So is one that the
+    /// reorder held as the key was removed.
     EarlierKey,
     /// A packet number of its key and lane already taken, or below one.
     Replayed,
@@ -414,8 +416,8 @@ pub struct Section<'s, 'p, 'id, P: ReceivePort<'id>, N, C, const PEERS: usize> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum After {
     Nothing,
-    /// A client that slept listens again and what waited for it goes, or a receive agreement owes
-    /// its peer a reply.
+    /// A client that slept listens again and what waited for it goes, or a peer is owed a frame of
+    /// the engine's own.
     Intake,
 }
 
@@ -844,7 +846,8 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     }
 
     /// End the receive agreements of `peer`, each through `port` at once, in
-    /// a round of its own: what they retained goes back undelivered. The
+    /// a round of its own: what they retained goes back undelivered, each counted for `reason`,
+    /// for our MAC acknowledged it and it is lost to the peer. The
     /// ring is left to the caller's next round.
     pub(super) fn end_agreements<
         P,
@@ -857,7 +860,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         &mut self,
         port: &mut P,
         agreements: &mut Agreements<'r, 'id, I, K, H, COUNT, BANKS, STAGING, WINDOW>,
-        peer: PeerOf<I, COUNT>,
+        (peer, reason): (PeerOf<I, COUNT>, RxRefusal),
         now: Instant,
     ) where
         P: DataPlanePort<'id, Caps = K, Held = H>,
@@ -871,6 +874,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         // ended agreements' alone.
         while let Some(handle) = agreements.pop_ready() {
             round.release(handle);
+            self.delivery.refusals.count(reason);
         }
         let _: PortRest = round.close();
     }
@@ -985,7 +989,10 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             Ok(Some(KeyName::Group(key_id))) => {
                 sender.group_heard(key_id, section.round.link());
             }
-            Ok(_) => {}
+            Ok(under) => match sender.is_here(under) {
+                AsksAgain::Yes => section.after = After::Intake,
+                AsksAgain::No => {}
+            },
             Err(reason) => {
                 section.round.release(handle);
                 self.delivery.refusals.count(reason);

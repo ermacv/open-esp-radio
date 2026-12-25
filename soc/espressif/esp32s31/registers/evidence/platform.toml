@@ -1,5 +1,4 @@
 # Reviewed register evidence: platform.
-schema = 1
 
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_RTC_FAST_CLOCK_SOURCE"

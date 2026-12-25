@@ -1,5 +1,4 @@
 # Reviewed access and consumer facts; binary offsets are relative to symbol entry.
-schema = 1
 
 [[sources]]
 id = "BX4_S31_LP_DELIVERY_SITES_20261027"

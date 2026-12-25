@@ -1,6 +1,4 @@
 use super::*;
-use crate::BootSmokePassed;
-use oer_portable_records_contracts_observer::{Channel, Domain, Kind};
 use std::{format, vec, vec::Vec};
 
 fn encode(panic: &PreviousPanic<'_>) -> Vec<u8> {
@@ -12,6 +10,11 @@ fn encode(panic: &PreviousPanic<'_>) -> Vec<u8> {
     .previous_panic(panic)
     .unwrap();
     bytes
+}
+
+/// A record an image sends, with nothing of its own to compare.
+fn refused() -> Note<'static> {
+    Note::runtime_fail(crate::name!("refused"))
 }
 
 fn line(bytes: &[u8]) -> &[u8] {
@@ -83,7 +86,18 @@ fn previous_panic_round_trip_keeps_every_field_and_message_presence() {
 
 #[test]
 fn truncation_corruption_unknown_records_and_versions_return_errors() {
-    let frame = raw_frame(2, &[2, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let mut bytes = Vec::new();
+    Console::new(|chunk: &[u8]| {
+        bytes.extend_from_slice(chunk);
+        Ok::<_, ()>(())
+    })
+    .note(&refused())
+    .unwrap();
+    let frame = line(&bytes).to_vec();
+    assert_eq!(
+        decode(&frame, &mut [0; MAX_PAYLOAD + 7]),
+        Ok(Some((0, Record::Note(refused()))))
+    );
     for end in PREFIX.len()..frame.len() {
         assert!(
             decode(&frame[..end], &mut [0; MAX_PAYLOAD + 7]).is_err(),
@@ -101,10 +115,13 @@ fn truncation_corruption_unknown_records_and_versions_return_errors() {
         decode(&corrupt, &mut [0; MAX_PAYLOAD + 7]),
         Err(DecodeError::Hex)
     );
-    assert_eq!(
-        decode(&raw_frame(99, &[]), &mut [0; MAX_PAYLOAD + 7]),
-        Err(DecodeError::UnknownRecord)
-    );
+    // No record has tag 2.
+    for tag in [0, 2, 4, 99] {
+        assert_eq!(
+            decode(&raw_frame(tag, &[0; 10]), &mut [0; MAX_PAYLOAD + 7]),
+            Err(DecodeError::UnknownRecord)
+        );
+    }
     assert_eq!(
         decode(b"OER-DIAG:02", &mut [0; MAX_PAYLOAD + 7]),
         Err(DecodeError::Version)
@@ -153,8 +170,8 @@ fn failed_write_consumes_sequence_and_the_next_record_resynchronizes() {
         bytes.extend_from_slice(chunk);
         Ok(())
     });
-    assert!(console.event(&BootSmokePassed).is_err());
-    console.event(&BootSmokePassed).unwrap();
+    assert!(console.note(&refused()).is_err());
+    console.note(&refused()).unwrap();
     let records = bytes
         .split(|&byte| byte == b'\n')
         .filter(|line| line.starts_with(PREFIX))
@@ -172,39 +189,15 @@ fn failed_write_consumes_sequence_and_the_next_record_resynchronizes() {
             records[1].strip_suffix(b"\r").unwrap(),
             &mut [0; MAX_PAYLOAD + 7]
         ),
-        Ok(Some((
-            1,
-            Record::Event {
-                kind: BootSmokePassed::KIND,
-                words: [0, 0]
-            }
-        )))
+        Ok(Some((1, Record::Note(refused()))))
     );
 }
 
 #[test]
 fn line_frames_remain_byte_identical_to_the_saved_stand_records() {
-    struct PlatformEvent([u32; 2]);
-    impl Event for PlatformEvent {
-        const KIND: Kind = Kind::new(Domain::Platform, 1);
-        const CHANNEL: Channel = const {
-            match Channel::new(Domain::Platform, 0) {
-                Ok(channel) => channel,
-                Err(_) => panic!("invalid trace channel"),
-            }
-        };
-        fn encode(&self) -> [u32; 2] {
-            self.0
-        }
-        fn decode(words: [u32; 2]) -> Option<Self> {
-            Some(Self(words))
-        }
-    }
     for fixture in [
-        include_str!("fixtures/boot-smoke-static.txt"),
-        include_str!("fixtures/boot-smoke-formatted-irq.txt"),
-        include_str!("fixtures/platform-event-static.txt"),
-        include_str!("fixtures/platform-event-formatted-irq.txt"),
+        include_str!("fixtures/previous-panic-static.txt"),
+        include_str!("fixtures/previous-panic-formatted-irq.txt"),
     ] {
         let mut bytes = Vec::new();
         let mut console = Console::new(|part: &[u8]| {
@@ -218,52 +211,11 @@ fn line_frames_remain_byte_identical_to_the_saved_stand_records() {
             assert_eq!(received, sequence as u32);
             match record {
                 Record::PreviousPanic(panic) => console.previous_panic(&panic).unwrap(),
-                Record::Event { kind, words } if kind == BootSmokePassed::KIND => {
-                    assert_eq!(words, [0, 0]);
-                    console.event(&BootSmokePassed).unwrap();
-                }
-                Record::Event { kind, words } => {
-                    assert_eq!(kind, PlatformEvent::KIND);
-                    console.event(&PlatformEvent(words)).unwrap();
-                }
                 Record::Note(note) => console.note(&note).unwrap(),
             }
             expected.extend_from_slice(format!("\r\n{line}\r\n").as_bytes());
         }
         assert_eq!(bytes, expected);
-    }
-}
-
-#[test]
-fn failed_header_does_not_encode_or_sample_the_event() {
-    use core::cell::Cell;
-    struct Counted<'a>(&'a Cell<u32>);
-    impl Event for Counted<'_> {
-        const KIND: Kind = BootSmokePassed::KIND;
-        const CHANNEL: Channel = BootSmokePassed::CHANNEL;
-        fn encode(&self) -> [u32; 2] {
-            self.0.set(self.0.get() + 1);
-            [0, 0]
-        }
-        fn decode(_: [u32; 2]) -> Option<Self> {
-            None
-        }
-    }
-    // Prefix, sequence, tag and kind are sent before reading the event's
-    // words, preserving the original writer-error behavior too.
-    for failed_write in 1..=5 {
-        let calls = Cell::new(0);
-        let mut writes = 0;
-        let mut console = Console::new(|_: &[u8]| {
-            writes += 1;
-            if writes == failed_write {
-                Err(())
-            } else {
-                Ok(())
-            }
-        });
-        assert!(console.event(&Counted(&calls)).is_err());
-        assert_eq!(calls.get(), u32::from(failed_write == 5));
     }
 }
 
@@ -325,7 +277,7 @@ fn invalid_retained_text_writes_nothing_and_preserves_the_local_sequence() {
             bytes: 65
         }))
     );
-    assert_eq!(console.sequence, Sequence::Own(42));
+    assert_eq!(console.sequence, 42);
     assert!(bytes.is_empty());
 }
 
@@ -345,11 +297,11 @@ fn a_panic_sink_error_retains_its_value_and_consumes_the_sequence() {
         console.previous_panic(&panic),
         Err(record::EncodeError::Sink("sink"))
     );
-    assert_eq!(console.sequence, Sequence::Own(0));
+    assert_eq!(console.sequence, 0);
 }
 
 #[test]
-fn shared_consoles_and_notes_take_increasing_numbers_of_one_sequence() {
+fn notes_and_the_previous_panic_take_increasing_numbers_of_one_sequence() {
     // The shared sequence is this boot's one counter; other tests may take
     // numbers in between, so only the order is checked.
     fn sequence_of(line: &[u8]) -> u32 {
@@ -364,38 +316,33 @@ fn shared_consoles_and_notes_take_increasing_numbers_of_one_sequence() {
             .collect();
         u32::from_le_bytes(bytes.try_into().unwrap())
     }
-    let mut note = Vec::new();
-    crate::emit_note(&Note::fatal_start(1, 42), |bytes: &[u8]| {
-        note.extend_from_slice(bytes);
-        Ok::<(), ()>(())
-    })
-    .unwrap();
-    let mut first = Vec::new();
-    Console::shared(|bytes: &[u8]| {
-        first.extend_from_slice(bytes);
-        Ok::<(), ()>(())
-    })
-    .event(&BootSmokePassed)
-    .unwrap();
-    let mut second = Vec::new();
-    {
-        let mut console = Console::shared(|bytes: &[u8]| {
-            second.extend_from_slice(bytes);
+    let mut lines = Vec::new();
+    for _ in 0..2 {
+        let mut note = Vec::new();
+        crate::emit_note(&Note::fatal_start(1, 42), |bytes: &[u8]| {
+            note.extend_from_slice(bytes);
             Ok::<(), ()>(())
-        });
-        console.event(&BootSmokePassed).unwrap();
-        console.event(&BootSmokePassed).unwrap();
-    }
-    let lines: Vec<u32> = [&note, &first]
-        .into_iter()
-        .map(|bytes| sequence_of(bytes))
-        .chain(
-            second
-                .split(|&byte| byte == b'\n')
-                .filter(|line| line.windows(PREFIX.len()).any(|w| w == PREFIX))
-                .map(sequence_of),
+        })
+        .unwrap();
+        lines.push(sequence_of(&note));
+        let mut panic = Vec::new();
+        crate::emit_previous_panic(
+            &PreviousPanic {
+                hart: 0,
+                in_interrupt: false,
+                interrupted_pc: None,
+                line: 1,
+                column: 1,
+                file: "valid.rs",
+                message: None,
+            },
+            |bytes: &[u8]| {
+                panic.extend_from_slice(bytes);
+                Ok::<(), ()>(())
+            },
         )
-        .collect();
-    assert_eq!(lines.len(), 4);
-    assert!(lines.windows(2).all(|pair| pair[0] < pair[1]), "{lines:?}");
+        .unwrap();
+        lines.push(sequence_of(&panic));
+    }
+    assert!(lines.is_sorted_by(|one, next| one < next), "{lines:?}");
 }

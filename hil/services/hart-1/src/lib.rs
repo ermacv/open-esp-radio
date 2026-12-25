@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 oer_protocols_hil_protocol::messages! {
     endpoint Cross = "hart-1/cross" => Crossed;
     endpoint Miss = "hart-1/miss" => Missed;
+    endpoint Clock = "hart-1/clock" => Clocked;
+    endpoint Walk = "hart-1/walk" => Walked;
     endpoint Runs = "hart-1/runs" => Ran;
     endpoint Looks = "hart-1/looks" => Looked;
     endpoint Stray = "hart-1/stray" => Strayed;
@@ -20,6 +22,8 @@ oer_protocols_hil_protocol::messages! {
     endpoint Hang = "hart-1/hang" => Hanging;
     topic Crossed = "hart-1/crossed";
     topic Missed = "hart-1/missed";
+    topic Clocked = "hart-1/clocked";
+    topic Walked = "hart-1/walked";
     topic Ran = "hart-1/ran";
     topic Looked = "hart-1/looked";
     topic Strayed = "hart-1/strayed";
@@ -98,6 +102,68 @@ pub enum Lies {
     Psram,
     /// One of them not: the run asks nothing of the cache.
     Elsewhere,
+}
+
+/// Both harts read the system timer's counter without rest, hart 0 `reads` times and hart 1
+/// for as long as it does.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Clock {
+    pub reads: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Clocked {
+    pub hart0: ReadBy,
+    pub hart1: ReadBy,
+}
+
+/// What a hart read of the counter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ReadBy {
+    pub reads: u32,
+    /// Those that no round verified: their floor was taken, as every clock of ours does.
+    pub unverified: u32,
+    /// Those before the hart's own last.
+    pub back: u32,
+    /// Those before one that the other hart had finished when this began.
+    pub behind: u32,
+    /// Those after what the hart's cycles since its last say the counter had reached.
+    pub ahead: u32,
+    pub longest_cycles: u32,
+}
+
+/// What hart 1 does while hart 0 walks its memory.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Other {
+    Rests,
+    /// It walks a memory of its own, as large.
+    Walks,
+}
+
+/// Hart 0 walks its memory as for [`Miss`], in the image's arbitration.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Walk {
+    pub other: Other,
+    /// At most [`MOST_READS`].
+    pub reads: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Walked {
+    pub hart0: WalkBy,
+    /// None: it rested.
+    pub hart1: Option<WalkBy>,
+    /// Hart 0's memory; hart 1's lies behind it in the same static.
+    pub lies: Lies,
+}
+
+/// A hart's walk.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct WalkBy {
+    pub reads: u32,
+    pub longest_cycles: u32,
+    /// The whole walk.
+    pub cycles: u64,
 }
 
 /// Hart 1's run is ended and begun again `rounds` times. In each it answers questions, asks
@@ -206,6 +272,8 @@ oer_protocols_hil_agent::service! {
     pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
         Cross(Cross) => command cross,
         Miss(Miss) => command miss,
+        Clock(Clock) => command clock,
+        Walk(Walk) => command walk,
         Runs(Runs) => command runs,
         Looks(Looks) => command looks,
         Stray(Stray) => command stray,

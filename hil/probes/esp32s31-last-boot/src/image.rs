@@ -20,6 +20,7 @@ use oer_portable_memory_placement::{Next, Place};
 use oer_portable_records_diagnostics::name;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _, counted_at};
 use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_composition::console::Binding;
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     platform::Entropy,
@@ -40,16 +41,24 @@ use oer_soc_espressif_family_contracts_layout::starts::{checked, read};
 use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::Root;
 
-use crate::usb;
-
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; }
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
-    console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
+    console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Hart0Tasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
     /// The interrupt whose handler traps.
     trap: TrapLine = FromCpu2Irq => trap_here, line 43, context app, hart 0, Hardware;
+}
+
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    /// The console, whose interrupt raises its endpoint's signal.
+    static CONSOLE: Binding = Binding::new::<ConsoleUsb, WakeToken>(), in critical_data "console_usb";
+}
+
+/// The console's handler.
+fn on_usb(part: &mut ConsoleInterrupt) -> Leaves {
+    CONSOLE.interrupt(part)
 }
 
 /// It traps: nothing else raises its line.
@@ -136,8 +145,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     };
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // The pads stay held by this frame, which lives as long as the program.
-    let (mut console, _pads) =
-        usb::open(&hart.on_hart(), hart.router(), console_usb).map_err(|error| error.reason())?;
+    let (mut console, _pads) = CONSOLE.open(&hart.on_hart(), hart.router(), console_usb)?;
     let (writer, rights) = chip.rights.next();
     let (asks, _rights) = rights.next();
     let (ask, asked) = ASKS.take(asks).split();

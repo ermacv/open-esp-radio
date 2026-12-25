@@ -310,6 +310,31 @@ fn ap_action_frame_and_parser_preserve_per_peer_addba_identity() {
     ));
 }
 
+/// The +HTC bit of a management frame says that an HT Control field lies behind its header.
+#[test]
+fn an_ht_control_field_is_no_part_of_the_body() {
+    let access_point = [2, 0, 0, 0, 0, 1];
+    let peer = [2, 0, 0, 0, 0, 2];
+    let mut frame = std::vec![0xc0, 0x80, 0, 0];
+    for address in [access_point, peer, access_point] {
+        frame.extend(address);
+    }
+    frame.extend([0x90, 0]);
+    // The field, and reason 8 behind it.
+    frame.extend([3, 0, 0, 0, 8, 0]);
+    let parsed = parse_ap_management_request(&TEST_ADVERTISEMENT, &frame, Eui48::new(access_point));
+    assert!(
+        matches!(
+            parsed,
+            Some(ApManagementRequest::Deauthentication { reason, .. }) if reason == ReasonCode::new(8)
+        ),
+        "{parsed:?}"
+    );
+    frame.truncate(26);
+    let cut = parse_ap_management_request(&TEST_ADVERTISEMENT, &frame, Eui48::new(access_point));
+    assert!(cut.is_none(), "its field is cut");
+}
+
 #[test]
 fn peer_disconnect_frames_own_subtype_reason_and_sequence() {
     let access_point = [2, 0, 0, 0, 0, 1];
@@ -705,45 +730,6 @@ fn each_refused_frame_control_bit_refuses_a_management_request() {
     }
 }
 
-/// A robust management subtype is read from a version-0 management frame
-/// with neither DS bit, each refused bit alone refusing it.
-#[test]
-fn a_robust_subtype_is_read_only_from_its_frame_control() {
-    let mut frame = [0_u8; AP_PEER_DISCONNECT_LEN];
-    write_ap_peer_disconnect(
-        &mut frame,
-        Eui48::new([2, 0, 0, 0, 0, 1]),
-        Eui48::new([2, 0, 0, 0, 0, 2]),
-        ApPeerDisconnectKind::Deauthentication,
-        crate::status::ReasonCode::new(2),
-        seq(1),
-    );
-    assert_eq!(
-        ApManagementSubtype::parse(&frame),
-        Some(ApManagementSubtype::Deauthentication)
-    );
-    frame[0] = 0xa0;
-    assert_eq!(
-        ApManagementSubtype::parse(&frame),
-        Some(ApManagementSubtype::Disassociation)
-    );
-    frame[0] = 0xd0;
-    assert_eq!(
-        ApManagementSubtype::parse(&frame),
-        Some(ApManagementSubtype::Action)
-    );
-    // Version, a data frame's type bit, To DS, From DS.
-    for (octet, bit) in [(0, 0x01), (0, 0x08), (1, 0x01), (1, 0x02)] {
-        let mut refused = frame;
-        refused[octet] ^= bit;
-        assert_eq!(
-            ApManagementSubtype::parse(&refused),
-            None,
-            "octet {octet} bit {bit:#04x}"
-        );
-    }
-}
-
 /// A PS-Poll needs both marker bits of its AID field and a nonzero AID.
 #[test]
 fn a_ps_poll_needs_its_marker_and_a_nonzero_association_id() {
@@ -832,17 +818,6 @@ fn an_open_authentication_request_is_the_first_frame_with_success() {
             read
         );
     }
-}
-
-/// An Action frame is robust by its category, and without one is not; a
-/// disconnect is robust whatever it carries.
-#[test]
-fn an_action_is_robust_by_its_category() {
-    assert!(ApManagementSubtype::Action.is_robust(&[3]));
-    assert!(!ApManagementSubtype::Action.is_robust(&[4]));
-    assert!(!ApManagementSubtype::Action.is_robust(&[]));
-    assert!(ApManagementSubtype::Disassociation.is_robust(&[]));
-    assert!(ApManagementSubtype::Deauthentication.is_robust(&[]));
 }
 
 /// WMM's Information element is a vendor element of at least six octets whose

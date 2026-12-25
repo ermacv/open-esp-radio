@@ -35,7 +35,7 @@ module names it.
 
 ## Rules
 
-- Every layer file has `schema = 2`. `extends` names its parents, one path
+- `extends` names a layer's parents, one path
   or a list, relative to the file; the chip layer extends the family, a ROM layer its chip, a part the ROM of its chip's revision, a
   module its part, a board its module.
 - Parents share no key, and no layer is reached twice or in a cycle.
@@ -53,7 +53,7 @@ module names it.
   extensions, then multi-letter extensions after `_`. The Rust target is a
   bare-metal RV32 target whose single-letter extensions `isa` holds: the
   firmware may build for less than the harts run.
-- `vendor-extensions` names the harts' non-standard extensions as the
+- `vendor-extensions` names the non-standard extensions that every hart has, as the
   vendor's toolchain does: `x` and lowercase letters or digits.
 
 ## Derived facts

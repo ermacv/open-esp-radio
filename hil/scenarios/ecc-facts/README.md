@@ -9,6 +9,7 @@ with the `aes` crate. The operands are random, the same each run.
 |---|---|---|
 | `words-before-the-first-write` | the words around the accelerator as the ROM and the loader leave them, at the start and after a reset | answered |
 | `times` | 256 runs each of a multiplication (plain and constant-time), a check, an addition, a modular multiplication and a division, from both clock sources | every result the host's |
+| `operands` | a modular multiplication of ten chosen pairs of the field, from both sources, its raw status read once a run at moments a cycle apart | the ends of all pairs are one moment, to a cycle of the block from the crystal |
 | `borders` | scalars around zero and n, equal and opposite points, infinity, points off the curve, a division by zero | answered |
 | `software` | the `p256` crate on the hart | every result the host's |
 | `root-by-multiplications` | a root by 260 modular multiplications, an inverse by one division | every result the host's |

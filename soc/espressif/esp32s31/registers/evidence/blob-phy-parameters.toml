@@ -1,6 +1,5 @@
 # SOURCE: read-only Blobray and data readings of the vendor's PHY library: the
 # initial bytes of phy_param and who reads and writes some of its cells.
-schema = 1
 
 [[sources]]
 id = "BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223"

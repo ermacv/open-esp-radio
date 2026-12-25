@@ -17,7 +17,7 @@ fn encode(note: &Note<'_>) -> Vec<u8> {
 fn decode(bytes: &[u8]) -> Result<Note<'_>, DecodeError> {
     match record::decode(bytes)? {
         Record::Note(note) => Ok(note),
-        other => panic!("not a note: {other:?}"),
+        other @ Record::PreviousPanic(_) => panic!("not a note: {other:?}"),
     }
 }
 

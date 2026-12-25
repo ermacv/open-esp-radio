@@ -12,9 +12,8 @@ use crate::word::Word;
 use core::cell::Cell;
 use core::future::{Future, poll_fn};
 use core::pin::Pin;
-use core::sync::atomic::AtomicUsize;
 use core::task::{Context, Poll};
-use oer_portable_memory_waker::AtomicWaker;
+use oer_portable_memory_waker::{AtomicWaker, cell::AtomicUsize};
 
 /// How one end of a queue waits for its peer and how the peer tells it.
 ///
@@ -423,5 +422,5 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "loom")))]
 mod tests;

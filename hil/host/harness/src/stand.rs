@@ -524,6 +524,17 @@ fn claims(macs: &[String], scenario: &Scenario, needs: &[Need]) -> Vec<Claim> {
     claims
 }
 
+/// Where an image built with `features` lies, `output` being its place without them: beside it, so
+/// that of two roles with one image neither overwrites the other's.
+fn output_of(output: &Path, features: &[String]) -> PathBuf {
+    let mut name = output.file_name().unwrap_or_default().to_owned();
+    for feature in features {
+        name.push("+");
+        name.push(feature.replace('/', "-"));
+    }
+    output.with_file_name(name)
+}
+
 /// Build `image` through the image pipeline into its bundle.
 fn build(
     parent: oer_os_process::Parent,
@@ -545,6 +556,7 @@ fn build(
         oer_build_image_build::Level::Size,
         layout_seed,
     )?;
+    spec.output = output_of(&spec.output, features);
     spec.application.features.extend(features.iter().cloned());
     spec.application.default_features = default_features;
     let oer_build_image_build::Built { bundle, report } =
@@ -681,6 +693,23 @@ mod tests {
 
     fn ids(boards: &[oer_lab_model::Board]) -> Vec<&str> {
         boards.iter().map(|board| board.id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_images_of_two_roles_that_differ_in_features_lie_apart() {
+        let plain = Path::new("/repository/target/fw/port");
+        let of = |features: &[&str]| {
+            let features = features
+                .iter()
+                .map(|&one| one.to_owned())
+                .collect::<Vec<_>>();
+            super::output_of(plain, &features)
+        };
+        assert_eq!(of(&[]), plain);
+        assert_eq!(
+            of(&["ap", "oer/trace"]),
+            Path::new("/repository/target/fw/port+ap+oer-trace")
+        );
     }
 
     #[test]

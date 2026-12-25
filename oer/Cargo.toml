@@ -16,9 +16,12 @@ esp32s31 = [
     "dep:oer-soc-espressif-esp32s31-entry",
     "dep:oer-soc-espressif-esp32s31-hal",
     "dep:oer-soc-espressif-family-platform-executor",
+    "dep:oer-soc-espressif-family-platform-runtime",
 ]
 ## The USB Serial/JTAG console as the application's byte stream.
 console = ["oer-soc-espressif-esp32s31-entry?/console"]
+## Hart 1: the program's side of it, and its executor's alarm.
+second-hart = ["oer-soc-espressif-esp32s31-entry?/second-hart"]
 ## The network: the core, its runtime and what a port of theirs needs, as the
 ## module `network`, and the clock of what a network counts.
 network = [
@@ -43,6 +46,7 @@ oer-soc-espressif-esp32s31-composition = { path = "../soc/espressif/esp32s31/com
 oer-soc-espressif-esp32s31-entry = { path = "../soc/espressif/esp32s31/entry", optional = true }
 oer-soc-espressif-esp32s31-hal = { path = "../soc/espressif/esp32s31/hal", optional = true }
 oer-soc-espressif-family-platform-executor = { path = "../soc/espressif/family/platform/executor", optional = true }
+oer-soc-espressif-family-platform-runtime = { path = "../soc/espressif/family/platform/runtime", optional = true }
 
 [lints]
 workspace = true

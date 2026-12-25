@@ -2,34 +2,10 @@
 //! with the record tag; callers put these exact bytes in their own frame.
 
 use crate::note::{MAX_NAME, MAX_NAME_BYTES, MAX_NAMES, MAX_WORDS, Note, Topic};
-use oer_portable_records_contracts_observer::{Channel, Domain, Event, Kind};
 
 /// The largest payload after the tag: a previous panic is 16 + 48 + 64, a
 /// note 4 + its words and names with their lengths.
 pub const MAX_PAYLOAD: usize = 4 + 4 * MAX_WORDS + MAX_NAMES + MAX_NAME_BYTES;
-
-/// Closing the diagnostic sequence makes loss of a whole panic record
-/// observable even when the following boot itself succeeded.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BootSmokePassed;
-
-impl Event for BootSmokePassed {
-    const KIND: Kind = Kind::new(Domain::Platform, 2);
-    const CHANNEL: Channel = const {
-        match Channel::new(Domain::Platform, 0) {
-            Ok(channel) => channel,
-            Err(_) => panic!("invalid trace channel"),
-        }
-    };
-
-    fn encode(&self) -> [u32; 2] {
-        [0, 0]
-    }
-
-    fn decode(words: [u32; 2]) -> Option<Self> {
-        (words == [0, 0]).then_some(Self)
-    }
-}
 
 /// A borrowed view of the previous panic. The retained record stays its
 /// platform owner's; the same view can be sent by any staged image.
@@ -48,7 +24,6 @@ pub struct PreviousPanic<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Record<'a> {
     PreviousPanic(PreviousPanic<'a>),
-    Event { kind: Kind, words: [u32; 2] },
     Note(Note<'a>),
 }
 
@@ -81,9 +56,6 @@ pub fn encode<E>(
 ) -> Result<(), EncodeError<E>> {
     match record {
         Record::PreviousPanic(panic) => encode_previous_panic(panic, write),
-        Record::Event { kind, words } => {
-            encode_event_words(*kind, || *words, write).map_err(EncodeError::Sink)
-        }
         Record::Note(note) => encode_note(note, write).map_err(EncodeError::Sink),
     }
 }
@@ -114,7 +86,7 @@ pub(super) fn encode_previous_panic<E>(
     write(panic.message.unwrap_or("").as_bytes())
 }
 
-/// Tag 3: topic u16, word count u8, name count u8, the words, then each name
+/// Tag 3 (no record has 2): topic u16, word count u8, name count u8, the words, then each name
 /// as a length u8 and its bytes.
 #[inline]
 pub(super) fn encode_note<E>(
@@ -134,28 +106,6 @@ pub(super) fn encode_note<E>(
     for name in note.names() {
         write(&[name.len() as u8])?;
         write(name.as_bytes())?;
-    }
-    Ok(())
-}
-
-#[inline]
-pub(super) fn encode_event<T: Event, E>(
-    event: &T,
-    write: impl FnMut(&[u8]) -> Result<(), E>,
-) -> Result<(), E> {
-    encode_event_words(T::KIND, || event.encode(), write)
-}
-
-#[inline]
-fn encode_event_words<E>(
-    kind: Kind,
-    words: impl FnOnce() -> [u32; 2],
-    mut write: impl FnMut(&[u8]) -> Result<(), E>,
-) -> Result<(), E> {
-    write(&[2])?;
-    write(&kind.raw().to_le_bytes())?;
-    for word in words() {
-        write(&word.to_le_bytes())?;
     }
     Ok(())
 }
@@ -185,7 +135,7 @@ pub enum DecodeError {
 }
 
 /// Decode exactly one raw tagged record, borrowing its textual fields.
-/// An unknown tag/kind, incomplete record, invalid fields/UTF-8 or trailing
+/// An unknown tag or topic, incomplete record, invalid fields/UTF-8 or trailing
 /// bytes is an error. The containing transport owns framing and integrity.
 pub fn decode(bytes: &[u8]) -> Result<Record<'_>, DecodeError> {
     let mut fields = Fields(bytes);
@@ -218,14 +168,6 @@ pub fn decode(bytes: &[u8]) -> Result<Record<'_>, DecodeError> {
                 message: if flags & 4 != 0 { Some(message) } else { None },
             })
         }
-        2 => Record::Event {
-            kind: Kind::from_raw(u16::from_le_bytes(fields.array()?))
-                .ok_or(DecodeError::UnknownRecord)?,
-            words: [
-                u32::from_le_bytes(fields.array()?),
-                u32::from_le_bytes(fields.array()?),
-            ],
-        },
         3 => {
             let topic = Topic::from_raw(u16::from_le_bytes(fields.array()?))
                 .ok_or(DecodeError::UnknownRecord)?;

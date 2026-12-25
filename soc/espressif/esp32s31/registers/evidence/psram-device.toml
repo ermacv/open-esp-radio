@@ -1,7 +1,6 @@
 # What the S31 knows of its in-package PSRAM die: which die the part
 # holds and the command port that reaches it. The die's own facts are its
 # device's (ip/ap-memory/octal-psram/facts/sources.toml).
-schema = 1
 
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_OCTAL_PSRAM_DRIVER"

@@ -1,0 +1,192 @@
+//! The image's start on the ESP32-S31, and the one module that names the chip.
+
+use core::{convert::Infallible, future::poll_fn, mem::MaybeUninit, pin::pin};
+
+use embassy_futures::select::select;
+use oer::esp32s31::{
+    Chip, Controller, Cycles, Entropy, First, InterruptTable, Interrupts, Root, StartFault,
+    console, program_fault,
+    secondary::{self, OnHart1},
+};
+use oer::network::core::{ImageNetwork, NetworkClaim};
+use oer::network::runtime::EndCause;
+use oer_hil_agent::{Mount, Writer};
+use oer_hil_images_network::{
+    cable::{self, Cable},
+    channel::{Channel, Half, Notify},
+    echo,
+    place::{self, Ends, Made, Places, SEED},
+    port::HostPort,
+    services,
+};
+use oer_hil_services_ethernet::{Carrier, Request, Work, Worked};
+use oer_portable_memory_hand_over::one_context::Bell;
+use oer_portable_memory_placement::{Next, Place, Right, zeroed::zeroed};
+use oer_portable_records_diagnostics::Name;
+
+/// The console's state: only the console's future touches it.
+static WRITER: Place<First, Writer> = Place::new(Writer::new());
+type Wire = Next<First>;
+type Counted = Next<Wire>;
+type Lent = Next<Counted>;
+secondary::placed_static! {
+    /// The wire: the host's frames to the network, and the network's back.
+    static WIRE: Place<Wire, Cable> = Place::new(Cable::empty()), in critical_data "wire";
+    /// What the network counted, asked by the console.
+    static COUNTED: Place<Counted, Channel<Work, Worked, 1>> = Place::new(Channel::empty()), in critical_data "counted";
+    /// What hart 1 is lent.
+    static ERRAND: Place<Lent, MaybeUninit<Errand>> = Place::new(MaybeUninit::uninit()), in critical_data "errand";
+}
+/// The right of which the network is.
+type Network = Next<Lent>;
+type Port = HostPort<Notify, Notify>;
+type Memory = Next<Network>;
+/// The network, in memory the boot zeroes. Hart 1 alone reaches it.
+static NETWORK: Place<Memory, Places<ImageNetwork<Network>, Port, Cycles>> = Place::new(zeroed());
+
+/// What hart 1 is lent, and gives back.
+enum Errand {
+    /// Run the network.
+    Network(Parts),
+    /// It ended, by this reason.
+    Ended(Name<32>),
+}
+
+/// What the network is made of.
+struct Parts {
+    wire: cable::Half,
+    asked: Half<Worked, Work, 1>,
+    network: Right<Network>,
+    memory: Right<Memory>,
+    alarm: secondary::Alarm,
+}
+
+oer::esp32s31::entry!(main);
+secondary::second!(Second: &'static mut Errand => second, table InterruptTable);
+
+fn main(chip: Chip<Controller>) -> ! {
+    let Err(fault) = start(chip);
+    fault.record_and_reset()
+}
+
+fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
+    let last = chip.last();
+    let (chip, irq, mut hart, hart1) = chip.adopt_both::<Second>(InterruptTable)?;
+    let Interrupts {
+        alarm,
+        alarm1,
+        console_usb,
+        wake,
+    } = irq;
+    let timer = chip.system_timer;
+    let mut time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm1)?;
+    let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
+
+    let (writer, rights) = chip.rights.next();
+    let (wire, rights) = rights.next();
+    let (counted, rights) = rights.next();
+    let (lent, rights) = rights.next();
+    let (network, rights) = rights.next();
+    let (memory, _rights) = rights.next();
+    let (host, wire) = WIRE.take(wire).split();
+    let (asks, asked) = COUNTED.take(counted).split();
+    let errand = ERRAND.take(lent).write(Errand::Network(Parts {
+        wire,
+        asked,
+        network,
+        memory,
+        alarm: secondary::alarm(&mut time, &hart1, alarm1, timer.alarm0),
+    }));
+
+    // The pads stay held by this frame, which lives as long as the program.
+    let (mut console, _pads) = console::open(&hart, console_usb)?;
+    let mut carrier = Carrier::new(services::Host(host.here()));
+    let mut asks = services::Asks(asks.here());
+
+    let running = hart1.run(errand);
+    let network = pin!(async {
+        // The image has nothing to do without its network, so that is its own end.
+        if let (_hart1, Errand::Ended(reason)) = running.ended().await {
+            program_fault(chip.cores, *reason)
+        }
+    });
+    let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
+        &mut console,
+        boot,
+        &last,
+        services::IMAGE,
+        Mount {
+            writer: WRITER.take(writer),
+            observer: &mut carrier,
+            commander: &mut asks,
+        },
+    ));
+    // The future is pinned where it is made; the root holds a pointer to it,
+    // and ends in `()` by its type, though `serve` never ends.
+    let host = pin!(async {
+        serve.await;
+    });
+    let lines = chip.software_interrupts;
+    hart.run(
+        &time,
+        chip.watchdogs.rtc,
+        lines.line0,
+        wake,
+        lines.irq0,
+        (Root::new(network), Root::new(host)),
+    )
+}
+
+/// Hart 1: the network is made here, where its task runs, and runs until it ends.
+fn second(hart: &mut OnHart1<'_, Second>, errand: &'static mut Errand) -> &'static mut Errand {
+    // The parts go to the network for good, and its end takes their place.
+    let ended = Errand::Ended(place::end(EndCause::Stopped));
+    match core::mem::replace(errand, ended) {
+        Errand::Network(parts) => *errand = Errand::Ended(network(hart, parts)),
+        Errand::Ended(reason) => *errand = Errand::Ended(reason),
+    }
+    errand
+}
+
+/// Make the network of `parts` and run it with its users: the reason of its end.
+fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> Name<32> {
+    let Parts {
+        wire,
+        asked,
+        network,
+        memory,
+        mut alarm,
+    } = parts;
+    let made = place::network(
+        NetworkClaim::of(network),
+        NETWORK.take(memory),
+        HostPort::new(wire.here()),
+        Cycles,
+        SEED,
+    );
+    let Made { service, ends } = match made {
+        Ok(made) => made,
+        Err(refused) => return refused.reason(),
+    };
+    let on = hart.on_hart();
+    let alarm = alarm.open(&on);
+    let timer = alarm.timer();
+    let (ended, mut cause) = (Bell::new(), EndCause::Stopped);
+    {
+        let network = pin!(async {
+            cause = service.run(&timer, &mut ()).await;
+            ended.ring();
+        });
+        let users = pin!(async {
+            let Ends { udp, tcp, counts } = ends;
+            let datagrams = pin!(echo::datagrams(udp));
+            let streams = pin!(echo::streams(tcp));
+            let work = pin!(echo::work(asked.here(), counts));
+            let users = echo::until_the_network_ends(datagrams, streams, work);
+            // The sockets do not end with a service that nobody retires.
+            select(pin!(users), poll_fn(|cx| ended.poll(cx))).await;
+        });
+        hart.run((Root::new(network), Root::new(users)));
+    }
+    place::end(cause)
+}

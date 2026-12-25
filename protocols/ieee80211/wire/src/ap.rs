@@ -52,6 +52,8 @@ pub const AP_ASSOCIATION_RESPONSE_LEN: usize = 24
     + crate::security::RSNXE_CAPACITY;
 
 const MANAGEMENT_HEADER_LEN: usize = 24;
+/// Octets of an HT Control field behind it.
+const HT_CONTROL_LEN: usize = 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApPeerDisconnectKind {
@@ -264,7 +266,6 @@ pub fn parse_ap_management_request<'a>(
 ) -> Option<ApManagementRequest<'a>> {
     let mut reader = oer_portable_values_wire::Reader::new(frame);
     let header = reader.array::<MANAGEMENT_HEADER_LEN>().ok()?;
-    let body = reader.remaining();
     let [
         fc0,
         fc1,
@@ -298,6 +299,11 @@ pub fn parse_ap_management_request<'a>(
     if frame_control.kind() != FrameType::Management {
         return None;
     }
+    // An HT Control field, which the +HTC bit announces (IEEE Std 802.11-2024, 9.2.4.1.10).
+    if frame_control.order() {
+        reader.take(HT_CONTROL_LEN).ok()?;
+    }
+    let body = reader.remaining();
     let subtype = frame_control.management_subtype();
     if subtype == ManagementSubtype::ProbeRequest {
         if (frame_control.version() != 0
@@ -456,34 +462,6 @@ impl ApManagementSubtype {
             Self::Action => ACTION,
             Self::Disassociation => DISASSOCIATION,
             Self::Deauthentication => DEAUTHENTICATION,
-        }
-    }
-
-    /// A robust subtype in a management header, without authenticating it.
-    pub fn parse(frame: &[u8]) -> Option<Self> {
-        let mut reader = oer_portable_values_wire::Reader::new(frame);
-        let control = reader.array().ok()?;
-        let control = FrameControlFields::from_bytes(*control);
-        if control.version() != 0 || control.kind() != FrameType::Management || control.ds() != 0 {
-            return None;
-        }
-        match control.management_subtype() {
-            ManagementSubtype::Action => Some(Self::Action),
-            ManagementSubtype::Disassociation => Some(Self::Disassociation),
-            ManagementSubtype::Deauthentication => Some(Self::Deauthentication),
-            _ => None,
-        }
-    }
-
-    /// Whether management frame protection applies to this body.
-    pub fn is_robust(self, body: &[u8]) -> bool {
-        match self {
-            Self::Action => body
-                .first()
-                .copied()
-                .map(crate::action::ActionCategory::new)
-                .is_some_and(crate::action::ActionCategory::is_robust),
-            Self::Disassociation | Self::Deauthentication => true,
         }
     }
 }
