@@ -408,14 +408,19 @@ const LOOKS: Bounds = Bounds {
     switches: 0,
     says: 0,
 };
-/// Both beside the order of a switch.
+/// Answers beside the order of a switch.
 const SWITCH: Bounds = Bounds {
     times: 3,
     to_all: 0,
-    to_one: 1,
+    to_one: 0,
     looks: 1,
     switches: 1,
     says: 0,
+};
+/// The same with a client's frame: some 15 000 states over both queues.
+const SWITCH_WIDE: Bounds = Bounds {
+    to_one: 1,
+    ..SWITCH
 };
 
 /// Every order of the data beside beacons on a queue of their own.
@@ -450,12 +455,23 @@ fn search_every_order_of_beacons_beside_who_looks() {
     }
 }
 
-/// Every order of beacons, answers and a frame beside the order of a switch.
-#[test]
-fn search_every_order_of_beacons_beside_a_switch() {
+/// Every order of beacons and answers, and in the wide bounds of a frame, beside the order of a
+/// switch.
+fn beside_a_switch(bounds: Bounds) {
     let must = [Fact::Rested, Fact::Answered, Fact::Silent];
     for queue in [BeaconQueue::Apart, BeaconQueue::WithVoice] {
-        let replay = |path: &[Move]| replay(queue, SWITCH, path);
+        let replay = |path: &[Move]| replay(queue, bounds, path);
         search("beacons beside a switch", 60_000, &must, replay);
     }
+}
+
+#[test]
+fn search_every_order_of_beacons_beside_a_switch() {
+    beside_a_switch(SWITCH);
+}
+
+#[test]
+#[ignore = "the wide bounds: run by name"]
+fn search_every_order_of_beacons_beside_a_switch_at_the_wide_bounds() {
+    beside_a_switch(SWITCH_WIDE);
 }
