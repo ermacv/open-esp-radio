@@ -1,0 +1,170 @@
+#![no_std]
+#![forbid(unsafe_code)]
+
+//! Espressif's temperature sensor: its power, its code, its ranges and how long a reading
+//! waits. The unit names no chip: a chip's register model makes the instance a type, and the
+//! byte that holds the range lies on the chip's analog bus.
+//!
+//! - [`registers`] is rendered from the unit's facts (`../facts/`).
+//! - [`Sensor`] has the atoms. Their order is the owner's of the device that a chip makes of
+//!   it, with the clock, the reset and the analog side.
+//! - [`Range`] is the vendor's table: each range's number, its offset and its ends.
+//! - [`BEHIND_POWER_ON`] and [`BEHIND_A_RANGE`] are the vendor's waits.
+
+#[cfg(test)]
+extern crate std;
+
+use oer_portable_machine_mmio::Placement;
+use oer_portable_time_values::Duration;
+
+use registers::Control;
+pub use registers::ctrl::PowerUp;
+
+/// The registers and the division, rendered from the unit's facts.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument"
+)]
+pub mod registers {
+    include!(concat!(env!("OUT_DIR"), "/registers.rs"));
+}
+#[cfg(test)]
+mod tests;
+
+/// From the sensor's power-on to a reading by the PHY's way.
+///
+/// SOURCE: ESP_IDF_B30AD8BA_TSENS_WAITS. The vendor's own driver waits 300 us there.
+pub const BEHIND_POWER_ON: Duration = Duration::from_micros(200);
+
+/// From a write of the range to a reading in it.
+///
+/// SOURCE: ESP_IDF_B30AD8BA_TSENS_WAITS.
+pub const BEHIND_A_RANGE: Duration = Duration::from_micros(300);
+
+/// The sensor's words.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct Sensor<P: Placement> {
+    words: Control<P>,
+}
+
+impl<P: Placement> Sensor<P> {
+    pub const fn new(words: Control<P>) -> Self {
+        Self { words }
+    }
+
+    /// Enable the sensor's register bank.
+    ///
+    /// SOURCE: BLOB_LIBPHY_PHY_TSENS_READ_INIT.
+    pub fn enable_register_bank(&mut self) {
+        self.words.modify_clk_conf(|w| {
+            w.set_clk_en();
+        });
+    }
+
+    /// Enable the readout path as the PHY library does.
+    ///
+    /// SOURCE: BLOB_LIBPHY_PHY_TSENS_READ_INIT.
+    pub fn enable_readout(&mut self) {
+        self.words.modify_clk_conf(|w| {
+            w.set_bit_23_opaque();
+        });
+    }
+
+    /// Enable the conversion path as the PHY library does.
+    ///
+    /// SOURCE: BLOB_LIBPHY_PHY_TSENS_READ_INIT.
+    pub fn enable_conversion(&mut self) {
+        self.words.modify_clk_conf(|w| {
+            w.set_bit_9_opaque();
+        });
+    }
+
+    /// Power the sensor up or down.
+    ///
+    /// SOURCE: ROM_REV0_PHY_TSENS, BLOB_LIBPHY_PHY_TSENS_READ_INIT.
+    pub fn power(&mut self, power: PowerUp) {
+        self.words.modify_ctrl(|w| {
+            w.set_power_up(power);
+        });
+    }
+
+    /// The code: one read. It is a number of the range that stands.
+    pub fn code(&self) -> u8 {
+        self.words.read_ctrl().out()
+    }
+}
+
+/// One of the sensor's five ranges, by the highest temperature it holds.
+///
+/// SOURCE: ROM_REV0_PHY_TSENS (`phy_tsens_attribute`, 0x2f84d9ec); the vendor's driver has the
+/// same table (ESP-IDF b30ad8ba `components/esp_hal_ana_conv/esp32s31/temperature_sensor_periph.c`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Range {
+    To125,
+    To100,
+    To80,
+    To50,
+    To20,
+}
+
+impl Range {
+    /// What an analog side leaves that was just powered on.
+    pub const BEHIND_POWER_ON: Self = Self::To80;
+
+    /// The range that the number `dac` selects, if the table has it.
+    pub const fn of_dac(dac: u8) -> Option<Self> {
+        match dac {
+            5 => Some(Self::To125),
+            7 => Some(Self::To100),
+            15 => Some(Self::To80),
+            11 => Some(Self::To50),
+            10 => Some(Self::To20),
+            _ => None,
+        }
+    }
+
+    /// The number that selects it.
+    pub const fn dac(self) -> u8 {
+        match self {
+            Self::To125 => 5,
+            Self::To100 => 7,
+            Self::To80 => 15,
+            Self::To50 => 11,
+            Self::To20 => 10,
+        }
+    }
+
+    /// Its place in the vendor's table, from the hottest.
+    pub const fn index(self) -> u8 {
+        match self {
+            Self::To125 => 0,
+            Self::To100 => 1,
+            Self::To80 => 2,
+            Self::To50 => 3,
+            Self::To20 => 4,
+        }
+    }
+
+    /// Its offset, which either of the vendor's formulas takes.
+    pub const fn offset(self) -> i8 {
+        match self {
+            Self::To125 => -2,
+            Self::To100 => -1,
+            Self::To80 => 0,
+            Self::To50 => 1,
+            Self::To20 => 2,
+        }
+    }
+
+    /// Whether it holds a temperature of `celsius` degrees, its ends included.
+    pub const fn holds(self, celsius: i16) -> bool {
+        let (low, high) = match self {
+            Self::To125 => (50, 125),
+            Self::To100 => (20, 100),
+            Self::To80 => (-10, 80),
+            Self::To50 => (-30, 50),
+            Self::To20 => (-40, 20),
+        };
+        celsius >= low && celsius <= high
+    }
+}

@@ -1,6 +1,6 @@
 //! The temperature sensor: a device beside the analog bus, above the PHY.
 //!
-//! Its words are its block (`LP_TSENS`), its clock and reset
+//! Its words are its unit's (`ip/espressif/tsens`), its clock and reset
 //! (`LP_PERICLKRST.TSENS_CTRL`) and the peripheral (SAR) analog I2C's power
 //! and reset (`PMU.ANA_PERI_PWR_CTRL`), whose SAR block holds the sensor's
 //! range. The split hands the device to the composition, which powers it
@@ -20,13 +20,16 @@
 #![forbid(unsafe_code)]
 
 use oer_soc_espressif_esp32s31_pac::{
-    analog_i2c, dictionaries::Reset, lp_peri_clkrst::tsens_ctrl::LpTsensClkEn, tsens::ctrl::PowerUp,
+    analog_i2c, dictionaries::Reset, lp_peri_clkrst::tsens_ctrl::LpTsensClkEn,
 };
 
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
+use oer_ip_espressif_tsens_block::{PowerUp, Sensor};
 use oer_portable_bus_byte_registers::{ByteField, FieldValue};
 use oer_portable_time_contracts_settle::Wait;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{self as analog_bus, Master, Request};
+
+pub use oer_ip_espressif_tsens_block::Range;
 
 pub mod ops;
 
@@ -37,7 +40,7 @@ pub const SAR_I2C_RESET_SETTLE: oer_portable_time_contracts_settle::SettleLimit 
 /// The temperature sensor's device, off: its three words.
 pub struct TemperatureDevice<P: RadioPlacement = ChipPlacement> {
     clock_reset: oer_soc_espressif_esp32s31_pac::lp_peri_clkrst::LpPericlkrst<P::LpPeri>,
-    sensor: oer_soc_espressif_esp32s31_pac::tsens::LpTsens<P::Tsens>,
+    sensor: Sensor<P::Tsens>,
     sar: oer_soc_espressif_esp32s31_pac::pmu::PmuSarI2c<P::Pmu>,
 }
 
@@ -48,7 +51,7 @@ impl TemperatureDevice {
     ) -> Self {
         Self {
             clock_reset: parts.lp_periclkrst,
-            sensor: parts.lp_tsens,
+            sensor: Sensor::new(parts.temperature_control),
             sar: parts.pmu_sar_i2c,
         }
     }
@@ -59,7 +62,7 @@ impl<P: RadioPlacement> TemperatureDevice<P> {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn of_parts(
         clock_reset: oer_soc_espressif_esp32s31_pac::lp_peri_clkrst::LpPericlkrst<P::LpPeri>,
-        sensor: oer_soc_espressif_esp32s31_pac::tsens::LpTsens<P::Tsens>,
+        sensor: Sensor<P::Tsens>,
         sar: oer_soc_espressif_esp32s31_pac::pmu::PmuSarI2c<P::Pmu>,
     ) -> Self {
         Self {
@@ -85,10 +88,10 @@ impl<P: RadioPlacement> TemperatureDevice<P> {
         // is this one, and the sensor was read in each
         // (HW_S31_TSENS_CLK_CONF_LOST_20261218). Not known: whether the reset
         // needs one of them set before it; they stay until a stand run.
-        ops::enable_register_bank(&mut self.sensor);
+        self.sensor.enable_register_bank();
         ops::set_clock(&mut self.clock_reset, LpTsensClkEn::Enabled);
-        ops::enable_phy_readout(&mut self.sensor);
-        ops::enable_phy_conversion(&mut self.sensor);
+        self.sensor.enable_readout();
+        self.sensor.enable_conversion();
         self.power_on(settle)
     }
 
@@ -110,7 +113,7 @@ impl<P: RadioPlacement> TemperatureDevice<P> {
         ops::set_clock(&mut self.clock_reset, LpTsensClkEn::Enabled);
         ops::set_reset(&mut self.clock_reset, Reset::Asserted);
         ops::set_reset(&mut self.clock_reset, Reset::Released);
-        ops::set_power(&mut self.sensor, PowerUp::Enabled);
+        self.sensor.power(PowerUp::Enabled);
     }
 
     /// The switch-off's writes: the sensor's power, its clock, the SAR's
@@ -119,7 +122,7 @@ impl<P: RadioPlacement> TemperatureDevice<P> {
     /// write begins from. Known values whatever the sensor's state: a
     /// second switch-off writes what the first did.
     fn write_switch_off(&mut self) {
-        ops::set_power(&mut self.sensor, PowerUp::Disabled);
+        self.sensor.power(PowerUp::Disabled);
         ops::set_clock(&mut self.clock_reset, LpTsensClkEn::Disabled);
         ops::power_off_sar(&mut self.sar);
         ops::hold_sar_reset(&mut self.sar);
@@ -199,7 +202,7 @@ impl<'s, P: RadioPlacement> PoweredTemperature<'s, P> {
 /// [`PoweredTemperature`] (and, for a journal's comparison of a procedure
 /// that reads the sensor, from the device taken as powered).
 pub struct TemperatureReader<'a, P: RadioPlacement = ChipPlacement> {
-    sensor: &'a oer_soc_espressif_esp32s31_pac::tsens::LpTsens<P::Tsens>,
+    sensor: &'a Sensor<P::Tsens>,
 }
 
 impl<P: RadioPlacement> Clone for TemperatureReader<'_, P> {
@@ -225,7 +228,7 @@ impl<P: RadioPlacement> TemperatureDevice<P> {
 impl<P: RadioPlacement> TemperatureReader<'_, P> {
     /// The sensor's code, its control word's output: one read.
     pub fn code(self) -> u8 {
-        ops::read_code(self.sensor)
+        self.sensor.code()
     }
 
     /// The sensor's DAC field read over the bus: one transaction, its wait
@@ -242,19 +245,20 @@ impl<P: RadioPlacement> TemperatureReader<'_, P> {
         analog_bus::read_field(master, DAC, wait)
     }
 
-    /// `dac` written into the sensor's DAC field over the bus: one
-    /// transaction, its wait `wait`.
+    /// `range` written over the bus, its field alone, so that the two bits above it stay as
+    /// the power-on left them (HW_S31_TSENS_BITS_ABOVE_THE_RANGE_20261225): one transaction,
+    /// its wait `wait`.
     ///
     /// # Errors
     ///
     /// The transaction's fault: its wait ran out.
-    pub fn write_dac<W: Wait>(
+    pub fn write_range<W: Wait>(
         self,
         master: Master<'_, P::I2c>,
-        dac: SensorDac,
+        range: Range,
         wait: W,
     ) -> Result<(), analog_bus::Fault<W::Exhausted>> {
-        analog_bus::write_field(master, dac.0, wait)
+        analog_bus::write_field(master, placed(range), wait)
     }
 }
 
@@ -266,24 +270,25 @@ const DAC: ByteField<Request> = match analog_bus::routed_field(
     None => panic!("a host serves the field's block"),
 };
 
-/// A code of the sensor's DAC field, checked to fit it: what
-/// [`TemperatureReader::write_dac`] writes. A fixed code is built in a
-/// const item.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SensorDac(FieldValue<Request>);
-
-impl SensorDac {
-    /// `code` in the DAC's field, or none where it does not fit.
-    pub const fn new(code: u8) -> Option<Self> {
-        match DAC.place(code) {
-            Some(placed) => Some(Self(placed)),
-            None => None,
+/// `range`'s number in its field.
+const fn placed(range: Range) -> FieldValue<Request> {
+    const fn fits(range: Range) -> FieldValue<Request> {
+        match DAC.place(range.dac()) {
+            Some(placed) => placed,
+            None => panic!("a range's number fits its field"),
         }
     }
-
-    /// The code.
-    pub const fn code(self) -> u8 {
-        self.0.value()
+    const TO_125: FieldValue<Request> = fits(Range::To125);
+    const TO_100: FieldValue<Request> = fits(Range::To100);
+    const TO_80: FieldValue<Request> = fits(Range::To80);
+    const TO_50: FieldValue<Request> = fits(Range::To50);
+    const TO_20: FieldValue<Request> = fits(Range::To20);
+    match range {
+        Range::To125 => TO_125,
+        Range::To100 => TO_100,
+        Range::To80 => TO_80,
+        Range::To50 => TO_50,
+        Range::To20 => TO_20,
     }
 }
 

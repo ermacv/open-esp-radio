@@ -200,7 +200,7 @@ fn same_order(make: impl Fn() -> Devices, steps: &[Step]) {
 /// The outcome of a read that found the DAC its range names.
 const fn outcome(
     temperature: i16,
-    sensor_range: crate::analog::temperature::TemperatureRange,
+    sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range,
     next_dac: u8,
 ) -> PhyTemperatureOutcome {
     PhyTemperatureOutcome {
@@ -218,11 +218,31 @@ const fn outcome(
 #[test]
 fn a_read_in_each_range_applies_that_range_s_offset() {
     for (dac, temperature, index) in [
-        (5, 79, crate::analog::temperature::TemperatureRange::Dac5),
-        (7, 51, crate::analog::temperature::TemperatureRange::Dac7),
-        (15, 23, crate::analog::temperature::TemperatureRange::Dac15),
-        (11, -4, crate::analog::temperature::TemperatureRange::Dac11),
-        (10, -32, crate::analog::temperature::TemperatureRange::Dac10),
+        (
+            5,
+            79,
+            oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To125,
+        ),
+        (
+            7,
+            51,
+            oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To100,
+        ),
+        (
+            15,
+            23,
+            oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
+        ),
+        (
+            11,
+            -4,
+            oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
+        ),
+        (
+            10,
+            -32,
+            oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To20,
+        ),
     ] {
         let run = read(idle(dac, 100));
         assert_eq!(run.result, Ok(outcome(temperature, index, dac)), "{dac}");
@@ -239,14 +259,22 @@ fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_o
         (
             15,
             100,
-            outcome(23, crate::analog::temperature::TemperatureRange::Dac15, 15),
+            outcome(
+                23,
+                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
+                15,
+            ),
             None,
             None,
         ),
         (
             7,
             200,
-            outcome(95, crate::analog::temperature::TemperatureRange::Dac7, 7),
+            outcome(
+                95,
+                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To100,
+                7,
+            ),
             None,
             None,
         ),
@@ -254,14 +282,22 @@ fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_o
         (
             15,
             255,
-            outcome(91, crate::analog::temperature::TemperatureRange::Dac15, 7),
+            outcome(
+                91,
+                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
+                7,
+            ),
             None,
             Some(7),
         ),
         (
             15,
             0,
-            outcome(-20, crate::analog::temperature::TemperatureRange::Dac15, 11),
+            outcome(
+                -20,
+                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
+                11,
+            ),
             None,
             Some(11),
         ),
@@ -270,7 +306,11 @@ fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_o
         (
             5,
             255,
-            outcome(147, crate::analog::temperature::TemperatureRange::Dac5, 5),
+            outcome(
+                147,
+                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To125,
+                5,
+            ),
             None,
             Some(5),
         ),
@@ -278,14 +318,22 @@ fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_o
         (
             0,
             100,
-            outcome(79, crate::analog::temperature::TemperatureRange::Dac5, 5),
+            outcome(
+                79,
+                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To125,
+                5,
+            ),
             Some(5),
             None,
         ),
         (
             0,
             0,
-            outcome(35, crate::analog::temperature::TemperatureRange::Dac5, 15),
+            outcome(
+                35,
+                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To125,
+                15,
+            ),
             Some(5),
             Some(15),
         ),

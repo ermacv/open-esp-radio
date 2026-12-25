@@ -438,7 +438,7 @@ fn the_program_writes_its_results_into_the_state() {
     });
     state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
         temperature: 33,
-        sensor_range: crate::analog::temperature::TemperatureRange::Dac15,
+        sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
         next_dac: 15,
         found_dac: 15,
     });

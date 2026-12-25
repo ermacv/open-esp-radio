@@ -270,8 +270,9 @@ pub fn modem_bus_clock<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Option<Re
     Some(part.read_modem_ctrl0().reg_modem_clk_en())
 }
 
-/// The modules the parts lie in: the PAC's, and the MAC's unit's.
+/// The modules the parts lie in: the PAC's, and the sensor's and the MAC's units'.
 mod modules {
+    pub(super) use oer_ip_espressif_tsens_block::registers as tsens;
     pub(super) use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
     pub(super) use oer_soc_espressif_esp32s31_pac::*;
 }
@@ -341,7 +342,7 @@ fn parts<A: Answers, M: Copy>(
         phy_pbus: fe::PhyPbus @ fe,
         phy_rx_dco_oracle: fe::PhyRxDcoOracle @ fe,
         lp_periclkrst: lp_peri_clkrst::LpPericlkrst @ lp_periclkrst,
-        lp_tsens: tsens::LpTsens @ lp_tsens,
+        tsens_control: tsens::Control @ lp_tsens,
         pmu_sar_i2c: pmu::PmuSarI2c @ pmu,
     }
     let registers = RadioPhyRegisters {
@@ -400,7 +401,11 @@ fn parts<A: Answers, M: Copy>(
         i2c_ana_mst,
         phy_i2c_command_ram,
     );
-    let sensor = TemperatureDevice::of_parts(lp_periclkrst, lp_tsens, pmu_sar_i2c);
+    let sensor = TemperatureDevice::of_parts(
+        lp_periclkrst,
+        oer_ip_espressif_tsens_block::Sensor::new(tsens_control),
+        pmu_sar_i2c,
+    );
     Ok(Parts {
         registers,
         bus,
@@ -454,8 +459,8 @@ pub mod words {
     /// `LP_TSENS.CTRL`: the sensor's control word.
     pub const SENSOR_CONTROL: Word = Word {
         region: regions::lp_tsens::REGION,
-        offset: offset!(pac::tsens::ctrl::OFFSET),
+        offset: offset!(oer_ip_espressif_tsens_block::registers::ctrl::OFFSET),
     };
     /// The sensor powered (`POWER_UP`).
-    pub const SENSOR_POWER: u32 = pac::tsens::ctrl::POWER_UP_MASK;
+    pub const SENSOR_POWER: u32 = oer_ip_espressif_tsens_block::registers::ctrl::POWER_UP_MASK;
 }

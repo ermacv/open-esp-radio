@@ -1,0 +1,62 @@
+# The temperature sensor's own facts: the vendor's headers, his drivers, the ROM's and the
+# PHY library's use of it, and what boards have shown.
+
+[[sources]]
+id = "BLOB_LIBPHY_PHY_TSENS_READ_INIT"
+description = "Pinned ESP32-S31 libphy.a member phy_tsens.o, complete phy_tsens_read_init body size 0x36; exact five preserving MMIO updates are independently projected by the source-owned HAL test esp-phy-lib 20f1db053a0e6cb9f1c09d255c43bf42483041d0, libphy.a sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2: phy_tsens_read_init +0x1c..+0x2c separately fresh-load/OR/store bits23 and9 of 0x20818018. These direct writes contradict the public tsens_clk_conf_reg_t reserved_1 declaration on exactly those two bits; no hardware meaning beyond their observed role is assigned."
+
+[[sources]]
+id = "BLOB_S31_TSENS_CLK_CONF_WRITES_20261027"
+description = "SOURCE(esp32s31): pinned libphy.a, esp-phy-lib 20f1db053a0e6cb9f1c09d255c43bf42483041d0, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2, phy_tsens.o::phy_tsens_read_init size 0x36. At +0x04/+0x12 it reads/writes CLK_CONF 0x20818018 setting bit0; +0x14/+0x1a reads/writes LP peripheral clock 0x20710030 setting bit30; +0x1c/+0x24 separately reads/writes CLK_CONF setting bit23; +0x26/+0x2c freshly reads/writes CLK_CONF setting bit9. Each store preserves other lanes. Loaded-bit analysis with riscv-integer ABI and call summaries finds preservation or overwritten dependencies, without status/branch use in this body. The tail reference to phy_set_tsens_power is at +0x2e, transfer +0x32, argument0=1. Decoding, control flow and references are complete; the tail call remains semantically opaque. These facts establish initialization write positions and order, not stored gates, pulse behavior or individual physical roles."
+
+[[sources]]
+id = "BLOB_S31_TSENS_RAW_READS_20261027"
+description = "SOURCE(esp32s31): pinned rev0 ROM ELF, esp-rom-elfs release 20260528, sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. phy_tsens_code_read at 0x2f825ee0 size 0x0c loads CTRL 0x20818000 at +0x04 and returns bits7:0. phy_tsens_temp_read_local at 0x2f825f1e size 0x5e loads CTRL at +0x2c; only bits7:0 feed phy_code_to_temp at +0x46. Neither direct body accesses CLK_CONF or polls READY before its raw sample. The code-read leaf is analysis-complete; the local-read body has complete decoding/control flow/references but opaque callee semantics. These observations establish no freshness or conversion-completion guarantee."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_TSENS_STRUCT"
+description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, https://github.com/espressif/esp-idf/blob/4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d/components/soc/esp32s31/register/soc/tsens_struct.h, sha256 f8db221ea3afe8c6022f599615d10afe0a1578fc3e6bc67e6c1cad474e4e6483. tsens_clk_conf_reg_t at line158 has clk_en bit0 and reserved_1 bits31:1. Pinned phy_tsens_read_init explicitly sets bits9/23, contradicting the reserved claim for those two bits; the remaining declared reserved lanes keep their source annotation."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TSENS_REG_H"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/tsens_reg.h, sha256 848ee7ceade4e215c25bd5d7005be1451d3e554ef9e078ebbd744ae64d49af23: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
+
+[[sources]]
+id = "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"
+description = "Vendor SVD pinned in artifacts.toml: https://github.com/ermacv/esp-pacs at a1f6cf68e199f4ee469dbc7cff9de5539e81d7da, esp32s31/svd/esp32s31.base.svd, sha256 aab379aadb23b2c1f40e3692291347f6be426d711b2fd4d974259e039d13748c (its licenseText). The import takes register and field names, offsets, address-block sizes, interrupt bindings and the reset of bits no header field states from it; every header disagreement is decided by the header."
+
+[[sources]]
+id = "HW11_S31_TSENS_20261027"
+description = "SOURCE: stand s31-a rev0 runs hw11-20261027-opaque-02 (lease #848) and hw11-20261027-opaque-07 (lease #857); ermacv/oer-notes research/hw-opaque-wave1.md P-TSENS. Requested CLK_CONF bit9/bit23 images 11,01,10,00 each received two SAMPLE_EN rising edges with 10-us sampling under a 1-ms deadline. Run07 verifies CLK_EN=1, divider15, forced power and LP peripheral clock enabled, peripheral reset0. Both opaque bits read zero immediately after every requested image, including writes of one. OUT changed in every case and READY was always zero. Thus the readback does not establish four stored gate configurations, individual bit necessity or separate conversion/readout identities; ignored writes versus read-zero or transient commands remain unresolved. Preserve the vendor sequence."
+
+[[sources]]
+id = "HW31_S31_TSENS_COLD_DAC_20261027"
+description = "SOURCE: s31-c rev0, hw31-20261027-pb1e-03-cold-240..243, sourcee4d719ab (current selectors280..283):separate cold arms omit/inject bit 23, bit 9, ordered pair in forced TSENS mode/div15. DAC15/11/15 readback holds and OUT responds in every arm; READY0/CLK_CONF1 persists despite requested ones. Explicit-one initialization is not necessary in tested forced mode; no ignored-write, physical-bit, FSM or lifecycle identity. First read includes about2.6us overhead. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-analog-pmu.toml (source HW31_S31_TSENS_COLD_DAC_20261027)."
+
+[[sources]]
+id = "HW31_S31_TSENS_INJECTION_20261027"
+description = "SOURCE: s31-c rev0, hw31-20261027-pb1e-03-inject-250..264, sourcee4d719ab (current285..299):15 cold omission/injection arms for bit 23, bit 9, pair, one/zero/repeats50/500us. Verified DAC11/15 and ongoing OUT response remain; READY0/CLK_CONF1. No distinct per-write or zero-controlled effect identified. Single traces do not establish equivalence, command/latch/gate identity, pulse width or ignored-write semantics. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-analog-pmu.toml (source HW31_S31_TSENS_INJECTION_20261027)."
+
+[[sources]]
+id = "ROM_REV0_PHY_TSENS"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_set_tsens_power_ at 0x2f825dc8 size 0x1c, phy_tsens_code_read at 0x2f825ee0 size 0x0c and phy_tsens_temp_read_local at 0x2f825f1e size 0x5e"
+
+[[sources]]
+id = "S31_ESP_PACS_SVD"
+description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/soc/esp32s31/include/modem/modem_syscon_reg.h (CLK_CONF at +0x4: CLK_DATA_DUMP_MUX bit21 defaults to one and PWDET_CLK_DIV_NUM bits8:1 defaults to one, giving 0x00200002), modem_lpcon_reg.h and i2c_ana_mst_reg.h; components/soc/esp32s31/register/soc/lp_clkrst_reg.h, lp_peri_clkrst_reg.h, tsens_reg.h, hp_sys_clkrst_reg.h and pmu_reg.h, with their corresponding *_struct.h files. These vendor declarations supply the selected register/field geometry and reset defaults. LP_AONCLKRST_ROOT_CLK_CONF is an exception: FAST_CLK_SEL defaults to one at bits27:26 (vendor word 0x04000000), whereas the curated read-only word retains resetValue zero; the published SLOW_CLK_SEL field defaults to zero in both. This evidence does not corroborate the curated whole-word zero reset."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20818000"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_set_tsens_power+0x4, word0x20818000 mask0xff000800, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20818018"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_tsens_read_init+0x24, word0x20818018 mask0x00800000, explicit write-replacement; libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_tsens_read_init+0x2c, word0x20818018 mask0x00000200, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20818000"
+description = "esp32s31 pinned vendor word0x20818000. Reviewed source-use facts: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_set_tsens_power+0x4, mask0xff000800, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "ESP_IDF_B30AD8BA_TSENS_WAITS"
+description = "SOURCE: ESP-IDF b30ad8ba, two numbers behind a power-on and one behind a change of the range. components/esp_hw_support/sar_tsens_ctrl.c:33,93-105: TSENS_LINE_REGRESSION_US 200 from the power-on to the first reading of the sensor that the PHY and the driver share. components/esp_driver_tsens/src/temperature_sensor.c:246-249, temperature_sensor_enable: the output gradually approaches the true temperature, 300us is recommended. components/esp_hal_ana_conv/temperature_sensor_hal.c, temperature_sensor_hal_get_degree: 300 us between a write of the range and the next reading."
