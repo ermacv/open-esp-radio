@@ -907,6 +907,14 @@ async fn serving<'e, 'id>(
         place,
         parts,
     );
+    #[expect(
+        unsafe_code,
+        reason = "MEASURE: the MAC's bank closed, as before the change"
+    )]
+    // SAFETY: the bank's enable word of the running MAC, which no handler of this image serves.
+    unsafe {
+        core::ptr::with_exposed_provenance_mut::<u32>(0x2010_4c40).write_volatile(0);
+    }
     let mut sender = transmit::begin(claimed, port, air);
     let mut inbox = answer(bring, || service::BroughtUp::Up {
         station,
