@@ -29,9 +29,10 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PHY_I2C_SDM_STABLE_VALUE, Phy, PhyChannelWidth, PhyPlace, Rf, register,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
-    PoweredTemperature, SAR_I2C_RESET_SETTLE, TemperatureDevice,
+use oer_soc_espressif_esp32s31_drivers_temperature_sensor::{
+    Powered, Settled, SwitchedOff, TemperatureSensor,
 };
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{
     HaltedMac, MacAtRest, OpenMac, ResetMac, UnresetMac, WifiOff, WifiOn,
 };
@@ -102,7 +103,7 @@ impl Devices {
             WifiBaseband::Enabled,
             AnalogMaster::new(
                 HostScript::Idle(HostIdle::AtFirstRead),
-                SdmStable(AnalogAsWritten::new(0)),
+                SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
             ),
             AsWritten,
         );
@@ -136,7 +137,10 @@ impl Devices {
         });
         Self {
             ready,
-            busy: AnalogMaster::new(HostScript::Idle(HostIdle::Never), AnalogAsWritten::new(0)),
+            busy: AnalogMaster::new(
+                HostScript::Idle(HostIdle::Never),
+                AnalogAsWritten::behind_the_sensor_s_power_on(),
+            ),
             bus: Cell::new(Bus::Well),
         }
     }
@@ -162,7 +166,25 @@ impl Answers for Devices {
 type Log = JournalLog<Devices, Unmarked>;
 type Placed = JournalPlacement<'static, Devices, Unmarked>;
 type Up<'p, 'a> = Phy<'p, 'a, Time, Placed>;
-type Sensor<'s> = PoweredTemperature<'s, Placed>;
+
+/// The powered sensor, in a cell because the two halves of a run by hand both use it.
+struct Sensor<'s>(core::cell::RefCell<Powered<'s, Placed>>);
+
+impl<'s> Sensor<'s> {
+    fn of(powered: Powered<'s, Placed>) -> Self {
+        Self(core::cell::RefCell::new(powered))
+    }
+
+    /// `read` with the sensor once it can be read.
+    fn settled<R>(&self, rig: &Rig, read: impl FnOnce(Settled<'_, 's, Placed, Time>) -> R) -> R {
+        let mut powered = self.0.borrow_mut();
+        read(rig.alone(powered.settled(&rig.time)))
+    }
+
+    fn switch_off(self) -> SwitchedOff<'s, Placed> {
+        self.0.into_inner().switch_off()
+    }
+}
 
 /// The run's time as a timer: a wait ends when the time has come to it, which
 /// [`Rig::drive`] sees to; a sample of the settle counter moves it on.
@@ -332,11 +354,14 @@ impl Rig {
     /// `body` over the PHY's place and the sensor.
     fn over<R>(
         &self,
-        body: impl FnOnce(&mut PhyPlace<'_, Time, Placed>, &mut TemperatureDevice<Placed>) -> R,
+        body: impl FnOnce(&mut PhyPlace<'_, Time, Placed>, TemperatureSensor<'_, Placed>) -> R,
     ) -> R {
-        with_phy_module(self.log, self.memories, |module, mut sensor| {
+        with_phy_module(self.log, self.memories, |module, (mut device, mut side)| {
             let mut slot = core::mem::MaybeUninit::uninit();
-            body(PhyPlace::over(&mut slot, module, &self.time), &mut sensor)
+            body(
+                PhyPlace::over(&mut slot, module, &self.time),
+                TemperatureSensor::take(&mut device, &mut side),
+            )
         })
         .expect("each memory holds its block's window")
     }
@@ -470,7 +495,7 @@ fn makes(
 struct Hand<'h, 'a> {
     rig: &'static Rig,
     place: &'h mut PhyPlace<'a, Time, Placed>,
-    sensor: &'h mut TemperatureDevice<Placed>,
+    sensor: TemperatureSensor<'h, Placed>,
     wifi: Option<WifiOff<Placed>>,
 }
 
@@ -490,11 +515,15 @@ impl Hand<'_, '_> {
             rig,
             off: self.wifi.take(),
         };
-        let sensor = self.sensor.power_on_for_registration(|| Self::settle(rig));
-        let phy = rig
-            .alone(register(&mut *self.place, &sensor, NoopPhyObserver))
+        let sensor = Sensor::of(
+            self.sensor
+                .power_on_for_registration(|| Self::settle(rig), &rig.time),
+        );
+        let mut phy = sensor
+            .settled(rig, |settled| {
+                rig.alone(register(&mut *self.place, settled, NoopPhyObserver))
+            })
             .expect("the devices are ready");
-        let mut phy = phy;
         let sensor = body(&mut wifi, &mut phy, sensor);
         drop(phy);
         drop(sensor);
@@ -504,9 +533,17 @@ impl Hand<'_, '_> {
     /// A registration over a bus that is stuck.
     fn refused_registration(&mut self) {
         let rig = self.rig;
-        let sensor = self.sensor.power_on_for_registration(|| Self::settle(rig));
+        let sensor = Sensor::of(
+            self.sensor
+                .power_on_for_registration(|| Self::settle(rig), &rig.time),
+        );
         assert!(
-            rig.alone(register(&mut *self.place, &sensor, NoopPhyObserver))
+            sensor
+                .settled(rig, |settled| rig.alone(register(
+                    &mut *self.place,
+                    settled,
+                    NoopPhyObserver
+                )))
                 .is_err()
         );
         drop(sensor);
@@ -568,12 +605,15 @@ impl<T, E> From<Result<T, E>> for Op {
     }
 }
 
-fn tune(phy: &mut Up<'_, '_>, sensor: &Sensor<'_>, channel: u8) -> Op {
+fn tune(rig: &Rig, phy: &mut Up<'_, '_>, sensor: &Sensor<'_>, channel: u8) -> Op {
     let channel = Ghz2_4Channel::new(channel, ChannelWidth::Mhz20).expect("a channel");
     let Rf::Open(open) = phy.rf() else {
         panic!("RF is open");
     };
-    open.select_channel(sensor, phy_channel(channel), &mut NoopPhyObserver)
+    sensor
+        .settled(rig, |settled| {
+            open.select_channel(settled, phy_channel(channel), &mut NoopPhyObserver)
+        })
         .into()
 }
 
@@ -581,19 +621,23 @@ fn track(rig: &Rig, phy: &mut Up<'_, '_>, sensor: &Sensor<'_>) -> Op {
     let Rf::Open(mut open) = phy.rf() else {
         panic!("RF is open");
     };
-    let Ok(measured) = open.measure_temperature(sensor, &mut NoopPhyObserver) else {
+    let Ok(measured) = sensor.settled(rig, |settled| {
+        open.measure_temperature(settled, &mut NoopPhyObserver)
+    }) else {
         return Op::Failed;
     };
     let inputs = open.state().tracking_inputs(&measured, rig.time.now());
     let decided = measured.decide(Thresholds::VENDOR.decide(&inputs));
-    open.track(sensor, NoopPhyObserver, decided).into()
+    sensor
+        .settled(rig, |settled| open.track(settled, NoopPhyObserver, decided))
+        .into()
 }
 
-fn close(phy: &mut Up<'_, '_>, sensor: &Sensor<'_>) -> Op {
+fn close(rig: &Rig, phy: &mut Up<'_, '_>, sensor: &Sensor<'_>) -> Op {
     let Rf::Open(open) = phy.rf() else {
         panic!("RF is open");
     };
-    open.close(sensor).into()
+    sensor.settled(rig, |settled| open.close(settled)).into()
 }
 
 fn wake(rig: &Rig, phy: &mut Up<'_, '_>) -> Op {
@@ -605,7 +649,11 @@ fn wake(rig: &Rig, phy: &mut Up<'_, '_>) -> Op {
 
 /// The sensor off and on again, as around a closed RF.
 fn turned<'s>(rig: &Rig, sensor: Sensor<'s>) -> Sensor<'s> {
-    sensor.switch_off().power_on(|| Hand::settle(rig))
+    Sensor::of(
+        sensor
+            .switch_off()
+            .power_on(|| Hand::settle(rig), &rig.time),
+    )
 }
 
 fn nothing(_: &'static Rig, _: &mut Up<'_, '_>) {}
@@ -615,7 +663,7 @@ fn first_run(wifi: &mut Wifi, phy: &mut Up<'_, '_>, sensor: &Sensor<'_>) {
     wifi.run(
         phy,
         |rig, phy| assert_eq!(track(rig, phy, sensor), Op::Done),
-        |_, phy| assert_eq!(tune(phy, sensor, HOME), Op::Done),
+        |rig, phy| assert_eq!(tune(rig, phy, sensor, HOME), Op::Done),
     );
 }
 
@@ -639,17 +687,17 @@ fn a_run_with_a_move_then_a_second_one_after_rf_closed() {
                 wifi.run(
                     phy,
                     |rig, phy| assert_eq!(track(rig, phy, &sensor), Op::Done),
-                    |_, phy| {
-                        assert_eq!(tune(phy, &sensor, HOME), Op::Done);
-                        assert_eq!(tune(phy, &sensor, AWAY), Op::Done);
+                    |rig, phy| {
+                        assert_eq!(tune(rig, phy, &sensor, HOME), Op::Done);
+                        assert_eq!(tune(rig, phy, &sensor, AWAY), Op::Done);
                     },
                 );
-                assert_eq!(close(phy, &sensor), Op::Done);
+                assert_eq!(close(wifi.rig, phy, &sensor), Op::Done);
                 let sensor = turned(wifi.rig, sensor);
                 wifi.run(
                     phy,
                     |rig, phy| assert_eq!(wake(rig, phy), Op::Done),
-                    |_, phy| assert_eq!(tune(phy, &sensor, HOME), Op::Done),
+                    |rig, phy| assert_eq!(tune(rig, phy, &sensor, HOME), Op::Done),
                 );
                 sensor
             });
@@ -675,14 +723,17 @@ fn the_sensor_is_off_while_rf_is_closed() {
         |_, hand| {
             hand.registered(|wifi, phy, sensor| {
                 first_run(wifi, phy, &sensor);
-                assert_eq!(close(phy, &sensor), Op::Done);
+                assert_eq!(close(wifi.rig, phy, &sensor), Op::Done);
                 let off = sensor.switch_off();
                 off_after.set(wifi.rig.log.entries().len());
-                let sensor = off.power_on(|| short_settle(&wifi.rig.time, SAR_I2C_RESET_SETTLE));
+                let sensor = Sensor::of(off.power_on(
+                    || short_settle(&wifi.rig.time, SAR_I2C_RESET_SETTLE),
+                    &wifi.rig.time,
+                ));
                 wifi.run(
                     phy,
                     |rig, phy| assert_eq!(wake(rig, phy), Op::Done),
-                    |_, phy| assert_eq!(tune(phy, &sensor, HOME), Op::Done),
+                    |rig, phy| assert_eq!(tune(rig, phy, &sensor, HOME), Op::Done),
                 );
                 sensor
             });
@@ -703,8 +754,8 @@ fn a_run_asked_again_at_once_finds_rf_open() {
         |_, hand| {
             hand.registered(|wifi, phy, sensor| {
                 first_run(wifi, phy, &sensor);
-                wifi.run(phy, nothing, |_, phy| {
-                    assert_eq!(tune(phy, &sensor, HOME), Op::Done);
+                wifi.run(phy, nothing, |rig, phy| {
+                    assert_eq!(tune(rig, phy, &sensor, HOME), Op::Done);
                 });
                 sensor
             });
@@ -732,7 +783,7 @@ fn a_run_is_tracked_at_the_policy_s_period_until_its_halt() {
                     phy,
                     |rig, phy| assert_eq!(track(rig, phy, &sensor), Op::Done),
                     |rig, phy| {
-                        assert_eq!(tune(phy, &sensor, HOME), Op::Done);
+                        assert_eq!(tune(rig, phy, &sensor, HOME), Op::Done);
                         assert_eq!(track(rig, phy, &sensor), Op::Done);
                         assert_eq!(track(rig, phy, &sensor), Op::Done);
                     },
@@ -785,7 +836,7 @@ fn a_failed_wake_is_named_and_takes_the_phy_down() {
         |rig, hand| {
             hand.registered(|wifi, phy, sensor| {
                 first_run(wifi, phy, &sensor);
-                assert_eq!(close(phy, &sensor), Op::Done);
+                assert_eq!(close(wifi.rig, phy, &sensor), Op::Done);
                 rig.bus(Bus::Stuck);
                 let sensor = turned(rig, sensor);
                 wifi.on(phy, |rig, on, mac| {
@@ -848,7 +899,7 @@ fn a_failed_first_channel_brings_the_mac_home_without_a_halt() {
                     assert_eq!(track(rig, on.over(), &sensor), Op::Done);
                     let mac = on.first_reset(mac, PhyChannelWidth::Mhz20);
                     rig.bus(Bus::Stuck);
-                    assert_eq!(tune(on.over(), &sensor, HOME), Op::Failed);
+                    assert_eq!(tune(rig, on.over(), &sensor, HOME), Op::Failed);
                     mac.into()
                 });
                 sensor
@@ -874,8 +925,8 @@ fn a_mac_that_comes_home_unasked_for_a_channel_ends_the_run() {
                     assert_eq!(track(rig, on.over(), &sensor), Op::Done);
                     on.first_reset(mac, PhyChannelWidth::Mhz20).into()
                 });
-                wifi.run(phy, nothing, |_, phy| {
-                    assert_eq!(tune(phy, &sensor, HOME), Op::Done);
+                wifi.run(phy, nothing, |rig, phy| {
+                    assert_eq!(tune(rig, phy, &sensor, HOME), Op::Done);
                 });
                 sensor
             });
@@ -904,9 +955,9 @@ fn a_failed_move_takes_the_phy_down_after_the_mac_is_home() {
                     phy,
                     |rig, phy| assert_eq!(track(rig, phy, &sensor), Op::Done),
                     |rig, phy| {
-                        assert_eq!(tune(phy, &sensor, HOME), Op::Done);
+                        assert_eq!(tune(rig, phy, &sensor, HOME), Op::Done);
                         rig.bus(Bus::Stuck);
-                        assert_eq!(tune(phy, &sensor, AWAY), Op::Failed);
+                        assert_eq!(tune(rig, phy, &sensor, AWAY), Op::Failed);
                     },
                 );
                 sensor
@@ -941,7 +992,7 @@ fn a_failed_pass_in_a_run_asks_the_port_for_a_stop() {
                     phy,
                     |rig, phy| assert_eq!(track(rig, phy, &sensor), Op::Done),
                     |rig, phy| {
-                        assert_eq!(tune(phy, &sensor, HOME), Op::Done);
+                        assert_eq!(tune(rig, phy, &sensor, HOME), Op::Done);
                         rig.bus(Bus::Stuck);
                         assert_eq!(track(rig, phy, &sensor), Op::Failed);
                     },
@@ -968,7 +1019,7 @@ fn a_failed_close_takes_the_phy_down() {
             hand.registered(|wifi, phy, sensor| {
                 first_run(wifi, phy, &sensor);
                 rig.bus(Bus::Stuck);
-                assert_eq!(close(phy, &sensor), Op::Failed);
+                assert_eq!(close(wifi.rig, phy, &sensor), Op::Failed);
                 sensor
             });
             rig.bus(Bus::Well);
@@ -997,7 +1048,7 @@ fn a_release_takes_down_what_is_up() {
         |_, hand| {
             hand.registered(|wifi, phy, sensor| {
                 first_run(wifi, phy, &sensor);
-                assert_eq!(close(phy, &sensor), Op::Done);
+                assert_eq!(close(wifi.rig, phy, &sensor), Op::Done);
                 turned(wifi.rig, sensor)
             });
             hand.registered(|wifi, phy, sensor| {
@@ -1017,16 +1068,17 @@ fn a_branch_runs_from_its_threshold_on() {
     let inputs = |rfpll, tx_power, common, transmit| {
         let rig = Rig::new();
         let mut made = None;
-        rig.over(|place, sensor| {
-            let sensor = sensor.power_on_for_registration(|| Hand::settle(rig));
+        rig.over(|place, mut sensor| {
+            let mut powered = sensor.power_on_for_registration(|| Hand::settle(rig), &rig.time);
+            let settled = rig.alone(powered.settled(&rig.time));
             let mut phy = rig
-                .alone(register(place, &sensor, NoopPhyObserver))
+                .alone(register(place, settled, NoopPhyObserver))
                 .expect("the devices are ready");
             let Rf::Open(mut open) = phy.rf() else {
                 panic!("RF is open");
             };
             let measured = open
-                .measure_temperature(&sensor, &mut NoopPhyObserver)
+                .measure_temperature(rig.alone(powered.settled(&rig.time)), &mut NoopPhyObserver)
                 .expect("the sensor answers");
             made = Some(open.state().tracking_inputs(&measured, rig.time.now()));
         });

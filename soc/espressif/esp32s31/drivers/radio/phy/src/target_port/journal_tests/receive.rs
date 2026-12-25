@@ -941,7 +941,7 @@ mod crystal_duty {
             Bytes {
                 initial,
                 reads: core::cell::Cell::new(std::collections::BTreeMap::new()),
-                rest: AnalogAsWritten::new(0),
+                rest: AnalogAsWritten::behind_the_sensor_s_power_on(),
             },
         );
         devices.fe.pbus = Pbus::new(pbus);

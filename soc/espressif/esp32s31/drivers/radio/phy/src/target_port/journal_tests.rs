@@ -130,7 +130,7 @@ fn frequency_ready(ready: FrequencyReadiness) -> Devices {
             WifiBaseband::Enabled,
             AnalogMaster::new(
                 HostScript::Idle(HostIdle::AtFirstRead),
-                SdmStable(AnalogAsWritten::new(0)),
+                SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
             ),
             AsWritten,
         ),
@@ -321,7 +321,10 @@ fn master_reset(idle: HostIdle) -> (Result<(), super::PhyFault>, usize, crate::r
     let mut log = JournalLog::new(PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        AnalogMaster::new(HostScript::Idle(idle), AnalogAsWritten::new(0)),
+        AnalogMaster::new(
+            HostScript::Idle(idle),
+            AnalogAsWritten::behind_the_sensor_s_power_on(),
+        ),
         AsWritten,
     ));
     let mut record = crate::record::PhyRecord::CLEAN;
@@ -393,7 +396,7 @@ fn the_wake_s_master_reset_takes_host_0_then_host_1() {
                 HostScript::Idle(HostIdle::After(
                     oer_portable_time_values::Duration::from_micros(3),
                 )),
-                AnalogAsWritten::new(0),
+                AnalogAsWritten::behind_the_sensor_s_power_on(),
             ),
             AsWritten,
         )
@@ -537,7 +540,7 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
                 HostScript::Idle(HostIdle::AfterEachCommand(
                     oer_portable_time_values::Duration::from_micros(2),
                 )),
-                SdmStable(AnalogAsWritten::new(0)),
+                SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
             ),
             AsWritten,
         ),
@@ -760,7 +763,10 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
         PhyDevices::with_analog(
             PbusScript::Idle(HostIdle::AtFirstRead),
             WifiBaseband::Enabled,
-            AnalogMaster::new(HostScript::StuckFrom(0), SdmStable(AnalogAsWritten::new(0))),
+            AnalogMaster::new(
+                HostScript::StuckFrom(0),
+                SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
+            ),
             AsWritten,
         ),
         FrequencyReadiness::After(0),
@@ -899,7 +905,7 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
                 WifiBaseband::Enabled,
                 AnalogMaster::new(
                     HostScript::StuckFrom(from),
-                    SdmStable(AnalogAsWritten::new(0)),
+                    SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
                 ),
                 AsWritten,
             ),

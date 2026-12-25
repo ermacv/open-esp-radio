@@ -63,7 +63,6 @@ fn state(temperature: i16) -> PhyState {
         temperature,
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
         next_dac: 4,
-        found_dac: 4,
     });
     state
 }

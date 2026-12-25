@@ -85,8 +85,8 @@ fn run_ours<'c>(
     log: &'c JournalLog<Devices, Mark>,
     memories: RadioMemories,
 ) -> Result<super::Made, String> {
-    with_temperature_device(log, memories, |device| {
-        let _powered = device.power_on_for_registration(|| {
+    with_temperature_device(log, memories, |device, side| {
+        let _powered = device.power_on_for_registration(side, || {
             oer_soc_espressif_esp32s31_drivers_radio_phy::wait::short_settle(
                 counter,
                 SAR_I2C_RESET_SETTLE,

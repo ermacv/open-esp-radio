@@ -135,8 +135,10 @@ fn faulty(receiver: Receiver, fault: Fault) -> Devices {
     match fault {
         Fault::Pbus(stuck) => devices.fe.pbus = Pbus::new(PbusScript::StuckFrom(stuck)),
         Fault::Analog(stuck) => {
-            devices.analog =
-                AnalogMaster::new(HostScript::StuckFrom(stuck), AnalogAsWritten::new(0));
+            devices.analog = AnalogMaster::new(
+                HostScript::StuckFrom(stuck),
+                AnalogAsWritten::behind_the_sensor_s_power_on(),
+            );
         }
         Fault::AnalogBusy(commands) => {
             devices.analog = AnalogMaster::new(
@@ -144,7 +146,7 @@ fn faulty(receiver: Receiver, fault: Fault) -> Devices {
                     commands,
                     busy: oer_portable_time_values::Duration::from_micros(30),
                 },
-                AnalogAsWritten::new(0),
+                AnalogAsWritten::behind_the_sensor_s_power_on(),
             );
         }
         Fault::Results(results) => {

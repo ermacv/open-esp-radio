@@ -150,6 +150,12 @@ const ROLES_BESIDE_THE_PATH: &[(&str, Role, &str)] = &[
         Role::HardwareDriver,
         "734/P8",
     ),
+    // It holds the sensor's time, which the HAL may not, over the HAL's device.
+    (
+        "soc/espressif/esp32s31/drivers/temperature-sensor",
+        Role::HardwareDriver,
+        "734/P9",
+    ),
     (
         "soc/espressif/family/radio/ieee80211/policy",
         Role::CoreSidePolicy,

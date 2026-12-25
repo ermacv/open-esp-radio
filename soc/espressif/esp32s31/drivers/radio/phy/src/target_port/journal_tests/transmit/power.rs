@@ -457,8 +457,10 @@ mod tx_power {
             let (result, record) = run(
                 || {
                     let mut devices = models(mode, Conversion::After(0), IDLE);
-                    devices.analog =
-                        AnalogMaster::new(HostScript::StuckFrom(0), AnalogAsWritten::new(0));
+                    devices.analog = AnalogMaster::new(
+                        HostScript::StuckFrom(0),
+                        AnalogAsWritten::behind_the_sensor_s_power_on(),
+                    );
                     devices
                 },
                 mode,
@@ -494,7 +496,10 @@ mod tx_power {
         );
         let (result, record) = capacitance(&|| {
             let mut models = devices(Conversion::After(0), IDLE);
-            models.analog = AnalogMaster::new(HostScript::StuckFrom(0), AnalogAsWritten::new(0));
+            models.analog = AnalogMaster::new(
+                HostScript::StuckFrom(0),
+                AnalogAsWritten::behind_the_sensor_s_power_on(),
+            );
             models
         });
         assert_eq!(result, Err(PhyFault));

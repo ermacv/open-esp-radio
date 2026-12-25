@@ -6,7 +6,7 @@ use core::cell::Cell;
 
 use oer_portable_machine_model::{Direction, JournalLog, Region, Unmarked};
 use oer_portable_time_values::Instant;
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
+use oer_soc_espressif_esp32s31_drivers_temperature_sensor::{Powered, Settled, TemperatureSensor};
 use oer_soc_espressif_esp32s31_hal::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -28,7 +28,6 @@ use crate::tracking::decision::{Branch, TrackingDecision};
 use crate::{PhyConfig, PhyState};
 
 type Placement<'l> = JournalPlacement<'l, Devices, Unmarked>;
-type Sensor<'s, 'l> = PoweredTemperature<'s, Placement<'l>>;
 type Place<'a, 'l> = PhyPlace<'a, Timer<'l>, Placement<'l>>;
 type Guard<'p, 'a, 'l> = Phy<'p, 'a, Timer<'l>, Placement<'l>>;
 type Open<'g, 'a, 'l> = RfOpen<'g, 'a, Timer<'l>, Placement<'l>>;
@@ -94,11 +93,23 @@ impl crate::wait::WaitTally for Timer<'_> {
     }
 }
 
+/// The powered sensor beside the timer its readings wait by.
+struct Sensor<'s, 'l> {
+    powered: Powered<'s, Placement<'l>>,
+    timer: &'s Timer<'l>,
+}
+
+impl<'s, 'l> Sensor<'s, 'l> {
+    fn settled(&mut self) -> Settled<'_, 's, Placement<'l>, Timer<'l>> {
+        run(self.powered.settled(self.timer))
+    }
+}
+
 /// `body` over a place at rest whose devices are `devices`, the sensor
 /// powered, with the journal.
 fn over<R>(
     devices: Devices,
-    body: impl for<'l> FnOnce(&'l JournalLog<Devices>, &mut Place<'_, 'l>, &Sensor<'_, 'l>) -> R,
+    body: impl for<'l> FnOnce(&'l JournalLog<Devices>, &mut Place<'_, 'l>, &mut Sensor<'_, 'l>) -> R,
 ) -> R {
     let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
@@ -107,17 +118,21 @@ fn over<R>(
         log,
         stalled: Cell::new(false),
     };
-    with_phy_module(log, memories, |module, mut sensor| {
-        let powered = sensor.power_on_for_registration(|| ());
+    with_phy_module(log, memories, |module, (mut device, mut side)| {
+        let mut sensor = TemperatureSensor::take(&mut device, &mut side);
+        let mut powered = Sensor {
+            powered: sensor.power_on_for_registration(|| (), &timer),
+            timer: &timer,
+        };
         let mut slot = core::mem::MaybeUninit::uninit();
-        body(log, PhyPlace::over(&mut slot, module, &timer), &powered)
+        body(log, PhyPlace::over(&mut slot, module, &timer), &mut powered)
     })
     .expect("each memory holds its block's window")
 }
 
 /// [`over`] devices that are ready at once.
 fn ready<R>(
-    body: impl for<'l> FnOnce(&'l JournalLog<Devices>, &mut Place<'_, 'l>, &Sensor<'_, 'l>) -> R,
+    body: impl for<'l> FnOnce(&'l JournalLog<Devices>, &mut Place<'_, 'l>, &mut Sensor<'_, 'l>) -> R,
 ) -> R {
     over(models_of(HostScript::Idle(HostIdle::AtFirstRead)), body)
 }
@@ -125,7 +140,7 @@ fn ready<R>(
 /// [`over`] an analog bus that never answers: every operation that
 /// reaches it fails.
 fn stuck<R>(
-    body: impl for<'l> FnOnce(&'l JournalLog<Devices>, &mut Place<'_, 'l>, &Sensor<'_, 'l>) -> R,
+    body: impl for<'l> FnOnce(&'l JournalLog<Devices>, &mut Place<'_, 'l>, &mut Sensor<'_, 'l>) -> R,
 ) -> R {
     over(models_of(HostScript::Idle(HostIdle::Never)), body)
 }
@@ -133,9 +148,9 @@ fn stuck<R>(
 /// The place registered, by the registration.
 fn registered<'p, 'a, 'l>(
     place: &'p mut Place<'a, 'l>,
-    sensor: &Sensor<'_, 'l>,
+    sensor: &mut Sensor<'_, 'l>,
 ) -> Guard<'p, 'a, 'l> {
-    run(register(place, sensor, NoopPhyObserver)).expect("the registration ends")
+    run(register(place, sensor.settled(), NoopPhyObserver)).expect("the registration ends")
 }
 
 /// The guard over a place as a registration leaves it, its clocks held and
@@ -184,10 +199,10 @@ const FOURTEEN: ChannelRequest = ChannelRequest {
 /// RF tuned to `request`.
 fn tuned<'g, 'a, 'l>(
     open: Open<'g, 'a, 'l>,
-    sensor: &Sensor<'_, 'l>,
+    sensor: &mut Sensor<'_, 'l>,
     request: ChannelRequest,
 ) -> Result<Open<'g, 'a, 'l>, PhyFault> {
-    open.select_channel(sensor, request, &mut NoopPhyObserver)
+    open.select_channel(sensor.settled(), request, &mut NoopPhyObserver)
 }
 
 // The clock's words, an operation a case.
@@ -254,7 +269,7 @@ impl ClockWrites {
 
 /// `operation` over a registered PHY writes none of the clock's words.
 #[track_caller]
-fn writes_no_clock(operation: impl for<'l> FnOnce(&mut Guard<'_, '_, 'l>, &Sensor<'_, 'l>)) {
+fn writes_no_clock(operation: impl for<'l> FnOnce(&mut Guard<'_, '_, 'l>, &mut Sensor<'_, 'l>)) {
     let clock = ClockWrites::of_the_module();
     assert!(!clock.held.is_empty() && !clock.released.is_empty());
     ready(|log, place, sensor| {
@@ -291,7 +306,7 @@ fn a_reading_of_the_registers_writes_no_clock() {
 #[test]
 fn a_temperature_reading_writes_no_clock() {
     writes_no_clock(|phy, sensor| {
-        let measured = open(phy).measure_temperature(sensor, &mut NoopPhyObserver);
+        let measured = open(phy).measure_temperature(sensor.settled(), &mut NoopPhyObserver);
         assert!(measured.is_ok());
         let _still = open(phy);
     });
@@ -302,9 +317,9 @@ fn a_tracking_pass_of_every_branch_writes_no_clock() {
     writes_no_clock(|phy, sensor| {
         let mut open = open(phy);
         let measured = open
-            .measure_temperature(sensor, &mut NoopPhyObserver)
+            .measure_temperature(sensor.settled(), &mut NoopPhyObserver)
             .expect("the sensor reads");
-        let tracked = open.track(sensor, NoopPhyObserver, measured.decide(EVERY));
+        let tracked = open.track(sensor.settled(), NoopPhyObserver, measured.decide(EVERY));
         assert!(tracked.is_ok());
     });
 }
@@ -322,7 +337,7 @@ fn the_close_releases_the_clock_and_the_wake_holds_it_again() {
     ready(|log, place, sensor| {
         let mut phy = registered(place, sensor);
         let from = log.accesses().len();
-        assert!(open(&mut phy).close(sensor).is_ok());
+        assert!(open(&mut phy).close(sensor.settled()).is_ok());
         assert_eq!(clock.among(log, from), clock.released);
         assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Disabled));
         let from = log.accesses().len();
@@ -344,7 +359,7 @@ fn the_guard_s_end_releases_the_clock_once_from_either_state() {
             "from RF open: the clock was held, and the take-down holds nothing more"
         );
         let mut phy = opened(place);
-        assert!(open(&mut phy).close(sensor).is_ok());
+        assert!(open(&mut phy).close(sensor.settled()).is_ok());
         let from = log.accesses().len();
         drop(phy);
         assert_eq!(
@@ -366,7 +381,7 @@ fn each_operation_gives_the_view_of_the_state_it_left() {
         let mut phy = registered(place, sensor);
         let open = open(&mut phy);
         assert_eq!(open.channel(), REGISTRATION_CHANNEL);
-        let closed = open.close(sensor).expect("the close ends");
+        let closed = open.close(sensor.settled()).expect("the close ends");
         assert_eq!(closed.channel(), REGISTRATION_CHANNEL);
         let open = run(closed.wake()).expect("the wake ends");
         assert_eq!(open.channel(), REGISTRATION_CHANNEL);
@@ -384,7 +399,7 @@ fn a_view_let_go_leaves_rf_s_state() {
         let from = log.accesses().len();
         let _let_go = open(&mut phy);
         let _still = open(&mut phy);
-        assert!(open(&mut phy).close(sensor).is_ok());
+        assert!(open(&mut phy).close(sensor.settled()).is_ok());
         let closed_at = log.accesses().len();
         assert!(closed_at > from);
         let _let_go = closed(&mut phy);
@@ -398,7 +413,7 @@ fn a_view_let_go_leaves_rf_s_state() {
 /// down, and the place is free for the next guard.
 #[track_caller]
 fn fails_and_stays_up(
-    operation: impl for<'l> FnOnce(&mut Guard<'_, '_, 'l>, &Sensor<'_, 'l>) -> Result<(), PhyFault>,
+    operation: impl for<'l> FnOnce(&mut Guard<'_, '_, 'l>, &mut Sensor<'_, 'l>) -> Result<(), PhyFault>,
 ) {
     stuck(|log, place, sensor| {
         assert_eq!(place.radio().last_phy_take_down(), None);
@@ -417,7 +432,7 @@ fn fails_and_stays_up(
 
 #[test]
 fn a_failed_close_leaves_the_phy_up_and_offers_nothing() {
-    fails_and_stays_up(|phy, sensor| open(phy).close(sensor).map(|_closed| ()));
+    fails_and_stays_up(|phy, sensor| open(phy).close(sensor.settled()).map(|_closed| ()));
 }
 
 #[test]
@@ -438,7 +453,7 @@ fn a_failed_pass_leaves_the_phy_up_and_offers_nothing() {
             crate::tracking::temperature::Temperature::from_sensor_units(60),
         );
         open(phy)
-            .track(sensor, NoopPhyObserver, measured.decide(EVERY))
+            .track(sensor.settled(), NoopPhyObserver, measured.decide(EVERY))
             .map(|_tracked| ())
     });
 }
@@ -455,7 +470,7 @@ fn a_failed_temperature_reading_leaves_rf_open() {
         let mut phy = opened(place);
         let mut open = open(&mut phy);
         assert!(
-            open.measure_temperature(sensor, &mut NoopPhyObserver)
+            open.measure_temperature(sensor.settled(), &mut NoopPhyObserver)
                 .is_err()
         );
         assert_eq!(open.channel(), REGISTRATION_CHANNEL);
@@ -467,7 +482,7 @@ fn a_failed_temperature_reading_leaves_rf_open() {
 fn a_failed_registration_takes_the_phy_down_and_frees_the_place() {
     stuck(|log, place, sensor| {
         for _ in 0..2 {
-            assert!(run(register(place, sensor, NoopPhyObserver)).is_err());
+            assert!(run(register(place, sensor.settled(), NoopPhyObserver)).is_err());
             assert_eq!(place.rf, RfState::Out);
             assert!(place.radio().last_phy_take_down().is_some());
             assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Disabled));
@@ -488,8 +503,9 @@ fn let_go(future: impl core::future::Future) {
 #[test]
 fn a_registration_let_go_takes_the_phy_down_and_frees_the_place() {
     ready(|log, place, sensor| {
+        let settled = sensor.settled();
         place.timer.stalled.set(true);
-        let_go(register(place, sensor, NoopPhyObserver));
+        let_go(register(place, settled, NoopPhyObserver));
         assert_eq!(place.rf, RfState::Out);
         assert!(place.radio().last_phy_take_down().is_some());
         assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Disabled));
@@ -508,7 +524,7 @@ fn a_wake_let_go_leaves_the_phy_up_and_offers_nothing() {
     );
     over(devices, |log, place, sensor| {
         let mut phy = opened(place);
-        assert!(open(&mut phy).close(sensor).is_ok());
+        assert!(open(&mut phy).close(sensor.settled()).is_ok());
         phy.0.timer.stalled.set(true);
         let_go(closed(&mut phy).wake());
         assert!(is_out(&mut phy));
@@ -533,7 +549,7 @@ fn the_last_pass_and_the_record_outlive_rf_closed() {
             .state
             .record_mut()
             .exhausted(WaitSite::WakePbusClear, Transaction::Pbus(command));
-        assert!(open(&mut phy).close(sensor).is_ok());
+        assert!(open(&mut phy).close(sensor.settled()).is_ok());
         let closed = closed(&mut phy);
         assert_eq!(closed.state().tracked_at(), Some(at));
         assert_eq!(closed.state().record().count(), 1);
@@ -605,7 +621,7 @@ fn a_channel_tuned_is_every_later_view_s() {
         // The place's word, not the view's alone.
         let lent_again = open(&mut phy);
         assert_eq!(lent_again.channel(), FOURTEEN);
-        let closed = lent_again.close(sensor).expect("the close ends");
+        let closed = lent_again.close(sensor.settled()).expect("the close ends");
         assert_eq!(closed.channel(), FOURTEEN);
         assert_eq!(closed.channel_power_cap(), PhyChannelPowerCap::Channel14Mic);
         let woken = run(closed.wake()).expect("the wake ends");
@@ -628,7 +644,7 @@ fn a_wake_tunes_the_channel_rf_was_closed_on() {
         let mut tuned = tuned(open(&mut phy), sensor, FOURTEEN).expect("the tuning ends");
         let fourteen = frequency(&mut tuned);
         assert_ne!(fourteen, registration);
-        let closed = tuned.close(sensor).expect("the close ends");
+        let closed = tuned.close(sensor.settled()).expect("the close ends");
         let mut woken = run(closed.wake()).expect("the wake ends");
         assert_eq!(frequency(&mut woken), fourteen);
     });
@@ -643,10 +659,10 @@ fn a_pass_that_ended_is_the_last_one() {
         assert_eq!(phy.state().tracked_at(), None);
         let mut open = open(&mut phy);
         let measured = open
-            .measure_temperature(sensor, &mut NoopPhyObserver)
+            .measure_temperature(sensor.settled(), &mut NoopPhyObserver)
             .expect("the sensor reads");
         let (open, _outcome) = open
-            .track(sensor, NoopPhyObserver, measured.decide(EVERY))
+            .track(sensor.settled(), NoopPhyObserver, measured.decide(EVERY))
             .expect("the pass ends");
         assert!(open.state().tracked_at().is_some());
     });

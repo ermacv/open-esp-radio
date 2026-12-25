@@ -34,7 +34,7 @@
 //! ```
 use super::RadioDomain;
 use super::{ChipPhy, ModemClockModule, PhyHardware, PhyLoan, PhyStateRight, PhyTakeDown};
-use crate::peripherals::temperature_sensor::PoweredTemperature;
+use crate::peripherals::temperature_sensor::TemperatureReader;
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 use crate::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
@@ -180,11 +180,8 @@ impl<'m, 'a, P: RadioPlacement> Clocked<'m, 'a, P> {
 
     /// Lend the PHY's registers with the powered temperature sensor beside
     /// them.
-    pub fn sensed<'h>(
-        &'h mut self,
-        sensor: &'h PoweredTemperature<'_, P>,
-    ) -> SensedHardware<'h, P> {
-        SensedHardware::new(self.hardware(), sensor.reader())
+    pub fn sensed<'h>(&'h mut self, sensor: TemperatureReader<'h, P>) -> SensedHardware<'h, P> {
+        SensedHardware::new(self.hardware(), sensor)
     }
 
     /// Lend the PHY's registers with the grant-protect request.
@@ -208,10 +205,7 @@ impl<P: RadioPlacement> Calibrating<'_, '_, P> {
     }
 
     /// The PHY's registers with the powered temperature sensor beside them.
-    pub fn sensed<'h>(
-        &'h mut self,
-        sensor: &'h PoweredTemperature<'_, P>,
-    ) -> SensedHardware<'h, P> {
+    pub fn sensed<'h>(&'h mut self, sensor: TemperatureReader<'h, P>) -> SensedHardware<'h, P> {
         self.clocked.sensed(sensor)
     }
 }

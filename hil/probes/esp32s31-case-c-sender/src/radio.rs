@@ -25,7 +25,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyTxTargetPowerProfile,
     owner::{ChipPhy, PhyStateRight},
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureDevice;
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{SarSide, TemperatureDevice};
 use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     radio::domain::RadioDomain,
@@ -83,6 +83,8 @@ pub struct SessionParts {
     pub(crate) bus: AnalogBus,
     /// The temperature sensor's device.
     pub(crate) sensor: TemperatureDevice,
+    /// The analog side the sensor stands on.
+    pub(crate) sar: SarSide,
     /// Wi-Fi, off.
     pub(crate) wifi: WifiOff,
     /// The settle counter at the adopted CPU rate.
@@ -125,6 +127,7 @@ pub(crate) fn split(
         phy: right,
         analog: bus,
         sensor,
+        sar,
     } = partitions;
     let (wifi, walker) = WifiOff::from_partition(wifi);
     (
@@ -133,6 +136,7 @@ pub(crate) fn split(
             right,
             bus,
             sensor,
+            sar,
             wifi,
             cycles,
         },

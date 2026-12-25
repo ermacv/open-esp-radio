@@ -5,12 +5,15 @@
 //! The table of the ranges is the sensor's unit's (`Range`), so the DAC this procedure writes is
 //! one of them and no write can refuse. A DAC read from
 //! the bus that is none of the table's is the hardware's
-//! ([`PhyFault`]); zero, the reset value, is primed to the
-//! first range's as the vendor-to-open handoff does.
+//! ([`PhyFault`]). Zero is such a one: the byte reads so while the analog
+//! side has no power, and behind the sensor's power-on it is
+//! [`Range::BEHIND_POWER_ON`]'s
+//! (HW_S31_TSENS_RANGE_BEHIND_POWER_ON_20261225).
 
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::{
-    peripherals::temperature_sensor::Range, system::owner::SensorAccess,
+    peripherals::temperature_sensor::{Code, Range},
+    system::owner::SensorAccess,
 };
 
 use super::{PhyTemperatureOutcome, temperature_from_code};
@@ -19,17 +22,6 @@ use crate::{
     record::{PhyRecord, Transaction, WaitSite},
     wait::{Polled, WaitTally, poll::observed},
 };
-
-/// The DAC's reset value: a cold start reaches the first temperature pass
-/// with it.
-///
-/// SOURCE[HIL_OPEN_PHY_COLD_2026_07_28]: rev0 cold start reaches the first
-/// baseband temperature pass with DAC 0. SOURCE[ROM_REV0_PHY_TSENS]:
-/// `phy_tsens_dac_to_index(0)` returns index 5 for the five-entry table at
-/// 0x2f84_d9ec, so following the ROM literally would read out of bounds.
-/// SOURCE[VENDOR_ORACLE_OPEN_TEMPERATURE_POWER]: the vendor-to-open handoff
-/// writes DAC 5 before its first open temperature sample.
-const RESET_DAC: u8 = 0;
 
 /// `phy_tsens_dac_cal`'s selection: `found` while it holds `temperature`, else the range the
 /// temperature names.
@@ -53,16 +45,16 @@ const fn selected(found: Range, temperature: i16) -> Range {
 /// whose DAC it found: `found` while it holds the temperature `code` gives
 /// there, else the range that temperature names (`phy_tsens_dac_cal`).
 /// [`temperature`] writes it where it is another than `found`.
-pub const fn selected_from(found: Range, code: u8) -> Range {
+pub const fn selected_from(found: Range, code: Code) -> Range {
     selected(found, temperature_from_code(code, found.offset()))
 }
 
-/// The longest the temperature read waits: the DAC's read, the reset
-/// DAC's write and the range's write.
+/// The longest the temperature read waits: the DAC's read and the range's
+/// write.
 #[cfg(test)]
 pub(crate) const TEMPERATURE_BOUND: oer_portable_time_values::Duration =
     crate::wait::bound::total([(
-        crate::analog::i2c::COMMAND_WAITS + 2 * crate::analog::i2c::FIELD_WRITE_WAITS,
+        crate::analog::i2c::COMMAND_WAITS + crate::analog::i2c::FIELD_WRITE_WAITS,
         crate::wait::poll::OBSERVATION.limit(),
     )]);
 
@@ -91,23 +83,9 @@ pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
     let dac = registers
         .read_temperature_dac(wait())
         .map_err(|fault| bus(record, fault))?;
-    let current = if dac == RESET_DAC {
-        // The vendor reads its table past its end here; ours primes the
-        // first range's DAC (SOURCE: `RESET_DAC`'s). The owner's word,
-        // 2026-12-13: the departure is accepted; its pair is
-        // `cargo vendor-run pair tsens-temp-read`.
-        registers
-            .write_temperature_range(Range::To125, wait())
-            .map_err(|fault| bus(record, fault))?;
-        Range::To125
-    } else {
-        match Range::of_dac(dac) {
-            Some(range) => range,
-            None => {
-                record.exhausted(site, Transaction::TemperatureDac(dac));
-                return Err(PhyFault);
-            }
-        }
+    let Some(current) = Range::of_dac(dac) else {
+        record.exhausted(site, Transaction::TemperatureDac(dac));
+        return Err(PhyFault);
     };
     let code = registers.temperature_code();
     let temperature = temperature_from_code(code, current.offset());
@@ -121,7 +99,6 @@ pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
         temperature,
         sensor_range: current,
         next_dac: next.dac(),
-        found_dac: dac,
     })
 }
 
@@ -135,11 +112,11 @@ mod tests {
     /// DAC 11's (calibration 1): neither holds it.
     #[test]
     fn the_selection_is_from_the_range_found_and_the_code() {
-        assert_eq!(selected_from(Range::To80, 0), Range::To50);
-        assert_eq!(selected_from(Range::To50, 0), Range::To20);
+        assert_eq!(selected_from(Range::To80, Code::new(0)), Range::To50);
+        assert_eq!(selected_from(Range::To50, Code::new(0)), Range::To20);
         // A code whose temperature the range holds keeps it: 50 is
         // (50 * 44 - 2_052) / 100 = 1 °C in DAC 15's range.
-        assert_eq!(selected_from(Range::To80, 50), Range::To80);
+        assert_eq!(selected_from(Range::To80, Code::new(50)), Range::To80);
     }
 
     /// `phy_tsens_dac_cal`'s selection at each of its four thresholds, from

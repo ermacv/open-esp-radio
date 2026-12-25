@@ -19,7 +19,7 @@
 //! whole analog-bus transaction ([`crate::analog::i2c::write_byte`],
 //! [`crate::analog::i2c::read_byte`]) whose waits are observation
 //! settles. It waits on no timer, so its longest stretch is the whole
-//! channel: [`LONGEST_STRETCH`], 10 296 µs of settles and samples at
+//! channel: [`LONGEST_STRETCH`], 10 216 µs of settles and samples at
 //! their bounds (the frequency's ready samples nearly all of it), plus its
 //! register accesses and the gain memory's 32 entries (63 µs measured,
 //! `executor/step/channel_gain.rs` at `561975d93`). The stretch holds off

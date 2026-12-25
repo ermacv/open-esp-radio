@@ -310,28 +310,32 @@ owner's word today and no sleep runs with the radio up.
 The temperature sensor is a device beside the radio's partitions
 (`TemperatureDevice`, handed out by the radio's split in
 `ProtocolPartitions::sensor` and given back by its reunion): its own blocks,
-`LP_PERI_CLKRST.TSENS_CTRL`, `LP_TSENS` and the SAR's analog-I2C power and
-reset word `PMU.ANA_PERI_PWR_CTRL` (the PAC's `TemperatureSensorPeripherals`).
-Its owner powers it and lends the powered sensor to what reads it:
-Its words and the table of its ranges are the unit `ip/espressif/tsens`'s.
+`LP_PERI_CLKRST.TSENS_CTRL` and `LP_TSENS`. It stands on another device, the
+analog side (`SarSide`, `ProtocolPartitions::sar`): the SAR's analog-I2C power and
+reset word `PMU.ANA_PERI_PWR_CTRL`, which a power-on borrows.
+Its words and the table of its ranges are the unit `ip/espressif/tsens`'s; when it
+can be read behind a power-on or a change of its range is held by
+`drivers/temperature-sensor`, through which its owner powers and lends it.
 
 - `power_on` is the override's first acquire: SAR-I2C reset held, its named
   1 µs settle (`SAR_I2C_RESET_SETTLE`), the bus powered, reset released,
   then TSENS clocked, reset pulsed and enabled. `power_on_for_registration`
-  opens the PHY's readout path first (`phy_tsens_read_init`'s four writes);
+  opens the PHY's readout path first (`phy_tsens_read_init`'s four writes). The guard
+  is there before the first write of either;
 - the power-on gives `PoweredTemperature`, whose reader
   (`TemperatureReader`) gives the sensor's atoms: its code (one read of the
   control word) and its DAC field read and written over the analog bus
-  (`read_dac`, `write_range`: a `Range` of the unit, written as a field). The
-  reading procedure (`phy_tsens_temp_read`: the range, the selection, the
-  prime after a reset) is the PHY's driver over those atoms; a PHY
-  operation is lent the powered sensor for its own length;
+  (`read_dac`, `write_range`: a `Range` of the unit, written as a field), and
+  `range_since` tells once that the range was written. The reading procedure
+  (`phy_tsens_temp_read`: the range and the selection) is the PHY's driver over
+  those atoms;
 - `PoweredTemperature::switch_off` gives `SwitchedOffTemperature`, whose
   `power_on` gives the powered sensor again (RF closed between a close and a
   wake). Both share one destructor, the switch-off: TSENS disabled, its
   clock, the SAR's power, the SAR's reset held, which leaves the word at
   zero, the value the power-on begins from; the switched-off sensor let go
-  writes it again.
+  writes it again. `TemperatureDevice::switch_off` makes the same writes for a sensor
+  that an earlier program left on: the words lie in the LP domain.
 
 The sequence assigns no literal zero to analog69.04. SOURCE:
 `peripherals/temperature_sensor.rs`, pinned ESP-IDF `phy_override.c::phy_set_tsens_power`,

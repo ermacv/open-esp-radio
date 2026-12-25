@@ -44,7 +44,6 @@ fn undated_replacement_cannot_inherit_a_previous_measurement_time() {
         temperature: 20,
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
         next_dac: 15,
-        found_dac: 15,
     };
     state.apply_observed_temperature_outcome(outcome, at(100), at(110));
     assert_eq!(
@@ -67,7 +66,6 @@ fn acquisition_provenance_fails_closed_for_unrepresentable_duration_or_reversed_
         temperature: 20,
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
         next_dac: 15,
-        found_dac: 15,
     };
     state.apply_observed_temperature_outcome(outcome, at(100), at(99));
     assert_eq!(

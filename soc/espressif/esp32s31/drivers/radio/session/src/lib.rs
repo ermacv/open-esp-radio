@@ -50,9 +50,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     Phy, PhyChannelWidth, PhyObserver, PhyPlace, REGISTRATION_CHANNEL, Rf, fault::PhyFault,
     register,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
-    PoweredTemperature, SAR_I2C_RESET_SETTLE, TemperatureDevice,
-};
+use oer_soc_espressif_esp32s31_drivers_temperature_sensor::{Powered, Settled, TemperatureSensor};
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{
     MacAtRest, UnresetMac, WifiOff, WifiOn,
 };
@@ -75,10 +74,9 @@ pub struct Release;
 
 /// What a run is served with: the powered sensor, the timer, the application's
 /// policy and what the PHY's operations are observed by.
-#[derive(Clone, Copy)]
-pub struct With<'w, T, P: RadioPlacement, O> {
+pub struct With<'w, 's, T, P: RadioPlacement, O> {
     /// The sensor, powered: RF is open, or opened by the run.
-    pub sensor: &'w PoweredTemperature<'w, P>,
+    pub sensor: &'w mut Powered<'s, P>,
     /// The application level's timer.
     pub timer: &'w T,
     /// When to track, and at which shifts.
@@ -142,7 +140,7 @@ impl Run {
         on: &mut WifiOn<'_, Phy<'_, '_, T, P>>,
         mac: UnresetMac<M>,
         asked: Asked<'_, N, M>,
-        with: &With<'_, T, P, O>,
+        with: &mut With<'_, '_, T, P, O>,
     ) -> Result<Self, MacAtRest<M>>
     where
         T: Timer + SettleCounter + WaitTally,
@@ -174,7 +172,7 @@ impl Run {
         &mut self,
         on: &mut WifiOn<'_, Phy<'_, '_, T, P>>,
         link: &mut RunLink<N, M>,
-        with: &With<'_, T, P, O>,
+        with: &mut With<'_, '_, T, P, O>,
     ) -> Turned<M>
     where
         T: Timer + SettleCounter + WaitTally,
@@ -187,6 +185,10 @@ impl Run {
             Ok(Phase::Lent) => Some(next_pass(on.over(), with)),
             Ok(Phase::Halted) | Err(PhyFault) => None,
         };
+        // Before anything is taken, so that a turn let go here has taken
+        // nothing: what is left of the sensor's wait behind its power-on or a
+        // range that the last operation wrote.
+        let settled = with.sensor.settled(with.timer).await;
         let came = {
             let mut home = pin!(link.home.next());
             let mut halted = pin!(link.reset.next());
@@ -227,7 +229,8 @@ impl Run {
             Next::Channel((channel, reply)) => {
                 let tuned = match self.phase {
                     Ok(Phase::Lent | Phase::Halted) => {
-                        tune(on.over(), phy_channel(channel), with).map_err(|PhyFault| TuneFailed)
+                        tune(on.over(), phy_channel(channel), settled, with.observer)
+                            .map_err(|PhyFault| TuneFailed)
                     }
                     // RF may be open still (a temperature that was not read
                     // leaves it so): nothing more is asked of a PHY that failed.
@@ -240,14 +243,18 @@ impl Run {
                 reply.answer(tuned);
                 Turned::Channel(tuned)
             }
-            Next::Pass => match track(on.over(), with) {
-                Ok(outcome) => Turned::Tracked(Ok(outcome)),
-                Err(PhyFault) => {
-                    self.phase = Err(PhyFault);
-                    link.stop.raise();
-                    Turned::Tracked(Err(PhyFault))
+            Next::Pass => {
+                // Let go in the middle, a pass is due still.
+                drop(settled);
+                match track(on.over(), with).await {
+                    Ok(outcome) => Turned::Tracked(Ok(outcome)),
+                    Err(PhyFault) => {
+                        self.phase = Err(PhyFault);
+                        link.stop.raise();
+                        Turned::Tracked(Err(PhyFault))
+                    }
                 }
-            },
+            }
         }
     }
 }
@@ -259,7 +266,7 @@ pub async fn serve<T, P, M, N, O>(
     mac: UnresetMac<M>,
     asked: Asked<'_, N, M>,
     link: &mut RunLink<N, M>,
-    with: &With<'_, T, P, O>,
+    with: &mut With<'_, '_, T, P, O>,
 ) -> (MacAtRest<M>, Result<(), PhyFault>)
 where
     T: Timer + SettleCounter + WaitTally,
@@ -283,7 +290,7 @@ where
 /// enable.
 async fn ready<T, P, O>(
     phy: &mut Phy<'_, '_, T, P>,
-    with: &With<'_, T, P, O>,
+    with: &mut With<'_, '_, T, P, O>,
 ) -> Result<(), NoRadio>
 where
     T: Timer + SettleCounter + WaitTally,
@@ -300,6 +307,7 @@ where
     }
     match tracking_due(phy.state(), with.timer.now(), with.policy.tracking_period) {
         Tracking::Due => track(phy, with)
+            .await
             .map(|_outcome| ())
             .map_err(|PhyFault| NoRadio::Tracking),
         Tracking::NotBefore(_) => Ok(()),
@@ -307,7 +315,7 @@ where
 }
 
 /// When the run's next pass is.
-fn next_pass<T, P, O>(phy: &Phy<'_, '_, T, P>, with: &With<'_, T, P, O>) -> Instant
+fn next_pass<T, P, O>(phy: &Phy<'_, '_, T, P>, with: &With<'_, '_, T, P, O>) -> Instant
 where
     T: Timer + SettleCounter + WaitTally,
     P: RadioPlacement,
@@ -320,12 +328,13 @@ where
 }
 
 /// One tracking pass: the temperature measured, the policy's decision on it, the
-/// pass that executes it. A plain function: its caller's level is held for its
-/// length, and the levels above enter as ever.
-#[inline(never)]
-fn track<T, P, O>(
+/// pass that executes it, each a plain function that holds its caller's level for
+/// its length. It waits before each for what is left of the sensor's time: the
+/// pass reads the temperature again where it restores the channel, and the first
+/// reading may have written the range.
+async fn track<T, P, O>(
     phy: &mut Phy<'_, '_, T, P>,
-    with: &With<'_, T, P, O>,
+    with: &mut With<'_, '_, T, P, O>,
 ) -> Result<PhyParamTrackingOutcome, PhyFault>
 where
     T: Timer + SettleCounter + WaitTally,
@@ -336,10 +345,11 @@ where
     let Rf::Open(mut open) = phy.rf() else {
         return Err(PhyFault);
     };
-    let measured = open.measure_temperature(with.sensor, &mut observer)?;
+    let measured =
+        open.measure_temperature(with.sensor.settled(with.timer).await, &mut observer)?;
     let inputs = open.state().tracking_inputs(&measured, with.timer.now());
     let decided = measured.decide(with.policy.thresholds.decide(&inputs));
-    let (_open, outcome) = open.track(with.sensor, observer, decided)?;
+    let (_open, outcome) = open.track(with.sensor.settled(with.timer).await, observer, decided)?;
     Ok(outcome)
 }
 
@@ -347,18 +357,18 @@ where
 fn tune<T, P, O>(
     phy: &mut Phy<'_, '_, T, P>,
     channel: oer_soc_espressif_esp32s31_drivers_radio_phy::ChannelRequest,
-    with: &With<'_, T, P, O>,
+    sensor: Settled<'_, '_, P, T>,
+    mut observer: O,
 ) -> Result<(), PhyFault>
 where
     T: Timer + SettleCounter + WaitTally,
     P: RadioPlacement,
     O: PhyObserver + Copy,
 {
-    let mut observer = with.observer;
     let Rf::Open(open) = phy.rf() else {
         return Err(PhyFault);
     };
-    let _open = open.select_channel(with.sensor, channel, &mut observer)?;
+    let _open = open.select_channel(sensor, channel, &mut observer)?;
     Ok(())
 }
 
@@ -403,8 +413,8 @@ where
 {
     /// The PHY's place, which holds the radio's domain.
     pub place: &'r mut PhyPlace<'a, T, P>,
-    /// The temperature sensor.
-    pub sensor: &'r mut TemperatureDevice<P>,
+    /// The temperature sensor, off.
+    pub sensor: TemperatureSensor<'r, P>,
     /// The application level's timer.
     pub timer: &'r T,
 }
@@ -429,7 +439,7 @@ where
 {
     let Radio {
         place,
-        sensor,
+        mut sensor,
         timer,
     } = radio;
     let settle = || short_settle(timer, SAR_I2C_RESET_SETTLE);
@@ -445,8 +455,9 @@ where
         };
         // Made before the PHY's guard, so that it is switched off after it on
         // every way out.
-        let mut powered = sensor.power_on_for_registration(settle);
-        let mut phy = match pin!(register(&mut *place, &powered, observer)).await {
+        let mut powered = sensor.power_on_for_registration(settle, timer);
+        let settled = powered.settled(timer).await;
+        let mut phy = match pin!(register(&mut *place, settled, observer)).await {
             Ok(phy) => phy,
             Err(PhyFault) => {
                 asked.answer(Err(NoRadio::Registration));
@@ -454,14 +465,14 @@ where
             }
         };
         let released = loop {
-            let with = With {
-                sensor: &powered,
+            let mut with = With {
+                sensor: &mut powered,
                 timer,
                 policy,
                 observer,
             };
             let (off, after) = pin!(wifi.on(&mut phy, async |on, mac| {
-                pin!(serve(on, mac, asked, &mut link.run, &with)).await
+                pin!(serve(on, mac, asked, &mut link.run, &mut with)).await
             }))
             .await;
             wifi = off;
@@ -481,13 +492,13 @@ where
                 Came::First(Came::Other((Release, reply))) => break Some(reply),
                 Came::Other(()) => {
                     if let Rf::Open(open) = phy.rf()
-                        && open.close(&powered).is_err()
+                        && open.close(powered.settled(timer).await).is_err()
                     {
                         break None;
                     }
                     let off = powered.switch_off();
                     let came = either(link.mac.next(), release.next()).await;
-                    powered = off.power_on(settle);
+                    powered = off.power_on(settle, timer);
                     match came {
                         Came::First((NeedsMac, asked)) => asked,
                         Came::Other((Release, reply)) => break Some(reply),

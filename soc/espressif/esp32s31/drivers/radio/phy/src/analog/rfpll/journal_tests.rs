@@ -150,7 +150,7 @@ impl<F: Fn(Address, u32) -> Option<u8>> CountedSpace<F> {
         Self {
             bytes,
             reads: Cell::new(BTreeMap::new()),
-            rest: AnalogAsWritten::new(0),
+            rest: AnalogAsWritten::behind_the_sensor_s_power_on(),
         }
     }
 }
@@ -192,7 +192,7 @@ fn ready_as<S: AnalogSpace>(mut devices: Devices<S>, readiness: FrequencyReadine
 /// The models with the hosts idle at once over registers that read as
 /// written.
 fn idle() -> Devices<AnalogAsWritten> {
-    models(AT_ONCE, AnalogAsWritten::new(0))
+    models(AT_ONCE, AnalogAsWritten::behind_the_sensor_s_power_on())
 }
 
 const REQUEST: RfpllFrequencyRequest = RfpllFrequencyRequest {

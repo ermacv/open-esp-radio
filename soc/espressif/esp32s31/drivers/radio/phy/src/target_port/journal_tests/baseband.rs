@@ -440,21 +440,21 @@ fn the_program_writes_its_results_into_the_state() {
         temperature: 33,
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
         next_dac: 15,
-        found_dac: 15,
     });
     state.commit_rx_gain_tables();
     let before = state.calibration_snapshot(crate::channel::REGISTRATION_CHANNEL);
     let mut log = JournalLog::new(models());
     assert_eq!(program_on(&mut log, &mut state), Ok(()));
     let after = state.calibration_snapshot(crate::channel::REGISTRATION_CHANNEL);
-    // The run's values on these models.
+    // The run's values on these models: the sensor's code stays 0, so the
+    // third reading is in DAC 10's range.
     assert_eq!(
         (
             after.wifi.rx_iq_coefficient,
             after.wifi.rx_saturation,
             after.common.rxcal_reference_temperature,
         ),
-        (0, crate::rx::saturation::RxSaturation::Clear, -48)
+        (0, crate::rx::saturation::RxSaturation::Clear, -76)
     );
     // Each differs from its mark.
     assert_ne!(after.wifi.rx_iq_coefficient, before.wifi.rx_iq_coefficient);
@@ -727,7 +727,7 @@ fn bluetooth_s_gain_faults_are_recorded_at_bluetooth_s_sites() {
                 commands,
                 busy: oer_portable_time_values::Duration::from_micros(1_000),
             },
-            AnalogAsWritten::new(0),
+            AnalogAsWritten::behind_the_sensor_s_power_on(),
         );
         if let Some((site, _)) = bluetooth_gain_last(devices) {
             sites.insert(std::format!("{site:?}"));

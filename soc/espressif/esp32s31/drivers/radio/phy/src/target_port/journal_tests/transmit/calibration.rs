@@ -395,8 +395,10 @@ mod tx_cap {
             let host = || {
                 // Every sample alike: each bank's best is its largest.
                 let mut models = sampled(Conversion::After(0), Samples::Constant(0x100), IDLE);
-                models.analog =
-                    AnalogMaster::new(HostScript::StuckFrom(stuck), AnalogAsWritten::new(0));
+                models.analog = AnalogMaster::new(
+                    HostScript::StuckFrom(stuck),
+                    AnalogAsWritten::behind_the_sensor_s_power_on(),
+                );
                 models
             };
             let (result, record) = search(host, [7, 13]);

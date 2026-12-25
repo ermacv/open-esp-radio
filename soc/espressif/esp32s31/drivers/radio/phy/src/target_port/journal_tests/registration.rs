@@ -63,7 +63,10 @@ pub(super) fn models_of(hosts: HostScript) -> Devices {
     let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        AnalogMaster::new(hosts, SdmStable(AnalogAsWritten::new(0))),
+        AnalogMaster::new(
+            hosts,
+            SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
+        ),
         AsWritten,
     );
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));

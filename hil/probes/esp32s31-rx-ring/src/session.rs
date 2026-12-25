@@ -37,9 +37,10 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyObserver, PhyTemperatureOutcome, Rf, register,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::{Asked, Policy, Run, Turned, With};
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
-    PoweredTemperature, SAR_I2C_RESET_SETTLE, SwitchedOffTemperature,
+use oer_soc_espressif_esp32s31_drivers_temperature_sensor::{
+    Powered, SwitchedOff, TemperatureSensor,
 };
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{Code, SAR_I2C_RESET_SETTLE};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{MacAtRest, UnresetMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
@@ -283,15 +284,15 @@ async fn either<A, B>(
 
 /// The sensor between two runs.
 enum Sensor<'s> {
-    On(PoweredTemperature<'s>),
-    Off(SwitchedOffTemperature<'s>),
+    On(Powered<'s>),
+    Off(SwitchedOff<'s>),
 }
 
 impl<'s> Sensor<'s> {
-    fn on(self, timer: &SessionTimer<'_>) -> PoweredTemperature<'s> {
+    fn on(self, timer: &SessionTimer<'_>) -> Powered<'s> {
         match self {
             Self::On(sensor) => sensor,
-            Self::Off(sensor) => sensor.power_on(|| settle(timer)),
+            Self::Off(sensor) => sensor.power_on(|| settle(timer), timer),
         }
     }
 }
@@ -323,6 +324,7 @@ pub(crate) async fn life<N: QueueNotify>(
         mut right,
         mut bus,
         mut sensor,
+        mut sar,
         mut wifi,
         cycles,
     } = parts;
@@ -352,6 +354,7 @@ pub(crate) async fn life<N: QueueNotify>(
         taken_down: None,
     };
     kept.fields.boot(&mut radio, &mut right, &mut bus);
+    let mut sensor = TemperatureSensor::take(&mut sensor, &mut sar);
     let mut slot = MaybeUninit::uninit();
     let place = Place::place(&mut slot, &mut radio, &mut right, &mut bus, &timer);
     loop {
@@ -370,12 +373,13 @@ pub(crate) async fn life<N: QueueNotify>(
         // block, the sensor after the PHY.
         let taken = {
             // Off after the PHY's guard, on every way out.
-            let powered = sensor.power_on_for_registration(|| settle(&timer));
+            let mut powered = sensor.power_on_for_registration(|| settle(&timer), &timer);
             kept.fields.before_registration(place);
             let _before = book.take();
             let began = timer.now();
+            let settled = powered.settled(&timer).await;
             let (registered, polls) =
-                counted(pin!(register(&mut *place, &powered, NoopPhyObserver))).await;
+                counted(pin!(register(&mut *place, settled, NoopPhyObserver))).await;
             kept.registered = (micros_between(began, timer.now()), polls);
             // The registration's waits are kept whether it completed or failed.
             book.registered();
@@ -398,7 +402,7 @@ pub(crate) async fn life<N: QueueNotify>(
                             inbox: &mut *inbox
                         },
                         &mut kept,
-                        &powered,
+                        &mut powered,
                         &timer
                     ))
                 }));
@@ -437,12 +441,12 @@ pub(crate) async fn life<N: QueueNotify>(
                             }
                         }
                         Came::Other(()) => {
-                            let Sensor::On(on) = sensor else {
+                            let Sensor::On(mut on) = sensor else {
                                 continue;
                             };
                             let began = timer.now();
                             let closed = match phy.rf() {
-                                Rf::Open(open) => open.close(&on).is_ok(),
+                                Rf::Open(open) => open.close(on.settled(&timer).await).is_ok(),
                                 Rf::Closed(_) | Rf::Out => false,
                             };
                             if !closed {
@@ -479,7 +483,7 @@ pub(crate) async fn life<N: QueueNotify>(
                     Some((None, reply))
                 }
                 Down::Asked(kind, reply) => {
-                    let taken = take_down(phy, powered, kind, cycles);
+                    let taken = take_down(phy, powered, kind, cycles, &timer).await;
                     Some((Some(taken), reply))
                 }
             }
@@ -490,8 +494,9 @@ pub(crate) async fn life<N: QueueNotify>(
                 let (ended, taken, began) = {
                     // Powered for the registration as a bring-up's, switched off
                     // at this scope's end, after the registration's future.
-                    let powered = sensor.power_on_for_registration(|| settle(&timer));
-                    let register = pin!(register(&mut *place, &powered, NoopPhyObserver));
+                    let mut powered = sensor.power_on_for_registration(|| settle(&timer), &timer);
+                    let settled = powered.settled(&timer).await;
+                    let register = pin!(register(&mut *place, settled, NoopPhyObserver));
                     let (ended, taken) = polled_at_most(register, polls).await;
                     (ended.is_some(), taken, cycles.sample())
                     // The registration's future is let go here, at its scope's
@@ -549,7 +554,7 @@ async fn run<'t, N: QueueNotify>(
     asked: Asked<'_, N, Chip>,
     ends: Ends<'_, N>,
     kept: &mut Kept<'_>,
-    sensor: &PoweredTemperature<'_>,
+    sensor: &mut Powered<'_>,
     timer: &SessionTimer<'t>,
 ) -> (MacAtRest, Result<(), PhyFault>) {
     let Ends { link, inbox } = ends;
@@ -566,13 +571,13 @@ async fn run<'t, N: QueueNotify>(
     kept.observer.dac = FirstDac::default();
     let began = timer.now();
     let begun = {
-        let with = With {
-            sensor,
+        let mut with = With {
+            sensor: &mut *sensor,
             timer,
             policy: &kept.policy,
             observer: &kept.observer,
         };
-        apart!(Run::begin(on, mac, asked, &with))
+        apart!(Run::begin(on, mac, asked, &mut with))
     };
     let mut run = match begun {
         Ok(run) => run,
@@ -602,13 +607,13 @@ async fn run<'t, N: QueueNotify>(
         // Taken for each turn: the owner may set another between two.
         let policy = kept.policy;
         let came = {
-            let with = With {
-                sensor,
+            let mut with = With {
+                sensor: &mut *sensor,
                 timer,
                 policy: &policy,
                 observer: &kept.observer,
             };
-            either(run.turn(on, link, &with), inbox.arrived()).await
+            either(run.turn(on, link, &mut with), inbox.arrived()).await
         };
         match came {
             Came::Other(()) => {
@@ -622,7 +627,8 @@ async fn run<'t, N: QueueNotify>(
                 let record = phy::phy_record_of(&kept.record);
                 if kept.brought.is_none() {
                     kept.fields.open(service::RestoreAt::Tuned, phy);
-                    pair_up(kept, phy, sensor);
+                    let code = sensor.settled(timer).await.reader().code();
+                    pair_up(kept, phy, sensor, code);
                     let (register_micros, register_polls) = kept.registered;
                     kept.brought = Some(service::BroughtUpPhy {
                         register_micros,
@@ -660,8 +666,8 @@ async fn run<'t, N: QueueNotify>(
 
 /// The registers after a bring-up, in a frame of its own.
 #[inline(never)]
-fn pair_up(kept: &mut Kept<'_>, phy: &mut Phy<'_, '_, '_>, sensor: &PoweredTemperature<'_>) {
-    phy::up(&mut kept.up, kept.reset, phy, sensor);
+fn pair_up(kept: &mut Kept<'_>, phy: &mut Phy<'_, '_, '_>, sensor: &Powered<'_>, code: Code) {
+    phy::up(&mut kept.up, kept.reset, phy, sensor, code);
 }
 
 /// What a take-down did, or the registration to make after it, with the
@@ -677,11 +683,12 @@ enum Taken {
 }
 
 /// The PHY down as `kind` asks, the sensor after it.
-fn take_down(
+async fn take_down(
     mut phy: Phy<'_, '_, '_>,
-    sensor: PoweredTemperature<'_>,
+    mut sensor: Powered<'_>,
     kind: service::TakeDownKind,
     cycles: CycleCounter,
+    timer: &SessionTimer<'_>,
 ) -> Taken {
     match kind {
         service::TakeDownKind::FromOpen => {
@@ -701,7 +708,7 @@ fn take_down(
         }
         service::TakeDownKind::FromClosed => {
             let finished = match phy.rf() {
-                Rf::Open(open) => open.close(&sensor).is_ok(),
+                Rf::Open(open) => open.close(sensor.settled(timer).await).is_ok(),
                 Rf::Closed(_) | Rf::Out => false,
             };
             // The override's release after `phy_close_rf`: the sensor's

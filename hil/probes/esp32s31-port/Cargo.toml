@@ -44,6 +44,7 @@ oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../../../soc/espressif/esp32s31/drivers/radio/ieee80211" }
 oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../../../soc/espressif/esp32s31/drivers/radio/phy" }
 oer-soc-espressif-esp32s31-drivers-radio-session = { path = "../../../soc/espressif/esp32s31/drivers/radio/session" }
+oer-soc-espressif-esp32s31-drivers-temperature-sensor = { path = "../../../soc/espressif/esp32s31/drivers/temperature-sensor" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../../soc/espressif/esp32s31/ip/i2c-ana-mst/block" }
 oer-soc-espressif-esp32s31-platform-board = { path = "../../../soc/espressif/esp32s31/platform/board" }

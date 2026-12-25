@@ -1949,6 +1949,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-drivers-radio-session",
+ "oer-soc-espressif-esp32s31-drivers-temperature-sensor",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-pac",
@@ -2130,6 +2131,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-drivers-radio-session",
+ "oer-soc-espressif-esp32s31-drivers-temperature-sensor",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-platform-board",
@@ -2193,6 +2195,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-drivers-radio-session",
+ "oer-soc-espressif-esp32s31-drivers-temperature-sensor",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-pac",
@@ -3745,6 +3748,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-soc-espressif-esp32s31-drivers-temperature-sensor",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-testing-models",
@@ -3766,6 +3770,19 @@ dependencies = [
  "oer-protocols-ieee80211-wire",
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
+ "oer-soc-espressif-esp32s31-drivers-temperature-sensor",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-testing-models",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-drivers-temperature-sensor"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-model",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-contracts-settle",
+ "oer-portable-time-values",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-testing-models",
 ]

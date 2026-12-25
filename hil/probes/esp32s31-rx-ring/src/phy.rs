@@ -16,7 +16,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
     PollSpan, Polled, Seen, WaitTally, Waited,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyCalibrationSnapshot, PhyObserver, Rf};
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
+use oer_soc_espressif_esp32s31_drivers_temperature_sensor::Powered;
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Code;
 use oer_soc_espressif_esp32s31_hal::power::ChipClockWords;
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::{ModemBus, RadioPowerWords};
 
@@ -128,7 +129,7 @@ impl PhyObserver for &FirstDac {
         &mut self,
         outcome: oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTemperatureOutcome,
     ) {
-        self.seen(outcome.found_dac);
+        self.seen(outcome.sensor_range.dac());
     }
 }
 
@@ -487,7 +488,8 @@ pub(crate) fn up(
     readings: &mut Readings,
     reset_cause: u32,
     phy: &mut Phy<'_, '_, '_>,
-    sensor: &PoweredTemperature<'_>,
+    sensor: &Powered<'_>,
+    temperature: Code,
 ) {
     readings.clear();
     {
@@ -502,7 +504,6 @@ pub(crate) fn up(
             platform,
         );
     }
-    let temperature = sensor.reader().code();
     let (calibration, frequency) = match phy.rf() {
         Rf::Open(mut open) => (
             Some(open.calibration_snapshot()),
@@ -514,7 +515,7 @@ pub(crate) fn up(
         readings,
         Item::TemperatureCode,
         0,
-        Value::Word(u32::from(temperature)),
+        Value::Word(u32::from(temperature.get())),
     );
     match frequency {
         Some(observed) => {

@@ -41,12 +41,12 @@ fn a_number_of_no_range_is_none() {
 fn an_atom_keeps_what_is_not_its_own() {
     let mut memory = vec![!(1 << 22); registers::SIZE / 4];
     let mut sensor = Sensor::new(Control::host(&mut memory).expect("the sensor's words"));
-    assert_eq!(sensor.code(), 0xff);
+    assert_eq!(sensor.code(), Code::new(0xff));
     sensor.power(PowerUp::Enabled);
     assert!(sensor.words.read_ctrl().power_up() == PowerUp::Enabled);
     sensor.power(PowerUp::Disabled);
     assert!(sensor.words.read_ctrl().power_up() == PowerUp::Disabled);
-    assert_eq!(sensor.code(), 0xff);
+    assert_eq!(sensor.code(), Code::new(0xff));
 }
 
 /// The readout path is three steps, each a bit of its own beside what stands.

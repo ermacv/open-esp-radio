@@ -84,7 +84,7 @@ fn devices<S: AnalogSpace>(script: HostScript, space: S, unwritten: u32) -> Devi
 fn idle(unwritten: u32) -> Devices<AnalogAsWritten> {
     devices(
         HostScript::Idle(HostIdle::AtFirstRead),
-        AnalogAsWritten::new(0),
+        AnalogAsWritten::behind_the_sensor_s_power_on(),
         unwritten,
     )
 }

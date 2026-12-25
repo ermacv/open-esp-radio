@@ -210,7 +210,7 @@ pub fn devices(detector: Detector) -> Devices {
         WifiBaseband::Enabled,
         AnalogMaster::new(
             HostScript::Idle(HostIdle::AtFirstRead),
-            Settled(AnalogAsWritten::new(0)),
+            Settled(AnalogAsWritten::behind_the_sensor_s_power_on()),
         ),
         AsWritten,
     );
@@ -549,7 +549,7 @@ mod tests {
     #[test]
     fn the_settled_devices_answer_stable_and_locked_and_the_rest_as_written() {
         use analog_i2c::rfpll::charge_pump_lock_status::{ADDRESS, CHARGE_PUMP_LOCK_STATUS};
-        let space = Settled(AnalogAsWritten::new(0));
+        let space = Settled(AnalogAsWritten::behind_the_sensor_s_power_on());
         let sdm = analog_i2c::sdm::update_enable::UPDATE_ENABLE.address();
         assert_eq!(
             space.answer(sdm, oer_portable_machine_model::RunInstant::from_micros(0)),

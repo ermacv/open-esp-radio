@@ -52,7 +52,7 @@ fn models(hosts: HostScript, ready: FrequencyReadiness) -> PhyDevices<AsWritten>
     let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        AnalogMaster::new(hosts, AnalogAsWritten::new(0)),
+        AnalogMaster::new(hosts, AnalogAsWritten::behind_the_sensor_s_power_on()),
         AsWritten,
     );
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, ready);
@@ -647,7 +647,6 @@ fn the_program_writes_the_temperature_it_read() {
             sensor_range:
                 oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
             next_dac: 15,
-            found_dac: 15,
         });
         channel::<_, _, _>(
             timer,
@@ -695,12 +694,12 @@ fn stretch(make: impl Fn() -> PhyDevices<AsWritten>) -> u64 {
 #[test]
 fn the_whole_channel_is_its_one_stretch_within_its_bound() {
     use super::super::channel::LONGEST_STRETCH;
-    // Three force or release pairs of 2 µs, the temperature's 200, the
+    // Three force or release pairs of 2 µs, the temperature's 120, the
     // frequency's 1 + 10 + 9 999, the TX capacitance's write and read of
     // two 20-µs observation settles each.
     assert_eq!(
         LONGEST_STRETCH.as_micros(),
-        3 * 2 + 200 + (1 + 10 + 9_999) + 2 * 2 * 20
+        3 * 2 + 120 + (1 + 10 + 9_999) + 2 * 2 * 20
     );
     let at_once = stretch(ready);
     let last_sample = stretch(|| {
@@ -712,8 +711,8 @@ fn the_whole_channel_is_its_one_stretch_within_its_bound() {
     // Each settle past its limit by its last sample, a microsecond on this
     // counter (as the frequency's own bound test allows): the ready
     // samples' settles, the switch's two, the three pairs' six, the
-    // temperature's ten and the TX capacitance's four observation settles.
-    let settles = u64::from(crate::analog::rfpll::FREQUENCY_READY.samples()) + 2 + 6 + 10 + 4;
+    // temperature's six and the TX capacitance's four observation settles.
+    let settles = u64::from(crate::analog::rfpll::FREQUENCY_READY.samples()) + 2 + 6 + 6 + 4;
     assert!(
         last_sample <= LONGEST_STRETCH.as_micros() + settles,
         "{last_sample}"
@@ -807,7 +806,7 @@ fn the_command_memory_takes_the_byte_read_back() {
             AnalogMaster::new(
                 HostScript::Idle(HostIdle::AtFirstRead),
                 TxCapReadsBack {
-                    written: AnalogAsWritten::new(0),
+                    written: AnalogAsWritten::behind_the_sensor_s_power_on(),
                     answer,
                 },
             ),

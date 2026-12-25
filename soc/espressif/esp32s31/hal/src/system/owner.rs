@@ -375,7 +375,7 @@ impl<P: RadioPlacement> PhyInitializationAccess for SensedHardware<'_, P> {}
 /// atoms over the access's analog bus.
 pub trait SensorAccess: SharedPhyAccess {
     /// The sensor's code: one read of its control word.
-    fn temperature_code(&self) -> u8;
+    fn temperature_code(&self) -> crate::peripherals::temperature_sensor::Code;
 
     /// The sensor's DAC field read over the access's bus, its wait `wait`.
     ///
@@ -401,7 +401,7 @@ pub trait SensorAccess: SharedPhyAccess {
 }
 
 impl<P: RadioPlacement> SensorAccess for SensedHardware<'_, P> {
-    fn temperature_code(&self) -> u8 {
+    fn temperature_code(&self) -> crate::peripherals::temperature_sensor::Code {
         self.sensor.code()
     }
 

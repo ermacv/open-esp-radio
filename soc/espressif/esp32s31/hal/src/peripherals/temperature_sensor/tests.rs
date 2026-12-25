@@ -17,6 +17,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::temperature::TemperatureSens
 
 type Devices = PhyDevices<AsWritten>;
 type Device<'l> = TemperatureDevice<JournalPlacement<'l, Devices, Unmarked>>;
+type Side<'l> = SarSide<JournalPlacement<'l, Devices, Unmarked>>;
 
 /// The models, the sensor's output as `output` says.
 fn devices(output: SensorOutput) -> Devices {
@@ -30,13 +31,19 @@ fn devices(output: SensorOutput) -> Devices {
 }
 
 /// `run` over the device on `log`'s memories.
-fn on_journal<R>(log: &mut JournalLog<Devices>, run: impl FnOnce(&mut Device<'_>) -> R) -> R {
+fn on_journal<R>(
+    log: &mut JournalLog<Devices>,
+    run: impl for<'l> FnOnce(&mut Device<'l>, &mut Side<'l>) -> R,
+) -> R {
     let memories = RadioMemories::new(log, 0);
     with_temperature_device(&*log, memories, run).expect("each memory holds its block's window")
 }
 
 /// Whether `operation` and `expected` make the same accesses.
-fn same_accesses(operation: impl FnOnce(&mut Device<'_>), expected: impl FnOnce(&mut Device<'_>)) {
+fn same_accesses(
+    operation: impl for<'l> FnOnce(&mut Device<'l>, &mut Side<'l>),
+    expected: impl for<'l> FnOnce(&mut Device<'l>, &mut Side<'l>),
+) {
     let difference = compare_runs(
         || devices(SensorOutput::AsWritten),
         |log| on_journal(log, operation),
@@ -48,15 +55,15 @@ fn same_accesses(operation: impl FnOnce(&mut Device<'_>), expected: impl FnOnce(
 /// The power-on as the PAC's accessors write it: the SAR I2C's reset
 /// held, `settled`, its power, its reset released, then the sensor's
 /// clock, its reset pulse and its power.
-fn powered_on(device: &mut Device<'_>, settled: impl FnOnce()) {
-    device.sar.modify_ana_peri_pwr_ctrl(|w| {
+fn powered_on(device: &mut Device<'_>, side: &mut Side<'_>, settled: impl FnOnce()) {
+    side.word.modify_ana_peri_pwr_ctrl(|w| {
         w.clear_rstb_perif_i2c();
     });
     settled();
-    device.sar.modify_ana_peri_pwr_ctrl(|w| {
+    side.word.modify_ana_peri_pwr_ctrl(|w| {
         w.set_xpd_perif_i2c();
     });
-    device.sar.modify_ana_peri_pwr_ctrl(|w| {
+    side.word.modify_ana_peri_pwr_ctrl(|w| {
         w.set_rstb_perif_i2c();
     });
     device.clock_reset.modify_tsens_ctrl(|w| {
@@ -72,15 +79,15 @@ fn powered_on(device: &mut Device<'_>, settled: impl FnOnce()) {
 }
 
 /// The switch-off as the PAC's accessors write it.
-fn switched_off(device: &mut Device<'_>) {
+fn switched_off(device: &mut Device<'_>, side: &mut Side<'_>) {
     device.sensor.power(PowerUp::Disabled);
     device.clock_reset.modify_tsens_ctrl(|w| {
         w.set_lp_tsens_clk_en(LpTsensClkEn::Disabled);
     });
-    device.sar.modify_ana_peri_pwr_ctrl(|w| {
+    side.word.modify_ana_peri_pwr_ctrl(|w| {
         w.clear_xpd_perif_i2c();
     });
-    device.sar.modify_ana_peri_pwr_ctrl(|w| {
+    side.word.modify_ana_peri_pwr_ctrl(|w| {
         w.clear_rstb_perif_i2c();
     });
 }
@@ -88,15 +95,15 @@ fn switched_off(device: &mut Device<'_>) {
 #[test]
 fn a_power_on_holds_the_sar_reset_across_its_settle_then_powers_the_sensor() {
     same_accesses(
-        |device| {
+        |device, side| {
             let mut settled = 0;
-            let powered = device.power_on(|| settled += 1);
+            let powered = device.power_on(side, || settled += 1);
             core::mem::drop(powered);
             assert_eq!(settled, 1);
         },
-        |device| {
-            powered_on(device, || {});
-            switched_off(device);
+        |device, side| {
+            powered_on(device, side, || {});
+            switched_off(device, side);
         },
     );
 }
@@ -104,18 +111,18 @@ fn a_power_on_holds_the_sar_reset_across_its_settle_then_powers_the_sensor() {
 #[test]
 fn the_registration_s_power_on_opens_the_phy_s_readout_first() {
     same_accesses(
-        |device| {
-            core::mem::drop(device.power_on_for_registration(|| {}));
+        |device, side| {
+            core::mem::drop(device.power_on_for_registration(side, || {}));
         },
-        |device| {
+        |device, side| {
             device.sensor.enable_register_bank();
             device.clock_reset.modify_tsens_ctrl(|w| {
                 w.set_lp_tsens_clk_en(LpTsensClkEn::Enabled);
             });
             device.sensor.enable_readout();
             device.sensor.enable_conversion();
-            powered_on(device, || {});
-            switched_off(device);
+            powered_on(device, side, || {});
+            switched_off(device, side);
         },
     );
 }
@@ -123,9 +130,9 @@ fn the_registration_s_power_on_opens_the_phy_s_readout_first() {
 #[test]
 fn the_settle_comes_between_the_reset_held_and_the_power() {
     let mut log = JournalLog::new(devices(SensorOutput::AsWritten));
-    let (before, after) = on_journal(&mut log, |device| {
+    let (before, after) = on_journal(&mut log, |device, side| {
         let mut seen = None;
-        let powered = device.power_on(|| {
+        let powered = device.power_on(side, || {
             seen = Some(());
         });
         let after = powered.observe_power_word();
@@ -144,10 +151,10 @@ fn the_settle_comes_between_the_reset_held_and_the_power() {
 #[test]
 fn the_switch_off_leaves_the_sar_word_as_the_power_on_begins_from() {
     let mut log = JournalLog::new(devices(SensorOutput::AsWritten));
-    let words = on_journal(&mut log, |device| {
-        let before = device.observe_power_word();
-        drop(device.power_on(|| {}));
-        let after = device.observe_power_word();
+    let words = on_journal(&mut log, |device, side| {
+        let before = side.observe_power_word();
+        drop(device.power_on(side, || {}));
+        let after = side.observe_power_word();
         (before, after)
     });
     assert_eq!(words, (0, 0));
@@ -156,9 +163,9 @@ fn the_switch_off_leaves_the_sar_word_as_the_power_on_begins_from() {
 #[test]
 fn a_second_power_on_after_a_switch_off_writes_as_the_first() {
     let mut log = JournalLog::new(devices(SensorOutput::AsWritten));
-    on_journal(&mut log, |device| {
-        drop(device.power_on(|| {}));
-        drop(device.power_on(|| {}));
+    on_journal(&mut log, |device, side| {
+        drop(device.power_on(side, || {}));
+        drop(device.power_on(side, || {}));
     });
     let all = log.entries();
     let half = all.len() / 2;
@@ -169,15 +176,15 @@ fn a_second_power_on_after_a_switch_off_writes_as_the_first() {
 #[test]
 fn a_switch_off_and_a_power_on_again_write_as_the_drop_and_the_first_power_on() {
     same_accesses(
-        |device| {
-            let off = device.power_on(|| {}).switch_off();
+        |device, side| {
+            let off = device.power_on(side, || {}).switch_off();
             drop(off.power_on(|| {}));
         },
-        |device| {
-            powered_on(device, || {});
-            switched_off(device);
-            powered_on(device, || {});
-            switched_off(device);
+        |device, side| {
+            powered_on(device, side, || {});
+            switched_off(device, side);
+            powered_on(device, side, || {});
+            switched_off(device, side);
         },
     );
 }
@@ -185,13 +192,13 @@ fn a_switch_off_and_a_power_on_again_write_as_the_drop_and_the_first_power_on() 
 #[test]
 fn a_switched_off_sensor_let_go_writes_the_switch_off_again() {
     same_accesses(
-        |device| {
-            drop(device.power_on(|| {}).switch_off());
+        |device, side| {
+            drop(device.power_on(side, || {}).switch_off());
         },
-        |device| {
-            powered_on(device, || {});
-            switched_off(device);
-            switched_off(device);
+        |device, side| {
+            powered_on(device, side, || {});
+            switched_off(device, side);
+            switched_off(device, side);
         },
     );
 }
@@ -201,18 +208,20 @@ fn the_code_is_the_sensor_s_output_read_once() {
     for code in [0, 0x5a, 0xff] {
         let mut log = JournalLog::new(devices(SensorOutput::Code(code)));
         assert_eq!(
-            on_journal(&mut log, |device| device.reader_taken_as_powered().code()),
-            code
+            on_journal(&mut log, |device, _side| device
+                .reader_taken_as_powered()
+                .code()),
+            Code::new(code)
         );
         let difference = compare_runs(
             || devices(SensorOutput::Code(code)),
             |log| {
-                on_journal(log, |device| {
+                on_journal(log, |device, _side| {
                     device.reader_taken_as_powered().code();
                 })
             },
             |log| {
-                on_journal(log, |device| {
+                on_journal(log, |device, _side| {
                     device.sensor.code();
                 })
             },
@@ -233,4 +242,53 @@ fn a_range_is_written_as_its_number() {
     ] {
         assert_eq!(placed(range).value(), range.dac(), "{range:?}");
     }
+}
+
+/// The guard is there from the first write: a settle that does not return leaves the sensor and
+/// its side off.
+#[test]
+fn a_registration_s_power_on_that_is_cut_short_leaves_them_off() {
+    let mut log = JournalLog::new(devices(SensorOutput::AsWritten));
+    on_journal(&mut log, |device, side| {
+        let cut = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
+            drop(device.power_on_for_registration(side, || {
+                std::panic::resume_unwind(std::boxed::Box::new(()))
+            }));
+        }));
+        assert!(cut.is_err());
+        assert_eq!(side.observe_power_word(), 0);
+        assert_eq!(
+            device.clock_reset.read_tsens_ctrl().lp_tsens_clk_en(),
+            LpTsensClkEn::Disabled
+        );
+    });
+}
+
+/// The writes that take a sensor left on by an earlier program for off.
+#[test]
+fn a_switch_off_ends_what_an_earlier_program_left_on() {
+    let mut log = JournalLog::new(devices(SensorOutput::AsWritten));
+    on_journal(&mut log, |device, side| {
+        powered_on(device, side, || {});
+        device.switch_off(side);
+        assert_eq!(side.observe_power_word(), 0);
+        assert_eq!(
+            device.clock_reset.read_tsens_ctrl().lp_tsens_clk_en(),
+            LpTsensClkEn::Disabled
+        );
+    });
+}
+
+/// A range written is told once, and a power-on forgets it.
+#[test]
+fn a_written_range_is_told_once() {
+    let mut log = JournalLog::new(devices(SensorOutput::AsWritten));
+    on_journal(&mut log, |device, side| {
+        device.range = RangeSince::Written;
+        let mut powered = device.power_on(side, || {});
+        assert_eq!(powered.range_since(), RangeSince::Stands);
+        *powered.reader().range = RangeSince::Written;
+        assert_eq!(powered.range_since(), RangeSince::Written);
+        assert_eq!(powered.range_since(), RangeSince::Stands);
+    });
 }
