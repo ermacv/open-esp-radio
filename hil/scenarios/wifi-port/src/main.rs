@@ -7,12 +7,15 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
-    Beacons, BringUp, BroughtUp, BssStarted, EndRelay, FromPeer, GroupHeard, GroupSent, HearGroup,
-    Join, Joined, Key, Leave, Left, Pace, Probe, Probed, Protection, Rate, RateSet, Received,
-    Relay, Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent, SetRate, Settled,
-    StartBss, Stop, Stopped, Take, Taken,
+    AskStart, Beacons, BringUp, BroughtUp, BssStarted, End, EndRelay, Ending, FromPeer, GroupHeard,
+    GroupSent, HearGroup, Join, Joined, Key, Leave, Left, Pace, Probe, Probed, Protection, Rate,
+    RateSet, Received, Relay, Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent,
+    SetRate, Settled, StartBss, Started, Stop, Stopped, Take, Taken, Way as Ends,
 };
-use oer_protocols_hil_protocol::Service as _;
+use oer_protocols_hil_protocol::{
+    Service as _,
+    base::{self, BootEvidence, GetBootStatus},
+};
 
 const AP: &str = "ap";
 /// The stations, in the order of their numbers at the access point.
@@ -25,7 +28,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 8] = [
+const CASES: [Case; 9] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -53,6 +56,10 @@ const CASES: [Case; 8] = [
     Case {
         name: "relay",
         run: relay,
+    },
+    Case {
+        name: "ends-under-a-stream",
+        run: ends_under_a_stream,
     },
     // Last: it ends the first run of all three.
     Case {
@@ -95,6 +102,16 @@ const RELAY_PACE: Pace = Pace::Every { micros: 2_000 };
 const RELAYED_FROM: [u16; 2] = [0, 10_000];
 /// The frames under which a link ends.
 const LEAVE_UNDER: u16 = 40;
+/// The times that the access point ends in each way under a stream.
+const ENDS: u16 = 3;
+/// The frames that come before each end. Both stations send at [`RELAY_PACE`], 400 frames in 0.4 s,
+/// so the stream lasts over the next start's bootstrap.
+const ENDS_BEHIND: u16 = 60;
+/// What the software's reset of the harts' system reads as, and `mcause`'s exception code of an
+/// illegal instruction, its lower twelve bits under the CLIC (RISC-V Privileged ISA, `mcause`).
+const SOFTWARE: u8 = 0x03;
+const CAUSE: u32 = 0xfff;
+const ILLEGAL_INSTRUCTION: u32 = 2;
 /// A start: the PHY's registration is most of it.
 const BRING_UP: Duration = Duration::from_secs(20);
 /// Any other command, the longest a [`Send`] whose every frame meets its lifetime.
@@ -901,6 +918,115 @@ fn one_key_id(cx: &mut Cx<'_>) -> Result<(), Failure> {
     failed.into_iter().next().map_or(Ok(()), Err)
 }
 
+/// The access point ends without a word to its radio while both stations send to it, and starts
+/// again: the reset took the modem down with the harts, so nothing wrote into the memory of the
+/// start that came, and its radio runs as the first did.
+fn ends_under_a_stream(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut wrong = Vec::new();
+    boot(cx)?;
+    let stations = meet_as(cx, Protection::Open, Protection::Open)?.stations;
+    let cold = cx.device(AP)?.call(AskStart {}, STEP)?;
+    keep(cx, AP, "ends/cold", &cold);
+    for (way, name) in [(Ends::Restart, "restart"), (Ends::Trapped, "trap")] {
+        for round in 0..ENDS {
+            let name = format!("ends/{name}-{round}");
+            let (told, found) = end_once(cx, way, &name)?;
+            wrong.extend(unlike(way, cold, &told, found).map(|unlike| format!("{name}: {unlike}")));
+            meet_again(cx, &stations)?;
+            for (at, station) in numbered() {
+                one_way(cx, ((station, 0), (AP, at)), 0, Behind::Nothing, &name)?;
+            }
+        }
+    }
+    check(wrong.is_empty(), wrong.join("; "))
+}
+
+/// End the access point `way` under the frames of both stations; what its next start is told, and
+/// how it found the radio.
+fn end_once(cx: &mut Cx<'_>, way: Ends, name: &str) -> Result<(BootEvidence, Started), Failure> {
+    let mut posted = Vec::new();
+    for station in STATIONS {
+        posted.push(cx.device(station)?.post(Send {
+            to: 0,
+            first: 0,
+            frames: FRAMES,
+            pace: RELAY_PACE,
+        })?);
+    }
+    let ap = cx.device(AP)?;
+    let ending = ap.call(
+        End {
+            way,
+            behind: ENDS_BEHIND,
+        },
+        STEP,
+    )?;
+    check(ending == Ending::Ends, format!("{name}: {AP}: {ending:?}"))?;
+    ap.leaves_its_boot(STEP)?;
+    ap.follow_restart()?;
+    let told = ap.call(GetBootStatus, STEP)?;
+    let found = ap.call(AskStart {}, STEP)?;
+    let mut lost = Vec::new();
+    for (station, posted) in STATIONS.into_iter().zip(posted) {
+        let sent = cx.device(station)?.wait(posted, STEP)?;
+        lost.push(settled(station, sent)?);
+    }
+    cx.measure(
+        format!("{AP}/{name}/next-start"),
+        serde_json::json!({
+            "cause": told.raw_reset_reason,
+            "end": format!("{:?}", told.end),
+            "starts": told.starts,
+            "found": found,
+            "streams": lost,
+        }),
+    );
+    // The stream ran before the end and behind it: else the end was under none.
+    check(
+        lost.iter()
+            .all(|settled| settled.acknowledged > 0 && settled.unanswered > 0),
+        format!("{name}: the streams did not outlast the end: {lost:?}"),
+    )?;
+    Ok((told, found))
+}
+
+/// What of the start behind the end `way` is not as it should be. `cold` is how the first start
+/// found the radio, behind the host's reset.
+fn unlike(way: Ends, cold: Started, told: &BootEvidence, found: Started) -> Option<String> {
+    let as_asked = match (&told.end, way) {
+        (base::End::Restart, Ends::Restart) => true,
+        (base::End::Exception(fault), Ends::Trapped) => {
+            fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
+        }
+        _ => false,
+    };
+    // Each start answered the host before its end, and so was a well one: its end begins a row.
+    let whole = as_asked && told.raw_reset_reason == SOFTWARE && told.starts == 1 && found == cold;
+    (!whole).then(|| {
+        format!(
+            "after {way:?} the cause {:#x}, {:?}, {} starts; the radio {found:x?}, cold {cold:x?}",
+            told.raw_reset_reason, told.end, told.starts
+        )
+    })
+}
+
+/// Start the access point again and link it with the stations, which run on and are linked still.
+fn meet_again(cx: &mut Cx<'_>, stations: &[[u8; 6]]) -> Result<(), Failure> {
+    start(cx, AP)?;
+    for (at, &peer) in (0..).zip(stations) {
+        join(
+            cx,
+            AP,
+            Join {
+                at,
+                peer,
+                protection: Protection::Open,
+            },
+        )?;
+    }
+    Ok(())
+}
+
 /// A stop leaves every board as its first start found it, and the second run is as the first: in the
 /// open, though keys were there.
 fn second_start(cx: &mut Cx<'_>) -> Result<(), Failure> {
@@ -924,3 +1050,6 @@ fn second_start(cx: &mut Cx<'_>) -> Result<(), Failure> {
     meet(cx, Protection::Open)?;
     every_way(cx, 0, Behind::Nothing, "second-run")
 }
+
+#[cfg(test)]
+mod tests;

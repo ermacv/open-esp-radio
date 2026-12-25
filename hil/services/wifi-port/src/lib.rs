@@ -74,6 +74,10 @@ oer_protocols_hil_protocol::messages! {
     topic Taken = "port/taken";
     endpoint Stop = "port/stop" => Stopped;
     topic Stopped = "port/stopped";
+    endpoint AskStart = "port/start" => Started;
+    topic Started = "port/started";
+    endpoint End = "port/end" => Ending;
+    topic Ending = "port/ending";
 }
 
 /// Start the radio: the port and the engine's data over it.
@@ -508,6 +512,49 @@ pub enum Stopped {
     Refused(Refusal),
 }
 
+/// Ask how this start found the radio.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskStart {}
+
+/// The modem's clocks as the program found them, before anything of its own touched the radio.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Started {
+    /// `HP_SYS_CLKRST.MODEM_CONF`: the modem's source and its reset.
+    pub modem_conf: u32,
+    /// `MODEM_SYSCON.CLK_CONF1`: the gates of the MAC and the baseband; none where the modem's bus
+    /// is closed, and nothing behind it was read.
+    pub clk_conf1: Option<u32>,
+}
+
+/// End the program in the middle of a stream: the answer goes behind so many whole frames more, and
+/// the program ends right behind it, its radio running. A stream that ends before that leaves the
+/// board waiting for a frame, and no request is answered.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct End {
+    /// How.
+    pub way: Way,
+    /// The frames.
+    pub behind: u16,
+}
+
+/// How a program ends.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Way {
+    /// It restarts the chip.
+    Restart,
+    /// By a CPU exception: an instruction that is none.
+    Trapped,
+}
+
+/// What became of an [`End`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Ending {
+    /// The frames came, and the program ends.
+    Ends,
+    /// It goes on.
+    Refused(Refusal),
+}
+
 /// Why a request was answered without acting.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Refusal {
@@ -554,6 +601,8 @@ oer_protocols_hil_agent::service! {
         EndRelay(EndRelay) => command end_relay,
         Take(Take) => command take,
         Stop(Stop) => command stop,
+        AskStart(AskStart) => observe ask_start,
+        End(End) => command end,
     }
 }
 

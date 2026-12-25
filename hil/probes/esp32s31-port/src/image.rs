@@ -9,13 +9,18 @@ use core::{
 };
 
 use oer_hil_services_wifi_port::{self as service, Command, Request};
-use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, exchange::Exchange};
+use oer_portable_memory_hand_over::{
+    AffineSpscQueue, AtomicWaker, Latch, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
+    exchange::Exchange,
+};
 use oer_portable_memory_placement::{Next, Place};
+use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     level_alarm::Timg0LevelAlarm,
     platform::Entropy,
-    start::{Alarm0, Chip, First, StartFault, Time, Wake0},
+    start::{Alarm0, Chip, First, StartFault, Time, Timer, Wake0, restart_chip},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     self as driver, MacEvents, MacRaise, link::Link, mac_hand_over,
@@ -29,8 +34,12 @@ use oer_soc_espressif_esp32s31_hal::{
         timg0_alarm::Timg0AlarmInterrupt,
         usb_serial_jtag::ConsoleInterrupt,
     },
-    radio::ieee80211::registers::{MacInterruptSeen, MacInterruptSeenSet},
+    radio::{
+        ieee80211::registers::{MacInterruptSeen, MacInterruptSeenSet},
+        phy::power_words::ModemBus,
+    },
     system::{
+        cores::Cores,
         owner::{MacInterruptEventRegisters, WifiInterruptBanks},
         platform::LinePend,
     },
@@ -179,6 +188,7 @@ pub(crate) enum Answer {
     Sent(service::Sent),
     Taken(service::Taken),
     Stopped(service::Stopped),
+    Ending(service::Ending),
 }
 
 impl oer_hil_agent::serve::Answer for Answer {
@@ -201,27 +211,69 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Sent(answer) => frame.write(answer),
             Self::Taken(answer) => frame.write(answer),
             Self::Stopped(answer) => frame.write(answer),
+            Self::Ending(answer) => frame.write(answer),
         }
     }
 }
 
-/// The console's end of the port: one command at a time.
+/// The console's end of the port, one command at a time, and its word to the future that ends the
+/// program.
 struct Owner {
     commands: Commands<Command, Answer, RadioNotify>,
+    ends: WakingSpscSender<'static, service::Way, 1, AtomicWaker, AtomicWaker>,
 }
 
 impl oer_hil_agent::serve::Run<Owner> for Command {
     type Answer = Answer;
     type Trap = Infallible;
     async fn run(self, owner: &mut Owner) -> oer_hil_agent::serve::Ran<Answer, Infallible> {
+        let ends = match &self {
+            Self::End(asked) => Some(asked.way),
+            _ => None,
+        };
         let answer = owner.commands.call(self).await;
+        if let (Some(way), Answer::Ending(service::Ending::Ends)) = (ends, &answer) {
+            owner.ends.ready().await.send(way);
+        }
         Ok((answer, oer_hil_agent::serve::After::Nothing))
     }
 }
 
-/// Nothing is answered beside the port.
-struct Observing;
-impl service::Observer for Observing {}
+/// How long an answer has to leave before the program ends.
+const LEAVES: Duration = Duration::from_millis(50);
+
+/// End the program as the host asked it, once its answer is out. The radio is told nothing: it
+/// runs, and receives.
+async fn end(
+    mut asked: WakingSpscReceiver<'static, service::Way, 1, AtomicWaker, AtomicWaker>,
+    timer: Timer<'_>,
+    cores: Cores,
+) -> ! {
+    let way = loop {
+        if let Some(way) = asked.try_receive() {
+            break way;
+        }
+        asked.ready().await;
+    };
+    if let Some(left) = timer.now().checked_add(LEAVES) {
+        timer.wait_until(left).await;
+    }
+    match way {
+        service::Way::Restart => restart_chip(cores),
+        service::Way::Trapped => oer_portable_machine_riscv::illegal_instruction(),
+    }
+}
+
+/// What is answered beside the port: how the program found the radio.
+struct Observing {
+    started: service::Started,
+}
+
+impl service::Observer for Observing {
+    fn ask_start(&mut self, _: service::AskStart) -> service::Started {
+        self.started
+    }
+}
 
 oer_protocols_hil_agent::image_keys! {
     /// The probe: the base module and the port's requests.
@@ -246,8 +298,11 @@ type OfFatal = Next<OfSeen>;
 static FATAL: Place<OfFatal, AffineSpscQueue<u32, 1>> = Place::new(AffineSpscQueue::new());
 type OfRelease = Next<OfFatal>;
 static RELEASE: Place<OfRelease, Exchange<Release, ()>> = Place::new(Exchange::new());
+type OfEnds = Next<OfRelease>;
+static ENDINGS: Place<OfEnds, WakingSpscQueue<service::Way, 1, AtomicWaker, AtomicWaker>> =
+    Place::new(WakingSpscQueue::new());
 /// The port's own places, from here on ([`run::Memory::take`]).
-pub(crate) type OfPort = Next<OfRelease>;
+pub(crate) type OfPort = Next<OfEnds>;
 
 oer_soc_espressif_esp32s31_composition::entry!(main);
 
@@ -282,6 +337,17 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         ap: factory.address(Interface::AccessPoint),
     };
 
+    let started = {
+        let (words, bus) = chip.radio.observe_power();
+        service::Started {
+            modem_conf: words.hp_sys_clkrst_modem_conf,
+            clk_conf1: match bus {
+                ModemBus::Open { words, .. } => Some(words.syscon_clk_conf1),
+                ModemBus::Closed => None,
+            },
+        }
+    };
+
     let (writer, rights) = chip.rights.next();
     let (radio_place, rights) = rights.next();
     let (link, rights) = rights.next();
@@ -289,6 +355,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (seen, rights) = rights.next();
     let (fatal, rights) = rights.next();
     let (release, rights) = rights.next();
+    let (endings, rights) = rights.next();
 
     // The radio's level: its line, its timer's and the MAC's, bound and closed.
     let on_hart = hart.on_hart();
@@ -402,9 +469,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         )
         .await {}
     });
+    let (ends, asked) = ENDINGS.take(endings).split();
     let mut owner = Owner {
         commands: Commands::new(asks),
+        ends,
     };
+    let ends_timer = own.timer();
+    let ending = pin!(async { end(asked, ends_timer, chip.cores).await });
     let console_timer = own.timer();
     let host = pin!(async {
         let mut console = console.on(&on_hart, &console_timer).await;
@@ -415,7 +486,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             IMAGE,
             oer_hil_agent::Mount {
                 writer: WRITER.take(writer),
-                observer: &mut Observing,
+                observer: &mut Observing { started },
                 commander: &mut owner,
             },
         )
@@ -428,6 +499,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         lines.line0,
         wake,
         lines.irq0,
-        (Root::new(radio), Root::new(host)),
+        (Root::new(radio), (Root::new(host), Root::new(ending))),
     )
 }
