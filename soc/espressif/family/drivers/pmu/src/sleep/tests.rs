@@ -4,8 +4,9 @@ extern crate std;
 use std::vec::Vec;
 
 use super::{
-    Outcome, POLLS_PER_TIMER_READ, RawOutcome, Registers, RtcTicks, SleepClocks, SleepError,
-    SleepRequest, Slept, check_timer, sleep_until,
+    COUNTER_BITS, Count, Counts, Outcome, POLLS_PER_TIMER_READ, RawOutcome, Registers,
+    RejectCauses, SleepClocks, SleepError, SleepRequest, Slept, WakeBy, WakeCauses, check_timer,
+    sleep_until,
 };
 use crate::Access;
 
@@ -16,7 +17,7 @@ enum Op {
     Capture,
     AckRtc,
     Arm(u64),
-    Wake(bool),
+    Wake(WakeBy),
     NoReject,
     AckOutcome,
     Request,
@@ -48,8 +49,8 @@ struct Model {
     dead_timer: bool,
 }
 
-const WAKE_CAUSES: u32 = 1 << 13;
-const REJECT_CAUSES: u32 = 1 << 22;
+const WAKE_CAUSES: WakeCauses = WakeCauses(1 << 13);
+const REJECT_CAUSES: RejectCauses = RejectCauses(1 << 22);
 
 impl Model {
     fn new(counter: u64, answer: Answer) -> Self {
@@ -66,7 +67,9 @@ impl Model {
 }
 
 impl Registers for Model {
-    const MIN_SLEEP: u64 = 10;
+    fn min_sleep(&self) -> Counts {
+        Counts::new(10)
+    }
     fn configure_state(&mut self, _: Access<'_>, clocks: SleepClocks) {
         self.ops.push(Op::State(clocks));
     }
@@ -77,8 +80,8 @@ impl Registers for Model {
         self.ops.push(Op::Capture);
         self.counter += 1;
     }
-    fn captured_rtc(&self, _: Access<'_>) -> u64 {
-        self.counter
+    fn captured_rtc(&self, _: Access<'_>) -> Count {
+        Count::new(self.counter)
     }
     fn acknowledge_rtc_wake(&mut self, _: Access<'_>) {
         self.ops.push(Op::AckRtc);
@@ -87,12 +90,12 @@ impl Registers for Model {
         self.ops.push(Op::Pending);
         !self.dead_timer && self.armed.is_some_and(|at| self.counter >= at)
     }
-    fn arm_rtc_target(&mut self, _: Access<'_>, at: RtcTicks) {
-        self.ops.push(Op::Arm(at.get()));
-        self.armed = Some(at.get());
+    fn arm_rtc_target(&mut self, _: Access<'_>, at: Count) {
+        self.ops.push(Op::Arm(at.count()));
+        self.armed = Some(at.count());
     }
-    fn select_wake(&mut self, _: Access<'_>, rtc_timer: bool) {
-        self.ops.push(Op::Wake(rtc_timer));
+    fn select_wake(&mut self, _: Access<'_>, by: WakeBy) {
+        self.ops.push(Op::Wake(by));
     }
     fn disable_reject(&mut self, _: Access<'_>) {
         self.ops.push(Op::NoReject);
@@ -120,18 +123,18 @@ impl Registers for Model {
             _ => RawOutcome::default(),
         }
     }
-    fn wake_causes(&self, _: Access<'_>) -> u32 {
+    fn wake_causes(&self, _: Access<'_>) -> WakeCauses {
         WAKE_CAUSES
     }
-    fn reject_causes(&self, _: Access<'_>) -> u32 {
+    fn reject_causes(&self, _: Access<'_>) -> RejectCauses {
         REJECT_CAUSES
     }
 }
 
 fn request(wake_at: u64, give_up_after: u64) -> SleepRequest {
     SleepRequest {
-        wake_at: RtcTicks::new(wake_at).unwrap(),
-        give_up_after: RtcTicks::new(give_up_after).unwrap(),
+        wake_at: Count::new(wake_at),
+        give_up_after: Count::new(give_up_after),
         clocks: SleepClocks::Running,
     }
 }
@@ -146,8 +149,8 @@ fn a_sleep_configures_arms_requests_and_cleans_up_in_order() {
             outcome: Outcome::Woke {
                 causes: WAKE_CAUSES
             },
-            requested: RtcTicks::new(101).unwrap(),
-            resumed: RtcTicks::new(102).unwrap(),
+            requested: Count::new(101),
+            resumed: Count::new(102),
         }
     );
     assert_eq!(
@@ -160,13 +163,13 @@ fn a_sleep_configures_arms_requests_and_cleans_up_in_order() {
             Op::AckOutcome,
             Op::AckRtc,
             Op::Arm(1_000),
-            Op::Wake(true),
+            Op::Wake(WakeBy::Timer),
             Op::Request,
             Op::Outcome,
             Op::Outcome,
             Op::Outcome,
             Op::Capture,
-            Op::Wake(false),
+            Op::Wake(WakeBy::Nothing),
             Op::AckOutcome,
             Op::AckRtc,
         ]
@@ -193,8 +196,8 @@ fn a_target_within_the_minimum_sleep_writes_nothing() {
     assert_eq!(
         sleep_until(&mut model, request(111, 2_000)),
         Err(SleepError::TooSoon {
-            now: RtcTicks::new(101).unwrap(),
-            wake_at: RtcTicks::new(111).unwrap(),
+            now: Count::new(101),
+            wake_at: Count::new(111),
         })
     );
     assert_eq!(model.ops, [Op::Capture]);
@@ -218,42 +221,49 @@ fn no_outcome_by_the_bound_is_an_error_and_disables_the_wake() {
     assert_eq!(
         sleep_until(&mut model, request(20, 22)),
         Err(SleepError::NoOutcome {
-            now: RtcTicks::new(23).unwrap()
+            now: Count::new(23)
         })
     );
     let polls = model.ops.iter().filter(|op| **op == Op::Outcome).count();
     assert_eq!(polls, 22 * POLLS_PER_TIMER_READ as usize);
     assert_eq!(
         model.ops[model.ops.len() - 3..],
-        [Op::Wake(false), Op::AckOutcome, Op::AckRtc]
+        [Op::Wake(WakeBy::Nothing), Op::AckOutcome, Op::AckRtc]
     );
 }
 
 #[test]
-fn a_counter_wider_than_the_timer_is_a_typed_error() {
-    let mut model = Model::new(RtcTicks::MAX, Answer::Never);
+fn a_bound_beyond_the_counter_writes_nothing() {
+    let mut model = Model::new(0, Answer::Never);
+    let beyond = 1 << COUNTER_BITS;
     assert_eq!(
-        sleep_until(&mut model, request(1_000, 2_000)),
-        Err(SleepError::Counter(RtcTicks::MAX + 1))
+        sleep_until(&mut model, request(1_000, beyond)),
+        Err(SleepError::BeyondCounter)
     );
+    assert_eq!(
+        check_timer(&mut model, ticks(1_000), ticks(beyond)),
+        Err(SleepError::BeyondCounter)
+    );
+    assert!(model.ops.is_empty());
 }
 
+/// Near its end the counter holds no target that leaves room for the minimum sleep.
 #[test]
-fn ticks_hold_only_the_counter_width() {
+fn a_minimum_sleep_that_ends_beyond_the_counter_is_too_soon() {
+    let last = (1 << COUNTER_BITS) - 1;
+    let mut model = Model::new(last - 6, Answer::Never);
     assert_eq!(
-        RtcTicks::new(RtcTicks::MAX).map(RtcTicks::get),
-        Some(RtcTicks::MAX)
+        sleep_until(&mut model, request(last - 1, last)),
+        Err(SleepError::TooSoon {
+            now: ticks(last - 5),
+            wake_at: ticks(last - 1),
+        })
     );
-    assert_eq!(RtcTicks::new(RtcTicks::MAX + 1), None);
-    assert_eq!(RtcTicks::new(RtcTicks::MAX).unwrap().checked_add(1), None);
-    let later = RtcTicks::new(30).unwrap();
-    let earlier = RtcTicks::new(10).unwrap();
-    assert_eq!(later.saturating_since(earlier), 20);
-    assert_eq!(earlier.saturating_since(later), 0);
+    assert_eq!(model.ops, [Op::Capture]);
 }
 
-fn ticks(count: u64) -> RtcTicks {
-    RtcTicks::new(count).unwrap()
+fn ticks(count: u64) -> Count {
+    Count::new(count)
 }
 
 #[test]
@@ -262,7 +272,7 @@ fn a_timer_check_arms_the_target_and_reports_the_count_it_fired_at() {
     // after a few reads.
     let mut model = Model::new(0, Answer::Never);
     let fired = check_timer(&mut model, ticks(5), ticks(100)).unwrap();
-    assert!(fired >= ticks(5));
+    assert!(fired.count() >= 5);
     assert_eq!(model.ops[1..3], [Op::AckRtc, Op::Arm(5)]);
     assert_eq!(model.ops.last(), Some(&Op::AckRtc));
     assert!(!model.ops.contains(&Op::Request), "a check never sleeps");

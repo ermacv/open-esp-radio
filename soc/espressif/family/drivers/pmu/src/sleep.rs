@@ -11,49 +11,27 @@
 //! wake the HP system, since only the LP timer is a wake source, and no
 //! handler runs between the request and the outcome.
 
+use oer_portable_values_counter::{Reading, Ticks};
+
 use crate::Access;
 
 #[cfg(test)]
 mod tests;
 
-/// A reading or target of the LP main timer, in slow-clock cycles.
-///
-/// The counter is [`RtcTicks::BITS`] wide; no value beyond it exists.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct RtcTicks(u64);
+/// The slow clock, which the LP main timer counts.
+pub enum SlowClock {}
+/// Where the LP main timer stands, or a target of it.
+pub type Count = Reading<SlowClock, u64>;
+/// A span of its steps.
+pub type Counts = Ticks<SlowClock, u64>;
 
-impl RtcTicks {
-    /// The counter's width.
-    pub const BITS: u32 = 48;
-    /// The largest count.
-    pub const MAX: u64 = (1 << Self::BITS) - 1;
+/// The LP main timer's width: no reading and no target lies beyond it. At its rate it fills
+/// it in some sixty years, so of two readings the greater is the later.
+pub const COUNTER_BITS: u32 = 48;
 
-    /// The count `ticks`, if the counter holds it.
-    pub const fn new(ticks: u64) -> Option<Self> {
-        if ticks <= Self::MAX {
-            Some(Self(ticks))
-        } else {
-            None
-        }
-    }
-
-    /// The count.
-    pub const fn get(self) -> u64 {
-        self.0
-    }
-
-    /// The count `ticks` later, if the counter holds it.
-    pub const fn checked_add(self, ticks: u64) -> Option<Self> {
-        match self.0.checked_add(ticks) {
-            Some(sum) => Self::new(sum),
-            None => None,
-        }
-    }
-
-    /// The cycles since `earlier`, zero if `earlier` is later.
-    pub const fn saturating_since(self, earlier: Self) -> u64 {
-        self.0.saturating_sub(earlier.0)
-    }
+/// Whether the timer holds `at`.
+const fn holds(at: Count) -> bool {
+    at.count() >> COUNTER_BITS == 0
 }
 
 /// The HP system's functional and bus clock gates while it sleeps.
@@ -69,29 +47,37 @@ pub enum SleepClocks {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SleepRequest {
     /// The LP-timer count that wakes the HP system.
-    pub wake_at: RtcTicks,
+    pub wake_at: Count,
     /// The count after which a missing outcome is
     /// [`SleepError::NoOutcome`]; it lies after `wake_at`.
-    pub give_up_after: RtcTicks,
+    pub give_up_after: Count,
     /// The clock gates while the HP system sleeps.
     pub clocks: SleepClocks,
+}
+
+/// The PMU's wake-cause word, for the record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WakeCauses(pub u32);
+
+/// The PMU's reject-cause word, for the record: its bits are not the wake causes'.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RejectCauses(pub u32);
+
+/// What wakes the HP system.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WakeBy {
+    /// The LP main timer's first target, alone.
+    Timer,
+    Nothing,
 }
 
 /// What ended the sleep request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Outcome {
-    /// The HP system slept and a wake source woke it; `causes` is the PMU's
-    /// wake-cause word.
-    Woke {
-        /// The PMU's wake-cause word.
-        causes: u32,
-    },
-    /// A reject source refused the request before the HP system slept;
-    /// `causes` is the PMU's reject-cause word.
-    Rejected {
-        /// The PMU's reject-cause word.
-        causes: u32,
-    },
+    /// The HP system slept and a wake source woke it.
+    Woke { causes: WakeCauses },
+    /// A reject source refused the request before the HP system slept.
+    Rejected { causes: RejectCauses },
 }
 
 /// A sleep request that ended with an outcome.
@@ -100,9 +86,9 @@ pub struct Slept {
     /// What ended it.
     pub outcome: Outcome,
     /// The LP-timer count just before the request.
-    pub requested: RtcTicks,
+    pub requested: Count,
     /// The LP-timer count just after the outcome.
-    pub resumed: RtcTicks,
+    pub resumed: Count,
 }
 
 /// Why a sleep request ended without an outcome; the wake source is
@@ -117,16 +103,16 @@ pub enum SleepError {
     /// nothing was written.
     TooSoon {
         /// The count when the request was checked.
-        now: RtcTicks,
+        now: Count,
         /// The request's target.
-        wake_at: RtcTicks,
+        wake_at: Count,
     },
-    /// A counter reading is wider than the counter.
-    Counter(u64),
+    /// The target or the bound lies beyond the counter; nothing was written.
+    BeyondCounter,
     /// The PMU reported neither a wake nor a reject by the request's bound.
     NoOutcome {
         /// The count that passed the bound.
-        now: RtcTicks,
+        now: Count,
     },
 }
 
@@ -149,10 +135,10 @@ pub const POLLS_PER_TIMER_READ: u32 = 256;
 /// The PMU's sleep request and the LP main timer, one register operation
 /// per method.
 pub trait Registers {
-    /// The fewest slow-clock cycles from the check of the current count to
+    /// The fewest counts from the check of the current one to
     /// the target: the minimum sleep the waits configure and the entry's
     /// own time.
-    const MIN_SLEEP: u64;
+    fn min_sleep(&self) -> Counts;
 
     /// Write the sleep state: no domain powered down, the PLLs, the main
     /// crystal and the fast RC oscillator kept on and the regulators at
@@ -164,16 +150,16 @@ pub trait Registers {
     /// Capture the LP main timer's counter.
     fn capture_rtc(&mut self, access: Access<'_>);
     /// The counter the last capture took.
-    fn captured_rtc(&self, access: Access<'_>) -> u64;
+    fn captured_rtc(&self, access: Access<'_>) -> Count;
     /// Acknowledge the first target's wake status.
     fn acknowledge_rtc_wake(&mut self, access: Access<'_>);
     /// Whether the first target's wake status is raised, without
     /// acknowledgement.
     fn rtc_wake_pending(&mut self, access: Access<'_>) -> bool;
     /// Write the first target and enable it.
-    fn arm_rtc_target(&mut self, access: Access<'_>, at: RtcTicks);
-    /// Make the LP timer the only wake source, or disable every source.
-    fn select_wake(&mut self, access: Access<'_>, rtc_timer: bool);
+    fn arm_rtc_target(&mut self, access: Access<'_>, at: Count);
+    /// Make `by` the only wake source.
+    fn select_wake(&mut self, access: Access<'_>, by: WakeBy);
     /// Disable sleep rejection.
     fn disable_reject(&mut self, access: Access<'_>);
     /// Acknowledge the raw wake and reject status and the reject cause.
@@ -183,16 +169,20 @@ pub trait Registers {
     /// The raw wake and reject status.
     fn outcome(&mut self, access: Access<'_>) -> RawOutcome;
     /// The PMU's wake-cause word.
-    fn wake_causes(&self, access: Access<'_>) -> u32;
+    fn wake_causes(&self, access: Access<'_>) -> WakeCauses;
     /// The PMU's reject-cause word.
-    fn reject_causes(&self, access: Access<'_>) -> u32;
+    fn reject_causes(&self, access: Access<'_>) -> RejectCauses;
 }
 
 /// The LP timer's current count.
-pub fn now<R: Registers>(registers: &mut R) -> Result<RtcTicks, SleepError> {
+pub fn now<R: Registers>(registers: &mut R) -> Count {
     registers.capture_rtc(Access::new());
-    let ticks = registers.captured_rtc(Access::new());
-    RtcTicks::new(ticks).ok_or(SleepError::Counter(ticks))
+    registers.captured_rtc(Access::new())
+}
+
+/// Whether `at` is later than `than`, on a counter that does not come round.
+const fn is_later(at: Count, than: Count) -> bool {
+    at.count() > than.count()
 }
 
 /// Arm the LP timer's first target at `at` without sleeping and wait for
@@ -204,14 +194,17 @@ pub fn now<R: Registers>(registers: &mut R) -> Result<RtcTicks, SleepError> {
 /// again either way.
 pub fn check_timer<R: Registers>(
     registers: &mut R,
-    at: RtcTicks,
-    give_up_after: RtcTicks,
-) -> Result<RtcTicks, SleepError> {
-    if give_up_after <= at {
+    at: Count,
+    give_up_after: Count,
+) -> Result<Count, SleepError> {
+    if !is_later(give_up_after, at) {
         return Err(SleepError::Bound);
     }
-    let start = now(registers)?;
-    if at <= start {
+    if !holds(give_up_after) {
+        return Err(SleepError::BeyondCounter);
+    }
+    let start = now(registers);
+    if !is_later(at, start) {
         return Err(SleepError::TooSoon {
             now: start,
             wake_at: at,
@@ -227,19 +220,16 @@ pub fn check_timer<R: Registers>(
 /// Poll the first target's wake status; read the LP timer every
 /// [`POLLS_PER_TIMER_READ`] polls and give up once it passes
 /// `give_up_after`.
-fn wait_timer<R: Registers>(
-    registers: &mut R,
-    give_up_after: RtcTicks,
-) -> Result<RtcTicks, SleepError> {
+fn wait_timer<R: Registers>(registers: &mut R, give_up_after: Count) -> Result<Count, SleepError> {
     let mut polls: u32 = 0;
     loop {
         if registers.rtc_wake_pending(Access::new()) {
-            return now(registers);
+            return Ok(now(registers));
         }
         polls = polls.wrapping_add(1);
         if polls.is_multiple_of(POLLS_PER_TIMER_READ) {
-            let current = now(registers)?;
-            if current > give_up_after {
+            let current = now(registers);
+            if is_later(current, give_up_after) {
                 return Err(SleepError::NoOutcome { now: current });
             }
         }
@@ -255,17 +245,20 @@ pub fn sleep_until<R: Registers>(
     registers: &mut R,
     request: SleepRequest,
 ) -> Result<Slept, SleepError> {
-    if request.give_up_after <= request.wake_at {
+    if !is_later(request.give_up_after, request.wake_at) {
         return Err(SleepError::Bound);
     }
-    let requested = now(registers)?;
-    let too_soon = SleepError::TooSoon {
-        now: requested,
-        wake_at: request.wake_at,
-    };
-    let earliest = requested.checked_add(R::MIN_SLEEP).ok_or(too_soon)?;
-    if request.wake_at <= earliest {
-        return Err(too_soon);
+    if !holds(request.give_up_after) {
+        return Err(SleepError::BeyondCounter);
+    }
+    let requested = now(registers);
+    // A minimum that ends beyond the counter lies behind every target it holds.
+    let earliest = requested.after(registers.min_sleep());
+    if !is_later(request.wake_at, earliest) {
+        return Err(SleepError::TooSoon {
+            now: requested,
+            wake_at: request.wake_at,
+        });
     }
     registers.configure_state(Access::new(), request.clocks);
     registers.configure_waits(Access::new());
@@ -273,24 +266,23 @@ pub fn sleep_until<R: Registers>(
     registers.acknowledge_outcome(Access::new());
     registers.acknowledge_rtc_wake(Access::new());
     registers.arm_rtc_target(Access::new(), request.wake_at);
-    registers.select_wake(Access::new(), true);
+    registers.select_wake(Access::new(), WakeBy::Timer);
     registers.request_sleep(Access::new());
     let outcome = poll(registers, request.give_up_after);
     let resumed = now(registers);
-    registers.select_wake(Access::new(), false);
+    registers.select_wake(Access::new(), WakeBy::Nothing);
     registers.acknowledge_outcome(Access::new());
     registers.acknowledge_rtc_wake(Access::new());
-    let outcome = outcome?;
     Ok(Slept {
-        outcome,
+        outcome: outcome?,
         requested,
-        resumed: resumed?,
+        resumed,
     })
 }
 
 /// Poll the outcome; read the LP timer every [`POLLS_PER_TIMER_READ`]
 /// polls and give up once it passes `give_up_after`.
-fn poll<R: Registers>(registers: &mut R, give_up_after: RtcTicks) -> Result<Outcome, SleepError> {
+fn poll<R: Registers>(registers: &mut R, give_up_after: Count) -> Result<Outcome, SleepError> {
     let mut polls: u32 = 0;
     loop {
         let raw = registers.outcome(Access::new());
@@ -306,8 +298,8 @@ fn poll<R: Registers>(registers: &mut R, give_up_after: RtcTicks) -> Result<Outc
         }
         polls = polls.wrapping_add(1);
         if polls.is_multiple_of(POLLS_PER_TIMER_READ) {
-            let current = now(registers)?;
-            if current > give_up_after {
+            let current = now(registers);
+            if is_later(current, give_up_after) {
                 return Err(SleepError::NoOutcome { now: current });
             }
         }
