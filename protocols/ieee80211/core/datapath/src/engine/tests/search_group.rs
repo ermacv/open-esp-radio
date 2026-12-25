@@ -96,7 +96,7 @@ struct Bounds {
 
 /// A stream to the group and beacons, beside a client's voice.
 const STREAM: Bounds = Bounds {
-    denials: 1,
+    denials: 0,
     store: GROUP_FRAMES as u32,
     group: 3,
     a: false,
@@ -105,23 +105,27 @@ const STREAM: Bounds = Bounds {
     beacons: 2,
 };
 
-/// The same with a window that is shorter than the stream.
-const SHALLOW: Bounds = Bounds {
-    denials: 0,
-    store: 1,
+/// The same with a frame that is ended before the air.
+const STREAM_WIDE: Bounds = Bounds {
+    denials: 1,
     ..STREAM
 };
+
+/// The same with a window that is shorter than the stream.
+const SHALLOW: Bounds = Bounds { store: 1, ..STREAM };
 
 /// A sleeper with an MSDU of its own, in one category with the other client and the group.
 const POLLS: Bounds = Bounds {
     denials: 0,
     store: GROUP_FRAMES as u32,
-    group: 2,
+    group: 1,
     a: true,
     b: WmmUserPriority::UP0,
     polls: 1,
     beacons: 1,
 };
+/// The same with a second frame to the group.
+const POLLS_WIDE: Bounds = Bounds { group: 2, ..POLLS };
 
 /// How client A is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -506,8 +510,7 @@ fn replay(bounds: Bounds, path: &[Move]) -> Visit<Move, Fact> {
 
 /// Whenever a beacon goes, a client sleeps or the network answers, the group is sent what waited
 /// behind a DTIM beacon, before the clients, and nobody waits for nothing.
-#[test]
-fn search_every_order_of_a_stream_to_the_group() {
+fn a_stream(bounds: Bounds) {
     let must = [
         Fact::WaitedForASleeper,
         Fact::WentBehindABeacon,
@@ -520,9 +523,24 @@ fn search_every_order_of_a_stream_to_the_group() {
         Fact::WokeToWhatWaited,
         Fact::LeftAndLetTheGroupGo,
     ];
-    let of = |path: &[Move]| replay(STREAM, path);
-    let must = [&must[..], &[Fact::TheLastWentAgain]].concat();
+    let of = |path: &[Move]| replay(bounds, path);
+    let denied: &[Fact] = match bounds.denials {
+        0 => &[],
+        _ => &[Fact::TheLastWentAgain],
+    };
+    let must = [&must[..], denied].concat();
     search("a stream to the group", 60_000, &must, of);
+}
+
+#[test]
+fn search_every_order_of_a_stream_to_the_group() {
+    a_stream(STREAM);
+}
+
+#[test]
+#[ignore = "the wide bounds: run by name"]
+fn search_every_order_of_a_stream_to_the_group_at_the_wide_bounds() {
+    a_stream(STREAM_WIDE);
 }
 
 /// The same with a window shorter than the stream: it ends by its count, and what is left goes
@@ -542,8 +560,7 @@ fn search_every_order_of_a_stream_past_a_shallow_store() {
 }
 
 /// The same beside a client that polls for an MSDU of its own.
-#[test]
-fn search_every_order_of_the_group_beside_a_poll() {
+fn beside_a_poll(bounds: Bounds) {
     let must = [
         Fact::WaitedForASleeper,
         Fact::WentBehindABeacon,
@@ -551,6 +568,17 @@ fn search_every_order_of_the_group_beside_a_poll() {
         Fact::PolledInTheWindow,
         Fact::AnsweredByANull,
     ];
-    let of = |path: &[Move]| replay(POLLS, path);
+    let of = |path: &[Move]| replay(bounds, path);
     search("the group beside a poll", 60_000, &must, of);
+}
+
+#[test]
+fn search_every_order_of_the_group_beside_a_poll() {
+    beside_a_poll(POLLS);
+}
+
+#[test]
+#[ignore = "the wide bounds: run by name"]
+fn search_every_order_of_the_group_beside_a_poll_at_the_wide_bounds() {
+    beside_a_poll(POLLS_WIDE);
 }

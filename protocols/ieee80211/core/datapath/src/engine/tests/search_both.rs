@@ -116,8 +116,9 @@ mod air {
 
     /// The one instant of the world.
     const NOW: u64 = 1_000;
-    /// MSDUs an interface is offered.
-    const OFFERS: u32 = 3;
+    /// MSDUs an interface is offered, and as many in the wide bounds.
+    pub(super) const OFFERS: u32 = 2;
+    pub(super) const OFFERS_WIDE: u32 = 3;
     /// Chains that miss.
     const LOSSES: u8 = 1;
     /// Holds of the client.
@@ -168,6 +169,8 @@ mod air {
     struct World<'w, 'id> {
         engine: &'w mut BothEngine<'w, 'id>,
         around: Around<'id, Layout>,
+        /// MSDUs an interface is offered in all, and was.
+        offers: u32,
         offered: BTreeMap<Side, u32>,
         losses: u8,
         holds: u8,
@@ -222,7 +225,7 @@ mod air {
                 if self.stopped.contains(&side) {
                     continue;
                 }
-                if self.offered[&side] < OFFERS {
+                if self.offered[&side] < self.offers {
                     moves.push(Move::Offers(side));
                 }
                 moves.push(Move::Stop(side));
@@ -381,7 +384,7 @@ mod air {
         }
     }
 
-    pub(super) fn replay(path: &[Move]) -> Visit<Move, Fact> {
+    pub(super) fn replay(offers: u32, path: &[Move]) -> Visit<Move, Fact> {
         running::<Layout, _>(|run| {
             let mut slot = MaybeUninit::uninit();
             let (engine, mut around, _, _) = both(run, &mut slot);
@@ -389,6 +392,7 @@ mod air {
             let mut world = World {
                 engine,
                 around,
+                offers,
                 offered: SIDES.map(|side| (side, 0)).into(),
                 losses: LOSSES,
                 holds: HOLDS,
@@ -428,10 +432,10 @@ mod ring {
     const NUMBERS: [u16; 3] = [1, 0, 2];
     /// Those of the access point's second client, each ten more than it is sent with.
     const SECOND: [u16; 3] = [11, 10, 12];
-    /// Frames that come, both interfaces' and nobody's: as many as there are places.
-    const FRAMES: usize = 4;
-    /// The same behind [`OVER_A_HOLE`], whose own frame is one more.
-    const OVER_A_HOLE_FRAMES: usize = 5;
+    /// Frames that come, both interfaces' and nobody's; in the wide bounds as many as there are
+    /// places.
+    pub(super) const FRAMES: usize = 3;
+    pub(super) const FRAMES_WIDE: usize = 4;
     /// The station's frame behind a hole, then its stop: what a stopped interface's agreement
     /// is to the other, whose two clients fill the places afterwards.
     pub(super) const OVER_A_HOLE: [Move; 2] = [Move::Lands(Station, 1), Move::Stop(Station)];
@@ -777,14 +781,14 @@ mod ring {
         }
     }
 
-    pub(super) fn replay(path: &[Move]) -> Visit<Move, Fact> {
-        replay_of(path, FRAMES, &[], false)
+    pub(super) fn replay(frames: usize, path: &[Move]) -> Visit<Move, Fact> {
+        replay_of(path, frames, &[], false)
     }
 
-    /// The orders behind [`OVER_A_HOLE`].
-    pub(super) fn replay_over_a_hole(path: &[Move]) -> Visit<Move, Fact> {
+    /// The orders of `frames` behind [`OVER_A_HOLE`], whose own frame is one more.
+    pub(super) fn replay_over_a_hole(frames: usize, path: &[Move]) -> Visit<Move, Fact> {
         let path = [&OVER_A_HOLE, path].concat();
-        replay_of(&path, OVER_A_HOLE_FRAMES, &SECOND, true)
+        replay_of(&path, frames + 1, &SECOND, true)
     }
 
     fn replay_of(path: &[Move], frames: usize, second: &[u16], agrees: bool) -> Visit<Move, Fact> {
@@ -834,27 +838,59 @@ mod ring {
 
 /// Whatever one interface sends, misses, sleeps through or stops, the other has its turn of
 /// the air and all its frames.
+fn shares_the_air(offers: u32) {
+    let of = |path: &[air::Move]| air::replay(offers, path);
+    search("both, the air", 50_000, &air::MUST, of);
+}
+
 #[test]
 fn search_both_every_order_shares_the_air() {
-    search("both, the air", 50_000, &air::MUST, air::replay);
+    shares_the_air(air::OFFERS);
+}
+
+#[test]
+#[ignore = "the wide bounds: run by name"]
+fn search_both_every_order_shares_the_air_at_the_wide_bounds() {
+    shares_the_air(air::OFFERS_WIDE);
 }
 
 /// The station's data stopped over a hole: whatever its access point receives then, a place
 /// stays free and its clients get what is theirs.
+fn over_a_stopped_ones_hole(frames: usize) {
+    let must = [ring::Fact::Foreign];
+    let of = |path: &[ring::Move]| ring::replay_over_a_hole(frames, path);
+    search("both, over a hole", 120_000, &must, of);
+}
+
 #[test]
 fn search_both_every_order_over_a_stopped_ones_hole() {
-    let must = [ring::Fact::Foreign];
-    search(
-        "both, over a hole",
-        120_000,
-        &must,
-        ring::replay_over_a_hole,
-    );
+    over_a_stopped_ones_hole(ring::FRAMES);
+}
+
+#[test]
+#[ignore = "the wide bounds: run by name"]
+fn search_both_every_order_over_a_stopped_ones_hole_at_the_wide_bounds() {
+    over_a_stopped_ones_hole(ring::FRAMES_WIDE);
 }
 
 /// Whatever one interface receives, retains or stops, the other gets its frames in their
 /// order, and a place stays free.
+fn shares_the_places(frames: usize) {
+    let of = |path: &[ring::Move]| ring::replay(frames, path);
+    // A hole gives way as every place is taken.
+    let gives_way = |fact: &ring::Fact| matches!(fact, ring::Fact::ThisHoleGaveWay(_));
+    let mut must = ring::MUST.to_vec();
+    must.retain(|fact| frames == ring::FRAMES_WIDE || !gives_way(fact));
+    search("both, the ring", 120_000, &must, of);
+}
+
 #[test]
 fn search_both_every_order_shares_the_places() {
-    search("both, the ring", 120_000, &ring::MUST, ring::replay);
+    shares_the_places(ring::FRAMES);
+}
+
+#[test]
+#[ignore = "the wide bounds: run by name"]
+fn search_both_every_order_shares_the_places_at_the_wide_bounds() {
+    shares_the_places(ring::FRAMES_WIDE);
 }

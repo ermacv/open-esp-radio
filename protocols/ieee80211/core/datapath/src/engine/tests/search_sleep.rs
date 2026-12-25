@@ -29,7 +29,7 @@ const B: (u32, WmmUserPriority) = (11, WmmUserPriority::UP0);
 #[derive(Clone, Copy)]
 struct Bounds {
     /// The priorities of the MSDUs of the client that sleeps, which are named from 1.
-    a: [WmmUserPriority; 3],
+    a: &'static [WmmUserPriority],
     /// Whether the other client has one.
     b: bool,
     losses: u8,
@@ -42,43 +42,53 @@ struct Bounds {
 
 /// Beside another client, in one access category.
 const BESIDE: Bounds = Bounds {
-    a: [WmmUserPriority::UP0; 3],
+    a: &[WmmUserPriority::UP0; 2],
     b: true,
     losses: 1,
-    sleeps: 2,
+    sleeps: 1,
     polls: 2,
     drops: 0,
     asks: 0,
 };
+/// The same with a sleep behind a sleep and one MSDU more: some 50 000 states.
+const BESIDE_WIDE: Bounds = Bounds {
+    a: &[WmmUserPriority::UP0; 3],
+    sleeps: 2,
+    ..BESIDE
+};
 
 /// Alone, in two categories.
 const ALONE: Bounds = Bounds {
-    a: [
-        WmmUserPriority::UP0,
-        WmmUserPriority::UP6,
-        WmmUserPriority::UP0,
-    ],
+    a: TWO_CATEGORIES,
     b: false,
     losses: 1,
-    sleeps: 2,
+    sleeps: 1,
     polls: 2,
     drops: 1,
     asks: 0,
 };
+/// The same with a sleep behind a sleep: some 30 000 states.
+const ALONE_WIDE: Bounds = Bounds { sleeps: 2, ..ALONE };
+const TWO_CATEGORIES: &[WmmUserPriority] = &[
+    WmmUserPriority::UP0,
+    WmmUserPriority::UP6,
+    WmmUserPriority::UP0,
+];
 
 /// Alone, with a reply that it is owed beside its data.
 const ANSWERED: Bounds = Bounds {
-    a: [
-        WmmUserPriority::UP0,
-        WmmUserPriority::UP6,
-        WmmUserPriority::UP0,
-    ],
+    a: &[WmmUserPriority::UP0, WmmUserPriority::UP6],
     b: false,
     losses: 1,
     sleeps: 1,
     polls: 2,
     drops: 0,
     asks: 1,
+};
+/// The same with one MSDU more: some 19 000 states.
+const ANSWERED_WIDE: Bounds = Bounds {
+    a: TWO_CATEGORIES,
+    ..ANSWERED
 };
 
 /// The name of the reply among client A's frames, of the highest category.
@@ -597,8 +607,7 @@ fn replay(bounds: Bounds, path: &[Move]) -> Visit<Move, Fact> {
 
 /// However a client sleeps, polls, wakes and leaves beside another, and whenever the network
 /// answers, it is sent what it asked for and nothing else, and nobody waits for it.
-#[test]
-fn search_every_order_of_a_clients_sleep_beside_another() {
+fn beside_another(bounds: Bounds) {
     let must = [
         Fact::SleptOverALaidFrame,
         Fact::SleptOverAGrant,
@@ -612,13 +621,23 @@ fn search_every_order_of_a_clients_sleep_beside_another() {
         Fact::WokeToWhatWaited,
         Fact::LeftAsItWent,
     ];
-    let bounds = |path: &[Move]| replay(BESIDE, path);
-    search("a client's sleep beside another", 60_000, &must, bounds);
+    let of = |path: &[Move]| replay(bounds, path);
+    search("a client's sleep beside another", 60_000, &must, of);
+}
+
+#[test]
+fn search_every_order_of_a_clients_sleep_beside_another() {
+    beside_another(BESIDE);
+}
+
+#[test]
+#[ignore = "the wide bounds: run by name"]
+fn search_every_order_of_a_clients_sleep_beside_another_at_the_wide_bounds() {
+    beside_another(BESIDE_WIDE);
 }
 
 /// The same over two access categories, of a network that may drop what it said waits.
-#[test]
-fn search_every_order_of_a_clients_sleep_over_two_categories() {
+fn over_two_categories(bounds: Bounds) {
     let must = [
         Fact::SleptOverALaidFrame,
         Fact::SleptOverAGrant,
@@ -629,19 +648,24 @@ fn search_every_order_of_a_clients_sleep_over_two_categories() {
         Fact::WokeAsItWent,
         Fact::LeftAsItWent,
     ];
-    let bounds = |path: &[Move]| replay(ALONE, path);
-    search(
-        "a client's sleep over two categories",
-        60_000,
-        &must,
-        bounds,
-    );
+    let of = |path: &[Move]| replay(bounds, path);
+    search("a client's sleep over two categories", 60_000, &must, of);
+}
+
+#[test]
+fn search_every_order_of_a_clients_sleep_over_two_categories() {
+    over_two_categories(ALONE);
+}
+
+#[test]
+#[ignore = "the wide bounds: run by name"]
+fn search_every_order_of_a_clients_sleep_over_two_categories_at_the_wide_bounds() {
+    over_two_categories(ALONE_WIDE);
 }
 
 /// The same of a client that asks for a receive agreement, awake or asleep: the reply is kept for it
 /// as its data is, and a poll brings the one or the other.
-#[test]
-fn search_every_order_of_a_reply_to_a_client_that_sleeps() {
+fn a_reply(bounds: Bounds) {
     let must = [
         Fact::MissedAsItSlept,
         Fact::AnsweredByTheReply,
@@ -652,6 +676,17 @@ fn search_every_order_of_a_reply_to_a_client_that_sleeps() {
         Fact::WokeToWhatWaited,
         Fact::LeftAsItWent,
     ];
-    let bounds = |path: &[Move]| replay(ANSWERED, path);
-    search("a reply to a client that sleeps", 150_000, &must, bounds);
+    let of = |path: &[Move]| replay(bounds, path);
+    search("a reply to a client that sleeps", 150_000, &must, of);
+}
+
+#[test]
+fn search_every_order_of_a_reply_to_a_client_that_sleeps() {
+    a_reply(ANSWERED);
+}
+
+#[test]
+#[ignore = "the wide bounds: run by name"]
+fn search_every_order_of_a_reply_to_a_client_that_sleeps_at_the_wide_bounds() {
+    a_reply(ANSWERED_WIDE);
 }

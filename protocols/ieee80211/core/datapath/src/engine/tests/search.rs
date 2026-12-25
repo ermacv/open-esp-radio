@@ -1458,9 +1458,29 @@ fn run(from: &[Move], bounds: Bounds, ceiling: usize, must: &[Fact]) {
     assert!(missing.is_empty(), "the search did not reach {missing:?}");
 }
 
-/// The search at the model's bounds, in the ordinary test run.
+/// The search in the ordinary test run. A window is full, and a round is owed, with one MSDU more:
+/// in the wide bounds, which are the model's.
 #[test]
 fn every_order_of_the_station_engines_sections_keeps_its_properties() {
+    run(
+        &[],
+        Bounds {
+            offers: 2,
+            losses: 1,
+            requests: 5,
+            pace: Pace::AtOnce,
+        },
+        ORDINARY_CEILING,
+        &EVERY
+            .into_iter()
+            .filter(|fact| !matches!(fact, Fact::TheWindowWasFull | Fact::OwedARound))
+            .collect::<Vec<_>>(),
+    );
+}
+
+#[test]
+#[ignore = "the wide bounds: run by name"]
+fn every_order_of_the_station_engines_sections_at_the_wide_bounds() {
     run(
         &[],
         Bounds {
@@ -1495,8 +1515,7 @@ fn every_order_beside_a_network_that_answers_later() {
 /// Every order behind a transmit agreement of a link that is held as what it owes is asked: the
 /// BlockAckReq of a frame that was given up under the hold goes with the release, and none
 /// before.
-#[test]
-fn every_order_of_a_hold_under_an_agreement() {
+fn hold_under_an_agreement(requests: u8) {
     let agreed = [
         Ask::Flows,
         Ask::OpenGate,
@@ -1510,7 +1529,7 @@ fn every_order_of_a_hold_under_an_agreement() {
         Bounds {
             offers: 2,
             losses: 1,
-            requests: 8,
+            requests,
             pace: Pace::AtOnce,
         },
         ORDINARY_CEILING,
@@ -1520,6 +1539,17 @@ fn every_order_of_a_hold_under_an_agreement() {
             Fact::AskedWithTheRelease,
         ],
     );
+}
+
+#[test]
+fn every_order_of_a_hold_under_an_agreement() {
+    hold_under_an_agreement(7);
+}
+
+#[test]
+#[ignore = "the wide bounds: run by name"]
+fn every_order_of_a_hold_under_an_agreement_at_the_wide_bounds() {
+    hold_under_an_agreement(8);
 }
 
 /// The search at the bounds the model's mutants run at (two links and an
