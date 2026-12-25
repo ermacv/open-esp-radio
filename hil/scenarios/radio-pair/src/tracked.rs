@@ -1,6 +1,7 @@
 //! `tracked`: the PHY's tracking passes under a MAC that runs. The
 //! PHY is on the application's level and the port above it, so a pass is entered
-//! by the port and runs while frames come. The light pass must lose nothing; the
+//! by the port and runs while frames come. The light pass must lose nothing
+//! but what the air loses without it; the
 //! one that recalibrates turns the air off for a time, so frames may go
 //! unacknowledged while it lasts, but none that was acknowledged is lost, the
 //! ring does not fill, and after it every frame comes again. Its longest pass
@@ -27,6 +28,13 @@ const DRAIN_MS: u32 = 20;
 const PERIOD_MS: u32 = 100;
 /// The fewest passes that make a window say something.
 const LEAST_PASSES: u32 = 10;
+
+/// The most frames of a quiet window that the air may leave without an acknowledgement.
+///
+/// SOURCE: HW_PAIR_FRAMES_LOST_TO_THE_AIR_20261225: about one frame in ten windows. At that rate
+/// three fall into one window of some thousands, and a pass that took the air would cost a frame
+/// each of [`LEAST_PASSES`] times.
+const QUIET_LOST: u16 = 2;
 
 /// What a window's passes are, and what they may cost.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -76,13 +84,12 @@ fn judged(kind: Kind, windowed: &Windowed, sent: &Bursted, tally: PassTally) -> 
     if counts.patterns != 0 && rounds.waiting >= u32::from(*spares) {
         return Err(format!("the window opened behind the burst: {rounds:?}"));
     }
-    // An acknowledged frame is given, whatever the pass did to the air. A pass
-    // that takes the air between a frame and its acknowledgement leaves one
-    // given and not acknowledged.
-    let given = match kind {
-        Kind::Heavy => counts.patterns.min(u32::from(*acknowledged)),
-        Kind::Control | Kind::Light => counts.patterns,
-    };
+    // An acknowledged frame is given, and none is given that was not sent. One whose
+    // acknowledgement the air or a pass took is given and not acknowledged.
+    if counts.patterns > u32::from(*ended) {
+        return Err(format!("{} frames given of {ended} sent", counts.patterns));
+    }
+    let given = counts.patterns.min(u32::from(*acknowledged));
     went_on(
         &Counts {
             patterns: given,
@@ -108,7 +115,7 @@ fn judged(kind: Kind, windowed: &Windowed, sent: &Bursted, tally: PassTally) -> 
             Err(format!("no conversion was counted: {tally:?}"))
         }
         Kind::Heavy => Ok(()),
-        Kind::Control | Kind::Light if ended != acknowledged => {
+        Kind::Control | Kind::Light if ended.saturating_sub(*acknowledged) > QUIET_LOST => {
             Err(format!("{acknowledged} of {ended} frames acknowledged"))
         }
         Kind::Control | Kind::Light => Ok(()),
@@ -244,31 +251,56 @@ mod tests {
         assert!(late.is_err_and(|reason| reason.starts_with("conversions not ready")));
     }
 
+    /// The kinds with the passes that each of them makes.
+    const KINDS: [(Kind, u32, u32); 3] = [
+        (Kind::Control, 2, 0),
+        (Kind::Light, 20, 0),
+        (Kind::Heavy, 20, 20),
+    ];
+
+    /// The air may take `QUIET_LOST` acknowledgements of a quiet window, and a pass that
+    /// recalibrates any number.
     #[test]
-    fn only_a_heavy_pass_may_cost_an_acknowledgement() {
-        for (kind, tally, holds) in [
-            (Kind::Control, passes(2, 0), false),
-            (Kind::Light, passes(20, 0), false),
-            (Kind::Heavy, passes(20, 20), true),
-        ] {
-            assert_eq!(
-                judged(kind, &window(90, 9), &sent(100, 90), tally).is_ok(),
-                holds,
-                "{kind:?}"
-            );
-            assert!(judged(kind, &window(100, 9), &sent(100, 100), tally).is_ok());
+    fn a_quiet_window_loses_no_more_than_the_air_takes() {
+        for (kind, made, recalibrated) in KINDS {
+            for lost in 0..=QUIET_LOST + 1 {
+                let acknowledged = 100 - lost;
+                let holds = kind == Kind::Heavy || lost <= QUIET_LOST;
+                assert_eq!(
+                    judged(
+                        kind,
+                        &window(u32::from(acknowledged), 9),
+                        &sent(100, acknowledged),
+                        passes(made, recalibrated)
+                    )
+                    .is_ok(),
+                    holds,
+                    "{kind:?}: {lost}"
+                );
+            }
         }
     }
 
+    /// In every window: a frame whose acknowledgement was lost is given all the same, an
+    /// acknowledged one is never missing, and none is given that was not sent.
     #[test]
-    fn a_frame_given_and_not_acknowledged_is_a_heavy_pass_s_alone() {
-        for (kind, tally, holds) in [
-            (Kind::Control, passes(2, 0), false),
-            (Kind::Light, passes(20, 0), false),
-            (Kind::Heavy, passes(20, 20), true),
-        ] {
-            let judged = judged(kind, &window(91, 9), &sent(100, 90), tally);
-            assert_eq!(judged.is_ok(), holds, "{kind:?}");
+    fn what_is_given_lies_between_the_acknowledged_and_the_sent() {
+        for (kind, made, recalibrated) in KINDS {
+            for (given, holds) in [
+                (97, false),
+                (98, true),
+                (99, true),
+                (100, true),
+                (101, false),
+            ] {
+                let judged = judged(
+                    kind,
+                    &window(given, 9),
+                    &sent(100, 98),
+                    passes(made, recalibrated),
+                );
+                assert_eq!(judged.is_ok(), holds, "{kind:?}: {given}");
+            }
         }
     }
 
