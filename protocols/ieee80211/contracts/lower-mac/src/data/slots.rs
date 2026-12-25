@@ -26,7 +26,7 @@ use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use super::{
     Agreement, AgreementAt, AgreementSlot, ControlCommands, GatePort, GroupAt, GroupSlot,
     InstalledGroup, InstalledPairwise, InterfaceProtection, LinkCommands, PairwiseAt, PairwiseSlot,
-    ReceiveOff, Receiving, Sealed,
+    ReceiveOff, Receiving, Sealed, TsfRunning, TsfStopped,
 };
 use crate::life::{LiveRunning, Stopped};
 use crate::{InterfaceRole, SupportedBlockAck};
@@ -454,6 +454,116 @@ impl<'p, 'id, I: InterfaceRole> RuleSet<'p, 'id, I> {
     }
 }
 
+/// What the access point's TSF is, read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TsfIs {
+    /// It does not count.
+    Stopped,
+    /// It counts from this instant.
+    Running(Instant),
+}
+
+enum TsfState<'id> {
+    Stopped(TsfStopped<'id>),
+    Running(TsfRunning<'id>, Instant),
+}
+
+/// The place of the access point's TSF: stopped, or running since an instant.
+pub struct TsfPlace<'id> {
+    state: TsfState<'id>,
+}
+
+/// The proof of the TSF's place's state, borrowing the place.
+pub enum TsfNow<'p, 'id> {
+    /// Stopped.
+    Stopped(TsfStands<'p, 'id>),
+    /// Running.
+    Running(TsfRuns<'p, 'id>),
+}
+
+/// The TSF's place, stopped.
+pub struct TsfStands<'p, 'id> {
+    place: &'p mut TsfPlace<'id>,
+}
+
+/// The TSF's place, running.
+pub struct TsfRuns<'p, 'id> {
+    place: &'p mut TsfPlace<'id>,
+}
+
+impl<'id> TsfPlace<'id> {
+    /// The TSF's place, stopped.
+    pub const fn new(stopped: TsfStopped<'id>) -> Self {
+        Self {
+            state: TsfState::Stopped(stopped),
+        }
+    }
+
+    /// What the TSF is.
+    pub const fn is(&self) -> TsfIs {
+        match self.state {
+            TsfState::Stopped(_) => TsfIs::Stopped,
+            TsfState::Running(_, zero) => TsfIs::Running(zero),
+        }
+    }
+
+    /// The proof of the place's state.
+    pub const fn now(&mut self) -> TsfNow<'_, 'id> {
+        match self.state {
+            TsfState::Stopped(_) => TsfNow::Stopped(TsfStands { place: self }),
+            TsfState::Running(..) => TsfNow::Running(TsfRuns { place: self }),
+        }
+    }
+
+    /// The radio stopped, and stopped the TSF. It cannot refuse.
+    pub fn rest(&mut self, _stopped: &Stopped<'id>) {
+        // RIGHTS: the TSF's right is re-made stopped.
+        self.state = TsfState::Stopped(tsf_stopped());
+    }
+
+    /// The right, stopped, for the data's stop that gives its rights back.
+    ///
+    /// # Errors
+    ///
+    /// The place, as it is: the TSF runs.
+    pub fn into_stopped(self) -> Result<TsfStopped<'id>, Self> {
+        match self.state {
+            TsfState::Stopped(stopped) => Ok(stopped),
+            running @ TsfState::Running(..) => Err(Self { state: running }),
+        }
+    }
+}
+
+impl<'id> From<TsfStopped<'id>> for TsfPlace<'id> {
+    fn from(stopped: TsfStopped<'id>) -> Self {
+        Self::new(stopped)
+    }
+}
+
+impl<'p, 'id> TsfStands<'p, 'id> {
+    /// Start it from zero.
+    pub fn start<P: ControlCommands<'id>>(self, port: &mut P) -> TsfRuns<'p, 'id> {
+        let place = self.place;
+        // RIGHTS: a view of a stopped place is made of one alone, whose one right this is; it is
+        // lent to the port's write and its successor written over the place's.
+        let zero = port.start_tsf(Sealed::new(), &tsf_stopped());
+        place.state = TsfState::Running(tsf_running(), zero);
+        TsfRuns { place }
+    }
+}
+
+impl<'p, 'id> TsfRuns<'p, 'id> {
+    /// Stop it.
+    pub fn stop<P: ControlCommands<'id>>(self, port: &mut P) -> TsfStands<'p, 'id> {
+        let place = self.place;
+        // RIGHTS: a view of a running place is made of one alone, whose one right this is; it is
+        // lent to the port's write and its successor written over the place's.
+        port.stop_tsf(Sealed::new(), &tsf_running());
+        place.state = TsfState::Stopped(tsf_stopped());
+        TsfStands { place }
+    }
+}
+
 /// What a receive agreement's place is, read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AgreementIs {
@@ -787,6 +897,12 @@ impl<I> core::fmt::Debug for RulePlace<'_, I> {
     }
 }
 
+impl core::fmt::Debug for TsfPlace<'_> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.debug_tuple("TsfPlace").field(&self.is()).finish()
+    }
+}
+
 impl core::fmt::Debug for TransmitGate<'_> {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter
@@ -833,6 +949,14 @@ const fn receive_off<'id, I>() -> ReceiveOff<'id, I> {
         brand: PhantomData,
         interface: PhantomData,
     }
+}
+
+const fn tsf_stopped<'id>() -> TsfStopped<'id> {
+    TsfStopped { brand: PhantomData }
+}
+
+const fn tsf_running<'id>() -> TsfRunning<'id> {
+    TsfRunning { brand: PhantomData }
 }
 
 const fn receiving<'id, I>() -> Receiving<'id, I> {

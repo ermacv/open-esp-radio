@@ -298,12 +298,13 @@ fn a_received_frame_is_its_own_interfaces() {
         ),
         // Management: by its address, and to a group by what it asks.
         (to([0xff; 6], beacon(1)), Whither::Told(station(Some(UP)))),
-        (to([0xff; 6], probe()), Whither::Told(ap(None))),
+        // Who looks for a network is the engine's own to answer.
+        (to([0xff; 6], probe()), Whither::Back),
         (to(STATION, beacon(2)), Whither::Told(station(Some(UP)))),
-        (to(OWN, probe()), Whither::Told(ap(None))),
+        (to(OWN, probe()), Whither::Back),
         (to_own(CLIENT_A, beacon(3)), Whither::Told(ap(Some(A)))),
         // A Probe Request to a group asks the BSS it names, or every one.
-        (of(PROBE_REQUEST, SOMEBODY, OWN), Whither::Told(ap(None))),
+        (of(PROBE_REQUEST, SOMEBODY, OWN), Whither::Back),
         (
             of(PROBE_REQUEST, SOMEBODY, ACCESS_POINT_ADDRESS),
             Whither::Nobody,
@@ -496,7 +497,11 @@ fn a_sleeping_clients_frames_give_their_buffers_to_the_station() {
             DATA_BUFFERS_OF_BOTH,
             "every buffer is laid"
         );
-        assert_eq!(free(&around), 2, "both interfaces' frames are counted");
+        assert_eq!(
+            free(&around),
+            MODEL_TX_BUFFERS - DATA_BUFFERS_OF_BOTH,
+            "both interfaces' frames are counted"
+        );
         linked!(engine, 0, |mut client| {
             let _ = client.hold(&mut around.turn());
         });
@@ -1170,11 +1175,10 @@ pub(super) fn group_before_a_sleeper<'id>(
 
 /// A DTIM beacon that announced the group went.
 pub(super) fn beacon_went<'id>(engine: &mut BothEngine<'_, 'id>, around: &mut Around<'id, Layout>) {
-    let mut data = flowing!(engine, access_point);
-    let GroupPlaceNow::Linked(mut group) = data.group::<MODEL_GROUPS>() else {
-        panic!("the group is linked");
-    };
-    let _ = group.after_beacon(&mut around.turn());
+    let now = Instant::from_micros(around.micros);
+    let queue = QueueId::new(names::group(), GROUP_TID);
+    engine.parts.2.open(queue, &around.port, 8, now);
+    let _ = engine.intake(&mut around.turn());
 }
 
 pub(super) const TO_ALL: [u8; 6] = [0xff; 6];

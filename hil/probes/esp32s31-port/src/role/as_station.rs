@@ -103,6 +103,14 @@ pub(crate) fn probe(
     key: Option<Key>,
 ) -> Result<Rest, Refusal> {
     let until = on.now.checked_add(PATIENCE).ok_or(Refusal::StepFailed)?;
+    let mut data = flowing(on.engine).ok_or(Refusal::NotUp)?;
+    if key.is_none()
+        && let ReceiveRule::Off(off) = data.rule()
+    {
+        // Outside a BSS: what answers it is received.
+        let rule = StationReceive::OtherBssManagement;
+        off.set(&rule, InterfaceProtection::Open, on.port);
+    }
     let key_id =
         GroupKeyId::new(oer_hil_services_wifi_port::GROUP_KEY_ID).ok_or(Refusal::StepFailed)?;
     let order = FrameOrder {
@@ -118,7 +126,7 @@ pub(crate) fn probe(
             source: Eui48::new(own),
             bssid: Eui48::BROADCAST,
             sequence_number: SequenceNumber::ZERO,
-            ssid: &[],
+            ssid: oer_hil_services_wifi_port::SSID,
             supported_rates: &RATES,
         }
         .encode(octets)

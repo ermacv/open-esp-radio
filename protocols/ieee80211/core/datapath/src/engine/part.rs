@@ -4,7 +4,8 @@
 //! [`Parts`] is what the radio asks of its parts, and nothing else crosses. A view of a part
 //! ([`FlowingData`](super::FlowingData) and what it lends) reaches the part itself.
 
-use super::access_point::{AccessPointLane, AccessPointTickets};
+use super::access_point::{AccessPointLane, AccessPointTickets, BssIs, Looked};
+use super::beacons::Beat;
 use super::group::{GROUP_CATEGORY, GROUP_TID, GroupPeer, Sleeper, WindowIs};
 use super::keys::{EmptyKeyRoom, KeyAir, Keyed, PeerKey};
 use super::receive::{Links, Receive, Section, both};
@@ -17,17 +18,17 @@ use super::{
     Hold, Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard,
     LinkProtection, NotLaid, NotRenumbered, OwnTurn, Peer, PlanRates, Query, QueueId,
     RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage, Sleep,
-    Starting, Told, VifRole, WmmUserPriority, here, more_than, withdraw_queue,
+    Starting, Told, VifRole, WmmUserPriority, either, here, more_than, withdraw_queue,
 };
-use crate::names::{self, Member, PeerOf, QueueOf, Whose};
+use crate::names::{self, Client, Member, PeerOf, QueueOf, Whose};
 use crate::own::{
-    self, Came, Commanding, Fate, GIVEN_FRAMES, GivenLines, Going, Lane, Line, Lying, Manner,
+    self, BEACON_LINE, Came, Commanding, Fate, GivenLines, Going, LINES, Lane, Line, Lying, Manner,
     Names, Owed, OwnEnded, OwnId, OwnKind, PeerAt,
 };
 use crate::plane::{
     Form, Given, IntakeRefusal, Linked, Order, PeerLink, PlaneRoom, Publishing, transmissions,
 };
-use crate::queues::{QueueSet, TxList, TxQueues};
+use crate::queues::{CONTENDERS, QueueSet, TxList, TxQueues};
 use crate::record::{
     Attempt, Ended, Frame, Holds, LinkSerial, Miss, NextWindow, OwnReads, PacketNumberOf, Settled,
     Settling, What, settle_one,
@@ -38,10 +39,11 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, DataPlanePort, GroupSlot, HardwareIs, ManagementTxPlan, OpenGate, PairwiseSlot,
-    PhyRate, PortBase, PortRates, QueueNow, ReceivePort, Station, Stopped, TxTypes, UnitHandle,
-    Waiting,
+    PhyRate, PortBase, PortRates, QueueNow, ReceivePort, Station, Stopped, TxContender, TxTypes,
+    UnitHandle, Waiting,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxLane};
+use oer_protocols_ieee80211_wire::beacon::ApWaiting;
 use oer_protocols_ieee80211_wire::ccmp::CcmpKeyId;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, set_more_data};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
@@ -84,6 +86,8 @@ pub struct Part<
     /// The interface's receive rule's place, which its controller sets
     /// ([`FlowingData::rule`](super::FlowingData::rule)).
     pub(super) rule: RulePlace<'id, I>,
+    /// The place of its own TSF, when it has one.
+    pub(super) clock: I::Clock<'id>,
     /// Whom the last frame that it wrote itself was for.
     served: PeerOf<I, COUNT>,
     /// The names of the frames of its lines.
@@ -201,6 +205,7 @@ impl<
             groups,
             agreements,
             receive: rule,
+            tsf,
         } = rights;
         let PartRoom {
             part,
@@ -223,6 +228,7 @@ impl<
                 }),
                 agreements: RxBlockAckStorage::new(banks, agreements, gap, share),
                 rule: RulePlace::new(rule),
+                clock: I::Clock::from(tsf),
                 served: PeerOf::of_index(Index::residue(0)),
                 names: Names::NONE,
                 written: Line::EMPTY,
@@ -422,6 +428,14 @@ pub trait Parts<
     /// A chain of `category`'s data went: what the interfaces wrote and missed there has its turn
     /// again.
     fn data_went(&mut self, category: WmmAccessCategory);
+
+    /// Do what is due of the access point's beacons at `now`: `frames` of the group's go behind a
+    /// DTIM one at most.
+    fn beat(&mut self, _port: &mut P, _queues: &TxQueues<PEERS>, _frames: u16, _now: Instant) {}
+
+    /// Take the access point's queues out of `going` while a beacon of it goes at `now`: they wait for
+    /// its end.
+    fn rest_behind(&self, _going: &mut QueueSet<PEERS>, _now: Instant) {}
 
     /// `peer`'s poll was answered, or nothing is left to answer it with.
     fn poll_ended(&mut self, peer: Peer<PEERS>);
@@ -1004,6 +1018,58 @@ macro_rules! of_the_group {
     };
 }
 
+/// See [`Parts::beat`].
+fn beat_of<
+    'r,
+    'id: 'r,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    T: AccessPointTickets,
+    const PEERS: usize,
+    const CLIENTS: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const STAGING: usize,
+    const WINDOW: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+>(
+    access_point: &mut Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+    of_the_group: &mut GroupPeer<'id, P, GROUPS>,
+    lane: &mut AccessPointLane<T, P::Block, P::Caps, CLIENTS>,
+    port: &mut P,
+    queues: &TxQueues<PEERS>,
+    frames: u16,
+    now: Instant,
+) {
+    let BssIs::Runs(bss) = &mut lane.bss else {
+        return;
+    };
+    let waits = |part: &Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+                 port: &P| {
+        let mut waiting = ApWaiting::NONE;
+        for client in Client::<CLIENTS>::every() {
+            let data = more_than(queues, port, client.peer(), 0);
+            if part.sleeps(client)
+                && either(part.reply_waits(client), data) == BufferedTraffic::Buffered
+            {
+                waiting.mark(client.index().widen());
+            }
+        }
+        waiting
+    };
+    let group = QueueId::new(names::group(), GROUP_TID);
+    let announces = &*of_the_group;
+    let announced =
+        |part: &Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+         port: &P| {
+            announces.traffic(part.sleeper(), more_than(queues, port, group.peer(), 0))
+        };
+    match access_point.beats(port, bss, (waits, announced), now) {
+        Beat::Opens => of_the_group.open(group, port, frames, now),
+        Beat::Goes => {}
+    }
+}
+
 /// The parts of a radio that is a station: its interface, and the places of the commands that its
 /// controller gives with tickets `T`.
 pub type StationParts<
@@ -1057,7 +1123,7 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    const OWN_BLOCKS: usize = own::OWN_BLOCKS;
+    const OWN_BLOCKS: usize = own::own_blocks::<Station>();
 
     type Whose = PeerOf<Station, 1>;
 
@@ -1196,7 +1262,7 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    const OWN_BLOCKS: usize = own::OWN_BLOCKS;
+    const OWN_BLOCKS: usize = own::own_blocks::<AccessPoint>();
 
     type Whose = Member<CLIENTS>;
 
@@ -1233,11 +1299,33 @@ where
         R: PlanRates<'id, P::Caps, PEERS>,
         D: BackoffSource,
     {
-        // The group's frames go first.
-        if self.behind(port) != QueueSet::EMPTY {
+        // The group's frames go first, but for a beacon.
+        if turn != OwnTurn::Beacon && self.behind(port) != QueueSet::EMPTY {
             return Publishing::Nothing;
         }
         self.0.publish_own(port, gate, starting, (turn, None), more)
+    }
+
+    fn beat(&mut self, port: &mut P, queues: &TxQueues<PEERS>, frames: u16, now: Instant) {
+        beat_of(
+            &mut *self.0,
+            &mut self.1,
+            &mut self.2,
+            port,
+            queues,
+            frames,
+            now,
+        );
+    }
+
+    fn rest_behind(&self, going: &mut QueueSet<PEERS>, now: Instant) {
+        if !self.0.beacon_goes(now) {
+            return;
+        }
+        for client in Client::<CLIENTS>::every() {
+            going.remove_peer(client.peer());
+        }
+        going.remove_peer(crate::names::group());
     }
 
     fn data_went(&mut self, category: WmmAccessCategory) {
@@ -1294,6 +1382,10 @@ where
         let part = &mut self.0;
         match own.whose(&section.view(&handle)) {
             Some(_) if part.data == Data::Flowing => {
+                if self.2.looked_for(&section.view(&handle), part.own) == Looked::ForANetwork {
+                    section.read(handle);
+                    return LastPlace::Free;
+                }
                 receive.staged(section, part.links(), Length::ZERO, handle)
             }
             Some(_) | None => {
@@ -1320,7 +1412,8 @@ where
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.0.deadline()
+        let beacon = self.2.deadline(self.0.data, self.0.clock.is());
+        self.0.deadline().into_iter().chain(beacon).min()
     }
 }
 
@@ -1385,7 +1478,7 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    const OWN_BLOCKS: usize = 2 * own::OWN_BLOCKS;
+    const OWN_BLOCKS: usize = own::own_blocks::<Station>() + own::own_blocks::<AccessPoint>();
 
     type Whose = Whose<CLIENTS>;
 
@@ -1428,6 +1521,9 @@ where
         R: PlanRates<'id, P::Caps, PEERS>,
         D: BackoffSource,
     {
+        if turn == OwnTurn::Beacon {
+            return self.1.publish_own(port, gate, starting, (turn, None), more);
+        }
         // The group's frames go first behind a DTIM beacon: of the station's those of its category
         // wait, as its data does.
         let group = self.behind(port) != QueueSet::EMPTY;
@@ -1437,6 +1533,28 @@ where
             return station;
         }
         self.1.publish_own(port, gate, starting, (turn, None), more)
+    }
+
+    fn beat(&mut self, port: &mut P, queues: &TxQueues<PEERS>, frames: u16, now: Instant) {
+        beat_of(
+            &mut *self.1,
+            &mut self.2,
+            &mut self.4,
+            port,
+            queues,
+            frames,
+            now,
+        );
+    }
+
+    fn rest_behind(&self, going: &mut QueueSet<PEERS>, now: Instant) {
+        if !self.1.beacon_goes(now) {
+            return;
+        }
+        for client in Client::<CLIENTS>::every() {
+            going.remove_peer(client.peer());
+        }
+        going.remove_peer(crate::names::group());
     }
 
     fn data_went(&mut self, category: WmmAccessCategory) {
@@ -1514,13 +1632,18 @@ where
         handle: UnitHandle<'id, P::Held>,
     ) -> LastPlace {
         let own = self.own();
-        let (station, access_point, ..) = self;
+        let (station, access_point, _, _, lane) = self;
         match own.whose(&section.view(&handle)) {
             Some(VifRole::Station) if station.data == Data::Flowing => {
                 let others = access_point.agreements.retained();
                 receive.staged(section, station.links(), others, handle)
             }
             Some(VifRole::AccessPoint) if access_point.data == Data::Flowing => {
+                let view = section.view(&handle);
+                if lane.looked_for(&view, access_point.own) == Looked::ForANetwork {
+                    section.read(handle);
+                    return LastPlace::Free;
+                }
                 let others = station.agreements.retained();
                 receive.staged(section, access_point.links(), others, handle)
             }
@@ -1560,8 +1683,9 @@ where
     }
 
     fn deadline(&self) -> Option<Instant> {
-        let (station, access_point, ..) = self;
-        let deadlines = [station.deadline(), access_point.deadline()];
+        let (station, access_point, _, _, lane) = self;
+        let beacon = lane.deadline(access_point.data, access_point.clock.is());
+        let deadlines = [station.deadline(), access_point.deadline(), beacon];
         deadlines.into_iter().flatten().min()
     }
 }
@@ -1962,7 +2086,7 @@ impl<
     }
 
     /// Whether a client whose data goes sleeps.
-    fn sleeper(&self) -> Sleeper {
+    pub(super) fn sleeper(&self) -> Sleeper {
         let sleeps = PeerOf::every()
             .filter_map(|peer| self.plane.linked(peer))
             .any(|linked| {
@@ -2265,7 +2389,8 @@ impl<
         }
         self.served = peer;
         self.names.laid(id);
-        self.written.laid(id, Lane::Own(category), link, manner);
+        self.written
+            .laid(id, Lane::Own(TxContender::Category(category)), link, manner);
         match owed {
             Owed::Reply(tid, _) => self.agreements.written(RxLane {
                 peer: peer.index(),
@@ -2328,7 +2453,7 @@ impl<
     /// Look at the lines: a frame that is over, that is needed no more or whose link ended or
     /// rests, leaves the port, behind a shut gate too. The controller's goes on a link that rests,
     /// and ends by its time whatever the engine's own before it waits for.
-    fn look<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    pub(super) fn look<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         now: Instant,
@@ -2344,12 +2469,12 @@ impl<
             self.written.gives_way(given);
         }
         // One of each line, whichever is before the others.
-        for _ in 0..=GIVEN_FRAMES {
+        for _ in 0..=LINES {
             let leaves = self.lines().find_map(|line| line.leaves(self.lines()));
-            let Some(category) = leaves else {
+            let Some(contender) = leaves else {
                 break;
             };
-            match port.withdraw(TxList::Own(I::ROLE, category)) {
+            match port.withdraw(TxList::Own(I::ROLE, contender)) {
                 Some(record) => self.own_came(own::left(&record)),
                 None => break,
             }
@@ -2389,7 +2514,7 @@ impl<
     ) where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
-        for at in Index::<GIVEN_FRAMES>::every().take(I::Given::COUNT) {
+        for at in Index::<LINES>::every().take(I::Given::COUNT) {
             let Some((peer, tid)) = self.given.at(at).over_behind() else {
                 continue;
             };
@@ -2408,10 +2533,10 @@ impl<
 
     /// What waited in the interface's own lists was withdrawn.
     pub(super) fn own_withdrawn(&mut self) {
-        for category in WmmAccessCategory::ALL {
-            self.written.withdrawn(Lane::Own(category));
+        for contender in CONTENDERS {
+            self.written.withdrawn(Lane::Own(contender));
             for given in self.given.lines_mut() {
-                given.withdrawn(Lane::Own(category));
+                given.withdrawn(Lane::Own(contender));
             }
         }
         self.wrote();
@@ -2452,7 +2577,7 @@ impl<
     /// The port's list of a frame that lies in `lane`.
     pub(super) fn list<const PEERS: usize>(lane: Lane) -> TxList<PEERS> {
         match lane {
-            Lane::Own(category) => TxList::Own(I::ROLE, category),
+            Lane::Own(contender) => TxList::Own(I::ROLE, contender),
             Lane::Tid(peer, tid) => Self::peer_at(peer).queue(tid).id().list(),
         }
     }
@@ -2494,32 +2619,39 @@ impl<
 
     /// The blocks that the port owes the controller: one for each frame that ended.
     fn owed_blocks(&self) -> usize {
-        let ended = self
-            .given
-            .lines()
-            .iter()
-            .filter(|line| line.ended().is_some());
-        ended.count()
+        let given = self.given.lines().iter().take(I::CONTROLLERS);
+        given.filter(|line| line.ended().is_some()).count()
     }
 
     fn kept_back(&self) -> usize {
-        let block = usize::from(self.written.is_empty()).min(own::OWN_BLOCKS);
-        block.saturating_add(self.owed_blocks())
+        // Of each line that the engine writes itself one, while nothing of it is out.
+        let given = self.given.lines().iter().skip(I::CONTROLLERS);
+        let own = core::iter::once(&self.written).chain(given);
+        let free = own.filter(|line| line.is_empty()).count();
+        free.saturating_add(self.owed_blocks())
     }
 
-    /// Whether the frame at the head of the interface's own list of `category` missed, and no data
-    /// of the category went since.
-    fn missed(&self, category: WmmAccessCategory) -> bool {
-        self.lines().any(|line| line.missed(category, self.lines()))
+    /// Whether a beacon waits for the air or is on it at `now`, and its time is not over: until its end
+    /// the interface starts nothing else (IEEE Std 802.11-2024, 11.1.3.2, NOTE 1).
+    pub(super) fn beacon_goes(&self, now: Instant) -> bool {
+        let beacon = self.given.lines().get(BEACON_LINE.get());
+        beacon.is_some_and(|line| line.goes(now))
     }
 
-    /// Say in the reply that lies in `category`'s list whether more waits for its client, which
+    /// Whether the frame at the head of the interface's own list of `contender` missed, and no data
+    /// of its category went since.
+    fn missed(&self, contender: TxContender) -> bool {
+        self.lines()
+            .any(|line| line.missed(contender, self.lines()))
+    }
+
+    /// Say in the reply that lies in `contender`'s list whether more waits for its client, which
     /// polled for it, or that nothing is said to one that listens (IEEE Std 802.11-2024,
     /// 9.2.4.1.8).
     fn say_more<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &mut P,
-        category: WmmAccessCategory,
+        contender: TxContender,
         more: &impl Fn(&P, Peer<PEERS>) -> BufferedTraffic,
     ) where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
@@ -2527,7 +2659,7 @@ impl<
         let Some((id, link)) = self
             .written
             .lies()
-            .filter(|lying| lying.lane == Lane::Own(category))
+            .filter(|lying| lying.lane == Lane::Own(contender))
             .map(|lying| (lying.id, lying.link))
         else {
             return;
@@ -2546,7 +2678,7 @@ impl<
         } else {
             more(port, peer.peer())
         };
-        port.rewrite(TxList::Own(I::ROLE, category), |record, waiting| {
+        port.rewrite(TxList::Own(I::ROLE, contender), |record, waiting| {
             if matches!(record.what, What::Own(whose, _) if whose == id)
                 && let Waiting::Mpdu(mpdu) = waiting
                 && let Some(field) = mpdu.first_chunk_mut::<2>()
@@ -2573,30 +2705,37 @@ impl<
         D: BackoffSource,
     {
         self.look(port, starting.now);
-        let waits = |category: &WmmAccessCategory| {
-            Some(*category) != but
-                && port.air(*category) == HardwareIs::Free
-                && port.queue(TxList::Own(I::ROLE, *category)).waiting().get() != 0
-                && (turn == OwnTurn::Missed || !self.missed(*category))
+        let rests = self.beacon_goes(starting.now);
+        let waits = |contender: &TxContender| {
+            let turn_is = match (contender, turn) {
+                (TxContender::Beacon, OwnTurn::Beacon) => true,
+                (TxContender::Beacon, _) | (_, OwnTurn::Beacon) => false,
+                (_, OwnTurn::Missed) => !rests,
+                (_, OwnTurn::First) => !rests && !self.missed(*contender),
+            };
+            turn_is
+                && but.is_none_or(|but| *contender != TxContender::Category(but))
+                && port.air(*contender) == HardwareIs::Free
+                && port.queue(TxList::Own(I::ROLE, *contender)).waiting().get() != 0
         };
-        let Some(category) = WmmAccessCategory::ALL.into_iter().find(waits) else {
+        let Some(contender) = CONTENDERS.into_iter().find(waits) else {
             return Publishing::Nothing;
         };
         if I::ROLE == VifRole::AccessPoint {
-            self.say_more(port, category, more);
+            self.say_more(port, contender, more);
         }
         let installed = |peer: PeerOf<I, COUNT>| peer.index().entry(&self.keys).installed();
         let going = |line: &Line| {
             let lying = line.lies()?;
             Going::new(port, lying.id, lying.manner)
         };
-        let going: [_; 1 + GIVEN_FRAMES] = {
+        let going: [_; 1 + LINES] = {
             let mut lines = self.lines();
             core::array::from_fn(|_| lines.next().and_then(going))
         };
         let came = self
             .plane
-            .attempt_own(port, gate, category, (&going, installed), starting);
+            .attempt_own(port, gate, contender, (&going, installed), starting);
         self.own_came(came);
         match came {
             Came::Went(_) => Publishing::Went,
@@ -2617,7 +2756,9 @@ impl<
 
     /// A chain of an own list of the interface ended.
     fn own_ended(&mut self, ended: OwnEnded) {
-        self.plane.contended(ended.category, ended.window());
+        if let TxContender::Category(category) = ended.contender {
+            self.plane.contended(category, ended.window());
+        }
         self.own_came(ended.came);
     }
 

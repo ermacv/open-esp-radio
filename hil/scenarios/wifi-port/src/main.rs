@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
-    BringUp, BroughtUp, BssStarted, FromPeer, GroupHeard, GroupSent, HearGroup, Join, Joined, Key,
-    Leave, Left, Probe, Probed, Protection, Received, Renew, Renewed, Request, Send, SendGroup,
-    Sent, Settled, StartBss, Stop, Stopped, Take, Taken,
+    Beacons, BringUp, BroughtUp, BssStarted, FromPeer, GroupHeard, GroupSent, HearGroup, Join,
+    Joined, Key, Leave, Left, Probe, Probed, Protection, Received, Renew, Renewed, Request, Send,
+    SendGroup, Sent, Settled, StartBss, Stop, Stopped, Take, Taken,
 };
 use oer_protocols_hil_protocol::Service as _;
 
@@ -24,7 +24,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 6] = [
+const CASES: [Case; 7] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -44,6 +44,10 @@ const CASES: [Case; 6] = [
     Case {
         name: "open-behind-sealed",
         run: open_behind_sealed,
+    },
+    Case {
+        name: "beacons",
+        run: beacons,
     },
     // Last: it ends the first run of all three.
     Case {
@@ -83,6 +87,13 @@ const LEAVE_UNDER: u16 = 40;
 const BRING_UP: Duration = Duration::from_secs(20);
 /// Any other command, the longest a [`Send`] whose every frame meets its lifetime.
 const STEP: Duration = Duration::from_secs(20);
+/// How long a BSS beacons for the case of its beacons: some fourteen of them.
+const BEACONING: Duration = Duration::from_millis(1_500);
+/// How many of them a station hears at the least.
+const BEACONS_HEARD: u16 = 8;
+/// A pause behind a stop, far above the time that the probe's RF stays open with nobody needing it,
+/// five milliseconds: the PHY lets the modem's clocks go in it.
+const RF_CLOSED: Duration = Duration::from_millis(500);
 
 fn main() -> oer_hil_host_harness::Main {
     let [both, _] = STATIONS;
@@ -578,36 +589,84 @@ fn hear_group(cx: &mut Cx<'_>, role: &str, key: Key) -> Result<(), Failure> {
     }
 }
 
-/// An access point's interface is given the Probe Requests of a station that it does not know, sent
-/// to everybody: of an access point alone, and of one beside a station.
+/// An access point answers the Probe Requests of a station that it does not know, sent to everybody
+/// for its network: an access point alone, and one beside a station.
 fn probe_requests(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [both, station] = STATIONS;
-    boot(cx)?;
-    for role in boards() {
-        start(cx, role)?;
-    }
     for role in [AP, both] {
+        boot(cx)?;
+        for role in boards() {
+            start(cx, role)?;
+        }
         start_bss(cx, role, Protection::Open)?;
-        take(cx, role)?;
-    }
-    let sent = cx.device(station)?.call(
-        Probe {
-            frames: GROUP_FRAMES,
-        },
-        STEP,
-    )?;
-    keep(cx, station, "probe-requests/sent", &sent);
-    let given = [AP, both].map(|role| take(cx, role));
-    for (role, received) in [AP, both].into_iter().zip(given) {
-        let received = received?;
-        keep(cx, role, "probe-requests/received", &received);
-        // Others' come too: the air is not ours alone.
+        take(cx, station)?;
+        let sent = cx.device(station)?.call(
+            Probe {
+                frames: GROUP_FRAMES,
+            },
+            STEP,
+        )?;
+        keep(
+            cx,
+            station,
+            &format!("probe-requests/sent-to-{role}"),
+            &sent,
+        );
+        let received = take(cx, station)?;
+        keep(
+            cx,
+            station,
+            &format!("probe-requests/received-of-{role}"),
+            &received,
+        );
         check(
             sent == Probed::Sent(GROUP_FRAMES)
-                && received.probe_requests >= const { GROUP_FRAMES / 10 * 9 }
+                && (const { GROUP_FRAMES / 10 * 9 }..=GROUP_FRAMES)
+                    .contains(&received.probe_responses)
                 && !received.needs_stop,
-            format!("probe-requests: {sent:?}, {role} received {received:?}"),
+            format!("probe-requests: {sent:?} to {role}, {station} received {received:?}"),
         )?;
+    }
+    Ok(())
+}
+
+/// An access point's beacons as a station of no network hears them, in a run and in the run behind its
+/// stop. Between the two RF closes, so the second start finds the modem as nobody left it.
+fn beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [_, station] = STATIONS;
+    boot(cx)?;
+    start(cx, station)?;
+    // A station that asks hears what comes from outside a network.
+    let asked = cx.device(station)?.call(Probe { frames: 1 }, STEP)?;
+    check(
+        asked == Probed::Sent(1),
+        format!("beacons: {station} asked: {asked:?}"),
+    )?;
+    for run in ["first", "second"] {
+        start(cx, AP)?;
+        take(cx, station)?;
+        start_bss(cx, AP, Protection::Open)?;
+        std::thread::sleep(BEACONING);
+        let received = take(cx, station)?;
+        let stopped = cx.device(AP)?.call(Stop {}, STEP)?;
+        keep(cx, station, &format!("beacons/{run}-run"), &received);
+        let Beacons {
+            heard,
+            risen,
+            stamps,
+        } = received.beacons;
+        check(
+            matches!(stopped, Stopped::Stopped { home: true, .. })
+                && heard >= BEACONS_HEARD
+                && risen.saturating_add(1) == heard
+                // The TSF counts from this BSS's start.
+                && stamps.is_some_and(|(first, last)| {
+                    first < last && u128::from(last) <= BEACONING.as_micros().saturating_mul(2)
+                })
+                && !received.needs_stop,
+            format!("beacons: the {run} run: {station} heard {received:?}, {AP} {stopped:?}"),
+        )?;
+        std::thread::sleep(RF_CLOSED);
     }
     Ok(())
 }

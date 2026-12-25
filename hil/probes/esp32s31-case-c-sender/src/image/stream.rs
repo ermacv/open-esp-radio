@@ -21,8 +21,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport, FrameRoom, FrontLength,
     HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid,
     OpenGate, PortBase, PortRate, PortRates, Protection, Publish, Published, QueueNow, RetryPlan,
-    RetryStage, Sent, SentOf, Settlement, SingleEnd, Station, SupportedEdca, TxOutcome, TxPort,
-    TxTypes, Waiting,
+    RetryStage, Sent, SentOf, Settlement, SingleEnd, Station, SupportedEdca, TxContender,
+    TxOutcome, TxPort, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -43,7 +43,7 @@ use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
 use oer_protocols_ieee80211_wire::he::{BssColor, HeTxopDurationRtsThreshold};
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
-use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
+use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{NoDenial, TxSent};
@@ -252,8 +252,8 @@ impl<'id, K: SettleCounter>
         self.port.queue(queue)
     }
 
-    fn air(&self, category: WmmAccessCategory) -> HardwareIs {
-        self.port.air(category)
+    fn air(&self, contender: TxContender) -> HardwareIs {
+        self.port.air(contender)
     }
 
     fn withdraw(&mut self, queue: TxList<1>) -> Option<Record> {

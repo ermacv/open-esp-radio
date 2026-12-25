@@ -352,6 +352,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 power_irq,
                 identity,
                 cycles,
+                clock: time.clock,
                 questions,
                 work,
             },

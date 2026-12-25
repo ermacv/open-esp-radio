@@ -119,7 +119,7 @@ impl World<'_, '_> {
     }
 
     fn on_air(&self) -> bool {
-        self.around.port.air(VOICE) != HardwareIs::Free
+        self.around.port.air(TxContender::Category(VOICE)) != HardwareIs::Free
     }
 
     fn moves(&mut self) -> Vec<Move> {
@@ -291,7 +291,7 @@ impl World<'_, '_> {
                         self.reached.push(Fact::WithoutALink);
                     }
                 }
-                BssEndWord::Stopped => {
+                BssEndWord::Stopped(_) => {
                     let state = self.around.port.state().access_point;
                     let keys = state.pairwise.iter().any(Option::is_some);
                     let under_way = self.asked

@@ -150,6 +150,38 @@ impl TimestampField {
     }
 }
 
+/// The number of a target beacon transmission time: so many beacon intervals lie between the TSF's
+/// zero, which is the first one, and it (IEEE Std 802.11-2024, 11.1.3.2).
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Tbtt(u64);
+
+impl Tbtt {
+    /// The TSF's zero.
+    pub const FIRST: Self = Self(0);
+
+    /// The last one of `interval` that is not behind `tsf`.
+    pub fn last(interval: BeaconInterval, tsf: TsfInstant) -> Self {
+        Self(tsf.periods(NonZeroDomainDuration::from_micros(interval.micros())))
+    }
+
+    /// The one behind it; past the last that has a number, itself.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+
+    /// When it is, by beacons of `interval`; `None` past the end of time.
+    pub fn at(self, interval: BeaconInterval) -> Option<TsfInstant> {
+        TsfInstant::EPOCH.checked_add(interval.span().checked_mul(self.0)?)
+    }
+
+    /// Its place in a row of `every`, the first one's being zero.
+    pub(crate) fn within(self, every: core::num::NonZeroU8) -> u8 {
+        let place = self.0 % core::num::NonZeroU64::from(every);
+        oer_portable_values_bounded::bits::U8::<8>::field_u64::<0>(place).get()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,6 +245,19 @@ mod tests {
         }
         let interval = BeaconInterval::new(TimeUnits::new(100)).unwrap();
         assert_eq!(interval.span::<Ieee80211Tsf>().as_micros(), 102_400);
+    }
+
+    /// The target times are whole intervals from the zero, up to the end of time.
+    #[test]
+    fn a_target_time_is_a_whole_count_of_intervals() {
+        let interval = BeaconInterval::new(TimeUnits::new(100)).unwrap();
+        let last = |tsf| Tbtt::last(interval, TsfInstant::from_micros(tsf));
+        assert_eq!(last(102_399), Tbtt::FIRST);
+        assert_eq!(last(102_400), Tbtt::FIRST.next());
+        for tsf in [0, 102_400, 1_024_000] {
+            assert_eq!(last(tsf).at(interval), Some(TsfInstant::from_micros(tsf)));
+        }
+        assert_eq!(last(u64::MAX).next().at(interval), None);
     }
 
     #[test]

@@ -21,7 +21,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffSource, ChainKey, Contention, Delivery, FrameRoom, Ieee80211Capabilities, InterfaceRole,
     Joins, LayingBlock, ManagementTxPlan, OpenGate, PhyRate, PortRate, PortRates, Ppdu, Protection,
     Publish, Published, RemainingLifetime, RetryPlan, RetryStage, Seal, Sent, Settlement,
-    SingleOutcome, TxOutcome, TxResponse, TxStage, VifRole,
+    SingleOutcome, TxContender, TxOutcome, TxResponse, TxStage, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxBlockAckReply};
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
@@ -51,12 +51,19 @@ use crate::record::{
 
 mod line;
 
+pub(crate) use line::{
+    BEACON_LINE, LINES, Lane, Line, Lying, Manner, Names, OwnId, PROBE_LINE, PeerAt,
+};
 pub use line::{Commanding, GIVEN_FRAMES, GivenLines};
-pub(crate) use line::{Lane, Line, Lying, Manner, Names, OwnId, PeerAt};
 
-/// The buffers that no loan takes from the engine for an interface: what it writes itself waits for
-/// no data's end, nor for what the other interface wrote.
-pub(crate) const OWN_BLOCKS: usize = 1;
+/// The buffers that no loan takes from the engine for an interface of role `I`: what it writes itself
+/// waits for no data's end, nor for what the other interface wrote. One is for what it owes its
+/// peers, and one for each line that it writes beside its controller's.
+pub(crate) const fn own_blocks<I: Commanding>() -> usize {
+    I::Given::COUNT
+        .saturating_sub(I::CONTROLLERS)
+        .saturating_add(1)
+}
 
 /// What a frame that is no data of the network's is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -149,7 +156,7 @@ impl Fate {
 /// The end of a chain of an interface's own list: of one frame.
 pub(crate) struct OwnEnd<'a, 'id, Caps, C, K, B, D> {
     role: VifRole,
-    category: WmmAccessCategory,
+    contender: TxContender,
     sent: SentPlans<'id, Caps, K, B, D>,
     settling: Settling<'a, Caps>,
     /// How a record's frame goes, while it is not given up.
@@ -201,7 +208,7 @@ pub(crate) fn came<A, D>(
 #[derive(Clone, Copy, Debug)]
 pub struct OwnEnded {
     pub(crate) role: VifRole,
-    pub(crate) category: WmmAccessCategory,
+    pub(crate) contender: TxContender,
     pub(crate) came: Came,
 }
 
@@ -217,14 +224,14 @@ impl OwnEnded {
 
 impl<'a, 'id, Caps, C, K, B, D> OwnEnd<'a, 'id, Caps, C, K, B, D> {
     pub(crate) const fn new(
-        (role, category): (VifRole, WmmAccessCategory),
+        (role, contender): (VifRole, TxContender),
         sent: SentPlans<'id, Caps, K, B, D>,
         settling: Settling<'a, Caps>,
         manner: C,
     ) -> Self {
         Self {
             role,
-            category,
+            contender,
             sent,
             settling,
             manner,
@@ -235,7 +242,7 @@ impl<'a, 'id, Caps, C, K, B, D> OwnEnd<'a, 'id, Caps, C, K, B, D> {
     pub(crate) fn ended(self) -> OwnEnded {
         OwnEnded {
             role: self.role,
-            category: self.category,
+            contender: self.contender,
             came: self.came,
         }
     }
@@ -419,7 +426,7 @@ impl<X> Linked<X> {
             },
         };
         let (_, category) = owed.kind();
-        let list = TxList::Own(I::ROLE, category);
+        let list = TxList::Own(I::ROLE, TxContender::Category(category));
         let Ok(()) =
             port.lay_block::<I, core::convert::Infallible>(list, block, length, |_| Ok(laying));
         Ok(())
@@ -512,6 +519,13 @@ impl<'id, K: Ieee80211Capabilities> Going<'id, K> {
         .stage_at(attempts, self.manner.response)
     }
 
+    /// The time that a frame with a time of its own has left at `now`.
+    fn left(&self, now: Instant) -> Duration {
+        self.manner
+            .until
+            .map_or(Duration::ZERO, |until| until.saturating_duration_since(now))
+    }
+
     /// The time it has left at `now`, in the category of `contention`.
     pub(crate) fn lifetime(
         &self,
@@ -526,6 +540,15 @@ impl<'id, K: Ieee80211Capabilities> Going<'id, K> {
     }
 }
 
+/// How the head of an own list contends for the air.
+#[derive(Clone, Copy)]
+enum Contends<'p, K> {
+    /// As its access category does.
+    Draws(Contending<'p, K>),
+    /// Before everybody: it is a beacon.
+    AsABeacon,
+}
+
 /// The publication of an interface's own list, asked by the port of its head's record.
 struct Publication<'p, 'r, 'id, K, D, Q> {
     /// Whether the key whose packet number a frame has is installed.
@@ -536,7 +559,7 @@ struct Publication<'p, 'r, 'id, K, D, Q> {
     head: Head,
     color: BssColor,
     now: Instant,
-    contention: Contending<'p, K>,
+    contention: Contends<'p, K>,
     draws: &'r mut D,
     brand: PhantomData<fn(&'id ()) -> K>,
 }
@@ -578,7 +601,10 @@ impl<'id, K: Ieee80211Capabilities, D: BackoffSource, Q: Fn(&Frame) -> bool>
     }
 
     fn contention(&mut self) -> Contention<K> {
-        self.contention.start(self.draws)
+        match self.contention {
+            Contends::Draws(contending) => contending.start(self.draws),
+            Contends::AsABeacon => Contention::BEACON,
+        }
     }
 
     fn lifetime<'f>(
@@ -587,9 +613,12 @@ impl<'id, K: Ieee80211Capabilities, D: BackoffSource, Q: Fn(&Frame) -> bool>
         _rest: impl Iterator<Item = &'f Frame>,
     ) -> RemainingLifetime {
         match Going::of(self.going, head) {
-            Some(going) => going.lifetime(self.contention, self.now),
+            Some(going) => match self.contention {
+                Contends::Draws(contending) => going.lifetime(contending, self.now),
+                Contends::AsABeacon => RemainingLifetime::covering(going.left(self.now)),
+            },
             // The port asks it of a head that goes alone.
-            None => self.contention.left(Duration::ZERO),
+            None => RemainingLifetime::covering(Duration::ZERO),
         }
     }
 }
@@ -597,7 +626,7 @@ impl<'id, K: Ieee80211Capabilities, D: BackoffSource, Q: Fn(&Frame) -> bool>
 impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     DataPlane<'_, K, X, I, COUNT>
 {
-    /// Publish the head of the interface's own list of `category` behind the open gate, or withdraw
+    /// Publish the head of the interface's own list of `contender` behind the open gate, or withdraw
     /// it when it is not to go any more. `going` are the frames of the interface's lines
     /// that may go; `installed` is the key that a peer has now.
     pub(crate) fn attempt_own<
@@ -612,7 +641,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         &self,
         port: &mut P,
         _gate: &OpenGate<'_, 'id>,
-        category: WmmAccessCategory,
+        contender: TxContender,
         (going, installed): (
             &[Option<Going<'id, K>>],
             impl Fn(PeerOf<I, COUNT>) -> Option<KeySerial>,
@@ -623,7 +652,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         P: EngineTx<'id, PEERS, BYTES, FRAMES, Caps = K>,
         D: BackoffSource,
     {
-        let list = TxList::Own(I::ROLE, category);
+        let list = TxList::Own(I::ROLE, contender);
         let keyed = |record: &Frame| match record.number {
             PacketNumberOf::Nobody => true,
             PacketNumberOf::Key(key) => self
@@ -636,7 +665,10 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
             head: Head::Unasked,
             color: self.bss().color,
             now: starting.now,
-            contention: self.contending(category),
+            contention: match contender {
+                TxContender::Category(category) => Contends::Draws(self.contending(category)),
+                TxContender::Beacon => Contends::AsABeacon,
+            },
             draws: &mut *starting.draws,
             brand: PhantomData,
         };

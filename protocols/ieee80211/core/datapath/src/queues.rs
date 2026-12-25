@@ -11,7 +11,9 @@
 //! its queue and its peer. A transmission of one queue is the quantum.
 
 use oer_portable_values_bounded::Index;
-use oer_protocols_ieee80211_contracts_lower_mac::{TxEstimate, TxQueue, TxQueuePlace, VifRole};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    TxContender, TxEstimate, TxQueue, TxQueuePlace, VifRole,
+};
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 
 use crate::engine::Peer;
@@ -91,28 +93,36 @@ pub enum TxList<const PEERS: usize> {
     /// The data of a peer's TID, which waits behind that of its queue alone.
     Data(QueueId<PEERS>),
     /// What the engine writes itself in the name of its interface of this role, whoever it is
-    /// for, that contends in this access category.
-    Own(VifRole, WmmAccessCategory),
+    /// for, that this contender sends.
+    Own(VifRole, TxContender),
 }
 
+/// The contenders of an interface's own lists, a beacon first.
+pub(crate) const CONTENDERS: [TxContender; 5] = [
+    TxContender::Beacon,
+    TxContender::Category(WmmAccessCategory::Voice),
+    TxContender::Category(WmmAccessCategory::Video),
+    TxContender::Category(WmmAccessCategory::BestEffort),
+    TxContender::Category(WmmAccessCategory::Background),
+];
+
 impl<const PEERS: usize> TxList<PEERS> {
-    /// The lists of `PEERS` peers: a TID's each, and one an interface and access category behind
-    /// them.
-    pub const COUNT: usize = QueueId::<PEERS>::COUNT + 2 * WmmAccessCategory::ALL.len();
+    /// The lists of `PEERS` peers: a TID's each, and one an interface and contender behind them.
+    pub const COUNT: usize = QueueId::<PEERS>::COUNT + 2 * CONTENDERS.len();
 
     /// The engine's own of the interface of `role`.
     pub(crate) fn own(role: VifRole) -> impl Iterator<Item = Self> {
-        WmmAccessCategory::ALL
+        CONTENDERS
             .into_iter()
-            .map(move |category| Self::Own(role, category))
+            .map(move |contender| Self::Own(role, contender))
     }
 }
 
 impl<const PEERS: usize> TxQueue for TxList<PEERS> {
-    fn category(self) -> WmmAccessCategory {
+    fn contender(self) -> TxContender {
         match self {
-            Self::Data(queue) => queue.tid.access_category(),
-            Self::Own(_, category) => category,
+            Self::Data(queue) => TxContender::Category(queue.tid.access_category()),
+            Self::Own(_, contender) => contender,
         }
     }
 }
@@ -121,7 +131,7 @@ impl<const PEERS: usize, const LISTS: usize> TxQueuePlace<LISTS> for TxList<PEER
     fn place(self) -> Index<LISTS> {
         const {
             if LISTS != Self::COUNT {
-                panic!("a list a peer and TID, and one an interface and category");
+                panic!("a list a peer and TID, and one an interface and contender");
             }
         };
         let behind = QueueId::<PEERS>::COUNT;
@@ -129,13 +139,16 @@ impl<const PEERS: usize, const LISTS: usize> TxQueuePlace<LISTS> for TxList<PEER
             Self::Data(queue) => usize::from(queue.peer.to_u8())
                 .wrapping_mul(TIDS)
                 .wrapping_add(queue.tid_index().get()),
-            Self::Own(role, category) => {
+            Self::Own(role, contender) => {
                 let interface = match role {
                     VifRole::Station => 0,
-                    VifRole::AccessPoint => WmmAccessCategory::ALL.len(),
+                    VifRole::AccessPoint => CONTENDERS.len(),
                 };
-                let category = category.select(const { &[0, 1, 2, 3] });
-                behind.wrapping_add(interface).wrapping_add(*category)
+                let contender = match contender {
+                    TxContender::Category(category) => *category.select(const { &[0, 1, 2, 3] }),
+                    TxContender::Beacon => WmmAccessCategory::ALL.len(),
+                };
+                behind.wrapping_add(interface).wrapping_add(contender)
             }
         })
     }
@@ -159,6 +172,11 @@ impl<const PEERS: usize> QueueSet<PEERS> {
 
     pub fn remove(&mut self, queue: QueueId<PEERS>) {
         *queue.peer.slot(&mut self.0) &= !queue.bit();
+    }
+
+    /// Take every queue of `peer` out.
+    pub(crate) fn remove_peer(&mut self, peer: Peer<PEERS>) {
+        *peer.slot(&mut self.0) = 0;
     }
 
     /// The set without the queues of `other`.

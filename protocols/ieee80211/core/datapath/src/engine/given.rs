@@ -3,7 +3,9 @@
 
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
-use oer_protocols_ieee80211_contracts_lower_mac::{LayingBlock, PhyRate, ReceivePort, Seal};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    LayingBlock, ManagementTxPlan, PhyRate, ReceivePort, Seal, TxContender, TxResponse,
+};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpKeyId};
@@ -14,11 +16,13 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use super::keys::KeyIs;
 use super::part::{Asked, Data, Part, empty};
-use super::station::{Agreed, FrameOrder, GivenFrame, SEQUENCE_CONTROL, Then, Unsent};
+use super::station::{Agreed, FrameClass, GivenFrame, SEQUENCE_CONTROL, Then, Unsent};
 use super::{EnginePort, Hold};
 use crate::names::PeerOf;
 use crate::numbers::Drawn;
-use crate::own::{Commanding, Fate, GIVEN_FRAMES, GivenLines, Lane, Manner, OwnKind};
+use crate::own::{
+    Commanding, Fate, GIVEN_FRAMES, GivenLines, LINES, Lane, Manner, OwnKind, PeerAt,
+};
 use crate::plane::{FCS_LEN, TxWindow};
 use crate::record::{Frame, LinkSerial, PacketNumberOf, What};
 
@@ -36,13 +40,11 @@ impl<
 where
     P: ReceivePort<'id>,
 {
-    /// Lay `frame`, the controller's of the line `at`, at the tail of its list, numbered, and sealed
-    /// when it is to be: to `peer`, or to somebody who has no link.
+    /// Lay `frame`, the controller's of the line `at`: [`Self::lay`].
     ///
     /// # Errors
     ///
-    /// Why it does not go, with its block. No number was drawn but the packet number that a key
-    /// without one more refused.
+    /// Why it does not go, with its block and what was to follow it.
     pub(super) fn lay_given<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
@@ -60,21 +62,51 @@ where
             before: _,
             then,
         } = frame;
-        let FrameOrder {
+        let goes = Goes {
+            class: Class::Given(order.class),
+            sealed: order.sealed,
+            plan: order.plan,
+            until: order.until,
+        };
+        match self.lay(port, (block, length), goes, (at.widen(), peer), now) {
+            Ok(()) => Ok(then),
+            Err((why, block)) => Err((why, block, then)),
+        }
+    }
+
+    /// Lay the frame of `length` in `block`, of the line `at`, at the tail of its list, numbered, and
+    /// sealed when it is to be: to `peer`, or to somebody who has no link.
+    ///
+    /// # Errors
+    ///
+    /// Why it does not go, with its block. No number was drawn but the packet number that a key
+    /// without one more refused.
+    pub(super) fn lay<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        port: &mut P,
+        (block, length): (P::Block, Length<{ u16::MAX as usize }>),
+        goes: Goes,
+        (at, peer): (Index<LINES>, Option<PeerOf<I, COUNT>>),
+        now: Instant,
+    ) -> Result<(), (Unsent, P::Block)>
+    where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    {
+        let Goes {
             class,
             sealed,
             plan,
             until,
-        } = order;
+        } = goes;
         if self.data != Data::Flowing {
-            return Err((Unsent::Stopped, block, then));
+            return Err((Unsent::Stopped, block));
         }
         if until <= now || port.rate(PhyRate::Legacy(plan.rate())).is_none() {
-            return Err((Unsent::Over, block, then));
+            return Err((Unsent::Over, block));
         }
         let to = peer.and_then(|peer| Some((peer, self.plane.link_of(peer)?.header.peer_qos())));
         let Some(lane) = class.lane(to.map(|(peer, qos)| (Self::place_of(peer), qos))) else {
-            return Err((Unsent::NoLink, block, then));
+            return Err((Unsent::NoLink, block));
         };
         // A frame that is not sealed has the place of a key that nothing of it asks.
         let place = peer.unwrap_or(PeerOf::of_index(Index::residue(0)));
@@ -90,7 +122,7 @@ where
                             .transmit()
                             .and_then(|key| key.draw(CcmpKeyId::PAIRWISE).ok());
                         if drawn.is_none() {
-                            return Err((Unsent::NoKey, block, then));
+                            return Err((Unsent::NoKey, block));
                         }
                         drawn
                     }
@@ -104,7 +136,7 @@ where
             (None, FrameProtection::Unprotected, Lane::Own(_)) => {
                 (LinkSerial::BEFORE_ANY, self.plane.number(), None)
             }
-            (None, _, _) => return Err((Unsent::NoLink, block, then)),
+            (None, _, _) => return Err((Unsent::NoLink, block)),
         };
         let mic = if drawn.is_some() { CCMP_MIC_LEN } else { 0 };
         let psdu = length.get().saturating_add(mic).saturating_add(FCS_LEN);
@@ -145,7 +177,7 @@ where
         };
         self.names.laid(id);
         self.given.at_mut(at).laid(id, lane, link, manner);
-        Ok(then)
+        Ok(())
     }
 
     /// Whether `peer` has no link, and none of a link's keys is installed or being written.
@@ -203,6 +235,53 @@ where
             self.asked = Asked::Ended(Fate::Unsent);
         }
     }
+}
+
+/// What a frame of a line is.
+#[derive(Clone, Copy)]
+pub(super) enum Class {
+    /// A controller's.
+    Given(FrameClass),
+    /// An access point's beacon.
+    Beacon,
+    /// Its Probe Response.
+    Answer,
+}
+
+impl Class {
+    /// Where it lies in the port ([`FrameClass::lane`]).
+    const fn lane(self, link: Option<(PeerAt, PeerQos)>) -> Option<Lane> {
+        match self {
+            Self::Given(class) => class.lane(link),
+            Self::Beacon => Some(Lane::Own(TxContender::Beacon)),
+            Self::Answer => FrameClass::Management.lane(link),
+        }
+    }
+
+    const fn response(self) -> TxResponse {
+        match self {
+            Self::Given(class) => class.response(),
+            Self::Beacon => TxResponse::None,
+            Self::Answer => FrameClass::Management.response(),
+        }
+    }
+
+    /// The octets of its MAC header.
+    const fn header(self) -> usize {
+        match self {
+            Self::Given(class) => class.header(),
+            Self::Beacon | Self::Answer => FrameClass::Management.header(),
+        }
+    }
+}
+
+/// How a frame of a line is to go ([`FrameOrder`](super::station::FrameOrder)).
+#[derive(Clone, Copy)]
+pub(super) struct Goes {
+    pub(super) class: Class,
+    pub(super) sealed: FrameProtection,
+    pub(super) plan: ManagementTxPlan,
+    pub(super) until: Instant,
 }
 
 /// Write the numbers of the MPDU `mpdu`, whose MAC header is `header` octets: its Sequence Number,

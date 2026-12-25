@@ -19,14 +19,16 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, BackoffDraw, BackoffSource, Channel, ChannelWidth,
     EdcaParameterSet, GateNow, KeyWritten, ManagementTxPlan, PhyRate, PortPools, PortRate,
     PortWake, RadioPort, ReceiveRule, Received, RegulatedChannel, RetryPlan, RxMeta, RxMetadata,
-    Signal, StartPoll, SupportedChannel, SupportedEdca, SupportedFilter, TxPort,
+    Signal, StartPoll, StopFrom, StopPoll, SupportedChannel, SupportedEdca, SupportedFilter,
+    TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    BSS_COMMANDS, BssCommand, BssEnd, BssEndWord, BssFacts, BssKeys, BssTickets, BssWord, Client,
-    ClientCommand, ClientEnd, ClientEndWord, ClientWord, CopyPermit, DataPlace, Done, EmptyKeyRoom,
-    EngineOfAccessPoint, EthernetSpan, FragmentContext, FrameClass, FrameEnd, FrameOf, FrameOrder,
-    FrameTo, GivenFrame, InterfacePolicy, LendPermit, Peer, PeerOf, QueryCommand, QueryEnd,
-    QueryWord, Rates, ReceivePolicy, Rest, Room, SaysHow, Starts, Told, Turn,
+    BSS_COMMANDS, BssCommand, BssEnd, BssEndWord, BssFacts, BssKeys, BssSays, BssTickets, BssWord,
+    Client, ClientCommand, ClientEnd, ClientEndWord, ClientWord, CopyPermit, DataPlace, Done,
+    EmptyKeyRoom, EngineOfAccessPoint, EthernetSpan, FragmentContext, FrameClass, FrameEnd,
+    FrameOf, FrameOrder, FrameTo, GivenFrame, InterfacePolicy, LendPermit, Peer, PeerOf,
+    QueryCommand, QueryEnd, QueryWord, Rates, ReceivePolicy, Rest, Room, SaysHow, Starts, Told,
+    Turn,
 };
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::{
@@ -60,7 +62,9 @@ use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS,
     MODEL_TX_BYTES, ModelBlock, ModelCaps, ModelLent, ModelPort, ModelRoom,
 };
-use oer_protocols_ieee80211_wire::ap::profile::{Advertisement, LegacyRates, WmmParameters};
+use oer_protocols_ieee80211_wire::ap::profile::{
+    Advertisement, ApChannel, LegacyRates, WmmParameters,
+};
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
 use oer_protocols_ieee80211_wire::eapol::{Nonce, ReplayCounter};
@@ -71,8 +75,8 @@ use oer_protocols_ieee80211_wire::management::CapabilityInformation;
 use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
-use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
+use oer_protocols_ieee80211_wire::security::{BssSecurityElements, LinkProtection};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
@@ -266,10 +270,40 @@ macro_rules! whole {
     };
 }
 
+/// The radio runs, `$live` its proof: the data flows and the gate opens.
+macro_rules! flows {
+    ($engine:expr, $port:expr, $live:expr) => {{
+        let DataPlace::Rested(rested) = $engine.access_point() else {
+            panic!("the data rests");
+        };
+        let ((), _) = rested.flows().gate(&mut turn!($port), |gate, port| {
+            let GateNow::Shut(shut) = gate else {
+                panic!("the gate is shut");
+            };
+            let _open = shut.open(port, $live);
+        });
+    }};
+}
+
+/// What a section is lent beside `$port`: nobody.
+macro_rules! turn {
+    ($port:expr) => {
+        Turn {
+            port: &mut $port,
+            network: &mut Nobody,
+            rates: &mut Nobody,
+            events: &mut (),
+            told: &mut Heard::default(),
+            draws: &mut Nobody,
+            now: NOW,
+        }
+    };
+}
+
 /// An access point's lanes, split, between an engine whose data flows and its controller: `$act` is
 /// run over them, and answers with their tickets, of which the lanes are whole again.
 macro_rules! on_lanes {
-    (|$engine:ident, $radio:ident, $access_point:ident, $port:ident, $tickets:ident| $act:block) => {{
+    (|$engine:ident, $radio:ident, $access_point:ident, $port:ident, $life:ident, $tickets:ident| $act:block) => {{
         let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
             .permit(RegulatedChannel::from(
                 Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap(),
@@ -285,12 +319,13 @@ macro_rules! on_lanes {
                 let mut $port = Port::new(install.key, on);
                 let mut cx = Context::from_waker(Waker::noop());
                 let starting = $port.start(install.stopped, on, NOW);
-                let Ok(StartPoll::Running(_running, live)) =
+                let Ok(StartPoll::Running(running, live)) =
                     $port.poll_start(starting, &mut cx, NOW)
                 else {
                     panic!("the model starts at once");
                 };
                 let (data_rights, gate_right) = (install.data, install.gate);
+                let $life = (install.right, running);
                 generation(async |of_bss| {
                     generation(async |of_clients| {
                         generation(async |of_queries| {
@@ -329,25 +364,7 @@ macro_rules! on_lanes {
                                 gate_right,
                                 &mut [] as &mut [FragmentContext; 0],
                             );
-                            // The radio runs: the data flows and the gate opens.
-                            let DataPlace::Rested(rested) = $engine.access_point() else {
-                                panic!("the data rests");
-                            };
-                            let mut turn = Turn {
-                                port: &mut $port,
-                                network: &mut Nobody,
-                                rates: &mut Nobody,
-                                events: &mut (),
-                                told: &mut Heard::default(),
-                                draws: &mut Nobody,
-                                now: NOW,
-                            };
-                            let ((), _) = rested.flows().gate(&mut turn, |gate, port| {
-                                let GateNow::Shut(shut) = gate else {
-                                    panic!("the gate is shut");
-                                };
-                                let _open = shut.open(port, &live);
-                            });
+                            flows!($engine, $port, &live);
 
                             let $tickets = (BssTickets::of(tickets), client_tickets, query_tickets);
                             let (tickets, client_tickets, query_tickets) = $act;
@@ -379,7 +396,7 @@ macro_rules! on_lanes {
 
 #[test]
 fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
-    on_lanes!(|engine, radio, access_point, port, tickets| {
+    on_lanes!(|engine, radio, access_point, port, _life, tickets| {
         let free = port.buffers_free().get();
         let (bss_tickets, [of_first, of_second], [asks_first, asks_second]) = tickets;
         let facts = placed(BssFacts {
@@ -387,10 +404,22 @@ fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
             rule: AccessPointReceive {
                 filter: SupportedFilter::new(ReceiveRule::OwnUnicast.set()).unwrap(),
             },
-            keys: BssKeys::Open,
             group_rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
+            says: BssSays {
+                advertisement: ADVERTISEMENT,
+                ssid: Ssid::new(b"ap").unwrap(),
+                channel: ApChannel::new(
+                    Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap(),
+                    &ADVERTISEMENT,
+                )
+                .unwrap(),
+                interval: BeaconInterval::new(TimeUnits::new(100)).unwrap(),
+                dtim: DtimPeriod::new(1).unwrap(),
+                security: BssSecurityElements::OPEN,
+                answers: Duration::from_millis(4),
+            },
         });
-        access_point.send_bss(BssCommand::Start(bss_tickets.start, facts));
+        access_point.send_bss(BssCommand::Start(bss_tickets.start, facts, BssKeys::Open));
         assert_eq!(pass!(&mut engine, &mut radio, port), Signal::Raised);
         let Some(BssEnd::Started(start, Starts::Started, _)) = access_point.take_bss() else {
             panic!("the BSS started");
@@ -482,7 +511,7 @@ fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
         for _ in 0..2 {
             let _: Signal = pass!(&mut engine, &mut radio, port);
         }
-        let Some(BssEnd::Stopped(stop)) = access_point.take_bss() else {
+        let Some(BssEnd::Stopped(stop, Some(_))) = access_point.take_bss() else {
             panic!("nothing of the interface is left");
         };
         assert!(access_point.take_bss().is_none());
@@ -607,6 +636,7 @@ fn config() -> ApConfig<ModelCaps> {
             handshake_repeats: Index::constant::<3>(),
             inactivity: Duration::from_secs(300),
             frame: Duration::from_millis(500),
+            answer: Duration::from_millis(4),
             sae: SaePolicy {
                 open: 2,
                 kept: Duration::from_secs(15),
@@ -638,48 +668,59 @@ fn eapol(sequence: u16, message: RsnTxFrame<512>, ptk: &Ptk) -> Vec<u8> {
     uplink([0x08, 0x01], sequence, &body)
 }
 
-/// The access point's machine over its lanes, the engine and the model port: a client joins a WPA2
-/// network, its data goes, the network stops, and every permit is home.
-#[test]
-fn a_machine_serves_a_client_over_its_lanes() {
-    on_lanes!(|engine, radio, access_point, port, tickets| {
-        let (tickets, [of_first, of_second], [asks_first, asks_second]) = tickets;
-        let free = port.buffers_free().get();
-        let permits = |word, query| ClientPermits {
+/// The permits of the machine of the lanes' `tickets`, its blocks lent by `$port`.
+macro_rules! permits {
+    ($tickets:expr, $port:expr) => {{
+        let (tickets, [of_first, of_second], [asks_first, asks_second]) = $tickets;
+        let of_client = |word, query| ClientPermits {
             word,
             query,
             link: Box::leak(Box::new(MaybeUninit::uninit())),
             key: Box::leak(Box::new(MaybeUninit::uninit())),
         };
-        let blocks = core::array::from_fn(|_| port.lend_block().unwrap());
+        AccessPointPermits {
+            tickets,
+            blocks: core::array::from_fn(|_| $port.lend_block().unwrap()),
+            bss: Box::leak(Box::new(MaybeUninit::uninit())),
+            key: Box::leak(Box::new(MaybeUninit::uninit())),
+            clients: [
+                of_client(of_first, asks_first),
+                of_client(of_second, asks_second),
+            ],
+        }
+    }};
+}
+
+/// A WPA2 network.
+fn profile() -> ApProfile<CLIENTS> {
+    ApProfile {
+        ssid: Ssid::new(b"ap").unwrap(),
+        security: ApSecurity::Wpa2Personal {
+            pmk: Pmk::from_bytes(PMK),
+        },
+        channel: Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap(),
+        beacon_interval: BeaconInterval::new(TimeUnits::new(100)).unwrap(),
+        dtim_period: DtimPeriod::new(1).unwrap(),
+        limit: ApClientLimit::ALL,
+    }
+}
+
+/// The access point's machine over its lanes, the engine and the model port: a client joins a WPA2
+/// network, its data goes, the network stops, and every permit is home.
+#[test]
+fn a_machine_serves_a_client_over_its_lanes() {
+    on_lanes!(|engine, radio, access_point, port, _life, tickets| {
+        let free = port.buffers_free().get();
         let mut slot = MaybeUninit::uninit();
         let mut ap = ApMachine::<Shares<'_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
             &mut slot,
             config(),
-            AccessPointPermits {
-                tickets,
-                blocks,
-                bss: Box::leak(Box::new(MaybeUninit::uninit())),
-                clients: [
-                    permits(of_first, asks_first),
-                    permits(of_second, asks_second),
-                ],
-            },
+            permits!(tickets, port),
         );
         let mut random = Counts(0);
-        let profile = ApProfile {
-            ssid: Ssid::new(b"ap").unwrap(),
-            security: ApSecurity::Wpa2Personal {
-                pmk: Pmk::from_bytes(PMK),
-            },
-            channel: Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap(),
-            beacon_interval: BeaconInterval::new(TimeUnits::new(100)).unwrap(),
-            dtim_period: DtimPeriod::new(1).unwrap(),
-            limit: ApClientLimit::ALL,
-        };
+        let profile = profile();
         ap.set_profile(&profile).unwrap();
         ap.start(&mut random).unwrap();
-        ap.tsf_started(NOW);
         macro_rules! run {
             () => {
                 serve!(engine, radio, access_point, port, ap, &mut random)
@@ -762,6 +803,86 @@ fn a_machine_serves_a_client_over_its_lanes() {
         assert_eq!(went!(2), [0xa0, 0xc0], "the client was told");
         assert_eq!(port.state().access_point.receive, None);
 
+        let AccessPointPermits {
+            tickets,
+            blocks,
+            clients: [first, second],
+            ..
+        } = ap.give().expect("every command ended");
+        for block in blocks {
+            port.block_unused(block);
+        }
+        assert_eq!(port.buffers_free().get(), free);
+        (
+            tickets,
+            [first.word, second.word],
+            [first.query, second.query],
+        )
+    });
+}
+
+/// The port stops under a network that serves: its beacon's block, its TSF and the place of its
+/// facts come home by the end that the machine gives the engine behind it, and the next run starts,
+/// its TSF from zero.
+#[test]
+fn the_next_run_starts_behind_a_port_that_stopped_under_a_network() {
+    on_lanes!(|engine, radio, access_point, port, life, tickets| {
+        let free = port.buffers_free().get();
+        let (mut right, mut running) = life;
+        let mut slot = MaybeUninit::uninit();
+        let mut ap = ApMachine::<Shares<'_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
+            &mut slot,
+            config(),
+            permits!(tickets, port),
+        );
+        let mut random = Counts(0);
+        ap.set_profile(&profile()).unwrap();
+        let on = SupportedChannel::<ModelCaps>::new(
+            oer_protocols_radio_regulatory::TEST_DOMAIN
+                .permit(RegulatedChannel::from(profile().channel))
+                .unwrap(),
+        )
+        .unwrap();
+        let mut cx = Context::from_waker(Waker::noop());
+        for _ in 0..3 {
+            let before = port.published().len();
+            ap.start(&mut random).unwrap();
+            assert_eq!(
+                serve!(engine, radio, access_point, port, ap, &mut random),
+                [ApNotice::Started]
+            );
+            let beacons = port.published()[before..].iter();
+            assert!(beacons.map(|went| went.frames[0][0]).eq([0x80]));
+            assert_eq!(port.state().access_point.tsf, Some(NOW));
+
+            let DataPlace::Flowing(data) = engine.access_point() else {
+                panic!("the data flows");
+            };
+            let _ = data.stop(&mut turn!(port));
+            let stopping = port.stop(&mut right, StopFrom::Running(running));
+            let StopPoll::Stopped(stopped) = port.poll_stop(stopping, &mut cx, NOW) else {
+                panic!("the model stops at once");
+            };
+            assert_eq!(port.state().access_point.tsf, None);
+            let DataPlace::Stopped(data) = engine.access_point() else {
+                panic!("the data stopped");
+            };
+            data.rest(&stopped, &mut port, &mut ());
+            ap.finish();
+            assert_eq!(
+                serve!(engine, radio, access_point, port, ap, &mut random),
+                [ApNotice::Stopped]
+            );
+            let starting = port.start(stopped, on, NOW);
+            let Ok(StartPoll::Running(again, live)) = port.poll_start(starting, &mut cx, NOW)
+            else {
+                panic!("the model starts at once");
+            };
+            running = again;
+            // The stop of the radio had stopped it, and the engine knew.
+            assert_eq!(port.counts().tsf_stopped_twice, 0);
+            flows!(engine, port, &live);
+        }
         let AccessPointPermits {
             tickets,
             blocks,

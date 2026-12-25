@@ -758,6 +758,16 @@ fn one_stops_while_the_other_runs_fails_when_an_ended_rule_stays() {
     });
 }
 
+/// The case fails on a model whose access point's TSF runs on behind its stop.
+#[test]
+#[should_panic(expected = "the access point taken down holds nothing in the hardware")]
+fn one_stops_while_the_other_runs_fails_when_a_stopped_tsf_runs_on() {
+    installed_as::<StationAccessPointModel<2>>(|mut model, rights| {
+        model.port.fault(Fault::TsfRunsOn);
+        suite::one_stops_while_the_other_runs(&mut model, rights, two_interfaces());
+    });
+}
+
 /// The case of a client's key fails on a model whose removal of one
 /// client's key takes the other's.
 #[test]

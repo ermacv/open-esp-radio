@@ -4,13 +4,14 @@
 use super::*;
 use core::num::NonZeroU16;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AggregateOutcome, Air, BlockAckReport, GroupAt, PhyRate, SingleEnd,
+    AggregateEnd, AggregateOutcome, Air, BlockAckReport, ByCategory, GroupAt, PhyRate, SingleEnd,
     SingleResponse, Station, TxOutcome, TxQueue,
 };
 use oer_protocols_ieee80211_testing_conformance::transmit::{
     Contended, SuiteCaps as Caps, a_contention, a_lifetime,
 };
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
+use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use std::collections::VecDeque;
 use std::vec::Vec;
@@ -44,8 +45,8 @@ impl Queue {
 }
 
 impl TxQueue for Queue {
-    fn category(self) -> WmmAccessCategory {
-        self.category
+    fn contender(self) -> TxContender {
+        TxContender::Category(self.category)
     }
 }
 
@@ -636,8 +637,11 @@ const FRONT: FrontLength = Length::constant::<3>();
 struct Refused;
 
 /// Each category on hardware queue `on`.
-fn all_on<const H: usize>(on: Index<H>) -> ByCategory<Index<H>> {
-    ByCategory::from_fn(|_| on)
+fn all_on<const H: usize>(on: Index<H>) -> ByContender<Index<H>> {
+    ByContender {
+        categories: ByCategory::from_fn(|_| on),
+        beacon: on,
+    }
 }
 
 /// The engine's next MSDU a queue, and its lays.
@@ -1203,7 +1207,7 @@ fn a_held_chain_does_not_hide_another_that_ended() {
     const H: usize = 2;
     let second: Index<H> = Index::constant::<1>();
     let mut hardware = all_on(Index::FIRST);
-    *hardware.at_mut(B.category) = second;
+    *hardware.at_mut(TxContender::Category(B.category)) = second;
     let mut place = MaybeUninit::uninit();
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, H, QUEUES>::place(
         &mut place, hardware,
@@ -1226,6 +1230,34 @@ fn a_held_chain_does_not_hide_another_that_ended() {
     port.device.detach = [Detach::Holds, Detach::Lets];
     assert_eq!(settle_with(&mut port, ALL), Some((B, std::vec![0])));
     assert_eq!(settle_with(&mut port, ALL), None, "A's chain is held");
+}
+
+/// A contender's air is that of its hardware queue, whoever's chain is out of it: the beacon that
+/// shares voice's waits for voice, and one that has its own does not.
+#[test]
+fn a_beacons_air_is_that_of_its_hardware_queue() {
+    const H: usize = 2;
+    let second: Index<H> = Index::constant::<1>();
+    for (beacon, told) in [(Index::FIRST, HardwareIs::Out), (second, HardwareIs::Free)] {
+        let hardware = ByContender {
+            beacon,
+            ..all_on(Index::FIRST)
+        };
+        let mut place = MaybeUninit::uninit();
+        let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, H, QUEUES>::place(
+            &mut place, hardware,
+        ));
+        let mut model = M::<6, H>::new();
+        let mut port = Port {
+            book: &mut *book,
+            device: &mut model,
+        };
+        assert!(Engine::default().lay(&mut port, B).is_some());
+        assert_eq!(port.publish(B, &mut Publication::single()), Published::Sent);
+        let air = |contender| TxPort::<Queue, Rec, u8, u8, BYTES, 6>::air(&port, contender);
+        assert_eq!(air(TxContender::Beacon), told);
+        assert_eq!(air(B.contender()), HardwareIs::Out);
+    }
 }
 
 #[test]
@@ -1311,8 +1343,8 @@ fn two_categories_of_two_hardware_queues_have_chains_out_at_once_and_settle_in_a
     let one: Index<H> = Index::constant::<1>();
     let three: Index<H> = Index::constant::<3>();
     let mut hardware = all_on(Index::FIRST);
-    *hardware.at_mut(A.category) = one;
-    *hardware.at_mut(B.category) = three;
+    *hardware.at_mut(TxContender::Category(A.category)) = one;
+    *hardware.at_mut(TxContender::Category(B.category)) = three;
     let mut place = MaybeUninit::uninit();
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 8, H, QUEUES>::place(
         &mut place, hardware,
@@ -1500,7 +1532,7 @@ struct World<'b, const H: usize> {
     book: &'b mut Book<Queue, Rec, Memory, Stamp, E, H, QUEUES>,
     model: M<E, H>,
     engine: Engine,
-    hardware: ByCategory<Index<H>>,
+    hardware: ByContender<Index<H>>,
     expected: ByQueue<VecDeque<u16>>,
     out: [Option<Expected>; H],
     held: [bool; H],
@@ -1512,7 +1544,7 @@ struct World<'b, const H: usize> {
 impl<'b, const H: usize> World<'b, H> {
     fn new(
         place: &'b mut MaybeUninit<Book<Queue, Rec, Memory, Stamp, E, H, QUEUES>>,
-        hardware: ByCategory<Index<H>>,
+        hardware: ByContender<Index<H>>,
     ) -> Self {
         Self {
             book: with_memory(Book::place(place, hardware)),
@@ -1541,7 +1573,7 @@ impl<'b, const H: usize> World<'b, H> {
             Kind::Single => (Publication::single(), 1),
         };
         let published = self.port().publish(queue, &mut publication);
-        let hardware = *self.hardware.at(queue.category);
+        let hardware = *self.hardware.at(queue.contender());
         let frames = self.expected.at(queue);
         match (published, hardware.read(&self.out)) {
             (Published::Busy, Some(_)) => {}
@@ -1627,7 +1659,7 @@ impl<'b, const H: usize> World<'b, H> {
             Step::Settle(peer) => self.settle(peer),
             Step::Withdraw(queue) => {
                 let taken = self.port().withdraw(queue);
-                let out = match self.hardware.at(queue.category).read(&self.out) {
+                let out = match self.hardware.at(queue.contender()).read(&self.out) {
                     Some(chain) if chain.queue == queue => chain.count,
                     _ => 0,
                 };
@@ -1708,7 +1740,7 @@ impl<'b, const H: usize> World<'b, H> {
 }
 
 /// Every order of `steps` to `depth`, each from a new world.
-fn every_order<const H: usize>(hardware: ByCategory<Index<H>>, steps: &[Step], depth: u32) -> u64 {
+fn every_order<const H: usize>(hardware: ByContender<Index<H>>, steps: &[Step], depth: u32) -> u64 {
     let mut orders = 0_u64;
     for number in 0..steps.len().pow(depth) {
         let mut place = MaybeUninit::uninit();
@@ -1740,7 +1772,7 @@ fn every_order_of_operations_over_one_hardware_queue_keeps_every_frame_and_each_
 #[test]
 fn every_order_over_two_hardware_queues_keeps_every_frame_and_each_order() {
     let mut hardware = all_on(Index::<2>::FIRST);
-    *hardware.at_mut(B.category) = Index::constant::<1>();
+    *hardware.at_mut(TxContender::Category(B.category)) = Index::constant::<1>();
     let orders = every_order::<2>(hardware, &STEPS_TWO, 6);
     assert_eq!(orders, 11_390_625);
 }
@@ -1959,7 +1991,7 @@ fn the_stop_ends_the_air_and_leaves_every_frame_in_its_list() {
     port.device.stop();
     let laid = |port: &Port<'_, Queue, Rec, M<N, 1>, N, 1, QUEUES>, queue| {
         let now = TxPort::<Queue, Rec, u8, u8, BYTES, N>::queue(port, queue);
-        let air = TxPort::<Queue, Rec, u8, u8, BYTES, N>::air(port, queue.category);
+        let air = TxPort::<Queue, Rec, u8, u8, BYTES, N>::air(port, queue.contender());
         (now.laid.get(), air)
     };
     assert_eq!(laid(&port, A), (3, HardwareIs::Out));
@@ -2037,7 +2069,7 @@ mod suite {
     /// queue ends its chain as soon as the port is reached again.
     struct BookTx<'a, const H: usize> {
         port: Port<'a, WmmAccessCategory, Record, SuiteModel<H>, SUITE_BUFFERS, H, 4>,
-        hardware: ByCategory<Index<H>>,
+        hardware: ByContender<Index<H>>,
         airs: [SuiteAir; H],
         /// The frames the next chain to end acknowledges, if the suite
         /// named them.
@@ -2095,17 +2127,17 @@ mod suite {
         }
         type Hardware = Index<H>;
         fn hardware(&self, category: WmmAccessCategory) -> Index<H> {
-            *self.hardware.at(category)
+            *self.hardware.categories.at(category)
         }
         fn hold(&mut self, category: WmmAccessCategory) {
-            *self.hardware.at(category).slot(&mut self.airs) = SuiteAir::Hold;
+            *self.hardware.categories.at(category).slot(&mut self.airs) = SuiteAir::Hold;
         }
         fn answer(&mut self, category: WmmAccessCategory, answer: Answer) {
             let acked = match answer {
                 Answer::Ack => EVERY,
                 Answer::Nothing => FrameSet::EMPTY,
             };
-            *self.hardware.at(category).slot(&mut self.airs) = SuiteAir::Answers(acked);
+            *self.hardware.categories.at(category).slot(&mut self.airs) = SuiteAir::Answers(acked);
         }
         fn acknowledge(&mut self, frames: FrameSet) {
             self.next = Some(frames);
@@ -2138,7 +2170,7 @@ mod suite {
     }
 
     /// Every transmit case of the suite over the book of `hardware`.
-    fn every_case<const H: usize>(hardware: ByCategory<Index<H>>) {
+    fn every_case<const H: usize>(hardware: ByContender<Index<H>>) {
         let mut place = MaybeUninit::uninit();
         let book = with_memory(Book::<
             WmmAccessCategory,
@@ -2166,9 +2198,12 @@ mod suite {
 
     #[test]
     fn the_suite_runs_over_a_hardware_queue_an_access_category() {
-        every_case::<4>(ByCategory::from_fn(|category| {
-            Index::new(category as usize).expect("four hardware queues")
-        }));
+        every_case::<4>(ByContender {
+            categories: ByCategory::from_fn(|category| {
+                Index::new(category as usize).expect("four hardware queues")
+            }),
+            beacon: Index::constant::<3>(),
+        });
     }
 
     #[test]

@@ -13,8 +13,8 @@ use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_contracts_lower_mac::{EdcaParameterSet, FrameRoom, FrontLength};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    BSS_COMMANDS, BssTickets, ClientEndWord, ClientReading, ClientWord, Done, EmptyRooms,
-    FrameTicket, LastHeard, Starts,
+    BSS_COMMANDS, BssKeys, BssTickets, ClientEndWord, ClientReading, ClientWord, Done, EmptyRooms,
+    FrameTicket, LastHeard, NotStarted, Starts,
 };
 use oer_protocols_ieee80211_core_security_rsn::{
     OwnedEapolFrame, Pmk, Ptk, PtkContext,
@@ -48,7 +48,6 @@ use oer_protocols_ieee80211_wire::{
     ht::HtLocalCapabilities,
 };
 
-mod beacons;
 mod golden;
 mod life;
 mod table;
@@ -139,6 +138,7 @@ fn permits(octets: usize) -> AccessPointPermits<Types, ModelCaps, CLIENTS> {
         tickets: BssTickets::of([(); BSS_COMMANDS]),
         blocks: core::array::from_fn(|_| Block(vec![0xa5; octets])),
         bss: leaked(),
+        key: leaked(),
         clients: core::array::from_fn(|_| ClientPermits {
             word: (),
             query: (),
@@ -155,6 +155,7 @@ const POLICY: ApPolicyValues = ApPolicyValues {
     handshake_repeats: Index::constant::<3>(),
     inactivity: Duration::from_secs(300),
     frame: Duration::from_millis(500),
+    answer: Duration::from_millis(4),
     sae: SaePolicy {
         open: 2,
         kept: Duration::from_secs(15),
@@ -239,14 +240,14 @@ struct Bench<'p> {
     /// Until when the last question goes.
     until: Option<Instant>,
     /// The start that is on its way.
-    starting: Option<BssFacts<ModelCaps>>,
+    starting: Option<(BssFacts<ModelCaps>, BssKeys)>,
     curve: CurveEngine,
     /// What the last association made known.
     made: Option<ClientFacts>,
     /// The link that was made last.
     link: Option<PeerLink>,
     /// What the members ask of every transmitter, as the engine was told last.
-    protection: Option<BssProtection>,
+    protection: Option<ApBssProtection>,
 }
 
 /// A frame that is on its way.
@@ -375,22 +376,31 @@ impl<'p> Bench<'p> {
     fn start(&mut self) {
         self.ap.start(&mut self.random).unwrap();
         assert_eq!(self.steps(), "bss starts");
-        assert_eq!(self.started(Starts::Started), "started");
+        assert_eq!(self.started(Ok(())), "started");
     }
 
     /// The start came to `starts`.
-    fn started(&mut self, starts: Starts) -> String {
-        self.starting.take().expect("a start is on its way");
+    fn started(&mut self, starts: Result<(), NotStarted>) -> String {
+        let (_, keys) = self.starting.take().expect("a start is on its way");
+        let key = match keys {
+            BssKeys::Open => None,
+            BssKeys::Ccmp128 { key, .. } => Some(key.vacate().1),
+        };
+        let starts = match starts {
+            Ok(()) => Starts::Started,
+            Err(why) => Starts::Refused(why, leaked()),
+        };
         let ticket = BssTickets::of([(); BSS_COMMANDS]).start;
         self.ap
-            .bss_ended(BssEnd::Started(ticket, starts, leaked()), at(self.now));
+            .bss_ended(BssEnd::Started(ticket, starts, key), at(self.now));
         self.steps()
     }
 
     /// The interface is empty.
     fn stopped(&mut self) -> String {
         let ticket = BssTickets::of([(); BSS_COMMANDS]).stop;
-        self.ap.bss_ended(BssEnd::Stopped(ticket), at(self.now));
+        self.ap
+            .bss_ended(BssEnd::Stopped(ticket, Some(leaked())), at(self.now));
         self.steps()
     }
 
@@ -485,8 +495,8 @@ impl<'p> Bench<'p> {
                 });
                 Some(word)
             }
-            BssCommand::Start(_, room) => {
-                self.starting = Some(room.vacate().0);
+            BssCommand::Start(_, room, keys) => {
+                self.starting = Some((room.vacate().0, keys));
                 Some("bss starts".to_string())
             }
             BssCommand::Protection(ticket, protection) => {
@@ -686,7 +696,6 @@ fn words(tag: TxTag<CLIENTS>, to: FrameTo<CLIENTS>, order: &FrameOrder, bytes: &
         TxTag::Client(client) => format!("{}: ", client.get()),
         TxTag::Reply => "reply: ".to_string(),
         TxTag::Sae => "sae: ".to_string(),
-        TxTag::Beacon | TxTag::ProbeResponse => String::new(),
     };
     if let FrameTo::Client(client) = to {
         assert_eq!(tag, TxTag::Client(client.index()));
@@ -717,8 +726,6 @@ fn words(tag: TxTag<CLIENTS>, to: FrameTo<CLIENTS>, order: &FrameOrder, bytes: &
             if word(26) == 1 { "commit" } else { "confirm" },
             word(28)
         ),
-        0x80 => "beacon".to_string(),
-        0x50 => "probe response".to_string(),
         0xb0 => format!("authentication {}", word(28)),
         0x10 => format!("association {}", word(26)),
         0x30 => format!("reassociation {}", word(26)),

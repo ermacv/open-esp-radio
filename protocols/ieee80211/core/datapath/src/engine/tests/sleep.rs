@@ -151,7 +151,7 @@ fn a_client_that_falls_asleep_between_two_sections_is_sent_nothing() {
             ends(engine, &mut around, BEST_EFFORT, Air::Ack);
         }
         assert_eq!(went(&around), [1, 4, 11, 12]);
-        let buffered = engine.buffered(&around.port, Peer::new(0).unwrap());
+        let buffered = buffered(engine, &around.port, Peer::new(0).unwrap());
         assert_eq!(buffered, BufferedTraffic::Buffered);
     });
 }
@@ -477,7 +477,7 @@ fn a_delivery_from_before_the_sleep_answers_the_poll() {
         ends(engine, &mut around, VOICE, Air::Ack);
         let _ = engine.round(&mut around.turn());
         assert_eq!(went(&around), [1, 11], "nobody listens for it");
-        let buffered = engine.buffered(&around.port, Peer::new(0).unwrap());
+        let buffered = buffered(engine, &around.port, Peer::new(0).unwrap());
         assert_eq!(buffered, BufferedTraffic::Buffered);
         polls(engine, &mut around);
         assert_eq!(went(&around), [1, 11, 2]);

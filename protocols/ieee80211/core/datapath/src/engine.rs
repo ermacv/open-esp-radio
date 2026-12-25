@@ -86,7 +86,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     GateIs, GateNow, GroupPlace, GroupSlot, HardwareIs, Ieee80211Capabilities, InterfaceLayout,
     InterfaceProtection, InterfaceRights, InterfaceRole, KeyStays, KeyWritten, NoBuffer, NotLaid,
     PLACES, PortRate, RadioLayout, Received, RetryPlan, RingUnits, RuleNow, RuleOff, RulePlace,
-    RuleSet, RxMetadata, Station as StationRole, Stopped, TransmitGate, UnitHandle, VifRole,
+    RuleSet, RxMetadata, Station as StationRole, Stopped, TransmitGate, TxContender, UnitHandle,
+    VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     BankShare, RX_BLOCK_ACK_WINDOW, RxBlockAckRoom, RxBlockAckStorage, RxBlockAckTypes,
@@ -95,7 +96,6 @@ use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RxDuplicateFilter;
 pub use oer_protocols_ieee80211_core_upper_mac::fragmentation::FragmentContext;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::Fragments;
-use oer_protocols_ieee80211_wire::beacon::GroupTraffic;
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
@@ -110,7 +110,7 @@ use crate::events::{DataEvent, DataLoss};
 use crate::names;
 pub use crate::names::{Client, Member, PeerOf, Whose};
 use crate::network::Said;
-use crate::own::{Commanding, Fate, OWN_BLOCKS};
+use crate::own::{Commanding, Fate, own_blocks};
 pub use crate::plane::NewLink;
 use crate::plane::{
     AggregateRates, BssData, DataPlane, Form, Linked, NotRenumbered, PlanRates, PpduPlan,
@@ -796,6 +796,8 @@ pub type EngineOfBoth<
 /// Which of the frames that the engine or a controller wrote go in a pass.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OwnTurn {
+    /// A beacon.
+    Beacon,
     /// Those that did not miss since data of their category had its turn.
     First,
     /// The others too: the data of their category had it.
@@ -904,7 +906,7 @@ impl<
             WINDOW,
             P::Caps::CAPS.rx_block_ack_max_window,
             P::Caps::CAPS.ampdu.max_subframes,
-            (LENT, OWN_BLOCKS),
+            (LENT, own_blocks::<StationRole>()),
             FRAMES,
         ) {
             panic!("{}", refusal);
@@ -954,7 +956,7 @@ impl<
             WINDOW,
             P::Caps::CAPS.rx_block_ack_max_window,
             P::Caps::CAPS.ampdu.max_subframes,
-            (LENT, OWN_BLOCKS),
+            (LENT, own_blocks::<AccessPointRole>()),
             FRAMES,
         ) {
             panic!("{}", refusal);
@@ -1247,29 +1249,6 @@ where
         (self.parts.goes(group) == Goes::First).then(|| QueueId::new(group, GROUP_TID))
     }
 
-    /// Whether a frame waits for `peer` that is kept for it while it sleeps: data at the network,
-    /// in a buffer being written, or in the port, not on the air; or a reply of a receive agreement
-    /// or our SA Query Request (IEEE Std 802.11-2024, 11.2.2). It is what an access point's beacon
-    /// says of a client that sleeps, read from the bits, the lists and the debts and kept beside
-    /// none.
-    fn buffered(&self, port: &P, peer: Peer<PEERS>) -> BufferedTraffic {
-        let Self { queues, parts, .. } = self;
-        either(parts.reply_waits(peer), more_than(queues, port, peer, 0))
-    }
-
-    /// What of the group's frames has not gone, for a beacon that is laid, its `window` being so.
-    fn group_traffic(&self, port: &P, window: WindowIs) -> GroupTraffic {
-        let group = names::group();
-        if window == WindowIs::Open {
-            return GroupTraffic::Going;
-        }
-        let waits = more_than(&self.queues, port, group, 0) == BufferedTraffic::Buffered;
-        match self.parts.goes(group) {
-            Goes::Ahead if waits => GroupTraffic::Waits,
-            _ => GroupTraffic::Nothing,
-        }
-    }
-
     /// The queue that answers `peer`'s poll: of the highest access category that has
     /// anything, and there one whose frame is laid or being written (IEEE Std 802.11-2020,
     /// 11.2.3.6, g)). `None` when nothing waits for it.
@@ -1505,6 +1484,8 @@ where
     ) -> Rest {
         let mut budget = self.budget;
         let rest = loop {
+            let frames = const { N::GROUP_FRAMES as u16 + 1 };
+            self.parts.beat(turn.port, &self.queues, frames, turn.now);
             let granted = loop {
                 self.answers(turn);
                 self.raises(turn);
@@ -1663,8 +1644,13 @@ where
         // category's data once it missed: whoever does not answer it takes every other turn of the
         // air at most.
         let more = |port: &P, peer: Peer<PEERS>| more_than(queues, port, peer, 0);
+        // A beacon goes before everybody, the station of the same radio too, for the two may have
+        // one hardware queue.
+        let beacon = parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::Beacon, &more);
+        parts.rest_behind(&mut going, turn.now);
         let own = parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::First, &more);
-        let free = WmmAccessCategory::ALL.map(|category| turn.port.air(category));
+        let air = |port: &P, category| port.air(TxContender::Category(category));
+        let free = WmmAccessCategory::ALL.map(|category| air(turn.port, category));
         let data = publish_chosen(
             turn.port,
             |queue| going.has(queue),
@@ -1684,12 +1670,12 @@ where
             },
         );
         for (category, before) in WmmAccessCategory::ALL.into_iter().zip(free) {
-            if before == HardwareIs::Free && turn.port.air(category) != HardwareIs::Free {
+            if before == HardwareIs::Free && air(turn.port, category) != HardwareIs::Free {
                 parts.data_went(category);
             }
         }
         let missed = parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::Missed, &more);
-        own.and(data).and(missed)
+        beacon.and(own).and(data).and(missed)
     }
 
     /// Settle every chain the port ended.
@@ -2650,6 +2636,7 @@ where
         }
         places.agreements.rest(stopped);
         places.rule.rest(stopped);
+        I::rests(&mut places.clock, stopped);
         places.rest_lines();
         places.plane.rest();
         places.data = Data::Rested;
@@ -3096,12 +3083,14 @@ fn without_groups<'id, const CLIENTS: usize, const GROUPS: usize, const AGREEMEN
         groups,
         agreements,
         receive,
+        tsf,
     } = rights;
     let interface = InterfaceRights {
         pairwise,
         groups: [],
         agreements,
         receive,
+        tsf,
     };
     (interface, groups)
 }
@@ -3161,7 +3150,10 @@ impl<
             WINDOW,
             P::Caps::CAPS.rx_block_ack_max_window,
             P::Caps::CAPS.ampdu.max_subframes,
-            (LENT, 2 * OWN_BLOCKS),
+            (
+                LENT,
+                own_blocks::<StationRole>().wrapping_add(own_blocks::<AccessPointRole>()),
+            ),
             FRAMES,
         ) {
             panic!("{}", refusal);
@@ -3414,32 +3406,6 @@ where
         let Self(engine, _) = self;
         engine.0.unlink_group(turn);
         engine.0.goes_on(turn)
-    }
-
-    /// A DTIM beacon that announced the group's frames went. All that waited goes now, before
-    /// any frame of a client of the access point (IEEE Std 802.11-2020, 11.2.3.4 and 11.2.3.6,
-    /// f)): at most as many frames as the network's store holds ([`Sends::GROUP_FRAMES`]) and the
-    /// one ahead. The count is the whole store's and not of what waited, which nobody tells, so
-    /// a frame that comes while others go may go with them. No stream of frames to the group
-    /// keeps the clients waiting for longer.
-    ///
-    /// What the hardware was given before the beacon, a chain a category at most, goes as it
-    /// goes. A frame to the group among it that says that no more follows is the window's last.
-    pub(crate) fn after_beacon<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
-        let Self(engine, _) = self;
-        let frames = const { N::GROUP_FRAMES as u16 + 1 };
-        let queue = QueueId::new(names::group(), GROUP_TID);
-        engine.part_mut().open(queue, turn.port, frames, turn.now);
-        engine.0.intake(turn)
     }
 
     /// The place of the group's key.
@@ -3832,6 +3798,7 @@ impl<
 }
 
 mod access_point;
+mod beacons;
 mod given;
 mod group;
 mod keys;
@@ -3845,12 +3812,14 @@ pub use crate::own::GIVEN_FRAMES;
 use access_point::AccessPointLane;
 pub use access_point::{
     AccessPointCommanded, AccessPointTickets, BSS_COMMANDS, BssCommand, BssEnd, BssEndWord,
-    BssFacts, BssKeys, BssRoom, BssTickets, BssWord, ClientCommand, ClientEnd, ClientEndWord,
-    ClientReading, ClientRoom, ClientWord, EmptyBssRoom, EmptyClientRoom, FrameTicket, FrameTo,
-    QueryCommand, QueryEnd, QueryWord, Starts, bss_kind,
+    BssFacts, BssKeyRoom, BssKeys, BssRoom, BssTickets, BssWord, ClientCommand, ClientEnd,
+    ClientEndWord, ClientReading, ClientRoom, ClientWord, EmptyBssKeyRoom, EmptyBssRoom,
+    EmptyClientRoom, FrameTicket, FrameTo, NotStarted, QueryCommand, QueryEnd, QueryWord, Starts,
+    bss_kind,
 };
+pub use beacons::BssSays;
 pub use group::{EmptyGroupTxKey, GroupPeer, GroupTxKeyPlace, InstalledGroupTxKey, NewGroupLink};
-use group::{GROUP_ADDRESS, GROUP_TID, Sleeper, WindowIs};
+use group::{GROUP_ADDRESS, GROUP_TID, Sleeper};
 use keys::{Asked, KeyIs, Keyed};
 pub use keys::{EmptyKeyRoom, KeyRoom, NewKey};
 use part::{AccessPointParts, Both, Data, Has, Interface, StationParts, disown};

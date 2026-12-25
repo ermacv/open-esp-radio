@@ -21,14 +21,56 @@ use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 
-use crate::{AggregateOutcome, ChainLength, GroupAt, InterfaceRole, PairwiseAt, SingleOutcome};
+use crate::{
+    AggregateOutcome, ByCategory, ChainLength, GroupAt, InterfaceRole, PairwiseAt, SingleOutcome,
+};
 
 /// A logical queue of the engine: the frames of one lie in one list, in the
 /// order they were laid, and wait for no other queue's.
 pub trait TxQueue: Copy + Eq {
-    /// The access category its frames contend in, which names its hardware
-    /// queue.
-    fn category(self) -> WmmAccessCategory;
+    /// Whose contention its frames are sent by, which names its hardware queue.
+    fn contender(self) -> TxContender;
+}
+
+/// Who contends for the air: each has one chain out at most.
+///
+/// Two of them may lie on one hardware queue of a port. Then a chain of either is a chain out of
+/// both, and an engine that has a beacon to send offers it before every other frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TxContender {
+    /// An access category, by its EDCA parameters.
+    Category(WmmAccessCategory),
+    /// An access point's beacon, which goes a PIFS after the medium falls idle: the standard lets
+    /// that be done for it, and neither for a Probe Response nor for data to the group (IEEE Std
+    /// 802.11-2024, 10.3.2.3.4). Nothing else is sent by it.
+    Beacon,
+}
+
+/// A `V` for each contender, by name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ByContender<V> {
+    /// The access categories'.
+    pub categories: ByCategory<V>,
+    /// The beacon's.
+    pub beacon: V,
+}
+
+impl<V> ByContender<V> {
+    /// The value of `contender`.
+    pub const fn at(&self, contender: TxContender) -> &V {
+        match contender {
+            TxContender::Category(category) => self.categories.at(category),
+            TxContender::Beacon => &self.beacon,
+        }
+    }
+
+    /// The same, lent.
+    pub const fn at_mut(&mut self, contender: TxContender) -> &mut V {
+        match contender {
+            TxContender::Category(category) => self.categories.at_mut(category),
+            TxContender::Beacon => &mut self.beacon,
+        }
+    }
 }
 
 /// A logical queue as one of `QUEUES`: what a port keeps its lists by.
@@ -39,8 +81,8 @@ pub trait TxQueuePlace<const QUEUES: usize>: TxQueue {
 
 /// An engine with one queue an access category.
 impl TxQueue for WmmAccessCategory {
-    fn category(self) -> WmmAccessCategory {
-        self
+    fn contender(self) -> TxContender {
+        TxContender::Category(self)
     }
 }
 
@@ -436,9 +478,9 @@ pub trait TxPort<Q: TxQueue, R: Copy, S: Copy, A: Copy, const BYTES: usize, cons
     /// changing nothing.
     fn queue(&self, queue: Q) -> QueueNow<FRAMES>;
 
-    /// The air of `category`'s hardware queue, whichever queue of the
-    /// category its chain is of, changing nothing.
-    fn air(&self, category: WmmAccessCategory) -> HardwareIs;
+    /// The air of `contender`'s hardware queue, whichever queue its chain is of, another
+    /// contender's on the same hardware queue too, changing nothing.
+    fn air(&self, contender: TxContender) -> HardwareIs;
 
     /// Withdraw the oldest frame of `queue` that waits: its record. `None`:
     /// none waits. What the hardware reads is not touched, the frames of a

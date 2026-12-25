@@ -23,7 +23,6 @@
 use super::*;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use std::string::String;
-use std::time::Instant as Clock;
 
 /// The most steps of a path.
 const DEPTH: usize = 24;
@@ -1448,14 +1447,12 @@ fn run<const P: usize, const W: usize>(
     ceiling: usize,
     must: &[Fact],
 ) {
-    let start = Clock::now();
     let found = search::<P, W>(bounds, agreement, ceiling);
     std::println!(
-        "receive search, {P} places, window {W}, {bounds:?} {agreement:?}: {} states, {} ways, depth {}, {:?}",
+        "receive search, {P} places, window {W}, {bounds:?} {agreement:?}: {} states, {} ways, depth {}",
         found.nodes,
         found.ways,
         found.depth,
-        start.elapsed()
     );
     for (problem, path) in &found.problems {
         std::println!("PROBLEM {problem}\n    by {path}");

@@ -166,7 +166,7 @@ impl World<'_, '_> {
     }
 
     fn on_air(&self, of: WmmAccessCategory) -> Option<u32> {
-        if self.around.port.air(of) == HardwareIs::Free {
+        if self.around.port.air(TxContender::Category(of)) == HardwareIs::Free {
             return None;
         }
         let published = self.around.port.published().iter().rev();

@@ -233,6 +233,11 @@ pub trait InterfaceRole: crate::life::sealed::Sealed + 'static {
     type Receive<K>;
     /// The rule `rule` as the sum of both roles', which a port reads.
     fn receives<K>(rule: &Self::Receive<K>) -> Receives<K>;
+    /// The right to the interface's own TSF, stopped; none of a station's, which follows its access
+    /// point's.
+    type Tsf<'id>: core::fmt::Debug;
+    /// Build it, for the installation's mint alone.
+    fn tsf<'id>(seal: crate::life::MintSeal) -> Self::Tsf<'id>;
 }
 
 /// An interface's receive rule, of either role ([`InterfaceRole::receives`]).
@@ -260,6 +265,8 @@ impl InterfaceRole for Station {
     fn receives<K>(rule: &StationReceive<K>) -> Receives<K> {
         Receives::Station(*rule)
     }
+    type Tsf<'id> = ();
+    fn tsf<'id>(_seal: crate::life::MintSeal) -> Self::Tsf<'id> {}
 }
 
 impl InterfaceRole for AccessPoint {
@@ -267,6 +274,13 @@ impl InterfaceRole for AccessPoint {
     type Receive<K> = crate::AccessPointReceive<K>;
     fn receives<K>(rule: &crate::AccessPointReceive<K>) -> Receives<K> {
         Receives::AccessPoint(*rule)
+    }
+    type Tsf<'id> = crate::TsfStopped<'id>;
+    fn tsf<'id>(seal: crate::life::MintSeal) -> crate::TsfStopped<'id> {
+        let crate::life::MintSeal(()) = seal;
+        crate::TsfStopped {
+            brand: core::marker::PhantomData,
+        }
     }
 }
 

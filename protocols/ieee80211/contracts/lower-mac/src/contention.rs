@@ -107,6 +107,12 @@ impl<K> Backoff<K> {
         }
     }
 
+    /// None: the frame goes as soon as its AIFS has passed.
+    const NONE: Self = Self {
+        slots: U16::<15>::field_u32::<0>(0),
+        brand: PhantomData,
+    };
+
     /// The count in slots.
     pub const fn get(self) -> u16 {
         self.slots.get()
@@ -136,6 +142,15 @@ pub struct Contention<K> {
     pub aifsn: U8<4>,
     /// The backoff drawn for this start.
     pub backoff: Backoff<K>,
+}
+
+impl<K> Contention<K> {
+    /// A beacon's ([`TxContender::Beacon`](crate::TxContender::Beacon)): one slot after SIFS, which
+    /// is a PIFS, and no backoff.
+    pub const BEACON: Self = Self {
+        aifsn: U8::<4>::constant::<1>(),
+        backoff: Backoff::NONE,
+    };
 }
 
 impl<K> Clone for Contention<K> {
@@ -243,6 +258,23 @@ impl RemainingLifetime {
     pub const fn time_units(self) -> U16<9> {
         self.time_units
     }
+
+    /// The time that covers `left`, of a frame whose time is its own and no category's: at least one
+    /// TU, and at most [`Self::MAX_TIME_UNITS`], for no port has a word for more. One that is cut
+    /// earlier for it comes back to the engine.
+    pub fn covering(left: oer_portable_time_values::Duration) -> Self {
+        let units = match left.covering(Self::TIME_UNIT) {
+            0 => 1,
+            whole @ 1..Self::MOST => whole,
+            Self::MOST.. => Self::MOST,
+        };
+        Self {
+            time_units: U16::<9>::field_u64::<0>(units),
+        }
+    }
+
+    /// [`Self::MAX_TIME_UNITS`], as the microseconds are counted.
+    const MOST: u64 = Self::MAX_TIME_UNITS as u64;
 
     /// The later of `self` and `other`.
     pub const fn max(self, other: Self) -> Self {

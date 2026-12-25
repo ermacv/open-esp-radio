@@ -22,6 +22,7 @@ oer-portable-memory-placement = { path = "../../../../../../portable/memory/plac
 oer-portable-memory-hand-over = { path = "../../../../../../portable/memory/hand-over" }
 oer-soc-espressif-family-radio-ieee80211-receive-keeper = { workspace = true }
 oer-portable-time-values = { path = "../../../../../../portable/time/values" }
+oer-portable-time-contracts-clock = { path = "../../../../../../portable/time/contracts/clock" }
 oer-portable-time-contracts-settle = { path = "../../../../../../portable/time/contracts/settle" }
 oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../../family/radio/ieee80211/transmit-book" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../../../protocols/ieee80211/contracts/lower-mac" }
@@ -37,6 +38,7 @@ oer-protocols-ieee80211-core-datapath = { path = "../../../../../../protocols/ie
 oer-protocols-ieee80211-testing-conformance = { path = "../../../../../../protocols/ieee80211/testing/conformance" }
 oer-protocols-ieee80211-testing-model = { path = "../../../../../../protocols/ieee80211/testing/model" }
 oer-protocols-radio-contracts-installation = { path = "../../../../../../protocols/radio/contracts/installation" }
+oer-portable-time-model = { path = "../../../../../../portable/time/model" }
 oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
 oer-soc-espressif-family-interrupt-table = { path = "../../../../family/interrupt-table", features = ["test-support"] }
 oer-portable-machine-riscv = { path = "../../../../../../portable/machine/riscv", features = ["test-support"] }

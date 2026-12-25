@@ -40,7 +40,6 @@ fn mpdu(class: FrameClass, sealed: FrameProtection, tag: u8) -> Vec<u8> {
     let (control, header) = match class {
         FrameClass::Probe => (0x40, 24),
         FrameClass::Management => (0xc0, 24),
-        FrameClass::Beacon(_) => (0x80, 24),
         FrameClass::Eapol(_, PeerQos::Qos) => (0x88, 26),
         FrameClass::Eapol(_, PeerQos::NonQos) => (0x08, 24),
     };
@@ -440,7 +439,7 @@ fn a_frame_passes_what_rests_with_a_held_link() {
                 let _ = engine.received(&mut around.turn());
             }
             let _ = engine.round(&mut around.turn());
-            let voice = TxList::Own(VifRole::Station, VOICE);
+            let voice = TxList::Own(VifRole::Station, TxContender::Category(VOICE));
             assert_eq!(around.port.queue(voice).laid.get(), 1);
             linked(&mut *engine, |peer| {
                 let _ = peer.hold(&mut around.turn());

@@ -8,15 +8,19 @@ use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::FrameRoom;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    AccessPointTickets, BssCommand, BssFacts, BssTickets, Client, ClientCommand, ClientEnd,
-    ClientEndWord, ClientWord, EmptyBssRoom, EmptyClientRoom, EmptyKeyRoom, EmptyRooms, FrameKeys,
-    FrameOrder, FrameTicket, FrameTo, GIVEN_FRAMES, GivenFrame, Keys, NewKey, Permit, QueryCommand,
-    QueryWord, Then, TicketOf, bss_kind,
+    AccessPointTickets, BssCommand, BssFacts, BssKeys, BssTickets, Client, ClientCommand,
+    ClientEnd, ClientEndWord, ClientWord, EmptyBssKeyRoom, EmptyBssRoom, EmptyClientRoom,
+    EmptyKeyRoom, EmptyRooms, FrameKeys, FrameOrder, FrameTicket, FrameTo, GIVEN_FRAMES,
+    GivenFrame, Keys, NewKey, NotStarted, Permit, QueryCommand, QueryWord, Starts, Then, TicketOf,
+    bss_kind,
 };
 use oer_protocols_ieee80211_core_datapath::plane::PeerLink;
-use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
+use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
+use oer_protocols_ieee80211_wire::protection::ApBssProtection;
+use oer_protocols_ieee80211_wire::security::Spp;
 
 use super::AP_FRAME_CAPACITY;
+use super::run::NetworkKey;
 use crate::client::{Lies, Ready, Told};
 
 /// What an access point shares with its engine.
@@ -51,14 +55,14 @@ pub struct AccessPointPermits<T: AccessPointTypes, K: 'static, const CLIENTS: us
     /// The blocks that the port lent, one a frame.
     pub blocks: [T::Block; GIVEN_FRAMES],
     pub bss: EmptyBssRoom<K>,
+    /// The place in which the key of its group crosses.
+    pub key: EmptyBssKeyRoom,
     pub clients: [ClientPermits<T>; CLIENTS],
 }
 
 /// Which frame is on its way.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TxTag<const CLIENTS: usize> {
-    Beacon,
-    ProbeResponse,
     /// A frame to an address without a client's place.
     Reply,
     /// A frame of an SAE exchange.
@@ -107,7 +111,10 @@ impl<T: AccessPointTypes> OfClient<T> {
 /// What the commands wait on, a place a ticket.
 pub(super) struct Permits<T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
     frames: [Permit<Block<T>, TxTag<CLIENTS>>; GIVEN_FRAMES],
-    start: Permit<(Ticket<bss_kind::Start, T>, EmptyBssRoom<K>), ()>,
+    start: Permit<Ticket<bss_kind::Start, T>, ()>,
+    /// The engine has it from the start until the stop.
+    facts: Permit<EmptyBssRoom<K>, ()>,
+    bss_key: Permit<EmptyBssKeyRoom, ()>,
     protection: Permit<Ticket<bss_kind::Protection, T>, ()>,
     stop: Permit<Ticket<bss_kind::Stop, T>, ()>,
     clients: [OfClient<T>; CLIENTS],
@@ -161,13 +168,16 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
             tickets,
             blocks,
             bss,
+            key,
             clients,
         } = permits;
         let [first, second, third, fourth] = blocks;
         let [one, two, three, four] = tickets.frames;
         Self::Holds(Permits {
             frames: [(one, first), (two, second), (three, third), (four, fourth)].map(Permit::Home),
-            start: Permit::Home((tickets.start, bss)),
+            start: Permit::Home(tickets.start),
+            facts: Permit::Home(bss),
+            bss_key: Permit::Home(key),
             protection: Permit::Home(tickets.protection),
             stop: Permit::Home(tickets.stop),
             clients: clients.map(|client| OfClient {
@@ -231,6 +241,8 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
     pub(super) fn may_start(&self) -> bool {
         self.permits().is_some_and(|has| {
             has.start.is_home()
+                && has.facts.is_home()
+                && has.bss_key.is_home()
                 && has.stop.is_home()
                 && has.protection.is_home()
                 && has.clients.iter().all(|client| client.word.is_home())
@@ -290,14 +302,33 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
         }
     }
 
-    /// Start the BSS of `facts`.
-    pub(super) fn start(&mut self, facts: BssFacts<K>) -> Option<Command<T, K, CLIENTS>> {
-        let (ticket, room) = self.permits_mut()?.start.take(())?;
-        Some(BssCommand::Start(ticket, Occupied::fill(room, facts)))
+    /// Start the BSS of `facts`, with the `key` of its group.
+    pub(super) fn start(
+        &mut self,
+        facts: BssFacts<K>,
+        key: Option<NetworkKey>,
+    ) -> Option<Command<T, K, CLIENTS>> {
+        let has = self.permits_mut()?;
+        let keys = match key {
+            None => BssKeys::Open,
+            Some(NetworkKey { key_id, key }) => BssKeys::Ccmp128 {
+                // The RSN elements announce no such handling.
+                spp: Spp::NotNegotiated,
+                key_id,
+                key: Occupied::fill(has.bss_key.take(())?, key),
+                step: CcmpPacketNumberStep::ONE,
+            },
+        };
+        let room = has.facts.take(())?;
+        let ticket = has.start.take(())?;
+        Some(BssCommand::Start(ticket, Occupied::fill(room, facts), keys))
     }
 
     /// Tell what its members ask of every transmitter.
-    pub(super) fn protect(&mut self, protection: BssProtection) -> Option<Command<T, K, CLIENTS>> {
+    pub(super) fn protect(
+        &mut self,
+        protection: ApBssProtection,
+    ) -> Option<Command<T, K, CLIENTS>> {
         let ticket = self.permits_mut()?.protection.take(())?;
         Some(BssCommand::Protection(ticket, protection))
     }
@@ -390,13 +421,25 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
         Some(tag)
     }
 
-    /// The start ended.
+    /// The start ended: what it came to.
     pub(super) fn started(
         &mut self,
         ticket: Ticket<bss_kind::Start, T>,
-        room: EmptyBssRoom<K>,
-    ) -> Option<()> {
-        self.permits_mut()?.start.back((ticket, room))
+        starts: Starts<K>,
+        key: Option<EmptyBssKeyRoom>,
+    ) -> Option<Result<(), NotStarted>> {
+        let has = self.permits_mut()?;
+        if let Some(room) = key {
+            let _: Option<()> = has.bss_key.back(room);
+        }
+        let starts = match starts {
+            Starts::Started => Ok(()),
+            Starts::Refused(why, room) => {
+                let _: Option<()> = has.facts.back(room);
+                Err(why)
+            }
+        };
+        has.start.back(ticket).map(|()| starts)
     }
 
     /// The word of the members' protection ended.
@@ -404,9 +447,17 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
         self.permits_mut()?.protection.back(ticket)
     }
 
-    /// The stop ended.
-    pub(super) fn stopped(&mut self, ticket: Ticket<bss_kind::Stop, T>) -> Option<()> {
-        self.permits_mut()?.stop.back(ticket)
+    /// The stop ended, and brought the place of the BSS's facts.
+    pub(super) fn stopped(
+        &mut self,
+        ticket: Ticket<bss_kind::Stop, T>,
+        room: Option<EmptyBssRoom<K>>,
+    ) -> Option<()> {
+        let has = self.permits_mut()?;
+        if let Some(room) = room {
+            let _: Option<()> = has.facts.back(room);
+        }
+        has.stop.back(ticket)
     }
 
     /// A client's word ended: whose it was, and what it came to.
@@ -460,7 +511,9 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
                     Permit::Home((three, third)),
                     Permit::Home((four, fourth)),
                 ],
-            start: Permit::Home((start, bss)),
+            start: Permit::Home(start),
+            facts: Permit::Home(bss),
+            bss_key: Permit::Home(key),
             protection: Permit::Home(protection),
             stop: Permit::Home(stop),
             clients,
@@ -480,6 +533,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
             },
             blocks: [first, second, third, fourth],
             bss,
+            key,
             clients: clients.into_array().ok()?,
         })
     }

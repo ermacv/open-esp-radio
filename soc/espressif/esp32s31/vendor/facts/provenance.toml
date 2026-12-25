@@ -2874,6 +2874,12 @@ code = "f1de7dc990b6bc0406e17e9bec2b5ec8562997ffe791b5cba9909c4da9b11aff"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_output.o"
+symbol = "ieee80211_beacon_alloc"
+code = "305363ac273f97162ba99156b10114c9ac6c72bec8d5d6608257b8ee71020577"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_output.o"
 symbol = "ieee80211_encap_esfbuf"
 code = "39224ff48b5ebd2f9e6f9660da81700a403c99c5909ef97435668d99c526ccac"
 

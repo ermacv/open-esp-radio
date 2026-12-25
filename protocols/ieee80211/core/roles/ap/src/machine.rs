@@ -47,9 +47,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     SupportedEdca, SupportedFilter,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    BssCommand, BssEnd, BssFacts, BssKeys, Client as DataClient, ClientCommand, ClientEnd,
-    FrameClass, FrameEnd, FrameOrder, FrameTo, NewKey, QueryCommand, QueryEnd, QueryWord, SaysHow,
-    Then, Unsent,
+    BssCommand, BssEnd, BssFacts, BssSays, Client as DataClient, ClientCommand, ClientEnd,
+    FrameClass, FrameEnd, FrameOrder, FrameTo, NewKey, NotStarted, QueryCommand, QueryEnd,
+    QueryWord, SaysHow, Then, Unsent,
 };
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, HtLimits, PeerLink};
 use oer_protocols_ieee80211_core_security_rsn::{
@@ -62,7 +62,7 @@ use oer_protocols_ieee80211_core_security_rsn::{
     },
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
-use oer_protocols_ieee80211_core_upper_mac::management::{broadcast, unicast};
+use oer_protocols_ieee80211_core_upper_mac::management::unicast;
 use oer_protocols_ieee80211_core_upper_mac::protection::{BasicRates, BssProtection};
 use oer_protocols_ieee80211_core_upper_mac::rate_selection::management_rate;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
@@ -70,14 +70,13 @@ use oer_protocols_ieee80211_wire::ap::{
     AP_ASSOCIATION_RESPONSE_LEN, ApAssociationAnswer, ApAssociationAsked, ApAssociationRefusal,
     ApAssociationResponse, ApAssociationSecurityObservation, ApDataFrame, ApManagementRequest,
     ApManagementSubtype, ApPeerDisconnectKind, ApProtectedManagementFrame,
-    parse_ap_management_request, probe,
+    parse_ap_management_request,
     profile::{Advertisement, ApChannel},
     write_ap_peer_disconnect, write_open_authentication_response, write_sae_authentication,
 };
-use oer_protocols_ieee80211_wire::beacon::{AP_BEACON_CAPACITY, ApBss, DtimPeriod};
+use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpPacketNumber};
 use oer_protocols_ieee80211_wire::channel::ChannelWidth;
-use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitch;
 use oer_protocols_ieee80211_wire::data::{
     DataHeaderTemplate, DataInterfaceRole, IEEE80211_LEGACY_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN,
     PeerQos, decapsulate_data_frames,
@@ -100,9 +99,8 @@ use oer_protocols_ieee80211_wire::security::{
 use oer_protocols_ieee80211_wire::sequence::{SequenceControl, SequenceNumber};
 use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::status::{ReasonCode, StatusCode};
-use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TsfInstant};
+use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
-use crate::beacon::{ChannelMove, CountedBeacon};
 use crate::client::protection::{NoUse, OwedSaQuery, Passage, SendSaQuery};
 use crate::client::{
     Answer, Authenticated, Authorized, Client, EapolRefused, Owes, Pairwise, Peer, Place, Proof,
@@ -112,7 +110,6 @@ pub use crate::client::{ApLeaveCause, ClientFacts, ClientFormat};
 use crate::policy::ApPolicy;
 use crate::profile::{ApClientLimit, ApProfile, ApProfileError, ApSecurity};
 use crate::security_policy::ApSecurityPolicy;
-use crate::tbtt::{TsfLink, next_tbtt};
 
 mod admission;
 mod courier;
@@ -121,14 +118,14 @@ mod run;
 use admission::{Admission, admit, place_for_newcomer};
 pub use courier::{AccessPointPermits, AccessPointTypes, ClientPermits};
 use courier::{BssTicket, ClientTicket, Courier, Made, NotMade, QueryTicket, TxTag};
-use run::{Cleared, GroupKeys, MayStart, Phase, Run, RunStep, Security};
+use run::{Cleared, Curve, GroupKeys, MayStart, Phase, Run, RunStep, Security};
 
 /// The longest EAPOL frame the access point sends: Message 3 with the
 /// longest key data and its wrap.
 const EAPOL_CAPACITY: usize = 256;
 
-/// The longest frame that the access point encodes, without its FCS and without the TIM's growth:
-/// the least that a block of its frames holds.
+/// The longest frame that the access point's machine encodes, without its FCS: the least that a
+/// block of its frames holds.
 pub const AP_FRAME_CAPACITY: usize = {
     /// The IEEE 802.1X header and the EAPOL-Key fields before the Key Data
     /// (IEEE Std 802.11-2020, 12.7.2, with a 16-octet MIC).
@@ -146,7 +143,7 @@ pub const AP_FRAME_CAPACITY: usize = {
         panic!("the longest Message 3 fits the access point's EAPOL frame");
     }
     let capacity = IEEE80211_LEGACY_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN + EAPOL_CAPACITY;
-    if capacity < AP_BEACON_CAPACITY || capacity < AP_ASSOCIATION_RESPONSE_LEN {
+    if capacity < AP_ASSOCIATION_RESPONSE_LEN {
         panic!("every frame the access point encodes fits its block");
     }
     capacity
@@ -213,16 +210,6 @@ struct Network<const CLIENTS: usize> {
     rate: LegacyRate,
 }
 
-/// The access point's TSF, as its beacons follow it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Tsf {
-    /// It does not run: no beacon is due.
-    Stopped,
-    /// The next beacon is due at `next`, a multiple of the beacon interval
-    /// (IEEE Std 802.11-2020, 11.1.3.2).
-    Running { link: TsfLink, next: TsfInstant },
-}
-
 /// A frame to an address that no client's place answers: one at a time, a
 /// newer one is dropped and its sender asks again.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -277,15 +264,12 @@ pub struct AccessPoint<
 > {
     config: ApConfig<K>,
     life: Life<CLIENTS>,
-    tsf: Tsf,
-    channel_move: ChannelMove,
     /// What its commands to the engine wait on, and so what is on its way.
     courier: Courier<T, K, CLIENTS>,
     /// What the engine was told last that the members ask of every transmitter.
     protection: ApBssProtection,
     places: [Place; CLIENTS],
     reply: Reply<Say>,
-    probe: Reply<()>,
     /// The SAE exchanges of a WPA3 network, none for another. They lie beside
     /// the network and not in it: an operation of the curve engine that is on
     /// its way outlives the end of its run, and its completion still comes.
@@ -303,7 +287,7 @@ pub enum ApNotice<const CLIENTS: usize> {
     Started,
     /// The start that was taken came to nothing: the engine did not begin the network, which is
     /// idle again.
-    NotStarted(ApNotStarted),
+    NotStarted(NotStarted),
     /// A client is authorized. Told again of a client that did not leave, it
     /// is that client's new association.
     Joined {
@@ -318,15 +302,6 @@ pub enum ApNotice<const CLIENTS: usize> {
     },
     /// The network is down: no client, no key and no frame of it is left.
     Stopped,
-}
-
-/// Why the engine did not begin a network.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ApNotStarted {
-    /// The radio stopped: the interface's data does not flow.
-    NoData,
-    /// The channel that the radio is on does not carry the network's rate.
-    NoRate,
 }
 
 /// One action to carry out at once.
@@ -569,47 +544,6 @@ const fn linked<const CLIENTS: usize>(
     )
 }
 
-/// The beacon that is due: the views of what its hand-out moves.
-struct BeaconDue<'a> {
-    link: TsfLink,
-    tsf: &'a mut Tsf,
-    due: TsfInstant,
-    counted: CountedBeacon<'a>,
-}
-
-impl<'a> BeaconDue<'a> {
-    /// The beacon, when one is due at `now`.
-    fn at(now: Instant, tsf: &'a mut Tsf, channel_move: &'a mut ChannelMove) -> Option<Self> {
-        match *tsf {
-            Tsf::Running { link, next: due } if link.owner(due) <= now => Some(Self {
-                link,
-                tsf,
-                due,
-                counted: channel_move.beacon()?,
-            }),
-            Tsf::Running { .. } | Tsf::Stopped => None,
-        }
-    }
-
-    /// It is handed out at `now`: until when it is of use, and the channel switch it carries.
-    fn went(self, now: Instant, interval: BeaconInterval) -> (Instant, Option<ChannelSwitch>) {
-        // A late beacon moves no later one: the schedule is the TSF's. Past
-        // the end of time no beacon is due.
-        let (tsf, until) = match next_tbtt(self.due, interval, self.link.tsf(now)) {
-            Some(next) => (
-                Tsf::Running {
-                    link: self.link,
-                    next,
-                },
-                self.link.owner(next),
-            ),
-            None => (Tsf::Stopped, now),
-        };
-        *self.tsf = tsf;
-        (until, self.counted.went())
-    }
-}
-
 /// The least of the present members' channel widths, ordered by the HT
 /// protection each needs.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -690,22 +624,6 @@ impl Members {
     }
 }
 
-/// What the engine is told of the protection that `protection` asks of every transmitter, of a BSS
-/// that advertises `advertisement`.
-fn told_protection(
-    advertisement: &Advertisement,
-    security: LinkProtection,
-    protection: ApBssProtection,
-) -> BssProtection {
-    BssProtection {
-        erp: protection.erp,
-        ht: protection.ht.mode,
-        basic_rates: basic_rates(advertisement),
-        short_preamble: advertisement.capabilities(security).short_preamble(),
-        ..BssProtection::UNPROTECTED
-    }
-}
-
 /// The rates that every station of the BSS has.
 fn basic_rates(advertisement: &Advertisement) -> BasicRates {
     let rates = &advertisement.legacy_rates;
@@ -757,7 +675,6 @@ struct Door<'m, T: AccessPointTypes, K: 'static, const CLIENTS: usize, const EXC
     admission: Admission<'m, EXCHANGES>,
     places: &'m mut [Place; CLIENTS],
     reply: &'m mut Reply<Say>,
-    probe: &'m mut Reply<()>,
 }
 
 impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const EXCHANGES: usize>
@@ -784,13 +701,10 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
                 exchanges: SaeResponder::new(config.address, config.policy.values().sae),
                 config,
                 life: Life::Bare,
-                tsf: Tsf::Stopped,
-                channel_move: ChannelMove::Staying,
                 courier: Courier::new(permits),
                 protection: ApBssProtection::default(),
                 places: [const { Place::new() }; CLIENTS],
                 reply: Reply::None,
-                probe: Reply::None,
                 pmksa: PmksaCache::new(),
             },
         )
@@ -844,7 +758,6 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
             return Err(ApProfileError::Serving);
         }
         self.life = Life::Bare;
-        self.channel_move = ChannelMove::Staying;
         let channel = ApChannel::new(profile.channel, &self.config.advertisement)
             .map_err(ApProfileError::Channel)?;
         let basic = basic_rates(&self.config.advertisement);
@@ -927,15 +840,12 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
         }
     }
 
-    /// End this run after the port's stop, in place. The port's stop is the
-    /// end of the run's keys and links: nothing is owed to them. Every secret of the run is
-    /// erased; the network stays
-    /// for the next [`Self::start`]. [`ApNotice::Stopped`] is still owed. A
-    /// frame on its way is the engine's until its end, across the next start,
-    /// and keeps its place from another client; a word to a client is waited for by that start.
-    /// An operation on its way is the
-    /// curve engine's, not the port's: it is not waited for, and keeps its
-    /// exchange's place until [`Self::computed`].
+    /// End this run after the port's stop, in place. The port's stop is the end of the run's keys
+    /// and links: no client is told, and every secret of the run is erased; the network stays for
+    /// the next [`Self::start`]. The engine still has the facts of its BSS: once the frames and the
+    /// words that are on their way ended it is told to stop it, and that end brings their place back
+    /// and [`ApNotice::Stopped`]. An operation on its way is the curve engine's, not the port's: it
+    /// is not waited for, and keeps its exchange's place until [`Self::computed`].
     pub fn finish(&mut self) {
         let Life::Given(_, security) = &mut self.life else {
             return;
@@ -944,7 +854,6 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
             return;
         }
         security.finish();
-        self.tsf = Tsf::Stopped;
         self.close();
         for place in &mut self.places {
             place.client = Client::Free;
@@ -959,31 +868,13 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
         if let Reply::Owed(..) = self.reply {
             self.reply = Reply::None;
         }
-        if let Reply::Owed(..) = self.probe {
-            self.probe = Reply::None;
-        }
-    }
-
-    /// The access point's TSF restarted from zero at `now`: the beacons
-    /// follow it.
-    pub const fn tsf_started(&mut self, now: Instant) {
-        self.tsf = Tsf::Running {
-            link: TsfLink::started(now),
-            next: TsfInstant::EPOCH,
-        };
-    }
-
-    /// The TSF stopped: no beacon is due.
-    pub const fn tsf_stopped(&mut self) {
-        self.tsf = Tsf::Stopped;
     }
 
     /// The frame of `tag` ended.
     fn frame_ended(&mut self, tag: TxTag<CLIENTS>, end: FrameEnd, now: Instant) {
         match tag {
-            // Who asked for a reply, a probe response or an exchange's frame asks again, and the
-            // next beacon follows its time.
-            TxTag::Beacon | TxTag::ProbeResponse | TxTag::Reply | TxTag::Sae => {}
+            // Who asked for a reply or an exchange's frame asks again.
+            TxTag::Reply | TxTag::Sae => {}
             TxTag::Client(client) => {
                 client
                     .slot(&mut self.places)
@@ -1000,8 +891,8 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
                     self.frame_ended(tag, end, now);
                 }
             }
-            BssEnd::Started(ticket, starts, room) => {
-                if let Some(()) = self.courier.started(ticket, room)
+            BssEnd::Started(ticket, starts, key) => {
+                if let Some(starts) = self.courier.started(ticket, starts, key)
                     && let Life::Given(_, security) = &mut self.life
                 {
                     security.started(starts);
@@ -1011,8 +902,8 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
             BssEnd::Protected(ticket, _) => {
                 let _: Option<()> = self.courier.protected(ticket);
             }
-            BssEnd::Stopped(ticket) => {
-                if let Some(()) = self.courier.stopped(ticket)
+            BssEnd::Stopped(ticket, room) => {
+                if let Some(()) = self.courier.stopped(ticket, room)
                     && let Life::Given(_, security) = &mut self.life
                 {
                     security.stopped();
@@ -1081,7 +972,6 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
             admission,
             places: &mut self.places,
             reply: &mut self.reply,
-            probe: &mut self.probe,
         })
     }
 
@@ -1149,7 +1039,6 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
             peer.heard = heard;
         }
         match request {
-            ApManagementRequest::Probe { peer, ssid } => door.receive_probe(peer, ssid),
             ApManagementRequest::OpenAuthentication { peer } => {
                 door.receive_open_authentication(now, peer, heard)
             }
@@ -1198,11 +1087,11 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
             }
             ApManagementRequest::Deauthentication { peer, .. } => door.departed(peer),
             ApManagementRequest::Disassociation { peer, .. } => door.disassociated(peer),
-            // An SA Query is served under its key alone; Block Ack is the
-            // holder's of the data.
-            ApManagementRequest::BlockAck { .. } | ApManagementRequest::SaQuery { .. } => {
-                ApReceived::Dropped(ApDrop::NotServed)
-            }
+            // An SA Query is served under its key alone; Block Ack is the holder's of the data, and
+            // the engine answers who looks for the network.
+            ApManagementRequest::BlockAck { .. }
+            | ApManagementRequest::SaQuery { .. }
+            | ApManagementRequest::Probe { .. } => ApReceived::Dropped(ApDrop::NotServed),
         }
     }
 
@@ -1227,19 +1116,8 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
     /// When the machine next needs [`Self::poll_action`] without an input.
     /// What it owes now is not a deadline: poll it first.
     pub fn poll_deadline(&self) -> Option<Instant> {
-        let may_beacon = self.courier.has_block() && !self.courier.is_out(TxTag::Beacon);
-        let beacon = match (self.phase(), self.tsf, self.channel_move) {
-            // Without a block, or while the last one is on its way, its end comes first.
-            (
-                Phase::Serving,
-                Tsf::Running { link, next },
-                ChannelMove::Staying | ChannelMove::Counting(..),
-            ) if may_beacon => Some(link.owner(next)),
-            _ => None,
-        };
         Index::every()
             .filter_map(|client| client.entry(&self.places).deadline(self.ready(client)))
-            .chain(beacon)
             .chain(self.exchanges.deadline())
             .min()
     }
@@ -1274,7 +1152,8 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
             let ready = self.courier.ready(client);
             client.entry(&self.places).vacant(ready)
         });
-        let rests = vacant && self.courier.quiet() && !self.exchanges.computing();
+        let computes = security.curve() == Curve::Awaited && self.exchanges.computing();
+        let rests = vacant && self.courier.quiet() && !computes;
         if !rests {
             return None;
         }
@@ -1289,13 +1168,10 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
         let Self {
             config,
             life,
-            tsf,
-            channel_move,
             courier,
             protection,
             places,
             reply,
-            probe,
             exchanges,
             pmksa: _,
         } = self;
@@ -1316,37 +1192,22 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
         }
         exchanges.settle(now);
         let asked = members.protection(network.channel.get().width());
-        let told = |asked| told_protection(&config.advertisement, offered.link_protection(), asked);
         let may_start = if courier.may_start() {
             MayStart::Yes
         } else {
             MayStart::No
         };
         match security.step(may_start) {
-            Some(RunStep::Start(keys)) => {
-                let facts = network.facts(config, keys, told(ApBssProtection::default()));
-                return Owed::command(courier.start(facts));
+            Some(RunStep::Start(key)) => {
+                return Owed::command(courier.start(network.facts(config, offered), key));
             }
             Some(RunStep::Notify(notice)) => return Owed::Act(Act::Notify(notice)),
             None => {}
         }
-        let timestamp = match *tsf {
-            Tsf::Running { link, .. } => link.tsf(now),
-            Tsf::Stopped => TsfInstant::EPOCH,
-        };
-        let announcement = channel_move.announcement();
         let serves = security.serves();
-        if serves.is_some() {
-            if courier.has_block()
-                && !courier.is_out(TxTag::Beacon)
-                && let Some(due) = BeaconDue::at(now, tsf, channel_move)
-            {
-                return network.beacon(config, offered, due, now, courier);
-            }
-            if *protection != asked && courier.may_protect() {
-                *protection = asked;
-                return Owed::command(courier.protect(told(asked)));
-            }
+        if serves.is_some() && *protection != asked && courier.may_protect() {
+            *protection = asked;
+            return Owed::command(courier.protect(asked));
         }
         // A network that begins or ended has no client.
         if serves.is_none() && security.phase() != Phase::Stopping {
@@ -1407,15 +1268,6 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
             && let Some(said) = exchanges.reply()
         {
             return Owed::frame(desk.sae(&said));
-        }
-        if may_send(&desk, TxTag::ProbeResponse)
-            && let Reply::Owed(to, ()) = core::mem::replace(probe, Reply::None)
-        {
-            let bss = network.bss(config, offered, announcement);
-            let whose = (TxTag::ProbeResponse, FrameTo::Nobodys);
-            return Owed::frame(desk.management(whose, |place| {
-                bss.write_probe_response(place, to.get(), UNNUMBERED, timestamp)
-            }));
         }
         Owed::Nothing
     }
@@ -1479,72 +1331,33 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Owed<T, K, CLIENTS> {
 }
 
 impl<const CLIENTS: usize> Network<CLIENTS> {
-    /// What the engine makes the BSS of, with `keys`.
+    /// What the engine makes the BSS of, which protects its links as `security` says.
     fn facts<K: Ieee80211Capabilities>(
         &self,
         config: &ApConfig<K>,
-        keys: BssKeys,
-        protection: BssProtection,
+        security: ApSecurityPolicy,
     ) -> BssFacts<K> {
         BssFacts {
             bss: BssData {
                 edca: config.edca,
-                protection,
+                // Its members are none yet, and the engine knows the BSS's own part.
+                protection: BssProtection::UNPROTECTED,
                 color: BssColor::ZERO,
                 own: unicast(self.rate),
             },
             rule: AccessPointReceive {
                 filter: Rules::<K>::BSS,
             },
-            keys,
             group_rate: PhyRate::Legacy(self.rate),
-        }
-    }
-
-    /// The beacon that is `due`, whose TIM the engine writes.
-    fn beacon<T: AccessPointTypes, K>(
-        &self,
-        config: &ApConfig<K>,
-        security: ApSecurityPolicy,
-        due: BeaconDue<'_>,
-        now: Instant,
-        courier: &mut Courier<T, K, CLIENTS>,
-    ) -> Owed<T, K, CLIENTS> {
-        let count = self
-            .dtim_period
-            .count_at(self.beacon_interval, due.link.tsf(now));
-        let (until, switch) = due.went(now, self.beacon_interval);
-        let bss = self.bss(config, security, switch);
-        let order = FrameOrder {
-            class: FrameClass::Beacon(bss.tim(self.dtim_period, count)),
-            sealed: FrameProtection::Unprotected,
-            plan: broadcast(self.rate),
-            until,
-        };
-        Owed::frame(
-            courier.frame((TxTag::Beacon, FrameTo::Nobodys), order, |place| {
-                Some(bss.write_beacon(place))
-            }),
-        )
-    }
-
-    /// What the beacon and the probe response say of the network. Their
-    /// protection does not follow the members yet.
-    fn bss<'a, K>(
-        &'a self,
-        config: &'a ApConfig<K>,
-        security: ApSecurityPolicy,
-        switch: Option<ChannelSwitch>,
-    ) -> ApBss<'a> {
-        ApBss {
-            advertisement: &config.advertisement,
-            access_point: config.address.get(),
-            ssid: &self.ssid,
-            channel: self.channel,
-            interval: self.beacon_interval,
-            security: security.advertisement(),
-            protection: ApBssProtection::default(),
-            switch,
+            says: BssSays {
+                advertisement: config.advertisement,
+                ssid: self.ssid,
+                channel: self.channel,
+                interval: self.beacon_interval,
+                dtim: self.dtim_period,
+                security: security.advertisement(),
+                answers: config.policy.values().answer,
+            },
         }
     }
 }
@@ -1753,18 +1566,6 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
             return ApReceived::Dropped(ApDrop::ReplyBusy);
         }
         *self.reply = Reply::Owed(to, what);
-        ApReceived::Taken
-    }
-
-    fn receive_probe(&mut self, address: IndividualAddress, ssid: &[u8]) -> ApReceived {
-        if !probe::matches_ssid(&self.network.ssid, ssid) {
-            return ApReceived::Dropped(ApDrop::NotServed);
-        }
-        // One response is out at a time, whoever asks: what bounds a flood.
-        if *self.probe != Reply::None || self.courier.is_out(TxTag::ProbeResponse) {
-            return ApReceived::Dropped(ApDrop::ReplyBusy);
-        }
-        *self.probe = Reply::Owed(address, ());
         ApReceived::Taken
     }
 

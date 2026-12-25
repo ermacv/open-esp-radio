@@ -5,7 +5,8 @@
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, InterfaceRole, ManagementTxPlan, Station, TxResponse,
+    AccessPoint, InterfaceRole, ManagementTxPlan, Station, Stopped, TsfPlace, TxContender,
+    TxResponse,
 };
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 
@@ -16,7 +17,15 @@ use crate::record::LinkSerial;
 /// point's, as many as its blocks, whose clients wait for no frame of one another's.
 pub const GIVEN_FRAMES: usize = 4;
 
-/// The lines of the frames that a controller of a role gives.
+/// The lines beside the one of what the engine owes its peers: a controller's, and behind them an
+/// access point's beacon's and its Probe Response's, which the engine writes too.
+pub(crate) const LINES: usize = GIVEN_FRAMES + 2;
+/// The line of the beacon.
+pub(crate) const BEACON_LINE: Index<LINES> = Index::constant::<{ GIVEN_FRAMES }>();
+/// The line of the Probe Response.
+pub(crate) const PROBE_LINE: Index<LINES> = Index::constant::<{ GIVEN_FRAMES + 1 }>();
+
+/// The lines of the frames that a role has.
 pub trait GivenLines {
     /// So many.
     const COUNT: usize;
@@ -26,8 +35,8 @@ pub trait GivenLines {
     fn lines(&self) -> &[Line];
     fn lines_mut(&mut self) -> &mut [Line];
     /// The line of the frame at `at`, below [`Self::COUNT`].
-    fn at(&self, at: Index<GIVEN_FRAMES>) -> &Line;
-    fn at_mut(&mut self, at: Index<GIVEN_FRAMES>) -> &mut Line;
+    fn at(&self, at: Index<{ GIVEN_FRAMES + 2 }>) -> &Line;
+    fn at_mut(&mut self, at: Index<{ GIVEN_FRAMES + 2 }>) -> &mut Line;
 }
 
 impl<const N: usize> GivenLines for [Line; N] {
@@ -40,27 +49,41 @@ impl<const N: usize> GivenLines for [Line; N] {
     fn lines_mut(&mut self) -> &mut [Line] {
         self
     }
-    fn at(&self, at: Index<GIVEN_FRAMES>) -> &Line {
+    fn at(&self, at: Index<LINES>) -> &Line {
         Index::<N>::residue(at.get()).entry(self)
     }
-    fn at_mut(&mut self, at: Index<GIVEN_FRAMES>) -> &mut Line {
+    fn at_mut(&mut self, at: Index<LINES>) -> &mut Line {
         Index::<N>::residue(at.get()).slot(self)
     }
 }
 
 /// A role as its controller commands the engine.
 pub trait Commanding: InterfaceRole {
-    /// The lines of its controller's frames.
+    /// The lines of its frames, its controller's first.
     type Given: GivenLines;
+    /// So many are its controller's.
+    const CONTROLLERS: usize;
+    /// The place of its own TSF; none of a station's.
+    type Clock<'id>: From<Self::Tsf<'id>>;
+    /// The radio stopped, and the TSF with it.
+    fn rests<'id>(clock: &mut Self::Clock<'id>, stopped: &Stopped<'id>);
 }
 
 /// One: its frames go in one row, a ticket after another.
 impl Commanding for Station {
     type Given = [Line; 1];
+    const CONTROLLERS: usize = 1;
+    type Clock<'id> = ();
+    fn rests<'id>(_clock: &mut Self::Clock<'id>, _stopped: &Stopped<'id>) {}
 }
 
 impl Commanding for AccessPoint {
-    type Given = [Line; GIVEN_FRAMES];
+    type Given = [Line; LINES];
+    const CONTROLLERS: usize = GIVEN_FRAMES;
+    type Clock<'id> = TsfPlace<'id>;
+    fn rests<'id>(clock: &mut Self::Clock<'id>, stopped: &Stopped<'id>) {
+        clock.rest(stopped);
+    }
 }
 
 /// The names of the frames of an interface's lines, in the order they are laid.
@@ -103,8 +126,8 @@ impl OwnId {
 /// Where a frame of a line lies.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Lane {
-    /// In its interface's own list of this access category.
-    Own(WmmAccessCategory),
+    /// In its interface's own list of this contender.
+    Own(TxContender),
     /// Behind the data of this TID of the interface's peer at this place, whose numbers it takes.
     Tid(PeerAt, WmmUserPriority),
 }
@@ -150,6 +173,11 @@ pub(crate) struct Lying {
 }
 
 impl Lying {
+    /// Whether it goes yet at `now`: it waits for the air or is on it, and its time is not over.
+    fn goes(&self, now: Instant) -> bool {
+        self.is != Is::Over && !self.manner.late(now)
+    }
+
     /// Whether it waits for the air.
     pub(crate) const fn waits(&self) -> bool {
         matches!(self.is, Is::Waiting | Is::Missed)
@@ -225,6 +253,11 @@ impl Line {
         }
     }
 
+    /// Whether the frame goes yet at `now`.
+    pub(crate) fn goes(&self, now: Instant) -> bool {
+        self.lies().is_some_and(|lying| lying.goes(now))
+    }
+
     /// Where the frame waits; none that is over or on the air.
     pub(crate) fn waits(&self) -> Option<Lane> {
         self.lies()
@@ -270,15 +303,15 @@ impl Line {
         }
     }
 
-    /// Whether the frame at the head of the own list of `category` is the line's, and missed;
+    /// Whether the frame at the head of the own list of `contender` is the line's, and missed;
     /// `lines` are the interface's.
     pub(crate) fn missed<'l>(
         &self,
-        category: WmmAccessCategory,
+        contender: TxContender,
         lines: impl Iterator<Item = &'l Self>,
     ) -> bool {
         self.lies().is_some_and(|lying| {
-            lying.is == Is::Missed && lying.lane == Lane::Own(category) && !lying.behind(lines)
+            lying.is == Is::Missed && lying.lane == Lane::Own(contender) && !lying.behind(lines)
         })
     }
 
@@ -286,7 +319,7 @@ impl Line {
     pub(crate) fn passed(&mut self, category: WmmAccessCategory) {
         if let Holds::Lies(lying) = &mut self.0
             && lying.is == Is::Missed
-            && lying.lane == Lane::Own(category)
+            && lying.lane == Lane::Own(TxContender::Category(category))
         {
             lying.is = Is::Waiting;
         }
@@ -312,15 +345,12 @@ impl Line {
 
     /// The interface's own list that the frame of the line, which is over, leaves now: none of
     /// `lines`, the interface's, is before it there.
-    pub(crate) fn leaves<'l>(
-        &self,
-        lines: impl Iterator<Item = &'l Self>,
-    ) -> Option<WmmAccessCategory> {
+    pub(crate) fn leaves<'l>(&self, lines: impl Iterator<Item = &'l Self>) -> Option<TxContender> {
         let over = self.lies().filter(|lying| lying.is == Is::Over)?;
-        let Lane::Own(category) = over.lane else {
+        let Lane::Own(contender) = over.lane else {
             return None;
         };
-        (!over.behind(lines)).then_some(category)
+        (!over.behind(lines)).then_some(contender)
     }
 
     /// The peer and the TID among whose data the frame of the line lies, which is over.

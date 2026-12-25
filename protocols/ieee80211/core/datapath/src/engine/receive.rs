@@ -438,6 +438,12 @@ impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C, const PEERS: usize>
         }
     }
 
+    /// The unit of `handle` was read, and something of the engine's own is owed for it.
+    pub(super) fn read(&mut self, handle: UnitHandle<'id, P::Held>) {
+        self.round.release(handle);
+        self.after = After::Intake;
+    }
+
     /// What a step of the receive agreements left to answer.
     const fn replies(&mut self, owed: RxReplyOwed) {
         match owed {

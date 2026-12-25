@@ -22,8 +22,8 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, AggregatePpdu, ChainKey, DataPlanePort, Delivery, FrameSet,
     HardwareIs, Ieee80211Capabilities, PairwiseAt, PhyRate, PortBase, PortRates, QueueNow, Sent,
-    SentOf, Settlement, SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca, TxEstimate, TxOutcome,
-    TxPort, VifRole,
+    SentOf, Settlement, SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca, TxContender,
+    TxEstimate, TxOutcome, TxPort, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::acknowledges;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
@@ -920,8 +920,8 @@ where
                 budget,
                 events,
             )),
-            TxList::Own(role, category) => End::Own(OwnEnd::new(
-                (role, category),
+            TxList::Own(role, contender) => End::Own(OwnEnd::new(
+                (role, contender),
                 sent,
                 own_settling(role),
                 move |record: &Frame| manner(role, record),
@@ -1044,7 +1044,7 @@ where
 {
     let mut went = Publishing::Nothing;
     for category in WmmAccessCategory::ALL {
-        if port.air(category) != HardwareIs::Free {
+        if port.air(TxContender::Category(category)) != HardwareIs::Free {
             continue;
         }
         let mut among = waiting(port, category, &goes);

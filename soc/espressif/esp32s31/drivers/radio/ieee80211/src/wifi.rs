@@ -33,6 +33,7 @@ use core::task::{Context, Poll};
 use oer_ip_espressif_wifi_mac_block::{MacAckSnr, TxPowerTable};
 use oer_portable_memory_dma::arena::{Arena, Brand, HandleSet, Held, Home, Loan};
 use oer_portable_memory_placement::Occupied;
+use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
@@ -44,11 +45,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     NoBuffer, NotLaid, PLACES, PairwiseSlot, PlaceSet, PortBase, PortRates, PortWake, Publish,
     Published, QueueNow, ReceiveOff, ReceivePort, Receiving, Rest, RingUnits, Running,
     RxCryptoStatus, RxHead, RxHeader, RxMeta, SentOf, Settlement, Signal, SinglePpdu, Staged,
-    StagedPlaces, Starting, StopFrom, Stopped, Stopping, SupportedBlockAck, Taken, TxPort,
-    TxQueuePlace, TxTypes, UnitsHome, ValueCommand, Waiting, data::Sealed,
+    StagedPlaces, Starting, StopFrom, Stopped, Stopping, SupportedBlockAck, Taken, TsfRunning,
+    TsfStopped, TxContender, TxPort, TxQueuePlace, TxTypes, UnitsHome, ValueCommand, Waiting,
+    data::Sealed,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, channel::Channel, qos::WmmAccessCategory};
+use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, channel::Channel};
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
     client::{HaltedMac, ResetMac},
@@ -74,7 +76,7 @@ use crate::{
 };
 
 /// The transmit side's parts, each where it was built. The book's hardware queues are
-/// [`CATEGORY_QUEUES`](crate::transmit::CATEGORY_QUEUES)'.
+/// [`CONTENDER_QUEUES`](crate::transmit::CONTENDER_QUEUES)'.
 pub struct TxSide<
     'p,
     'id,
@@ -491,8 +493,8 @@ impl<
     }
 }
 
-/// The names of what a port is made over: the capabilities and the layout it serves, its counter
-/// and its registers' placement with its two banks.
+/// The names of what a port is made over: the capabilities and the layout it serves, its counter,
+/// its clock and its registers' placement with its two banks.
 pub trait PortTypes {
     /// The port's capabilities.
     type Caps: Ieee80211Capabilities;
@@ -500,6 +502,9 @@ pub trait PortTypes {
     type Layout: Layout;
     /// What its settles are counted on.
     type Counter: SettleCounter + Copy;
+    /// The clock of the instants that its caller gives it: the composition's, by which the port says
+    /// when the access point's TSF was zero.
+    type Clock: Clock;
     /// Where its registers lie.
     type Mac: MacPlacement;
     /// The MAC's own bank.
@@ -568,6 +573,7 @@ pub struct Port<'e, 'id, C: PortTypes, T, W: ReceiveSide> {
     seen: MacSeen,
     session: StopNeeded,
     counter: C::Counter,
+    clock: C::Clock,
     hart: W::Hart,
     /// The channel of the run, or the last one's.
     channel: Channel,
@@ -579,14 +585,15 @@ pub struct Port<'e, 'id, C: PortTypes, T, W: ReceiveSide> {
 impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
     /// The port of a stopped radio, built in `place`, where it stays for its installation's life:
     /// over the installation's `rights` and its parts, what the MAC's handler latches, the
-    /// session's indication, the settles' counter and the proof of the hart that it runs on.
+    /// session's indication, the settles' counter, the clock and the proof of the hart that it runs
+    /// on.
     /// `channel` is what it answers before its first start.
     pub fn build<'p>(
         place: &'p mut MaybeUninit<Self>,
         rights: Rights<'id>,
         (tx, rx): (T, W),
         (seen, session): (MacSeen, StopNeeded),
-        (counter, hart): (C::Counter, W::Hart),
+        (counter, clock, hart): (C::Counter, C::Clock, W::Hart),
         channel: Channel,
     ) -> Occupied<'p, Self> {
         crate::transmit::entries::serves::<C::Layout>();
@@ -599,6 +606,7 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
             seen,
             session,
             counter,
+            clock,
             hart,
             channel,
             round: Instant::EPOCH,
@@ -884,6 +892,24 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ControlCommands<'id> for Port<'_, 'id
         }
     }
 
+    /// The MAC writes this TSF into the Timestamp of the interface's Beacons and Probe Responses, and
+    /// it goes at the rate of the system timer. SOURCE(esp32s31): HW_AP_BEACON_TIMESTAMP_RUN4_20261110,
+    /// HW_SOFTAP_TSF_AND_SYSTIMER_ONE_RATE_20261224.
+    ///
+    /// Of a stopped radio nothing is written, and its stop takes the TSF's place back.
+    fn start_tsf(&mut self, _: Sealed, _: &TsfStopped<'id>) -> Instant {
+        if let Some((_, mut mac)) = self.writes() {
+            mac.reset_and_start_access_point_tsf();
+        }
+        self.clock.now()
+    }
+
+    fn stop_tsf(&mut self, _: Sealed, _: &TsfRunning<'id>) {
+        if let Some((_, mut mac)) = self.writes() {
+            mac.stop_access_point_tsf();
+        }
+    }
+
     fn set_values(&mut self, values: ValueCommand) {
         if let Some((_, mut mac)) = self.writes() {
             match values {
@@ -1153,10 +1179,10 @@ where
             .queue(queue, |hardware| self.tx.air.is(hardware))
     }
 
-    fn air(&self, category: WmmAccessCategory) -> HardwareIs {
+    fn air(&self, contender: TxContender) -> HardwareIs {
         self.tx
             .book
-            .air(category, |hardware| self.tx.air.is(hardware))
+            .air(contender, |hardware| self.tx.air.is(hardware))
     }
 
     fn withdraw(&mut self, queue: Q) -> Option<R> {

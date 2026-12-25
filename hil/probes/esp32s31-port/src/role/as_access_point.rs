@@ -1,6 +1,8 @@
-//! The access point's interface: its clients are told of it, for it has no beacon and no group.
+//! The access point's interface: its clients are told of it, whatever its beacons say.
 
 use oer_portable_memory_placement::Occupied;
+use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, PhyRate, SupportedFilter,
@@ -8,18 +10,25 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
     engine::{
-        AccessPointCommanded as _, BSS_COMMANDS, BssCommand, BssEnd, BssFacts, BssKeys, BssTickets,
-        Carrying, FlowingData, FreePeer, Starts,
+        AccessPointCommanded as _, BSS_COMMANDS, BssCommand, BssEnd, BssFacts, BssKeys, BssSays,
+        BssTickets, Carrying, FlowingData, FreePeer, NotStarted, Starts,
     },
     names::Client,
     plane::BssData,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_wire::{
+    ap::profile::{Advertisement, ApChannel, LegacyRates, WmmParameters},
+    beacon::DtimPeriod,
     ccmp::GroupKeyId,
     data::{DataHeaderTemplate, PeerQos},
+    extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters},
+    ht::{HtCapabilityInfo, HtLocalCapabilities},
+    management::CapabilityInformation,
     phy::LegacyRate,
-    security::LinkProtection,
+    security::{BssSecurityElements, LinkProtection},
+    ssid::Ssid,
+    tsf::{BeaconInterval, TimeUnits},
 };
 
 use super::{CLIENTS, Engine, PlaceOf, WINDOW, new_link};
@@ -69,47 +78,111 @@ fn link<'r, 'e, 'p, 'id>(
     Some(free.link(new_link(header), Carrying::Carrying, turn))
 }
 
-/// Start the BSS: what it receives, and its group, sealed under the key of `group` when there is one.
+/// What the network advertises. Nobody joins by it: the host tells each board its peers.
+const ADVERTISEMENT: Advertisement = match Advertisement::new(
+    LegacyRates::new(
+        [0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60],
+        [0x6c, 0x12, 0x24, 0x48],
+    ),
+    HtLocalCapabilities::new(HtCapabilityInfo::from_bytes([0x0c, 0x10]), 0x03, 0xff, 0x01),
+    match WmmParameters::new(
+        4,
+        Uapsd::NotSupported,
+        [WmmAcParameters {
+            admission_control_mandatory: false,
+            aifsn: U8::constant::<3>(),
+            ecw_min: U8::constant::<4>(),
+            ecw_max: U8::constant::<10>(),
+            txop_limit: TxopLimit::new(0),
+        }; 4],
+    ) {
+        Some(parameters) => parameters,
+        None => panic!("the parameters fit their fields"),
+    },
+    CapabilityInformation::from_bytes([0x21, 0x04]),
+) {
+    Some(advertisement) => advertisement,
+    None => panic!("the advertisement leaves Privacy to the security"),
+};
+
+/// What the BSS says of itself: an open network, whatever its keys are.
+fn says() -> Option<BssSays> {
+    Some(BssSays {
+        advertisement: ADVERTISEMENT,
+        ssid: Ssid::new(oer_hil_services_wifi_port::SSID).ok()?,
+        channel: ApChannel::new(crate::channel::CHANNEL.into(), &ADVERTISEMENT).ok()?,
+        interval: BeaconInterval::new(TimeUnits::new(100))?,
+        dtim: DtimPeriod::new(2)?,
+        security: BssSecurityElements::OPEN,
+        answers: Duration::from_millis(4),
+    })
+}
+
+/// Start the BSS: what it receives and says, and its group, sealed under the key of `group` when
+/// there is one.
 pub(crate) fn start_bss(on: On<'_, '_, '_, '_, '_>, group: Protection) -> Result<Rest, Refusal> {
     let receives = AccessPointReceive {
         filter: SupportedFilter::new(crate::memory::ACCESS_POINT_RECEIVES)
             .ok_or(Refusal::StepFailed)?,
     };
+    let says = says().ok_or(Refusal::StepFailed)?;
+    let room = on.ends.words.bss.take()?;
     let keys = match group {
         Protection::Open => BssKeys::Open,
         Protection::Sealed(octets) => BssKeys::Ccmp128 {
             spp: Spp::NotNegotiated,
             key_id: GroupKeyId::new(oer_hil_services_wifi_port::GROUP_KEY_ID)
                 .ok_or(Refusal::StepFailed)?,
-            key: Ccmp128Key::new(&super::key(octets)),
+            key: Occupied::fill(
+                on.ends.words.bss_key.take()?,
+                Ccmp128Key::new(&super::key(octets)),
+            ),
             step: CcmpPacketNumberStep::ONE,
         },
     };
-    let room = on.ends.words.bss.take()?;
     let facts = BssFacts {
         bss: BssData::unknown(),
         rule: receives,
-        keys,
         group_rate: PhyRate::Legacy(LegacyRate::Ofdm24M),
+        says,
     };
     let start = BssTickets::of([(); BSS_COMMANDS]).start;
     let owed = on.engine.bss(
-        BssCommand::Start(start, Occupied::fill(room, facts)),
+        BssCommand::Start(start, Occupied::fill(room, facts), keys),
         &mut on.ends.turn(on.port, on.now),
     );
     // A start ends as it is taken.
     match on.engine.bss_ended(on.port) {
-        Some(BssEnd::Started(_, starts, room)) => {
-            on.ends.words.bss = Crossing::Home(room);
+        Some(BssEnd::Started(_, starts, key)) => {
+            if let Some(room) = key {
+                on.ends.words.bss_key = Crossing::Home(room);
+            }
             match starts {
                 Starts::Started => Ok(owed),
-                Starts::Stopped => Err(Refusal::NotUp),
-                Starts::NoRate => Err(Refusal::StepFailed),
+                Starts::Refused(why, room) => {
+                    on.ends.words.bss = Crossing::Home(room);
+                    Err(match why {
+                        NotStarted::Stopped => Refusal::NotUp,
+                        NotStarted::NoRate | NotStarted::Runs => Refusal::StepFailed,
+                    })
+                }
             }
         }
-        Some(BssEnd::Frame(..) | BssEnd::Protected(..) | BssEnd::Stopped(_)) | None => {
+        Some(BssEnd::Frame(..) | BssEnd::Protected(..) | BssEnd::Stopped(..)) | None => {
             Err(Refusal::StepFailed)
         }
+    }
+}
+
+/// The radio stopped, and the interface's data rests: the BSS that ran ends, and the place of its
+/// facts comes back.
+pub(crate) fn end_bss(on: On<'_, '_, '_, '_, '_>) {
+    let stop = BssTickets::of([(); BSS_COMMANDS]).stop;
+    let _owed = on
+        .engine
+        .bss(BssCommand::Stop(stop), &mut on.ends.turn(on.port, on.now));
+    if let Some(BssEnd::Stopped(_, Some(room))) = on.engine.bss_ended(on.port) {
+        on.ends.words.bss = Crossing::Home(room);
     }
 }
 

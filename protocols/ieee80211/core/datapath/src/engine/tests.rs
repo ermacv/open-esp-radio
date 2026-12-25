@@ -42,6 +42,7 @@ use std::collections::VecDeque;
 use std::vec::Vec;
 
 mod air;
+mod beacons;
 mod both;
 mod client_keys;
 mod clients;
@@ -53,6 +54,7 @@ mod lists;
 mod receive;
 mod renewal;
 mod search;
+mod search_beacons;
 mod search_both;
 mod search_clients;
 mod search_commanded;
@@ -696,9 +698,33 @@ pub(super) fn own(mpdu: &[u8]) -> Option<([u8; 6], Own)> {
 }
 
 /// The buffers of the model that the network's frames may take.
-pub(super) const DATA_BUFFERS: usize = MODEL_TX_BUFFERS - OWN_BLOCKS;
-/// The same beside two interfaces, each of which has a buffer of its own.
-pub(super) const DATA_BUFFERS_OF_BOTH: usize = MODEL_TX_BUFFERS - 2 * OWN_BLOCKS;
+pub(super) const DATA_BUFFERS: usize = MODEL_TX_BUFFERS - own_blocks::<StationRole>();
+/// The same of an access point, which keeps one for its beacon and one for its Probe Response too.
+pub(super) const DATA_BUFFERS_OF_AP: usize = MODEL_TX_BUFFERS - own_blocks::<AccessPointRole>();
+/// The same beside two interfaces.
+pub(super) const DATA_BUFFERS_OF_BOTH: usize = DATA_BUFFERS - own_blocks::<AccessPointRole>();
+
+/// Whether a frame waits for `peer`, as the next beacon would say while it sleeps.
+pub(super) fn buffered<
+    'id,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
+    const PEERS: usize,
+    const LENT: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const STAGING: usize,
+>(
+    engine: &Engine<'_, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
+    port: &P,
+    peer: Peer<PEERS>,
+) -> BufferedTraffic {
+    either(
+        engine.parts.reply_waits(peer),
+        more_than(&engine.queues, port, peer, 0),
+    )
+}
 
 /// What the engine wrote itself of what went, taken out of what the port published.
 pub(super) fn take_own<L: Queues, const P: usize>(around: &mut Around<'_, L, P>) -> Vec<Vec<u8>> {
@@ -2935,12 +2961,13 @@ fn the_sizes_of_the_values_built_into_a_variant() {
     >;
     std::println!(
         "copies: StationLink {}, NewLink {}; places: \
-         DataPlane {}, station {}, access point {}",
+         DataPlane {}, station {}, access point {}, a BSS's facts {}",
         size_of::<StationLink<ModelCaps>>(),
         size_of::<NewLink>(),
         size_of::<DataPlane<'static, ModelCaps, Kept, StationRole, 1>>(),
         size_of::<Station>(),
         size_of::<Ap>(),
+        size_of::<super::BssFacts<ModelCaps>>(),
     );
     assert!(
         size_of::<DataPlane<'static, ModelCaps, Kept, StationRole, 1>>() <= size_of::<Station>()
@@ -3087,7 +3114,7 @@ fn a_single_that_ends_while_the_gate_closes_gives_its_queue_back() {
         assert_eq!(around.told.gates, 1, "the gate's closing ended");
         assert!(!opened(&around));
         assert_eq!(
-            around.port.air(BEST_EFFORT),
+            around.port.air(TxContender::Category(BEST_EFFORT)),
             HardwareIs::Free,
             "the single's queue is free"
         );
@@ -3121,7 +3148,7 @@ fn engine_refusal(
         window,
         most,
         subframes,
-        (lent, OWN_BLOCKS),
+        (lent, own_blocks::<StationRole>()),
         frames,
     )
 }

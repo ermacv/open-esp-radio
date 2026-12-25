@@ -329,6 +329,28 @@ installs its key.
 - **A beacon says what the group's place is**: nothing, frames that
   wait, or an open window, which the bit of the beacons behind the DTIM one stands for.
 
+**An access point's beacons are the engine's** (`engine/beacons.rs`). The BSS's start starts the
+interface's TSF, and each target time (TBTT) is the TSF's zero and so many intervals
+(`oer_protocols_ieee80211_wire::tsf::Tbtt`), however late a beacon went. The first beacon goes at
+the zero and is a DTIM one.
+
+- **It is written at its time**, with the TIM, the DTIM count and the protection that the members
+  ask for then. What the engine knows by then is what it says.
+- **It goes before every other chain**, the station's too, by a contender of its own
+  (`TxContender::Beacon`): PIFS and no backoff. Where the port has it on voice's hardware queue it
+  waits for voice's chain.
+- **Nothing else of the access point's starts from a TBTT to its beacon's end.** That is read from
+  the beacon's state and kept nowhere (`Part::beacon_goes`): it ends as the beacon went or was
+  given up, and as the next TBTT comes at the latest, also when the last beacon still has the
+  buffer and none was written.
+- **It is given up at the next TBTT.** One that never went opens no window for the group.
+- **Who looks for the network is answered by the engine**: a Probe Request to our address, to the
+  BSS or to everybody, of our name or of any, gets a Probe Response, transmitted once and given up
+  after `BssSays::answers`. One is out at a time; another request meanwhile is dropped, and its
+  sender asks again. No Probe Request goes to the controller.
+- Both have a line and a buffer of their own (`BEACON_LINE`, `PROBE_LINE`), which the network's
+  loans leave free.
+
 **An access point forwards no EAPOL.** What a client is sent of EAPOL is the
 controller's alone: a frame of that EtherType the network wrote is refused
 (`IntakeRefusal::ForwardedEapol`), whoever it is for (Wi-Fi Alliance WPA3
@@ -420,7 +442,7 @@ and agreements.
   | data to the DS, to the access point's address | the access point's |
   | a PS-Poll, a BlockAckReq | the interface's at the receiver's address |
   | management to one address | the interface's there; to somebody else's, the station's to overhear: who scans takes every Probe Response (11.1.4.3.2) |
-  | a Probe Request to a group | the access point's, unless it names another BSS |
+  | a Probe Request to a group | the access point's, which the engine answers, unless it names another BSS |
   | a Beacon | the station's |
   | any other management frame to a group | the access point's when Address 3 names its BSS (9.3.3.1), else the station's |
   | one that says that we sent it, anything else, and every frame of an interface whose data does not flow | nobody's: back, counted (`RxRefusal::Foreign`) |
@@ -744,7 +766,7 @@ from then on it has one end, which brings the ticket back.
 
 | Lane | Its tickets | Commands |
 |---|---|---|
-| the BSS's | one of its start, one of its stop, one of its protection, and `GIVEN_FRAMES` of frames | `Start` sets the receive rule, links the group and installs its key; `Protection` gives the protection that the members ask for; `Frame` sends a frame to a client or to an address without one, a beacon among them; `Stop` lets the frames given before go, by their time at the latest, and leaves the interface empty |
+| the BSS's | one of its start, one of its stop, one of its protection, and `GIVEN_FRAMES` of frames | `Start` sets the receive rule, links the group, installs its key and starts the TSF, by which the beacons go; `Protection` gives the protection that the members ask for; `Frame` sends a frame to a client or to an address without one; `Stop` lets the frames given before go, by their time at the latest, and leaves the interface empty, its TSF stopped |
 | the clients' | one a client | `Link`, held; `Release`; `Unlink`, whose end is told once no key is left; `Reads`, which ends in the same pass with when the client was last heard and the last packet number of the group's key |
 | the questions' | one a client | an SA Query Request, whose end is what the Request came to |
 
@@ -758,11 +780,11 @@ from then on it has one end, which brings the ticket back.
   one, an access point's `GIVEN_FRAMES`.
 - **A farewell of two frames** rests the link's data from the first on (`Then::Farewell`,
   `Then::Unlink`).
-- **The group's frames go behind the beacon that announced them** by the engine itself, once the
-  beacon went, before any frame of a client.
-- **The engine writes a beacon's TIM** as it lays the beacon (`FrameClass::Beacon`, `BeaconTim`), for
-  it alone knows who sleeps and for whom a frame waits. A frame that has no place for one does not go
-  (`Unsent::NoBeacon`).
+- **What a BSS is made of stays in the place in which it came** (`BssFacts`) and is read there: it
+  comes back with the stop's end, or with the start's when that is refused (`Starts::Refused`). The
+  group's key crosses in a place of its own, which the start's end brings back erased.
+- **The group's frames go behind the beacon that announced them**, once the beacon went, before any
+  frame of a client.
 - The stop's end is told behind every end of the three lanes. No other order holds between two lanes.
 
 **A frame waits behind its own peer's of its own TID alone.** So:

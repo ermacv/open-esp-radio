@@ -75,7 +75,7 @@ struct World<'w, 'id> {
 
 impl World<'_, '_> {
     fn on_air(&self, of: WmmAccessCategory) -> Option<u32> {
-        if self.around.port.air(of) == HardwareIs::Free {
+        if self.around.port.air(TxContender::Category(of)) == HardwareIs::Free {
             return None;
         }
         let went = went(&self.around);

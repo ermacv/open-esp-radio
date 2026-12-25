@@ -23,8 +23,10 @@ key cross (`AccessPointPermits`); an idle access point gives them back (`give`).
   of the last one is home.
 - **No order holds between two lanes**, so what needs a client's link goes once the
   link's making ended: its response, then its EAPOL.
-- **The machine keeps no client's power state**, writes no TIM and numbers no frame: the
-  engine does. A PS-Poll is the engine's too.
+- **The machine keeps no client's power state** and numbers no frame: the engine does. A PS-Poll
+  is the engine's too, and so are the beacons, their schedule and the Probe Responses: the
+  machine says what they announce with the start (`BssSays`), and what the members ask of every
+  transmitter as it changes.
 - **The group's packet number is asked before each Message 3**, first or repeated
   (`ClientWord::Reads`): the standard asks for the current one (IEEE Std 802.11-2024,
   12.7.2). It is asked while a block is here; when another frame took the block meanwhile,
@@ -43,7 +45,6 @@ key cross (`AccessPointPermits`); an idle access point gives them back (`give`).
 | `profile` | The network: its name, security, channel, beacon and number of clients |
 | `policy` | The application's numbers |
 | `security_policy` | What a network offers in its RSN element and whom it admits |
-| `beacon`, `tbtt` | The announced move to another channel as the beacons count it; the TSF's link to the owner's clock and the schedule of the target beacon transmission times |
 
 ## A client
 
@@ -85,11 +86,12 @@ table, run through the public calls.
   network is idle again.
 - A client that leaves is told over its link, which ends behind the last frame; one that has none
   is told at its address.
-- One reply to an address without a place and one probe response are out at a
-  time; what comes meanwhile is dropped, and its sender asks again.
+- One reply to an address without a place is out at a time; what comes meanwhile is dropped, and
+  its sender asks again.
 - `stop` ends every client by its frames and leaves the interface empty; `finish`
-  ends a run whose port stopped, erases its secrets in place and owes the
-  port nothing. An operation of the curve engine on its way is waited for by
+  ends a run whose port stopped, erases its secrets in place and tells no client. Either ends with
+  the engine's stop of the BSS, whose end brings the place of the BSS's facts back: the next run
+  starts behind it. An operation of the curve engine on its way is waited for by
   `stop`, as a frame is, and not by `finish`: it is not the port's.
 
 ## A WPA3 network
@@ -162,6 +164,7 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 | `handshake_repeats` | 3 (four transmissions) | the same file of ESP-IDF, `dot11RSNAConfigPairwiseUpdateCount` |
 | `sae` | tokens from 2 open exchanges on, an exchange kept 15 s, a token's key 60 s | ESP-IDF `components/wpa_supplicant/src/ap/ap_config.h`, `SAE_ANTI_CLOGGING_THRESHOLD`; the node's 15 s above; `src/ap/comeback_token.c` |
 | `sa_query` | 200 ms, 1 024 ms, 10 Requests | `libnet80211.a[ieee80211_hostap.o]::ap_try_sa_query_process` |
+| `answer` | none; how long a Probe Response waits for the air | |
 | `frame` | none; how long a frame without a deadline of its own waits for the air | |
 | `inactivity` | 300 s | `hostap_handle_timer_process` +0xd8..0x13c |
 
@@ -171,13 +174,11 @@ The core names none of them (`ApPolicyValues`). The vendor's:
   theirs that says it is protected is dropped.
 - The group keys are not renewed while a run lasts, a client that leaves
   included.
-- The beacon's ERP and HT protection do not follow the members; an
-  association response's do (`AccessPoint::bss_protection`). Overlapping
-  legacy networks are not observed.
+- Overlapping legacy networks are not observed: the protection that beacons and association
+  responses announce is the members' (`AccessPoint::bss_protection`).
 - The access point asks its clients for no Block Ack agreement: a client's link has no retry of
   aggregates.
-- The beacon can announce a channel switch (`beacon::ChannelMove`), and the
-  machine has no command for it.
+- A network does not move to another channel while it serves.
 - Whether the access point's advertisement can be sent on a network's channel
   (`ApChannel`) is asked when the network is given: the advertisement is the
   image's and the channel the application's.

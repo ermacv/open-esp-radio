@@ -201,7 +201,7 @@ impl World<'_, '_> {
 
     /// The MSDU on the air in `of`.
     fn on_air(&self, of: WmmAccessCategory) -> Option<u32> {
-        if self.around.port.air(of) == HardwareIs::Free {
+        if self.around.port.air(TxContender::Category(of)) == HardwareIs::Free {
             return None;
         }
         let went = self.chains();

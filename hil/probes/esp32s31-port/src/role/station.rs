@@ -63,3 +63,6 @@ pub(crate) const fn start_bss(
 ) -> Result<Rest, Refusal> {
     Err(Refusal::Role)
 }
+
+/// A station has no BSS of its own.
+pub(crate) const fn end_bss(_on: On<'_, '_, '_, '_, '_>) {}

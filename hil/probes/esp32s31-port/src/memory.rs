@@ -20,7 +20,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     ReceiveRule, Support, Width,
 };
 #[cfg(any(feature = "access-point", feature = "both"))]
-use oer_protocols_ieee80211_core_datapath::engine::{BssFacts, EmptyBssRoom};
+use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+#[cfg(any(feature = "access-point", feature = "both"))]
+use oer_protocols_ieee80211_core_datapath::engine::{BssFacts, EmptyBssKeyRoom, EmptyBssRoom};
 #[cfg(not(feature = "access-point"))]
 use oer_protocols_ieee80211_core_datapath::engine::{EmptyGroupRoom, GroupWord};
 use oer_protocols_ieee80211_core_datapath::{
@@ -38,7 +40,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     link::StopNeeded,
     server::TaskServer,
     staged::Staging,
-    transmit::{CATEGORY_QUEUES, TX_QUEUES, TxAir, TxLaid},
+    transmit::{CONTENDER_QUEUES, TX_QUEUES, TxAir, TxLaid},
     wifi::{Port, PortTypes, ReceiveSide, RxSide, TxSide},
 };
 use oer_soc_espressif_esp32s31_hal::{
@@ -152,6 +154,7 @@ impl PortTypes for Types {
     type Caps = Caps;
     type Layout = Layout;
     type Counter = CycleCounter;
+    type Clock = crate::LevelClock;
     type Mac = Chip;
     type Bank = MacInterruptEnable;
     type Power = MacPowerInterruptRegisters;
@@ -238,12 +241,17 @@ type OfKey = Next<OfGround>;
 type OfBss = Next<OfTxTable>;
 #[cfg(not(feature = "access-point"))]
 type OfGroupKey = Next<OfBss>;
+#[cfg(any(feature = "access-point", feature = "both"))]
+type OfBssKey = Next<Next<OfBss>>;
 /// The place in which a pairwise key crosses to the engine.
 static KEY: Place<OfKey, MaybeUninit<NewKey>> = Place::new(MaybeUninit::uninit());
 
 /// The place in which the access point's BSS crosses to the engine.
 #[cfg(any(feature = "access-point", feature = "both"))]
 static BSS: Place<OfBss, MaybeUninit<BssFacts<Caps>>> = Place::new(MaybeUninit::uninit());
+/// The place in which the key of its group does.
+#[cfg(any(feature = "access-point", feature = "both"))]
+static BSS_KEY: Place<OfBssKey, MaybeUninit<Ccmp128Key>> = Place::new(MaybeUninit::uninit());
 /// The place in which the station's group key does.
 #[cfg(not(feature = "access-point"))]
 static GROUP_KEY: Place<OfGroupKey, MaybeUninit<GroupWord>> = Place::new(MaybeUninit::uninit());
@@ -252,6 +260,8 @@ static GROUP_KEY: Place<OfGroupKey, MaybeUninit<GroupWord>> = Place::new(MaybeUn
 pub(crate) struct Words {
     #[cfg(any(feature = "access-point", feature = "both"))]
     pub(crate) bss: EmptyBssRoom<Caps>,
+    #[cfg(any(feature = "access-point", feature = "both"))]
+    pub(crate) bss_key: EmptyBssKeyRoom,
     #[cfg(not(feature = "access-point"))]
     pub(crate) group: EmptyGroupRoom,
 }
@@ -306,16 +316,19 @@ impl Memory {
         let (rx_table, rights) = rights.next();
         let (tx_table, rights) = rights.next();
         let (_bss, rights) = rights.next();
-        let (_group, _left) = rights.next();
+        let (_group, rights) = rights.next();
+        let (_bss_key, _left) = rights.next();
         let words = Words {
             #[cfg(any(feature = "access-point", feature = "both"))]
             bss: BSS.take(_bss),
+            #[cfg(any(feature = "access-point", feature = "both"))]
+            bss_key: BSS_KEY.take(_bss_key),
             #[cfg(not(feature = "access-point"))]
             group: GROUP_KEY.take(_group),
         };
         let (arena, mut fresh) = Arena::<PortBuffers, PLACE>::claim(buffers);
         let handles = first_of(&mut fresh).ok_or(name!("rx-ring"; 32))?;
-        let book = Book::place(BOOK.take(book), CATEGORY_QUEUES);
+        let book = Book::place(BOOK.take(book), CONTENDER_QUEUES);
         for (at, room) in Index::every().zip(fresh.by_ref()) {
             book.give(at, TxRoom::of(arena.whole(room)));
         }

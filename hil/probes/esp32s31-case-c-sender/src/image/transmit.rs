@@ -29,7 +29,7 @@ use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U32};
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Backoff, BackoffDraw, ByCategory, ChainKey, ChainLength, Contention, Delivery,
+    Backoff, BackoffDraw, ByCategory, ByContender, ChainKey, ChainLength, Contention, Delivery,
     EdcaParameterSet, FrameRoom, GroupAt, IndeterminateCause, Joins, Laying, PairwiseAt, PhyRate,
     PortRates, Ppdu, Protection, Publish, Published, RemainingLifetime, Seal, Sent, Settlement,
     SingleEnd, SingleOutcome, SingleResponse, SupportedEdca, TxOutcome, TxPort, TxResponse,
@@ -412,11 +412,14 @@ pub(super) fn claim(
     let queue = Index::FIRST;
     let book = Book::place(
         book,
-        ByCategory {
-            best_effort: queue,
-            background: queue,
-            video: queue,
-            voice: queue,
+        ByContender {
+            categories: ByCategory {
+                best_effort: queue,
+                background: queue,
+                video: queue,
+                voice: queue,
+            },
+            beacon: queue,
         },
     );
     let installation = Installation::claim(into, arena, TX_TABLE.take(table));

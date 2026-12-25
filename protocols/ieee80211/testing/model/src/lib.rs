@@ -58,19 +58,20 @@ use oer_protocols_ieee80211_contracts_lower_mac::data::Sealed;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementAt,
     AgreementSlot, Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BlockAckReport,
-    ByCategory, CHAIN_FRAMES, ChainKey, ChainLength, Channel, ChannelWidth, ControlCommands,
-    Delivery, Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupAt, GroupSlot, HardwareIs,
-    HeSu, Ieee80211Capabilities, IndeterminateCause, InstalledGroup, InstalledPairwise,
-    InterfaceCounts, InterfaceLayout, InterfaceProtection, InterfaceRole, Joins, Laying,
-    LayingBlock, Layout, LayoutRights, LinkCommands, LiveRunning, LongestAmpdu,
+    ByCategory, ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Channel, ChannelWidth,
+    ControlCommands, Delivery, Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupAt,
+    GroupSlot, HardwareIs, HeSu, Ieee80211Capabilities, IndeterminateCause, InstalledGroup,
+    InstalledPairwise, InterfaceCounts, InterfaceLayout, InterfaceProtection, InterfaceRole, Joins,
+    Laying, LayingBlock, Layout, LayoutRights, LinkCommands, LiveRunning, LongestAmpdu,
     LowerMacCapabilities, NoBuffer, NotLaid, PairwiseAt, PairwiseSlot, PlaceSet, PortBase, PortKey,
     PortPools, PortRates, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout,
     RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel, Rest, Retired,
     RetuneFailure, RetunePoll, Retuning, RingUnits, Running, RxHead, RxMeta, Seal, Sent, SentOf,
     Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu, SingleResponse, Staged,
     StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom,
-    StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, Taken, TxOutcome,
-    TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole, Waiting,
+    StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs,
+    TsfRunning, TsfStopped, TxContender, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome,
+    ValueCommand, VifRole, Waiting,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
@@ -351,6 +352,8 @@ pub enum Programmed {
     Agreement(VifRole, AgreementAt, Option<HeldAgreement>),
     /// An interface's receive rule set or changed, or ended (none).
     Receive(VifRole, Option<HeldRule>),
+    /// The access point's TSF started or stopped.
+    Tsf(TsfIs),
     /// The station's HE state set.
     He,
     /// The MAC's block reset, in which every stop ends.
@@ -365,6 +368,7 @@ impl Programmed {
             | Self::Group(role, ..)
             | Self::Agreement(role, ..)
             | Self::Receive(role, ..) => Some(role),
+            Self::Tsf(_) => Some(VifRole::AccessPoint),
             Self::Channel(_)
             | Self::Interrupts(_)
             | Self::Queues(_)
@@ -413,6 +417,9 @@ pub struct Counts {
     /// gate was open: a closing that shut the place before what was on the
     /// air ended. A test asserts none.
     pub gates_used_open: u32,
+    /// The stops of a TSF that did not run: whoever asked held a right that was not true. A test
+    /// asserts none.
+    pub tsf_stopped_twice: u32,
     /// The gate's closings begun.
     pub closings: u32,
 }
@@ -621,6 +628,8 @@ pub struct InterfaceState {
     /// What the MAC does with its protected frames: of the rule's setting, and past the rule's end
     /// until the last key goes.
     pub protection: InterfaceProtection,
+    /// The zero of the access point's TSF, while it runs.
+    pub tsf: Option<Instant>,
 }
 
 impl InterfaceState {
@@ -632,6 +641,7 @@ impl InterfaceState {
             groups: [None; MODEL_GROUPS],
             agreements: [None; MODEL_AGREEMENTS],
             protection: InterfaceProtection::Open,
+            tsf: None,
         }
     }
 
@@ -801,7 +811,7 @@ impl<Q: TxQueue, R> Lists<Q, R> {
     fn of_category(&self, category: WmmAccessCategory) -> impl Iterator<Item = &Laid<R>> {
         self.0
             .iter()
-            .filter(move |(of, _)| of.category() == category)
+            .filter(move |(of, _)| of.contender() == TxContender::Category(category))
             .flat_map(|(_, list)| list)
     }
 
@@ -835,7 +845,7 @@ struct Chain<Q, S, A> {
     /// The queue whose list it went from.
     from: Q,
     /// The hardware queue it went on.
-    on: WmmAccessCategory,
+    on: TxContender,
     count: ChainLength,
     /// The key that sealed it.
     sealed: Option<SealedUnder>,
@@ -875,6 +885,8 @@ pub enum Fault {
     /// A receive rule's end leaves the rule and its
     /// address set: a taken-down interface still receives.
     EndLeavesReceive,
+    /// The access point's TSF runs on past its stop.
+    TsfRunsOn,
     /// An agreement's end clears every agreement of the other interface:
     /// the table they share loses another interface's entries.
     EndClearsOtherAgreements,
@@ -1105,6 +1117,15 @@ impl Drop for ModelLent {
     }
 }
 
+/// The hardware queue of the beacon's chains.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BeaconQueue {
+    /// One of its own.
+    Apart,
+    /// Voice's: a chain of either is a chain out of both.
+    WithVoice,
+}
+
 /// The model port of one installation of the layout `L`, staging received
 /// units into `PLACES` places ([`MODEL_PLACES`] unless a search names
 /// fewer), carrying the records `R` of an engine whose logical queues are
@@ -1142,7 +1163,11 @@ pub struct ModelPort<
     chains: Vec<Chain<Q, ModelSingle<'id>, ModelAggregate<'id>>>,
     fault: Option<Fault>,
     /// The air of each queue.
-    airs: ByCategory<Air>,
+    airs: ByContender<Air>,
+    /// Where the beacon's chains go.
+    beacons: BeaconQueue,
+    /// The clock of the instants that the port is given.
+    clock: Instant,
     ring: VecDeque<Landed>,
     /// The protected frame that runs, its key taken.
     running: Option<Landed>,
@@ -1261,7 +1286,12 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             },
             chains: Vec::new(),
             fault: None,
-            airs: ByCategory::from_fn(|_| Air::Ack),
+            airs: ByContender {
+                categories: ByCategory::from_fn(|_| Air::Ack),
+                beacon: Air::Ack,
+            },
+            beacons: BeaconQueue::Apart,
+            clock: Instant::from_micros(0),
             ring: VecDeque::new(),
             running: None,
             places: core::array::from_fn(|_| Place {
@@ -1507,8 +1537,14 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory,
         air: Air,
     ) {
-        *self.airs.at_mut(category) = air;
-        if air != Air::Hold && self.chains.iter().any(|chain| chain.on == category) {
+        self.set_air_of(TxContender::Category(category), air);
+    }
+
+    /// The same of `contender`'s queue.
+    pub fn set_air_of(&mut self, contender: TxContender, air: Air) {
+        let on = self.hardware(contender);
+        *self.airs.at_mut(on) = air;
+        if air != Air::Hold && self.chains.iter().any(|chain| chain.on == on) {
             self.waits.wake();
         }
     }
@@ -1758,7 +1794,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     pub fn chains_on(&self, category: WmmAccessCategory) -> usize {
         self.chains
             .iter()
-            .filter(|chain| chain.on == category)
+            .filter(|chain| chain.on == TxContender::Category(category))
             .count()
     }
 
@@ -1906,13 +1942,45 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         }
     }
 
-    /// The queue a chain goes on, published on `category`'s: the fault puts
+    /// It is `now` on the clock that the port reads: the last instant that it was given, unless it
+    /// is set to a later one.
+    pub fn set_clock(&mut self, now: Instant) {
+        self.clock = self.clock.max(now);
+    }
+
+    /// The beacon's chains go on the hardware queue that `beacons` says, from now on.
+    pub const fn set_beacons(&mut self, beacons: BeaconQueue) {
+        self.beacons = beacons;
+    }
+
+    /// The chain out of `contender`'s hardware queue.
+    fn out_of(
+        &self,
+        contender: TxContender,
+    ) -> Option<&Chain<Q, ModelSingle<'id>, ModelAggregate<'id>>> {
+        let hardware = self.hardware(contender);
+        self.chains
+            .iter()
+            .find(|chain| self.hardware(chain.from.contender()) == hardware)
+    }
+
+    /// The hardware queue of `contender`, by the name of one that has it.
+    const fn hardware(&self, contender: TxContender) -> TxContender {
+        match (contender, self.beacons) {
+            (TxContender::Beacon, BeaconQueue::WithVoice) => {
+                TxContender::Category(WmmAccessCategory::Voice)
+            }
+            (own, _) => own,
+        }
+    }
+
+    /// The queue a chain goes on, published on `contender`'s: the fault puts
     /// every chain on best effort.
-    const fn on(&self, category: WmmAccessCategory) -> WmmAccessCategory {
+    const fn on(&self, contender: TxContender) -> TxContender {
         if self.has(Fault::ChainsOnBestEffort) {
-            WmmAccessCategory::BestEffort
+            TxContender::Category(WmmAccessCategory::BestEffort)
         } else {
-            category
+            self.hardware(contender)
         }
     }
 
@@ -2265,6 +2333,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortWake<'id>
 {
     fn poll_facts(&mut self, cx: &mut Context<'_>, now: Instant) -> Facts {
         self.call();
+        self.set_clock(now);
         let comes = !self.has(Fault::DeadlineStays);
         if let Some((_, anomaly)) = self.due.take_if(|(at, _)| comes && *at <= now) {
             self.raise(anomaly);
@@ -2451,12 +2520,8 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         // A publication answers no chain: a chain ends at the next
         // settlement or service, after the time its air took.
         self.call();
-        let category = queue.category();
-        if self
-            .chains
-            .iter()
-            .any(|chain| chain.from.category() == category)
-        {
+        let contender = queue.contender();
+        if self.out_of(contender).is_some() {
             return Published::Busy;
         }
         let any_seal = self.has(Fault::JoinsAnySeal);
@@ -2576,7 +2641,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         }
         self.chains.push(Chain {
             from: queue,
-            on: self.on(category),
+            on: self.on(contender),
             count,
             sealed,
             is: ChainIs::OnAir(ppdu),
@@ -2685,12 +2750,8 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         }
     }
 
-    fn air(&self, category: WmmAccessCategory) -> HardwareIs {
-        let chain = self
-            .chains
-            .iter()
-            .find(|chain| chain.from.category() == category);
-        match chain {
+    fn air(&self, contender: TxContender) -> HardwareIs {
+        match self.out_of(contender) {
             None => HardwareIs::Free,
             Some(_) => HardwareIs::Out,
         }
@@ -2875,6 +2936,24 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
         }
     }
 
+    fn start_tsf(&mut self, _token: Sealed, _stopped: &TsfStopped<'id>) -> Instant {
+        self.call();
+        self.program(Programmed::Tsf(TsfIs::Running(self.clock)));
+        self.access_point.tsf = Some(self.clock);
+        self.clock
+    }
+
+    fn stop_tsf(&mut self, _token: Sealed, _running: &TsfRunning<'id>) {
+        self.call();
+        if self.access_point.tsf.is_none() {
+            self.counts.tsf_stopped_twice = self.counts.tsf_stopped_twice.saturating_add(1);
+        }
+        if !self.has(Fault::TsfRunsOn) {
+            self.access_point.tsf = None;
+        }
+        self.program(Programmed::Tsf(TsfIs::Stopped));
+    }
+
     fn set_values(&mut self, values: ValueCommand) {
         self.call();
         let programmed = match values {
@@ -2982,8 +3061,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
     const STAGING: usize = PLACES;
     const RING: RingUnits = RingUnits::constant::<RING_UNITS>();
 
-    fn round_open(&mut self, _seal: &Sealed, _now: Instant) -> usize {
+    fn round_open(&mut self, _seal: &Sealed, now: Instant) -> usize {
         self.call();
+        self.set_clock(now);
         self.counts.rounds = self.counts.rounds.saturating_add(1);
         let returned = self.returns.replace(PlaceSet::EMPTY);
         self.free(returned);

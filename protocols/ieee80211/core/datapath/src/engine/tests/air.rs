@@ -224,7 +224,11 @@ fn frames_that_miss_leave_a_higher_category_a_whole_loan() {
             senders.len() > 1,
             "past the first one's frames: {senders:?}"
         );
-        assert_eq!(laid(&around).len(), DATA_BUFFERS - LENT, "and no further");
+        assert_eq!(
+            laid(&around).len(),
+            DATA_BUFFERS_OF_AP - LENT,
+            "and no further"
+        );
 
         let lost = around.seen.0.len();
         around.port.set_air(WmmAccessCategory::Voice, Air::Hold);

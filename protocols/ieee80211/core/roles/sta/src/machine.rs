@@ -5819,8 +5819,7 @@ const fn refusal(why: Unsent) -> Option<TxRefusal> {
     match why {
         Unsent::NoLink => Some(TxRefusal::LinkChanged),
         Unsent::NoKey => Some(TxRefusal::NoKey),
-        // A station sends no beacon.
-        Unsent::Over | Unsent::Stopped | Unsent::NoBeacon => None,
+        Unsent::Over | Unsent::Stopped => None,
     }
 }
 

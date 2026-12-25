@@ -240,6 +240,20 @@ interface_right!(
     Receiving {}
 );
 
+/// The access point's TSF, stopped: the interface's own clock, by which its beacons are due.
+#[must_use = "an installation right has one holder"]
+#[derive(Debug)]
+pub struct TsfStopped<'id> {
+    pub(crate) brand: PhantomData<fn(&'id ()) -> &'id ()>,
+}
+
+/// The access point's TSF, which counts from its start.
+#[must_use = "an installation right has one holder"]
+#[derive(Debug)]
+pub struct TsfRunning<'id> {
+    pub(crate) brand: PhantomData<fn(&'id ()) -> &'id ()>,
+}
+
 macro_rules! placed {
     ($($name:ident: $at:ident),* $(,)?) => {$(
         impl<I> $name<'_, I> {
@@ -323,7 +337,7 @@ pub use slots::{
     AgreementData, AgreementDataMut, AgreementIs, AgreementNext, AgreementPlace, AgreementWritten,
     ClosingGate, GateIs, GateNow, GroupIs, GroupPlace, KeyIs, KeyNow, KeyPlace, KeyStays,
     KeyWritten, NewGroup, NewPairwise, OpenGate, RuleIs, RuleNow, RuleOff, RulePlace, RuleSet,
-    ShutGate, TransmitGate,
+    ShutGate, TransmitGate, TsfIs, TsfNow, TsfPlace, TsfRuns, TsfStands,
 };
 /// A single's publication: the one transmission's rate, protection and
 /// solicited response.
@@ -461,6 +475,16 @@ pub trait ControlCommands<'id>: PortBase<'id> {
     /// protection stays for the keys that are still there and what is sealed by them: the port
     /// ends it as the interface's last key goes, or here where it holds none.
     fn end_receive<I: InterfaceRole>(&mut self, token: Sealed, receiving: &Receiving<'id, I>);
+
+    /// Start the access point's TSF from zero, and answer the instant of that zero on the clock of
+    /// the engine's own instants, read behind the write: no instant that the TSF names lies before
+    /// the TSF is there. The two clocks go at one rate for as long as it runs. From now on the
+    /// hardware writes the TSF into the Timestamp of each Beacon and Probe Response of the
+    /// interface as it goes out.
+    fn start_tsf(&mut self, token: Sealed, stopped: &TsfStopped<'id>) -> Instant;
+
+    /// Stop it. The radio's stop does the same of one that runs.
+    fn stop_tsf(&mut self, token: Sealed, running: &TsfRunning<'id>);
 
     /// Write values. A value written holds until the radio's stop, which
     /// leaves every value as it was before the start: the next run starts

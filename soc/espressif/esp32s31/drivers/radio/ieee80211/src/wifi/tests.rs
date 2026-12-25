@@ -18,16 +18,19 @@ use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
 use oer_portable_memory_dma::arena::{ArenaPlace, Handle};
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, LatchRaise};
 use oer_portable_memory_placement::OfOneTest;
+use oer_portable_time_contracts_clock::Clock as _;
+use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ChannelWidth, Contention, Delivery, Joins, PortKey, PortPools, Ppdu, RadioPort,
     RemainingLifetime, Retired, RetuneFailure, RetunePoll, Retuning, Seal, Sent, SingleEnd,
     SingleResponse, StartFailed, StartFailure, StartPoll, StationReceive, StopPoll, StopRight,
-    TxOutcome, TxResponse,
+    TsfIs, TsfNow, TsfPlace, TxOutcome, TxResponse,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{AccessPointModel, ModelCaps, StationModel};
+use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, WifiOn};
@@ -62,7 +65,7 @@ use crate::link::{Asks, SessionAsks};
 use crate::received::HEADER;
 use crate::run::PowerEvents;
 use crate::server::TaskServer;
-use crate::transmit::CATEGORY_QUEUES;
+use crate::transmit::CONTENDER_QUEUES;
 use crate::transmit::tests::suite::{self as device, FRAMES, OverTheDevice, Queue, Seat};
 use crate::transmit::tests::{BYTES as TX_BYTES, KEY, RATE, Single, single};
 use suite::transmit::Record;
@@ -89,6 +92,7 @@ impl<L: Layout> PortTypes for Types<L> {
     type Caps = ModelCaps;
     type Layout = L;
     type Counter = &'static Log;
+    type Clock = &'static VirtualClock;
     type Mac = Mac;
     type Bank = MacInterruptEnable<Mac>;
     type Power = MacPowerInterruptRegisters<Mac>;
@@ -476,6 +480,7 @@ impl<'id, H: Dma, L: Layout> RadioPort<'id> for TestPort<'_, 'id, H, L> {
 struct Stand<'q, 'p, 'id, H: Dma, L: Layout> {
     port: Occupied<'q, TestPort<'p, 'id, H, L>>,
     landing: Rc<RefCell<Landing>>,
+    clock: &'static VirtualClock,
     handler: LatchRaise<MacInterruptSeenSet>,
     asks: LatchRaise<Asks>,
     /// What may go wrong now.
@@ -513,6 +518,7 @@ where
         assert!(places.try_send(Box::leak(Box::new([0; LONG]))).is_ok());
         let landing = Rc::<RefCell<Landing>>::default();
         let (log, memories) = Life::<H>::registers();
+        let clock: &'static VirtualClock = Box::leak(Box::default());
         let life = Life {
             log,
             memories,
@@ -566,10 +572,11 @@ where
                     },
                 ),
                 (MacSeen { seen, fatal }, StopNeeded::of(asked)),
-                (log, ()),
+                (log, clock, ()),
                 channel(),
             ),
             landing,
+            clock,
             handler,
             asks,
             wrongs: [Wrong::Walk, Wrong::Fatal, Wrong::Phy].to_vec(),
@@ -777,7 +784,8 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'_, 'p, 'id, H
         }
     }
     fn chains_on(&self, category: WmmAccessCategory) -> usize {
-        let queue = CATEGORY_QUEUES
+        let queue = CONTENDER_QUEUES
+            .categories
             .at(category)
             .read(&oer_ip_espressif_wifi_mac_block::MacTxQueueIndex::ALL);
         usize::from(self.queues().is(queue) != QueueIs::Idle)
@@ -989,6 +997,58 @@ cases! {
     an_unclassifiable_frame_goes_back_at_its_staging: StationModel, "wifi_test_unread",
         |stand, rights| suite::an_unclassifiable_frame_goes_back_at_its_staging(
             &mut stand, rights, |stand| stand.port.rx.side.staging.returned().unread);
+}
+
+/// What `body` writes in `log`.
+fn writes_of(log: &Log, body: impl FnOnce()) -> Vec<oer_portable_machine_model::Access> {
+    let from = log.accesses().len();
+    body();
+    let accesses = log.accesses();
+    let done = accesses[from..].iter();
+    done.filter(|access| access.direction == Direction::Write)
+        .copied()
+        .collect()
+}
+
+cases! {
+    // Each write is the HAL's own transaction, and the zero is the clock's instant behind it.
+    the_access_points_tsf_counts_from_the_ports_clock: AccessPointModel<1>, "wifi_test_tsf",
+        |stand, rights| {
+            let mut cx = Context::from_waker(Waker::noop());
+            let port = &mut *stand.port;
+            let stopped = rights.stopped.expect("the radio is stopped");
+            let starting = RadioPort::start(port, stopped, channel(), Instant::EPOCH);
+            let started = port.poll_start(starting, &mut cx, Instant::EPOCH);
+            assert!(matches!(started, Ok(StartPoll::Running(..))));
+            let log = port.rx.life.log;
+            stand.clock.advance(Duration::from_micros(1_234)).unwrap();
+            let mut place = TsfPlace::new(rights.data.expect("the rights are home").tsf);
+            let (steps, memories) = Life::<AtHome>::registers();
+            let mut mac = with_mac_parts(steps, memories, |parts| parts.access)
+                .expect("each memory holds its block's window");
+            for _ in 0..2 {
+                let TsfNow::Stopped(stands) = place.now() else {
+                    panic!("the TSF is stopped");
+                };
+                assert_eq!(
+                    writes_of(log, || {
+                        let _runs = stands.start(port);
+                    }),
+                    writes_of(steps, || mac.wifi_mac_hal().reset_and_start_access_point_tsf()),
+                );
+                assert_eq!(place.is(), TsfIs::Running(stand.clock.now()));
+                stand.clock.advance(Duration::from_millis(5)).unwrap();
+                let TsfNow::Running(runs) = place.now() else {
+                    panic!("the TSF runs");
+                };
+                assert_eq!(
+                    writes_of(log, || {
+                        let _stands = runs.stop(port);
+                    }),
+                    writes_of(steps, || mac.wifi_mac_hal().stop_access_point_tsf()),
+                );
+            }
+        };
 }
 
 /// The port over the engine's queues and records is one that the engine runs on.

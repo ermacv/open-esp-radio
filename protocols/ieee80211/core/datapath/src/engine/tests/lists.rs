@@ -104,7 +104,7 @@ fn a_held_clients_frames_hold_nobody_in_any_category() {
         gone.sort_unstable();
         assert_eq!(gone, [1, 2, 3, 4, 21, 22, 23, 24]);
         assert_eq!(
-            engine.buffered(&around.port, Peer::new(0).unwrap()),
+            buffered(engine, &around.port, Peer::new(0).unwrap()),
             BufferedTraffic::Buffered
         );
         chains_end(&mut *engine, &mut around);
@@ -114,7 +114,7 @@ fn a_held_clients_frames_hold_nobody_in_any_category() {
         gone.sort_unstable();
         assert_eq!(gone, [11, 12, 13, 14]);
         assert_eq!(
-            engine.buffered(&around.port, Peer::new(0).unwrap()),
+            buffered(engine, &around.port, Peer::new(0).unwrap()),
             BufferedTraffic::Clear,
             "a frame on the air waits for nothing"
         );
@@ -134,11 +134,11 @@ fn an_msdu_in_the_engines_queue_is_its_clients_buffered_data() {
         let _ = engine.offered(&mut around.turn());
         assert!(laid(&around).is_empty(), "nothing is laid for it");
         assert_eq!(
-            engine.buffered(&around.port, Peer::new(0).unwrap()),
+            buffered(engine, &around.port, Peer::new(0).unwrap()),
             BufferedTraffic::Buffered
         );
         assert_eq!(
-            engine.buffered(&around.port, Peer::new(1).unwrap()),
+            buffered(engine, &around.port, Peer::new(1).unwrap()),
             BufferedTraffic::Clear
         );
     });
@@ -176,18 +176,22 @@ fn a_client_that_carries_gets_the_buffers_of_the_one_held_longest() {
         }
         // The one that carries has a chain on the air in every category.
         offer_each(&mut *engine, &mut around, 1, client(CARRIES));
-        // Seven clients fill the port, four frames each but the last, whose fourth would take
-        // the engine's own buffer, and are held.
+        // Seven clients fill the port, four frames each but the last, whose others would take
+        // the engine's own buffers, and are held.
         for (first, index) in (5..).step_by(4).zip([LONGEST, 0, 1, 2, 4, 5]) {
             offer_each(&mut *engine, &mut around, first, client(index));
             let _ = linked!(engine, index).hold(&mut around.turn());
         }
-        for (id, tid) in (29..32).zip(EACH) {
+        for (id, tid) in (29..30).zip(EACH) {
             around.net.offer(id, tid, client(6));
         }
         let _ = engine.offered(&mut around.turn());
         let _ = linked!(engine, 6).hold(&mut around.turn());
-        assert_eq!(laid(&around).len(), DATA_BUFFERS, "every buffer is taken");
+        assert_eq!(
+            laid(&around).len(),
+            DATA_BUFFERS_OF_AP,
+            "every buffer is taken"
+        );
         // Held again, it is held as long as it was.
         let _ = linked!(engine, LONGEST).hold(&mut around.turn());
         assert!(around.seen.0.is_empty());
@@ -206,7 +210,7 @@ fn a_client_that_carries_gets_the_buffers_of_the_one_held_longest() {
         let _ = engine.offered(&mut around.turn());
         assert_eq!(lost(&around, DataLoss::HeldTooLong), 3);
         assert_eq!(
-            engine.buffered(&around.port, Peer::new(LONGEST).unwrap()),
+            buffered(engine, &around.port, Peer::new(LONGEST).unwrap()),
             BufferedTraffic::Buffered,
             "voice's is left"
         );
@@ -214,13 +218,13 @@ fn a_client_that_carries_gets_the_buffers_of_the_one_held_longest() {
         let _ = engine.offered(&mut around.turn());
         assert_eq!(lost(&around, DataLoss::HeldTooLong), 4);
         assert_eq!(
-            engine.buffered(&around.port, Peer::new(LONGEST).unwrap()),
+            buffered(engine, &around.port, Peer::new(LONGEST).unwrap()),
             BufferedTraffic::Clear,
             "its bit in the TIM goes out"
         );
         for other in [0, 1, 2, 4, 5, 6] {
             assert_eq!(
-                engine.buffered(&around.port, Peer::new(other).unwrap()),
+                buffered(engine, &around.port, Peer::new(other).unwrap()),
                 BufferedTraffic::Buffered
             );
         }

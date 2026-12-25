@@ -120,9 +120,9 @@ enum Holding {
 
 impl World<'_, '_> {
     fn on_air(&self) -> bool {
-        [VOICE, self.category()]
-            .iter()
-            .any(|category| self.around.port.air(*category) != HardwareIs::Free)
+        [VOICE, self.category()].iter().any(|category| {
+            self.around.port.air(TxContender::Category(*category)) != HardwareIs::Free
+        })
     }
 
     fn lies(&self, list: TxList<1>) -> usize {
@@ -239,7 +239,7 @@ impl World<'_, '_> {
     }
 
     fn apply(&mut self, action: Move) {
-        let voice = TxList::Own(VifRole::Station, VOICE);
+        let voice = TxList::Own(VifRole::Station, TxContender::Category(VOICE));
         self.around.micros = self.clock;
         match action {
             Move::GivesManagement => {

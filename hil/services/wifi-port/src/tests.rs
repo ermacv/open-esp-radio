@@ -24,7 +24,12 @@ fn the_longest_answer_fits_one_frame() {
             mismatched: u16::MAX,
             last: Some(u16::MAX),
         },
-        probe_requests: u16::MAX,
+        probe_responses: u16::MAX,
+        beacons: Beacons {
+            heard: u16::MAX,
+            risen: u16::MAX,
+            stamps: Some((u64::MAX, u64::MAX)),
+        },
         lent: u16::MAX,
         copied: u16::MAX,
         earlier_key: u16::MAX,
@@ -33,4 +38,24 @@ fn the_longest_answer_fits_one_frame() {
     };
     let mut frame = [0; oer_protocols_hil_protocol::MAX_POSTCARD_BYTES];
     assert!(postcard::to_slice(&Taken::Taken(received), &mut frame).is_ok());
+}
+
+#[test]
+fn a_beacon_has_risen_when_its_timestamp_is_above_the_last_ones() {
+    let heard = |stamps: &[u64]| {
+        let mut beacons = Beacons::default();
+        stamps.iter().for_each(|stamp| beacons.heard(*stamp));
+        beacons
+    };
+    assert_eq!(
+        heard(&[7, 9, 12]),
+        Beacons {
+            heard: 3,
+            risen: 2,
+            stamps: Some((7, 12)),
+        }
+    );
+    // A TSF that stands still.
+    assert_eq!(heard(&[0, 0, 0]).risen, 0);
+    assert_eq!(heard(&[]), Beacons::default());
 }
