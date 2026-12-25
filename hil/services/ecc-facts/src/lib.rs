@@ -15,14 +15,15 @@
 //! The messages are shared by the image, which answers them, and the host
 //! program, which sends them.
 
+use oer_portable_time_values::Duration;
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
 /// A number of P-256, the least significant word first.
 pub type Number = [u32; 8];
 
-/// How long a calculation is polled for: 100 ms.
-pub const MOST_MICROS: u32 = 100_000;
+/// How long a calculation is polled for.
+pub const LONGEST: Duration = Duration::from_millis(100);
 
 /// The gates and the resets of [`Clocks`], in their order.
 pub const CLOCKED: [&str; 6] = ["system", "security", "aes", "ds", "ecc", "ecdsa"];
@@ -32,6 +33,8 @@ oer_protocols_hil_protocol::messages! {
     topic Found = "ecc-facts/found";
     endpoint Calculate = "ecc-facts/calculate" => Calculated;
     topic Calculated = "ecc-facts/calculated";
+    endpoint Look = "ecc-facts/look" => Looked;
+    topic Looked = "ecc-facts/looked";
     endpoint Operate = "ecc-facts/operate" => Operated;
     topic Operated = "ecc-facts/operated";
     endpoint Chain = "ecc-facts/chain" => Chained;
@@ -134,7 +137,7 @@ pub struct Operands {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Calculated {
     Ended(End),
-    /// Nothing within [`MOST_MICROS`]; the accelerator was reset by the
+    /// Nothing within [`LONGEST`]; the accelerator was reset by the
     /// clock word's reset.
     Late,
 }
@@ -146,6 +149,31 @@ pub struct End {
     /// `CONF.VERIFICATION_RESULT`.
     pub on_curve: bool,
     pub memories: Operands,
+}
+
+/// When a multiplication modulo p of `px` and `py` ends: `runs` of them, at
+/// each of which the raw status is read once. The first is read `from` of the
+/// hart's cycles after the start, each next one a cycle later. So the time is
+/// not the poll's, whose reads are many cycles apart.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Look {
+    pub source: Source,
+    pub px: Number,
+    pub py: Number,
+    pub from: u32,
+    pub runs: u16,
+}
+
+/// The cycles from before the start to before the read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Looked {
+    Ended {
+        /// The latest read that saw it run; none did.
+        latest_running: Option<u32>,
+        /// The earliest read that saw its end; none did.
+        earliest_ended: Option<u32>,
+    },
+    Late,
 }
 
 /// One operation of the curve's engine, the product's driver, set up for it
@@ -297,6 +325,7 @@ oer_protocols_hil_agent::service! {
     pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
         Find(Find) => command find,
         Calculate(Calculate) => command calculate,
+        Look(Look) => command look,
         Operate(Operate) => command operate,
         Chain(Chain) => command chain,
         Compute(Compute) => command compute,

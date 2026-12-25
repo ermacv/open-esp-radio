@@ -16,7 +16,9 @@ use oer_soc_espressif_esp32s31_composition::start::Timer;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_platform_executor::Executor;
 
-type Engine<'h, 's, 't> = EccEngine<'h, 's, Executor<Esp32s31, 0>, Timer<'t>>;
+use crate::image::EccDone;
+
+type Engine<'h, 't> = EccEngine<'h, EccDone, 0, Executor<Esp32s31, 0>, Timer<'t>>;
 
 /// What an operation is timed and limited by.
 #[derive(Clone, Copy)]
@@ -89,7 +91,7 @@ fn given(point: &Point) -> service::Point {
 
 /// `step`'s answer and its cycles, or why there is none.
 async fn ask<'s, S: Step<Lent<'s> = ()>>(
-    engine: &mut Engine<'_, '_, '_>,
+    engine: &mut Engine<'_, '_>,
     pace: Pace<'_>,
     step: &'s S,
     let_go: Option<Duration>,
@@ -134,7 +136,7 @@ async fn ask<'s, S: Step<Lent<'s> = ()>>(
 
 /// The point of `given`'s coordinates, by the engine.
 async fn point(
-    engine: &mut Engine<'_, '_, '_>,
+    engine: &mut Engine<'_, '_>,
     pace: Pace<'_>,
     given: &service::Point,
 ) -> Result<Point, Operated> {
@@ -152,7 +154,7 @@ fn is_point(given: &service::Point) -> Result<IsPoint, Operated> {
 
 /// `request` on `engine`, which is on.
 pub(crate) async fn run(
-    engine: &mut Engine<'_, '_, '_>,
+    engine: &mut Engine<'_, '_>,
     pace: Pace<'_>,
     request: &Operate,
 ) -> Operated {
@@ -166,7 +168,7 @@ pub(crate) async fn run(
 }
 
 async fn answered(
-    engine: &mut Engine<'_, '_, '_>,
+    engine: &mut Engine<'_, '_>,
     pace: Pace<'_>,
     request: &Operate,
 ) -> Result<(Ticks<HartCycles>, Option<Point>), Operated> {

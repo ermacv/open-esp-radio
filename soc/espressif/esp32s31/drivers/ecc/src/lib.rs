@@ -7,7 +7,9 @@
 //! its reset, and it is a guard, whose destructor takes them down.
 //! [`EccCurve::start`] accepts an operation and starts it, and
 //! [`Running::ended`] is awaited to its end by the task that owns the engine.
-//! What the driver waits with is its executor's: [`Waits`].
+//! What the driver waits with is its executor's: [`Waits`]. The accelerator it
+//! is lent holds the right to its interrupt's handler
+//! (`oer_ip_espressif_ecc_block::Right`): one without it makes no engine.
 //!
 //! - **A product, a sum and a check** are the block's own calculations. Their
 //!   end is the interrupt's, whose handler clears the status and tells it
@@ -26,8 +28,8 @@ extern crate std;
 
 use embassy_futures::select::{Either, select};
 use oer_ip_espressif_ecc_block::{
-    Accelerator, Calculation, Memory, ModBase, Number, Raising, SecurityMode, VerificationResult,
-    WORDS, WorkMode,
+    Calculation, Ecc, Memory, ModBase, Number, Raising, ResetLine, Right, SecurityMode,
+    VerificationResult, WORDS, WorkMode,
 };
 use oer_portable_crypto_contracts_engine::block::EngineStopped;
 use oer_portable_crypto_contracts_engine::curve::{
@@ -45,9 +47,10 @@ use zeroize::{Zeroize, Zeroizing};
 
 /// The settle of one multiplication modulo p.
 ///
-/// SOURCE: `HW718_S31_ECC_20261222` (`ip/espressif/ecc/facts/sources.toml`): it
-/// takes 3.1 us from the reference and 17 us from the crystal, of constant
-/// cycles.
+/// SOURCE: `HW742_S31_ECC_20261225` (`ip/espressif/ecc/facts/sources.toml`): it
+/// takes 3.2 us from the reference and 17.3 us from the crystal, and ten chosen
+/// pairs of operands, the field's borders among them, end at one moment. So the
+/// poll tells nothing of a secret operand that these pairs would show.
 pub const MODULAR_SETTLE: SettleLimit = SettleLimit::constant::<20>();
 
 /// The longest a calculation that raises the interrupt may take, about twice
@@ -109,8 +112,8 @@ pub enum RawStatus {
 }
 
 /// The accelerator, on.
-pub struct EccCurve<'h, 's, H: Places, W: Waits, K: SettleCounter> {
-    accelerator: &'h mut Accelerator<'s, H::Ecc>,
+pub struct EccCurve<'h, H: Places, L: Right, W: Waits, K: SettleCounter> {
+    accelerator: &'h mut Ecc<H::Ecc, L>,
     clock: EccClock<'h, H::Clocks>,
     memories: &'h mut EccMemories<H::Power>,
     waits: W,
@@ -119,12 +122,12 @@ pub struct EccCurve<'h, 's, H: Places, W: Waits, K: SettleCounter> {
     last_stop: Option<EccStop>,
 }
 
-impl<'h, 's, H: Places, W: Waits, K: SettleCounter> EccCurve<'h, 's, H, W, K> {
+impl<'h, H: Places, L: Right, W: Waits, K: SettleCounter> EccCurve<'h, H, L, W, K> {
     /// Switch the accelerator on: its memories' power, its gate and its
     /// reset, which leaves the interrupt off; and erase what its memories
     /// hold. Its destructor switches it off.
     pub fn new(
-        accelerator: &'h mut Accelerator<'s, H::Ecc>,
+        accelerator: &'h mut Ecc<H::Ecc, L>,
         clock: EccClock<'h, H::Clocks>,
         memories: &'h mut EccMemories<H::Power>,
         waits: W,
@@ -152,7 +155,7 @@ impl<'h, 's, H: Places, W: Waits, K: SettleCounter> EccCurve<'h, 's, H, W, K> {
     /// Accept `operation` and start it: its operands are in the block's
     /// memories, or in the procedure's, when this returns. It refuses
     /// nothing; a block that does not run shows itself at the end.
-    pub fn start<A>(&mut self, operation: Operation<'_, A>) -> Running<'_, 's, A, H, W, K> {
+    pub fn start<A>(&mut self, operation: Operation<'_, A>) -> Running<'_, A, H, L, W, K> {
         let limit = limit(self.clock.source());
         // The ECDSA block takes the accelerator from no operation. The reset
         // that ended the last one may have let it go.
@@ -204,12 +207,12 @@ impl<'h, 's, H: Places, W: Waits, K: SettleCounter> EccCurve<'h, 's, H, W, K> {
 }
 
 /// The accelerator while an operation's operands go into it.
-struct Loading<'e, 's, P: Placement, C: Placement> {
-    accelerator: &'e mut Accelerator<'s, P>,
+struct Loading<'e, P: Placement, L, C: Placement> {
+    accelerator: &'e mut Ecc<P, L>,
     clock: &'e EccClock<'e, C>,
 }
 
-impl<'e, 's, P: Placement, C: Placement> Loading<'e, 's, P, C> {
+impl<'e, P: Placement, L: Right, C: Placement> Loading<'e, P, L, C> {
     fn load(&mut self, memory: Memory, octets: &[u8; LEN]) {
         self.accelerator.load(memory, &words(octets));
     }
@@ -221,22 +224,22 @@ impl<'e, 's, P: Placement, C: Placement> Loading<'e, 's, P, C> {
     }
 
     /// Start `work` over the memories, whose end the interrupt tells.
-    fn raise(self, waits: &impl Waits, work: WorkMode) -> Calculating<'e, Raising<'e, 's, P>, C> {
+    fn raise(self, waits: &impl Waits, work: WorkMode) -> Told<'e, P, L, C> {
         // The interrupt is off until `raise` turns it on.
         waits.forget();
-        Calculating {
-            block: self.accelerator.raise(calculation(work)),
-            clock: self.clock,
+        Told {
+            raising: self
+                .accelerator
+                .raise(calculation(work), ClockWord(self.clock)),
             work,
         }
     }
 
     /// Calculate with the end polled each time.
-    const fn poll(self) -> Calculating<'e, &'e mut Accelerator<'s, P>, C> {
-        Calculating {
-            block: self.accelerator,
+    const fn poll(self) -> Settled<'e, P, L, C> {
+        Settled {
+            accelerator: self.accelerator,
             clock: self.clock,
-            work: WorkMode::ModMultiply,
         }
     }
 }
@@ -256,65 +259,57 @@ const fn calculation(work: WorkMode) -> Calculation {
     }
 }
 
-/// The accelerator, or a calculation that holds it, for a stop.
-trait Memories {
-    fn erase(&mut self);
-}
+/// The block's reset in the crypto clocks' word.
+struct ClockWord<'e, C: Placement>(&'e EccClock<'e, C>);
 
-impl<P: Placement> Memories for Raising<'_, '_, P> {
-    fn erase(&mut self) {
-        Raising::erase(self);
+impl<C: Placement> ResetLine for ClockWord<'_, C> {
+    fn pulse(&self) {
+        self.0.reset();
     }
 }
 
-impl<P: Placement> Memories for &mut Accelerator<'_, P> {
-    fn erase(&mut self) {
-        Accelerator::erase(self);
-    }
-}
-
-/// An operation's calculations of the kind `work`. Its destructor ends them,
-/// whatever the block does, and erases what they leave: the block's reset by
-/// its clock's word, then zero into every memory.
-struct Calculating<'e, B: Memories, C: Placement> {
-    block: B,
-    clock: &'e EccClock<'e, C>,
+/// A calculation of the kind `work`, whose end the interrupt tells. The block's
+/// guard ends it, whatever the block does, and erases what it leaves.
+struct Told<'e, P: Placement, L: Right, C: Placement> {
+    raising: Raising<'e, P, L, ClockWord<'e, C>>,
     work: WorkMode,
 }
 
-impl<B: Memories, C: Placement> Drop for Calculating<'_, B, C> {
+/// Multiplications modulo p, whose ends are polled. Its destructor ends them as
+/// that of [`Raising`] does, with no interrupt to end.
+struct Settled<'e, P: Placement, L, C: Placement> {
+    accelerator: &'e mut Ecc<P, L>,
+    clock: &'e EccClock<'e, C>,
+}
+
+impl<P: Placement, L, C: Placement> Drop for Settled<'_, P, L, C> {
     fn drop(&mut self) {
         self.clock.reset();
-        self.block.erase();
+        self.accelerator.erase();
     }
 }
 
 /// The calculations of one operation, and the maker of its completion.
-enum Work<'e, 's, A, P: Placement, C: Placement> {
-    Product(Told<'e, 's, P, C>, Asked<A, Multiply>),
-    Check(Told<'e, 's, P, C>, Asked<A, Check>),
-    Sum(Told<'e, 's, P, C>, Asked<A, Add>),
-    Map(Settled<'e, 's, P, C>, Mapping, Asked<A, Map>),
-    Decompress(Settled<'e, 's, P, C>, Decompression, Asked<A, Decompress>),
+enum Work<'e, A, P: Placement, L: Right, C: Placement> {
+    Product(Told<'e, P, L, C>, Asked<A, Multiply>),
+    Check(Told<'e, P, L, C>, Asked<A, Check>),
+    Sum(Told<'e, P, L, C>, Asked<A, Add>),
+    Map(Settled<'e, P, L, C>, Mapping, Asked<A, Map>),
+    Decompress(Settled<'e, P, L, C>, Decompression, Asked<A, Decompress>),
 }
-
-/// A calculation whose end the interrupt tells.
-type Told<'e, 's, P, C> = Calculating<'e, Raising<'e, 's, P>, C>;
-/// Calculations whose ends are polled.
-type Settled<'e, 's, P, C> = Calculating<'e, &'e mut Accelerator<'s, P>, C>;
 
 /// An operation that was started. Let go, it is stopped, and nobody is
 /// answered: its owner awaits [`Self::ended`].
 #[must_use = "await its end"]
-pub struct Running<'e, 's, A, H: Places, W: Waits, K: SettleCounter> {
-    work: Work<'e, 's, A, H::Ecc, H::Clocks>,
+pub struct Running<'e, A, H: Places, L: Right, W: Waits, K: SettleCounter> {
+    work: Work<'e, A, H::Ecc, L, H::Clocks>,
     waits: &'e W,
     counter: &'e K,
     limit: Duration,
     last_stop: &'e mut Option<EccStop>,
 }
 
-impl<A, H: Places, W: Waits, K: SettleCounter> Running<'_, '_, A, H, W, K> {
+impl<A, H: Places, L: Right, W: Waits, K: SettleCounter> Running<'_, A, H, L, W, K> {
     /// The operation's end. The task that owns the engine awaits it.
     ///
     /// The calculations and the procedure stay where they are in this future,
@@ -341,7 +336,7 @@ impl<A, H: Places, W: Waits, K: SettleCounter> Running<'_, '_, A, H, W, K> {
                     Err(stop) => asked.stopped(recorded(self.last_stop, stop)),
                 },
                 Work::Check(ref check, asked) => match ended {
-                    Ok(()) => asked.verdict(match check.block.verdict() {
+                    Ok(()) => asked.verdict(match check.raising.verdict() {
                         VerificationResult::OnCurve => Verdict::OnCurve,
                         VerificationResult::OffCurve => Verdict::Off,
                     }),
@@ -395,14 +390,14 @@ fn finite(x: FieldElement, y: FieldElement) -> Option<(FieldElement, FieldElemen
     (any != 0).then_some((x, y))
 }
 
-impl<P: Placement, C: Placement> Told<'_, '_, P, C> {
+impl<P: Placement, L: Right, C: Placement> Told<'_, P, L, C> {
     /// Wait for the end that the interrupt's handler tells.
     async fn end(&self, waits: &impl Waits, limit: Duration) -> Result<(), EccStop> {
         match select(waits.told(), waits.wait_for(limit)).await {
             Either::First(()) => Ok(()),
             Either::Second(_) => Err(EccStop::Overdue {
                 work: self.work,
-                status: if self.block.is_untold() {
+                status: if self.raising.is_untold() {
                     RawStatus::Raised
                 } else {
                     RawStatus::Clear
@@ -415,22 +410,22 @@ impl<P: Placement, C: Placement> Told<'_, '_, P, C> {
     fn point(&self) -> Result<(FieldElement, FieldElement), EccStop> {
         let coordinate = |memory| {
             let mut number = Zeroizing::new(ZERO);
-            self.block.read(memory, &mut number);
+            self.raising.read(memory, &mut number);
             element(&number).ok_or(EccStop::NoNumber { work: self.work })
         };
         Ok((coordinate(Memory::Px)?, coordinate(Memory::Py)?))
     }
 }
 
-impl<'s, P: Placement, C: Placement> Settled<'_, 's, P, C> {
+impl<P: Placement, L, C: Placement> Settled<'_, P, L, C> {
     /// The block's multiplication for one turn of a procedure.
     const fn products<'t, K: SettleCounter>(
         &'t mut self,
         counter: &'t K,
         last_stop: &'t mut Option<EccStop>,
-    ) -> Products<'t, 's, P, K> {
+    ) -> Products<'t, P, L, K> {
         Products {
-            accelerator: self.block,
+            accelerator: self.accelerator,
             counter,
             last_stop,
         }
@@ -438,13 +433,13 @@ impl<'s, P: Placement, C: Placement> Settled<'_, 's, P, C> {
 }
 
 /// The block's multiplication modulo p.
-struct Products<'t, 's, P: Placement, K: SettleCounter> {
-    accelerator: &'t mut Accelerator<'s, P>,
+struct Products<'t, P: Placement, L, K: SettleCounter> {
+    accelerator: &'t mut Ecc<P, L>,
     counter: &'t K,
     last_stop: &'t mut Option<EccStop>,
 }
 
-impl<P: Placement, K: SettleCounter> Products<'_, '_, P, K> {
+impl<P: Placement, L, K: SettleCounter> Products<'_, P, L, K> {
     fn product(
         &mut self,
         value: &FieldElement,
@@ -465,7 +460,7 @@ impl<P: Placement, K: SettleCounter> Products<'_, '_, P, K> {
     }
 }
 
-impl<P: Placement, K: SettleCounter> Modular for Products<'_, '_, P, K> {
+impl<P: Placement, L, K: SettleCounter> Modular for Products<'_, P, L, K> {
     fn multiply(
         &mut self,
         value: &mut FieldElement,
@@ -483,7 +478,7 @@ impl<P: Placement, K: SettleCounter> Modular for Products<'_, '_, P, K> {
 
 /// The accelerator goes off: reset, its memories erased, its gate closed and
 /// its memories without power.
-impl<H: Places, W: Waits, K: SettleCounter> Drop for EccCurve<'_, '_, H, W, K> {
+impl<H: Places, L: Right, W: Waits, K: SettleCounter> Drop for EccCurve<'_, H, L, W, K> {
     fn drop(&mut self) {
         self.clock.reset();
         self.accelerator.erase();

@@ -2076,6 +2076,7 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-values",
+ "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-composition",
@@ -2484,6 +2485,7 @@ dependencies = [
 name = "oer-hil-services-ecc-facts"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",
  "postcard",

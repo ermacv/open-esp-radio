@@ -163,3 +163,25 @@ fn an_x_has_two_points_or_none() {
     assert!(point == odd || point == even);
     assert_eq!(of(&PRIME, Parity::Even), None);
 }
+
+#[test]
+fn two_ends_are_one_moment_but_for_a_cycle_of_the_block() {
+    let seen = |latest_running, earliest_ended| Seen {
+        latest_running: Ticks::new(latest_running),
+        earliest_ended: Ticks::new(earliest_ended),
+    };
+    let end = seen(1_003, 998);
+    assert!(at_once(end, end));
+    assert!(at_once(end, seen(1_006, 1_001)));
+    // Seen to run nine cycles after the other had ended, whichever is asked first.
+    let later = seen(1_007, 1_004);
+    assert!(!at_once(end, later) && !at_once(later, end));
+}
+
+#[test]
+fn the_compared_operands_are_numbers_of_the_field() {
+    let below = |number: &Number| number.iter().rev().lt(PRIME.iter().rev());
+    for (name, px, py) in chosen(&mut Draw::new()) {
+        assert!(below(&px) && below(&py), "{name}");
+    }
+}

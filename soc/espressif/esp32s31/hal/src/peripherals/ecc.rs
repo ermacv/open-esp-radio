@@ -4,8 +4,8 @@
 //! parts performs no hardware writes.
 
 pub use oer_ip_espressif_ecc_block::{
-    Accelerator, Calculation, Done, Memory, ModBase, Number, Polled, Raising, SecurityMode,
-    VerificationResult, WorkMode,
+    Calculation, Done, Ecc, Memory, ModBase, Number, Polled, Polling, Raising, ResetLine, Right,
+    SecurityMode, VerificationResult, WorkMode,
     registers::{Engine, Status},
     split,
 };
@@ -23,8 +23,8 @@ pub type EccMemoriesPlacement = At<instances::HpSys>;
 pub struct EccParts {
     /// The driver's words.
     pub engine: Engine<EccPlacement>,
-    /// The status of a calculation, source 57's: the image gives it a place,
-    /// where the driver and the interrupt's handler reach it ([`split`]).
+    /// The status of a calculation, source 57's, of which the driver and the
+    /// interrupt's handler each hold a value ([`split`]).
     pub status: Status<EccPlacement>,
     pub memories: EccMemories,
     pub surroundings: EccSurroundings,
