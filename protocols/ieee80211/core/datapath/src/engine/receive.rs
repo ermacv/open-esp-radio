@@ -86,6 +86,7 @@ use super::part::{LastPlace, Parts};
 use super::senders::{Checks, KeyName, RxPeer, Sender, Senders};
 use super::{Agreements, Carrying, ClientEvent, EnginePort, FrameOf, Peer, Rest, Told};
 use crate::names::PeerOf;
+use crate::plane::AsksAgain;
 use oer_protocols_ieee802_wire::IndividualAddress;
 
 mod pressure;
@@ -414,8 +415,8 @@ pub struct Section<'s, 'p, 'id, P: ReceivePort<'id>, N, C, const PEERS: usize> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum After {
     Nothing,
-    /// A client that slept listens again and what waited for it goes, or a receive agreement owes
-    /// its peer a reply.
+    /// A client that slept listens again and what waited for it goes, or a peer is owed a frame of
+    /// the engine's own.
     Intake,
 }
 
@@ -985,7 +986,10 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             Ok(Some(KeyName::Group(key_id))) => {
                 sender.group_heard(key_id, section.round.link());
             }
-            Ok(_) => {}
+            Ok(under) => match sender.is_here(under) {
+                AsksAgain::Yes => section.after = After::Intake,
+                AsksAgain::No => {}
+            },
             Err(reason) => {
                 section.round.release(handle);
                 self.delivery.refusals.count(reason);

@@ -561,7 +561,7 @@ impl Joined<'_> {
 pub struct ApLastHeard {
     /// By any frame in its name, which anybody can send.
     pub frame: Instant,
-    /// By a data frame that its key verified and that was not played back.
+    /// By a frame that its key verified and that was not played back, data or management.
     pub verified: Instant,
 }
 

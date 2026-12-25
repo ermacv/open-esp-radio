@@ -14,13 +14,13 @@ use super::{
     Agreements, AgreementsRoom, BackoffSource, BufferedTraffic, Carriage, Carrying, DataEvent,
     DataPlane, Duration, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace,
     Hold, Instant, InterfacePolicy, InterfaceRights, InterfaceRole, Kept, KeyIs, KeyWritten,
-    LinkProtection, NotLaid, NotRenumbered, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW,
+    LinkProtection, NotLaid, NotRenumbered, OwnTurn, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW,
     Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage, Sleep, Starting, Told,
     VifRole, WmmUserPriority, here, more_than, withdraw_queue,
 };
 use crate::names::{self, Member, PeerOf, QueueOf, Whose};
 use crate::own::{
-    self, Came, Fate, Going, Lane, Line, Lying, Manner, Names, Owed, OwnEnded, OwnKind,
+    self, Came, Fate, Going, Lane, Line, Lying, Manner, Names, Owed, OwnEnded, OwnId, OwnKind,
 };
 use crate::plane::{
     Form, Given, IntakeRefusal, Linked, Order, PeerLink, PlaneRoom, Publishing, transmissions,
@@ -41,7 +41,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxLane};
 use oer_protocols_ieee80211_wire::ccmp::CcmpKeyId;
-use oer_protocols_ieee80211_wire::frame::FrameProtection;
+use oer_protocols_ieee80211_wire::frame::{FrameProtection, set_more_data};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 
@@ -331,6 +331,9 @@ pub trait Parts<
     const STAGING: usize,
 >
 {
+    /// The buffers that no loan takes: one an interface, for what it writes itself.
+    const OWN_BLOCKS: usize;
+
     /// Whose a peer of the radio is, and its name there.
     type Whose;
 
@@ -350,6 +353,13 @@ pub trait Parts<
     fn gives(&self) -> Option<QueueId<PEERS>> {
         None
     }
+
+    /// Whether a reply of a receive agreement waits for `peer`, owed or laid and not on the air.
+    fn reply_waits(&self, peer: Peer<PEERS>) -> BufferedTraffic;
+
+    /// A chain of `category`'s data went: what the interfaces wrote and missed there has its turn
+    /// again.
+    fn data_went(&mut self, category: WmmAccessCategory);
 
     /// `peer`'s poll was answered, or nothing is left to answer it with.
     fn poll_ended(&mut self, peer: Peer<PEERS>);
@@ -486,12 +496,15 @@ pub trait Parts<
     fn kept_back(&self) -> usize;
 
     /// Publish what the interfaces wrote themselves, behind the open gate. Of an access point
-    /// nothing goes before the group's frames behind a DTIM beacon.
+    /// nothing goes before the group's frames behind a DTIM beacon. `more` says whether data waits
+    /// for a client.
     fn publish_own<R, D>(
         &mut self,
         port: &mut P,
         gate: &OpenGate<'_, 'id>,
         starting: &mut Starting<'_, R, D>,
+        turn: OwnTurn,
+        more: &impl Fn(&P, Peer<PEERS>) -> BufferedTraffic,
     ) -> Publishing
     where
         R: PlanRates<'id, P::Caps, PEERS>,
@@ -608,6 +621,15 @@ macro_rules! of_one_part {
         fn goes(&self, peer: Peer<$peers>) -> Goes {
             $at!(self, peer, |part, own| part.goes(own), |ap, group| group
                 .goes(ap.sleeper()))
+        }
+
+        fn reply_waits(&self, peer: Peer<$peers>) -> BufferedTraffic {
+            $at!(
+                self,
+                peer,
+                |part, own| part.reply_waits(own),
+                |_ap, _group| BufferedTraffic::Clear
+            )
         }
 
         fn poll_ended(&mut self, peer: Peer<$peers>) {
@@ -970,6 +992,8 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
+    const OWN_BLOCKS: usize = own::OWN_BLOCKS;
+
     type Whose = PeerOf<Station, 1>;
 
     fn whose(peer: Peer<1>) -> PeerOf<Station, 1> {
@@ -995,12 +1019,18 @@ where
         port: &mut P,
         gate: &OpenGate<'_, 'id>,
         starting: &mut Starting<'_, R, D>,
+        turn: OwnTurn,
+        more: &impl Fn(&P, Peer<1>) -> BufferedTraffic,
     ) -> Publishing
     where
         R: PlanRates<'id, P::Caps, 1>,
         D: BackoffSource,
     {
-        self.0.publish_own(port, gate, starting)
+        self.0.publish_own(port, gate, starting, (turn, None), more)
+    }
+
+    fn data_went(&mut self, category: WmmAccessCategory) {
+        self.0.data_went(category);
     }
 
     fn own_settling(&self, _role: VifRole, now: Instant) -> Settling<'_, P::Caps> {
@@ -1100,6 +1130,8 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
+    const OWN_BLOCKS: usize = own::OWN_BLOCKS;
+
     type Whose = Member<CLIENTS>;
 
     fn whose(peer: Peer<PEERS>) -> Member<CLIENTS> {
@@ -1117,6 +1149,8 @@ where
         port: &mut P,
         gate: &OpenGate<'_, 'id>,
         starting: &mut Starting<'_, R, D>,
+        turn: OwnTurn,
+        more: &impl Fn(&P, Peer<PEERS>) -> BufferedTraffic,
     ) -> Publishing
     where
         R: PlanRates<'id, P::Caps, PEERS>,
@@ -1126,7 +1160,11 @@ where
         if self.behind(port) != QueueSet::EMPTY {
             return Publishing::Nothing;
         }
-        self.0.publish_own(port, gate, starting)
+        self.0.publish_own(port, gate, starting, (turn, None), more)
+    }
+
+    fn data_went(&mut self, category: WmmAccessCategory) {
+        self.0.data_went(category);
     }
 
     fn own_settling(&self, _role: VifRole, now: Instant) -> Settling<'_, P::Caps> {
@@ -1265,6 +1303,8 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
+    const OWN_BLOCKS: usize = 2 * own::OWN_BLOCKS;
+
     type Whose = Whose<CLIENTS>;
 
     fn whose(peer: Peer<PEERS>) -> Whose<CLIENTS> {
@@ -1294,17 +1334,27 @@ where
         port: &mut P,
         gate: &OpenGate<'_, 'id>,
         starting: &mut Starting<'_, R, D>,
+        turn: OwnTurn,
+        more: &impl Fn(&P, Peer<PEERS>) -> BufferedTraffic,
     ) -> Publishing
     where
         R: PlanRates<'id, P::Caps, PEERS>,
         D: BackoffSource,
     {
-        let station = self.0.publish_own(port, gate, starting);
-        // The group's frames go first.
-        if station != Publishing::Nothing || self.behind(port) != QueueSet::EMPTY {
+        // The group's frames go first behind a DTIM beacon: of the station's those of its category
+        // wait, as its data does.
+        let group = self.behind(port) != QueueSet::EMPTY;
+        let but = group.then_some(GROUP_CATEGORY);
+        let station = self.0.publish_own(port, gate, starting, (turn, but), more);
+        if station != Publishing::Nothing || group {
             return station;
         }
-        self.1.publish_own(port, gate, starting)
+        self.1.publish_own(port, gate, starting, (turn, None), more)
+    }
+
+    fn data_went(&mut self, category: WmmAccessCategory) {
+        self.0.data_went(category);
+        self.1.data_went(category);
     }
 
     fn own_settling(&self, role: VifRole, now: Instant) -> Settling<'_, P::Caps> {
@@ -1322,14 +1372,8 @@ where
     }
 
     fn kept_back(&self) -> usize {
-        // One buffer is for what either writes.
-        let blocks = [&self.0.written, &self.1.written]
-            .into_iter()
-            .filter(|written| !written.is_empty())
-            .fold(own::OWN_BLOCKS, |left, _| left.saturating_sub(1));
-        blocks
-            .saturating_add(self.0.owed_blocks())
-            .saturating_add(self.1.owed_blocks())
+        // Neither waits for what the other wrote.
+        self.0.kept_back().saturating_add(self.1.kept_back())
     }
 
     fn own_ended(&mut self, ended: OwnEnded) {
@@ -1900,10 +1944,53 @@ impl<
             Sleep::Awake => Goes::All,
             Sleep::Asleep { poll, .. } => match poll {
                 Retrieval::Nothing => Goes::Nothing,
+                // A reply goes before the data: it says how that is numbered.
+                Retrieval::Owed if self.sealed(peer) && self.replies(peer) => Goes::Reply,
                 Retrieval::Owed => Goes::Next,
                 Retrieval::Sent(tid) => Goes::Again(tid),
+                Retrieval::Reply => Goes::Reply,
             },
         }
+    }
+
+    /// Whether a management frame to `peer` can go: its link seals none, or its key is there.
+    fn sealed(&self, peer: PeerOf<I, COUNT>) -> bool {
+        self.plane.link_of(peer).is_some_and(|link| {
+            link.management == FrameProtection::Unprotected
+                || peer.index().entry(&self.keys).is() == KeyIs::Installed
+        })
+    }
+
+    /// The reply of a receive agreement that the interface wrote for `peer` and that waits.
+    fn laid_reply(&self, peer: PeerOf<I, COUNT>) -> Option<&Lying> {
+        self.written.lies().filter(|lying| {
+            lying.waits()
+                && matches!(lying.id.kind, OwnKind::Response(_) | OwnKind::Delba(_))
+                && self
+                    .plane
+                    .of_serial(lying.link)
+                    .is_some_and(|(whose, _)| whose == peer)
+        })
+    }
+
+    /// Whether a reply of a receive agreement waits for `peer`, owed or laid.
+    fn replies(&self, peer: PeerOf<I, COUNT>) -> bool {
+        self.laid_reply(peer).is_some() || self.agreements.replies(peer.index()).next().is_some()
+    }
+
+    /// The same, as a beacon says it of a client that sleeps.
+    fn reply_waits(&self, peer: PeerOf<I, COUNT>) -> BufferedTraffic {
+        if self.replies(peer) {
+            BufferedTraffic::Buffered
+        } else {
+            BufferedTraffic::Clear
+        }
+    }
+
+    /// A chain of `category`'s data went.
+    fn data_went(&mut self, category: WmmAccessCategory) {
+        self.written.passed(category);
+        self.given.passed(category);
     }
 
     /// Whether `queue`'s intake waits for a number the controller names.
@@ -1921,12 +2008,14 @@ impl<
             link.header.protection() != LinkProtection::Ccmp
                 || peer.index().entry(&self.keys).is() == KeyIs::Installed
         });
-        !self.named(queue) && keyed && !matches!(self.goes(peer), Goes::Again(_))
+        !self.named(queue) && keyed && !matches!(self.goes(peer), Goes::Again(_) | Goes::Reply)
     }
 
     /// What `peer` is owed next: a reply of a receive agreement, or a BlockAckReq. Nothing while
     /// its link is held, its key is being written or the client sleeps: what the interface writes
-    /// rests with the link. A link that protects its management frames has a key for a reply, or it
+    /// rests with the link. A client that sleeps and polled is given a reply, one a poll: an Action
+    /// frame is kept for it as an MSDU is (IEEE Std 802.11-2024, 11.2.2). A BlockAckReq is not, and
+    /// a request for an agreement serves nobody that sleeps: both wait for its waking. A link that protects its management frames has a key for a reply, or it
     /// waits for one.
     ///
     /// First of all what the station says of its sleep, which goes on a link that rests: that it
@@ -1939,7 +2028,7 @@ impl<
         emptied: impl Fn(QueueOf<I, COUNT>) -> bool,
         air: OnAir,
     ) -> Option<Owed> {
-        let link = self.plane.link_of(peer)?;
+        self.plane.link_of(peer)?;
         match self.says {
             Says::Yet(StaPowerManagement::Active, _) => {
                 return Some(Owed::Null(StaPowerManagement::Active));
@@ -1952,11 +2041,18 @@ impl<
             | Says::Written
             | Says::Ended(_) => {}
         }
-        if self.goes(peer) != Goes::All {
-            return None;
+        let goes = self.goes(peer);
+        let sealed = self.sealed(peer);
+        let mut replies = self.agreements.replies(peer.index());
+        let reply = replies
+            .next()
+            .filter(|_| sealed)
+            .map(|(lane, reply)| Owed::Reply(lane.tid, reply));
+        match goes {
+            Goes::All => {}
+            Goes::Reply => return reply,
+            Goes::Nothing | Goes::Next | Goes::Again(_) | Goes::Ahead | Goes::First => return None,
         }
-        let sealed = link.management == FrameProtection::Unprotected
-            || peer.index().entry(&self.keys).is() == KeyIs::Installed;
         if let Asked::Rests(whom, ask) = self.asked
             && whom == peer
             && sealed
@@ -1965,9 +2061,8 @@ impl<
         {
             return Some(Owed::Ask(ask, first));
         }
-        let mut replies = self.agreements.replies(peer.index());
-        if let Some((lane, reply)) = replies.next().filter(|_| sealed) {
-            return Some(Owed::Reply(lane.tid, reply));
+        if reply.is_some() {
+            return reply;
         }
         WmmUserPriority::ALL.into_iter().find_map(|tid| {
             let head = self.plane.bar_owed(peer.queue(tid))?;
@@ -2061,7 +2156,16 @@ impl<
             OwnKind::Null(_) => return true,
             OwnKind::Ask(_) | OwnKind::Given => true,
         };
-        needed && self.goes(peer) == Goes::All
+        let goes = match lying.id.kind {
+            // A poll brings it, and again after a miss.
+            OwnKind::Response(_) | OwnKind::Delba(_) => {
+                matches!(self.goes(peer), Goes::All | Goes::Reply)
+            }
+            OwnKind::Request(_) | OwnKind::Ask(_) | OwnKind::Null(_) | OwnKind::Given => {
+                self.goes(peer) == Goes::All
+            }
+        };
+        needed && goes
     }
 
     /// Look at the two lines: a frame that is over, that is needed no more or whose link ended or
@@ -2211,12 +2315,65 @@ impl<
         block.saturating_add(self.owed_blocks())
     }
 
-    /// Publish what the interface wrote itself, one frame at most, when its hardware queue is free.
+    /// Whether the frame at the head of the interface's own list of `category` missed, and no data
+    /// of the category went since.
+    fn missed(&self, category: WmmAccessCategory) -> bool {
+        self.written.missed(category, &self.given) || self.given.missed(category, &self.written)
+    }
+
+    /// Say in the reply that lies in `category`'s list whether more waits for its client, which
+    /// polled for it, or that nothing is said to one that listens (IEEE Std 802.11-2024,
+    /// 9.2.4.1.8).
+    fn say_more<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &self,
+        port: &mut P,
+        category: WmmAccessCategory,
+        more: &impl Fn(&P, Peer<PEERS>) -> BufferedTraffic,
+    ) where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    {
+        let Some((id, link)) = self
+            .written
+            .lies()
+            .filter(|lying| lying.lane == Lane::Own(category))
+            .map(|lying| (lying.id, lying.link))
+        else {
+            return;
+        };
+        let Some((peer, _)) = self
+            .plane
+            .of_serial(link)
+            .filter(|(peer, _)| self.laid_reply(*peer).is_some())
+        else {
+            return;
+        };
+        let says = if self.goes(peer) != Goes::Reply {
+            BufferedTraffic::Clear
+        } else if self.agreements.replies(peer.index()).next().is_some() {
+            BufferedTraffic::Buffered
+        } else {
+            more(port, peer.peer())
+        };
+        port.rewrite(TxList::Own(I::ROLE, category), |record, waiting| {
+            if matches!(record.what, What::Own(whose, _) if whose == id)
+                && let Waiting::Mpdu(mpdu) = waiting
+                && let Some(field) = mpdu.first_chunk_mut::<2>()
+            {
+                set_more_data(field, says);
+            }
+        });
+    }
+
+    /// Publish what the interface wrote itself, one frame at most, when its hardware queue is free
+    /// and `turn` is the frame's; none of the category `but`. `more` says whether data waits for a
+    /// peer.
     fn publish_own<R, D, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         gate: &OpenGate<'_, 'id>,
         starting: &mut Starting<'_, R, D>,
+        (turn, but): (OwnTurn, Option<WmmAccessCategory>),
+        more: &impl Fn(&P, Peer<PEERS>) -> BufferedTraffic,
     ) -> Publishing
     where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
@@ -2225,12 +2382,17 @@ impl<
     {
         self.look(port, starting.now);
         let waits = |category: &WmmAccessCategory| {
-            port.air(*category) == HardwareIs::Free
+            Some(*category) != but
+                && port.air(*category) == HardwareIs::Free
                 && port.queue(TxList::Own(I::ROLE, *category)).waiting().get() != 0
+                && (turn == OwnTurn::Missed || !self.missed(*category))
         };
         let Some(category) = WmmAccessCategory::ALL.into_iter().find(waits) else {
             return Publishing::Nothing;
         };
+        if I::ROLE == VifRole::AccessPoint {
+            self.say_more(port, category, more);
+        }
         let installed = |peer: PeerOf<I, COUNT>| peer.index().entry(&self.keys).installed();
         let going = [&self.written, &self.given].map(|line| {
             let lying = line.lies()?;
@@ -2271,6 +2433,25 @@ impl<
 
     /// What became of a frame of a line.
     fn own_came(&mut self, came: Came) {
+        // A client that sleeps was sent its answer.
+        if let Came::Went(OwnId {
+            kind: OwnKind::Response(_) | OwnKind::Delba(_),
+            ..
+        }) = came
+            && let Some(link) = self.written.lies().map(|lying| lying.link)
+            && let Some((peer, _)) = self.plane.of_serial(link)
+        {
+            self.poll_is(peer, Retrieval::Reply);
+        }
+        if let Came::Left(id, Fate::Answered) = came
+            && let Some(link) = [&self.written, &self.given]
+                .into_iter()
+                .find_map(|line| Some(line.of(id)?.link))
+            && let Some((peer, _)) = self.plane.of_serial(link)
+            && let Some(linked) = self.plane.linked_mut(peer)
+        {
+            linked.answers();
+        }
         // A name is of one line: the other does not know it.
         self.given.came(came);
         self.written.came(came);
@@ -2311,6 +2492,7 @@ impl<
         };
         match id.kind {
             OwnKind::Response(tid) | OwnKind::Delba(tid) => {
+                self.replied(peer, fate);
                 let lane = RxLane {
                     peer: peer.index(),
                     tid,
@@ -2322,6 +2504,18 @@ impl<
             }
             OwnKind::Request(tid) => self.plane.request_ended(peer.queue(tid), fate),
             OwnKind::Ask(_) | OwnKind::Null(_) | OwnKind::Given => {}
+        }
+    }
+
+    /// A reply to `peer` came to `fate`: the poll that it answered is over. One that was delivered
+    /// from before the client slept answers a poll as a chain of data does
+    /// ([`Self::answered_by_another`]).
+    fn replied(&mut self, peer: PeerOf<I, COUNT>, fate: Fate) {
+        if let Some(linked) = self.plane.linked_mut(peer)
+            && let Sleep::Asleep { poll, .. } = &mut linked.kept.sleep
+            && (*poll == Retrieval::Reply || (*poll == Retrieval::Owed && fate == Fate::Answered))
+        {
+            *poll = Retrieval::Nothing;
         }
     }
 

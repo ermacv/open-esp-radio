@@ -491,12 +491,16 @@ fn a_sleeping_clients_frames_give_their_buffers_to_the_station() {
             engine,
             &mut around,
             CLIENT_A,
-            100..100 + DATA_BUFFERS as u32,
+            100..100 + DATA_BUFFERS_OF_BOTH as u32,
         );
         while engine.round(&mut around.turn()) == Rest::Round {}
         let free = |around: &Around<'_, Layout>| around.port.buffers_free().get();
-        assert_eq!(laid(&around).len(), DATA_BUFFERS, "every buffer is laid");
-        assert_eq!(free(&around), 1, "both interfaces' frames are counted");
+        assert_eq!(
+            laid(&around).len(),
+            DATA_BUFFERS_OF_BOTH,
+            "every buffer is laid"
+        );
+        assert_eq!(free(&around), 2, "both interfaces' frames are counted");
         linked!(engine, 0, |mut client| {
             let _ = client.hold(&mut around.turn());
         });

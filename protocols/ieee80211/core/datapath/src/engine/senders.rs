@@ -23,7 +23,7 @@ use super::keys::PeerKey;
 use super::part::BothAddresses;
 use super::{Carrying, ClientEvent, Data, GroupKey, Kept, Retrieval, Sleep};
 use crate::names::PeerOf;
-use crate::plane::{DataPlane, Linked};
+use crate::plane::{AsksAgain, DataPlane, Linked, TxWindow, is_here};
 
 /// The linked peers of an interface, as a receive round reads them.
 pub(super) struct Senders<'a, 'r, 'id, K, I, const COUNT: usize, const GROUPS: usize> {
@@ -65,6 +65,8 @@ pub(super) struct Sender<'s, 'r, 'id, I, const COUNT: usize, const GROUPS: usize
     accepted: &'s mut RxDuplicateFilter,
     /// When a frame of it was last verified.
     pub(super) verified: &'s mut Instant,
+    /// The windows of our agreements with it.
+    windows: &'s mut [Option<TxWindow>; 8],
     pairwise: &'s mut PeerKey<'id, I>,
     groups: &'s mut [Occupied<'r, GroupPlace<'id, I, GroupKey>>; GROUPS],
 }
@@ -108,6 +110,17 @@ impl<'id, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>
                 }
             };
             let _: Option<KeyWritten> = group.remove(port, leaves);
+        }
+    }
+
+    /// A frame of it was taken, `under` its key or on an open link: it is here, and a BlockAckReq
+    /// that it did not answer goes again.
+    pub(super) fn is_here(&mut self, under: Option<KeyName>) -> AsksAgain {
+        match (under, self.from.protection) {
+            (Some(KeyName::Pairwise), _) | (None, LinkProtection::Open) => is_here(self.windows),
+            // EAPOL in the clear on a protected link anybody sends, and a group's frame is of any
+            // peer.
+            (Some(KeyName::Group(_)) | None, _) => AsksAgain::No,
         }
     }
 
@@ -296,6 +309,7 @@ where
             from: rx_peer(peer, linked, own)?,
             accepted: &mut linked.kept.accepted,
             verified: &mut linked.kept.verified,
+            windows: &mut linked.link.windows,
             pairwise: &mut *peer.index().slot(self.keys),
             groups: self.groups,
         })

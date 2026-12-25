@@ -2116,3 +2116,33 @@ fn withdrawn_numbers_rewind_the_counter_only_when_they_are_its_last_draws() {
     };
     assert_eq!(none.rewind_to(number(6)), None);
 }
+
+/// The numbers of links wrap: one that a linked peer still has names no other link, and the one
+/// before any names none.
+#[test]
+fn a_links_number_is_no_other_linked_peers() {
+    let mut peers = PlaneRoom::EMPTY;
+    let mut plane = DataPlane::<
+        ModelCaps,
+        (),
+        oer_protocols_ieee80211_contracts_lower_mac::AccessPoint,
+        3,
+    >::new(&mut peers, BssData::unknown());
+    let new = || NewLink {
+        data: link(LinkProtection::Open).peer,
+        first: SequenceNumber::ZERO,
+    };
+    let [a, b, c] = [0, 1, 2].map(|at| PeerOf::of_index(Index::residue(at)));
+    // Two that stay, linked first.
+    plane.link(a, new(), ());
+    plane.link(b, new(), ());
+    let mut serials = Vec::new();
+    for from in [u16::MAX - 1, 0] {
+        plane.generation = LinkSerial::of(from);
+        plane.link(c, new(), ());
+        serials.push(plane.linked(c).unwrap().serial());
+        plane.link(c, new(), ());
+        serials.push(plane.linked(c).unwrap().serial());
+    }
+    assert_eq!(serials, [u16::MAX, 3, 4, 5].map(LinkSerial::of));
+}

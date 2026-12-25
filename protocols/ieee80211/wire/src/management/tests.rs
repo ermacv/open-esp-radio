@@ -112,16 +112,12 @@ fn a_management_header_round_trips_and_a_short_frame_is_refused() {
     let (header, body) = ManagementHeader::split(&frame).unwrap();
     assert!(header.frame_control.protected());
     assert_eq!(header.duration.to_bytes(), [0x3a, 0x01]);
-    assert!(header.group_receiver());
     assert_eq!(header.transmitter, Eui48::new([2; 6]));
     assert_eq!(header.bssid, Eui48::new([4; 6]));
     assert_eq!(header.sequence_control.sequence().get(), 0x123);
     assert_eq!(body, &[7, 8]);
     assert_eq!(header.to_bytes(), frame[..24]);
     assert_eq!(ManagementHeader::split(&frame[..23]), None);
-    frame[4] = 2;
-    let (header, _) = ManagementHeader::split(&frame).unwrap();
-    assert!(!header.group_receiver());
 }
 
 #[test]

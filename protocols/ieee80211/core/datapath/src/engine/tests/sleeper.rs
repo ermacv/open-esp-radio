@@ -65,8 +65,13 @@ fn asleep<'id>(
 fn asleep_on_every_buffer<'id>(engine: &mut BothEngine<'_, 'id>, around: &mut Around<'id, Layout>) {
     linked!(engine, 0, |mut client| agrees!(client, 64, around));
     offer(engine, around, CLIENT_B, 90..91);
-    offer(engine, around, CLIENT_A, 100..99 + DATA_BUFFERS as u32);
-    assert_eq!(laid(around).len(), DATA_BUFFERS);
+    offer(
+        engine,
+        around,
+        CLIENT_A,
+        100..99 + DATA_BUFFERS_OF_BOTH as u32,
+    );
+    assert_eq!(laid(around).len(), DATA_BUFFERS_OF_BOTH);
     let mut asleep = super::receive::uplink(0x1148, CLIENT_A);
     asleep[4..10].copy_from_slice(&OWN);
     around.port.land(&asleep, super::receive::meta());
@@ -88,7 +93,7 @@ fn a_window_goes_past_the_frames_given_up_for_their_buffers() {
         const WINDOW: u32 = 8;
         asleep(engine, &mut around, 8, 100..100 + WINDOW);
         linked!(engine, up, |mut peer| agrees!(peer, 64, around));
-        let buffers = DATA_BUFFERS as u32;
+        let buffers = DATA_BUFFERS_OF_BOTH as u32;
         offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..1 + buffers);
         assert_eq!(held_too_long(&around), WINDOW as usize);
         linked!(engine, 0, |mut client| {
@@ -115,7 +120,7 @@ fn a_window_goes_past_the_frames_given_up_for_their_buffers() {
 fn a_chain_on_the_air_keeps_the_frames_behind_it() {
     on_both(|engine, mut around| {
         linked!(engine, 0, |mut client| agrees!(client, 64, around));
-        let buffers = DATA_BUFFERS as u32;
+        let buffers = DATA_BUFFERS_OF_BOTH as u32;
         offer(engine, &mut around, CLIENT_A, 100..101);
         offer(engine, &mut around, CLIENT_A, 101..100 + buffers);
         assert_eq!(went(&around), [100]);
@@ -137,9 +142,9 @@ fn a_chain_on_the_air_keeps_the_frames_behind_it() {
 fn a_sleeping_client_loses_a_frame_an_msdu() {
     for (agrees, waiting) in [(false, 1), (true, 1), (true, 6)] {
         on_both(|engine, mut around| {
-            let buffers = DATA_BUFFERS as u32;
+            let buffers = DATA_BUFFERS_OF_BOTH as u32;
             asleep(engine, &mut around, 64, 100..100 + buffers);
-            assert_eq!(laid(&around).len(), DATA_BUFFERS);
+            assert_eq!(laid(&around).len(), DATA_BUFFERS_OF_BOTH);
             if agrees {
                 linked!(engine, up, |mut peer| agrees!(peer, 64, around));
             }
@@ -262,5 +267,53 @@ fn a_poll_whose_answer_needs_a_buffer_shuts_nobody_out() {
         assert_eq!(held_too_long(&around), 2);
         ends(engine, &mut around, Air::Ack);
         assert_eq!(went(&around), [90, 50, 1]);
+    });
+}
+
+/// A BlockAckReq of the station's contends in best effort, where the group goes first behind a DTIM
+/// beacon: it waits for the window's end as the station's data does.
+#[test]
+fn the_stations_own_frame_waits_for_the_groups_window() {
+    on_both(|engine, mut around| {
+        super::lists::transmissions(&mut around, 1);
+        linked!(engine, up, |mut peer| agrees!(peer, 8, around));
+        offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..2);
+        super::both::group_before_a_sleeper(engine, &mut around);
+        super::both::offer_of(
+            engine,
+            &mut around,
+            (super::both::TO_ALL, WmmUserPriority::UP0),
+            21..24,
+        );
+        super::both::beacon_went(engine, &mut around);
+        // Its frame is given up, and its access point is owed the request.
+        ends(engine, &mut around, Air::NoAck);
+        for _ in 0..3 {
+            assert!(take_own(&mut around).is_empty(), "the group goes first");
+            ends(engine, &mut around, Air::Ack);
+        }
+        assert_eq!(went(&around), [1, 21, 22, 23]);
+        assert_eq!(
+            named_own(&take_own(&mut around)),
+            [(ACCESS_POINT_ADDRESS, Own::Request(0, 1))]
+        );
+    });
+}
+
+/// Every buffer that the network may have is taken, and both interfaces are asked for an agreement:
+/// each answers from its own.
+#[test]
+fn neither_interface_waits_for_the_others_buffer() {
+    on_both(|engine, mut around| {
+        around.port.set_air(WmmAccessCategory::Voice, Air::Hold);
+        asleep_on_every_buffer(engine, &mut around);
+        let request = super::receive::addba(100);
+        around.port.land(&request, super::receive::meta());
+        let request = super::both::to_own(CLIENT_B, request);
+        around.port.land(&request, super::receive::meta());
+        while engine.received(&mut around.turn()) == Rest::Round {}
+        let _ = engine.round(&mut around.turn());
+        assert_eq!(around.port.buffers_free().get(), 0, "both are written");
+        assert_eq!(held_too_long(&around), 0);
     });
 }
