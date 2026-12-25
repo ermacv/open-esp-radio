@@ -50,3 +50,8 @@ description = "SOURCE: s31-a rev v0.0, branch measure/743-two-phy-faults at ec42
 id = "HW_S31_DAC_SCALE_ABOUT_THE_FRONT_END_UPDATE_20261223"
 kind = "unattested-hil-observation"
 description = "SOURCE: the same run and image, FE+0xc04 (DAC_SCALE_CONTROL) read before and after rom[]::phy_fe_reg_update with its phy_dac_scale_set(1). At the registration after a reset by the harness: 0x00000000 before, 0x00ffff00 after. At each of the first seven wakes after it, RF closed between: 0x00ffff00 before and after. The run made 49 wakes, of which the words of seven were kept. evidence/743/phy-ec4218b02: results SHA-256 078d2be179df0321f44497976f77f22d55cae2a01523de9f9f580144242cd565."
+
+[[sources]]
+id = "HW_S31_RX_DC_SEARCHES_UNDER_FRAMES_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev v0.0, channel 13 at 20 MHz, esp32s31-rx-ring of branch measure/752-8 at d4494c886, 2026-12-25, radio-pair-1798219442656981386.json SHA-256 1309970c51ae14e11f8a583c26c262e692c8b796254808f02b9f8d50b9f8ac77: 196 recalibrating passes in one boot, 122 of them while s31-b sent frames of 100 octets without a gap and lost half of them to the passes, 74 with it silent. The PHY's record, which keeps every search of the receive DC offset that ends at its limit from the registration on, held none. An earlier observation is neither repeated nor refuted by it: in 26 runs of 2026-12-21 and 2026-12-22 of the same pair, ten passes each under the sender's frames, a search ended at its limit in 50 of 260 passes, at gains that varied. What differs between the two is not known."

@@ -8,8 +8,8 @@
 
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
-    Burst, Bursted, Counts, LastPass, PassTally, PassThreshold, Passes, PassesSet, Rate, Record,
-    SetPasses, To, Window, Windowed,
+    Burst, Bursted, Counts, LastPass, PassTally, PassThreshold, Passes, PassesSet, PhySearches,
+    Rate, Record, SetPasses, To, Window, Windowed,
 };
 
 use crate::first_frame::{fresh_sender, target};
@@ -160,11 +160,14 @@ pub(crate) fn tracked(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let tally = set(cx, Passes::Vendor)?;
         // Its temperature and what each child of it did.
         let last = cx.device(RECEIVER)?.call(LastPass, STEP)?;
+        // The searches that ended at their limit since the registration, those of this window's
+        // passes among them.
+        let searches = cx.device(RECEIVER)?.call(PhySearches, STEP)?;
         keep(
             cx,
             RECEIVER,
             name,
-            &serde_json::json!({ "window": windowed, "sent": sent, "passes": tally, "last": last }),
+            &serde_json::json!({ "window": windowed, "sent": sent, "passes": tally, "last": last, "searches": searches }),
         );
         if let Err(reason) = judged(kind, &windowed, &sent, tally) {
             failed.push(format!("{name}: {reason}"));
