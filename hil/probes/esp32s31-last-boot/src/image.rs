@@ -252,8 +252,13 @@ async fn served(
             ));
             let leave = pin!(async {
                 if !HEARD.load(Ordering::SeqCst) {
-                    if let Some(at) = timer.now().checked_add(Duration::from_secs(5)) {
-                        timer.wait_until(at).await;
+                    for _ in 0..100 {
+                        if HEARD.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        if let Some(at) = timer.now().checked_add(Duration::from_millis(50)) {
+                            timer.wait_until(at).await;
+                        }
                     }
                     if !HEARD.load(Ordering::SeqCst) {
                         // Its own way back.
