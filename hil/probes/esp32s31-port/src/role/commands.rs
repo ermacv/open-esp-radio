@@ -22,10 +22,11 @@ macro_rules! commands {
             }
         }
 
-        /// The place in which a key came is back, once the engine wrote that key.
+        /// The place in which a key came is back, once the engine wrote that key. There is one for
+        /// both interfaces, so every peer of the radio is asked, the other's too.
         fn keys_home(on: &mut On<'_, '_, '_, '_, '_>) {
-            for name in Index::<COUNT>::every().map(Name::of_index) {
-                if let Some(room) = on.engine.key_room(name.peer()) {
+            for peer in Peer::<PEERS>::every() {
+                if let Some(room) = on.engine.key_room(peer) {
                     on.ends.told.key = crate::ends::Crossing::Home(room);
                 }
             }
