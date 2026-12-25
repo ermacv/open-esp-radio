@@ -1,6 +1,5 @@
 # What the S31 knows of the flash beside it: the command port that reaches
 # it. The flash's own facts are its device's.
-schema = 1
 
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_FLASH_COMMAND_PORT"

@@ -1,5 +1,4 @@
 # Static root clock/reset relationships from pinned ESP-IDF sources.
-schema = 1
 
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_BOOTLOADER_INIT_C_L94"

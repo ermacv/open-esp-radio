@@ -169,8 +169,8 @@ name.
 
 Compiler facts are an input of every analysis of an image: the link's own
 reads the taken fact its link's list names
-(`oer_build_image_stack::taken::assemble`), the checks after the build, a
-probe's report and `sizes-refresh` read the fact of the same link from the
+(`oer_build_image_stack::taken::assemble`), the checks after the build and
+a probe's report read the fact of the same link from the
 image's `taken.json`. The analysis gives each indirect site the compiler's
 classes beside its other facts, and the stack report names the facts'
 refusals and counts the calls without a body by kind
@@ -453,8 +453,7 @@ Each ELF's memory is the image record's `memory.elfs`
 `report.json` beside the image's ELFs. The check outcome carries its
 `Measurements` (`sizes::measure`) from the same `Image` used for checking. During a normal build, task bounds and context-specific
 interrupt bounds are captured when the checks compute them; no second analysis
-or firmware compilation is run. The explicit refresh command reanalyses saved
-ELFs without compiling or changing the original reports.
+or firmware compilation is run.
 
 The record's `memory` contains `type_min_bytes` (the constant
 `oer_build_image_report::memory::TYPE_MIN_BYTES`, **256 B**), `elfs`
@@ -580,7 +579,7 @@ It also records section classes (`code`, `read_only`, `writable`,
 byte-verified embedded-runtime range in bootstrap. Net code excludes filler
 and that duplicate payload. Hole comparison uses the multiset of function,
 inline chain and reason; offsets order repeated sites. See the
-[comparison and refresh rules](../build/README.md#size-summaries-and-verdicts).
+[comparison rules](../build/README.md#size-summaries-and-verdicts).
 
 Stack and reachability text reports begin with one `analysis_resources` JSON
 line. The `image-checks` profile gives one billion work units per analysis. The line records effective limits,

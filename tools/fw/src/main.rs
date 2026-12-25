@@ -125,14 +125,6 @@ enum Command {
         #[arg(long)]
         html: bool,
     },
-    /// Reanalyse saved ELF bundles into a separate summary tree; never builds.
-    SizesRefresh {
-        input: std::path::PathBuf,
-        output: std::path::PathBuf,
-        /// Checkout supplying the original image configuration.
-        #[arg(long)]
-        source_root: Option<std::path::PathBuf>,
-    },
     /// Build a probe image of hil/probes (a package named
     /// `oer-hil-probes-<chip>-…`) with `cfg(oer_probe)` into
     /// target/fw-probe/ and print its path.
@@ -296,20 +288,6 @@ fn tool(parent: oer_os_process::Parent) -> ExitCode {
                     print!("{}", comparison.render(&base, &head));
                 }
                 return Ok(ExitCode::SUCCESS);
-            }
-            Command::SizesRefresh {
-                input,
-                output,
-                source_root,
-            } => {
-                let count = oer_build_image_build::sizes::refresh(
-                    parent,
-                    &oer_os_files::Host,
-                    &input,
-                    &output,
-                    source_root.as_deref().unwrap_or(&root),
-                )?;
-                println!("refreshed {count} image summaries");
             }
             Command::Cfgs {
                 package,
@@ -503,20 +481,6 @@ mod tests {
             assert!(parse(line).is_err(), "{line}");
         }
     }
-    #[test]
-    fn saved_size_refresh_has_an_explicit_output_and_configuration_root() {
-        assert!(matches!(
-            parse("fw sizes-refresh saved output --source-root configuration")
-                .unwrap()
-                .command,
-            Command::SizesRefresh {
-                source_root: Some(_),
-                ..
-            }
-        ));
-        assert!(parse("fw sizes-refresh saved").is_err());
-    }
-
     #[test]
     fn a_timeout_has_its_unit() {
         let run = |timeout| parse(&format!("fw run aes --board s31-a --timeout {timeout}"));

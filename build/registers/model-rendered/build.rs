@@ -259,8 +259,8 @@ fn variants() -> Vec<(&'static str, Vec<Edit>)> {
             "block_geometry",
             owned(&[(
                 "types/radio.toml",
-                "schema = 3",
-                "schema = 3\n[[geometry]]\nname = \"LINE_BYTES\"\nvalue = 64\nsources = [\"SRC_HEADER\"]\n",
+                "",
+                "[[geometry]]\nname = \"LINE_BYTES\"\nvalue = 64\nsources = [\"SRC_HEADER\"]\n",
             )]),
         ),
         (
@@ -318,11 +318,7 @@ fn variants() -> Vec<(&'static str, Vec<Edit>)> {
             "definitions",
             owned(&[
                 ("dictionaries.toml", "", DEFINITIONS),
-                (
-                    "chip.toml",
-                    "schema = 4\n",
-                    "schema = 4\ndefinitions = \"dictionaries.toml\"\n",
-                ),
+                ("chip.toml", "", "definitions = \"dictionaries.toml\"\n"),
                 (
                     "types/radio.toml",
                     "name = \"RAD_ENABLE\"\nbits = \"0\"\nclass = \"plain\"",
@@ -380,8 +376,8 @@ fn variants() -> Vec<(&'static str, Vec<Edit>)> {
             owned(&[
                 (
                     "types/radio.toml",
-                    "schema = 3\n",
-                    "schema = 3\n\n[[dictionaries]]\nname = \"LANE\"\n\
+                    "",
+                    "[[dictionaries]]\nname = \"LANE\"\n\
              description = \"A lane that is shut or open.\"\nwidth = 1\n\
              values = [{ name = \"SHUT\", value = 0, sources = [\"SRC_HEADER\"] }, \
              { name = \"OPEN\", value = 1, sources = [\"SRC_HEADER\"] }]\n\
@@ -430,8 +426,8 @@ fn variants() -> Vec<(&'static str, Vec<Edit>)> {
             owned(&[
                 (
                     "types/radio.toml",
-                    "schema = 3\n",
-                    "schema = 3\n\n[[dictionaries]]\nname = \"RATE\"\n\
+                    "",
+                    "[[dictionaries]]\nname = \"RATE\"\n\
              description = \"A rate byte with two named values.\"\nwidth = 8\n\
              values = [{ name = \"ORDINARY\", value = 0x80, sources = [\"SRC_HEADER\"] }, \
              { name = \"EXTENDED\", value = 0xa0, sources = [\"SRC_HEADER\"] }]\n\
@@ -592,7 +588,7 @@ const TWO_SOURCES: &[(&str, &str, &str)] = &[
 
 /// The chip's definitions: a dictionary `GATE` and a flag set `STATE_MAP`
 /// of three flags in four bits, bit 3 named by none.
-const DEFINITIONS: &str = "schema = 1\n\n[[dictionaries]]\nname = \"GATE\"\n\
+const DEFINITIONS: &str = "[[dictionaries]]\nname = \"GATE\"\n\
     description = \"A gate that is closed or open.\"\nwidth = 1\n\
     values = [{ name = \"CLOSED\", value = 0, sources = [\"SRC_HEADER\"] }, \
     { name = \"OPEN\", value = 1, sources = [\"SRC_HEADER\"] }]\n\
@@ -604,9 +600,7 @@ const DEFINITIONS: &str = "schema = 1\n\n[[dictionaries]]\nname = \"GATE\"\n\
     sources = [\"SRC_HEADER\"]\n";
 
 /// A two-byte element and an array of four of it.
-const PAIR: &str = r#"schema = 1
-
-[layout]
+const PAIR: &str = r#"[layout]
 name = "PAIR"
 description = "Two bytes."
 size = 2
@@ -644,9 +638,7 @@ writer = "cpu"
 description = "The high byte."
 "#;
 
-const PAIRS: &str = r#"schema = 1
-
-[layout]
+const PAIRS: &str = r#"[layout]
 name = "PAIRS"
 description = "Four pairs."
 size = 8
@@ -664,9 +656,7 @@ element = "PAIR"
 count = 4
 "#;
 
-const UNIT_TYPE: &str = r#"schema = 3
-
-[type]
+const UNIT_TYPE: &str = r#"[type]
 name = "PULSE"
 description = "A synthetic pulse counter."
 sources = ["SRC_HEADER"]
@@ -748,9 +738,7 @@ registers = ["RECORD", "TAG", "HEAD", "NEXT", "WINDOW"]
 sources = ["SRC_HEADER"]
 "#;
 
-const RECORD: &str = r#"schema = 1
-
-[layout]
+const RECORD: &str = r#"[layout]
 name = "PULSE_RECORD"
 description = "What the counter leaves of a pulse."
 size = 4
@@ -775,9 +763,7 @@ writer = "cpu"
 description = "The count."
 "#;
 
-const NODE: &str = r#"schema = 1
-
-[layout]
+const NODE: &str = r#"[layout]
 name = "NODE"
 description = "A buffer and the node after it."
 size = 12
@@ -827,9 +813,7 @@ points-to = "NODE"
 description = "The next node."
 "#;
 
-const RING: &str = r#"schema = 1
-
-[layout]
+const RING: &str = r#"[layout]
 name = "RING"
 description = "Two nodes."
 size = 24

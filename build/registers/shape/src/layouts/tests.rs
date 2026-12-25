@@ -6,9 +6,7 @@ use super::{LayoutKind, MemoryLayout, Reach};
 
 /// A reviewed two-word node: a control word with a flag, an opaque bit and
 /// a length, and a link to the next node.
-const NODE: &str = r#"schema = 1
-
-[layout]
+const NODE: &str = r#"[layout]
 name = "NODE"
 description = "A node the fixture walker follows."
 size = 8
@@ -100,9 +98,7 @@ naming = "descriptive"
 
 /// A reviewed owned byte layout: a signed byte, a two-byte range with two
 /// fields and a four-byte word.
-const CPU_HEAD: &str = r#"schema = 1
-
-[layout]
+const CPU_HEAD: &str = r#"[layout]
 name = "HEAD"
 description = "The word the fixture CPU fills in before a frame."
 size = 8
@@ -120,9 +116,7 @@ fields = [
 ]
 "#;
 
-const PREFIX: &str = r#"schema = 1
-
-[layout]
+const PREFIX: &str = r#"[layout]
 name = "PREFIX"
 description = "Metadata the fixture hardware writes before a frame."
 size = 8
@@ -287,7 +281,6 @@ fn a_layout_file_that_is_not_there_is_an_error() {
 #[test]
 fn malformed_layouts_are_rejected_with_their_reason() {
     let cases = [
-        (node_with("schema = 1", "schema = 2"), "requires schema = 1"),
         (node_with("size = 8", "size = 6"), "multiple of align"),
         (node_with("align = 4", "align = 3"), "power of two"),
         (
@@ -556,9 +549,7 @@ fn a_cpu_written_byte_layout_renders_a_typed_writer() {
 
 /// A number the CPU computes, packed into two parts the way a vendor's
 /// stores keep them: bits 2:0 and 10:3.
-const CODE: &str = r#"schema = 1
-
-[layout]
+const CODE: &str = r#"[layout]
 name = "CODE"
 description = "A number the fixture CPU computes, stored as two payloads."
 size = 4
@@ -723,8 +714,7 @@ fn default_node() -> String {
 #[test]
 fn an_explicitly_unassigned_unit_retains_geometry_without_field_capabilities() {
     let source = format!(
-        r#"schema = 1
-[layout]
+        r#"[layout]
 name = "EMPTY"
 description = "Cited storage whose bits have no established use."
 size = 4

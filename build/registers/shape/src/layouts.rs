@@ -41,13 +41,9 @@ type Result<T> = std::result::Result<T, Error>;
 /// The largest layout the generator accepts, in bytes.
 const MAX_LAYOUT_SIZE: u32 = 4096;
 
-/// The schema of a layout file.
-const LAYOUT_SCHEMA: u32 = 1;
-
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 struct LayoutFile {
-    schema: u32,
     layout: LayoutSource,
     #[serde(default)]
     review: Vec<ReviewAnnotation>,
@@ -354,9 +350,6 @@ pub fn parse_layouts(
 
 /// Parse and validate one layout file on its own.
 fn parse_layout(path: &Path, file: LayoutFile) -> Result<MemoryLayout> {
-    if file.schema != LAYOUT_SCHEMA {
-        return Err(invalid(path, format!("requires schema = {LAYOUT_SCHEMA}")));
-    }
     let source = file.layout;
     let mut review_entities = BTreeMap::from([(source.name.clone(), false)]);
     for unit in source.words.iter().chain(&source.bytes) {

@@ -1,6 +1,5 @@
 # Curated partial vendor block; offsets and access classes are from the pinned
 # header. The chip root supplies the base, and policy supplies ownership.
-schema = 3
 
 [type]
 name = "LP_SYSTEM_REG"

@@ -27,6 +27,6 @@ pub use source::{
     Arithmetic, Command, DMA_REGION, DeclaredValues, Definitions, Dictionary, Dim, Field,
     FieldClass, Flag, FlagSet, Group, Integer, InterruptOutput, InterruptPair, OpaqueReview,
     Pointer, PointerEncoding, ReadSafe, Register, Reserved, Reset, ReviewOverride, Sourced, Space,
-    StoredWhole, TYPE_SCHEMA, TypeFile, TypeHeader, TypeReview, Value, ValueRange, VendorNarrowing,
-    View, Window, WriteRange,
+    StoredWhole, TypeFile, TypeHeader, TypeReview, Value, ValueRange, VendorNarrowing, View,
+    Window, WriteRange,
 };

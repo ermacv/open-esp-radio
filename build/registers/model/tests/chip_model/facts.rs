@@ -221,7 +221,7 @@ fn pointer_facts_cite_known_sources_and_target_word_layouts() -> TestResult {
     let fixture = fresh()?;
     fixture.write(
         "layouts/rx-descriptor.toml",
-        "schema = 1\n\n[layout]\nname = \"RX_DESCRIPTOR\"\ndescription = \"Bytes.\"\nsize = 8\nalign = 4\n\n[layout.review]\nsources = [\"SRC_HEADER\"]\nprovenance = \"reviewed\"\naccuracy = \"exact\"\ncompleteness = \"complete\"\nnaming = \"descriptive\"\n\n[[layout.bytes]]\nname = \"HEAD\"\noffset = 0\nsize = 1\naccess = \"owned\"\ndescription = \"Bytes.\"\n\n[[layout.bytes.fields]]\nname = \"VALUE\"\nbits = \"7:0\"\nwriter = \"cpu\"\ndescription = \"Bytes.\"\n",
+        "[layout]\nname = \"RX_DESCRIPTOR\"\ndescription = \"Bytes.\"\nsize = 8\nalign = 4\n\n[layout.review]\nsources = [\"SRC_HEADER\"]\nprovenance = \"reviewed\"\naccuracy = \"exact\"\ncompleteness = \"complete\"\nnaming = \"descriptive\"\n\n[[layout.bytes]]\nname = \"HEAD\"\noffset = 0\nsize = 1\naccess = \"owned\"\ndescription = \"Bytes.\"\n\n[[layout.bytes.fields]]\nname = \"VALUE\"\nbits = \"7:0\"\nwriter = \"cpu\"\ndescription = \"Bytes.\"\n",
     )?;
     let error = fixture.rejection()?;
     assert!(

@@ -154,7 +154,6 @@ impl Artifact {
 /// A chip's `artifacts.toml`: the one reader of the pins.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Manifest {
-    pub schema: u32,
     pub source: Vec<Source>,
     pub artifact: Vec<Artifact>,
 }
@@ -163,7 +162,6 @@ pub struct Manifest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ManifestFile {
-    schema: u32,
     source: Vec<SourceFile>,
     artifact: Vec<ArtifactFile>,
 }
@@ -242,9 +240,6 @@ impl Manifest {
     /// source names its image while its outputs pin none.
     pub fn parse(text: &str) -> Result<Self> {
         let file: ManifestFile = toml::from_str(text)?;
-        if file.schema != 1 {
-            return Err(format!("unsupported artifact schema {}", file.schema).into());
-        }
         let source = file
             .source
             .into_iter()
@@ -276,11 +271,7 @@ impl Manifest {
                 isa: row.isa,
             });
         }
-        Ok(Self {
-            schema: file.schema,
-            source,
-            artifact,
-        })
+        Ok(Self { source, artifact })
     }
 
     /// The tracked manifest of `chip` in the repository at `root`.
@@ -406,7 +397,7 @@ mod tests {
 
     fn manifest(source: &str, artifact: &str) -> Result<Manifest> {
         Manifest::parse(&format!(
-            "schema = 1\n[[source]]\nid = \"s\"\n{source}\n[[artifact]]\nid = \"a\"\nsource = \"s\"\npath = \"p\"\n{artifact}\n"
+            "[[source]]\nid = \"s\"\n{source}\n[[artifact]]\nid = \"a\"\nsource = \"s\"\npath = \"p\"\n{artifact}\n"
         ))
     }
 
@@ -416,7 +407,7 @@ mod tests {
         let root = Path::new("/checkout");
         fs.put(
             &root.join("soc/espressif/peer/vendor/artifacts.toml"),
-            b"schema = 1\n[[source]]\nid = \"idf\"\nkind = \"git\"\n\
+            b"[[source]]\nid = \"idf\"\nkind = \"git\"\n\
              repository = \"https://example.invalid/idf\"\nrevision = \"r1\"\n\
              [[artifact]]\nid = \"a\"\nsource = \"idf\"\npath = \"p\"\nsha256 = \"00\"\n",
         )

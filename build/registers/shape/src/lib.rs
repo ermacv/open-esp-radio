@@ -108,7 +108,7 @@ mod tests {
             let directory = Path::new("/ip/v/u");
             fs.put(
                 &directory.join("facts/type.toml"),
-                format!("schema = 3\n[type]\nname = \"U\"\n{header}").as_bytes(),
+                format!("[type]\nname = \"U\"\n{header}").as_bytes(),
             )
             .unwrap();
             space(&fs, directory)

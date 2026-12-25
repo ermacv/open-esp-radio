@@ -340,9 +340,9 @@ mod tests {
     fn a_model_file_is_utf8_text_and_other_bytes_are_invalid_data() {
         let fs = Memory::new();
         let (text, bytes) = (Path::new("/model/a.toml"), Path::new("/model/b.toml"));
-        fs.put(text, "schema = 1\n".as_bytes()).unwrap();
+        fs.put(text, "".as_bytes()).unwrap();
         fs.put(bytes, &[0xff, 0xfe]).unwrap();
-        assert_eq!(read_text(&fs, text).unwrap(), "schema = 1\n");
+        assert_eq!(read_text(&fs, text).unwrap(), "");
         assert_eq!(
             read_text(&fs, bytes).unwrap_err().kind(),
             std::io::ErrorKind::InvalidData

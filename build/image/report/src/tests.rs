@@ -1,6 +1,6 @@
 use super::*;
 
-fn record(analysis: Analysis) -> Report {
+fn record(analysis: Analyzed) -> Report {
     Report {
         provenance: Provenance {
             commit: "commit".into(),
@@ -47,7 +47,7 @@ fn gate(check: &str, verdict: Verdict) -> Gate {
 #[test]
 fn a_record_reads_back_as_it_was_written() {
     for analysis in [
-        Analysis::Analyzed(Analyzed {
+        Analyzed {
             gates: vec![
                 gate("stack", Verdict::Passed(Pass::Holds)),
                 gate(
@@ -57,10 +57,8 @@ fn a_record_reads_back_as_it_was_written() {
             ],
             warnings: vec!["a partial bound".into()],
             parts: Vec::new(),
-        }),
-        Analysis::NotAnalyzed {
-            reason: "a refresh".into(),
         },
+        Analyzed::default(),
     ] {
         let written = record(analysis);
         let bytes = written.to_bytes().unwrap();
@@ -71,23 +69,16 @@ fn a_record_reads_back_as_it_was_written() {
 
 #[test]
 fn another_format_threshold_or_no_elf_is_refused() {
-    let mut other = serde_json::to_value(record(Analysis::NotAnalyzed {
-        reason: "fixture".into(),
-    }))
-    .unwrap();
+    let mut other = serde_json::to_value(record(Analyzed::default())).unwrap();
     other["another"] = 1.into();
     let error = Report::from_bytes(&serde_json::to_vec(&other).unwrap())
         .unwrap_err()
         .to_string();
     assert!(error.ends_with("build the image again"), "{error}");
-    let mut threshold = record(Analysis::NotAnalyzed {
-        reason: "fixture".into(),
-    });
+    let mut threshold = record(Analyzed::default());
     threshold.memory.type_min_bytes += 1;
     assert!(Report::from_bytes(&threshold.to_bytes().unwrap()).is_err());
-    let mut empty = record(Analysis::NotAnalyzed {
-        reason: "fixture".into(),
-    });
+    let mut empty = record(Analyzed::default());
     empty.memory.elfs.clear();
     assert!(Report::from_bytes(&empty.to_bytes().unwrap()).is_err());
 }
@@ -137,7 +128,7 @@ fn a_verdict_is_what_the_check_found_and_whether_it_is_enforced() {
 
 #[test]
 fn the_warnings_are_the_gates_that_did_not_apply_or_reported_then_the_checks() {
-    let report = record(Analysis::Analyzed(Analyzed {
+    let report = record(Analyzed {
         gates: vec![
             gate("stack", Verdict::Passed(Pass::Holds)),
             gate(
@@ -152,7 +143,7 @@ fn the_warnings_are_the_gates_that_did_not_apply_or_reported_then_the_checks() {
         ],
         warnings: vec!["a partial bound".into()],
         parts: Vec::new(),
-    }));
+    });
     assert_eq!(
         report.warnings(),
         [
@@ -161,13 +152,7 @@ fn the_warnings_are_the_gates_that_did_not_apply_or_reported_then_the_checks() {
             "a partial bound",
         ]
     );
-    assert!(
-        record(Analysis::NotAnalyzed {
-            reason: "fixture".into()
-        })
-        .warnings()
-        .is_empty()
-    );
+    assert!(record(Analyzed::default()).warnings().is_empty());
 }
 
 /// The record's order of parts, as the reports' names: a change of the

@@ -1,5 +1,4 @@
 # Reviewed register evidence: vendor radio libraries.
-schema = 1
 
 [[sources]]
 id = "BLOB_LIBBTDM_LP_SLEEP_ZERO_0030"

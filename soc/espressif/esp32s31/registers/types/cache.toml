@@ -1,6 +1,5 @@
 # Imported by `cargo registers import` from the pinned vendor SVD and
 # ESP-IDF headers (registers/import.toml).
-schema = 3
 
 [type]
 name = "CACHE"

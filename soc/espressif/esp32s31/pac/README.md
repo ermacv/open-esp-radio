@@ -2,7 +2,7 @@
 
 The PAC is the exact model of the hardware, generated from the
 [register model](../registers/README.md) (`types/`, `layouts/`, `chip.toml`,
-`evidence/`) and its schema-7 `policy.toml` by the crate's recipe
+`evidence/`) and its `policy.toml` by the crate's recipe
 ([renderer](../../../../build/registers/model/README.md#the-thin-pac)). It
 holds no logic: every sequence, poll, retry, routing and lifecycle decision
 over it is the HAL's, each vendor step with its `SOURCE:`.

@@ -1,5 +1,4 @@
 # Reviewed register evidence: hil open.
-schema = 1
 
 [[sources]]
 id = "HIL_OPEN_STA_RATE_CONTROL_2026_07_30"

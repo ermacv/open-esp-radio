@@ -1,5 +1,4 @@
 # Short isolated PAC-only SAR observations, not a calibrated RF specification or a production lifetime contract.
-schema = 1
 
 [[sources]]
 id = "HW17_S31_SAR_HOLD_20261027"

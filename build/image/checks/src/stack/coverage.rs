@@ -12,11 +12,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::stack::Result;
 
-/// The coverage reviews of a chip (schema 1), rendered from its facts.
+/// The coverage reviews of a chip, rendered from its facts.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CoveragePolicy {
-    pub schema: u32,
     pub reviewed: Vec<CoverageReview>,
 }
 
@@ -115,16 +114,14 @@ impl CoveragePolicy {
     /// The policy whose every review names its symbols, a source and a reason, and no
     /// symbol twice.
     fn checked(self, origin: &str) -> Result<Self> {
-        if self.schema != 1
-            || self.reviewed.iter().any(|review| {
-                review.symbols.is_empty()
-                    || review.symbols.iter().any(|symbol| symbol.trim().is_empty())
-                    || review.source.trim().is_empty()
-                    || review.reason.trim().is_empty()
-            })
-        {
+        if self.reviewed.iter().any(|review| {
+            review.symbols.is_empty()
+                || review.symbols.iter().any(|symbol| symbol.trim().is_empty())
+                || review.source.trim().is_empty()
+                || review.reason.trim().is_empty()
+        }) {
             return Err(format!(
-                "{origin}: a coverage review needs schema 1, exact symbols, a source and a reason"
+                "{origin}: a coverage review needs exact symbols, a source and a reason"
             )
             .into());
         }

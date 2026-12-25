@@ -17,7 +17,7 @@ use crate::copies::Repeated;
 use crate::futures::VALUE_BYTES;
 use crate::page::{STYLE, bars, escape, finding_text, grouped, named, short, task_profiles};
 use crate::stack::RootProfile;
-use crate::{Analysis, Analyzed, CheckedElf, Part, Pass, Report, Verdict};
+use crate::{CheckedElf, Part, Pass, Report, Verdict};
 
 /// A gate's verdict, read for the comparison.
 fn verdict(verdict: &Verdict) -> String {
@@ -123,13 +123,6 @@ impl Comparison {
     }
 }
 
-fn analyzed(report: &Report) -> Option<&Analyzed> {
-    match &report.analysis {
-        Analysis::Analyzed(analyzed) => Some(analyzed),
-        Analysis::NotAnalyzed { .. } => None,
-    }
-}
-
 /// Pairs of `base` and `head` by name, in `head`'s order and then the
 /// names only `base` has, those that differ.
 fn changed<T: PartialEq + Clone>(base: &[(String, T)], head: &[(String, T)]) -> Vec<Changed<T>> {
@@ -162,18 +155,17 @@ fn changed<T: PartialEq + Clone>(base: &[(String, T)], head: &[(String, T)]) -> 
 }
 
 fn gates(report: &Report) -> Vec<(String, String)> {
-    analyzed(report).map_or_else(Vec::new, |analyzed| {
-        analyzed
-            .gates
-            .iter()
-            .map(|gate| {
-                (
-                    format!("{} {}", elf_name(gate.elf), gate.check),
-                    verdict(&gate.verdict),
-                )
-            })
-            .collect()
-    })
+    report
+        .analysis
+        .gates
+        .iter()
+        .map(|gate| {
+            (
+                format!("{} {}", elf_name(gate.elf), gate.check),
+                verdict(&gate.verdict),
+            )
+        })
+        .collect()
 }
 
 fn stacks(report: &Report) -> Vec<(String, Bound)> {
@@ -191,28 +183,24 @@ fn stacks(report: &Report) -> Vec<(String, Bound)> {
 }
 
 fn chains(report: &Report) -> Vec<(String, Vec<(String, u64)>)> {
-    analyzed(report).map_or_else(Vec::new, |analyzed| {
-        task_profiles(analyzed)
-            .into_iter()
-            .filter_map(|profile| match profile {
-                RootProfile::Read { label, worst, .. } => Some((
-                    label.clone(),
-                    worst
-                        .steps
-                        .iter()
-                        .map(|step| (step.function.clone(), step.frame))
-                        .collect(),
-                )),
-                RootProfile::Differs { .. } => None,
-            })
-            .collect()
-    })
+    task_profiles(&report.analysis)
+        .into_iter()
+        .filter_map(|profile| match profile {
+            RootProfile::Read { label, worst, .. } => Some((
+                label.clone(),
+                worst
+                    .steps
+                    .iter()
+                    .map(|step| (step.function.clone(), step.frame))
+                    .collect(),
+            )),
+            RootProfile::Differs { .. } => None,
+        })
+        .collect()
 }
 
 fn keys(report: &Report, key: impl Fn(&Part) -> Vec<String>) -> Vec<String> {
-    analyzed(report).map_or_else(Vec::new, |analyzed| {
-        analyzed.parts.iter().flat_map(key).collect()
-    })
+    report.analysis.parts.iter().flat_map(key).collect()
 }
 
 fn interrupt_keys(part: &Part) -> Vec<String> {
@@ -288,9 +276,10 @@ fn copy_keys(part: &Part) -> Vec<String> {
 
 /// Every future of `report`, by name, with its size.
 fn futures(report: &Report) -> Vec<(String, u64)> {
-    analyzed(report)
-        .into_iter()
-        .flat_map(|analyzed| analyzed.parts.iter())
+    report
+        .analysis
+        .parts
+        .iter()
         .flat_map(|part| match part {
             Part::Futures { futures } => futures
                 .futures

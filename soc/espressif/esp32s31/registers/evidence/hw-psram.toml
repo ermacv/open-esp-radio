@@ -1,5 +1,4 @@
 # SOURCE: short bootstrap-only observations; no radio or qualification run.
-schema = 1
 
 [[sources]]
 id = "HW5_PSRAM_USER_ADDRESS_20261026"

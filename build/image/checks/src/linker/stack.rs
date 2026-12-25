@@ -333,7 +333,7 @@ mod hart_tests {
     use super::*;
     use crate::stack::tests::{image, named, policy_with, program, stack};
 
-    const HEAD: &str = "schema=8\nmax_move_bytes=4096\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\n\
+    const HEAD: &str = "max_move_bytes=4096\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\n\
         stack_margin_percent=0\nanalysis_stack_bytes=1024\n\
         stack_guard_bytes={0=1024,1=1024,2=1024,3=1024,4=1024,5=1024,6=1024}\n";
 

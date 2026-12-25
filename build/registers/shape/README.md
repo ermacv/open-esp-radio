@@ -26,7 +26,7 @@ cycles and its output word its parameters where it has them.
 
 A block type (`mmio`) is one hardware block with every register at an
 offset from the block's base; its file's format is the register model's
-([block type file](../model/README.md#block-type-file-schema--3)). What a
+([block type file](../model/README.md#block-type-file)). What a
 chip adds comes in as values: the numbers its facts give a symbol are in
 the text before `BlockType::read`, the dictionaries its types share are
 `Definitions`, and the memory its addresses lie in and the layouts' ranges a
@@ -60,7 +60,7 @@ a `U32<1>` of the struct. A shared word has no such store.
 A unit (`unit`) is a block inside a SoC that names no chip. Its directory,
 `ip/<vendor>/<unit>`, holds in `facts/`:
 
-- `type.toml`, its registers, a block type file of the schema above, with its
+- `type.toml`, its registers, a block type file as above, with its
   `[[interrupt-outputs]]`;
 - `unit.toml`:
   - `[inputs]`, the roles of the `clocks` and `resets` it asks for;

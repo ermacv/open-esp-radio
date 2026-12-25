@@ -19,8 +19,6 @@ use oer_build_registers_shape::mmio::{self, Field, FieldClass};
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
 
 const EVIDENCE: &str = r#"
-schema = 1
-
 [[sources]]
 id = "SRC_HEADER"
 description = "Synthetic register header."
@@ -39,8 +37,6 @@ description = "Synthetic vendor-binary observation."
 "#;
 
 const TIMG: &str = r#"
-schema = 3
-
 [type]
 name = "TIMG"
 description = "Synthetic timer group."
@@ -189,8 +185,6 @@ sources = ["SRC_HEADER"]
 "#;
 
 const BLE: &str = r#"
-schema = 3
-
 [type]
 name = "BLE"
 description = "Synthetic block known only from vendor binaries."
@@ -218,8 +212,6 @@ class = "read-only"
 "#;
 
 const BBPLL: &str = r#"
-schema = 3
-
 [type]
 name = "BBPLL"
 description = "Synthetic analog PLL block."
@@ -251,8 +243,6 @@ sources = ["SRC_USE"]
 "#;
 
 const LAYOUT: &str = r#"
-schema = 1
-
 [layout]
 name = "RX_DESCRIPTOR"
 description = "Synthetic DMA descriptor."
@@ -291,7 +281,6 @@ placement = ["dma-window"]
 "#;
 
 const ROOT: &str = r#"
-schema = 4
 chip = "testchip"
 interrupt-sources = { count = 30, sources = ["SRC_HEADER"] }
 types = ["types/timg.toml", "types/ble.toml", "types/bbpll.toml"]
@@ -648,20 +637,6 @@ macro_rules! rejects {
 }
 
 // Files and includes.
-rejects!(
-    type_schema,
-    "types/timg.toml",
-    "schema = 3",
-    "schema = 2",
-    ErrorKind::Type(mmio::ErrorKind::Schema { .. })
-);
-rejects!(
-    root_schema,
-    "root.toml",
-    "schema = 4",
-    "schema = 3",
-    ErrorKind::Type(mmio::ErrorKind::Schema { .. })
-);
 rejects!(
     unknown_key,
     "types/timg.toml",
@@ -1249,7 +1224,6 @@ rejects!(
 
 /// A number the CPU computes, packed into one part: no memory.
 const CODE_LAYOUT: &str = r#"
-schema = 1
 [layout]
 name = "CODE"
 description = "Synthetic number the CPU computes."
@@ -1326,7 +1300,6 @@ fn root_places_pointer_targets() -> TestResult {
 }
 
 const RING_LAYOUT: &str = r#"
-schema = 1
 [layout]
 name = "RX_RING"
 description = "Synthetic descriptor ring."
@@ -1951,7 +1924,7 @@ mod facts;
 
 /// The fixture's `timg` type with a one-bit dictionary `GATE` before its
 /// header.
-const GATE: &str = "schema = 3\n\n[[dictionaries]]\nname = \"GATE\"\n\
+const GATE: &str = "[[dictionaries]]\nname = \"GATE\"\n\
                     description = \"A gate that is closed or open.\"\nwidth = 1\n\
                     values = [{ name = \"CLOSED\", value = 0, sources = [\"SRC_HEADER\"] }, \
                     { name = \"OPEN\", value = 1, sources = [\"SRC_HEADER\"] }]\n\
@@ -1960,7 +1933,7 @@ const GATE: &str = "schema = 3\n\n[[dictionaries]]\nname = \"GATE\"\n\
 #[test]
 fn a_field_takes_the_values_of_the_dictionary_it_names() -> TestResult {
     let fixture = Fixture::new()?;
-    fixture.edit("types/timg.toml", "schema = 3\n", GATE)?;
+    fixture.edit("types/timg.toml", "", GATE)?;
     fixture.edit(
         "types/timg.toml",
         "name = \"EN\"\nbits = \"31\"\nclass = \"plain\"",
@@ -1973,7 +1946,7 @@ fn a_field_takes_the_values_of_the_dictionary_it_names() -> TestResult {
 #[test]
 fn a_field_naming_no_dictionary_of_its_type_is_refused() -> TestResult {
     let fixture = Fixture::new()?;
-    fixture.edit("types/timg.toml", "schema = 3\n", GATE)?;
+    fixture.edit("types/timg.toml", "", GATE)?;
     fixture.edit(
         "types/timg.toml",
         "name = \"EN\"\nbits = \"31\"\nclass = \"plain\"",
@@ -1991,7 +1964,7 @@ fn a_field_naming_no_dictionary_of_its_type_is_refused() -> TestResult {
 #[test]
 fn a_field_of_another_width_than_its_dictionary_is_refused() -> TestResult {
     let fixture = Fixture::new()?;
-    fixture.edit("types/timg.toml", "schema = 3\n", GATE)?;
+    fixture.edit("types/timg.toml", "", GATE)?;
     fixture.edit(
         "types/timg.toml",
         "name = \"BITS_0_7_OPAQUE\"\nbits = \"7:0\"\nclass = \"plain\"",
@@ -2011,7 +1984,7 @@ fn a_dictionary_without_sources_is_refused() -> TestResult {
     let fixture = Fixture::new()?;
     fixture.edit(
         "types/timg.toml",
-        "schema = 3\n",
+        "",
         &GATE.replace("sources = [\"SRC_HEADER\"]\n", "sources = []\n"),
     )?;
     let error = fixture.rejection()?;
@@ -2024,7 +1997,7 @@ fn a_dictionary_without_sources_is_refused() -> TestResult {
 
 /// The chip's definitions: `GATE` and a flag set `STATE_MAP` of three flags
 /// in four bits.
-const DEFINITIONS: &str = "schema = 1\n\n[[dictionaries]]\nname = \"GATE\"\n\
+const DEFINITIONS: &str = "[[dictionaries]]\nname = \"GATE\"\n\
     description = \"A gate that is closed or open.\"\nwidth = 1\n\
     values = [{ name = \"CLOSED\", value = 0, sources = [\"SRC_HEADER\"] }, \
     { name = \"OPEN\", value = 1, sources = [\"SRC_HEADER\"] }]\n\
@@ -2039,11 +2012,7 @@ const DEFINITIONS: &str = "schema = 1\n\n[[dictionaries]]\nname = \"GATE\"\n\
 fn with_definitions(definitions: &str) -> TestResult<Fixture> {
     let fixture = Fixture::new()?;
     fixture.write("dictionaries.toml", definitions)?;
-    fixture.edit(
-        "root.toml",
-        "schema = 4\n",
-        "schema = 4\ndefinitions = \"dictionaries.toml\"\n",
-    )?;
+    fixture.edit("root.toml", "", "definitions = \"dictionaries.toml\"\n")?;
     Ok(fixture)
 }
 
@@ -2103,7 +2072,7 @@ fn a_field_takes_the_values_of_the_chips_dictionary_it_names() -> TestResult {
 #[test]
 fn a_dictionary_of_the_type_and_the_chip_at_once_is_refused() -> TestResult {
     let fixture = with_definitions(DEFINITIONS)?;
-    fixture.edit("types/timg.toml", "schema = 3\n", GATE)?;
+    fixture.edit("types/timg.toml", "", GATE)?;
     let error = fixture.rejection()?;
     assert!(
         matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Duplicate(_))),
@@ -2180,11 +2149,11 @@ fn a_flag_set_whose_flags_share_a_bit_or_leave_it_is_refused() -> TestResult {
 }
 
 #[test]
-fn a_definitions_file_of_another_schema_or_a_name_twice_is_refused() -> TestResult {
-    let fixture = with_definitions(&DEFINITIONS.replace("schema = 1", "schema = 2"))?;
+fn a_definitions_file_with_an_unknown_key_or_a_name_twice_is_refused() -> TestResult {
+    let fixture = with_definitions(&format!("another = 1\n{DEFINITIONS}"))?;
     let error = fixture.rejection()?;
     assert!(
-        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Schema { .. })),
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Parse(_))),
         "{error}"
     );
     let fixture =
@@ -2266,7 +2235,7 @@ fn a_dictionary_value_wider_than_the_dictionary_is_refused() -> TestResult {
     let fixture = Fixture::new()?;
     fixture.edit(
         "types/timg.toml",
-        "schema = 3\n",
+        "",
         &GATE.replace(
             "{ name = \"OPEN\", value = 1,",
             "{ name = \"OPEN\", value = 2,",
@@ -2287,7 +2256,7 @@ fn a_dictionary_naming_a_value_twice_is_refused() -> TestResult {
     let fixture = Fixture::new()?;
     fixture.edit(
         "types/timg.toml",
-        "schema = 3\n",
+        "",
         &GATE.replace(
             "{ name = \"OPEN\", value = 1,",
             "{ name = \"CLOSED\", value = 1,",
@@ -2306,8 +2275,8 @@ fn a_dictionary_naming_a_value_twice_is_refused() -> TestResult {
 #[test]
 fn two_dictionaries_of_one_name_in_a_type_are_refused() -> TestResult {
     let fixture = Fixture::new()?;
-    let twice = format!("{GATE}{}", GATE.trim_start_matches("schema = 3\n"));
-    fixture.edit("types/timg.toml", "schema = 3\n", &twice)?;
+    let twice = format!("{GATE}{}", GATE);
+    fixture.edit("types/timg.toml", "", &twice)?;
     let error = fixture.rejection()?;
     assert!(
         matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Duplicate(ref what)) if what == "dictionary GATE"),
@@ -2321,7 +2290,7 @@ fn a_dictionary_without_a_description_is_refused() -> TestResult {
     let fixture = Fixture::new()?;
     fixture.edit(
         "types/timg.toml",
-        "schema = 3\n",
+        "",
         &GATE.replace(
             "description = \"A gate that is closed or open.\"",
             "description = \" \"",

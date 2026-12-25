@@ -1,5 +1,4 @@
 # SOURCE: direct vendor identities and explicitly qualified cross-format inferences.
-schema = 1
 
 [[sources]]
 id = "VENDOR_NRX_QUOTIENT_SHIFT"

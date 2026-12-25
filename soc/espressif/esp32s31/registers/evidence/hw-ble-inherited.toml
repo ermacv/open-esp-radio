@@ -1,5 +1,4 @@
 # Bounded PAC-only s31-a observations; no production-admission or POR theorem.
-schema = 1
 
 [[sources]]
 id = "HW25_S31_BLE_INHERITED_20261027"

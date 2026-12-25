@@ -4,7 +4,6 @@ use super::*;
 use oer_build_registers_model::chip_model::ControlKind;
 
 const CLOCK_TYPE: &str = r#"
-schema = 3
 [type]
 name = "CLOCK"
 description = "Synthetic clock and reset controller."
@@ -840,7 +839,6 @@ fn empty_interrupt_space_and_no_controls_load_without_inferred_facts() -> TestRe
     fixture.write(
         "root.toml",
         r#"
-schema = 4
 chip = "testchip"
 types = []
 interrupt-sources = { count = 0, sources = ["SRC_HEADER"] }
@@ -997,7 +995,6 @@ fn full_width_mux_accepts_u32_max_and_rejects_larger_encodings() -> TestResult {
         fixture.write(
             "types/clock.toml",
             r#"
-schema = 3
 [type]
 name = "CLOCK"
 description = "Synthetic full-width selector."
@@ -1018,7 +1015,6 @@ class = "plain"
 "#,
         )?;
         fixture.write("root.toml", &format!(r#"
-schema = 4
 chip = "testchip"
 types = ["types/clock.toml"]
 interrupt-sources = {{ count = 0, sources = ["SRC_HEADER"] }}
@@ -1061,7 +1057,7 @@ fn maximum_interrupt_source_is_checked_without_truncating_the_range() -> TestRes
     let fixture = Fixture::new()?;
     fixture.write(
         "root.toml",
-        "schema = 4\nchip = \"testchip\"\ntypes = []\ninterrupt-sources = { count = 65536, sources = [\"SRC_HEADER\"] }\n",
+        "chip = \"testchip\"\ntypes = []\ninterrupt-sources = { count = 65536, sources = [\"SRC_HEADER\"] }\n",
     )?;
     let error = fixture.rejection()?;
     assert!(
@@ -1088,7 +1084,7 @@ fn maximum_interrupt_source_is_checked_without_truncating_the_range() -> TestRes
 fn clock_parent_chains_share_checked_ancestors_and_reject_disconnected_cycles() -> TestResult {
     let fixture = Fixture::new()?;
     let mut root = String::from(
-        "schema = 4\nchip = \"testchip\"\ntypes = []\ninterrupt-sources = { count = 0, sources = [\"SRC_HEADER\"] }\n",
+        "chip = \"testchip\"\ntypes = []\ninterrupt-sources = { count = 0, sources = [\"SRC_HEADER\"] }\n",
     );
     for index in 0..1024 {
         root.push_str(&format!("[[clock-sources]]\nname = \"CLOCK_{index}\"\nparent = \"CLOCK_{}\"\nsources = [\"SRC_HEADER\"]\n", index + 1));
