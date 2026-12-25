@@ -8,7 +8,7 @@ use oer_portable_machine_mmio::{At, Placement};
 pub use oer_soc_espressif_family_drivers_efuse::{FactoryMac, Interface, MacAddress};
 
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_knowledge::supply::CodeDistance;
+use oer_soc_espressif_esp32s31_knowledge::{bias::BiasCode, supply::CodeDistance};
 use oer_soc_espressif_esp32s31_pac::{
     efuse::{CoreFuses, Efuse, SupplyFuses},
     instances,
@@ -137,6 +137,27 @@ impl<P: Placement> CoreFuseRegisters<P> {
         } else {
             CodeDistance::Minus(codes)
         })
+    }
+
+    /// The bias reference's code as the chip's maker measured it, or none: a calibration
+    /// block of version 1 to 4 has it.
+    ///
+    /// **A departure.** A block of such a version whose code is zero gives none: nobody
+    /// burned one, and a reference forced to zero would leave the chip without its voltages.
+    ///
+    /// SOURCE: ESP_IDF_B30AD8BA_S31_OCODE; HW_S31_BIAS_REFERENCE_20261225 (s31-a has none,
+    /// s31-b 75, s31-c 79).
+    pub fn bias_code(&self) -> Option<BiasCode> {
+        let version = self.0.read_rd_mac_sys3();
+        let (major, minor) = (
+            version.blk_version_major().get(),
+            version.blk_version_minor().get(),
+        );
+        match (major, minor, self.0.read_rd_mac_sys4().ocode()) {
+            (_, _, 0) => None,
+            (0, 1..=4, code) => Some(BiasCode::new(code)),
+            _ => None,
+        }
     }
 }
 

@@ -13,7 +13,7 @@ use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_hart_1::{
     self as service, Clock, Clocked, Cross, Crossed, Hang, Hanging, Lock, Locking, Looked, Looks,
     Miss, Missed, Ran, Request, Runs, SILENT, STUCK, Stray, Strayed, TrapBoth, Trapping, Walk,
-    Walked, Which,
+    Walked, Which, Whole, Wrote,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
@@ -88,6 +88,7 @@ type Lookeds = WakingSpscQueue<Looked, 1, Notify, Notify>;
 type Strayeds = WakingSpscQueue<Strayed, 1, Notify, Notify>;
 type Clockeds = WakingSpscQueue<Clocked, 1, Notify, Notify>;
 type Walkeds = WakingSpscQueue<Walked, 1, Notify, Notify>;
+type Wrotes = WakingSpscQueue<Wrote, 1, Notify, Notify>;
 /// How a wait of either end is told: both run on hart 0.
 type Notify = AtomicWaker;
 static ORDERS: Place<Next<First>, Orders> = Place::new(WakingSpscQueue::new());
@@ -100,6 +101,7 @@ type FromStrayeds = Next<Next<Next<Next<FromShared>>>>;
 static STRAYEDS: Place<FromStrayeds, Strayeds> = Place::new(WakingSpscQueue::new());
 static CLOCKEDS: Place<Next<FromStrayeds>, Clockeds> = Place::new(WakingSpscQueue::new());
 static WALKEDS: Place<Next<Next<FromStrayeds>>, Walkeds> = Place::new(WakingSpscQueue::new());
+static WROTES: Place<Next<Next<Next<FromStrayeds>>>, Wrotes> = Place::new(WakingSpscQueue::new());
 /// What hart 1 is lent for each of its runs.
 static PARTS: Place<Next<Next<Next<FromShared>>>, MaybeUninit<Parts>> =
     Place::new(MaybeUninit::uninit());
@@ -111,6 +113,7 @@ enum Order {
     Looks(u32),
     Clock(u32),
     Walk(Walk),
+    Whole(Whole),
     Stray(Which),
     Trap,
     Lock,
@@ -214,7 +217,8 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let (parts, rights) = rights.next();
     let (strayeds, rights) = rights.next();
     let (clockeds, rights) = rights.next();
-    let (walkeds, _rights) = rights.next();
+    let (walkeds, rights) = rights.next();
+    let (wrotes, _rights) = rights.next();
     let (order, ordered) = ORDERS.take(orders).split();
     let (crossed, crossing) = CROSSINGS.take(crossings).split();
     let (missed, missing) = MISSES.take(misses).split();
@@ -223,6 +227,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let (strayed, straying) = STRAYEDS.take(strayeds).split();
     let (clocked, clocking) = CLOCKEDS.take(clockeds).split();
     let (walked, walking) = WALKEDS.take(walkeds).split();
+    let (wrote, writing) = WROTES.take(wrotes).split();
     let (Ends0 { asking, up }, ends) = SHARED.take(shared).split();
 
     let lines = chip.software_interrupts;
@@ -248,6 +253,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         straying,
         clocking,
         walking,
+        writing,
     };
     let mut observer = Observing;
     let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
@@ -277,6 +283,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         strayed,
         clocked,
         walked,
+        wrote,
         stands: lines.line3,
         on: hart.on_hart(),
         cache: chip.cache,
@@ -380,6 +387,7 @@ struct Bench<'t> {
     strayed: WakingSpscSender<'static, Strayed, 1, Notify, Notify>,
     clocked: WakingSpscSender<'static, Clocked, 1, Notify, Notify>,
     walked: WakingSpscSender<'static, Walked, 1, Notify, Notify>,
+    wrote: WakingSpscSender<'static, Wrote, 1, Notify, Notify>,
     /// The source that stands while a line without a row is open.
     stands: FromCpu3,
     on: OnHart<0>,
@@ -435,6 +443,13 @@ impl Bench<'_> {
                         Err(Late) => self.stuck(),
                     }
                 }
+                Order::Whole(asked) => match asking.whole(asked, &self.timer, deadline).await {
+                    Ok((wrote, end)) => {
+                        asking = end;
+                        self.wrote.ready().await.send(wrote);
+                    }
+                    Err(Late) => self.stuck(),
+                },
                 Order::Walk(asked) => {
                     match asking.walk(asked, &AT_ONCE, &self.timer, deadline).await {
                         Ok((walked, end)) => {
@@ -656,6 +671,7 @@ struct Ordering {
     straying: WakingSpscReceiver<'static, Strayed, 1, Notify, Notify>,
     clocking: WakingSpscReceiver<'static, Clocked, 1, Notify, Notify>,
     walking: WakingSpscReceiver<'static, Walked, 1, Notify, Notify>,
+    writing: WakingSpscReceiver<'static, Wrote, 1, Notify, Notify>,
 }
 
 /// The one value that comes back by `end`.
@@ -682,6 +698,11 @@ impl service::Commander for Ordering {
     async fn clock(&mut self, Clock { reads }: Clock) -> Clocked {
         self.order.ready().await.send(Order::Clock(reads));
         back(&mut self.clocking).await
+    }
+
+    async fn whole(&mut self, asked: Whole) -> Wrote {
+        self.order.ready().await.send(Order::Whole(asked));
+        back(&mut self.writing).await
     }
 
     async fn walk(&mut self, asked: Walk) -> Walked {

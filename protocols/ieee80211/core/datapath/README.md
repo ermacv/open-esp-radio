@@ -87,6 +87,8 @@ its own: every instant and every arena is its caller's. It holds today:
 - `own`: the frames that are no data of the network's, the engine's own and the controller's (**What
   the engine writes itself** and **What a controller commands**, below): the line of each writer
   (`own::line`), their publication and their end;
+- `engine::access_point`: what an access point's controller commands, by three lanes
+  (`AccessPointCommanded`), and `engine::given`, what the controllers of both roles do with a peer;
 - `engine::station`: what a station's controller commands (`StationCommand`), taken by
   `Engine::command`, and each command's end (`StationEnd`), given by `Engine::ended`;
 - `events`: what the plane reports (`DataEvent`: a lost MSDU or MPDU with
@@ -743,6 +745,27 @@ from then on it has one end, which brings the ticket back.
 - **The block for the next frame** is kept from the network's loans from a frame's end on.
 - EAPOL that went between a Request and its answer is behind the window that the answer opens: the
   peer is owed a BlockAckReq past it.
+
+**An access point's controller commands by three lanes** (`engine::access_point`,
+`AccessPointCommanded`), since it has many clients. A command is taken and ends as a station's.
+
+| Lane | Its tickets | Commands |
+|---|---|---|
+| the BSS's | one of its start, one of its stop, one of its protection, and `GIVEN_FRAMES` of frames | `Start` sets the receive rule, links the group and installs its key; `Protection` gives the protection that the members ask for; `Frame` sends a frame to a client or to an address without one, a beacon among them; `Stop` lets the frames given before go, by their time at the latest, and leaves the interface empty |
+| the clients' | one a client | `Link`, held; `Release`; `Unlink`, whose end is told once no key is left |
+| the questions' | one a client | an SA Query Request, whose end is what the Request came to |
+
+- **A frame has a place, and not its client**: the controller has as many tickets of frames as blocks,
+  so two clients' frames lie beside each other, and each ends by its own fate and its own time. One
+  that is over behind another in the interface's list is given up there, as behind data.
+- **The question waits in its client's place** (`Kept::query`) as a reply of a receive agreement does:
+  a client that sleeps hears of it by the TIM, and a poll or its waking brings it. It has a ticket of
+  its own, so that the client's link may end, or a farewell go, while it waits.
+- **A farewell of two frames** rests the link's data from the first on (`Then::Farewell`,
+  `Then::Unlink`).
+- **The group's frames go behind the beacon that announced them** by the engine itself, once the
+  beacon went (`Then::Group`).
+- The stop's end is told behind every end of the three lanes. No other order holds between two lanes.
 
 **A frame waits behind its own peer's of its own TID alone.** So:
 

@@ -3,11 +3,17 @@
 //! when lies here, and its record in the port names it.
 
 use oer_portable_time_values::Instant;
+use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{ManagementTxPlan, TxResponse};
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 
 use super::{Came, Fate, OwnKind};
 use crate::record::LinkSerial;
+
+/// The frames that an interface's controller has in the engine at a time, a line each: as many as
+/// the blocks of an access point's, whose clients wait for no frame of one another's. A station's
+/// has one ticket, and uses the first.
+pub const GIVEN_FRAMES: usize = 4;
 
 /// The names of the frames of an interface's lines, in the order they are laid.
 #[derive(Clone, Copy, Debug)]
@@ -31,7 +37,7 @@ impl Names {
 }
 
 /// A frame of a line, as its record names it: what it is, and which one. The numbers wrap, and
-/// two frames lie at a time.
+/// [`GIVEN_FRAMES`] and one lie at a time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct OwnId {
     pub(crate) kind: OwnKind,
@@ -51,9 +57,13 @@ impl OwnId {
 pub(crate) enum Lane {
     /// In its interface's own list of this access category.
     Own(WmmAccessCategory),
-    /// Behind the data of this TID of its link, whose numbers it takes.
-    Tid(WmmUserPriority),
+    /// Behind the data of this TID of the interface's peer at this place, whose numbers it takes.
+    Tid(PeerAt, WmmUserPriority),
 }
+
+/// The place of a peer among those of its interface, whose lanes are of one type however many it
+/// has.
+pub(crate) type PeerAt = Index<{ 1 << 8 }>;
 
 /// How a frame goes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -97,10 +107,17 @@ impl Lying {
         matches!(self.is, Is::Waiting | Is::Missed)
     }
 
-    /// Whether the frame of `line`, the other one, waits before it in one list.
-    fn behind(&self, line: &Line) -> bool {
-        line.lies().is_some_and(|other| {
-            other.lane == self.lane && other.is != Is::Out && other.id.before(self.id)
+    /// The one of the two that was laid first.
+    pub(crate) fn first<'l>(one: &'l Self, other: &'l Self) -> &'l Self {
+        if other.id.before(one.id) { other } else { one }
+    }
+
+    /// Whether the frame of one of `lines` waits before it in one list; it is none before itself.
+    fn behind<'l>(&self, mut lines: impl Iterator<Item = &'l Line>) -> bool {
+        lines.any(|line| {
+            line.lies().is_some_and(|other| {
+                other.lane == self.lane && other.is != Is::Out && other.id.before(self.id)
+            })
         })
     }
 }
@@ -206,10 +223,14 @@ impl Line {
     }
 
     /// Whether the frame at the head of the own list of `category` is the line's, and missed;
-    /// `beside` is the other line.
-    pub(crate) fn missed(&self, category: WmmAccessCategory, beside: &Self) -> bool {
+    /// `lines` are the interface's.
+    pub(crate) fn missed<'l>(
+        &self,
+        category: WmmAccessCategory,
+        lines: impl Iterator<Item = &'l Self>,
+    ) -> bool {
         self.lies().is_some_and(|lying| {
-            lying.is == Is::Missed && lying.lane == Lane::Own(category) && !lying.behind(beside)
+            lying.is == Is::Missed && lying.lane == Lane::Own(category) && !lying.behind(lines)
         })
     }
 
@@ -241,31 +262,46 @@ impl Line {
         }
     }
 
-    /// The interface's own list that the frame of the line, which is over, leaves now: `beside`,
-    /// the other line, has none before it there.
-    pub(crate) fn leaves(&self, beside: &Self) -> Option<WmmAccessCategory> {
+    /// The interface's own list that the frame of the line, which is over, leaves now: none of
+    /// `lines`, the interface's, is before it there.
+    pub(crate) fn leaves<'l>(
+        &self,
+        lines: impl Iterator<Item = &'l Self>,
+    ) -> Option<WmmAccessCategory> {
         let over = self.lies().filter(|lying| lying.is == Is::Over)?;
         let Lane::Own(category) = over.lane else {
             return None;
         };
-        (!over.behind(beside)).then_some(category)
+        (!over.behind(lines)).then_some(category)
     }
 
-    /// The TID among whose data the frame of the line lies, which is over.
-    pub(crate) fn over_behind(&self) -> Option<WmmUserPriority> {
+    /// The peer and the TID among whose data the frame of the line lies, which is over.
+    pub(crate) fn over_behind(&self) -> Option<(PeerAt, WmmUserPriority)> {
         let over = self.lies().filter(|lying| lying.is == Is::Over)?;
         match over.lane {
-            Lane::Tid(tid) => Some(tid),
+            Lane::Tid(peer, tid) => Some((peer, tid)),
             Lane::Own(_) => None,
         }
     }
 
-    /// The frame that waits is over when the one of `beside`, the other line, is and lies behind
+    /// The frame of the line, which is over in an own list, is given up while others wait before
+    /// it: a list is withdrawn from its head, so its record has no line any more and leaves unsent
+    /// as it comes there. Its writer waits for none of them.
+    pub(crate) fn given_up(&mut self) {
+        if self
+            .lies()
+            .is_some_and(|lying| lying.is == Is::Over && matches!(lying.lane, Lane::Own(_)))
+        {
+            self.rest();
+        }
+    }
+
+    /// The frame that waits is over when the one of `beside`, another line, is and lies behind
     /// it: it is taken out for that one to leave.
     pub(crate) fn gives_way(&mut self, beside: &Self) {
         let held = beside
             .lies()
-            .is_some_and(|other| other.is == Is::Over && other.behind(self));
+            .is_some_and(|other| other.is == Is::Over && other.behind(core::iter::once(&*self)));
         if held && let Holds::Lies(lying) = &mut self.0 {
             lying.is = Is::Over;
         }

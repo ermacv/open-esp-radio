@@ -186,6 +186,39 @@ impl SupplyRecord {
     }
 }
 
+/// Print the bias reference's `OER_BOOT` line: whose code it has, the code, and how many
+/// calibrations this start made.
+#[cfg(target_arch = "riscv32")]
+pub fn bias_taken<C: EarlyText>(taken: oer_soc_espressif_family_boot::bias::BiasTaken) {
+    say::<C>(Line::BiasReference, |text| {
+        BiasRecord(taken).write(|octets| text.push(octets));
+    });
+}
+
+#[cfg(any(test, target_arch = "riscv32"))]
+struct BiasRecord(oer_soc_espressif_family_boot::bias::BiasTaken);
+
+#[cfg(any(test, target_arch = "riscv32"))]
+impl BiasRecord {
+    fn write(self, mut output: impl FnMut(&[u8])) {
+        use oer_soc_espressif_family_boot::bias::BiasTaken;
+        output(b"OER_BOOT bias-reference=");
+        match self.0 {
+            BiasTaken::Maker { code } => {
+                output(b"efuse code=");
+                decimal(usize::from(code), &mut output);
+            }
+            BiasTaken::Own { code, calibrations } => {
+                output(b"own code=");
+                decimal(usize::from(code), &mut output);
+                output(b" calibrations=");
+                decimal(usize::from(calibrations), &mut output);
+            }
+        }
+        output(b"\r\n");
+    }
+}
+
 /// Print the harts' regulator's `OER_BOOT` line: whether the voltage monitor's loop drives
 /// it, and the codes and the count at the end of its start, from which the loop moves on.
 #[cfg(target_arch = "riscv32")]

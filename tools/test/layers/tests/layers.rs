@@ -11460,6 +11460,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the probe's second claim of the counter's latch, which every context may strobe",
     ),
     (
+        "hil/probes/esp32s31-hart-1/src/whole.rs",
+        "unsafe_code",
+        1,
+        "the pass over the whole PSRAM writes over the stack of every compiled function: a probe's assembly, and its one call",
+    ),
+    (
         "hil/probes/esp32s31-hart-1/src/words.rs",
         "clippy::disallowed_methods",
         1,
@@ -12530,6 +12536,10 @@ mod pac_authority {
     /// partitions over the register journal (a dev-dependency; its code
     /// names no PAC item).
     const BROWNOUT: &str = "soc/espressif/esp32s31/drivers/brownout";
+    /// The bias reference's driver: its tests place the analog bus's
+    /// partitions over the register journal (a dev-dependency; its code
+    /// names no PAC item).
+    const BIAS_REFERENCE: &str = "soc/espressif/esp32s31/drivers/bias-reference";
     /// The automatic voltage's driver: its tests place the regulators', the
     /// voltage monitor's and its clocks' partitions over the register journal
     /// (a dev-dependency; its code names no PAC item).
@@ -12595,6 +12605,7 @@ mod pac_authority {
                         owner,
                         CPU_CLOCK
                             | AUTOMATIC_VOLTAGE
+                            | BIAS_REFERENCE
                             | BROWNOUT
                             | LP_CLOCKS
                             | CACHE
