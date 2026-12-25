@@ -10,7 +10,7 @@ use core::{
 
 use oer_hil_services_hart_1::{
     Arbitration, COPIED, COPY_READS, Clocked, Copied, Copy, Crossed, Harts, Lies, Miss, Missed,
-    Other, ReadBy, Strayed, Walk, WalkBy, Walked, Whole, Wrote,
+    Other, ReadBy, Strayed, Wait, Waited, WaitsBy, Walk, WalkBy, Walked, Whole, Wrote,
 };
 use oer_portable_machine_riscv::{HartCycles, OnHart, cycle64};
 use oer_portable_memory_hand_over::{
@@ -20,12 +20,14 @@ use oer_portable_memory_hand_over::{
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_counter::Ticks;
+use oer_soc_espressif_esp32s31_composition::{secondary, start::SystemClock};
 use oer_soc_espressif_esp32s31_drivers_cache::{ARBITRATION, CacheArbitration, L1Cache};
+use oer_soc_espressif_family_drivers_system_timer::CounterLatch;
 
 use crate::{
     clock::{self, Seen},
     copies::{self, Controller},
-    misses, stray, whole,
+    misses, stray, waits, whole,
 };
 
 /// How an end of an exchange waits: by its task's waker, each wake of which is counted.
@@ -105,6 +107,8 @@ pub enum Beside {
     Walk,
     /// It writes and reads its part of the whole PSRAM.
     Whole(whole::Pass),
+    /// It waits as asked, from the instant.
+    Wait(Wait, Instant),
 }
 
 /// How that went.
@@ -113,6 +117,7 @@ pub enum Was {
     Read(ReadBy),
     Walked(misses::Walk),
     Wrote,
+    Waited(WaitsBy),
     Ended,
 }
 
@@ -317,16 +322,25 @@ fn keep(clock: &impl Clock) -> ! {
 
 /// Hart 1 works beside hart 0 each time that one asks, and gives its hart to nobody
 /// meanwhile; until the end.
-pub async fn beside(end: &mut Answers<Ask<Beside>, Was>, between: &AtOnce) {
+pub async fn beside(
+    end: &mut Answers<Ask<Beside>, Was>,
+    between: &AtOnce,
+    timer: secondary::Timer<'_>,
+    clock: SystemClock,
+) {
     loop {
         let (asked, reply) = end.next().await;
         let was = match asked {
             Ask::This(Beside::Poll) => Was::Polled(misses::poll()),
             Ask::This(Beside::Clock) => Was::Read(clock::read_on(
+                clock.latch(),
                 between.seen.by_hart1,
                 between.seen.by_hart0,
                 |_| between.is_over(),
             )),
+            Ask::This(Beside::Wait(asked, from)) => {
+                Was::Waited(waits::wait(&timer, asked, from).await)
+            }
             Ask::This(Beside::Walk) => Was::Walked(misses::walk_beside(|| between.is_over())),
             Ask::This(Beside::Whole(pass)) => {
                 whole::beside(pass);
@@ -482,25 +496,56 @@ impl Askings {
         self,
         reads: u32,
         between: &AtOnce,
+        latch: &impl CounterLatch,
         timer: &impl Timer,
         deadline: Instant,
     ) -> Result<(Clocked, Self), Late> {
         let Self { down, job, beside } = self;
         between.begin();
-        between.seen.begin();
+        between.seen.begin(latch);
         let other = beside.ask(Ask::This(Beside::Clock));
         timer
             .wait_until(timer.now().saturating_add(Duration::from_millis(1)))
             .await;
-        let hart0 = clock::read_on(between.seen.by_hart0, between.seen.by_hart1, |so_far| {
-            so_far >= reads
-        });
+        let hart0 = clock::read_on(
+            latch,
+            between.seen.by_hart0,
+            between.seen.by_hart1,
+            |so_far| so_far >= reads,
+        );
         between.end();
         let (was, beside) = within(other, timer, deadline).await?;
         let Was::Read(hart1) = was else {
             return Err(Late);
         };
         Ok((Clocked { hart0, hart1 }, Self { down, job, beside }))
+    }
+
+    /// Have both harts wait as `asked`, from one instant.
+    ///
+    /// # Errors
+    /// Hart 1 did not end before `deadline`, or this one did not.
+    pub async fn wait(
+        self,
+        asked: Wait,
+        timer: &impl Timer,
+        deadline: Instant,
+    ) -> Result<(Waited, Self), Late> {
+        let Self { down, job, beside } = self;
+        let from = timer.now().saturating_add(Duration::from_millis(2));
+        let other = beside.ask(Ask::This(Beside::Wait(asked, from)));
+        let mut mine = None;
+        before(
+            async { mine = Some(waits::wait(timer, asked, from).await) },
+            timer,
+            deadline,
+        )
+        .await;
+        let (was, beside) = within(other, timer, deadline).await?;
+        let (Some(hart0), Was::Waited(hart1)) = (mine, was) else {
+            return Err(Late);
+        };
+        Ok((Waited { hart0, hart1 }, Self { down, job, beside }))
     }
 
     /// Walk this hart's memory, alone or while hart 1 walks its own.

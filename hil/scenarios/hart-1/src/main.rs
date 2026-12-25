@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 //! The second hart, over the probe `esp32s31-hart-1`: tasks on two harts wake each
-//! other, the one's misses are served while the other polls, hart 1's runs end and begin
+//! other, the one's misses are served while the other polls, both wait for the same instants, hart 1's runs end and begin
 //! again, two harts that trap at once leave one record, a line without a handler is closed at its first interrupt, and a hart that hangs is noticed by the program, and one that locks with the other stopped by the watchdog. See the README.
 
 use std::time::{Duration, Instant};
@@ -11,8 +11,8 @@ use oer_hil_host_link::CallError;
 use oer_hil_services_hart_1::{
     Arbitration, COPY_READS, Clock, Clocked, Copied, Copy, CopyEnd, Cross, Crossed, Hang, Harts,
     Kept, Lies, Lock, Looks, MOST_KEPT, MOST_READS, Miss, Missed, OPENED, Other, Ran, ReadBy,
-    Request, Runs, SILENT, Spoil, Stray, Strayed, TrapBoth, UPKEEPS, Upkeep, Walk, WalkBy, Walked,
-    Way, Which, Whole, Work, Wrong, Wrote,
+    Request, Runs, SILENT, Spoil, Stray, Strayed, Together, TrapBoth, UPKEEPS, Upkeep, Wait,
+    Waited, WaitsBy, Walk, WalkBy, Walked, Way, Which, Whole, Work, Wrong, Wrote,
 };
 use oer_protocols_hil_protocol::{
     Service as _,
@@ -53,6 +53,11 @@ const READS: u32 = 250_000;
 const MIXES: [u32; 4] = [0, u32::MAX, 0x5a5a_a5a5, 0xa5a5_5a5a];
 /// The board's PSRAM.
 const PSRAM: u32 = 16 << 20;
+
+/// The requests for waits, and the waits of a waiter in one, which take some four seconds: by
+/// one waiter a hart, then by eight, a million waits a hart.
+const WAITS: [(Together, u32); 2] = [(Together::One, 2), (Together::Eight, 32)];
+const WAIT_ROUNDS: u32 = 4_000;
 
 /// The runs that end and begin again.
 const RESTARTS: u32 = 100;
@@ -107,6 +112,10 @@ const CASES: &[Case] = &[
     Case {
         name: "both-harts-write-the-whole-psram",
         run: both_harts_write_the_whole_psram,
+    },
+    Case {
+        name: "both-harts-wait",
+        run: both_harts_wait,
     },
     Case {
         name: "starts-ends-and-starts",
@@ -320,6 +329,49 @@ fn both_harts_read_the_clock(cx: &mut Cx<'_>) -> Result<(), Failure> {
         );
     }
     two_times(&runs).map_or(Ok(()), |why| Err(Failure::Fail(why)))
+}
+
+/// Why a run does not show that each hart's alarm is its own; none where it does.
+fn a_wait_astray(together: Together, run: &Waited) -> Option<String> {
+    let waits = match together {
+        Together::One => WAIT_ROUNDS,
+        Together::Eight => WAIT_ROUNDS.saturating_mul(8),
+    };
+    [("hart 0", run.hart0), ("hart 1", run.hart1)]
+        .into_iter()
+        .find(|(_, by)| by.waits != waits || by.early > 0 || by.late > 0)
+        .map(|(hart, by)| format!("{together:?}: {hart} did not wait as asked: {by:?}"))
+}
+
+fn both_harts_wait(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for (together, requests) in WAITS {
+        let mut runs = Vec::new();
+        for seed in 0..requests {
+            let asked = Wait {
+                together,
+                rounds: WAIT_ROUNDS,
+                seed: seed.wrapping_mul(0x9e37_79b9).wrapping_add(1),
+            };
+            runs.push(cx.call(asked, ANSWER)?);
+        }
+        let all = |of: fn(&Waited) -> WaitsBy| {
+            let each = || runs.iter().map(of);
+            serde_json::json!({
+                "waits": each().map(|by| by.waits).sum::<u32>(),
+                "early": each().map(|by| by.early).sum::<u32>(),
+                "late": each().map(|by| by.late).sum::<u32>(),
+                "latest_micros": each().map(|by| by.latest_micros).collect::<Vec<_>>(),
+            })
+        };
+        cx.measure(
+            format!("waits-{together:?}").to_lowercase(),
+            serde_json::json!({ "hart0": all(|run| run.hart0), "hart1": all(|run| run.hart1) }),
+        );
+        if let Some(why) = runs.iter().find_map(|run| a_wait_astray(together, run)) {
+            return Err(Failure::Fail(why));
+        }
+    }
+    Ok(())
 }
 
 /// Why a walk says nothing of the PSRAM or of the other hart; none where it does.
@@ -984,6 +1036,27 @@ mod tests {
         assert!(no_copy(to(Way::WithinPsram), &rest(0)).is_some());
         assert_eq!(no_copy(to(Way::PsramToSram), &rest(0)), None);
         assert_eq!(a_micro(&rest(0)), Some(129_024));
+    }
+
+    #[test]
+    fn waits_pass_only_whole_and_none_before_its_instant_or_long_after() {
+        let by = WaitsBy {
+            waits: 8 * WAIT_ROUNDS,
+            early: 0,
+            late: 0,
+            latest_micros: 60,
+        };
+        let run = |hart1| Waited { hart0: by, hart1 };
+        assert_eq!(a_wait_astray(Together::Eight, &run(by)), None);
+        assert!(a_wait_astray(Together::One, &run(by)).is_some());
+        for wrong in [
+            WaitsBy { early: 1, ..by },
+            WaitsBy { late: 1, ..by },
+            WaitsBy { waits: 7, ..by },
+        ] {
+            let why = a_wait_astray(Together::Eight, &run(wrong)).expect("it fails");
+            assert!(why.contains("hart 1"), "{why}");
+        }
     }
 
     #[test]

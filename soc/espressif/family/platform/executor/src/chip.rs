@@ -6,8 +6,12 @@
 pub(crate) use crate::binding::Binding;
 use core::num::NonZeroU64;
 
-use crate::{Fault, SoftwareInterrupt};
-use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Hart, InvalidHart};
+use crate::{
+    SoftwareInterrupt,
+    timer::{Counts, SystemClock},
+};
+use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Hart, HartLine, InvalidHart};
+#[cfg(any(oer_trace, oer_cpu_load))]
 use oer_soc_espressif_family_drivers_system_timer as system_timer;
 use oer_soc_espressif_family_interrupt_table::SourceNumber;
 
@@ -15,12 +19,6 @@ use crate::software_line::{SoftwareLine, serve};
 
 /// The port of binding `B`.
 pub(crate) type PortOf<B> = <B as Binding>::Port;
-/// A port's counter owner.
-pub(crate) type Counter<P> = <P as ExecutorPlatform>::Counter;
-/// A port's comparator owner.
-pub(crate) type Comparators<P> = <P as ExecutorPlatform>::Comparators;
-/// The system timer of binding `B`'s port.
-type SystemTimer<B> = crate::systimer::SystemTimer<PortOf<B>>;
 
 /// The software interrupts an executor can own.
 pub(crate) const SOFTWARE_INTERRUPT_COUNT: usize = crate::task::EXECUTORS as usize;
@@ -79,63 +77,38 @@ pub(crate) fn interrupt_level() -> u8 {
     oer_portable_machine_riscv::clic::mil(status)
 }
 
-/// Publish the counter latch, from the system timer's handoff, once its
-/// latch has settled within its bound ([`system_timer::check`]).
-///
-/// # Errors
-/// [`Fault::CounterLatchStuck`]: the latch does not settle, and nothing is
-/// published.
-pub(crate) fn install_counter<B: Binding>(
-    systimer: SystemTimer<B>,
-) -> Result<Comparators<PortOf<B>>, Fault> {
-    if system_timer::check(&systimer.counter).is_err() {
-        return Err(Fault::CounterLatchStuck);
-    }
-    if B::storage().counter.set(systimer.counter).is_err() {
-        Fault::CounterPublished.reset::<PortOf<B>>();
-    }
-    Ok(systimer.comparators)
+/// Have every context find the counter of a started timer, for the one right to its cell.
+pub fn publish_counter<B: Binding>(
+    counter: <PortOf<B> as ExecutorPlatform>::Counter,
+    right: <PortOf<B> as ExecutorPlatform>::CounterRight,
+) -> SystemClock<B> {
+    SystemClock::of(B::storage().counter.publish(right, counter))
 }
 
-/// The system timer's counter, in microseconds: a verified read, or the
-/// floor of a read that preempting strobes kept from verifying, which is no
-/// smaller than any earlier reading and no larger than any later one.
-/// Before the time driver's [`init`](crate::init) publishes the counter
-/// the clock reads 0, which every later read exceeds. The read never panics.
+/// The counter's microseconds for a record, whose writer has no clock: 0 before the timer is
+/// started.
+#[cfg(any(oer_trace, oer_cpu_load))]
 #[inline(never)]
 pub(crate) fn now<B: Binding>() -> u64 {
     B::storage().counter.get().map_or(0, |counter| {
-        system_timer::read(counter).unwrap_or_else(|unverified| unverified.floor)
-            / const {
-                match NonZeroU64::new(PortOf::<B>::TICKS_PER_MICROSECOND) {
-                    Some(ticks) => ticks,
-                    None => panic!("a microsecond is a tick of the counter or more"),
-                }
-            }
+        system_timer::micros(system_timer::count(counter), <B as Counts>::RATE)
     })
+}
+
+impl<B: Binding> Counts for B {
+    type Counter = <PortOf<B> as ExecutorPlatform>::Counter;
+    const RATE: NonZeroU64 = match NonZeroU64::new(PortOf::<B>::TICKS_PER_MICROSECOND) {
+        Some(rate) => rate,
+        None => panic!("a microsecond is a tick of the counter or more"),
+    };
 }
 
 pub(crate) const fn software_interrupt_source<P: ExecutorPlatform>(
     swi: SoftwareInterrupt,
 ) -> SourceNumber {
-    let [zero, one, two, three] = P::SOFTWARE_SOURCES;
     match swi {
-        SoftwareInterrupt::Zero => zero,
-        SoftwareInterrupt::One => one,
-        SoftwareInterrupt::Two => two,
-        SoftwareInterrupt::Three => three,
-    }
-}
-
-pub(crate) const fn alarm_source<P: ExecutorPlatform>(
-    comparator: oer_soc_espressif_family_contracts_platform::Comparator,
-) -> SourceNumber {
-    use oer_soc_espressif_family_contracts_platform::Comparator;
-    let [zero, one, two] = P::ALARM_SOURCES;
-    match comparator {
-        Comparator::Zero => zero,
-        Comparator::One => one,
-        Comparator::Two => two,
+        SoftwareInterrupt::Zero => P::SOURCE0,
+        SoftwareInterrupt::One => P::SOURCE1,
     }
 }
 
@@ -180,86 +153,22 @@ pub(crate) fn wait_for_interrupt<B: Binding, const SWI: u8>() {
     }
 }
 
-/// One software interrupt line: its typed block, lent to every context.
-pub(crate) enum Line<P: ExecutorPlatform> {
-    Zero(&'static P::Line0),
-    One(&'static P::Line1),
-    Two(&'static P::Line2),
-    Three(&'static P::Line3),
-}
-
-impl<P: ExecutorPlatform> Clone for Line<P> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-impl<P: ExecutorPlatform> Copy for Line<P> {}
-
-impl<P: ExecutorPlatform> SoftwareLine for Line<P> {
-    #[inline(always)]
-    fn raise(&self) {
-        match self {
-            Self::Zero(line) => line.raise(),
-            Self::One(line) => line.raise(),
-            Self::Two(line) => line.raise(),
-            Self::Three(line) => line.raise(),
-        }
-    }
-    #[inline(always)]
-    fn lower(&self) {
-        match self {
-            Self::Zero(line) => line.lower(),
-            Self::One(line) => line.lower(),
-            Self::Two(line) => line.lower(),
-            Self::Three(line) => line.lower(),
-        }
-    }
-}
-
-/// A port's software interrupt line 0 owner.
-pub(crate) type Line0<B> = <PortOf<B> as ExecutorPlatform>::Line0;
-/// A port's software interrupt line 1 owner.
-pub(crate) type Line1<B> = <PortOf<B> as ExecutorPlatform>::Line1;
-/// A port's software interrupt line 2 owner.
-pub(crate) type Line2<B> = <PortOf<B> as ExecutorPlatform>::Line2;
-/// A port's software interrupt line 3 owner.
-pub(crate) type Line3<B> = <PortOf<B> as ExecutorPlatform>::Line3;
-
-macro_rules! own_line {
-    ($number:literal, $variant:ident, $block:ident, $take:ident, $storage:ident) => {
-        /// Publish a line moved from the single reset root, once.
-        pub(crate) fn $take<B: Binding>(block: $block<B>) -> Line<PortOf<B>> {
-            let storage = match B::storage().$storage.try_uninit() {
-                Some(storage) => storage,
-                None => Fault::LinePublished { executor: $number }.reset::<PortOf<B>>(),
-            };
-            Line::$variant(storage.write(block))
+/// Give the raisers of an executor its line, lowered, for the one right to its cell.
+macro_rules! install_line {
+    ($install:ident, $cell:ident, $line:ident, $right:ident) => {
+        pub(crate) fn $install<B: Binding>(
+            HartLine { line, right }: HartLine<
+                <PortOf<B> as ExecutorPlatform>::$line,
+                <PortOf<B> as ExecutorPlatform>::$right,
+            >,
+        ) {
+            line.lower();
+            B::storage().$cell.fill(right, line);
         }
     };
 }
-
-own_line!(0, Zero, Line0, own_line_0, line0);
-own_line!(1, One, Line1, own_line_1, line1);
-own_line!(2, Two, Line2, own_line_2, line2);
-own_line!(3, Three, Line3, own_line_3, line3);
-
-/// Install software interrupt `swi`'s line for its executor, lowered.
-pub(crate) fn install_line<B: Binding>(swi: SoftwareInterrupt, line: Line<PortOf<B>>) {
-    let slot = swi.at(&B::storage().lines);
-    line.lower();
-    if slot.set(line).is_err() {
-        Fault::LinePublished {
-            executor: swi as u8,
-        }
-        .reset::<PortOf<B>>();
-    }
-}
-
-/// Software interrupt `swi`'s installed line: none before its executor
-/// took it, when there is nothing it could wake.
-fn line<B: Binding>(swi: SoftwareInterrupt) -> Option<Line<PortOf<B>>> {
-    swi.at(&B::storage().lines).get().copied()
-}
+install_line!(install_line_0, line0, Line0, Line0Right);
+install_line!(install_line_1, line1, Line1, Line1Right);
 
 /// Raise software interrupt `swi` after the caller's published facts
 /// (`fence w, o`, then the raise: [`SoftwareLine::raise`]); a line no executor took yet
@@ -267,8 +176,18 @@ fn line<B: Binding>(swi: SoftwareInterrupt) -> Option<Line<PortOf<B>>> {
 /// another hart than the line's handler. Never panics.
 #[inline(always)]
 pub(crate) fn raise_interrupt<B: Binding>(swi: SoftwareInterrupt) {
-    if let Some(line) = line::<B>(swi) {
-        line.raise();
+    let storage = B::storage();
+    match swi {
+        SoftwareInterrupt::Zero => {
+            if let Some(line) = storage.line0.get() {
+                line.raise();
+            }
+        }
+        SoftwareInterrupt::One => {
+            if let Some(line) = storage.line1.get() {
+                line.raise();
+            }
+        }
     }
 }
 
@@ -282,8 +201,15 @@ pub(crate) fn serve_interrupt<B: Binding, R>(
     swi: SoftwareInterrupt,
     drain: impl FnOnce() -> R,
 ) -> R {
-    match line::<B>(swi) {
-        Some(line) => serve(&line, drain),
-        None => drain(),
+    let storage = B::storage();
+    match swi {
+        SoftwareInterrupt::Zero => match storage.line0.get() {
+            Some(line) => serve(line, drain),
+            None => drain(),
+        },
+        SoftwareInterrupt::One => match storage.line1.get() {
+            Some(line) => serve(line, drain),
+            None => drain(),
+        },
     }
 }

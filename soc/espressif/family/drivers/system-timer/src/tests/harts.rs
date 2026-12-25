@@ -15,7 +15,7 @@ use std::{
     vec::Vec,
 };
 
-use super::super::{CounterLatch, Unverified, read};
+use super::super::{Count, CounterLatch, Unverified, read};
 
 /// Which hart takes each global step.
 #[derive(Clone, Copy, Debug)]
@@ -40,12 +40,14 @@ struct Reading {
     hart: usize,
     start: u64,
     end: u64,
-    result: Result<u64, Unverified>,
+    result: Result<Count, Unverified>,
 }
 
 impl Reading {
     fn value(&self) -> u64 {
-        self.result.unwrap_or_else(|unverified| unverified.floor)
+        self.result
+            .unwrap_or_else(|unverified| unverified.floor)
+            .count()
     }
 }
 
@@ -205,7 +207,9 @@ fn check(sim: &Sim, case: &str) {
             assert!(
                 sim.completed
                     .iter()
-                    .any(|&(at, count)| count == value && at > reading.start && at <= reading.end),
+                    .any(|&(at, count)| count == value.count()
+                        && at > reading.start
+                        && at <= reading.end),
                 "{case}: {reading:?} is no copy completed during the read"
             );
         }

@@ -63,7 +63,6 @@ pub struct Fake<'a>(PhantomData<&'a ()>);
 pub struct Hardware<'a> {
     pub cpu: oer_portable_values_counter::Hertz,
     /// The CPU clock's owner, at rest after its sample.
-    pub cpu_clock: Part<'a>,
     pub resources: Part<'a>,
     /// What the core control's installation made.
     pub cores: Part<'a>,
@@ -100,13 +99,11 @@ impl<'a> Port for Fake<'a> {
         cores: Part<'a>,
         watchdogs: Part<'a>,
         cpu: oer_portable_values_counter::Hertz,
-        cpu_clock: Part<'a>,
     ) -> Hardware<'a> {
         resources.log.push(Op::Finish);
         Hardware {
             resources,
             cpu,
-            cpu_clock,
             cores,
             watchdogs,
         }

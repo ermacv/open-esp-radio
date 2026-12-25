@@ -11,8 +11,9 @@
 //! the same way. A program that hands the chip to the next one ends the guard by
 //! [`AutomaticVoltage::hand_off`], which leaves the loop running.
 //!
-//! The loop's clocks come from the BBPLL, which stays on while it runs.
-//! [`hold_baseband_pll`] holds that PLL on purpose, and [`start`] asks for its proof.
+//! The loop's clocks come from the BBPLL, which stays on while it runs. The flash, the
+//! console and the radio run from it too, so the bootstrap holds it on every chip, whether
+//! the loop starts or not ([`hold_baseband_pll`]), and [`start`] asks for its proof.
 //!
 //! **While the harts run from a PLL.** The vendor stops the loop when the CPU goes to the
 //! crystal, as it does before a sleep, and starts it after. No code here changes the CPU's clock
@@ -51,10 +52,11 @@ mod tests;
 pub struct BasebandPllHeld(());
 
 /// Hold the BBPLL on: its ties, its clock's gate, and its power in the active state, to
-/// which a wake returns. An earlier stage left it running, and the console's clock comes
-/// from it too, so it is opened and never taken down.
+/// which a wake returns. An earlier stage left it running, and the flash's and the console's
+/// clocks come from it too, so it is opened and never taken down.
 ///
-/// SOURCE: ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE.
+/// SOURCE: ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE; HW_S31_BBPLL_HELD_20261225 (what a chip reads
+/// without it).
 pub fn hold_baseband_pll<P, Q, R>(
     power: &mut BootPower<P>,
     gates: &mut PllGates<Q>,

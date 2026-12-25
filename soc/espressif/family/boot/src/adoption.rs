@@ -33,8 +33,8 @@ impl UnsupportedCpuClock {
     }
 }
 
-/// The owner of the CPU clock's words: adoption reads it and hands it on to
-/// the port's output, where it rests as the words' one writer.
+/// The reader of the CPU clock's words, which ends with the adoption: no program moves
+/// the clock it runs from.
 pub trait CpuClock {
     /// Read the CPU clock once; no clock register is written.
     fn sample(&self) -> CpuRate;
@@ -74,14 +74,12 @@ pub trait Port: Sized {
     fn install_core_control(core: Self::CoreControl) -> Self::Cores;
     fn publish_debug_status(debug: Self::Debug);
     /// Publish the interrupt observers/configuration and assemble the remaining
-    /// owners after watchdog arming, the CPU clock's owner among them, at
-    /// rest. No cold-start register owner is returned.
+    /// owners after watchdog arming. No cold-start register owner is returned.
     fn finish(
         resources: Self::Resources,
         cores: Self::Cores,
         watchdogs: Self::ArmedWatchdogs,
         cpu: Hertz,
-        cpu_clock: Self::CpuClock,
     ) -> Self::Output;
 }
 
@@ -137,7 +135,7 @@ pub fn initialize<P: Port>(
     let cpu = adopt_cpu_clock(&cpu_clock).map_err(Unadopted::CpuClock)?;
     P::install_console(console);
     P::publish_debug_status(debug);
-    Ok(P::finish(resources, cores, watchdogs, cpu, cpu_clock))
+    Ok(P::finish(resources, cores, watchdogs, cpu))
 }
 
 #[cfg(test)]

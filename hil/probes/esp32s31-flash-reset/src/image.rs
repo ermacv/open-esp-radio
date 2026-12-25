@@ -1,7 +1,6 @@
 //! The image: a staged boot, the boot hart's thread executor with the
 //! console and the HIL agent, and the owner of the flash controllers'
-//! parts at rest and of the clock tree's keeper, which the adoption hands
-//! the runtime. Each request runs on the boot hart.
+//! parts at rest, which the adoption hands the runtime. Each request runs on the boot hart.
 
 use core::{convert::Infallible, pin::pin};
 use oer_hil_services_flash_reset::{
@@ -14,26 +13,23 @@ use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_portable_memory_placement::Place;
 use oer_portable_records_diagnostics::name;
 use oer_soc_espressif_esp32s31_composition::{
-    Esp32s31,
     platform::Entropy,
-    start::{self, Chip, Last, StartFault},
+    start::{self, Alarm0, Chip, Last, StartFault, Time, Wake0},
 };
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_esp32s31_drivers_flash::WINDOW;
-use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::EntryIndex;
-use oer_soc_espressif_family_platform_executor::Root;
+use oer_soc_espressif_family_platform_executor::{Root, Waits};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; }
-    wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
+    wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
-    alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Esp32s31, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
+    alarm: AppAlarm = Alarm0<SystimerAlarm0> => Alarm0::enter, line 42, context app, hart 0, Hardware;
 }
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
@@ -56,14 +52,15 @@ fn main(chip: Chip) -> ! {
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
-    let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
+    let (chip, irq, hart) = chip.adopt(InterruptTable)?;
     let Interrupts {
         alarm,
         console_usb,
         wake,
     } = irq;
-    let timer = chip.system_timer;
-    let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
+    let time = Time::start(chip.system_timer)?;
+    let waits = Waits::new();
+    let own = hart.waits(&waits, time.clock, alarm, time.alarm0);
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // The pads stay held by this frame, which lives as long as the program.
     let (console, _pads) = CONSOLE.open(&hart.on_hart(), hart.router(), console_usb)?;
@@ -75,7 +72,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         writer: WRITER.take(writer),
         owner: Owner {
             flash: Controllers::AtRest(chip.flash),
-            clocks: chip.clocks,
             cache: chip.cache,
             record: crate::shut::kept().ok_or(name!("record"; 32))?,
         },
@@ -83,7 +79,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let host = pin!(serve(&mut host));
     let lines = chip.software_interrupts;
     hart.run(
-        &time,
+        own,
         chip.watchdogs.rtc,
         lines.line0,
         wake,
@@ -111,11 +107,9 @@ struct Observing;
 
 impl service::Observer for Observing {}
 
-/// The flash controllers and the clock tree's keeper, lent to each
-/// request in turn.
+/// The flash controllers, lent to each request in turn.
 struct Owner {
     flash: Controllers,
-    clocks: BootClocks,
     cache: L1Cache,
     /// What the shut reads write as they go.
     record: crate::shut::Kept,
@@ -135,7 +129,7 @@ enum Controllers {
 impl service::Commander for Owner {
     async fn read_words(&mut self, _: service::ReadWords) -> WordsRead {
         match &self.flash {
-            Controllers::AtRest(flash) => WordsRead::Read(crate::words::read(flash, &self.clocks)),
+            Controllers::AtRest(flash) => WordsRead::Read(crate::words::read(flash)),
             Controllers::Blocks(_) | Controllers::Driven => WordsRead::Driven,
         }
     }
@@ -154,14 +148,14 @@ impl service::Commander for Owner {
     }
 
     async fn pulse(&mut self, _: service::Pulse) -> Pulsed {
-        let Controllers::AtRest(flash) = &self.flash else {
+        let Controllers::AtRest(flash) = &mut self.flash else {
             return Pulsed::Driven;
         };
-        let before = crate::words::read(flash, &self.clocks);
+        let before = crate::words::read(flash);
         if before.resets.axi.held_out || before.resets.apb.held_out {
             return Pulsed::HeldOut(before.resets);
         }
-        let (words, cycles) = crate::words::pulse(flash, &mut self.clocks);
+        let (words, cycles) = crate::words::pulse(flash);
         Pulsed::Done {
             words,
             cycles: cycles.count(),
@@ -175,7 +169,7 @@ impl service::Commander for Owner {
         else {
             return Taken::Driven;
         };
-        match crate::words::take(parts, &mut self.clocks, &mut self.cache) {
+        match crate::words::take(parts, &mut self.cache) {
             Some((first, second, cycles)) => Taken::Done {
                 first,
                 second,

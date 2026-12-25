@@ -418,10 +418,9 @@ fn short_timer(cx: &mut Cx<'_>) -> Result<(), Failure> {
 fn enables_at_the_end(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let words: WordsRead = cx.call(Words, ANSWER)?;
     cx.measure("enables", serde_json::to_value(words).unwrap_or_default());
-    // Comparator 0's enable is the executor's, which disables it while no
-    // alarm is due: only comparators 1 and 2 are the probe's.
+    // The timer's start writes them all, once.
     check(
-        words.work[1] && words.work[2] && words.interrupt[1] && !words.interrupt[2],
+        words.work == [true; 3] && words.interrupt == [true; 3],
         format!("the enables at the end: {words:?}"),
     )
 }

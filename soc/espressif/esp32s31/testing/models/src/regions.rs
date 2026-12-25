@@ -70,6 +70,7 @@ regions! {
     pvt,
     spi0,
     spi1,
+    systimer,
     timg0,
     timg1,
     trng,

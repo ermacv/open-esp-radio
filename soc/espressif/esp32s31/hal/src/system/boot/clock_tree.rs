@@ -9,7 +9,7 @@ use oer_soc_espressif_esp32s31_ip_pmu_block::BootPower;
 use oer_soc_espressif_esp32s31_pac::instances;
 
 /// The clock tree's boot devices, which the bootstrap lends to the CPU
-/// clock's, the PSRAM's and the flash's drivers one by one.
+/// clock's and the PSRAM's drivers one by one.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct BootClockTree<
     P: Placement = At<instances::HpSysClkrst>,
@@ -17,8 +17,7 @@ pub struct BootClockTree<
     R: Placement = At<instances::HpAliveSys>,
     S: Placement = At<instances::Pmu>,
 > {
-    /// The keeper's boot clock words, the flash controllers' reset among
-    /// them.
+    /// The keeper's words: the harts' clock and the PLLs' calibration.
     pub clocks: BootClocks<P>,
     /// The CPU PLL's divider pair.
     pub divider: CpllDivider<Q>,

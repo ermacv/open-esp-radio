@@ -1,7 +1,11 @@
 //! The boot's clock: the system timer's counter, read before the image has its time.
 
+use core::num::NonZeroU64;
+
 use oer_portable_time_contracts_clock::Clock;
-use oer_soc_espressif_family_drivers_system_timer::{CounterLatch, LatchStuck, check, read};
+use oer_soc_espressif_family_drivers_system_timer::{
+    CounterLatch, LatchStuck, check, count, micros,
+};
 
 use crate::wait::{Boot, BootInstant};
 
@@ -15,11 +19,6 @@ impl<L: CounterLatch, const TICKS_PER_MICROSECOND: u64> BootClock<L, TICKS_PER_M
     /// # Errors
     /// [`LatchStuck`] when all settle polls see an invalid latch.
     pub fn start_initial_latch_check(latch: L) -> Result<Self, LatchStuck> {
-        const {
-            if TICKS_PER_MICROSECOND == 0 {
-                panic!("a timer has nonzero tick frequency");
-            }
-        }
         check(&latch)?;
         Ok(Self(latch))
     }
@@ -34,14 +33,13 @@ impl<L: CounterLatch, const TICKS_PER_MICROSECOND: u64> Clock<Boot>
     for BootClock<L, TICKS_PER_MICROSECOND>
 {
     fn now(&self) -> BootInstant {
-        let divisor = const {
-            match core::num::NonZeroU64::new(TICKS_PER_MICROSECOND) {
-                Some(divisor) => divisor,
+        let rate = const {
+            match NonZeroU64::new(TICKS_PER_MICROSECOND) {
+                Some(rate) => rate,
                 None => panic!("a timer has nonzero tick frequency"),
             }
         };
-        let ticks = read(&self.0).unwrap_or_else(|unverified| unverified.floor);
-        BootInstant::from_micros(ticks / divisor)
+        BootInstant::from_micros(micros(count(&self.0), rate))
     }
 }
 

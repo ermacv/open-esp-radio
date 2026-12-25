@@ -6,32 +6,26 @@ use oer_portable_records_contracts_observer::{Channel, Domain, Event, Kind};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum Phase {
-    Registration = 0,
-    Arm = 1,
-    Armed = 2,
-    Stop = 3,
-    Interrupt = 4,
-    Dispatch = 5,
-    Dispatched = 6,
-    Invalid = 7,
+    Arm = 0,
+    Armed = 1,
+    Stop = 2,
+    Dispatch = 3,
+    Dispatched = 4,
 }
 impl Phase {
     fn decode(value: u8) -> Option<Self> {
         Some(match value {
-            0 => Self::Registration,
-            1 => Self::Arm,
-            2 => Self::Armed,
-            3 => Self::Stop,
-            4 => Self::Interrupt,
-            5 => Self::Dispatch,
-            6 => Self::Dispatched,
-            7 => Self::Invalid,
+            0 => Self::Arm,
+            1 => Self::Armed,
+            2 => Self::Stop,
+            3 => Self::Dispatch,
+            4 => Self::Dispatched,
             _ => return None,
         })
     }
 }
 
-/// The kind of `executor`'s `phase`: the platform's 64 to 95. A wider pair, which none
+/// The kind of `executor`'s `phase`: the platform's 64 to 79. A wider pair, which none
 /// of the crate's callers makes, wraps.
 const fn kind(executor: u8, phase: u8) -> Kind {
     Kind::new(
@@ -44,17 +38,16 @@ const fn kind(executor: u8, phase: u8) -> Kind {
 }
 
 /// The event kind carries the bounded executor and phase; both payload words
-/// remain available for timestamps. Platform kinds 64..95 are reserved here.
+/// remain available for timestamps. Platform kinds 64..79 are reserved here.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Timer<const EXECUTOR: u8, const PHASE: u8> {
     pub at_micros: u32,
-    /// Registration/Arm: deadline; Interrupt: acknowledgement time;
-    /// Dispatch: whether an alarm fired; other phases: zero.
+    /// Arm: the deadline; Dispatch: whether the alarm came; other phases: zero.
     pub value: u32,
 }
 impl<const E: u8, const P: u8> Event for Timer<E, P> {
     const KIND: Kind = const {
-        if E >= 4 || P >= 8 {
+        if E >= 2 || P >= 5 {
             panic!("timer event context is bounded");
         }
         kind(E, P)
@@ -87,8 +80,8 @@ pub struct Observation {
 impl Observation {
     pub fn of<E: Event>(event: &E) -> Option<Self> {
         // Compare complete kinds: another domain's equal local code is not ours.
-        (0..4).find_map(|executor| {
-            (0..8).find_map(|phase| {
+        (0..2).find_map(|executor| {
+            (0..5).find_map(|phase| {
                 if E::KIND != kind(executor, phase) {
                     return None;
                 }
@@ -114,12 +107,6 @@ pub(crate) fn emit<O: oer_portable_records_contracts_observer::Observer>(
     at: u64,
     value: u64,
 ) {
-    let phase =
-        if matches!(phase, Phase::Registration | Phase::Arm) && at.abs_diff(value) >= 1 << 31 {
-            Phase::Invalid
-        } else {
-            phase
-        };
     fn deliver<O: oer_portable_records_contracts_observer::Observer, const E: u8>(
         observer: &O,
         phase: Phase,
@@ -135,14 +122,11 @@ pub(crate) fn emit<O: oer_portable_records_contracts_observer::Observer>(
             };
         }
         match phase {
-            Phase::Registration => emit!(0),
-            Phase::Arm => emit!(1),
-            Phase::Armed => emit!(2),
-            Phase::Stop => emit!(3),
-            Phase::Interrupt => emit!(4),
-            Phase::Dispatch => emit!(5),
-            Phase::Dispatched => emit!(6),
-            Phase::Invalid => emit!(7),
+            Phase::Arm => emit!(0),
+            Phase::Armed => emit!(1),
+            Phase::Stop => emit!(2),
+            Phase::Dispatch => emit!(3),
+            Phase::Dispatched => emit!(4),
         }
     }
     use crate::SoftwareInterrupt;
@@ -150,8 +134,6 @@ pub(crate) fn emit<O: oer_portable_records_contracts_observer::Observer>(
     match executor {
         SoftwareInterrupt::Zero => deliver::<O, 0>(observer, phase, at, value),
         SoftwareInterrupt::One => deliver::<O, 1>(observer, phase, at, value),
-        SoftwareInterrupt::Two => deliver::<O, 2>(observer, phase, at, value),
-        SoftwareInterrupt::Three => deliver::<O, 3>(observer, phase, at, value),
     }
 }
 
@@ -160,16 +142,16 @@ mod tests {
     use super::*;
     #[test]
     fn event_kinds_retain_executor_phase_and_both_timestamp_words() {
-        let event = Timer::<2, 4> {
+        let event = Timer::<1, 3> {
             at_micros: u32::MAX,
             value: 17,
         };
-        assert_eq!(Timer::<2, 4>::decode(event.encode()), Some(event));
+        assert_eq!(Timer::<1, 3>::decode(event.encode()), Some(event));
         assert_eq!(
             Observation::of(&event),
             Some(Observation {
-                executor: 2,
-                phase: Phase::Interrupt,
+                executor: 1,
+                phase: Phase::Dispatch,
                 at_micros: u32::MAX,
                 value: 17
             })

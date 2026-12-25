@@ -119,7 +119,10 @@ fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
 #[test]
 fn a_pair_stands_in_a_whole_run_where_its_expectation_needs_no_case() {
     for pair in Paired::ALL {
-        let of_case = matches!(pair, Paired::AmpduDelimiters | Paired::HeAmpduLength);
+        let of_case = matches!(
+            pair,
+            Paired::AmpduDelimiters | Paired::HeAmpduLength | Paired::SystimerTarget
+        );
         assert_eq!(pair.standing().is_none(), of_case, "{}", pair.name());
     }
 }

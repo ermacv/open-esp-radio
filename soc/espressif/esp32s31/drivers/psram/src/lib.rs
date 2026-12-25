@@ -60,7 +60,7 @@ use oer_portable_values_bounded::{Index, Length, bits::U32};
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_ip_cache_block::{Lines, LinesRefused};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, PsramControllerClock};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{Fault, Master, Request};
 use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::MemoryPllDivider;
@@ -277,9 +277,10 @@ pub struct PsramDevices<
     N: Placement,
     Q: Placement,
 {
-    /// The controller's bus and function clocks, its reset and the memory
-    /// PLL's references.
+    /// The memory PLL's references and its calibration.
     pub clocks: &'a mut BootClocks<A>,
+    /// The controller's bus and function clocks and its reset.
+    pub clock: &'a mut PsramControllerClock<A>,
     /// The PHY's supply and the memory PLL's immediate power ties.
     pub power: &'a mut BootPower<B>,
     /// The memory PLL's 500-MHz clock gate.

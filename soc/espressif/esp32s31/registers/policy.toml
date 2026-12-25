@@ -279,14 +279,47 @@ division = "Timer1"
 [[partitions]]
 name = "SystemTimerPeripherals"
 member = "system_timer"
-description = "The system timer: the comparators the time driver programs and the shared counter latch every context reads."
+description = "The system timer: the words its start writes once, each comparator's own, and the shared counter latch every context reads."
 
 [[partitions.parts]]
-name = "Systimer"
+name = "SystimerGroup"
 instance = "SYSTIMER"
-registers = ["CONF", "UNIT0_LOAD_HI", "UNIT0_LOAD_LO", "UNIT0_LOAD", "TARGET%s_HI", "TARGET%s_LO", "TARGET%s_CONF", "COMP%s_LOAD", "INT_ENA"]
-description = "Exclusive unit-zero programming and comparator owner, with every comparator's enable; the shared counter part only latches and reads. SOURCE: ESP_IDF_4D59230D_S31_SYSTIMER_LL."
+registers = ["CONF", "UNIT0_LOAD_HI", "UNIT0_LOAD_LO", "UNIT0_LOAD", "TARGET%s_CONF", "INT_ENA"]
+description = "The words the three comparators share, their enables and their modes, and unit zero's load: the timer's start writes them once, and nobody after it. SOURCE: ESP_IDF_4D59230D_S31_SYSTIMER_LL."
 sources = ["ESP_IDF_4D59230D_S31_SYSTIMER_LL"]
+
+[[partitions.parts]]
+name = "SystimerTarget0"
+instance = "SYSTIMER"
+elements = [
+    { register = "TARGET%s_HI", first = 0, count = 1 },
+    { register = "TARGET%s_LO", first = 0, count = 1 },
+    { register = "COMP%s_LOAD", first = 0, count = 1 },
+]
+description = "Comparator zero's target and its load, which its one user writes while the comparator stays enabled. SOURCE: HW33_S31_SYSTIMER_LOAD_20261123."
+sources = ["HW33_S31_SYSTIMER_LOAD_20261123"]
+
+[[partitions.parts]]
+name = "SystimerTarget1"
+instance = "SYSTIMER"
+elements = [
+    { register = "TARGET%s_HI", first = 1, count = 1 },
+    { register = "TARGET%s_LO", first = 1, count = 1 },
+    { register = "COMP%s_LOAD", first = 1, count = 1 },
+]
+description = "Comparator one's target and its load, which its one user writes while the comparator stays enabled. SOURCE: HW33_S31_SYSTIMER_LOAD_20261123."
+sources = ["HW33_S31_SYSTIMER_LOAD_20261123"]
+
+[[partitions.parts]]
+name = "SystimerTarget2"
+instance = "SYSTIMER"
+elements = [
+    { register = "TARGET%s_HI", first = 2, count = 1 },
+    { register = "TARGET%s_LO", first = 2, count = 1 },
+    { register = "COMP%s_LOAD", first = 2, count = 1 },
+]
+description = "Comparator two's target and its load, which its one user writes while the comparator stays enabled. SOURCE: HW33_S31_SYSTIMER_LOAD_20261123."
+sources = ["HW33_S31_SYSTIMER_LOAD_20261123"]
 
 [[partitions.parts]]
 name = "SystimerCounter"
@@ -1333,7 +1366,22 @@ description = "The blocks the bootstrap brings the chip up with: the CPU clock, 
 [[partitions.parts]]
 name = "HpSysClkrstBootClock"
 instance = "HP_SYS_CLKRST"
-registers = ["SOC_CLK_SEL", "CPU_FREQ_CTRL0", "MEM_FREQ_CTRL0", "SYS_FREQ_CTRL0", "APB_FREQ_CTRL0", "ROOT_CLK_CTRL0", "ANA_PLL_CTRL0", "FLASH_CTRL0", "PSRAM_CTRL0", "REF_500M_CTRL0", "REF_50M_CTRL0", "REF_25M_CTRL0", "CACHE_CTRL0"]
+registers = ["SOC_CLK_SEL", "CPU_FREQ_CTRL0", "MEM_FREQ_CTRL0", "SYS_FREQ_CTRL0", "APB_FREQ_CTRL0", "ROOT_CLK_CTRL0", "ANA_PLL_CTRL0", "REF_500M_CTRL0", "REF_50M_CTRL0", "REF_25M_CTRL0"]
+
+[[partitions.parts]]
+name = "HpSysClkrstFlashClock"
+instance = "HP_SYS_CLKRST"
+registers = ["FLASH_CTRL0"]
+
+[[partitions.parts]]
+name = "HpSysClkrstPsramClock"
+instance = "HP_SYS_CLKRST"
+registers = ["PSRAM_CTRL0"]
+
+[[partitions.parts]]
+name = "HpSysClkrstCacheClock"
+instance = "HP_SYS_CLKRST"
+registers = ["CACHE_CTRL0"]
 
 [[partitions.parts]]
 name = "LpAonClkrstCpll"

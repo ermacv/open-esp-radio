@@ -4,7 +4,7 @@
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Deadlines;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, FlashClock, Reset};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{FlashClock, FlashControllerClock, Reset};
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{Closed, Drained, InputTiming};
 use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_soc_espressif_family_boot::{
@@ -32,10 +32,10 @@ pub(crate) enum TimedReads {
 pub(crate) struct AtRest<'a, P: Placement, Q: Placement, K: Placement> {
     controller: Drained<'a, P>,
     port: &'a mut FlashCommandPort<Q>,
-    keeper: &'a mut BootClocks<K>,
+    clock: &'a mut FlashControllerClock<K>,
 }
 
-impl<P: Placement, Q: Placement> Flash<P, Q> {
+impl<P: Placement, Q: Placement, K: Placement> Flash<P, Q, K> {
     /// The controllers at rest: the cache's interface closed, then `idle`
     /// awaited until no transfer runs in the cache-side controller, core
     /// 0's instruction fetch suspended.
@@ -44,15 +44,13 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
     ///
     /// The controller did not come to rest within `idle` or `deadline`:
     /// nothing was written and the interface is open again.
-    pub(crate) fn at_rest<'a, K, S, C, D>(
+    pub(crate) fn at_rest<'a, S, C, D>(
         &'a mut self,
         _suspended: &FetchSuspended<'_, S>,
-        keeper: &'a mut BootClocks<K>,
         idle: BootWait,
         deadline: &BootDeadline<'_, C, D>,
     ) -> Result<AtRest<'a, P, Q, K>, WaitFailure>
     where
-        K: Placement,
         S: Placement,
         C: Clock<D> + ?Sized,
         D: Deadlines,
@@ -60,7 +58,7 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
         Ok(AtRest {
             controller: deadline.carry(idle, self.controller.close(), Closed::drained)?,
             port: &mut self.port,
-            keeper,
+            clock: &mut self.clock,
         })
     }
 }
@@ -83,17 +81,16 @@ impl<P: Placement, Q: Placement, K: Placement> AtRest<'_, P, Q, K> {
     /// released; the words read inside the same masked stretch equal those
     /// read after it).
     pub(crate) fn set_up(&mut self) {
-        self.keeper.reset_flash_controller(Reset::Asserted);
-        self.keeper.reset_flash_controller(Reset::Released);
+        self.clock.reset_controller(Reset::Asserted);
+        self.clock.reset_controller(Reset::Released);
         self.controller.set_up(&SET_UP);
         self.port.set_up();
         self.controller.latch_timing();
     }
 
-    /// The flash clock: the keeper's word, which no reset of the
-    /// controllers changes.
+    /// The flash clock, which no reset of the controllers changes.
     pub(crate) fn set_clock(&mut self, clock: FlashClock) {
-        self.keeper.set_flash_clock(clock);
+        self.clock.set(clock);
     }
 
     /// The flash clock and both controllers' clocks at the sweep's rate,

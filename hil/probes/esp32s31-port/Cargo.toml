@@ -10,8 +10,10 @@ description = "The ESP32-S31's Wi-Fi port on the stand: frames each way through 
 build = "build.rs"
 
 [features]
-# The board is an access point; without it, a station.
+# The board is an access point; without it and `both`, a station.
 access-point = []
+# The board is both, a station of one network and the access point of another.
+both = []
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 heapless = "0.9.3"

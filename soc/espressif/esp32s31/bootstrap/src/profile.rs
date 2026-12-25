@@ -246,6 +246,12 @@ const _: () = {
     }
 };
 
+/// The caches with the word of their clocks.
+pub struct Caches {
+    pub device: cache::L1Cache,
+    pub clock: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CacheClock,
+}
+
 /// The PSRAM's owners as the bootstrap holds them until its bring-up: its devices, and
 /// beside them the word of the supply that the chip's maker measured.
 pub struct PsramOwners {

@@ -683,7 +683,7 @@ fn pair_runs(
                 phy.as_ref()
                     .map(|(image, pins, installer)| (image, pins, Some(*installer)))
             }
-            pairs::Start::Mac => {
+            pairs::Start::Mac | pairs::Start::Rom => {
                 if mac.is_none() {
                     mac = Some(linked(&checkout.root, Library::Mac)?);
                 }

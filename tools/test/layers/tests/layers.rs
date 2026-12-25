@@ -8458,16 +8458,6 @@ const CLAIMS: &[(&str, usize, &str)] = &[
         BY_PUMP,
     ),
     (
-        "soc/espressif/family/platform/executor/src/chip.rs",
-        3,
-        BY_COMPARATOR,
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/time_driver.rs",
-        3,
-        BY_COMPARATOR,
-    ),
-    (
         "soc/espressif/family/platform/runtime/src/secondary.rs",
         1,
         BY_HART1,
@@ -8502,11 +8492,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
 /// `…Selection` with a failure among its variants), by file with their
 /// count of failure variants. The list only shrinks.
 const STATUS_FAILURES: &[(&str, usize, &str)] = &[
-    (
-        "soc/espressif/family/platform/executor/src/observation/timer.rs",
-        1,
-        BY_COMPARATOR,
-    ),
     (
         "protocols/ieee80211/core/roles/sta/src/ftm.rs",
         1,
@@ -11146,12 +11131,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "a level task's place holds its future in static storage entered by its line's entry and its owner at disjoint times, and the one vtable's level kind dereferences the place's wake slot",
     ),
     (
-        "soc/espressif/family/platform/executor/src/time_driver.rs",
-        "unsafe_code",
-        1,
-        "the slot access proof replaces its Sync promise",
-    ),
-    (
         "soc/espressif/family/interrupt-table/src/here.rs",
         "unsafe_code",
         1,
@@ -11396,18 +11375,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "the probe's second claim of a line and a source that no code has a right to",
-    ),
-    (
-        "hil/probes/esp32s31-hart-1/src/clock.rs",
-        "clippy::disallowed_methods",
-        1,
-        "the probe's second claim of the counter's latch, which every context may strobe",
-    ),
-    (
-        "hil/probes/esp32s31-hart-1/src/clock.rs",
-        "unsafe_code",
-        1,
-        "the probe's second claim of the counter's latch, which every context may strobe",
     ),
     (
         "hil/probes/esp32s31-hart-1/src/whole.rs",

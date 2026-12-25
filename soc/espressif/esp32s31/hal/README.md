@@ -112,12 +112,10 @@ A ready staged `Runtime` exists only after driver arming and board/context adopt
 The split's `RuntimeCpuClock` holds the clock tree's and the CPLL divider's
 IP devices privately and implements only the family's read/publish adoption
 port over their read atoms, with no CPU-clock programming port. The
-adoption samples it in place and hands it to the port's finish, which
-rests the clock tree's keeper (`BootClocks`) in `Hardware::clocks` for the
-composition to lend (the flash controller's reset); the CPLL divider's
-partition ends there. `Hardware::flash` holds the flash's two
-controllers' partitions (`SPI0`, `SPI1`) at rest, which the runtime does
-not write. PSRAM controller, cache and MMU owners are retired.
+adoption samples it in place, and it ends there: no code of a program reaches
+the words that move the harts' clock or a PLL. `Hardware::flash` holds the flash's two
+controllers' partitions (`SPI0`, `SPI1`) at rest, with the word of their clock and reset,
+which the runtime does not write. PSRAM controller, cache and MMU owners are retired.
 Refused console and core-control installation keep their existing reason names.
 
 The HAL keeps no PSRAM owner: its root hands the bootstrap the PSRAM's
@@ -225,8 +223,9 @@ runner lends that to the brownout's driver, which is lent the master from it
 (`AnalogBusOn::master`).
 The bus names nothing of the boot: each wait of a field's write is a poll of
 the user's wait under the deadline. The clock tree (`boot::BootClockTree`, its IP
-devices, which the bootstrap lends to the CPU clock's, the PSRAM's and the
-flash's drivers) is no user of the bus. The brownout's threshold field is the detector's IP block's
+devices, which the bootstrap lends to the CPU clock's and the PSRAM's
+drivers) is no user of the bus. The clock and reset of the flash's controllers, of the
+PSRAM's and of the caches go with each of them. The brownout's threshold field is the detector's IP block's
 (`THRESHOLD`); its level is the bootstrap profile's const. Order and timeout
 live in `oer-soc-espressif-esp32s31-drivers-brownout`; the chip's waits,
 thresholds and actions live in `oer-soc-espressif-esp32s31-bootstrap`.
@@ -286,7 +285,7 @@ holds:
 |---|---|---|---|---|
 | The USB Serial/JTAG console | the 48 MHz from the BBPLL (`CNNT_SYS.SYS_HP_USB_DEVICE_CTRL`, analog `0x66/05` `I2C_BBPLL_EN_USB`), and the 160 MHz reference's gate being open | the console: in a power turn that closed `REF_160M_CTRL0.REG_REF_160M_CLK_EN` among its writes, the console went down and the gate's opening did not bring it back; which write took it down is not established. A closure of about 1 ms alone, with the radio down, kept it (`HW_S31_REF160M_SHORT_CLOSURE_CONSOLE_20261129`) | back: a reset over RTS (`CHIP_USB_UART_RESET`) brings the console back; a reset of the core alone was not tried | `HW_S31_REF160M_GATE_HOLDS_CONSOLE_20261128` (`registers/evidence/hw-radio-rest.toml`) |
 | PSRAM | the MPLL, for the image's whole life: the bootstrap maps PSRAM over it and never unmaps it, and nothing writes its power fields at run time: `PMU.HP_ACTIVE_HP_CK_POWER` is a part of its own, whose owner (`oer-soc-espressif-esp32s31-ip-pmu-block`'s `ActivePower`) gives the bootstrap's stage the PLLs' power and the radio's stage the front end's alone | stage two's code and stacks, which run from PSRAM | set up again by the bootstrap | ESP-IDF 4d80c1b2 `esp_clk_tree.c` `esp_clk_tree_mpll_acquire`; esp-hal 1f646c5 `soc/esp32s31/clocks.rs:265-321`; the PAC's part `PmuActiveCkPower` |
-| The automatic voltage, on a chip that carries its calibration | the BBPLL, held on purpose by its ties, its 480 MHz gate and its two bits of the active state (`oer-soc-espressif-esp32s31-drivers-automatic-voltage`, `hold_baseband_pll`), for the image's whole life | the loop that drives the regulators of the harts and of the LP system: they would stay at its last codes | started again by the bootstrap, whose first write on the supply gives the regulators back to the PMU's register | ESP_IDF_B30AD8BA_S31_PVT_LOOP, ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE |
+| The flash after its tuning, the console, the radio, and the automatic voltage on a chip that carries its calibration | the BBPLL, held on every chip by its ties, its 480 MHz gate and its two bits of the active state (`BootProfile::hold_shared_pll`), for the image's whole life | the flash's reads and the console; and the loop that drives the regulators of the harts and of the LP system: they would stay at its last codes | started again by the bootstrap, whose first write on the supply gives the regulators back to the PMU's register | ESP_IDF_B30AD8BA_S31_PVT_LOOP, ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE |
 | The radio | the 160 MHz reference's gate (opened at its hold, never closed by it) and the analog-I2C master's clock (opened at its hold, closed at its release); both were open at boot (`0x102` and `0x4`) | the modem PLL source and the PHY's analog I2C | — | `power::platform`; HW_S31_RADIO_POWER_ON_WORDS_20261128 |
 
 The modem's code during sleep (`PMU.HP_SLEEP_ICG_MODEM`) is the one word a

@@ -19,8 +19,11 @@ pub const PAYLOAD: usize = 200;
 pub const ETHERTYPE: [u8; 2] = [0x88, 0xb5];
 /// The most frames one [`Send`] goes with, so that its answer comes within the console's patience.
 pub const MOST_FRAMES: u16 = 200;
-/// The most peers a board has: the clients that the access point has places for.
-pub const PEERS: usize = 4;
+/// The clients that an access point has places for.
+pub const CLIENTS: usize = 4;
+/// The most peers a board has: a radio that is both has its own access point besides, which is its
+/// peer zero.
+pub const PEERS: usize = CLIENTS + 1;
 
 /// The payload of frame `number`.
 #[must_use]
@@ -64,8 +67,10 @@ pub struct BringUp {}
 pub enum BroughtUp {
     /// The radio runs.
     Up {
-        /// The board's address in its role.
-        address: [u8; 6],
+        /// The address of its station, which is up where the build has one.
+        station: [u8; 6],
+        /// The address of its access point, likewise.
+        access_point: [u8; 6],
         /// The octets of the port, in the place where it stays.
         port_octets: u32,
         /// The octets of the engine's room.
@@ -86,10 +91,11 @@ pub enum BroughtUp {
     Refused(Refusal),
 }
 
-/// Link `peer`: a station's access point, or an access point's client `at`.
+/// Link `peer`: a station's access point, or an access point's client `at`. A radio that is both
+/// has its access point as peer zero, and its client `n` as peer `n + 1`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Join {
-    /// The peer's number: zero of a station.
+    /// The peer's number.
     pub at: u8,
     /// The other board.
     pub peer: [u8; 6],

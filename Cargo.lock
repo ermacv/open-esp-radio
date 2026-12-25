@@ -3450,6 +3450,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-psram",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-platform-layout",
@@ -4159,6 +4160,7 @@ dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-render",
  "oer-portable-machine-mmio",
+ "oer-portable-memory-placement",
  "oer-portable-values-bounded",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-interrupt-table",
@@ -4179,6 +4181,7 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
  "oer-portable-time-values",
+ "oer-portable-values-counter",
 ]
 
 [[package]]
@@ -4250,7 +4253,6 @@ dependencies = [
  "oer-tools-test-ui-cases",
  "portable-atomic",
  "static_assertions",
- "static_cell",
  "tempfile",
 ]
 
@@ -4500,6 +4502,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-drivers-system-timer",
  "oer-soc-espressif-family-radio-ieee80211-transmit-book",
 ]
 

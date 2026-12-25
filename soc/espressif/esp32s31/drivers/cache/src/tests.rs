@@ -9,7 +9,7 @@ use oer_soc_espressif_esp32s31_ip_cache_model::{
     self as model, Caches as Model, Completion, Core, Fetch, Flag,
 };
 use oer_soc_espressif_esp32s31_pac::{
-    cache::CacheBoot, hp_sys_clkrst::HpSysClkrstBootClock, instances,
+    cache::CacheBoot, hp_sys_clkrst::HpSysClkrstCacheClock, instances,
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::wait::BootBudget;
@@ -74,11 +74,11 @@ const fn flags(core: Core) -> [(Flag, BootWait); 6] {
 }
 
 /// The keeper of the caches' clocks over `block`.
-fn keeper<A: Answers>(
+fn clocks_of<A: Answers>(
     log: &JournalLog<A>,
     block: JournalBlock,
-) -> HpSysClkrstBootClock<Hooked<'_, JournalLog<A>>> {
-    HpSysClkrstBootClock::new(Block::hooked(log, block).expect("the journal holds the block"))
+) -> HpSysClkrstCacheClock<Hooked<'_, JournalLog<A>>> {
+    HpSysClkrstCacheClock::new(Block::hooked(log, block).expect("the journal holds the block"))
 }
 
 /// The clocks held open first, then each arbitration in its own field alone,
@@ -122,14 +122,14 @@ fn a_take_opens_the_clocks_then_writes_the_two_arbitrations() {
             |log| {
                 over(log, left, &|log, caches, clocks| {
                     let words = CacheBoot::new(Block::hooked(log, caches).expect("held"));
-                    let mut keeper = BootClocks::new(keeper(log, clocks));
-                    let start = take(&mut L1Cache::new(words), &mut keeper);
+                    let mut clock_word = CacheClock::new(clocks_of(log, clocks));
+                    let start = take(&mut L1Cache::new(words), &mut clock_word);
                     assert_eq!(start, CachesStart::Kept);
                 });
             },
             |log| {
                 over(log, left, &|log, caches, clocks| {
-                    keeper(log, clocks).modify_cache_ctrl0(|w| {
+                    clocks_of(log, clocks).modify_cache_ctrl0(|w| {
                         w.set_reg_cpu_acache_cpu_clk_force_on()
                             .set_reg_rom_acache_mem_clk_force_on()
                             .set_reg_cpu_cache_cpu_clk_force_on()
@@ -164,17 +164,20 @@ fn an_autoload_found_on_is_turned_off_and_stays_off_through_a_suspension() {
     });
     let mut cache = L1Cache::new(part(&log, block));
     let mut memory = std::vec![0; instances::hp_sys_clkrst::SIZE / 4];
-    let mut keeper = BootClocks::new(HpSysClkrstBootClock::host(&mut memory).expect("held"));
+    let mut clock_word = CacheClock::new(HpSysClkrstCacheClock::host(&mut memory).expect("held"));
     let clock = log.read_time();
     let deadline =
         BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
-    assert_eq!(take(&mut cache, &mut keeper), CachesStart::AutoloadStopped);
-    assert_eq!(take(&mut cache, &mut keeper), CachesStart::Kept);
+    assert_eq!(
+        take(&mut cache, &mut clock_word),
+        CachesStart::AutoloadStopped
+    );
+    assert_eq!(take(&mut cache, &mut clock_word), CachesStart::Kept);
     drop(
         suspend(cache.instruction_cache::<CORE_0>(), &SUSPEND, &deadline)
             .expect("every flag comes"),
     );
-    assert_eq!(take(&mut cache, &mut keeper), CachesStart::Kept);
+    assert_eq!(take(&mut cache, &mut clock_word), CachesStart::Kept);
 }
 
 #[test]

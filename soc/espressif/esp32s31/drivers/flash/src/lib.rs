@@ -6,8 +6,8 @@
 //! it.
 //!
 //! - **The take** ([`Flash::compare`], [`Difference::set_up`]): one reset reaches both controllers, a
-//!   word of the clock tree's keeper, so one owner holds both and is lent
-//!   the keeper. Each block answers whether its words read as its set-up
+//!   word of the clocks' block, which holds the flash clock too, so one owner
+//!   holds the three. Each block answers whether its words read as its set-up
 //!   writes them; equal in both and the clock the start's, the driver
 //!   writes nothing. The set-up holds no input timing: one an earlier
 //!   stage left is a difference, the sweep follows the take, and nothing
@@ -49,7 +49,10 @@ use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::{Deadlines, Duration};
 use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_ip_cache_block::{CORE_0, Suspended};
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, ClockGate, FlashClock};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block as clkrst;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
+    ClockGate, FlashClock, FlashControllerClock,
+};
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{
     self as spi0, FlashController, FlashMmuPage, SetUp,
 };
@@ -166,17 +169,30 @@ const FLASH_TUNING: FlashClock = FlashClock {
 };
 
 /// The flash's two controllers, one owner: the cache-side controller with
-/// the flash MMU, and the command port.
+/// the flash MMU, the command port, and the word of their clock and reset.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct Flash<P: Placement = spi0::Placed, Q: Placement = spi1::Placed> {
+pub struct Flash<
+    P: Placement = spi0::Placed,
+    Q: Placement = spi1::Placed,
+    K: Placement = clkrst::Placed,
+> {
     controller: FlashController<P>,
     port: FlashCommandPort<Q>,
+    clock: FlashControllerClock<K>,
 }
 
-impl<P: Placement, Q: Placement> Flash<P, Q> {
-    /// The owner of both controllers, untouched.
-    pub const fn new(controller: FlashController<P>, port: FlashCommandPort<Q>) -> Self {
-        Self { controller, port }
+impl<P: Placement, Q: Placement, K: Placement> Flash<P, Q, K> {
+    /// The owner of both controllers and their clock, untouched.
+    pub const fn new(
+        controller: FlashController<P>,
+        port: FlashCommandPort<Q>,
+        clock: FlashControllerClock<K>,
+    ) -> Self {
+        Self {
+            controller,
+            port,
+            clock,
+        }
     }
 }
 
@@ -210,13 +226,12 @@ pub enum Found<'a, P: Placement, Q: Placement, K: Placement> {
 /// set-up, with what writes it.
 #[must_use = "a difference is set up"]
 pub struct Difference<'a, P: Placement, Q: Placement, K: Placement> {
-    flash: &'a mut Flash<P, Q>,
-    keeper: &'a mut BootClocks<K>,
+    flash: &'a mut Flash<P, Q, K>,
     /// What was found, one of the two at least different.
     start: FlashStart,
 }
 
-impl<P: Placement, Q: Placement> Flash<P, Q> {
+impl<P: Placement, Q: Placement, K: Placement> Flash<P, Q, K> {
     /// Compare the controllers as an earlier stage left them running, the
     /// cache fetching this image's code through them, with their set-up,
     /// and the flash clock with the start's. It writes nothing.
@@ -224,16 +239,13 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
     /// On every start today the clock reads otherwise, for the vendor's
     /// loader leaves the CPLL divided by four; the difference ends when the
     /// ROM loads the bootstrap itself.
-    pub fn compare<'a, K: Placement>(
-        &'a mut self,
-        keeper: &'a mut BootClocks<K>,
-    ) -> Found<'a, P, Q, K> {
+    pub fn compare(&mut self) -> Found<'_, P, Q, K> {
         let start = FlashStart {
             controllers: match (self.controller.compare(&SET_UP), self.port.compare()) {
                 (spi0::Words::Equal, spi1::Words::Equal) => Words::Equal,
                 _ => Words::Differs,
             },
-            clock: if keeper.flash_clock() == FLASH_START {
+            clock: if self.clock.read() == FLASH_START {
                 Words::Equal
             } else {
                 Words::Differs
@@ -241,11 +253,7 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
         };
         match (start.controllers, start.clock) {
             (Words::Equal, Words::Equal) => Found::AsWanted(start),
-            _ => Found::Differs(Difference {
-                flash: self,
-                keeper,
-                start,
-            }),
+            _ => Found::Differs(Difference { flash: self, start }),
         }
     }
 }
@@ -274,12 +282,8 @@ impl<P: Placement, Q: Placement, K: Placement> Difference<'_, P, Q, K> {
         C: Clock<D> + ?Sized,
         D: Deadlines,
     {
-        let Self {
-            flash,
-            keeper,
-            start,
-        } = self;
-        let mut rest = flash.at_rest(suspended, keeper, idle, deadline)?;
+        let Self { flash, start } = self;
+        let mut rest = flash.at_rest(suspended, idle, deadline)?;
         if start.controllers == Words::Differs {
             rest.set_up();
         }

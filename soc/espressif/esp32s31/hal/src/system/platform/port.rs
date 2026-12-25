@@ -1,24 +1,19 @@
 //! The family platform contracts on this chip (`oer-soc-espressif-family-contracts-platform`),
 //! implemented by [`Port`]: the early console writer, the fatal path
 //! ([`crate::system::cores`]: the mask and its proof, the stop of the other hart and
-//! the software reset), the source identities
-//! of the software interrupt lines and the system timer's comparators from
-//! the PAC's interrupt parts, the owned executor blocks, and pending/debug
-//! reads selected by a checked hart identity.
+//! the software reset), each hart's own software interrupt line with its source and
+//! its one right, the system timer's counter, and the debug read selected by a
+//! checked hart identity.
 
-use crate::system::root::rights::DebugStatus;
+use crate::system::root::rights::{ClockCounter, Cpu0Line, Cpu1Line, DebugStatus};
 use oer_portable_machine_mmio::{InterruptSource, SourceNumber};
 use oer_portable_memory_placement::{OnceValue, Right};
 use oer_soc_espressif_esp32s31_pac::{bus_monitor::DebugModeStatus, ownership::DebugPeripherals};
 use oer_soc_espressif_family_contracts_platform as port;
 
 use crate::peripherals::{
-    software_interrupt::{
-        FromCpu0, FromCpu0Irq, FromCpu1, FromCpu1Irq, FromCpu2, FromCpu2Irq, FromCpu3, FromCpu3Irq,
-    },
-    system_timer::{
-        self, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2, SystimerComparators, SystimerCounter,
-    },
+    software_interrupt::{FromCpu0, FromCpu0Irq, FromCpu1, FromCpu1Irq},
+    system_timer::{self, SystimerCounter},
 };
 use crate::system::cores;
 use crate::system::platform::Hart;
@@ -134,29 +129,16 @@ impl port::SecondaryStart for Port {
 }
 
 impl port::ExecutorPlatform for Port {
-    /// Sources of `FROM_CPU_INTR0..3`, in line order.
-    const SOFTWARE_SOURCES: [SourceNumber; 4] = [
-        FromCpu0Irq::SOURCE,
-        FromCpu1Irq::SOURCE,
-        FromCpu2Irq::SOURCE,
-        FromCpu3Irq::SOURCE,
-    ];
-
-    /// Sources of `SYSTIMER_TARGET0..2`, in comparator order.
-    const ALARM_SOURCES: [SourceNumber; 3] = [
-        <SystimerAlarm0 as InterruptSource>::SOURCE,
-        <SystimerAlarm1 as InterruptSource>::SOURCE,
-        <SystimerAlarm2 as InterruptSource>::SOURCE,
-    ];
-
     const TICKS_PER_MICROSECOND: u64 = system_timer::TICKS_PER_MICROSECOND;
 
     type Line0 = FromCpu0;
+    const SOURCE0: SourceNumber = FromCpu0Irq::SOURCE;
+    type Line0Right = Right<Cpu0Line>;
     type Line1 = FromCpu1;
-    type Line2 = FromCpu2;
-    type Line3 = FromCpu3;
+    const SOURCE1: SourceNumber = FromCpu1Irq::SOURCE;
+    type Line1Right = Right<Cpu1Line>;
     type Counter = SystimerCounter;
-    type Comparators = SystimerComparators;
+    type CounterRight = Right<ClockCounter>;
 
     /// Whether a debugger is attached to the checked hart: its debug module is
     /// active, so a wait for an interrupt would stall the debugger's
@@ -192,20 +174,10 @@ mod tests {
     #[test]
     fn the_sources_are_the_pac_s_interrupts() {
         assert_eq!(
-            Port::SOFTWARE_SOURCES,
+            [Port::SOURCE0, Port::SOURCE1],
             [
                 Interrupt::CPU_INTR_FROM_CPU_0.source(),
                 Interrupt::CPU_INTR_FROM_CPU_1.source(),
-                Interrupt::CPU_INTR_FROM_CPU_2.source(),
-                Interrupt::CPU_INTR_FROM_CPU_3.source(),
-            ]
-        );
-        assert_eq!(
-            Port::ALARM_SOURCES,
-            [
-                Interrupt::SYSTIMER_TARGET0.source(),
-                Interrupt::SYSTIMER_TARGET1.source(),
-                Interrupt::SYSTIMER_TARGET2.source(),
             ]
         );
     }

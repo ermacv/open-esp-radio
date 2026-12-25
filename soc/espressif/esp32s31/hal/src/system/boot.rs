@@ -34,6 +34,7 @@ pub use soc::Soc;
 /// loan of the PSRAM's bytes.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct PsramParts {
+    pub clock: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramControllerClock,
     pub controller: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramController,
     pub port: oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort,
     pub pads: oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads,
@@ -42,9 +43,10 @@ pub struct PsramParts {
 
 /// The flash's two controllers as the root hands them to the bootstrap,
 /// which the flash's driver owns: the cache-side controller, with the
-/// flash MMU, and the command port.
+/// flash MMU, the command port, and the word of their clock and reset.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct FlashParts {
+    pub clock: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::FlashControllerClock,
     pub controller: oer_soc_espressif_esp32s31_ip_spi_mem_c_block::FlashController,
     pub port: oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort,
 }
