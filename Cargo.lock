@@ -3117,6 +3117,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-protocols-host-link-line"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-crypto-contracts-engine",
+ "oer-portable-values-bounded",
+ "oer-portable-values-wire",
+ "oer-protocols-host-link-wire",
+ "oer-protocols-ieee80211-contracts-security",
+ "oer-protocols-ieee80211-core-security-rsn",
+ "oer-protocols-network-core",
+ "oer-tools-test-ui-cases",
+]
+
+[[package]]
+name = "oer-protocols-host-link-wire"
+version = "0.1.0"
+dependencies = [
+ "cobs",
+ "crc",
+ "oer-portable-values-bounded",
+ "oer-portable-values-wire",
+ "zeroize",
+]
+
+[[package]]
 name = "oer-protocols-ieee802-wire"
 version = "0.1.0"
 dependencies = [

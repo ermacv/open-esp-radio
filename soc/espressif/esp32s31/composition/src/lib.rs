@@ -20,7 +20,6 @@
 //! It also holds what the chip adds to the runtime's fault records, which needs both the
 //! HAL's types and the runtime's fatal path, so neither of them can hold it:
 //!
-//! - [`diagnostic_text`]: a variant path as a record's text;
 //! - [`exception`]: the exception hook of a program that observes the interrupt
 //!   controller at its end (`start::Controller`), which retains what the interrupt controller showed after the trap
 //!   beside the runtime's trap-time frame, and the next boot's report.
@@ -36,7 +35,6 @@
 //! lends it.
 
 pub mod crypto;
-pub mod diagnostic_text;
 pub mod exception;
 #[cfg(target_arch = "riscv32")]
 pub mod level_alarm;

@@ -34,7 +34,7 @@ pub(crate) enum ProtocolRole {
 
 fn protocol_role(path: &str) -> Option<ProtocolRole> {
     let protocol = path.strip_prefix("protocols/")?;
-    if ["radio", "network", "hil", "bridges"].contains(&protocol.split('/').next()?) {
+    if ["radio", "network", "hil", "host-link", "bridges"].contains(&protocol.split('/').next()?) {
         return None;
     }
     let leaf = protocol.rsplit('/').next()?;
@@ -113,7 +113,8 @@ pub(crate) enum Role {
     HilImage,
     Protocol(ProtocolRole),
     /// `protocols/radio/*` and `protocols/network/*`: vocabulary shared by the
-    /// protocols.
+    /// protocols; `protocols/host-link/*`: what a program and its host say to each
+    /// other.
     SharedVocabulary,
     /// `protocols/bridges/*`: the one place two protocols' codecs meet.
     Bridge,
@@ -230,7 +231,7 @@ fn role_of_path(path: &str) -> Option<Role> {
         ["soc", _, _, "interrupt-table"] | ["oer"] => Role::Application,
         ["protocols", "hil", "protocol"] => Role::HilProtocol,
         ["protocols", "hil", "agent"] => Role::HilAgent,
-        ["protocols", "radio" | "network", ..] => Role::SharedVocabulary,
+        ["protocols", "radio" | "network" | "host-link", ..] => Role::SharedVocabulary,
         ["protocols", "bridges", ..] => Role::Bridge,
         ["protocols", ..] => Role::Protocol(protocol_role(path)?),
         ["portable", _, "model"] => Role::TestSupport,
@@ -595,6 +596,7 @@ fn a_role_follows_from_the_path_alone() {
             Some(Role::SharedVocabulary),
         ),
         ("protocols/network/wire", Some(Role::SharedVocabulary)),
+        ("protocols/host-link/wire", Some(Role::SharedVocabulary)),
         ("protocols/bridges/ieee80211-ethernet", Some(Role::Bridge)),
         ("protocols/hil/protocol", Some(Role::HilProtocol)),
         ("protocols/hil/agent", Some(Role::HilAgent)),
