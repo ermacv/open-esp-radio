@@ -14,7 +14,6 @@ fn observed(value: Aggregation) -> RxEvidence<Aggregation> {
 
 #[test]
 fn each_format_seen_is_told_by_its_own_evidence() {
-    use WifiRxControlPrefixBbFormat as Format;
     // A format's own evidence decides; the other's value changes nothing.
     for (signal, members) in [
         (NOTHING, Members::NotSole),
@@ -22,9 +21,9 @@ fn each_format_seen_is_told_by_its_own_evidence() {
         (aggregate(), Members::NotSole),
         (aggregate(), Members::Sole),
     ] {
-        for legacy in [Format::BB_FORMAT_DSSS_CCK, Format::BB_FORMAT_OFDM] {
+        for legacy in [BbFormat::DsssCck, BbFormat::Ofdm] {
             assert_eq!(
-                carried(legacy, signal, members),
+                carried(Some(legacy), signal, members),
                 observed(Aggregation::Single)
             );
         }
@@ -33,33 +32,40 @@ fn each_format_seen_is_told_by_its_own_evidence() {
         } else {
             Aggregation::Single
         };
-        assert_eq!(carried(Format::BB_FORMAT_HT, signal, members), observed(ht));
+        assert_eq!(carried(Some(BbFormat::Ht), signal, members), observed(ht));
         let he = match members {
             Members::Sole => Aggregation::SMpdu,
             Members::NotSole => Aggregation::Ampdu,
         };
-        assert_eq!(
-            carried(Format::BB_FORMAT_HE_SU, signal, members),
-            observed(he)
-        );
+        assert_eq!(carried(Some(BbFormat::HeSu), signal, members), observed(he));
     }
 }
 
 #[test]
 fn a_format_no_run_showed_gives_no_evidence() {
-    use WifiRxControlPrefixBbFormat as Format;
     let seen = [
-        Format::BB_FORMAT_DSSS_CCK,
-        Format::BB_FORMAT_OFDM,
-        Format::BB_FORMAT_HT,
-        Format::BB_FORMAT_HE_SU,
+        BbFormat::DsssCck,
+        BbFormat::Ofdm,
+        BbFormat::Ht,
+        BbFormat::HeSu,
     ];
-    for format in (0..=u8::MAX).filter(|format| !seen.contains(format)) {
+    // Every code of the field, those that name no format among them.
+    let mut untold = 0;
+    for header in headers() {
+        let format = WifiRxControlPrefix::new(&header)
+            .bb_format()
+            .bb_format_variant();
+        if format.is_some_and(|format| seen.contains(&format)) {
+            continue;
+        }
+        untold += 1;
+        assert_eq!(aggregation(&header), RxEvidence::Unavailable);
         assert_eq!(
             carried(format, aggregate(), Members::Sole),
             RxEvidence::Unavailable
         );
     }
+    assert_eq!(untold, 12 * 16);
 }
 
 /// Every header whose octets are zero but one, with that octet's value.
@@ -75,17 +81,19 @@ fn headers() -> impl Iterator<Item = [u8; WifiRxControlPrefix::SIZE]> {
 
 #[test]
 fn a_header_of_he_tells_its_sole_member_by_the_macs_word() {
-    use WifiRxControlPrefixBbFormat as Format;
     let he = headers()
         .find(|header| {
-            WifiRxControlPrefix::new(header).bb_format().bb_format() == Format::BB_FORMAT_HE_SU
+            WifiRxControlPrefix::new(header)
+                .bb_format()
+                .bb_format_variant()
+                == Some(BbFormat::HeSu)
         })
         .unwrap();
     let mut told = [0_usize; 2];
     for other in headers() {
         let header: [u8; WifiRxControlPrefix::SIZE] = core::array::from_fn(|at| he[at] | other[at]);
         let prefix = WifiRxControlPrefix::new(&header);
-        if prefix.bb_format().bb_format() != Format::BB_FORMAT_HE_SU {
+        if prefix.bb_format().bb_format_variant() != Some(BbFormat::HeSu) {
             continue;
         }
         let sole = prefix.single_mpdu().single_mpdu();
@@ -102,19 +110,21 @@ fn a_header_of_he_tells_its_sole_member_by_the_macs_word() {
 
 #[test]
 fn a_header_of_ht_tells_an_aggregate_by_its_ht_sig() {
-    use WifiRxControlPrefixBbFormat as Format;
     // IEEE Std 802.11-2020, 19.3.9.4.3: bit 3 of HT-SIG2, after HT-SIG1's 24.
     const AGGREGATION: u32 = 1 << 27;
     let ht = headers()
         .find(|header| {
-            WifiRxControlPrefix::new(header).bb_format().bb_format() == Format::BB_FORMAT_HT
+            WifiRxControlPrefix::new(header)
+                .bb_format()
+                .bb_format_variant()
+                == Some(BbFormat::Ht)
         })
         .unwrap();
     let mut told = [0_usize; 2];
     for other in headers() {
         let header: [u8; WifiRxControlPrefix::SIZE] = core::array::from_fn(|at| ht[at] | other[at]);
         let prefix = WifiRxControlPrefix::new(&header);
-        if prefix.bb_format().bb_format() != Format::BB_FORMAT_HT {
+        if prefix.bb_format().bb_format_variant() != Some(BbFormat::Ht) {
             continue;
         }
         let aggregate = prefix.he_siga1().value() & AGGREGATION != 0;

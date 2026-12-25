@@ -31,6 +31,7 @@ use crate::{
 };
 
 mod byte_array;
+mod codes;
 mod review;
 mod review_defaults;
 use review::LayoutReviewDefaults;
@@ -1368,8 +1369,8 @@ pub fn render(layouts: &[MemoryLayout], reach: Reach<'_>) -> Result<String> {
             continue;
         }
         match layout.kind {
-            LayoutKind::Words => render_words(&mut output, layout, reach),
-            LayoutKind::Bytes => render_bytes(&mut output, layout),
+            LayoutKind::Words => render_words(&mut output, layout, reach)?,
+            LayoutKind::Bytes => render_bytes(&mut output, layout)?,
             LayoutKind::Array => render_array(&mut output, layout, reach),
             LayoutKind::ByteArray => {
                 let element = layout
@@ -1383,6 +1384,7 @@ pub fn render(layouts: &[MemoryLayout], reach: Reach<'_>) -> Result<String> {
             }
         }
     }
+    codes::render(&mut output, layouts)?;
     output.push_str("}\n");
     Ok(output)
 }
@@ -1572,7 +1574,7 @@ fn placement_list(regions: &[String], memory: Memory) -> String {
         .join(", ")
 }
 
-fn render_words(output: &mut String, layout: &MemoryLayout, reach: Reach<'_>) {
+fn render_words(output: &mut String, layout: &MemoryLayout, reach: Reach<'_>) -> Result<()> {
     let ty = camel(&layout.name);
     let memory = reach.of_layout(layout);
     let Memory {
@@ -1679,8 +1681,9 @@ fn render_words(output: &mut String, layout: &MemoryLayout, reach: Reach<'_>) {
     }
     output.push_str("}\n\n");
     for unit in &layout.units {
-        render_word(output, layout, unit, &ty, reach.of_word(unit));
+        render_word(output, layout, unit, &ty, reach.of_word(unit))?;
     }
+    Ok(())
 }
 
 fn render_word(
@@ -1689,7 +1692,7 @@ fn render_word(
     unit: &LayoutUnit,
     ty: &str,
     memory: Memory,
-) {
+) -> Result<()> {
     let entity = format!("{}.{}", layout.name, unit.name);
     let value = format!("{ty}{}", camel(&unit.name));
     let Memory {
@@ -1750,13 +1753,14 @@ fn render_word(
         );
     }
     for field in &unit.fields {
-        render_field(output, layout, unit, field, "u32", Some(memory));
+        render_field(output, layout, unit, field, "u32", Some(memory))?;
     }
     output.push_str("}\n\n");
     if memory.is_named() {
         render_word_traits(output, &value, memory);
     }
     render_layout_word(output, &value, "u32", memory);
+    Ok(())
 }
 
 /// What a derive gives a word's value, for one that names a memory: a derive
@@ -1787,7 +1791,7 @@ fn render_field(
     field: &LayoutField,
     unit_type: &str,
     written: Option<Memory>,
-) {
+) -> Result<()> {
     let builders = written.is_some();
     let memory = written.unwrap_or(Memory::NONE);
     // The value made of a new image: a word that names a memory has a maker.
@@ -1799,11 +1803,6 @@ fn render_field(
     let entity = format!("{}.{}.{}", layout.name, unit.name, field.name);
     let name = snake(&field.name);
     let constant = &field.name;
-    let field_type = if field.width == 1 {
-        "bool"
-    } else {
-        storage(field.width)
-    };
     let maximum = ones(field.width);
     crate::line(
         output,
@@ -1812,26 +1811,6 @@ fn render_field(
             field.width
         ),
     );
-    for value in &field.values {
-        if let Some(description) = &value.description {
-            push_doc(output, description, "");
-        }
-        if let Some(line) = sources_line(&layout.review, &entity) {
-            crate::line(output, format_args!("/// {line}"));
-        }
-        let image = if field.width == 1 {
-            (value.value != 0).to_string()
-        } else {
-            value.value.to_string()
-        };
-        crate::line(
-            output,
-            format_args!(
-                "/// Named image of `{constant}`.\npub const {constant}_{}: {field_type} = {image};",
-                value.name
-            ),
-        );
-    }
     let unit_bits = unit.bits();
     let bits = if field.width == 1 {
         format!("bit {}", field.low)
@@ -1884,6 +1863,16 @@ fn render_field(
         crate::text(&mut doc, format_args!("\n{line}"));
     }
     push_doc(output, &doc, "    ");
+    if let Some(codes) = codes::of(layout, unit, field)? {
+        codes.render_getter(output, &name);
+        if codes.complete() {
+            if builders {
+                codes.render_builder(output, &name, of);
+            }
+            return Ok(());
+        }
+        push_doc(output, &doc, "    ");
+    }
     if field.width == 1 {
         // The bit is cut and placed by its geometry, in the number of the
         // unit's width.
@@ -1914,7 +1903,7 @@ fn render_field(
                 ),
             );
         }
-        return;
+        return Ok(());
     }
     if field.is_address() {
         if field.encoding == Some(PointerEncoding::BleCompressed) {
@@ -1969,14 +1958,14 @@ fn render_field(
                     );
                 }
             }
-            return;
+            return Ok(());
         }
         crate::line(
             output,
             format_args!("    pub const fn {name}(self) -> u32 {{ self.0 }}\n"),
         );
         if !builders {
-            return;
+            return Ok(());
         }
         let used = memory.used;
         let home = if memory.is_named() {
@@ -1999,7 +1988,7 @@ fn render_field(
                 field.name
             ),
         );
-        return;
+        return Ok(());
     }
     let field_type = storage(field.width);
     let field_type_bits = match field_type {
@@ -2031,7 +2020,7 @@ fn render_field(
         format_args!("    pub const fn {name}(self) -> {field_type} {{ {read} }}\n"),
     );
     if !builders {
-        return;
+        return Ok(());
     }
     let widened = if field_type == unit_type {
         "value".to_owned()
@@ -2082,9 +2071,10 @@ fn render_field(
             ),
         );
     }
+    Ok(())
 }
 
-fn render_bytes(output: &mut String, layout: &MemoryLayout) {
+fn render_bytes(output: &mut String, layout: &MemoryLayout) -> Result<()> {
     let ty = camel(&layout.name);
     push_doc(output, &layout.description, "");
     crate::line(
@@ -2170,7 +2160,7 @@ fn render_bytes(output: &mut String, layout: &MemoryLayout) {
                 field,
                 unit_type,
                 field.is_cpu_written().then_some(Memory::NONE),
-            );
+            )?;
         }
         output.push_str("}\n\n");
         render_layout_word(output, &value, unit_type, Memory::NONE);
@@ -2178,6 +2168,7 @@ fn render_bytes(output: &mut String, layout: &MemoryLayout) {
     if layout.units.iter().any(LayoutUnit::is_cpu_written) {
         render_bytes_mut(output, layout);
     }
+    Ok(())
 }
 
 /// A number the CPU computes, as its parts: one structure of the parts, each

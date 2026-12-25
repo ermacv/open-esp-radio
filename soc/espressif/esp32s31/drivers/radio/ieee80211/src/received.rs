@@ -6,7 +6,7 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{Aggregation, RxEvidence, RxMeta};
 use oer_protocols_ieee80211_wire::{channel::Channel, power::Dbm, signal::HtSig};
 use oer_soc_espressif_esp32s31_hal::layouts::{
-    WifiRxControlPrefix, WifiRxControlPrefixBbFormat, WifiRxControlTail,
+    WifiRxControlPrefix, WifiRxControlTail, wifi_rx_control_prefix::bb_format::BbFormat,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::FRAME_AT;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::FrameBytes;
@@ -123,7 +123,7 @@ pub fn evidence(header: &[u8; HEADER], channel: Channel) -> RxMeta {
 pub const fn aggregation(header: &[u8; WifiRxControlPrefix::SIZE]) -> RxEvidence<Aggregation> {
     let prefix = WifiRxControlPrefix::new(header);
     carried(
-        prefix.bb_format().bb_format(),
+        prefix.bb_format().bb_format_variant(),
         HtSig::from_bytes(prefix.he_siga1().value().to_le_bytes()),
         if prefix.single_mpdu().single_mpdu() {
             Members::Sole
@@ -144,17 +144,23 @@ enum Members {
 /// whether it is an aggregate (IEEE Std 802.11-2020, 19.3.9.4.3); every MPDU of
 /// an HE one is in an A-MPDU, whose sole one the MAC tells by `members`. Of another
 /// format neither means anything.
-const fn carried(format: u8, signal: HtSig, members: Members) -> RxEvidence<Aggregation> {
+const fn carried(
+    format: Option<BbFormat>,
+    signal: HtSig,
+    members: Members,
+) -> RxEvidence<Aggregation> {
     RxEvidence::HardwareObserved(match format {
-        WifiRxControlPrefixBbFormat::BB_FORMAT_DSSS_CCK
-        | WifiRxControlPrefixBbFormat::BB_FORMAT_OFDM => Aggregation::Single,
-        WifiRxControlPrefixBbFormat::BB_FORMAT_HT if signal.aggregation() => Aggregation::Ampdu,
-        WifiRxControlPrefixBbFormat::BB_FORMAT_HT => Aggregation::Single,
-        WifiRxControlPrefixBbFormat::BB_FORMAT_HE_SU => match members {
+        Some(BbFormat::DsssCck | BbFormat::Ofdm) => Aggregation::Single,
+        Some(BbFormat::Ht) if signal.aggregation() => Aggregation::Ampdu,
+        Some(BbFormat::Ht) => Aggregation::Single,
+        Some(BbFormat::HeSu) => match members {
             Members::Sole => Aggregation::SMpdu,
             Members::NotSole => Aggregation::Ampdu,
         },
-        _ => return RxEvidence::Unavailable,
+        Some(
+            BbFormat::Vht | BbFormat::HeMu | BbFormat::HeErSu | BbFormat::HeTb | BbFormat::VhtMu,
+        )
+        | None => return RxEvidence::Unavailable,
     })
 }
 

@@ -939,7 +939,19 @@ fn layout_field_values_and_geometry_follow_the_field() {
     );
     let model = load(&[("node.toml", &text)]).expect("named layout field");
     let rust = render(model.layouts(), &regions()).expect("layout values render");
-    assert!(rust.contains("pub const LENGTH_SHORT: u16 = 3;"));
+    for item in [
+        "pub mod node {",
+        "Short = 0x3,",
+        "pub const fn length(self) -> u16",
+        "pub const fn length_variant(self) -> Option<node::",
+    ] {
+        assert!(rust.contains(item), "{item}\n{rust}");
+    }
+    assert!(!rust.contains("LENGTH_SHORT"), "a code is no bare number");
+    assert!(
+        !rust.contains("impl From<Length>"),
+        "nobody writes what the hardware writes"
+    );
     assert!(rust.contains("pub const LENGTH_WIDTH: u32 = 14;"));
     assert!(rust.contains("pub const LENGTH_MAX: u32 = 0x3fff;"));
     for values in [
@@ -952,6 +964,15 @@ fn layout_field_values_and_geometry_follow_the_field() {
         );
         assert!(load(&[("node.toml", &text)]).is_err());
     }
+    // Two names of one variant.
+    let text = NODE.replace(
+        "name = \"LENGTH\"",
+        "name = \"LENGTH\"\nvalues = [{ name = \"A_1\", value = 3 }, { name = \"A1\", value = 4 }]",
+    );
+    assert!(
+        load(&[("node.toml", &text)])
+            .is_ok_and(|model| render(model.layouts(), &regions()).is_err())
+    );
 }
 
 #[test]

@@ -1100,7 +1100,9 @@ fn name(counts: &mut Counts, frame: &[u8], len: usize, kind: service::UnitKind) 
 /// (`WIFI_RX_CONTROL_PREFIX.RATE`) and its RSSI in dBm, a signed byte
 /// (`WIFI_RX_CONTROL_PREFIX.RSSI`).
 fn rate(counts: &mut Counts, header: &[u8; FRAME_AT]) {
-    use oer_soc_espressif_esp32s31_hal::layouts::{WifiRxControlPrefix, WifiRxControlPrefixRate};
+    use oer_soc_espressif_esp32s31_hal::layouts::{
+        WifiRxControlPrefix, wifi_rx_control_prefix::rate::Rate,
+    };
     let Some(prefix) = header.first_chunk::<{ WifiRxControlPrefix::SIZE }>() else {
         return;
     };
@@ -1108,10 +1110,9 @@ fn rate(counts: &mut Counts, header: &[u8; FRAME_AT]) {
     counts
         .signal
         .count(i8::from_le_bytes([prefix.rssi().value()]));
-    let code = prefix.rate().rate();
-    let at = match code {
-        WifiRxControlPrefixRate::RATE_OFDM_6M => &mut counts.rates.ofdm_6m,
-        WifiRxControlPrefixRate::RATE_OFDM_54M => &mut counts.rates.ofdm_54m,
+    let at = match prefix.rate().rate_variant() {
+        Some(Rate::Ofdm6m) => &mut counts.rates.ofdm_6m,
+        Some(Rate::Ofdm54m) => &mut counts.rates.ofdm_54m,
         _ => &mut counts.rates.other,
     };
     *at = at.saturating_add(1);
@@ -1132,19 +1133,19 @@ fn came(units: &mut service::StreamUnits, header: &[u8; FRAME_AT]) {
     use oer_protocols_ieee80211_contracts_lower_mac::{Aggregation, RxEvidence};
     use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received;
     use oer_soc_espressif_esp32s31_hal::layouts::{
-        WifiRxControlPrefix, WifiRxControlPrefixBbFormat,
+        WifiRxControlPrefix, wifi_rx_control_prefix::bb_format::BbFormat,
     };
     let Some(header) = header.first_chunk::<{ WifiRxControlPrefix::SIZE }>() else {
         return;
     };
     let prefix = WifiRxControlPrefix::new(header);
     let air = service::UnitAir {
-        format: match prefix.bb_format().bb_format() {
-            WifiRxControlPrefixBbFormat::BB_FORMAT_DSSS_CCK => service::UnitFormat::DsssCck,
-            WifiRxControlPrefixBbFormat::BB_FORMAT_OFDM => service::UnitFormat::Ofdm,
-            WifiRxControlPrefixBbFormat::BB_FORMAT_HT => service::UnitFormat::Ht,
-            WifiRxControlPrefixBbFormat::BB_FORMAT_HE_SU => service::UnitFormat::HeSu,
-            other => service::UnitFormat::Other(other),
+        format: match prefix.bb_format().bb_format_variant() {
+            Some(BbFormat::DsssCck) => service::UnitFormat::DsssCck,
+            Some(BbFormat::Ofdm) => service::UnitFormat::Ofdm,
+            Some(BbFormat::Ht) => service::UnitFormat::Ht,
+            Some(BbFormat::HeSu) => service::UnitFormat::HeSu,
+            Some(_) | None => service::UnitFormat::Other(prefix.bb_format().bb_format()),
         },
         sig_a1: prefix.he_siga1().value(),
         sig_a2: prefix.he_siga2().value(),

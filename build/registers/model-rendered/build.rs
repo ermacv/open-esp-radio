@@ -284,6 +284,26 @@ fn variants() -> Vec<(&'static str, Vec<Edit>)> {
                  [[layout.words.fields]]\nname = \"TOP\"\nbits = \"31\"",
             )]),
         ),
+        (
+            "layout_codes",
+            // Named codes in a word of the CPU's: of a field that every code
+            // covers, of two open ones, a byte among them, and of a bit.
+            owned(&[(
+                "layouts/rx-descriptor.toml",
+                "bits = \"31\"",
+                "bits = \"30:28\"\nwriter = \"cpu\"\ndescription = \"Who holds the descriptor.\"\n\
+                 values = [{ name = \"CPU\", value = 1 }, { name = \"DMA\", value = 6 }]\n\n\
+                 [[layout.words.fields]]\nname = \"MODE\"\nbits = \"9:8\"\nwriter = \"cpu\"\n\
+                 values = [{ name = \"IDLE\", value = 0 }, { name = \"LE_1M\", value = 1 }, \
+                 { name = \"LE_2M\", value = 2 }, { name = \"CODED\", value = 3 }]\n\
+                 description = \"Every code has a name.\"\n\n\
+                 [[layout.words.fields]]\nname = \"KIND\"\nbits = \"7:0\"\nwriter = \"cpu\"\n\
+                 values = [{ name = \"FRAME\", value = 0xa5 }]\ndescription = \"A whole byte.\"\n\n\
+                 [[layout.words.fields]]\nname = \"LAST\"\nbits = \"16\"\nwriter = \"cpu\"\n\
+                 values = [{ name = \"END\", value = 1 }]\ndescription = \"One of a bit's codes.\"\n\n\
+                 [[layout.words.fields]]\nname = \"TOP\"\nbits = \"31\"",
+            )]),
+        ),
         ("symbolic_harts_1", symbolic_harts(1)),
         ("symbolic_harts_3", symbolic_harts(3)),
         ("hart_local_2", synthetic::hart_local(2, &["RADIO1", "ETM"])),
