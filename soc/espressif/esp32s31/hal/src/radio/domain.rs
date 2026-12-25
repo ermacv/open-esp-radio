@@ -172,55 +172,11 @@ impl<P: RadioPlacement> RadioDomain<P> {
         );
     }
 
-    /// Wi-Fi's power-up, its own three things: its power gate opens first,
-    /// its low-power clock is selected, and its baseband and MAC are reset,
-    /// as the block's owner does when it takes it.
-    ///
-    /// The baseband holds the PHY's registration by now: ours comes before
-    /// Wi-Fi's start, the vendor's after it. A departure by the owner's word
-    /// of 2026-12-23: of the 47 words read, 46 keep the registration's values
-    /// through the pulse and one moves by itself, and restarts receive alike
-    /// with and without a wake of the PHY after it
-    /// (`HW_S31_BASEBAND_RESET_AFTER_REGISTRATION_20261218`, with what it does
-    /// not tell).
-    pub(crate) fn power_up_wifi(&mut self) {
-        let registers = &mut self.state_mut().registers;
-        registers.platform.open_wifi_power();
-        oer_soc_espressif_family_radio_power::clocks::select_wifi_low_power_clock(
-            &mut registers.radio_phy,
-        );
-        // SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS: the Wi-Fi path pulses
-        // the baseband and MAC reset pair together.
-        // REDUNDANT: the whole pulse, made with the gates of both closed (of the
-        // baseband's only WIFIBB_80X1's is open, the PHY's). Each is reset again
-        // before its first use: the baseband at its clock's first hold
-        // (`enable_wifi_baseband`), the MAC with its clocks on
-        // (`WifiOn::first_reset`). Through this pulse and the second the
-        // baseband's words keep their values, and 450 of 450 restarts with RF
-        // open received as those with a wake
-        // (HW_S31_BASEBAND_RESET_AFTER_REGISTRATION_20261218). Not known:
-        // whether a pulse under a closed gate does anything, and a start
-        // without this one, which no run made; it stays until a stand run.
-        registers.radio_phy.pulse_wifi_baseband_and_mac_reset();
-    }
-
-    /// Wi-Fi's power-down: its low-power clock deselected to its reset
-    /// values, and its power gate closes last.
-    pub(crate) fn power_down_wifi(&mut self) {
-        let registers = &mut self.state_mut().registers;
-        registers.radio_phy.deselect_wifi_low_power_clock();
-        registers.platform.close_wifi_power();
-    }
-
-    /// Hold Wi-Fi's modem clock module: `modem_clock_module_enable(PERIPH_WIFI_MODULE)`.
-    pub(crate) fn enable_wifi_clocks(&mut self) {
+    /// Wi-Fi's modem clock module held (`modem_clock_module_enable(PERIPH_WIFI_MODULE)`), and with
+    /// it the modem's register bus open. A hold of what is held already writes nothing.
+    pub(crate) fn wifi_clocked(&mut self) -> WifiClocked<'_, P> {
         self.acquire_module(ModemClockModule::Wifi);
-    }
-
-    /// Release Wi-Fi's modem clock module:
-    /// `modem_clock_module_disable(PERIPH_WIFI_MODULE)`.
-    pub(crate) fn release_wifi_clocks(&mut self) {
-        self.release_module(ModemClockModule::Wifi);
+        WifiClocked { radio: self }
     }
 
     /// Reset the Wi-Fi MAC's block and write back what this domain keeps in
@@ -238,6 +194,65 @@ impl<P: RadioPlacement> RadioDomain<P> {
     #[cfg(test)]
     pub(crate) fn module_held(&self, module: ModemClockModule) -> bool {
         self.state().clocks.holds(module)
+    }
+}
+
+/// The radio's domain with Wi-Fi's clocks held: the one value that writes Wi-Fi's power, whose words
+/// lie behind the modem's register bus. The bus is open for as long as any module is held, and the
+/// PHY lets its module go when RF closes: a write made without a hold is lost and says nothing of
+/// it (`HW_S31_WIFI_POWER_GATE_BEHIND_A_CLOSED_BUS_20261225`).
+///
+/// Letting it go leaves the clocks held; [`Self::release`] switches them off.
+pub(crate) struct WifiClocked<'r, P: RadioPlacement> {
+    radio: &'r mut RadioDomain<P>,
+}
+
+impl<P: RadioPlacement> WifiClocked<'_, P> {
+    /// Wi-Fi's power-up, its own three things: its power gate opens first,
+    /// its low-power clock is selected, and its baseband and MAC are reset,
+    /// as the block's owner does when it takes it.
+    ///
+    /// The vendor's bootloader opens the modem's register bus and nothing
+    /// closes it, so the vendor's gate opens before the module's clocks come
+    /// on; ours, whose bus closes at rest, opens behind them.
+    ///
+    /// The baseband holds the PHY's registration by now: ours comes before
+    /// Wi-Fi's start, the vendor's after it. A departure by the owner's word
+    /// of 2026-12-23: of the 47 words read, 46 keep the registration's values
+    /// through the pulse and one moves by itself, and restarts receive alike
+    /// with and without a wake of the PHY after it
+    /// (`HW_S31_BASEBAND_RESET_AFTER_REGISTRATION_20261218`, with what it does
+    /// not tell).
+    pub(crate) fn power_up(&mut self) {
+        let registers = &mut self.radio.state_mut().registers;
+        registers.platform.open_wifi_power();
+        oer_soc_espressif_family_radio_power::clocks::select_wifi_low_power_clock(
+            &mut registers.radio_phy,
+        );
+        // SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS: the Wi-Fi path pulses
+        // the baseband and MAC reset pair together.
+        // REDUNDANT: the whole pulse. Each is reset again before its first use:
+        // the baseband at its clock's first hold (`enable_wifi_baseband`), right
+        // before this, the MAC by `WifiOn::first_reset`. 450 of 450 restarts
+        // with RF open, the pulse made under closed gates then, received as
+        // those with a wake (HW_S31_BASEBAND_RESET_AFTER_REGISTRATION_20261218).
+        // Not known: a start without this one, which no run made; it stays
+        // until a stand run.
+        registers.radio_phy.pulse_wifi_baseband_and_mac_reset();
+    }
+
+    /// Wi-Fi's power-down: its low-power clock deselected to its reset
+    /// values, and its power gate closes last.
+    pub(crate) fn power_down(&mut self) {
+        let registers = &mut self.radio.state_mut().registers;
+        registers.radio_phy.deselect_wifi_low_power_clock();
+        registers.platform.close_wifi_power();
+    }
+
+    /// Release the module (`modem_clock_module_disable(PERIPH_WIFI_MODULE)`): with the last hold of
+    /// anything the bus closes.
+    pub(crate) fn release(self) {
+        self.radio.release_module(ModemClockModule::Wifi);
     }
 }
 

@@ -6,12 +6,13 @@
 //! enable word to the receive port); the modem clocks and every shared
 //! register stay with the radio's domain.
 //!
-//! [`WifiOff::on`] is the one way to have Wi-Fi on: its power-up (its power
-//! gate, its low-power clock, its block's reset), then its module's clocks
-//! through the modem clock accounting, for the length of a body. The body is
-//! given the MAC's part and gives it back at rest ([`MacAtRest`]), or it does
-//! not compile. Every way out of it takes the level down: the clocks, then
-//! the power. Neither waits, and neither can refuse.
+//! [`WifiOff::on`] is the one way to have Wi-Fi on: its module's clocks
+//! through the modem clock accounting, with which the modem's register bus is
+//! open, then its power-up (its power gate, its low-power clock, its block's
+//! reset), for the length of a body. The body is given the MAC's part and
+//! gives it back at rest ([`MacAtRest`]), or it does not compile. Every way out
+//! of it takes the level down: the power, then the clocks. Neither waits, and
+//! neither can refuse.
 //!
 //! | Part | What its block is | What it offers |
 //! |---|---|---|
@@ -102,11 +103,12 @@ impl<M: MacPlacement> WifiOff<M> {
     /// Wi-Fi on for the length of `body`, over the radio `over` lends, after
     /// the PHY's registration.
     ///
-    /// Up: its power gate opens first, its low-power clock is selected, its
-    /// baseband and MAC are reset, and its module's clocks go on through the
-    /// modem clock accounting, which switches on only what no other module
-    /// holds. Down, at the body's end or at this future's: the clocks, the
-    /// low-power clock at its reset values, the power gate last.
+    /// Up: its module's clocks go on through the modem clock accounting, which
+    /// switches on only what no other module holds and opens the modem's
+    /// register bus at the first hold of anything; then its power gate opens,
+    /// its low-power clock is selected, and its baseband and MAC are reset.
+    /// Down, at the body's end or at this future's: the low-power clock at its
+    /// reset values, the power gate, the clocks last.
     ///
     /// The body is given the MAC, its block not reset since the clocks came
     /// on, and gives it back at rest. This future is pinned where it is made.
@@ -170,18 +172,17 @@ impl<'r, R: LendsRadio> Level<'r, R> {
     /// The guard is made before the level's first write.
     fn up(over: &'r mut R) -> Self {
         let level = Self { over };
-        let radio = level.over.radio();
-        radio.power_up_wifi();
-        radio.enable_wifi_clocks();
+        level.over.radio().wifi_clocked().power_up();
         level
     }
 }
 
 impl<R: LendsRadio> Drop for Level<'_, R> {
     fn drop(&mut self) {
-        let radio = self.over.radio();
-        radio.release_wifi_clocks();
-        radio.power_down_wifi();
+        // Held already: nothing is written before the power goes down.
+        let mut clocked = self.over.radio().wifi_clocked();
+        clocked.power_down();
+        clocked.release();
     }
 }
 

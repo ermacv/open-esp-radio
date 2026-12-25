@@ -5,13 +5,16 @@ use super::{HaltedMac, LendsRadio as _, OpenMac, WifiOff, WifiOn};
 use crate::radio::ieee80211::dma::receive::WalkerEdge;
 use crate::radio::ieee80211::registers::journal::{MacParts, wifi_off, with_mac_parts, words};
 use crate::radio::phy::frequency::PhyChannelWidth;
-use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories, with_domain};
+use crate::radio::phy::registers::journal::{
+    JournalPlacement, RadioMemories, with_domain, with_phy_module,
+};
 use crate::system::root::RadioHardware;
 use core::future::Future as _;
 use core::task::{Context, Poll, Waker};
 use oer_portable_machine_model::{
     Access, AsWritten, Direction, JournalLog, Unmarked, compare_runs,
 };
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 type Log = JournalLog<AsWritten, Unmarked>;
 type Domain<'l> = crate::radio::domain::RadioDomain<JournalPlacement<'l, AsWritten, Unmarked>>;
@@ -20,12 +23,12 @@ type Off<'l> = WifiOff<JournalPlacement<'l, AsWritten, Unmarked>>;
 const WIDTH: PhyChannelWidth = PhyChannelWidth::Mhz20;
 
 /// `body` over the domain and Wi-Fi, off, both over `log`'s memories.
-fn over(log: &mut Log, body: impl for<'l> FnOnce(&'l Log, Domain<'l>, Off<'l>)) {
+fn over<T>(log: &mut Log, body: impl for<'l> FnOnce(&'l Log, Domain<'l>, Off<'l>) -> T) -> T {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let wifi = wifi_off(log, memories).expect("each memory holds its block's window");
     with_domain(log, memories, |domain| body(log, domain, wifi))
-        .expect("each memory holds its block's window");
+        .expect("each memory holds its block's window")
 }
 
 /// The answer of a future that waits for nothing.
@@ -70,10 +73,10 @@ fn wifi_off_returns_its_partition() {
     let _partition = off.into_partition(rx_dma);
 }
 
-/// Power, then clocks; the body; the clocks, then the power: the same accesses
+/// Clocks, then power; the body; the power, then the clocks: the same accesses
 /// as those made one by one.
 #[test]
-fn the_level_is_power_then_clocks_and_back() {
+fn the_level_is_clocks_then_power_and_back() {
     let parted = compare_runs(
         || AsWritten,
         |log| {
@@ -85,11 +88,11 @@ fn the_level_is_power_then_clocks_and_back() {
         },
         |log| {
             over(log, |_, mut domain, _| {
-                domain.power_up_wifi();
-                domain.enable_wifi_clocks();
+                domain.wifi_clocked().power_up();
                 domain.reset_wifi_mac_block(WIDTH);
-                domain.release_wifi_clocks();
-                domain.power_down_wifi();
+                let mut clocked = domain.wifi_clocked();
+                clocked.power_down();
+                clocked.release();
             });
         },
     );
@@ -102,11 +105,13 @@ fn the_level_is_power_then_clocks_and_back() {
 fn the_power_down_leaves_every_word_as_the_power_up_found_it() {
     let mut log = Log::new(AsWritten);
     over(&mut log, |log, mut domain, _| {
-        domain.power_up_wifi();
+        let mut clocked = domain.wifi_clocked();
+        let from = log.accesses().len();
+        clocked.power_up();
         let selected = writes(log).len();
-        domain.power_down_wifi();
+        clocked.power_down();
         assert!(writes(log).len() > selected);
-        let made = log.accesses();
+        let made = log.accesses().split_off(from);
         for word in &made {
             let same =
                 |access: &&Access| (access.region, access.offset) == (word.region, word.offset);
@@ -177,6 +182,65 @@ fn a_second_life_is_as_the_first() {
         );
         assert_ne!(first, 0);
     });
+}
+
+/// The write that opens the modem's register bus: the first of a first hold.
+fn bus_opens() -> Access {
+    let mut log = Log::new(AsWritten);
+    over(&mut log, |log, mut domain, _| {
+        domain.wifi_clocked();
+        *writes(log).first().expect("a first hold writes")
+    })
+}
+
+/// Whether the bus is open behind `made`.
+fn is_open(opens: Access, made: &[Access]) -> bool {
+    let last = made.iter().rfind(|access| {
+        access.direction == Direction::Write
+            && (access.region, access.offset) == (opens.region, opens.offset)
+    });
+    last.is_some_and(|access| access.value & opens.value == opens.value)
+}
+
+/// A second start with RF closed. Between the two the PHY let its module go, so nothing holds the
+/// modem and its register bus is closed. Every access of either start and either stop to the modem's
+/// own registers finds the bus open: a write into a closed bus is lost.
+#[test]
+fn a_start_with_rf_closed_writes_into_an_open_bus() {
+    let mut log = Log::new(AsWritten);
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    let mut wifi = wifi_off(log, memories).expect("each memory holds its block's window");
+    with_phy_module(log, memories, |mut module, _sensor| {
+        // The PHY's registration holds its module over the first start.
+        let _registered = module.clocked();
+        for _ in 0..2 {
+            (wifi, ()) = at_once(wifi.on(module.radio(), async |on, mac| {
+                (on.first_reset(mac, WIDTH).into(), ())
+            }));
+            // RF closes behind the stop.
+            module.clocked().release();
+        }
+    })
+    .expect("each memory holds its block's window");
+    let (made, opens) = (log.accesses(), bus_opens());
+    // Its own clock, the code of the modem's clocks and the slow clock's choice lie before it.
+    let before = [
+        regions::hp_sys_clkrst::REGION,
+        regions::pmu::REGION,
+        regions::lp_aon_clkrst::REGION,
+    ];
+    let behind = made
+        .iter()
+        .enumerate()
+        .filter(|(_, access)| !before.contains(&access.region));
+    let mut seen = 0;
+    for (at, access) in behind {
+        seen += 1;
+        assert!(is_open(opens, &made[..at]), "a closed bus: {access:?}");
+    }
+    assert_ne!(seen, 0);
+    assert!(!is_open(opens, &made), "nothing holds it at the end");
 }
 
 /// The words of the key table `writes` holds, in their order, with what was

@@ -24,7 +24,7 @@
 //!   (`MODEM_SYSCON.CLK_CONF.CLK_I2C_MST_SEL_160M`), and its release writes
 //!   the select's reset value.
 //! - **Wi-Fi power**: opened first by Wi-Fi's power-up and closed last by
-//!   its power-down ([`Self::open_wifi_power`], [`Self::close_wifi_power`]).
+//!   its power-down, both with Wi-Fi's clocks held ([`Self::open_wifi_power`], [`Self::close_wifi_power`]).
 //!
 //! No edge waits: a gate takes effect with its write.
 

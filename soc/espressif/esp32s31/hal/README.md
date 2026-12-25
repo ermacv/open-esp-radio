@@ -69,7 +69,8 @@ shared reset word and writes back the PHY's and the shared radio's words inside
 the block. The MAC at its reset is the proof: it alone is prepared
 (`ResetMac::prepare`), and the ring's release borrows it.
 
-No owner of common power exists. Wi-Fi's power-up is its own three things:
+No owner of common power exists. Wi-Fi's power-up, written only while its
+module's clocks are held (`WifiClocked`), is its own three things:
 its power gate, its low-power clock (at its reset values after its power-down)
 and its baseband-and-MAC reset, at every power-up. Every
 field the radio's modules share is written only by the modem clock
@@ -276,7 +277,8 @@ analog-I2C master's and coexistence's gates closed, the master's source
 select at its reset value. The 160 MHz reference's gate is not the radio's
 (the console's PLL chain hangs on it, below): its hold opens it and its
 release writes nothing. Wi-Fi's power gate is opened first by
-Wi-Fi's power-up and closed last by its power-down.
+Wi-Fi's power-up and closed last by its power-down, both while Wi-Fi's clocks
+hold the modem's register bus open.
 
 ### The PLL chain's users
 
