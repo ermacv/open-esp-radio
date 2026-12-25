@@ -41,7 +41,7 @@ use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     console::Binding,
     platform::Entropy,
-    start::{Chip, First, StartFault, SystemClock, Timer as AppTimer},
+    start::{Alarm0, Chip, First, StartFault, SystemClock, Time, Timer as AppTimer, Wake0},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{link::Link, server::Ended};
 use oer_soc_espressif_esp32s31_hal::{
@@ -49,7 +49,6 @@ use oer_soc_espressif_esp32s31_hal::{
     peripherals::usb_serial_jtag::ConsoleInterrupt,
     peripherals::{
         efuse::{FactoryIdentity, Interface},
-        software_interrupt::FromCpu0Irq,
         system_timer::SystimerAlarm1,
         timg0_alarm::Timg0AlarmInterrupt,
     },
@@ -61,7 +60,7 @@ use oer_soc_espressif_esp32s31_hal::{
     },
     system::owner::{MacInterruptEnable, MacInterruptEventRegisters, MacPowerInterruptRegisters},
 };
-use oer_soc_espressif_family_platform_executor::{LevelLine, LevelNotify, Root};
+use oer_soc_espressif_family_platform_executor::{LevelLine, LevelNotify, Root, Waits};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper as keeper;
 
 /// The ring: sixteen descriptors; the arena's other sixteen buffers
@@ -133,7 +132,7 @@ static RADIO: Place<First, MaybeUninit<crate::radio::Radio>> = Place::new(MaybeU
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; radio_task: 2; keeper: 3; radio_irq: 4; }
-    wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
+    wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     radio: RadioTask = oer_soc_espressif_family_interrupt_table::TaskPart => RadioLevel, line 17, context radio_task, hart 0, Task;
     radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio_irq, hart 0, Hardware;
     // Four words, no state: the handler's ends of its two hand-overs (the latch
@@ -142,7 +141,7 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio_irq, hart 0, Hardware, words 4;
     keeper: KeeperTask = oer_soc_espressif_family_interrupt_table::TaskPart => crate::receive::KeeperLevel, line 20, context keeper, hart 0, Task;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
-    app_alarm: AppAlarm = SystimerAlarm1 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Esp32s31, 1, SystimerAlarm1>, line 42, context app, hart 0, Hardware;
+    app_alarm: AppAlarm = Alarm0<SystimerAlarm1> => Alarm0::enter, line 42, context app, hart 0, Hardware;
 }
 
 /// The radio level's pend: by TIMG0 T0's handler above it, or by the
@@ -369,7 +368,7 @@ fn main(chip: Chip) -> ! {
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
-    let (chip, interrupts, mut hart) = chip.adopt(InterruptTable)?;
+    let (chip, interrupts, hart) = chip.adopt(InterruptTable)?;
     let on_hart = hart.on_hart();
     let factory = FactoryIdentity::read(chip.efuse);
     let station = factory.address(Interface::Station);
@@ -382,13 +381,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (seen, rights) = rights.next();
     let (fatal, dma) = rights.next();
     // The radio's level task has a timer of its own (TIMG0 T0).
-    let timer = chip.system_timer;
-    let time = hart.start_timer(
-        timer.counter,
-        timer.comparators,
-        interrupts.app_alarm,
-        timer.alarm1,
-    )?;
+    let time = Time::start(chip.system_timer)?;
+    let waits = Waits::new();
+    let own = hart.waits(&waits, time.clock, interrupts.app_alarm, time.alarm1);
     // The MAC bank's events bound to their handler above the radio task; the power
     // bank masked, no line routing it.
     let oer_soc_espressif_esp32s31_hal::system::owner::WifiInterruptBanks {
@@ -509,7 +504,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             ring,
             work,
             alarm,
-            clock: time.clock(),
+            clock: time.clock,
         },
         &on_hart,
     );
@@ -522,9 +517,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         radio: radio_line,
         pend,
         hart: on_hart,
-        timer: time.timer(),
+        timer: own.timer(),
     };
-    let timer = time.timer();
+    let timer = own.timer();
     // The radio's session, a root of its own that never ends.
     let session = pin!(async {
         // Pinned where it is made: a life's future is never moved.
@@ -533,7 +528,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             &mut session_link,
             &mut inbox,
             last.cause().code().get(),
-            (&timer, time.clock()),
+            (&timer, time.clock),
         ));
         match life.await {}
     });
@@ -555,7 +550,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         .await;
     });
     hart.run(
-        &time,
+        own,
         chip.watchdogs.rtc,
         software.line0,
         interrupts.wake,

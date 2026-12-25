@@ -1,30 +1,27 @@
 #![no_std]
 
-//! Scheduler-free executor and time driver for Espressif
+//! Scheduler-free executor for Espressif
 //! staged-boot applications. The executor names no chip: its code is
 //! generic over a chip binding `B` (`Binding`), whose platform port the chip
 //! HAL implements, and the chip's composition crate declares the binding's
-//! statics once with `bind!`: the storage of the port's owned blocks and the
+//! statics once with `bind!`: the storage of what every context reads and the
 //! one waker vtable. The reset root
 //! supplies the port's owned blocks; interrupt parts are bound through the
 //! image's typed interrupt router. The executor owns task execution,
-//! wake-up and timer-queue integration.
+//! wake-up and its tasks' deadlines.
 //!
 //! - An executor's tasks are its roots, futures pinned in the frame of the function that
 //!   runs it, polled by a direct call a task; [`task`] describes the
 //!   ready mask and the binding's one waker.
 //! - `Executor<B, SWI>` runs its tasks in thread mode, woken by its software
-//!   interrupt, whose entry names `wake_handler::<B, SWI, _>`.
+//!   interrupt, whose row of the table is of `Wake<B, SWI, _>`. Executor `n` is hart `n`'s.
 //! - A wake of a task works from any hart: it marks the task and raises its
 //!   executor's software interrupt, the one way from hart to hart. So a task asks
 //!   one on another hart as one on its own, through a hand-over of
 //!   `oer-portable-memory-hand-over`.
-//! - The time driver (`init`, and `grant` for an executor on
-//!   another hart than the writer's) gives each executor its own timer
-//!   queue and SYSTIMER comparator, whose alarm (`alarm_interrupt::<B, N, _>`) only
-//!   acknowledges and pends; one executor writes the SYSTIMER registers. No
-//!   lock is taken on any of these paths; the module documentation of
-//!   `time_driver` has the details.
+//! - An executor has its own comparator of the system timer (`HartAlarm`), which nobody
+//!   else writes: its tasks' deadlines lie in its program's frame (`Waits`), and at the end
+//!   of each round it loads the earliest (`Own`). No lock is taken on any of these paths.
 
 pub mod observation;
 
@@ -46,8 +43,6 @@ mod binding;
 mod chip;
 #[cfg(any(feature = "chip", test))]
 mod context;
-#[cfg(any(feature = "chip", test))]
-mod deadline_cell;
 #[cfg(feature = "chip")]
 mod executor;
 #[cfg(any(feature = "chip", test))]
@@ -62,8 +57,6 @@ pub use given::Given;
 mod hart_binding;
 #[cfg(any(feature = "chip", test))]
 mod software_line;
-#[cfg(feature = "chip")]
-pub mod systimer;
 #[cfg(any(feature = "chip", test))]
 pub use software_line::SoftwareInterrupt;
 #[cfg(any(feature = "chip", test))]
@@ -85,23 +78,27 @@ pub mod __level {
     pub use oer_soc_espressif_family_interrupt_table::{Here, TaskHost};
 }
 #[cfg(feature = "chip")]
-mod time_driver;
+mod own;
 #[cfg(any(feature = "chip", test))]
 mod timer;
 #[cfg(any(feature = "chip", test))]
-mod timer_queue;
+mod waits;
 mod words;
 
 #[cfg(feature = "chip")]
 pub use binding::{Binding, Storage};
 #[cfg(feature = "chip")]
-pub use executor::{Executor, Looked, OwnLine, Raise, ThreadContext, wake_handler};
+pub use chip::publish_counter;
+#[cfg(feature = "chip")]
+pub use executor::{Executor, Looked, OwnLine, Raise, ThreadContext, Wake};
+#[cfg(feature = "chip")]
+pub use own::{Alarm, HartAlarm, NoWaits, Own, RowAlarm, WaitsBy};
 #[cfg(any(feature = "chip", test))]
 pub use task::{Root, Roots, TaskId};
-#[cfg(feature = "chip")]
-pub use time_driver::{AlarmGrant, OpenAlarm, Time, alarm_interrupt, grant, init};
 #[cfg(any(feature = "chip", test))]
-pub use timer::{SystemClock, Timer};
+pub use timer::{Counts, SystemClock, Timer};
+#[cfg(any(feature = "chip", test))]
+pub use waits::Waits;
 
 /// What the expansion of [`bind!`] names in this crate.
 #[cfg(feature = "chip")]

@@ -29,6 +29,7 @@ oer-portable-machine-mmio = { path = "../../../portable/machine/mmio", features 
 oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/settle" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
+oer-soc-espressif-family-drivers-system-timer = { path = "../../../soc/espressif/family/drivers/system-timer" }
 oer-analysis-journal-run = { path = "../../../analysis/journal-run" }
 oer-analysis-riscv-execute = { path = "../../../analysis/riscv-execute" }
 oer-build-chip-profile = { path = "../../../build/chip/profile" }

@@ -53,7 +53,7 @@ fn pends(executor: u8) -> u32 {
 }
 
 /// The executor the tests' roots run on.
-const EXECUTOR: u8 = 2;
+const EXECUTOR: u8 = 1;
 
 fn round<R: Roots>(current: &Current, roots: &mut R) -> bool {
     poll_round::<TestBinding, R>(
@@ -491,10 +491,10 @@ fn a_mark_past_the_last_root_keeps_nobody_awake() {
 
 #[test]
 fn a_task_s_word_is_odd_and_an_even_word_is_no_task_s() {
-    for executor in 0..4 {
+    for executor in 0..EXECUTORS {
         for index in [0, 1, u8::MAX] {
             let task = TaskId {
-                executor: SoftwareInterrupt::from_index(executor).expect("one of four"),
+                executor: SoftwareInterrupt::from_index(executor).expect("an executor"),
                 index,
             };
             let word = task.data();

@@ -42,6 +42,37 @@
 //! (`systimer_hal_get_counter_value`: update, wait for valid, LO/HI/LO) and
 //! esp-hal 1f646c5 `timer/systimer.rs` (`Unit::read_count`).
 
+use core::num::NonZeroU64;
+
+mod alarm;
+
+pub use alarm::{AlarmPart, AlarmTarget, Loaded, NEAR, arm, silence};
+
+use oer_portable_values_counter::{Reading, Ticks};
+
+/// The system timer, by whose name its readings are told from another counter's.
+pub enum SystemTimer {}
+/// Where its counter stands. It has 52 bits, which it fills in years, so of two readings the
+/// greater is the later.
+pub type Count = Reading<SystemTimer, u64>;
+/// A span of its steps.
+pub type Counts = Ticks<SystemTimer, u64>;
+
+/// `at` in whole microseconds since the counter's zero, by its steps in a microsecond: one
+/// division, by a constant where the rate is one.
+pub const fn micros(at: Count, per_microsecond: NonZeroU64) -> u64 {
+    match at.count().checked_div(per_microsecond.get()) {
+        Some(micros) => micros,
+        None => 0,
+    }
+}
+
+/// Where the counter stands `micros` microseconds after its zero, or its last reading for a
+/// time beyond.
+pub const fn at_micros(micros: u64, per_microsecond: NonZeroU64) -> Count {
+    Count::new(micros.saturating_mul(per_microsecond.get()))
+}
+
 /// The counter's latch never became valid within its settle bound.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LatchStuck;
@@ -50,7 +81,7 @@ pub struct LatchStuck;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Unverified {
     /// A count no earlier read exceeds and no later read undercuts.
-    pub floor: u64,
+    pub floor: Count,
 }
 
 /// The counter latch of system timer unit zero, shared by every context.
@@ -85,7 +116,7 @@ fn settle(latch: &impl CounterLatch) -> bool {
 }
 
 /// Strobe the latch once and check that it settles within its bound: the
-/// check the time driver makes when it takes the system timer, before any
+/// check the timer's start makes, before any
 /// context reads the time.
 ///
 /// # Errors
@@ -100,11 +131,17 @@ pub fn check(latch: &impl CounterLatch) -> Result<(), LatchStuck> {
     }
 }
 
-fn join(high: u32, low: u32) -> u64 {
-    u64::from(high) << 32 | u64::from(low)
+fn join(high: u32, low: u32) -> Count {
+    Count::new(u64::from(high) << 32 | u64::from(low))
 }
 
-/// The counter's current value, in ticks, read whole: one copy's LO, HI, LO
+/// The counter now: a verified read, or the floor of one that strobes kept from verifying,
+/// which is no smaller than any earlier reading and no larger than any later one.
+pub fn count(latch: &impl CounterLatch) -> Count {
+    read(latch).unwrap_or_else(|unverified| unverified.floor)
+}
+
+/// The counter's current value, read whole: one copy's LO, HI, LO
 /// with the two LO reads equal, after a settle that saw the latch valid and
 /// with the latch still valid after them. It never waits longer than its
 /// bounds: the latch settles within [`LATCH_SETTLE_POLLS`] ([`check`]
@@ -115,7 +152,7 @@ fn join(high: u32, low: u32) -> u64 {
 ///
 /// [`Unverified`], with its floor, when no round of [`READ_ROUNDS`]
 /// verified a count.
-pub fn read(latch: &impl CounterLatch) -> Result<u64, Unverified> {
+pub fn read(latch: &impl CounterLatch) -> Result<Count, Unverified> {
     latch.update();
     // Once a settle saw the latch valid, every later copy belongs to a strobe
     // made after this read began.

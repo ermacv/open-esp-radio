@@ -17,13 +17,14 @@
 //! }
 //!
 //! fn start(chip: Chip) -> Result<Infallible, StartFault> {
-//!     let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
+//!     let (chip, irq, hart) = chip.adopt(InterruptTable)?;
 //!     let Interrupts { alarm, wake } = irq;
-//!     let timer = chip.system_timer;
-//!     let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
-//!     let mut app = pin!(app(time.timer()));
+//!     let time = Time::start(chip.system_timer)?;
+//!     let waits = Waits::new();
+//!     let own = hart.waits(&waits, time.clock, alarm, time.alarm1);
+//!     let app = pin!(app(own.timer()));
 //!     let lines = chip.software_interrupts;
-//!     hart.run(&time, chip.watchdogs.rtc, lines.line0, wake, lines.irq0, Root::new(app))
+//!     hart.run(own, chip.watchdogs.rtc, lines.line0, wake, lines.irq0, Root::new(app))
 //! }
 //! ```
 //!
@@ -33,6 +34,7 @@
 use core::{marker::PhantomData, pin::pin};
 
 use oer_portable_machine_riscv::OnHart;
+use oer_portable_memory_placement::Right;
 use oer_portable_records_diagnostics::{Name, Note, name};
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
@@ -42,21 +44,24 @@ use oer_soc_espressif_esp32s31_hal::{
         bus_monitor::BusMonitor,
         reset_cause::ResetCauses,
         software_interrupt::{FromCpu0, FromCpu0Irq},
-        system_timer::{self, SystimerComparators, SystimerCounter},
+        system_timer::{
+            self, Alarm, Started, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2, SystimerCounter,
+        },
         usb_serial_jtag::{early_text, fatal_note},
     },
     system::{
         cores::{Cores, StopError, StopTheWorld},
         platform::{BOOT_HART, HARTS, Hart, InterruptController, LineEnable, Port},
-        root::{Hardware, Hart1Parts, Root as ChipRoot},
+        root::{Cpu0Line, Hardware, Hart1Parts, Root as ChipRoot, SystemTimerParts},
     },
 };
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
-use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
+use oer_soc_espressif_family_contracts_platform::HartLine;
+use oer_soc_espressif_family_drivers_system_timer::{AlarmPart, LatchStuck};
 use oer_soc_espressif_family_interrupt_table::{Entry, Router, Table};
 use oer_soc_espressif_family_platform_executor::{
-    self as executor, Executor, Fault, Root, Roots,
-    systimer::{AlarmPart, SystemTimer},
+    self as executor, Executor, Fault, HartAlarm, Root, Roots, RowAlarm, Waits, Wake,
+    publish_counter,
 };
 use oer_soc_espressif_family_platform_runtime::{
     Adopted, Entered, Handoff, adoption, diagnostics, fatal, last, panic, stacks::isr_stack_bytes,
@@ -80,12 +85,42 @@ use crate::{
 /// The program's first right to a place of its own.
 pub type First = oer_soc_espressif_esp32s31_hal::system::root::ProgramRight;
 
-/// The time a program starts ([`Hart0::start_timer`]), which lends its timers.
-pub type Time = executor::Time<Esp32s31>;
-/// A timer the time lends a task.
-pub type Timer<'t> = executor::Timer<'t, Esp32s31>;
+/// A timer that hart 0's [`Own`] lends its tasks.
+pub type Timer<'t> = executor::Timer<'t, Esp32s31, 0>;
+/// What hart 0's executor waits by, by the row of its alarm.
+pub type Own<'w, A> = executor::Own<'w, Esp32s31, 0, A>;
+/// The part of the table's row of hart 0's own line.
+pub type Wake0 = Wake<Esp32s31, 0, FromCpu0Irq>;
+/// The part of the table's row of hart 0's alarm, by comparator `P`.
+pub type Alarm0<P> = executor::Alarm<Esp32s31, 0, P>;
 /// The clock of a started time.
 pub type SystemClock = executor::SystemClock<Esp32s31>;
+
+/// The system timer, started: the clock, which goes anywhere, and the three comparators, each
+/// of which is one hart's, or the program's.
+pub struct Time {
+    pub clock: SystemClock,
+    pub alarm0: Alarm<SystimerAlarm0>,
+    pub alarm1: Alarm<SystimerAlarm1>,
+    pub alarm2: Alarm<SystimerAlarm2>,
+}
+
+impl Time {
+    /// Start the comparators over the counter, which runs since the bootstrap, and have every
+    /// context find it.
+    ///
+    /// # Errors
+    /// The counter's latch does not settle.
+    pub fn start(SystemTimerParts { timer, clock }: SystemTimerParts) -> Result<Self, StartFault> {
+        let Started { counter, alarms } = timer.start()?;
+        Ok(Self {
+            clock: publish_counter::<Esp32s31>(counter, clock),
+            alarm0: alarms.alarm0,
+            alarm1: alarms.alarm1,
+            alarm2: alarms.alarm2,
+        })
+    }
+}
 
 /// The chip as the boot left it, whole: what a program is entered with. `O` is what
 /// the program observes at its own end, which its `main` names.
@@ -266,10 +301,9 @@ impl<O> Chip<O> {
         let (mut hardware, (tokens, own), hart, hart1) = self.ground(table)?;
         // The counter runs since the bootstrap; it is the program's again after the
         // bring-up, which counts its waits by it.
-        let clock = BringUpClock::start_initial_latch_check(hardware.system_timer.counter)
-            .map_err(|LatchStuck| Fault::CounterLatchStuck)?;
+        let clock = BringUpClock::start_initial_latch_check(hardware.system_timer.timer.counter)?;
         let hart1 = secondary::bring_up::<S>(hart1, own, &mut hardware.cores, &clock)?;
-        hardware.system_timer.counter = clock.into_counter();
+        hardware.system_timer.timer.counter = clock.into_counter();
         Ok((hardware, tokens, hart, hart1))
     }
 
@@ -350,59 +384,50 @@ impl<T: Table> Hart0<T> {
         Well(())
     }
 
-    /// Start the time: the system timer's counter, and its `alarm`, which wakes this
-    /// hart's executor. The other two alarms stay the program's.
-    ///
-    /// # Errors
-    /// The counter's latch does not settle.
-    pub fn start_timer<A>(
-        &mut self,
-        counter: SystimerCounter,
-        comparators: SystimerComparators,
+    /// The deadlines of this hart's tasks in `waits`, served by `alarm`, a comparator of the
+    /// started time, whose row of the table is `token`'s. It lends the tasks their timer
+    /// ([`Own::timer`]), and [`run`](Self::run) takes it.
+    pub fn waits<'w, A, P>(
+        &self,
+        waits: &'w Waits,
+        clock: SystemClock,
         token: A,
-        alarm: A::Part,
-    ) -> Result<Time, StartFault>
+        alarm: Alarm<P>,
+    ) -> Own<'w, A>
     where
-        A: Entry<Table = T, Byte = LineEnable<0>>,
-        A::Part: AlarmPart,
+        A: Entry<Table = T, Part = Alarm0<P>, Byte = LineEnable<0>>,
+        P: AlarmPart,
     {
-        let (hart, router) = self.adopted.parts();
-        Ok(executor::init::<Esp32s31, 0, _, _, _, _>(
-            SystemTimer {
-                comparators,
-                counter,
-            },
-            hart,
-            router,
-            token,
-            alarm,
-        )?)
+        let line = self
+            .router()
+            .bind(token, executor::Alarm::of(alarm.interrupt));
+        HartAlarm::of(clock, line, alarm.target).waits(waits)
     }
 
-    /// Enable the interrupts and run `roots` for good, with `watchdog` fed beside them.
-    /// It is lent the time and takes the armed watchdog: no executor runs without a
-    /// clock, and none unfed. No entry is bound after it.
-    pub fn run<R: Roots, W>(
+    /// Enable the interrupts and run `roots` for good by `own`, with `watchdog` fed beside
+    /// them. It takes the armed watchdog: no executor runs without a clock, and none unfed.
+    /// No entry is bound after it.
+    pub fn run<R: Roots, A, W>(
         self,
-        time: &Time,
+        own: Own<'_, A>,
         watchdog: ArmedRtcWatchdog,
-        line: FromCpu0,
+        line: HartLine<FromCpu0, Right<Cpu0Line>>,
         wake: W,
         irq: FromCpu0Irq,
         roots: R,
     ) -> !
     where
-        W: Entry<Table = T, Part = FromCpu0Irq, Byte = LineEnable<0>>,
+        A: Entry<Part: RowAlarm<Esp32s31, 0>, Byte = LineEnable<0>>,
+        W: Entry<Table = T, Part = Wake0, Byte = LineEnable<0>>,
     {
-        let timer = time.timer();
+        let timer = own.timer();
         let feeding =
             pin!(async { match feed_every(watchdog, &timer, RTC_WATCHDOG_FEED_PERIOD).await {} });
         let (router, hart) = self.adopted.enable_interrupts();
-        Executor::<Esp32s31, 0>::new(line).run::<_, _, _, 0, _>(
+        Executor::<Esp32s31, 0>::new(line).run(
             &hart,
-            &router,
-            wake,
-            irq,
+            router.bind(wake, Wake::of(irq)),
+            own,
             (Root::new(feeding), roots),
         )
     }
@@ -496,6 +521,12 @@ impl From<adoption::Error> for StartFault {
 impl From<Fault> for StartFault {
     fn from(fault: Fault) -> Self {
         Self::Platform(fault)
+    }
+}
+
+impl From<LatchStuck> for StartFault {
+    fn from(LatchStuck: LatchStuck) -> Self {
+        Self::Platform(Fault::CounterLatchStuck)
     }
 }
 

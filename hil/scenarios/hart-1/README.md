@@ -10,6 +10,7 @@ the probe [`esp32s31-hart-1`](../../probes/esp32s31-hart-1/README.md).
 | `both-harts-read-the-clock` | the system timer has one latch, which both harts strobe and read without rest, 8 runs of 250 000 reads of hart 0 and as many of hart 1 as it makes meanwhile. The driver's argument for two harts rests on how the latch behaves between them: is the time one? | no reading is before the hart's own last, none before one that the other hart had finished when it began, and none after what the hart's cycles since its last say the counter had reached. The readings that no round verified are a record |
 | `a-walk-beside-a-walk` | hart 0 reads a memory the data cache does not hold, 16 runs of 65 536 reads alone and 16 while hart 1 walks one of its own, in turn. What does a second hart cost the first? | both memories lie in the PSRAM and hart 1 walked through each run of its kind. The cost is a record |
 | `both-harts-write-the-whole-psram` | all 16 MiB written by both harts at once, a half each, and each half read by the other hart, four times, so that every bit holds both its values; the program's own place too, with the program copied away meanwhile. Does the memory hold what it is given, everywhere? | no word is read otherwise than it was written, and the program's place was among them; and one bit spoilt on purpose before is seen, once and at its address |
+| `both-harts-wait` | each hart loads its own comparator and none writes a word of another's: both wait for the same instants, drawn at random 20 us to 2 ms apart, 8 000 a hart one by one and a million of eight waiters. Does every alarm come, with a load on both harts at one moment? | every wait ends, none before its instant and none 100 us after it. The latest is a record. A wait of the one waiter whose alarm did not come has nothing on hart 1 to end it, so the run ends the program |
 | `starts-ends-and-starts` | hart 1's run ended and begun again a hundred times, each with questions both ways and a wait by its timer. Is a second run as the first? | every run ends and every answer is its question's; and after each, hart 1's own words are as before the first opened a line: the enable, attributes and level of its 48 lines, its 169 routes, `mtvec`, `mtvt`, `mscratch` and `mintstatus` |
 | `ends-under-a-looking-hart` | hart 1 has a hundred thousand runs that do nothing, and hart 0 looks for the end of each without rest, not woken: does the next run wait for what the last end still does? | every run ends, none after 5 ms |
 | `a-line-without-a-handler` | on each hart in turn, a line that the program's table has no row for is opened with a source that stands, which no driver can do. Does its one shared entry close it, and does the interrupted code go on? | the line is found closed each time it is opened, the hart answers, and the line is the one that is marked |
@@ -17,9 +18,11 @@ the probe [`esp32s31-hart-1`](../../probes/esp32s31-hart-1/README.md).
 | `hart-1-stops-hart-0-and-locks` | after the host's reset, so that the watchdog has both its stages, hart 1 traps, stops hart 0 as each exception's handler does, and traps again inside the handler. What ends it, with the lock-up's own reset off? | the next start answers 11.9 to 16 s after the order, by the RTC watchdog's reset of the whole chip (`0x10`), and is told hart 1's first exception and no place of either hart |
 | `a-hart-that-hangs` | nothing: the program notices by itself | the next start is told the program's own end, `hart-1-silent`, by a software reset, and an address where each hart stood |
 
-What the two records say on `s31-c` (`HW_S31_SYSTIMER_TWO_HARTS_20261225`,
+What the three records say on `s31-c` (`HW_S31_SYSTIMER_TWO_HARTS_20261225`,
+`HW_S31_SYSTIMER_OWN_ALARMS_20261225`,
 `HW_S31_WALK_BESIDE_A_WALK_20261225`): no reading of the clock ended unverified, and a load that
-the data cache does not hold takes 157 cycles alone and 189 beside the other hart's walk.
+the data cache does not hold takes 157 cycles alone and 189 beside the other hart's walk. Of
+a million waits a hart the latest ended 14 us after its instant.
 
 The image's agent calls each start well with its first answer, so a failure that a case makes is
 the first of its row, and its reset is the software's.

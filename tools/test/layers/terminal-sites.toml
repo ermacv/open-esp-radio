@@ -10,7 +10,6 @@ invalid-hart = "HW_PANIC_SOURCE: soc/espressif/esp32s31/facts/chip.toml [interru
 [steps]
 hart1 = "tasks/733, request 3: hart 1"
 small-blocks = "tasks/734: the small peripherals"
-comparator = "tasks/733, request 5: a comparator an executor"
 pump = "step 17: the pump, the entry and the images with a radio and a network"
 exception-path = "step 18: the CPU exception path as one module"
 bootstrap = "step 21: the rows no step rewrites"
@@ -52,27 +51,14 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/esp32s31/hal/src/system/platform/port.rs:crate::system::platform::port::impl port :: Platform for Port::software_reset:terminal-reference:software_reset:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
 
 # soc/espressif/family/platform/executor/src/chip.rs
-"soc/espressif/family/platform/executor/src/chip.rs:crate::chip::current_hart:terminal-reference:reset_recording:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant", "configuration-boot", "unexpected-hardware"], leaves = "comparator", stays = "hardware" }
-"soc/espressif/family/platform/executor/src/chip.rs:crate::chip::install_counter:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "comparator" }
-"soc/espressif/family/platform/executor/src/chip.rs:crate::chip::install_line:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "comparator" }
+"soc/espressif/family/platform/executor/src/chip.rs:crate::chip::current_hart:terminal-reference:reset_recording:1" = { owner = "soc/espressif/family/platform/executor", classes = ["unexpected-hardware"], stays = "hardware" }
 
 # soc/espressif/family/platform/executor/src/fault.rs
-"soc/espressif/family/platform/executor/src/fault.rs:crate::fault::impl Fault::reset:terminal-entry:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant", "configuration-boot", "unexpected-hardware"], leaves = "comparator", stays = "hardware" }
-"soc/espressif/family/platform/executor/src/fault.rs:crate::fault::impl Fault::reset:terminal-reference:reset_fault:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant", "configuration-boot", "unexpected-hardware"], leaves = "comparator", stays = "hardware" }
+"soc/espressif/family/platform/executor/src/fault.rs:crate::fault::impl Fault::reset:terminal-entry:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant", "unexpected-hardware"], leaves = "pump", stays = "hardware" }
+"soc/espressif/family/platform/executor/src/fault.rs:crate::fault::impl Fault::reset:terminal-reference:reset_fault:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant", "unexpected-hardware"], leaves = "pump", stays = "hardware" }
 
 # soc/espressif/family/platform/executor/src/executor.rs
-"soc/espressif/family/platform/executor/src/executor.rs:crate::executor::claim_core:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "comparator" }
 "soc/espressif/family/platform/executor/src/executor.rs:crate::executor::refuse_crossed_level_wake:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "pump" }
-
-# soc/espressif/family/platform/executor/src/time_driver.rs
-"soc/espressif/family/platform/executor/src/time_driver.rs:crate::time_driver::init:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "comparator" }
-"soc/espressif/family/platform/executor/src/time_driver.rs:crate::time_driver::init:reset-method:reset:2" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "comparator" }
-"soc/espressif/family/platform/executor/src/time_driver.rs:crate::time_driver::init:reset-method:reset:3" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "comparator" }
-"soc/espressif/family/platform/executor/src/time_driver.rs:crate::time_driver::assign:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "comparator" }
-"soc/espressif/family/platform/executor/src/time_driver.rs:crate::time_driver::assign:reset-method:reset:2" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "comparator" }
-"soc/espressif/family/platform/executor/src/time_driver.rs:crate::time_driver::assign:reset-method:reset:3" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "comparator" }
-"soc/espressif/family/platform/executor/src/time_driver.rs:crate::time_driver::program:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "comparator" }
-"soc/espressif/family/platform/executor/src/time_driver.rs:crate::time_driver::register:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "comparator" }
 
 # soc/espressif/family/platform/bootstrap/src/runtime.rs
 "soc/espressif/family/platform/bootstrap/src/runtime.rs:crate::runtime::hand_off:terminal-entry:hand_off:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot"], leaves = "bootstrap" }
@@ -141,14 +127,7 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::handle:terminal-reference:reset_unclaimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
 
 # soc/espressif/family/platform/runtime/src/panic/fault.rs
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::ExecutorClaimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::LinePublished:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::CounterPublished:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"], leaves = "exception-path" }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::CounterLatchStuck:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "hardware" }
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::TimerInstalled:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::TimerBinding:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::TimerBankUnavailable:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::MissingComparator:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"], leaves = "exception-path" }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::SecondaryLaunch:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot"], leaves = "exception-path" }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::SecondaryEarlyFault:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "hardware" }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::WakerCrossedHarts:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"], leaves = "exception-path" }

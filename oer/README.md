@@ -12,7 +12,7 @@ else takes what the start hands over, by a trait or by a type of `oer::time` and
 `oer::network`.
 
 ```rust
-use oer::esp32s31::{Chip, InterruptTable, Interrupts, Root, StartFault, console};
+use oer::esp32s31::{Chip, InterruptTable, Interrupts, Root, StartFault, Time, Waits, console};
 
 oer::esp32s31::entry!(main);
 
@@ -23,14 +23,16 @@ fn main(chip: Chip) -> ! {
 
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
-    let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
+    let (chip, irq, hart) = chip.adopt(InterruptTable)?;
     let Interrupts { wake, alarm, console_usb } = irq;
-    let timer = chip.system_timer;
-    let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm1)?;
+    let time = Time::start(chip.system_timer)?;
+    let waits = Waits::new();
+    let own = hart.waits(&waits, time.clock, alarm, time.alarm1);
+    let timer = own.timer();
     let (mut console, _pads) = console::open(&hart, console_usb)?;
-    let app = pin!(async { report::run(&mut console, time.timer(), last.cause()).await });
+    let app = pin!(async { report::run(&mut console, timer, last.cause()).await });
     let lines = chip.software_interrupts;
-    hart.run(&time, chip.watchdogs.rtc, lines.line0, wake, lines.irq0, Root::new(app))
+    hart.run(own, chip.watchdogs.rtc, lines.line0, wake, lines.irq0, Root::new(app))
 }
 ```
 
@@ -60,7 +62,8 @@ An image declares its harts (`[package.metadata.open-radio] harts = ["boot", 1]`
 the feature `second-hart`. `chip.adopt_both::<Second>(InterruptTable)` brings hart 1 up and
 gives it at rest; `secondary::second!` names what the program runs there and what it lends
 it, and `Hart1::run` begins a run, which ends when that function returns. Its executor's
-alarm is `secondary::alarm`, a comparator that hart 0 programs. The places by which
+alarm is `secondary::HartAlarm1`, which `Hart1::alarm` makes of a comparator: the run waits by it
+and gives it back. The places by which
 the harts hand something over lie in the SRAM: `secondary::placed_static!` puts them there.
 A buffer handed over lies where its owner chose.
 
@@ -71,7 +74,7 @@ A buffer handed over lies where its owner chose.
 | `time` | `Clock`, `Timer`, `Duration`, `Instant`: the time as a trait, so that a caller names no chip | an application's own code |
 | `network` (`network`) | the network core and its runtime (`core`, `runtime`), what a port of theirs is written in (`ethernet`), the frames' and addresses' types (`wire`) | an image with a network |
 | `print` and `println!` | one line on the early console | any module |
-| `esp32s31` | the start: `entry!`, `Chip`, `Hart0`, `StartFault`, `Time` and `Timer`, what a program observes at its own end (`Controller`, `Nothing`), how the last start ended (`Last`, `End`) and where each hart stood (`Stood`, `Lockup`, `Exception`), the program's own word of this one (`Well`, `program_fault`, `restart_chip`), the generator (`Entropy`), the first right to a place (`First`), the interrupt table and a root | `start.rs` |
+| `esp32s31` | the start: `entry!`, `Chip`, `Hart0`, `StartFault`, `Time`, `Waits` and `Timer`, what a program observes at its own end (`Controller`, `Nothing`), how the last start ended (`Last`, `End`) and where each hart stood (`Stood`, `Lockup`, `Exception`), the program's own word of this one (`Well`, `program_fault`, `restart_chip`), the generator (`Entropy`), the first right to a place (`First`), the interrupt table and a root | `start.rs` |
 | `esp32s31::secondary` (`second-hart`) | hart 1: `second!`, the hart at rest, in a run and on itself (`Hart1`, `Hart1Running`, `OnHart1`), its executor's alarm and a place in the SRAM (`placed_static!`) | `start.rs` |
 | `esp32s31::console` (`console`) | the USB Serial/JTAG's byte stream and its opening | `start.rs` |
 | `esp32s31::aes` | the AES accelerator as one synchronous AES-128 engine | `start.rs` |

@@ -24,8 +24,15 @@ pub(crate) type PendingSources = Next<DebugStatus>;
 /// Every hart's enable bytes, by which the entry of a line without a row closes it.
 pub(crate) type UnservedLines = Next<PendingSources>;
 
+/// Hart 0's software line, for who wakes its executor.
+pub type Cpu0Line = Next<UnservedLines>;
+/// Hart 1's.
+pub type Cpu1Line = Next<Cpu0Line>;
+/// The system timer's counter, for every clock.
+pub type ClockCounter = Next<Cpu1Line>;
+
 /// What is handed to hart 1 at its bring-up.
-pub type Hart1Mail = Next<UnservedLines>;
+pub type Hart1Mail = Next<ClockCounter>;
 /// What crosses between a program and hart 1.
 pub type Hart1Work = Next<Hart1Mail>;
 
@@ -45,6 +52,9 @@ pub(super) struct Told {
     pub(super) debug_status: Right<DebugStatus>,
     pub(super) pending_sources: Right<PendingSources>,
     pub(super) unserved_lines: Right<UnservedLines>,
+    pub(super) cpu0_line: Right<Cpu0Line>,
+    pub(super) cpu1_line: Right<Cpu1Line>,
+    pub(super) clock_counter: Right<ClockCounter>,
     pub(super) hart1_mail: Right<Hart1Mail>,
     pub(super) hart1_work: Right<Hart1Work>,
     pub(super) program: ProgramRights,
@@ -61,6 +71,9 @@ impl Told {
         let (debug_status, rights) = rights.next();
         let (pending_sources, rights) = rights.next();
         let (unserved_lines, rights) = rights.next();
+        let (cpu0_line, rights) = rights.next();
+        let (cpu1_line, rights) = rights.next();
+        let (clock_counter, rights) = rights.next();
         let (hart1_mail, rights) = rights.next();
         let (hart1_work, program) = rights.next();
         Self {
@@ -73,6 +86,9 @@ impl Told {
             debug_status,
             pending_sources,
             unserved_lines,
+            cpu0_line,
+            cpu1_line,
+            clock_counter,
             hart1_mail,
             hart1_work,
             program,

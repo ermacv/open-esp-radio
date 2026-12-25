@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 //! The HIL hart-1 service: the two harts of the device wake each other's tasks as often
 //! as the host asks, hart 0 reads past the data cache while hart 1 polls a word of the
-//! same memory, hart 1's runs end and begin again, both harts trap at one instant, a line
+//! same memory, both wait for the same instants, hart 1's runs end and begin again, both harts trap at one instant, a line
 //! without a handler raises an interrupt, hart 1 locks with hart 0 stopped, and
 //! hart 1 stops answering when it is told to.
 
@@ -15,6 +15,7 @@ oer_protocols_hil_protocol::messages! {
     endpoint Clock = "hart-1/clock" => Clocked;
     endpoint Walk = "hart-1/walk" => Walked;
     endpoint Whole = "hart-1/whole" => Wrote;
+    endpoint Wait = "hart-1/wait" => Waited;
     endpoint Runs = "hart-1/runs" => Ran;
     endpoint Looks = "hart-1/looks" => Looked;
     endpoint Stray = "hart-1/stray" => Strayed;
@@ -26,6 +27,7 @@ oer_protocols_hil_protocol::messages! {
     topic Clocked = "hart-1/clocked";
     topic Walked = "hart-1/walked";
     topic Wrote = "hart-1/wrote";
+    topic Waited = "hart-1/waited";
     topic Ran = "hart-1/ran";
     topic Looked = "hart-1/looked";
     topic Strayed = "hart-1/strayed";
@@ -212,6 +214,48 @@ pub struct Wrong {
     pub due: u32,
 }
 
+/// How far a wait's instant lies after the one before it.
+pub const NEXT_MICROS: core::ops::RangeInclusive<u32> = 20..=2_000;
+/// A wait that ends so long after its instant was woken by something else than its alarm, or
+/// by one that came late.
+pub const LATE_MICROS: u32 = 100;
+
+/// Both harts wait at one time for the same instants, drawn from `seed`, each
+/// [`NEXT_MICROS`] after the one before.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Wait {
+    pub together: Together,
+    /// The waits of each waiter.
+    pub rounds: u32,
+    pub seed: u32,
+}
+
+/// The waiters of each hart.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Together {
+    /// A wait whose alarm does not come has nothing else to end it on hart 1.
+    One,
+    Eight,
+}
+
+/// Every wait ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Waited {
+    pub hart0: WaitsBy,
+    pub hart1: WaitsBy,
+}
+
+/// A hart's waits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct WaitsBy {
+    pub waits: u32,
+    /// Those that ended before their instant.
+    pub early: u32,
+    /// Those that ended [`LATE_MICROS`] after it or later.
+    pub late: u32,
+    pub latest_micros: u32,
+}
+
 /// Hart 1's run is ended and begun again `rounds` times. In each it answers questions, asks
 /// some and waits by its timer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -321,6 +365,7 @@ oer_protocols_hil_agent::service! {
         Clock(Clock) => command clock,
         Walk(Walk) => command walk,
         Whole(Whole) => command whole,
+        Wait(Wait) => command wait,
         Runs(Runs) => command runs,
         Looks(Looks) => command looks,
         Stray(Stray) => command stray,

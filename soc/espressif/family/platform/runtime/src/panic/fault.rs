@@ -4,14 +4,7 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum FaultReason {
-    ExecutorClaimed = 3,
-    LinePublished = 4,
-    CounterPublished = 7,
     CounterLatchStuck = 8,
-    TimerInstalled = 9,
-    TimerBinding = 11,
-    TimerBankUnavailable = 12,
-    MissingComparator = 14,
     /// A secondary hart's launch did not complete; the hart is not confirmed
     /// held again. Observations: the stage (1 unprovisioned, 2 no entry, 3
     /// handshake used, 4 start refused, 5 not entered, 6 boot word kept, 7
@@ -32,27 +25,8 @@ pub enum FaultReason {
 impl FaultReason {
     pub const fn class(self) -> oer_portable_records_diagnostics::fault::Class {
         match self {
-            Self::ExecutorClaimed => {
-                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
-            }
-            Self::LinePublished => {
-                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
-            }
-            Self::CounterPublished => {
-                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
-            }
             Self::CounterLatchStuck => {
                 oer_portable_records_diagnostics::fault::Class::UnexpectedHardware
-            }
-            Self::TimerInstalled => {
-                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
-            }
-            Self::TimerBinding => oer_portable_records_diagnostics::fault::Class::SoftwareInvariant,
-            Self::TimerBankUnavailable => {
-                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
-            }
-            Self::MissingComparator => {
-                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
             }
             Self::SecondaryLaunch => {
                 oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
@@ -68,14 +42,7 @@ impl FaultReason {
 
     pub(super) const fn from_code(code: u32) -> Option<Self> {
         match code {
-            3 => Some(Self::ExecutorClaimed),
-            4 => Some(Self::LinePublished),
-            7 => Some(Self::CounterPublished),
             8 => Some(Self::CounterLatchStuck),
-            9 => Some(Self::TimerInstalled),
-            11 => Some(Self::TimerBinding),
-            12 => Some(Self::TimerBankUnavailable),
-            14 => Some(Self::MissingComparator),
             35 => Some(Self::SecondaryLaunch),
             36 => Some(Self::SecondaryEarlyFault),
             40 => Some(Self::WakerCrossedHarts),
@@ -86,14 +53,7 @@ impl FaultReason {
     // Only next-boot reporting calls this; fault capture records the enum code.
     pub const fn name(self) -> &'static str {
         match self {
-            Self::ExecutorClaimed => "ExecutorClaimed",
-            Self::LinePublished => "LinePublished",
-            Self::CounterPublished => "CounterPublished",
             Self::CounterLatchStuck => "CounterLatchStuck",
-            Self::TimerInstalled => "TimerInstalled",
-            Self::TimerBinding => "TimerBinding",
-            Self::TimerBankUnavailable => "TimerBankUnavailable",
-            Self::MissingComparator => "MissingComparator",
             Self::SecondaryLaunch => "SecondaryLaunch",
             Self::SecondaryEarlyFault => "SecondaryEarlyFault",
             Self::WakerCrossedHarts => "WakerCrossedHarts",

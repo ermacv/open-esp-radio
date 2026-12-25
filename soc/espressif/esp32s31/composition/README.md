@@ -14,13 +14,14 @@ program's own `start`, whose steps are written out in it:
 |---|---|---|
 | `chip.last()` | the chip, lent | how the last start ended, and how many came in a row |
 | `chip.adopt(table)` | the chip | the devices, the table's tokens, `Hart0` |
-| `hart.start_timer(counter, comparators, token, alarm)` | each by value | `Time` |
+| `Time::start(chip.system_timer)` | the system timer | `Time`: the clock and the three comparators |
+| `hart.waits(&waits, clock, token, alarm)` | the place of the deadlines, lent; a comparator | `Own`, which lends the tasks their timer |
 | `hart.router()` | hart 0, lent | the router, for a driver's entry |
 | `hart.well()` | hart 0, lent | what the program says it is well by |
-| `hart.run(&time, watchdog, line, wake, irq, roots)` | hart 0, and the time lent | nothing: it runs for good |
+| `hart.run(own, watchdog, line, wake, irq, roots)` | hart 0, and each by value | nothing: it runs for good |
 
 A step takes what the one before gave, so none comes too early or twice: a chip is
-adopted once, no executor runs without a time or with an unfed watchdog, and no entry
+adopted once, no executor of hart 0 runs without a time or with an unfed watchdog, and no entry
 is bound after `run`. A step refuses, with a `StartFault`, only for what no build can
 know: the clock the bootstrap left, a counter that does not latch, the generator's
 health, hart 1's start. Until the executor runs nothing could handle that, so it ends
@@ -76,8 +77,8 @@ program, and both take the owner of the cores, which the start gives to the prog
 start takes the table's tokens apart by name, so that an entry nobody binds does not build.
 
 A task is a root of the executor and borrows its state from `start`'s frame. It waits
-by a timer lent by the time (`time.timer()`); a level's task and whoever only reads
-take `time.clock()`. `Chip<O>` names in its type what the program observes at its own
+by the timer that `own` lends (`own.timer()`); a level's task and whoever only reads
+take `time.clock`. `Chip<O>` names in its type what the program observes at its own
 end beside the runtime's record: `Nothing` by default, or `Controller`, the interrupt
 controller's words after an exception, which needs more of the interrupt stack. A
 program's own places are opened by the rights the chip comes with (`chip.rights`, the
@@ -105,8 +106,9 @@ the end, which gives hart 1 at rest and what was lent. Let go, the run goes on f
 program's life.
 
 - The program binds hart 1's rows on hart 0 (`Hart1::rows`) and lends the lines; the
-  run opens them, by guards that close them.
-- `OnHart1::run` runs roots on hart 1's executor until each has finished. Its interrupts
+  run opens them, by guards that close them. `Hart1::alarm` makes the executor's alarm so.
+- `OnHart1::run` runs roots on hart 1's executor until each has finished, by an alarm that it
+  gives back, or by `NoWaits`. Its interrupts
   are enabled meanwhile and masked otherwise.
 - The question and the answer are one `Exchange` in SRAM. It orders memory; lines and
   devices cross too, so a full fence stands before and after each crossing.

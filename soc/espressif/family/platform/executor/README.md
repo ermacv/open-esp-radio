@@ -15,7 +15,7 @@ The executor keeps one ready bit a task, polls each
 task ready when a round starts once, by a direct call, and does not poll a
 finished root again. Every root is ready for the first round. A task woken during a round waits for the
 next one, after the executor's timers and signals. Every waker has one vtable, the binding's, whose data is the executor and the task's
-index, never a pointer; the timer queue keeps one deadline per task by that
+index, never a pointer; an executor's deadlines, one a task, lie by that
 index. Each poll of a root is one direct call of its never-inlined instance of
 `task::poll_root`, whose zero-sized first parameter, `task::PollBoundary`,
 marks it in the DWARF for the image checks. An executor
@@ -23,19 +23,18 @@ implements `SignalExecutor`, so an `IrqSignal` wakes a task by its
 `TaskId`. An executor's context is the executor that runs on the core and
 the interrupt level it entered at (`mintstatus.mil`): a hardware interrupt
 that preempts it runs at a higher level and is never its context, so it gets
-no signal context and no timer slot. The executor's calls into the chip
+no signal context. The executor's calls into the chip
 (software interrupt lines, the wait for an interrupt, the interrupt level,
 the core, the system timer's counter, the pending sources) sit in
 `chip.rs`; architectural instructions come from `oer-portable-machine-riscv`. The executor
 names no chip: its code is generic over a chip binding `B: Binding`, whose
 `Port` is the chip HAL's implementation of the platform port's
-`ExecutorPlatform` and `Platform` (`oer-soc-espressif-family-contracts-platform`) for source
-IDs, pending and debugger reads, the software lines, the counter, the
-comparators and the fatal path; the hart geometry is the port's. Rust has no
+`ExecutorPlatform` and `Platform` (`oer-soc-espressif-family-contracts-platform`) for each
+hart's own software line and its source, the counter, the debugger's read and the fatal path; the hart geometry is the port's. Rust has no
 generic statics, so the chip's composition crate declares the binding once
-with `bind!(Esp32s31, Port)` (`soc/espressif/esp32s31/composition`): the `Storage` of the
-port's published lines, counter latch and comparator writer, the one
-`static` waker vtable. The signal lists and memory contexts
+with `bind!(Esp32s31, Port)` (`soc/espressif/esp32s31/composition`): the `Storage` of what
+every context reads, the counter and each hart's line, each in a cell that one right of the
+root fills, and the one `static` waker vtable. The signal lists and memory contexts
 (`ThreadContext<SWI>`) name no binding, since an
 image links one.
 
@@ -144,9 +143,7 @@ million wakes each way at once lost none (`HW_S31_FROM_CPU_ACROSS_HARTS_20261223
 ## Harts
 
 Each executor starts with its hart's `Hart<H>` (from that hart's interrupt
-enable) and const-checks that its table entry names hart `H`. An executor
-runs on any hart that has its own router, on a `FROM_CPU` line routed to that hart's
-bank. Each executor's ready mask and task slots are its own, as the running
+enable) and const-checks that its table entry names hart `H`. Each executor's ready mask and task slots are its own, as the running
 context is its hart's.
 
 A wake of a task works from any hart: it marks the task, atomically, and raises its
@@ -158,72 +155,82 @@ woken on its own hart alone, since a line's pending byte is its hart's own
 (`HW_S31_CLIC_PENDING_PER_HART_20261119`): its waker woken on the other hart records
 `WakerCrossedHarts` and resets.
 
-The time driver consumes `SystemTimer`, containing
-the running timer's disjoint owners from the reset root: our comparator writer, three alarm
-acknowledgers that each strobe their own bit of the shared
-acknowledgement block, and the shared counter latch, which every context
-of every hart reads through `oer-soc-espressif-family-drivers-system-timer`: strobe, 64 bounded
+## Time
+
+A task waits by a timer that it is lent, and nothing about a wait is shared between
+contexts:
+
+- **`Waits`** holds one executor's deadlines, a cell a task, in the frame of the program that
+  runs it. A wait writes the cell of the task that polls it (the executor's waker names the
+  task) and reaches no register. A wait polled with another waker, a join's for each of its
+  children, is woken at once: it is polled in every round until its deadline and ends when it
+  is due.
+- **`HartAlarm`** is the executor's comparator of the system timer at rest: its target, and
+  the line of its row of the table, closed. It is made on hart 0 and crosses to its hart
+  (`Send`). Row `Alarm<B, SWI, P> => Alarm::enter` has the comparator's interrupt, whose
+  handler acknowledges its own bit and pends the executor.
+- **`Own`**, the two together, lends the tasks their `Timer<'_, B, SWI>` (`Copy`, not `Send`)
+  and is taken by the run. **An `Own` let go without a run wakes nobody**, and it says so
+  (`must_use`). `NoWaits` stands for none: such an executor's tasks have no timer.
+- **`SystemClock`** (`Copy`, `Send`, `'static`) only reads. `publish_counter` makes it of a
+  started timer's counter.
+
+A round marks the tasks whose deadline has come, serves the signals, polls, and then has the
+comparator hold the earliest deadline: once, whatever its tasks asked. It loads nothing where
+the comparator holds that deadline and no alarm came. After a load it reads the counter: a
+target that passed meanwhile, or is nearer than a load takes, is due, and the executor goes
+round again before it sleeps (`oer-soc-espressif-family-drivers-system-timer`, `arm`). No
+deadline is a target two years ahead: a comparator stays enabled from the timer's start on, so
+that no executor writes a word another one writes. An alarm that comes for a target that was
+replaced finds nothing due.
+
+After an alarm the deadline is loaded again even where it stands: the read of the counter may
+end unverified, on a floor below the deadline, and the alarm that came would be the only one.
+
+Every context of every hart reads the counter through
+`oer-soc-espressif-family-drivers-system-timer`: strobe, 64 bounded
 VALID polls per settle, then up to 16 LO/HI/LO rounds, retaining a
 monotonic floor when other strobes (a preempting context's, or another
 hart's between any two accesses) prevent verification. The binding
 requires the family driver's latch atoms on the platform port's counter owner;
-HAL performs no retry. S31 selects 16 ticks per microsecond. Alarm
-interrupts never borrow the comparator writer or a task's timer queue.
-Successful `init` returns the affine, hart-local `Time<B>`;
-each `grant` borrows it. A timer binding cannot precede initialization.
-`Time::timer` lends the hart's tasks a `Timer<'_, B>` (`Copy`, not `Send`), which
-waits in the queue of the task that polls it, and `Time::clock` gives a
-`SystemClock<B>` (`Copy`, `Send`, `'static`), which only reads. A wait polled with a
-waker that is not the executor's own, a join's for each of its children, is woken at
-once: it is polled in every round until its deadline and ends when it is due.
-An executor on another hart gets its comparator through `grant`, which
-borrows the same authority on the writer's hart, publishes the assignment,
-binds the comparator in the writer's bank and the alarm's entry among that hart's rows of
-the table, and returns an affine,
-`Send` `AlarmGrant<B, SWI, Entry>`: the right to the alarm's line. On the alarm entry's
-hart `AlarmGrant::open` checks the entry's hart at
-compile time and opens the line for as long as the `OpenAlarm` it gives lives, which lends
-the timers of that hart's tasks. The alarm's
-handler there acknowledges only its own bit; the writer remains the one
-writer of the SYSTIMER configuration. That executor's timer latency past a
-deadline adds, as stated parts and not measured numbers, the cross-hart
-raise of its publication, the writer's preemption on its hart and the
-writer executor's round in progress, since the writer programs published
-deadlines when it serves its timers at the start of a round.
+HAL performs no retry. S31 selects 16 ticks per microsecond.
+
+## Statics and sources
 
 The writable statics of this package that contexts of two harts reach, the arrays whose
-neighbouring entries they write included, lie in critical SRAM: each executor's claim,
-ready mask, current task and mode, each hart's running context, the binding's storage,
-the time driver's assignments, published deadlines, slots and fired flags
-(`placed_static!`), and the wake flags (`zeroed_static!`). The idle account of a
+neighbouring entries they write included, lie in critical SRAM: each executor's
+ready mask and current task, each hart's running context, the binding's storage and the word
+of each executor's alarm that it came (`placed_static!`), and the wake flags (`zeroed_static!`). The idle account of a
 `cpu-load` build, an entry a hart, lies in ordinary memory. An image places its own the
 same way, by `placed_static!` in `critical_data`: the hand-overs between its harts.
 Nothing checks an image's choice.
 
-Software line identities use `SoftwareInterrupt`, and comparator selection uses
-the platform's `Comparator`; fixed source numbers are checked in const contexts.
+An executor is its hart's: executor `n` runs on hart `n`, by software interrupt `n`
+(`SoftwareInterrupt`), so who wakes it knows its hart. Fixed source numbers are checked in
+const contexts.
 
 The interrupt table uses numeric levels and harts and each part's
-`InterruptSource`, with no vendor enum. Executor start and timer binding
-consume the table token and interrupt part through `Router::bind`.
+`InterruptSource`, with no vendor enum. Executor start and an alarm
+consume the table token and interrupt part through `Router::bind` or `Rows::bind`.
 Constructors consume owned HAL parts from the reset root; only the PAC root
 claims hardware.
 
 ## Setup and invariant failures
 
-`init` and `ComparatorWriter::adopt` refuse a counter whose latch does not settle, with
-`Fault::CounterLatchStuck`; the image calls the fault's never-returning `reset`, which
-records it through the staged runtime's `fatal::reset_recording` on platform `P`. A binding
-refuses nothing. `Executor::run` never returns: the hart's program ends with the chip's
+Nothing here refuses. The one fault of the hardware, a counter whose latch does not settle,
+is the timer's start's (`Fault::CounterLatchStuck`), which the image records by the fault's
+never-returning `reset`, through the staged runtime's `fatal::reset_recording` on platform
+`P`. `Executor::run` never returns: the hart's program ends with the chip's
 reset. `Executor::run_to_end` returns when each of its roots has finished, and leaves the
-executor's words as they were before: no hart its own, no task ready, no deadline kept or
-published, so that a waker that outlived its task marks a bit and raises nothing. `Executor::rest` is the idle of a hart that
+executor's words as they were before: no task ready, no deadline kept, its alarm's line closed
+and its comparator without a target, and gives the alarm back. A waker that outlived its task
+marks a bit and raises the hart's line, which finds nothing; the next run forgets it. `Executor::rest` is the idle of a hart that
 runs nothing: it lowers the hart's own line, looks for work and waits. `Raise` is the
 notify by that line, and `OwnLine` the line installed before its executor is made on its
 hart.
 
-Duplicate publication and missing comparator ownership are named faults. No task, handler, comparator or
-line owner is released on their terminal path. Four diagnostic words and the
+A level task's waker that is woken on another hart is the one fault of our own software left.
+Four diagnostic words and the
 reason reuse the runtime's retained panic slot; the next boot prints them,
 retaining the record if console output is refused.
 
@@ -265,7 +272,8 @@ samples on its own hart and refuses windows of zero or at least 2^31 us
 (about 35 minutes). Timestamp and cumulative-counter differences wrap. This
 information has no scheduling policy or acceptance threshold.
 
-Timer events use the same observer and cfg. All observer calls are static, with
+Timer events use the same observer and cfg: when a round looked for deadlines and whether an
+alarm had come, and what it loaded (`observation::timer`). All observer calls are static, with
 no callback table. The executor retains no measurement totals or window state.
 The PHY diagnostic image owns the timer report collector and its window guard.
 Uninstrumented builds contain no observation clock reads or observer state.

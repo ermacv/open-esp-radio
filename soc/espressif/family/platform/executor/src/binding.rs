@@ -3,16 +3,11 @@
 //!
 //! Rust has no generic statics, so the executor's code is generic over a
 //! binding `B` and the chip's composition crate declares the concrete
-//! statics once, with [`bind!`](crate::bind): the storage, the one waker
+//! statics once, with [`bind!`](crate::bind): the storage and the one waker
 //! vtable.
 
-use oer_portable_memory_placement::{ClaimCell, OnceValue};
+use oer_portable_memory_placement::OnceValue;
 use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Platform};
-
-use static_cell::StaticCell;
-
-use crate::chip::{Line, SOFTWARE_INTERRUPT_COUNT};
-use crate::systimer::ComparatorWriter;
 
 /// A chip binding: the platform port the executor runs over, its storage
 /// and its one waker vtable. Only [`bind!`](crate::bind) implements it.
@@ -34,24 +29,13 @@ pub trait Binding: Sized + 'static {
     type LevelPend: oer_soc_espressif_family_interrupt_table::TaskLinePend<0>;
 }
 
-/// The blocks the executor owns, published once each: the counter latch
-/// every context reads, the four software interrupt lines and the
-/// comparator owner its time driver's writer holds.
+/// What every context reads of the executor's platform, each in a cell that the one right to
+/// it fills: the counter, and the line of each hart's executor.
 pub struct Storage<P: ExecutorPlatform> {
-    /// The shared counter latch every context reads, published once by the
-    /// time driver's handoff.
-    pub(crate) counter: OnceValue<P::Counter>,
-    pub(crate) line0: StaticCell<P::Line0>,
-    pub(crate) line1: StaticCell<P::Line1>,
-    pub(crate) line2: StaticCell<P::Line2>,
-    pub(crate) line3: StaticCell<P::Line3>,
-    /// Each executor's line, published once for wakers; only the line's
-    /// handler lowers it. Boot lowers the line before it is published.
-    pub(crate) lines: [OnceValue<Line<P>>; SOFTWARE_INTERRUPT_COUNT],
-    /// The boot context hands the bank to its one writer executor. Each
-    /// alarm handler holds its own comparator's alarm part and never
-    /// borrows the bank.
-    pub(crate) bank: ClaimCell<ComparatorWriter<P>>,
+    pub(crate) counter: OnceValue<P::Counter, P::CounterRight>,
+    /// Boot lowers a line before it is published; only its handler lowers it after.
+    pub(crate) line0: OnceValue<P::Line0, P::Line0Right>,
+    pub(crate) line1: OnceValue<P::Line1, P::Line1Right>,
 }
 
 impl<P: ExecutorPlatform> Storage<P> {
@@ -63,12 +47,8 @@ impl<P: ExecutorPlatform> Storage<P> {
     pub const fn new() -> Self {
         Self {
             counter: OnceValue::new(),
-            line0: StaticCell::new(),
-            line1: StaticCell::new(),
-            line2: StaticCell::new(),
-            line3: StaticCell::new(),
-            lines: [const { OnceValue::new() }; SOFTWARE_INTERRUPT_COUNT],
-            bank: ClaimCell::new(),
+            line0: OnceValue::new(),
+            line1: OnceValue::new(),
         }
     }
 }
