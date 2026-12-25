@@ -15,7 +15,7 @@ use oer_hil_services_hart_extensions::{
     CALLEE_A0, Case as Instruction, End, LBU_WORD, MSTATUS_MIE, RA_MARK, Ran, Record, Request,
     RunCase, S0_MARK, S1_MARK, S2_MARK,
 };
-use oer_protocols_hil_protocol::Service as _;
+use oer_protocols_host_link_wire::Service as _;
 
 const SCENARIO: Scenario = Scenario::new(
     "hart-extensions",

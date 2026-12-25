@@ -2,7 +2,7 @@ use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit};
 use oer_portable_crypto_contracts_engine::block::{Block, BlockEngine};
 
 use super::*;
-use oer_protocols_hil_protocol::Message;
+use oer_protocols_host_link_wire::Message;
 
 /// RustCrypto's AES-128 as the engine's block primitive.
 struct Software;
@@ -152,7 +152,7 @@ fn refusals_are_typed_answers() {
 
 #[test]
 fn the_service_serves_exactly_its_endpoint() {
-    use oer_protocols_hil_protocol::Service;
+    use oer_protocols_host_link_wire::Service;
     assert_eq!(Request::REQUESTS, [UnwrapKey::KEY]);
     assert_eq!(Request::KEYS, [UnwrapKey::KEY, Unwrapped::KEY]);
 }

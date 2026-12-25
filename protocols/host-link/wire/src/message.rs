@@ -57,19 +57,36 @@ impl core::fmt::Display for Key {
     }
 }
 
-/// One message type of the protocol.
-pub trait Message: Serialize + DeserializeOwned + Schema {
+/// One message: what a request or an answer carries. Its octets may be borrowed, by who sends
+/// it from where they lie and by who hears it from the frame.
+pub trait Message: Serialize + Schema {
     /// Where the message lives: its module is the first path segment.
     const PATH: &'static str;
     const KEY: Key = Key::of::<Self>(Self::PATH);
-    /// The frame direction: the host sends endpoints, the device the rest.
-    const WIRE_KIND: crate::WireKind = crate::WireKind::Event;
 }
 
 /// A message the host sends and the device answers with exactly one
-/// [`Endpoint::Response`], or with the `base` module's `Rejected`.
+/// [`Endpoint::Response`], or refuses ([`Refusal`](crate::Refusal)).
 pub trait Endpoint: Message {
-    type Response: Message;
+    type Response<'a>: Message;
+}
+
+/// An endpoint whose answer borrows nothing, so that who asks can have it by value.
+pub trait Whole: Endpoint<Response<'static>: DeserializeOwned> {}
+impl<E: Endpoint<Response<'static>: DeserializeOwned>> Whole for E {}
+
+/// A payload that is none of the message it is to be: a defect of its sender, since equal keys
+/// mean equal schemas.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Undecoded;
+
+/// The message in `payload`, which it borrows.
+///
+/// # Errors
+///
+/// It is none.
+pub fn read<'a, M: Message + Deserialize<'a>>(payload: &'a [u8]) -> Result<M, Undecoded> {
+    postcard::from_bytes(payload).map_err(|_| Undecoded)
 }
 
 /// What a mounted service puts on the wire: the keys of the endpoints it
@@ -78,7 +95,7 @@ pub trait Endpoint: Message {
 pub trait Service {
     const KEYS: &'static [Key];
     /// The keys of the endpoints it serves: no two services of an image
-    /// serve the same one (the agent's `image_keys!` checks it).
+    /// serve the same one (the device's `image_keys!` checks it).
     const REQUESTS: &'static [Key];
 }
 
@@ -87,40 +104,56 @@ pub trait Service {
 ///
 /// ```ignore
 /// messages! {
-///     endpoint GetBootStatus = "core/boot/get" => BootEvidence;
-///     topic BootEvidence = "core/boot";
+///     endpoint Take = "ethernet/take" => Taken<'a>;
+///     topic Taken<'a> = "ethernet/taken";
 /// }
 /// ```
 ///
 /// An endpoint and a topic name an existing type: an endpoint is a request
-/// the host sends, a topic what the device answers it with.
+/// the host sends, a topic what the device answers it with. One that borrows
+/// its octets names their lifetime, and an answer's is `'a`.
 #[macro_export]
 macro_rules! messages {
-    ($($(#[$meta:meta])* $kind:ident $name:ident = $path:literal $(=> $response:ty)?;)*) => {
-        $($crate::__message!($(#[$meta])* $kind $name = $path $(=> $response)?);)*
+    ($(
+        $(#[$meta:meta])* $kind:ident $name:ident $(<$life:lifetime>)? = $path:literal
+        $(=> $response:ty)?;
+    )*) => {
+        $($crate::__message!(
+            $(#[$meta])* $kind $name $(<$life>)? = $path $(=> $response)?
+        );)*
 
         /// The keys of this module's messages, in declaration order.
-        pub const KEYS: &[$crate::Key] = &[$(<$name as $crate::Message>::KEY,)*];
+        pub const KEYS: &[$crate::Key] = &[$($crate::__key!($name $(<$life>)?),)*];
+    };
+}
+
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __key {
+    ($name:ident) => {
+        <$name as $crate::Message>::KEY
+    };
+    ($name:ident <$life:lifetime>) => {
+        <$name<'static> as $crate::Message>::KEY
     };
 }
 
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __message {
-    ($(#[$meta:meta])* endpoint $name:ident = $path:literal => $response:ty) => {
+    (
+        $(#[$meta:meta])* endpoint $name:ident $(<$life:lifetime>)? = $path:literal
+        => $response:ty
+    ) => {
+        $crate::__message!($(#[$meta])* topic $name $(<$life>)? = $path);
         $(#[$meta])*
-        impl $crate::Message for $name {
-            const PATH: &'static str = $path;
-            const WIRE_KIND: $crate::WireKind = $crate::WireKind::Command;
-        }
-        $(#[$meta])*
-        impl $crate::Endpoint for $name {
-            type Response = $response;
+        impl $(<$life>)? $crate::Endpoint for $name $(<$life>)? {
+            type Response<'a> = $response;
         }
     };
-    ($(#[$meta:meta])* topic $name:ident = $path:literal) => {
+    ($(#[$meta:meta])* topic $name:ident $(<$life:lifetime>)? = $path:literal) => {
         $(#[$meta])*
-        impl $crate::Message for $name {
+        impl $(<$life>)? $crate::Message for $name $(<$life>)? {
             const PATH: &'static str = $path;
         }
     };

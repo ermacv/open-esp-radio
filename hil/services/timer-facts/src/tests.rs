@@ -1,13 +1,13 @@
 extern crate std;
 
 use oer_portable_values_counter::{SignedTicks, Ticks};
-use oer_protocols_hil_protocol::{MAX_POSTCARD_BYTES, Service};
+use oer_protocols_host_link_wire::{MAX_PAYLOAD, Service};
 use serde::Serialize;
 
 use super::*;
 
 fn encoded_length(message: &impl Serialize) -> usize {
-    let mut buffer = [0_u8; 2 * MAX_POSTCARD_BYTES];
+    let mut buffer = [0_u8; 2 * MAX_PAYLOAD];
     postcard::to_slice(message, &mut buffer)
         .expect("a test message fits twice the frame")
         .len()
@@ -77,8 +77,8 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         ),
     ] {
         assert!(
-            length <= MAX_POSTCARD_BYTES,
-            "{name}: {length} bytes, past the frame's {MAX_POSTCARD_BYTES}"
+            length <= MAX_PAYLOAD,
+            "{name}: {length} bytes, past the frame's {MAX_PAYLOAD}"
         );
     }
 }
@@ -115,7 +115,7 @@ fn every_request_fits_one_frame() {
         encoded_length(&Concurrent::Stop),
         encoded_length(&Words),
     ] {
-        assert!(length <= MAX_POSTCARD_BYTES, "{length} bytes");
+        assert!(length <= MAX_PAYLOAD, "{length} bytes");
     }
 }
 

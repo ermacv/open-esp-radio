@@ -39,7 +39,7 @@ fn a_reset_counts_only_when_another_boot_answers() {
     // The device runs on, and its link serves the cases that follow.
     assert_eq!(
         dut.link()
-            .and_then(oer_hil_host_link::Link::running_boot_id),
+            .and_then(oer_board_host_link::Link::running_boot_id),
         Some(100)
     );
 }
@@ -120,8 +120,8 @@ fn a_restart_of_the_device_continues_on_its_new_boot_without_a_board_reset() {
 fn a_restart_the_console_stayed_through_is_told_by_the_boot_the_case_was_on() {
     let board = FakeBoard::new(vec![rts(true, true)]);
     board.image_up.set(true);
-    let (mut device, link) = oer_hil_host_link::test_support::Device::new(100);
-    device.send(0, crate::fakes::hello());
+    let (mut device, link) = oer_board_host_link::test_support::Device::new(100);
+    device.hello(crate::fakes::hello());
     assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
     device.reboot(101, crate::fakes::hello());
     device.unanswered();
@@ -141,8 +141,8 @@ fn a_restart_the_console_stayed_through_is_told_by_the_boot_the_case_was_on() {
 #[test]
 fn a_restart_followed_without_a_hello_keeps_the_boot_that_was_heard() {
     let board = FakeBoard::new(vec![rts(true, true)]);
-    let (mut device, link) = oer_hil_host_link::test_support::Device::new(100);
-    device.send(0, crate::fakes::hello());
+    let (mut device, link) = oer_board_host_link::test_support::Device::new(100);
+    device.hello(crate::fakes::hello());
     assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
     device.reboot(101, crate::fakes::hello());
     device.unanswered();
@@ -168,7 +168,7 @@ fn a_device_that_did_not_restart_keeps_its_boot_and_link() {
     );
     assert_eq!(
         dut.link()
-            .and_then(oer_hil_host_link::Link::running_boot_id),
+            .and_then(oer_board_host_link::Link::running_boot_id),
         Some(100)
     );
     assert_eq!(board.resets.get(), 0);
@@ -306,11 +306,10 @@ fn a_restart_no_console_answers_is_refused_at_the_bound() {
 /// cause.
 /// A link on boot 100 whose device sent a message nobody asked for before
 /// its Hello, which the link has read.
-fn link_with_an_unasked_message() -> oer_hil_host_link::Link {
-    use oer_protocols_hil_protocol::base::{RejectReason, Rejected};
-    let (mut device, link) = oer_hil_host_link::test_support::Device::new(100);
-    device.send(0, Rejected(RejectReason::Busy));
-    device.send(0, crate::fakes::hello());
+fn link_with_an_unasked_message() -> oer_board_host_link::Link {
+    let (mut device, link) = oer_board_host_link::test_support::Device::new(100);
+    device.unasked();
+    device.hello(crate::fakes::hello());
     std::thread::spawn(move || crate::fakes::answer(device, crate::fakes::Behavior::Mute));
     assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
     link
@@ -356,9 +355,9 @@ fn what_the_link_before_a_restart_counted_is_kept() {
 fn the_lines_a_case_reads_are_the_runner_s_too() {
     let board = FakeBoard::new(vec![rts(true, true)]);
     board.image_up.set(true);
-    let (mut device, link) = oer_hil_host_link::test_support::Device::new(100);
+    let (mut device, link) = oer_board_host_link::test_support::Device::new(100);
     device.write(b"a line of the start\n");
-    device.send(0, crate::fakes::hello());
+    device.hello(crate::fakes::hello());
     assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
     let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
     let said = |lines: &[String]| {

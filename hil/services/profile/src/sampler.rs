@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 /// The most ticks of one answer.
 pub const MOST: usize = 32;
 
-oer_protocols_hil_protocol::messages! {
+oer_protocols_host_link_wire::messages! {
     endpoint Start = "profile/sampler/start" => Started;
     topic Started = "profile/sampler/started";
     endpoint Stop = "profile/sampler/stop" => Stopping;
@@ -94,9 +94,9 @@ pub enum End {
     RanOut,
 }
 
-oer_protocols_hil_agent::service! {
+oer_protocols_host_link_device::service! {
     /// The sampler's requests.
-    pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
+    pub enum Request (observer = Observer, commands = Command, commander = Commander) {
         Start(Start) => observe start,
         Stop(Stop) => observe stop,
         Take(Take) => observe take,

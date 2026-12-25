@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 /// block (RFC 3394 §2.2.1).
 pub const MAX_WRAPPED: usize = 40;
 
-oer_protocols_hil_protocol::messages! {
+oer_protocols_host_link_wire::messages! {
     endpoint UnwrapKey = "aes/key-unwrap" => Unwrapped;
     topic Unwrapped = "aes/key-unwrapped";
 }
@@ -62,9 +62,9 @@ pub enum EngineObservation {
     InvalidState { observation: u32 },
 }
 
-oer_protocols_hil_agent::service! {
+oer_protocols_host_link_device::service! {
     /// The AES service's requests.
-    pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
+    pub enum Request (observer = Observer, commands = Command, commander = Commander) {
         UnwrapKey(UnwrapKey) => command unwrap_key,
     }
 }

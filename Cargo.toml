@@ -52,6 +52,7 @@ members = [
     "lab/cli",
     "lab/stand",
     "protocols/hil/agent",
+    "protocols/host-link/device",
     "protocols/host-link/wire",
     "protocols/host-link/line",
     "protocols/hil/protocol",
@@ -59,7 +60,7 @@ members = [
     "board/device",
     "lab/board",
     "lab/fixture-helpers",
-    "hil/host/link",
+    "board/host-link",
     "hil/host/harness",
     "hil/services/ecc-facts",
     "hil/services/wifi-port",
@@ -255,6 +256,7 @@ default-members = [
     "lab/cli",
     "lab/stand",
     "protocols/hil/agent",
+    "protocols/host-link/device",
     "protocols/host-link/wire",
     "protocols/host-link/line",
     "protocols/hil/protocol",
@@ -262,7 +264,7 @@ default-members = [
     "board/device",
     "lab/board",
     "lab/fixture-helpers",
-    "hil/host/link",
+    "board/host-link",
     "hil/host/harness",
     "hil/services/ecc-facts",
     "hil/services/wifi-port",
@@ -489,7 +491,6 @@ oer-soc-espressif-family-radio-ieee80211-receive-keeper = { path = "soc/espressi
 oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "soc/espressif/family/drivers/usb-serial-jtag" }
 oer-soc-espressif-esp32s31-platform-layout = { path = "soc/espressif/esp32s31/platform/layout" }
 # The HIL agent images' shared dependencies.
-oer-protocols-hil-protocol = { path = "protocols/hil/protocol", default-features = false }
 oer-soc-espressif-family-platform-runtime = { path = "soc/espressif/family/platform/runtime" }
 # The host tools' shared dependencies.
 addr2line = { version = "0.27.1", default-features = false }

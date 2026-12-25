@@ -1,12 +1,12 @@
 extern crate std;
 
-use oer_protocols_hil_protocol::{MAX_POSTCARD_BYTES, Service};
+use oer_protocols_host_link_wire::{MAX_PAYLOAD, Service};
 use serde::Serialize;
 
 use super::*;
 
 fn encoded_length(message: &impl Serialize) -> usize {
-    let mut buffer = [0_u8; 2 * MAX_POSTCARD_BYTES];
+    let mut buffer = [0_u8; 2 * MAX_PAYLOAD];
     postcard::to_slice(message, &mut buffer)
         .expect("a test message fits twice the frame")
         .len()
@@ -52,7 +52,7 @@ fn the_largest_messages_fit_one_frame() {
         ("calculated", encoded_length(&end)),
         ("operated", encoded_length(&operated)),
     ] {
-        assert!(length <= MAX_POSTCARD_BYTES, "{name}: {length}");
+        assert!(length <= MAX_PAYLOAD, "{name}: {length}");
     }
 }
 

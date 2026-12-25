@@ -4,7 +4,8 @@ use cobs::CobsEncoder;
 use crc::{CRC_32_ISCSI, Crc, Digest, Table as Steps};
 use oer_portable_values_bounded::bits::U8;
 
-use crate::body::{Asked, Kind, Sent};
+use crate::body::{Answer, Asked, Kind, Request, RequestNumber, Sent};
+use crate::message::Message;
 
 pub(crate) const CRC32C: Crc<u32> = Crc::<u32>::new(&CRC_32_ISCSI);
 
@@ -46,7 +47,8 @@ pub const fn framed(body: usize) -> usize {
     cobs::max_encoding_length(body.saturating_add(AROUND)).saturating_add(2)
 }
 
-/// The place has no room for the frame: nothing of it may be sent.
+/// The place has no room for the frame, or its message does not serialize: nothing of it may be
+/// sent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Full;
 
@@ -110,6 +112,87 @@ pub fn write(
     let last = octets.stuffed.finalize().checked_add(1).ok_or(Full)?;
     *place.get_mut(last).ok_or(Full)? = 0;
     place.get(..last.checked_add(1).ok_or(Full)?).ok_or(Full)
+}
+
+/// The most octets of a request's or an answer's message.
+pub const MAX_PAYLOAD: usize = 560;
+
+/// The octets of the longest frame of either side: a request's, which has the most before its
+/// message.
+pub const PLACE: usize = framed(REQUEST_AROUND.saturating_add(MAX_PAYLOAD));
+
+/// What stands before a request's message: the boot, its number and its key.
+const REQUEST_AROUND: usize = 18;
+
+/// A message going into the body that is being made. What finds no room is told by [`write`].
+struct Payload<'o, 'p>(&'o mut Octets<'p>);
+
+impl postcard::ser_flavors::Flavor for Payload<'_, '_> {
+    type Output = ();
+
+    fn try_extend(&mut self, octets: &[u8]) -> postcard::Result<()> {
+        self.0.push(octets);
+        Ok(())
+    }
+
+    fn try_push(&mut self, octet: u8) -> postcard::Result<()> {
+        self.0.push(&[octet]);
+        Ok(())
+    }
+
+    fn finalize(self) -> postcard::Result<()> {
+        Ok(())
+    }
+}
+
+/// Make the frame that answers `request` with `message`, which goes from where it lies into the
+/// frame.
+///
+/// # Errors
+///
+/// The message does not fit `place`, or does not serialize.
+pub fn write_answer<'p, M: Message>(
+    place: &'p mut [u8],
+    head: Head,
+    request: RequestNumber,
+    message: &M,
+) -> Result<&'p [u8], Full> {
+    let answer = Answer {
+        request,
+        payload: &[],
+    };
+    let mut whole = Ok(());
+    let frame = write(place, Kind::Answer, head, |octets| {
+        Sent::Answer(answer).put(octets);
+        whole = postcard::serialize_with_flavor(message, Payload(octets));
+    })?;
+    whole.map_err(|_| Full).map(|()| frame)
+}
+
+/// Make the frame that asks `message` of the boot `boot`.
+///
+/// # Errors
+///
+/// As [`write_answer`].
+pub fn write_request<'p, M: Message>(
+    place: &'p mut [u8],
+    head: Head,
+    boot: u64,
+    request: RequestNumber,
+    message: &M,
+) -> Result<&'p [u8], Full> {
+    let asked = Request {
+        boot,
+        request,
+        key: M::KEY,
+        payload: &[],
+    };
+    let mut whole = Ok(());
+    let frame = write(place, Kind::Request, head, |octets| {
+        Asked::Request(asked).put(octets);
+        whole = postcard::serialize_with_flavor(message, Payload(octets));
+    })?;
+    whole.map_err(|_| Full).map(|()| frame)
 }
 
 /// Make the frame of what the device says.

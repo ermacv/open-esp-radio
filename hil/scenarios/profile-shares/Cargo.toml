@@ -9,7 +9,7 @@ publish = false
 description = "The profile's own check on the stand: the shares it tells of a hart whose shares are known"
 
 [dependencies]
-oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
+oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 oer-hil-host-harness = { path = "../../host/harness" }
 oer-hil-services-profile = { path = "../../services/profile" }
 oer-hil-services-profile-shares = { path = "../../services/profile-shares" }

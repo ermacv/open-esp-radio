@@ -6,18 +6,16 @@
 
 use std::time::{Duration, Instant};
 
+use oer_board_host_link::CallError;
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
-use oer_hil_host_link::CallError;
 use oer_hil_services_hart_1::{
     Arbitration, COPY_READS, Clock, Clocked, Copied, Copy, CopyEnd, Cross, Crossed, Hang, Harts,
     Kept, Lies, Lock, Looks, MOST_KEPT, MOST_READS, Miss, Missed, OPENED, Other, Ran, ReadBy,
     Request, Runs, SILENT, Spoil, Stray, Strayed, Together, TrapBoth, UPKEEPS, Upkeep, Wait,
     Waited, WaitsBy, Walk, WalkBy, Walked, Way, Which, Whole, Work, Wrong, Wrote,
 };
-use oer_protocols_hil_protocol::{
-    Service as _,
-    base::{BootEvidence, End, GetBootStatus, ResetReason, Stood},
-};
+use oer_protocols_hil_protocol::{BootEvidence, End, GetBootStatus, ResetReason, Stood};
+use oer_protocols_host_link_wire::Service as _;
 
 const SCENARIO: Scenario = Scenario::new("hart-1", "esp32s31-hart-1", &[Request::KEYS]);
 
@@ -844,7 +842,7 @@ fn a_hart_that_hangs(cx: &mut Cx<'_>) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_protocols_hil_protocol::base::{ExceptionFault, TrapState};
+    use oer_protocols_hil_protocol::{ExceptionFault, TrapState};
 
     const RUN: Crossed = Crossed {
         to_hart0: 2 * ROUNDS,

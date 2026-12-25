@@ -8,8 +8,7 @@
 
 use std::time::Duration;
 
-use oer_hil_host_link::{CallError, Link};
-use oer_protocols_hil_protocol::base::GetHello;
+use oer_board_host_link::{CallError, Link};
 
 /// What a case needs from the stand's board: a reset into its image and its
 /// console.
@@ -122,11 +121,11 @@ fn answers(link: &Link, image_crc32: u32, waits: Waits) -> bool {
         Err(_) => return false,
     };
     for _ in 0..2 {
-        match link.call(&boot, GetHello, waits.probe) {
-            Ok(hello) => return hello.image_crc32 == image_crc32,
+        match link.hello_again(&boot, waits.probe) {
+            Ok(hello) => return hello.image == image_crc32,
             Err(CallError::Rebooted { boot_id }) => {
                 boot = match link.boot(waits.probe) {
-                    Ok(next) if next.boot_id == boot_id => next,
+                    Ok(next) if boot_id.is_none_or(|seen| seen == next.boot_id) => next,
                     _ => return false,
                 };
             }

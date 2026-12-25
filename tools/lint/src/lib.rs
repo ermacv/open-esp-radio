@@ -376,7 +376,7 @@ mod tests {
             "board/device",
             "lab/service",
             "tools/fw",
-            "hil/host/link",
+            "board/host-link",
             "hil/scenarios/aes",
             "ip/espressif/ecc/model",
             "soc/espressif/esp32s31/testing/models",

@@ -605,7 +605,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   - A probe differs from a scenario only in what it is allowed to use: a probe
     may use an API of any level, `unsafe` and any other means it needs, a
     scenario only the public API. The work between the device and the host
-    goes through the HIL protocol and the agent.
+    goes through the host link and the agent.
   - Only the image pipeline builds images: `cargo fw`, and the HIL harness for
     a scenario's image. An example or a HIL image names the chip in one module,
     its start, by the path `oer::<chip>`; nothing else of it names one. Of what
@@ -620,12 +620,13 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   What departs from this rule is debt to remove, never a precedent to repeat.
 - **Names** of standard mechanisms follow the standard that defines them
   ([Names of standard mechanisms](docs/architecture.md#names-of-standard-mechanisms)).
-- **HIL.** The HIL core (`protocols/hil`, `hil/host/link`) only carries
+- **HIL.** The HIL core (`protocols/hil` over `protocols/host-link`, and
+  `board/host-link`) only carries
   data and commands between the host and the device under test; it stores
   nothing and knows no scenario, service or stand equipment. A scenario's
   host program holds its cases and verdict; the image it runs serves
-  services whose every endpoint has a handler (`oer_protocols_hil_agent::service!`);
-  several scenarios share one image. A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. A HIL image is built on the product API
+  services whose every endpoint has a handler (`oer_protocols_host_link_device::service!`);
+  several scenarios share one image. A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the host link and the agent. A HIL image is built on the product API
   (`oer`) and takes its runs' control at runtime from the host. Stand
   equipment, its drivers and its ESP-IDF peer firmware belong to `lab/`.
 

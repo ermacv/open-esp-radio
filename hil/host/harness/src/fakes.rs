@@ -15,13 +15,14 @@ use std::{
     time::Duration,
 };
 
-use oer_hil_host_link::{Link, test_support::Device};
+use oer_board_host_link::{Link, test_support::Device};
 use oer_lab_client::{client::Event, protocol::Operation};
 use oer_lab_model::rom::{RecoveryStep, Rung};
 use oer_os_clock::WaitClock;
 use oer_portable_time_values::Instant;
-use oer_protocols_hil_protocol::base::{
-    GetHello, GetLinkHealth, Hello, LinkHealth, RejectReason, Rejected,
+use oer_protocols_host_link_wire::{
+    Hello,
+    base::{GetHello, GetLinkHealth, LinkHealth},
 };
 
 use crate::finish::Board;
@@ -33,18 +34,18 @@ pub(crate) const ROM_LINE: &str = "rst:0x17 (CHIP_USB_UART_RESET),boot:0x5f (SPI
 /// The link counters a fake device answers `base::GetLinkHealth` with.
 pub(crate) const LINK_HEALTH: LinkHealth = LinkHealth {
     rx_frames: 4,
-    rx_cobs_errors: 0,
-    rx_checksum_errors: 0,
-    rx_decode_errors: 0,
-    rx_overflows: 0,
+    rx_torn: 0,
+    rx_corrupt: 0,
+    rx_overlong: 0,
+    rx_undecoded: 0,
     tx_frames: 9,
     tx_dropped: 2,
 };
 
 pub(crate) fn hello() -> Hello {
     Hello {
-        image_crc32: IMAGE,
-        ..oer_hil_host_link::test_support::HELLO
+        image: IMAGE,
+        ..oer_board_host_link::test_support::HELLO
     }
 }
 
@@ -66,7 +67,7 @@ pub(crate) fn device(boot_id: u64, behavior: Behavior) -> Link {
         // The link waits for a Hello that never comes.
         device.unanswered();
     } else {
-        device.send(0, hello());
+        device.hello(hello());
     }
     thread::spawn(move || answer(device, behavior));
     link
@@ -77,11 +78,11 @@ pub(crate) fn device(boot_id: u64, behavior: Behavior) -> Link {
 pub(crate) fn answer(mut device: Device, behavior: Behavior) {
     while let Some(request) = device.request() {
         if matches!(behavior, Behavior::Answers) && request.decode::<GetHello>().is_some() {
-            device.send(request.request_id, hello());
+            device.hello(hello());
         } else if matches!(behavior, Behavior::Answers)
             && request.decode::<GetLinkHealth>().is_some()
         {
-            device.send(request.request_id, LINK_HEALTH);
+            device.send(request.request_id, &LINK_HEALTH);
         } else {
             device.unanswered();
         }
@@ -198,12 +199,12 @@ impl Board for FakeBoard {
         let (mut device, link) = Device::new(self.boots.get());
         if self.hellos_lost.get() > 0 {
             self.hellos_lost.set(self.hellos_lost.get() - 1);
-            device.send(0, Rejected(RejectReason::Busy));
+            device.unasked();
             device.unanswered();
             thread::spawn(move || answer(device, Behavior::Mute));
             return Ok(link);
         }
-        device.send(0, (self.hello)());
+        device.hello((self.hello)());
         let serve = self.serve;
         thread::spawn(move || serve(device));
         Ok(link)

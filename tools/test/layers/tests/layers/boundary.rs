@@ -281,7 +281,7 @@ fn the_boundary_is_named_by_package_or_domain() {
         "portable/memory/hot",
         "portable/interrupt-table",
         "os/files",
-        "hil/host/link",
+        "board/host-link",
         "examples/example",
         "hil/images/aes",
         "lab/fixture-helpers",

@@ -10,12 +10,13 @@ description = "The life cycle every HIL scenario program runs through: build the
 
 [dependencies]
 oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
-oer-hil-host-link = { path = "../link" }
+oer-board-host-link = { path = "../../../board/host-link" }
+oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
+oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 oer-analysis-elf = { path = "../../../analysis/elf" }
 oer-analysis-profile = { path = "../../../analysis/profile" }
 oer-hil-services-profile = { path = "../../services/profile" }
 oer-build-pins-artifacts = { path = "../../../build/pins/artifacts" }
-oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-build-image-build = { path = "../../../build/image/build" }
 oer-build-image-bundle = { path = "../../../build/image/bundle" }
 oer-build-image-report = { path = "../../../build/image/report" }
@@ -34,7 +35,7 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
-oer-hil-host-link = { path = "../link", features = ["test-support"] }
+oer-board-host-link = { path = "../../../board/host-link", features = ["test-support"] }
 oer-os-clock = { path = "../../../os/clock", features = ["test-support"] }
 postcard-schema = { workspace = true, features = ["derive"] }
 

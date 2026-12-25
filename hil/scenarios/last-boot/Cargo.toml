@@ -10,8 +10,8 @@ description = "How the last start ended, and how many came in a row: each end of
 
 [dependencies]
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
+oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 oer-hil-host-harness = { path = "../../host/harness" }
-oer-hil-host-link = { path = "../../host/link" }
 oer-hil-services-last-boot = { path = "../../services/last-boot" }
 serde_json = "1.0"
 

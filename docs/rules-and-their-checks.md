@@ -175,5 +175,5 @@ fails it, and so does a stale entry.
 | | That a page's relative link leads to a file and its anchor to a heading: `links.rs` `every_relative_link_of_a_page_leads_somewhere` | build |
 | Names of standard mechanisms | The lint `non_ascii_idents` | build |
 | | The names themselves | review |
-| HIL | `lab_service_boundary.rs`; `layers/`: `hil_roles_keep_radio_out_of_the_framework_and_images_on_oer`, `every_hil_image_is_on_oer`; `oer_protocols_hil_agent::service!` gives every endpoint its handler | build |
+| HIL | `lab_service_boundary.rs`; `layers/`: `hil_roles_keep_radio_out_of_the_framework_and_images_on_oer`, `every_hil_image_is_on_oer`; `oer_protocols_host_link_device::service!` gives every endpoint its handler | build |
 | | That the HIL core stores nothing and knows no scenario | review |

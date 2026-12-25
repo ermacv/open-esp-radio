@@ -7,7 +7,7 @@
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
-oer_protocols_hil_protocol::messages! {
+oer_protocols_host_link_wire::messages! {
     endpoint End = "last-boot/end" => Ending;
     endpoint SayWell = "last-boot/well" => Well;
     endpoint AskStart = "last-boot/start" => Started;
@@ -126,9 +126,9 @@ pub enum Found {
     SetUp,
 }
 
-oer_protocols_hil_agent::service! {
+oer_protocols_host_link_device::service! {
     /// The requests of the last-boot service.
-    pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
+    pub enum Request (observer = Observer, commands = Command, commander = Commander) {
         End(End) => command end,
         SayWell(SayWell) => command say_well,
         AskStart(AskStart) => command ask_start,

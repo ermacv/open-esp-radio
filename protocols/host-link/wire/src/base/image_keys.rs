@@ -10,18 +10,12 @@ use crate::Key;
 /// Keys one [`ImageKeyPage`] carries.
 pub const IMAGE_KEYS_PER_PAGE: usize = 48;
 
-/// The first frame of every boot.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Hello {
-    /// Keys the image serves.
-    pub keys: u16,
-    /// FNV-1a 64 over the sorted keys: equal digests mean equal capability
-    /// sets, so a host may reuse the set it paged in before.
-    pub keys_digest: u64,
-    /// The image's identity: its build's payload checksum (on a staged
-    /// image, the stage-two payload CRC-32 the bootstrap checked). The host
-    /// compares it with the image it wrote.
-    pub image_crc32: u32,
+/// What a [`Hello`](crate::Hello) says of the keys that its image serves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct KeysSaid {
+    pub count: u16,
+    /// FNV-1a 64 over the sorted keys: equal digests mean equal sets.
+    pub digest: u64,
 }
 
 /// Keys `first..` of the image's sorted capability set.
@@ -83,12 +77,11 @@ impl<'a> ImageKeySet<'a> {
         self.keys.binary_search(&key).is_ok()
     }
 
-    /// The Hello of an image of identity `image_crc32` serving this set.
-    pub fn hello(&self, image_crc32: u32) -> Hello {
-        Hello {
-            keys: self.count.to_u16(),
-            keys_digest: digest(self.keys),
-            image_crc32,
+    /// What the image's [`Hello`](crate::Hello) says of the set.
+    pub fn said(&self) -> KeysSaid {
+        KeysSaid {
+            count: self.count.to_u16(),
+            digest: digest(self.keys),
         }
     }
 
@@ -130,7 +123,7 @@ fn digest_key(state: u64, key: Key) -> u64 {
 }
 
 /// The receiving side's check of an image's key pages against its
-/// [`Hello`], one page at a time and without storing the keys: the pages
+/// [`Hello`](crate::Hello), one page at a time and without storing the keys: the pages
 /// follow one another from key 0, none is empty or runs past the set, the
 /// keys ascend strictly across pages and their digest is the Hello's. The
 /// caller keeps a page's keys only after [`Self::accept`] took it and uses
@@ -174,10 +167,10 @@ pub enum ImageKeysError {
 }
 
 impl ImageKeysCheck {
-    pub const fn new(hello: &Hello) -> Self {
+    pub const fn new(said: KeysSaid) -> Self {
         Self {
-            total: hello.keys,
-            expected_digest: hello.keys_digest,
+            total: said.count,
+            expected_digest: said.digest,
             received: Received::Nothing,
         }
     }
@@ -455,7 +448,7 @@ mod tests {
     }
 
     /// Feed `pages` to the check of `hello`; the first refusal.
-    fn check(hello: &Hello, pages: &[ImageKeyPage]) -> Result<(), ImageKeysError> {
+    fn check(hello: KeysSaid, pages: &[ImageKeyPage]) -> Result<(), ImageKeysError> {
         let mut check = ImageKeysCheck::new(hello);
         for page in pages {
             check.accept(page)?;
@@ -467,8 +460,8 @@ mod tests {
     fn the_pages_of_a_set_pass_the_check_of_its_hello() {
         let keys = ascending(100);
         let set = ImageKeySet::new(&keys).unwrap();
-        let hello = set.hello(0);
-        let mut check = ImageKeysCheck::new(&hello);
+        let hello = set.said();
+        let mut check = ImageKeysCheck::new(hello);
         let mut received = heapless::Vec::<Key, 128>::new();
         while let Some(first) = check.next_first() {
             let page = set.page(first);
@@ -477,27 +470,27 @@ mod tests {
         }
         assert_eq!(check.finish(), Ok(()));
         assert_eq!(received, keys);
-        let empty = ImageKeySet::new(&[]).unwrap().hello(0);
-        assert_eq!(ImageKeysCheck::new(&empty).next_first(), None);
-        assert_eq!(ImageKeysCheck::new(&empty).finish(), Ok(()));
+        let empty = ImageKeySet::new(&[]).unwrap().said();
+        assert_eq!(ImageKeysCheck::new(empty).next_first(), None);
+        assert_eq!(ImageKeysCheck::new(empty).finish(), Ok(()));
     }
 
     #[test]
     fn a_set_other_than_the_announced_one_is_refused() {
         let keys = ascending(4);
-        let hello = ImageKeySet::new(&keys).unwrap().hello(0);
+        let hello = ImageKeySet::new(&keys).unwrap().said();
         let other = ascending(5);
         assert_eq!(
-            check(&hello, &[page(0, 4, &other[1..])]),
+            check(hello, &[page(0, 4, &other[1..])]),
             Err(ImageKeysError::Digest {
-                hello: hello.keys_digest,
+                hello: hello.digest,
                 keys: digest(&other[1..])
             })
         );
         let repeated = [keys[0], keys[1], keys[1], keys[3]];
         assert_eq!(
             check(
-                &hello,
+                hello,
                 &[page(0, 4, &repeated[..2]), page(2, 4, &repeated[2..])]
             ),
             Err(ImageKeysError::Order {
@@ -508,7 +501,7 @@ mod tests {
         );
         let permuted = [keys[0], keys[2], keys[1], keys[3]];
         assert_eq!(
-            check(&hello, &[page(0, 4, &permuted)]),
+            check(hello, &[page(0, 4, &permuted)]),
             Err(ImageKeysError::Order {
                 previous: keys[2],
                 current: keys[1]
@@ -519,10 +512,10 @@ mod tests {
     #[test]
     fn pages_that_do_not_tile_the_set_are_refused() {
         let keys = ascending(4);
-        let hello = ImageKeySet::new(&keys).unwrap().hello(0);
+        let hello = ImageKeySet::new(&keys).unwrap().said();
         let five = ascending(5);
         assert_eq!(
-            check(&hello, &[page(0, 4, &keys[..2]), page(2, 4, &five[2..])]),
+            check(hello, &[page(0, 4, &keys[..2]), page(2, 4, &five[2..])]),
             Err(ImageKeysError::Overrun {
                 first: 2,
                 length: 3
@@ -530,22 +523,22 @@ mod tests {
             "a last page longer than the rest of the set"
         );
         assert_eq!(
-            check(&hello, &[page(0, 4, &keys[..2]), page(2, 4, &[])]),
+            check(hello, &[page(0, 4, &keys[..2]), page(2, 4, &[])]),
             Err(ImageKeysError::Empty { first: 2 })
         );
         assert_eq!(
-            check(&hello, &[page(0, 4, &keys[..2]), page(3, 4, &keys[3..])]),
+            check(hello, &[page(0, 4, &keys[..2]), page(3, 4, &keys[3..])]),
             Err(ImageKeysError::First {
                 expected: 2,
                 first: 3
             })
         );
         assert_eq!(
-            check(&hello, &[page(0, 5, &keys)]),
+            check(hello, &[page(0, 5, &keys)]),
             Err(ImageKeysError::Total { hello: 4, page: 5 })
         );
         assert_eq!(
-            check(&hello, &[page(0, 4, &keys[..3])]),
+            check(hello, &[page(0, 4, &keys[..3])]),
             Err(ImageKeysError::Incomplete {
                 received: 3,
                 total: 4
@@ -563,5 +556,20 @@ mod tests {
             assert!(page.keys.is_empty());
         }
         assert!(ImageKeySet::new(&[]).unwrap().page(0).keys.is_empty());
+    }
+
+    #[test]
+    fn a_full_page_fits_a_frame() {
+        let keys: [Key; IMAGE_KEYS_PER_PAGE] =
+            core::array::from_fn(|index| Key((index as u64).to_be_bytes()));
+        let keys = sorted_keys(keys);
+        let page = ImageKeySet::new(&keys).unwrap().page(0);
+        assert_eq!(page.keys.len(), IMAGE_KEYS_PER_PAGE);
+        let mut place = [0; crate::PLACE];
+        let head = crate::Head {
+            start: 0,
+            number: 0,
+        };
+        assert!(crate::write_answer(&mut place, head, crate::RequestNumber(0), &page).is_ok());
     }
 }

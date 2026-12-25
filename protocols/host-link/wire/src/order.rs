@@ -82,7 +82,7 @@ impl Speaking {
             Sent::Hello(hello) => {
                 *self = Self::Image(Stage {
                     speaker: Speaker::Program,
-                    table: hello.tables.program,
+                    table: hello.table,
                 });
             }
             Sent::Answer(_) | Sent::Refusal(_) | Sent::Log(_) | Sent::Lost(_) | Sent::Event(_) => {}

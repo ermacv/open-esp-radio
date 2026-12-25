@@ -12,7 +12,7 @@ use oer_hil_host_harness::{Case, Cx, Failure, Group, Permille, Scenario, Table, 
 use oer_hil_services_profile_shares::{
     HANDLER_MICROS, Request, Spin, Spun, THREAD_MICROS, TURN_MICROS,
 };
-use oer_protocols_hil_protocol::Service as _;
+use oer_protocols_host_link_wire::Service as _;
 use serde_json::json;
 
 /// The sampler's period, which the turns' own is no multiple of: ticks that

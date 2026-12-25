@@ -23,7 +23,7 @@ back as `Unread`.
 
 | Reader | Uses |
 | --- | --- |
-| `oer-hil-host-link` | `WaitClock` for every wait of a caller; `VirtualTime` under its simulated device |
+| `oer-board-host-link` | `WaitClock` for every wait of a caller; `VirtualTime` under its simulated device |
 | `oer-lab-service` | `Mailbox` for a recovery's confirmation, bounded by its deadline |
 | `oer-lab-cli` | `Mailbox` for a board's console lines, bounded by the answer's or the capture's time |
 | `oer-hil-host-harness` | `HostClock` for a board's link on the stand |

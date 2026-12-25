@@ -100,7 +100,10 @@ pub(crate) enum Role {
     Application,
     /// An instrumentation event vocabulary: values, no owner.
     ObservationContract,
-    /// The HIL framing, envelope and message skeleton.
+    /// `protocols/host-link/*`: what a program and its host say to each other, and the program's
+    /// half of saying it.
+    HostLink,
+    /// What a HIL image tells its host besides: the evidence of its boot.
     HilProtocol,
     /// The device-side HIL library: transport, services, lifecycle.
     HilAgent,
@@ -113,8 +116,7 @@ pub(crate) enum Role {
     HilImage,
     Protocol(ProtocolRole),
     /// `protocols/radio/*` and `protocols/network/*`: vocabulary shared by the
-    /// protocols; `protocols/host-link/*`: what a program and its host say to each
-    /// other.
+    /// protocols.
     SharedVocabulary,
     /// `protocols/bridges/*`: the one place two protocols' codecs meet.
     Bridge,
@@ -231,7 +233,8 @@ fn role_of_path(path: &str) -> Option<Role> {
         ["soc", _, _, "interrupt-table"] | ["oer"] => Role::Application,
         ["protocols", "hil", "protocol"] => Role::HilProtocol,
         ["protocols", "hil", "agent"] => Role::HilAgent,
-        ["protocols", "radio" | "network" | "host-link", ..] => Role::SharedVocabulary,
+        ["protocols", "host-link", _] => Role::HostLink,
+        ["protocols", "radio" | "network", ..] => Role::SharedVocabulary,
         ["protocols", "bridges", ..] => Role::Bridge,
         ["protocols", ..] => Role::Protocol(protocol_role(path)?),
         ["portable", _, "model"] => Role::TestSupport,
@@ -410,8 +413,8 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         // The entry (`oer`) selects a chip's application crate, which builds
         // on the family's.
         Role::Application => assembled || matches!(to, Role::Composition | Role::Application),
-        Role::HilProtocol => to == Role::Portable,
-        Role::HilAgent => matches!(to, Role::HilProtocol | Role::Portable),
+        Role::HilProtocol => matches!(to, Role::HostLink | Role::Portable),
+        Role::HilAgent => matches!(to, Role::HostLink | Role::HilProtocol | Role::Portable),
         // The one agent of probes and images: it serves the
         // HIL console over the console and the records its image hands it;
         // the composition writes notes before the console opens and names
@@ -425,6 +428,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 Role::PlatformContract
                     | Role::HilAgent
                     | Role::HilProtocol
+                    | Role::HostLink
                     | Role::Platform
                     | Role::Composition
                     | Role::Portable
@@ -442,6 +446,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             matches!(
                 to,
                 Role::HilProtocol
+                    | Role::HostLink
                     | Role::HilAgent
                     | Role::ObservationContract
                     | Role::SharedVocabulary
@@ -459,10 +464,12 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 | Role::HilBinding
                 | Role::HilAgent
                 | Role::HilProtocol
+                | Role::HostLink
                 | Role::Portable
         ),
         Role::Protocol(_)
         | Role::SharedVocabulary
+        | Role::HostLink
         | Role::Portable
         | Role::HardwareAccess
         | Role::Image
@@ -596,7 +603,8 @@ fn a_role_follows_from_the_path_alone() {
             Some(Role::SharedVocabulary),
         ),
         ("protocols/network/wire", Some(Role::SharedVocabulary)),
-        ("protocols/host-link/wire", Some(Role::SharedVocabulary)),
+        ("protocols/host-link/wire", Some(Role::HostLink)),
+        ("protocols/host-link/device", Some(Role::HostLink)),
         ("protocols/bridges/ieee80211-ethernet", Some(Role::Bridge)),
         ("protocols/hil/protocol", Some(Role::HilProtocol)),
         ("protocols/hil/agent", Some(Role::HilAgent)),
@@ -1052,6 +1060,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_on_oer() {
         Role::HilProtocol,
         &[
             (Role::Portable, "portable/memory/placement", true),
+            (Role::HostLink, "protocols/host-link/wire", true),
             (
                 PROTOCOL_PORT,
                 "protocols/ieee80211/contracts/lower-mac",

@@ -25,7 +25,7 @@ oer-lab-client = { path = "../../lab/client" }
 oer-os-clock = { path = "../../os/clock" }
 oer-os-files = { path = "../../os/files" }
 oer-os-process = { path = "../../os/process" }
-oer-hil-host-link = { path = "../../hil/host/link" }
+oer-board-host-link = { path = "../../board/host-link" }
 oer-build-repository-checkout = { path = "../../build/repository/checkout" }
 oer-lab-model = { path = "../../lab/model" }
 oer-lab-records = { path = "../../lab/records" }

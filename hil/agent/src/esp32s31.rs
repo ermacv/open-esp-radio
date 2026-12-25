@@ -4,16 +4,17 @@
 pub mod profile;
 
 use oer_portable_records_diagnostics::{Name, Tally, name};
-use oer_protocols_hil_agent::base::Intake;
-use oer_protocols_hil_agent::console::{self, Writer};
-use oer_protocols_hil_agent::serve::{Run, Serve};
-use oer_protocols_hil_protocol::base::{
-    BootEvidence, End, ExceptionFault, ImageKeySet, LockupException, PlatformPanic, ResetReason,
+use oer_protocols_hil_agent::evidence::{Beside, Boot, Observers};
+use oer_protocols_hil_protocol::{
+    BootEvidence, End, ExceptionFault, GetBootStatus, LockupException, PlatformPanic, ResetReason,
     Stood, TrapObservation, TrapState,
 };
+use oer_protocols_host_link_device::link::{self, Identity, Writer};
+use oer_protocols_host_link_device::serve::{Run, Serve};
+use oer_protocols_host_link_wire::{Table, base::ImageKeySet};
 use oer_soc_espressif_esp32s31_composition::{
     console::Console,
-    exception::Observed,
+    exception,
     platform::Entropy,
     reset_causes::{HpcoreResetCause, ResetCause},
     start::{self, Last, PreviousException, Trapped},
@@ -58,10 +59,10 @@ pub fn boot_identity(entropy: &mut Entropy) -> Result<u64, Name<32>> {
     Ok((u64::from(word()?) << 32 | u64::from(word()?)).max(1))
 }
 
-/// The chip's console as the agent's transport.
+/// The chip's console as the link's stream.
 struct Usb<'a, 'd>(&'a mut Console<'d>);
 
-impl console::Transport for Usb<'_, '_> {
+impl link::Transport for Usb<'_, '_> {
     async fn receive<'p>(&mut self, place: &'p mut [u8]) -> &'p [u8] {
         self.0.receive(place).await
     }
@@ -76,8 +77,8 @@ impl console::Transport for Usb<'_, '_> {
 }
 
 /// Serve the host over `console` (the chip's, or a probe's own of its type)
-/// until the chip resets: the base
-/// module from this boot's identity `boot` and how the `last` ended, the observations
+/// until the chip resets: who the image is,
+/// from this boot's identity `boot`, and how the `last` ended, the observations
 /// of the image's services set `R` on `mount`'s observing value in the step
 /// that decoded them, and its commands on the commanding value, one at a
 /// time. It ends for nothing but a command whose answer asks for a trap: here, once
@@ -94,41 +95,43 @@ where
     R: Serve<O>,
     R::Command: Run<D>,
 {
-    let intake = Intake::new(
+    let identity = Identity {
         boot,
-        image.keys,
-        oer_soc_espressif_family_platform_runtime::layout::payload_crc32(),
-    );
-    let platform = Platform {
-        last,
-        well: image.well,
+        // Without a number of its own a start is told by its boot's identity alone.
+        start: oer_soc_espressif_family_platform_runtime::starts::this()
+            .map_or(0, |start| start.get().to_le_bytes()[0]),
+        image: oer_soc_espressif_family_platform_runtime::layout::payload_crc32(),
+        table: Table(oer_soc_espressif_family_platform_runtime::layout::texts_name()),
+        keys: image.keys,
     };
     let Mount {
         writer,
         observer,
         commander,
     } = mount;
-    let _trap = console::run::<R, O, D, _>(
+    let mut observers = Observers {
+        boot: Observed { last },
+        own: observer,
+    };
+    let _trap = link::run::<Beside<R>, _, D, _>(
         writer,
-        observer,
+        &mut observers,
         commander,
-        boot,
         &mut Usb(console),
-        &intake,
-        &platform,
+        &identity,
+        &image.well,
     )
     .await;
     oer_portable_machine_riscv::illegal_instruction()
 }
 
-/// The boot evidence the base module serves, as the image read it.
-struct Platform<'a> {
+/// What this boot observed, as the image read it.
+struct Observed<'a> {
     last: &'a Last,
-    well: SaysWell,
 }
 
-impl oer_protocols_hil_agent::base::Platform for Platform<'_> {
-    fn boot_evidence(&self) -> BootEvidence {
+impl Boot for Observed<'_> {
+    fn boot_status(&mut self, GetBootStatus: GetBootStatus) -> BootEvidence {
         let cause = self.last.cause();
         BootEvidence {
             reset_reason: reset_reason(cause),
@@ -139,16 +142,18 @@ impl oer_protocols_hil_agent::base::Platform for Platform<'_> {
             starts: self.last.starts,
         }
     }
+}
 
+impl link::Program for SaysWell {
     fn answered(&self) {
-        match self.well {
-            SaysWell::Agent => oer_soc_espressif_family_platform_runtime::starts::well(),
-            SaysWell::Program => {}
+        match self {
+            Self::Agent => oer_soc_espressif_family_platform_runtime::starts::well(),
+            Self::Program => {}
         }
     }
 }
 
-/// Where a hart stood, as the base module says it.
+/// Where a hart stood, as the evidence says it.
 fn told(stood: stood::Stood) -> Stood {
     let exception = |one: stood::Exception| LockupException {
         cause: one.cause,
@@ -166,7 +171,7 @@ fn told(stood: stood::Stood) -> Stood {
     }
 }
 
-/// How the start before this one ended, as the base module says it.
+/// How the start before this one ended, as the evidence says it.
 fn end(end: &start::End<Trapped>) -> End {
     match end {
         start::End::Unrecorded => End::Unrecorded,
@@ -205,7 +210,7 @@ fn named<'t, N: TryFrom<&'t str> + Default>(text: &'t str) -> N {
 }
 
 /// The previous start's CPU exception: the trap, and what the hook read after it.
-fn exception(trap: &PreviousException, observed: Option<&Observed>) -> ExceptionFault {
+fn exception(trap: &PreviousException, observed: Option<&exception::Observed>) -> ExceptionFault {
     ExceptionFault {
         trap: TrapState {
             // A hart number the runtime retained; never above one.

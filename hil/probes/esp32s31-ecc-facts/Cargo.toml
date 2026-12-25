@@ -16,7 +16,8 @@ oer-portable-crypto-contracts-engine = { path = "../../../portable/crypto/contra
 oer-hil-agent = { path = "../../agent" }
 oer-hil-services-ecc-facts = { path = "../../services/ecc-facts" }
 oer-hil-services-profile = { path = "../../services/profile" }
-oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
+oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
+oer-protocols-host-link-device = { path = "../../../protocols/host-link/device" }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "expose-field"] }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }

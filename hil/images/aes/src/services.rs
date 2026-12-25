@@ -18,13 +18,14 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use oer_protocols_hil_agent::base::Base;
-    use oer_protocols_hil_protocol::{Key, MAX_POSTCARD_BYTES, Service};
+    use oer_protocols_host_link_wire::base::Base;
+    use oer_protocols_host_link_wire::{Key, MAX_PAYLOAD, Service};
 
     #[test]
     fn the_image_reports_the_base_module_and_the_aes_service() {
         let expected: BTreeSet<Key> = Base::KEYS
             .iter()
+            .chain(oer_protocols_hil_agent::evidence::Evidence::KEYS)
             .chain(<oer_hil_services_aes::Request as Service>::KEYS)
             .copied()
             .collect();
@@ -41,12 +42,8 @@ mod tests {
             kek: [0xa5; 16],
             wrapped: heapless::Vec::from_slice(&[0x5a; oer_hil_services_aes::MAX_WRAPPED]).unwrap(),
         };
-        let mut buffer = [0; 2 * MAX_POSTCARD_BYTES];
+        let mut buffer = [0; 2 * MAX_PAYLOAD];
         let encoded = postcard::to_slice(&request, &mut buffer).unwrap();
-        assert!(
-            encoded.len() <= MAX_POSTCARD_BYTES,
-            "{} bytes",
-            encoded.len()
-        );
+        assert!(encoded.len() <= MAX_PAYLOAD, "{} bytes", encoded.len());
     }
 }

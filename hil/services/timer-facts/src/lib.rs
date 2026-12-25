@@ -90,7 +90,7 @@ pub const MOST_TRIALS: u16 = 250;
 /// The most trials one [`Sweep`] or [`Short`] takes: its answer lists each.
 pub const MOST_ATTEMPTS: usize = 8;
 
-oer_protocols_hil_protocol::messages! {
+oer_protocols_host_link_wire::messages! {
     endpoint Calibrate = "timer-facts/calibrate" => Calibrated;
     topic Calibrated = "timer-facts/calibrated";
     endpoint Run = "timer-facts/run" => Ran;
@@ -454,10 +454,10 @@ pub struct WordsRead {
     pub interrupt: [bool; 3],
 }
 
-oer_protocols_hil_agent::service! {
+oer_protocols_host_link_device::service! {
     /// The timer facts' requests: each is a command the image's comparator
     /// owner runs.
-    pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
+    pub enum Request (observer = Observer, commands = Command, commander = Commander) {
         Calibrate(Calibrate) => command calibrate,
         Run(Run) => command run,
         Sweep(Sweep) => command sweep,

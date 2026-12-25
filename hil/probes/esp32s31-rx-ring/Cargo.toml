@@ -59,7 +59,7 @@ oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
 oer-protocols-radio-regulatory = { path = "../../../protocols/radio/regulatory" }
 oer-hil-agent = { path = "../../agent" }
 oer-hil-services-radio-pair = { path = "../../services/radio-pair" }
-oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
+oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 
 [dev-dependencies]
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }

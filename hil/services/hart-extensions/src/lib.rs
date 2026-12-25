@@ -27,7 +27,7 @@ pub const LBU_WORD: u32 = 0x1122_3344;
 /// `mstatus.MIE` (privileged ISA, `mstatus`).
 pub const MSTATUS_MIE: u32 = 1 << 3;
 
-oer_protocols_hil_protocol::messages! {
+oer_protocols_host_link_wire::messages! {
     endpoint RunCase = "hart-extensions/run-case" => Ran;
     topic Ran = "hart-extensions/ran";
 }
@@ -124,9 +124,9 @@ pub enum End {
     Trapped { cause: u32, pc: u32, value: u32 },
 }
 
-oer_protocols_hil_agent::service! {
+oer_protocols_host_link_device::service! {
     /// The hart extensions' requests: each is a command hart 1 runs.
-    pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
+    pub enum Request (observer = Observer, commands = Command, commander = Commander) {
         RunCase(RunCase) => command run_case,
     }
 }

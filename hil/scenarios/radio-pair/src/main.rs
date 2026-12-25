@@ -22,7 +22,7 @@ use oer_hil_services_radio_pair::{
     SenderRequest, Sent, SnapshotCold, SnapshotPage, SnapshotUp, Stall, Stood, Stop, Stopped,
     Target, Targeted, Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
 };
-use oer_protocols_hil_protocol::Service as _;
+use oer_protocols_host_link_wire::Service as _;
 
 const RECEIVER: &str = "receiver";
 const SENDER: &str = "sender";

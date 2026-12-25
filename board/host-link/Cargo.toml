@@ -1,0 +1,35 @@
+[package]
+name = "oer-board-host-link"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The computer's half of the host link: one board's serial line, the frames on it, their boot and the exchange of requests and answers"
+
+[features]
+# A simulated device for other packages' tests.
+test-support = ["oer-os-clock/test-support"]
+
+[dependencies]
+oer-portable-time-contracts-clock = { path = "../../portable/time/contracts/clock" }
+oer-portable-records-diagnostics = { path = "../../portable/records/diagnostics", features = ["render"] }
+oer-portable-time-values = { path = "../../portable/time/values" }
+oer-protocols-host-link-wire = { path = "../../protocols/host-link/wire" }
+oer-os-clock = { path = "../../os/clock" }
+oer-os-process = { path = "../../os/process" }
+mio = { workspace = true, features = ["os-poll", "os-ext"] }
+serde = { workspace = true, features = ["derive"] }
+rustix = { workspace = true, features = ["fs"] }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+oer-os-clock = { path = "../../os/clock", features = ["test-support"] }
+oer-portable-time-model = { path = "../../portable/time/model" }
+postcard = { workspace = true }
+postcard-schema = { workspace = true, features = ["derive"] }
+
+
+[lints]
+workspace = true

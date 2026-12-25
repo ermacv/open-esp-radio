@@ -1,17 +1,13 @@
 #![forbid(unsafe_code)]
-//! Chip-independent HIL target logic.
-//!
-//! The HIL target runtimes compose these modules with their executor and
-//! console; host tests exercise the same compiled code.
 #![cfg_attr(not(test), no_std)]
+//! What an image under a hardware test serves besides its own services, on any chip: the
+//! [evidence](evidence) of its boot; and the [line](line) by which its commands ask its worker.
+//!
+//! The link itself is the [device's half](oer_protocols_host_link_device) of the common one. The
+//! chip's agent (`hil/agent`) mounts both.
 
-pub mod base;
-pub mod console;
+pub mod evidence;
 pub mod line;
-pub mod serve;
-
-#[cfg(test)]
-mod test_messages;
 
 #[doc(hidden)]
-pub use oer_protocols_hil_protocol;
+pub use oer_protocols_host_link_device;

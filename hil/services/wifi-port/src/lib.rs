@@ -45,7 +45,7 @@ pub fn payload(number: u16) -> [u8; PAYLOAD] {
     })
 }
 
-oer_protocols_hil_protocol::messages! {
+oer_protocols_host_link_wire::messages! {
     endpoint BringUp = "port/bring-up" => BroughtUp;
     topic BroughtUp = "port/brought-up";
     endpoint Join = "port/join" => Joined;
@@ -584,9 +584,9 @@ pub enum Refusal {
     Frames,
 }
 
-oer_protocols_hil_agent::service! {
+oer_protocols_host_link_device::service! {
     /// The requests: the radio's level answers each.
-    pub enum Request (sessions = false, observer = Observer, commands = Command) {
+    pub enum Request (observer = Observer, commands = Command) {
         BringUp(BringUp) => command bring_up,
         Join(Join) => command join,
         StartBss(StartBss) => command start_bss,

@@ -9,15 +9,13 @@ fn defaults() -> oer_build_image_bundle::BuildChoice {
     }
 }
 
+use oer_board_host_link::test_support::{Device, HELLO};
 use oer_build_image_build::images::WhenBroken;
-use oer_hil_host_link::test_support::{Device, HELLO};
 use oer_hil_services_profile::sampler;
-use oer_protocols_hil_protocol::{
-    Endpoint, Key, Message, WireKind,
-    base::{
-        BootEvidence, End, GetBootStatus, GetImageKeys, Hello, ImageKeyPage, RejectReason,
-        Rejected, ResetReason, digest, sorted_keys,
-    },
+use oer_protocols_hil_protocol::{BootEvidence, End, GetBootStatus, ResetReason};
+use oer_protocols_host_link_wire::{
+    Hello, Key, Message, RejectReason,
+    base::{GetImageKeys, ImageKeyPage, KeysSaid, digest, sorted_keys},
 };
 use serde::{Deserialize, Serialize};
 
@@ -31,25 +29,20 @@ const TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, postcard_schema::Schema)]
 struct Ask(u8);
-impl Message for Ask {
-    const PATH: &'static str = "test/ask";
-    const WIRE_KIND: WireKind = WireKind::Command;
-}
-impl Endpoint for Ask {
-    type Response = Told;
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, postcard_schema::Schema)]
 struct Told(u8);
-impl Message for Told {
-    const PATH: &'static str = "test/told";
+
+oer_protocols_host_link_wire::messages! {
+    endpoint Ask = "test/ask" => Told;
+    topic Told = "test/told";
 }
 
 const SERVICE: &[Key] = &[Ask::KEY, Told::KEY];
 pub(crate) const SCENARIO: Scenario = Scenario::new("test", "test-image", &[SERVICE]);
 
 /// Run `cases` on the device behind `link`.
-fn run_cases(link: oer_hil_host_link::Link, cases: &[&Case]) -> Vec<Outcome> {
+fn run_cases(link: oer_board_host_link::Link, cases: &[&Case]) -> Vec<Outcome> {
     let board = crate::fakes::FakeBoard::new(Vec::new());
     let mut dut = [crate::dut::Dut::new(
         Some(link),
@@ -71,7 +64,7 @@ fn run_cases(link: oer_hil_host_link::Link, cases: &[&Case]) -> Vec<Outcome> {
 
 /// The device behind `link` of `board`, which runs the tests' image.
 pub(crate) fn dut<'a>(
-    link: oer_hil_host_link::Link,
+    link: oer_board_host_link::Link,
     board: &'a crate::fakes::FakeBoard,
 ) -> crate::dut::Dut<'a> {
     crate::dut::Dut::new(Some(link), board, IMAGE, defaults(), RECONNECT)
@@ -86,15 +79,18 @@ const SERVED: [Key; 2] = sorted_keys([Ask::KEY, Told::KEY]);
 /// The Hello of the built image, which serves the test service.
 fn hello() -> Hello {
     Hello {
-        keys: SERVED.len() as u16,
-        keys_digest: digest(&SERVED),
-        image_crc32: IMAGE,
+        image: IMAGE,
+        keys: KeysSaid {
+            count: SERVED.len() as u16,
+            digest: digest(&SERVED),
+        },
+        ..HELLO
     }
 }
 
 /// Say Hello and [`answer`].
 pub(crate) fn serve(mut device: Device) {
-    device.send(0, hello());
+    device.hello(hello());
     answer(device);
 }
 
@@ -115,7 +111,7 @@ fn answer(mut device: Device) {
                 .collect();
             device.send(
                 request.request_id,
-                ImageKeyPage {
+                &ImageKeyPage {
                     first,
                     total: SERVED.len() as u16,
                     keys,
@@ -124,29 +120,29 @@ fn answer(mut device: Device) {
         } else if let Some(GetBootStatus) = request.decode() {
             device.send(
                 request.request_id,
-                BootEvidence {
+                &BootEvidence {
                     reset_reason: ResetReason::Software,
                     raw_reset_reason: 12,
                     raw_reset_reason_hart1: 0,
-                    stood: [oer_protocols_hil_protocol::base::Stood::Held; 2],
+                    stood: [oer_protocols_hil_protocol::Stood::Held; 2],
                     end: End::Unrecorded,
                     starts: 1,
                 },
             );
         } else if let Some(Ask(value)) = request.decode() {
             match value {
-                0 => device.send(request.request_id, Rejected(RejectReason::Busy)),
+                0 => device.refuse(request.request_id, RejectReason::Busy),
                 1 => device.unanswered(),
                 2 => device.reboot(device.boot_id + 1, hello()),
                 _ => {
                     match value {
-                        UNASKED => device.send(0, Told(0)),
+                        UNASKED => device.unasked(),
                         GAP => device.sequence += 2,
                         TORN => device.write(&[0, 0x05, 1, 2, 0]),
                         NOTE => device.write(b"\nwritten before the reset\n"),
                         _ => {}
                     }
-                    device.send(request.request_id, Told(value + 1));
+                    device.send(request.request_id, &Told(value + 1));
                 }
             }
         } else {
@@ -278,9 +274,9 @@ fn an_unconfirmed_request_leaves_the_rest_of_its_boot_incomplete() {
 fn a_console_that_answers_is_told_from_a_silent_one_after_a_lost_response() {
     use crate::fakes::{Behavior, device};
     use crate::run::print_link_probe;
-    use oer_protocols_hil_protocol::base::{GetLinkHealth, LinkHealth};
+    use oer_protocols_host_link_wire::base::{GetLinkHealth, LinkHealth};
 
-    let probe = |link: &oer_hil_host_link::Link| {
+    let probe = |link: &oer_board_host_link::Link| {
         let boot = link.boot(TIMEOUT).unwrap();
         let mut out = Vec::new();
         print_link_probe(link, &boot, 25, TIMEOUT, &mut out);
@@ -295,18 +291,18 @@ fn a_console_that_answers_is_told_from_a_silent_one_after_a_lost_response() {
     );
 
     let (mut answering, link) = Device::new(2);
-    answering.send(0, hello());
+    answering.hello(hello());
     let server = thread::spawn(move || {
         while let Some(request) = answering.request() {
             if request.decode::<GetLinkHealth>().is_some() {
                 answering.send(
                     request.request_id,
-                    LinkHealth {
+                    &LinkHealth {
                         rx_frames: 9,
-                        rx_cobs_errors: 0,
-                        rx_checksum_errors: 0,
-                        rx_decode_errors: 0,
-                        rx_overflows: 0,
+                        rx_torn: 0,
+                        rx_corrupt: 0,
+                        rx_overlong: 0,
+                        rx_undecoded: 0,
                         tx_frames: 0,
                         tx_dropped: 0,
                     },
@@ -329,13 +325,10 @@ fn a_console_that_answers_is_told_from_a_silent_one_after_a_lost_response() {
 fn another_image_than_the_built_one_runs_no_case() {
     let (mut device, link) = Device::new(40);
     let server = thread::spawn(move || {
-        device.send(
-            0,
-            Hello {
-                image_crc32: IMAGE + 1,
-                ..hello()
-            },
-        );
+        device.hello(Hello {
+            image: IMAGE + 1,
+            ..hello()
+        });
         while device.request().is_some() {
             device.unanswered();
         }
@@ -366,14 +359,14 @@ fn another_image_than_the_built_one_runs_no_case() {
 fn an_image_without_the_scenarios_service_runs_no_case() {
     let (mut device, link) = Device::new(30);
     let server = thread::spawn(move || {
-        device.send(
-            0,
-            Hello {
-                keys_digest: digest(&[]),
-                image_crc32: IMAGE,
-                ..HELLO
+        device.hello(Hello {
+            image: IMAGE,
+            keys: KeysSaid {
+                count: 0,
+                digest: digest(&[]),
             },
-        );
+            ..HELLO
+        });
         while device.request().is_some() {
             device.unanswered();
         }
@@ -401,10 +394,19 @@ fn key_pages_other_than_the_announced_set_run_no_case() {
     };
     let [low, high] = SERVED;
     let wrong_digest = Hello {
-        keys_digest: digest(&SERVED) ^ 1,
+        keys: KeysSaid {
+            digest: digest(&SERVED) ^ 1,
+            ..hello().keys
+        },
         ..hello()
     };
-    let three = Hello { keys: 3, ..hello() };
+    let three = Hello {
+        keys: KeysSaid {
+            count: 3,
+            ..hello().keys
+        },
+        ..hello()
+    };
     let three_page = |first: u16, keys: &[Key]| ImageKeyPage {
         total: 3,
         ..page(first, keys)
@@ -434,13 +436,13 @@ fn key_pages_other_than_the_announced_set_run_no_case() {
     ] {
         let (mut device, link) = Device::new(50);
         let server = thread::spawn(move || {
-            device.send(0, hello);
+            device.hello(hello);
             let mut pages = pages.into_iter();
             let mut asked = false;
             while let Some(request) = device.request() {
                 if request.decode::<GetImageKeys>().is_some() {
                     match pages.next() {
-                        Some(page) => device.send(request.request_id, page),
+                        Some(page) => device.send(request.request_id, &page),
                         None => device.unanswered(),
                     }
                 } else {
@@ -886,28 +888,28 @@ fn a_gap_in_the_sequence_is_printed_at_the_end_and_decides_nothing() {
 }
 
 #[test]
-fn a_torn_frame_is_printed_as_the_decoder_s_loss_and_decides_nothing() {
+fn a_torn_frame_is_printed_as_the_link_s_loss_and_decides_nothing() {
     let (verdicts, out) = run_one(33, TORN);
     assert_eq!(verdicts, [(Some("asks"), 0)]);
     assert_eq!(
         out,
-        "case asks: pass\ndevice: frames the decoder discarded: cobs_errors 1\n"
+        "case asks: pass\ndevice: frames the link discarded: torn 1\n"
     );
 }
 
 #[test]
 fn the_counts_name_every_boot_with_a_loss_or_an_asked_hello_once_and_only_the_decoder_s_losses() {
-    use oer_hil_host_link::{BootStats, Health};
+    use oer_board_host_link::{BootStats, Health};
     let stats = |boot_id, missing, unawaited| BootStats {
-        boot_id,
+        boot_id: Some(boot_id),
         missing,
         unawaited,
         hello_asks: 0,
     };
     let quiet = Health {
-        counters: oer_protocols_hil_protocol::DecodeCounters {
+        counters: oer_board_host_link::Counters {
             frames: 40,
-            framing_version_errors: 1,
+            text: 7,
             ..Default::default()
         },
         boots: 3,
@@ -919,9 +921,9 @@ fn the_counts_name_every_boot_with_a_loss_or_an_asked_hello_once_and_only_the_de
     counts.add(&quiet);
     assert_eq!(counts.lines(), Vec::<String>::new());
     counts.add(&Health {
-        counters: oer_protocols_hil_protocol::DecodeCounters {
-            checksum_errors: 2,
-            overflows: 1,
+        counters: oer_board_host_link::Counters {
+            corrupt: 2,
+            overlong: 1,
             ..quiet.counters
         },
         running: Some(stats(3, 0, 4)),
@@ -930,8 +932,8 @@ fn the_counts_name_every_boot_with_a_loss_or_an_asked_hello_once_and_only_the_de
     });
     // A console reopened on boot 3 counts it again.
     counts.add(&Health {
-        counters: oer_protocols_hil_protocol::DecodeCounters {
-            checksum_errors: 1,
+        counters: oer_board_host_link::Counters {
+            corrupt: 1,
             ..Default::default()
         },
         running: Some(stats(3, 2, 1)),
@@ -956,7 +958,7 @@ fn the_counts_name_every_boot_with_a_loss_or_an_asked_hello_once_and_only_the_de
             "boot 0000000000000001: 5 messages missing, 0 unawaited",
             "boot 0000000000000003: 2 messages missing, 5 unawaited",
             "boot 0000000000000004: 0 messages missing, 0 unawaited, Hello after 4 asks",
-            "frames the decoder discarded: checksum_errors 3, overflows 1",
+            "frames the link discarded: corrupt 3, overlong 1",
         ]
     );
 }
@@ -1116,7 +1118,7 @@ impl oer_analysis_profile::Code for ByThousand {
 /// what the device says of the session at `last`.
 fn serve_sampled(mut device: Device, started: sampler::Started, last: sampler::Session) {
     use sampler::{Session, Start, Stop, Stopping, Take, Taken, Tick};
-    device.send(0, hello());
+    device.hello(hello());
     let taken = |pcs: &[u32], session| Taken {
         ticks: pcs
             .iter()
@@ -1142,17 +1144,17 @@ fn serve_sampled(mut device: Device, started: sampler::Started, last: sampler::S
                 total: SERVED.len() as u16,
                 keys: keys.collect(),
             };
-            device.send(request.request_id, page);
+            device.send(request.request_id, &page);
         } else if let Some(Start { period_micros }) = request.decode() {
             assert_eq!(period_micros, 250);
-            device.send(request.request_id, started);
+            device.send(request.request_id, &started);
         } else if let Some(Stop) = request.decode() {
-            device.send(request.request_id, Stopping::Asked);
+            device.send(request.request_id, &Stopping::Asked);
         } else if let Some(Take) = request.decode() {
             let taken = answers.pop().expect("four answers are asked for");
-            device.send(request.request_id, taken);
+            device.send(request.request_id, &taken);
         } else if let Some(Ask(value)) = request.decode() {
-            device.send(request.request_id, Told(value + 1));
+            device.send(request.request_id, &Told(value + 1));
         } else {
             device.unanswered();
         }
@@ -1242,39 +1244,39 @@ fn a_session_that_is_gone_at_its_end_is_said_and_gives_no_table() {
 /// A device whose profile is taken: it counts how often, and tells its fake
 /// board.
 struct Counting<'a> {
-    link: &'a oer_hil_host_link::Link,
+    link: &'a oer_board_host_link::Link,
     built: oer_build_image_bundle::BuildChoice,
     collected: &'a core::sync::atomic::AtomicU32,
 }
 
 impl crate::dut::Device for Counting<'_> {
-    fn link(&self) -> Option<&oer_hil_host_link::Link> {
+    fn link(&self) -> Option<&oer_board_host_link::Link> {
         Some(self.link)
     }
     fn built(&self) -> &oer_build_image_bundle::BuildChoice {
         &self.built
     }
-    fn profile(&mut self, _: &oer_hil_host_link::Boot) -> Option<crate::profile::Report> {
+    fn profile(&mut self, _: &oer_board_host_link::Boot) -> Option<crate::profile::Report> {
         None
     }
-    fn collect(&mut self, _: &oer_hil_host_link::Boot) -> crate::dut::Collected {
+    fn collect(&mut self, _: &oer_board_host_link::Boot) -> crate::dut::Collected {
         self.collected
             .fetch_add(1, core::sync::atomic::Ordering::SeqCst);
         crate::dut::Collected::Profiled
     }
-    fn reset(&mut self) -> Result<oer_hil_host_link::Boot, String> {
+    fn reset(&mut self) -> Result<oer_board_host_link::Boot, String> {
         Err("the test resets nothing".to_owned())
     }
-    fn power_cycle(&mut self) -> Result<oer_hil_host_link::Boot, String> {
+    fn power_cycle(&mut self) -> Result<oer_board_host_link::Boot, String> {
         Err("the test cuts no power".to_owned())
     }
     fn heard(&mut self) -> &[String] {
         &[]
     }
-    fn console_returned(&mut self, _: u64) -> Result<oer_hil_host_link::Boot, String> {
+    fn console_returned(&mut self, _: u64) -> Result<oer_board_host_link::Boot, String> {
         Err("the test's console stays".to_owned())
     }
-    fn follow_restart(&mut self, _: u64, _: Duration) -> Result<oer_hil_host_link::Boot, String> {
+    fn follow_restart(&mut self, _: u64, _: Duration) -> Result<oer_board_host_link::Boot, String> {
         Err("the test restarts nothing".to_owned())
     }
 }
@@ -1284,7 +1286,7 @@ fn a_wait_takes_the_profile_again_after_each_of_its_slices() {
     use core::sync::atomic::{AtomicU32, Ordering};
     let collected = AtomicU32::new(0);
     let (mut device, link) = Device::new(61);
-    device.send(0, hello());
+    device.hello(hello());
     let boot = link.boot(TIMEOUT).unwrap();
     let answer = thread::scope(|scope| {
         scope.spawn(|| {
@@ -1299,7 +1301,7 @@ fn a_wait_takes_the_profile_again_after_each_of_its_slices() {
                 }
                 thread::yield_now();
             }
-            device.send(request.request_id, Told(10));
+            device.send(request.request_id, &Told(10));
         });
         let mut dut = Counting {
             link: &link,

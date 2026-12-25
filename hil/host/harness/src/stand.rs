@@ -15,9 +15,9 @@ use std::{
     time::Duration,
 };
 
+use oer_board_host_link::Link;
 use oer_build_image_build::images;
 use oer_build_image_bundle::ImageBundle;
-use oer_hil_host_link::Link;
 use oer_lab_client::{
     client::Client,
     protocol::{LeaseRequest, Operation},

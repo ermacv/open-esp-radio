@@ -6,8 +6,6 @@ use std::{format, string::String, vec, vec::Vec};
 
 use super::*;
 
-const PLACE: usize = 640;
-
 fn hex(octets: &[u8]) -> String {
     octets.iter().map(|octet| format!("{octet:02x}")).collect()
 }
@@ -54,14 +52,14 @@ fn sent() -> Vec<(u16, Sent<'static>, &'static str)> {
             Sent::Hello(Hello {
                 boot: BOOT,
                 image: 0xa0b0_c0d0,
-                tables: Tables {
-                    bootstrap: BOOTSTRAP,
-                    program: PROGRAM,
+                table: PROGRAM,
+                keys: base::KeysSaid {
+                    count: 3,
+                    digest: 0x99,
                 },
-                keys: 0x99,
                 lanes: LaneNames::new(&lanes).expect("two lanes"),
             }),
-            "001a120702010807060504030201d0c0b0a0c3a9015e4433221199010101010101050503c80305b8fe488700",
+            "0016120702010807060504030201d0c0b0a044332211030299010101010101050503c803050b2face000",
         ),
         (
             2,
@@ -71,7 +69,10 @@ fn sent() -> Vec<(u16, Sent<'static>, &'static str)> {
         (2, Sent::Answer(answer(&[])), "00041307020734126c6e2a4b00"),
         (
             3,
-            Sent::Refusal(answer(&[1])),
+            Sent::Refusal(Refusal {
+                request: RequestNumber(0x1234),
+                reason: RejectReason::BootId,
+            }),
             "000414070308341201ab792ca900",
         ),
         (
@@ -191,6 +192,70 @@ fn each_frame_of_a_host_is_its_octets_and_read_as_it_was_said() {
         assert_eq!(frame.asked(), Ok(asked));
         assert_eq!(frame.sent(), Err(BodyError::Kind(asked.kind())));
     }
+}
+
+/// A message that borrows its octets, as an answer from where they lie and as a request from the
+/// frame.
+#[derive(Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, postcard_schema::Schema)]
+struct Part<'a> {
+    before: u16,
+    octets: &'a [u8],
+}
+
+#[derive(Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, postcard_schema::Schema)]
+struct Take;
+
+messages! {
+    endpoint Take = "test/take" => Part<'a>;
+    topic Part<'a> = "test/part";
+}
+
+#[test]
+fn a_message_goes_from_where_it_lies_into_the_frame_and_is_read_in_the_receiver_s_place() {
+    let octets = [7; 300];
+    let part = Part {
+        before: 9,
+        octets: &octets,
+    };
+    let number = RequestNumber(3);
+    let mut place = [0; PLACE];
+    let frame = write_answer(&mut place, head(0), number, &part).expect("room");
+    let mut receiver = Receiver::new();
+    let from = core::ptr::from_ref(&receiver.place).cast::<u8>().addr();
+    let Ok(Sent::Answer(answer)) = only(&mut receiver, frame).sent() else {
+        panic!("an answer")
+    };
+    assert_eq!(answer.request, number);
+    let told = read::<<Take as Endpoint>::Response<'_>>(answer.payload).expect("a part");
+    assert_eq!(told, part);
+    assert!((from..from + PLACE).contains(&told.octets.as_ptr().addr()));
+    // The request names its message by the key that both sides have of it.
+    let mut place = [0; PLACE];
+    let frame = write_request(&mut place, head(1), BOOT, number, &Take).expect("room");
+    let mut receiver = Receiver::new();
+    let Ok(Asked::Request(request)) = only(&mut receiver, frame).asked() else {
+        panic!("a request")
+    };
+    assert_eq!((request.boot, request.key), (BOOT, Take::KEY));
+    assert_eq!(read::<Take>(request.payload), Ok(Take));
+    assert_eq!(read::<Part<'_>>(&[1]), Err(Undecoded));
+    assert_eq!(KEYS, [Take::KEY, <Part<'_> as Message>::KEY]);
+}
+
+/// The longest message fits the place of either side, and one octet more is no frame.
+#[test]
+fn a_place_has_room_for_the_longest_message() {
+    let mut place = [0; PLACE];
+    // The octets stand behind `before` and a length of two octets each at the most.
+    let octets = [0; MAX_PAYLOAD - 3];
+    let part = |octets| Part { before: 0, octets };
+    let number = RequestNumber(1);
+    assert!(write_request(&mut place, head(0), BOOT, number, &part(&octets)).is_ok());
+    let more = [0xff; MAX_PAYLOAD + 32];
+    assert_eq!(
+        write_request(&mut place, head(0), BOOT, number, &part(&more)),
+        Err(Full)
+    );
 }
 
 /// Bodies whose stuffing has long blocks, and ends on, before and behind one's end.
@@ -332,14 +397,16 @@ fn a_whole_frame_whose_body_is_none_of_its_kind_is_a_defect_that_is_said() {
         (Kind::Stage, &[1, 0, 0, 0]),
         (Kind::Stage, &[1, 0, 0, 0, 0, 0]),
         (Kind::Stage, &[3, 0, 0, 0, 0]),
-        (Kind::Hello, &[0; 27]),
+        (Kind::Hello, &[0; 25]),
         // A lane without a level, one of an unknown level, one without a name, one too many.
-        (Kind::Hello, &[&[0; 28][..], &[5]].concat()),
-        (Kind::Hello, &[&[0; 28][..], &[5, 5]].concat()),
-        (Kind::Hello, &[&[0; 28][..], &[0, 1]].concat()),
-        (Kind::Hello, &[&[0; 28][..], &[5, 1].repeat(17)].concat()),
+        (Kind::Hello, &[&[0; 26][..], &[5]].concat()),
+        (Kind::Hello, &[&[0; 26][..], &[5, 5]].concat()),
+        (Kind::Hello, &[&[0; 26][..], &[0, 1]].concat()),
+        (Kind::Hello, &[&[0; 26][..], &[5, 1].repeat(17)].concat()),
         (Kind::Answer, &[1]),
-        (Kind::Refusal, &[]),
+        (Kind::Refusal, &[1, 0]),
+        (Kind::Refusal, &[1, 0, 0]),
+        (Kind::Refusal, &[1, 0, 1, 0]),
         // A line without a text, and one whose text's number is zero, is written longer than it
         // is, or goes on past three octets.
         (Kind::Log, &[0; 5]),
@@ -359,7 +426,7 @@ fn a_whole_frame_whose_body_is_none_of_its_kind_is_a_defect_that_is_said() {
     for (kind, body) in [(Kind::Request, &[0; 17][..]), (Kind::Credit, &[0; 5])] {
         assert_eq!(Asked::read(kind, body), Err(BodyError::Body(kind)));
     }
-    assert!(Sent::read(Kind::Hello, &[&[0; 28][..], &[5, 1].repeat(16)].concat()).is_ok());
+    assert!(Sent::read(Kind::Hello, &[&[0; 26][..], &[5, 1].repeat(16)].concat()).is_ok());
 }
 
 #[test]

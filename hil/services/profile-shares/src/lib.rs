@@ -15,7 +15,7 @@ pub const THREAD_MICROS: u32 = 30_000;
 /// Of a turn in `handler_spins`, called by an interrupt's handler.
 pub const HANDLER_MICROS: u32 = 10_000;
 
-oer_protocols_hil_protocol::messages! {
+oer_protocols_host_link_wire::messages! {
     endpoint Spin = "profile-shares/spin" => Spun;
     topic Spun = "profile-shares/spun";
 }
@@ -38,9 +38,9 @@ pub struct Spun {
     pub rounds: u32,
 }
 
-oer_protocols_hil_agent::service! {
+oer_protocols_host_link_device::service! {
     /// The one request: a command, during which the profile is taken.
-    pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
+    pub enum Request (observer = Observer, commands = Command, commander = Commander) {
         Spin(Spin) => command spin,
     }
 }

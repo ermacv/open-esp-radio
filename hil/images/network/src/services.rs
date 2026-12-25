@@ -55,13 +55,14 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use oer_protocols_hil_agent::base::Base;
-    use oer_protocols_hil_protocol::{Key, Service};
+    use oer_protocols_host_link_wire::base::Base;
+    use oer_protocols_host_link_wire::{Key, Service};
 
     #[test]
     fn the_image_reports_the_base_module_and_the_ethernet_service() {
         let expected: BTreeSet<Key> = Base::KEYS
             .iter()
+            .chain(oer_protocols_hil_agent::evidence::Evidence::KEYS)
             .chain(<oer_hil_services_ethernet::Request as Service>::KEYS)
             .copied()
             .collect();
