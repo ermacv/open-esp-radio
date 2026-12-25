@@ -17,8 +17,8 @@ use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AmpduRate, ChainLength, EdcaParameterSet, FrameSet, LiveRunning, Protection, RetryStage,
-    SupportedEdca,
+    AmpduRate, ChainLength, EdcaParameterSet, FrameSet, LiveRunning, PairwiseAt, Protection,
+    RetryStage, SupportedEdca,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{HardwareIs, PortRates, TxPort, VifRole};
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
@@ -55,6 +55,7 @@ mod first_data;
 mod grants;
 mod group;
 mod lists;
+mod moves;
 mod receive;
 mod renewal;
 mod search;
@@ -64,6 +65,7 @@ mod search_clients;
 mod search_commanded;
 mod search_group;
 mod search_keys;
+mod search_moves;
 mod search_renewal;
 mod search_rx;
 mod search_seals;
@@ -590,21 +592,8 @@ macro_rules! close_gate {
 }
 pub(super) use close_gate;
 
-/// What the engine told the controller: the gate's closings ended,
-/// the keys' ends and the named TIDs' numbers.
+/// What the engine told the controller.
 pub(super) struct Controller {
-    /// The times the gate's closing was told ended.
-    pub gates: u32,
-    pub keys: Vec<KeyWritten>,
-    /// The peers whose keys they are.
-    pub key_peers: Vec<u8>,
-    /// The units the port's places held as each key's end was told.
-    pub held_at_key: Vec<usize>,
-    /// The port's places, watched.
-    pub places: std::rc::Rc<core::cell::Cell<usize>>,
-    pub named: Vec<(WmmUserPriority, SequenceNumber)>,
-    /// The peer of each number told.
-    pub named_peers: Vec<u8>,
     /// The frames read in place: the peer and the bytes.
     pub frames: Vec<(Option<u8>, Vec<u8>)>,
     /// The same frames' peers, each with the interface it was told to; of a peer the test
@@ -619,9 +608,6 @@ pub(super) struct Controller {
     pub up: Vec<ModelLent>,
     /// The addresses without a link that an access point was told of.
     pub strangers: Vec<[u8; 6]>,
-    /// The key ID of each group frame told as taken while two group keys were installed.
-    /// The places of keys that came back.
-    pub rooms: usize,
 }
 
 /// The tests' access point.
@@ -661,27 +647,8 @@ impl<'id, M, const PEERS: usize> Told<'id, ModelLent, M, PEERS> for Controller {
         &mut self.desk
     }
 
-    fn gate_closed(&mut self) {
-        self.gates += 1;
-    }
-
-    fn key_ended(&mut self, peer: Peer<PEERS>, end: KeyWritten) {
-        self.key_peers.push(peer.to_u8());
-        self.keys.push(end);
-        self.held_at_key.push(self.places.get());
-    }
-
-    fn tid_named(&mut self, peer: Peer<PEERS>, tid: WmmUserPriority, number: SequenceNumber) {
-        self.named_peers.push(peer.to_u8());
-        self.named.push((tid, number));
-    }
-
     fn stranger(&mut self, address: IndividualAddress) {
         self.strangers.push(address.get().octets());
-    }
-
-    fn key_room(&mut self, _peer: Peer<PEERS>, _room: EmptyKeyRoom) {
-        self.rooms += 1;
     }
 
     fn heard(&mut self, unit: Heard<ModelLent, M, UnitTicket<(), 1>, PEERS>) {
@@ -923,7 +890,6 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
         net: Net<L::Grant>,
     ) -> Self {
         let rates = fixed(&port);
-        let places = port.watch_places();
         // A chain stays on the air until the test answers it.
         for category in WmmAccessCategory::ALL {
             port.set_air(category, Air::Hold);
@@ -940,17 +906,9 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
                 both: 0,
                 desk: desk(),
                 up: Vec::new(),
-                gates: 0,
-                keys: Vec::new(),
-                key_peers: Vec::new(),
-                held_at_key: Vec::new(),
-                places,
-                named: Vec::new(),
-                named_peers: Vec::new(),
                 frames: Vec::new(),
                 of: Vec::new(),
                 strangers: Vec::new(),
-                rooms: 0,
             },
             micros: 1,
         }
@@ -1201,7 +1159,7 @@ fn install_key<'id, const LENT: usize>(
     let KeyPlace::Empty(empty) = linked.key() else {
         panic!("no key is installed and no write waits");
     };
-    empty.install(new_key(byte), &mut around.turn())
+    empty.install(new_key(byte), &mut around.turn()).0
 }
 
 /// Ask the linked access point's key removed.
@@ -1260,7 +1218,7 @@ fn a_key_change_waits_for_the_air_and_its_write_runs_the_intake() {
         assert_eq!(around.net.offered().len(), 1);
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(&mut around.turn());
-        assert_eq!(around.told.keys, [KeyWritten::Installed]);
+        assert_eq!(key_ends(&around), [KeyWritten::Installed]);
         assert_eq!(around.port.published().len(), 2);
         assert_eq!(around.net.offered().len(), 0);
         assert!(transmit_key(engine), "the key is the link's");
@@ -1291,11 +1249,44 @@ fn nothing_laid_goes_while_a_keys_write_waits_for_another_categorys_chain() {
         around.port.set_air(WmmAccessCategory::Video, Air::Ack);
         let _ = engine.transmitted(&mut around.turn());
         assert_eq!(
-            around.told.keys,
+            key_ends(&around),
             [KeyWritten::Installed, KeyWritten::Removed]
         );
         assert_eq!(around.port.counts().keys_under_air, 0);
     });
+}
+
+/// The writes of the pairwise keys and of an access point's group key that the port took since the
+/// radio started, in order.
+pub(super) fn key_ends<L: Queues>(around: &Around<'_, L>) -> Vec<KeyWritten> {
+    let written = |installed| match installed {
+        true => KeyWritten::Installed,
+        false => KeyWritten::Removed,
+    };
+    let record = around.port.record().iter();
+    record
+        .filter_map(|programmed| match *programmed {
+            Programmed::Pairwise(_, _, key) => Some(written(key.is_some())),
+            Programmed::Group(VifRole::AccessPoint, _, key) => Some(written(key.is_some())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The places of the pairwise ones.
+pub(super) fn key_places<L: Queues>(around: &Around<'_, L>) -> Vec<u8> {
+    let record = around.port.record().iter();
+    record
+        .filter_map(|programmed| match *programmed {
+            Programmed::Pairwise(_, at, _) => {
+                let mut every = Index::<8>::every();
+                every
+                    .find(|index| PairwiseAt::at(*index) == at)
+                    .map(Index::to_u8)
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The station's pairwise key writes the port took, in order: whether each
@@ -1341,7 +1332,7 @@ fn a_removal_waits_while_a_protected_chain_is_on_the_air_and_a_key_follows_it() 
         let _ = install_key(&mut *engine, &mut around, 2);
         assert_eq!(key_writes(&around), [true, false, true]);
         assert_eq!(
-            around.told.keys,
+            key_ends(&around),
             [
                 KeyWritten::Installed,
                 KeyWritten::Removed,
@@ -1380,7 +1371,7 @@ fn a_key_change_waits_for_the_air_and_the_intake_goes_on_under_the_new_key() {
         let _ = engine.transmitted(&mut around.turn());
         // 1 delivered, the key written, 2 withdrawn as written under the old
         // key, 3 goes under the new one with the number 2 gave back.
-        assert_eq!(around.told.keys, [KeyWritten::Installed]);
+        assert_eq!(key_ends(&around), [KeyWritten::Installed]);
         assert_eq!(around.seen.0, [Event::Lost(DataLoss::LeftBehind)]);
         assert_eq!(around.net.home(), [1, 2, 3], "{}", shown(&around));
         assert_eq!(around.port.published().len(), 2);
@@ -1419,7 +1410,7 @@ fn a_key_change_owes_a_block_ack_request_for_a_transmitted_frame_it_sent_home() 
         let _ = engine.transmitted(&mut around.turn());
         // Both missed and were kept for a retry; the key's end sent them
         // home.
-        assert_eq!(around.told.keys, [KeyWritten::Installed]);
+        assert_eq!(key_ends(&around), [KeyWritten::Installed]);
         assert_eq!(around.net.home(), [1, 2]);
         assert_eq!(
             named_own(&take_own(&mut around)),
@@ -1456,7 +1447,7 @@ fn a_key_change_owes_a_block_ack_request_to_the_next_number_and_it_ends_once_sen
         let _ = install_key(&mut *engine, &mut around, 1);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         let _ = engine.transmitted(&mut around.turn());
-        assert_eq!(around.told.keys, [KeyWritten::Installed]);
+        assert_eq!(key_ends(&around), [KeyWritten::Installed]);
         assert_eq!(
             around.seen.0[1..],
             [
@@ -1855,12 +1846,12 @@ fn a_removal_waits_for_the_air_then_removes_the_key_and_tells_it() {
         let _ = remove_key(&mut *engine, &mut around);
         assert!(key_waits(&mut *engine), "the removal waits for the air");
         assert_eq!(key_writes(&around), [true]);
-        assert_eq!(around.told.keys, [KeyWritten::Installed]);
+        assert_eq!(key_ends(&around), [KeyWritten::Installed]);
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(&mut around.turn());
         assert_eq!(key_writes(&around), [true, false], "the key is removed");
         assert_eq!(
-            around.told.keys,
+            key_ends(&around),
             [KeyWritten::Installed, KeyWritten::Removed]
         );
         assert!(!transmit_key(engine), "no transmit key after the removal");
@@ -1905,8 +1896,8 @@ fn an_msdu_offered_while_the_gate_closes_is_not_written() {
 }
 
 /// A link that ends while its key waits to be installed takes the key with
-/// it: nothing is installed once the air is quiet, the controller is told
-/// the place is empty, and the next link finds it so.
+/// it: nothing is installed once the air is quiet, the place that it came
+/// in is back, and the next link finds the key's empty.
 #[test]
 fn a_link_that_ends_drops_the_key_that_waited_for_it() {
     running::<StationModel, _>(|run| {
@@ -1932,9 +1923,43 @@ fn a_link_that_ends_drops_the_key_that_waited_for_it() {
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(&mut around.turn());
         assert_eq!(key_writes(&around), [] as [bool; 0]);
-        assert_eq!(around.told.keys, [KeyWritten::Removed]);
+        assert!(
+            engine.key_room(Peer::new(0).unwrap()).is_some(),
+            "its place is back"
+        );
         assert!(!transmit_key(engine));
         assert!(!key_waits(&mut *engine));
+    });
+}
+
+/// The place that a key crossed in is given once: as the key is written, also after the data's stop.
+/// One that nobody asked for comes back as the next key is brought, and none is lost.
+#[test]
+fn the_place_of_a_key_comes_back_once() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        let peer = Peer::new(0).unwrap();
+        assert!(engine.key_room(peer).is_none());
+        around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        let _ = install_key(&mut *engine, &mut around, 1);
+        assert!(engine.key_room(peer).is_none(), "the key waits in it");
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        let _ = engine.transmitted(&mut around.turn());
+        assert!(engine.key_room(peer).is_some());
+        assert!(engine.key_room(peer).is_none());
+        for (byte, comes) in [(2, false), (3, true)] {
+            linked(&mut *engine, |peer| {
+                let KeyPlace::Installed(installed) = peer.key() else {
+                    panic!("the key is installed");
+                };
+                let (_, earlier) = installed.renew(new_key(byte), &mut around.turn());
+                assert_eq!(earlier.is_some(), comes);
+            });
+        }
+        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
+        assert!(engine.key_room(peer).is_some(), "the last one's");
     });
 }
 
@@ -1954,10 +1979,10 @@ fn a_stop_during_a_removal_writes_nothing_and_tells_no_end() {
         let _ = remove_key(&mut *engine, &mut around);
         let _ = station_flowing(&mut *engine).stop(&mut around.turn());
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
-        assert_eq!(around.told.keys, [KeyWritten::Installed]);
+        assert_eq!(key_ends(&around), [KeyWritten::Installed]);
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(&mut around.turn());
-        assert_eq!(around.told.keys, [KeyWritten::Installed]);
+        assert_eq!(key_ends(&around), [KeyWritten::Installed]);
         assert_eq!(key_writes(&around), [true]);
     });
 }
@@ -1977,7 +2002,7 @@ fn a_stop_during_a_key_change_drops_it_and_the_rest_shuts_the_gate() {
         let _ = station_flowing(&mut *engine).stop(&mut around.turn());
         // The change was the stopped link's: it is not installed, and
         // nothing is told.
-        assert_eq!(around.told.keys, [] as [KeyWritten; 0]);
+        assert_eq!(key_ends(&around), [] as [KeyWritten; 0]);
         assert_eq!(
             engine.gate.is(),
             GateIs::Open,
@@ -1991,10 +2016,9 @@ fn a_stop_during_a_key_change_drops_it_and_the_rest_shuts_the_gate() {
                 };
                 data.rest(stopped, port, seen);
             });
-        assert_eq!(around.told.keys, [] as [KeyWritten; 0]);
+        assert_eq!(key_ends(&around), [] as [KeyWritten; 0]);
         assert_eq!(key_writes(&around), [] as [bool; 0]);
         assert_eq!(engine.gate.is(), GateIs::Shut);
-        assert_eq!(around.told.gates, 0, "a rest is no closing's end");
     });
 }
 
@@ -2124,8 +2148,8 @@ fn the_addba_starting_sequence_is_the_first_data_mpdu_numbered_after_it() {
         });
         // Nothing of UP0 was in the port: its number is told at once.
         assert_eq!(
-            around.told.named,
-            [(WmmUserPriority::UP0, SequenceNumber::ZERO)]
+            engine.parts.0.number_of(PeerOf::ACCESS_POINT),
+            Some((WmmUserPriority::UP0, SequenceNumber::ZERO))
         );
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
@@ -2170,19 +2194,25 @@ fn a_named_tid_is_told_its_number_once_its_frames_in_the_book_have_gone() {
         });
         around.net.offer(3, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
-        assert!(around.told.named.is_empty(), "UP0's 1 is on the air");
+        assert!(
+            engine.parts.0.number_of(PeerOf::ACCESS_POINT).is_none(),
+            "UP0's 1 is on the air"
+        );
         linked(&mut *engine, |peer| {
             assert!(matches!(peer.naming(), NamePlace::Draining(_)));
         });
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(&mut around.turn());
-        assert!(around.told.named.is_empty(), "UP0's 2 went at 1's end");
+        assert!(
+            engine.parts.0.number_of(PeerOf::ACCESS_POINT).is_none(),
+            "UP0's 2 went at 1's end"
+        );
         assert_eq!(around.port.published().len(), 2);
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(&mut around.turn());
         assert_eq!(
-            around.told.named,
-            [(WmmUserPriority::UP0, SequenceNumber::new(2).unwrap())]
+            engine.parts.0.number_of(PeerOf::ACCESS_POINT),
+            Some((WmmUserPriority::UP0, SequenceNumber::new(2).unwrap()))
         );
         assert_eq!(around.port.published().len(), 2, "3 waits");
         linked(&mut *engine, |peer| {
@@ -2391,7 +2421,7 @@ fn flow_again<'id>(engine: &mut StationEngine<'_, 'id, 8>, around: &mut Around<'
     );
 }
 
-/// A halt with the port's key installed: the stop tells no end and leaves
+/// A halt with the port's key installed: the stop leaves
 /// the port's key installed, the radio's reset clears it, and the rest
 /// writes the place empty without a write. The second run installs its key
 /// into the empty place as the first did: one write, no removal.
@@ -2405,9 +2435,8 @@ fn a_halt_with_a_key_installed_rests_its_place_empty_and_the_second_run_installs
         let _ = engine.round(&mut around.turn());
         assert!(transmit_key(engine));
         assert_eq!(key_writes(&around), [true]);
-        assert_eq!(around.told.keys, [KeyWritten::Installed]);
+        assert_eq!(key_ends(&around), [KeyWritten::Installed]);
         halt(&mut *engine, &mut around, running, &mut right);
-        assert_eq!(around.told.keys, [KeyWritten::Installed]);
         assert_eq!(
             engine.parts.0.keys[0].is(),
             KeyIs::Empty,
@@ -2423,10 +2452,6 @@ fn a_halt_with_a_key_installed_rests_its_place_empty_and_the_second_run_installs
         let _ = engine.round(&mut around.turn());
         assert!(transmit_key(engine));
         assert_eq!(key_writes(&around), [true], "installed, no removal");
-        assert_eq!(
-            around.told.keys,
-            [KeyWritten::Installed, KeyWritten::Installed]
-        );
     });
 }
 
@@ -2594,7 +2619,7 @@ fn an_access_points_head_whose_plan_shrank_is_withdrawn_at_its_retry_limit() {
         // The gate closes while the second is on the air; its miss is kept.
         let _ = close_gate!(ap_flowing(&mut *engine), around);
         let _ = engine.transmitted(&mut around.turn());
-        assert_eq!(around.told.gates, 1, "the gate's closing ended");
+        assert_eq!(engine.gate.is(), GateIs::Shut, "the gate's closing ended");
         assert_eq!(laid(&around).len(), 1, "kept after two");
         // The plan is one transmission now; the gate opens.
         around.rates.plan = once(rate);
@@ -2665,7 +2690,7 @@ fn an_access_points_expired_head_is_withdrawn_at_its_publication() {
         let _ = close_gate!(ap_flowing(&mut *engine), around);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         let _ = engine.transmitted(&mut around.turn());
-        assert_eq!(around.told.gates, 1, "the gate's closing ended");
+        assert_eq!(engine.gate.is(), GateIs::Shut, "the gate's closing ended");
         assert_eq!(laid(&around).len(), 1, "kept");
         assert!(
             !around
@@ -2711,14 +2736,16 @@ fn an_access_points_named_tid_is_told_its_number_once_its_single_ended() {
         }
         around.net.offer(2, WmmUserPriority::UP0, CLIENT_B);
         let _ = engine.offered(&mut around.turn());
-        assert!(around.told.named.is_empty(), "its single is on the air");
+        assert!(
+            engine.parts.0.number_of(client).is_none(),
+            "its single is on the air"
+        );
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(&mut around.turn());
         assert_eq!(
-            around.told.named,
-            [(WmmUserPriority::UP0, SequenceNumber::new(1).unwrap())]
+            engine.parts.0.number_of(client),
+            Some((WmmUserPriority::UP0, SequenceNumber::new(1).unwrap()))
         );
-        assert_eq!(around.told.named_peers, [1], "the client's number");
         assert_eq!(around.net.offered().len(), 1, "2 waits for the name's end");
         {
             let mut data = ap_flowing(&mut *engine);
@@ -2748,7 +2775,8 @@ fn an_access_points_named_tid_is_told_its_number_once_its_single_ended() {
             let _ = unnamed.name(WmmUserPriority::UP0, &mut around.turn());
         }
         assert_eq!(around.port.chains_on(BEST_EFFORT), 1);
-        assert_eq!(around.told.named_peers, [1, 0]);
+        let named = engine.parts.0.number_of(Client::new(0).unwrap());
+        assert_eq!(named, Some((WmmUserPriority::UP0, SequenceNumber::ZERO)));
     });
 }
 
@@ -3124,7 +3152,7 @@ fn a_kept_member_that_ages_while_the_gate_closes_is_withdrawn_expired_when_it_op
         first_only(&mut around);
         // Its end settles; the closing's poll ends with the air quiet.
         let _ = engine.transmitted(&mut around.turn());
-        assert_eq!(around.told.gates, 1, "the gate's closing ended");
+        assert_eq!(engine.gate.is(), GateIs::Shut, "the gate's closing ended");
         assert_eq!(laid(&around), [2, 3], "{}", shown(&around));
         around.pass(5_000);
         let _ = engine.round(&mut around.turn());
@@ -3159,7 +3187,7 @@ fn a_single_that_ends_while_the_gate_closes_gives_its_queue_back() {
         let _ = engine.transmitted(&mut around.turn());
         let _ = engine.round(&mut around.turn());
         assert_eq!(around.rates.lessons, 1);
-        assert_eq!(around.told.gates, 1, "the gate's closing ended");
+        assert_eq!(engine.gate.is(), GateIs::Shut, "the gate's closing ended");
         assert!(!opened(&around));
         assert_eq!(
             around.port.air(TxContender::Category(BEST_EFFORT)),

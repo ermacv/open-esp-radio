@@ -1,0 +1,245 @@
+//! What rests while the radio is elsewhere, and behind a switch that the access point announced: the
+//! moves themselves are the installation's machine's.
+
+use super::beacons::{INTERVAL, begins, on, orders, pass_to, settle, start, went};
+use super::clients_commanded::{End, OPEN, ends, frame, give, order};
+use super::receive::{from_client, meta, qos_data};
+use super::sleep::{Beside, Two};
+use super::*;
+use oer_protocols_ieee80211_testing_model::BeaconQueue;
+use std::vec;
+
+/// The radio leaves as `leaves` says, and the gate shuts behind what is on the air.
+fn leaves<'id>(
+    engine: &mut Two<'_, 'id>,
+    around: &mut Beside<'id>,
+    leaves: Leaves,
+) -> Result<(), Stays> {
+    let _: Rest = engine.leaves(&leaves, &mut around.turn())?;
+    settle(engine, around);
+    assert!(matches!(engine.gate_now(), GateNow::Shut(_)));
+    Ok(())
+}
+
+/// The gate opens as `arrival` says.
+fn arrives<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, arrival: Arrival) -> Arrived {
+    let live = around.live.take().expect("the radio runs");
+    let (arrived, _) = engine.arrives(&arrival, &live, &mut around.turn());
+    around.live = Some(live);
+    settle(engine, around);
+    arrived
+}
+
+fn offer<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, id: u32) {
+    around.net.offer(id, WmmUserPriority::UP0, CLIENT_A);
+    let _ = engine.offered(&mut around.turn());
+    settle(engine, around);
+}
+
+fn announced(switches: Switches) -> Announced {
+    let Switches::At(announced) = switches else {
+        panic!("it is announced: {switches:?}");
+    };
+    announced
+}
+
+/// While the station is away nothing of the access point goes and nothing is heard for it: a target
+/// time passes, and data waits. It takes no attempt, no lesson and no buffer. Home again it goes on.
+#[test]
+fn an_access_point_rests_as_a_whole_while_the_station_is_away() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        start(engine, &mut around, 1);
+        settle(engine, &mut around);
+        leaves(engine, &mut around, Leaves::Station).unwrap();
+        let there = arrives(engine, &mut around, Arrival::There(Leaves::Station));
+        assert_eq!(there.next_beacon, None);
+        let before = around.port.published().len();
+        offer(engine, &mut around, 1);
+        assert_eq!(engine.deadline(), None, "no target time wakes anybody");
+        around.micros = 2 * INTERVAL + 10;
+        let _ = engine.due(&mut around.turn());
+        around
+            .port
+            .land(&from_client(CLIENT_A, qos_data(1, 9)), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.port.published().len(), before, "nothing goes");
+        assert!(around.net.received.is_empty());
+        assert_eq!(engine.rx_refusals().foreign, 1);
+        assert_eq!(around.net.offered(), [1], "and nothing is lent a buffer");
+
+        leaves(engine, &mut around, Leaves::Station).unwrap();
+        let home = arrives(engine, &mut around, Arrival::Home);
+        assert_ne!(home.stay, there.stay);
+        assert_eq!(home.next_beacon, Some(Instant::from_micros(3 * INTERVAL)));
+        assert_eq!(
+            went(&around, before),
+            [0x88],
+            "the data goes, and no late beacon"
+        );
+        pass_to(engine, &mut around, 3 * INTERVAL + 10);
+        assert_eq!(went(&around, before), [0x88, 0x80]);
+    });
+}
+
+/// From the switch on nothing of the interface goes, its data neither, until the radio has moved with
+/// it: then the BSS is on the channel that it announced, and its beacons say so.
+#[test]
+fn an_access_point_rests_from_its_switch_until_the_radio_moved() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        start(engine, &mut around, 1);
+        settle(engine, &mut around);
+        let announced = announced(orders(engine, &mut around, 2 * INTERVAL));
+        pass_to(engine, &mut around, 2 * INTERVAL + 10);
+        let before = around.port.published().len();
+        offer(engine, &mut around, 1);
+        assert_eq!(around.port.published().len(), before);
+        // It hears its clients yet.
+        around
+            .port
+            .land(&from_client(CLIENT_A, qos_data(1, 9)), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.net.received.len(), 1);
+
+        leaves(engine, &mut around, Leaves::Bss(announced)).unwrap();
+        let there = arrives(engine, &mut around, Arrival::There(Leaves::Bss(announced)));
+        assert_eq!(there.next_beacon, Some(Instant::from_micros(3 * INTERVAL)));
+        assert_eq!(went(&around, before), [0x88]);
+        pass_to(engine, &mut around, 3 * INTERVAL + 10);
+        let beacon = around.port.published().last().unwrap().frames[0].clone();
+        let channel = beacon.windows(2).position(|element| element == [3, 1]);
+        assert_eq!(beacon[channel.unwrap() + 2], 11);
+        assert!(
+            !beacon.windows(2).any(|element| element == [37, 3]),
+            "it is over"
+        );
+        // The announcement was for one move.
+        let again = engine.leaves(&Leaves::Bss(announced), &mut around.turn());
+        assert!(matches!(again, Err(Stays::Unannounced)));
+    });
+}
+
+/// The radio leaves with a BSS by its last announcement alone, and stays without closing the gate
+/// else.
+#[test]
+fn a_bss_moves_by_its_own_last_word() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        start(engine, &mut around, 1);
+        settle(engine, &mut around);
+        let first = announced(orders(engine, &mut around, 9 * INTERVAL));
+        let second = announced(orders(engine, &mut around, 9 * INTERVAL));
+        for stale in [Leaves::Home, Leaves::Bss(first)] {
+            let stays = engine.leaves(&stale, &mut around.turn());
+            assert!(matches!(stays, Err(Stays::Unannounced)));
+            assert!(matches!(engine.gate_now(), GateNow::Open(_)));
+        }
+        leaves(engine, &mut around, Leaves::Bss(second)).unwrap();
+        // It did not come to it: the stay goes on, and so does the announcement.
+        let stayed = arrives(engine, &mut around, Arrival::Stayed);
+        assert_eq!(stayed.next_beacon, Some(Instant::from_micros(INTERVAL)));
+        leaves(engine, &mut around, Leaves::Bss(second)).unwrap();
+    });
+}
+
+/// A switch that begins while the station is away waits for it: home again the access point rests
+/// at once, and says nothing on the channel it has left, until the radio moves with it.
+#[test]
+fn a_switch_that_begins_in_an_absence_waits_for_its_end() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        start(engine, &mut around, 1);
+        settle(engine, &mut around);
+        let announced = announced(orders(engine, &mut around, 2 * INTERVAL));
+        leaves(engine, &mut around, Leaves::Station).unwrap();
+        let _ = arrives(engine, &mut around, Arrival::There(Leaves::Station));
+        offer(engine, &mut around, 1);
+        let before = around.port.published().len();
+        around.micros = 2 * INTERVAL + 500;
+        leaves(engine, &mut around, Leaves::Station).unwrap();
+        let home = arrives(engine, &mut around, Arrival::Home);
+        assert_eq!((home.next_beacon, engine.deadline()), (None, None));
+        assert_eq!(around.port.published().len(), before);
+        leaves(engine, &mut around, Leaves::Bss(announced)).unwrap();
+        let there = arrives(engine, &mut around, Arrival::There(Leaves::Bss(announced)));
+        assert_eq!(there.next_beacon, Some(Instant::from_micros(3 * INTERVAL)));
+        assert_eq!(went(&around, before), [0x88]);
+    });
+}
+
+/// A BSS that starts behind one that stopped at its switch is on its channel.
+#[test]
+fn the_rest_behind_a_switch_ends_with_its_bss() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        start(engine, &mut around, 1);
+        settle(engine, &mut around);
+        assert_eq!(
+            begins(orders(engine, &mut around, 2 * INTERVAL)),
+            Some(2 * INTERVAL)
+        );
+        pass_to(engine, &mut around, 2 * INTERVAL + 10);
+        let stop = BssCommand::Stop(BssTickets::of([(); BSS_COMMANDS]).stop);
+        let _ = engine.bss(stop, &mut around.turn());
+        settle(engine, &mut around);
+        drop(engine.bss_ended(&mut around.port).expect("it stops"));
+        let before = around.port.published().len();
+        start(engine, &mut around, 1);
+        settle(engine, &mut around);
+        assert_eq!(went(&around, before), [0x80]);
+    });
+}
+
+/// The controller gives a frame of this tag that `goes` so.
+fn gives<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, (goes, tag): (FrameGoes, u8)) {
+    let order = FrameOrder {
+        goes,
+        ..order(FrameClass::Management, OPEN)
+    };
+    let frame = frame(around, order, tag);
+    give(engine, around, (0, FrameTo::Nobodys), frame);
+    settle(engine, around);
+}
+
+/// A frame for one stay goes in that one alone, wherever the radio is, and is over behind it; one
+/// for home waits for it.
+#[test]
+fn a_frame_goes_on_the_channel_that_it_is_for() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        let sent = |around: &Beside<'_>| -> Vec<u8> {
+            let published = around.port.published().iter();
+            published
+                .map(|went| *went.frames[0].last().unwrap())
+                .collect()
+        };
+        leaves(engine, &mut around, Leaves::Station).unwrap();
+        let there = arrives(engine, &mut around, Arrival::There(Leaves::Station)).stay;
+        gives(engine, &mut around, (FrameGoes::In(there), 1));
+        assert_eq!(
+            ends(engine, &mut around),
+            [End::Frame(0, FrameEnd::Delivered)]
+        );
+        gives(engine, &mut around, (FrameGoes::Home, 2));
+        assert_eq!(
+            (sent(&around), ends(engine, &mut around)),
+            (vec![1], vec![])
+        );
+        leaves(engine, &mut around, Leaves::Station).unwrap();
+        let home = arrives(engine, &mut around, Arrival::Home).stay;
+        assert_eq!(sent(&around), [1, 2]);
+        assert_eq!(
+            ends(engine, &mut around),
+            [End::Frame(0, FrameEnd::Delivered)]
+        );
+        let over = End::Frame(0, FrameEnd::NotSent(Unsent::Over));
+        // Of a stay that is over, as it is given and as it waits.
+        gives(engine, &mut around, (FrameGoes::In(there), 3));
+        assert_eq!(ends(engine, &mut around), [over]);
+        around.port.set_air(WmmAccessCategory::Voice, Air::Hold);
+        around.net.offer(9, WmmUserPriority::UP6, CLIENT_B);
+        let _ = engine.offered(&mut around.turn());
+        gives(engine, &mut around, (FrameGoes::In(home), 4));
+        around.port.set_air(WmmAccessCategory::Voice, Air::Ack);
+        let _: Rest = engine.leaves(&Leaves::Station, &mut around.turn()).unwrap();
+        settle(engine, &mut around);
+        let _ = arrives(engine, &mut around, Arrival::There(Leaves::Station));
+        assert_eq!(ends(engine, &mut around), [over]);
+        assert!(!sent(&around).contains(&4));
+    });
+}

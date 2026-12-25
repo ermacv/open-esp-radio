@@ -8,6 +8,7 @@ use super::access_point::{AccessPointLane, AccessPointTickets, BssIs, Looked};
 use super::beacons::Beat;
 use super::group::{GROUP_CATEGORY, GROUP_TID, GroupPeer, Sleeper, WindowIs};
 use super::keys::{EmptyKeyRoom, KeyAir, Keyed, PeerKey};
+use super::radio::{Air, Leaves, Radio, Stay, Stays};
 use super::receive::{Links, Receive, Section, both};
 use super::room::{RoomOf, Roomed};
 use super::senders::{At, OwnAddresses, Senders};
@@ -87,6 +88,8 @@ pub struct Part<
     /// The interface's receive rule's place, which its controller sets
     /// ([`FlowingData::rule`](super::FlowingData::rule)).
     pub(super) rule: RulePlace<'id, I>,
+    /// Where the radio is for this interface.
+    pub(super) radio: Radio,
     /// The BSS that a station's rule names.
     pub(super) names_bss: NamedBss,
     /// The place of its own TSF, when it has one.
@@ -231,6 +234,7 @@ impl<
                 }),
                 agreements: RxBlockAckStorage::new(banks, agreements, gap, share),
                 rule: RulePlace::new(rule),
+                radio: Radio::HOME,
                 names_bss: NamedBss::None,
                 clock: I::Clock::from(tsf),
                 served: PeerOf::of_index(Index::residue(0)),
@@ -247,7 +251,8 @@ impl<
     #[cfg(test)]
     pub(super) fn key(&self) -> std::string::String {
         std::format!(
-            "{} {:?} {:?} {:?}|{:?} {:?}|{}",
+            "{:?} {} {:?} {:?} {:?}|{:?} {:?}|{}",
+            self.radio.air,
             self.written.key(),
             self.given
                 .lines()
@@ -444,6 +449,19 @@ pub trait Parts<
     /// The poll of `peer`, which sleeps, is `next`.
     fn poll_is(&mut self, peer: Peer<PEERS>, next: Retrieval);
 
+    /// Whether the radio may leave so: a BSS that runs goes with its own announcement alone.
+    ///
+    /// # Errors
+    ///
+    /// Why it does not ([`Stays`]).
+    fn may_leave(&self, _leaves: &Leaves) -> Result<(), Stays> {
+        Ok(())
+    }
+
+    /// The radio is for whom `leaves` says, in `stay`, at `now`; `None`: for everybody, on the
+    /// channel that it left. The next target time of a BSS that has it.
+    fn radio_is(&mut self, leaves: Option<&Leaves>, stay: Stay, now: Instant) -> Option<Instant>;
+
     /// `peer`'s link, when it has one.
     fn link_of(&self, peer: Peer<PEERS>) -> Option<&PeerLink>;
 
@@ -533,6 +551,12 @@ pub trait Parts<
         Some(room)
     }
 
+    /// One that is given back lies with its key.
+    fn lies(&mut self, peer: Peer<PEERS>, room: EmptyKeyRoom);
+
+    /// The place that lies with `peer`'s key, once.
+    fn key_room(&mut self, peer: Peer<PEERS>) -> Option<EmptyKeyRoom>;
+
     /// Whether a client whose data goes sleeps: then the access point's group waits.
     fn sleeper(&self) -> Sleeper {
         Sleeper::None
@@ -560,9 +584,9 @@ pub trait Parts<
     /// The radio stopped: the group's places rest.
     fn rest_group(&mut self, _stopped: &Stopped<'id>) {}
 
-    /// Tell each draining TID whose list in the port is empty its number
-    /// ([`Told::tid_named`]).
-    fn tell_drained<C: Told<'id, P::Lent, P::Meta, PEERS>>(&mut self, port: &P, told: &mut C);
+    /// The number of each draining TID whose list in the port is empty is named
+    /// ([`super::NamePlace::Named`]).
+    fn drained(&mut self, port: &P);
 
     /// A round read the ring: the receive agreements' waits ([`Links::tick`]).
     fn tick<N, C: Told<'id, P::Lent, P::Meta, PEERS>>(
@@ -692,6 +716,25 @@ macro_rules! whose {
 /// and the peer as it does, or the group beside the part of its access point.
 macro_rules! of_one_part {
     ($at:ident, $peers:tt) => {
+        fn lies(&mut self, peer: Peer<$peers>, room: EmptyKeyRoom) {
+            $at!(
+                self,
+                peer,
+                |part, own| own.index().slot(&mut part.keys).lies(room),
+                // A group's key crosses in none.
+                |_ap, _group| ()
+            )
+        }
+
+        fn key_room(&mut self, peer: Peer<$peers>) -> Option<EmptyKeyRoom> {
+            $at!(
+                self,
+                peer,
+                |part, own| own.index().slot(&mut part.keys).take_home(),
+                |_ap, _group| None
+            )
+        }
+
         fn link_of(&self, peer: Peer<$peers>) -> Option<&PeerLink> {
             $at!(
                 self,
@@ -702,8 +745,15 @@ macro_rules! of_one_part {
         }
 
         fn goes(&self, peer: Peer<$peers>) -> Goes {
-            $at!(self, peer, |part, own| part.goes(own), |ap, group| group
-                .goes(ap.sleeper()))
+            $at!(
+                self,
+                peer,
+                |part, own| part.goes(own),
+                |ap, group| match ap.radio.air {
+                    Air::Here => group.goes(ap.sleeper()),
+                    Air::Rests | Air::Away => Goes::Nothing,
+                }
+            )
         }
 
         fn reply_waits(&self, peer: Peer<$peers>) -> BufferedTraffic {
@@ -1025,6 +1075,48 @@ macro_rules! of_the_group {
     };
 }
 
+/// Where the radio is for a station when it left for whom `leaves` says: away for a while, its link
+/// rests; for good, it stands on its channel.
+const fn air_of_the_station(leaves: Option<&Leaves>) -> Air {
+    match leaves {
+        Some(Leaves::Station) => Air::Away,
+        Some(Leaves::Home | Leaves::Bss(_)) | None => Air::Here,
+    }
+}
+
+/// See [`Parts::radio_is`], of an access point.
+fn radio_is_of<
+    'r,
+    'id: 'r,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    T: AccessPointTickets,
+    const PEERS: usize,
+    const CLIENTS: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const STAGING: usize,
+    const WINDOW: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+>(
+    access_point: &mut Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+    of_the_group: &mut GroupPeer<'id, P, GROUPS>,
+    lane: &mut AccessPointLane<T, P::Block, P::Caps, CLIENTS>,
+    (leaves, stay): (Option<&Leaves>, Stay),
+    now: Instant,
+) -> Option<Instant> {
+    let clock = access_point.clock.is();
+    let (air, next) = match leaves {
+        Some(Leaves::Station) => (Air::Away, None),
+        Some(Leaves::Home | Leaves::Bss(_)) | None => lane.stands(leaves, clock, now),
+    };
+    access_point.radio = Radio { air, stay };
+    if air != Air::Here {
+        of_the_group.rests();
+    }
+    next
+}
+
 /// See [`Parts::beat`].
 fn beat_of<
     'r,
@@ -1073,6 +1165,7 @@ fn beat_of<
         };
     match access_point.beats(port, bss, (waits, announced), now) {
         Beat::Opens => of_the_group.open(group, port, frames, now),
+        Beat::Rests => of_the_group.rests(),
         Beat::Goes => {}
     }
 }
@@ -1148,6 +1241,14 @@ where
         self.1.keep(room)
     }
 
+    fn radio_is(&mut self, leaves: Option<&Leaves>, stay: Stay, _now: Instant) -> Option<Instant> {
+        self.0.radio = Radio {
+            air: air_of_the_station(leaves),
+            stay,
+        };
+        None
+    }
+
     fn write_own(&mut self, port: &mut P, now: Instant) {
         self.0.write_own(port, now);
     }
@@ -1193,8 +1294,8 @@ where
         self.0.own = own;
     }
 
-    fn tell_drained<C: Told<'id, P::Lent, P::Meta, 1>>(&mut self, port: &P, told: &mut C) {
-        self.0.tell_drained(port, told);
+    fn drained(&mut self, port: &P) {
+        self.0.drained(port);
     }
 
     fn tick<N, C: Told<'id, P::Lent, P::Meta, 1>>(
@@ -1293,6 +1394,15 @@ where
         self.0.gives()
     }
 
+    fn may_leave(&self, leaves: &Leaves) -> Result<(), Stays> {
+        self.2.may_leave(leaves)
+    }
+
+    fn radio_is(&mut self, leaves: Option<&Leaves>, stay: Stay, now: Instant) -> Option<Instant> {
+        let (access_point, group, lane) = self;
+        radio_is_of(access_point, group, lane, (leaves, stay), now)
+    }
+
     fn write_own(&mut self, port: &mut P, now: Instant) {
         self.0.write_own(port, now);
     }
@@ -1366,8 +1476,8 @@ where
         self.0.own = own;
     }
 
-    fn tell_drained<C: Told<'id, P::Lent, P::Meta, PEERS>>(&mut self, port: &P, told: &mut C) {
-        self.0.tell_drained(port, told);
+    fn drained(&mut self, port: &P) {
+        self.0.drained(port);
     }
 
     fn tick<N, C: Told<'id, P::Lent, P::Meta, PEERS>>(
@@ -1394,7 +1504,7 @@ where
         let own = self.own();
         let part = &mut self.0;
         match own.whose(&section.view(&handle)) {
-            Some(readers) if part.data == Data::Flowing => {
+            Some(readers) if part.data == Data::Flowing && part.radio.air != Air::Away => {
                 if self.2.looked_for(&section.view(&handle), part.own) == Looked::ForANetwork {
                     section.read(handle);
                     return LastPlace::Free;
@@ -1425,7 +1535,7 @@ where
     }
 
     fn deadline(&self) -> Option<Instant> {
-        let beacon = self.2.deadline(self.0.data, self.0.clock.is());
+        let beacon = self.2.deadline(&self.0);
         self.0.deadline().into_iter().chain(beacon).min()
     }
 }
@@ -1515,6 +1625,19 @@ where
             Whose::AccessPoint(Member::Client(client)) => self.4.keep(client, room),
             Whose::AccessPoint(Member::Group) => Some(room),
         }
+    }
+
+    fn may_leave(&self, leaves: &Leaves) -> Result<(), Stays> {
+        self.4.may_leave(leaves)
+    }
+
+    fn radio_is(&mut self, leaves: Option<&Leaves>, stay: Stay, now: Instant) -> Option<Instant> {
+        let (station, access_point, group, _, lane) = self;
+        station.radio = Radio {
+            air: air_of_the_station(leaves),
+            stay,
+        };
+        radio_is_of(access_point, group, lane, (leaves, stay), now)
     }
 
     fn write_own(&mut self, port: &mut P, now: Instant) {
@@ -1611,10 +1734,10 @@ where
         access_point.own = addresses.access_point;
     }
 
-    fn tell_drained<C: Told<'id, P::Lent, P::Meta, PEERS>>(&mut self, port: &P, told: &mut C) {
+    fn drained(&mut self, port: &P) {
         let (station, access_point, ..) = self;
-        station.tell_drained(port, told);
-        access_point.tell_drained(port, told);
+        station.drained(port);
+        access_point.drained(port);
     }
 
     fn tick<N, C: Told<'id, P::Lent, P::Meta, PEERS>>(
@@ -1653,15 +1776,17 @@ where
             Some(readers @ (Readers::One(VifRole::Station) | Readers::Both))
                 if station.data == Data::Flowing =>
             {
-                let readers = match access_point.data {
-                    Data::Flowing => readers,
-                    Data::Stopped | Data::Rested => Readers::One(VifRole::Station),
+                let readers = match (access_point.data, access_point.radio.air) {
+                    (Data::Flowing, Air::Here | Air::Rests) => readers,
+                    (Data::Flowing, Air::Away) | (Data::Stopped | Data::Rested, _) => {
+                        Readers::One(VifRole::Station)
+                    }
                 };
                 let others = access_point.agreements.retained();
                 receive.staged(section, station.links(), others, (handle, readers))
             }
             Some(Readers::One(VifRole::AccessPoint) | Readers::Both)
-                if access_point.data == Data::Flowing =>
+                if access_point.data == Data::Flowing && access_point.radio.air != Air::Away =>
             {
                 let view = section.view(&handle);
                 if lane.looked_for(&view, access_point.own) == Looked::ForANetwork {
@@ -1709,7 +1834,7 @@ where
 
     fn deadline(&self) -> Option<Instant> {
         let (station, access_point, _, _, lane) = self;
-        let beacon = lane.deadline(access_point.data, access_point.clock.is());
+        let beacon = lane.deadline(access_point);
         let deadlines = [station.deadline(), access_point.deadline(), beacon];
         deadlines.into_iter().flatten().min()
     }
@@ -2197,8 +2322,11 @@ impl<
     }
 
     /// What of `peer`'s data goes: nothing without a link, of one that is held, or while a
-    /// write of its key waits for the air.
+    /// write of its key waits for the air; nothing while the radio is elsewhere.
     fn goes(&self, peer: PeerOf<I, COUNT>) -> Goes {
+        if self.radio.air != Air::Here {
+            return Goes::Nothing;
+        }
         let Some(linked) = self.plane.linked(peer) else {
             return Goes::Nothing;
         };
@@ -2508,7 +2636,12 @@ impl<
         let stands = self.written.lies().is_some_and(|lying| self.stands(lying));
         self.written.look(now, |_| stands);
         let plane = &self.plane;
-        let holds = |link| link == LinkSerial::BEFORE_ANY || plane.of_serial(link).is_some();
+        let radio = self.radio;
+        let holds = |lying: &Lying| {
+            let link = lying.link;
+            let linked = link == LinkSerial::BEFORE_ANY || plane.of_serial(link).is_some();
+            linked && !radio.is_over(lying.manner.goes)
+        };
         for given in self.given.lines_mut() {
             given.look(now, holds);
             self.written.gives_way(given);
@@ -2631,6 +2764,9 @@ impl<
     /// peer is being written.
     fn gives<const PEERS: usize>(&self) -> QueueSet<PEERS> {
         let mut gives = QueueSet::EMPTY;
+        if self.radio.air != Air::Here {
+            return gives;
+        }
         for lane in self.given.lines().iter().filter_map(Line::waits) {
             if let Lane::Tid(peer, tid) = lane {
                 let peer = Self::peer_at(peer);
@@ -2751,6 +2887,18 @@ impl<
     {
         self.look(port, starting.now);
         let rests = self.beacon_goes(starting.now);
+        // One that waits for its channel lies at the head of its list, which waits with it.
+        let stays = |contender: TxContender| {
+            let here = |line: &Line| {
+                line.lies()
+                    .is_some_and(|lying| lying.lane == Lane::Own(contender))
+            };
+            let mut lines = self
+                .lines()
+                .filter(|line| here(line))
+                .filter_map(Line::lies);
+            lines.any(|lying| !self.radio.lets(lying.manner.goes))
+        };
         let waits = |contender: &TxContender| {
             let turn_is = match (contender, turn) {
                 (TxContender::Beacon, OwnTurn::Beacon) => true,
@@ -2759,6 +2907,7 @@ impl<
                 (_, OwnTurn::First) => !rests && !self.missed(*contender),
             };
             turn_is
+                && !stays(*contender)
                 && but.is_none_or(|but| *contender != TxContender::Category(but))
                 && port.air(*contender) == HardwareIs::Free
                 && port.queue(TxList::Own(I::ROLE, *contender)).waiting().get() != 0
@@ -3053,18 +3202,25 @@ impl<
         }
     }
 
-    /// Tell each draining TID whose list in the port is empty its number
-    /// ([`Told::tid_named`]).
-    fn tell_drained<
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        const PEERS: usize,
-        const BYTES: usize,
-        const FRAMES: usize,
-    >(
-        &mut self,
-        port: &P,
-        told: &mut C,
-    ) where
+    /// The TID of `peer`'s link that is named with its number.
+    #[cfg(test)]
+    pub(super) fn number_of(
+        &self,
+        peer: PeerOf<I, COUNT>,
+    ) -> Option<(
+        WmmUserPriority,
+        oer_protocols_ieee80211_wire::sequence::SequenceNumber,
+    )> {
+        match self.plane.linked(peer)?.kept.hold {
+            Hold::Named(tid, number) => Some((tid, number)),
+            Hold::Nothing | Hold::Draining(_) => None,
+        }
+    }
+
+    /// The number of each draining TID whose list in the port is empty is named
+    /// ([`super::NamePlace::Named`]).
+    fn drained<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(&mut self, port: &P)
+    where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
         if self.data != Data::Flowing {
@@ -3092,7 +3248,6 @@ impl<
                 continue;
             };
             linked.kept.hold = Hold::Named(tid, number);
-            told.tid_named(peer.peer::<PEERS>(), tid, number);
         }
     }
 }

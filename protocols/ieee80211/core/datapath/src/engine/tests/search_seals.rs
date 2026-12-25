@@ -172,15 +172,15 @@ impl World<'_, '_> {
             self.problems
                 .push("S1 a chain is not sealed by the key and the numbers it names");
         }
-        let written = self.around.told.keys.len() != self.told;
-        for end in &self.around.told.keys[self.told..] {
+        let written = key_ends(&self.around).len() != self.told;
+        for end in &key_ends(&self.around)[self.told..] {
             self.wrote = match (end, self.wrote) {
                 (KeyWritten::Removed, _) => Wrote::Removed,
                 (KeyWritten::Installed, Wrote::Removed) => Wrote::InstalledAgain,
                 (KeyWritten::Installed, wrote) => wrote,
             };
         }
-        self.told = self.around.told.keys.len();
+        self.told = key_ends(&self.around).len();
         let went = &self.around.port.published()[self.read..];
         if !went.is_empty() {
             if self.wrote == Wrote::Removed || waits {
@@ -240,7 +240,7 @@ fn replay(path: &[Move]) -> Visit<Move, Fact> {
         for (category, _) in QUEUES {
             around.port.set_air(category, Air::Hold);
         }
-        let told = around.told.keys.len();
+        let told = key_ends(&around).len();
         let mut world = World {
             engine,
             around,

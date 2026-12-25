@@ -3882,6 +3882,7 @@ fn every_encoder_waits_for_the_block_and_orders_its_frame() {
                         core::num::NonZeroU8::new(attempts).unwrap()
                     ),
                     until: GOING.1,
+                    goes: FrameGoes::Home,
                 },
                 "{encoding}"
             );

@@ -2302,7 +2302,7 @@ fn a_keys_numbers_end_with_it() {
 }
 
 /// What the reorder retains was received under the installed key: it goes
-/// back with the key's removal, before the removal is told, and its
+/// back with the key's removal, and its
 /// agreement ends. It is counted as lost with its key, for our MAC acknowledged it. No number of it
 /// is counted under the next key.
 #[test]
@@ -2316,13 +2316,8 @@ fn a_keys_removal_gives_back_what_the_reorder_retains() {
         assert_eq!(engine.rx_held(), (0, 1));
         let _ = remove_key(&mut *engine, &mut around);
         assert_eq!(
-            around.told.keys,
+            key_ends(&around),
             [KeyWritten::Installed, KeyWritten::Removed]
-        );
-        assert_eq!(
-            around.told.held_at_key,
-            [0, 0],
-            "the port had its units back as the removal was told"
         );
         let refused = refusals(&mut *engine);
         assert_eq!((refused.earlier_key, refused.no_link), (1, 0));
@@ -2393,7 +2388,7 @@ fn what_a_removed_keys_round_leaves_is_answered() {
                 rest = engine.transmitted(&mut around.turn());
             }
             assert_eq!(
-                around.told.keys,
+                key_ends(&around),
                 [KeyWritten::Installed, KeyWritten::Removed]
             );
             assert_eq!(rest, Rest::Event);
@@ -2633,7 +2628,7 @@ fn a_renewals_reading_ends_under_a_ring_that_does_not_empty() {
             foreign[10..16].copy_from_slice(&SOURCE);
             around.port.set_traffic(&foreign, TRAFFIC);
             super::renewal::renew(engine, &mut around);
-            assert_eq!(around.told.keys.last(), Some(&KeyWritten::Installed));
+            assert_eq!(key_ends(&around).last(), Some(&KeyWritten::Installed));
             assert_eq!(key_writes(&around), [true, false, true]);
             assert_eq!(tags(&around), (0..OLD).collect::<Vec<_>>());
             assert_eq!(
@@ -2683,7 +2678,7 @@ fn a_link_made_anew_takes_nothing_under_the_last_links_keys() {
             let _ = peer.unlink(&mut around.turn());
         }
         assert_eq!(
-            around.told.keys,
+            key_ends(&around),
             [KeyWritten::Installed, KeyWritten::Removed]
         );
         link_protected(engine, &mut around);
@@ -2726,7 +2721,7 @@ fn a_key_that_waits_for_the_air_is_heard_no_more_on_the_next_link() {
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(&mut around.turn());
         assert_eq!(
-            around.told.keys,
+            key_ends(&around),
             [KeyWritten::Installed, KeyWritten::Removed]
         );
         let _ = install_key(&mut *engine, &mut around, 2);

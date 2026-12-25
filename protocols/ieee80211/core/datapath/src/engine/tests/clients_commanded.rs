@@ -19,7 +19,7 @@ use std::vec;
 
 const VOICE: WmmAccessCategory = WmmAccessCategory::Voice;
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
-const OPEN: FrameProtection = FrameProtection::Unprotected;
+pub(super) const OPEN: FrameProtection = FrameProtection::Unprotected;
 const SEALED: FrameProtection = FrameProtection::Protected;
 const NONQOS: FrameClass = FrameClass::Eapol(WmmUserPriority::UP6, PeerQos::NonQos);
 /// Of a frame that waits long.
@@ -64,6 +64,7 @@ pub(super) fn order(class: FrameClass, sealed: FrameProtection) -> FrameOrder {
         sealed,
         plan: plan(),
         until: LONG,
+        goes: FrameGoes::Home,
     }
 }
 
@@ -95,7 +96,7 @@ pub(super) fn tickets() -> BssTickets<()> {
 }
 
 /// Give `frame` to `to` with the ticket of the place `at`.
-fn give<'id>(
+pub(super) fn give<'id>(
     engine: &mut Two<'_, 'id>,
     around: &mut Beside<'id>,
     (at, to): (usize, FrameTo<2>),
@@ -240,7 +241,7 @@ pub(super) fn a_handshake<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'i
         group: None,
     });
     give(engine, around, (0, FrameTo::Client(A)), message3);
-    assert_eq!(around.told.keys.last(), Some(&KeyWritten::Installed));
+    assert_eq!(key_ends(around).last(), Some(&KeyWritten::Installed));
     answers(engine, around, Air::Ack);
     assert_eq!(ends(engine, around), [End::Frame(0, FrameEnd::Delivered)]);
 }
@@ -321,7 +322,7 @@ fn a_bss_starts_serves_and_stops_by_its_lanes() {
                 End::Frame(1, FrameEnd::Delivered)
             ]
         );
-        assert_eq!(around.told.keys.last(), Some(&KeyWritten::Removed));
+        assert_eq!(key_ends(&around).last(), Some(&KeyWritten::Removed));
 
         let _ = engine.bss(BssCommand::Stop(tickets().stop), &mut around.turn());
         assert_eq!(ends(engine, &mut around), [End::Stopped]);

@@ -7,13 +7,13 @@ use core::cell::RefCell;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, BackoffSource, GateNow, KeyWritten, PortPools, PortRate, PortRates, RadioPort,
-    RetryPlan, RxMetadata, StartPoll, TxPort,
+    BackoffDraw, BackoffSource, GateNow, PortPools, PortRate, PortRates, RadioPort, RetryPlan,
+    RxMetadata, StartPoll, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    CopyPermit, DataPlace, EmptyKeyRoom, EmptyLinkRoom, EngineOfStation, FlowingData,
-    FragmentContext, InterfacePolicy, LendPermit, Part, Peer as At, PeerPlace, Rates,
-    ReceivePolicy, Rest, Room, RxRefusals, StationCommanded, Told, Turn,
+    CopyPermit, DataPlace, EmptyLinkRoom, EngineOfStation, FlowingData, FragmentContext,
+    InterfacePolicy, LendPermit, Part, Peer as At, PeerPlace, Rates, ReceivePolicy, Rest, Room,
+    RxRefusals, StationCommanded, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
 use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, UnitDesk, UnitTicket};
@@ -224,11 +224,6 @@ impl<'id, L: AsRef<[u8]>, M: RxMetadata, const PEERS: usize> Told<'id, L, M, PEE
     fn units_mut(&mut self) -> &mut Desk {
         &mut self.desk
     }
-    fn gate_closed(&mut self) {}
-    fn key_ended(&mut self, _: At<PEERS>, _: KeyWritten) {}
-    fn key_room(&mut self, _: At<PEERS>, _: EmptyKeyRoom) {
-        panic!("a key comes with a frame alone");
-    }
     fn heard(&mut self, unit: Heard<L, M, UnitTicket<(), 1>, PEERS>) {
         let frame = unit.frame();
         self.told.push_back(EngineTold::Frame(
@@ -238,7 +233,6 @@ impl<'id, L: AsRef<[u8]>, M: RxMetadata, const PEERS: usize> Told<'id, L, M, PEE
         self.desk.back(unit.read());
     }
     fn stranger(&mut self, _: IndividualAddress) {}
-    fn tid_named(&mut self, _: At<PEERS>, _: WmmUserPriority, _: SequenceNumber) {}
 }
 
 struct LeastBackoff;

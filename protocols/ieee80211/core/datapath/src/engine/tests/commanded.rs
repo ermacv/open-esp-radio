@@ -32,6 +32,7 @@ pub(super) fn order(class: FrameClass, sealed: FrameProtection) -> FrameOrder {
         sealed,
         plan: ManagementTxPlan::new(LegacyRate::Ofdm6M, NonZeroU8::new(2).unwrap()),
         until: Instant::from_micros(1).saturating_add(LONG),
+        goes: FrameGoes::Home,
     }
 }
 
@@ -511,7 +512,7 @@ fn a_request_names_the_number_that_the_next_data_has() {
             first_sequence(&around, around.port.published().len() - 1),
             2
         );
-        assert!(around.told.named.is_empty());
+        assert!(engine.parts.0.number_of(PeerOf::ACCESS_POINT).is_none());
     });
 }
 
@@ -810,7 +811,7 @@ fn a_link_lives_by_its_commands() {
         assert_eq!(ends(engine, &mut around).0, [End::Released(Done::Done)]);
         assert_eq!(sent(&around).len(), 1);
         let _ = install_key(&mut *engine, &mut around, 1);
-        assert_eq!(around.told.keys.len(), 0, "a chain is on the air");
+        assert_eq!(key_ends(&around).len(), 0, "a chain is on the air");
         let _ = engine.command(StationCommand::Unlink(tickets().unlink), &mut around.turn());
         answers(engine, &mut around, BEST_EFFORT, Air::Ack);
         assert_eq!(ends(engine, &mut around).0, [End::Unlinked]);

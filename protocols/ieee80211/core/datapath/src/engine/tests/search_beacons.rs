@@ -14,7 +14,7 @@
 //!   it, and from it on neither goes;
 //! - `B6`: the stop leaves no TSF, no beacon and no buffer behind.
 
-use super::beacons::{INTERVAL, asks, orders, start};
+use super::beacons::{INTERVAL, asks, begins, orders, start};
 use super::clients_commanded::tickets;
 use super::search_both::{Visit, search};
 use super::sleep::{Beside, Two, says};
@@ -198,8 +198,8 @@ impl World<'_, '_> {
             Move::Switches => {
                 self.bounds.switches -= 1;
                 let at = self.time + 2;
-                let begins = Switches::At(Instant::from_micros(at * INTERVAL));
-                if orders(&mut *self.engine, &mut self.around, at * INTERVAL) != begins {
+                let switches = orders(&mut *self.engine, &mut self.around, at * INTERVAL);
+                if begins(switches) != Some(at * INTERVAL) {
                     self.problems.push("B7 a switch is at another time");
                 }
                 self.switch = Some(at);

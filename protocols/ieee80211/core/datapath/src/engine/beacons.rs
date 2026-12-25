@@ -35,6 +35,7 @@ use super::EnginePort;
 use super::access_point::{BssRoom, BssSwitch, Switches};
 use super::given::{Class, Goes};
 use super::part::{Data, Part};
+use super::radio::{Air, Announced, FrameGoes, Stays};
 use crate::own::{BEACON_LINE, Fate, GivenLines, PROBE_LINE};
 
 /// What a BSS says of itself in its beacons and to those who look for a network.
@@ -78,6 +79,8 @@ struct Moves {
     mode: ChannelSwitchMode,
     /// The target time at which the new channel begins.
     at: Tbtt,
+    /// Which order of the interface's it is.
+    order: u32,
 }
 
 impl Moves {
@@ -140,6 +143,8 @@ pub(super) enum Beat {
     /// A beacon that announced the group's frames went: they go now.
     Opens,
     Goes,
+    /// The switch began: the interface rests, its group too.
+    Rests,
 }
 
 impl<K> Bss<K> {
@@ -168,13 +173,11 @@ impl<K> Bss<K> {
         }
     }
 
-    /// When the next beacon is due, of a TSF that is so: none is behind a switch.
+    /// When the next beacon is due, or the switch, of a TSF that is so.
     pub(super) fn deadline(&self, tsf: TsfIs) -> Option<Instant> {
         match tsf {
-            TsfIs::Running(zero) if !self.left(self.next) => {
-                instant(self.next, zero, self.facts.says.interval)
-            }
-            TsfIs::Running(_) | TsfIs::Stopped => None,
+            TsfIs::Running(zero) => instant(self.next, zero, self.facts.says.interval),
+            TsfIs::Stopped => None,
         }
     }
 
@@ -184,7 +187,12 @@ impl<K> Bss<K> {
     }
 
     /// It is told `switch` at `now`, by a TSF that began at `zero`.
-    pub(super) fn switches(&mut self, switch: BssSwitch, zero: Instant, now: Instant) -> Switches {
+    pub(super) fn switches(
+        &mut self,
+        (switch, order): (BssSwitch, u32),
+        zero: Instant,
+        now: Instant,
+    ) -> Switches {
         let BssSwitch { target, mode, at } = switch;
         let interval = self.facts.says.interval;
         let at = Tbtt::not_before(interval, tsf(zero, at));
@@ -197,8 +205,51 @@ impl<K> Bss<K> {
         if at <= next || self.left(passed) {
             return Switches::TooLate;
         }
-        self.channel = Channel::Moves(Moves { target, mode, at });
-        Switches::At(begins)
+        self.channel = Channel::Moves(Moves {
+            target,
+            mode,
+            at,
+            order,
+        });
+        Switches::At(Announced {
+            target,
+            at,
+            begins,
+            order,
+        })
+    }
+
+    /// Whether the radio may leave for the switch that `announced` says.
+    pub(super) fn may_move(&self, announced: &Announced) -> Result<(), Stays> {
+        let stands = self.channel.switch().is_some_and(|moves| {
+            (moves.order, moves.at, moves.target)
+                == (announced.order, announced.at, announced.target)
+        });
+        if !stands {
+            return Err(Stays::Unannounced);
+        }
+        if announced.target.get().band() != self.facts.says.channel.get().band() {
+            return Err(Stays::AnotherBand);
+        }
+        Ok(())
+    }
+
+    /// The radio came to the channel that it moves to: that is its own now, and the switch is over.
+    pub(super) fn moved(&mut self) {
+        if let Channel::Moves(moves) = core::mem::replace(&mut self.channel, Channel::Stays) {
+            self.facts.says.channel = moves.target;
+        }
+    }
+
+    /// The radio is on its channel at `now`, by a TSF that began at `zero`: when its next beacon
+    /// goes, those that passed meanwhile left out; `None` when it left that channel by its word.
+    pub(super) fn stands(&mut self, zero: Instant, now: Instant) -> Option<Instant> {
+        let interval = self.facts.says.interval;
+        if self.left(Tbtt::last(interval, tsf(zero, now))) {
+            return None;
+        }
+        self.next = self.next.max(Tbtt::not_before(interval, tsf(zero, now)));
+        instant(self.next, zero, interval)
     }
 
     /// What a frame that goes at `tbtt` or behind it says of the switch.
@@ -297,7 +348,7 @@ where
         let TsfIs::Running(zero) = self.clock.is() else {
             return beat;
         };
-        if self.data != Data::Flowing {
+        if self.data != Data::Flowing || self.radio.air != Air::Here {
             return beat;
         }
         let interval = bss.facts.says.interval;
@@ -306,9 +357,14 @@ where
             // One that is late is that of the last time, and those between are never made up for.
             let tbtt = Tbtt::last(interval, tsf(zero, now)).max(bss.next);
             let left = bss.left(tbtt);
-            // At the switch it stays there, behind which none is due.
-            bss.next = if left { tbtt } else { tbtt.next() };
-            if !left && self.given.at(BEACON_LINE).is_empty() {
+            bss.next = tbtt.next();
+            if left {
+                // From here on all of it rests, though the radio has not moved.
+                self.radio.air = Air::Rests;
+                self.look(port, now);
+                return Beat::Rests;
+            }
+            if self.given.at(BEACON_LINE).is_empty() {
                 let (waiting, group) = (waits(self, port), group(self, port));
                 self.beacon(port, bss, tbtt, (&waiting, group), (zero, now));
             }
@@ -414,6 +470,8 @@ where
             sealed: FrameProtection::Unprotected,
             plan: ManagementTxPlan::new(self.plane.bss().own.rate(), attempts),
             until,
+            // One that was written before the radio moved says what was true there.
+            on: FrameGoes::In(self.radio.stay),
         };
         match self.lay(
             port,

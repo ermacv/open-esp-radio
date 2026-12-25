@@ -42,6 +42,7 @@ use oer_protocols_ieee80211_wire::station_power_save::{
     ApNullFrame, StaNullDataFrame, StaPowerManagement,
 };
 
+use crate::engine::FrameGoes;
 use crate::names::PeerOf;
 use crate::numbers::{Drawn, KeyNumbers, KeySerial};
 use crate::plane::{Contending, DataPlane, FCS_LEN, Linked, Starting};
@@ -741,5 +742,6 @@ pub(crate) fn manner(
             | OwnKind::Empty
             | OwnKind::Given => None,
         },
+        goes: FrameGoes::Home,
     }
 }

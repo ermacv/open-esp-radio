@@ -38,6 +38,7 @@ use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 use super::access_point::AccessPointTickets;
 use super::keys::{EmptyKeyRoom, KeyRoom, erased};
 use super::part::{Asked, Data, Has, HasLane, OnAir, Part, Says, SaysHow, StationParts, on_air};
+use super::radio::FrameGoes;
 use super::{
     Carrying, DataPlace, Engine, EngineOfBoth, EnginePort, GroupKey, KeyPlace, Network, Parts,
     PeerPlace, Rates, ReceiveRule, Rest, StationLink, Told, Turn, withdraw_own,
@@ -119,6 +120,8 @@ pub struct FrameOrder {
     pub plan: ManagementTxPlan,
     /// From this moment on it does not go.
     pub until: Instant,
+    /// On which channel: behind the stay that it is for it does not go either.
+    pub goes: FrameGoes,
 }
 
 /// What the access point told of a group's key.
@@ -298,7 +301,8 @@ pub enum Unsent {
     NoLink,
     /// It is to be sealed and there is no key, or no packet number left.
     NoKey,
-    /// Its time was over before the air took it, or the channel does not carry its rate.
+    /// Its time, or the stay on the channel that it was for, was over before the air took it; or the
+    /// channel does not carry its rate.
     Over,
 }
 
@@ -591,7 +595,7 @@ impl<T, B, K> StationLane<T, B, K> {
 
     /// The place of a pairwise key is empty again. It is of a frame that is here; `Some`: of none.
     pub(super) fn keep(&mut self, room: EmptyKeyRoom) -> Option<EmptyKeyRoom> {
-        if let FramePlace::Free = self.frame {
+        if matches!(self.frame, FramePlace::Free) || self.rooms.pairwise.is_some() {
             return Some(room);
         }
         self.home(|rooms| rooms.and_pairwise(room));
@@ -1106,12 +1110,13 @@ where
         && let DataPlace::Flowing(mut data) = engine.data()
         && let PeerPlace::Linked(peer) = data.access_point()
     {
-        let written = match peer.into_key() {
+        let (written, earlier) = match peer.into_key() {
             KeyPlace::Empty(place) => place.install(room, turn),
             KeyPlace::Installed(place) => place.renew(room, turn),
             // Asked above, and nothing was written since.
-            KeyPlace::Writing(_) => Rest::Event,
+            KeyPlace::Writing(_) => (Rest::Event, None),
         };
+        engine.key_home(PeerOf::ACCESS_POINT.peer(), earlier);
         return rest.and(written);
     }
     let room = erased(room);

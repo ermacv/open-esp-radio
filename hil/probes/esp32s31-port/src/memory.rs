@@ -61,6 +61,7 @@ use oer_soc_espressif_esp32s31_hal::{
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place as LongPlace};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain};
 
+use crate::ends::Net;
 use crate::image::OfPort;
 use crate::role::{Engine, Layout, PEERS};
 
@@ -243,6 +244,9 @@ type OfBss = Next<OfTxTable>;
 type OfGroupKey = Next<OfBss>;
 #[cfg(any(feature = "access-point", feature = "both"))]
 type OfBssKey = Next<Next<OfBss>>;
+type OfNet = Next<Next<Next<OfBss>>>;
+/// The network that the engine serves.
+static NET: Place<OfNet, MaybeUninit<Net>> = Place::new(MaybeUninit::uninit());
 /// The place in which a pairwise key crosses to the engine.
 static KEY: Place<OfKey, MaybeUninit<NewKey>> = Place::new(MaybeUninit::uninit());
 
@@ -286,6 +290,7 @@ pub(crate) struct Memory {
     pub(crate) arena: Arena<PortBuffers, PLACE>,
     pub(crate) powers: &'static mut MaybeUninit<TxPowerTable>,
     pub(crate) ground: &'static mut Ground<ENGINE_OCTETS>,
+    pub(crate) net: &'static mut MaybeUninit<Net>,
     pub(crate) key: EmptyKeyRoom,
     pub(crate) words: Words,
 }
@@ -317,7 +322,8 @@ impl Memory {
         let (tx_table, rights) = rights.next();
         let (_bss, rights) = rights.next();
         let (_group, rights) = rights.next();
-        let (_bss_key, _left) = rights.next();
+        let (_bss_key, rights) = rights.next();
+        let (net, _left) = rights.next();
         let words = Words {
             #[cfg(any(feature = "access-point", feature = "both"))]
             bss: BSS.take(_bss),
@@ -380,6 +386,7 @@ impl Memory {
             arena,
             powers: POWERS.take(powers),
             ground: GROUND.take(ground),
+            net: NET.take(net),
             key: KEY.take(key),
             words,
         })

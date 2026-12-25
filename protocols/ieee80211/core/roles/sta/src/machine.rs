@@ -142,7 +142,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::RxEvidence;
 use crate::epoch::{LinkEpoch, LinkEpochs};
 use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Agreed, FrameClass, FrameEnd, FrameOrder, GroupWord, LinkFacts, NewKey, SaysHow,
+    Agreed, FrameClass, FrameEnd, FrameGoes, FrameOrder, GroupWord, LinkFacts, NewKey, SaysHow,
     StationCommand, StationEnd, StationIs, Unsent,
 };
 use oer_protocols_ieee80211_core_security_rsn::pmksa::{Pmksa, PmksaCache};
@@ -4612,6 +4612,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             sealed,
             plan: unicast(rate),
             until,
+            goes: FrameGoes::Home,
         };
         let epoch = self.epoch.ok_or(NotGiven::NoConnection)?;
         let tag = StaTxTag { epoch, purpose };
@@ -5740,6 +5741,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             sealed: FrameProtection::Unprotected,
             plan: broadcast(rate),
             until,
+            goes: FrameGoes::Home,
         };
         self.encode(purpose, order, |output| {
             ProbeRequest {
@@ -5810,6 +5812,7 @@ const fn management_order(
         sealed,
         plan: unicast(rate),
         until,
+        goes: FrameGoes::Home,
     }
 }
 

@@ -25,7 +25,7 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, BackoffSource, InterfaceProtection, InterfaceRole, PhyRate,
-    Received, RxHead, TsfIs, TsfNow, TsfRuns, TsfStands,
+    ReceivePort, Received, RxHead, TsfIs, TsfNow, TsfRuns, TsfStands,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
@@ -43,6 +43,7 @@ use super::beacons::{Bss, BssSays};
 use super::group::{GroupKeyIs, GroupPeer, GroupTxKeyPlace, NewGroupLink};
 use super::keys::{EmptyKeyRoom, erased};
 use super::part::{AccessPointParts, Data, Has, HasClientLane, OnAir, Part, SaysHow, on_air};
+use super::radio::{Air, Announced, Leaves, Stays};
 use super::station::{
     Behind, Done, EmptyRooms, Following, FrameEnd, FrameKeys, FramePlace, GivenFrame, Keys, Place,
     StopPlace, Then, TicketOf, Unsent, erased_word,
@@ -149,10 +150,10 @@ pub struct BssSwitch {
 /// What became of a [`BssSwitch`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Switches {
-    /// Each beacon and Probe Response from now on announces it. From this instant on, the target time
-    /// at which the new channel begins, the BSS says nothing of itself: neither goes on the old one.
-    /// The interface's stop ends the silence.
-    At(Instant),
+    /// Each beacon and Probe Response from now on announces it. From the target time at which the
+    /// new channel begins ([`Announced::begins`]) nothing of the interface goes on the old one: it rests
+    /// until the radio moved with it, or it stops.
+    At(Announced),
     /// No beacon goes before it, or the last switch has begun: nothing changed.
     TooLate,
     /// No BSS runs, or its data does not flow.
@@ -500,6 +501,8 @@ pub struct AccessPointLane<T: AccessPointTickets, B, K: 'static, const CLIENTS: 
     start: Place<Started<T::Bss, K>>,
     protection: Place<(TicketOf<bss_kind::Protection, T::Bss>, Done)>,
     switch: Place<(TicketOf<bss_kind::Switch, T::Bss>, Switches)>,
+    /// How many switches were ordered, wrapping: it tells an announcement from the next.
+    orders: u32,
     stop: StopPlace<TicketOf<bss_kind::Stop, T::Bss>>,
     clients: [ClientPlace<T::Client>; CLIENTS],
     queries: [Place<T::Query>; CLIENTS],
@@ -524,6 +527,7 @@ impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<T, B, K,
                 start: Place::Free,
                 protection: Place::Free,
                 switch: Place::Free,
+                orders: 0,
                 stop: StopPlace::Free,
                 clients: [const { ClientPlace::Free }; CLIENTS],
                 queries: [const { Place::Free }; CLIENTS],
@@ -555,11 +559,53 @@ impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<T, B, K,
         Looked::ForANetwork
     }
 
-    /// When the next beacon is due, of an interface whose data and whose TSF are so.
-    pub(super) fn deadline(&self, data: Data, tsf: TsfIs) -> Option<Instant> {
-        match (&self.bss, data) {
-            (BssIs::Runs(bss), Data::Flowing) => bss.deadline(tsf),
-            (BssIs::Runs(_), Data::Stopped | Data::Rested) | (BssIs::Nothing, _) => None,
+    /// When the next beacon of `part`, the interface, is due, or its switch: none while the radio is
+    /// elsewhere.
+    pub(super) fn deadline<
+        'id,
+        P: ReceivePort<'id>,
+        const AGREEMENTS: usize,
+        const STAGING: usize,
+        const WINDOW: usize,
+    >(
+        &self,
+        part: &Part<'_, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+    ) -> Option<Instant> {
+        match (&self.bss, part.data, part.radio.air) {
+            (BssIs::Runs(bss), Data::Flowing, Air::Here) => bss.deadline(part.clock.is()),
+            (BssIs::Runs(_) | BssIs::Nothing, _, _) => None,
+        }
+    }
+
+    /// Whether the radio may leave as `leaves` says.
+    pub(super) fn may_leave(&self, leaves: &Leaves) -> Result<(), Stays> {
+        match (&self.bss, leaves) {
+            (BssIs::Runs(bss), Leaves::Bss(announced)) => bss.may_move(announced),
+            (BssIs::Runs(_), Leaves::Home) | (BssIs::Nothing, Leaves::Bss(_)) => {
+                Err(Stays::Unannounced)
+            }
+            (BssIs::Runs(_), Leaves::Station)
+            | (BssIs::Nothing, Leaves::Station | Leaves::Home) => Ok(()),
+        }
+    }
+
+    /// The radio is on the channel of the interface at `now`, which it came to for whom `leaves` says:
+    /// where that is for the BSS, and its next target time.
+    pub(super) fn stands(
+        &mut self,
+        leaves: Option<&Leaves>,
+        clock: TsfIs,
+        now: Instant,
+    ) -> (Air, Option<Instant>) {
+        let (BssIs::Runs(bss), TsfIs::Running(zero)) = (&mut self.bss, clock) else {
+            return (Air::Here, None);
+        };
+        if let Some(Leaves::Bss(_)) = leaves {
+            bss.moved();
+        }
+        match bss.stands(zero, now) {
+            Some(next) => (Air::Here, Some(next)),
+            None => (Air::Rests, None),
         }
     }
 
@@ -745,6 +791,11 @@ step! {
                 rest.and(steps!(follow(engine, turn)))
             }
             BssCommand::Start(ticket, room, keys) => {
+                // The rest behind a switch was the last BSS's.
+                let radio = &mut clients!(engine).radio;
+                if radio.air == Air::Rests {
+                    radio.air = Air::Here;
+                }
                 let (starts, rest) = steps!(starts(engine, turn, room, &keys));
                 engine.parts.lane().start = Place::Taken((ticket, starts, keys.erased()));
                 rest
@@ -773,7 +824,10 @@ step! {
                     let access_point = clients!(engine);
                     (access_point.data, access_point.clock.is())
                 };
-                let switches = match (&mut engine.parts.lane().bss, data, tsf) {
+                let lane = engine.parts.lane();
+                lane.orders = lane.orders.wrapping_add(1);
+                let switch = (switch, lane.orders);
+                let switches = match (&mut lane.bss, data, tsf) {
                     (BssIs::Runs(bss), Data::Flowing, TsfIs::Running(zero)) => {
                         bss.switches(switch, zero, turn.now)
                     }
@@ -952,12 +1006,14 @@ step! {
             && let DataPlace::Flowing(mut data) = data!(engine)
             && let PeerPlace::Linked(peer) = data.client(client)
         {
-            return match peer.into_key() {
+            let (rest, earlier) = match peer.into_key() {
                 KeyPlace::Empty(place) => place.install(room, turn),
                 KeyPlace::Installed(place) => place.renew(room, turn),
                 // Asked above, and nothing was written since.
-                KeyPlace::Writing(_) => Rest::Event,
+                KeyPlace::Writing(_) => (Rest::Event, None),
             };
+            engine.key_home(client.peer(), earlier);
+            return rest;
         }
         let room = erased(room);
         let cell = at.slot(&mut engine.parts.lane().frames);

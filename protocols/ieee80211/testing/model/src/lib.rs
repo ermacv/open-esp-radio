@@ -1180,8 +1180,6 @@ pub struct ModelPort<
     /// The protected frame that runs, its key taken.
     running: Option<Landed>,
     places: [Place; PLACES],
-    /// The staging places that hold a unit, for who watches without the port.
-    held: Rc<Cell<usize>>,
     /// The most units one service of the ring stages.
     frontier: usize,
     /// What a round is handed of what the hardware passed.
@@ -1308,7 +1306,6 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                 lies: Lies::InABuffer,
                 is: PlaceIs::Free,
             }),
-            held: Rc::new(Cell::new(0)),
             frontier: PLACES,
             passes: Passes::Everything,
             left: Left::TakenDown,
@@ -1395,12 +1392,6 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     /// The staging places that hold a unit: staged, taken or lent.
     pub fn places_held(&self) -> usize {
         self.places.iter().filter(|place| place.holds()).count()
-    }
-
-    /// [`Self::places_held`] as the port's last call left it, for a
-    /// controller of a test: what it is told comes while the port is lent.
-    pub fn watch_places(&self) -> Rc<Cell<usize>> {
-        Rc::clone(&self.held)
     }
 
     /// The bytes of the unit at `place`, as the port holds them.
@@ -3082,7 +3073,6 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
                 }
             }
         }
-        self.held.set(self.places_held());
         returned.len()
     }
 
@@ -3142,7 +3132,6 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
             };
             staged.push(free.widen());
         }
-        self.held.set(self.places_held());
         staged
     }
 
@@ -3201,7 +3190,6 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
         self.call();
         self.counts.closes = self.counts.closes.saturating_add(1);
         self.free(back);
-        self.held.set(self.places_held());
         let gives =
             !self.seen.contains(&Anomaly::WalkerLast) || self.has(Fault::RoundAsksForNothing);
         if gives && !self.ring.is_empty() && self.free_places() > 0 {

@@ -68,6 +68,13 @@ pub struct Keyed {
     pub(super) home: Option<EmptyKeyRoom>,
 }
 
+/// The place that the last key crossed in, once it is empty again: it lies here until its owner asks
+/// for it, or brings the next key.
+enum Home {
+    Nothing,
+    Lies(EmptyKeyRoom),
+}
+
 /// Whether an installed key leaves its place.
 enum Stay {
     Stays,
@@ -101,6 +108,7 @@ pub(super) struct PeerKey<'id, I> {
     place: KeyPlace<'id, I, Live, Option<KeyRoom>>,
     /// The last installation of the place.
     last: KeySerial,
+    idle: Home,
 }
 
 impl<'id, I: InterfaceRole> PeerKey<'id, I> {
@@ -109,6 +117,7 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
         Self {
             place: KeyPlace::new(slot, None),
             last: KeySerial::BEFORE_ANY,
+            idle: Home::Nothing,
         }
     }
 
@@ -200,28 +209,33 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
         }
     }
 
+    /// `room` came back, and nobody here waits for it.
+    pub(super) fn lies(&mut self, room: EmptyKeyRoom) {
+        self.idle = Home::Lies(room);
+    }
+
+    /// The place of the last key, if it is empty and was not asked for yet.
+    pub(super) const fn take_home(&mut self) -> Option<EmptyKeyRoom> {
+        match core::mem::replace(&mut self.idle, Home::Nothing) {
+            Home::Lies(room) => Some(room),
+            Home::Nothing => None,
+        }
+    }
+
     /// The place holds `next` once the peer's air is quiet: a key that is
     /// installed leaves first, one that waited does not come, and its place is empty again. It
     /// replaces what was asked before.
-    pub(super) fn next(&mut self, next: Option<KeyRoom>) -> (Asked, Option<EmptyKeyRoom>) {
-        match self.place.now() {
-            KeyNow::Empty(waits) => {
-                let dropped = waits.take().map(erased);
-                let asked = match (&dropped, &next) {
-                    (None, None) => Asked::Nothing,
-                    (Some(_), None) => Asked::Dropped,
-                    (_, Some(_)) => Asked::Waits,
-                };
-                *waits = next;
-                (asked, dropped)
-            }
+    pub(super) fn next(&mut self, next: Option<KeyRoom>) -> Option<EmptyKeyRoom> {
+        let waited = match self.place.now() {
+            KeyNow::Empty(waits) => core::mem::replace(waits, next),
             KeyNow::Installed(live) => {
                 match core::mem::replace(&mut live.stay, Stay::Leaves(next)) {
-                    Stay::Leaves(Some(room)) => (Asked::Waits, Some(erased(room))),
-                    Stay::Leaves(None) | Stay::Stays => (Asked::Waits, None),
+                    Stay::Leaves(waited) => waited,
+                    Stay::Stays => None,
                 }
             }
-        }
+        };
+        waited.map(erased)
     }
 
     /// The key that waits does not come: its place, empty. One that leaves for it leaves still.
@@ -243,7 +257,7 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
     /// written; `None` when nothing waits. A key
     /// that leaves for another is two writes, what the ring held of the first read between them.
     pub(super) fn write<P: LinkCommands<'id>>(&mut self, port: &mut P) -> Option<Keyed> {
-        let Self { place, last } = self;
+        let Self { place, last, .. } = self;
         let mut home = None;
         let written = place.write(
             port,
@@ -275,7 +289,7 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
 
     /// The radio stopped: the place rests empty, and a write that waited is
     /// dropped. The data's stop writes nothing here: stopped data writes no
-    /// key and tells no key's end, the stop being the end of every key of the
+    /// key, the stop being the end of every key of the
     /// run, which the controller forgets at its own end of it; the port's key
     /// stays installed until the radio's stop. None waits: the data's stop gave the place of the
     /// key that did back ([`Self::forget`]).
@@ -300,15 +314,4 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
             ),
         }
     }
-}
-
-/// What asking a key's place for its next key did.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Asked {
-    /// It was empty, and stays so.
-    Nothing,
-    /// The key that waited to be installed does not come: nothing is written.
-    Dropped,
-    /// A write waits for the peer's air.
-    Waits,
 }
