@@ -12,10 +12,5 @@ mod comparators;
 mod image;
 #[cfg(any(target_arch = "riscv32", test))]
 mod trial;
-#[cfg(target_arch = "riscv32")]
-#[path = "../../esp32s31-case-c-sender/src/usb.rs"]
-mod usb;
-#[cfg(target_arch = "riscv32")]
-use image::{ConsoleUsb, InterruptTable, WakeToken};
 #[cfg(not(target_arch = "riscv32"))]
 fn main() {}

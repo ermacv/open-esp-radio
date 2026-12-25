@@ -23,6 +23,7 @@ use oer_portable_memory_placement::{Next, Place};
 use oer_portable_records_diagnostics::name;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{Duration, Instant};
+use oer_soc_espressif_esp32s31_composition::console::Binding;
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     platform::Entropy,
@@ -42,6 +43,7 @@ use oer_soc_espressif_esp32s31_hal::{
     },
     system::cores::Cores,
 };
+use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::{
     AlarmGrant, Root, alarm_interrupt, grant, wake_handler,
 };
@@ -50,7 +52,7 @@ use oer_soc_espressif_family_platform_runtime::placed_static;
 use crate::{
     clock::Seen,
     harts::{self, Askings, AtOnce, Ends0, Ends1, Hung, Late, Shared, Wakes},
-    stray, usb,
+    stray,
     words::{Differs, Own, Words},
 };
 
@@ -58,11 +60,21 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; }
     wake: WakeToken = FromCpu0Irq => wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
-    console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
+    console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = SystimerAlarm0 => alarm_interrupt::<Hart0Tasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
     /// Hart 1's own.
     wake1: Wake1Token = FromCpu1Irq => wake_handler::<Esp32s31, 1, FromCpu1Irq>, line 40, context app, hart 1, Rest;
     alarm1: Alarm1Token = SystimerAlarm1 => alarm_interrupt::<Hart1Tasks, 1, SystimerAlarm1>, line 42, context app, hart 1, Hardware;
+}
+
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    /// The console, whose interrupt raises its endpoint's signal.
+    static CONSOLE: Binding = Binding::new::<ConsoleUsb, WakeToken>(), in critical_data "console_usb";
+}
+
+/// The console's handler.
+fn on_usb(part: &mut ConsoleInterrupt) -> Leaves {
+    CONSOLE.interrupt(part)
 }
 
 /// The console's state: only the console's future touches it.
@@ -191,8 +203,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let mut time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // The pads stay held by this frame, which lives as long as the program.
-    let (mut console, _pads) =
-        usb::open(&hart.on_hart(), hart.router(), console_usb).map_err(|error| error.reason())?;
+    let (mut console, _pads) = CONSOLE.open(&hart.on_hart(), hart.router(), console_usb)?;
     let (writer, rights) = chip.rights.next();
     let (orders, rights) = rights.next();
     let (crossings, rights) = rights.next();

@@ -21,7 +21,6 @@ oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-soc-espressif-family-drivers-system-timer = { path = "../../../soc/espressif/family/drivers/system-timer" }
-oer-soc-espressif-family-drivers-usb-serial-jtag.workspace = true
 oer-hil-agent = { path = "../../agent" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }

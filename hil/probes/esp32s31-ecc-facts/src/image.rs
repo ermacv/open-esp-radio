@@ -10,6 +10,7 @@ use oer_hil_services_profile::sampler as profile;
 use oer_portable_memory_placement::Place;
 use oer_portable_records_diagnostics::{Name, name};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
+use oer_soc_espressif_esp32s31_composition::console::{Binding, Console};
 use oer_soc_espressif_esp32s31_composition::crypto::EccRight;
 use oer_soc_espressif_esp32s31_composition::sampler::{Storage, Timer0};
 use oer_soc_espressif_esp32s31_composition::{
@@ -26,16 +27,25 @@ use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::Root;
 
 use crate::bench::{Bench, Crypto};
-use crate::usb;
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; sampler: 6; }
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
-    console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
+    console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Hart0Tasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
     ecc: EccDone = Done<EccPlacement> => crate::bench::interrupt, line 43, context app, hart 0, Hardware;
     sample: SampleToken = Timg1AlarmInterrupt => crate::image::sample, line 44, context sampler, hart 0, Hardware;
+}
+
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    /// The console, whose interrupt raises its endpoint's signal.
+    static CONSOLE: Binding = Binding::new::<ConsoleUsb, WakeToken>(), in critical_data "console_usb";
+}
+
+/// The console's handler.
+fn on_usb(part: &mut ConsoleInterrupt) -> Leaves {
+    CONSOLE.interrupt(part)
 }
 
 /// The samples that wait for the host: 85 ms at one in 250 us.
@@ -75,8 +85,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // The pads stay held by this frame, which lives as long as the program.
-    let (console, _pads) =
-        usb::open(&hart.on_hart(), hart.router(), console_usb).map_err(|error| error.reason())?;
+    let (console, _pads) = CONSOLE.open(&hart.on_hart(), hart.router(), console_usb)?;
     let (writer, _rights) = chip.rights.next();
     let EccParts {
         engine,
@@ -192,7 +201,7 @@ impl service::Commander for Owner<'_> {
 /// What the host's link takes at boot, and the two values the requests are answered
 /// by.
 struct Host<'t> {
-    console: usb::Console,
+    console: Console,
     boot: u64,
     last: Last,
     writer: &'static mut oer_hil_agent::Writer,
