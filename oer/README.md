@@ -60,8 +60,9 @@ An image declares its harts (`[package.metadata.open-radio] harts = ["boot", 1]`
 the feature `second-hart`. `chip.adopt_both::<Second>(InterruptTable)` brings hart 1 up and
 gives it at rest; `secondary::second!` names what the program runs there and what it lends
 it, and `Hart1::run` begins a run, which ends when that function returns. Its executor's
-alarm is `secondary::alarm`, a comparator that hart 0 programs. What both harts write lies in
-the SRAM: `secondary::placed_static!` places it there.
+alarm is `secondary::alarm`, a comparator that hart 0 programs. The places by which
+the harts hand something over lie in the SRAM: `secondary::placed_static!` puts them there.
+A buffer handed over lies where its owner chose.
 
 ## What it names
 
