@@ -41,12 +41,13 @@ role's image built with exactly those features); `main` then:
    `--list` prints every case with its build), printing
    each outcome as soon as it is known, and each measurement a case records
    (`Cx::measure`) when it records it. Every run that opened its session
-   writes `target/hil/results/<scenario>-<time in ns>.json` once the lease
+   writes `target/hil/runs/<scenario>-<time in ns>/results.json` once the lease
    is released. The file opens with the checkout's `tree` and `dirty` paths,
    read by `git -C <checkout>` before the build (`Checkout::discover`). Then
    come the outcomes, the measurements, the cleanup, the verdict and the
    build (`build`: the features and the instrumentation the bundle recorded,
-   `Cx::built`; `layout_seed`: the seed it recorded, or null);
+   `Cx::built`; `layout_seed`: the seed it recorded, or null; `elf`: the names of the
+   image's ELF files in the same folder);
 7. checks the device at the end of the cases: one that runs the built image
    and left no request unconfirmed ends clean; one with a request whose
    outcome is unknown, or whose image does not answer, is reported. The
@@ -63,7 +64,7 @@ A case talks to the device through `Cx`:
 | --- | --- |
 | `call`, `request` | A request's typed response; `call` turns errors into the case's failure, `request` returns them as they came |
 | `reset` | A new boot of the same image through the first rung of the board's ladder and a reopened console; a first rung that fails is the failure by its name, with the rung's own error saying whether the board was touched, and no other is tried; the boot seen last, also before a failed reset, is no reset |
-| `operate` | An operation of the LAB service beside the case (`Operating`), under the run's lease: `ready` waits until it says that it is, `end` stops it and gives its file, the count of its octets and its result, each wait with the limit that the case names. Dropping it asks for its stop alone. A thread writes its octets to `<results>-<case>-<name>` as they come; one that is lost or not written stops the operation and fails it, and the case is incomplete. The runner awaits the end of every operation before the next case begins, up to a minute, and keeps its file and result as the measurement `operation/<name>`; one that runs still ends the run |
+| `operate` | An operation of the LAB service beside the case (`Operating`), under the run's lease: `ready` waits until it says that it is, `end` stops it and gives its file, the count of its octets and its result, each wait with the limit that the case names. Dropping it asks for its stop alone. A thread writes its octets to `<case>-<name>` of the run's folder as they come; one that is lost or not written stops the operation and fails it, and the case is incomplete. The runner awaits the end of every operation before the next case begins, up to a minute, and keeps its file and result as the measurement `operation/<name>`; one that runs still ends the run |
 | `leaves_its_boot`, `follow_restart` | How long after the call the device left the boot the case is on, by the loss of its console or another boot's frame on it; then the new boot, known by its number and not by the console, which some resets leave open |
 | `follow_restart_unread` | As `follow_restart`, with nobody at the console for the time given: the device starts as on a charger, and each line of its bootstrap waits for a reader |
 
@@ -102,7 +103,12 @@ hart that hangs or locks stands until the board is reset. Then it prints the cle
 and the summary, and exits 0 when every case passed, 1 when one failed and 2 when one could
 not finish and none failed. A passing scenario whose cleanup was not clean
 exits 2; a recovery never turns a failure into a pass. The files it writes
-are the results file of step 6 and those of the operations beside it.
+are the run's folder: the results file of step 6, those of the operations
+beside it, and each image's two ELF files (`<role>-runtime.elf`,
+`<role>-bootstrap.elf`), copied right after the build, since another build may
+write over them while the run waits for its board; the profile and the
+examination read these copies. A run that is cited is copied out of `target/`
+whole: `cp -r target/hil/runs/<run> ~/.local/share/open-esp-radio/evidence/<task>/`.
 
 `main` first lowers the program's heap to `TOOL_DATA_BYTES`
 (`oer_os_process::heap`): the images are built and checked in its

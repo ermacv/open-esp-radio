@@ -75,7 +75,7 @@ pub(crate) struct SessionDevice {
     images: Vec<crate::examine::Image>,
     /// The chip the image is for.
     chip: String,
-    /// Its ELF files, by their names.
+    /// The run's copies of its ELF files, by what each is.
     elfs: Vec<(&'static str, PathBuf)>,
 }
 
@@ -85,7 +85,7 @@ impl SessionDevice {
         &self.chip
     }
 
-    /// The image's ELF files, by their names.
+    /// The run's copies of the image's ELF files, by what each is.
     pub(crate) fn elfs(&self) -> &[(&'static str, PathBuf)] {
         &self.elfs
     }
@@ -126,21 +126,35 @@ impl SessionDevice {
     }
 }
 
-/// `bundle`'s runtime and bootstrap ELF files.
-fn elfs(bundle: &ImageBundle) -> Vec<(&'static str, PathBuf)> {
+/// The runtime and bootstrap ELF files of `role`'s `bundle`, copied into the
+/// run's folder `run`: another build may write over the bundle while the run
+/// waits for its board. One that cannot be copied is left out, said on
+/// standard error; it decides nothing.
+fn elfs(bundle: &ImageBundle, run: &Path, role: &str) -> Vec<(&'static str, PathBuf)> {
     let mut files = vec![("runtime", bundle.runtime_elf())];
     files.extend(bundle.bootstrap_elf().map(|path| ("bootstrap", path)));
     files
+        .into_iter()
+        .filter_map(|(label, built)| {
+            let copy = run.join(format!("{role}-{label}.elf"));
+            match std::fs::create_dir_all(run).and_then(|()| std::fs::copy(&built, &copy)) {
+                Ok(_) => Some((label, copy)),
+                Err(error) => {
+                    eprintln!("hil: {} is not in the run: {error}", built.display());
+                    None
+                }
+            }
+        })
+        .collect()
 }
 
-/// The functions of `bundle`'s runtime and bootstrap ELF files: an
+/// The functions of the image's ELF files `elfs`: an
 /// examination names its addresses by them. A file that cannot be read
 /// leaves its image out, said on standard error; it decides nothing.
-fn images(bundle: &ImageBundle) -> Vec<crate::examine::Image> {
-    elfs(bundle)
-        .into_iter()
+fn images(elfs: &[(&'static str, PathBuf)]) -> Vec<crate::examine::Image> {
+    elfs.iter()
         .filter_map(|(label, path)| {
-            match std::fs::read(&path)
+            match std::fs::read(path)
                 .map_err(|error| error.to_string())
                 .and_then(|bytes| crate::examine::Image::of_elf(label, &bytes))
             {
@@ -203,6 +217,7 @@ impl Session {
         let (boards, owner) = resolve(&stand, scenario, selection, || {
             Ok(oer_lab_client::owner::from_environment()?.to_string())
         })?;
+        let run = run_folder(&root, scenario);
         let mut bundles = Vec::with_capacity(boards.len());
         for (at, role) in scenario.roles().iter().enumerate() {
             let bundle = build(
@@ -219,7 +234,8 @@ impl Session {
                 .as_ref()
                 .map(|staged| staged.runtime_crc32)
                 .ok_or("the image is not staged: it has no identity to check")?;
-            bundles.push((bundle, built, image_crc32));
+            let elfs = elfs(&bundle, &run, role.name);
+            bundles.push((bundle, built, image_crc32, elfs));
         }
         let mut client = Client::open(parent, &format!("hil {}", scenario.name))?;
         let names = boards
@@ -246,7 +262,7 @@ impl Session {
         )?;
         let client = std::rc::Rc::new(Mutex::new(client));
         let mut devices = Vec::with_capacity(boards.len());
-        for ((board, role), (bundle, built, image_crc32)) in
+        for ((board, role), (bundle, built, image_crc32, elfs)) in
             boards.iter().zip(scenario.roles()).zip(bundles)
         {
             let stand_board = StandBoard {
@@ -264,12 +280,15 @@ impl Session {
                 layout_seed: bundle.layout_seed,
                 board: stand_board,
                 board_id: board.id.clone(),
-                images: images(&bundle),
+                images: images(&elfs),
                 chip: bundle.chip.clone(),
-                elfs: elfs(&bundle),
+                elfs,
             });
         }
-        let equipment = StandEquipment::new(std::rc::Rc::clone(&client), &root, scenario);
+        let equipment = StandEquipment {
+            client: std::rc::Rc::clone(&client),
+            run,
+        };
         Ok(Self {
             devices,
             equipment,
@@ -423,30 +442,27 @@ impl finish::Board for StandBoard {
     }
 }
 
-/// The LAB service's operations under the run's lease, and the run's files:
-/// `target/hil/results/<scenario>-<time>` of the checkout and what each one
-/// adds to it. The time is in nanoseconds: two runs never share a file.
+/// The folder of the run of `scenario` that starts now, which stands by
+/// itself: its results, the octets of the operations beside it and its images'
+/// ELF files. The time is in nanoseconds: two runs never share one.
+fn run_folder(root: &Path, scenario: &Scenario) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    root.join("target/hil/runs")
+        .join(format!("{}-{nanos}", scenario.name))
+}
+
+/// The LAB service's operations under the run's lease, and the run's folder.
 pub(crate) struct StandEquipment {
     client: std::rc::Rc<Mutex<Client>>,
     run: PathBuf,
 }
 
 impl StandEquipment {
-    fn new(client: std::rc::Rc<Mutex<Client>>, root: &Path, scenario: &Scenario) -> Self {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_nanos());
-        Self {
-            client,
-            run: root
-                .join("target/hil/results")
-                .join(format!("{}-{nanos}", scenario.name)),
-        }
-    }
-
     /// The run's results file.
     pub(crate) fn results(&self) -> PathBuf {
-        self.run.with_added_extension("json")
+        self.run.join("results.json")
     }
 }
 
@@ -481,9 +497,7 @@ impl Equipment for StandEquipment {
         case: &str,
         name: &str,
     ) -> std::result::Result<(PathBuf, Box<dyn std::io::Write + Send>), String> {
-        let mut path = self.run.clone().into_os_string();
-        path.push(format!("-{case}-{name}"));
-        let path = PathBuf::from(path);
+        let path = self.run.join(format!("{case}-{name}"));
         let file = new_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
         Ok((path, Box::new(file)))
     }
