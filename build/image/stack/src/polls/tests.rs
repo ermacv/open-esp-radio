@@ -30,6 +30,11 @@ fn add(rd: u32, rs: u32, value: i32) -> u32 {
     (value.cast_unsigned() & 0xfff) << 20 | rs << 15 | rd << 7 | 0b001_0011
 }
 
+/// `andi rd, rs, value`.
+fn and(rd: u32, rs: u32, value: u32) -> u32 {
+    value << 20 | rs << 15 | 0b111 << 12 | rd << 7 | 0b001_0011
+}
+
 /// `add rd, zero, rs`: the other encoding of `mv`.
 fn copy(rd: u32, rs: u32) -> u32 {
     rs << 20 | rd << 7 | 0b011_0011
@@ -223,4 +228,75 @@ fn an_atomic_update_goes_round_only_on_a_change_and_a_lock_waits() {
         branch(NOT_EQUAL, A0, A2, 3, 0),
     ];
     assert_eq!(polls_of(&other), [(1, LoadAddress::Unread, Turns::Wait)]);
+}
+
+/// A loop of two turns, as the compiler lays it: what its end asks is made of a flag that the first
+/// turn sets.
+#[test]
+fn a_loop_that_its_own_constant_ends_counts() {
+    let direct = [load(A0, 0, A1), add(A2, 0, 1), branch(EQUAL, A2, 0, 2, 0)];
+    assert_eq!(polls_of(&direct), [(0, LoadAddress::Unread, Turns::Count)]);
+    // `DataPlane::link` of one peer: the flag is read before it is set, and the register that
+    // the branch compares holds what the loop loads too.
+    let read_before = [
+        load(A0, 0, A1),
+        branch(EQUAL, A0, 0, 1, 3),
+        load(A0, 4, A1),
+        and(A0, A2, 1),
+        add(A2, 0, 1),
+        branch(EQUAL, A0, 0, 5, 0),
+    ];
+    assert_eq!(
+        polls_of(&read_before),
+        [
+            (0, LoadAddress::Unread, Turns::Count),
+            (2, LoadAddress::Unread, Turns::Count)
+        ]
+    );
+}
+
+#[test]
+fn a_wait_inside_a_loop_of_two_turns_is_found() {
+    let words = [
+        load(A0, 0, A1),
+        branch(EQUAL, A0, 0, 1, 0),
+        add(A2, 0, 1),
+        branch(EQUAL, A2, 0, 3, 0),
+    ];
+    assert_eq!(polls_of(&words), [(0, LoadAddress::Unread, Turns::Wait)]);
+    // The flag is set before the wait, whose branch asks what was loaded.
+    let set_first = [add(A2, 0, 1), load(A0, 0, A1), branch(EQUAL, A0, 0, 2, 0)];
+    assert_eq!(
+        polls_of(&set_first),
+        [(1, LoadAddress::Unread, Turns::Wait)]
+    );
+}
+
+#[test]
+fn a_constant_that_keeps_the_loop_or_that_a_way_round_misses_ends_nothing() {
+    // One of the two constants keeps the branch in the loop.
+    let kept = [
+        load(A0, 0, A1),
+        add(A2, 0, 1),
+        branch(NOT_EQUAL, A0, 0, 2, 4),
+        add(A2, 0, 0),
+        branch(EQUAL, A2, 0, 4, 0),
+    ];
+    assert_eq!(polls_of(&kept), [(0, LoadAddress::Unread, Turns::Wait)]);
+    let missed = [
+        load(A0, 0, A1),
+        branch(NOT_EQUAL, A0, 0, 1, 3),
+        add(A2, 0, 1),
+        branch(EQUAL, A2, 0, 3, 0),
+    ];
+    assert_eq!(polls_of(&missed), [(0, LoadAddress::Unread, Turns::Wait)]);
+    // The register gets what the loop loads too.
+    let loaded = [
+        load(A0, 0, A1),
+        add(A2, 0, 1),
+        branch(NOT_EQUAL, A0, 0, 2, 4),
+        copy(A2, A0),
+        branch(EQUAL, A2, 0, 4, 0),
+    ];
+    assert_eq!(polls_of(&loaded), [(0, LoadAddress::Unread, Turns::Wait)]);
 }
