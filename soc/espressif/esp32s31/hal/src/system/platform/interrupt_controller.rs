@@ -496,8 +496,9 @@ impl<const H: u8> LineStores<H> for HostLines<'_, H> {
 /// ([`LineByte`](oer_soc_espressif_family_interrupt_table::LineByte)). The CLIC enters no
 /// line whose byte is zero.
 ///
-/// SOURCE: `HW_S31_CLIC_LINE_BYTES_20261119` (a store of the byte changes no other). How
-/// soon the CLIC follows the store is not measured, and nothing rests on it.
+/// SOURCE: `HW_S31_CLIC_LINE_BYTES_20261119` (a store of the byte changes no other). An
+/// entry comes at the first instruction behind a closing store at the latest
+/// (`HW_S31_CLIC_ENTRY_BEHIND_A_CLOSING_STORE_20261225`).
 pub struct EnableByte<'b, const H: u8, P: Placement = At<instances::Clic>> {
     enables: &'b ClicEnables<H, P>,
     index: Index<{ clic::ip::COUNT }>,
@@ -832,10 +833,9 @@ pub struct TaskControl<const H: u8> {
 // enters no line whose byte is zero; the byte's other writer is the install, which
 // ran before this control was given. The store is a device access of the hart
 // that takes the line's entries, in order with the pending byte's `clear` after
-// it. How soon the CLIC follows the store is not measured: a pending byte's
-// store entered its line later than the next instruction.
+// it. An entry comes at the first instruction behind the store at the latest.
 // SOURCE: `HW_S31_CLIC_LINE_BYTES_20261119` (a store of the byte changes no
-// other; the delay).
+// other); `HW_S31_CLIC_ENTRY_BEHIND_A_CLOSING_STORE_20261225` (the delay).
 unsafe impl<const H: u8> oer_soc_espressif_family_interrupt_table::TaskLineControl<H>
     for TaskControl<H>
 {

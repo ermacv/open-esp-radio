@@ -151,6 +151,16 @@ fn a_binding_places_the_part_and_gives_the_right_to_the_line() {
     }
     assert_eq!(bytes().last(), Some(&(16, false)));
 
+    // A device that starts and stops: the line held closed, open, closed again and open again; its
+    // last state let go closes it.
+    let before = bytes().len();
+    let again = timer.closed(&hart).open().close().open();
+    drop(again);
+    assert_eq!(
+        bytes()[before..],
+        [false, true, false, true, false].map(|open| (16, open))
+    );
+
     // A guard that was forgotten leaves the line open; the device's next step closes it.
     #[expect(
         clippy::mem_forget,

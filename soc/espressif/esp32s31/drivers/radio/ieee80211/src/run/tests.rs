@@ -8,7 +8,6 @@ use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Unmar
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{WalkerEdge, WalkerEnabled};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::channel::model::{
     BusyFor, MacActivityModel,
 };
@@ -23,7 +22,7 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
 use std::vec::Vec;
 
 use super::*;
-use crate::{Masked, Unmasked};
+use crate::{Masked, NoHandler};
 
 type Model = MacActivityModel<AsWritten>;
 type Log = JournalLog<Model, Unmarked>;
@@ -71,37 +70,38 @@ fn up<'e, 'l>(access: RadioAccess<Placement<'l>>, power: &'e mut Power<'l>) -> T
     )
 }
 
-/// A stop's writes are its steps' in their order: the MAC bank masked before
-/// anything else, the walker's edge, the station's TBTT and TSF and the access
-/// point's TSF, the power bank, the MAC's request, the block's reset last. The
+/// A stop's writes are its steps' in their order: the walker's edge, the
+/// station's TBTT and TSF and the access point's TSF, the power bank, the MAC's banks closed and
+/// cleared with its request, the block's reset last. The
 /// words begin as ones, as if every beat ran and every cause was enabled, and
 /// end as each step leaves them.
 #[test]
-fn a_stop_masks_the_bank_first_and_resets_the_block_last() {
+fn a_stop_closes_the_banks_behind_the_edge_and_resets_the_block_last() {
     let one_by_one = over(READY, u32::MAX, |log, parts| {
         let MacParts {
             mut radio,
-            mut access,
+            access,
             mut walker,
-            mut bank,
             mut power,
         } = parts;
         let mut steps = Vec::new();
-        steps.extend(writes_of(log, || bank.mask_all_mac_interrupts()));
+        let mut mac = OpenMac::for_journal(access);
         let mut edge = None;
         steps.extend(writes_of(log, || {
             edge = Some(WalkerEdge::of_modelled_ring(&mut walker));
         }));
-        steps.extend(writes_of(log, || access.stop_station_tbtt()));
-        steps.extend(writes_of(log, || access.wifi_mac_hal().stop_station_tsf()));
+        steps.extend(writes_of(log, || mac.access().stop_station_tbtt()));
         steps.extend(writes_of(log, || {
-            access.wifi_mac_hal().stop_access_point_tsf();
+            mac.access().wifi_mac_hal().stop_station_tsf();
+        }));
+        steps.extend(writes_of(log, || {
+            mac.access().wifi_mac_hal().stop_access_point_tsf();
         }));
         steps.extend(writes_of(log, || power.mask_all_power_interrupts()));
         let mut halted = None;
         steps.extend(writes_of(log, || {
             let edge = edge.take().expect("the edge was made");
-            halted = Some(HaltedMac::halt(OpenMac::for_journal(access), edge, log));
+            halted = Some(HaltedMac::halt(mac, edge, log));
         }));
         steps.extend(writes_of(log, || {
             let halted = halted.take().expect("the MAC was halted");
@@ -115,16 +115,13 @@ fn a_stop_masks_the_bank_first_and_resets_the_block_last() {
             mut radio,
             access,
             mut walker,
-            mut bank,
             mut power,
         } = parts;
-        let bank: Unmasked<'_, _> = Masked::take(&mut bank).publish(MAC_STATION_INTERRUPT_MASK);
         let run = up(access, &mut power);
         // The words again as the other journal's stop finds them.
         let from = log.accesses().len();
-        let bank = bank.mask();
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
-        let (halted, _power) = run.halt(&bank, edge, log);
+        let (halted, _power) = run.halt(&NoHandler, edge, log);
         let _reset = WifiOn::for_journal(&mut radio).reset_halted(halted, PhyChannelWidth::Mhz20);
         (writes(log, from), log.memories())
     });
@@ -178,10 +175,8 @@ fn a_busy_mac_leaves_a_run_that_only_halts() {
             mut radio,
             access,
             mut walker,
-            mut bank,
             mut power,
         } = parts;
-        let bank = Masked::take(&mut bank);
         let mut run = up(access, &mut power);
         let Run::Up(up) = run.now() else {
             panic!("the MAC runs")
@@ -189,7 +184,7 @@ fn a_busy_mac_leaves_a_run_that_only_halts() {
         assert!(up.quiet_unsent(log).is_err());
         assert!(matches!(run.now(), Run::Out));
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
-        let (halted, _power) = run.halt(&bank, edge, log);
+        let (halted, _power) = run.halt(&NoHandler, edge, log);
         let _reset = WifiOn::for_journal(&mut radio).reset_halted(halted, PhyChannelWidth::Mhz20);
     });
 }
@@ -247,5 +242,31 @@ fn a_run_let_go_masks_the_power_bank() {
         let run = up(access, &mut power);
         let let_go = writes_of(log, || drop(run));
         assert_eq!(let_go, masked);
+    });
+}
+
+/// A run's start clears and opens the MAC's banks before the MAC receives: what it raises then is
+/// this run's.
+#[test]
+fn a_start_opens_the_banks_before_the_receive() {
+    let mut steps = Vec::new();
+    over(READY, u32::MAX, |log, parts| {
+        let mut open = OpenMac::for_journal(parts.access).without_transmit();
+        steps.extend(writes_of(log, || open.open_interrupts()));
+        steps.extend(writes_of(log, || {
+            open.start_receive(&WalkerEnabled::of_modelled_ring());
+        }));
+    });
+    over(READY, u32::MAX, |log, parts| {
+        let MacParts {
+            access, mut power, ..
+        } = parts;
+        let power = Masked::take(&mut power).publish(PowerEvents::StationTbtt);
+        let made = writes_of(log, || {
+            let open = OpenMac::for_journal(access).without_transmit();
+            let run = MacRun::start(open, power, &WalkerEnabled::of_modelled_ring());
+            core::mem::drop(run);
+        });
+        assert_eq!(made.get(..steps.len()), Some(steps.as_slice()));
     });
 }

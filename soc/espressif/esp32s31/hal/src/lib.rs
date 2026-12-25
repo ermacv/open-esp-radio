@@ -43,7 +43,6 @@ extern crate alloc;
 use core::future::Future;
 
 use crate::radio::ieee80211::registers::{
-    MacInterruptEnableRegisters as PacMacInterruptEnableRegisters,
     MacInterruptEventRegisters as PacMacInterruptEventRegisters,
     MacPowerInterruptRegisters as PacMacPowerInterruptRegisters,
 };

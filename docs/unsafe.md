@@ -305,7 +305,7 @@ with it.
 
 The HAL also promises, of a task's line, that after its disable the line is
 entered no more, but for an entry the controller took before the store reached
-it, which comes within a few instructions (`TaskLineControl`,
+it, which comes at the first instruction behind the store at the latest (`TaskLineControl`,
 `TaskController`). The place of a level's task rests on it: the owner empties
 the place of an ended task alone, and that late entry finds it ended, or empty,
 and touches nothing else.

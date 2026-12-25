@@ -1,8 +1,8 @@
 //! What the port's life stands on: the one signal that it needs a stop, and the rights that say
 //! where the radio is.
 //!
-//! - [`Needs`] joins the four that ask for a stop (the ring's server, the transmit device, the
-//!   session, the MAC's fatal assertion) into the contract's one signal
+//! - [`Needs`] joins those that ask for a stop (the ring's server, the transmit device, the
+//!   session, the MAC's handler, which left its line closed) into the contract's one signal
 //!   ([`Facts::needs_stop`](oer_protocols_ieee80211_contracts_lower_mac::Facts::needs_stop)).
 //! - [`Rights`] makes the contract's rights. The radio is said to be stopped for the MAC at its
 //!   reset, which is lent to the call, or at a failed start by the session's word that none came.
@@ -43,6 +43,25 @@ enum Need {
 #[derive(Debug)]
 pub struct Needs {
     need: Need,
+    entry: LastEntry,
+}
+
+/// How the handler's last entry ended, as far as a look has heard.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LastEntry {
+    /// It saw a cause.
+    Served,
+    /// It saw nothing, and the line was opened again behind it.
+    Nothing,
+}
+
+/// What a look answers for the handler's line.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LineIs {
+    /// As it is: open, or closed for the stop.
+    Left,
+    /// Closed by an entry that saw nothing, and to be opened again.
+    ToOpen,
 }
 
 impl Default for Needs {
@@ -56,6 +75,7 @@ impl Needs {
     pub const fn new() -> Self {
         Self {
             need: Need::Answered,
+            entry: LastEntry::Served,
         }
     }
 
@@ -64,18 +84,48 @@ impl Needs {
         mac.begin();
         session.begin();
         self.need = Need::None;
+        self.entry = LastEntry::Served;
     }
 
     /// Take what the ring's server says and what the handler and the session latched. The transmit
     /// device raises for itself ([`TxIndication`]).
-    pub fn look(&mut self, ring: Signal, mac: &mut MacSeen, session: &mut StopNeeded) -> Signal {
+    ///
+    /// A fatal assertion and a cause that stands ask for the stop, and so does the second entry in
+    /// a row that saw nothing; behind the first the line is opened again. The hardware makes none:
+    /// of 2 999 825 entries none saw nothing. SOURCE: HW_WIFIMAC_ENTRIES_WITH_NOTHING_20261225.
+    pub fn look(
+        &mut self,
+        ring: Signal,
+        mac: &mut MacSeen,
+        session: &mut StopNeeded,
+    ) -> (Signal, LineIs) {
         // Each is emptied, whatever the others say.
-        let fatal = mac.take().contains(MacInterruptSeen::FatalAssertion);
+        let seen = mac.take();
         let session = session.take().is_some();
-        if ring.is_raised() || fatal || session {
+        let stands = seen.contains(MacInterruptSeen::FatalAssertion)
+            || seen.contains(MacInterruptSeen::Standing);
+        if ring.is_raised() || stands || session {
             self.raise();
         }
-        self.signal()
+        // An entry that saw nothing closes its line, so it is the last of those latched.
+        let line = match (seen.contains(MacInterruptSeen::Nothing), self.entry) {
+            (true, LastEntry::Nothing) if seen == MacInterruptSeen::Nothing.set() => {
+                self.raise();
+                LineIs::Left
+            }
+            (true, _) if !stands => {
+                self.entry = LastEntry::Nothing;
+                LineIs::ToOpen
+            }
+            (true, _) => LineIs::Left,
+            (false, _) => {
+                if !seen.is_empty() {
+                    self.entry = LastEntry::Served;
+                }
+                LineIs::Left
+            }
+        };
+        (self.signal(), line)
     }
 
     /// Whether it stands.

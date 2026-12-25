@@ -368,8 +368,8 @@ enum Wrote {
 struct Enable(Vec<Wrote>);
 
 impl BankEnable for Enable {
-    type Mask = MacInterruptMask;
-    fn publish(&mut self, _mask: MacInterruptMask) {
+    type Mask = ();
+    fn publish(&mut self, (): ()) {
         self.0.push(Wrote::Published);
     }
     fn mask_all(&mut self) {
@@ -382,9 +382,9 @@ fn the_bank_is_masked_at_its_take_unmasked_by_its_publication_and_masked_by_each
     let mut enable = Enable::default();
     {
         let masked = Masked::take(&mut enable);
-        let unmasked = masked.publish(MASK);
+        let unmasked = masked.publish(());
         let masked = unmasked.mask();
-        let _unmasked = masked.publish(MASK);
+        let _unmasked = masked.publish(());
     }
     assert_eq!(
         enable.0,
@@ -402,13 +402,10 @@ fn the_bank_is_masked_at_its_take_unmasked_by_its_publication_and_masked_by_each
 #[test]
 fn an_unmasked_bank_let_go_on_an_early_return_is_masked() {
     fn early(enable: &mut Enable) -> Result<(), ()> {
-        let _unmasked = Masked::take(enable).publish(MASK);
+        let _unmasked = Masked::take(enable).publish(());
         Err(())
     }
     let mut enable = Enable::default();
     assert!(early(&mut enable).is_err());
     assert_eq!(enable.0, [Wrote::Masked, Wrote::Published, Wrote::Masked]);
 }
-
-const MASK: MacInterruptMask =
-    oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK;

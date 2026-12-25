@@ -2839,3 +2839,38 @@ description = "SOURCE: branch measure/752-8 at f445489f2, 2026-12-25, radio-pair
 id = "HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225"
 kind = "unattested-hil-observation"
 description = "SOURCE: branch measure/752-8, 2026-12-25, channel 13 at 20 MHz, s31-b sending to s31-a, both rev v0.0: radio-pair-1798219442656981386.json at d4494c886 (SHA-256 1309970c51ae14e11f8a583c26c262e692c8b796254808f02b9f8d50b9f8ac77) and radio-pair-1798220552118288091.json at b85a1eaff (d6b8e1974952f6c584763c7ea3f3975221dd93a2c506d36c57b36b6c3e364144). A ring of 16 descriptors with its buffers of 256 octets behind them in one piece of memory. With RX_DESCRIPTOR_LOWER_LIMIT at the first descriptor and RX_DESCRIPTOR_UPPER_LIMIT at the buffers' last octet everything comes: 120 of 120 frames of 100 octets, 200 of 200 of 300 and of 1 500, 400 of 400 in A-MPDUs. A descriptor that starts below the lower limit is not loaded; one that starts at it is. A buffer is held to the upper limit too, by its start alone: with the limit at the start of a buffer the ring stops there, with the limit one octet further frames of 180 octets come, which end far past it. So the limits do not hold a buffer's end. A walker that is refused stands: nothing is acknowledged, no event is raised, RX_NEXT_DESCRIPTOR and RX_LAST_DESCRIPTOR stay; with the words put back and a doorbell it goes on. Not asked: the memory that beacons are received into while a station sleeps, and what the words hold right after the block's reset."
+
+[[sources]]
+id = "HW_WIFIMAC_INTERRUPT_RAW_IS_WRITTEN_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/752-9, 2026-12-25, s31-a rev v0.0, hart 0 at 320 MHz, radio-pair-1798222133717833846.json at 373289a9c (SHA-256 d87bec70a79a33e4368df797bcf43d33d7cd4b99aa04fbb61c70a42321d2f00d) and radio-pair-1798222331909173514.json at 3a2bb3a8e (8076518a0b238e5f180b1e4ec2628b95c3bda971bfb0d4918c6678867957e9ee). A store into RAW or INTERRUPT_1_RAW is the word's new value: a one raises its cause, a zero drops one that stood. Of the first bank bits 0, 7, 12, 14, 19, 21 and 27 took a one, 31 did not; of the second 0, 7, 12 and 14, and 19, 21, 27 and 31 did not. A raised cause shows in STATUS with its enable and raises the bank's line; bit 21, the fatal assertion's, did not come back within 100 us of its clear, which says nothing of what raises it in the hardware. Bits 2, 3 and 4 of the first bank and 3 and 5 of the second rise by themselves again and again. The MAC's timer raised bit 27 at its target. The power bank's RAW took none of eight bits."
+
+[[sources]]
+id = "HW_WIFIMAC_SECOND_BANK_RAISES_THE_FIRST_S_SOURCE_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/752-9, 2026-12-25, s31-a rev v0.0, hart 0 at 320 MHz, radio-pair-1798222133717833846.json at 373289a9c (SHA-256 d87bec70a79a33e4368df797bcf43d33d7cd4b99aa04fbb61c70a42321d2f00d) and radio-pair-1798222331909173514.json at 3a2bb3a8e (8076518a0b238e5f180b1e4ec2628b95c3bda971bfb0d4918c6678867957e9ee). INTERRUPT_1_RAW bit 12 raised with its enable set: the interrupt matrix shows source 120, the first bank's, and the line routed to it is pending; with the enable zero neither is. A store of bit 12 alone into INTERRUPT_1_CLEAR, the word not read before it, clears the cause. Not asked: a collision of colors on the air."
+
+[[sources]]
+id = "HW_WIFIMAC_INTERRUPT_CLEAR_AT_ONCE_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/752-9, 2026-12-25, s31-a rev v0.0, hart 0 at 320 MHz, radio-pair-1798222331909173514.json at 3a2bb3a8e (8076518a0b238e5f180b1e4ec2628b95c3bda971bfb0d4918c6678867957e9ee): a cause raised by a store into RAW, then cleared, and one word read eight times behind the clear with interrupts off, 1 000 times a word. The bank's STATUS, its RAW, the matrix's status of source 120 and the pending bit of the line were down at the first read, every time, for the first bank and for the second. The first read of STATUS ended 50 to 53 cycles behind the clear, that of the line's word 14 to 15. Not asked: the power bank."
+
+[[sources]]
+id = "HW_WIFIMAC_ENTRIES_WITH_NOTHING_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/752-9, 2026-12-25, s31-a rev v0.0, hart 0 at 320 MHz, radio-pair-1798222464155458099.json at efb23c9a3 (14873e5042ed69c70c68e292b2ff5da4211e1afe8603c311108bc9f0409b0fb1), s31-b sending frames of 100 octets at 54 Mb/s: of 2 999 825 entries of the MAC's handler in 75 windows of 4 s none read STATUS zero."
+
+[[sources]]
+id = "HW_WIFIMAC_GATES_AND_THE_LINE_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/752-9, 2026-12-25, s31-a rev v0.0, hart 0 at 320 MHz, radio-pair-1798222331909173514.json at 3a2bb3a8e (8076518a0b238e5f180b1e4ec2628b95c3bda971bfb0d4918c6678867957e9ee). A cause standing in the first bank, enabled: with CLK_WIFIMAC_EN zero source 120 stays up, reads and stores of the MAC's words work; with CLK_WIFI_APB_EN zero, or both, the source stays up, ENABLE reads as it stood and a store into it is lost. With RST_WIFIMAC held the source falls, ENABLE reads zero and stores are lost. With Wi-Fi's gates closed by their owner at rest, ENABLE reads zero, a store is lost, and nothing hangs. ENABLE is zero behind the reset."
+
+[[sources]]
+id = "HW_WIFIMAC_LIMITS_BEHIND_A_RESET_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/752-9, 2026-12-25, s31-a rev v0.0, hart 0 at 320 MHz, radio-pair-1798222331909173514.json at 3a2bb3a8e (8076518a0b238e5f180b1e4ec2628b95c3bda971bfb0d4918c6678867957e9ee): behind the block's reset RX_DESCRIPTOR_UPPER_LIMIT reads 0x7ffff and RX_DESCRIPTOR_LOWER_LIMIT 0, the whole SRAM, at the first reset of a boot and at 60 stops under the sender's frames. The first 16 octets of the SRAM, which nothing of ours reaches, were the same before and behind each of the 60 resets."
+
+[[sources]]
+id = "HW_WIFIMAC_SOURCE_121_RISES_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/752-9, 2026-12-25, s31-a rev v0.0, hart 0 at 320 MHz, radio-pair-1798222464155458099.json at efb23c9a3 (14873e5042ed69c70c68e292b2ff5da4211e1afe8603c311108bc9f0409b0fb1). Source 121, which ESP-IDF names WIFI_MAC_NMI, rises 13 to 14 ms after a bring-up, in two boots of two, one of them with every bank masked. It stays: neither the clears of the MAC's two banks and of the power bank nor a zero in both RAW words lowers it, nor RST_WIFIMAC held (radio-pair-1798222331909173514.json at 3a2bb3a8e (8076518a0b238e5f180b1e4ec2628b95c3bda971bfb0d4918c6678867957e9ee)). No image routes it. What raises it is not known."

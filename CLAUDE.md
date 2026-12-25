@@ -185,8 +185,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   leaves it, and the other user is named at the site with its `SOURCE:`. A
   block has one owner, which alone resets it: when it takes it, and where
   nothing else ends a use or erases what it left. An end goes in one order:
-  the block's line closed, then its interrupts masked and cleared; what runs outside its reset, or
-  must be asked before one, stopped by writes; the reset, its clock on, where
+  the block's line closed; its interrupts masked and cleared, and what runs
+  outside its reset, or must be asked before one, stopped by writes, in the
+  order the block asks; the reset, its clock on, where
   it is needed; what the pulse leaves on or spares written; its gate and its
   power in the reverse of the start. No gate closes over what still runs or
   over a raised interrupt. A reset ends every claim

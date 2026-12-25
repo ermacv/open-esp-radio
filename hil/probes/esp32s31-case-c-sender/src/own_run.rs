@@ -6,7 +6,7 @@ use core::mem::MaybeUninit;
 use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::Occupied;
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{Masked, link::SessionAsks};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{ClosedLine, link::SessionAsks};
 use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     radio::ieee80211::{
@@ -14,7 +14,6 @@ use oer_soc_espressif_esp32s31_hal::{
         dma::receive::{RxRing, RxRingParts, WalkerEdge},
         registers::WifiRxDmaRegisters,
     },
-    system::owner::MacInterruptEnable,
 };
 
 use crate::radio::{Cold, Failure, MacRun, PowerMasked, Questions, RadioTimer, StartWaits};
@@ -63,7 +62,7 @@ pub(crate) struct Stopped<'p, 'e, B: Brand<Window = DmaWindow>, const BYTES: usi
     pub(crate) power: PowerMasked<'e>,
 }
 
-/// The stop after the MAC bank's mask and the walker's edge: the run's halt, the
+/// The stop after the handler's line is closed and the walker's edge: the run's halt, the
 /// reset of its block, asked of the session, over which the ring is released.
 /// The MAC stays the port's, reset, until it is sent home.
 pub(crate) async fn stop_after_edge<
@@ -75,10 +74,11 @@ pub(crate) async fn stop_after_edge<
     const R: usize,
     Q,
     S,
+    L: ClosedLine,
 >(
     questions: &mut Questions<N, S>,
     run: MacRun<'e, Q>,
-    bank: &Masked<'_, MacInterruptEnable>,
+    line: &L,
     ring: Occupied<'p, RxRing<B, BYTES, R, WifiRxDmaRegisters>>,
     edge: WalkerEdge,
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
@@ -86,7 +86,7 @@ pub(crate) async fn stop_after_edge<
 where
     B: Brand<Window = DmaWindow>,
 {
-    let (halted, power) = run.halt(bank, edge, &cycles);
+    let (halted, power) = run.halt(line, edge, &cycles);
     let mac = questions.reset.call(halted).await;
     let (parts, place) = RxRing::release(ring, &mac);
     Stopped {

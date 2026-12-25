@@ -28,16 +28,6 @@ pub use self::cold::{
 
 use self::cold::handshake::run_cold_handshake;
 
-pub use crate::types::MacInterruptMask;
-
-/// Station primary event mask, with TX queue collision disabled.
-///
-/// The radio interrupt handler publishes it when it activates an epoch; the
-/// bit policy itself remains part of the MAC lifecycle. Queue collisions are
-/// sampled from TX_COMMON. The separate INT1 HE color source is enabled by HE
-/// initialization and is not controlled by this mask.
-pub const MAC_STATION_INTERRUPT_MASK: MacInterruptMask = MacInterruptMask::STATION;
-
 /// Platform entropy used by the on-chip branch of `hal_he_set_mac_delay`.
 ///
 /// The vendor OS adapter obtains this from its `_random` callback. Keeping it
@@ -182,8 +172,8 @@ impl<M: MacPlacement> ResetMac<M> {
             .mac
             .init_priorities(query_cold_priorities(platform));
 
-        // The IRQ suffix of `hal_enable_mac`, the station mask's publication,
-        // belongs to the MAC bank's owner; the core-enable edge is the opening's.
+        // The IRQ suffix of `hal_enable_mac`, the bank's enable, is the run's
+        // (`OpenMac::open_interrupts`); the core-enable edge is the opening's.
 
         // Complete `wifi_set_rx_policy(0)`, which the vendor calls after
         // `hal_init` and before it enables the walker: both interface addresses,

@@ -40,7 +40,7 @@ use oer_soc_espressif_esp32s31_hal::{
         registers::{Chip, WifiRxDmaRegisters},
         tx_queue::TxQueues,
     },
-    system::owner::{MacInterruptEnable, MacPowerInterruptRegisters, RadioAccess},
+    system::owner::{MacPowerInterruptRegisters, RadioAccess},
 };
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_platform_board as board;
@@ -95,8 +95,6 @@ pub struct SessionParts {
 pub struct PortParts {
     /// The receive walker's registers.
     pub(crate) walker: WifiRxDmaRegisters,
-    /// The MAC bank's enable word.
-    pub(crate) mac_irq: MacInterruptEnable,
     /// The power bank: a run of the MAC opens it.
     pub(crate) power_irq: MacPowerInterruptRegisters,
     pub(crate) identity: Identity,
@@ -116,7 +114,6 @@ pub(crate) const POLICY: oer_soc_espressif_esp32s31_drivers_radio_session::Polic
 pub(crate) fn split(
     place: &'static mut MaybeUninit<Radio>,
     radio: oer_soc_espressif_esp32s31_hal::system::root::RadioHardware,
-    mac_irq: MacInterruptEnable,
     power_irq: MacPowerInterruptRegisters,
     identity: Identity,
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
@@ -142,7 +139,6 @@ pub(crate) fn split(
         },
         PortParts {
             walker,
-            mac_irq,
             power_irq,
             identity,
             cycles,
@@ -418,9 +414,9 @@ pub(crate) type Begun<'p, 'e, B, const BYTES: usize, const N: usize, Q> = (
 /// The receive ring's start over a prepared MAC (S7 to S10): the core
 /// opened, `sending` what the image makes of the open MAC's right to its queues,
 /// the cold publication, the open receive, the power bank with the station's
-/// TBTT, the walker, the MAC's receive. The ring is sized for units of `LONGEST` bytes. The MAC bank's
-/// mask is its enable word's holder's: the receiver's port publishes it after
-/// its keeper's start, the sender around its start.
+/// TBTT, the walker, the MAC's interrupt banks and its receive. The ring is sized for units of
+/// `LONGEST` bytes. The line of the MAC's handler, where an image has one, is closed until its port
+/// opens it.
 pub(crate) fn begin<'p, 'e, B, const BYTES: usize, const N: usize, const LONGEST: usize, Q>(
     prepared: PreparedMac,
     sending: impl FnOnce(OpenMac) -> OpenMac<Chip, Q>,

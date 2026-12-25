@@ -35,7 +35,6 @@ use oer_protocols_radio_contracts_installation::{Mint, branded};
 use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEnabled;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::channel::model::{
     BusyFor, MacActivityModel,
 };
@@ -52,9 +51,7 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     JournalPlacement, RadioMemories,
 };
-use oer_soc_espressif_esp32s31_hal::system::owner::{
-    MacInterruptEnable, MacPowerInterruptRegisters,
-};
+use oer_soc_espressif_esp32s31_hal::system::owner::MacPowerInterruptRegisters;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
     Down, Ends, FrameBytes, Served as KeptServed, Stop,
 };
@@ -94,8 +91,63 @@ impl<L: Layout> PortTypes for Types<L> {
     type Counter = &'static Log;
     type Clock = &'static VirtualClock;
     type Mac = Mac;
-    type Bank = MacInterruptEnable<Mac>;
+    type Line = TestLine;
     type Power = MacPowerInterruptRegisters<Mac>;
+}
+
+/// The stores of the handler's line, each with the count of the MAC's accesses before it.
+type LineStores = Rc<RefCell<Vec<(LineStore, usize)>>>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LineStore {
+    Opened,
+    Closed,
+}
+
+/// The handler's line of the tests, closed.
+struct TestLine {
+    stores: LineStores,
+    log: &'static Log,
+}
+
+/// The line, open: let go, it closes.
+struct TestOpen(Option<TestLine>);
+
+impl TestLine {
+    fn store(&self, store: LineStore) {
+        let accesses = self.log.accesses().len();
+        self.stores.borrow_mut().push((store, accesses));
+    }
+}
+
+impl ClosedLine for TestLine {
+    type Open = TestOpen;
+    fn open(self) -> TestOpen {
+        self.store(LineStore::Opened);
+        TestOpen(Some(self))
+    }
+}
+
+impl OpenLine for TestOpen {
+    type Closed = TestLine;
+    fn again(&self) {
+        if let Some(line) = &self.0 {
+            line.store(LineStore::Opened);
+        }
+    }
+    fn close(mut self) -> TestLine {
+        let line = self.0.take().expect("an open line has its right");
+        line.store(LineStore::Closed);
+        line
+    }
+}
+
+impl Drop for TestOpen {
+    fn drop(&mut self) {
+        if let Some(line) = &self.0 {
+            line.store(LineStore::Closed);
+        }
+    }
 }
 
 /// What the hardware of a receive does, as the tests tell it.
@@ -201,6 +253,8 @@ struct Life<H: Dma> {
     fails: bool,
     held: bool,
     waits: Option<Waker>,
+    /// What was done to the handler's line, over every run.
+    lines: LineStores,
 }
 
 impl<H: Dma> Life<H> {
@@ -238,33 +292,19 @@ impl<H: Dma> ReceiveSide for Told<H> {
     const STAGING: usize = STAGING;
     const UNITS: RingUnits = <Side<H> as ReceiveSide>::UNITS;
 
-    fn start<'e, E: BankEnable<Mask = MacInterruptMask>>(
-        &mut self,
-        at: At<H>,
-        ring: (TestRing<H>, ()),
-        bank: (Masked<'e, E>, &mut MacSeen),
-        mask: MacInterruptMask,
-        hart: &(),
-    ) -> Served<'e, E, Self::Serving> {
-        self.side.start(at, ring, bank, mask, hart)
+    fn start(&mut self, at: At<H>, ring: (TestRing<H>, ()), hart: &()) -> Self::Serving {
+        self.side.start(at, ring, hart)
     }
-    async fn stop<'e, E: BankEnable>(
-        &mut self,
-        served: Served<'e, E, Self::Serving>,
-        hart: &(),
-    ) -> crate::Stopped<'e, E, At<H>, TestRing<H>> {
+    async fn stop(&mut self, served: Self::Serving, hart: &()) -> Ended<At<H>, TestRing<H>> {
         self.side.stop(served, hart).await
     }
     fn at_reset(&mut self) {
         self.side.at_reset();
     }
-    fn needs_stop<E: BankEnable>(&mut self, served: &mut Served<'_, E, Self::Serving>) -> Signal {
+    fn needs_stop(&mut self, served: &mut Self::Serving) -> Signal {
         self.side.needs_stop(served)
     }
-    fn has_work<E: BankEnable>(
-        &mut self,
-        served: Option<&mut Served<'_, E, Self::Serving>>,
-    ) -> Signal {
+    fn has_work(&mut self, served: Option<&mut Self::Serving>) -> Signal {
         self.side.has_work(served)
     }
     fn home(&mut self) -> Result<PlacesHome<'_>, usize> {
@@ -273,9 +313,9 @@ impl<H: Dma> ReceiveSide for Told<H> {
     fn open(&mut self) -> usize {
         self.side.open()
     }
-    fn service<E: BankEnable>(
+    fn service(
         &mut self,
-        served: Option<&mut Served<'_, E, Self::Serving>>,
+        served: Option<&mut Self::Serving>,
         reception: &impl Reception,
         hart: &(),
     ) -> (StagedPlaces, Emptied) {
@@ -302,12 +342,7 @@ impl<H: Dma> ReceiveSide for Told<H> {
     fn lend(&mut self, place: Index<PLACES>, held: Held<H>) -> Loan<H, PLACE> {
         self.side.lend(place, held)
     }
-    fn close<E: BankEnable>(
-        &mut self,
-        served: Option<&Served<'_, E, Self::Serving>>,
-        back: PlaceSet,
-        hart: &(),
-    ) -> Rest {
+    fn close(&mut self, served: Option<&Self::Serving>, back: PlaceSet, hart: &()) -> Rest {
         self.side.close(served, back, hart)
     }
 }
@@ -353,7 +388,6 @@ impl<'id, H: Dma, L: Layout> RadioPort<'id> for TestPort<'_, 'id, H, L> {
             radio,
             access,
             walker,
-            bank,
             power,
         } = parts;
         if core::mem::take(&mut life.fails) {
@@ -382,10 +416,10 @@ impl<'id, H: Dma, L: Layout> RadioPort<'id> for TestPort<'_, 'id, H, L> {
             ),
             ring: (ring, ()),
             at: life.at.take().expect("the server rests"),
-            bank: (
-                Masked::take(Box::leak(Box::new(bank))),
-                MAC_STATION_INTERRUPT_MASK,
-            ),
+            line: TestLine {
+                stores: Rc::clone(&life.lines),
+                log: life.log,
+            },
             powers: life.powers,
             channel: self.channel,
         };
@@ -533,6 +567,7 @@ where
             fails: false,
             held: false,
             waits: None,
+            lines: LineStores::default(),
         };
         let side = RxSide::new::<FRAMES>(
             arena,
@@ -988,9 +1023,70 @@ cases! {
     a_round_services_the_ring_once: StationModel, "wifi_test_once",
         |stand, rights| suite::a_round_services_the_ring_once(
             &mut stand, rights, STAGING, |stand| stand.landing.borrow().services);
+    the_line_opens_last_and_closes_first: StationModel, "wifi_test_line",
+        |stand, rights| {
+            stand.port.rx.life.keeps = true;
+            the_line_over_two_runs(stand, rights);
+        };
     an_unclassifiable_frame_goes_back_at_its_staging: StationModel, "wifi_test_unread",
         |stand, rights| suite::an_unclassifiable_frame_goes_back_at_its_staging(
             &mut stand, rights, |stand| stand.port.rx.side.staging.returned().unread);
+}
+
+/// The handler's line over two runs: it opens behind every store of a start, opens again behind an
+/// entry that saw nothing, stays as it is behind the second in a row, whose answer is the stop, and
+/// closes before the stop's first store, the MAC's two banks behind it. A port let go closes it.
+fn the_line_over_two_runs<'id, H: Dma>(
+    stand: Stand<'_, '_, 'id, H, StationModel>,
+    rights: suite::Rights<'id, StationModel>,
+) {
+    let mut seated = Seated::new(stand, rights);
+    let lines = Rc::clone(&seated.stand.port.rx.life.lines);
+    let stores = || core::mem::take(&mut *lines.borrow_mut());
+    for _ in 0..2 {
+        let log = seated.stand.port.rx.life.log;
+        let started = log.accesses().len();
+        assert_eq!(stores(), [(LineStore::Opened, started)]);
+        let mut hears = |seen: MacInterruptSeen| {
+            seated.stand.handler.raise(seen.set());
+            let mut cx = Context::from_waker(Waker::noop());
+            let port = &mut seated.stand.port;
+            let needs = port.poll_facts(&mut cx, Instant::EPOCH).needs_stop;
+            (
+                needs,
+                stores().iter().map(|store| store.0).collect::<Vec<_>>(),
+            )
+        };
+        let opened = [LineStore::Opened].to_vec();
+        assert_eq!(
+            hears(MacInterruptSeen::Nothing),
+            (Signal::Quiet, opened.clone())
+        );
+        assert_eq!(
+            hears(MacInterruptSeen::Auxiliary),
+            (Signal::Quiet, Vec::new())
+        );
+        assert_eq!(hears(MacInterruptSeen::Nothing), (Signal::Quiet, opened));
+        assert_eq!(
+            hears(MacInterruptSeen::Nothing),
+            (Signal::Raised, Vec::new())
+        );
+        // Its stop, and the next run's start.
+        let before = log.accesses().len();
+        let running = seated.running.take().expect("the radio runs");
+        let port = &mut *seated.stand.port;
+        let stopping = RadioPort::stop(port, &mut seated.right, StopFrom::Running(running));
+        let mut cx = Context::from_waker(Waker::noop());
+        let halted = port.poll_stop(stopping, &mut cx, Instant::EPOCH);
+        let StopPoll::Stopped(stopped) = halted else {
+            panic!("the stop ends");
+        };
+        assert!(
+            matches!(stores().as_slice(), [(LineStore::Closed, at)] if *at == before),
+            "closed before the stop's first access"
+        );
+        seated.start(stopped);
+    }
 }
 
 /// What `body` writes in `log`.
