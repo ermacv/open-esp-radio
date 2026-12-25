@@ -228,7 +228,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (_clocks, shares) = chip.clocks.running();
     let mut console = CONSOLE.device(hart.router(), interrupts.console_usb, shares.console)?;
     let console_hart = hart.on_hart();
-    let mut console = console.on(&console_hart);
     // The owner's cold snapshot, read before the radio is split between its
     // two tasks.
     let HostPlace { writer, cold } = HOST.take(host);
@@ -243,7 +242,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             chip.radio.observe_sensor_power_word(),
             agc_disable,
             platform,
-            (console.found(), pair::debugger_attached()),
+            (console.compare(), pair::debugger_attached()),
         );
     }
     let mut observing = Observing { cold };
@@ -319,7 +318,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     // The console, which hands each request to the radio level's worker through the mailbox and
     // writes the worker's answers. Its future is pinned where it is made; the root holds a
     // pointer to it, and ends in `()` by its type, though `serve` never ends.
+    let console_timer = own.timer();
     let host = pin!(async {
+        let mut console = console.on(&console_hart, &console_timer).await;
         oer_hil_agent::serve::<SenderRequest, _, _>(
             console.stream(),
             boot,

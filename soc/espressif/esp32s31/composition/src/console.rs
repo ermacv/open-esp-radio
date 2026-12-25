@@ -1,6 +1,7 @@
 //! The owned S31 console binding. Images select its interrupt entries.
 use crate::Esp32s31;
 use oer_portable_machine_riscv::OnHart;
+use oer_portable_time_contracts_clock::Timer;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag as hw;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, Event, Interrupt};
 use oer_soc_espressif_family_interrupt_table::{
@@ -26,17 +27,24 @@ pub struct Device<I: Entry> {
 }
 
 impl<I: Entry<Byte: LineByte<0>>> Device<I> {
+    /// How the block stands. Writes nothing.
+    pub fn compare(&self) -> hw::Found {
+        self.block.compare()
+    }
+
     /// Have the console for as long as the guard lives. The block is compared with what is
-    /// wanted, and where it differs it is set up, so that the host finds the device anew
-    /// ([`On::found`]); then its events are enabled, and its line opened last.
-    pub fn on<'d>(&'d mut self, hart: &'d OnHart<0>) -> On<'d, I> {
+    /// wanted. One that stands so, as every start finds it behind its bootstrap, waits for
+    /// nothing; one that differs is set up, which waits on `timer` for the host to see the
+    /// device leave ([`On::found`]). Then its events are enabled, and its line opened last. Let
+    /// go before its end, it leaves the console off.
+    pub async fn on<'d, W: Timer>(&'d mut self, hart: &'d OnHart<0>, timer: &W) -> On<'d, I> {
         let Self {
             block,
             line,
             signal,
             ..
         } = self;
-        let (registers, device) = block.on();
+        let (registers, device) = block.on(timer).await;
         let stream = Endpoint::new(registers, signal);
         On {
             _line: line.open(hart),

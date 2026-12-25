@@ -261,6 +261,8 @@ pub(crate) trait Device {
     /// Open the console again, which the device took off USB and put back, on the boot `on`,
     /// which runs on.
     fn console_returned(&mut self, on: u64) -> Result<Boot, String>;
+    /// The device's lines of the case so far. The runner prints them after it.
+    fn heard(&mut self) -> &[String];
     /// What the image the device runs was built with.
     fn built(&self) -> &oer_build_image_bundle::BuildChoice;
     /// End the case's profile, for a case that judges it.
@@ -318,6 +320,13 @@ impl Device for Dut<'_> {
         let what = "the power cycle";
         let (link, answered) = self.reopen(what)?;
         self.take(link, answered, previous, what)
+    }
+
+    fn heard(&mut self) -> &[String] {
+        if let Some(link) = &self.link {
+            append(&mut self.notes, link.take_notes());
+        }
+        &self.notes.lines
     }
 
     fn console_returned(&mut self, on: u64) -> Result<Boot, String> {

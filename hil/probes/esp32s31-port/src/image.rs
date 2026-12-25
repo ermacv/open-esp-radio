@@ -371,7 +371,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (_clocks, shares) = chip.clocks.running();
     let mut console = crate::console::device(&hart, console_usb, shares.console)?;
     let on_hart = hart.on_hart();
-    let mut console = console.on(&on_hart);
     let app = own.timer();
     let phy_timer = PhyTimer::new(&app, session.cycles);
     let mut phy = MaybeUninit::uninit();
@@ -406,7 +405,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let mut owner = Owner {
         commands: Commands::new(asks),
     };
+    let console_timer = own.timer();
     let host = pin!(async {
+        let mut console = console.on(&on_hart, &console_timer).await;
         oer_hil_agent::serve::<Request, _, _>(
             console.stream(),
             boot,

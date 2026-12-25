@@ -352,6 +352,11 @@ impl<'a> Cx<'a> {
         self.only_mut()?.follow_restart()
     }
 
+    /// [`DeviceCx::heard`] on the device.
+    pub fn heard(&mut self) -> Result<&[String], Failure> {
+        Ok(self.only_mut()?.heard())
+    }
+
     /// [`DeviceCx::console_returned`] on the device.
     pub fn console_returned(&mut self) -> Result<(), Failure> {
         self.only_mut()?.console_returned()
@@ -545,6 +550,11 @@ impl<'a> DeviceCx<'a> {
     /// now: it starts as on a charger.
     pub fn follow_restart_unread(&mut self, unread: Duration) -> Result<&Boot, Failure> {
         self.followed(unread)
+    }
+
+    /// The lines the device wrote in this case so far, for a case that judges one.
+    pub fn heard(&mut self) -> &[String] {
+        self.dut.heard()
     }
 
     /// Continue on the boot the case is on, whose device took its console off USB and put it

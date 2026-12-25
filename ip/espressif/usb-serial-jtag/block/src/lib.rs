@@ -14,7 +14,7 @@
 extern crate std;
 
 use oer_portable_machine_mmio::Placement;
-use oer_portable_time_contracts_settle::SettleLimit;
+use oer_portable_time_values::Duration;
 
 use registers::{Endpoint, Pads};
 
@@ -30,12 +30,14 @@ pub mod registers {
 mod tests;
 
 /// How long the pads are off before the block's reset, for the host to see the device leave:
-/// it finds a new one behind it. A reset without a leave gives a deaf console, whose address
-/// the host still uses.
+/// it finds a new one behind it. A leave that the host misses gives a deaf console, whose
+/// address the host still uses, and only a cut of the port's power brings that one back.
 ///
-/// SOURCE: USB 2.0, 7.1.7.3 (a hub takes the lines for a disconnect behind 2.5 us at the most);
-/// HW_S31_USB_BLOCK_RESET_20261225.
-pub const LEAVE: SettleLimit = SettleLimit::constant::<10>();
+/// Ten frames of the bus. Of ten leaves each the host missed two of 10 us and one of 20 us, and
+/// what makes it miss one is not known, so this is far above the last miss.
+///
+/// SOURCE: HW_S31_USB_LEAVE_LENGTH_20261225, HW_S31_USB_BLOCK_RESET_20261225.
+pub const LEAVE: Duration = Duration::from_millis(10);
 
 /// The task's words of the block.
 #[must_use = "dropping a register owner permanently loses its register authority"]

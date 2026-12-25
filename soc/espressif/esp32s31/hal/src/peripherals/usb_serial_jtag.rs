@@ -22,12 +22,12 @@ use core::marker::PhantomData;
 
 use crate::system::root::rights::ConsoleParts;
 use oer_ip_espressif_usb_serial_jtag_block::{
-    Fifo, LEAVE, Standing, Wiring,
+    Fifo, Standing, Wiring,
     registers::{Events, Outputs},
 };
 use oer_portable_memory_placement::Right;
 use oer_portable_records_diagnostics::{Note, Patience, Written};
-use oer_portable_time_contracts_settle::{Settle, SettleCounter, hold};
+use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_bounded::Set;
 use oer_portable_values_counter::{Hertz, Reading, Ticks};
@@ -45,7 +45,6 @@ use oer_soc_espressif_family_drivers_usb_serial_jtag::{
 };
 
 use crate::system::boot::{FASTEST_CPU, SLOWEST_CPU};
-use crate::system::cycles::CycleCounter;
 use oer_portable_machine_mmio::{At, InterruptSource, Placement};
 use oer_portable_machine_riscv::HartCycles;
 
@@ -164,6 +163,8 @@ impl ConsoleRegisters {
     }
 }
 
+pub use oer_ip_espressif_usb_serial_jtag_block::LEAVE;
+
 /// The holder of the chip's block.
 static OWNERSHIP: Ownership<ConsoleRegisters, Right<ConsoleParts>> = Ownership::new();
 
@@ -204,36 +205,26 @@ struct UsbLevel<P: Placement, B: Placement, C: Placement> {
     clocks: UsbClocks<B, C>,
 }
 
-/// How a take of the console found the block.
+/// How the block stands against what is wanted: what its reset leaves, with
+/// both clocks on. The events' enables are not compared: they are a step of
+/// the driver's start.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Found {
-    /// Every compared word as wanted: nothing was written, and the host's
+    /// Every compared word as wanted: a take writes nothing, and the host's
     /// session lives.
     AsWanted,
-    /// Another word: the one set-up ran, and the host finds the device anew.
-    SetUp,
-}
-
-impl Found {
-    /// The word of the bootstrap's line.
-    pub const fn word(self) -> &'static str {
-        match self {
-            Self::AsWanted => "kept",
-            Self::SetUp => "set-up",
-        }
-    }
+    /// Another word: a take runs the one set-up, and the host finds the
+    /// device anew.
+    Differs,
 }
 
 impl<P: Placement, B: Placement, C: Placement> UsbLevel<P, B, C> {
-    /// Compare the block with what is wanted, which is what its reset leaves
-    /// with both clocks on. The events' enables are not compared: they are a
-    /// step of the driver's start.
-    fn take<K: SettleCounter>(&mut self, settle: &K) -> Found {
+    /// Compare the block with what is wanted. Writes nothing.
+    fn compare(&self) -> Found {
         if self.stands() {
             Found::AsWanted
         } else {
-            self.set_up(settle);
-            Found::SetUp
+            Found::Differs
         }
     }
 
@@ -251,12 +242,11 @@ impl<P: Placement, B: Placement, C: Placement> UsbLevel<P, B, C> {
             && self.pads.standing() == Standing::AsReset
     }
 
-    /// The one set-up: the clocks on, the device off the bus for [`LEAVE`],
-    /// the block's reset. The reset gives the pads back, so that the device
-    /// is on the bus again, and masks every event.
+    /// The first half of the one set-up: the clocks on, and the device off
+    /// the bus. [`Self::reset`] comes [`LEAVE`] behind it.
     ///
     /// SOURCE: HW_S31_USB_BLOCK_RESET_20261225.
-    fn set_up<K: SettleCounter>(&mut self, settle: &K) {
+    fn leave(&mut self) {
         self.clocks.bus.modify_usb_device_ctrl0(|w| {
             w.set_reg_usb_device_apb_clk_en(ClockGate::Enabled);
         });
@@ -265,12 +255,26 @@ impl<P: Placement, B: Placement, C: Placement> UsbLevel<P, B, C> {
                 .set_sys_usb_device_rst_en(Reset::Released);
         });
         self.pads.leave();
-        hold(Settle::new(LEAVE, settle));
+    }
+
+    /// The second half: the block's reset. It gives the pads back, so that
+    /// the device is on the bus again, and masks every event.
+    ///
+    /// SOURCE: HW_S31_USB_BLOCK_RESET_20261225.
+    fn reset(&mut self) {
         for reset in [Reset::Asserted, Reset::Released] {
             self.clocks.phy.modify_sys_hp_usb_device_ctrl(|w| {
                 w.set_sys_usb_device_rst_en(reset);
             });
         }
+    }
+
+    /// Both halves around `wait`, which holds for [`LEAVE`].
+    fn set_up<E>(&mut self, wait: impl FnOnce() -> Result<(), E>) -> Result<(), E> {
+        self.leave();
+        let waited = wait();
+        self.reset();
+        waited
     }
 
     /// The device off the bus, then its clocks off. Its events are masked.
@@ -285,10 +289,6 @@ impl<P: Placement, B: Placement, C: Placement> UsbLevel<P, B, C> {
     }
 }
 
-/// The settle of the console's set-up, in cycles of the fastest CPU: a slower
-/// one waits longer, before an executor exists.
-const SETTLE: CycleCounter = CycleCounter::new(CounterRate::new(FASTEST_CPU));
-
 /// The console's block, of no user: the driver's task registers and what puts
 /// the device on the host's bus, which stay on their hart.
 pub struct UsbConsole<
@@ -300,20 +300,27 @@ pub struct UsbConsole<
     level: UsbLevel<P, B, C>,
 }
 
-impl UsbConsole {
-    /// Take the block: the driver's registers, and the guard that holds the
-    /// device on the host's bus. It compares, and sets up what differs
-    /// ([`Found`]).
-    pub fn on(&mut self) -> (&mut ConsoleEndpoint, UsbOn<'_>) {
-        self.on_by(&SETTLE)
-    }
-}
-
 impl<P: Placement, B: Placement, C: Placement> UsbConsole<P, B, C> {
-    fn on_by<K: SettleCounter>(&mut self, settle: &K) -> (&mut UsbEndpoint<P>, UsbOn<'_, P, B, C>) {
+    /// How the block stands. Writes nothing.
+    pub fn compare(&self) -> Found {
+        self.level.compare()
+    }
+
+    /// Take the block: the driver's registers, and the guard that holds the
+    /// device on the host's bus. A block that stands as wanted is taken at
+    /// once, and `timer` is not asked. Another is set up, which waits
+    /// [`LEAVE`] on `timer`; the guard is made before that, so a take let go
+    /// in the middle ends in the take-down.
+    pub async fn on<T: Timer>(&mut self, timer: &T) -> (&mut UsbEndpoint<P>, UsbOn<'_, P, B, C>) {
         let Self { endpoint, level } = self;
-        let found = level.take(settle);
-        (endpoint, UsbOn { level, found })
+        let found = level.compare();
+        let on = UsbOn { level, found };
+        if found == Found::Differs {
+            on.level.leave();
+            timer.wait_until(timer.now().saturating_add(LEAVE)).await;
+            on.level.reset();
+        }
+        (endpoint, on)
     }
 }
 
@@ -331,7 +338,7 @@ pub struct UsbOn<
 }
 
 impl<P: Placement, B: Placement, C: Placement> UsbOn<'_, P, B, C> {
-    /// How the take found the block.
+    /// How the take found the block: one that differed was set up.
     pub const fn found(&self) -> Found {
         self.found
     }
@@ -448,10 +455,23 @@ impl<P: Placement> InterruptRegisters for UsbInterrupt<P> {
     }
 }
 
-/// Compare the block that the loader or the program before left, and set it up
-/// where it differs: before the first early record.
-pub fn take((registers, _): &mut ConsoleSetup) -> Found {
-    registers.level.take(&SETTLE)
+/// Compare the block that the loader or the program before left, before the
+/// first early record. Writes nothing.
+pub fn compare((registers, _): &ConsoleSetup) -> Found {
+    registers.level.compare()
+}
+
+/// Set the block up, before an executor exists: `wait` holds for [`LEAVE`].
+/// The block is reset whatever `wait` answers, so that a start that has no time
+/// left can still say so.
+///
+/// # Errors
+/// `wait`'s own.
+pub fn set_up<E>(
+    (registers, _): &mut ConsoleSetup,
+    wait: impl FnOnce() -> Result<(), E>,
+) -> Result<(), E> {
+    registers.level.set_up(wait)
 }
 
 /// Install the console's parts for the early writer, the fatal note and

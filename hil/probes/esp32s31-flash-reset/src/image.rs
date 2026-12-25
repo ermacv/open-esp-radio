@@ -7,14 +7,15 @@ use oer_hil_services_flash_reset::{
     self as service, FlashRead, MmuEntries, PageRead, Pulsed, RecordRead, Request, ShutRead,
     ShutRecordRead, Taken, WordsRead,
 };
-use oer_soc_espressif_esp32s31_composition::console::{Binding, Console};
+use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
 use oer_soc_espressif_family_interrupt_table::Leaves;
 
+use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::Place;
 use oer_portable_records_diagnostics::name;
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
-    start::{self, Alarm0, Chip, Last, StartFault, Time, Wake0},
+    start::{self, Alarm0, Chip, Last, StartFault, Time, Timer, Wake0},
 };
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_esp32s31_drivers_flash::WINDOW;
@@ -62,20 +63,21 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm0);
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
+    let record = crate::shut::kept().ok_or(name!("record"; 32))?;
     let (_clocks, shares) = chip.clocks.running();
-    let mut console = CONSOLE.device(hart.router(), console_usb, shares.console)?;
-    let on_hart = hart.on_hart();
-    let mut console = console.on(&on_hart);
+    let console = CONSOLE.device(hart.router(), console_usb, shares.console)?;
     let (writer, _rights) = chip.rights.next();
     let mut host = Host {
-        console: console.stream(),
+        console,
+        hart: hart.on_hart(),
+        timer: own.timer(),
         boot,
         last,
         writer: WRITER.take(writer),
         owner: Owner {
             flash: Controllers::AtRest(chip.flash),
             cache: chip.cache,
-            record: crate::shut::kept().ok_or(name!("record"; 32))?,
+            record,
         },
     };
     let host = pin!(serve(&mut host));
@@ -238,8 +240,10 @@ impl service::Commander for Owner {
 }
 
 /// What the host's link takes at boot.
-struct Host<'t, 'd> {
-    console: &'t mut Console<'d>,
+struct Host<'t> {
+    console: Device<ConsoleUsb>,
+    hart: OnHart<0>,
+    timer: Timer<'t>,
     boot: u64,
     last: Last,
     writer: &'static mut oer_hil_agent::Writer,
@@ -248,9 +252,10 @@ struct Host<'t, 'd> {
 
 /// The application level's task: the HIL console, which runs each request
 /// through the owner.
-async fn serve(host: &mut Host<'_, '_>) {
+async fn serve(host: &mut Host<'_>) {
+    let mut console = host.console.on(&host.hart, &host.timer).await;
     oer_hil_agent::serve::<Request, _, _>(
-        host.console,
+        console.stream(),
         host.boot,
         &host.last,
         IMAGE,

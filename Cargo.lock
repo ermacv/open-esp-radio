@@ -2598,7 +2598,7 @@ version = "0.1.0"
 dependencies = [
  "oer-build-registers-shape",
  "oer-portable-machine-mmio",
- "oer-portable-time-contracts-settle",
+ "oer-portable-time-values",
  "oer-portable-values-bounded",
 ]
 

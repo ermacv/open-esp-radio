@@ -10,7 +10,7 @@ description = "Espressif's USB Serial/JTAG controller: its console's FIFO, event
 readme = "README.md"
 
 [dependencies]
-oer-portable-time-contracts-settle = { path = "../../../../portable/time/contracts/settle" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
 

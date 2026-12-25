@@ -7,6 +7,7 @@
 use core::{convert::Infallible, pin::pin};
 
 use oer_hil_services_hart_extensions::{self as service, Case, Ran, Record, Refusal, Request};
+use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
     WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
     exchange::{Answering, Asked, Asking, Exchange},
@@ -14,7 +15,7 @@ use oer_portable_memory_hand_over::{
 use oer_portable_memory_placement::{Next, Place};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_composition::console::{Binding, Console};
+use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     second,
@@ -99,9 +100,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let own = hart.waits(&waits, time.clock, alarm, time.alarm0);
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let (_clocks, shares) = chip.clocks.running();
-    let mut console = CONSOLE.device(hart.router(), console_usb, shares.console)?;
-    let on_hart = hart.on_hart();
-    let mut console = console.on(&on_hart);
+    let console = CONSOLE.device(hart.router(), console_usb, shares.console)?;
     let (writer, rights) = chip.rights.next();
     let (cases, rights) = rights.next();
     let (orders, rights) = rights.next();
@@ -118,7 +117,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         cases,
     });
     let mut host = Host {
-        console: console.stream(),
+        console,
+        hart: hart.on_hart(),
+        timer: own.timer(),
         boot,
         last,
         writer: WRITER.take(writer),
@@ -299,8 +300,10 @@ impl Owner<'_> {
 }
 
 /// What the host's link takes at boot.
-struct Host<'t, 'd> {
-    console: &'t mut Console<'d>,
+struct Host<'t> {
+    console: Device<ConsoleUsb>,
+    hart: OnHart<0>,
+    timer: Timer<'t>,
     boot: u64,
     last: Last,
     writer: &'static mut oer_hil_agent::Writer,
@@ -310,9 +313,10 @@ struct Host<'t, 'd> {
 
 /// The application level's task: the HIL console, which runs each case on
 /// hart 1 through the owner.
-async fn serve(host: &mut Host<'_, '_>) {
+async fn serve(host: &mut Host<'_>) {
+    let mut console = host.console.on(&host.hart, &host.timer).await;
     oer_hil_agent::serve::<Request, _, _>(
-        host.console,
+        console.stream(),
         host.boot,
         &host.last,
         IMAGE,

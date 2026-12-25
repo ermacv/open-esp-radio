@@ -7,15 +7,16 @@ use core::{convert::Infallible, pin::pin};
 
 use oer_hil_services_ecc_facts::{self as service, Request};
 use oer_hil_services_profile::sampler as profile;
+use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::Place;
 use oer_portable_records_diagnostics::{Name, name};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
-use oer_soc_espressif_esp32s31_composition::console::{Binding, Console};
+use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
 use oer_soc_espressif_esp32s31_composition::crypto::EccRight;
 use oer_soc_espressif_esp32s31_composition::sampler::{Storage, Timer0};
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
-    start::{self, Alarm0, Chip, Last, StartFault, Time, Wake0},
+    start::{self, Alarm0, Chip, Last, StartFault, Time, Timer, Wake0},
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{Done, EccParts, EccPlacement, split};
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
@@ -110,11 +111,11 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         .init(chip.timg1_alarm, &hart.on_hart(), hart.router(), sample)
         .ok_or(name!("sampler"; 32))?;
     let (_clocks, shares) = chip.clocks.running();
-    let mut console = CONSOLE.device(hart.router(), console_usb, shares.console)?;
-    let on_hart = hart.on_hart();
-    let mut console = console.on(&on_hart);
+    let console = CONSOLE.device(hart.router(), console_usb, shares.console)?;
     let mut host = Host {
-        console: console.stream(),
+        console,
+        hart: hart.on_hart(),
+        timer: own.timer(),
         boot,
         last,
         writer: WRITER.take(writer),
@@ -201,8 +202,10 @@ impl service::Commander for Owner<'_> {
 
 /// What the host's link takes at boot, and the two values the requests are answered
 /// by.
-struct Host<'t, 'd> {
-    console: &'t mut Console<'d>,
+struct Host<'t> {
+    console: Device<ConsoleUsb>,
+    hart: OnHart<0>,
+    timer: Timer<'t>,
     boot: u64,
     last: Last,
     writer: &'static mut oer_hil_agent::Writer,
@@ -212,9 +215,10 @@ struct Host<'t, 'd> {
 
 /// The application level's task: the HIL console, which runs each command
 /// on the accelerators' owner.
-async fn serve(host: &mut Host<'_, '_>) {
+async fn serve(host: &mut Host<'_>) {
+    let mut console = host.console.on(&host.hart, &host.timer).await;
     oer_hil_agent::serve::<Requests, _, _>(
-        host.console,
+        console.stream(),
         host.boot,
         &host.last,
         IMAGE,

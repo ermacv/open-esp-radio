@@ -92,9 +92,17 @@ pub trait BootProfile: Sized {
     /// The chip's root, for the image's rights from their beginning.
     fn claim(rights: Rights<Program>) -> Self::Root;
     fn split(root: Self::Root) -> Owners<Self>;
-    /// Compare the console that the loader or the program before left, set it up where it
-    /// differs, and give it to the early writer: the word for which of the two.
-    fn install_console(console: Self::Console) -> &'static str;
+    /// Compare the console that the loader or the program before left, and set it up where it
+    /// differs, which waits: the word for which of the two.
+    ///
+    /// # Errors
+    /// The boot's deadline does not hold the wait. The console was set up all the same.
+    fn set_up_console(
+        console: &mut Self::Console,
+        deadline: &BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<&'static str, BootFailure>;
+    /// Give the console to the early writer.
+    fn install_console(console: Self::Console);
     /// Open the owned timer clock, then call the family's named
     /// `Monotonic::start_initial_latch_check`, before a deadline exists.
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck>;
@@ -386,7 +394,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     let rights = unsafe { Rights::begin() };
     let root = B::claim(rights);
     let Owners {
-        console,
+        mut console,
         mut lp_core,
         timer,
         mut soc,
@@ -419,9 +427,17 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         }
     }
     let previous = crate::start::<B::Port>(B::stood());
-    let found = B::install_console(console);
+    // Without a clock there is no wait: the console stays as it was left, and the failure is
+    // said on it.
+    let found = match &timed {
+        Ok((deadline, _)) => Some(B::set_up_console(&mut console, deadline)),
+        Err(_) => None,
+    };
+    B::install_console(console);
     crate::started::<B::Port>(previous);
-    crate::console_taken::<B::Port>(found);
+    if let Some(found) = found {
+        crate::console_taken::<B::Port>(checked::<B, _>(found));
+    }
     checked::<B, _>(resources.pma.map_err(Into::into));
     let (deadline, held) = checked::<B, _>(timed);
     let deadline = &deadline;

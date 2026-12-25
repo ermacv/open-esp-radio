@@ -3,7 +3,9 @@
 use std::time::Duration;
 
 use oer_hil_host_harness::{Cx, Failure};
-use oer_hil_services_last_boot::{AskConsole, Console, End, Found, LeaveUsb, Way};
+use oer_hil_services_last_boot::{
+    AskConsole, Console, End, Found, LeaveUsb, REFUSED, SayWell, Way,
+};
 
 /// The bound of an answer.
 const ANSWER: Duration = Duration::from_secs(5);
@@ -37,6 +39,23 @@ pub fn comes_back(cx: &mut Cx<'_>) -> Result<(), Failure> {
     cx.leaves_its_boot(LEAVES)?;
     cx.follow_restart()?;
     is(cx, 1, Found::AsWanted)
+}
+
+/// Two starts refuse one after the other, each before its executor runs, so before anything
+/// switched the console on. The second of them says of the first on the early writer, and is
+/// heard on the console that the host has open: its own end resets the whole chip, so what is
+/// heard there is no later start's.
+pub fn is_heard_before_it_is_on(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    cx.call(SayWell, ANSWER)?;
+    cx.call(End(Way::RefusedStarts(2)), ANSWER)?;
+    cx.leaves_its_boot(LEAVES)?;
+    let told = format!("previous boot failure: {REFUSED}");
+    let heard = cx.heard()?.iter().any(|line| line.contains(&told));
+    cx.follow_restart()?;
+    is(cx, 1, Found::AsWanted)?;
+    heard
+        .then_some(())
+        .ok_or_else(|| Failure::Fail(format!("the refused start did not say: {told}")))
 }
 
 /// The program switched its console on so often, and found it so the last time.

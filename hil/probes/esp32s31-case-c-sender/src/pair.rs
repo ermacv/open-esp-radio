@@ -78,14 +78,14 @@ pub(crate) fn cold(
             Attached::No => 0,
         }),
     );
-    // The console as the bootstrap and the ROM before it handed it over: what the take compared.
+    // The console as the bootstrap and the ROM before it handed it over: what the take compares.
     push(
         readings,
         Item::ConsoleKept,
         0,
         Value::Word(match console {
             Found::AsWanted => 1,
-            Found::SetUp => 0,
+            Found::Differs => 0,
         }),
     );
 }

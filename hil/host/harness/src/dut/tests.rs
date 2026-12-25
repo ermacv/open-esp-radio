@@ -350,6 +350,30 @@ fn what_the_link_before_a_restart_counted_is_kept() {
     );
 }
 
+/// A case reads the lines of its device while it runs, over a link it let go, and the runner
+/// prints them after it all the same.
+#[test]
+fn the_lines_a_case_reads_are_the_runner_s_too() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let (mut device, link) = oer_hil_host_link::test_support::Device::new(100);
+    device.write(b"a line of the start\n");
+    device.send(0, crate::fakes::hello());
+    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
+    let said = |lines: &[String]| {
+        lines
+            .iter()
+            .filter(|line| line.contains("a line of the start"))
+            .count()
+    };
+    assert_eq!(said(dut.heard()), 1);
+    board.boots.set(101);
+    assert!(dut.follow_restart(100, Duration::ZERO).is_ok());
+    assert_eq!(said(dut.heard()), 1);
+    assert_eq!(said(&dut.take_notes().lines), 1);
+}
+
 /// A reset whose boot says no Hello on any ask, nor on a console opened
 /// anew: the board is examined before anything resets it again, and the
 /// record names each hart's pc by the image's function.

@@ -32,8 +32,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (_clocks, shares) = chip.clocks.running();
     let mut console = console::device(&hart, console_usb, shares.console)?;
     let on_hart = hart.on_hart();
-    let mut console = console.on(&on_hart);
-    let app = pin!(async { report::run(console.stream(), timer, last.cause()).await });
+    let app = pin!(async {
+        let mut console = console.on(&on_hart, &timer).await;
+        report::run(console.stream(), timer, last.cause()).await
+    });
     let lines = chip.software_interrupts;
     hart.run(own, chip.watchdogs.rtc, lines.line0, wake, lines.irq0, Root::new(app))
 }

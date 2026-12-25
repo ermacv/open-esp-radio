@@ -101,7 +101,6 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     let (_clocks, shares) = chip.clocks.running();
     let mut console = console::device(&hart, console_usb, shares.console)?;
     let on_hart = hart.on_hart();
-    let mut console = console.on(&on_hart);
     let mut carrier = Carrier::new(services::Host(host.here()));
     let mut asks = services::Asks(asks.here());
 
@@ -112,21 +111,23 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
             program_fault(chip.cores, *reason)
         }
     });
-    let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
-        console.stream(),
-        boot,
-        &last,
-        services::IMAGE,
-        Mount {
-            writer: WRITER.take(writer),
-            observer: &mut carrier,
-            commander: &mut asks,
-        },
-    ));
+    let console_timer = own.timer();
     // The future is pinned where it is made; the root holds a pointer to it,
     // and ends in `()` by its type, though `serve` never ends.
     let host = pin!(async {
-        serve.await;
+        let mut console = console.on(&on_hart, &console_timer).await;
+        oer_hil_agent::serve::<Request, _, _>(
+            console.stream(),
+            boot,
+            &last,
+            services::IMAGE,
+            Mount {
+                writer: WRITER.take(writer),
+                observer: &mut carrier,
+                commander: &mut asks,
+            },
+        )
+        .await;
     });
     let lines = chip.software_interrupts;
     hart.run(

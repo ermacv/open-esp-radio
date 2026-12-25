@@ -58,6 +58,10 @@ const CASES: &[Case] = &[
         name: "the-console-comes-back",
         run: console::comes_back,
     },
+    Case {
+        name: "a-start-is-heard-before-its-console-is-on",
+        run: console::is_heard_before_it_is_on,
+    },
 ];
 
 /// The cuts of the board's power, one after the other. Whether the host's search for the board

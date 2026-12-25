@@ -42,6 +42,10 @@ switches it off and on three times: each time it finds it otherwise and sets it 
 sees it go, and the same boot answers. Last the program restarts with the console off and its
 clocks closed, which the bootstrap of the next start has to set up.
 
+A fourth, `a-start-is-heard-before-its-console-is-on`, has two starts refuse one after the
+other. Neither comes to its executor, so none switched its console on, and the second tells of
+the first all the same, by the early writer.
+
 A hang has the narrow reset, which keeps where the program stood, but in a start whose last
 start hung, or failed by its record without having called itself well. A start that came of the
 whole chip's reset is clean, so its hang has the narrow one. A failure that is recorded has the

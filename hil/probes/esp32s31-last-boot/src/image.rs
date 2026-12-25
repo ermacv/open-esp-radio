@@ -227,11 +227,11 @@ async fn served(
     loop {
         // The guard ends with this block.
         let leave = {
-            let mut console = device.on(hart);
+            let mut console = device.on(hart, &timer).await;
             host.asking.console.on = host.asking.console.on.saturating_add(1);
             host.asking.console.found = match console.found() {
                 Found::AsWanted => service::Found::AsWanted,
-                Found::SetUp => service::Found::SetUp,
+                Found::Differs => service::Found::SetUp,
             };
             let mut observer = Observing;
             let serve = pin!(oer_hil_agent::serve::<Request, _, _>(

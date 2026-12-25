@@ -4,7 +4,14 @@
 //! `EP1_CONF` 0x4, `INT_ST` 0xc, `INT_ENA` 0x10, `INT_CLR` 0x14, `CONF0`
 //! 0x18).
 
+use core::{
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
 use std::{vec, vec::Vec};
+
+use oer_portable_time_contracts_clock::{Clock, Timer};
+use oer_portable_time_values::Instant;
 
 use oer_portable_values_bounded::Set;
 use oer_soc_espressif_esp32s31_pac::instances;
@@ -87,6 +94,18 @@ fn a_quiet_block_shows_no_room_no_data_and_no_event() {
 
 type Log = JournalLog<AsWritten>;
 
+fn poll<F: Future>(future: core::pin::Pin<&mut F>) -> Poll<F::Output> {
+    future.poll(&mut Context::from_waker(Waker::noop()))
+}
+
+/// What `future` gives at its first poll.
+fn ready<F: Future>(future: F) -> F::Output {
+    match poll(pin!(future)) {
+        Poll::Ready(value) => value,
+        Poll::Pending => panic!("the take waits"),
+    }
+}
+
 /// `CONF0` as the block's reset leaves it, the bus clock on, and the PHY clock on with the
 /// reset released.
 ///
@@ -101,8 +120,8 @@ enum Did {
     Reset(bool),
     /// The pull-up of D+ and the pads together.
     OnTheBus(bool),
-    /// So many microseconds.
-    Held(u64),
+    /// So many microseconds, on the timer.
+    Waited(u64),
 }
 
 /// A switch: which of the three words it lies in, its bits, and what their change is.
@@ -150,8 +169,8 @@ fn on_journal(
     for entry in log.entries() {
         let access = match entry {
             Entry::Access(access) => access,
-            Entry::Asked(Asked::Hold(length)) => {
-                did.push(Did::Held(length.as_micros()));
+            Entry::Asked(Asked::Wait(length)) => {
+                did.push(Did::Waited(length.as_micros()));
                 continue;
             }
             other => panic!("{other:?}"),
@@ -199,7 +218,7 @@ const DOWN: [Did; 3] = [
 #[test]
 fn a_console_that_stands_as_wanted_is_written_by_nobody_until_its_guard_ends() {
     let (did, read_closed) = on_journal(AS_WANTED, |log, console| {
-        let (_, on) = console.on_by(log);
+        let (_, on) = ready(console.on(log));
         assert_eq!(on.found(), Found::AsWanted);
         assert!(
             log.accesses()
@@ -210,6 +229,68 @@ fn a_console_that_stands_as_wanted_is_written_by_nobody_until_its_guard_ends() {
     });
     assert_eq!(did, DOWN);
     assert!(!read_closed);
+}
+
+/// A timer that nobody may ask.
+struct Unasked;
+
+impl Clock for Unasked {
+    fn now(&self) -> Instant {
+        panic!("the timer was asked")
+    }
+}
+
+impl Timer for Unasked {
+    async fn wait_until(&self, _: Instant) {
+        panic!("the timer was asked")
+    }
+}
+
+/// Every ordinary start finds its console as wanted, and has it at once.
+#[test]
+fn a_console_that_stands_as_wanted_asks_no_timer() {
+    on_journal(AS_WANTED, |_, console| {
+        let (_, on) = ready(console.on(&Unasked));
+        assert_eq!(on.found(), Found::AsWanted);
+    });
+}
+
+/// A timer whose time does not come.
+struct Never;
+
+impl Clock for Never {
+    fn now(&self) -> Instant {
+        Instant::from_micros(0)
+    }
+}
+
+impl Timer for Never {
+    async fn wait_until(&self, _: Instant) {
+        core::future::pending().await
+    }
+}
+
+/// A take let go while the device is off the bus ends in the take-down: no clock stays on and
+/// no reset is made.
+#[test]
+fn a_take_let_go_in_its_wait_leaves_the_console_down() {
+    let [_, bus, phy] = AS_WANTED;
+    let (did, _) = on_journal([0, bus, phy], |_, console| {
+        let mut taken = pin!(console.on(&Never));
+        assert!(poll(taken.as_mut()).is_pending());
+    });
+    assert_eq!(did, [Did::PhyClock(false), Did::BusClock(false)]);
+}
+
+/// Before an executor the wait is the caller's, and the block is reset whatever it answers.
+#[test]
+fn a_start_without_time_left_has_its_console_all_the_same() {
+    for answer in [Ok(()), Err("no time")] {
+        let (did, _) = on_journal([0, 1, 1 << 30], |_, console| {
+            assert_eq!(console.level.set_up(|| answer), answer);
+        });
+        assert_eq!(did, [Did::Reset(true), Did::Reset(false)]);
+    }
 }
 
 /// Each compared word that is another one gives the one set-up: the host is told that the
@@ -224,13 +305,13 @@ fn a_console_with_another_word_leaves_the_bus_before_its_one_reset() {
         ([conf0, bus, phy | 1 << 31], &[Did::Reset(false)]),
     ] {
         let (did, read_closed) = on_journal(words, |log, console| {
-            let (_, on) = console.on_by(log);
-            assert_eq!(on.found(), Found::SetUp, "{words:x?}");
+            let (_, on) = ready(console.on(log));
+            assert_eq!(on.found(), Found::Differs, "{words:x?}");
             drop(on);
         });
         let set_up = [
             Did::OnTheBus(false),
-            Did::Held(10),
+            Did::Waited(10_000),
             Did::Reset(true),
             Did::Reset(false),
         ];
@@ -244,10 +325,10 @@ fn a_console_with_another_word_leaves_the_bus_before_its_one_reset() {
 #[test]
 fn a_console_taken_down_is_set_up_by_its_next_take() {
     on_journal(AS_WANTED, |log, console| {
-        let (_, on) = console.on_by(log);
+        let (_, on) = ready(console.on(log));
         drop(on);
-        let (_, on) = console.on_by(log);
-        assert_eq!(on.found(), Found::SetUp);
+        let (_, on) = ready(console.on(log));
+        assert_eq!(on.found(), Found::Differs);
     });
 }
 
