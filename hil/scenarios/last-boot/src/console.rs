@@ -98,6 +98,14 @@ pub fn tries(cx: &mut Cx<'_>) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The pulse and the leave, once each: for a second board.
+pub fn once(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    prepared(cx)?;
+    words(cx, "restart")?;
+    pulse(cx, "A")?;
+    leaves(cx, "B", LEAVE)
+}
+
 /// The pulse alone. The host opens nothing until the console left: it asks once on the console
 /// it has.
 fn pulse(cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {

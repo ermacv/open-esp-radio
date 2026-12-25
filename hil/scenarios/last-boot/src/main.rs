@@ -59,6 +59,10 @@ const CASES: &[Case] = &[
         run: console::tries,
     },
     Case {
+        name: "console-reset-once",
+        run: console::once,
+    },
+    Case {
         name: "console-end",
         run: console::end_well,
     },
