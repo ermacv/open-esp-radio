@@ -585,3 +585,41 @@ fn the_panic_hook_behind_an_alias_that_sorts_first_is_found() {
         Some(Address::new(TEXT))
     );
 }
+
+/// A runtime whose handler `handler` is entered by `enters`, which `receive` calls.
+fn with_handler(handler: &'static str, enters: &'static str, entered: u32) -> Image {
+    image(
+        &[
+            caller("oer_ieee80211_mac::receive", TEXT, TEXT + 24),
+            caller(enters, TEXT + 24, entered),
+            Code {
+                name: handler,
+                words: vec![RET],
+                frame: Some(0),
+            },
+            Code {
+                name: "elsewhere",
+                words: vec![RET],
+                frame: Some(0),
+            },
+        ],
+        &[],
+    )
+}
+
+#[test]
+fn a_compiler_that_names_the_panic_otherwise_is_refused() {
+    let known = |handler, enters, entered| {
+        let image = with_handler(handler, enters, entered);
+        known_by_name(&image.analysis, &image.names).map_err(|error| error.to_string())
+    };
+    let (handler, entry) = ("__rustc::rust_begin_unwind", "core::panicking::panic_fmt");
+    let (at, elsewhere) = (TEXT + 48, TEXT + 52);
+    assert_eq!(known(handler, entry, at), Ok(()));
+    let error = known("__rustc::panic_begin", entry, at).unwrap_err();
+    assert!(error.contains("no `rust_begin_unwind`"), "{error}");
+    let error = known(handler, "core::panics::start", at).unwrap_err();
+    assert!(error.contains("`core::panics::start` enters"), "{error}");
+    // An image without a panic is no error.
+    assert_eq!(known(handler, entry, elsewhere), Ok(()));
+}

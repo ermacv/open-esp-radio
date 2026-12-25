@@ -168,6 +168,12 @@ entry, `core::panicking::` code, the panic hook and the copy entries are
 found by any alias (`stack::Names`); a report labels a function by its first
 name.
 
+The panic's names are the compiler's, and one that renames them would leave
+the checks with no panic to look at. So the runtime's build is refused, with
+`--diagnostic` too, where no `rust_begin_unwind` is found and where a
+function enters it that is no panic entry by `panic_entry` (`panics::known_by_name`). The bootstrap, built by the same
+compiler, may hold no panic at all.
+
 Compiler facts are an input of every analysis of an image: the link's own
 reads the taken fact its link's list names
 (`oer_build_image_stack::taken::assemble`), the checks after the build and
