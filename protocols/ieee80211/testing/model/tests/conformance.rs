@@ -3,12 +3,12 @@
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AggregatePpdu, ChainKey, Channel, ChannelWidth, Contention, Delivery,
-    EthernetAddresses, FrameSet, FrontLength, GateNow, InterfaceRole, Joins, Laying, LayoutRights,
-    PairwiseAt, PhyRate, PortPools, PortRates, Ppdu, Protection, Publish, Published, RadioPort,
-    ReceiveRule, RegulatedChannel, Round, Running, RxMeta, Seal, Sent, Settlement, SingleEnd,
-    SingleResponse, StartPoll, Station, StationReceive, StopFrom, StopPoll, StopRight,
-    SupportedChannel, SupportedFilter, TxOutcome, TxPort, TxResponse, TxStage,
+    AggregateEnd, AggregatePpdu, ChainKey, Channel, ChannelWidth, Contention, Delivery, FrameSet,
+    FrontLength, GateNow, InterfaceRole, Joins, Laying, LayoutRights, PairwiseAt, PhyRate,
+    PortPools, PortRates, Ppdu, Protection, Publish, Published, RadioPort, ReceiveRule,
+    RegulatedChannel, Round, Running, RxMeta, Seal, Sent, Settlement, SingleEnd, SingleResponse,
+    StartPoll, Station, StationReceive, StopFrom, StopPoll, StopRight, SupportedChannel,
+    SupportedFilter, TxOutcome, TxPort, TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
@@ -614,40 +614,6 @@ fn an_empty_ring_is_serviced_once_a_round_too() {
             let _ = round.close();
             assert_eq!(model.port.counts().services, before + 1);
         }
-    });
-}
-
-/// The addresses lie in the unit's twelve octets before the EtherType, and
-/// nowhere else; without those octets nothing is written.
-#[test]
-fn a_units_addresses_are_written_before_its_ether_type() {
-    installed_past_the_rules::<StationModel>(|mut model, _rights| {
-        let mut frame = [0; 40];
-        // Data, From DS.
-        frame[..2].copy_from_slice(&[0x08, 0x02]);
-        model
-            .port
-            .land(&frame, RxMeta::unavailable(channel(1).channel()));
-        let mut round = Round::open(&mut model.port, oer_portable_time_values::Instant::EPOCH);
-        let mut handle = round.staged().expect("the ring held a unit");
-        let addresses = |ether_type_at| EthernetAddresses {
-            destination: Eui48::new([1, 2, 3, 4, 5, 6]),
-            source: Eui48::new([7, 8, 9, 10, 11, 12]),
-            ether_type_at,
-        };
-        for outside in [11, 41] {
-            assert!(
-                round
-                    .write_addresses(&mut handle, addresses(outside))
-                    .is_err()
-            );
-        }
-        assert!(round.write_addresses(&mut handle, addresses(30)).is_ok());
-        let mut expected = frame;
-        expected[18..30].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-        assert_eq!(round.unit(&handle).bytes, expected);
-        round.release(handle);
-        let _ = round.close();
     });
 }
 

@@ -25,11 +25,11 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_datapath::engine::{
     BSS_COMMANDS, BssCommand, BssEnd, BssEndWord, BssFacts, BssKeys, BssSays, BssTickets, BssWord,
     Client, ClientCommand, ClientEnd, ClientEndWord, ClientWord, CopyPermit, DataPlace, Done,
-    EmptyKeyRoom, EngineOfAccessPoint, EthernetSpan, FragmentContext, FrameClass, FrameEnd,
-    FrameOf, FrameOrder, FrameTo, GivenFrame, InterfacePolicy, LendPermit, Peer, PeerOf,
-    QueryCommand, QueryEnd, QueryWord, Rates, ReceivePolicy, Rest, Room, SaysHow, Starts, Told,
-    Turn,
+    EmptyKeyRoom, EngineOfAccessPoint, FragmentContext, FrameClass, FrameEnd, FrameOf, FrameOrder,
+    FrameTo, GivenFrame, InterfacePolicy, LendPermit, Peer, PeerOf, QueryCommand, QueryEnd,
+    QueryWord, Rates, ReceivePolicy, Rest, Room, SaysHow, Starts, Told, Turn,
 };
+use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, PeerLink, PpduPlan, RateLesson,
@@ -66,7 +66,7 @@ use oer_protocols_ieee80211_wire::ap::profile::{
     Advertisement, ApChannel, LegacyRates, WmmParameters,
 };
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
-use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, MsduParts, PeerQos};
 use oer_protocols_ieee80211_wire::eapol::{Nonce, ReplayCounter};
 use oer_protocols_ieee80211_wire::extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
@@ -125,8 +125,8 @@ impl Receives<ModelLent, PEERS> for Nobody {
     fn room(&self, _peer: Peer<PEERS>) -> Room {
         Room::new(0, 0)
     }
-    fn lent(&mut self, _: Peer<PEERS>, _: LendPermit, _: ModelLent, _: EthernetSpan) {}
-    fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, _: &[u8]) {}
+    fn lent(&mut self, _: LendPermit, _: LentData<ModelLent, PEERS>) {}
+    fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, _: MsduParts<'_>) {}
 }
 
 impl Sends<ModelRoom, PEERS, MSDU> for Nobody {

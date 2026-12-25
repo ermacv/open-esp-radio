@@ -14,11 +14,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     PortRate, Received, RegulatedChannel, RetryPlan, RxMetadata, Signal, SupportedChannel, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    CopyPermit, EmptyKeyRoom, EndWord, EngineOfStation, EthernetSpan, FragmentContext, FrameClass,
-    FrameEnd, FrameOf, FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer, Rates,
-    ReceivePolicy, Rest, Room, STATION_COMMANDS, StationCommand, StationEnd, StationTickets,
-    StationWord, Told, Turn, Unsent,
+    CopyPermit, EmptyKeyRoom, EndWord, EngineOfStation, FragmentContext, FrameClass, FrameEnd,
+    FrameOf, FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer, Rates, ReceivePolicy, Rest,
+    Room, STATION_COMMANDS, StationCommand, StationEnd, StationTickets, StationWord, Told, Turn,
+    Unsent,
 };
+use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::{AggregateRates, BssData, PpduPlan, RateLesson};
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
@@ -32,7 +33,7 @@ use oer_protocols_ieee80211_testing_model::{
     ModelCaps, ModelLent, ModelPort, ModelRoom, StationModel,
 };
 use oer_protocols_ieee80211_wire::block_ack::frame::{AmsduSupport, BlockAckWindow};
-use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, MsduParts};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
@@ -66,8 +67,8 @@ impl Receives<ModelLent, 1> for Nobody {
     fn room(&self, _peer: Peer<1>) -> Room {
         Room::new(0, 0)
     }
-    fn lent(&mut self, _: Peer<1>, _: LendPermit, _: ModelLent, _: EthernetSpan) {}
-    fn copied(&mut self, _: Peer<1>, _: CopyPermit, _: &[u8]) {}
+    fn lent(&mut self, _: LendPermit, _: LentData<ModelLent, 1>) {}
+    fn copied(&mut self, _: Peer<1>, _: CopyPermit, _: MsduParts<'_>) {}
 }
 
 impl Sends<ModelRoom, 1, MSDU> for Nobody {

@@ -23,14 +23,23 @@
 //! lost until the retirement, which would then never end. A grant that nobody has taken
 //! lies in its lane, where the next run or the stop finds it. A network that stops answers
 //! every grant it holds, unused.
+//!
+//! **Two promises of the network's about its answers.** The engine asks for neither at run time.
+//! - *It answers its oldest grant within a time*, which its composition states beside the number of
+//!   buffers that are lent at once: below the shortest chain that a category sends. A network that is later
+//!   holds that category for every peer until it answers, and loses no frame.
+//! - *It has read every unit that it was lent before a grant before it answers that grant.* So an
+//!   answer that no more waits for a peer speaks of those units' frames too.
 
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee802_wire::ethernet::HEADER_LEN as ETHERNET_HEADER_LEN;
-use oer_protocols_ieee80211_contracts_lower_mac::{Elsewhere, Exchange, FrameRoom, UnitOffset};
+use oer_protocols_ieee80211_contracts_lower_mac::{Exchange, FrameRoom, UnitOffset};
+use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
-use crate::engine::{CopyPermit, EthernetSpan, LendPermit, Peer, Room};
+use crate::engine::{CopyPermit, LendPermit, Peer, Room};
+use crate::lent::LentData;
 use crate::queues::QueueSet;
 
 /// The network's receive half: what it takes of received frames, `L` a received unit
@@ -59,13 +68,17 @@ pub trait Receives<L, const PEERS: usize> {
     /// leaves the ring its reserve.
     fn room(&self, peer: Peer<PEERS>) -> Room;
 
-    /// A received unit of `peer`, lent in place: its one Ethernet frame is `frame`.
-    /// It comes home when the network drops it.
-    fn lent(&mut self, peer: Peer<PEERS>, permit: LendPermit, unit: L, frame: EthernetSpan);
+    /// A received unit, lent in place: one MSDU, or an A-MSDU, whose MSDUs the network reads where
+    /// they lie. It comes home when the network drops it.
+    fn lent(&mut self, permit: LendPermit, data: LentData<L, PEERS>);
 
-    /// A received MSDU's Ethernet frame, of `peer`, to copy into its network's
-    /// storage now: its unit goes back to the ring after the call.
-    fn copied(&mut self, peer: Peer<PEERS>, permit: CopyPermit, frame: &[u8]);
+    /// A received MSDU of `peer`, to copy in this call: what it lies in goes back behind it. So
+    /// goes one that came in fragments, one whose unit the port cannot lend, and one past the
+    /// network's loans.
+    ///
+    /// **It is copied once**: into a block of the network's own storage, which its end here holds
+    /// already. [`Room`]'s copies are the number of those blocks.
+    fn copied(&mut self, peer: Peer<PEERS>, permit: CopyPermit, msdu: MsduParts<'_>);
 }
 
 /// The network's transmit half, `B` a buffer the port lends, for the engine of `PEERS`
@@ -213,30 +226,36 @@ impl<B: FrameRoom, const PEERS: usize, const MSDU: usize> Grant<B, PEERS, MSDU> 
         octets.into_slice()
     }
 
-    /// Send the frame `span` of the received `unit` out of the buffer it came in: the grant has that
-    /// buffer from now on, the frame where [`Self::frame`] begins, and `unit` the grant's own. The
-    /// frame's octets behind its Ethernet header; its addresses are the network's to rewrite.
+    /// Send the MSDU of `data` out of the buffer it came in: the grant has that buffer from now on,
+    /// the EtherType and the payload where they are in [`Self::frame`], whose two addresses are the
+    /// network's to write. The payload's octets, and the unit to let go, which has the grant's own
+    /// buffer: nobody reads the MSDU through it.
+    ///
+    /// Its caller is the relay of the probe `esp32s31-port`, until the engine relays by itself.
     ///
     /// # Errors
     ///
-    /// [`Elsewhere`]: its payload does not lie where the peer's front ends, or is longer than a frame
-    /// here. Nothing changed, and the network copies it.
+    /// The same `data`, and nothing changed: it is an A-MSDU, its payload does not lie where the
+    /// peer's front ends, or is longer than a frame here. The network copies it.
     pub fn forward<H>(
         &mut self,
-        unit: &mut H,
-        span: EthernetSpan,
-    ) -> Result<Length<MSDU>, Elsewhere>
+        mut data: LentData<H, PEERS>,
+    ) -> Result<(Length<MSDU>, H), LentData<H, PEERS>>
     where
+        H: AsRef<[u8]>,
         B: Exchange<H>,
     {
-        let payload = usize::from(span.length)
-            .checked_sub(ETHERNET_HEADER_LEN)
-            .and_then(|octets| Length::new(octets).ok())
-            .ok_or(Elsewhere)?;
-        let begins = UnitOffset::new(usize::from(span.offset).saturating_add(ETHERNET_HEADER_LEN))
-            .map_err(|_| Elsewhere)?;
-        self.buffer.exchange(unit, begins)?;
-        Ok(payload)
+        let (payload, unit) = data.unit_mut();
+        let exchanged = payload.and_then(|payload| {
+            let length = Length::new(usize::from(payload.length())).ok()?;
+            let begins = UnitOffset::clamped(usize::from(payload.begins()));
+            self.buffer.exchange(unit, begins).ok()?;
+            Some(length)
+        });
+        match exchanged {
+            Some(length) => Ok((length, data.into_unit())),
+            None => Err(data),
+        }
     }
 
     /// The frame was written, with `payload` octets behind its Ethernet header, and
@@ -299,7 +318,9 @@ impl<B, const PEERS: usize, const MSDU: usize> Answer<B, PEERS, MSDU> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_protocols_ieee80211_contracts_lower_mac::FrontLength;
+    use crate::lent::{Msdus, Span};
+    use oer_protocols_ieee802_wire::EtherType;
+    use oer_protocols_ieee80211_contracts_lower_mac::{Elsewhere, FrontLength};
 
     struct Buffer([u8; 80]);
 
@@ -331,41 +352,61 @@ mod tests {
     }
 
     /// A unit whose payload lies at the 36th octet of its buffer, which is the buffer's name.
-    struct Unit(u8);
+    #[derive(Debug)]
+    struct Unit([u8; 1]);
+
+    impl AsRef<[u8]> for Unit {
+        fn as_ref(&self) -> &[u8] {
+            &self.0
+        }
+    }
 
     impl Exchange<Unit> for Buffer {
         fn exchange(&mut self, held: &mut Unit, payload: UnitOffset) -> Result<(), Elsewhere> {
             if payload.get() != 36 {
                 return Err(Elsewhere);
             }
-            self.0[0] = core::mem::replace(&mut held.0, self.0[0]);
+            core::mem::swap(&mut held.0[0], &mut self.0[0]);
             Ok(())
         }
     }
 
-    /// The payload is named by where it begins and how long it is, without its Ethernet header; a
-    /// frame that the grant has no room for, or that is none, asks for no exchange.
+    /// The payload is named by where it begins and how long it is; one that the grant has no room
+    /// for, one that lies elsewhere, and an A-MSDU ask for no exchange, and come back.
     #[test]
     fn a_received_frame_is_forwarded_by_its_payload() {
-        let buffer = || Buffer([1; 80]);
-        let mut grant =
-            Grant::<_, 1, 30>::new(crate::engine::ACCESS_POINT, Priorities::EMPTY, buffer());
-        let mut unit = Unit(2);
-        for (offset, length) in [(22, 45), (22, 13), (21, 44), (u16::MAX, 44)] {
-            let span = EthernetSpan { offset, length };
-            assert_eq!(grant.forward(&mut unit, span), Err(Elsewhere), "{span:?}");
-            assert_eq!(
-                (unit.0, grant.buffer.0[0]),
-                (2, 1),
-                "nothing changed: {span:?}"
-            );
-        }
-        let span = EthernetSpan {
-            offset: 22,
-            length: 44,
+        let mut grant = Grant::<_, 1, 30>::new(
+            crate::engine::ACCESS_POINT,
+            Priorities::EMPTY,
+            Buffer([1; 80]),
+        );
+        let one = |at, length| Msdus::One {
+            destination: Eui48::new([4; 6]),
+            source: Eui48::new([2; 6]),
+            ether_type: EtherType::new(0x0800),
+            payload: Span::new(at, length).unwrap(),
         };
-        let payload = grant.forward(&mut unit, span).expect("it lies there");
-        assert_eq!((payload.get(), unit.0, grant.buffer.0[0]), (30, 1, 2));
+        let several = Msdus::Aggregate {
+            subframes: Span::new(36, 30).unwrap(),
+            count: 1,
+            returned: None,
+        };
+        let mut unit = Unit([2]);
+        for msdus in [
+            one(36, 31),
+            one(35, 30),
+            one(usize::from(u16::MAX), 30),
+            several,
+        ] {
+            let data = LentData::new(crate::engine::ACCESS_POINT, msdus, unit);
+            let back = grant.forward(data).expect_err("it is copied");
+            let (same, still) = back.into_parts();
+            assert_eq!((same.0, still, grant.buffer.0[0]), ([2], msdus, 1));
+            unit = same;
+        }
+        let data = LentData::new(crate::engine::ACCESS_POINT, one(36, 30), unit);
+        let (payload, left) = grant.forward(data).expect("it lies there");
+        assert_eq!((payload.get(), left.0, grant.buffer.0[0]), (30, [1], 2));
     }
 
     #[test]

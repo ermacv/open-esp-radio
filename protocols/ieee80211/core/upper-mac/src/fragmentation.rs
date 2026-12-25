@@ -30,7 +30,7 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
-use oer_protocols_ieee80211_wire::data::{LLC_SNAP_HEADER_LEN, rfc1042_ether_type};
+use oer_protocols_ieee80211_wire::data::{LLC_SNAP_HEADER_LEN, MsduParts, rfc1042_ether_type};
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::sequence::{SequenceControl, SequenceNumber};
 
@@ -48,21 +48,12 @@ pub const CONTEXTS: usize = 8;
 /// reflector, CID 3392, 2015-01-14).
 pub const LEAST_CONTEXTS: usize = 3;
 
-/// Octets of an Ethernet frame's two addresses.
-const ADDRESSES: usize = 12;
-/// Where an MSDU's first octet lies in a context: its LLC/SNAP header then
-/// ends with the EtherType right behind the room of the two addresses, so
-/// the whole MSDU becomes an Ethernet frame where it lies.
-const START: u16 = 6;
-/// Where the EtherType ends, and the payload begins.
-const FRONT: usize = START as usize + LLC_SNAP_HEADER_LEN;
-const _: () = if FRONT != ADDRESSES + 2 {
-    panic!("the EtherType of the LLC/SNAP header is the Ethernet frame's")
-};
+/// The LLC/SNAP header of an MSDU: behind it, and its EtherType, the payload begins.
+const FRONT: usize = LLC_SNAP_HEADER_LEN;
 /// The longest Ethernet payload.
 const PAYLOAD: usize = 1500;
-/// Octets of a context: an Ethernet frame of the longest payload.
-const CAPACITY: usize = ADDRESSES + 2 + PAYLOAD;
+/// Octets of a context: an MSDU of the longest payload.
+const CAPACITY: usize = FRONT + PAYLOAD;
 
 /// The sequence of MSDUs a fragment belongs to: a transmitter's to one
 /// receiver, of one TID, or its frames without one. The receiver is one of our
@@ -117,10 +108,10 @@ pub enum FragmentRefused {
     NoContext,
 }
 
-/// A whole MSDU, an Ethernet frame: its context, lent out until its reader
-/// gives it back ([`Fragments::free`]).
+/// A whole MSDU: its context, lent out until its reader gives it back
+/// ([`Fragments::free`]), and its EtherType.
 #[must_use = "a whole MSDU holds its context until it is freed"]
-pub struct WholeMsdu<'m>(&'m mut FragmentContext);
+pub struct WholeMsdu<'m>(&'m mut FragmentContext, EtherType);
 
 impl WholeMsdu<'_> {
     /// The lane it came in.
@@ -128,9 +119,21 @@ impl WholeMsdu<'_> {
         self.0.msdu.lane
     }
 
-    /// The Ethernet frame.
-    pub fn frame(&self) -> &[u8] {
-        self.0.msdu.end.prefix(&self.0.bytes)
+    /// The MSDU.
+    pub fn msdu(&self) -> MsduParts<'_> {
+        let Begun {
+            destination,
+            source,
+            end,
+            ..
+        } = self.0.msdu;
+        MsduParts {
+            destination,
+            source,
+            ether_type: self.1,
+            // It is as long as its front at least ([`FragmentContext::finish`]).
+            payload: end.prefix(&self.0.bytes).get(FRONT..).unwrap_or(&[]),
+        }
     }
 
     /// The number of its context among its owner's, which no other MSDU has
@@ -161,8 +164,8 @@ impl PartialEq for WholeMsdu<'_> {
 pub enum Joined<'m> {
     /// More of it is to come.
     Begun,
-    /// It is whole, an Ethernet frame of this EtherType.
-    Whole(WholeMsdu<'m>, EtherType),
+    /// It is whole.
+    Whole(WholeMsdu<'m>),
 }
 
 /// An MSDU's fragments so far.
@@ -241,27 +244,15 @@ impl FragmentContext {
         Ok(to)
     }
 
-    /// The MSDU has its last fragment: the Ethernet frame it becomes where it
-    /// lies, by its EtherType.
-    fn finish(&mut self) -> Result<EtherType, FragmentRefused> {
+    /// The MSDU has its last fragment: its EtherType, when it is as long as its front.
+    fn finish(&self) -> Result<EtherType, FragmentRefused> {
         let (front, _) = self
             .bytes
-            .split_first_chunk_mut::<FRONT>()
+            .split_first_chunk::<FRONT>()
             .ok_or(FragmentRefused::NoEtherType)?;
-        let [.., l0, l1, l2, l3, l4, l5, l6, l7] = *front;
-        let ether_type = rfc1042_ether_type([l0, l1, l2, l3, l4, l5, l6, l7])
+        rfc1042_ether_type(*front)
             .filter(|_| self.msdu.end.get() >= FRONT)
-            .ok_or(FragmentRefused::NoEtherType)?;
-        let addresses = self
-            .msdu
-            .destination
-            .octets()
-            .into_iter()
-            .chain(self.msdu.source.octets());
-        for (target, octet) in front.iter_mut().zip(addresses) {
-            *target = octet;
-        }
-        Ok(ether_type)
+            .ok_or(FragmentRefused::NoEtherType)
     }
 }
 
@@ -355,14 +346,14 @@ impl<'m> Fragments<'m> {
             Some(Shelf::Away) | None => return Err(FragmentRefused::Orphan),
         };
         match msdu.and_then(|msdu| context.join(msdu, fragment)) {
-            Ok(Some(ether_type)) => Ok(Joined::Whole(WholeMsdu(context), ether_type)),
+            Ok(Some(ether_type)) => Ok(Joined::Whole(WholeMsdu(context, ether_type))),
             Ok(None) => {
                 let shelf = context.shelf;
                 *shelf.slot(&mut self.contexts) = Shelf::Begun(context);
                 Ok(Joined::Begun)
             }
             Err(refused) => {
-                self.free(WholeMsdu(context));
+                self.shelve(context);
                 Err(refused)
             }
         }
@@ -370,7 +361,11 @@ impl<'m> Fragments<'m> {
 
     /// The reader has done with `msdu`: its context is free again, on its own
     /// shelf, which is empty while it is out.
-    pub fn free(&mut self, WholeMsdu(context): WholeMsdu<'m>) {
+    pub fn free(&mut self, WholeMsdu(context, _): WholeMsdu<'m>) {
+        self.shelve(context);
+    }
+
+    fn shelve(&mut self, context: &'m mut FragmentContext) {
         let shelf = context.shelf;
         *shelf.slot(&mut self.contexts) = Shelf::Free(context);
     }
@@ -426,7 +421,7 @@ impl Begun {
             msdu: SequenceNumber::from_sequence_control(fragment.sequence),
             last: 0,
             number: fragment.number,
-            end: Length::constant::<{ START as usize }>(),
+            end: Length::ZERO,
             since: now,
         }
     }

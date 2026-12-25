@@ -112,5 +112,11 @@ impl<H: Home, const BYTES: usize> Loan<H, BYTES> {
     }
 }
 
+impl<H: Home, const BYTES: usize> AsRef<[u8]> for Loan<H, BYTES> {
+    fn as_ref(&self) -> &[u8] {
+        self.bytes()
+    }
+}
+
 #[cfg(all(test, not(feature = "loom")))]
 mod tests;

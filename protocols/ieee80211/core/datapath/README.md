@@ -133,12 +133,14 @@ controller, read by reference inside the round (`Told::frame`); a data
 frame of a linked peer to the network; anything else back to the ring at
 the round's close. The ring is read in every round: a management frame,
 EAPOL and a BlockAckReq pass at once, whatever waits for the network. A
-data unit for the network is decapsulated in its place once (its Ethernet
-addresses written before the EtherType of its LLC/SNAP header,
-`Round::write_addresses`), then lent to the network while it has room to
-borrow (`Receives::room`, `Receives::lent`), else copied into the network's
-storage while it has room for a copy (`Receives::copied`; an A-MSDU's
-MSDUs are copied, at most `AMSDU_MSDUS`), else it waits, taken, behind
+data unit for the network is read whole once, and nothing is written into it.
+It is lent to the network while that has room to borrow (`Receives::room`,
+`Receives::lent`): **an A-MSDU is one loan too**, whose MSDUs the network reads
+where they lie, in any of its turns (`lent::LentData`, `NextMsdu`), and which
+holds one staging place until the last of them is read and it is dropped. Else
+each of its MSDUs is copied while the network has room for them all
+(`Receives::copied`), once, into a block of the network's own that its end here
+already holds. Else the unit waits, taken, behind
 what already waits, in the order of the moment each began to wait. A
 unit keeps a place (lent or waiting) only while a place stays free beside
 all that are taken, the one the control plane passes through: in the last
@@ -404,9 +406,7 @@ holds no place of the port. What waits for the network has a slot of its own, a
 unit its place's and an MSDU its context's, so none is refused for want of one. The tables have a
 row for each of the port's places and no more: the engine's `STAGING` is the port's, or it does not
 build.
-An MSDU found where the port does not write or read its unit is lost under its
-own name (`RxRefusal::OutsideTheUnit`): the offsets are the engine's, the bounds
-the port's. A fragment is refused (`RxRefusal::Fragment`) when
+A fragment is refused (`RxRefusal::Fragment`) when
 it is a group's or an A-MSDU's, when an agreement orders its TID, since its
 packet number would bar the frames the reorder holds, and when its MSDU is
 EAPOL, which the controller reads from the ring.
@@ -585,8 +585,9 @@ once.
   first grant for it or by its link's end. "No more" clears none: a work raised just
   after it was said would be lost.
 - **A received frame may go on out of its buffer** (`Grant::forward`): the grant takes the lent
-  unit's buffer and the unit has the grant's, where the port's room can (`Exchange`) and the payload
-  lies behind fronts of one length. Where it does not, nothing changes and the network copies.
+  unit by value and its buffer, and gives the unit back with the grant's own, where the port's room
+  can (`Exchange`) and the payload lies behind fronts of one length. Where it does not, or the unit is
+  an A-MSDU, it comes back as it was and the network copies.
 - **A grant names a set of priorities**: those asked for that go to one queue now.
   Admission control lowers one to another, and a peer without QoS has one queue for all.
   The mapping is read at each grant.
@@ -607,6 +608,12 @@ once.
   key and rewritten with the others; one of a held link is laid and waits; a named TID's
   number is told once nothing of it is being written. Answers are taken in every state of
   the data, stopped too.
+- **It answers its oldest grant within a time**, which its composition states beside `LENT`: below
+  the shortest chain that a category sends. The engine counts on it and does not measure it: a
+  later network holds the category of that grant for every peer, of both interfaces, until it
+  answers, and no frame is lost by it.
+- **It has read every unit that it was lent before a grant before it answers that grant.** So its
+  word that no more waits for a client speaks of what those units had for that client too.
 - **Each grant is answered in the call that takes it from its lane**, and a network that
   stops answers each it holds, unused: a buffer that a dropped future held would be out
   for good.

@@ -107,12 +107,6 @@ impl<const L: usize> Joined<L> {
         let frame = self.place.get(HEADER..).unwrap_or(&[]);
         frame.get(..self.octets.get()).unwrap_or(frame)
     }
-
-    fn bytes_mut(&mut self) -> &mut [u8] {
-        let frame = self.place.get_mut(HEADER..).unwrap_or(&mut []);
-        let end = self.octets.get().min(frame.len());
-        frame.get_mut(..end).unwrap_or(&mut [])
-    }
 }
 
 /// What a staging place holds.
@@ -351,14 +345,6 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
         match &Self::own(place).entry(&self.stages).holds {
             Holds::Joined(joined) => joined.bytes(),
             Holds::Nothing | Holds::Buffer(_) | Holds::Taken | Holds::Lent => &[],
-        }
-    }
-
-    /// [`Self::joined`], to write.
-    pub fn joined_mut(&mut self, place: Index<PLACES>) -> &mut [u8] {
-        match &mut Self::own(place).slot(&mut self.stages).holds {
-            Holds::Joined(joined) => joined.bytes_mut(),
-            Holds::Nothing | Holds::Buffer(_) | Holds::Taken | Holds::Lent => &mut [],
         }
     }
 

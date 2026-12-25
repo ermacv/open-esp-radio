@@ -190,12 +190,10 @@ pub(super) fn beacon(sequence: u16) -> Vec<u8> {
     frame
 }
 
-/// The Ethernet frame a lent unit at `place` holds.
-fn lent_frame(around: &Around<'_, StationModel>, index: usize) -> Vec<u8> {
-    let (unit, span) = &around.net.lent[index];
-    let bytes = around.port.place_bytes(unit.place()).unwrap();
-    let start = usize::from(span.offset);
-    bytes[start..start + usize::from(span.length)].to_vec()
+/// The Ethernet frames of the MSDUs of a unit that is lent.
+fn lent_frames<L: Queues>(around: &Around<'_, L>, index: usize) -> Vec<Vec<u8>> {
+    let (unit, msdus) = &around.net.lent[index];
+    msdus.each(unit.as_ref()).map(whole).collect()
 }
 
 pub(super) fn refusals<const LENT: usize>(engine: &mut StationEngine<'_, '_, LENT>) -> RxRefusals {
@@ -213,7 +211,7 @@ fn received_data_is_lent_to_the_network_as_an_ethernet_frame_and_the_controller_
         around.port.land(&data(1, IPV4, 9), meta());
         assert_eq!(engine.received(&mut around.turn()), Rest::Event);
         assert_eq!(around.net.lent.len(), 1);
-        assert_eq!(lent_frame(&around, 0), ethernet(IPV4, 9));
+        assert_eq!(lent_frames(&around, 0), [ethernet(IPV4, 9)]);
         assert!(around.told.frames.is_empty());
         assert_eq!(
             around.port.places_held(),
@@ -479,10 +477,13 @@ where
 
 /// The tag of the unit the network holds last: its frame's last octet.
 fn lent_tag<L: Queues>(around: &Around<'_, L>) -> u8 {
-    let (unit, span) = around.net.lent.last().expect("a unit is lent");
-    let bytes = around.port.place_bytes(unit.place()).unwrap();
-    let end = usize::from(span.offset) + usize::from(span.length);
-    bytes[end - 1]
+    let last = around
+        .net
+        .lent
+        .len()
+        .checked_sub(1)
+        .expect("a unit is lent");
+    *lent_frames(around, last)[0].last().unwrap()
 }
 
 /// The deleted actor's `msdu_refusals_of_one_frame_aggregate_by_reason_whatever_their_order`:
@@ -593,7 +594,7 @@ fn verified_protected_data_is_delivered_after_its_ccmp_header() {
         let _ = install_key(&mut *engine, &mut around, 1);
         around.port.land(&protected(1, 5), verified());
         let _ = engine.received(&mut around.turn());
-        assert_eq!(lent_frame(&around, 0), ethernet(IPV4, 5));
+        assert_eq!(lent_frames(&around, 0), [ethernet(IPV4, 5)]);
     });
 }
 
@@ -614,28 +615,39 @@ fn a_protected_link_takes_unprotected_eapol_alone() {
         assert_eq!(refusals(&mut *engine).unverified, 1);
         assert_eq!(around.told.frames, [(Some(0), data(2, eapol, 2))]);
         assert_eq!(around.net.lent.len(), 1);
-        assert_eq!(lent_frame(&around, 0), ethernet(IPV4, 3));
+        assert_eq!(lent_frames(&around, 0), [ethernet(IPV4, 3)]);
     });
 }
 
-/// An A-MSDU's MSDUs are each written in place and copied, in order.
+/// An A-MSDU is one loan, whose MSDUs lie in it in order, and holds one place until it comes home.
+/// Where the network lends nothing each is copied, when it takes them all.
 #[test]
-fn an_a_msdus_msdus_are_copied_each_in_order() {
-    running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
-        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
-        around.port.land(&amsdu(&[1, 2, 3]), meta());
-        let _ = engine.received(&mut around.turn());
-        assert_eq!(
-            around.net.received,
-            [
-                Got::Copied(ethernet(IPV4, 1)),
-                Got::Copied(ethernet(IPV4, 2)),
-                Got::Copied(ethernet(IPV4, 3)),
-            ]
-        );
-        assert_eq!(around.port.places_held(), 0, "copied: back at once");
-    });
+fn an_a_msdu_is_one_loan_or_a_copy_of_each_in_order() {
+    for (loans, copies) in [(1, 0), (0, 3), (0, 2)] {
+        running::<StationModel, _>(|run| {
+            let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+            let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+            (around.net.lend_limit, around.net.copy_room) = (loans, copies);
+            around.port.land(&amsdu(&[1, 2, 3]), meta());
+            let _ = engine.received(&mut around.turn());
+            let each = [1, 2, 3].map(|tag| ethernet(IPV4, tag));
+            match (loans, copies) {
+                (1, _) => {
+                    assert_eq!(around.net.received, [Got::Lent(Index::constant::<0>())]);
+                    assert_eq!(lent_frames(&around, 0), each);
+                    assert_eq!(around.port.places_held(), 1, "one place, whatever it has");
+                }
+                (_, 3) => {
+                    assert_eq!(around.net.received, each.map(Got::Copied));
+                    assert_eq!(around.port.places_held(), 0, "copied: back at once");
+                }
+                _ => {
+                    assert!(around.net.received.is_empty(), "all or none");
+                    assert_eq!(around.port.places_held(), 1, "it waits");
+                }
+            }
+        });
+    }
 }
 
 /// A station is given an MSDU of an A-MSDU for itself or for a group, of one device, and of a
@@ -661,18 +673,21 @@ fn a_station_takes_no_msdu_that_its_frame_may_not_carry() {
         (ALL, (ALL, SOME, 2), &[]),
         (ALL, ours, &[1, 3]),
     ];
-    for (receiver, second, expected) in cases {
+    let each = |loans| cases.map(|case| (loans, case));
+    let (copied, lent) = (each(0), each(1));
+    for (loans, (receiver, second, expected)) in copied.into_iter().chain(lent) {
         running::<StationModel, _>(|run| {
             let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
             let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+            around.net.lend_limit = loans;
             let msdus = [(receiver, SOURCE, 1), second, (receiver, SOURCE, 3)];
             let addresses = [receiver, ACCESS_POINT_ADDRESS, ACCESS_POINT_ADDRESS];
             around.port.land(&amsdu_of(addresses, 1, &msdus), meta());
             let _ = engine.received(&mut around.turn());
-            assert_eq!(tags(&around), expected, "{receiver:?} {second:?}");
+            assert_eq!(given(&around), expected, "{loans} {receiver:?} {second:?}");
             let refused = u16::from(expected.is_empty());
             assert_eq!(engine.rx_refusals().amsdu_addresses, refused);
-            assert_eq!(around.port.places_held(), 0);
+            assert_eq!(around.port.places_held(), around.net.lent.len());
         });
     }
     // Nothing but its own.
@@ -699,7 +714,7 @@ fn an_access_point_takes_no_msdu_in_anothers_name() {
             let msdus = [(CLIENT_B, CLIENT_A, 1), ([0xff; 6], source, 2)];
             around.port.land(&amsdu_of(addresses, 1, &msdus), meta());
             let _ = engine.received(&mut around.turn());
-            assert_eq!(tags(&around), expected);
+            assert_eq!(given(&around), expected);
             let refused = u16::from(expected.is_empty());
             assert_eq!(engine.rx_refusals().amsdu_addresses, refused);
         });
@@ -826,6 +841,18 @@ pub(super) fn bar(starting: u16) -> Vec<u8> {
         SequenceNumber::new(starting).unwrap(),
     )
     .to_vec()
+}
+
+/// The tags of all the MSDUs that the network got, by copies or by loans alone.
+fn given<L: Queues>(around: &Around<'_, L>) -> Vec<u8> {
+    let lent = (0..around.net.lent.len()).flat_map(|index| lent_frames(around, index));
+    let copied = around.net.received.iter().filter_map(|got| match got {
+        Got::Copied(frame) => Some(frame.clone()),
+        Got::Lent(_) => None,
+    });
+    lent.chain(copied)
+        .map(|frame| *frame.last().unwrap())
+        .collect()
 }
 
 /// The tags of the data the network got, in order.
@@ -1328,20 +1355,20 @@ fn architect_eapol_of_the_agreements_tid_leaves_no_hole() {
     });
 }
 
-/// A unit that waits is not overtaken by a later one the network can borrow.
+/// An A-MSDU that waits is not overtaken by a later unit that the network has room for.
 #[test]
 fn architect_a_later_unit_does_not_overtake_one_that_waits() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
-        around.net.lend_limit = 1;
-        around.net.copy_room = 0;
+        around.net.lend_limit = 0;
+        around.net.copy_room = 1;
         around.port.land(&amsdu(&[1, 2]), meta());
         around.port.land(&data(2, IPV4, 3), meta());
         let _ = engine.received(&mut around.turn());
         assert!(
             around.net.received.is_empty(),
-            "the A-MSDU waits (no room to copy), and 3 went ahead of it: {:?}",
+            "the A-MSDU waits (room for one copy), and 3 went ahead of it: {:?}",
             around.net.received
         );
     });
@@ -1355,8 +1382,8 @@ fn architect_a_released_unit_does_not_overtake_one_that_waits() {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 0);
-        around.net.lend_limit = 1;
-        around.net.copy_room = 0;
+        around.net.lend_limit = 0;
+        around.net.copy_room = 1;
         // An A-MSDU of TID 0, number 0 (the helper's), then number 1.
         around.port.land(&amsdu(&[1, 2]), meta());
         around.port.land(&qos_data(1, 3), meta());

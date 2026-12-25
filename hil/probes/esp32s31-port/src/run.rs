@@ -776,10 +776,8 @@ fn others(refusals: &RxRefusals) -> u16 {
         aggregated_eapol,
         fragment,
         undecapsulable,
-        amsdu_too_long,
         amsdu_addresses,
         reorder,
-        outside_the_unit,
     } = *refusals;
     [
         link_held,
@@ -796,10 +794,8 @@ fn others(refusals: &RxRefusals) -> u16 {
         aggregated_eapol,
         fragment,
         undecapsulable,
-        amsdu_too_long,
         amsdu_addresses,
         reorder,
-        outside_the_unit,
     ]
     .into_iter()
     .fold(0, u16::saturating_add)

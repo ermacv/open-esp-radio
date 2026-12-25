@@ -12,8 +12,7 @@ use oer_portable_memory_placement::OfOneTest;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    EthernetAddresses, Lendable, OutsideTheUnit, PortBase, ReceivePort, RingUnits, Round,
-    UnitHandle, data::Sealed,
+    Lendable, PortBase, ReceivePort, RingUnits, Round, UnitHandle, data::Sealed,
 };
 use oer_protocols_ieee80211_testing_model::{ModelCaps, StationModel};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::UnitBytes;
@@ -138,14 +137,8 @@ impl<H: Home> ReceivePort<'_> for Bench<H> {
     fn round_held<'s>(&'s self, _: &Sealed, held: &'s Held<H>) -> &'s [u8] {
         self.arena.held_bytes(held)
     }
-    fn round_held_mut<'s>(&'s mut self, _: &Sealed, held: &'s mut Held<H>) -> &'s mut [u8] {
-        self.arena.held_bytes_mut(held)
-    }
     fn round_joined(&self, _: &Sealed, place: Index<PLACES>) -> &[u8] {
         self.staging.joined(place)
-    }
-    fn round_joined_mut(&mut self, _: &Sealed, place: Index<PLACES>) -> &mut [u8] {
-        self.staging.joined_mut(place)
     }
     fn round_lend(&mut self, _: &Sealed, place: Index<PLACES>, held: Held<H>) -> Self::Lent {
         self.staging.lend(&self.arena, place, held)
@@ -362,7 +355,7 @@ fn what_the_port_cannot_give_goes_back_at_once_and_is_counted_by_its_reason() {
 home!(Long, LongHome, LongSeries, "staged_test_long");
 
 #[test]
-fn a_joined_unit_is_read_and_rewritten_in_its_place_and_is_no_loan() {
+fn a_joined_unit_is_read_in_its_place_and_is_no_loan() {
     let (mut bench, _ring) = Bench::<LongHome>::new();
     let place: Place<'static, LONG> = Box::leak(Box::new([0; LONG]));
     // Opened by the MAC, 102 octets of it left, and the key changed since.
@@ -370,7 +363,7 @@ fn a_joined_unit_is_read_and_rewritten_in_its_place_and_is_no_loan() {
     bench.rules.earlier.set(true);
     bench.joined(place, &frame, header(102, 8, 0));
     let mut round = bench.open();
-    let mut unit = round.staged().unwrap();
+    let unit = round.staged().unwrap();
     assert!(matches!(unit, UnitHandle::Joined(_)));
     let read = round.unit(&unit);
     assert_eq!(read.bytes, frame);
@@ -378,22 +371,6 @@ fn a_joined_unit_is_read_and_rewritten_in_its_place_and_is_no_loan() {
         read.meta.crypto,
         RxEvidence::HardwareObserved(RxCryptoStatus::VerifiedUnderAnEarlierKey)
     );
-    let to = |ether_type_at| EthernetAddresses {
-        destination: Eui48::new(OURS),
-        source: Eui48::new(PEER),
-        ether_type_at,
-    };
-    for outside in [11, 103] {
-        assert_eq!(
-            round.write_addresses(&mut unit, to(outside)),
-            Err(OutsideTheUnit)
-        );
-        assert_eq!(round.unit(&unit).bytes, frame);
-    }
-    assert_eq!(round.write_addresses(&mut unit, to(38)), Ok(()));
-    assert_eq!(round.unit(&unit).bytes[26..32], OURS);
-    assert_eq!(round.unit(&unit).bytes[32..38], PEER);
-    assert_eq!(round.unit(&unit).bytes[38..], frame[38..]);
     round.release(unit);
     assert_eq!(round.close(), Rest::Signal);
     assert_eq!(bench.up, [Up::Nothing, Up::Something]);

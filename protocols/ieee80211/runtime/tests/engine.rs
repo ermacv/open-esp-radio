@@ -23,11 +23,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RetryStage, RxMeta, RxMetadata, Signal, Station, StationReceive, Stopped, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, CopyPermit, DataPlace, EmptyKeyRoom, EngineOfStation, EthernetSpan, FragmentContext,
-    FrameOf, InterfacePolicy, LendPermit, NewLink, Part, Peer, PeerPlace, Rates, ReceivePolicy,
-    ReceiveRule, Rest, Room, RoomOf, StationLink, Told, Turn,
+    Carrying, CopyPermit, DataPlace, EmptyKeyRoom, EngineOfStation, FragmentContext, FrameOf,
+    InterfacePolicy, LendPermit, NewLink, Part, Peer, PeerPlace, Rates, ReceivePolicy, ReceiveRule,
+    Rest, Room, RoomOf, StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::{DataEvent, DataLoss};
+use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, PeerLink, PpduPlan, RateLesson,
@@ -45,7 +46,7 @@ use oer_protocols_ieee80211_testing_model::{
     ModelCaps, ModelLent, ModelPort, ModelRoom, StationModel,
 };
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
-use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, MsduParts, PeerQos};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
@@ -143,10 +144,10 @@ impl Receives<ModelLent, 1> for Net {
         self.asked_in_vain.set(true);
         Room::new(0, self.copy_room)
     }
-    fn lent(&mut self, _: Peer<1>, _: LendPermit, _unit: ModelLent, _: EthernetSpan) {
+    fn lent(&mut self, _: LendPermit, _unit: LentData<ModelLent, 1>) {
         unreachable!("the network takes copies");
     }
-    fn copied(&mut self, _: Peer<1>, _: CopyPermit, _frame: &[u8]) {
+    fn copied(&mut self, _: Peer<1>, _: CopyPermit, _frame: MsduParts<'_>) {
         self.asked_in_vain.set(false);
         self.copy_room -= 1;
         self.received += 1;
