@@ -10,6 +10,7 @@ use std::{
 
 use oer_os_files::{FileSystem, Host, Kind, Memory};
 use oer_tools_lint::image_code;
+use oer_tools_test_layers::is_a_request;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 /// Whether the crate root `source` takes an unstable feature, always or under
@@ -269,9 +270,14 @@ fn parts_that_differ(
 
 #[test]
 fn the_modules_miri_runs_are_those_that_hold_unsafe() {
-    let silenced: Vec<_> = SILENCED
+    let silenced = silences(&|path| {
+        PARTLY_UNDER_MIRI
+            .iter()
+            .any(|(entry, ..)| path.starts_with(entry))
+    });
+    let silenced: Vec<_> = silenced
         .iter()
-        .map(|(file, lint, ..)| (*file, *lint))
+        .map(|(file, lint)| (file.as_str(), lint.as_str()))
         .collect();
     for (entry, modules, why) in PARTLY_UNDER_MIRI {
         assert!(BELOW_THE_BOUNDARY.contains(entry), "{entry}");
@@ -1758,12 +1764,12 @@ const ROLES_BESIDE_THE_PATH: &[(&str, Role, &str)] = &[
     (
         "soc/espressif/esp32s31/drivers/aes",
         Role::HardwareDriver,
-        "tasks/715: the driver over its block, as the other drivers",
+        "734/P8",
     ),
     (
         "soc/espressif/family/radio/ieee80211/policy",
         Role::CoreSidePolicy,
-        "tasks/725, 5: the selection of a rate takes what it needs of it",
+        "758/15",
     ),
 ];
 
@@ -2142,10 +2148,10 @@ fn every_package_has_the_role_its_path_says() {
         .filter(|path| role(path).is_none())
         .collect::<Vec<_>>();
     assert!(without.is_empty(), "paths without a role: {without:?}");
-    for (path, role, step) in ROLES_BESIDE_THE_PATH {
+    for (path, role, request) in ROLES_BESIDE_THE_PATH {
         assert!(paths.contains(*path), "a role of no package: {path}");
         assert_ne!(role_of_path(path), Some(*role), "its path says it: {path}");
-        assert!(step.starts_with("tasks/"), "no step: {path}");
+        assert!(is_a_request(request), "{path}: {request}");
     }
 }
 
@@ -6479,18 +6485,9 @@ const HAL_SEQUENCES: &[(&str, usize)] = &[
 /// The change that moves the driver code out of each HAL module, by path
 /// prefix below `soc/espressif/esp32s31/hal/src/`.
 const HAL_SEQUENCE_REMOVAL: &[(&str, &str)] = &[
-    (
-        "system/boot",
-        "tasks/715: the boot's blocks as units, with the cold start's sequence",
-    ),
-    (
-        "radio/ieee80211",
-        "tasks/734: the Wi-Fi MAC as a unit, its bring-up out of the HAL",
-    ),
-    (
-        "phy",
-        "step 23: the PHY's analog bus and delays with its blocks",
-    ),
+    ("system/boot", "715/9"),
+    ("radio/ieee80211", "734/29"),
+    ("phy", "762/5"),
 ];
 
 /// HAL files whose markers a review found to be atoms, not waits or
@@ -7072,15 +7069,15 @@ const TX_INSTALLATION_ATOMS: &str =
 /// it. The list only shrinks; under [`HAL_DECISION_FILE_ROOTS`] every
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
-    ("radio/ieee80211/dma/descriptor.rs", 235, BY_MAC_UNIT),
-    ("radio/ieee80211/dma/receive.rs", 748, BY_MAC_UNIT),
+    ("radio/ieee80211/dma/descriptor.rs", 235, "734/28"),
+    ("radio/ieee80211/dma/receive.rs", 748, "734/27"),
     (
         "radio/ieee80211/dma/transmit.rs",
         323,
         TX_INSTALLATION_ATOMS,
     ),
-    ("radio/phy/i2c.rs", 206, BY_PHY_BLOCKS),
-    ("radio/phy/i2c/commands.rs", 521, BY_PHY_BLOCKS),
+    ("radio/phy/i2c.rs", 206, "762/5"),
+    ("radio/phy/i2c/commands.rs", 521, "762/5"),
 ];
 
 /// Directories below the HAL's sources whose every production file is an
@@ -7800,8 +7797,6 @@ type Finder = dyn Fn(&[TokenTree], usize) -> Option<String>;
 type AttributeFinder = dyn Fn(&TokenStream) -> Option<String>;
 /// A package selector.
 type Select = dyn Fn(&str) -> bool;
-/// One scan: its list's name, its packages, its finders.
-type Scan<'s> = (&'s str, &'s Select, &'s Finder, &'s AttributeFinder);
 
 /// Every hit of `find` and `attribute` in the production code of the
 /// packages `select` takes, each with its file below the root.
@@ -8280,20 +8275,6 @@ fn by_file(hits: &[(String, String)]) -> BTreeMap<String, usize> {
     counts
 }
 
-/// What removes a list's entry: the step it leaves at, by its row of the
-/// debts (`design/debts-and-their-steps-2026-12-20.md`), or why it stays.
-const BY_HART1: &str = "tasks/733, request 3: hart 1";
-const BY_RADIO_PROBES: &str = "tasks/733, request 4: the radio's probes";
-const BY_COMPARATOR: &str = "tasks/733, request 5: a comparator an executor";
-const BY_MAC_UNIT: &str = "tasks/734: the Wi-Fi MAC as a unit";
-const BY_SMALL_BLOCKS: &str = "tasks/734: the small peripherals";
-const BY_BLOCKS: &str = "tasks/715: each block as a unit";
-const BY_PORT: &str = "step 14: the port over the MAC's unit";
-const BY_CONTROLLER: &str = "step 16: the radio's controller and the roles";
-const BY_PUMP: &str = "step 17: the pump, the entry and the images with a radio and a network";
-const BY_EXCEPTION_PATH: &str = "step 18: the CPU exception path as one module";
-const BY_UNOWNED_ROWS: &str = "step 21: the rows no step rewrites";
-const BY_PHY_BLOCKS: &str = "step 23: the PHY's blocks, the modem's clocks, coexistence";
 /// An owner its destructor gives away through `&mut self`, the one use of an
 /// `Option` as a slot that the rule leaves.
 const BY_DROP: &str =
@@ -8305,162 +8286,39 @@ const RECORD: &str = "correct: a record of what was seen, absent until it is; as
 /// The host tests' own scaffold behind `test-support`: no image has it.
 const BY_TESTS: &str = "correct: a host test's value for its thread's life, behind `test-support`";
 
-/// The step that writes a file's code last, by its place: the first
-/// match is the printed lists' first assignment, which a pull request
-/// that removes an entry corrects.
-const STEP_BY_PLACE: &[(&str, &str)] = &[
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211",
-        BY_MAC_UNIT,
-    ),
-    ("soc/espressif/esp32s31/hal/src/radio", BY_PHY_BLOCKS),
-    (
-        "soc/espressif/esp32s31/hal/src/peripherals",
-        BY_SMALL_BLOCKS,
-    ),
-    ("soc/espressif/esp32s31/hal/src/power", BY_SMALL_BLOCKS),
-    ("soc/espressif/esp32s31/hal/src/system/boot", BY_BLOCKS),
-    ("soc/espressif/esp32s31/hal/src/system/cores", BY_HART1),
-    ("soc/espressif/esp32s31/hal/src/system", BY_SMALL_BLOCKS),
-    ("soc/espressif/esp32s31/hal", BY_MAC_UNIT),
-    ("soc/espressif/esp32s31/drivers/radio/phy", BY_PHY_BLOCKS),
-    ("soc/espressif/esp32s31/drivers/radio", BY_PORT),
-    ("soc/espressif/esp32s31/drivers", BY_BLOCKS),
-    ("soc/espressif/esp32s31/ip/", BY_BLOCKS),
-    ("soc/espressif/esp32s31/knowledge", BY_BLOCKS),
-    ("soc/espressif/esp32s31/composition/src/sampler", BY_PUMP),
-    ("soc/espressif/esp32s31/composition", BY_EXCEPTION_PATH),
-    ("soc/espressif/esp32s31/interrupt-table", BY_HART1),
-    ("soc/espressif/esp32s31/bootstrap", BY_UNOWNED_ROWS),
-    ("soc/espressif/esp32s31/platform/layout", BY_UNOWNED_ROWS),
-    ("soc/espressif/family/radio/ieee80211/policy", BY_CONTROLLER),
-    ("soc/espressif/family/radio/ieee80211", BY_PORT),
-    ("soc/espressif/family/radio", BY_PHY_BLOCKS),
-    ("soc/espressif/family/boot", BY_BLOCKS),
-    ("soc/espressif/family/drivers/pmu", BY_BLOCKS),
-    (
-        "soc/espressif/family/drivers/usb-serial-jtag",
-        BY_SMALL_BLOCKS,
-    ),
-    ("soc/espressif/family/drivers", BY_BLOCKS),
-    ("soc/espressif/family/interrupt-table", BY_COMPARATOR),
-    (
-        "soc/espressif/family/platform/executor/src/lib.rs",
-        BY_COMPARATOR,
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/time_driver",
-        BY_COMPARATOR,
-    ),
-    ("soc/espressif/family/platform/executor", BY_COMPARATOR),
-    (
-        "soc/espressif/family/platform/runtime/src/secondary",
-        BY_HART1,
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/interrupts",
-        BY_EXCEPTION_PATH,
-    ),
-    ("soc/espressif/family/platform/runtime", BY_EXCEPTION_PATH),
-    ("soc/espressif/family/platform/bootstrap", BY_UNOWNED_ROWS),
-    ("soc/espressif/family/contracts/layout", BY_UNOWNED_ROWS),
-    ("oer/", BY_UNOWNED_ROWS),
-    ("protocols/network/", BY_PUMP),
-    ("protocols/radio/contracts/installation", BY_PORT),
-    ("protocols/radio/contracts/coex", BY_PHY_BLOCKS),
-    ("protocols/radio/regulatory", BY_UNOWNED_ROWS),
-    ("protocols/ieee80211/runtime", BY_PORT),
-    ("protocols/ieee80211/testing", BY_PORT),
-    ("protocols/ieee80211/", BY_CONTROLLER),
-    ("protocols/hil/", BY_UNOWNED_ROWS),
-    ("hil/probes/esp32s31-case-c-sender", BY_RADIO_PROBES),
-    ("hil/probes/esp32s31-rx-ring", BY_RADIO_PROBES),
-    ("hil/probes/", BY_HART1),
-    ("portable/", BY_UNOWNED_ROWS),
-];
-
-/// The step that removes a list's entry in `file`.
-fn remover(file: &str) -> &'static str {
-    STEP_BY_PLACE
-        .iter()
-        .find(|(place, _)| file.starts_with(place))
-        .map_or(NO_STEP, |(_, step)| step)
-}
-
-/// What the printed lists write for `file`'s remover.
-fn remover_name(file: &str) -> &'static str {
-    [
-        ("BY_TESTS", BY_TESTS),
-        ("BY_HART1", BY_HART1),
-        ("BY_RADIO_PROBES", BY_RADIO_PROBES),
-        ("BY_COMPARATOR", BY_COMPARATOR),
-        ("BY_MAC_UNIT", BY_MAC_UNIT),
-        ("BY_SMALL_BLOCKS", BY_SMALL_BLOCKS),
-        ("BY_BLOCKS", BY_BLOCKS),
-        ("BY_PORT", BY_PORT),
-        ("BY_CONTROLLER", BY_CONTROLLER),
-        ("BY_PUMP", BY_PUMP),
-        ("BY_EXCEPTION_PATH", BY_EXCEPTION_PATH),
-        ("BY_UNOWNED_ROWS", BY_UNOWNED_ROWS),
-        ("BY_PHY_BLOCKS", BY_PHY_BLOCKS),
-    ]
-    .iter()
-    .find(|(_, text)| *text == remover(file))
-    .map_or("NO_STEP", |(name, _)| name)
-}
-
-/// A place no step of the plan names: the plan is changed first.
-const NO_STEP: &str = "no step: name it in the plan";
-
 /// S1: what is handed out once and asked for at run time, in the chip's code and
 /// the probes' (`try_take`, `try_init`, `try_uninit`, a `take()` answered by a
 /// refusal, a cell filled once), by file with their count. The list only
 /// shrinks.
 const CLAIMS: &[(&str, usize, &str)] = &[
-    (
-        "hil/probes/esp32s31-case-c-sender/src/image.rs",
-        1,
-        BY_RADIO_PROBES,
-    ),
+    ("hil/probes/esp32s31-case-c-sender/src/image.rs", 1, "757/1"),
     (
         "hil/probes/esp32s31-case-c-sender/src/image/queues.rs",
         3,
-        BY_RADIO_PROBES,
+        "757/1",
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image/stream.rs",
         1,
-        BY_RADIO_PROBES,
+        "757/1",
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs",
         4,
-        BY_RADIO_PROBES,
+        "757/1",
     ),
-    (
-        "hil/probes/esp32s31-ecc-facts/src/clocks.rs",
-        1,
-        BY_SMALL_BLOCKS,
-    ),
-    (
-        "hil/probes/esp32s31-rx-ring/src/image.rs",
-        1,
-        BY_RADIO_PROBES,
-    ),
-    (
-        "hil/probes/esp32s31-rx-ring/src/receive.rs",
-        6,
-        BY_RADIO_PROBES,
-    ),
+    ("hil/probes/esp32s31-ecc-facts/src/clocks.rs", 1, "734/P8"),
+    ("hil/probes/esp32s31-rx-ring/src/image.rs", 1, "757/1"),
+    ("hil/probes/esp32s31-rx-ring/src/receive.rs", 6, "757/1"),
     (
         "soc/espressif/esp32s31/composition/src/sampler.rs",
         2,
-        BY_PUMP,
+        "742/E",
     ),
     (
         "soc/espressif/family/platform/runtime/src/secondary.rs",
         1,
-        BY_HART1,
+        "764/4",
     ),
 ];
 /// S3: error types that name the caller's state (an enum named `…Error`,
@@ -8469,38 +8327,26 @@ const CLAIMS: &[(&str, usize, &str)] = &[
 /// `Open` or `Active`), by file with their count of such variants. The list
 /// only shrinks.
 const ERROR_STATES: &[(&str, usize, &str)] = &[
-    (
-        "soc/espressif/esp32s31/hal/src/system/cores.rs",
-        2,
-        BY_HART1,
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs",
-        1,
-        BY_CONTROLLER,
-    ),
+    ("soc/espressif/esp32s31/hal/src/system/cores.rs", 2, "764/4"),
+    ("protocols/ieee80211/core/arbiter/src/lib.rs", 1, "758/17"),
     (
         "protocols/ieee80211/core/roles/sta/src/machine/commands.rs",
         1,
-        BY_CONTROLLER,
+        "758/17",
     ),
-    ("protocols/network/runtime/src/local.rs", 1, BY_PUMP),
-    ("protocols/network/runtime/src/socket.rs", 1, BY_PUMP),
+    ("protocols/network/runtime/src/local.rs", 1, "759/1"),
+    ("protocols/network/runtime/src/socket.rs", 1, "759/1"),
 ];
 /// S4: statuses that hold a failure and are no outcome (an enum named
 /// `…Step`, `…Phase`, `…State`, `…Progress`, `…Poll`, `…Collected` or
 /// `…Selection` with a failure among its variants), by file with their
 /// count of failure variants. The list only shrinks.
 const STATUS_FAILURES: &[(&str, usize, &str)] = &[
-    (
-        "protocols/ieee80211/core/roles/sta/src/ftm.rs",
-        1,
-        BY_CONTROLLER,
-    ),
+    ("protocols/ieee80211/core/roles/sta/src/ftm.rs", 1, "758/17"),
     (
         "protocols/ieee80211/core/roles/sta/src/join/association.rs",
         1,
-        BY_CONTROLLER,
+        "758/17",
     ),
 ];
 /// S5: results dropped or replaced (a statement `.ok();`, an
@@ -8510,25 +8356,25 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/bootstrap/src/startup.rs",
         2,
-        BY_UNOWNED_ROWS,
+        "761/4",
     ),
     (
         "soc/espressif/family/platform/runtime/src/panic.rs",
         2,
-        BY_EXCEPTION_PATH,
+        "760/2",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs",
         1,
-        BY_CONTROLLER,
+        "758/17",
     ),
-    ("protocols/network/runtime/src/service.rs", 1, BY_PUMP),
+    ("protocols/network/runtime/src/service.rs", 1, "759/2"),
     (
         "protocols/ieee80211/core/roles/sta/src/machine/group_keys.rs",
         1,
-        BY_CONTROLLER,
+        "758/17",
     ),
-    ("protocols/network/runtime/src/boundary.rs", 1, BY_PUMP),
+    ("protocols/network/runtime/src/boundary.rs", 1, "759/2"),
 ];
 /// S5: values bound to a name that says they are unused (`let _name = …;`),
 /// by file and name with their count, so a rename is a new entry. A dropped
@@ -8538,12 +8384,12 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/esp32s31/hal/src/system/cores.rs::_clock",
         1,
-        BY_EXCEPTION_PATH,
+        "760/2",
     ),
     (
         "soc/espressif/esp32s31/hal/src/system/cores.rs::_held_or_written",
         1,
-        BY_EXCEPTION_PATH,
+        "760/2",
     ),
     (
         "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs::_index",
@@ -8553,27 +8399,27 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/executor/src/level/place.rs::_installed",
         1,
-        BY_COMPARATOR,
+        "742/G",
     ),
     (
         "soc/espressif/esp32s31/composition/src/exception.rs::_written",
         1,
-        BY_EXCEPTION_PATH,
+        "760/2",
     ),
     (
         "soc/espressif/esp32s31/composition/src/reset_causes.rs::_reported",
         1,
-        BY_EXCEPTION_PATH,
+        "760/2",
     ),
     (
         "soc/espressif/esp32s31/composition/src/start.rs::_note",
         1,
-        BY_EXCEPTION_PATH,
+        "760/2",
     ),
     (
         "soc/espressif/esp32s31/composition/src/start.rs::_unwritten",
         1,
-        BY_EXCEPTION_PATH,
+        "760/2",
     ),
     (
         "soc/espressif/esp32s31/composition/src/sampler.rs::_stale",
@@ -8583,22 +8429,22 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/family/drivers/usb-serial-jtag/src/ownership.rs::_dropped",
         1,
-        BY_SMALL_BLOCKS,
+        "734/P5",
     ),
     (
         "soc/espressif/family/platform/runtime/src/panic.rs::_reported",
         2,
-        BY_EXCEPTION_PATH,
+        "760/2",
     ),
     (
         "soc/espressif/family/platform/runtime/src/secondary.rs::_never",
         1,
-        BY_HART1,
+        "764/4",
     ),
     (
         "soc/espressif/family/radio/ieee80211/policy/src/rate_selection.rs::_unavailable",
         1,
-        BY_CONTROLLER,
+        "758/15",
     ),
     (
         "soc/espressif/family/interrupt-table/src/context_cell.rs::_borrow",
@@ -8613,9 +8459,9 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "protocols/ieee80211/runtime/src/installation.rs::_released",
         1,
-        BY_PORT,
+        "764/4",
     ),
-    ("protocols/network/runtime/src/device.rs::_room", 1, BY_PUMP),
+    ("protocols/network/runtime/src/device.rs::_room", 1, "724/6"),
     (
         "protocols/network/runtime/src/service.rs::_first",
         1,
@@ -8624,22 +8470,22 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "protocols/network/runtime/src/service.rs::_ready",
         1,
-        BY_PUMP,
+        "724/6",
     ),
     (
         "protocols/network/runtime/src/service.rs::_room_is_proven",
         2,
-        BY_PUMP,
+        "724/6",
     ),
     (
         "protocols/network/runtime/src/service.rs::_settled",
         1,
-        BY_PUMP,
+        "724/6",
     ),
     (
         "protocols/network/runtime/src/service.rs::_socket_closed",
         1,
-        BY_PUMP,
+        "759/1",
     ),
     (
         "protocols/network/runtime/src/socket.rs::_any",
@@ -8654,7 +8500,7 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "protocols/network/runtime/src/socket.rs::_first_use",
         1,
-        BY_PUMP,
+        "759/1",
     ),
     (
         "protocols/network/runtime/src/socket/lent.rs::_any",
@@ -8668,8 +8514,7 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
 /// list only shrinks.
 ///
 /// It knows words. A quarantine by meaning has none of them and stands here
-/// nowhere: the arbiter's `FailedArbiter` and `IncompleteArbiter`, a spent `LaunchPermit`. The debts page holds those
-/// (`design/debts-and-their-steps-2026-12-20.md`, its rows marked Q).
+/// nowhere: the arbiter's `FailedArbiter` and `IncompleteArbiter`, a spent `LaunchPermit`.
 const KEPT_OUT: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/executor/src/given.rs",
@@ -8694,22 +8539,22 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/esp32s31/drivers/radio/phy/src/lib.rs",
         1,
-        BY_PHY_BLOCKS,
+        "762/7",
     ),
     (
         "soc/espressif/esp32s31/drivers/radio/phy/src/tracking.rs",
         1,
-        BY_PHY_BLOCKS,
+        "762/7",
     ),
     (
         "soc/espressif/family/platform/executor/src/lib.rs",
         1,
-        BY_COMPARATOR,
+        "764/4",
     ),
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
         3,
-        BY_EXCEPTION_PATH,
+        "760/2",
     ),
     (
         "soc/espressif/family/contracts/layout/src/statics.rs",
@@ -8815,6 +8660,34 @@ fn compatibility_layers_are_listed_and_only_shrink() {
     );
 }
 
+/// Whether a row says what it must: the request that removes it, or, behind `correct: `,
+/// why it stays.
+fn names_its_request_or_why_it_stays(why: &str) -> bool {
+    is_a_request(why)
+        || why
+            .strip_prefix("correct: ")
+            .is_some_and(|reason| !reason.is_empty())
+}
+
+#[test]
+fn a_request_is_told_from_a_step_and_a_task() {
+    for request in ["758/17", "742/E", "734/P5"] {
+        assert!(names_its_request_or_why_it_stays(request), "{request}");
+    }
+    assert!(names_its_request_or_why_it_stays("correct: a number"));
+    for vague in [
+        "",
+        "step 16",
+        "tasks/733",
+        "tasks/733, request 3",
+        "758/",
+        "758/17: the roles",
+        "correct: ",
+    ] {
+        assert!(!names_its_request_or_why_it_stays(vague), "{vague}");
+    }
+}
+
 /// Every entry of the lists names what removes it, and the scan's
 /// differences name each kind.
 #[test]
@@ -8831,19 +8704,25 @@ fn the_rule_lists_name_their_removers() {
         HIDDEN_FLAGS,
         HIDDEN_BOOL_PARAMETERS,
     ] {
-        for (entry, _, remover) in list {
-            assert!(!remover.is_empty(), "{entry}");
+        for (entry, _, why) in list {
+            assert!(names_its_request_or_why_it_stays(why), "{entry}: {why}");
         }
     }
-    for (entry, remover) in OPTION_SLOTS {
-        assert!(!remover.is_empty(), "{entry}");
+    for (entry, why) in OPTION_SLOTS {
+        assert!(names_its_request_or_why_it_stays(why), "{entry}: {why}");
+    }
+    for (entry, .., why) in DEFERRED_BOOL_LINTS {
+        assert!(is_a_request(why), "{entry}: {why}");
+    }
+    for (prefix, why) in HAL_SEQUENCE_REMOVAL {
+        assert!(is_a_request(why), "{prefix}: {why}");
     }
     let hits = [
         ("a.rs".to_owned(), "x".to_owned()),
         ("b.rs".to_owned(), "y".to_owned()),
     ];
     assert_eq!(
-        scan_differences(&hits, &[("a.rs", 2, NO_STEP), ("c.rs", 1, NO_STEP)]),
+        scan_differences(&hits, &[("a.rs", 2, ""), ("c.rs", 1, "")]),
         [
             "lower the entry: a.rs (2 -> 1)",
             "new: b.rs (1)",
@@ -8897,7 +8776,7 @@ fn a_named_discard_is_found_and_a_rename_is_a_new_one() {
         ),
         ["_fits", "_guard", "_typed", "_asked", "_block", "_inner"]
     );
-    let list = [("lib.rs::_fits", 1, NO_STEP)];
+    let list = [("lib.rs::_fits", 1, "")];
     let before = found("fn f() { let _fits = list.push(1); }");
     assert!(scan_differences(&before, &list).is_empty());
     let renamed = found("fn f() { let _room = list.push(1); }");
@@ -9014,39 +8893,6 @@ mod tests {
         ["pub use … as", "serde(default)", "deprecated"]
     );
     assert_eq!(found["bytes"], ["from_le_bytes", "index", "index"]);
-}
-
-#[test]
-#[ignore = "prints the T8c lists from the scans' hits"]
-fn t8c_print() {
-    let none: &AttributeFinder = &|_| None;
-    let scans: [Scan<'_>; 7] = [
-        ("CLAIMS", &claims_scope, &claim_at, none),
-        ("ERROR_STATES", &product_code, &error_state_at, none),
-        ("STATUS_FAILURES", &product_code, &status_failure_at, none),
-        ("DROPPED_RESULTS", &product_code, &dropped_result_at, none),
-        ("KEPT_OUT", &product_code, &kept_out_at, none),
-        (
-            "COMPATIBILITY",
-            &product_code,
-            &compatibility_at,
-            &compatibility_attribute,
-        ),
-        ("RAW_BYTES", &protocol_code, &raw_bytes_at, none),
-    ];
-    for (name, select, find, attribute) in scans {
-        let hits = scan_hits(select, find, attribute);
-        std::println!("const {name}: &[(&str, usize, &str)] = &[");
-        for (file, count) in by_file(&hits) {
-            std::println!("    (\"{file}\", {count}, {}),", remover_name(&file));
-        }
-        std::println!("];");
-    }
-    std::println!("const NAMED_DISCARDS: &[(&str, usize, &str)] = &[");
-    for (entry, count) in by_file(&named_discards()) {
-        std::println!("    (\"{entry}\", {count}, {}),", remover_name(&entry));
-    }
-    std::println!("];");
 }
 
 // ---- K0: a state is a sum, and one function calls a port's transition -----
@@ -9601,16 +9447,16 @@ fn the_rules_of_a_chip_s_table_find_it_and_not_the_family_s() {
 /// its package; none is added. The list is emptied after the stand
 /// campaign.
 const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
-    ("soc/espressif/esp32s31/hal", 14, 6, BY_MAC_UNIT),
-    ("soc/espressif/family/boot", 0, 12, BY_BLOCKS),
-    ("soc/espressif/family/drivers/pmu", 1, 1, BY_BLOCKS),
+    ("soc/espressif/esp32s31/hal", 14, 6, "762/7"),
+    ("soc/espressif/family/boot", 0, 12, "715/9"),
+    ("soc/espressif/family/drivers/pmu", 1, 1, "715/9"),
     (
         "soc/espressif/family/drivers/usb-serial-jtag",
         1,
         0,
-        BY_SMALL_BLOCKS,
+        "734/P5",
     ),
-    ("soc/espressif/family/radio/phy", 0, 7, BY_PHY_BLOCKS),
+    ("soc/espressif/family/radio/phy", 0, 7, "762/7"),
 ];
 
 /// The packages whose one `bool` parameter is a bit's value: the PAC and the
@@ -9968,28 +9814,6 @@ mod tests {
     assert_eq!(uses, ["taken", "set", "borrowed"]);
 }
 
-#[test]
-#[ignore = "prints the K0 lists from the scans' hits"]
-fn k0_print() {
-    let counted = |name: &str, hits: Vec<(String, String)>| {
-        std::println!("const {name}: &[(&str, usize, &str)] = &[");
-        for (path, count) in by_file(&hits) {
-            std::println!("    ({path:?}, {count}, {}),", remover_name(&path));
-        }
-        std::println!("];");
-    };
-    counted("HIDDEN_FLAGS", counted_paths(&state_code, state_flags_at));
-    counted(
-        "HIDDEN_BOOL_PARAMETERS",
-        counted_paths(&state_code, bool_parameters_at),
-    );
-    std::println!("const OPTION_SLOTS: &[(&str, &str)] = &[");
-    for path in option_slots(&slot_code) {
-        std::println!("    ({path:?}, {}),", remover_name(&path));
-    }
-    std::println!("];");
-}
-
 /// K0, `HIDDEN_FLAGS`: what `struct_excessive_bools` does not see of a state
 /// kept as flags (an enum variant's fields; a struct's fields whose type
 /// mentions `bool` without being it), by `file::Struct` or
@@ -10017,7 +9841,7 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "soc/espressif/family/radio/ieee80211/receive-list/src/lib.rs::Walk.anomaly",
-        "tasks/731, 2: a walk that goes on and one that stopped are two states of it; seen since the crate lies with the radio's code",
+        "734/27",
     ),
     (
         "soc/espressif/esp32s31/drivers/radio/ieee80211/src/transmit.rs::TxAir.anomaly",
@@ -10029,231 +9853,231 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "soc/espressif/family/radio/ieee80211/policy/src/rate_selection.rs::EspressifRateSelection.control",
-        BY_CONTROLLER,
+        "758/15",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/configuration.rs::WifiConfig.access_point",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/configuration.rs::WifiConfig.monitor",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/configuration.rs::WifiPlan.access_point",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/configuration.rs::WifiPlan.monitor",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/coordinator.rs::ChannelCoordinator.last_follow",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::AbsenceTerminal.then_leave",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::Arbiter.absence",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::Arbiter.cycle",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::Arbiter.next_id",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::Arbiter.primary",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::Lease.access_point",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.absence_end",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.absence_started",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.announce",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.leave",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.moved",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.primary_end",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.primary_started",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.start",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::StationPlaceReturns.absence",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::StationPlaceReturns.lease",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::StoppedArbiter.next_id",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/ftm.rs::FtmPartialResult.pending",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/ftm.rs::SessionData.last_measurement",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/ftm.rs::SessionData.pending",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/link_monitor.rs::StaBeaconMonitor.deadline",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/link_monitor.rs::StaBeaconMonitor.last_observation",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.background",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.confirmation",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.report",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.rsn",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::ConnectedRsn.fault",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::ConnectedRsn.management",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Handshake.management",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Handshake.supplicant",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::NewConnection.confirmation",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::NewHandshake.management",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::NewHandshake.supplicant",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Scan.access_point",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::StaConfig.tx_block_ack",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.absence",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.absence_place",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.epoch",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.place",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.profile",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.absence",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.absence_place",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.epoch",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.place",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.profile",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine/management.rs::ManagementProtection.group",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine/management.rs::ManagementProtection.request",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine/management.rs::ManagementProtection.response",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine/tx_block_ack.rs::StaTxBlockAck.pending",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine/tx_block_ack.rs::StaTxBlockAck.timing",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/request.rs::StationScanChannelOrderIter.preferred",
-        BY_CONTROLLER,
+        "758/17",
     ),
     (
         "protocols/ieee80211/wire/src/scan.rs::ScanRecord.ds_channel",
@@ -10277,7 +10101,7 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "protocols/network/core/src/owner.rs::Transmitted.ended",
-        BY_PUMP,
+        "724/6",
     ),
     (
         "protocols/network/contracts/ethernet/src/slot.rs::Slot.held",
@@ -10285,43 +10109,43 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "protocols/network/runtime/src/local.rs::Producer.at",
-        BY_PUMP,
+        "759/1",
     ),
     (
         "protocols/network/runtime/src/local.rs::Producer.ends",
-        BY_PUMP,
+        "759/1",
     ),
     (
         "protocols/network/runtime/src/local.rs::Producer.hold",
-        BY_PUMP,
+        "759/1",
     ),
     (
         "protocols/network/runtime/src/local.rs::Producer.socket",
-        BY_PUMP,
+        "759/1",
     ),
     (
         "protocols/network/runtime/src/service.rs::Bound.closing",
-        BY_PUMP,
+        "759/1",
     ),
     (
         "protocols/network/runtime/src/service.rs::Bound.lent",
-        BY_PUMP,
+        "759/1",
     ),
     (
         "protocols/network/runtime/src/service.rs::Bound.open",
-        BY_PUMP,
+        "759/1",
     ),
     (
         "protocols/network/runtime/src/socket.rs::Inbound.stopped",
-        BY_PUMP,
+        "759/1",
     ),
     (
         "protocols/network/runtime/src/socket.rs::LateSocket.loans",
-        BY_PUMP,
+        "759/1",
     ),
     (
         "protocols/network/runtime/src/socket.rs::Socket.inbound",
-        BY_PUMP,
+        "759/1",
     ),
     (
         "protocols/network/runtime/src/streams/connection.rs::Room.block",
@@ -10337,15 +10161,15 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image/queues.rs::Running.ended",
-        BY_RADIO_PROBES,
+        "757/1",
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image/stream.rs::Rates.aggregate",
-        BY_RADIO_PROBES,
+        "757/1",
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image/stream.rs::Told.aggregate",
-        BY_RADIO_PROBES,
+        "757/1",
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs::Changes.first",
@@ -10369,11 +10193,11 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs::Pace.last",
-        BY_RADIO_PROBES,
+        "757/1",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs::Pace.units",
-        BY_RADIO_PROBES,
+        "757/1",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/phy.rs::PowerRecord.last_down",
@@ -10441,7 +10265,7 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "soc/espressif/esp32s31/hal/src/peripherals/entropy.rs::Entropy.last",
-        BY_SMALL_BLOCKS,
+        "734/P6",
     ),
     (
         "soc/espressif/esp32s31/hal/src/radio/domain.rs::SharedRadioState.last_phy_take_down",
@@ -10566,47 +10390,14 @@ const LINT_GROUPS: [&str; 23] = [
     "warnings",
 ];
 
-/// Whether a silence of `lint` in the host's code is listed: a lint of the
-/// list it shares with an image's code, a group, and either lint that asks a
-/// silence for its reason. The reason of any other the compiler holds.
-fn told_of_the_host(lint: &str, code: &BTreeMap<String, String>) -> bool {
-    LINT_GROUPS.contains(&lint)
-        || lint
-            .strip_prefix("clippy::")
-            .is_some_and(|lint| lint.starts_with("allow_attributes") || code.contains_key(lint))
-}
-
-#[test]
-fn a_silence_of_the_host_s_code_that_switches_a_list_off_is_told() {
-    let code = BTreeMap::from([("panic".to_owned(), "deny".to_owned())]);
-    for told in [
-        "clippy::panic",
-        "clippy::restriction",
-        "warnings",
-        "unused",
-        "clippy::allow_attributes",
-        "clippy::allow_attributes_without_reason",
-    ] {
-        assert!(told_of_the_host(told, &code), "{told}");
-    }
-    for held in ["clippy::too_many_arguments", "dead_code", "panic"] {
-        assert!(!told_of_the_host(held, &code), "{held}");
-    }
-}
-
-/// Every lint an attribute silences in an image's code outside tests, and
-/// in the host's every lint of the list of all code without its tests, one
-/// hit a lint, `file: lint`, with the attribute's reason. Outer attributes
-/// come from the walk; an inner one (`#![…]`) is a `#` token followed by
-/// `!` and its bracket.
-fn silencing_hits() -> Vec<(String, String, Option<String>)> {
-    // A hit carries its lints as lines of `lint` and `reason`, tab apart.
+/// Every lint an attribute silences in the code `select` takes, tests aside, with its
+/// file. Outer attributes come from the walk; an inner one (`#![…]`) is a `#` token
+/// followed by `!` and its bracket.
+fn silences(select: &Select) -> Vec<(String, String)> {
+    // A hit carries its lints as lines.
     fn encode(lints: Vec<(String, Option<String>)>) -> String {
-        lints
-            .into_iter()
-            .map(|(lint, reason)| format!("{lint}\t{}", reason.unwrap_or_default()))
-            .collect::<Vec<_>>()
-            .join("\n")
+        let lints: Vec<_> = lints.into_iter().map(|(lint, _)| lint).collect();
+        lints.join("\n")
     }
     let inner: &Finder = &|tokens, at| {
         if !punct_at(tokens, at, '#') || !punct_at(tokens, at + 1, '!') {
@@ -10616,64 +10407,48 @@ fn silencing_hits() -> Vec<(String, String, Option<String>)> {
         silenced_lints(&attribute.stream()).map(encode)
     };
     let outer: &AttributeFinder = &|attribute| silenced_lints(attribute).map(encode);
-    let manifest = read_toml(&root().join("Cargo.toml"));
-    let [_, (_, code), _] = LISTS;
-    let code = listed_lints(&manifest, code);
-    let mut hits = scan_hits(&image_code, inner, outer);
-    hits.extend(
-        scan_hits(&|path| !image_code(path), inner, outer)
-            .into_iter()
-            .filter_map(|(file, lints)| {
-                let kept = lints
-                    .lines()
-                    .filter(|line| {
-                        line.split('\t')
-                            .next()
-                            .is_some_and(|lint| told_of_the_host(lint, &code))
-                    })
-                    .collect::<Vec<_>>();
-                (!kept.is_empty()).then(|| (file, kept.join("\n")))
-            }),
-    );
-    hits.into_iter()
+    scan_hits(select, inner, outer)
+        .into_iter()
         .flat_map(|(file, lints)| {
             lints
                 .lines()
-                .map(|line| {
-                    let (lint, reason) = line.split_once('\t').unwrap_or((line, ""));
-                    (
-                        file.clone(),
-                        lint.to_owned(),
-                        (!reason.is_empty()).then(|| reason.to_owned()),
-                    )
-                })
+                .map(|lint| (file.clone(), lint.to_owned()))
                 .collect::<Vec<_>>()
         })
         .collect()
 }
 
-/// Every attribute that silences a lint (`allow`, `expect`, and either
-/// under a `cfg_attr` not for tests) in an image's code outside tests, or a
-/// lint of the second list in the host's, is
-/// listed by file and lint with its reason; the list only shrinks.
+/// Whether the silence of `lint` lets others go unseen: a group of lints, or either lint
+/// that asks a silence for its reason.
+fn hides_silences(lint: &str) -> bool {
+    LINT_GROUPS.contains(&lint) || lint.starts_with("clippy::allow_attributes")
+}
+
+/// Each silence says why at its site, by the compiler: `clippy::allow_attributes` and
+/// `clippy::allow_attributes_without_reason`. So no code but a test's switches those two
+/// off, or a group of lints at once.
 #[test]
-fn attributes_that_silence_a_lint_are_listed_and_only_shrink() {
-    let hits = silencing_hits()
+fn no_code_switches_off_a_group_or_the_lints_that_ask_for_a_reason() {
+    let hiding: Vec<_> = silences(&|_| true)
         .into_iter()
-        .map(|(file, lint, _)| (format!("{file}: {lint}"), String::new()))
-        .collect::<Vec<_>>();
-    let known = SILENCED
-        .iter()
-        .map(|(file, lint, count, _)| (format!("{file}: {lint}"), *count))
-        .collect::<Vec<_>>();
-    let known = known
-        .iter()
-        .map(|(key, count)| (key.as_str(), *count))
-        .collect::<Vec<_>>();
-    let differences = count_differences(&by_file(&hits), &known);
-    assert!(differences.is_empty(), "{}", differences.join("\n"));
-    for (file, lint, _, reason) in SILENCED {
-        assert!(!reason.is_empty(), "{file}: {lint}");
+        .filter(|(_, lint)| hides_silences(lint))
+        .collect();
+    assert!(hiding.is_empty(), "{hiding:?}");
+}
+
+#[test]
+fn a_silence_that_hides_others_is_told_from_one_of_its_own_lint() {
+    for hiding in [
+        "clippy::restriction",
+        "warnings",
+        "unused",
+        "clippy::allow_attributes",
+        "clippy::allow_attributes_without_reason",
+    ] {
+        assert!(hides_silences(hiding), "{hiding}");
+    }
+    for own in ["clippy::panic", "dead_code", "unsafe_code"] {
+        assert!(!hides_silences(own), "{own}");
     }
 }
 
@@ -10701,1728 +10476,6 @@ fn a_silencing_attribute_is_found_in_each_of_its_forms() {
     assert!(lints("forbid(unsafe_code)").is_empty());
     assert!(lints("doc = \"allow(dead_code)\"").is_empty());
 }
-
-/// S8d: every attribute that silences a lint in an image's code, or a lint
-/// of the list of all code without its tests in the host's, outside
-/// tests: file, lint, count, reason.
-const SILENCED: &[(&str, &str, usize, &str)] = &[
-    (
-        "analysis/cli/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "examples/formatted-text/src/report.rs",
-        "clippy::use_debug",
-        1,
-        "the application's own task, whose stack's size is declared, formats its text",
-    ),
-    (
-        "board/device/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/build/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/checks/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/registers/model/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "hil/host/harness/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "hil/host/link/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/cli/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/client/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/router/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/service/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/service/src/run.rs",
-        "clippy::exit",
-        2,
-        "the stage's task 8 removes it: the service ends through `main`",
-    ),
-    (
-        "os/process/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "tools/fw/src/main.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "tools/vendor/cli/src/main.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/stacks.rs",
-        "clippy::disallowed_macros",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/peripherals/entropy.rs",
-        "clippy::disallowed_methods",
-        1,
-        BY_SMALL_BLOCKS,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/power/sleep.rs",
-        "clippy::disallowed_methods",
-        1,
-        BY_SMALL_BLOCKS,
-    ),
-    (
-        "soc/espressif/esp32s31/drivers/psram/src/sequence.rs",
-        "unsafe_code",
-        1,
-        "the PSRAM's driver lends the bytes it mapped, once",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_MAC_UNIT,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/lib.rs",
-        "clippy::cast_possible_wrap",
-        1,
-        BY_MAC_UNIT,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        BY_MAC_UNIT,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/lib.rs",
-        "clippy::fn_params_excessive_bools",
-        1,
-        BY_MAC_UNIT,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        BY_MAC_UNIT,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        BY_MAC_UNIT,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        BY_MAC_UNIT,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/lib.rs",
-        "clippy::panic",
-        1,
-        BY_MAC_UNIT,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/lib.rs",
-        "clippy::struct_excessive_bools",
-        1,
-        BY_MAC_UNIT,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/dma/receive.rs",
-        "unsafe_code",
-        3,
-        "the receive ring's borrowed release: a completed unit / the receive ring's release proof: a completed unit / the receive ring's release proof: the block's reset",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/phy/registers.rs",
-        "dead_code",
-        11,
-        "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/system/cores.rs",
-        "clippy::disallowed_methods",
-        2,
-        "the host has no WFI; this fatal path is terminal / the host has no WFI; this reset path is terminal",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/system/cores.rs",
-        "clippy::infinite_loop",
-        2,
-        "after the reset trigger the hart waits for the reset; the path that cannot reset returns `AwaitWatchdog` / the terminal wait: it returns `Infallible`, the type the fatal path's halt parameter takes",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/system/root.rs",
-        "clippy::disallowed_methods",
-        1,
-        "a host-test root claims the typed blocks of its fictitious chip",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/system/root.rs",
-        "unsafe_code",
-        1,
-        "a host-test root claims the typed blocks of its fictitious chip",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs",
-        "dead_code",
-        1,
-        "an interrupt's entry alone stores them",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs",
-        "unsafe_code",
-        2,
-        "a task line's stores are its trait's contract",
-    ),
-    (
-        "soc/espressif/esp32s31/pac/src/lib.rs",
-        "clippy::disallowed_methods",
-        1,
-        "the PAC root takes its one claim",
-    ),
-    (
-        "soc/espressif/esp32s31/pac/src/lib.rs",
-        "clippy::fn_params_excessive_bools",
-        1,
-        "generated, for good: the value form of a one-bit field (`assign_`, `retain_…_if`, `with_…_assigned`, `store_assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument",
-    ),
-    (
-        "ip/espressif/timg/block/src/lib.rs",
-        "clippy::fn_params_excessive_bools",
-        1,
-        "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument",
-    ),
-    (
-        "ip/espressif/wifi-mac/block/src/lib.rs",
-        "clippy::fn_params_excessive_bools",
-        1,
-        "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument",
-    ),
-    (
-        "soc/espressif/esp32s31/pac/src/lib.rs",
-        "unsafe_code",
-        1,
-        "the PAC root takes its one claim",
-    ),
-    (
-        "soc/espressif/esp32s31/bootstrap/src/main.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "soc/espressif/esp32s31/bootstrap/src/main.rs",
-        "dead_code",
-        1,
-        "the chip's entry alone calls it",
-    ),
-    (
-        "soc/espressif/esp32s31/composition/src/exception.rs",
-        "clippy::disallowed_macros",
-        1,
-        "bytemuck's derive asserts the layout at build time",
-    ),
-    (
-        "soc/espressif/esp32s31/composition/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
-        "portable/values/bounded/src/copy.rs",
-        "clippy::disallowed_methods",
-        1,
-        "the one home of the block copy: both slices are cut to one length",
-    ),
-    (
-        "portable/values/bounded/src/lib.rs",
-        "clippy::indexing_slicing",
-        2,
-        "the one home of a table's read by its index: reduced below the table's length",
-    ),
-    (
-        "soc/espressif/esp32s31/ip/cache/block/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "an address and a size of the chip have 32 bits",
-    ),
-    (
-        "soc/espressif/esp32s31/ip/cache/block/src/lib.rs",
-        "clippy::disallowed_macros",
-        1,
-        "bytemuck's derive asserts the layout at build time",
-    ),
-    (
-        "soc/espressif/family/boot/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_BLOCKS,
-    ),
-    (
-        "soc/espressif/family/boot/src/lib.rs",
-        "clippy::fn_params_excessive_bools",
-        1,
-        BY_BLOCKS,
-    ),
-    (
-        "soc/espressif/family/drivers/pmu/src/lib.rs",
-        "clippy::fn_params_excessive_bools",
-        1,
-        BY_BLOCKS,
-    ),
-    (
-        "soc/espressif/family/drivers/pmu/src/lib.rs",
-        "clippy::struct_excessive_bools",
-        1,
-        BY_BLOCKS,
-    ),
-    (
-        "soc/espressif/family/drivers/usb-serial-jtag/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        BY_SMALL_BLOCKS,
-    ),
-    (
-        "soc/espressif/family/drivers/usb-serial-jtag/src/lib.rs",
-        "clippy::struct_excessive_bools",
-        1,
-        BY_SMALL_BLOCKS,
-    ),
-    (
-        "soc/espressif/family/platform/bootstrap/src/app_descriptor.rs",
-        "unsafe_code",
-        1,
-        "application descriptor export and linker placement",
-    ),
-    (
-        "soc/espressif/family/platform/bootstrap/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "soc/espressif/family/platform/bootstrap/src/lib.rs",
-        "unsafe_code",
-        1,
-        "reset entry before the Rust stack exists",
-    ),
-    (
-        "soc/espressif/family/platform/bootstrap/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "soc/espressif/family/platform/bootstrap/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "soc/espressif/family/platform/bootstrap/src/runtime.rs",
-        "unsafe_code",
-        1,
-        "publishes and enters the stage-two image",
-    ),
-    (
-        "soc/espressif/family/platform/bootstrap/src/startup.rs",
-        "unsafe_code",
-        1,
-        "enters the stage-two image",
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/binding.rs",
-        "clippy::new_without_default",
-        1,
-        "the one storage is a static, built in a const context",
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/executor.rs",
-        "unsafe_code",
-        2,
-        "the executor's signal context contract / zero wake flags are zero bytes",
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/given.rs",
-        "clippy::disallowed_types",
-        1,
-        "the start leaves to the caller, and with it all the handle's destructor would drop: no guard is forgotten",
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/given.rs",
-        "unsafe_code",
-        1,
-        "a start lies in its task's static place, and the one handle to it reads it out once",
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/task.rs",
-        "unsafe_code",
-        1,
-        "task slots hold their futures in static storage polled in place, and the executor's one waker vtable",
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/level/place.rs",
-        "unsafe_code",
-        1,
-        "a level task's place is a static that its line's entry and its owner enter at disjoint times",
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/hart.rs",
-        "unsafe_code",
-        1,
-        "the hand-off's identity of the hart is the promise `assume` asks",
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/level.rs",
-        "unsafe_code",
-        1,
-        "a level task's place holds its future in static storage entered by its line's entry and its owner at disjoint times, and the one vtable's level kind dereferences the place's wake slot",
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/here.rs",
-        "unsafe_code",
-        1,
-        "the promise of an entry's vector, which runs on its hart by construction",
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/lib.rs",
-        "non_upper_case_globals",
-        1,
-        "image contexts are named by role",
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/lib.rs",
-        "unsafe_code",
-        8,
-        "a test stands in for the line / the call is the entry's by contract / a token is unique by contract / the call is its vector's by contract / the interrupt table owns its existing table ABIs / the interrupt table owns its existing vector ABI / the mapping is the table's by contract",
-    ),
-    (
-        "soc/espressif/family/contracts/layout/src/handoff.rs",
-        "unsafe_code",
-        1,
-        "minting the entry is the runtime's generated-entry promise",
-    ),
-    (
-        "soc/espressif/family/contracts/layout/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "soc/espressif/family/contracts/layout/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/layout.rs",
-        "unsafe_code",
-        1,
-        "the linker script symbols",
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/lib.rs",
-        "dead_code",
-        1,
-        "the host builds the chip-independent parts for their tests",
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/lib.rs",
-        "unsafe_code",
-        5,
-        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the boot path admits the hart's interrupts / the stage-two reset entry is assembly / volatile reads of the installed vector table",
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/panic.rs",
-        "clippy::disallowed_macros",
-        1,
-        "bytemuck's derive asserts the layout at build time",
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/secondary.rs",
-        "private_bounds",
-        1,
-        "the address is the launch's alone: through a public trait a generic would reach it",
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/secondary.rs",
-        "clippy::new_without_default",
-        1,
-        "the one mailbox is a static, built in a const context",
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/secondary.rs",
-        "dead_code",
-        2,
-        "the hart's code alone reports",
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/secondary.rs",
-        "unsafe_code",
-        2,
-        "the handshake is placed in internal SRAM / the hart's start admits every level",
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/stacks.rs",
-        "clippy::panic",
-        1,
-        "fail-stop on a corrupt `mhartid` read before the interrupt stack exists; no caller input",
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/stacks.rs",
-        "dead_code",
-        3,
-        "the hart's code alone guards / the hart's code alone paints / the hart's vectors alone take the shift",
-    ),
-    (
-        "soc/espressif/family/radio/phy/src/lib.rs",
-        "clippy::fn_params_excessive_bools",
-        1,
-        BY_PHY_BLOCKS,
-    ),
-    (
-        "hil/probes/esp32s31-case-c-sender/src/image.rs",
-        "clippy::infinite_loop",
-        1,
-        "every step is refused until the next boot; the task's type is `Result<Infallible, Ended>`",
-    ),
-    (
-        "hil/probes/esp32s31-case-c-sender/src/image.rs",
-        "clippy::disallowed_methods",
-        1,
-        "a layout image's word is read by probes alone, at the site: the record carries the control word",
-    ),
-    (
-        "hil/probes/esp32s31-rx-ring/src/receive.rs",
-        "clippy::disallowed_methods",
-        2,
-        "a layout image's word is read by probes alone, at the site: the record carries the control word",
-    ),
-    (
-        "hil/probes/esp32s31-case-c-sender/src/image/queues.rs",
-        "clippy::disallowed_methods",
-        1,
-        "the HAL reaches no word of queues 4 to 7; the shared words beside them are read and acknowledged here for the same frames",
-    ),
-    (
-        "hil/probes/esp32s31-case-c-sender/src/image/queues.rs",
-        "unsafe_code",
-        1,
-        "the HAL reaches no word of queues 4 to 7; the shared words beside them are read and acknowledged here for the same frames",
-    ),
-    (
-        "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs",
-        "clippy::manual_clamp",
-        1,
-        "`Ord::clamp` asserts its bounds at run time; this form has no panic path",
-    ),
-    (
-        "hil/probes/esp32s31-case-c-sender/src/main.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_RADIO_PROBES,
-    ),
-    (
-        "hil/probes/esp32s31-case-c-sender/src/main.rs",
-        "dead_code",
-        2,
-        "the receiver's half is esp32s31-rx-ring's / the two probes share the radio module, each reading its own part: the receive phase is the receive ring's",
-    ),
-    (
-        "hil/probes/esp32s31-case-c-sender/src/main.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        BY_RADIO_PROBES,
-    ),
-    (
-        "hil/probes/esp32s31-case-c-sender/src/image.rs",
-        "clippy::large_enum_variant",
-        1,
-        "the hand-over's outcome is one answer by value or the end a restart asked; its place is sized for the answer",
-    ),
-    (
-        "hil/probes/esp32s31-hart-extensions/src/main.rs",
-        "unsafe_code",
-        1,
-        "the probe owns its cases' machine code and trap handler",
-    ),
-    (
-        "hil/probes/esp32s31-flash-reset/src/main.rs",
-        "unsafe_code",
-        1,
-        "the probe reads one word through the flash's window, at an address the MMU maps",
-    ),
-    (
-        "hil/probes/esp32s31-last-boot/src/main.rs",
-        "unsafe_code",
-        1,
-        "the probe loads from a page that nothing maps, which is what it asks of the hart",
-    ),
-    (
-        "hil/probes/esp32s31-rx-ring/src/session.rs",
-        "clippy::large_enum_variant",
-        1,
-        "the session's answer to its owner is one answer by value; its place is sized for the largest",
-    ),
-    (
-        "hil/probes/esp32s31-rx-ring/src/phy.rs",
-        "clippy::disallowed_methods",
-        1,
-        "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest",
-    ),
-    (
-        "hil/probes/esp32s31-rx-ring/src/phy.rs",
-        "unsafe_code",
-        1,
-        "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest",
-    ),
-    (
-        "hil/probes/esp32s31-rx-ring/src/main.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_RADIO_PROBES,
-    ),
-    (
-        "hil/probes/esp32s31-rx-ring/src/main.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        BY_RADIO_PROBES,
-    ),
-    (
-        "hil/probes/esp32s31-rx-ring/src/main.rs",
-        "dead_code",
-        2,
-        "the sender's half is esp32s31-case-c-sender's / the two probes share the radio module, each reading its own part: the sender's stop is not this probe's",
-    ),
-    (
-        "hil/probes/esp32s31-rx-ring/src/main.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        BY_RADIO_PROBES,
-    ),
-    (
-        "hil/probes/esp32s31-hart-1/src/stray.rs",
-        "clippy::disallowed_methods",
-        1,
-        "the probe's second claim of a line and a source that no code has a right to",
-    ),
-    (
-        "hil/probes/esp32s31-hart-1/src/stray.rs",
-        "unsafe_code",
-        1,
-        "the probe's second claim of a line and a source that no code has a right to",
-    ),
-    (
-        "hil/probes/esp32s31-hart-1/src/whole.rs",
-        "unsafe_code",
-        1,
-        "the pass over the whole PSRAM writes over the stack of every compiled function: a probe's assembly, and its one call",
-    ),
-    (
-        "hil/probes/esp32s31-hart-1/src/words.rs",
-        "clippy::disallowed_methods",
-        1,
-        "the probe's second claim of hart 1's controller, which it only reads",
-    ),
-    (
-        "hil/probes/esp32s31-hart-1/src/words.rs",
-        "unsafe_code",
-        1,
-        "the probe's second claim of hart 1's controller, which it only reads",
-    ),
-    (
-        "hil/services/radio-pair/src/lib.rs",
-        "clippy::large_enum_variant",
-        4,
-        "a message: the image builds its answer once and publishes it",
-    ),
-    (
-        "portable/crypto/modes/src/conformance.rs",
-        "clippy::disallowed_macros",
-        1,
-        "the suite's checks are assertions over an engine",
-    ),
-    (
-        "portable/crypto/modes/src/conformance.rs",
-        "clippy::expect_used",
-        1,
-        "the suite's checks are assertions over an engine",
-    ),
-    (
-        "portable/records/diagnostics/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "portable/records/diagnostics/src/lib.rs",
-        "clippy::cast_possible_wrap",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "portable/records/diagnostics/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "portable/records/diagnostics/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "portable/memory/hand-over/src/latch.rs",
-        "clippy::disallowed_methods",
-        1,
-        "the latch is the one home of a set's word outside its crate",
-    ),
-    (
-        "portable/memory/hand-over/src/queue.rs",
-        "unsafe_code",
-        6,
-        "a cursor-visible slot holds one published affine value / bounded SPSC cursor ownership serializes every value slot / queue drop releases every still-published affine value / the producer's Release cursor published this slot's value / the single consumer owns this published SPSC slot / the sole producer's permit retains its proven vacant cell",
-    ),
-    (
-        "portable/memory/dma/src/arena.rs",
-        "unsafe_code",
-        6,
-        "a held buffer's CPU bytes / a held buffer's floor, copied out / a release proof is a claim about the hardware / the borrowed release proof's one constructor / the place's bytes are reached only by custody",
-    ),
-    (
-        "portable/memory/placement/src/claim_cell.rs",
-        "unsafe_code",
-        1,
-        "the cell lends or moves its value under one winning exchange",
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/context_cell.rs",
-        "unsafe_code",
-        3,
-        "the owner proves serialization of each cell / the private proof confines access to one context / the proof and borrow flag admit one reference",
-    ),
-    (
-        "portable/memory/dma/src/placed.rs",
-        "unsafe_code",
-        1,
-        "the caller promises the placement",
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/execution_context.rs",
-        "unsafe_code",
-        4,
-        "an unavailable context admits no cell access / checked execution entry proves cell access / execution owners establish memory exclusion / non-shareable cells stay on their creating thread",
-    ),
-    (
-        "portable/memory/dma/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "portable/memory/dma/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "portable/memory/placement/src/ground.rs",
-        "unsafe_code",
-        1,
-        "octets that nobody reads are the empty place of a type they hold",
-    ),
-    (
-        "portable/memory/placement/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/link.rs",
-        "unsafe_code",
-        1,
-        "slot owners attest symbol names, kinds and exact ABI types",
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/task.rs",
-        "unsafe_code",
-        2,
-        "a level's task rests on its line being disabled",
-    ),
-    (
-        "portable/memory/placement/src/occupied.rs",
-        "clippy::disallowed_types",
-        1,
-        "the value and its place leave to the caller, and with them all that the handle's destructor would drop: no guard is forgotten",
-    ),
-    (
-        "portable/memory/placement/src/occupied.rs",
-        "unsafe_code",
-        1,
-        "the handle's borrow of its place is the proof that the place holds a value",
-    ),
-    (
-        "portable/memory/placement/src/once_value.rs",
-        "unsafe_code",
-        6,
-        "the one right writes the unpublished cell / Acquire observed the immutable initialized payload / READY ends every write of the cell / exclusive reset owns the initialized retained value / one immutable value follows Release publication / the winning writer owns the unpublished cell",
-    ),
-    (
-        "portable/memory/placement/src/retained.rs",
-        "clippy::new_without_default",
-        1,
-        "a const initializer of a NOLOAD section, not a default value",
-    ),
-    (
-        "portable/memory/placement/src/retained.rs",
-        "unsafe_code",
-        1,
-        "reading retained memory as a value needs the any-bits promise",
-    ),
-    (
-        "portable/memory/placement/src/right.rs",
-        "clippy::mut_from_ref",
-        1,
-        "the right is used up here, and there is one",
-    ),
-    (
-        "portable/memory/placement/src/right.rs",
-        "unsafe_code",
-        7,
-        "that a value is single is its maker's contract / a program's series gives each right once / a program's series begins once by contract / the place gives its value for its one right / the one right gives the only reference",
-    ),
-    (
-        "portable/machine/mmio/src/volatile.rs",
-        "unsafe_code",
-        2,
-        "a volatile load of a shared borrow / a volatile store through an exclusive borrow",
-    ),
-    (
-        "portable/memory/dma/src/volatile_cell.rs",
-        "unsafe_code",
-        1,
-        "the volatile accesses of a cell's own value",
-    ),
-    (
-        "portable/memory/placement/src/zeroed.rs",
-        "clippy::mut_from_ref",
-        1,
-        "a take-once cell: the swap of `taken` makes this the only reference",
-    ),
-    (
-        "portable/memory/placement/src/zeroed.rs",
-        "unsafe_code",
-        2,
-        "the cell hands its value to one claimant / the first claimant receives the only reference / the one reference goes where its value may",
-    ),
-    (
-        "portable/machine/mmio/src/lib.rs",
-        "clippy::type_complexity",
-        1,
-        "the refusal returns both parts unchanged",
-    ),
-    (
-        "portable/machine/mmio/src/lib.rs",
-        "non_snake_case",
-        1,
-        "one binding per part type",
-    ),
-    (
-        "portable/machine/mmio/src/lib.rs",
-        "unsafe_code",
-        3,
-        "the caller promises exclusive registers / the two volatile operations on checked register bytes / the two volatile operations on checked register words",
-    ),
-    (
-        "portable/machine/riscv/src/hart.rs",
-        "unsafe_code",
-        1,
-        "the promise of code that runs on its hart by construction",
-    ),
-    (
-        "portable/machine/riscv/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "portable/machine/riscv/src/lib.rs",
-        "unsafe_code",
-        4,
-        "an ordering instruction / architectural CSR and wait instructions",
-    ),
-    (
-        "portable/memory/waker/src/lib.rs",
-        "unsafe_code",
-        5,
-        "the caller holds the cell / the waker is reached only under the state word / the winning exchange holds the waker / the winning fetch holds the waker",
-    ),
-    (
-        "portable/values/wire/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "protocols/ieee80211/contracts/lower-mac/src/lib.rs",
-        "missing_docs",
-        2,
-        "preserve the carried service vocabulary's documentation coverage",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs",
-        "clippy::large_enum_variant",
-        1,
-        "the owned transition retains the arbiter inline without requiring an allocator",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs",
-        "clippy::result_large_err",
-        1,
-        "a missing gate terminal returns the complete affine bank without allocation",
-    ),
-    (
-        "protocols/ieee80211/core/roles/ap/src/machine.rs",
-        "clippy::large_enum_variant",
-        1,
-        "the machine is built once in its place, which is sized for the network it serves",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/ftm.rs",
-        "clippy::result_large_err",
-        2,
-        "refusal returns the complete affine session without allocation / scheduling refusal retains the complete session",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs",
-        "clippy::large_enum_variant",
-        3,
-        "phase payloads stay resident and are never passed through transitions by value / an SAE exchange changes in the join's place, sized for it; the station has no allocator / one frame waits for its unwrap in place; the station has no allocator",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs",
-        "clippy::new_without_default",
-        1,
-        "the proof is made in a const item, not by a default value",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs",
-        "clippy::result_large_err",
-        1,
-        "a refused profile returns by value so its secrets stay with their owner",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine/deferred_eapol.rs",
-        "clippy::large_enum_variant",
-        1,
-        "the two affine frame places are bounded and owned in place without allocation",
-    ),
-    (
-        "protocols/ieee80211/wire/src/data.rs",
-        "clippy::too_many_arguments",
-        1,
-        "each is one field of the encapsulation the plan writes",
-    ),
-    (
-        "protocols/ieee80211/wire/src/ftm.rs",
-        "clippy::too_many_arguments",
-        1,
-        "the constructor mirrors the finite standard element fields",
-    ),
-    (
-        "protocols/ieee80211/wire/src/fuzz.rs",
-        "clippy::should_implement_trait",
-        1,
-        "an endless generator, not an iterator",
-    ),
-    (
-        "protocols/network/core/src/tcp/table.rs",
-        "clippy::large_enum_variant",
-        1,
-        "a place is sized for the connection it may have, and nothing moves it",
-    ),
-    (
-        "protocols/network/runtime/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_PUMP,
-    ),
-    (
-        "protocols/radio/regulatory/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "analysis/blobray-analysis/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/blobray-analysis/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/blobray-analysis/src/lib.rs",
-        "clippy::cast_possible_wrap",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/blobray-analysis/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/blobray-analysis/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/blobray-application/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/blobray-application/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/blobray-application/src/lib.rs",
-        "clippy::cast_possible_wrap",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/blobray-application/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/blobray-application/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/blobray-application/src/lib.rs",
-        "clippy::string_slice",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/blobray-artifacts/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/blobray-artifacts/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/blobray-artifacts/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/blobray-domain/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/blobray-domain/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/cli/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/cli/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/cli/src/lib.rs",
-        "clippy::cast_possible_wrap",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/cli/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/cli/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/cli/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::cast_possible_wrap",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::unreachable",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::unwrap_in_result",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-decode/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-lift/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-lift/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-lift/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-lift/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-model/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-model/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-model/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-model/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-model/src/lib.rs",
-        "clippy::unreachable",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-program/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-program/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "analysis/riscv-program/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "board/device/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "board/device/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "board/device/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/build/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/build/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/checks/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/checks/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/checks/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/checks/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/checks/src/lib.rs",
-        "clippy::string_slice",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/compiler-facts/src/main.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/compiler-facts/src/main.rs",
-        "clippy::expect_used",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/stack/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/stack/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/stack/src/lib.rs",
-        "clippy::cast_possible_wrap",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/stack/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/stack/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/stack/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/stack/src/lib.rs",
-        "clippy::unwrap_in_result",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/image/stack/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/registers/evidence/src/lib.rs",
-        "clippy::string_slice",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/registers/generate/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/registers/generate/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/registers/generate/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/registers/generate/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/registers/generate/src/lib.rs",
-        "clippy::string_slice",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/registers/model/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/registers/model/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "build/registers/model/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "hil/host/harness/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "hil/host/link/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "hil/host/link/src/test_support.rs",
-        "clippy::expect_used",
-        1,
-        "test support: a test may panic",
-    ),
-    (
-        "hil/host/link/src/test_support.rs",
-        "clippy::indexing_slicing",
-        1,
-        "test support: a test may panic",
-    ),
-    (
-        "hil/scenarios/aes/src/main.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "hil/scenarios/aes/src/main.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/arbiter/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/board/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/cli/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/cli/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/cli/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/cli/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/cli/src/lib.rs",
-        "clippy::unreachable",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/client/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
-        "clippy::expect_used",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/fixture/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/fixture/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/fixture/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/model/src/lib.rs",
-        "clippy::string_slice",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/router/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/router/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/router/src/lib.rs",
-        "clippy::string_slice",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/service/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "lab/service/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "os/process/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "os/process/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "os/process/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "protocols/ieee80211/testing/conformance/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        "the suite's checks are assertions over a test's port",
-    ),
-    (
-        "protocols/ieee80211/testing/conformance/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the suite's checks are assertions over a test's port",
-    ),
-    (
-        "protocols/ieee80211/testing/conformance/src/lib.rs",
-        "clippy::panic",
-        1,
-        "the suite's checks are assertions over a test's port",
-    ),
-    (
-        "protocols/ieee80211/testing/conformance/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "the suite's checks are assertions over a test's port",
-    ),
-    (
-        "tools/fw/src/main.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "tools/fw/src/main.rs",
-        "clippy::cast_possible_wrap",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "tools/fw/src/main.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "tools/fw/src/main.rs",
-        "clippy::expect_used",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "tools/fw/src/main.rs",
-        "clippy::string_slice",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "tools/test/ui-cases/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        "a test runner reports a broken case by panicking with its name",
-    ),
-    (
-        "tools/test/ui-cases/src/lib.rs",
-        "clippy::panic",
-        1,
-        "a test runner reports a broken case by panicking with its name",
-    ),
-    (
-        "tools/vendor/cli/src/main.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "tools/vendor/cli/src/main.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "the sites are the host line's debt",
-    ),
-    (
-        "tools/vendor/cli/src/main.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the sites are the host line's debt",
-    ),
-];
 
 /// Direct PAC authority is admitted by exact package path or by the role
 /// [`role_of_path`] gives a package.

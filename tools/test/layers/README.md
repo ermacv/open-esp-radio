@@ -172,8 +172,7 @@ is gone both fail, so every list only shrinks:
   not run under Miri, each with why (`print_the_packages_miri_runs`, ignored,
   prints the others for the job);
 - `PARTLY_UNDER_MIRI`: a package below the boundary of which it runs some
-  modules' tests alone, with why; they are those that hold `unsafe`, by
-  `SILENCED`;
+  modules' tests alone, with why; they are those that hold `unsafe`;
 - `TRAIT_OBJECTS`: files of library code that hold `dyn`, product code
   with the change that removes it, code no image reaches with why it stays;
 - `BOOL_TRAIT_METHODS`: trait methods of `protocols/` and `soc/` that
@@ -181,7 +180,7 @@ is gone both fail, so every list only shrinks:
   package.
 - the rules' lists, each counted by file (or by variant) over production
   code, each entry with what removes it, which a package that removes one
-  corrects (`t8c_print`, ignored, prints them from the tree):
+  corrects:
   - `CLAIMS`: what is handed out once and asked for at run time, in `soc/` and
     the probes (`try_take`, `try_init`, `try_uninit`, a `take()` answered by a
     refusal, a cell's `set(…)` or `install(…)` answered by one);
@@ -223,7 +222,7 @@ is gone both fail, so every list only shrinks:
   (`assign_`, `retain_…_if`, `with_…_assigned`, `store_assign_`) take the
   bit's value as a `bool` (a literal has the pair without an argument),
   expects `fn_params_excessive_bools` at its crate root for good; no other
-  package has a `bool` parameter. `SILENCED` counts each expectation.
+  package has a `bool` parameter.
   The Wi-Fi path (`protocols/ieee80211`, every path holding
   `radio/ieee80211`, `oer` and the entries) is never deferred
   (`every_deferred_package_is_a_package_outside_the_wifi_path_and_the_tools`).
@@ -336,8 +335,8 @@ which no longer exist and have no current coordinates.
 Each value has `owner` (the owning package's repository path)
 and nonempty `classes` (the spellings in the architecture's
 [fatal/reset contract](../../../docs/architecture.md#fatal-decisions-and-reset)).
-A site that admits a class our own software causes says in `leaves` at which
-step it goes, a name of the file's `[steps]`; one that admits any other says in
+A site that admits a class our own software causes says in `leaves` by which
+request it goes; one that admits any other says in
 `stays` why it does not, a name of its `[stays]`; a site of both says both, and
 a name nobody uses fails.
 A shared dispatch mechanism can accept several classes. An entry containing
