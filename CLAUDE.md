@@ -397,8 +397,10 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   application is the task of a level below the handlers. A driver's
   handler, its levels' tasks and its port's task are on one hart; only the
   network stack may be on another. No task of the radio awaits an answer of
-  another hart: it tells, and is asked. What two harts write lies in SRAM, and
-  no hart polls a word of cached memory. Several tasks on one level between the
+  another hart: it tells, and is asked. The words by which two harts hand
+  something over, which either may write at any time, lie in SRAM. What is
+  handed over has one owner at a time and lies where that owner chose. No hart
+  polls a word of cached memory. Several tasks on one level between the
   handlers and the application, and work cut into steps so that they may
   share it, are debt to remove, never a precedent to repeat. A signal
   names its raisers at compile time; a raising handler sits strictly above
