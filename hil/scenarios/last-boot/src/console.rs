@@ -75,6 +75,7 @@ pub fn lengths(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 let asked = cx.call(AskConsole, ANSWER);
                 say(&format!("asked {asked:?}"));
                 asked?;
+                std::thread::sleep(Duration::from_millis(300));
                 seen.push(by_itself);
             }
             let of = seen.iter().filter(|seen| **seen).count();
