@@ -209,7 +209,7 @@ pub(super) type ProbePort<'p, 'a, 'm, 'id, K> =
     Port<'p, Queue, Record, Device<'a, 'm, 'id, K>, BUFFERS, TX_QUEUES, TX_LISTS>;
 
 oer_soc_espressif_esp32s31_hal::dma_static! {
-    static TX_PLACE: TxPlace<BUFFERS, BYTES> = zeroed in block "case_c_sender_tx";
+    static TX_PLACE: TxPlace<BUFFERS, BYTES> = zeroed in block "case_c_sender_tx", for super::OfTx;
 }
 static INSTALLATION_PLACE: static_cell::StaticCell<MaybeUninit<Installation>> =
     static_cell::StaticCell::new();
@@ -380,8 +380,11 @@ pub(super) struct Claimed {
 
 /// Claim the transmit half's places and the power table the PHY's profile
 /// gives (the one the MAC's cold start writes); every buffer's bytes copied.
-pub(super) fn claim(sources: &mut Sources) -> Result<Claimed, Failure> {
-    let place = TX_PLACE.take().ok_or((tx_phase::PLACE, 1))?;
+pub(super) fn claim(
+    right: oer_portable_memory_placement::Right<super::OfTx>,
+    sources: &mut Sources,
+) -> Result<Claimed, Failure> {
+    let place = TX_PLACE.take(right);
     let into = INSTALLATION_PLACE
         .try_init(MaybeUninit::uninit())
         .ok_or((tx_phase::PLACE, 2))?;

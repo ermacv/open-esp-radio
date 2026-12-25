@@ -34,7 +34,7 @@ use oer_portable_memory_dma::{
     arena::{Arena, Brand, BufferIndex, Handle, Quiet, Released, Span},
     placed::SharedPlaced,
 };
-use oer_portable_memory_placement::{Occupied, zeroed::Sole};
+use oer_portable_memory_placement::{Occupied, Sole};
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, Unsettled, settle};
 
 use oer_portable_values_bounded::Index;

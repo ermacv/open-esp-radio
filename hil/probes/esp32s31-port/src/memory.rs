@@ -71,13 +71,13 @@ pub(crate) const TX_BYTES: usize = 1_544;
 oer_portable_memory_dma::arena! {
     /// The port's receive buffers.
     pub(crate) PortRx: window DmaWindow, count 56, size 1_664, floor 64,
-        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_rx";
+        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_rx", for OfRx;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
-    static RX_TABLE: RxDescriptors<RING> = zeroed in block "port_probe_rx_table";
+    static RX_TABLE: RxDescriptors<RING> = zeroed in block "port_probe_rx_table", for OfRxTable;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
-    static TX_PLACE: TxPlace<BUFFERS, TX_BYTES> = zeroed in block "port_probe_tx";
+    static TX_PLACE: TxPlace<BUFFERS, TX_BYTES> = zeroed in block "port_probe_tx", for OfTx;
 }
 
 /// Where a loan of the port's comes home.
@@ -187,6 +187,9 @@ type OfGround = Next<OfPowers>;
 static GROUND: Place<OfGround, Ground<ENGINE_OCTETS>> = Place::new(zeroed());
 pub(crate) const ENGINE_OCTETS: usize =
     size_of::<RoomOf<Engine<'static, 'static, 'static, 'static>>>();
+type OfRx = Next<OfKey>;
+type OfRxTable = Next<OfRx>;
+type OfTx = Next<OfRxTable>;
 type OfKey = Next<OfGround>;
 /// The place in which a pairwise key crosses to the engine.
 static KEY: Place<OfKey, MaybeUninit<NewKey>> = Place::new(MaybeUninit::uninit());
@@ -217,7 +220,8 @@ impl Memory {
     /// Every place of the port's, with the walker's registers and what the MAC's handler latches.
     ///
     /// # Errors
-    /// A place of the DMA window was taken before: by its name.
+    /// The arena has fewer buffers than the ring, or the queue fewer cells than long places: by
+    /// its name.
     pub(crate) fn take(
         rights: Places<OfPort>,
         walker: WifiRxDmaRegisters,
@@ -233,9 +237,11 @@ impl Memory {
         let (rest, rights) = rights.next();
         let (powers, rights) = rights.next();
         let (ground, rights) = rights.next();
-        let (key, _left) = rights.next();
-        let table = RX_TABLE.share().ok_or(name!("rx-table"; 32))?;
-        let (arena, mut fresh) = Arena::<PortRx, RX_BYTES>::claim().ok_or(name!("rx-arena"; 32))?;
+        let (key, rights) = rights.next();
+        let (rx_buffers, rights) = rights.next();
+        let (rx_table, rights) = rights.next();
+        let (tx, _left) = rights.next();
+        let (arena, mut fresh) = Arena::<PortRx, RX_BYTES>::claim(rx_buffers);
         let handles = first_of(&mut fresh).ok_or(name!("rx-ring"; 32))?;
         for spare in fresh {
             SPARES.put(spare);
@@ -248,7 +254,7 @@ impl Memory {
             }
         }
         let book = Book::place(BOOK.take(book), CATEGORY_QUEUES);
-        let room = TX_PLACE.take().ok_or(name!("tx-place"; 32))?;
+        let room = TX_PLACE.take(tx);
         Ok(Self {
             seen,
             session,
@@ -256,7 +262,7 @@ impl Memory {
                 REST.take(rest),
                 Rest {
                     ring: RxRingParts {
-                        table: RxTable::new(table),
+                        table: RxTable::new(RX_TABLE.share(rx_table)),
                         walker,
                         arena,
                         ring: handles,

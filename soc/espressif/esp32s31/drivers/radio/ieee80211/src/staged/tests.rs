@@ -8,6 +8,7 @@ use std::vec::Vec;
 
 use oer_portable_memory_dma::arena::ArenaPlace;
 use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscSender};
+use oer_portable_memory_placement::OfOneTest;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -36,12 +37,14 @@ const OTHER: [u8; 6] = [2, 0, 0, 0, 0, 3];
 type Ends<B> = PortEnds<HandleSet<B>, LONG, DOWN, 1>;
 type DownEnd<B> = AffineSpscSender<'static, Down<'static, Handle<B>, LONG>, DOWN>;
 
-/// A brand of its own and its home, for one test: a brand's arena is claimed once.
+/// A brand of its own and its home, for one test: a brand's right comes once.
 macro_rules! home {
-    ($brand:ident, $home:ident, $block:literal) => {
+    ($brand:ident, $home:ident, $series:ident, $block:literal) => {
+        oer_portable_memory_placement::own_series! { $series; }
         oer_portable_memory_dma::arena! {
             $brand: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 5, size 128, floor 64,
-                placed by oer_soc_espressif_esp32s31_hal::dma_static in block $block;
+                placed by oer_soc_espressif_esp32s31_hal::dma_static in block $block,
+                for oer_portable_memory_placement::Own<$series>;
         }
 
         struct $home;
@@ -183,11 +186,11 @@ fn header(octets: usize, cut: usize, state: u8) -> [u8; HEADER] {
 
 impl<H: Home> Bench<H>
 where
-    H::Brand: Brand<Place = ArenaPlace<H::Brand, BYTES>>,
+    H::Brand: Brand<Place = ArenaPlace<H::Brand, BYTES>, Right: OfOneTest>,
 {
     /// The arena's buffers beyond the ring's at rest.
     fn new() -> (Self, Vec<Handle<H::Brand>>) {
-        let (arena, mut fresh) = Arena::claim().unwrap();
+        let (arena, mut fresh) = Arena::claim(<H::Brand as Brand>::Right::right());
         let ring = fresh.by_ref().take(RING).collect();
         let spares: &'static HandleSet<H::Brand> = Box::leak(Box::default());
         fresh.for_each(|handle| spares.put(handle));
@@ -239,7 +242,7 @@ fn lendable<H: Home>(unit: UnitHandle<'_, Held<H>>) -> Lendable<'_, Held<H>> {
     }
 }
 
-home!(Whole, WholeHome, "staged_test_whole");
+home!(Whole, WholeHome, WholeSeries, "staged_test_whole");
 
 #[test]
 fn a_unit_has_its_exact_bytes_and_a_loan_of_it_frees_a_place_as_it_comes_home() {
@@ -303,7 +306,7 @@ fn a_unit_has_its_exact_bytes_and_a_loan_of_it_frees_a_place_as_it_comes_home() 
     assert_eq!(bench.staging.returned(), Returned::default());
 }
 
-home!(Back, BackHome, "staged_test_back");
+home!(Back, BackHome, BackSeries, "staged_test_back");
 
 #[test]
 fn what_the_port_cannot_give_goes_back_at_once_and_is_counted_by_its_reason() {
@@ -356,7 +359,7 @@ fn what_the_port_cannot_give_goes_back_at_once_and_is_counted_by_its_reason() {
     }
 }
 
-home!(Long, LongHome, "staged_test_long");
+home!(Long, LongHome, LongSeries, "staged_test_long");
 
 #[test]
 fn a_joined_unit_is_read_and_rewritten_in_its_place_and_is_no_loan() {
@@ -409,7 +412,7 @@ fn a_joined_unit_is_read_and_rewritten_in_its_place_and_is_no_loan() {
     let _ = round.close();
 }
 
-home!(Dropped, DroppedHome, "staged_test_dropped");
+home!(Dropped, DroppedHome, DroppedSeries, "staged_test_dropped");
 
 #[test]
 fn a_dropped_units_buffer_is_home_at_the_next_opening_and_its_place_at_the_stop() {
@@ -451,7 +454,7 @@ fn a_dropped_units_buffer_is_home_at_the_next_opening_and_its_place_at_the_stop(
     assert_eq!(bench.ends.spares.resting(), resting);
 }
 
-home!(Any, AnyHome, "staged_test_any");
+home!(Any, AnyHome, AnySeries, "staged_test_any");
 
 /// What happens around the port.
 #[derive(Clone, Copy, Debug)]

@@ -18,6 +18,7 @@ use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
 use oer_portable_memory_dma::arena::{ArenaPlace, Handle};
 use oer_portable_memory_dma::placed::Placed;
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, LatchRaise};
+use oer_portable_memory_placement::OfOneTest;
 use oer_portable_memory_placement::zeroed::ZeroedStatic;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
@@ -486,7 +487,7 @@ struct Stand<'q, 'p, 'id, H: Home, L: Layout> {
 
 impl<'q, 'p, 'id, H: Home, L: Layout> Stand<'q, 'p, 'id, H, L>
 where
-    H::Brand: Brand<Place = ArenaPlace<H::Brand, RX_BYTES>>,
+    H::Brand: Brand<Place = ArenaPlace<H::Brand, RX_BYTES>, Right: OfOneTest>,
 {
     /// The port of a stopped radio, over parts of its own.
     fn new(
@@ -494,7 +495,7 @@ where
         place: &'q mut MaybeUninit<TestPort<'p, 'id, H, L>>,
         air: &'p mut MaybeUninit<Air<'id>>,
     ) -> Self {
-        let (arena, mut fresh) = Arena::claim().expect("a test has a brand of its own");
+        let (arena, mut fresh) = Arena::claim(<H::Brand as Brand>::Right::right());
         let buffers = fresh.by_ref().take(RING).collect();
         let spares: &'static HandleSet<H::Brand> = Box::leak(Box::default());
         fresh.for_each(|handle| spares.put(handle));
@@ -813,7 +814,7 @@ impl<'p, 'id, H: Home, L: Layout> suite::Harness<'id, L> for Stand<'_, 'p, 'id, 
 fn installed<H: Home, L: Layout>(
     body: impl for<'q, 'p, 'id> FnOnce(Stand<'q, 'p, 'id, H, L>, suite::Rights<'id, L>),
 ) where
-    H::Brand: Brand<Place = ArenaPlace<H::Brand, RX_BYTES>>,
+    H::Brand: Brand<Place = ArenaPlace<H::Brand, RX_BYTES>, Right: OfOneTest>,
 {
     let asked = pin!(branded(async |mint: Mint<'_, PortPools<L>>, _grant| {
         let install = mint.into_pools();
@@ -836,14 +837,16 @@ fn installed<H: Home, L: Layout>(
 }
 
 /// A case of the suite over the port, of the layout `$layout`, with a brand of its own: a brand's
-/// arena is claimed once.
+/// right comes once.
 macro_rules! cases {
     ($($case:ident: $layout:ty, $block:literal, |$stand:ident, $rights:ident| $body:expr;)*) => {$(
         #[test]
         fn $case() {
+            oer_portable_memory_placement::own_series! { Series; }
             oer_portable_memory_dma::arena! {
                 Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 10, size 192, floor 64,
-                    placed by oer_soc_espressif_esp32s31_hal::dma_static in block $block;
+                    placed by oer_soc_espressif_esp32s31_hal::dma_static in block $block,
+                    for oer_portable_memory_placement::Own<Series>;
             }
             struct AtHome;
             impl Home for AtHome {
@@ -1036,7 +1039,8 @@ fn an_engine_runs_on_the_port() {
     enum Nowhere {}
     oer_portable_memory_dma::arena! {
         Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 10, size 192, floor 64,
-            placed by oer_soc_espressif_esp32s31_hal::dma_static in block "wifi_test_engine";
+            placed by oer_soc_espressif_esp32s31_hal::dma_static in block "wifi_test_engine",
+                for oer_portable_memory_placement::Program;
     }
     impl Home for Nowhere {
         type Brand = Rx;

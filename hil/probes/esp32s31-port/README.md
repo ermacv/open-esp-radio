@@ -37,7 +37,7 @@ The start and the stop of the PHY and the MAC beside the port are the pair probe
 
 ## Memory
 
-Every place is taken by a right of the program (`Place`), the DMA memory by its own claims, all
-before the radio's level starts. The engine lies in a `Ground`, since its type names an
+Every place is taken by a right of the program, the DMA memory among them, all before the
+radio's level starts. The engine lies in a `Ground`, since its type names an
 installation. The receive ring is the product's: 32 descriptors and 24 buffers
 beside them, 1 664 octets each.

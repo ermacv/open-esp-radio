@@ -1,7 +1,7 @@
 error[E0624]: method `bytes` is private
-  --> tests/ui/arena_loan_is_the_arenas_to_make.rs:48:19
+  --> tests/ui/arena_loan_is_the_arenas_to_make.rs:49:19
    |
-48 |     let _ = place.bytes(&handle); // ui-error: E0624
+49 |     let _ = place.bytes(&handle); // ui-error: E0624
    |                   ^^^^^ private method
    |
   ::: src/arena.rs
@@ -10,9 +10,9 @@ error[E0624]: method `bytes` is private
    |     -------------------------------------------------------------- private method defined here
 
 error[E0624]: method `bytes_mut` is private
-  --> tests/ui/arena_loan_is_the_arenas_to_make.rs:49:19
+  --> tests/ui/arena_loan_is_the_arenas_to_make.rs:50:19
    |
-49 |     let _ = place.bytes_mut(&mut handle); // ui-error: E0624
+50 |     let _ = place.bytes_mut(&mut handle); // ui-error: E0624
    |                   ^^^^^^^^^ private method
    |
   ::: src/arena.rs
@@ -21,9 +21,9 @@ error[E0624]: method `bytes_mut` is private
    |     -------------------------------------------------------------------------- private method defined here
 
 error[E0624]: associated function `of` is private
-  --> tests/ui/arena_loan_is_the_arenas_to_make.rs:50:11
+  --> tests/ui/arena_loan_is_the_arenas_to_make.rs:51:11
    |
-50 |     Loan::of(place, held) // ui-error: E0624
+51 |     Loan::of(place, held) // ui-error: E0624
    |           ^^ private associated function
    |
   ::: src/arena/loan.rs
@@ -32,9 +32,9 @@ error[E0624]: associated function `of` is private
    |     ------------------------------------------------------------------------------------------ private associated function defined here
 
 error[E0515]: cannot return value referencing function parameter `loan`
-  --> tests/ui/arena_loan_is_the_arenas_to_make.rs:56:5
+  --> tests/ui/arena_loan_is_the_arenas_to_make.rs:57:5
    |
-56 |     loan.bytes() // ui-error: E0515
+57 |     loan.bytes() // ui-error: E0515
    |     ----^^^^^^^^
    |     |
    |     returns a value referencing data owned by the current function

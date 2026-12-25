@@ -32,6 +32,6 @@ pub use claim_cell::{Asked, Claim, ClaimCell, Held, HoldKey, KEYS, KeyOutOfRange
 pub use ground::Ground;
 pub use occupied::Occupied;
 pub use once_value::OnceValue;
+pub use right::{Next, Place, Placed, Program, Right, Rights, Single, Sole};
 #[cfg(any(test, feature = "test-support"))]
-pub use right::Test;
-pub use right::{Next, Place, Placed, Program, Right, Rights, Single};
+pub use right::{OfOneTest, Once, Own, Test};
