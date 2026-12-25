@@ -3,7 +3,9 @@
 #![forbid(unsafe_code)]
 
 use core::cell::Cell;
-use core::sync::atomic::{AtomicUsize, Ordering, fence};
+use core::sync::atomic::Ordering;
+
+use oer_portable_memory_waker::cell::{AtomicUsize, fence};
 
 /// A cursor's word. Each has one writer, the side whose cursor it is.
 ///
@@ -39,8 +41,6 @@ pub trait Word: sealed::Sealed {
     fn theirs(&self) -> usize;
     /// Its writer moves it, behind all it wrote and read before.
     fn publish(&self, value: usize);
-    /// Nobody else has it.
-    fn alone(&mut self) -> &mut usize;
     /// Say that this side waits. What the other did before is seen by the
     /// caller's next look, or it sees this ([`Self::was_raised`]).
     fn raise(&self);
@@ -69,9 +69,6 @@ impl Word for AtomicUsize {
         // cursor that tells of it.
         self.store(value, Ordering::Release);
     }
-    fn alone(&mut self) -> &mut usize {
-        self.get_mut()
-    }
     #[inline]
     fn raise(&self) {
         self.store(1, Ordering::SeqCst);
@@ -99,9 +96,6 @@ impl Word for Cell<usize> {
     fn publish(&self, value: usize) {
         self.set(value);
     }
-    fn alone(&mut self) -> &mut usize {
-        self.get_mut()
-    }
     #[inline]
     fn raise(&self) {
         self.set(1);
@@ -114,6 +108,6 @@ impl Word for Cell<usize> {
 
 mod sealed {
     pub trait Sealed {}
-    impl Sealed for core::sync::atomic::AtomicUsize {}
+    impl Sealed for oer_portable_memory_waker::cell::AtomicUsize {}
     impl Sealed for core::cell::Cell<usize> {}
 }

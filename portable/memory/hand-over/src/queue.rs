@@ -10,13 +10,10 @@
 //! place that it lies in (`oer_portable_memory_placement::Occupied`), and who reads it erases it
 //! there.
 
-use core::{
-    cell::{Cell, UnsafeCell},
-    marker::PhantomData,
-    mem::MaybeUninit,
-    num::NonZeroUsize,
-    sync::atomic::AtomicUsize,
-};
+use core::{cell::Cell, marker::PhantomData, mem::MaybeUninit, num::NonZeroUsize};
+
+use oer_portable_memory_waker::cell::{AtomicUsize, UnsafeCell};
+use oer_portable_values_bounded::{Index, Length};
 
 use crate::word::Word;
 
@@ -27,6 +24,44 @@ pub struct AffineSpscTrySendError<T>(pub T);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AffineSpscTryReceiveError {
     Empty,
+}
+
+/// Where an end of a queue of `DEPTH` cells stands in its ring: a position of twice the
+/// cells, so that a full queue is not an empty one.
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct Cursor<const DEPTH: usize>(usize);
+
+impl<const DEPTH: usize> Cursor<DEPTH> {
+    /// The cell it names.
+    fn cell(self) -> Index<DEPTH> {
+        Index::residue(self.0)
+    }
+
+    /// The position behind it.
+    const fn next(self) -> Self {
+        // A position is below `2 * DEPTH`, which fits `usize`
+        // (`check_capacity`): neither operation wraps.
+        let next = self.0.wrapping_add(1);
+        if next == DEPTH.wrapping_mul(2) {
+            Self(0)
+        } else {
+            Self(next)
+        }
+    }
+
+    /// The cells from it to `later`: at most all of them, as the ends keep it. Two looks
+    /// of a third may see more.
+    const fn to(self, later: Self) -> Length<DEPTH> {
+        // Both are below `2 * DEPTH`, which fits `usize`
+        // (`check_capacity`): no operation here wraps.
+        Length::clamped(if later.0 >= self.0 {
+            later.0.wrapping_sub(self.0)
+        } else {
+            DEPTH
+                .wrapping_mul(2)
+                .wrapping_sub(self.0.wrapping_sub(later.0))
+        })
+    }
 }
 
 /// Storage for one bounded single-producer/single-consumer stream.
@@ -150,44 +185,19 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
     fn len(&self) -> usize {
         // The length is a snapshot that decides no access to a slot;
         // `vacant_slot` and `try_receive` take their own looks.
-        let consumer = self.consumer.theirs();
-        let producer = self.producer.theirs();
-        Self::cursor_distance(consumer, producer).min(DEPTH)
+        let consumer = Cursor::<DEPTH>(self.consumer.theirs());
+        consumer.to(Cursor(self.producer.theirs())).get()
     }
 
-    const fn cursor_distance(consumer: usize, producer: usize) -> usize {
-        // Both cursors are below `2 * DEPTH`, which fits `usize`
-        // (`check_capacity`): no operation here wraps.
-        if producer >= consumer {
-            producer.wrapping_sub(consumer)
-        } else {
-            DEPTH
-                .wrapping_mul(2)
-                .wrapping_sub(consumer.wrapping_sub(producer))
-        }
-    }
-
-    /// The cell a cursor position names: the cursor's residue by `DEPTH`.
-    fn slot(&self, cursor: usize) -> &UnsafeCell<MaybeUninit<T>> {
-        oer_portable_values_bounded::Index::<DEPTH>::residue(cursor).entry(&self.values)
-    }
-
-    const fn advance(cursor: usize) -> usize {
-        // A cursor is below `2 * DEPTH`, which fits `usize`
-        // (`check_capacity`): neither operation wraps.
-        let next = cursor.wrapping_add(1);
-        if next == DEPTH.wrapping_mul(2) {
-            0
-        } else {
-            next
-        }
+    fn slot(&self, cursor: Cursor<DEPTH>) -> &UnsafeCell<MaybeUninit<T>> {
+        cursor.cell().entry(&self.values)
     }
 
     fn vacant_slot(&self) -> Option<AffineSpscSendPermit<'_, T, DEPTH, W>> {
-        let producer = self.producer.own();
+        let producer = Cursor(self.producer.own());
         // The slot this cursor frees was read before this side writes it.
-        let consumer = self.consumer.theirs();
-        if Self::cursor_distance(consumer, producer) >= DEPTH {
+        let consumer = Cursor(self.consumer.theirs());
+        if consumer.to(producer).get() == DEPTH {
             return None;
         }
         Some(AffineSpscSendPermit {
@@ -208,62 +218,70 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
 
     #[inline]
     fn try_receive(&self) -> Result<T, AffineSpscTryReceiveError> {
-        let consumer = self.consumer.own();
+        let consumer = Cursor(self.consumer.own());
         // The slot this cursor passed was written before this side reads it.
-        let producer = self.producer.theirs();
+        let producer = Cursor(self.producer.theirs());
         if consumer == producer {
             return Err(AffineSpscTryReceiveError::Empty);
         }
-        #[expect(
-            unsafe_code,
-            reason = "the single consumer owns this published SPSC slot"
-        )]
-        // SAFETY: only the consumer reaches a published slot, and the
-        // producer writes it again only after the cursor below moves on.
-        let slot = unsafe { &*self.slot(consumer).get() };
-        #[expect(
-            unsafe_code,
-            reason = "the producer's Release cursor published this slot's value"
-        )]
-        // SAFETY: the producer's Release cursor initialized this slot, and
-        // only the consumer moves its affine value out before returning it.
-        let value = unsafe { slot.assume_init_read() };
+        let value = self.slot(consumer).with(|slot| {
+            #[expect(
+                unsafe_code,
+                reason = "the single consumer owns this published SPSC slot"
+            )]
+            // SAFETY: only the consumer reaches a published slot, and the
+            // producer writes it again only after the cursor below moves on.
+            let slot = unsafe { &*slot };
+            #[expect(
+                unsafe_code,
+                reason = "the producer's Release cursor published this slot's value"
+            )]
+            // SAFETY: the producer's Release cursor initialized this slot, and
+            // only the consumer moves its affine value out before returning it.
+            unsafe {
+                slot.assume_init_read()
+            }
+        });
         // The read of the slot above comes before it.
-        self.consumer.publish(Self::advance(consumer));
+        self.consumer.publish(consumer.next().0);
         Ok(value)
     }
 
     /// Drop every value still in the queue: no endpoint exists, the
     /// exclusive borrow proves it. The queue is empty after.
     fn drain(&mut self) {
-        let mut consumer = *self.consumer.alone();
-        let producer = *self.producer.alone();
+        // What brought the borrow here brought both cursors with it.
+        let mut consumer = Cursor(self.consumer.own());
+        let producer = Cursor(self.producer.own());
         while consumer != producer {
-            #[expect(
-                unsafe_code,
-                reason = "the drain releases every still-published affine value"
-            )]
-            // SAFETY: exclusive queue ownership proves no endpoint exists, so
-            // this reference to the slot is the only one.
-            let slot = unsafe { &mut *self.slot(consumer).get() };
-            #[expect(
-                unsafe_code,
-                reason = "a cursor-visible slot holds one published affine value"
-            )]
-            // SAFETY: every cursor-visible slot still contains one initialized
-            // value, dropped once here.
-            unsafe {
-                slot.assume_init_drop();
-            }
-            consumer = Self::advance(consumer);
+            self.slot(consumer).with_mut(|slot| {
+                #[expect(
+                    unsafe_code,
+                    reason = "the drain releases every still-published affine value"
+                )]
+                // SAFETY: exclusive queue ownership proves no endpoint exists, so
+                // this reference to the slot is the only one.
+                let slot = unsafe { &mut *slot };
+                #[expect(
+                    unsafe_code,
+                    reason = "a cursor-visible slot holds one published affine value"
+                )]
+                // SAFETY: every cursor-visible slot still contains one initialized
+                // value, dropped once here.
+                unsafe {
+                    slot.assume_init_drop();
+                }
+            });
+            consumer = consumer.next();
         }
-        *self.consumer.alone() = producer;
+        self.consumer.publish(producer.0);
     }
 
     /// Write `value` in the cell the producer's cursor `producer` names and
     /// publish it: the one write of a cell, for both ways a sender has to
     /// a vacant one.
-    fn publish(&self, producer: usize, value: T) {
+    fn publish(&self, producer: Cursor<DEPTH>, value: T) {
+        self.slot(producer).with_mut(|slot| {
         #[expect(
             unsafe_code,
             reason = "the sole producer writes a cell proven vacant, by its permit, by the tickets' count or by the exchange's turn"
@@ -292,10 +310,17 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
         //   happened before this write, by the other place's own hand-over.
         // The consumer can only free more cells before the Release below.
         unsafe {
-            (*self.slot(producer).get()).write(value);
+            (*slot).write(value);
         }
+        });
         // The write of the slot above comes before it.
-        self.producer.publish(Self::advance(producer));
+        self.producer.publish(producer.next().0);
+    }
+
+    /// Write `value` in the next cell, which is vacant by the caller's proof
+    /// ([`Self::publish`]) and not by a look at the consumer.
+    fn publish_next(&self, value: T) {
+        self.publish(Cursor(self.producer.own()), value);
     }
 }
 
@@ -356,7 +381,7 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscSender<'_, T, DEPTH, W> {
     /// Send without asking whether the cell is vacant: the exchange's, whose ends'
     /// turns keep it so ([`AffineSpscQueue::publish`] has the argument).
     pub(crate) fn send_in_turn(&self, value: T) {
-        self.queue.publish(self.queue.producer.own(), value);
+        self.queue.publish_next(value);
     }
 
     pub fn len(&self) -> usize {
@@ -379,7 +404,7 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscSender<'_, T, DEPTH, W> {
 #[must_use = "send a value or drop the permit to release the producer borrow"]
 pub struct AffineSpscSendPermit<'sender, T, const DEPTH: usize, W: Word = AtomicUsize> {
     queue: &'sender AffineSpscQueue<T, DEPTH, W>,
-    producer: usize,
+    producer: Cursor<DEPTH>,
     _not_sync: PhantomData<Cell<()>>,
 }
 
@@ -420,5 +445,5 @@ pub use circulation::{
     CirculationTake, Ends, Grant, Ticket, Whole, generation,
 };
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "loom")))]
 mod tests;

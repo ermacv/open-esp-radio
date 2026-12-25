@@ -28,6 +28,9 @@ mod queue;
 mod waking;
 mod word;
 
+#[cfg(all(test, feature = "loom"))]
+mod model;
+
 /// The local notify of a queue's end: the default of every queue's notifies.
 pub use oer_portable_memory_waker::AtomicWaker;
 

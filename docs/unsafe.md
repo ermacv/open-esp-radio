@@ -156,7 +156,7 @@ to it; `/` ends a folder of packages.
 | `portable/machine/mmio` | volatile words of registers and their claim; a volatile load or store of a borrowed value |
 | `portable/machine/riscv` | architectural instructions, the running hart |
 | `portable/memory/placement` | cells, claimed places, records that outlive a reset |
-| `portable/memory/hand-over` | the slots of the queue and of the request |
+| `portable/memory/hand-over` | the slots of the queue |
 | `portable/memory/waker` | one task's waker in its cell |
 | `portable/memory/dma` | words and buffers shared with the hardware, addresses in its window |
 | `soc/espressif/family/contracts/layout` | the proof of a secondary hart's entry, the statics the boot zeroes or a reset keeps |

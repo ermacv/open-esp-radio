@@ -5,7 +5,9 @@
 #![forbid(unsafe_code)]
 
 use core::marker::PhantomData;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::Ordering;
+
+use oer_portable_memory_waker::cell::AtomicU32;
 
 /// A set a latch holds: a value of one word whose union is the OR of its
 /// words. `of_word` is given only words that are unions of `word`s, so a set
@@ -93,5 +95,5 @@ impl<S: LatchSet> LatchTake<S> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "loom")))]
 mod tests;

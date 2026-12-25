@@ -53,7 +53,7 @@ module names it.
   extensions, then multi-letter extensions after `_`. The Rust target is a
   bare-metal RV32 target whose single-letter extensions `isa` holds: the
   firmware may build for less than the harts run.
-- `vendor-extensions` names the harts' non-standard extensions as the
+- `vendor-extensions` names the non-standard extensions that every hart has, as the
   vendor's toolchain does: `x` and lowercase letters or digits.
 
 ## Derived facts

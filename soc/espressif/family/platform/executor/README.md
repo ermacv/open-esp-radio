@@ -7,8 +7,7 @@ runtimes expose futures; images choose which executor polls them.
 ## Tasks
 
 Each executor's tasks are declared by `tasks!`, as a set bound to that
-executor by type (`InterruptExecutor<B, N>` or `Executor<B, N>` of the chip
-binding `B`). A set may extend one other set of the same executor and mode
+executor by type (`Executor<B, N>` of the chip binding `B`). A set may extend one other set of the same executor and mode
 (`App: Executor<B, 0> extends Library { … }`): the base's tasks keep their
 indices, the extending set's follow them, and running the executor with the
 extending set polls both through direct calls. `Spawner::base` gives the
@@ -266,9 +265,8 @@ hart's time in its thread-mode executor's wait for an interrupt and its
 wakes (`IDLE`, one `idle::IdleAccount` a hart, under `chip`). The wait reads
 the platform's monotonic microseconds at its two edges, with interrupts
 masked, and adds the span: two clock reads and three stores a wake, nothing a
-poll or a frame. The hart's thread mode is the one writer and the same hart
-the one reader (the entry's `Cpu0`, `Cpu1`), so a read never overlaps a
-write. Totals wrap; a reader takes differences between two reads. The
+poll or a frame. The hart's thread mode is the one writer, and an account is read on
+its own hart, so that a read never overlaps a write; no image reads one. Totals wrap; a reader takes differences between two reads. The
 trace's idle boundaries below take the same two readings; a build of
 neither class reads no clock in the wait.
 

@@ -20,10 +20,10 @@
 //! enabled: only its raw bit is read.
 //!
 //! Which hart a bus serves: core 0 fetches through instruction bus 0 and
-//! core 1 through instruction bus 1; ESP-IDF requests data bus 0 for every
-//! core's data and never data bus 1 (SOURCE:
-//! ESP_IDF_FFF9895C_S31_CACHE_LL_BUSES). Which hart's data accesses each
-//! data bus carries is not established. Only accesses that reach the L1
+//! core 1 through instruction bus 1, and the manual draws a data bus for each
+//! hart (TRM, figure 5.3-3); ESP-IDF opens data bus 0 for either core
+//! and never data bus 1 (SOURCE: ESP_IDF_FFF9895C_S31_CACHE_LL_BUSES). Which
+//! hart's accesses each data bus counts, no run has shown. Only accesses that reach the L1
 //! cache count.
 //!
 //! The counters count only while the L1 cache's trace is on
@@ -54,7 +54,7 @@ oer_portable_values_bounded::members! {
         Ibus0,
         /// Instruction bus 1: core 1's fetches through L1-ICache1.
         Ibus1,
-        /// Data bus 0 of L1-DCache, the one ESP-IDF requests for every core.
+        /// Data bus 0 of L1-DCache, the one ESP-IDF opens for either core.
         Dbus0,
         /// Data bus 1 of L1-DCache.
         Dbus1,

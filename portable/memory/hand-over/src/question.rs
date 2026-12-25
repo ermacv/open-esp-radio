@@ -9,7 +9,9 @@
 //! out, the asker after the answer is in.
 #![forbid(unsafe_code)]
 
-use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use core::sync::atomic::Ordering;
+
+use oer_portable_memory_waker::cell::{AtomicU8, AtomicU32};
 
 const IDLE: u8 = 0;
 const ASKED: u8 = 1;
@@ -134,5 +136,5 @@ impl<const W: usize> AnswerPermit<'_, W> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "loom")))]
 mod tests;
