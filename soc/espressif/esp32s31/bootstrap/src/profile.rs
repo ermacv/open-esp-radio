@@ -295,8 +295,8 @@ pub const READ_WINDOW_LEAST: u32 = 9;
 /// middle of the window: an end that is told wrong by a point moves the middle by half a
 /// one, with some eight points left to either end. More blocks find a soft end more
 /// often, one block of a hundred wrong in two starts of three with a hundred of them and in
-/// somewhat less than half with sixty, and change little of what is taken. A search takes some
-/// 15.5 ms so, by the measured 25.9 ms of a hundred blocks.
+/// somewhat less than half with sixty, and change little of what is taken. A search takes
+/// 15.5 ms so, and 25.9 ms with a hundred.
 ///
 /// SOURCE: a policy value; HW_S31_PSRAM_READ_WINDOW_20261225,
 /// HW_S31_PSRAM_READ_POINT_AT_A_START_20261225.
