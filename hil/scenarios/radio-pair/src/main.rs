@@ -34,11 +34,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 19] = [
-    Case {
-        name: "above",
-        run: above::above,
-    },
+const CASES: [Case; 18] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -139,7 +135,11 @@ const SMALL_RING: [Case; 3] = [
 
 /// The cases of the decided geometry, the receiver built with
 /// `buffers-1664`: the figures and the streams.
-const DECIDED: [Case; 18] = [
+const DECIDED: [Case; 19] = [
+    Case {
+        name: "above",
+        run: above::above,
+    },
     Case {
         name: "top-rate",
         run: figures::top_rate_figures,
