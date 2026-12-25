@@ -337,6 +337,9 @@ impl<K: Ieee80211Capabilities> HtRates<K> {
             } else {
                 GuardInterval::Normal
             },
+            // The MAC sends a chain at the width it is given, whatever the second channel holds.
+            //
+            // SOURCE(esp32s31): HW_WIFIMAC_SECOND_CHANNEL_NOT_SENSED_20261224.
             channel_width: match rate.bandwidth() {
                 PpduBandwidth::Mhz40 => HtChannelWidth::Mhz40,
                 // An HT rate is of 20 or 40 MHz.

@@ -633,6 +633,9 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
 /// only [`PortRates::rate`](crate::PortRates::rate) checks it against the
 /// capabilities and the channel the port runs on.
 ///
+/// The port sends a PPDU at the width the rate names, or not at all: the caller holds an
+/// aggregate within its time at that width, and is not told of another.
+///
 /// The capabilities and the port borrow remain in every derived rate,
 /// retry plan and frame, so a rate checked in one turn is not used after
 /// the port moved on (a start retunes it only under `&mut`).
