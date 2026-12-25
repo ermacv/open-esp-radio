@@ -14,6 +14,7 @@ pub type StationEngine<const WINDOW: usize> = EngineOfStation<
     1500,
     MODEL_TX_BYTES,
     MODEL_TX_BUFFERS,
+    MODEL_PLACES,
     WINDOW,
 >;
 pub type Agreements<const FRAMES: usize, const WINDOW: usize> =

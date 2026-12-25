@@ -353,7 +353,9 @@ one key and one link: what a peer began goes on with nothing after its link's
 end and its key's removal. The whole MSDU is offered to the network as one
 frame to copy; it waits in its context, in the order of the pressure rule, and
 holds no place of the port. What waits for the network has a slot of its own, a
-unit its place's and an MSDU its context's, so none is refused for want of one.
+unit its place's and an MSDU its context's, so none is refused for want of one. The tables have a
+row for each of the port's places and no more: the engine's `STAGING` is the port's, or it does not
+build.
 An MSDU found where the port does not write or read its unit is lost under its
 own name (`RxRefusal::OutsideTheUnit`): the offsets are the engine's, the bounds
 the port's. A fragment is refused (`RxRefusal::Fragment`) when

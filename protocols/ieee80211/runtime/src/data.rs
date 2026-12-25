@@ -123,8 +123,9 @@ pub async fn wait<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
 >(
-    engine: &Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     port: &mut P,
     network: &mut impl NetworkWake,
     owed: Rest,
@@ -135,7 +136,7 @@ where
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
 {
     let deadline = wake_at(engine.deadline(), port.deadline());
     let mut time = pin!(async {
@@ -187,8 +188,9 @@ pub fn turn<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
 >(
-    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     owed: Rest,
     came: Came,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
@@ -198,7 +200,7 @@ where
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
     N: Network<P::Room, P::Lent, PEERS, MSDU>,
     R: Rates<'id, P::Caps>,
     E: EventSink<DataEvent>,

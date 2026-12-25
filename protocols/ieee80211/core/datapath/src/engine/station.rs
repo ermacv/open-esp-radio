@@ -722,6 +722,7 @@ impl<
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const MSDU: usize,
+    const STAGING: usize,
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
@@ -730,15 +731,17 @@ impl<
         'r,
         'id,
         P,
-        StationParts<'r, 'id, P, GROUPS, AGREEMENTS, WINDOW, T>,
+        StationParts<'r, 'id, P, GROUPS, AGREEMENTS, STAGING, WINDOW, T>,
         PEERS,
         LENT,
         MSDU,
         BYTES,
         FRAMES,
+        STAGING,
     >
 where
-    StationParts<'r, 'id, P, GROUPS, AGREEMENTS, WINDOW, T>: Parts<'id, P, PEERS, BYTES, FRAMES>,
+    StationParts<'r, 'id, P, GROUPS, AGREEMENTS, STAGING, WINDOW, T>:
+        Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -759,6 +762,7 @@ impl<
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const MSDU: usize,
+    const STAGING: usize,
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
@@ -777,6 +781,7 @@ impl<
         MSDU,
         BYTES,
         FRAMES,
+        STAGING,
         WINDOW,
         T,
     >
@@ -797,12 +802,13 @@ fn part<
     S,
     const GROUPS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 >(
     parts: &'s mut S,
-) -> &'s mut Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>
+) -> &'s mut Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>
 where
-    S: Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
+    S: Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
 {
     parts.part_mut()
 }
@@ -825,17 +831,18 @@ fn take<
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const MSDU: usize,
+    const STAGING: usize,
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     command: StationCommand<T, P::Block, P::Caps>,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
 ) -> Rest
 where
-    S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
+        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
         + HasLane<T, P::Block, P::Caps>,
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -937,17 +944,18 @@ fn told<
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const MSDU: usize,
+    const STAGING: usize,
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     facts: &LinkFacts<P::Caps>,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
 ) -> (Done, Rest)
 where
-    S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
+        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -987,18 +995,19 @@ fn receives<
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const MSDU: usize,
+    const STAGING: usize,
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     rule: &StationReceive<P::Caps>,
     protection: InterfaceProtection,
     port: &mut P,
 ) -> Done
 where
-    S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
+        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -1032,17 +1041,18 @@ fn installs<
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const MSDU: usize,
+    const STAGING: usize,
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     keys: FrameKeys,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
 ) -> Rest
 where
-    S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
+        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
         + HasLane<T, P::Block, P::Caps>,
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1100,16 +1110,17 @@ fn follow<
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const MSDU: usize,
+    const STAGING: usize,
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
 ) -> Rest
 where
-    S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
+        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
         + HasLane<T, P::Block, P::Caps>,
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1153,16 +1164,17 @@ fn follow_frame<
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const MSDU: usize,
+    const STAGING: usize,
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
 ) -> Rest
 where
-    S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
+        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
         + HasLane<T, P::Block, P::Caps>,
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1247,16 +1259,17 @@ fn unlink<
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const MSDU: usize,
+    const STAGING: usize,
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
 ) -> Rest
 where
-    S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
+        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -1285,16 +1298,17 @@ fn release<
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const MSDU: usize,
+    const STAGING: usize,
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     turn: &mut Turn<'_, P, N, R, E, C, D>,
 ) -> (Done, Rest)
 where
-    S: Parts<'id, P, PEERS, BYTES, FRAMES>
-        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
+        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -1319,15 +1333,16 @@ fn give<
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const MSDU: usize,
+    const STAGING: usize,
     const WINDOW: usize,
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     port: &mut P,
 ) -> Option<StationEnd<T, P::Block, P::Caps>>
 where
-    S: Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>>
+    S: Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
         + HasLane<T, P::Block, P::Caps>,
 {
     let station = part(&mut engine.parts);
@@ -1418,8 +1433,15 @@ where
     })
 }
 
-impl<'r, 'id: 'r, P, const GROUPS: usize, const AGREEMENTS: usize, const WINDOW: usize>
-    Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, WINDOW>
+impl<
+    'r,
+    'id: 'r,
+    P,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const STAGING: usize,
+    const WINDOW: usize,
+> Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>
 where
     P: ReceivePort<'id>,
 {

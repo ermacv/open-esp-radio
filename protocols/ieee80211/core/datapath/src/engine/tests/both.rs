@@ -40,6 +40,7 @@ pub(super) type BothEngine<
     MSDU,
     MODEL_TX_BYTES,
     MODEL_TX_BUFFERS,
+    P,
     W,
 >;
 

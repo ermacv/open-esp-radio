@@ -404,7 +404,7 @@ impl<'id, I: InterfaceRole, K: Ieee80211Capabilities, H> RxBlockAckTypes
 
 /// The receive agreements of the data: `AGREEMENTS` banks, each the port's
 /// slot's place, for the agreements of `PEERS` peers, and a cell for each
-/// place a port may have, since every unit the reorder retains is in one.
+/// of the port's staging places, since every unit the reorder retains is in one.
 type Agreements<
     'r,
     'id,
@@ -413,6 +413,7 @@ type Agreements<
     H,
     const PEERS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > = RxBlockAckStorage<
     'r,
@@ -421,7 +422,7 @@ type Agreements<
     EngineAgreements<'id, I, K, H>,
     PEERS,
     AGREEMENTS,
-    PLACES,
+    STAGING,
     WINDOW,
 >;
 
@@ -433,8 +434,9 @@ type AgreementsRoom<
     H,
     const PEERS: usize,
     const AGREEMENTS: usize,
+    const STAGING: usize,
     const WINDOW: usize,
-> = RxBlockAckRoom<'id, I, EngineAgreements<'id, I, K, H>, PEERS, AGREEMENTS, PLACES, WINDOW>;
+> = RxBlockAckRoom<'id, I, EngineAgreements<'id, I, K, H>, PEERS, AGREEMENTS, STAGING, WINDOW>;
 
 /// Whether a link's data goes, as its controller says: at the link's making,
 /// and at each hold and release of it.
@@ -551,14 +553,15 @@ impl Rest {
 
 /// What is wrong with an engine over `staging` places with the receive
 /// window `window` under a capability of `max_window`, if anything: a port
-/// stages into at most the contract's places; the window is 1 to the
+/// stages into at most the contract's places; the engine's tables of units have `rows` rows, one
+/// a place; the window is 1 to the
 /// capability; the reorder's frames (the window) leave a staging place free.
 ///
 /// Of its `lent` buffers out at once and its port's `frames`: one at least, and no more than
 /// there are beside the engine's own. Of the port's `subframes` one at least: a publication takes a
 /// frame.
 const fn engine_refusal(
-    staging: usize,
+    (staging, rows): (usize, usize),
     window: usize,
     max_window: Option<oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow>,
     subframes: ChainLength,
@@ -573,6 +576,10 @@ const fn engine_refusal(
         )
     } else if staging > PLACES {
         Some("a port stages into at most the contract's PLACES")
+    } else if rows != staging {
+        Some(
+            "the engine has a row for each of the port's staging places: its STAGING is the port's",
+        )
     } else if window == 0
         || match max_window {
             Some(most) => window > most.get() as usize,
@@ -641,7 +648,9 @@ impl Backlog {
 /// The engine of an installation: the radio, once, and its `parts`, an interface each
 /// ([`Part`]), in a tuple. Of the radio are the queues of its `PEERS` peers with the accounts of
 /// the air, the gate, what waits for the network and the buffers that are out, at most
-/// `LENT` at once. It runs on a port of `FRAMES` transmit buffers of `BYTES` octets, and
+/// `LENT` at once. It runs on a port of `FRAMES` transmit buffers of `BYTES` octets and of `STAGING`
+/// places for received units, a row for each in its tables (the port's own constant, checked where
+/// it is built), and
 /// sends frames of at most `MSDU` octets behind their Ethernet header.
 ///
 /// What it needs of a part it asks (`part::Parts`).
@@ -655,13 +664,14 @@ pub struct Engine<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
 > {
     /// The buffers a section grants at most.
     budget: u8,
     /// The installation's transmit gate, whose state lies here alone.
     gate: TransmitGate<'id>,
     /// The received units the engine holds for the network.
-    receive: Receive<'r, 'id, P::Held>,
+    receive: Receive<'r, 'id, P::Held, STAGING>,
     queues: Occupied<'r, TxQueues<PEERS>>,
     /// The interfaces, each with its places, built once.
     parts: S,
@@ -684,18 +694,20 @@ pub type EngineOfStation<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
     T = (),
 > = Engine<
     'r,
     'id,
     P,
-    StationParts<'r, 'id, P, GROUPS, AGREEMENTS, WINDOW, T>,
+    StationParts<'r, 'id, P, GROUPS, AGREEMENTS, STAGING, WINDOW, T>,
     1,
     LENT,
     MSDU,
     BYTES,
     FRAMES,
+    STAGING,
 >;
 
 /// The engine of an installation that is an access point of `CLIENTS` clients: of `PEERS`
@@ -712,17 +724,19 @@ pub type EngineOfAccessPoint<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
 > = Engine<
     'r,
     'id,
     P,
-    AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, WINDOW>,
+    AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW>,
     PEERS,
     LENT,
     MSDU,
     BYTES,
     FRAMES,
+    STAGING,
 >;
 
 /// The engine of an installation that is a station and an access point of `CLIENTS` clients:
@@ -742,18 +756,32 @@ pub type EngineOfBoth<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
     T = (),
 > = Engine<
     'r,
     'id,
     P,
-    Both<'r, 'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW, T>,
+    Both<
+        'r,
+        'id,
+        P,
+        CLIENTS,
+        STATION_GROUPS,
+        STATION_AGREEMENTS,
+        GROUPS,
+        AGREEMENTS,
+        STAGING,
+        WINDOW,
+        T,
+    >,
     PEERS,
     LENT,
     MSDU,
     BYTES,
     FRAMES,
+    STAGING,
 >;
 
 /// What a pass of grants did.
@@ -775,28 +803,28 @@ pub struct EngineFits(());
 /// The engine type of a handle's methods, of parts `S`.
 macro_rules! engine {
     () => {
-        Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
+        Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>
     };
 }
 
 /// The part a handle's methods act on.
 macro_rules! part {
     () => {
-        Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>
+        Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
     };
 }
 
 /// A station's part.
 macro_rules! station {
     () => {
-        Part<'r, 'id, P, StationRole, 1, GROUPS, AGREEMENTS, WINDOW>
+        Part<'r, 'id, P, StationRole, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>
     };
 }
 
 /// An access point's part, whose group key slots are its group's.
 macro_rules! access_point {
     () => {
-        Part<'r, 'id, P, AccessPointRole, COUNT, 0, AGREEMENTS, WINDOW>
+        Part<'r, 'id, P, AccessPointRole, COUNT, 0, AGREEMENTS, STAGING, WINDOW>
     };
 }
 
@@ -821,6 +849,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
 > Reach<'_, engine!(), M>
 {
     fn part(&self) -> &M {
@@ -843,8 +872,9 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
-> EngineOfStation<'r, 'id, P, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW, T>
+> EngineOfStation<'r, 'id, P, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, STAGING, WINDOW, T>
 {
     /// The engine's relations, checked where it is built: a port stages
     /// into at most the contract's places; the receive window is 1 to the
@@ -852,7 +882,7 @@ impl<
     /// window) leave a staging place free (`WINDOW <= FRAMES < STAGING`).
     pub const GEOMETRY: EngineFits = {
         if let Some(refusal) = engine_refusal(
-            P::STAGING,
+            (P::STAGING, STAGING),
             WINDOW,
             P::Caps::CAPS.rx_block_ack_max_window,
             P::Caps::CAPS.ampdu.max_subframes,
@@ -877,6 +907,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 >
     EngineOfAccessPoint<
@@ -891,6 +922,7 @@ impl<
         MSDU,
         BYTES,
         FRAMES,
+        STAGING,
         WINDOW,
     >
 {
@@ -898,7 +930,7 @@ impl<
     /// are the clients and the group.
     pub const GEOMETRY: EngineFits = {
         if let Some(refusal) = engine_refusal(
-            P::STAGING,
+            (P::STAGING, STAGING),
             WINDOW,
             P::Caps::CAPS.rx_block_ack_max_window,
             P::Caps::CAPS.ampdu.max_subframes,
@@ -924,7 +956,8 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
-> Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
+    const STAGING: usize,
+> Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>
 {
     /// The place of the data of the interface `M`: what it is now, and the transitions it
     /// offers. An engine of one interface has one `M`; one of both names each
@@ -953,13 +986,14 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
     const PEERS: usize,
     const LENT: usize,
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
-> Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
+    const STAGING: usize,
+> Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1646,7 +1680,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
     const COUNT: usize,
@@ -1656,6 +1690,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > Reach<'_, engine!(), part!()>
 where
@@ -2018,7 +2053,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
     const COUNT: usize,
@@ -2028,6 +2063,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > FlowingData<'a, engine!(), part!()>
 where
@@ -2143,7 +2179,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
     const COUNT: usize,
@@ -2153,6 +2189,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > LinkedPeer<'a, engine!(), part!()>
 where
@@ -2320,7 +2357,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
     const COUNT: usize,
@@ -2330,6 +2367,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > UnnamedTids<'a, engine!(), part!()>
 where
@@ -2367,7 +2405,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
     const COUNT: usize,
@@ -2377,6 +2415,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > DrainingTid<'a, engine!(), part!()>
 where
@@ -2409,7 +2448,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
     const COUNT: usize,
@@ -2419,6 +2458,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > NamedTid<'a, engine!(), part!()>
 where
@@ -2485,7 +2525,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
     const COUNT: usize,
@@ -2495,6 +2535,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > RestedData<'a, engine!(), part!()>
 {
@@ -2512,7 +2553,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
     const COUNT: usize,
@@ -2522,6 +2563,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > StoppedData<'a, engine!(), part!()>
 where
@@ -2574,7 +2616,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<station!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<station!()>,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -2582,6 +2624,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > FreePeer<'a, engine!(), station!()>
 where
@@ -2616,7 +2659,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<access_point!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<access_point!()>,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2624,6 +2667,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > FreePeer<'a, engine!(), access_point!()>
 where
@@ -2656,7 +2700,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<station!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<station!()>,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -2664,6 +2708,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > FlowingData<'a, engine!(), station!()>
 where
@@ -2683,7 +2728,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<access_point!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<access_point!()>,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2691,6 +2736,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > FlowingData<'a, engine!(), access_point!()>
 where
@@ -2709,7 +2755,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
     const COUNT: usize,
@@ -2719,6 +2765,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > EmptyKey<'a, engine!(), part!()>
 where
@@ -2761,7 +2808,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
     const COUNT: usize,
@@ -2771,6 +2818,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > InstalledKey<'a, engine!(), part!()>
 where
@@ -2864,7 +2912,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<access_point!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<access_point!()>,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2872,6 +2920,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > LinkedPeer<'a, engine!(), access_point!()>
 {
@@ -2897,8 +2946,9 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
-> EngineOfStation<'r, 'id, P, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW, T>
+> EngineOfStation<'r, 'id, P, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, STAGING, WINDOW, T>
 {
     /// The engine of stopped data, made in `room`, where it stays, once of its
     /// interface's `rights` and the installation's `gate`, which it holds for
@@ -2947,6 +2997,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 >
     EngineOfAccessPoint<
@@ -2961,6 +3012,7 @@ impl<
         MSDU,
         BYTES,
         FRAMES,
+        STAGING,
         WINDOW,
     >
 {
@@ -3002,8 +3054,11 @@ impl<
     /// The place of the access point's data.
     pub fn access_point(
         &mut self,
-    ) -> DataPlace<'_, Self, Part<'r, 'id, P, AccessPointRole, CLIENTS, 0, AGREEMENTS, WINDOW>>
-    {
+    ) -> DataPlace<
+        '_,
+        Self,
+        Part<'r, 'id, P, AccessPointRole, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+    > {
         self.data()
     }
 }
@@ -3051,6 +3106,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 >
     EngineOfBoth<
@@ -3067,6 +3123,7 @@ impl<
         MSDU,
         BYTES,
         FRAMES,
+        STAGING,
         WINDOW,
         T,
     >
@@ -3077,7 +3134,7 @@ impl<
     /// need not: the frame that takes the last place makes the oldest hole of both give way.
     pub const GEOMETRY: EngineFits = {
         if let Some(refusal) = engine_refusal(
-            P::STAGING,
+            (P::STAGING, STAGING),
             WINDOW,
             P::Caps::CAPS.rx_block_ack_max_window,
             P::Caps::CAPS.ampdu.max_subframes,
@@ -3149,7 +3206,7 @@ impl<
     ) -> DataPlace<
         '_,
         Self,
-        Part<'r, 'id, P, StationRole, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW>,
+        Part<'r, 'id, P, StationRole, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW>,
     > {
         self.data()
     }
@@ -3157,8 +3214,11 @@ impl<
     /// The place of the access point's data.
     pub fn access_point(
         &mut self,
-    ) -> DataPlace<'_, Self, Part<'r, 'id, P, AccessPointRole, CLIENTS, 0, AGREEMENTS, WINDOW>>
-    {
+    ) -> DataPlace<
+        '_,
+        Self,
+        Part<'r, 'id, P, AccessPointRole, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+    > {
         self.data()
     }
 }
@@ -3173,12 +3233,13 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
-> Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
+    const STAGING: usize,
+> Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>
 {
     /// The radio of `parts`, its own tables made in their places.
     fn with<const CONTEXTS: usize>(
         (receive, queues): (
-            &'r mut ReceiveRoom<'r, 'id, P::Held>,
+            &'r mut ReceiveRoom<'r, 'id, P::Held, STAGING>,
             &'r mut MaybeUninit<TxQueues<PEERS>>,
         ),
         parts: S,
@@ -3208,7 +3269,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<access_point!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<access_point!()>,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -3216,6 +3277,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > LinkedPeer<'_, engine!(), access_point!()>
 where
@@ -3269,7 +3331,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<access_point!()>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<access_point!()>,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -3277,6 +3339,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 > FlowingData<'a, engine!(), access_point!()>
 where
@@ -3305,7 +3368,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<GroupPeer<'id, P, GROUPS>>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<GroupPeer<'id, P, GROUPS>>,
     M,
     const PEERS: usize,
     const LENT: usize,
@@ -3313,6 +3376,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
 > FreeGroup<'a, engine!(), GroupPeer<'id, P, GROUPS>, M>
 where
     P::Ack: Copy,
@@ -3344,7 +3408,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<GroupPeer<'id, P, GROUPS>>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<GroupPeer<'id, P, GROUPS>>,
     M,
     const PEERS: usize,
     const LENT: usize,
@@ -3352,6 +3416,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
 > LinkedGroup<'a, engine!(), GroupPeer<'id, P, GROUPS>, M>
 where
     P::Ack: Copy,
@@ -3537,6 +3602,7 @@ fn give_up_held<
     const PEERS: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
 >(
     port: &mut P,
     parts: &mut S,
@@ -3545,7 +3611,7 @@ fn give_up_held<
 ) -> bool
 where
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
 {
     let laid = |peer: Peer<PEERS>| {
         WmmUserPriority::ALL
@@ -3634,8 +3700,9 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
-> EngineOfStation<'r, 'id, P, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW, T>
+> EngineOfStation<'r, 'id, P, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, STAGING, WINDOW, T>
 {
     /// The engine's whole state, read from its private fields, for the
     /// search that merges equal states.
@@ -3676,6 +3743,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 >
     EngineOfAccessPoint<
@@ -3690,6 +3758,7 @@ impl<
         MSDU,
         BYTES,
         FRAMES,
+        STAGING,
         WINDOW,
     >
 {
@@ -3736,6 +3805,7 @@ impl<
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
+    const STAGING: usize,
     const WINDOW: usize,
 >
     EngineOfBoth<
@@ -3752,6 +3822,7 @@ impl<
         MSDU,
         BYTES,
         FRAMES,
+        STAGING,
         WINDOW,
         T,
     >

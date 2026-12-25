@@ -53,6 +53,7 @@ type StationEngine<'r, 'id, 'lane> = EngineOfStation<
     MSDU,
     MODEL_TX_BYTES,
     MODEL_TX_BUFFERS,
+    MODEL_PLACES,
     { MODEL_PLACES - 1 },
     StationTicket<'lane>,
 >;
