@@ -39,7 +39,7 @@ fn a_number_of_no_range_is_none() {
 /// Each atom changes its own bits, and the rest of the word stays.
 #[test]
 fn an_atom_keeps_what_is_not_its_own() {
-    let mut memory = vec![u32::MAX & !(1 << 22); registers::SIZE / 4];
+    let mut memory = vec![!(1 << 22); registers::SIZE / 4];
     let mut sensor = Sensor::new(Control::host(&mut memory).expect("the sensor's words"));
     assert_eq!(sensor.code(), 0xff);
     sensor.power(PowerUp::Enabled);
