@@ -615,9 +615,9 @@ pub struct Bootstrap {
     pub core_voltage: CoreVoltageParts,
     /// The L1 caches, which their driver takes.
     pub cache: L1Cache,
-    /// The flash's two controllers, for its driver.
     /// The caches' clocks.
     pub cache_clock: CacheClock,
+    /// The flash's two controllers, for its driver.
     pub flash: BootFlashParts,
     /// Timer group zero's frequency counter, which measures RC_SLOW.
     pub frequency_counter: FrequencyCounter0,
