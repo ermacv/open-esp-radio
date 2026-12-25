@@ -22,7 +22,10 @@ pub enum Class {
     Open,
     /// The same, a beacon: the next one says it again.
     Beacon,
-    /// It was verified under its peer's key, or is EAPOL that comes before there is one.
+    /// Nothing, but it is EAPOL in the open, in the name of a peer whose handshake is not over: its
+    /// key comes of such messages.
+    Handshake,
+    /// It was verified under its peer's key.
     Proven,
 }
 
@@ -37,8 +40,8 @@ pub struct Shares {
 }
 
 impl Shares {
-    /// `STRANGERS` of strangers, `KNOWN` with the open frames in a peer's name, `ALL` with what is
-    /// proven.
+    /// `STRANGERS` of strangers, `KNOWN` with the open frames in a peer's name, `ALL` with a
+    /// handshake's and what is proven.
     pub const fn constant<const STRANGERS: u8, const KNOWN: u8, const ALL: u8>() -> Self {
         const {
             if STRANGERS == 0 || STRANGERS > KNOWN || KNOWN > ALL {
@@ -57,7 +60,7 @@ impl Shares {
         match class {
             Class::Stranger => self.strangers,
             Class::Open | Class::Beacon => self.known,
-            Class::Proven => self.all,
+            Class::Handshake | Class::Proven => self.all,
         }
     }
 }
@@ -83,6 +86,7 @@ pub struct Unheard {
     pub strangers: u16,
     pub open: u16,
     pub beacons: u16,
+    pub handshakes: u16,
     pub proven: u16,
 }
 
@@ -93,6 +97,7 @@ impl Unheard {
             Class::Stranger => &mut self.strangers,
             Class::Open => &mut self.open,
             Class::Beacon => &mut self.beacons,
+            Class::Handshake => &mut self.handshakes,
             Class::Proven => &mut self.proven,
         };
         *count = count.saturating_add(1);
@@ -170,6 +175,8 @@ impl<T, const UNITS: usize> UnitDesk<T, UNITS> {
             Class::Stranger => same(&[Class::Stranger]) == 0,
             Class::Open => same(&[Class::Open, Class::Beacon]) < open,
             Class::Beacon => same(&[Class::Beacon]) == 0 && same(&[Class::Open]) < open,
+            // Apart: a forged message holds no verified frame of the peer up.
+            Class::Handshake => same(&[Class::Handshake]) == 0,
             Class::Proven => same(&[Class::Proven]) == 0,
         }
     }

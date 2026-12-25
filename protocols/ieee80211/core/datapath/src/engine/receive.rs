@@ -1349,7 +1349,7 @@ where
             // A Message 3 again, of the first handshake, comes so to a station that has its key.
             (true, VifRole::Station, _) | (true, _, Carrying::Held) => {
                 sender.eapol_came(now);
-                Route::Controller(Some(from.peer), Class::Proven)
+                Route::Controller(Some(from.peer), Class::Handshake)
             }
         };
     }

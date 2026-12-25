@@ -183,10 +183,13 @@ by its kind (`Unheard`). The MAC acknowledged it, so nobody sends it again.
 | `Stranger` | of somebody who joins our access point, or overheard | two, one an address |
 | `Open` | in the open, in the name of a linked peer or of the access point whose BSS the station's rule names | three with those, one a client, two of a station's access point |
 | `Beacon` | the same, a beacon | one of the station's two |
-| `Proven` | verified under its peer's key; EAPOL before a client carries, and at a station always | all four, one a peer |
+| `Handshake` | EAPOL in the open: of a client that does not carry yet, and of a station's access point always | all four, one a peer |
+| `Proven` | verified under its peer's key | all four, one a peer |
 
-- So what anybody can send never takes the last unit. The price of the kept beacon: with it and
-  one more open frame unread, a Deauthentication that is not protected waits for its repetition.
+- So no management frame that anybody can send takes the last unit. Forged EAPOL can, for a
+  handshake's messages come before there is a key; it holds no verified frame of its peer up.
+- The price of the kept beacon: with it and one more open frame unread, a Deauthentication that is
+  not protected waits for its repetition.
 - EAPOL in the open of a client whose data goes under its key is dropped.
 - **Each ticket that is home has a place** of the port's that no data takes (`Section::places`), beside the
   one through which the ring is read; a window and the units leave that one free, or the desk does

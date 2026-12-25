@@ -20,11 +20,11 @@ fn taken(role: VifRole, frames: &[(Class, u8)]) -> Vec<bool> {
         .collect()
 }
 
-/// What anybody can send takes three of the four at the most, strangers two: whatever they send,
-/// what is proven has the last.
+/// The management frames that anybody can send take three of the four at the most, strangers two:
+/// what is proven has the last, and beside EAPOL in the open of its peer it has a place too.
 #[test]
 fn what_proves_nothing_never_takes_the_last_unit() {
-    use Class::{Beacon, Open, Proven, Stranger};
+    use Class::{Beacon, Handshake, Open, Proven, Stranger};
     use VifRole::{AccessPoint, Station};
     let strangers = [
         (Stranger, 1),
@@ -53,6 +53,8 @@ fn what_proves_nothing_never_takes_the_last_unit() {
     // A station's one peer has two open ones, of which one is a beacon at the most.
     let peer = [(Beacon, 1), (Beacon, 1), (Open, 1), (Open, 1), (Proven, 1)];
     assert_eq!(taken(Station, &peer), [true, false, true, false, true]);
+    let forged = [(Handshake, 1), (Handshake, 1), (Proven, 1)];
+    assert_eq!(taken(Station, &forged), [true, false, true]);
     let without = [(Open, 1), (Open, 1), (Beacon, 1)];
     assert_eq!(taken(Station, &without), [true, true, false]);
 }

@@ -36,8 +36,6 @@
 //!   reaches the head; a stopping interface's line goes back
 //!   ([`Pressure::withdraw`]).
 
-use core::num::NonZeroU8;
-
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
 
@@ -85,38 +83,41 @@ pub(super) trait Slotted<const N: usize> {
     fn slot(&self) -> Index<N>;
 }
 
-/// The interface whose line one waits in.
+/// What one waits for, and with whom.
 ///
 /// No line is nought, so an empty slot is octets of nought: a table in which nothing waits is a
 /// clear of its place, and no copy of constant memory.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Line(NonZeroU8);
+#[repr(u8)]
+enum Line {
+    /// The station's network.
+    Station = 1,
+    /// The access point's.
+    AccessPoint = 2,
+    /// The link of this client of the access point, whose first data it is: in no line of the
+    /// interface, where it would stop the others.
+    First(u8) = 3,
+}
 
 impl Line {
-    const STATION: Self = Self(NonZeroU8::MIN);
-    const ACCESS_POINT: Self = Self(NonZeroU8::MIN.saturating_add(1));
-
     const fn of(role: VifRole) -> Self {
         match role {
-            VifRole::Station => Self::STATION,
-            VifRole::AccessPoint => Self::ACCESS_POINT,
+            VifRole::Station => Self::Station,
+            VifRole::AccessPoint => Self::AccessPoint,
         }
     }
 
-    /// The place of client `peer` of an access point, whose first data waits for its link and not
-    /// for the network: in no line, where it would stop the others.
-    const fn first(peer: u8) -> Self {
-        Self(Self::ACCESS_POINT.0.saturating_add(1).saturating_add(peer))
-    }
-
-    /// Whether it is such a place.
+    /// Whether it waits for a client's link.
     const fn is_first(self) -> bool {
-        self.0.get() > Self::ACCESS_POINT.0.get()
+        matches!(self, Self::First(_))
     }
 
-    /// Whether what waits in it is of the interface of `role`.
-    fn is_of(self, role: VifRole) -> bool {
-        self == Self::of(role) || (self.is_first() && role == VifRole::AccessPoint)
+    /// The interface whose what waits in it is.
+    const fn role(self) -> VifRole {
+        match self {
+            Self::Station => VifRole::Station,
+            Self::AccessPoint | Self::First(_) => VifRole::AccessPoint,
+        }
     }
 }
 
@@ -288,11 +289,12 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
         self.first = first;
     }
 
-    /// The network gave `reclaimed` units back.
+    /// The controller was lent a unit.
     pub(super) const fn lends(&mut self) {
         self.lent = self.lent.saturating_add(1);
     }
 
+    /// The network and the controller gave `reclaimed` units back.
     pub(super) fn reclaimed(&mut self, reclaimed: usize) {
         self.lent = self
             .lent
@@ -383,7 +385,7 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
         };
         while let Some(waiting) = self.units.pop_where(goes) {
             self.units.put(Waiting {
-                line: Line::ACCESS_POINT,
+                line: Line::AccessPoint,
                 since: now,
                 ..waiting
             });
@@ -400,7 +402,7 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
 
     /// The link of client `peer` ends, or its key goes: one of its first data; `None`: none is left.
     pub(super) fn first_data_of(&mut self, peer: u8) -> Option<U> {
-        let line = Line::first(peer);
+        let line = Line::First(peer);
         let ended = self.units.pop_where(|waiting| waiting.line == line)?;
         Some(ended.handle)
     }
@@ -408,11 +410,13 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
     /// One of what waits in `line`, its head first: an interface's go back as its data
     /// stops. `None` when none is left.
     pub(super) fn withdraw(&mut self, line: VifRole) -> Option<Kind<U, A>> {
-        let unit = self.units.pop_where(|waiting| waiting.line.is_of(line));
+        let unit = self.units.pop_where(|waiting| waiting.line.role() == line);
         if let Some(unit) = unit {
             return Some(Kind::Unit(unit.handle));
         }
-        let aside = self.asides.pop_where(|waiting| waiting.line.is_of(line))?;
+        let aside = self
+            .asides
+            .pop_where(|waiting| waiting.line.role() == line)?;
         Some(Kind::Aside(aside.handle))
     }
 
@@ -539,7 +543,7 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
         place: Place,
         now: Instant,
     ) -> Decision<U, A, T, W> {
-        let line = Line::first(peer);
+        let line = Line::First(peer);
         let of_all = self.units.iter().filter(|waiting| waiting.line.is_first());
         let of_it = self.units.iter().filter(|waiting| waiting.line == line);
         let over = since
