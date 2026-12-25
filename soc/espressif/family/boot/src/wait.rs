@@ -196,13 +196,11 @@ impl<'clock, C: Clock<D> + ?Sized, D: Deadlines> BootDeadline<'clock, C, D> {
             Err(refused) => refused,
         };
         // One tick more: the start's tick may be nearly over when it is read.
-        let limit = self
-            .clock
-            .now()
+        let mut now = self.clock.now();
+        let limit = now
             .saturating_add(on_its_clock(wait.bound))
             .saturating_add(on_its_clock(TICK));
         loop {
-            let now = self.clock.now();
             state = match attempt(state) {
                 Ok(next) => return Ok(next),
                 Err(refused) => refused,
@@ -213,6 +211,7 @@ impl<'clock, C: Clock<D> + ?Sized, D: Deadlines> BootDeadline<'clock, C, D> {
             if now >= limit {
                 return Err(WaitFailure::TimedOut(wait.name));
             }
+            now = self.clock.now();
         }
     }
 
