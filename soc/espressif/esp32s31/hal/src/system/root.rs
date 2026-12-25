@@ -104,6 +104,9 @@ pub struct Root {
     debug_status: Right<rights::DebugStatus>,
     pending_sources: Right<rights::PendingSources>,
     unserved_lines: Right<rights::UnservedLines>,
+    cpu0_line: Right<rights::Cpu0Line>,
+    cpu1_line: Right<rights::Cpu1Line>,
+    clock_counter: Right<rights::ClockCounter>,
     hart1_mail: Right<rights::Hart1Mail>,
     hart1_work: Right<rights::Hart1Work>,
     /// The program's rights to its own places.
@@ -113,10 +116,13 @@ pub struct Root {
 mod adoption;
 pub(crate) mod rights;
 pub use adoption::{
-    FlashParts, Hardware, Hart1Parts, PlatformParts, RuntimePort, RuntimeResources, WatchdogParts,
-    Watchdogs,
+    FlashParts, Hardware, Hart1Parts, PlatformParts, RuntimePort, RuntimeResources,
+    SystemTimerParts, WatchdogParts, Watchdogs,
 };
-pub use rights::{Hart1Mail, Hart1Work, ProgramRight, ProgramRights};
+use oer_soc_espressif_family_contracts_platform::HartLine;
+pub use rights::{
+    ClockCounter, Cpu0Line, Cpu1Line, Hart1Mail, Hart1Work, ProgramRight, ProgramRights,
+};
 
 impl Root {
     /// The root, for the program's rights from their beginning: the chip is the
@@ -132,6 +138,9 @@ impl Root {
             debug_status,
             pending_sources,
             unserved_lines,
+            cpu0_line,
+            cpu1_line,
+            clock_counter,
             hart1_mail,
             hart1_work,
             program,
@@ -146,6 +155,9 @@ impl Root {
             debug_status,
             pending_sources,
             unserved_lines,
+            cpu0_line,
+            cpu1_line,
+            clock_counter,
             hart1_mail,
             hart1_work,
             rights: program,
@@ -486,12 +498,16 @@ impl Root {
                     crypto_clock.reference240,
                 ),
                 ecc: crate::peripherals::ecc::EccParts::new(ecc),
-                system_timer: SystemTimer::new(system_timer),
+                system_timer: adoption::SystemTimerParts {
+                    timer: SystemTimer::new(system_timer),
+                    clock: self.clock_counter,
+                },
                 timg0_alarm: Timg0AlarmParts::new(timer_group0),
                 timg1_alarm,
                 timg1_timer1,
                 cache_counters: CacheCounters::new(cache_counters),
                 software_interrupts: SoftwareInterrupts::new(
+                    self.cpu0_line,
                     software_interrupt_0,
                     software_interrupt_2,
                     software_interrupt_3,
@@ -505,6 +521,10 @@ impl Root {
                 reset_cause: ResetCauseRegisters::new(reset_cause),
                 hart1: {
                     let (line, irq) = FromCpu1::new(software_interrupt_1);
+                    let line = HartLine {
+                        line,
+                        right: self.cpu1_line,
+                    };
                     Hart1Parts {
                         permit: crate::system::cores::LaunchPermit::new(
                             secondary_launch,
@@ -615,9 +635,9 @@ pub struct Bootstrap {
     pub core_voltage: CoreVoltageParts,
     /// The L1 caches, which their driver takes.
     pub cache: L1Cache,
-    /// The flash's two controllers, for its driver.
     /// The caches' clocks.
     pub cache_clock: CacheClock,
+    /// The flash's two controllers, for its driver.
     pub flash: BootFlashParts,
     /// Timer group zero's frequency counter, which measures RC_SLOW.
     pub frequency_counter: FrequencyCounter0,

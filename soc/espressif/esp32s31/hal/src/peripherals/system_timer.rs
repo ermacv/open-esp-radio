@@ -1,12 +1,8 @@
-//! The system timer over the root's parts: the comparators the time driver
-//! programs ([`SystimerComparators`]), the counter latch every context
-//! reads ([`SystimerCounter`]) and each comparator's alarm part, which its
-//! handler holds to acknowledge its own interrupt ([`SystimerAlarm0`] ..
-//! [`SystimerAlarm2`]): copies of the bank's shared words, each of which
-//! strobes its own comparator's clear.
-//!
-//! The executor's time driver calls these operations; the register
-//! sequences are here.
+//! The system timer over the root's parts: the words its start writes once
+//! ([`SystemTimer::start`]), each comparator whole ([`Alarm`]: its target, which its one user
+//! loads, and the interrupt's part, which its handler holds), and the counter latch every
+//! context reads ([`SystimerCounter`]). The register sequences are here; when a target is
+//! loaded is the executor's.
 
 use oer_portable_machine_mmio::{At, InterruptSource, Placement};
 use oer_portable_values_bounded::Index;
@@ -14,8 +10,9 @@ use oer_soc_espressif_esp32s31_pac::{
     Interrupt, hp_sys_clkrst::HpSysClkrstSystimer, instances, ownership::SystemTimerPeripherals,
     systimer,
 };
-use oer_soc_espressif_family_contracts_platform::{AlarmPart, Comparator, Comparators};
-use oer_soc_espressif_family_drivers_system_timer::CounterLatch;
+use oer_soc_espressif_family_drivers_system_timer::{
+    AlarmPart, AlarmTarget, Count, CounterLatch, LatchStuck, check, silence,
+};
 
 #[cfg(test)]
 mod tests;
@@ -51,41 +48,71 @@ impl BootstrapTimer {
     }
 }
 
-/// The comparator's element of the SYSTIMER arrays.
-const fn index(comparator: Comparator) -> Index<3> {
-    const INDICES: [Index<3>; 3] = [
-        Index::constant::<0>(),
-        Index::constant::<1>(),
-        Index::constant::<2>(),
-    ];
-    match comparator {
-        Comparator::Zero => INDICES[0],
-        Comparator::One => INDICES[1],
-        Comparator::Two => INDICES[2],
-    }
-}
-
-/// The comparators' configuration, targets, loads, enables and interrupt
-/// enables: the time driver's writer owns it.
-#[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct SystimerComparators<P: Placement = SystimerPlacement>(systimer::Systimer<P>);
+/// The words the comparators share, which [`SystemTimer::start`] writes once: their enables
+/// and their modes.
+struct Group<P: Placement = SystimerPlacement>(systimer::SystimerGroup<P>);
 
 /// The counter latch of unit zero, which every context reads: a strobe
 /// latches the counter, a flag says when the latched words are valid.
 pub struct SystimerCounter<P: Placement = SystimerPlacement>(systimer::SystimerCounter<P>);
 
 macro_rules! alarm {
-    ($(#[$doc:meta])* $name:ident, $comparator:ident, $source:ident, $trigger:ident) => {
+    (
+        $(#[$doc:meta])* $target:ident, $words:ident, $high:ident, $low:ident, $load:ident;
+        $(#[$irq_doc:meta])* $name:ident, $source:ident, $trigger:ident, $raised:ident
+    ) => {
         $(#[$doc])*
         #[must_use = "dropping a register owner permanently loses its register authority"]
+        pub struct $target<P: Placement = SystimerPlacement>(systimer::$words<P>);
+
+        /// The three steps of a load, for who measures them apart.
+        impl<P: Placement> $target<P> {
+            pub fn write_high(&mut self, at: Count) {
+                self.0.$high(|target| {
+                    target.set_hi_window(at.count());
+                });
+            }
+            pub fn write_low(&mut self, at: Count) {
+                self.0.$low(|target| {
+                    target.set_lo_window(at.count());
+                });
+            }
+            pub fn strobe(&mut self) {
+                self.0.$load();
+            }
+        }
+
+        impl<P: Placement> AlarmTarget for $target<P> {
+            /// The two words, then the load's strobe, the comparator enabled. The vendor
+            /// takes its enable off around them, which lies in a word that the comparators
+            /// share.
+            ///
+            /// SOURCE: ESP-IDF 4d80c1b2 `esp_hal_systimer/systimer_hal.c`
+            /// (`systimer_hal_set_alarm_target`); HW33_S31_SYSTIMER_LOAD_20261123.
+            fn load(&mut self, at: Count) {
+                self.write_high(at);
+                self.write_low(at);
+                self.strobe();
+            }
+        }
+
+        $(#[$irq_doc])*
+        #[must_use = "dropping a register owner permanently loses its register authority"]
         pub struct $name<P: Placement = SystimerPlacement>(systimer::SystimerInterrupts<P>);
+
+        impl<P: Placement> $name<P> {
+            /// Whether its cause stands, enabled or not.
+            pub fn raised(&self) -> bool {
+                self.0.read_int_raw().$raised()
+            }
+        }
 
         impl<P: Placement> InterruptSource for $name<P> {
             const SOURCE: oer_portable_machine_mmio::SourceNumber = Interrupt::$source.source();
         }
 
         impl<P: Placement> AlarmPart for $name<P> {
-            const COMPARATOR: Comparator = Comparator::$comparator;
+            type Target = $target<P>;
 
             #[inline(always)]
             fn acknowledge(&mut self) {
@@ -96,42 +123,162 @@ macro_rules! alarm {
 }
 
 alarm!(
-    /// Comparator 0's alarm part.
-    SystimerAlarm0, Zero, SYSTIMER_TARGET0, trigger_int_clr_target0_int_clr
+    /// Comparator 0's target.
+    SystimerTarget0, SystimerTarget0, modify_target0_hi, modify_target0_lo, trigger_comp0_load_load;
+    /// Comparator 0's interrupt.
+    SystimerAlarm0, SYSTIMER_TARGET0, trigger_int_clr_target0_int_clr, target0_int_raw
 );
 alarm!(
-    /// Comparator 1's alarm part.
-    SystimerAlarm1, One, SYSTIMER_TARGET1, trigger_int_clr_target1_int_clr
+    /// Comparator 1's target.
+    SystimerTarget1, SystimerTarget1, modify_target1_hi, modify_target1_lo, trigger_comp1_load_load;
+    /// Comparator 1's interrupt.
+    SystimerAlarm1, SYSTIMER_TARGET1, trigger_int_clr_target1_int_clr, target1_int_raw
 );
 alarm!(
-    /// Comparator 2's alarm part.
-    SystimerAlarm2, Two, SYSTIMER_TARGET2, trigger_int_clr_target2_int_clr
+    /// Comparator 2's target.
+    SystimerTarget2, SystimerTarget2, modify_target2_hi, modify_target2_lo, trigger_comp2_load_load;
+    /// Comparator 2's interrupt.
+    SystimerAlarm2, SYSTIMER_TARGET2, trigger_int_clr_target2_int_clr, target2_int_raw
 );
 
-/// The running timer's disjoint owners, split from the root.
-pub struct SystemTimer {
-    pub comparators: SystimerComparators,
-    pub counter: SystimerCounter,
-    pub alarm0: SystimerAlarm0,
-    pub alarm1: SystimerAlarm1,
-    pub alarm2: SystimerAlarm2,
+/// A comparator whole: its target, for who waits by it, and its interrupt, for its handler.
+#[must_use = "a comparator that nobody has raises nothing"]
+pub struct Alarm<I: AlarmPart> {
+    pub target: I::Target,
+    pub interrupt: I,
+}
+
+/// The three of them.
+pub struct Alarms<P: Placement = SystimerPlacement> {
+    pub alarm0: Alarm<SystimerAlarm0<P>>,
+    pub alarm1: Alarm<SystimerAlarm1<P>>,
+    pub alarm2: Alarm<SystimerAlarm2<P>>,
+}
+
+/// The system timer as the root has it: its counter runs since the bootstrap, and no
+/// comparator is set up.
+pub struct SystemTimer<P: Placement = SystimerPlacement> {
+    /// The latch, which a start's own waits are counted by before the timer is started.
+    pub counter: SystimerCounter<P>,
+    group: Group<P>,
+    alarms: Alarms<P>,
+}
+
+/// The system timer, started: its enables are written, and nobody writes them again.
+#[must_use = "a started timer's comparators raise nothing until one is loaded"]
+pub struct Started<P: Placement = SystimerPlacement> {
+    pub counter: SystimerCounter<P>,
+    pub alarms: Alarms<P>,
+}
+
+impl<P: Placement> SystemTimer<P> {
+    fn of(
+        group: systimer::SystimerGroup<P>,
+        targets: (
+            systimer::SystimerTarget0<P>,
+            systimer::SystimerTarget1<P>,
+            systimer::SystimerTarget2<P>,
+        ),
+        counter: systimer::SystimerCounter<P>,
+        interrupts: systimer::SystimerInterrupts<P>,
+    ) -> Self {
+        Self {
+            counter: SystimerCounter(counter),
+            group: Group(group),
+            alarms: Alarms {
+                alarm0: Alarm {
+                    target: SystimerTarget0(targets.0),
+                    interrupt: SystimerAlarm0(interrupts),
+                },
+                alarm1: Alarm {
+                    target: SystimerTarget1(targets.1),
+                    interrupt: SystimerAlarm1(interrupts),
+                },
+                alarm2: Alarm {
+                    target: SystimerTarget2(targets.2),
+                    interrupt: SystimerAlarm2(interrupts),
+                },
+            },
+        }
+    }
+
+    /// Start the comparators, all three in one-shot mode on unit zero: each with a target
+    /// that stands for none, enabled, its stale cause cleared, then its interrupt enabled.
+    /// These are the enables' one write. The counter runs already and is not touched.
+    ///
+    /// # Errors
+    /// [`LatchStuck`]: the counter's latch does not settle. Nothing is written.
+    pub fn start(self) -> Result<Started<P>, LatchStuck> {
+        let Self {
+            counter,
+            mut group,
+            mut alarms,
+        } = self;
+        check(&counter)?;
+        group.modes();
+        silence(&mut alarms.alarm0.target, &counter);
+        silence(&mut alarms.alarm1.target, &counter);
+        silence(&mut alarms.alarm2.target, &counter);
+        group.work();
+        alarms.alarm0.interrupt.acknowledge();
+        alarms.alarm1.interrupt.acknowledge();
+        alarms.alarm2.interrupt.acknowledge();
+        group.interrupts();
+        Ok(Started { counter, alarms })
+    }
 }
 
 impl SystemTimer {
     /// Split the root's system timer partition.
     pub(crate) fn new(peripherals: SystemTimerPeripherals) -> Self {
         let SystemTimerPeripherals {
-            systimer,
+            systimer_group,
+            systimer_target0,
+            systimer_target1,
+            systimer_target2,
             systimer_counter,
             systimer_interrupts,
         } = peripherals;
-        Self {
-            comparators: SystimerComparators(systimer),
-            counter: SystimerCounter(systimer_counter),
-            alarm0: SystimerAlarm0(systimer_interrupts),
-            alarm1: SystimerAlarm1(systimer_interrupts),
-            alarm2: SystimerAlarm2(systimer_interrupts),
+        Self::of(
+            systimer_group,
+            (systimer_target0, systimer_target1, systimer_target2),
+            systimer_counter,
+            systimer_interrupts,
+        )
+    }
+}
+
+impl<P: Placement> Group<P> {
+    /// Each comparator raises once, at its target, on unit zero's count.
+    fn modes(&mut self) {
+        use oer_soc_espressif_esp32s31_pac::systimer::target_conf::{PeriodMode, TimerUnitSel};
+        for index in Index::every() {
+            self.0.modify_target_conf(index, |conf| {
+                conf.set_period_mode(PeriodMode::Target)
+                    .set_timer_unit_sel(TimerUnitSel::Unit0);
+            });
         }
+    }
+
+    /// Every comparator compares.
+    fn work(&mut self) {
+        use oer_soc_espressif_esp32s31_pac::systimer::dictionaries::ComparatorWork::Enabled;
+        self.0.modify_conf(|conf| {
+            conf.set_target0_work_en(Enabled)
+                .set_target1_work_en(Enabled)
+                .set_target2_work_en(Enabled);
+        });
+    }
+
+    /// Every comparator raises its source.
+    fn interrupts(&mut self) {
+        use oer_soc_espressif_esp32s31_pac::systimer::dictionaries::ComparatorInterrupt::Enabled;
+        self.0.modify_int_ena(|enable| {
+            enable
+                .set_target0_int_ena(Enabled)
+                .set_target1_int_ena(Enabled)
+                .set_target2_int_ena(Enabled);
+        });
     }
 }
 
@@ -213,119 +360,20 @@ pub(crate) fn open_clock<P: Placement>(clock: &mut HpSysClkrstSystimer<P>) {
     });
 }
 
-impl<P: Placement> SystimerComparators<P> {
-    #[inline(always)]
-    fn set_work(
-        &mut self,
-        comparator: Comparator,
-        work: oer_soc_espressif_esp32s31_pac::systimer::dictionaries::ComparatorWork,
-    ) {
-        self.0.modify_conf(|conf| {
-            match comparator {
-                Comparator::Zero => conf.set_target0_work_en(work),
-                Comparator::One => conf.set_target1_work_en(work),
-                Comparator::Two => conf.set_target2_work_en(work),
-            };
-        });
-    }
-}
-
-impl<P: Placement> Comparators for SystimerComparators<P> {
-    /// Bind `alarm`'s comparator in one-shot mode on unit zero before its
-    /// handler's route is enabled: the mode set, the comparator disabled,
-    /// a stale interrupt acknowledged, then its interrupt enabled.
-    fn bind<A: AlarmPart>(&mut self, alarm: &mut A) {
-        let comparator = A::COMPARATOR;
-        self.0.modify_target_conf(index(comparator), |conf| {
-            conf.set_period_mode(
-                oer_soc_espressif_esp32s31_pac::systimer::target_conf::PeriodMode::Target,
-            )
-            .set_timer_unit_sel(
-                oer_soc_espressif_esp32s31_pac::systimer::target_conf::TimerUnitSel::Unit0,
-            );
-        });
-        self.set_work(
-            comparator,
-            oer_soc_espressif_esp32s31_pac::systimer::dictionaries::ComparatorWork::Disabled,
-        );
-        alarm.acknowledge();
-        self.0.modify_int_ena(|enable| {
-            match comparator {
-                Comparator::Zero => enable.set_target0_int_ena(
-                    oer_soc_espressif_esp32s31_pac::systimer::dictionaries::ComparatorInterrupt::Enabled,
-                ),
-                Comparator::One => enable.set_target1_int_ena(
-                    oer_soc_espressif_esp32s31_pac::systimer::dictionaries::ComparatorInterrupt::Enabled,
-                ),
-                Comparator::Two => enable.set_target2_int_ena(
-                    oer_soc_espressif_esp32s31_pac::systimer::dictionaries::ComparatorInterrupt::Enabled,
-                ),
-            };
-        });
-    }
-
-    /// Disable `comparator`, load the high and low target and strobe its
-    /// load, then enable it. `None` only disables the comparator. The
-    /// target's bits above the counter's 52 are dropped.
-    ///
-    /// SOURCE: ESP-IDF 4d80c1b2 `esp_hal_systimer/systimer_hal.c`
-    /// (`systimer_hal_set_alarm_target`).
-    fn program(&mut self, comparator: Comparator, ticks: Option<u64>) {
-        self.set_work(
-            comparator,
-            oer_soc_espressif_esp32s31_pac::systimer::dictionaries::ComparatorWork::Disabled,
-        );
-        let Some(ticks) = ticks else { return };
-        let index = index(comparator);
-        // The vendor's stores: each word takes its bits of the target.
-        self.0.modify_target_hi(index, |target| {
-            target.set_hi_window(ticks);
-        });
-        self.0.modify_target_lo(index, |target| {
-            target.set_lo_window(ticks);
-        });
-        self.0.trigger_comp_load_load(index);
-        self.set_work(
-            comparator,
-            oer_soc_espressif_esp32s31_pac::systimer::dictionaries::ComparatorWork::Enabled,
-        );
-    }
-}
-
+/// Comparator 0's target over the block's `memory` in `log`.
+///
+/// # Errors
+/// The memory is another block's, and smaller.
 #[cfg(any(test, feature = "test-support"))]
-impl<'a> SystimerComparators<oer_portable_machine_mmio::Host<'a>> {
-    /// The comparators over host memory from the instance's base.
-    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
-        systimer::Systimer::host(words).map(Self)
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl<'a> SystimerCounter<oer_portable_machine_mmio::Host<'a>> {
-    /// The counter latch over host memory from the instance's base.
-    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
-        systimer::SystimerCounter::host(words).map(Self)
-    }
-}
-
-/// The three alarm parts over one host memory.
-#[cfg(any(test, feature = "test-support"))]
-pub type HostAlarms<'a> = (
-    SystimerAlarm0<oer_portable_machine_mmio::Host<'a>>,
-    SystimerAlarm1<oer_portable_machine_mmio::Host<'a>>,
-    SystimerAlarm2<oer_portable_machine_mmio::Host<'a>>,
-);
-
-/// The three alarm parts over host memory from the instance's base.
-#[cfg(any(test, feature = "test-support"))]
-pub fn alarms_host(
-    words: &mut [u32],
-) -> Result<HostAlarms<'_>, oer_portable_machine_mmio::HostTooSmall> {
-    systimer::SystimerInterrupts::host(words).map(|interrupts| {
-        (
-            SystimerAlarm0(interrupts),
-            SystimerAlarm1(interrupts),
-            SystimerAlarm2(interrupts),
-        )
-    })
+pub fn journal_target<A: oer_portable_machine_model::Answers, M: Copy>(
+    log: &oer_portable_machine_model::JournalLog<A, M>,
+    memory: oer_portable_machine_model::JournalBlock,
+) -> Result<
+    SystimerTarget0<
+        oer_portable_machine_mmio::hook::Hooked<'_, oer_portable_machine_model::JournalLog<A, M>>,
+    >,
+    oer_portable_machine_mmio::HostTooSmall,
+> {
+    oer_portable_machine_mmio::Block::hooked(log, memory)
+        .map(|words| SystimerTarget0(systimer::SystimerTarget0::new(words)))
 }

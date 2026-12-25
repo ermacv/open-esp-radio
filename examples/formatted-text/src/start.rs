@@ -2,7 +2,7 @@
 
 use core::{convert::Infallible, pin::pin};
 
-use oer::esp32s31::{Chip, InterruptTable, Interrupts, Root, StartFault, console};
+use oer::esp32s31::{Chip, InterruptTable, Interrupts, Root, StartFault, Time, Waits, console};
 
 use crate::report;
 
@@ -15,22 +15,23 @@ fn main(chip: Chip) -> ! {
 
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let reset = chip.last().cause();
-    let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
+    let (chip, irq, hart) = chip.adopt(InterruptTable)?;
     let Interrupts {
         alarm,
         console_usb,
         wake,
     } = irq;
-    let timer = chip.system_timer;
-    let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm1)?;
+    let time = Time::start(chip.system_timer)?;
+    let waits = Waits::new();
+    let own = hart.waits(&waits, time.clock, alarm, time.alarm1);
     // The pads stay held by this frame, which lives as long as the program.
     let (mut console, _pads) = console::open(&hart, console_usb)?;
     let well = hart.well();
-    let report =
-        pin!(async { report::run(&mut console, time.timer(), reset, || well.said()).await });
+    let timer = own.timer();
+    let report = pin!(async { report::run(&mut console, timer, reset, || well.said()).await });
     let lines = chip.software_interrupts;
     hart.run(
-        &time,
+        own,
         chip.watchdogs.rtc,
         lines.line0,
         wake,

@@ -73,6 +73,8 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             encoded_length(&WordsRead {
                 work: [true; 3],
                 interrupt: [true; 3],
+                conf_before: u32::MAX,
+                conf: u32::MAX,
             }),
         ),
     ] {

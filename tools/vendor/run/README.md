@@ -254,10 +254,12 @@ where a pair is refused or the tool could not run.
 | `rx-agreement-added` | libpp's `hal_agreement_add_rx_ba`, a station's agreement in each of the eight entries | `writes::add_agreement` | every store follows a read of its word; nothing is read back for a log |
 | `rx-agreement-moved` | libpp's `hal_agreement_clr_rx_ba`, a running agreement moved to another window | `writes::end_agreement`, then `writes::add_agreement` | the agreement is ended and added again, each word of its entry left as the vendor leaves it; every store follows a read of its word |
 | `key-end` | libpp's `hal_crypto_clr_key_entry` | `LinkWrites::remove_key` of an interface's last key, its reception off | the interface's cipher word is the cold start's again |
+| `systimer-target` | the ROM's `systimer_hal_set_alarm_target`, its conversion of a time given as the identity | `SystimerTarget0`'s `AlarmTarget::load` | the comparator is not switched off around its load; the target's words are read, and their bits without a field kept |
 
 The MAC's seven run in an image of their own: the pinned `libpp.a` linked over
 the ROM, the names only other libraries define at address zero, which no
-segment holds, so that a run that reached one would stop there. `mac-start` runs
+segment holds, so that a run that reached one would stop there. `systimer-target`, a function
+of the ROM alone, runs in that image too. `mac-start` runs
 the library's `wdev_funcs_init` first, which fills the ROM's table of the MAC's
 functions, and so does `mac-tx-program`; nothing runs before the other five.
 

@@ -4,8 +4,8 @@ use core::{convert::Infallible, future::poll_fn, mem::MaybeUninit, pin::pin};
 
 use embassy_futures::select::select;
 use oer::esp32s31::{
-    Chip, Controller, Cycles, Entropy, First, InterruptTable, Interrupts, Root, StartFault,
-    console, program_fault,
+    Chip, Controller, Cycles, Entropy, First, InterruptTable, Interrupts, Root, StartFault, Time,
+    Waits, console, program_fault,
     secondary::{self, OnHart1},
 };
 use oer::network::core::{ImageNetwork, NetworkClaim};
@@ -58,7 +58,7 @@ struct Parts {
     asked: Half<Worked, Work, 1>,
     network: Right<Network>,
     memory: Right<Memory>,
-    alarm: secondary::Alarm,
+    alarm: secondary::HartAlarm1,
 }
 
 oer::esp32s31::entry!(main);
@@ -71,15 +71,16 @@ fn main(chip: Chip<Controller>) -> ! {
 
 fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     let last = chip.last();
-    let (chip, irq, mut hart, hart1) = chip.adopt_both::<Second>(InterruptTable)?;
+    let (chip, irq, hart, hart1) = chip.adopt_both::<Second>(InterruptTable)?;
     let Interrupts {
         alarm,
         alarm1,
         console_usb,
         wake,
     } = irq;
-    let timer = chip.system_timer;
-    let mut time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm1)?;
+    let time = Time::start(chip.system_timer)?;
+    let waits = Waits::new();
+    let own = hart.waits(&waits, time.clock, alarm, time.alarm1);
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
 
     let (writer, rights) = chip.rights.next();
@@ -95,7 +96,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
         asked,
         network,
         memory,
-        alarm: secondary::alarm(&mut time, &hart1, alarm1, timer.alarm0),
+        alarm: hart1.alarm(time.clock, alarm1, time.alarm0),
     }));
 
     // The pads stay held by this frame, which lives as long as the program.
@@ -128,7 +129,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     });
     let lines = chip.software_interrupts;
     hart.run(
-        &time,
+        own,
         chip.watchdogs.rtc,
         lines.line0,
         wake,
@@ -155,7 +156,7 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> Name<32> {
         asked,
         network,
         memory,
-        mut alarm,
+        alarm,
     } = parts;
     let made = place::network(
         NetworkClaim::of(network),
@@ -168,9 +169,9 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> Name<32> {
         Ok(made) => made,
         Err(refused) => return refused.reason(),
     };
-    let on = hart.on_hart();
-    let alarm = alarm.open(&on);
-    let timer = alarm.timer();
+    let waits = Waits::new();
+    let own = alarm.waits(&waits);
+    let timer = own.timer();
     let (ended, mut cause) = (Bell::new(), EndCause::Stopped);
     {
         let network = pin!(async {
@@ -186,7 +187,7 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> Name<32> {
             // The sockets do not end with a service that nobody retires.
             select(pin!(users), poll_fn(|cx| ended.poll(cx))).await;
         });
-        hart.run((Root::new(network), Root::new(users)));
+        let _alarm = hart.run(own, (Root::new(network), Root::new(users)));
     }
     place::end(cause)
 }

@@ -161,7 +161,7 @@ to it; `/` ends a folder of packages.
 | `portable/memory/dma` | words and buffers shared with the hardware, addresses in its window |
 | `soc/espressif/family/contracts/layout` | the proof of a secondary hart's entry, the statics the boot zeroes or a reset keeps |
 | `soc/espressif/family/interrupt-table` | an entry's part and its witness, an executor's context and the state it alone enters, the names of the vectors and tables |
-| `soc/espressif/family/platform/executor` | a future in its place, a level task's place, a waker's word, which executor's context runs, a reference published once |
+| `soc/espressif/family/platform/executor` | a future in its place, a level task's place, a waker's word, which executor's context runs |
 | `soc/espressif/family/platform/runtime` | entries, traps, stacks, the statics of the link |
 | `soc/espressif/family/platform/bootstrap` | the reset entry, the loader's descriptor in its section, the first image's checks and its jump |
 | `soc/espressif/esp32s31/pac` | the one claim of the chip's registers |
@@ -341,9 +341,8 @@ call in public (`vector`, `task_vector`, the entry's proof, its one token) is
 - A waker's word is a task's (odd) or a level's slot (even), told apart by
   constants the build checks. The binding's one table of functions keeps the
   contract of `RawWaker`: a clone copies the word, a drop does nothing.
-- The thread's and the interrupt's contexts implement `ExecutionContext`, and the
-  time driver a `ContextProof`: each executor polls on one hart and never within
-  itself.
+- The thread's and the interrupt's contexts implement `ExecutionContext`: each executor
+  polls on one hart and never within itself.
 
 ### The image: the runtime, the staged layout and the first image
 

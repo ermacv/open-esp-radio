@@ -12,14 +12,14 @@
 //! [`second!`](crate::second).
 //!
 //! ```ignore
-//! oer_soc_espressif_esp32s31_composition::second!(Second: &'static mut Parts => second, table InterruptTable);
+//! oer_soc_espressif_esp32s31_composition::second!(Second: Lent => second, table InterruptTable);
 //!
-//! fn second(hart: &mut OnHart1<'_, Second>, parts: &'static mut Parts) -> &'static mut Parts {
-//!     let on = hart.on_hart();
-//!     let alarm = parts.alarm.open(&on);
-//!     let work = pin!(work(alarm.timer()));
-//!     hart.run(Root::new(work));
-//!     parts
+//! fn second(hart: &mut OnHart1<'_, Second>, (alarm, parts): Lent) -> Lent {
+//!     let waits = Waits::new();
+//!     let own = alarm.waits(&waits);
+//!     let work = pin!(work(own.timer(), parts));
+//!     let alarm = hart.run(own, Root::new(work));
+//!     (alarm, parts)
 //! }
 //! ```
 //!
@@ -39,7 +39,7 @@ use oer_portable_memory_hand_over::{
 use oer_portable_memory_placement::Place;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_esp32s31_hal::{
-    peripherals::software_interrupt::FromCpu1Irq,
+    peripherals::{software_interrupt::FromCpu1Irq, system_timer},
     system::{
         cores::{Cores, CoresError},
         platform::{Hart1Controller, Hart1Grant, LineEnable, Port},
@@ -49,14 +49,19 @@ use oer_soc_espressif_esp32s31_hal::{
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_interrupt_table::{Entry, Line, Rests, Rows, Table};
 #[cfg(target_arch = "riscv32")]
-use oer_soc_espressif_family_platform_executor::{Executor, Looked, OwnLine, Raise, Roots};
+use oer_soc_espressif_family_platform_executor::{
+    Alarm, Executor, HartAlarm, Looked, OwnLine, Raise, Roots, WaitsBy, Wake,
+};
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_platform_runtime::{
     Adopted, LaunchFailure, LaunchWaits, Mailbox, SecondaryHandoff,
 };
 
 #[cfg(target_arch = "riscv32")]
-use crate::Esp32s31;
+use oer_soc_espressif_family_drivers_system_timer::AlarmPart;
+
+#[cfg(target_arch = "riscv32")]
+use crate::{Esp32s31, start::SystemClock};
 
 /// The boot deadline of a secondary hart's launch, from the release to its
 /// ready report: well below the RTC watchdog the runtime armed.
@@ -110,6 +115,17 @@ const _: () = {
     }
 };
 
+/// A timer that hart 1's [`Own`](oer_soc_espressif_family_platform_executor::Own) lends its
+/// tasks.
+#[cfg(target_arch = "riscv32")]
+pub type Timer<'t> = oer_soc_espressif_family_platform_executor::Timer<'t, Esp32s31, 1>;
+/// The part of the table's row of hart 1's own line.
+#[cfg(target_arch = "riscv32")]
+pub type Wake1 = Wake<Esp32s31, 1, FromCpu1Irq>;
+/// The part of the table's row of hart 1's alarm, by comparator `P`.
+#[cfg(target_arch = "riscv32")]
+pub type Alarm1<P> = Alarm<Esp32s31, 1, P>;
+
 /// Why hart 1 is not up: what its launch did not see the hardware do.
 #[cfg(target_arch = "riscv32")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -145,7 +161,7 @@ pub trait Second: Sized + 'static {
     #[doc(hidden)]
     type Hart: oer_soc_espressif_family_platform_runtime::secondary::Entry;
     /// The program's interrupt table, with hart 1's own line.
-    type Table: Rests<1, Token: Entry<Part = FromCpu1Irq, Byte = LineEnable<1>>>;
+    type Table: Rests<1, Token: Entry<Part = Wake1, Byte = LineEnable<1>>>;
     /// What a run is lent, and gives back.
     type Lent: Send + 'static;
     #[doc(hidden)]
@@ -184,6 +200,22 @@ impl<S: Second> Hart1<S> {
     /// lends the lines to its runs.
     pub const fn rows(&self) -> &Rows<Hart1Controller, 1, S::Table> {
         &self.rows
+    }
+
+    /// The alarm of the hart's executor, by a comparator of the started time, whose row of the
+    /// table is `token`'s: bound here, on hart 0, once, and lent to the runs.
+    pub fn alarm<A, P>(
+        &self,
+        clock: SystemClock,
+        token: A,
+        alarm: system_timer::Alarm<P>,
+    ) -> HartAlarm<Esp32s31, 1, A>
+    where
+        A: Entry<Table = S::Table, Part = Alarm1<P>, Byte = LineEnable<1>>,
+        P: AlarmPart,
+    {
+        let line = self.rows.bind(token, Alarm::of(alarm.interrupt));
+        HartAlarm::of(clock, line, alarm.target)
     }
 
     /// The hart whose run gave its answer.
@@ -262,10 +294,12 @@ impl<S: Second> OnHart1<'_, S> {
         self.adopted.parts().0.on_hart()
     }
 
-    /// Run `roots` until each has finished.
-    pub fn run<R: Roots>(&mut self, roots: R) {
+    /// Run `roots` until each has finished, by `waits`: the hart's
+    /// [`Own`](oer_soc_espressif_family_platform_executor::Own), whose alarm it gives back, or
+    /// [`NoWaits`](oer_soc_espressif_family_platform_executor::NoWaits).
+    pub fn run<D: WaitsBy<Esp32s31, 1>, R: Roots>(&mut self, waits: D, roots: R) -> D::Rest {
         let Self { adopted, executor } = self;
-        adopted.enabled(|hart| executor.run_to_end::<_, 1>(hart, roots));
+        adopted.enabled(|hart| executor.run_to_end(hart, waits, roots))
     }
 }
 
@@ -295,7 +329,7 @@ pub(crate) fn bring_up<S: Second>(
         // Installed before the hart is released, so that no question is asked of a line
         // nobody can raise.
         line: OwnLine::<Esp32s31, 1>::new(line),
-        wake: rows.bind(<S::Table as Rests<1>>::rest(own), irq),
+        wake: rows.bind(<S::Table as Rests<1>>::rest(own), Wake::of(irq)),
         work: answering,
     };
     let deadline = oer_soc_espressif_family_boot::wait::BootDeadline::start(clock, LAUNCH_BUDGET);

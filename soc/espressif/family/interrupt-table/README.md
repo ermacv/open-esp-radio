@@ -257,7 +257,6 @@ A bound entry's part lies in a `ClaimCell` of `portable/memory/placement`: the
 router installs it at the bind, and each call of the entry's vector borrows it
 (`docs/unsafe.md`). The part moves there by value, so the table refuses at build
 one of more than two words, unless its entry names how many (`Hardware, words 6;`)
-and says why; what is no handle lies in a place of its own. The executor's
-comparator bank and the program-counter sampler's state lie in such a cell too,
-each beside the handler that writes it.
+and says why; what is no handle lies in a place of its own. The program-counter
+sampler's state lies in such a cell too, beside the handler that writes it.
 

@@ -25,12 +25,12 @@ use core::{
     task::{Context, RawWaker, RawWakerVTable, Waker},
 };
 
-/// The most tasks one executor has. The timer queue keeps one deadline
-/// per possible task of each executor.
+/// The most tasks one executor has. An executor's [`Waits`](crate::Waits)
+/// keep one deadline per possible task.
 pub const MAX_TASKS: u8 = 8;
 
-/// The software interrupts an executor can run on.
-pub(crate) const EXECUTORS: u8 = 4;
+/// The executors: one a hart, on that hart's software interrupt.
+pub(crate) const EXECUTORS: u8 = 2;
 
 /// How the wakers of a chip binding reach its executors: the binding's one
 /// waker vtable, which its declaration makes from [`WakerVtable`], and the
@@ -82,6 +82,12 @@ impl TaskId {
         self.executor
     }
 
+    /// Task `index` of executor `executor`, if there is such an executor.
+    #[cfg(test)]
+    pub(crate) fn from_index(executor: u8, index: u8) -> Option<Self> {
+        SoftwareInterrupt::from_index(executor).map(|executor| Self { executor, index })
+    }
+
     pub(crate) const fn index(self) -> u8 {
         self.index
     }
@@ -93,7 +99,7 @@ impl TaskId {
     /// fit above the tag in every word the target has (checked here).
     const fn data(self) -> *const () {
         const {
-            if (SoftwareInterrupt::Three as usize) > (usize::MAX >> (TASK_BITS + 1)) {
+            if (SoftwareInterrupt::One as usize) > (usize::MAX >> (TASK_BITS + 1)) {
                 panic!("a task's word holds its executor and its index above the tag")
             }
         };

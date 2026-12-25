@@ -10,18 +10,24 @@
 //! names, so an image has one: this lies apart from the composition, which every
 //! probe links beside a table of its own. An entry nobody binds has a closed line.
 
-use oer_soc_espressif_esp32s31_composition::Esp32s31;
-use oer_soc_espressif_esp32s31_hal::peripherals::{
-    software_interrupt::FromCpu0Irq, system_timer::SystimerAlarm1,
-};
+#[cfg(feature = "second-hart")]
+use oer_soc_espressif_esp32s31_composition::secondary;
+use oer_soc_espressif_esp32s31_composition::start::{Alarm0, Wake0};
+use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm1;
 
 #[cfg(feature = "console")]
 pub mod console;
 #[cfg(feature = "network")]
 mod cycles;
-#[cfg(feature = "second-hart")]
-pub mod second_hart;
 #[cfg(feature = "network")]
 pub use cycles::Cycles;
+
+/// The alarm of hart 1's executor at rest: what crosses to that hart, whose tasks wait by it.
+#[cfg(feature = "second-hart")]
+pub type HartAlarm1 = oer_soc_espressif_family_platform_executor::HartAlarm<
+    oer_soc_espressif_esp32s31_composition::Esp32s31,
+    1,
+    Alarm1Token,
+>;
 
 include!(concat!(env!("OUT_DIR"), "/interrupt_table.rs"));
