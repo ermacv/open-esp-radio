@@ -1312,8 +1312,7 @@ async fn level_wait(
             .zip(idle_after)
             .map(|(before, after)| service::IdleSpan {
                 wakes: after.wakes.wrapping_sub(before.wakes),
-                micros: u32::try_from(after.idle_us.wrapping_sub(before.idle_us))
-                    .unwrap_or(u32::MAX),
+                micros: after.idle.saturating_sub(before.idle).record_micros(),
             }),
     }
 }

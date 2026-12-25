@@ -13,16 +13,13 @@
 
 use core::{
     future::Future,
-    num::NonZeroU64,
     pin::Pin,
     task::{Context, Poll},
 };
 
 use oer_portable_time_contracts_clock::{Clock, Timer as WaitsFor, counted_at, image_instant};
-use oer_portable_time_values::{Duration, Instant};
-use oer_soc_espressif_family_drivers_system_timer::{
-    Count, CounterLatch, at_micros, count, micros,
-};
+use oer_portable_time_values::Instant;
+use oer_soc_espressif_family_drivers_system_timer::{Count, CounterLatch, count};
 
 use crate::{
     Waits,
@@ -32,8 +29,6 @@ use crate::{
 /// A binding's counter, as a clock reads it.
 pub trait Counts: Wakes {
     type Counter: CounterLatch + Sync + 'static;
-    /// Its steps in a microsecond.
-    const RATE: NonZeroU64;
 }
 
 /// The image's clock: a copy goes anywhere, to a level's task and to who only reads.
@@ -66,7 +61,7 @@ impl<B: Counts> SystemClock<B> {
 
 impl<B: Counts> Clock for SystemClock<B> {
     fn now(&self) -> Instant {
-        image_instant(Duration::from_micros(micros(self.count(), B::RATE)))
+        image_instant(<B::Counter as CounterLatch>::RATE.counted(self.count()))
     }
 }
 
@@ -119,7 +114,7 @@ impl<B: Counts, const SWI: u8> Future for Until<'_, B, SWI> {
         let Some(at) = counted_at(self.deadline) else {
             return Poll::Ready(());
         };
-        let at = at_micros(at.as_micros(), B::RATE);
+        let at = <B::Counter as CounterLatch>::RATE.at(at);
         if at.count() <= self.timer.clock.count().count() {
             return Poll::Ready(());
         }

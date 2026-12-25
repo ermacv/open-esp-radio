@@ -193,7 +193,7 @@ VALID polls per settle, then up to 16 LO/HI/LO rounds, retaining a
 monotonic floor when other strobes (a preempting context's, or another
 hart's between any two accesses) prevent verification. The binding
 requires the family driver's latch atoms on the platform port's counter owner;
-HAL performs no retry. S31 selects 16 ticks per microsecond.
+HAL performs no retry. The latch's owner names its counter's rate (`CounterLatch::RATE`).
 
 ## Statics and sources
 
@@ -247,10 +247,11 @@ access remains confined to the receiving execution context.
 A build of the `cpu-load` instrumentation class (`oer_cpu_load`) keeps each
 hart's time in its thread-mode executor's wait for an interrupt and its
 wakes (`IDLE`, one `idle::IdleAccount` a hart, under `chip`). The wait reads
-the platform's monotonic microseconds at its two edges, with interrupts
+the counter's time at its two edges, with interrupts
 masked, and adds the span: two clock reads and three stores a wake, nothing a
 poll or a frame. The hart's thread mode is the one writer, and an account is read on
-its own hart, so that a read never overlaps a write; no image reads one. Totals wrap; a reader takes differences between two reads. The
+its own hart, so that a read never overlaps a write; no image reads one. The total is a 64-bit span of
+microseconds and a wait is added whole, however long; a reader takes differences between two reads. The
 trace's idle boundaries below take the same two readings; a build of
 neither class reads no clock in the wait.
 

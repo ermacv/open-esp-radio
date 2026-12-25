@@ -73,8 +73,6 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             encoded_length(&WordsRead {
                 work: [true; 3],
                 interrupt: [true; 3],
-                conf_before: u32::MAX,
-                conf: u32::MAX,
             }),
         ),
     ] {
@@ -147,10 +145,16 @@ fn the_service_has_seven_endpoints_and_their_answers() {
 
 #[test]
 fn a_rate_s_cycles_are_rounded_down_and_a_rate_of_no_ticks_has_the_greatest() {
-    let rate = Rate::<()>::new(160_000, Ticks::new(3_200_001));
-    assert_eq!(rate.cycles_of(1_600), Ticks::new(32_000));
+    let rate = Rate::<()>::new(RATE_SPAN, Ticks::new(3_200_001));
+    assert_eq!(rate.cycles_of(STANDING_AHEAD), Ticks::new(32_000));
     assert_eq!(rate.cycles_of_quarters(1), Ticks::new(5));
     // Past a hart's low word, where the probe holds it and the host does not.
-    assert_eq!(rate.cycles_of(1 << 33), Ticks::new(171_798_745_527));
-    assert_eq!(Rate::<()>::new(0, Ticks::new(1)).cycles_of(1), Ticks::MAX);
+    assert_eq!(
+        rate.cycles_of(Span::new(1 << 33)),
+        Ticks::new(171_798_745_527)
+    );
+    assert_eq!(
+        Rate::<()>::new(Ticks::ZERO, Ticks::new(1)).cycles_of(Span::new(1)),
+        Ticks::MAX
+    );
 }

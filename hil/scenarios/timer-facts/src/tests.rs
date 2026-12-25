@@ -1,3 +1,4 @@
+use oer_hil_services_timer_facts::RATE_SPAN;
 use oer_portable_values_counter::SignedTicks;
 
 use super::*;
@@ -93,13 +94,13 @@ fn a_short_timer_refutes_only_without_an_alarm_and_with_the_target_ahead() {
 
 #[test]
 fn a_rate_s_quarters_are_offsets_of_the_sign_they_were_asked_with() {
-    let rate = Rate::<HartCycles>::new(160_000, Ticks::new(3_200_000));
+    let rate = Rate::<HartCycles>::new(RATE_SPAN, Ticks::new(3_200_000));
     let quarters =
         |quarters: i16| signed(rate.cycles_of_quarters(quarters.unsigned_abs()), quarters);
-    assert_eq!(signed(rate.cycles_of(16), 1), 320);
+    assert_eq!(signed(rate.cycles_of(TOLERANCE), 1), 320);
     assert_eq!(quarters(-3), -15);
     assert_eq!(quarters(40), 200);
     // A rate of no ticks has the greatest offset.
-    let none = Rate::<HartCycles>::new(0, Ticks::new(1));
-    assert_eq!(signed(none.cycles_of(1), 1), i64::MAX);
+    let none = Rate::<HartCycles>::new(Ticks::ZERO, Ticks::new(1));
+    assert_eq!(signed(none.cycles_of(TOLERANCE), 1), i64::MAX);
 }

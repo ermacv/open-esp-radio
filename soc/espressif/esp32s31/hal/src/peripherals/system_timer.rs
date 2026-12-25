@@ -11,17 +11,11 @@ use oer_soc_espressif_esp32s31_pac::{
     systimer,
 };
 use oer_soc_espressif_family_drivers_system_timer::{
-    AlarmPart, AlarmTarget, Count, CounterLatch, LatchStuck, check, silence,
+    AlarmPart, AlarmTarget, Count, CounterLatch, LatchStuck, Rate, check, silence,
 };
 
 #[cfg(test)]
 mod tests;
-
-/// The system timer's ticks per microsecond: it counts at 16 MHz.
-///
-/// SOURCE: ESP-IDF 4d80c1b2 `esp_hw_support/port/esp32s31/systimer.c`
-/// (`systimer_ticks_to_us`: `ticks / 16`).
-pub const TICKS_PER_MICROSECOND: u64 = 16;
 
 /// Where the system timer lies.
 pub type SystimerPlacement = At<instances::Systimer>;
@@ -169,6 +163,37 @@ pub struct SystemTimer<P: Placement = SystimerPlacement> {
 pub struct Started<P: Placement = SystimerPlacement> {
     pub counter: SystimerCounter<P>,
     pub alarms: Alarms<P>,
+    pub enables: Enables<P>,
+}
+
+/// The enables of the comparators, as the start wrote them. They are read alone.
+#[must_use = "the enables are read by whoever asks whether they stand"]
+pub struct Enables<P: Placement = SystimerPlacement>(Group<P>);
+
+impl<P: Placement> Enables<P> {
+    /// Whether each comparator compares, by its number.
+    pub fn work(&self) -> [bool; 3] {
+        use oer_soc_espressif_esp32s31_pac::systimer::dictionaries::ComparatorWork::Enabled;
+        let conf = self.0.0.read_conf();
+        [
+            conf.target0_work_en(),
+            conf.target1_work_en(),
+            conf.target2_work_en(),
+        ]
+        .map(|enable| enable == Enabled)
+    }
+
+    /// Whether each comparator raises its source, by its number.
+    pub fn interrupts(&self) -> [bool; 3] {
+        use oer_soc_espressif_esp32s31_pac::systimer::dictionaries::ComparatorInterrupt::Enabled;
+        let enable = self.0.0.read_int_ena();
+        [
+            enable.target0_int_ena(),
+            enable.target1_int_ena(),
+            enable.target2_int_ena(),
+        ]
+        .map(|enable| enable == Enabled)
+    }
 }
 
 impl<P: Placement> SystemTimer<P> {
@@ -224,7 +249,11 @@ impl<P: Placement> SystemTimer<P> {
         alarms.alarm1.interrupt.acknowledge();
         alarms.alarm2.interrupt.acknowledge();
         group.interrupts();
-        Ok(Started { counter, alarms })
+        Ok(Started {
+            counter,
+            alarms,
+            enables: Enables(group),
+        })
     }
 }
 
@@ -315,6 +344,11 @@ impl<P: Placement> SystimerCounter<P> {
 }
 
 impl<P: Placement> CounterLatch for SystimerCounter<P> {
+    /// 16 MHz.
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b2 `esp_hw_support/port/esp32s31/systimer.c`
+    /// (`systimer_ticks_to_us`: `ticks / 16`).
+    const RATE: Rate = Rate::constant::<16>();
     #[inline(always)]
     fn update(&self) {
         Self::update(self);

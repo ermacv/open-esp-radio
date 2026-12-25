@@ -6,7 +6,9 @@ use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
 
-use super::{CounterLatch, LATCH_SETTLE_POLLS, LatchStuck, READ_ROUNDS, Unverified, check, read};
+use super::{
+    CounterLatch, LATCH_SETTLE_POLLS, LatchStuck, READ_ROUNDS, Rate, Unverified, check, read,
+};
 use crate::{Count, count};
 
 /// A read the test expects to verify.
@@ -88,6 +90,7 @@ impl Fake {
 }
 
 impl CounterLatch for Fake {
+    const RATE: Rate = Rate::constant::<16>();
     fn update(&self) {
         self.strobes.set(self.strobes.get() + 1);
         self.pending.set(self.settle);
@@ -172,6 +175,7 @@ struct PreemptEveryHigh {
 }
 
 impl CounterLatch for PreemptEveryHigh {
+    const RATE: Rate = Rate::constant::<16>();
     fn update(&self) {}
     fn valid(&self) -> bool {
         true
@@ -227,6 +231,7 @@ struct NeverValidAgain {
 }
 
 impl CounterLatch for NeverValidAgain {
+    const RATE: Rate = Rate::constant::<16>();
     fn update(&self) {
         if !self.first.replace(false) {
             self.ready.set(false);
@@ -288,3 +293,16 @@ fn verification_accepts_the_last_round_and_exhausts_after_exactly_the_bound() {
 }
 
 mod harts;
+
+#[test]
+fn a_time_of_the_counter_is_whole_microseconds_and_back() {
+    let rate = Rate::constant::<16>();
+    assert_eq!(rate.micro(), crate::Counts::new(16));
+    assert_eq!(rate.counted(Count::new(15)), Duration::ZERO);
+    assert_eq!(rate.counted(Count::new(1_607)), Duration::from_micros(100));
+    assert_eq!(rate.at(Duration::from_micros(100)), Count::new(1_600));
+    assert_eq!(
+        rate.at(Duration::from_micros(u64::MAX)),
+        Count::new(u64::MAX)
+    );
+}

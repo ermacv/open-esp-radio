@@ -11395,18 +11395,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the probe's second claim of hart 1's controller, which it only reads",
     ),
     (
-        "hil/probes/esp32s31-timer-facts/src/comparators.rs",
-        "clippy::disallowed_methods",
-        1,
-        "the probe's second claim of the system timer: it writes its targets beside the time driver, which holds the first",
-    ),
-    (
-        "hil/probes/esp32s31-timer-facts/src/comparators.rs",
-        "unsafe_code",
-        1,
-        "the probe's second claim of the system timer: it writes its targets beside the time driver, which holds the first",
-    ),
-    (
         "hil/services/radio-pair/src/lib.rs",
         "clippy::large_enum_variant",
         4,
@@ -12433,9 +12421,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
 mod pac_authority {
     use std::path::Path;
 
-    /// The timer facts probe: its one second claim of the system timer
-    /// names the PAC's part types.
-    const TIMER_FACTS: &str = "hil/probes/esp32s31-timer-facts";
     /// It reads hart 1's own words beside their owner.
     const HART_1: &str = "hil/probes/esp32s31-hart-1";
     /// The receive ring's probe: its one claim of the modem's bus clock word,
@@ -12510,7 +12495,7 @@ mod pac_authority {
                         .unwrap_or(alias);
                     let admitted = matches!(
                         owner,
-                        "soc/espressif/esp32s31/hal" | TIMER_FACTS | HART_1 | RX_RING | SENDER
+                        "soc/espressif/esp32s31/hal" | HART_1 | RX_RING | SENDER
                     ) || matches!(
                         super::role(owner),
                         Some(
@@ -12567,7 +12552,6 @@ mod pac_authority {
     fn aliases_targets_and_other_facts_suffixes_do_not_expand_the_exception() {
         let spec: toml::Value = toml::from_str("[target.'cfg(test)'.dependencies]\nrenamed = { package = 'oer-soc-espressif-esp32s31-pac', path = 'pac' }\n").unwrap();
         for owner in [
-            TIMER_FACTS,
             RX_RING,
             SENDER,
             "soc/espressif/esp32s31/hal",

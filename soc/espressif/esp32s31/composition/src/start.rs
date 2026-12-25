@@ -45,7 +45,8 @@ use oer_soc_espressif_esp32s31_hal::{
         reset_cause::ResetCauses,
         software_interrupt::{FromCpu0, FromCpu0Irq},
         system_timer::{
-            self, Alarm, Started, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2, SystimerCounter,
+            Alarm, Enables, Started, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2,
+            SystimerCounter,
         },
         usb_serial_jtag::{early_text, fatal_note},
     },
@@ -103,6 +104,8 @@ pub struct Time {
     pub alarm0: Alarm<SystimerAlarm0>,
     pub alarm1: Alarm<SystimerAlarm1>,
     pub alarm2: Alarm<SystimerAlarm2>,
+    /// The enables that the start wrote, for who asks whether they stand.
+    pub enables: Enables,
 }
 
 impl Time {
@@ -112,12 +115,17 @@ impl Time {
     /// # Errors
     /// The counter's latch does not settle.
     pub fn start(SystemTimerParts { timer, clock }: SystemTimerParts) -> Result<Self, StartFault> {
-        let Started { counter, alarms } = timer.start()?;
+        let Started {
+            counter,
+            alarms,
+            enables,
+        } = timer.start()?;
         Ok(Self {
             clock: publish_counter::<Esp32s31>(counter, clock),
             alarm0: alarms.alarm0,
             alarm1: alarms.alarm1,
             alarm2: alarms.alarm2,
+            enables,
         })
     }
 }
@@ -360,7 +368,7 @@ type Ground<T> = (
 );
 
 /// The clock of the bring-up: the system timer's counter, before the program has its time.
-type BringUpClock = BootClock<SystimerCounter, { system_timer::TICKS_PER_MICROSECOND }>;
+type BringUpClock = BootClock<SystimerCounter>;
 
 /// Hart 0 before its interrupts are enabled: its entries are bound, nothing runs.
 pub struct Hart0<T: Table> {

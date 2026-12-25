@@ -24,9 +24,8 @@ comes first (`oer-hil-services-timer-facts`).
 ## Access
 
 Comparators 1 and 2 are the program's own parts of the started timer: a target, and an
-interrupt whose cause is read and cleared. The one second claim
-(`src/comparators.rs`) is of the words that the comparators share, which it reads and
-never writes: `CONF` before the timer's start and at the end, and `INT_ENA`.
+interrupt whose cause is read and cleared. The enables, which the comparators share, the
+started timer gives to be read (`Time::enables`): `CONF`'s and `INT_ENA`'s.
 
 | Context | Writes |
 |---|---|
@@ -46,6 +45,6 @@ never writes: `CONF` before the timer's start and at the end, and `INT_ENA`.
 | `timer-facts/short` | h: up to 8 trials at one distance at the strobe, each with its counter read |
 | `timer-facts/far` | g′: one target far ahead, over a target still ahead |
 | `timer-facts/concurrent` | f: hart 1's loop started or stopped, its counts |
-| `timer-facts/words` | the enables, read at the end, and `CONF` before the timer's start and then |
+| `timer-facts/words` | the enables, read at the end |
 
 Run it with `cargo hil run timer-facts --board <board>` under a lease.

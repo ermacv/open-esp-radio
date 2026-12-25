@@ -7,8 +7,6 @@
 //! in the hart's cycles. See the README.
 
 #[cfg(target_arch = "riscv32")]
-mod comparators;
-#[cfg(target_arch = "riscv32")]
 mod image;
 #[cfg(any(target_arch = "riscv32", test))]
 mod trial;

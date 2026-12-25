@@ -27,42 +27,60 @@
 //! The messages are shared by the image, which answers them, and the host
 //! program, which sends them and decides.
 
+use oer_portable_time_values::Duration;
 use oer_portable_values_counter::{SignedTicks, Ticks};
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
-/// A trial's reference target, ahead of the counter: 10 µs.
-pub const REFERENCE_AHEAD: u64 = 160;
-/// The standing target still ahead, after the reference: 100 µs.
-pub const STANDING_AHEAD: u64 = 1_600;
+/// The system timer whose counter the probe loads targets against.
+pub enum Systimer {}
+/// A span of its steps.
+pub type Span = Ticks<Systimer, u64>;
+
+/// The counter's steps in one microsecond.
+///
+/// SOURCE(esp32s31): ESP-IDF 4d80c1b2 `esp_hw_support/port/esp32s31/systimer.c`.
+const STEPS_PER_MICROSECOND: u64 = 16;
+
+/// The steps of `span`.
+const fn steps(span: Duration) -> Span {
+    Span::new(span.as_micros().saturating_mul(STEPS_PER_MICROSECOND))
+}
+
+/// A trial's reference target, ahead of the counter.
+pub const REFERENCE_AHEAD: Span = steps(Duration::from_micros(10));
+/// The standing target still ahead, after the reference.
+pub const STANDING_AHEAD: Span = steps(Duration::from_micros(100));
 /// When a trial acts (its strobe, unless the case places it), after the
-/// reference: 50 µs, half way to the standing target.
-pub const ACT_AFTER: u64 = 800;
-/// Case a's later target: past the standing one by 50 µs.
-pub const LATER_PAST_STANDING: u64 = 800;
-/// Case a's earlier target: before the standing one by 25 µs, still ahead
+/// reference: half way to the standing target.
+pub const ACT_AFTER: Span = steps(Duration::from_micros(50));
+/// Case a's later target: past the standing one.
+pub const LATER_PAST_STANDING: Span = steps(Duration::from_micros(50));
+/// Case a's earlier target: before the standing one, still ahead
 /// of the counter by 25 µs when loaded.
-pub const EARLIER_BEFORE_STANDING: u64 = 400;
-/// Case b's target, after the reference's alarm: 50 µs past the act.
-pub const AFTER_ALARM_AHEAD: u64 = 800;
-/// Case e′'s new target, past the act: 50 µs.
-pub const APART_AHEAD: u64 = 800;
+pub const EARLIER_BEFORE_STANDING: Span = steps(Duration::from_micros(25));
+/// Case b's target, after the reference's alarm: past the act.
+pub const AFTER_ALARM_AHEAD: Span = steps(Duration::from_micros(50));
+/// Case e′'s new target, past the act.
+pub const APART_AHEAD: Span = steps(Duration::from_micros(50));
 /// Case e′'s old low word, behind the counter's (a passed mixed value) or
-/// past the new target's (one ahead): 1 000 ticks.
-pub const APART_LOW: u64 = 1_000;
-/// Case d′'s new target, from the standing one: 10 µs past it (future) or
-/// 10 µs before it (behind the counter at the strobe).
-pub const SWEEP_NEW: u64 = 160;
-/// Hart 1's next target, from its previous one: 2 µs.
-pub const LOOP_STEP: u64 = 32;
+/// past the new target's (one ahead).
+pub const APART_LOW: Span = Span::new(1_000);
+/// Case d′'s new target, from the standing one: past it (future) or
+/// before it (behind the counter at the strobe).
+pub const SWEEP_NEW: Span = steps(Duration::from_micros(10));
+/// Hart 1's next target, from its previous one.
+pub const LOOP_STEP: Span = steps(Duration::from_micros(2));
 /// The window in which an alarm is counted, after the trial's last
-/// target: 200 µs.
-pub const WINDOW: u64 = 3_200;
-/// How far an alarm may lie from its expected cycle and still be at it:
-/// 1 µs.
-pub const TOLERANCE: u64 = 16;
-/// The ticks of the boot's rate measurement: 10 ms.
-pub const RATE_TICKS: u64 = 160_000;
+/// target.
+pub const WINDOW: Span = steps(Duration::from_micros(200));
+/// How far an alarm may lie from its expected cycle and still be at it.
+pub const TOLERANCE: Span = steps(Duration::from_micros(1));
+/// The span of the boot's rate measurement.
+pub const RATE_SPAN: Ticks<Systimer> = match steps(Duration::from_millis(10)).narrow() {
+    Some(span) => span,
+    None => panic!("the rate's span fits a word"),
+};
 /// The counter's width, in bits: a target's bits above it are dropped.
 pub const COUNTER_BITS: u32 = 52;
 
@@ -111,7 +129,7 @@ pub enum Refusal {
 /// scenario.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Rate<C> {
-    ticks: u32,
+    ticks: Ticks<Systimer>,
     cycles: Ticks<C>,
 }
 
@@ -125,14 +143,14 @@ impl<C> Copy for Rate<C> {}
 
 impl<C> Rate<C> {
     /// `cycles` were counted over `ticks`.
-    pub const fn new(ticks: u32, cycles: Ticks<C>) -> Self {
+    pub const fn new(ticks: Ticks<Systimer>, cycles: Ticks<C>) -> Self {
         Self { ticks, cycles }
     }
 
-    /// The cycles of `ticks` at this rate, rounded down and at most a span's.
+    /// The cycles of `span` at this rate, rounded down and at most a span's.
     #[must_use]
-    pub fn cycles_of(self, ticks: u64) -> Ticks<C, u64> {
-        self.of(ticks, u128::from(self.ticks))
+    pub fn cycles_of(self, span: Span) -> Ticks<C, u64> {
+        self.of(span.count(), u128::from(self.ticks.count()))
     }
 
     /// The cycles of `quarters` quarter ticks, rounded down.
@@ -140,7 +158,7 @@ impl<C> Rate<C> {
     pub fn cycles_of_quarters(self, quarters: u16) -> Ticks<C, u64> {
         self.of(
             u64::from(quarters),
-            u128::from(self.ticks).saturating_mul(4),
+            u128::from(self.ticks.count()).saturating_mul(4),
         )
     }
 
@@ -155,7 +173,7 @@ impl<C> Rate<C> {
     }
 }
 
-/// The boot's rate: the cycles of [`RATE_TICKS`] between two alarms.
+/// The boot's rate: the cycles of [`RATE_SPAN`] between two alarms.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Calibrate;
 
@@ -434,9 +452,6 @@ pub struct WordsRead {
     pub work: [bool; 3],
     /// `INT_ENA.TARGET0..2_INT_ENA`.
     pub interrupt: [bool; 3],
-    /// `CONF` as the timer's start found it, and as it is, but for the bits without a field.
-    pub conf_before: u32,
-    pub conf: u32,
 }
 
 oer_protocols_hil_agent::service! {

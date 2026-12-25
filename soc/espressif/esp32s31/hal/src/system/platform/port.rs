@@ -13,7 +13,7 @@ use oer_soc_espressif_family_contracts_platform as port;
 
 use crate::peripherals::{
     software_interrupt::{FromCpu0, FromCpu0Irq, FromCpu1, FromCpu1Irq},
-    system_timer::{self, SystimerCounter},
+    system_timer::SystimerCounter,
 };
 use crate::system::cores;
 use crate::system::platform::Hart;
@@ -129,8 +129,6 @@ impl port::SecondaryStart for Port {
 }
 
 impl port::ExecutorPlatform for Port {
-    const TICKS_PER_MICROSECOND: u64 = system_timer::TICKS_PER_MICROSECOND;
-
     type Line0 = FromCpu0;
     const SOURCE0: SourceNumber = FromCpu0Irq::SOURCE;
     type Line0Right = Right<Cpu0Line>;

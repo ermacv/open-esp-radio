@@ -9,11 +9,11 @@ publish = false
 description = "The Espressif system timer over a chip's typed words: its counter's verified read, for every context and both harts, and an alarm's load"
 
 [dependencies]
+oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
 
 [dev-dependencies]
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
-oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-portable-time-model = { path = "../../../../../portable/time/model" }
 
 [lints]
