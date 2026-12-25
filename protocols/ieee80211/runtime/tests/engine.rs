@@ -20,12 +20,12 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow, InterfaceProtection, PhyRate,
     PortPools, PortRate, PortRates, Protection, RegulatedChannel, RetryPlan, RetryStage, RxMeta,
-    RxMetadata, Signal, Station, StationReceive, Stopped, SupportedChannel,
+    RxMetadata, Signal, StartFailure, Station, StationReceive, Stopped, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, CopyPermit, DataPlace, EngineOfStation, FragmentContext, InterfacePolicy, LendPermit,
-    NewLink, Part, Peer, PeerPlace, Rates, ReceivePolicy, ReceiveRule, Rest, Room, RoomOf,
-    StationLink, Told, Turn,
+    Carrying, CopyPermit, DataPlace, EngineGate, EngineOfStation, FragmentContext, InterfacePolicy,
+    LendPermit, NewLink, Part, Peer, PeerPlace, Rates, ReceivePolicy, ReceiveRule, Rest, Room,
+    RoomOf, StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::{DataEvent, DataLoss};
 use oer_protocols_ieee80211_core_datapath::heard::{
@@ -38,15 +38,19 @@ use oer_protocols_ieee80211_core_datapath::plane::{
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
+use oer_protocols_ieee80211_core_installation::mover::{
+    self, Move, MoveEnd, Mover, Rests, Stands, Window,
+};
 use oer_protocols_ieee80211_core_installation::{
-    End, Ended, Input, Live, Network, Order, Permit, Request, Tell, Waited,
+    End, Ended, Input, Live, Network, Order, Permit, Request, Tell, Unreached, Waited,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_runtime::data::{self, Came, NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_runtime::installation::{MachineOf, Parties, drive};
+use oer_protocols_ieee80211_runtime::mover::walk;
 use oer_protocols_ieee80211_testing_model::{
     Air, Anomaly, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
-    ModelCaps, ModelLent, ModelPort, ModelRoom, StationModel,
+    ModelCaps, ModelLent, ModelPort, ModelRoom, Programmed, StationModel,
 };
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, MsduParts, PeerQos};
@@ -279,6 +283,7 @@ enum Heard {
     Flows,
     Started,
     Halted,
+    Failed,
     Interrupted,
     Held(Waited),
     Released,
@@ -295,6 +300,8 @@ struct Radio<'e, 'id> {
     order: Option<Order<'id>>,
     permit: Option<Permit<'id>>,
     heard: Vec<Heard>,
+    /// The next request ends without what it asked.
+    fails: bool,
 }
 
 /// A section's turn of `$radio` over `$port`.
@@ -346,6 +353,7 @@ impl<'id> Parties<'id, Port<'id>> for Radio<'_, 'id> {
                 self.heard.push(match end {
                     Ok(End::Started) => Heard::Started,
                     Ok(End::Halted) => Heard::Halted,
+                    Err(_) if self.fails => Heard::Failed,
                     Err(unreached) => panic!("the request ends as asked: {unreached:?}"),
                 });
             }
@@ -474,6 +482,15 @@ fn channel() -> Channel {
     Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap()
 }
 
+/// The port's channel of 2.4 GHz with this number.
+fn permitted(number: u8) -> SupportedChannel<ModelCaps> {
+    let channel = Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap();
+    let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
+        .permit(RegulatedChannel::from(channel))
+        .unwrap();
+    SupportedChannel::new(permitted).unwrap()
+}
+
 /// The octets on which an installation lays its engine: a static's, in an image.
 type EngineGround = Ground<{ size_of::<RoomOf<StationEngine<'static, 'static>>>() }>;
 
@@ -537,6 +554,7 @@ fn running_on(
                 order: None,
                 permit: None,
                 heard: Vec::new(),
+                fails: false,
             };
             let run = Request::run(live, on, None);
             let _ = step(machine, Input::Request(run), &mut port, &mut radio);
@@ -713,7 +731,7 @@ fn a_gate_over_a_quiet_air_is_shut_at_once() {
             let _closing = open.begin_close(port, now);
         });
         assert_eq!(rest, Rest::Event);
-        assert!(matches!(radio.engine.gate_now(), GateNow::Shut(_)));
+        assert!(matches!(radio.engine.gate_now(), EngineGate::Shut(_)));
         let clock = VirtualClock::<4>::starting_at(radio.now);
         assert!(!ready(radio, port, rest, &clock));
     });
@@ -1017,5 +1035,151 @@ fn the_pages_loop_ends_a_release() {
             owed = data::turn(&mut radio.engine, owed, came, lent!(radio, port));
             owed = owed.and(step(machine, Input::Turn, port, radio));
         }
+    });
+}
+
+type StationMover<'id> = Mover<'id, SupportedChannel<ModelCaps>>;
+
+/// Carry `input` of the move out, the retune that it asks through the installation's machine too, and
+/// the rounds that the engine is owed, to where the move rests.
+fn moves<'id>(
+    mover: &mut StationMover<'id>,
+    mut input: mover::Input<'id, SupportedChannel<ModelCaps>>,
+    machine: &mut MachineOf<'id, Port<'id>>,
+    port: &mut Port<'id>,
+    radio: &mut Radio<'_, 'id>,
+) -> Rests<'id, SupportedChannel<ModelCaps>> {
+    loop {
+        let (rests, mut owed) = walk(mover, input, &mut *radio.engine, port, radio.now);
+        for _ in 0..4 {
+            owed = radio.pass(port, owed);
+        }
+        match rests {
+            Rests::Retune(request) => {
+                let _ = step(machine, Input::Request(request), port, radio);
+                let permit = radio.permit.take().expect("the retune ended");
+                input = mover::Input::Ended(Ok(End::Started), permit);
+            }
+            // Behind a pass over the data the move has its turn: a gate over a quiet air is shut.
+            Rests::Until(None) if matches!(radio.engine.gate_now(), EngineGate::Shut(_)) => {
+                input = mover::Input::Turn;
+            }
+            rests => return rests,
+        }
+    }
+}
+
+/// The channels that the port tuned.
+fn tuned(port: &Port<'_>) -> Vec<Channel> {
+    let record = port.record().iter();
+    record
+        .filter_map(|programmed| match programmed {
+            Programmed::Channel(channel) => Some(*channel),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An absence of the station's, over the engine and the installation's machine: it begins behind the
+/// frame that is on the air, nothing for its access point goes on the other channel, and at its time
+/// the radio is home and what waited goes.
+#[test]
+fn a_station_goes_away_and_the_radio_comes_home() {
+    running(|machine, port, radio| {
+        let Some(Permit::Live(Live::Running(live))) = radio.permit.take() else {
+            panic!("the controller has its permit");
+        };
+        let mut place = MaybeUninit::uninit();
+        let mover = StationMover::place(&mut place);
+        radio.net.offer();
+        let _ = radio.pass(port, Rest::Event);
+        assert_eq!(port.published().len(), 1, "it is on the air");
+
+        let order = Move::Station {
+            to: permitted(6),
+            window: Window {
+                not_before: radio.now,
+                not_after: Instant::from_micros(500),
+            },
+            back: Instant::from_micros(5_000),
+        };
+        let stands = Stands {
+            live,
+            on: permitted(1),
+        };
+        let input = mover::Input::Order(order, stands);
+        let rests = moves(mover, input, machine, port, radio);
+        assert!(matches!(rests, Rests::Until(None)), "the air is not quiet");
+        port.set_air(BEST_EFFORT, Air::Ack);
+        let _ = radio.pass(port, Rest::Event);
+        let rests = moves(mover, mover::Input::Turn, machine, port, radio);
+        let Rests::Away { back, .. } = rests else {
+            panic!("the station is away: {rests:?}");
+        };
+        assert_eq!(tuned(port).last(), Some(&permitted(6).channel()));
+        radio.net.offer();
+        let _ = radio.pass(port, Rest::Event);
+        assert_eq!(port.published().len(), 1, "nothing goes there");
+
+        radio.now = back;
+        let rests = moves(mover, mover::Input::Turn, machine, port, radio);
+        let Rests::Ended(MoveEnd::Moved {
+            next_beacon: None,
+            stands,
+        }) = rests
+        else {
+            panic!("the radio is home: {rests:?}");
+        };
+        assert_eq!(stands.on, permitted(1));
+        assert_eq!(tuned(port).last(), Some(&channel()));
+        assert_eq!(port.published().len(), 2, "what waited goes");
+        assert_eq!(port.counts().gates_used_open, 0);
+    });
+}
+
+/// The port fails the retune: the radio stops, and the move ends with the permit of the next run.
+#[test]
+fn a_move_whose_retune_fails_ends_with_the_radios_stop() {
+    running(|machine, port, radio| {
+        let Some(Permit::Live(Live::Running(live))) = radio.permit.take() else {
+            panic!("the controller has its permit");
+        };
+        let mut place = MaybeUninit::uninit();
+        let mover = StationMover::place(&mut place);
+        port.set_air(BEST_EFFORT, Air::Ack);
+        port.fail_start(StartFailure::Phy);
+        let order = Move::Home {
+            to: permitted(6),
+            window: Window {
+                not_before: radio.now,
+                not_after: radio.now,
+            },
+        };
+        let stands = Stands {
+            live,
+            on: permitted(1),
+        };
+        let now = radio.now;
+        let input = mover::Input::Order(order, stands);
+        let (rests, _) = walk(mover, input, &mut *radio.engine, port, now);
+        assert!(matches!(rests, Rests::Until(None)));
+        let _ = radio.pass(port, Rest::Round);
+        let (rests, _) = walk(mover, mover::Input::Turn, &mut *radio.engine, port, now);
+        let Rests::Retune(request) = rests else {
+            panic!("the gate is shut: {rests:?}");
+        };
+        radio.fails = true;
+        let _ = step(machine, Input::Request(request), port, radio);
+        let permit = radio.permit.take().expect("the retune ended");
+        let why = Unreached::StartRefused(StartFailure::Phy);
+        let input = mover::Input::Ended(Err(why), permit);
+        let (rests, _) = walk(mover, input, &mut *radio.engine, port, now);
+        let Rests::Ended(MoveEnd::Failed(_, Permit::Live(Live::Stopped(_)))) = rests else {
+            panic!("the radio stopped: {rests:?}");
+        };
+        assert!(matches!(
+            radio.engine.data::<StationPart<'_, '_>>(),
+            DataPlace::Rested(_)
+        ));
     });
 }

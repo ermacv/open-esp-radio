@@ -9,22 +9,42 @@ use super::*;
 use oer_protocols_ieee80211_testing_model::BeaconQueue;
 use std::vec;
 
+/// The radio is to leave over the open gate.
+pub(super) fn away<'id>(
+    engine: &mut Two<'_, 'id>,
+    around: &mut Beside<'id>,
+    leaves: &Leaves,
+) -> Result<Rest, Stays> {
+    let EngineGate::Open(open) = engine.gate_now() else {
+        panic!("the gate is open");
+    };
+    let turn = around.turn();
+    let rest = open.leaves(leaves, turn.port, turn.now)?;
+    Ok(rest.and(engine.round(&mut around.turn())))
+}
+
 /// The radio leaves as `leaves` says, and the gate shuts behind what is on the air.
 fn leaves<'id>(
     engine: &mut Two<'_, 'id>,
     around: &mut Beside<'id>,
     leaves: Leaves,
 ) -> Result<(), Stays> {
-    let _: Rest = engine.leaves(&leaves, &mut around.turn())?;
+    let _: Rest = away(engine, around, &leaves)?;
     settle(engine, around);
-    assert!(matches!(engine.gate_now(), GateNow::Shut(_)));
+    assert!(matches!(engine.gate_now(), EngineGate::Shut(_)));
     Ok(())
 }
 
 /// The gate opens as `arrival` says.
 fn arrives<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, arrival: Arrival) -> Arrived {
     let live = around.live.take().expect("the radio runs");
-    let (arrived, _) = engine.arrives(&arrival, &live, &mut around.turn());
+    let EngineGate::Shut(shut) = engine.gate_now() else {
+        panic!("the gate is shut");
+    };
+    let turn = around.turn();
+    let (arrived, rest) = shut.arrives(&arrival, &live, turn.port, turn.now);
+    assert_eq!(rest, Rest::Round);
+    let _ = engine.round(&mut around.turn());
     around.live = Some(live);
     settle(engine, around);
     arrived
@@ -113,7 +133,7 @@ fn an_access_point_rests_from_its_switch_until_the_radio_moved() {
             "it is over"
         );
         // The announcement was for one move.
-        let again = engine.leaves(&Leaves::Bss(announced), &mut around.turn());
+        let again = away(engine, &mut around, &Leaves::Bss(announced));
         assert!(matches!(again, Err(Stays::Unannounced)));
     });
 }
@@ -128,9 +148,9 @@ fn a_bss_moves_by_its_own_last_word() {
         let first = announced(orders(engine, &mut around, 9 * INTERVAL));
         let second = announced(orders(engine, &mut around, 9 * INTERVAL));
         for stale in [Leaves::Home, Leaves::Bss(first)] {
-            let stays = engine.leaves(&stale, &mut around.turn());
+            let stays = away(engine, &mut around, &stale);
             assert!(matches!(stays, Err(Stays::Unannounced)));
-            assert!(matches!(engine.gate_now(), GateNow::Open(_)));
+            assert!(matches!(engine.gate_now(), EngineGate::Open(_)));
         }
         leaves(engine, &mut around, Leaves::Bss(second)).unwrap();
         // It did not come to it: the stay goes on, and so does the announcement.
@@ -236,7 +256,7 @@ fn a_frame_goes_on_the_channel_that_it_is_for() {
         let _ = engine.offered(&mut around.turn());
         gives(engine, &mut around, (FrameGoes::In(home), 4));
         around.port.set_air(WmmAccessCategory::Voice, Air::Ack);
-        let _: Rest = engine.leaves(&Leaves::Station, &mut around.turn()).unwrap();
+        let _: Rest = away(engine, &mut around, &Leaves::Station).unwrap();
         settle(engine, &mut around);
         let _ = arrives(engine, &mut around, Arrival::There(Leaves::Station));
         assert_eq!(ends(engine, &mut around), [over]);

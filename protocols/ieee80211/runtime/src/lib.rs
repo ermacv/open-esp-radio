@@ -11,6 +11,7 @@
 //!
 //! [`installation::drive`] carries a step of the installation machine
 //! (`oer-protocols-ieee80211-core-installation`) out, for every role.
+//! [`mover::walk`] carries one of the machine that walks a move of the radio.
 //! [`data::wait`] and [`data::turn`] are a pass over the data engine
 //! (`oer-protocols-ieee80211-core-datapath`), and [`station::take_commands`] and
 //! [`station::give_ends`] carry a station's lane to it and back, and those of [`access_point`] an
@@ -20,4 +21,5 @@ pub mod access_point;
 pub mod data;
 pub mod heard;
 pub mod installation;
+pub mod mover;
 pub mod station;

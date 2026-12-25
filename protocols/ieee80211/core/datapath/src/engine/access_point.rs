@@ -590,7 +590,8 @@ impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<T, B, K,
     }
 
     /// The radio is on the channel of the interface at `now`, which it came to for whom `leaves` says:
-    /// where that is for the BSS, and its next target time.
+    /// where that is for the BSS, and its next target time. A BSS that was ordered elsewhere since
+    /// the radio left is on neither channel, and rests until its stop.
     pub(super) fn stands(
         &mut self,
         leaves: Option<&Leaves>,
@@ -600,8 +601,8 @@ impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<T, B, K,
         let (BssIs::Runs(bss), TsfIs::Running(zero)) = (&mut self.bss, clock) else {
             return (Air::Here, None);
         };
-        if let Some(Leaves::Bss(_)) = leaves {
-            bss.moved();
+        if let Some(Leaves::Bss(announced)) = leaves {
+            bss.moved(announced);
         }
         match bss.stands(zero, now) {
             Some(next) => (Air::Here, Some(next)),

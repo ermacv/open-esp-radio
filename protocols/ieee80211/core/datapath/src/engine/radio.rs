@@ -18,7 +18,8 @@ use oer_protocols_ieee80211_wire::tsf::Tbtt;
 pub struct Stay(u32);
 
 impl Stay {
-    pub(super) const FIRST: Self = Self(0);
+    /// The one that a run begins with.
+    pub const FIRST: Self = Self(0);
 
     /// The next one: 2^32 moves lie between two of one name.
     pub(super) const fn next(self) -> Self {

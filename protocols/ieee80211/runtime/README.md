@@ -44,6 +44,10 @@ takes those that came back, `give` sends a unit up. The controller's end (`Contr
 that it was read, which lets its buffer go home. Both controllers of a radio with two interfaces read
 one lane.
 
+`mover::walk` carries one step of the [machine that walks a move of the
+radio](../core/installation/README.md#a-move-of-the-radio) over the engine's gate: it closes and opens it at
+once, and hands the retune and each end to its caller.
+
 Its tests run over the reference model. `tests/drive.rs`: a release's memory step waits for the
 network's units. `tests/engine.rs`, over the data engine: one source ready calls one section; a
 deadline that stands is not lost by a later section; the machine stops the engine's data and lays
