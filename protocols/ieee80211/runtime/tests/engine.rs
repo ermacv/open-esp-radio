@@ -18,14 +18,14 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::ethernet::HEADER_LEN as ETHERNET;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow, InterfaceProtection, KeyWritten,
-    PhyRate, PortPools, PortRate, PortRates, Protection, RegulatedChannel, RetryPlan, RetryStage,
-    RxMeta, RxMetadata, Signal, Station, StationReceive, Stopped, SupportedChannel,
+    BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow, InterfaceProtection, PhyRate,
+    PortPools, PortRate, PortRates, Protection, RegulatedChannel, RetryPlan, RetryStage, RxMeta,
+    RxMetadata, Signal, Station, StationReceive, Stopped, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, CopyPermit, DataPlace, EmptyKeyRoom, EngineOfStation, FragmentContext,
-    InterfacePolicy, LendPermit, NewLink, Part, Peer, PeerPlace, Rates, ReceivePolicy, ReceiveRule,
-    Rest, Room, RoomOf, StationLink, Told, Turn,
+    Carrying, CopyPermit, DataPlace, EngineOfStation, FragmentContext, InterfacePolicy, LendPermit,
+    NewLink, Part, Peer, PeerPlace, Rates, ReceivePolicy, ReceiveRule, Rest, Room, RoomOf,
+    StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::{DataEvent, DataLoss};
 use oer_protocols_ieee80211_core_datapath::heard::{
@@ -240,16 +240,12 @@ fn desk() -> Desk {
 }
 
 struct Controller {
-    gates: u32,
     desk: Desk,
 }
 
 impl Default for Controller {
     fn default() -> Self {
-        Self {
-            gates: 0,
-            desk: desk(),
-        }
+        Self { desk: desk() }
     }
 }
 
@@ -262,16 +258,10 @@ impl<'id, L: AsRef<[u8]>, M: RxMetadata, const PEERS: usize> Told<'id, L, M, PEE
     fn units_mut(&mut self) -> &mut Desk {
         &mut self.desk
     }
-    fn gate_closed(&mut self) {
-        self.gates += 1;
-    }
-    fn key_ended(&mut self, _: Peer<PEERS>, _: KeyWritten) {}
-    fn key_room(&mut self, _: Peer<PEERS>, _: EmptyKeyRoom) {}
     fn heard(&mut self, unit: HeardUnit<L, M, UnitTicket<(), 1>, PEERS>) {
         self.desk.back(unit.read());
     }
     fn stranger(&mut self, _: IndividualAddress) {}
-    fn tid_named(&mut self, _: Peer<PEERS>, _: WmmUserPriority, _: SequenceNumber) {}
 }
 
 #[derive(Default)]
@@ -722,7 +712,8 @@ fn a_gate_over_a_quiet_air_is_shut_at_once() {
             };
             let _closing = open.begin_close(port, now);
         });
-        assert_eq!((rest, radio.told.gates), (Rest::Event, 1));
+        assert_eq!(rest, Rest::Event);
+        assert!(matches!(radio.engine.gate_now(), GateNow::Shut(_)));
         let clock = VirtualClock::<4>::starting_at(radio.now);
         assert!(!ready(radio, port, rest, &clock));
     });

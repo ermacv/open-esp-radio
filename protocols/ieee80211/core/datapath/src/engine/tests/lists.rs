@@ -303,11 +303,14 @@ fn a_named_tid_waits_for_none_of_another_tids_frames() {
         around.net.offer(3, WmmUserPriority::UP0, CLIENT_A);
         around.net.offer(4, WmmUserPriority::UP3, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
-        assert!(around.told.named.is_empty(), "its own is on the air");
+        assert!(
+            engine.parts.0.number_of(Client::new(0).unwrap()).is_none(),
+            "its own is on the air"
+        );
         chains_end(&mut *engine, &mut around);
         assert_eq!(
-            around.told.named,
-            [(WmmUserPriority::UP0, SequenceNumber::new(1).unwrap())]
+            engine.parts.0.number_of(Client::new(0).unwrap()),
+            Some((WmmUserPriority::UP0, SequenceNumber::new(1).unwrap()))
         );
         chains_end(&mut *engine, &mut around);
         assert_eq!(went(&around), [1, 2, 4], "3 waits for the name's end");
@@ -359,7 +362,7 @@ fn a_link_that_ends_gives_its_place_to_who_waited_for_it() {
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let _ = close_gate!(ap_flowing(&mut *engine), around);
         let _ = engine.transmitted(&mut around.turn());
-        assert_eq!(around.told.gates, 1, "the gate is shut");
+        assert_eq!(engine.gate.is(), GateIs::Shut);
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
         around.net.offer(2, WmmUserPriority::UP0, CLIENT_B);
@@ -381,7 +384,7 @@ fn a_dropped_frame_gives_its_place_to_the_msdu_that_waited_for_it() {
         let (engine, mut around) = access_point(run, &mut slot, 4);
         let _ = close_gate!(ap_flowing(&mut *engine), around);
         let _ = engine.transmitted(&mut around.turn());
-        assert_eq!(around.told.gates, 1, "the gate is shut");
+        assert_eq!(engine.gate.is(), GateIs::Shut);
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
         around.net.offer(2, WmmUserPriority::UP0, CLIENT_B);
@@ -403,7 +406,7 @@ fn a_stations_dropped_frame_gives_its_place_to_the_next_msdu() {
         let (engine, mut around) = station(run, &mut slot, 4, 2, lifetime);
         let _ = close_gate!(station_flowing(&mut *engine), around);
         let _ = engine.transmitted(&mut around.turn());
-        assert_eq!(around.told.gates, 1, "the gate is shut");
+        assert_eq!(engine.gate.is(), GateIs::Shut);
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         around.net.offer(2, WmmUserPriority::UP0, DESTINATION);
@@ -480,8 +483,8 @@ fn a_stations_tids_wait_and_stop_each_for_itself() {
             let _ = unnamed.name(WmmUserPriority::UP0, &mut around.turn());
         }
         assert_eq!(
-            around.told.named,
-            [(WmmUserPriority::UP0, SequenceNumber::ZERO)],
+            engine.parts.0.number_of(PeerOf::ACCESS_POINT),
+            Some((WmmUserPriority::UP0, SequenceNumber::ZERO)),
             "what is on the air and behind it is not its own"
         );
         let _ = station_flowing(&mut *engine).stop(&mut around.turn());

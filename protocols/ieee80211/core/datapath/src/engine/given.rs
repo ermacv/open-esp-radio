@@ -17,7 +17,7 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use super::keys::KeyIs;
 use super::part::{Asked, Data, Part, empty};
 use super::station::{Agreed, FrameClass, GivenFrame, SEQUENCE_CONTROL, Then, Unsent};
-use super::{EnginePort, Hold};
+use super::{EnginePort, FrameGoes, Hold};
 use crate::names::PeerOf;
 use crate::numbers::Drawn;
 use crate::own::{
@@ -67,6 +67,7 @@ where
             sealed: order.sealed,
             plan: order.plan,
             until: order.until,
+            on: order.goes,
         };
         match self.lay(port, (block, length), goes, (at.widen(), peer), now) {
             Ok(()) => Ok(then),
@@ -97,11 +98,15 @@ where
             sealed,
             plan,
             until,
+            on,
         } = goes;
         if self.data != Data::Flowing {
             return Err((Unsent::Stopped, block));
         }
-        if until <= now || port.rate(PhyRate::Legacy(plan.rate())).is_none() {
+        if until <= now
+            || self.radio.is_over(on)
+            || port.rate(PhyRate::Legacy(plan.rate())).is_none()
+        {
             return Err((Unsent::Over, block));
         }
         let to = peer.and_then(|peer| Some((peer, self.plane.link_of(peer)?.header.peer_qos())));
@@ -174,6 +179,7 @@ where
             plan,
             response: class.response(),
             until: Some(until),
+            goes: on,
         };
         self.names.laid(id);
         self.given.at_mut(at).laid(id, lane, link, manner);
@@ -282,6 +288,7 @@ pub(super) struct Goes {
     pub(super) sealed: FrameProtection,
     pub(super) plan: ManagementTxPlan,
     pub(super) until: Instant,
+    pub(super) on: FrameGoes,
 }
 
 /// Write the numbers of the MPDU `mpdu`, whose MAC header is `header` octets: its Sequence Number,

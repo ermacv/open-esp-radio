@@ -10,8 +10,8 @@ use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, BackoffSource, KeyWritten, PortRate, Protection, Received as Heard, RetryPlan,
-    RetryStage, RxHead, Signal, VifRole,
+    BackoffDraw, BackoffSource, PortRate, Protection, Received as Heard, RetryPlan, RetryStage,
+    RxHead, Signal, VifRole,
 };
 use oer_protocols_ieee80211_core_datapath::{
     engine::{
@@ -31,7 +31,6 @@ use oer_protocols_ieee80211_wire::{
     frame::ManagementSubtype,
     management::MANAGEMENT_HEADER_LEN,
     qos::WmmUserPriority,
-    sequence::SequenceNumber,
     tsf::TimestampField,
 };
 
@@ -714,15 +713,9 @@ impl<'id, L: AsRef<[u8]>, M> Told<'id, L, M, PEERS> for Controller {
     fn units_mut(&mut self) -> &mut Desk {
         &mut self.desk
     }
-    fn gate_closed(&mut self) {}
-    fn key_ended(&mut self, _peer: Peer<PEERS>, _end: KeyWritten) {}
-    fn key_room(&mut self, _peer: Peer<PEERS>, room: EmptyKeyRoom) {
-        self.key = Crossing::Home(room);
-    }
     fn heard(&mut self, unit: HeardUnit<L, M, UnitTicket<(), 4>, PEERS>) {
         self.hears(unit.of(), &unit.frame());
         self.desk.back(unit.read());
     }
     fn stranger(&mut self, _: IndividualAddress) {}
-    fn tid_named(&mut self, _: Peer<PEERS>, _: WmmUserPriority, _: SequenceNumber) {}
 }

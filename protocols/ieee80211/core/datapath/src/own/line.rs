@@ -2,6 +2,7 @@
 //! interface's controller. One frame of it lies in the port at a time. How the frame goes and until
 //! when lies here, and its record in the port names it.
 
+use crate::engine::FrameGoes;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -145,6 +146,8 @@ pub struct Manner {
     pub(crate) response: TxResponse,
     /// From this moment on it does not go; none for a frame that goes as long as it is needed.
     pub(crate) until: Option<Instant>,
+    /// On which channel.
+    pub(crate) goes: FrameGoes,
 }
 
 impl Manner {
@@ -333,11 +336,11 @@ impl Line {
     }
 
     /// Whether the frame that waits is over at `now`, by its time or by what `stands` says of its
-    /// link. One on the air is not: its chain's end says.
-    pub(crate) fn look(&mut self, now: Instant, stands: impl FnOnce(LinkSerial) -> bool) {
+    /// link and of the channel that it is for. One on the air is not: its chain's end says.
+    pub(crate) fn look(&mut self, now: Instant, stands: impl FnOnce(&Lying) -> bool) {
         if let Holds::Lies(lying) = &mut self.0
             && lying.waits()
-            && (lying.manner.late(now) || !stands(lying.link))
+            && (lying.manner.late(now) || !stands(lying))
         {
             lying.is = Is::Over;
         }

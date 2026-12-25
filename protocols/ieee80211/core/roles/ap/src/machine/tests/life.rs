@@ -858,10 +858,10 @@ fn a_switch_is_told_one_at_a_time_and_a_stop_waits_for_its_word() {
     assert_eq!(bench.steps(), "", "one is on its way");
     bench
         .ap
-        .bss_ended(BssEnd::Switches(ticket(), Switches::At(at(12))), at(1));
+        .bss_ended(BssEnd::Switches(ticket(), Switches::TooLate), at(1));
     assert_eq!(
         bench.steps(),
-        format!("switches {:?}, switch to 3", Switches::At(at(12)))
+        format!("switches {:?}, switch to 3", Switches::TooLate)
     );
     bench.ap.stop().unwrap();
     assert_eq!(bench.steps(), "");

@@ -17,14 +17,14 @@ use oer_portable_values_bounded::{Index, bits::U8};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, BackoffDraw, BackoffSource, Channel, ChannelWidth,
-    EdcaParameterSet, GateNow, KeyWritten, ManagementTxPlan, PhyRate, PortPools, PortRate,
-    PortWake, RadioPort, ReceiveRule, RegulatedChannel, RetryPlan, RxMeta, RxMetadata, Signal,
-    StartPoll, StopFrom, StopPoll, SupportedChannel, SupportedEdca, SupportedFilter, TxPort,
+    EdcaParameterSet, GateNow, ManagementTxPlan, PhyRate, PortPools, PortRate, PortWake, RadioPort,
+    ReceiveRule, RegulatedChannel, RetryPlan, RxMeta, RxMetadata, Signal, StartPoll, StopFrom,
+    StopPoll, SupportedChannel, SupportedEdca, SupportedFilter, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     BSS_COMMANDS, BssCommand, BssEnd, BssEndWord, BssFacts, BssKeys, BssSays, BssTickets, BssWord,
     Client, ClientCommand, ClientEnd, ClientEndWord, ClientWord, CopyPermit, DataPlace, Done,
-    EmptyKeyRoom, EngineOfAccessPoint, FragmentContext, FrameClass, FrameEnd, FrameOrder, FrameTo,
+    EngineOfAccessPoint, FragmentContext, FrameClass, FrameEnd, FrameGoes, FrameOrder, FrameTo,
     GivenFrame, InterfacePolicy, LendPermit, Peer, PeerOf, QueryCommand, QueryEnd, QueryWord,
     Rates, ReceivePolicy, Rest, Room, SaysHow, Starts, Told, Turn,
 };
@@ -76,10 +76,8 @@ use oer_protocols_ieee80211_wire::ht::{HtCapabilityInfo, HtLocalCapabilities};
 use oer_protocols_ieee80211_wire::management::CapabilityInformation;
 use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
-use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
 use oer_protocols_ieee80211_wire::security::{BssSecurityElements, LinkProtection};
-use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::{Mint, branded};
@@ -200,15 +198,11 @@ impl<'id, L: AsRef<[u8]>, M: RxMetadata, const PEERS: usize> Told<'id, L, M, PEE
     fn units_mut(&mut self) -> &mut Desk {
         &mut self.desk
     }
-    fn gate_closed(&mut self) {}
-    fn key_ended(&mut self, _: Peer<PEERS>, _: KeyWritten) {}
-    fn key_room(&mut self, _: Peer<PEERS>, _: EmptyKeyRoom) {}
     fn heard(&mut self, unit: Heard<L, M, UnitTicket<(), 1>, PEERS>) {
         self.frames.push(unit.frame().bytes.to_vec());
         self.desk.back(unit.read());
     }
     fn stranger(&mut self, _: IndividualAddress) {}
-    fn tid_named(&mut self, _: Peer<PEERS>, _: WmmUserPriority, _: SequenceNumber) {}
 }
 
 impl BackoffSource for Nobody {
@@ -487,6 +481,7 @@ fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
             sealed: FrameProtection::Unprotected,
             plan,
             until,
+            goes: FrameGoes::Home,
         };
         let block = port.lend_block().unwrap();
         let Ok(frame) = GivenFrame::encode(block, order, |octets| octets.get_mut(..24)) else {

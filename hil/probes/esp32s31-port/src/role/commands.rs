@@ -22,6 +22,15 @@ macro_rules! commands {
             }
         }
 
+        /// The place in which a key came is back, once the engine wrote that key.
+        fn keys_home(on: &mut On<'_, '_, '_, '_, '_>) {
+            for name in Index::<COUNT>::every().map(Name::of_index) {
+                if let Some(room) = on.engine.key_room(name.peer()) {
+                    on.ends.told.key = crate::ends::Crossing::Home(room);
+                }
+            }
+        }
+
         /// The peer of number `at` of the interface's.
         fn named(at: u8) -> Result<Name, Refusal> {
             Index::<COUNT>::try_from_byte(at)
@@ -55,10 +64,11 @@ macro_rules! commands {
 
         /// Link a peer of the interface whose address is `own`, its key written when it has one.
         pub(crate) fn join(
-            on: On<'_, '_, '_, '_, '_>,
+            mut on: On<'_, '_, '_, '_, '_>,
             join: &Join,
             own: [u8; 6],
         ) -> Result<Rest, Refusal> {
+            keys_home(&mut on);
             let own = individual(own).ok_or(Refusal::Address)?;
             let other = individual(join.peer).ok_or(Refusal::Address)?;
             let name = named(join.at)?;
@@ -87,11 +97,14 @@ macro_rules! commands {
                 return Err(Refusal::KeyWaits);
             };
             let room = turn.told.key.take()?;
-            Ok(owed.and(empty.install(new_key(room, other, octets), &mut turn)))
+            // The last place was asked for above.
+            let (written, _) = empty.install(new_key(room, other, octets), &mut turn);
+            Ok(owed.and(written))
         }
 
         /// Put another key in the place of a peer's.
-        pub(crate) fn renew(on: On<'_, '_, '_, '_, '_>, renew: Renew) -> Result<Rest, Refusal> {
+        pub(crate) fn renew(mut on: On<'_, '_, '_, '_, '_>, renew: Renew) -> Result<Rest, Refusal> {
+            keys_home(&mut on);
             let name = named(renew.at)?;
             let mut data = flowing(on.engine).ok_or(Refusal::NotUp)?;
             let address = on
@@ -109,10 +122,10 @@ macro_rules! commands {
                 KeyPlace::Writing(_) => return Err(Refusal::KeyWaits),
             };
             let room = on.ends.told.key.take()?;
-            Ok(installed.renew(
-                new_key(room, address, renew.key),
-                &mut on.ends.turn(on.port, on.now),
-            ))
+            // The last place was asked for above.
+            let mut turn = on.ends.turn(on.port, on.now);
+            let (written, _) = installed.renew(new_key(room, address, renew.key), &mut turn);
+            Ok(written)
         }
 
         /// End the link of peer `at`, and with the interface's last one its receive rule.

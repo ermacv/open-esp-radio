@@ -135,7 +135,7 @@ impl World<'_, '_> {
                 .push("a chain is not sealed by the key it names");
         }
         // A key is written while no chain is out, so what goes in the step goes behind it.
-        let keys = self.around.told.keys.len();
+        let keys = key_ends(&self.around).len();
         if keys != self.keys {
             self.keys = keys;
             self.earlier.extend(self.numbers.values());
@@ -203,7 +203,7 @@ fn replay(path: &[Move]) -> Visit<Move, Fact> {
         });
         super::lists::transmissions(&mut around, 8);
         around.net.pace = Pace::Later;
-        let keys = around.told.keys.len();
+        let keys = key_ends(&around).len();
         let mut world = World {
             engine,
             around,

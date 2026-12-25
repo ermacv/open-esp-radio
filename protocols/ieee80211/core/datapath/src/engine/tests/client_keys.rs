@@ -78,8 +78,8 @@ pub(super) fn on_keyed_clients(
             let _ = key!(engine, peer, Empty).install(key, &mut around.turn());
         }
         let installed = KeyWritten::Installed;
-        assert_eq!(around.told.keys, [installed; 2]);
-        assert_eq!(around.told.key_peers, [0, 1]);
+        assert_eq!(key_ends(&around), [installed; 2]);
+        assert_eq!(key_places(&around), [0, 1]);
         act(engine, around);
     });
 }
@@ -137,17 +137,17 @@ fn a_clients_key_waits_for_its_own_chain_alone() {
         around.net.offer(1, UP0, CLIENT_B);
         let _ = engine.offered(&mut around.turn());
         let _ = key!(engine, 0, Installed).remove(&mut around.turn());
-        assert_eq!(around.told.key_peers, [0, 1, 0], "B's is on the air");
+        assert_eq!(key_places(&around), [0, 1, 0], "B's is on the air");
         let _ = key!(engine, 1, Installed).remove(&mut around.turn());
         let _ = key!(engine, 0, Empty).install(key_for(CLIENT_A, 3), &mut around.turn());
-        assert_eq!(around.told.key_peers, [0, 1, 0, 0], "B's own waits");
+        assert_eq!(key_places(&around), [0, 1, 0, 0], "B's own waits");
         around.net.offer(2, UP5, CLIENT_A);
         around.net.offer(3, UP5, CLIENT_B);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.port.published().len(), 2, "A's goes, B's waits");
         ends(engine, &mut around, BEST_EFFORT);
-        assert_eq!(around.told.key_peers, [0, 1, 0, 0, 1]);
-        assert_eq!(around.told.keys.last(), Some(&KeyWritten::Removed));
+        assert_eq!(key_places(&around), [0, 1, 0, 0, 1]);
+        assert_eq!(key_ends(&around).last(), Some(&KeyWritten::Removed));
         assert_eq!(around.port.counts().keys_under_air, 0);
     });
 }
@@ -192,8 +192,8 @@ fn to_ds(client: [u8; 6], mut frame: Vec<u8>) -> Vec<u8> {
 fn a_client_that_leaves_takes_its_own_key_alone() {
     on_keyed_clients(|engine, mut around| {
         let _ = linked!(engine, 0).unlink(&mut around.turn());
-        assert_eq!(around.told.keys.last(), Some(&KeyWritten::Removed));
-        assert_eq!(around.told.key_peers, [0, 1, 0]);
+        assert_eq!(key_ends(&around).last(), Some(&KeyWritten::Removed));
+        assert_eq!(key_places(&around), [0, 1, 0]);
         let frame = |client, tag| ciphered(&to_ds(client, data(1, IPV4, tag)), 1);
         around.port.land(&frame(CLIENT_A, 1), verified());
         around.port.land(&frame(CLIENT_B, 2), verified());
@@ -205,8 +205,8 @@ fn a_client_that_leaves_takes_its_own_key_alone() {
     });
 }
 
-/// A key is renewed once the client's chain ended: its end is told once, as
-/// the new key is installed. What the ring held of the old key is refused and
+/// A key is renewed once the client's chain ended: the old one is removed
+/// and the new one installed in one step. What the ring held of the old key is refused and
 /// counts for nothing under the new one, whose numbers begin again.
 #[test]
 fn a_renewed_key_counts_nothing_of_the_old_ones_frames() {
@@ -220,13 +220,16 @@ fn a_renewed_key_counts_nothing_of_the_old_ones_frames() {
         around.net.offer(1, UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
         let _ = key!(engine, 0, Installed).renew(key_for(CLIENT_A, 7), &mut around.turn());
-        assert_eq!(around.told.keys.len(), 2, "its chain is on the air");
+        assert_eq!(key_ends(&around).len(), 2, "its chain is on the air");
         around.net.offer(2, UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
         // Of the old key still, in the ring as the chain ends.
         around.port.land(&from(200, 2), verified());
         ends(engine, &mut around, BEST_EFFORT);
-        assert_eq!(around.told.keys[2..], [KeyWritten::Installed]);
+        assert_eq!(
+            key_ends(&around)[2..],
+            [KeyWritten::Removed, KeyWritten::Installed]
+        );
         assert_eq!(around.port.counts().keys_under_air, 0);
         around.port.land(&from(1, 3), verified());
         let _ = engine.received(&mut around.turn());
@@ -253,8 +256,8 @@ fn a_renewal_behind_another_clients_chain_renumbers_what_waits() {
         assert_eq!(around.port.published().len(), 2, "A's waits behind B's");
         let _ = key!(engine, 0, Installed).renew(key_for(CLIENT_A, 7), &mut around.turn());
         assert_eq!(
-            around.told.key_peers,
-            [0, 1, 0],
+            key_places(&around),
+            [0, 1, 0, 0],
             "B's chain holds nothing up"
         );
         around.net.offer(4, UP0, CLIENT_A);

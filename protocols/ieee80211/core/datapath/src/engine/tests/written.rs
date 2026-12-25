@@ -385,7 +385,7 @@ fn a_reply_that_waits_goes_under_the_key_that_is_there() {
     on_keyed_clients(|engine, mut around| {
         let _ = close_gate!(ap_flowing(&mut *engine), around);
         let _ = engine.round(&mut around.turn());
-        assert_eq!(around.told.gates, 1);
+        assert_eq!(engine.gate.is(), GateIs::Shut);
         hears(
             engine,
             &mut around,
@@ -424,9 +424,9 @@ fn a_key_waits_for_the_reply_that_is_on_the_air_under_it() {
         hears(engine, &mut around, &asks, verified());
         assert_eq!(take_own(&mut around).len(), 1, "it is on the air");
         let _ = key!(engine, 0, Installed).renew(key_for(CLIENT_A, 9), &mut around.turn());
-        assert_eq!(around.told.keys.len(), 2, "both clients' first keys");
+        assert_eq!(key_ends(&around).len(), 2, "both clients' first keys");
         ends(engine, &mut around, VOICE, Air::Ack);
-        assert_eq!(around.told.keys.len(), 3);
+        assert_eq!(key_ends(&around).len(), 4, "one goes and one comes");
         assert_eq!(around.port.counts().keys_under_air, 0);
     });
 }

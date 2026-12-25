@@ -623,11 +623,11 @@ fn a_stopped_interface_writes_no_key_beside_the_others_data() {
             };
             let _ = installed.remove(&mut around.turn());
         });
-        assert_eq!(around.told.keys, [KeyWritten::Installed], "it waits");
+        assert_eq!(key_ends(&around), [KeyWritten::Installed], "it waits");
         let _ = flowing!(engine, station).stop(&mut around.turn());
         ends(engine, &mut around, Air::Ack);
         let _ = engine.round(&mut around.turn());
-        assert_eq!(around.told.keys, [KeyWritten::Installed]);
+        assert_eq!(key_ends(&around), [KeyWritten::Installed]);
         assert!(around.port.pairwise_installed().is_some());
         offer(engine, &mut around, CLIENT_A, 100..101);
         assert_eq!(went(&around), [1, 100]);

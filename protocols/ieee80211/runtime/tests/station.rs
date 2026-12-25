@@ -10,11 +10,11 @@ use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, generation};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, BackoffSource, Channel, ChannelWidth, KeyWritten, ManagementTxPlan, PortPools,
-    PortRate, RegulatedChannel, RetryPlan, RxMetadata, Signal, SupportedChannel, TxPort,
+    BackoffDraw, BackoffSource, Channel, ChannelWidth, ManagementTxPlan, PortPools, PortRate,
+    RegulatedChannel, RetryPlan, RxMetadata, Signal, SupportedChannel, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    CopyPermit, EmptyKeyRoom, EndWord, EngineOfStation, FragmentContext, FrameClass, FrameEnd,
+    CopyPermit, EndWord, EngineOfStation, FragmentContext, FrameClass, FrameEnd, FrameGoes,
     FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer, Rates, ReceivePolicy, Rest, Room,
     STATION_COMMANDS, StationCommand, StationEnd, StationTickets, StationWord, Told, Turn, Unsent,
 };
@@ -38,7 +38,6 @@ use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
-use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 
@@ -130,14 +129,10 @@ impl<'id, L: AsRef<[u8]>, M: RxMetadata, const PEERS: usize> Told<'id, L, M, PEE
     fn units_mut(&mut self) -> &mut Desk {
         &mut self.desk
     }
-    fn gate_closed(&mut self) {}
-    fn key_ended(&mut self, _: Peer<PEERS>, _: KeyWritten) {}
-    fn key_room(&mut self, _: Peer<PEERS>, _: EmptyKeyRoom) {}
     fn heard(&mut self, unit: Heard<L, M, UnitTicket<(), 1>, PEERS>) {
         self.desk.back(unit.read());
     }
     fn stranger(&mut self, _: IndividualAddress) {}
-    fn tid_named(&mut self, _: Peer<PEERS>, _: WmmUserPriority, _: SequenceNumber) {}
 }
 
 impl BackoffSource for Nobody {
@@ -210,6 +205,7 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                     sealed: FrameProtection::Unprotected,
                     plan: ManagementTxPlan::new(LegacyRate::Ofdm6M, NonZeroU8::MIN),
                     until: Instant::from_micros(1_000),
+                    goes: FrameGoes::Home,
                 };
                 let block = port.lend_block().unwrap();
                 let Ok(given) = GivenFrame::encode(block, order, |octets| octets.get_mut(..24))
