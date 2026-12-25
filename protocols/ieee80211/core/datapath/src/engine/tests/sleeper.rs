@@ -14,6 +14,16 @@ fn on_both(act: impl for<'e, 'id> FnOnce(&'e mut BothEngine<'e, 'id>, Around<'id
     });
 }
 
+/// Client A polls.
+fn polls<'id>(engine: &mut BothEngine<'_, 'id>, around: &mut Around<'id, Layout>) {
+    let poll = super::receive::ps_poll(1, OWN, CLIENT_A);
+    around.port.land(&poll, super::receive::meta());
+    let mut rest = engine.received(&mut around.turn());
+    while rest == Rest::Round {
+        rest = engine.round(&mut around.turn());
+    }
+}
+
 /// Offer `ids` to `destination`, and lay what may be laid.
 fn offer<'id>(
     engine: &mut BothEngine<'_, 'id>,
@@ -231,9 +241,7 @@ fn a_polls_msdu_is_not_given_up_for_its_buffer() {
         asleep_on_every_buffer(engine, &mut around);
         offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..2);
         assert_eq!(held_too_long(&around), 1, "asleep it gives a buffer");
-        linked!(engine, 0, |mut client| {
-            let _ = client.polled(&mut around.turn());
-        });
+        polls(engine, &mut around);
         offer(engine, &mut around, ACCESS_POINT_ADDRESS, 2..3);
         assert_eq!(held_too_long(&around), 1, "its poll is open");
         assert!(around.net.offered().contains(&2));
@@ -258,9 +266,7 @@ fn a_poll_whose_answer_needs_a_buffer_shuts_nobody_out() {
         around.net.offer(50, WmmUserPriority::UP6, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(went(&around), [90], "it sleeps");
-        linked!(engine, 0, |mut client| {
-            let _ = client.polled(&mut around.turn());
-        });
+        polls(engine, &mut around);
         assert_eq!(went(&around), [90, 50]);
         assert_eq!(held_too_long(&around), 1);
         offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..2);

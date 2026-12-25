@@ -10,30 +10,35 @@
 
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_time_values::{Duration, Instant};
+use oer_protocols_ieee80211_core_datapath::engine::FrameEnd;
 use oer_protocols_ieee80211_core_security_rsn::sa_query::{
     RunningSaQuery, SaQueryMatch, SaQueryStep,
 };
 use oer_protocols_ieee80211_wire::management_protection::{SaQuery, SaQueryTransaction};
-use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 use oer_protocols_ieee80211_wire::tsf::ComebackTime;
 
-use super::{Air, ApFrameEnd, Reached};
+use super::{Reached, Ready};
 use crate::policy::ApPolicyValues;
 
 /// Where the SA Query Request that a procedure asks for stands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Asking {
-    /// It goes, unless the client sleeps, which the holder of its data is asked first.
-    Owed,
-    /// The client sleeps: it goes when it wakes, or asks by a PS-Poll.
-    Sleeps,
-    /// It goes, whatever is known of the client's sleep: the client asked by a PS-Poll, or it
-    /// is the first of its procedure. Who sends an association request stays awake for the
-    /// answer to it (IEEE Std 802.11-2020, 11.2.3.2).
-    Goes,
+    /// It goes at once, a frame as any other, whatever is known of the client's sleep: it is the
+    /// first of its procedure. Who sends an association request stays awake for the answer to it
+    /// (IEEE Std 802.11-2020, 11.2.3.2).
+    First,
+    /// It is the engine's to ask, which keeps it for a client that sleeps.
+    Next,
     /// It is on its way: until its end no other is asked for.
-    Out,
+    Out(By),
     Said,
+}
+
+/// How a Request went.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum By {
+    Frame,
+    Question,
 }
 
 /// What an association request of a protected client meets.
@@ -54,15 +59,15 @@ enum Query {
         asking: Asking,
         reached: Reached,
     },
-    /// The one that began at this moment was not answered: the holder of the client's data is
+    /// The one that began at this moment was not answered: the engine is
     /// asked whether a frame of it was verified since. One was: the client is there, and the
     /// procedure is as answered (the same clauses, which let an access point refuse then, and
     /// their NOTE 1).
     Unheard(Asked),
-    /// The last one was not answered, and nothing of the client was verified since it began, as its
-    /// data's holder said a moment ago. An association request goes through while that word is
-    /// fresh. One that comes later is told to come back, and the holder is asked again: a frame that
-    /// the engine took meanwhile, data or a Block Ack Action, keeps the client.
+    /// The last one was not answered, and nothing of the client was verified since it began, as the
+    /// engine said a moment ago. An association request goes through while that word is
+    /// fresh. One that comes later is told to come back, and the engine is asked again: a frame that
+    /// it took meanwhile, data or a Block Ack Action, keeps the client.
     ///
     /// DEPARTURE: an SA Query without an answer ends no association by
     /// itself: the association request that follows it does. The client's
@@ -76,7 +81,7 @@ enum Query {
     /// +0x70).
     Unanswered {
         asked: Asked,
-        /// Until then the holder's word is fresh: for as long as a query runs, whose silence it
+        /// Until then the engine's word is fresh: for as long as a query runs, whose silence it
         /// ends. A client that is told to come back at once does so as its own timer ends, some
         /// tenths of a second later, and is not to be asked for the word anew each time.
         fresh: Instant,
@@ -143,16 +148,14 @@ impl Protection {
                     Asking::Said => match query.step(now, &policy.sa_query) {
                         SaQueryStep::Wait => false,
                         SaQueryStep::Request(_) => {
-                            *asking = Asking::Owed;
+                            *asking = Asking::Next;
                             false
                         }
                         SaQueryStep::Unanswered => true,
                     },
                     // The Request that waits, or is on its way, is the latest: no
                     // other is asked for.
-                    Asking::Owed | Asking::Sleeps | Asking::Goes | Asking::Out => {
-                        query.timeout() <= now
-                    }
+                    Asking::First | Asking::Next | Asking::Out(_) => query.timeout() <= now,
                 };
                 ended.then_some(match reached {
                     Reached::Yes => Query::Unheard(Asked {
@@ -170,7 +173,7 @@ impl Protection {
         }
     }
 
-    /// Whether the holder of the client's data is asked when a frame of it was last verified.
+    /// Whether the engine is asked when a frame of it was last verified.
     pub const fn asks_last_heard(&self) -> bool {
         matches!(self.query, Query::Unheard(_))
     }
@@ -191,16 +194,25 @@ impl Protection {
 
     /// The client's frame ended: our Request, if it was the one, reached the client that
     /// acknowledged it.
-    pub fn frame_ended(&mut self, end: ApFrameEnd) {
+    pub fn frame_ended(&mut self, end: FrameEnd) {
+        self.asked(By::Frame, end);
+    }
+
+    /// The question ended, as [`Self::frame_ended`].
+    pub fn question_ended(&mut self, end: FrameEnd) {
+        self.asked(By::Question, end);
+    }
+
+    fn asked(&mut self, by: By, end: FrameEnd) {
         if let Query::Running {
             asking, reached, ..
         } = &mut self.query
-            && *asking == Asking::Out
+            && *asking == Asking::Out(by)
         {
             *asking = Asking::Said;
             match end {
-                ApFrameEnd::Acknowledged => *reached = Reached::Yes,
-                ApFrameEnd::Unacknowledged | ApFrameEnd::NotSent => {}
+                FrameEnd::Delivered => *reached = Reached::Yes,
+                FrameEnd::NotAcknowledged | FrameEnd::NotSent(_) => {}
             }
         }
     }
@@ -217,7 +229,7 @@ impl Protection {
             } => Some(query.next_deadline()),
             Query::Running {
                 query,
-                asking: Asking::Owed | Asking::Sleeps | Asking::Goes | Asking::Out,
+                asking: Asking::First | Asking::Next | Asking::Out(_),
                 ..
             } => Some(query.timeout()),
             Query::Unanswered { asked, .. } => Some(asked.until),
@@ -242,7 +254,7 @@ impl Protection {
                 Duration::ZERO
             }
             Query::Running { query, .. } => query.timeout().saturating_duration_since(now),
-            // The request comes back when the holder of its data has answered.
+            // The request comes back when the engine has answered.
             Query::Unheard(_) => Duration::ZERO,
             Query::Idle => {
                 let mut first = [0; 4];
@@ -254,7 +266,7 @@ impl Protection {
                     self.query = Query::Running {
                         query,
                         since: now,
-                        asking: Asking::Goes,
+                        asking: Asking::First,
                         reached: Reached::No,
                     };
                 }
@@ -264,15 +276,15 @@ impl Protection {
         Passage::ComesBack(ComebackTime::covering(left))
     }
 
-    /// The SA Query frame that is owed to the client, whose `air` is
-    /// quiet. A Response does not wait for a client that sleeps: it asked just
-    /// now.
-    pub const fn owes<'p>(&'p mut self, air: &'p mut Air) -> Option<OwedSaQuery<'p>> {
-        if let Owing::Owed(transaction) = self.response {
-            return Some(OwedSaQuery::Goes(SendSaQuery {
+    /// The SA Query frame that is owed to the client, as far as it is `ready`. A Response does not
+    /// wait for a client that sleeps: it asked just now.
+    pub const fn owes(&mut self, ready: Ready) -> Option<OwedSaQuery<'_>> {
+        if let Owing::Owed(transaction) = self.response
+            && ready.frame()
+        {
+            return Some(OwedSaQuery::Frame(SendSaQuery {
                 query: SaQuery::Response { transaction },
                 part: Part::Theirs(&mut self.response),
-                air,
             }));
         }
         let Query::Running { query, asking, .. } = &mut self.query else {
@@ -280,31 +292,16 @@ impl Protection {
         };
         let transaction = query.transaction();
         match asking {
-            Asking::Owed => Some(OwedSaQuery::ToAListener(SendRequest {
-                transaction,
-                asking,
-                air,
+            Asking::First if ready.frame() => Some(OwedSaQuery::Frame(SendSaQuery {
+                query: SaQuery::Request { transaction },
+                part: Part::Ours(asking),
             })),
-            Asking::Goes => {
-                let request = SendRequest {
-                    transaction,
-                    asking,
-                    air,
-                };
-                Some(OwedSaQuery::Goes(request.goes()))
-            }
-            Asking::Sleeps | Asking::Out | Asking::Said => None,
-        }
-    }
-
-    /// The client woke: our Request that waited for it goes.
-    pub const fn woke(&mut self) {
-        if let Query::Running {
-            asking: asking @ Asking::Sleeps,
-            ..
-        } = &mut self.query
-        {
-            *asking = Asking::Owed;
+            Asking::Next if ready.query() => Some(OwedSaQuery::Question(Question {
+                transaction,
+                until: query.timeout(),
+                asking,
+            })),
+            Asking::First | Asking::Next | Asking::Out(_) | Asking::Said => None,
         }
     }
 
@@ -330,44 +327,6 @@ impl Protection {
         }
     }
 
-    /// The client asked for one frame by a PS-Poll: whether our Request is
-    /// it.
-    pub const fn polled(&mut self) -> BufferedTraffic {
-        match &mut self.query {
-            Query::Running {
-                asking: asking @ (Asking::Owed | Asking::Sleeps | Asking::Goes),
-                ..
-            } => {
-                *asking = Asking::Goes;
-                BufferedTraffic::Buffered
-            }
-            Query::Running {
-                asking: Asking::Out | Asking::Said,
-                ..
-            }
-            | Query::Idle
-            | Query::Unheard(_)
-            | Query::Unanswered { .. } => BufferedTraffic::Clear,
-        }
-    }
-
-    /// Whether our Request waits for a client that sleeps.
-    pub const fn waiting(&self) -> BufferedTraffic {
-        match self.query {
-            Query::Running {
-                asking: Asking::Owed | Asking::Sleeps | Asking::Goes,
-                ..
-            } => BufferedTraffic::Buffered,
-            Query::Running {
-                asking: Asking::Out | Asking::Said,
-                ..
-            }
-            | Query::Idle
-            | Query::Unheard(_)
-            | Query::Unanswered { .. } => BufferedTraffic::Clear,
-        }
-    }
-
     /// A frame of the client was opened under its key: the client is there.
     pub const fn heard(&mut self) {
         if let Query::Unheard(_) | Query::Unanswered { .. } = self.query {
@@ -378,33 +337,22 @@ impl Protection {
 
 /// An SA Query frame that is owed.
 pub(crate) enum OwedSaQuery<'p> {
-    Goes(SendSaQuery<'p>),
-    /// It goes to a client that listens, and waits for one that sleeps.
-    ToAListener(SendRequest<'p>),
+    Frame(SendSaQuery<'p>),
+    /// Our Request, which the engine sends, and keeps for a client that sleeps.
+    Question(Question<'p>),
 }
 
-/// Our Request, which waits for a client that sleeps.
-pub(crate) struct SendRequest<'p> {
-    transaction: SaQueryTransaction,
+/// See [`OwedSaQuery::Question`].
+pub(crate) struct Question<'p> {
+    pub transaction: SaQueryTransaction,
+    /// The procedure ends then.
+    pub until: Instant,
     asking: &'p mut Asking,
-    air: &'p mut Air,
 }
 
-impl<'p> SendRequest<'p> {
-    /// The client listens, or it goes all the same ([`Asking::Goes`]).
-    pub const fn goes(self) -> SendSaQuery<'p> {
-        SendSaQuery {
-            query: SaQuery::Request {
-                transaction: self.transaction,
-            },
-            part: Part::Ours(self.asking),
-            air: self.air,
-        }
-    }
-
-    /// The client sleeps.
-    pub const fn waits(self) {
-        *self.asking = Asking::Sleeps;
+impl Question<'_> {
+    pub const fn went(self) {
+        *self.asking = Asking::Out(By::Question);
     }
 }
 
@@ -412,7 +360,6 @@ impl<'p> SendRequest<'p> {
 pub(crate) struct SendSaQuery<'p> {
     pub query: SaQuery,
     part: Part<'p>,
-    air: &'p mut Air,
 }
 
 /// Whose procedure an SA Query frame is of.
@@ -426,10 +373,9 @@ enum Part<'p> {
 impl SendSaQuery<'_> {
     pub const fn went(self) {
         match self.part {
-            Part::Ours(asking) => *asking = Asking::Out,
+            Part::Ours(asking) => *asking = Asking::Out(By::Frame),
             Part::Theirs(response) => *response = Owing::None,
         }
-        *self.air = Air::Busy;
     }
 }
 

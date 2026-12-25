@@ -8,23 +8,34 @@ WPA3-Personal network. No other crate uses it yet.
 The machine is built once in its place, with a place for each of `CLIENTS`
 clients and of `EXCHANGES` SAE exchanges at a time, and serves any number of
 runs there. It carries no data, holds no port token and touches no clock. What
-came is handed in (`receive`, `frame_ended`, `pairwise_key_ended`,
-`group_key_ended`, `computed`, `woke`, `polled`, `stranger`, the commands);
-then `poll_action` is carried out until it answers `None`.
-`woke`, `polled` and `stranger` are what the data engine hears of a client
-(`oer-protocols-ieee80211-core-datapath`'s `ClientEvent`), in the same types;
-`polled` answers who has the frame, the machine or the holder of the data,
-or that the client named an identifier that is not its own.
-What needs an answer at once is an `ApAsk`, resumed by its `answer`: which
-clients sleep, for whom an MSDU waits and what of the group's has not gone, the
-group key's last packet number,
-when a client was last heard, whether the client sleeps that a frame of the
-machine's goes to. The machine keeps no client's power state: the engine hears
-it, holds the client's data by it, and is asked.
+came is handed in (`receive`, `bss_ended`, `client_ended`, `query_ended`,
+`computed`, `stranger`, the commands); then `poll_action` is carried out until it
+answers `None`.
+
+It speaks to the data engine (`oer-protocols-ieee80211-core-datapath`) by the
+commands of its three lanes alone, each of which has one end, and asks it nothing
+between them. The composition gives it the tickets of the lanes, four blocks of the
+port, one a frame, and the places in which the BSS's facts, a client's link and its
+key cross (`AccessPointPermits`); an idle access point gives them back (`give`).
+
+- **What is out says what is on its way.** The tickets are the record: the machine
+  keeps no second one, and a place is given to another client only when every ticket
+  of the last one is home.
+- **No order holds between two lanes**, so what needs a client's link goes once the
+  link's making ended: its response, then its EAPOL.
+- **The machine keeps no client's power state**, writes no TIM and numbers no frame: the
+  engine does. A PS-Poll is the engine's too.
+- **The group's packet number is asked before each Message 3**, first or repeated
+  (`ClientWord::Reads`): the standard asks for the current one (IEEE Std 802.11-2024,
+  12.7.2). It is asked while a block is here; when another frame took the block meanwhile,
+  it is asked again.
+- **A frame is encoded in the block that it goes from.** One that is not made ends as one that
+  did not go.
 
 | Module | Holds |
 | --- | --- |
 | `machine` | The inputs, the steps, the replies and the frames |
+| `machine::courier` | The tickets, blocks and places that go with the commands |
 | `machine::run` | The network's security, its run and the run's keys |
 | `machine::admission` | The place of a newcomer, and the association a client may begin |
 | `client` | One client: a sum by state, what moves it, and what it owes as a view of the state that owes it |
@@ -43,10 +54,10 @@ table, run through the public calls.
 | --- | --- |
 | Free | nothing |
 | Authenticated | the address, what it proved (nothing, or the password by SAE), its response, a deadline to associate |
-| Associating | the request's facts, the start (open, or the handshake), and how far the former link (a frame that tells of its end first, if its client answered no query), its key and the response are |
-| Handshaking | the handshake and where its present message stands; the pairwise key is written between Message 2 and Message 3; from Message 2 on, a WPA3 client's management frames are protected |
-| Authorized | the key's place, what the link's holder and the application were told, when its silence is asked after; a WPA3 client's SA Query |
-| Leaving | the cause and what is left: the frames that tell it, the link's end, the key's removal |
+| Associating | the request's facts, the start (open, or the handshake), and how far the former link's end (a frame that tells of it first, if its client answered no query), the new link and the response are |
+| Handshaking | the handshake and where its present message stands; the pairwise key goes with the first Message 3, before it; from Message 2 on, a WPA3 client's management frames are protected |
+| Authorized | what the engine and the application were told, when its silence is asked after; a WPA3 client's SA Query |
+| Leaving | the cause and what is left: the frames that tell it, and the link's end behind the last of them |
 | Left | an associated client of which nothing is left but its notice |
 
 - A poll settles every place first: `Place::settle` does what time and the
@@ -56,26 +67,27 @@ table, run through the public calls.
   matched a second time.
 - What a run needs is in the network it serves (`Life`, `Security`): no
   function asks whether there is a network, a PMK or a run.
-- Every frame fits the machine's buffer by the build, so its writer answers a
+- Every frame fits `AP_FRAME_CAPACITY` octets by the build, so its writer answers a
   length and nothing else.
 - A Message 3 that is not built (the engine stopped, or there is no group key
   to carry) ends as a frame that did not go: its window opens, and the client
   leaves by its attempts.
 - A place owes one thing at a time and has at most one frame on its way. It
-  is given to another client only when it is free and quiet, so no late end
-  meets another client and no generation is counted.
+  is given to another client only when it is free and nothing of it is on its way, so no late
+  end meets another client and no generation is counted.
 - A link is made held when the association is accepted, passes the
-  handshake's EAPOL, and carries data from Message 4 on.
+  handshake's EAPOL, and carries data from Message 4 on, on an open network from the
+  delivery of the response on.
 - No client holds a PMK: a step of its handshake is lent the network's, or on
   a WPA3 network that of the client's last SAE exchange, from the PMKSA cache.
-- A run's group keys are drawn at its start, and the GTK is installed before
-  anybody is admitted. Message 3 carries the number the installed key handed out last,
-  asked when the message is built.
-- Frames before a link and after it are numbered by the machine, the others
-  by the holder of the link's numbers (`ApFrameNumber`).
+- A run's group keys are drawn at its start, and the engine has the BSS with the GTK before
+  anybody is admitted. A start that the engine refuses is told (`ApNotice::NotStarted`), and the
+  network is idle again.
+- A client that leaves is told over its link, which ends behind the last frame; one that has none
+  is told at its address.
 - One reply to an address without a place and one probe response are out at a
   time; what comes meanwhile is dropped, and its sender asks again.
-- `stop` ends every client by its frames and takes the keys off; `finish`
+- `stop` ends every client by its frames and leaves the interface empty; `finish`
   ends a run whose port stopped, erases its secrets in place and owes the
   port nothing. An operation of the curve engine on its way is waited for by
   `stop`, as a frame is, and not by `finish`: it is not the port's.
@@ -101,19 +113,18 @@ point.**
   pairwise key from Message 2 on: the port opens them, and the data engine counts their packet
   numbers. An open one changes nothing from then on, nor
   does a replay.
-- What tells such a client that it leaves goes under its key and is numbered by
-  its link, so the link ends after the last of these frames.
+- What tells such a client that it leaves goes under its key, once the engine has it.
 - An association request comes open and in anybody's name. An authorized
   client is asked first by an SA Query, and the request is told status 30 and
   when to come back. An answer keeps the client, and so does any frame that
-  its key verified since the query began: the holder of its data is asked when
-  the query's time is up (`ApAsk::LastHeard`), and again when a request comes later behind
+  its key verified since the query began: the engine is asked when
+  the query's time is up (`ClientWord::Reads`), and again when a request comes later behind
   that word than a query runs (`sa_query.timeout`), which is told to come back at once. Without either the next request
   within `association` goes through; the client is told by a Disassociation under
   its old key before that link ends.
 - The first Request goes at once: who sent an association request listens for
-  its answer. Those after it wait for a client that sleeps: its bit is set in the
-  TIM, and `polled` or `woke` lets them go. A query of which the client
+  its answer. Those after it are questions of the engine's third lane, which keeps one for a client
+  that sleeps, no longer than the query runs. A query of which the client
   acknowledged no Request says nothing of it and ends as if none had run: a
   client that dozes hears none, and that it dozes or listens is one bit that
   anybody can send. What remains, as in the standard's procedure, is somebody
@@ -151,6 +162,7 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 | `handshake_repeats` | 3 (four transmissions) | the same file of ESP-IDF, `dot11RSNAConfigPairwiseUpdateCount` |
 | `sae` | tokens from 2 open exchanges on, an exchange kept 15 s, a token's key 60 s | ESP-IDF `components/wpa_supplicant/src/ap/ap_config.h`, `SAE_ANTI_CLOGGING_THRESHOLD`; the node's 15 s above; `src/ap/comeback_token.c` |
 | `sa_query` | 200 ms, 1 024 ms, 10 Requests | `libnet80211.a[ieee80211_hostap.o]::ap_try_sa_query_process` |
+| `frame` | none; how long a frame without a deadline of its own waits for the air | |
 | `inactivity` | 300 s | `hostap_handle_timer_process` +0xd8..0x13c |
 
 ## Limits
@@ -162,6 +174,8 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 - The beacon's ERP and HT protection do not follow the members; an
   association response's do (`AccessPoint::bss_protection`). Overlapping
   legacy networks are not observed.
+- The access point asks its clients for no Block Ack agreement: a client's link has no retry of
+  aggregates.
 - The beacon can announce a channel switch (`beacon::ChannelMove`), and the
   machine has no command for it.
 - Whether the access point's advertisement can be sent on a network's channel

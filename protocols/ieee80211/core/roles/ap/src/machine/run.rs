@@ -1,11 +1,11 @@
 //! The run of a network: its security, its group keys and how far it is.
 //!
 //! What a run needs is in the variant of [`Security`] it serves, and what it
-//! drew is in the state that holds it: a run that stops has no key but the
-//! place of the one in the port.
+//! drew is in the state that holds it: a run that stops has no key.
 
-use oer_portable_crypto_contracts_engine::random::RandomRefused;
+use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_protocols_ieee802_wire::IndividualAddress;
+use oer_protocols_ieee80211_core_datapath::engine::{BssKeys, Starts};
 use oer_protocols_ieee80211_core_security_rsn::{
     Pmk,
     frames::{RsnGtk, RsnIgtk},
@@ -14,25 +14,36 @@ use oer_protocols_ieee80211_core_security_rsn::{
     sae::computation::SaeCredential,
     sae::responder::SaeResponder,
 };
-use oer_protocols_ieee80211_wire::security::SaePwe;
+use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
+use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
+use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
+use oer_protocols_ieee80211_wire::security::{SaePwe, Spp};
 
 use super::admission::Admission;
-use super::{ApAction, ApNotServing, ApNotice, ApStartRefused};
-use crate::client::PortKey;
+use super::{ApNotServing, ApNotStarted, ApNotice, ApStartRefused};
 use crate::security_policy::ApSecurityPolicy;
+
+/// The Key ID of the one group key of a run.
+const GROUP_KEY_ID: GroupKeyId = match GroupKeyId::new(1) {
+    Some(id) => id,
+    None => panic!("1 is a group key's identifier"),
+};
 
 /// The network's security, its run and what that run holds.
 pub(super) enum Security {
-    Open(OpenRun),
+    Open(Run<NoKeys>),
     Wpa2 {
         pmk: Pmk,
-        run: ProtectedRun<RsnGtk>,
+        run: Run<RsnGtk>,
     },
     Wpa3 {
         credential: SaeCredential,
-        run: ProtectedRun<Wpa3Keys>,
+        run: Run<Wpa3Keys>,
     },
 }
+
+/// What a run of an open network holds.
+pub(super) struct NoKeys;
 
 /// What a run of a WPA3 network holds.
 pub(super) struct Wpa3Keys {
@@ -45,40 +56,40 @@ pub(super) struct Wpa3Keys {
     pub tokens: SaeTokenKey,
 }
 
-/// The run of a network without keys.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum OpenRun {
+/// The run of a network, whose keys are `S`.
+pub(super) enum Run<S> {
     Idle,
-    /// The application is told that the network is up.
-    Opening,
-    Serving,
-    /// Every client leaves.
-    Stopping,
+    /// The run's keys, drawn at its start. The engine has the BSS and its group key before any
+    /// client is admitted.
+    Keyed(S, Keyed),
+    /// Every client leaves; then the interface is left empty.
+    Stopping(Interface),
     /// The application is told that the network is down.
     Ended,
+    /// The application is told that the network is not up.
+    Refused(ApNotStarted),
 }
 
-/// The run of a protected network, whose keys are `K`.
-pub(super) enum ProtectedRun<K> {
-    Idle,
-    /// The run's keys, drawn at its start. The group key is installed before
-    /// any client is admitted.
-    Keyed(K, Keyed),
-    /// Every client leaves; then the group key comes off.
-    Stopping(PortKey),
-    /// The application is told that the network is down.
-    Ended,
-}
-
-/// How far a run with its group key is.
+/// How far a run with its keys is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Keyed {
-    /// The key is to be written.
-    Install,
-    KeyOut,
+    /// The engine is to start the BSS.
+    Start,
+    Starting,
     /// The application is told that the network is up.
     Opening,
     Serving,
+}
+
+/// What the engine has of a run that stops.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Interface {
+    Empty,
+    /// The start is on its way.
+    Starting,
+    Up,
+    /// The stop is.
+    Stopping,
 }
 
 /// A run, as the inputs ask of it.
@@ -99,201 +110,298 @@ pub(super) struct GroupKeys<'m> {
     pub igtk: Option<&'m RsnIgtk>,
 }
 
-/// The keys of a protected run.
+/// The keys of a run.
 pub(super) trait RunKeys {
-    fn group(&self) -> GroupKeys<'_>;
+    /// `None` of an open network's.
+    fn group(&self) -> Option<GroupKeys<'_>>;
+}
+
+impl RunKeys for NoKeys {
+    fn group(&self) -> Option<GroupKeys<'_>> {
+        None
+    }
 }
 
 impl RunKeys for RsnGtk {
-    fn group(&self) -> GroupKeys<'_> {
-        GroupKeys {
+    fn group(&self) -> Option<GroupKeys<'_>> {
+        Some(GroupKeys {
             gtk: self,
             igtk: None,
-        }
+        })
     }
 }
 
 impl RunKeys for Wpa3Keys {
-    fn group(&self) -> GroupKeys<'_> {
-        GroupKeys {
+    fn group(&self) -> Option<GroupKeys<'_>> {
+        Some(GroupKeys {
             gtk: &self.gtk,
             igtk: Some(&self.igtk),
-        }
+        })
     }
 }
 
-/// A network that serves, as its steps need it.
-pub(super) enum Serving<'m> {
-    Open,
-    Wpa2(GroupKeys<'m>),
-    /// The exchanges compute with the credential.
-    Wpa3(GroupKeys<'m>, &'m SaeCredential),
+/// What a run owes before anything else.
+pub(super) enum RunStep<const CLIENTS: usize> {
+    /// The engine is to start the BSS with these keys.
+    Start(BssKeys),
+    Notify(ApNotice<CLIENTS>),
 }
 
-/// What a run owes before anything else, or what it lets the machine do.
-pub(super) enum RunNow<'m, const CLIENTS: usize> {
-    Act(ApAction<'static, CLIENTS>),
-    /// Nothing until an input.
-    Rest,
-    /// Clients come, stay and leave.
-    Serving(Serving<'m>),
-    /// Clients leave.
-    Stopping(StoppingRun<'m>),
+/// A network that serves, as its steps need it: the group keys that a client is told of, and the
+/// credential with which the exchanges of a WPA3 network compute.
+#[derive(Clone, Copy)]
+pub(super) struct Serves<'m> {
+    pub group: Option<GroupKeys<'m>>,
+    pub credential: Option<&'m SaeCredential>,
 }
 
-/// The step of a protected run, and its keys while it serves.
-pub(super) enum ProtectedNow<'m, K, const CLIENTS: usize> {
-    Act(ApAction<'static, CLIENTS>),
-    Rest,
-    Serving(&'m K),
-    Stopping(&'m mut ProtectedRun<K>, PortKey),
+/// What is left of a run whose clients left.
+pub(super) enum Cleared {
+    /// The engine is to leave the interface empty.
+    Stop,
+    /// Nothing, and the run is idle: the application is told.
+    Stopped,
 }
 
-/// A run that stops, for the moment nothing of it is left but its key.
-pub(super) enum StoppingRun<'m> {
-    Open(&'m mut OpenRun),
-    Wpa2(&'m mut ProtectedRun<RsnGtk>, PortKey),
-    Wpa3(&'m mut ProtectedRun<Wpa3Keys>, PortKey),
-}
-
-impl OpenRun {
-    pub(super) const fn phase(self) -> Phase {
+impl<S> Run<S> {
+    const fn phase(&self) -> Phase {
         match self {
             Self::Idle => Phase::Idle,
-            Self::Opening => Phase::Starting,
-            Self::Serving => Phase::Serving,
-            Self::Stopping => Phase::Stopping,
-            Self::Ended => Phase::Ended,
-        }
-    }
-}
-
-impl<K> ProtectedRun<K> {
-    pub(super) const fn phase(&self) -> Phase {
-        match self {
-            Self::Idle => Phase::Idle,
-            Self::Keyed(_, Keyed::Install | Keyed::KeyOut | Keyed::Opening) => Phase::Starting,
+            Self::Keyed(_, Keyed::Start | Keyed::Starting | Keyed::Opening) => Phase::Starting,
             Self::Keyed(_, Keyed::Serving) => Phase::Serving,
             Self::Stopping(_) => Phase::Stopping,
-            Self::Ended => Phase::Ended,
+            Self::Ended | Self::Refused(_) => Phase::Ended,
         }
     }
 
     /// Begin a run with the keys `draw` gives.
-    pub(super) fn start(
+    fn start(
         &mut self,
-        draw: impl FnOnce() -> Result<K, RandomRefused>,
+        draw: impl FnOnce() -> Result<S, RandomRefused>,
     ) -> Result<(), ApStartRefused> {
         if self.phase() != Phase::Idle {
             return Err(ApStartRefused::Serving);
         }
         *self = Self::Keyed(
             draw().map_err(|RandomRefused| ApStartRefused::NoRandom)?,
-            Keyed::Install,
+            Keyed::Start,
         );
         Ok(())
     }
 
-    /// Begin its stop: the run's secrets erase, and its group key comes off
-    /// when nobody is left.
-    pub(super) fn stop(&mut self) -> Result<(), ApNotServing> {
-        let key = match self {
-            Self::Keyed(_, Keyed::Install) => PortKey::None,
-            Self::Keyed(_, Keyed::KeyOut) => PortKey::Writing,
-            Self::Keyed(_, Keyed::Opening | Keyed::Serving) => PortKey::Installed,
-            Self::Idle | Self::Stopping(_) | Self::Ended => return Err(ApNotServing),
+    /// Begin its stop: the run's secrets erase, and the interface is left empty when nobody is
+    /// left.
+    fn stop(&mut self) -> Result<(), ApNotServing> {
+        let has = match self {
+            Self::Keyed(_, Keyed::Start) => Interface::Empty,
+            Self::Keyed(_, Keyed::Starting) => Interface::Starting,
+            Self::Keyed(_, Keyed::Opening | Keyed::Serving) => Interface::Up,
+            Self::Idle | Self::Stopping(_) | Self::Ended | Self::Refused(_) => {
+                return Err(ApNotServing);
+            }
         };
-        *self = Self::Stopping(key);
+        *self = Self::Stopping(has);
         Ok(())
     }
 
-    /// The write or the removal of the group key ended.
-    pub(super) const fn key_ended(&mut self) {
-        match self {
-            Self::Keyed(_, step @ Keyed::KeyOut) => *step = Keyed::Opening,
-            Self::Stopping(key) => *key = key.ended(),
-            Self::Idle | Self::Keyed(..) | Self::Ended => {}
+    /// The port stopped under it.
+    fn finish(&mut self) {
+        *self = Self::Ended;
+    }
+
+    /// Its start came to `starts`.
+    fn started(&mut self, starts: Starts) {
+        let refused = match starts {
+            Starts::Started => None,
+            Starts::Stopped => Some(ApNotStarted::NoData),
+            Starts::NoRate => Some(ApNotStarted::NoRate),
+        };
+        match (&mut *self, refused) {
+            (Self::Keyed(_, step @ Keyed::Starting), None) => *step = Keyed::Opening,
+            (Self::Keyed(_, Keyed::Starting), Some(why)) => *self = Self::Refused(why),
+            (Self::Stopping(has @ Interface::Starting), refused) => {
+                *has = match refused {
+                    None => Interface::Up,
+                    Some(_) => Interface::Empty,
+                };
+            }
+            // It is of a run that ended.
+            (
+                Self::Idle | Self::Keyed(..) | Self::Stopping(_) | Self::Ended | Self::Refused(_),
+                _,
+            ) => {}
         }
     }
 
-    /// Every client left and nothing is on its way: what is left of the run,
-    /// handed out; `None` while its key's write or removal runs.
-    pub(super) fn cleared<const CLIENTS: usize>(
-        &mut self,
-        key: PortKey,
-    ) -> Option<ApAction<'static, CLIENTS>> {
-        match key {
-            PortKey::None => {
+    /// The interface is empty.
+    const fn stopped(&mut self) {
+        if let Self::Stopping(has @ Interface::Stopping) = self {
+            *has = Interface::Empty;
+        }
+    }
+
+    /// Every client left and nothing else is on its way: what is left of the run, handed out;
+    /// `None` while its start or its stop is on its way, and of a run that does not stop.
+    fn cleared(&mut self) -> Option<Cleared> {
+        match self {
+            Self::Stopping(Interface::Empty) => {
                 *self = Self::Idle;
-                Some(ApAction::Notify(ApNotice::Stopped))
+                Some(Cleared::Stopped)
             }
-            PortKey::Installed => {
-                *self = Self::Stopping(PortKey::Removing);
-                Some(ApAction::RemoveGroupKey)
+            Self::Stopping(has @ Interface::Up) => {
+                *has = Interface::Stopping;
+                Some(Cleared::Stop)
             }
-            PortKey::Writing | PortKey::Removing => None,
+            Self::Stopping(Interface::Starting | Interface::Stopping)
+            | Self::Idle
+            | Self::Keyed(..)
+            | Self::Ended
+            | Self::Refused(_) => None,
         }
     }
 }
 
-impl<K: RunKeys> ProtectedRun<K> {
+/// Whether the engine may be given a start: the last one, and the last stop, ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum MayStart {
+    Yes,
+    No,
+}
+
+impl<S: RunKeys> Run<S> {
     /// What the run owes now, handed out.
-    pub(super) fn now<const CLIENTS: usize>(&mut self) -> ProtectedNow<'_, K, CLIENTS> {
+    fn step<const CLIENTS: usize>(&mut self, may_start: MayStart) -> Option<RunStep<CLIENTS>> {
         match self {
-            Self::Idle | Self::Keyed(_, Keyed::KeyOut) => ProtectedNow::Rest,
-            Self::Keyed(keys, step @ Keyed::Install) => {
-                *step = Keyed::KeyOut;
-                let gtk = keys.group().gtk;
-                ProtectedNow::Act(ApAction::InstallGroupKey {
-                    key_id: gtk.key_id(),
-                    key: gtk.install_key(),
-                })
+            Self::Keyed(keys, step @ Keyed::Start) if may_start == MayStart::Yes => {
+                *step = Keyed::Starting;
+                Some(RunStep::Start(match keys.group() {
+                    None => BssKeys::Open,
+                    Some(GroupKeys { gtk, .. }) => BssKeys::Ccmp128 {
+                        // The RSN elements announce no such handling.
+                        spp: Spp::NotNegotiated,
+                        key_id: gtk.key_id(),
+                        key: gtk.install_key(),
+                        step: CcmpPacketNumberStep::ONE,
+                    },
+                }))
             }
             Self::Keyed(_, step @ Keyed::Opening) => {
                 *step = Keyed::Serving;
-                ProtectedNow::Act(ApAction::Notify(ApNotice::Started))
+                Some(RunStep::Notify(ApNotice::Started))
             }
-            Self::Keyed(keys, Keyed::Serving) => ProtectedNow::Serving(keys),
-            &mut Self::Stopping(key) => ProtectedNow::Stopping(self, key),
             Self::Ended => {
                 *self = Self::Idle;
-                ProtectedNow::Act(ApAction::Notify(ApNotice::Stopped))
+                Some(RunStep::Notify(ApNotice::Stopped))
+            }
+            &mut Self::Refused(why) => {
+                *self = Self::Idle;
+                Some(RunStep::Notify(ApNotice::NotStarted(why)))
+            }
+            Self::Idle | Self::Keyed(..) | Self::Stopping(_) => None,
+        }
+    }
+
+    /// Its keys, while it serves.
+    fn serving(&self) -> Option<&S> {
+        match self {
+            Self::Keyed(keys, Keyed::Serving) => Some(keys),
+            Self::Idle | Self::Keyed(..) | Self::Stopping(_) | Self::Ended | Self::Refused(_) => {
+                None
             }
         }
     }
+}
+
+/// What is the same of a run whatever its keys are.
+macro_rules! of_run {
+    ($security:expr, $run:ident => $of:expr) => {
+        match $security {
+            Security::Open($run) => $of,
+            Security::Wpa2 { run: $run, .. } => $of,
+            Security::Wpa3 { run: $run, .. } => $of,
+        }
+    };
 }
 
 impl Security {
     pub(super) const fn phase(&self) -> Phase {
+        of_run!(self, run => run.phase())
+    }
+
+    /// Begin a run. A protected one draws its keys from `random`.
+    pub(super) fn start<R: RandomSource>(&mut self, random: &mut R) -> Result<(), ApStartRefused> {
         match self {
-            Self::Open(run) => run.phase(),
-            Self::Wpa2 { run, .. } => run.phase(),
-            Self::Wpa3 { run, .. } => run.phase(),
+            Self::Open(run) => run.start(|| Ok(NoKeys)),
+            Self::Wpa2 { run, .. } => run.start(|| RsnGtk::draw(GROUP_KEY_ID, random)),
+            Self::Wpa3 { run, .. } => run.start(|| {
+                Ok(Wpa3Keys {
+                    gtk: RsnGtk::draw(GROUP_KEY_ID, random)?,
+                    igtk: RsnIgtk::draw(IgtkKeyId::Four, random)?,
+                    tokens: SaeTokenKey::draw(random)?,
+                })
+            }),
         }
     }
 
+    pub(super) fn stop(&mut self) -> Result<(), ApNotServing> {
+        of_run!(self, run => run.stop())
+    }
+
+    pub(super) fn finish(&mut self) {
+        of_run!(self, run => run.finish());
+    }
+
+    pub(super) fn started(&mut self, starts: Starts) {
+        of_run!(self, run => run.started(starts));
+    }
+
+    pub(super) const fn stopped(&mut self) {
+        of_run!(self, run => run.stopped());
+    }
+
+    pub(super) fn cleared(&mut self) -> Option<Cleared> {
+        of_run!(self, run => run.cleared())
+    }
+
+    /// What the run owes now, handed out.
+    pub(super) fn step<const CLIENTS: usize>(
+        &mut self,
+        may_start: MayStart,
+    ) -> Option<RunStep<CLIENTS>> {
+        of_run!(self, run => run.step(may_start))
+    }
+
+    /// What the steps of a network that serves need; `None` of one that does not.
+    pub(super) fn serves(&self) -> Option<Serves<'_>> {
+        let (group, credential) = match self {
+            Self::Open(run) => (run.serving()?.group(), None),
+            Self::Wpa2 { run, .. } => (run.serving()?.group(), None),
+            Self::Wpa3 { run, credential } => (run.serving()?.group(), Some(credential)),
+        };
+        Some(Serves { group, credential })
+    }
+
     /// What admits a client now: nothing unless the network serves.
-    pub(super) const fn admission<'m, const EXCHANGES: usize>(
+    pub(super) fn admission<'m, const EXCHANGES: usize>(
         &'m self,
         exchanges: &'m mut SaeResponder<EXCHANGES>,
         pmksa: &'m mut PmksaCache<IndividualAddress, SaePwe>,
     ) -> Option<Admission<'m, EXCHANGES>> {
-        match self {
-            Self::Open(OpenRun::Serving) => Some(Admission::Open),
-            Self::Wpa2 {
-                pmk,
-                run: ProtectedRun::Keyed(_, Keyed::Serving),
-            } => Some(Admission::Wpa2(pmk)),
-            Self::Wpa3 {
-                run: ProtectedRun::Keyed(Wpa3Keys { tokens, .. }, Keyed::Serving),
-                ..
-            } => Some(Admission::Wpa3 {
+        Some(match self {
+            Self::Open(run) => {
+                let NoKeys = run.serving()?;
+                Admission::Open
+            }
+            Self::Wpa2 { pmk, run } => {
+                let _: &RsnGtk = run.serving()?;
+                Admission::Wpa2(pmk)
+            }
+            Self::Wpa3 { run, .. } => Admission::Wpa3 {
                 pmksa,
                 exchanges,
-                tokens,
-            }),
-            Self::Open(_) | Self::Wpa2 { .. } | Self::Wpa3 { .. } => None,
-        }
+                tokens: &run.serving()?.tokens,
+            },
+        })
     }
 
     /// Whether the network protects its links, as its Privacy bit says.
@@ -302,54 +410,6 @@ impl Security {
             Self::Open(_) => ApSecurityPolicy::Open,
             Self::Wpa2 { .. } => ApSecurityPolicy::Wpa2Personal,
             Self::Wpa3 { .. } => ApSecurityPolicy::Wpa3Personal,
-        }
-    }
-
-    /// What the run owes now, handed out.
-    pub(super) fn now<const CLIENTS: usize>(&mut self) -> RunNow<'_, CLIENTS> {
-        match self {
-            Self::Open(run) => match run {
-                OpenRun::Idle => RunNow::Rest,
-                OpenRun::Opening => {
-                    *run = OpenRun::Serving;
-                    RunNow::Act(ApAction::Notify(ApNotice::Started))
-                }
-                OpenRun::Serving => RunNow::Serving(Serving::Open),
-                OpenRun::Stopping => RunNow::Stopping(StoppingRun::Open(run)),
-                OpenRun::Ended => {
-                    *run = OpenRun::Idle;
-                    RunNow::Act(ApAction::Notify(ApNotice::Stopped))
-                }
-            },
-            Self::Wpa2 { run, .. } => match run.now() {
-                ProtectedNow::Act(action) => RunNow::Act(action),
-                ProtectedNow::Rest => RunNow::Rest,
-                ProtectedNow::Serving(keys) => RunNow::Serving(Serving::Wpa2(keys.group())),
-                ProtectedNow::Stopping(run, key) => RunNow::Stopping(StoppingRun::Wpa2(run, key)),
-            },
-            Self::Wpa3 { run, credential } => match run.now() {
-                ProtectedNow::Act(action) => RunNow::Act(action),
-                ProtectedNow::Rest => RunNow::Rest,
-                ProtectedNow::Serving(keys) => {
-                    RunNow::Serving(Serving::Wpa3(keys.group(), credential))
-                }
-                ProtectedNow::Stopping(run, key) => RunNow::Stopping(StoppingRun::Wpa3(run, key)),
-            },
-        }
-    }
-}
-
-impl StoppingRun<'_> {
-    /// Every client left and nothing is on its way: what is left of the run,
-    /// handed out; `None` while its key's write or removal runs.
-    pub(super) fn cleared<const CLIENTS: usize>(self) -> Option<ApAction<'static, CLIENTS>> {
-        match self {
-            Self::Open(run) => {
-                *run = OpenRun::Idle;
-                Some(ApAction::Notify(ApNotice::Stopped))
-            }
-            Self::Wpa2(run, key) => run.cleared(key),
-            Self::Wpa3(run, key) => run.cleared(key),
         }
     }
 }

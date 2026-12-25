@@ -6,8 +6,8 @@ use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{InterfaceProtection, StationHe, StationReceive};
 use oer_protocols_ieee80211_core_datapath::engine::{
     EmptyGroupRoom, EmptyKeyRoom, EmptyLinkRoom, EmptyRooms, FrameEnd, FrameKeys, FrameOrder,
-    GivenFrame, GroupWord, Keys, LinkFacts, NewKey, SaysHow, StationCommand, StationEnd, StationIs,
-    StationTickets, Then, TicketOf, kind,
+    GivenFrame, GroupWord, Keys, LinkFacts, NewKey, Permit, SaysHow, StationCommand, StationEnd,
+    StationIs, StationTickets, Then, TicketOf, kind,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
@@ -26,38 +26,6 @@ pub struct StationPermits<T: StaTypes, K: 'static> {
     pub link: EmptyLinkRoom<K>,
     pub pairwise: EmptyKeyRoom,
     pub group: EmptyGroupRoom,
-}
-
-/// What goes with a command and comes back with its end, and what the engine's command is for, `W`.
-pub(super) enum Permit<T, W> {
-    Home(T),
-    /// The engine has it with the command.
-    Out(W),
-}
-
-impl<T, W> Permit<T, W> {
-    const fn is_home(&self) -> bool {
-        matches!(self, Self::Home(_))
-    }
-
-    /// It, for a command that is for `what`.
-    fn take(&mut self, what: W) -> Option<T> {
-        match core::mem::replace(self, Self::Out(what)) {
-            Self::Home(permit) => Some(permit),
-            out @ Self::Out(_) => {
-                *self = out;
-                None
-            }
-        }
-    }
-
-    /// It came back: what its command was for.
-    fn back(&mut self, permit: T) -> Option<W> {
-        match core::mem::replace(self, Self::Home(permit)) {
-            Self::Out(what) => Some(what),
-            Self::Home(_) => None,
-        }
-    }
 }
 
 /// An ask for an agreement: of which connection, and of which TID.

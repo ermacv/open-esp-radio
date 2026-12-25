@@ -40,7 +40,7 @@ fn mpdu(class: FrameClass, sealed: FrameProtection, tag: u8) -> Vec<u8> {
     let (control, header) = match class {
         FrameClass::Probe => (0x40, 24),
         FrameClass::Management => (0xc0, 24),
-        FrameClass::Beacon => (0x80, 24),
+        FrameClass::Beacon(_) => (0x80, 24),
         FrameClass::Eapol(_, PeerQos::Qos) => (0x88, 26),
         FrameClass::Eapol(_, PeerQos::NonQos) => (0x08, 24),
     };

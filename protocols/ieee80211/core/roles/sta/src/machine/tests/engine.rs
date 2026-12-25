@@ -11,9 +11,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Received, RetryPlan, RxMetadata, StartPoll, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    ClientEvent, CopyPermit, DataPlace, EmptyKeyRoom, EmptyLinkRoom, EngineOfStation, EthernetSpan,
-    FlowingData, FragmentContext, FrameOf, InterfacePolicy, LendPermit, Part, Peer as At,
-    PeerPlace, Rates, ReceivePolicy, Rest, Room, RxRefusals, StationCommanded, Told, Turn,
+    CopyPermit, DataPlace, EmptyKeyRoom, EmptyLinkRoom, EngineOfStation, EthernetSpan, FlowingData,
+    FragmentContext, FrameOf, InterfacePolicy, LendPermit, Part, Peer as At, PeerPlace, Rates,
+    ReceivePolicy, Rest, Room, RxRefusals, StationCommanded, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
@@ -210,7 +210,7 @@ impl<'m> Told<'m> for Controller {
             *frame.meta.common(),
         ));
     }
-    fn client<const PEERS: usize>(&mut self, _event: ClientEvent<PEERS>) {}
+    fn stranger(&mut self, _: IndividualAddress) {}
     fn tid_named<const PEERS: usize>(
         &mut self,
         _peer: At<PEERS>,

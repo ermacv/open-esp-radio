@@ -14,9 +14,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     PortRate, Received, RegulatedChannel, RetryPlan, RxMetadata, Signal, SupportedChannel, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    ClientEvent, CopyPermit, EmptyKeyRoom, EndWord, EngineOfStation, EthernetSpan, FragmentContext,
-    FrameClass, FrameEnd, FrameOf, FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer,
-    Rates, ReceivePolicy, Rest, Room, STATION_COMMANDS, StationCommand, StationEnd, StationTickets,
+    CopyPermit, EmptyKeyRoom, EndWord, EngineOfStation, EthernetSpan, FragmentContext, FrameClass,
+    FrameEnd, FrameOf, FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer, Rates,
+    ReceivePolicy, Rest, Room, STATION_COMMANDS, StationCommand, StationEnd, StationTickets,
     StationWord, Told, Turn, Unsent,
 };
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
@@ -114,7 +114,7 @@ impl<'id> Told<'id> for Nobody {
     fn key_room<const PEERS: usize>(&mut self, _: Peer<PEERS>, _: EmptyKeyRoom) {}
     fn frame<M: RxMetadata, const PEERS: usize>(&mut self, _: FrameOf<PEERS>, _: &Received<'_, M>) {
     }
-    fn client<const PEERS: usize>(&mut self, _: ClientEvent<PEERS>) {}
+    fn stranger(&mut self, _: IndividualAddress) {}
     fn tid_named<const PEERS: usize>(
         &mut self,
         _: Peer<PEERS>,

@@ -2,29 +2,31 @@
 //! a client is linked, answered and asked, and all of it stops, each command's end with its own
 //! ticket; then the lanes are whole.
 
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use core::pin::pin;
 use core::task::{Context, Waker};
 
+use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
+use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, generation};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, bits::U8};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, AccessPointReceive, BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow,
-    KeyWritten, ManagementTxPlan, PhyRate, PortPools, PortRate, PortWake, RadioPort, ReceiveRule,
-    Received, RegulatedChannel, RetryPlan, RxMetadata, Signal, StartPoll, SupportedChannel,
-    SupportedFilter, TxPort,
+    AccessPoint, AccessPointReceive, BackoffDraw, BackoffSource, Channel, ChannelWidth,
+    EdcaParameterSet, GateNow, KeyWritten, ManagementTxPlan, PhyRate, PortPools, PortRate,
+    PortWake, RadioPort, ReceiveRule, Received, RegulatedChannel, RetryPlan, RxMeta, RxMetadata,
+    Signal, StartPoll, SupportedChannel, SupportedEdca, SupportedFilter, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     BSS_COMMANDS, BssCommand, BssEnd, BssEndWord, BssFacts, BssKeys, BssTickets, BssWord, Client,
-    ClientCommand, ClientEnd, ClientEndWord, ClientEvent, ClientWord, CopyPermit, DataPlace, Done,
-    EmptyKeyRoom, EngineOfAccessPoint, EthernetSpan, FragmentContext, FrameClass, FrameEnd,
-    FrameOf, FrameOrder, FrameTo, GivenFrame, InterfacePolicy, LendPermit, Peer, PeerOf,
-    QueryCommand, QueryEnd, QueryWord, Rates, ReceivePolicy, Rest, Room, SaysHow, Starts, Told,
-    Turn,
+    ClientCommand, ClientEnd, ClientEndWord, ClientWord, CopyPermit, DataPlace, Done, EmptyKeyRoom,
+    EngineOfAccessPoint, EthernetSpan, FragmentContext, FrameClass, FrameEnd, FrameOf, FrameOrder,
+    FrameTo, GivenFrame, InterfacePolicy, LendPermit, Peer, PeerOf, QueryCommand, QueryEnd,
+    QueryWord, Rates, ReceivePolicy, Rest, Room, SaysHow, Starts, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::{
@@ -32,7 +34,24 @@ use oer_protocols_ieee80211_core_datapath::plane::{
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
+use oer_protocols_ieee80211_core_roles_ap::machine::{
+    AccessPoint as ApMachine, AccessPointPermits, AccessPointTypes, ApAction, ApConfig,
+    ApLeaveCause, ApLent, ApNotice, ClientPermits,
+};
+use oer_protocols_ieee80211_core_roles_ap::policy::{ApPolicy, ApPolicyValues};
+use oer_protocols_ieee80211_core_roles_ap::profile::{ApClientLimit, ApProfile, ApSecurity};
+use oer_protocols_ieee80211_core_security_rsn::frames::{
+    OwnedAssociationSecurityIes, OwnedRsnIe, RsnTxFrame, SecureBit,
+};
+use oer_protocols_ieee80211_core_security_rsn::sa_query::SaQueryNumbers;
+use oer_protocols_ieee80211_core_security_rsn::sae::{
+    anti_clogging::SaeTokenPeriod, responder::SaePolicy,
+};
+use oer_protocols_ieee80211_core_security_rsn::{
+    OwnedEapolFrame, Pmk, Ptk, PtkContext, RsnInterface,
+};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
+use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_runtime::access_point::{
     self, ControllerEnd, LaneTickets, OfClient, RadioEnd, give_ends, take_commands,
 };
@@ -41,13 +60,22 @@ use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS,
     MODEL_TX_BYTES, ModelBlock, ModelCaps, ModelLent, ModelPort, ModelRoom,
 };
+use oer_protocols_ieee80211_wire::ap::profile::{Advertisement, LegacyRates, WmmParameters};
+use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
+use oer_protocols_ieee80211_wire::eapol::{Nonce, ReplayCounter};
+use oer_protocols_ieee80211_wire::extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
+use oer_protocols_ieee80211_wire::ht::{HtCapabilityInfo, HtLocalCapabilities};
+use oer_protocols_ieee80211_wire::management::CapabilityInformation;
 use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::security::LinkProtection;
+use oer_protocols_ieee80211_wire::security::rsn::Akm;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+use oer_protocols_ieee80211_wire::ssid::Ssid;
+use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 
 const CLIENTS: usize = 2;
@@ -135,13 +163,22 @@ impl<'id> Rates<'id, ModelCaps> for Nobody {
     }
 }
 
-impl<'id> Told<'id> for Nobody {
+/// The frames that the engine told of, for the access point.
+#[derive(Default)]
+struct Heard(Vec<Vec<u8>>);
+
+impl<'id> Told<'id> for Heard {
     fn gate_closed(&mut self) {}
     fn key_ended<const PEERS: usize>(&mut self, _: Peer<PEERS>, _: KeyWritten) {}
     fn key_room<const PEERS: usize>(&mut self, _: Peer<PEERS>, _: EmptyKeyRoom) {}
-    fn frame<M: RxMetadata, const PEERS: usize>(&mut self, _: FrameOf<PEERS>, _: &Received<'_, M>) {
+    fn frame<M: RxMetadata, const PEERS: usize>(
+        &mut self,
+        _: FrameOf<PEERS>,
+        received: &Received<'_, M>,
+    ) {
+        self.0.push(received.bytes.to_vec());
     }
-    fn client<const PEERS: usize>(&mut self, _: ClientEvent<PEERS>) {}
+    fn stranger(&mut self, _: IndividualAddress) {}
     fn tid_named<const PEERS: usize>(
         &mut self,
         _: Peer<PEERS>,
@@ -169,7 +206,10 @@ type QueryLane = Circulation<OfClient<QueryWord, CLIENTS>, OfClient<FrameEnd, CL
 /// One pass of the radio's level: the commands, a turn over the data, and the ends. The answer is
 /// whether the access point is to be woken.
 macro_rules! pass {
-    ($engine:expr, $radio:expr, $port:expr) => {{
+    ($engine:expr, $radio:expr, $port:expr) => {
+        pass!($engine, $radio, $port, Heard::default())
+    };
+    ($engine:expr, $radio:expr, $port:expr, $told:expr) => {{
         let mut cx = Context::from_waker(Waker::noop());
         let came = Came {
             port: $port.poll_facts(&mut cx, NOW),
@@ -180,7 +220,7 @@ macro_rules! pass {
             network: &mut Nobody,
             rates: &mut Nobody,
             events: &mut (),
-            told: &mut Nobody,
+            told: &mut $told,
             draws: &mut Nobody,
             now: NOW,
         };
@@ -226,234 +266,516 @@ macro_rules! whole {
     };
 }
 
-#[test]
-fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
-    let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
-        .permit(RegulatedChannel::from(
-            Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap(),
-        ))
-        .unwrap();
-    let on = SupportedChannel::<ModelCaps>::new(permitted).unwrap();
-    let (mut bss, mut clients, mut queries) = (BssLane::new(), ClientLane::new(), QueryLane::new());
-    let (bss, clients, queries) = (&mut bss, &mut clients, &mut queries);
-    let test = pin!(branded(
-        async |mint: Mint<'_, PortPools<Layout>>, _grant| {
-            let install = mint.into_pools();
-            let mut port = Port::new(install.key, on);
-            let mut cx = Context::from_waker(Waker::noop());
-            let starting = port.start(install.stopped, on, NOW);
-            let Ok(StartPoll::Running(_running, live)) = port.poll_start(starting, &mut cx, NOW)
-            else {
-                panic!("the model starts at once");
-            };
-            let (data_rights, gate_right) = (install.data, install.gate);
-            generation(async |of_bss| {
-                generation(async |of_clients| {
-                    generation(async |of_queries| {
-                        let (bss_radio, bss_end, tickets) = split!(bss, of_bss);
-                        let (clients_radio, clients_end, client_tickets) =
-                            split!(clients, of_clients);
-                        let (queries_radio, queries_end, query_tickets) =
-                            split!(queries, of_queries);
-                        let mut radio = RadioEnd {
-                            bss: bss_radio,
-                            clients: clients_radio,
-                            queries: queries_radio,
-                        };
-                        let mut access_point = ControllerEnd {
-                            bss: bss_end,
-                            clients: clients_end,
-                            queries: queries_end,
-                        };
-                        let mut slot = MaybeUninit::uninit();
-                        let mut engine = ApEngine::place(
-                            &mut slot,
-                            8,
-                            ReceivePolicy {
-                                late: Duration::from_millis(10),
-                                gap: Duration::from_millis(100),
-                                reassembly: Duration::from_millis(500),
-                            },
-                            (
-                                address(OWN),
-                                InterfacePolicy {
-                                    bss: BssData::unknown(),
-                                    agreements: BankShare::new(MODEL_AGREEMENTS as u8),
-                                },
-                            ),
-                            data_rights,
-                            gate_right,
-                            &mut [] as &mut [FragmentContext; 0],
-                        );
-                        let free = port.buffers_free().get();
-                        let mut tickets = BssTickets::of(tickets);
-                        let [of_first, of_second] = client_tickets;
-                        let [asks_first, asks_second] = query_tickets;
-
-                        // The radio runs: the data flows and the gate opens.
-                        let DataPlace::Rested(rested) = engine.access_point() else {
-                            panic!("the data rests");
-                        };
-                        let mut turn = Turn {
-                            port: &mut port,
-                            network: &mut Nobody,
-                            rates: &mut Nobody,
-                            events: &mut (),
-                            told: &mut Nobody,
-                            draws: &mut Nobody,
-                            now: NOW,
-                        };
-                        let ((), _) = rested.flows().gate(&mut turn, |gate, port| {
-                            let GateNow::Shut(shut) = gate else {
-                                panic!("the gate is shut");
+/// An access point's lanes, split, between an engine whose data flows and its controller: `$act` is
+/// run over them, and answers with their tickets, of which the lanes are whole again.
+macro_rules! on_lanes {
+    (|$engine:ident, $radio:ident, $access_point:ident, $port:ident, $tickets:ident| $act:block) => {{
+        let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
+            .permit(RegulatedChannel::from(
+                Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap(),
+            ))
+            .unwrap();
+        let on = SupportedChannel::<ModelCaps>::new(permitted).unwrap();
+        let (mut bss, mut clients, mut queries) =
+            (BssLane::new(), ClientLane::new(), QueryLane::new());
+        let (bss, clients, queries) = (&mut bss, &mut clients, &mut queries);
+        let test = pin!(branded(
+            async |mint: Mint<'_, PortPools<Layout>>, _grant| {
+                let install = mint.into_pools();
+                let mut $port = Port::new(install.key, on);
+                let mut cx = Context::from_waker(Waker::noop());
+                let starting = $port.start(install.stopped, on, NOW);
+                let Ok(StartPoll::Running(_running, live)) =
+                    $port.poll_start(starting, &mut cx, NOW)
+                else {
+                    panic!("the model starts at once");
+                };
+                let (data_rights, gate_right) = (install.data, install.gate);
+                generation(async |of_bss| {
+                    generation(async |of_clients| {
+                        generation(async |of_queries| {
+                            let (bss_radio, bss_end, tickets) = split!(bss, of_bss);
+                            let (clients_radio, clients_end, client_tickets) =
+                                split!(clients, of_clients);
+                            let (queries_radio, queries_end, query_tickets) =
+                                split!(queries, of_queries);
+                            let mut $radio = RadioEnd {
+                                bss: bss_radio,
+                                clients: clients_radio,
+                                queries: queries_radio,
                             };
-                            let _open = shut.open(port, &live);
-                        });
+                            let mut $access_point = ControllerEnd {
+                                bss: bss_end,
+                                clients: clients_end,
+                                queries: queries_end,
+                            };
+                            let mut slot = MaybeUninit::uninit();
+                            let mut $engine = ApEngine::place(
+                                &mut slot,
+                                8,
+                                ReceivePolicy {
+                                    late: Duration::from_millis(10),
+                                    gap: Duration::from_millis(100),
+                                    reassembly: Duration::from_millis(500),
+                                },
+                                (
+                                    address(OWN),
+                                    InterfacePolicy {
+                                        bss: BssData::unknown(),
+                                        agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                                    },
+                                ),
+                                data_rights,
+                                gate_right,
+                                &mut [] as &mut [FragmentContext; 0],
+                            );
+                            // The radio runs: the data flows and the gate opens.
+                            let DataPlace::Rested(rested) = $engine.access_point() else {
+                                panic!("the data rests");
+                            };
+                            let mut turn = Turn {
+                                port: &mut $port,
+                                network: &mut Nobody,
+                                rates: &mut Nobody,
+                                events: &mut (),
+                                told: &mut Heard::default(),
+                                draws: &mut Nobody,
+                                now: NOW,
+                            };
+                            let ((), _) = rested.flows().gate(&mut turn, |gate, port| {
+                                let GateNow::Shut(shut) = gate else {
+                                    panic!("the gate is shut");
+                                };
+                                let _open = shut.open(port, &live);
+                            });
 
-                        let facts = placed(BssFacts {
-                            bss: BssData::unknown(),
-                            rule: AccessPointReceive {
-                                filter: SupportedFilter::new(ReceiveRule::OwnUnicast.set())
-                                    .unwrap(),
-                            },
-                            keys: BssKeys::Open,
-                            group_rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
-                        });
-                        access_point.send_bss(BssCommand::Start(tickets.start, facts));
-                        assert_eq!(pass!(&mut engine, &mut radio, port), Signal::Raised);
-                        let Some(BssEnd::Started(start, Starts::Started, _)) =
-                            access_point.take_bss()
-                        else {
-                            panic!("the BSS started");
-                        };
-                        assert_eq!(pass!(&mut engine, &mut radio, port), Signal::Quiet);
-
-                        // A client's link, and a frame and a question beside each other.
-                        let client: Client<CLIENTS> =
-                            PeerOf::<AccessPoint, CLIENTS>::of_index(Index::constant::<0>());
-                        let link = PeerLink {
-                            header: DataHeaderTemplate::to_client(
-                                address(CLIENT),
-                                address(OWN),
-                                PeerQos::Qos,
-                                LinkProtection::Open,
-                            ),
-                            retry: None,
-                            ht: None,
-                            windows: [None; 8],
-                            management: FrameProtection::Unprotected,
-                        };
-                        access_point.send_client(ClientCommand {
-                            client,
-                            ticket: of_first,
-                            word: ClientWord::Link(placed(link)),
-                        });
-                        let _: Signal = pass!(&mut engine, &mut radio, port);
-                        let Some(ClientEnd {
-                            ticket: of_first,
-                            word: ClientEndWord::Linked(Done::Done, _),
-                            ..
-                        }) = access_point.take_client()
-                        else {
-                            panic!("the client is linked");
-                        };
-                        access_point.send_client(ClientCommand {
-                            client,
-                            ticket: of_first,
-                            word: ClientWord::Release,
-                        });
-                        let plan = ManagementTxPlan::new(LegacyRate::Ofdm6M, NonZeroU8::MIN);
-                        let until = Instant::from_micros(1_000);
-                        let order = FrameOrder {
-                            class: FrameClass::Management,
-                            sealed: FrameProtection::Unprotected,
-                            plan,
-                            until,
-                        };
-                        let block = port.lend_block().unwrap();
-                        let Ok(frame) =
-                            GivenFrame::encode(block, order, |octets| octets.get_mut(..24))
-                        else {
-                            panic!("a header fits");
-                        };
-                        let [first, second, third, fourth] = tickets.frames;
-                        access_point.send_bss(BssCommand::Frame(
-                            third,
-                            FrameTo::Client(client),
-                            frame,
-                        ));
-                        access_point.send_query(QueryCommand {
-                            client,
-                            ticket: asks_first,
-                            word: QueryWord {
-                                transaction: SaQueryTransaction::from_bytes([1, 2]),
-                                how: SaysHow { plan, until },
-                            },
-                        });
-                        for _ in 0..4 {
-                            let _: Signal = pass!(&mut engine, &mut radio, port);
-                        }
-                        let Some(BssEnd::Frame(third, FrameEnd::Delivered, block, _)) =
-                            access_point.take_bss()
-                        else {
-                            panic!("the frame was answered");
-                        };
-                        port.block_unused(block);
-                        let Some(ClientEnd {
-                            ticket: of_first,
-                            word: ClientEndWord::Released(Done::Done),
-                            ..
-                        }) = access_point.take_client()
-                        else {
-                            panic!("the client's data goes");
-                        };
-                        let Some(QueryEnd {
-                            ticket: asks_first,
-                            end: FrameEnd::Delivered,
-                            ..
-                        }) = access_point.take_query()
-                        else {
-                            panic!("the client was asked");
-                        };
-
-                        access_point.send_bss(BssCommand::Stop(tickets.stop));
-                        for _ in 0..2 {
-                            let _: Signal = pass!(&mut engine, &mut radio, port);
-                        }
-                        let Some(BssEnd::Stopped(stop)) = access_point.take_bss() else {
-                            panic!("nothing of the interface is left");
-                        };
-                        assert!(access_point.take_bss().is_none());
-                        assert_eq!(port.buffers_free().get(), free);
-                        assert_eq!(port.state().access_point.receive, None);
-
-                        tickets = BssTickets {
-                            frames: [first, second, third, fourth],
-                            start,
-                            protection: tickets.protection,
-                            stop,
-                        };
-                        let RadioEnd {
-                            bss,
-                            clients,
-                            queries,
-                        } = radio;
-                        let ControllerEnd {
-                            bss: bss_end,
-                            clients: clients_end,
-                            queries: queries_end,
-                        } = access_point;
-                        whole!(bss, bss_end, tickets.into_lane());
-                        whole!(clients, clients_end, [of_first, of_second]);
-                        whole!(queries, queries_end, [asks_first, asks_second]);
+                            let $tickets = (BssTickets::of(tickets), client_tickets, query_tickets);
+                            let (tickets, client_tickets, query_tickets) = $act;
+                            let RadioEnd {
+                                bss,
+                                clients,
+                                queries,
+                            } = $radio;
+                            let ControllerEnd {
+                                bss: bss_end,
+                                clients: clients_end,
+                                queries: queries_end,
+                            } = $access_point;
+                            whole!(bss, bss_end, BssTickets::into_lane(tickets));
+                            whole!(clients, clients_end, client_tickets);
+                            whole!(queries, queries_end, query_tickets);
+                        })
+                        .await;
                     })
                     .await;
                 })
                 .await;
-            })
-            .await;
+            }
+        ));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(Future::poll(test, &mut cx).is_ready());
+    }};
+}
+
+#[test]
+fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
+    on_lanes!(|engine, radio, access_point, port, tickets| {
+        let free = port.buffers_free().get();
+        let (bss_tickets, [of_first, of_second], [asks_first, asks_second]) = tickets;
+        let facts = placed(BssFacts {
+            bss: BssData::unknown(),
+            rule: AccessPointReceive {
+                filter: SupportedFilter::new(ReceiveRule::OwnUnicast.set()).unwrap(),
+            },
+            keys: BssKeys::Open,
+            group_rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
+        });
+        access_point.send_bss(BssCommand::Start(bss_tickets.start, facts));
+        assert_eq!(pass!(&mut engine, &mut radio, port), Signal::Raised);
+        let Some(BssEnd::Started(start, Starts::Started, _)) = access_point.take_bss() else {
+            panic!("the BSS started");
+        };
+        assert_eq!(pass!(&mut engine, &mut radio, port), Signal::Quiet);
+
+        // A client's link, and a frame and a question beside each other.
+        let client: Client<CLIENTS> =
+            PeerOf::<AccessPoint, CLIENTS>::of_index(Index::constant::<0>());
+        let link = PeerLink {
+            header: DataHeaderTemplate::to_client(
+                address(CLIENT),
+                address(OWN),
+                PeerQos::Qos,
+                LinkProtection::Open,
+            ),
+            retry: None,
+            ht: None,
+            windows: [None; 8],
+            management: FrameProtection::Unprotected,
+        };
+        access_point.send_client(ClientCommand {
+            client,
+            ticket: of_first,
+            word: ClientWord::Link(placed(link)),
+        });
+        let _: Signal = pass!(&mut engine, &mut radio, port);
+        let Some(ClientEnd {
+            ticket: of_first,
+            word: ClientEndWord::Linked(Done::Done, _),
+            ..
+        }) = access_point.take_client()
+        else {
+            panic!("the client is linked");
+        };
+        access_point.send_client(ClientCommand {
+            client,
+            ticket: of_first,
+            word: ClientWord::Release,
+        });
+        let plan = ManagementTxPlan::new(LegacyRate::Ofdm6M, NonZeroU8::MIN);
+        let until = Instant::from_micros(1_000);
+        let order = FrameOrder {
+            class: FrameClass::Management,
+            sealed: FrameProtection::Unprotected,
+            plan,
+            until,
+        };
+        let block = port.lend_block().unwrap();
+        let Ok(frame) = GivenFrame::encode(block, order, |octets| octets.get_mut(..24)) else {
+            panic!("a header fits");
+        };
+        let [first, second, third, fourth] = bss_tickets.frames;
+        access_point.send_bss(BssCommand::Frame(third, FrameTo::Client(client), frame));
+        access_point.send_query(QueryCommand {
+            client,
+            ticket: asks_first,
+            word: QueryWord {
+                transaction: SaQueryTransaction::from_bytes([1, 2]),
+                how: SaysHow { plan, until },
+            },
+        });
+        for _ in 0..4 {
+            let _: Signal = pass!(&mut engine, &mut radio, port);
         }
-    ));
-    let mut cx = Context::from_waker(Waker::noop());
-    assert!(Future::poll(test, &mut cx).is_ready());
+        let Some(BssEnd::Frame(third, FrameEnd::Delivered, block, _)) = access_point.take_bss()
+        else {
+            panic!("the frame was answered");
+        };
+        port.block_unused(block);
+        let Some(ClientEnd {
+            ticket: of_first,
+            word: ClientEndWord::Released(Done::Done),
+            ..
+        }) = access_point.take_client()
+        else {
+            panic!("the client's data goes");
+        };
+        let Some(QueryEnd {
+            ticket: asks_first,
+            end: FrameEnd::Delivered,
+            ..
+        }) = access_point.take_query()
+        else {
+            panic!("the client was asked");
+        };
+
+        access_point.send_bss(BssCommand::Stop(bss_tickets.stop));
+        for _ in 0..2 {
+            let _: Signal = pass!(&mut engine, &mut radio, port);
+        }
+        let Some(BssEnd::Stopped(stop)) = access_point.take_bss() else {
+            panic!("nothing of the interface is left");
+        };
+        assert!(access_point.take_bss().is_none());
+        assert_eq!(port.buffers_free().get(), free);
+        assert_eq!(port.state().access_point.receive, None);
+
+        let tickets = BssTickets {
+            frames: [first, second, third, fourth],
+            start,
+            protection: bss_tickets.protection,
+            stop,
+        };
+        (tickets, [of_first, of_second], [asks_first, asks_second])
+    });
+}
+
+/// What the machine under test shares with the engine.
+struct Shares<'bss, 'client, 'query>(PhantomData<LaneTickets<'bss, 'client, 'query, CLIENTS>>);
+
+impl<'bss, 'client, 'query> AccessPointTypes for Shares<'bss, 'client, 'query> {
+    type Tickets = LaneTickets<'bss, 'client, 'query, CLIENTS>;
+    type Block = ModelBlock;
+}
+
+/// Random octets of a test.
+struct Counts(u8);
+
+impl RandomSource for Counts {
+    fn fill(&mut self, octets: &mut [u8]) -> Result<(), RandomRefused> {
+        self.0 += 1;
+        octets.fill(self.0);
+        Ok(())
+    }
+}
+
+/// The machine and the radio by turns, until neither has anything to do: what the machine told the
+/// application.
+macro_rules! serve {
+    ($engine:expr, $radio:expr, $end:expr, $port:expr, $ap:expr, $random:expr) => {{
+        let mut told = Vec::new();
+        // An answer of the air takes a pass or two in which nothing is told.
+        let mut idle = 0;
+        while idle < 4 {
+            idle += 1;
+            while let Some(action) = $ap.poll_action(NOW, &mut SoftwareAes128) {
+                idle = 0;
+                match action {
+                    ApAction::Bss(command) => $end.send_bss(command),
+                    ApAction::Client(command) => $end.send_client(command),
+                    ApAction::Query(command) => $end.send_query(command),
+                    ApAction::Associated { .. } => {}
+                    ApAction::Compute(_) => panic!("no network of SAE"),
+                    ApAction::Notify(notice) => told.push(notice),
+                }
+            }
+            let mut heard = Heard::default();
+            let _: Signal = pass!(&mut $engine, &mut $radio, $port, heard);
+            for frame in heard.0 {
+                idle = 0;
+                let lent = ApLent {
+                    aes: &mut SoftwareAes128,
+                    random: $random,
+                };
+                $ap.receive(NOW, &frame, Integrity::Unverified, lent);
+            }
+            while let Some(end) = $end.take_client() {
+                idle = 0;
+                $ap.client_ended(end, NOW);
+            }
+            while let Some(end) = $end.take_query() {
+                idle = 0;
+                $ap.query_ended(end);
+            }
+            while let Some(end) = $end.take_bss() {
+                idle = 0;
+                $ap.bss_ended(end, NOW);
+            }
+        }
+        told
+    }};
+}
+
+const PMK: [u8; 32] = [0x33; 32];
+/// An RSN element: PSK, CCMP, CCMP.
+const RSN: [u8; 22] = [
+    0x30, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 2, 0, 0,
+];
+const SNONCE: Nonce = Nonce::new([7; 32]);
+
+const ADVERTISEMENT: Advertisement = {
+    let access = WmmAcParameters {
+        admission_control_mandatory: false,
+        aifsn: U8::constant::<3>(),
+        ecw_min: U8::constant::<4>(),
+        ecw_max: U8::constant::<10>(),
+        txop_limit: TxopLimit::new(0),
+    };
+    let Some(wmm) = WmmParameters::new(4, Uapsd::NotSupported, [access; 4]) else {
+        panic!("the parameters fit their fields");
+    };
+    let ht = HtLocalCapabilities::new(HtCapabilityInfo::from_bytes([0x0c, 0x10]), 3, 0xff, 1);
+    let rates = LegacyRates::new(
+        [0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60],
+        [0x6c, 0x12, 0x24, 0x48],
+    );
+    let said = CapabilityInformation::from_bytes([0x21, 0x04]);
+    match Advertisement::new(rates, ht, wmm, said) {
+        Some(advertisement) => advertisement,
+        None => panic!("privacy is not the hardware's"),
+    }
+};
+
+fn config() -> ApConfig<ModelCaps> {
+    ApConfig {
+        address: address(OWN),
+        advertisement: ADVERTISEMENT,
+        edca: SupportedEdca::new(EdcaParameterSet::STANDARD_DEFAULT).unwrap(),
+        policy: ApPolicy::new(ApPolicyValues {
+            association: Duration::from_secs(15),
+            handshake_first: Duration::from_millis(100),
+            handshake_later: Duration::from_secs(1),
+            handshake_repeats: Index::constant::<3>(),
+            inactivity: Duration::from_secs(300),
+            frame: Duration::from_millis(500),
+            sae: SaePolicy {
+                open: 2,
+                kept: Duration::from_secs(15),
+                token_period: SaeTokenPeriod::new(Duration::from_secs(60)).unwrap(),
+            },
+            sa_query: SaQueryNumbers {
+                retry: Duration::from_millis(200),
+                timeout: Duration::from_millis(1_024),
+                requests: NonZeroU8::new(10).unwrap(),
+            },
+        })
+        .unwrap(),
+    }
+}
+
+/// The frame of the client with `control` and `sequence`, `body` behind its header.
+fn uplink(control: [u8; 2], sequence: u16, body: &[u8]) -> Vec<u8> {
+    let mut frame = [&control[..], &[0, 0], &OWN, &CLIENT, &OWN].concat();
+    frame.extend_from_slice(&(sequence << 4).to_le_bytes());
+    frame.extend_from_slice(body);
+    frame
+}
+
+/// The client's EAPOL `message`, signed with `ptk`.
+fn eapol(sequence: u16, message: RsnTxFrame<512>, ptk: &Ptk) -> Vec<u8> {
+    let signed = message.authenticate(ptk, &mut SoftwareAes128).unwrap();
+    let mut body = vec![0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e];
+    body.extend_from_slice(signed.as_bytes());
+    uplink([0x08, 0x01], sequence, &body)
+}
+
+/// The access point's machine over its lanes, the engine and the model port: a client joins a WPA2
+/// network, its data goes, the network stops, and every permit is home.
+#[test]
+fn a_machine_serves_a_client_over_its_lanes() {
+    on_lanes!(|engine, radio, access_point, port, tickets| {
+        let (tickets, [of_first, of_second], [asks_first, asks_second]) = tickets;
+        let free = port.buffers_free().get();
+        let permits = |word, query| ClientPermits {
+            word,
+            query,
+            link: Box::leak(Box::new(MaybeUninit::uninit())),
+            key: Box::leak(Box::new(MaybeUninit::uninit())),
+        };
+        let blocks = core::array::from_fn(|_| port.lend_block().unwrap());
+        let mut slot = MaybeUninit::uninit();
+        let mut ap = ApMachine::<Shares<'_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
+            &mut slot,
+            config(),
+            AccessPointPermits {
+                tickets,
+                blocks,
+                bss: Box::leak(Box::new(MaybeUninit::uninit())),
+                clients: [
+                    permits(of_first, asks_first),
+                    permits(of_second, asks_second),
+                ],
+            },
+        );
+        let mut random = Counts(0);
+        let profile = ApProfile {
+            ssid: Ssid::new(b"ap").unwrap(),
+            security: ApSecurity::Wpa2Personal {
+                pmk: Pmk::from_bytes(PMK),
+            },
+            channel: Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap(),
+            beacon_interval: BeaconInterval::new(TimeUnits::new(100)).unwrap(),
+            dtim_period: DtimPeriod::new(1).unwrap(),
+            limit: ApClientLimit::ALL,
+        };
+        ap.set_profile(&profile).unwrap();
+        ap.start(&mut random).unwrap();
+        ap.tsf_started(NOW);
+        macro_rules! run {
+            () => {
+                serve!(engine, radio, access_point, port, ap, &mut random)
+            };
+        }
+        macro_rules! hear {
+            ($frame:expr) => {{
+                port.land(&$frame, RxMeta::unavailable(profile.channel));
+                run!()
+            }};
+        }
+        /// The first octets of the frames that went, the last `$of` of them.
+        macro_rules! went {
+            ($of:expr) => {{
+                let went: Vec<_> = port.published().iter().flat_map(|w| &w.frames).collect();
+                went[went.len() - $of..]
+                    .iter()
+                    .map(|frame| frame[0])
+                    .collect::<Vec<_>>()
+            }};
+        }
+        assert_eq!(run!(), [ApNotice::Started]);
+        assert_eq!(went!(1), [0x80], "a beacon");
+        assert_eq!(hear!(uplink([0xb0, 0], 1, &[0, 0, 1, 0, 0, 0])), []);
+        let mut asked = vec![0x31, 0x04, 10, 0, 0, 2, b'a', b'p'];
+        asked.extend_from_slice(&[1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24]);
+        asked.extend_from_slice(&RSN);
+        assert_eq!(hear!(uplink([0, 0], 2, &asked)), []);
+        assert_eq!(went!(3), [0xb0, 0x10, 0x08], "answered, and Message 1");
+
+        // The supplicant's side of the handshake.
+        let anonce = {
+            let first = port.published().last().unwrap();
+            let bytes = first.frames[0].clone();
+            let message = OwnedEapolFrame::<512>::try_copy(
+                RsnInterface::Station,
+                Eui48::new(OWN),
+                &bytes[32..],
+            );
+            message.unwrap().key_frame().unwrap().nonce()
+        };
+        let ptk = Pmk::from_bytes(PMK).derive_ptk(
+            Akm::Psk,
+            PtkContext {
+                authenticator_address: Eui48::new(OWN),
+                supplicant_address: Eui48::new(CLIENT),
+                authenticator_nonce: anonce,
+                supplicant_nonce: SNONCE,
+            },
+        );
+        let elements = OwnedAssociationSecurityIes::<128>::try_copy(
+            &OwnedRsnIe::<64>::try_copy(&RSN).unwrap(),
+            &[],
+        );
+        let second = RsnTxFrame::message2_with_security_ies(
+            Akm::Psk,
+            Eui48::new(OWN),
+            ReplayCounter::new(1),
+            SNONCE,
+            SecureBit::Clear,
+            &elements.unwrap(),
+        );
+        assert_eq!(hear!(eapol(3, second.unwrap(), &ptk)), []);
+        assert_eq!(went!(1), [0x08], "Message 3, behind its key");
+        let fourth = RsnTxFrame::message4(Akm::Psk, Eui48::new(OWN), ReplayCounter::new(2));
+        let client = Index::constant::<0>();
+        let joined = ApNotice::Joined {
+            client,
+            address: address(CLIENT),
+        };
+        assert_eq!(hear!(eapol(4, fourth.unwrap(), &ptk)), [joined]);
+
+        ap.stop().unwrap();
+        let left = ApNotice::Left {
+            client,
+            address: address(CLIENT),
+            cause: ApLeaveCause::Stopped,
+        };
+        assert_eq!(run!(), [left, ApNotice::Stopped]);
+        assert_eq!(went!(2), [0xa0, 0xc0], "the client was told");
+        assert_eq!(port.state().access_point.receive, None);
+
+        let AccessPointPermits {
+            tickets,
+            blocks,
+            clients: [first, second],
+            ..
+        } = ap.give().expect("every command ended");
+        for block in blocks {
+            port.block_unused(block);
+        }
+        assert_eq!(port.buffers_free().get(), free);
+        (
+            tickets,
+            [first.word, second.word],
+            [first.query, second.query],
+        )
+    });
 }

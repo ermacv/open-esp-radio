@@ -14,7 +14,6 @@ use crate::sequence::seq;
 use crate::tsf::TimeUnits;
 
 const AP: [u8; 6] = [0x02, 0, 0, 0, 0, 1];
-const SEQUENCE: u16 = 0x0abc;
 
 fn channel(width: ChannelWidth) -> ApChannel {
     let channel = Channel::from_ghz2_4_channel(Ghz2_4Channel::new(6, width).unwrap());
@@ -45,16 +44,11 @@ fn beacon_at(bss: &ApBss<'_>, tsf: u64, group: GroupTraffic, waiting: &[u8]) -> 
         places.mark(Index::new(usize::from(*place)).unwrap());
     }
     let mut output = [0xa5; AP_BEACON_CAPACITY];
-    let length = bss.write_beacon(
-        &mut output,
-        &ApBeaconNow {
-            sequence: seq(SEQUENCE),
-            dtim_period,
-            dtim_count: dtim_period.count_at(bss.interval, TsfInstant::from_micros(tsf)),
-            group,
-            waiting: &places,
-        },
-    );
+    let count = dtim_period.count_at(bss.interval, TsfInstant::from_micros(tsf));
+    let tim = bss.tim(dtim_period, count);
+    let length = bss.write_beacon(&mut output);
+    assert_eq!(tim.count(), count);
+    let length = tim.put(&mut output, length, group, &places).unwrap();
     assert!(output[length.get()..].iter().all(|octet| *octet == 0xa5));
     length.prefix(&output).to_vec()
 }
@@ -93,7 +87,7 @@ fn builds_the_bounded_wpa2_ht20_beacon() {
     assert_eq!(beacon[4..10], [0xff; 6]);
     assert_eq!(beacon[10..16], AP);
     assert_eq!(beacon[16..22], AP);
-    assert_eq!(beacon[22..24], 0xabc0_u16.to_le_bytes());
+    assert_eq!(beacon[22..24], [0; 2], "who lays it numbers it");
     assert_eq!(
         beacon[24..32],
         [0; 8],
@@ -436,5 +430,31 @@ fn the_longest_beacon_fills_its_capacity() {
     assert_eq!(
         BssSecurityElements::new(&[], &LONG[..=RSNXE_CAPACITY]),
         None
+    );
+}
+
+/// A TIM changes nothing of a beacon that it does not belong to, or whose place is too short for
+/// it.
+#[test]
+fn a_tim_goes_into_its_own_beacon_alone() {
+    let bss = bss(&BssSecurityElements::OPEN);
+    let mut output = [0; AP_BEACON_CAPACITY];
+    let period = DtimPeriod::new(1).unwrap();
+    let count = period.count_at(bss.interval, TsfInstant::EPOCH);
+    let tim = bss.tim(period, count);
+    let length = bss.write_beacon(&mut output);
+    let before = output;
+    let put = |beacon: &mut [u8], length| {
+        tim.put(beacon, length, GroupTraffic::Nothing, &ApWaiting::NONE)
+    };
+    assert_eq!(
+        put(&mut output, Length::<AP_BEACON_CAPACITY>::new(20).unwrap()),
+        None
+    );
+    assert_eq!(put(&mut output[..length.get() + 5], length), None);
+    assert_eq!(output, before);
+    assert_eq!(
+        put(&mut output[..length.get() + 6], length).map(Length::get),
+        Some(length.get() + 6)
     );
 }

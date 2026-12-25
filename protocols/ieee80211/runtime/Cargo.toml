@@ -18,10 +18,14 @@ oer-protocols-ieee80211-core-datapath = { path = "../core/datapath" }
 oer-protocols-ieee80211-core-installation = { path = "../core/installation" }
 
 [dev-dependencies]
+oer-portable-crypto-contracts-engine = { path = "../../../portable/crypto/contracts/engine" }
+oer-portable-crypto-software-aes = { path = "../../../portable/crypto/software/aes" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-time-model = { path = "../../../portable/time/model" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
+oer-protocols-ieee80211-core-roles-ap = { path = "../core/roles/ap" }
+oer-protocols-ieee80211-core-security-rsn = { path = "../core/security/rsn", features = ["test-support"] }
 oer-protocols-ieee80211-core-upper-mac = { path = "../core/upper-mac" }
 oer-protocols-ieee80211-testing-conformance = { path = "../testing/conformance" }
 oer-protocols-ieee80211-testing-model = { path = "../testing/model" }

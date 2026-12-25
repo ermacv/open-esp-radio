@@ -4,16 +4,64 @@
 
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Index;
-use oer_protocols_ieee80211_contracts_lower_mac::{ManagementTxPlan, TxResponse};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AccessPoint, InterfaceRole, ManagementTxPlan, Station, TxResponse,
+};
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 
 use super::{Came, Fate, OwnKind};
 use crate::record::LinkSerial;
 
-/// The frames that an interface's controller has in the engine at a time, a line each: as many as
-/// the blocks of an access point's, whose clients wait for no frame of one another's. A station's
-/// has one ticket, and uses the first.
+/// The frames that a controller has in the engine at a time at most, a line each: an access
+/// point's, as many as its blocks, whose clients wait for no frame of one another's.
 pub const GIVEN_FRAMES: usize = 4;
+
+/// The lines of the frames that a controller of a role gives.
+pub trait GivenLines {
+    /// So many.
+    const COUNT: usize;
+    /// Without a frame.
+    const EMPTY: Self;
+
+    fn lines(&self) -> &[Line];
+    fn lines_mut(&mut self) -> &mut [Line];
+    /// The line of the frame at `at`, below [`Self::COUNT`].
+    fn at(&self, at: Index<GIVEN_FRAMES>) -> &Line;
+    fn at_mut(&mut self, at: Index<GIVEN_FRAMES>) -> &mut Line;
+}
+
+impl<const N: usize> GivenLines for [Line; N] {
+    const COUNT: usize = N;
+    const EMPTY: Self = [Line::EMPTY; N];
+
+    fn lines(&self) -> &[Line] {
+        self
+    }
+    fn lines_mut(&mut self) -> &mut [Line] {
+        self
+    }
+    fn at(&self, at: Index<GIVEN_FRAMES>) -> &Line {
+        Index::<N>::residue(at.get()).entry(self)
+    }
+    fn at_mut(&mut self, at: Index<GIVEN_FRAMES>) -> &mut Line {
+        Index::<N>::residue(at.get()).slot(self)
+    }
+}
+
+/// A role as its controller commands the engine.
+pub trait Commanding: InterfaceRole {
+    /// The lines of its controller's frames.
+    type Given: GivenLines;
+}
+
+/// One: its frames go in one row, a ticket after another.
+impl Commanding for Station {
+    type Given = [Line; 1];
+}
+
+impl Commanding for AccessPoint {
+    type Given = [Line; GIVEN_FRAMES];
+}
 
 /// The names of the frames of an interface's lines, in the order they are laid.
 #[derive(Clone, Copy, Debug)]
@@ -147,7 +195,7 @@ enum Holds {
 
 /// A writer's line.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Line(Holds);
+pub struct Line(Holds);
 
 impl Line {
     pub(crate) const EMPTY: Self = Self(Holds::Nothing);
