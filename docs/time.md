@@ -56,7 +56,7 @@ crosses the link.
 | The boot's (`Boot`) | the system timer from its own zero, before the image has a clock | `oer_soc_espressif_family_boot::wait::BootInstant` | the image's lies 2^31 µs later on the same counter; nothing converts one to the other |
 | ESP32-S31 Wi-Fi MAC local time | the MAC's local time register (`MacLocalTime`) | `Ieee80211Stamp`, of a received frame (`RxMeta::timestamp`) | none in the code: no port says a frame's time yet |
 | A settle's counter (`SettleTime`) | the counter a driver's settles are counted on: on a chip the hart's cycles, at the adopted rate | `oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PollSpan`, a poll's length; it has no instants | none: a poll's time and a wait's do not add |
-| An interface's TSF | the MAC's TSF of that interface | `TsfInstant` | an access point's: tied to the image's clock at its start, without a drift (`TsfLink` of `oer-protocols-ieee80211-core-roles-ap`); a station's: none in the code |
+| An interface's TSF | the MAC's TSF of that interface | `TsfInstant` | an access point's: by the instant of its zero, which its start answers (`TsfIs::Running` of `oer-protocols-ieee80211-contracts-lower-mac`); a station's: none in the code |
 | FTM | the exchange's timestamps | `FtmTimestampPs`, 48-bit picosecond wire values | none |
 
 ## Rules
@@ -76,10 +76,9 @@ crosses the link.
   saturation of a domain whose instants are deadlines (`Deadlines`: the image's and
   the boot's). `DomainWindow` is
   non-empty and half-open; touching windows do not overlap.
-- Time crosses domains only through `ClockRelation<A, B>` (identical, or
-  affine within a drift bound), a `RelationSample<A, B>` of back-to-back
-  readings with its uncertainty and generation, and one projection both ways
-  whose uncertainty is a span of the target domain.
+- An interface's TSF crosses by the instant of its zero: the port that starts it reads the
+  image's clock right behind the write, and the two go at one rate for as long as it runs.
+  The instant lies later than the zero by that read, never before it.
 - Only a relation owner's `GenerationSource` makes a `Generation`.
 - Time-exact work stays in its domain and does not go through monotonic time.
 - The hot path only records: a received frame carries its stamp as the port says it

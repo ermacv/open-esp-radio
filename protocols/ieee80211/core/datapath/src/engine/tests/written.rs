@@ -186,7 +186,7 @@ fn what_is_owed_to_a_sleeper_waits_for_its_waking() {
 
 /// What `client`'s beacon says of it.
 fn waits<'id>(engine: &Two<'_, 'id>, around: &Beside<'id>, client: u8) -> BufferedTraffic {
-    engine.buffered(&around.port, Peer::new(client).unwrap())
+    buffered(engine, &around.port, Peer::new(client).unwrap())
 }
 
 /// A client that sleeps and lives on its polls is told by its beacon that a reply waits, and a poll
@@ -348,7 +348,7 @@ fn a_held_link_answers_nothing_until_its_release() {
         around.port.land(&addba(1), meta());
         let _ = engine.received(&mut around.turn());
         let _ = engine.round(&mut around.turn());
-        let own = TxList::Own(VifRole::Station, VOICE);
+        let own = TxList::Own(VifRole::Station, TxContender::Category(VOICE));
         assert_eq!(around.port.queue(own).laid.get(), 1);
         super::linked(engine, |peer| {
             let _ = peer.hold(&mut around.turn());

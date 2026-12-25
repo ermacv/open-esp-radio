@@ -16,12 +16,13 @@ use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN};
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, Air as AirOfEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport,
-    ByCategory, ChainKey, Channel, ChannelWidth, Contention, EdcaParameterSet, FrameRoom,
-    FrontLength, GateNow, HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying, LayingBlock,
-    NoBuffer, NotLaid, OpenGate, PairwiseAt, PhyRate, PortBase, PortPools, PortRate, PortRates,
-    Ppdu, Protection, Publish, Published, QueueNow, RadioPort, RegulatedChannel, RemainingLifetime,
-    RetryPlan, RetryStage, Seal, Sent, SentOf, Settlement, SingleEnd, SingleResponse, StartPoll,
-    Station, SupportedChannel, SupportedEdca, TxOutcome, TxPort, TxTypes, Waiting,
+    ByCategory, ByContender, ChainKey, Channel, ChannelWidth, Contention, EdcaParameterSet,
+    FrameRoom, FrontLength, GateNow, HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying,
+    LayingBlock, NoBuffer, NotLaid, OpenGate, PairwiseAt, PhyRate, PortBase, PortPools, PortRate,
+    PortRates, Ppdu, Protection, Publish, Published, QueueNow, RadioPort, RegulatedChannel,
+    RemainingLifetime, RetryPlan, RetryStage, Seal, Sent, SentOf, Settlement, SingleEnd,
+    SingleResponse, StartPoll, Station, SupportedChannel, SupportedEdca, TxContender, TxOutcome,
+    TxPort, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -501,7 +502,7 @@ impl<'id>
         )
     }
 
-    fn air(&self, category: WmmAccessCategory) -> HardwareIs {
+    fn air(&self, contender: TxContender) -> HardwareIs {
         TxPort::<
             TxList<1>,
             _,
@@ -509,7 +510,7 @@ impl<'id>
             AggregatePlan<'id, ModelCaps>,
             BYTES,
             BUFFERS,
-        >::air(&self.book, category)
+        >::air(&self.book, contender)
     }
 
     fn withdraw(&mut self, queue: TxList<1>) -> Option<Frame> {
@@ -614,7 +615,10 @@ impl Bench<'_, '_, '_> {
             &mut (),
         );
         assert_eq!(went, Publishing::Went);
-        assert_eq!(self.tx.air(BEST_EFFORT), HardwareIs::Out);
+        assert_eq!(
+            self.tx.air(TxContender::Category(BEST_EFFORT)),
+            HardwareIs::Out
+        );
         self.tx.book.device.sent.last().unwrap().clone()
     }
 
@@ -627,7 +631,10 @@ impl Bench<'_, '_, '_> {
             .plane
             .completed(&mut self.tx, now, &mut self.rates, &mut told);
         assert_eq!(ended.map(|ended| ended.queue), Some(QueueId::of_tid(BE)));
-        assert_eq!(self.tx.air(BEST_EFFORT), HardwareIs::Free);
+        assert_eq!(
+            self.tx.air(TxContender::Category(BEST_EFFORT)),
+            HardwareIs::Free
+        );
         told.0
     }
 
@@ -715,7 +722,10 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
                     .unwrap(),
             };
             let mut place = MaybeUninit::uninit();
-            let hardware = ByCategory::from_fn(queue_of);
+            let hardware = ByContender {
+                categories: ByCategory::from_fn(queue_of),
+                beacon: queue_of(WmmAccessCategory::Voice),
+            };
             let book = Book::<TxList<1>, Frame, Vec<u8>, (), BUFFERS, QUEUES, TIDS>::place(
                 &mut place, hardware,
             );

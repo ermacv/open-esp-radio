@@ -6,8 +6,7 @@
 //! its types admit is refused here. The caller owns the clock: this codec
 //! reads none.
 
-use core::num::{NonZeroU8, NonZeroU64};
-use oer_portable_time_values::NonZeroDomainDuration;
+use core::num::NonZeroU8;
 
 use oer_portable_values_bounded::{Index, Length, bits::U8};
 use oer_protocols_ieee802_wire::Eui48;
@@ -27,7 +26,7 @@ use crate::{
     sequence::SequenceNumber,
     ssid::Ssid,
     station_beacon::BufferedTraffic,
-    tsf::{BeaconInterval, TimestampField, TsfInstant},
+    tsf::{BeaconInterval, Tbtt, TimestampField, TsfInstant},
 };
 
 const MANAGEMENT_HEADER_LEN: usize = 24;
@@ -90,16 +89,18 @@ impl DtimPeriod {
         self.0.get()
     }
 
-    /// The DTIM Count of the beacon due at `tsf`: the beacons of `interval`
-    /// that go before the next DTIM one. The count is the TSF's, so the first
-    /// beacon of a TSF counts down from the whole period.
-    pub fn count_at(self, interval: BeaconInterval, tsf: TsfInstant) -> DtimCount {
-        let phase = tsf.periods(NonZeroDomainDuration::from_micros(interval.micros()))
-            % NonZeroU64::from(self.0);
-        // Below the period, so one octet holds it whole and the count is not
-        // below zero.
-        let phase = U8::<8>::field_u64::<0>(phase).get();
-        DtimCount(self.0.get().saturating_sub(1).saturating_sub(phase))
+    /// The DTIM Count of the beacon of `tbtt`: the beacons that go before the next DTIM one. The
+    /// beacon at the TSF's zero is a DTIM one (IEEE Std 802.11-2024, 11.1.3.2).
+    ///
+    /// DEPARTURE: the vendor's formula lies one beacon behind it. SOURCE(esp32s31): pinned
+    /// `libnet80211.a[ieee80211_hostap.o]::ieee80211_hostap_send_beacon_process` +0x33c..0x386.
+    pub fn count_at(self, tbtt: Tbtt) -> DtimCount {
+        let place = tbtt.within(self.0);
+        DtimCount(match place {
+            0 => 0,
+            // Below the period.
+            place => self.0.get().saturating_sub(place),
+        })
     }
 }
 

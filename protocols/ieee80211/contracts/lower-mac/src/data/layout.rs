@@ -15,7 +15,7 @@ use crate::{InterfaceRole, VifRole};
 /// pairwise key places, its group key slots, its receive agreements' slots
 /// and its receive rule, off. Whole, it is the proof that the interface is
 /// taken down in the hardware: its keys removed, its agreements ended, its
-/// address and receive rule cleared. A retirement takes it.
+/// address and receive rule cleared, its TSF stopped. A retirement takes it.
 #[must_use = "an interface's rights each have one holder"]
 #[derive(Debug)]
 pub struct InterfaceRights<
@@ -33,6 +33,8 @@ pub struct InterfaceRights<
     pub agreements: [AgreementSlot<'id, I>; AGREEMENTS],
     /// The receive rule, off.
     pub receive: ReceiveOff<'id, I>,
+    /// Its TSF, stopped, of an interface that has one of its own.
+    pub tsf: I::Tsf<'id>,
 }
 
 /// The layout of one interface: its role `I` and its counts.
@@ -128,6 +130,7 @@ impl<I: InterfaceRole, const PAIRWISE: usize, const GROUPS: usize, const AGREEME
         const { Self::CHECKED };
         let MintSeal(()) = seal;
         InterfaceRights {
+            tsf: I::tsf(MintSeal(())),
             pairwise: Index::<PAIRWISE>::array().map(|index| PairwiseSlot {
                 at: PairwiseAt::at(index),
                 brand: PhantomData,

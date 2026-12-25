@@ -5,7 +5,8 @@
 
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_protocols_ieee802_wire::IndividualAddress;
-use oer_protocols_ieee80211_core_datapath::engine::{BssKeys, Starts};
+use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_core_datapath::engine::NotStarted;
 use oer_protocols_ieee80211_core_security_rsn::{
     Pmk,
     frames::{RsnGtk, RsnIgtk},
@@ -14,13 +15,12 @@ use oer_protocols_ieee80211_core_security_rsn::{
     sae::computation::SaeCredential,
     sae::responder::SaeResponder,
 };
-use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
-use oer_protocols_ieee80211_wire::security::{SaePwe, Spp};
+use oer_protocols_ieee80211_wire::security::SaePwe;
 
 use super::admission::Admission;
-use super::{ApNotServing, ApNotStarted, ApNotice, ApStartRefused};
+use super::{ApNotServing, ApNotice, ApStartRefused};
 use crate::security_policy::ApSecurityPolicy;
 
 /// The Key ID of the one group key of a run.
@@ -62,12 +62,11 @@ pub(super) enum Run<S> {
     /// The run's keys, drawn at its start. The engine has the BSS and its group key before any
     /// client is admitted.
     Keyed(S, Keyed),
-    /// Every client leaves; then the interface is left empty.
-    Stopping(Interface),
-    /// The application is told that the network is down.
-    Ended,
+    /// Every client leaves, or left with the port's stop; then the interface is left empty, and the
+    /// application is told.
+    Stopping(Interface, Curve),
     /// The application is told that the network is not up.
-    Refused(ApNotStarted),
+    Refused(NotStarted),
 }
 
 /// How far a run with its keys is.
@@ -90,6 +89,14 @@ pub(super) enum Interface {
     Up,
     /// The stop is.
     Stopping,
+}
+
+/// Whether a run that stops waits for an operation of the curve engine that is on its way.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Curve {
+    Awaited,
+    /// The port stopped under the run, and the operation is not the port's.
+    Left,
 }
 
 /// A run, as the inputs ask of it.
@@ -140,10 +147,16 @@ impl RunKeys for Wpa3Keys {
     }
 }
 
+/// The key of a protected network's group.
+pub(super) struct NetworkKey {
+    pub key_id: GroupKeyId,
+    pub key: Ccmp128Key,
+}
+
 /// What a run owes before anything else.
 pub(super) enum RunStep<const CLIENTS: usize> {
-    /// The engine is to start the BSS with these keys.
-    Start(BssKeys),
+    /// The engine is to start the BSS, with this key of the group's when it protects its links.
+    Start(Option<NetworkKey>),
     Notify(ApNotice<CLIENTS>),
 }
 
@@ -169,8 +182,8 @@ impl<S> Run<S> {
             Self::Idle => Phase::Idle,
             Self::Keyed(_, Keyed::Start | Keyed::Starting | Keyed::Opening) => Phase::Starting,
             Self::Keyed(_, Keyed::Serving) => Phase::Serving,
-            Self::Stopping(_) => Phase::Stopping,
-            Self::Ended | Self::Refused(_) => Phase::Ended,
+            Self::Stopping(..) => Phase::Stopping,
+            Self::Refused(_) => Phase::Ended,
         }
     }
 
@@ -192,50 +205,58 @@ impl<S> Run<S> {
     /// Begin its stop: the run's secrets erase, and the interface is left empty when nobody is
     /// left.
     fn stop(&mut self) -> Result<(), ApNotServing> {
-        let has = match self {
-            Self::Keyed(_, Keyed::Start) => Interface::Empty,
-            Self::Keyed(_, Keyed::Starting) => Interface::Starting,
-            Self::Keyed(_, Keyed::Opening | Keyed::Serving) => Interface::Up,
-            Self::Idle | Self::Stopping(_) | Self::Ended | Self::Refused(_) => {
-                return Err(ApNotServing);
-            }
-        };
-        *self = Self::Stopping(has);
+        let has = self.interface().ok_or(ApNotServing)?;
+        *self = Self::Stopping(has, Curve::Awaited);
         Ok(())
     }
 
-    /// The port stopped under it.
+    /// What the engine has of a run that does not stop yet.
+    const fn interface(&self) -> Option<Interface> {
+        match self {
+            Self::Keyed(_, Keyed::Start) => Some(Interface::Empty),
+            Self::Keyed(_, Keyed::Starting) => Some(Interface::Starting),
+            Self::Keyed(_, Keyed::Opening | Keyed::Serving) => Some(Interface::Up),
+            Self::Idle | Self::Stopping(..) | Self::Refused(_) => None,
+        }
+    }
+
+    /// The port stopped under it: it stops as any, since the engine has the facts of its BSS until
+    /// the end of its stop.
     fn finish(&mut self) {
-        *self = Self::Ended;
+        match (self.interface(), &mut *self) {
+            (Some(has), _) => *self = Self::Stopping(has, Curve::Left),
+            (None, Self::Stopping(_, curve)) => *curve = Curve::Left,
+            (None, Self::Idle | Self::Keyed(..) | Self::Refused(_)) => {}
+        }
+    }
+
+    /// Whether its stop waits for the curve engine.
+    const fn curve(&self) -> Curve {
+        match self {
+            Self::Stopping(_, curve) => *curve,
+            Self::Idle | Self::Keyed(..) | Self::Refused(_) => Curve::Awaited,
+        }
     }
 
     /// Its start came to `starts`.
-    fn started(&mut self, starts: Starts) {
-        let refused = match starts {
-            Starts::Started => None,
-            Starts::Stopped => Some(ApNotStarted::NoData),
-            Starts::NoRate => Some(ApNotStarted::NoRate),
-        };
-        match (&mut *self, refused) {
-            (Self::Keyed(_, step @ Keyed::Starting), None) => *step = Keyed::Opening,
-            (Self::Keyed(_, Keyed::Starting), Some(why)) => *self = Self::Refused(why),
-            (Self::Stopping(has @ Interface::Starting), refused) => {
-                *has = match refused {
-                    None => Interface::Up,
-                    Some(_) => Interface::Empty,
+    fn started(&mut self, starts: Result<(), NotStarted>) {
+        match (&mut *self, starts) {
+            (Self::Keyed(_, step @ Keyed::Starting), Ok(())) => *step = Keyed::Opening,
+            (Self::Keyed(_, Keyed::Starting), Err(why)) => *self = Self::Refused(why),
+            (Self::Stopping(has @ Interface::Starting, _), starts) => {
+                *has = match starts {
+                    Ok(()) => Interface::Up,
+                    Err(_) => Interface::Empty,
                 };
             }
             // It is of a run that ended.
-            (
-                Self::Idle | Self::Keyed(..) | Self::Stopping(_) | Self::Ended | Self::Refused(_),
-                _,
-            ) => {}
+            (Self::Idle | Self::Keyed(..) | Self::Stopping(..) | Self::Refused(_), _) => {}
         }
     }
 
     /// The interface is empty.
     const fn stopped(&mut self) {
-        if let Self::Stopping(has @ Interface::Stopping) = self {
+        if let Self::Stopping(has @ Interface::Stopping, _) = self {
             *has = Interface::Empty;
         }
     }
@@ -244,18 +265,17 @@ impl<S> Run<S> {
     /// `None` while its start or its stop is on its way, and of a run that does not stop.
     fn cleared(&mut self) -> Option<Cleared> {
         match self {
-            Self::Stopping(Interface::Empty) => {
+            Self::Stopping(Interface::Empty, _) => {
                 *self = Self::Idle;
                 Some(Cleared::Stopped)
             }
-            Self::Stopping(has @ Interface::Up) => {
+            Self::Stopping(has @ Interface::Up, _) => {
                 *has = Interface::Stopping;
                 Some(Cleared::Stop)
             }
-            Self::Stopping(Interface::Starting | Interface::Stopping)
+            Self::Stopping(Interface::Starting | Interface::Stopping, _)
             | Self::Idle
             | Self::Keyed(..)
-            | Self::Ended
             | Self::Refused(_) => None,
         }
     }
@@ -275,30 +295,22 @@ impl<S: RunKeys> Run<S> {
         match self {
             Self::Keyed(keys, step @ Keyed::Start) if may_start == MayStart::Yes => {
                 *step = Keyed::Starting;
-                Some(RunStep::Start(match keys.group() {
-                    None => BssKeys::Open,
-                    Some(GroupKeys { gtk, .. }) => BssKeys::Ccmp128 {
-                        // The RSN elements announce no such handling.
-                        spp: Spp::NotNegotiated,
+                Some(RunStep::Start(keys.group().map(
+                    |GroupKeys { gtk, .. }| NetworkKey {
                         key_id: gtk.key_id(),
                         key: gtk.install_key(),
-                        step: CcmpPacketNumberStep::ONE,
                     },
-                }))
+                )))
             }
             Self::Keyed(_, step @ Keyed::Opening) => {
                 *step = Keyed::Serving;
                 Some(RunStep::Notify(ApNotice::Started))
             }
-            Self::Ended => {
-                *self = Self::Idle;
-                Some(RunStep::Notify(ApNotice::Stopped))
-            }
             &mut Self::Refused(why) => {
                 *self = Self::Idle;
                 Some(RunStep::Notify(ApNotice::NotStarted(why)))
             }
-            Self::Idle | Self::Keyed(..) | Self::Stopping(_) => None,
+            Self::Idle | Self::Keyed(..) | Self::Stopping(..) => None,
         }
     }
 
@@ -306,9 +318,7 @@ impl<S: RunKeys> Run<S> {
     fn serving(&self) -> Option<&S> {
         match self {
             Self::Keyed(keys, Keyed::Serving) => Some(keys),
-            Self::Idle | Self::Keyed(..) | Self::Stopping(_) | Self::Ended | Self::Refused(_) => {
-                None
-            }
+            Self::Idle | Self::Keyed(..) | Self::Stopping(..) | Self::Refused(_) => None,
         }
     }
 }
@@ -352,8 +362,12 @@ impl Security {
         of_run!(self, run => run.finish());
     }
 
-    pub(super) fn started(&mut self, starts: Starts) {
+    pub(super) fn started(&mut self, starts: Result<(), NotStarted>) {
         of_run!(self, run => run.started(starts));
+    }
+
+    pub(super) const fn curve(&self) -> Curve {
+        of_run!(self, run => run.curve())
     }
 
     pub(super) const fn stopped(&mut self) {

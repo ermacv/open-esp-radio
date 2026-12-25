@@ -50,13 +50,12 @@ use core::mem::MaybeUninit;
 
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    ByCategory, CHAIN_FRAMES, ChainKey, ChainLength, Contention, Delivery, FrameRoom, FrontLength,
+    ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Contention, Delivery, FrameRoom, FrontLength,
     HardwareIs, Ieee80211Capabilities, InterfaceRole, Joins, Laying, LayingBlock, NoBuffer,
     NotLaid, Ppdu, Publish, Published, QueueNow, RemainingLifetime, Seal, Sent, SentOf, Settlement,
-    TxPort, TxQueuePlace, TxTypes, Waiting,
+    TxContender, TxPort, TxQueuePlace, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
-use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
 /// A hardware queue's air as a read of it answers, with the value of the
 /// chain out the device carries.
@@ -411,8 +410,8 @@ pub struct Book<Q, R, M, L, const N: usize, const H: usize, const QUEUES: usize>
     links: [Place<N>; N],
     /// Each queue's list and its buffers lent.
     queues: [Line<N>; QUEUES],
-    /// Each access category's hardware queue.
-    hardware: ByCategory<Index<H>>,
+    /// Each contender's hardware queue; two may have one.
+    hardware: ByContender<Index<H>>,
     /// The buffers no queue holds.
     free: List<N>,
 }
@@ -428,9 +427,9 @@ impl<
 > Book<Q, R, M, L, N, H, QUEUES>
 {
     /// The book placed in `place`, every buffer out, for nobody, until its memory is
-    /// given ([`Self::give`]); each access
-    /// category sends through its hardware queue of `hardware`.
-    pub fn place(place: &mut MaybeUninit<Self>, hardware: ByCategory<Index<H>>) -> &mut Self {
+    /// given ([`Self::give`]); each
+    /// contender sends through its hardware queue of `hardware`.
+    pub fn place(place: &mut MaybeUninit<Self>, hardware: ByContender<Index<H>>) -> &mut Self {
         place.write(Self {
             buffers: [const { Buffer::Disowned }; N],
             records: [R::default(); N],
@@ -565,7 +564,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const H: usize, const QUE
                 out: ChainLength::ZERO,
             };
         }
-        let out = match air(*self.hardware.at(queue.category())) {
+        let out = match air(*self.hardware.at(queue.contender())) {
             AirIs::Sending(chain) | AirIs::Ended(chain) if chain.queue == queue => chain.count,
             AirIs::Free | AirIs::Sending(_) | AirIs::Ended(_) => ChainLength::ZERO,
         };
@@ -575,10 +574,10 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const H: usize, const QUE
     /// [`TxPort::air`], `air` what [`Device::air_is`] answers.
     pub fn air(
         &self,
-        category: WmmAccessCategory,
+        contender: TxContender,
         air: impl FnOnce(Index<H>) -> AirIs<Chain<Q>>,
     ) -> HardwareIs {
-        match air(*self.hardware.at(category)) {
+        match air(*self.hardware.at(contender)) {
             AirIs::Free => HardwareIs::Free,
             AirIs::Sending(_) | AirIs::Ended(_) => HardwareIs::Out,
         }
@@ -752,7 +751,7 @@ where
     ) -> Published<R> {
         let book = &mut *self.book;
         let place = queue.place();
-        let Some(free) = self.device.free(*book.hardware.at(queue.category())) else {
+        let Some(free) = self.device.free(*book.hardware.at(queue.contender())) else {
             return Published::Busy;
         };
         let Line { list, .. } = place.slot(&mut book.queues);
@@ -899,9 +898,9 @@ where
             .queue(queue, |hardware| self.device.air_is(hardware))
     }
 
-    fn air(&self, category: WmmAccessCategory) -> HardwareIs {
+    fn air(&self, contender: TxContender) -> HardwareIs {
         self.book
-            .air(category, |hardware| self.device.air_is(hardware))
+            .air(contender, |hardware| self.device.air_is(hardware))
     }
 
     fn withdraw(&mut self, queue: Q) -> Option<R> {

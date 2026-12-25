@@ -53,7 +53,7 @@ The book implements the engine's side of the port contract
 - **queue** reads a queue at once and changes nothing: the frames in
   its list (the list keeps its length as it links and unlinks a buffer) and
   the frames of the chain out of it, zero when its hardware queue's chain
-  is another queue's; **air** reads a category's hardware queue (free,
+  is another queue's; **air** reads a contender's hardware queue (free,
   or out until its chain is settled).
 
 The book reaches the hardware only through a `Device` of the chip's atoms,

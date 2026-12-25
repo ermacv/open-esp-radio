@@ -43,8 +43,7 @@ blanket implementation: a port implements the parts and never a sum, and
 no part forwards to another. The radio's life is not in the data plane's: whoever
 runs the data asks the life nothing, and what a port aggregates is a constant of
 its capabilities (`LowerMacCapabilities::ampdu`). A part is here once somebody calls it:
-the station's TBTT, the radio clock's reading and an interface's TSF come with
-their readers.
+the station's TBTT and TSF and the radio clock's reading come with their readers.
 
 ## Rights
 
@@ -86,7 +85,15 @@ pairwise key places, group key places, agreements' places. An interface's
 rights are one bundle (`InterfaceRights<'id, I, PAIRWISE, GROUPS,
 AGREEMENTS>`): `PAIRWISE` pairwise key places (one for a station, one a
 client for an access point), its group key slots, its receive agreements'
-slots and its receive rule's right, off (`ReceiveOff`).
+slots, its receive rule's right, off (`ReceiveOff`), and an access point's TSF, stopped
+(`TsfStopped`).
+
+**The access point's TSF** counts from its start (`ControlCommands::start_tsf`), which answers the
+instant of its zero on the clock of the engine's instants, read by the port right behind the
+write: a beacon is due by that instant and the count of its interval, and nobody reads the TSF.
+Its place is a sum (`TsfPlace`: stopped, or running since an instant). `stop_tsf` stops it, and so
+does the radio's stop, by a write of its own where the TSF lies outside what the stop resets: the
+place rests by `Stopped` with no write (`TsfPlace::rest`).
 
 The life, the channel, the gate, the transmit side and the receive ring
 are the radio's and have no place in a bundle.
@@ -180,7 +187,7 @@ installation, are `PortRates`' (`rate` gives a `PortRate`, `ampdu_rate` an
 
 `TxPort<Q, R, S, A, BYTES, FRAMES>` (module `transmit`) is the transmit
 side as the engine sees it: frames of the engine's logical queues `Q`,
-each a list of its own (`TxQueue`, which names its access category, and
+each a list of its own (`TxQueue`, which names by what its chains contend, and
 through it the hardware queue), each frame with the engine's record `R`, in the port's `FRAMES` buffers of
 `BYTES` octets, sent as the engine's publications, a single's `S` or an
 aggregate's `A`. The buffers, their book and the hardware queues are the
@@ -191,7 +198,7 @@ engine's too: the port gives it to its hardware as the rate and the format
 of the PPDU, carries it with the chain and gives it back at the chain's
 end, so the engine keeps nothing of what is on the air. A chain that
 starts contends as its publication says, asked once before the start
-(`Publish::contention`): its category's AIFSN and the backoff drawn in its category's window (`Contention`, module
+(`Publish::contention`): a beacon's by its own rule (`Contention::BEACON`), any other's by its category's AIFSN and the backoff drawn in its category's window (`Contention`, module
 `contention`). The window is the engine's: it starts at ECWmin, doubles
 after a start that delivered nothing and kept a frame, up to ECWmax, and
 goes back to ECWmin after a delivery (IEEE Std 802.11-2020, 10.23.2.2);
@@ -211,7 +218,7 @@ engine's. The device writes the values and keeps none.
 | `lay::<I>(room, write)` | the buffer came back with its payload written: `write` is given the queue it was lent for and the front's octets, reads what the payload's writer left in them, writes the front over them and answers the frame (`Laying`: its seal, its record, its MPDU's length), which lies at the tail of that queue | `Ok`, or `NotLaid`, the buffer free: `Refused` by `write`, or `Disowned`, `write` not called |
 | `unused(room)` | the buffer came back unused: it is free | nothing |
 | `disown(queue)` | the buffers lent for the queue are nobody's: each is free as it comes back, and its frame is laid nowhere; the queue has nothing lent | nothing: it waits for nobody |
-| `publish(queue, publication)` | of the list's waiting frames, the head's record names the PPDU (`Publish::first`, shown the next record too), an aggregate takes each next frame while it joins (`Publish::joins`); a sealed chain asks its key (`Publish::key`) as it starts | `Published::Sent`, `Nothing` (no frame, or none chosen), `Busy` (the hardware queue of the list's category has a chain out) or `Lost` (below) |
+| `publish(queue, publication)` | of the list's waiting frames, the head's record names the PPDU (`Publish::first`, shown the next record too), an aggregate takes each next frame while it joins (`Publish::joins`); a sealed chain asks its key (`Publish::key`) as it starts | `Published::Sent`, `Nothing` (no frame, or none chosen), `Busy` (the hardware queue of the list's contender has a chain out) or `Lost` (below) |
 | `settle(ended)` | the first chain that ended, of any hardware queue: `ended` makes the settlement from the logical queue and the chain as it went (`Sent`); each frame is asked of it in order (`Settlement::frame`), one that `Leaves` goes with its record and frees its buffer, one `Kept` stays at its queue's front, its record as the settlement wrote it, its MPDU marked by `retry` | the settlement, or `None` while no chain ended |
 | `lend_block()` | lends a free buffer for a frame that somebody encodes whole, for no queue: nothing disowns it, and it counts for none | the buffer (`TxTypes::Block`, a `FrameRoom` without a front), or `NoBuffer` |
 | `lay_block::<I>(queue, block, length, write)` | the block came back with an MPDU of `length` in it: `write` is given its octets, numbers it and answers what goes with it (`LayingBlock`: its seal, its record), and it lies at the tail of `queue` | `Ok`, or what `write` refused with, the buffer free |
@@ -219,9 +226,15 @@ engine's. The device writes the values and keeps none.
 | `rooms_out()` | reads, at once and changing nothing | how many buffers are lent for a queue's frames and not come back, of every queue, the disowned ones among them; a block is none |
 | `buffers_free()` | reads, at once and changing nothing | how many buffers are neither lent, for a queue or as a block, nor laid |
 | `queue(queue)` | reads, at once and changing nothing | `QueueNow`: the buffers lent for it, the frames laid in its list, and the frames of the chain out of it (zero when the chain out is another queue's); `waiting` is the first less the second |
-| `air(category)` | reads, at once and changing nothing | the air of the category's hardware queue: `HardwareIs::Free`, or `Out` until the chain is settled |
+| `air(contender)` | reads, at once and changing nothing | the air of the contender's hardware queue: `HardwareIs::Free`, or `Out` until the chain is settled |
 | `withdraw(queue)` | takes the oldest frame that waits in the list, behind the chain out of it, whatever is on the air; its buffer is free at once | its record, or `None`: no frame waits |
 | `rewrite(queue, write)` | lends each frame that waits in the list, behind the chain out of it, oldest first, to `write`: its record, which `write` may change, and its MPDU, of the length laid (`Waiting`); whatever is on the air. For frames that go on under another key | nothing: it is never refused |
+
+**A contender is an access category or the beacon** (`TxContender`). A beacon alone goes by the
+second: it waits a PIFS and draws no backoff (IEEE Std 802.11-2024, 10.3.2.3.4). Which hardware
+queue each has is the port's (`ByContender`), and two contenders may have one: then `air` answers
+`Out` for both while the chain of either is out. So the caller offers what is due first before
+every other chain, and never takes a free answer for one contender as an answer for another.
 
 **A frame says whether it is sealed, and a chain which key seals it.** The hardware seals a
 frame by the Protected bit of its header, and its queue always names an entry of the key table;

@@ -33,6 +33,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
+use oer_protocols_ieee80211_wire::beacon::GroupTraffic;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, set_more_data};
@@ -252,6 +253,18 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
             (Window::Open { left: 1.. }, _) => Goes::First,
             (Window::Open { left: 0 } | Window::Shut, Sleeper::None) => Goes::All,
             (Window::Open { left: 0 } | Window::Shut, Sleeper::One) => Goes::Ahead,
+        }
+    }
+
+    /// What of the group's frames has not gone, for a beacon that is written; `waits` says whether any
+    /// waits.
+    pub(super) fn traffic(&self, sleeper: Sleeper, waits: BufferedTraffic) -> GroupTraffic {
+        if self.window() == WindowIs::Open {
+            return GroupTraffic::Going;
+        }
+        match (self.goes(sleeper), waits) {
+            (Goes::Ahead, BufferedTraffic::Buffered) => GroupTraffic::Waits,
+            _ => GroupTraffic::Nothing,
         }
     }
 

@@ -1,8 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! Chip-neutral time: the values of a clock's domain, the relation of two
-//! domains, and the ports of the monotonic clock.
+//! Chip-neutral time: the values of a clock's domain.
 //!
 //! - [`DomainInstant`] is an instant of the clock of domain `D`, an empty
 //!   type its owner declares, and [`DomainDuration`] a non-negative span of
@@ -14,9 +13,8 @@
 //!   Its ports, the clock that reads it and the timer that waits on it, are
 //!   `oer-portable-time-contracts-clock`'s: this crate holds values alone, which a codec, a
 //!   dictionary and a core may take.
-//! - A [`ClockRelation`] states how the clocks of two domains advance, and is
-//!   the only way to carry time from one to the other. Raw microseconds of a
-//!   domain imply no relation to another's.
+//! - Raw microseconds of a domain imply no relation to another's: who knows one says it, as a
+//!   [`Stamp`] names the [`Generation`] in which it holds.
 //! - A free-running counter has no domain of microseconds: what it says is
 //!   `oer-portable-values-counter`'s reading and ticks, and [`CounterRate`] alone
 //!   makes a time of them.
@@ -30,18 +28,15 @@
 //! [`Duration::saturating_sub`]); no other domain's arithmetic saturates.
 
 mod domain;
+mod generation;
 mod rate;
-mod relation;
 
 pub use domain::{
     Deadlines, DomainDuration, DomainInstant, DomainWindow, Duration, Instant, Monotonic,
     NonZeroDomainDuration, WindowError,
 };
+pub use generation::{Generation, GenerationSource, Stamp};
 pub use rate::CounterRate;
-pub use relation::{
-    ClockRelation, Generation, GenerationSource, PartsPerMillion, Projected, ProjectionError,
-    RelationRate, RelationSample, Stamp,
-};
 
 #[cfg(test)]
 mod tests;

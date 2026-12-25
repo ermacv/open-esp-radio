@@ -50,6 +50,8 @@ use crate::role::{self, Engine, Layout, On};
 
 /// The bound of one [`service::Send`], far above the time of its frames.
 const BOUND: Duration = Duration::from_secs(5);
+/// The time that a Probe Request leaves to its answer, above the answer's own.
+const BETWEEN_PROBES: Duration = Duration::from_millis(10);
 
 /// What the port's task is lent for the program's life, beside its memory.
 pub(crate) struct Around {
@@ -57,6 +59,8 @@ pub(crate) struct Around {
     pub(crate) power_irq: MacPowerInterruptRegisters,
     pub(crate) identity: Identity,
     pub(crate) cycles: CycleCounter,
+    /// The clock of the timer that `serve` waits on, by which the port says when a TSF was zero.
+    pub(crate) clock: crate::LevelClock,
     pub(crate) questions: Questions<RadioNotify, ()>,
     pub(crate) work: Work<Command, Answer, RadioNotify>,
 }
@@ -145,7 +149,7 @@ async fn over<'id>(
         Rights::new(key),
         sides,
         told,
-        (around.cycles, ()),
+        (around.cycles, around.clock, ()),
         crate::channel::CHANNEL.into(),
     );
     pin!(engine_over(
@@ -218,6 +222,7 @@ async fn live<'r, 'e, 'id>(
         power_irq,
         identity,
         cycles,
+        clock: _,
         questions,
         work: commands,
     } = around;
@@ -428,6 +433,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     /// The radio stopped: the data's places rest, and the counts begin anew.
     fn rests(&mut self, stopped: &RadioStopped<'id>, now: Instant) {
         role::rests(self.on(now), stopped);
+        role::end_bss(self.on(now));
         self.ends.net.received = Received::default();
         self.owed = Owed::Event;
     }
@@ -472,7 +478,8 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
     }
 
-    /// Send the Probe Requests of `asked`, one behind another.
+    /// Send the Probe Requests of `asked`, each behind the time that the last one's answer has: an
+    /// access point answers one at a time.
     async fn probes(&mut self, asked: service::Probe, timer: &RadioTimer<'_>) -> Probed {
         if !(1..=service::MOST_FRAMES).contains(&asked.frames) {
             return Probed::Refused(Refusal::Frames);
@@ -484,6 +491,12 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 Ok(Some(FrameEnd::NotAcknowledged | FrameEnd::NotSent(_))) => {}
                 Ok(None) => break,
                 Err(refusal) => return Probed::Refused(refusal),
+            }
+            let Some(until) = timer.now().checked_add(BETWEEN_PROBES) else {
+                break;
+            };
+            while timer.now() < until {
+                let _passed = self.pass(timer, timer.wait_until(until)).await;
             }
         }
         Probed::Sent(sent)
@@ -616,9 +629,11 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         let now = role::refusals(self.engine).unwrap_or(before);
         self.refusals = now;
         let received = core::mem::take(&mut self.ends.net.received);
-        let probe_requests = core::mem::take(&mut self.ends.told.probe_requests);
+        let probe_responses = core::mem::take(&mut self.ends.told.probe_responses);
+        let beacons = core::mem::take(&mut self.ends.told.beacons);
         Received {
-            probe_requests,
+            probe_responses,
+            beacons,
             earlier_key: now.earlier_key.saturating_sub(before.earlier_key),
             refused: others(&now).saturating_sub(others(&before)),
             ..received

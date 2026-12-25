@@ -1053,7 +1053,6 @@ impl<'id, const G: usize> World<'id, G> {
             match order.class {
                 FrameClass::Eapol(_, peer) => eapol && (peer == PeerQos::Qos) == qos,
                 FrameClass::Probe => subtype == 0x0040 && frame[4] & 1 == 1,
-                FrameClass::Beacon(_) => false,
                 FrameClass::Management => subtype & 0x000c == 0 && frame[4] & 1 == 0,
             },
             "{:?} {subtype:#x}",

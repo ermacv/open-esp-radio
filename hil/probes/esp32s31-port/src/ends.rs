@@ -24,7 +24,12 @@ use oer_protocols_ieee80211_core_datapath::{
 };
 use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_wire::{
-    frame::ManagementSubtype, qos::WmmUserPriority, sequence::SequenceNumber,
+    element::{Element, ElementId},
+    frame::ManagementSubtype,
+    management::MANAGEMENT_HEADER_LEN,
+    qos::WmmUserPriority,
+    sequence::SequenceNumber,
+    tsf::TimestampField,
 };
 
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room as Lendable;
@@ -75,11 +80,14 @@ impl<'id> Ends<'id> {
             losses: Losses(0),
             told: Controller {
                 key: Crossing::Home(key),
-                probe_requests: 0,
+                probe_responses: 0,
+                beacons: service::Beacons::NONE,
             },
             words: Crossings {
                 #[cfg(any(feature = "access-point", feature = "both"))]
                 bss: Crossing::Home(words.bss),
+                #[cfg(any(feature = "access-point", feature = "both"))]
+                bss_key: Crossing::Home(words.bss_key),
                 #[cfg(not(feature = "access-point"))]
                 group: Crossing::Home(words.group),
             },
@@ -154,7 +162,8 @@ impl Net {
                     mismatched: 0,
                     last: None,
                 },
-                probe_requests: 0,
+                probe_responses: 0,
+                beacons: service::Beacons::NONE,
                 lent: 0,
                 copied: 0,
                 earlier_key: 0,
@@ -462,15 +471,33 @@ impl<T> Crossing<T> {
 pub(crate) struct Crossings {
     #[cfg(any(feature = "access-point", feature = "both"))]
     pub(crate) bss: Crossing<oer_protocols_ieee80211_core_datapath::engine::EmptyBssRoom<Caps>>,
+    #[cfg(any(feature = "access-point", feature = "both"))]
+    pub(crate) bss_key: Crossing<oer_protocols_ieee80211_core_datapath::engine::EmptyBssKeyRoom>,
     #[cfg(not(feature = "access-point"))]
     pub(crate) group: Crossing<oer_protocols_ieee80211_core_datapath::engine::EmptyGroupRoom>,
+}
+
+/// The Timestamp of a beacon of `octets`, in microseconds.
+fn timestamp_of(octets: &[u8]) -> Option<u64> {
+    let field = octets.get(MANAGEMENT_HEADER_LEN..)?.first_chunk()?;
+    Some(TimestampField::from_bytes(*field).micros())
+}
+
+/// The network that a beacon or a Probe Response of `octets` names.
+fn ssid_of(octets: &[u8]) -> Option<&[u8]> {
+    /// What lies before the elements of either: its header and its fixed fields.
+    const FIXED: usize = 36;
+    let (first, _) = Element::split(octets.get(FIXED..)?)?;
+    (first.id == ElementId::SSID).then_some(first.body)
 }
 
 /// The controller's end: where the place in which a pairwise key crosses is, and what it is told.
 pub(crate) struct Controller {
     pub(crate) key: Crossing<EmptyKeyRoom>,
-    /// The Probe Requests that the access point's interface was given.
-    pub(crate) probe_requests: u16,
+    /// The Probe Responses that the station's interface was given of the scenario's network.
+    pub(crate) probe_responses: u16,
+    /// Its beacons.
+    pub(crate) beacons: service::Beacons,
 }
 
 impl<'id> Told<'id> for Controller {
@@ -487,13 +514,22 @@ impl<'id> Told<'id> for Controller {
         let RxHead::Frame(header) = frame.head else {
             return;
         };
-        // One of its own access point's clients is told as the peer's.
-        let of_a_station = !matches!(of, FrameOf::Stranger(VifRole::Station));
-        if of_a_station
-            && header.control.is_management_frame()
-            && header.control.management_subtype() == ManagementSubtype::ProbeRequest
+        if !matches!(of, FrameOf::Stranger(VifRole::Station))
+            || !header.control.is_management_frame()
+            || ssid_of(frame.bytes) != Some(service::SSID)
         {
-            self.probe_requests = self.probe_requests.saturating_add(1);
+            return;
+        }
+        match header.control.management_subtype() {
+            ManagementSubtype::ProbeResponse => {
+                self.probe_responses = self.probe_responses.saturating_add(1);
+            }
+            ManagementSubtype::Beacon => {
+                if let Some(micros) = timestamp_of(frame.bytes) {
+                    self.beacons.heard(micros);
+                }
+            }
+            _ => {}
         }
     }
     fn stranger(&mut self, _: IndividualAddress) {}

@@ -26,6 +26,8 @@ pub struct ApPolicyValues {
     pub inactivity: Duration,
     /// How long a frame of the access point's with no deadline of its own may wait for the air.
     pub frame: Duration,
+    /// How long a Probe Response may: who looks for a network listens on a channel no longer.
+    pub answer: Duration,
     /// The numbers of the SAE exchanges of a WPA3 network.
     pub sae: SaePolicy,
     /// The numbers of the SA Query a WPA3 network asks its client by, when
@@ -53,6 +55,7 @@ impl ApPolicy {
             || values.handshake_later.is_zero()
             || values.inactivity.is_zero()
             || values.frame.is_zero()
+            || values.answer.is_zero()
             || values.sae.kept.is_zero()
             || values.sa_query.retry.is_zero()
             || values.sa_query.timeout.is_zero()
@@ -82,6 +85,7 @@ mod tests {
             handshake_repeats: Index::constant::<3>(),
             inactivity: Duration::from_secs(2),
             frame: Duration::from_millis(3),
+            answer: Duration::from_millis(4),
             sae: SaePolicy {
                 open: 0,
                 kept: Duration::from_secs(3),
@@ -116,6 +120,10 @@ mod tests {
             },
             ApPolicyValues {
                 frame: Duration::ZERO,
+                ..values
+            },
+            ApPolicyValues {
+                answer: Duration::ZERO,
                 ..values
             },
             ApPolicyValues {

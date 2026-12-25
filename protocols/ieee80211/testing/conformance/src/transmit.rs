@@ -16,7 +16,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     FrameRoom, FrameSet, FrontLength, GroupAt, HardwareIs, Ieee80211Capabilities,
     IndeterminateCause, Joins, Laying, LayingBlock, NoBuffer, NotLaid, PairwiseAt, Ppdu, Publish,
     Published, QueueNow, RemainingLifetime, Seal, Sent, Settlement, SingleEnd, SingleResponse,
-    Station, SupportedEdca, TxOutcome, TxPort, TxTypes, Waiting,
+    Station, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     encode_block_ack_request, parse_compressed_block_ack_request,
@@ -1283,7 +1283,7 @@ fn now<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     category: WmmAccessCategory,
 ) -> (usize, usize, HardwareIs) {
     let QueueNow { laid, out, .. } = harness.port().queue(category);
-    let hardware = harness.port().air(category);
+    let hardware = harness.port().air(TxContender::Category(category));
     (laid.get(), out.get(), hardware)
 }
 

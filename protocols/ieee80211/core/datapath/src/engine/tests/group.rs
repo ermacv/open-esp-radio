@@ -74,84 +74,26 @@ fn sleeps<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, client: [u8;
 
 /// A DTIM beacon that announced the group went.
 pub(super) fn beacon<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
-    group!(engine, Linked, |mut group| {
-        let _ = group.after_beacon(&mut around.turn());
-    });
-}
-
-/// The network with a store of one frame to the group: all else is the model's.
-struct Shallow<'n, G>(&'n mut Net<G>);
-
-impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU>
-    for Shallow<'_, Grant<ModelRoom, PEERS, MSDU>>
-{
-    const GROUP_FRAMES: u8 = 1;
-
-    fn linked(&mut self, peer: Peer<PEERS>, station: Eui48) {
-        self.0.linked(peer, station);
-    }
-
-    fn left(&mut self, peer: Peer<PEERS>) {
-        self.0.left(peer);
-    }
-
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        self.0.raised()
-    }
-
-    fn grant(&mut self, grant: Grant<ModelRoom, PEERS, MSDU>) {
-        self.0.grant(grant);
-    }
-
-    fn answer(&mut self) -> Option<Answer<ModelRoom, PEERS, MSDU>> {
-        self.0.answer()
-    }
-}
-
-impl<G, const PEERS: usize> Receives<ModelLent, PEERS> for Shallow<'_, G> {
-    fn round_begins(&mut self) {
-        Receives::<ModelLent, PEERS>::round_begins(&mut *self.0);
-    }
-
-    fn room(&self, peer: Peer<PEERS>) -> Room {
-        self.0.room(peer)
-    }
-
-    fn lent(&mut self, peer: Peer<PEERS>, permit: LendPermit, unit: ModelLent, at: EthernetSpan) {
-        self.0.lent(peer, permit, unit, at);
-    }
-
-    fn copied(&mut self, peer: Peer<PEERS>, permit: CopyPermit, frame: &[u8]) {
-        self.0.copied(peer, permit, frame);
-    }
+    let frames = <Net<Grant<ModelRoom, 3, MSDU>> as Sends<ModelRoom, 3, MSDU>>::GROUP_FRAMES;
+    beacon_before(engine, around, u16::from(frames));
 }
 
 /// The same of a network whose store holds one frame to the group.
 pub(super) fn beacon_of_a_shallow_store<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
-    let Turn {
-        port,
-        network,
-        rates,
-        events,
-        told,
-        draws,
-        now,
-    } = around.turn();
-    group!(engine, Linked, |mut group| {
-        let _ = group.after_beacon(&mut Turn {
-            port,
-            network: &mut Shallow(network),
-            rates,
-            events,
-            told,
-            draws,
-            now,
-        });
-    });
+    beacon_before(engine, around, 1);
+}
+
+/// A DTIM beacon that announced the group went: `frames` that waited, and the one ahead, go.
+fn beacon_before<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, frames: u16) {
+    let now = Instant::from_micros(around.micros);
+    let queue = QueueId::new(names::group(), GROUP_TID);
+    engine.parts.1.open(queue, &around.port, frames + 1, now);
+    let _ = engine.intake(&mut around.turn());
 }
 
 pub(super) fn traffic<'id>(engine: &mut Two<'_, 'id>, around: &Beside<'id>) -> GroupTraffic {
-    engine.group_traffic(&around.port, engine.parts.1.window())
+    let waits = more_than(&engine.queues, &around.port, names::group(), 0);
+    engine.parts.1.traffic(engine.parts.0.sleeper(), waits)
 }
 
 /// Each MSDU that went and whether it said that more follows.
@@ -428,7 +370,7 @@ fn the_groups_frame_is_not_given_up_and_a_group_without_a_buffer_shuts_nobody_ou
         sleeps(engine, &mut around, CLIENT_A);
         offer(engine, &mut around, (ALL, UP0), 21..22);
         // Client B lays one frame a priority behind its chains, until no buffer is left.
-        let buffers = DATA_BUFFERS as u32;
+        let buffers = DATA_BUFFERS_OF_AP as u32;
         for id in 100..100 + 4 * buffers {
             let tid = WmmUserPriority::ALL[id as usize % 8];
             offer(engine, &mut around, (CLIENT_B, tid), id..id + 1);

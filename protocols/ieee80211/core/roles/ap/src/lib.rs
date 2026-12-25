@@ -15,10 +15,8 @@
 #[cfg(test)]
 extern crate std;
 
-pub mod beacon;
 mod client;
 pub mod machine;
 pub mod policy;
 pub mod profile;
 pub mod security_policy;
-pub mod tbtt;

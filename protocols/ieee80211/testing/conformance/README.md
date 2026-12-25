@@ -51,7 +51,7 @@ port's answers against them; it reads no bookkeeping of the port's.
 | `an_unclassifiable_frame_goes_back_at_its_staging` | A unit that is no data, management or control frame is counted and returned to the ring, and keeps no place; the round hands the others |
 | `a_clients_key_goes_alone` | On an access point of two clients each client's key is installed in its own place; the first's removal leaves the second's alone |
 | `the_receive_rule_is_a_right` | The station's rule is set with its address and with what is done with protected frames, each changed (another rule is another state of the hardware), and ended, each end giving the right back and the hardware as before it |
-| `one_stops_while_the_other_runs` | A station and an access point together: the station is taken down, its rule first, to its whole bundle while the access point's frame goes and ends acknowledged; set up again, the station asks the hardware for what it asked first |
+| `one_stops_while_the_other_runs` | A station and an access point together: the station is taken down, its rule first, to its whole bundle while the access point's frame goes and ends acknowledged; set up again, the station asks the hardware for what it asked first; the access point's TSF is stopped and started again, its zero never earlier than the last one's, and the access point taken down holds nothing in the hardware |
 
 The transmit side's cases (module `transmit`) run over any port of
 `TxPort` through `TxHarness` (its port, a single's and an

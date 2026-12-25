@@ -89,7 +89,7 @@ struct World<'w, 'id> {
 
 impl World<'_, '_> {
     fn on_air(&self, queue: usize) -> bool {
-        self.around.port.air(QUEUES[queue].0) != HardwareIs::Free
+        self.around.port.air(TxContender::Category(QUEUES[queue].0)) != HardwareIs::Free
     }
 
     fn installed(&mut self) -> bool {
@@ -213,7 +213,7 @@ impl World<'_, '_> {
         }
         for (category, _) in QUEUES {
             let lies = !self.around.port.mpdus(category).is_empty();
-            if lies && self.around.port.air(category) == HardwareIs::Free {
+            if lies && self.around.port.air(TxContender::Category(category)) == HardwareIs::Free {
                 self.problems.push("S3 work waits beside a free queue");
             }
         }

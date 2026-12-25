@@ -51,7 +51,7 @@ pub(crate) fn transmit_side<B: Brand<Window = DmaWindow>, const PLACE: usize>(
     &mut SuiteBook<B, PLACE>,
     Occupied<'static, SuiteInstallation<B, PLACE>>,
 ) {
-    let book = SuiteBook::place(book, CATEGORY_QUEUES);
+    let book = SuiteBook::place(book, CONTENDER_QUEUES);
     for (at, room) in Index::every().zip(rooms) {
         book.give(at, room);
     }
@@ -287,17 +287,23 @@ impl<'id, S: Seat<'id>, A> TxHarness<BYTES, FRAMES> for OverTheDevice<'_, 'id, S
     }
     type Hardware = Index<TX_QUEUES>;
     fn hardware(&self, category: WmmAccessCategory) -> Index<TX_QUEUES> {
-        *CATEGORY_QUEUES.at(category)
+        *CONTENDER_QUEUES.categories.at(category)
     }
     fn hold(&mut self, category: WmmAccessCategory) {
-        *CATEGORY_QUEUES.at(category).slot(&mut self.airs) = AirDoes::Hold;
+        *CONTENDER_QUEUES
+            .categories
+            .at(category)
+            .slot(&mut self.airs) = AirDoes::Hold;
     }
     fn answer(&mut self, category: WmmAccessCategory, answer: Answer) {
         let acked = match answer {
             Answer::Ack => EVERY,
             Answer::Nothing => FrameSet::EMPTY,
         };
-        *CATEGORY_QUEUES.at(category).slot(&mut self.airs) = AirDoes::Answers(acked);
+        *CONTENDER_QUEUES
+            .categories
+            .at(category)
+            .slot(&mut self.airs) = AirDoes::Answers(acked);
     }
     fn acknowledge(&mut self, frames: FrameSet) {
         self.next = Some(frames);

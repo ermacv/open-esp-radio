@@ -27,7 +27,6 @@ use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_testing_model::Went;
 use std::string::String;
-use std::time::Instant as Clock;
 
 const TIDS: [WmmUserPriority; 2] = [WmmUserPriority::UP0, WmmUserPriority::UP3];
 const WINDOW: u16 = 2;
@@ -1069,7 +1068,7 @@ impl<'w, 'id> World<'w, 'id> {
         let keys = self.around.told.keys.len();
         let lost = self.lost();
         // The frames of the chain at the stop, on the air or ended and not settled.
-        let chained = self.around.port.air(BEST_EFFORT) != HardwareIs::Free;
+        let chained = self.around.port.air(TxContender::Category(BEST_EFFORT)) != HardwareIs::Free;
         let aired = match self.around.port.published().last() {
             Some(went) if chained && !self.asking => went.frames.len(),
             _ => 0,
@@ -1437,17 +1436,15 @@ const LATER: [Fact; 7] = [
     Fact::WroteAtAChainsEnd,
 ];
 
-/// Run the search at `bounds` behind the steps `from`, print its size, time and problems, and hold that nothing was
+/// Run the search at `bounds` behind the steps `from`, print its size and problems, and hold that nothing was
 /// wrong and that each fact of `must` was reached.
 fn run(from: &[Move], bounds: Bounds, ceiling: usize, must: &[Fact]) {
-    let start = Clock::now();
     let found = search(from, bounds, ceiling);
     std::println!(
-        "search {bounds:?} behind {from:?}: {} states, {} ways, depth {}, {:?}",
+        "search {bounds:?} behind {from:?}: {} states, {} ways, depth {}",
         found.nodes,
         found.ways,
         found.depth,
-        start.elapsed()
     );
     for (problem, path) in &found.problems {
         std::println!("PROBLEM {problem}\n    by {path}");

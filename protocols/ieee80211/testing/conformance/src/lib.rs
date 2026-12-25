@@ -38,7 +38,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     ReceiveRule, Rest, RetuneFailure, RetunePoll, Retuning, Round, RuleIs, RuleNow, RulePlace,
     Running, RxCryptoStatus, RxEvidence, RxHead, RxMetadata, Signal, StartFailed, StartPoll,
     Starting, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight, Stopped, Stopping,
-    SupportedFilter, TransmitGate, UnitHandle, ValueCommand,
+    SupportedFilter, TransmitGate, TsfIs, TsfNow, TsfPlace, UnitHandle, ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::CcmpKeyId;
@@ -549,6 +549,7 @@ where
     H: Harness<'id, StationLayout<G, A>>,
 {
     let StationRights {
+        tsf: (),
         pairwise,
         groups,
         agreements,
@@ -571,6 +572,7 @@ impl<'id, const G: usize, const A: usize> Listening<'id, G, A> {
         self.rule
             .rest(rights.stopped.as_ref().expect("the radio is stopped"));
         rights.data = Some(StationRights {
+            tsf: (),
             pairwise: self.pairwise,
             groups: self.groups,
             agreements: self.agreements,
@@ -630,6 +632,7 @@ fn data_run<'id, H, const G: usize, const A: usize>(
 {
     open_gate(harness, &mut rights.gate, live);
     let StationRights {
+        tsf: (),
         pairwise: [pairwise],
         groups,
         agreements,
@@ -682,6 +685,7 @@ fn data_run<'id, H, const G: usize, const A: usize>(
         .set_values(ValueCommand::SetHe(StationHe::Off));
     close_gate(harness, &mut rights.gate);
     rights.data = Some(StationRights {
+        tsf: (),
         pairwise: [pairwise],
         groups,
         agreements,
@@ -964,6 +968,18 @@ fn station_down<'id, H, const P: usize, const G: usize, const A: usize>(
     station_rest_down::<H, P, G, A>(harness, places);
 }
 
+/// Start the stopped TSF of `place`: its zero.
+fn start_tsf<'id, P: ControlCommands<'id>>(port: &mut P, place: &mut TsfPlace<'id>) -> Instant {
+    let TsfNow::Stopped(stands) = place.now() else {
+        panic!("the TSF is stopped");
+    };
+    let _runs = stands.start(port);
+    match place.is() {
+        TsfIs::Running(zero) => zero,
+        TsfIs::Stopped => panic!("the TSF was started"),
+    }
+}
+
 /// **One stops while the other runs**: a station and an access point on
 /// one radio. The access point is set up with a client's key, an agreement
 /// with it and its rule; the station with its pairwise key, a group key, an
@@ -991,6 +1007,7 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
     open_gate(harness, &mut rights.gate, &live);
     let (station, access_point) = rights.data.take().expect("the rights are home");
     let InterfaceRights {
+        tsf: (),
         pairwise: [pairwise],
         groups,
         agreements,
@@ -1012,6 +1029,8 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
     let mut ap_key = KeyPlace::new(ap_slots.remove(0), None);
     let mut ap_agreement = AgreementPlace::new(ap_agreements.remove(0), ());
     let mut ap_rule = RulePlace::new(access_point.receive);
+    let mut ap_tsf = TsfPlace::new(access_point.tsf);
+    let ap_empty = harness.interface_state::<AccessPoint>();
     install_key(harness.port(), &mut ap_key, settings.client, 2);
     agree(harness.port(), &mut ap_agreement, settings.client);
     set_rule(
@@ -1020,6 +1039,7 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
         settings.access_point,
         &settings.access_point_rule,
     );
+    let zero = start_tsf(harness.port(), &mut ap_tsf);
     let before = harness.interface_record::<Station>().len();
     station_up::<H, P, G, A>(harness, &mut places, &settings);
     let first: Vec<_> = harness.interface_record::<Station>()[before..].to_vec();
@@ -1057,10 +1077,26 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
         "a second setting up asks the hardware what the first asked"
     );
     station_down::<H, P, G, A>(harness, &mut places);
-    // The access point goes down in its turn.
+    // The access point goes down in its turn. Its TSF begins anew as often as it is started, and
+    // no start's zero lies before the last one's.
+    for _ in 0..2 {
+        let TsfNow::Running(runs) = ap_tsf.now() else {
+            panic!("the TSF runs, whatever became of the station");
+        };
+        let _stopped = runs.stop(harness.port());
+        assert!(start_tsf(harness.port(), &mut ap_tsf) >= zero);
+    }
+    if let TsfNow::Running(runs) = ap_tsf.now() {
+        let _stopped = runs.stop(harness.port());
+    }
     end_rule(harness.port(), &mut ap_rule);
     remove_key(harness.port(), &mut ap_key);
     disagree(harness.port(), &mut ap_agreement);
+    assert_eq!(
+        harness.interface_state::<AccessPoint>(),
+        ap_empty,
+        "the access point taken down holds nothing in the hardware"
+    );
     ap_slots.insert(0, home_slot(ap_key));
     let (ap_agreement, ()) = ap_agreement.into_slot(harness.port(), |()| ());
     ap_agreements.insert(0, ap_agreement);
@@ -1076,6 +1112,7 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
     close_gate(harness, &mut rights.gate);
     rights.data = Some((
         InterfaceRights {
+            tsf: (),
             pairwise: [home_slot(places.pairwise)],
             groups: home(groups, "every group slot of the station's is back"),
             agreements: home(
@@ -1094,6 +1131,7 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
                 "every agreement's slot of the access point's is back",
             ),
             receive: ap_rule.into_off().expect("the access point's rule is off"),
+            tsf: ap_tsf.into_stopped().expect("its TSF is stopped"),
             ..access_point
         },
     ));
@@ -1308,6 +1346,7 @@ pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: us
         let (running, live) = run(harness, &mut rights);
         open_gate(harness, &mut rights.gate, &live);
         let StationRights {
+            tsf: (),
             pairwise: [pairwise],
             groups,
             agreements,
@@ -1359,6 +1398,7 @@ pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: us
         let (agreement, ()) = agreement.into_slot(harness.port(), |()| ());
         agreements.insert(0, agreement);
         rights.data = Some(StationRights {
+            tsf: (),
             pairwise: [home_slot(key)],
             groups: home(groups, "every group slot is back"),
             agreements: home(agreements, "every agreement's slot is back"),
@@ -1840,6 +1880,7 @@ pub fn the_hardware_holds_what_it_is_given<'id, H, const G: usize, const A: usiz
     let one = |last: u8| IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, last])).unwrap();
     let (running, _live) = run(harness, &mut rights);
     let StationRights {
+        tsf: (),
         pairwise: [pairwise],
         groups,
         agreements,
@@ -1889,6 +1930,7 @@ pub fn the_hardware_holds_what_it_is_given<'id, H, const G: usize, const A: usiz
     let (slot, ()) = agreement.into_slot(harness.port(), |()| ());
     agreements.insert(0, slot);
     rights.data = Some(StationRights {
+        tsf: (),
         pairwise: [home_slot(key)],
         groups: home(groups, "every group slot is back"),
         agreements: home(agreements, "every agreement's slot is back"),

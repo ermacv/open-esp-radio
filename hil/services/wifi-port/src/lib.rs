@@ -19,6 +19,8 @@ pub const PAYLOAD: usize = 200;
 pub const ETHERTYPE: [u8; 2] = [0x88, 0xb5];
 /// The Key ID of every group key: one on both sides of a radio that is both.
 pub const GROUP_KEY_ID: u8 = 1;
+/// The name of an access point's network.
+pub const SSID: &[u8] = b"oer-wifi-port";
 /// The most frames one [`Send`] goes with, so that its answer comes within the console's patience.
 pub const MOST_FRAMES: u16 = 200;
 /// The clients that an access point has places for.
@@ -182,7 +184,7 @@ pub enum GroupSent {
     Refused(Refusal),
 }
 
-/// Send `frames` Probe Requests of the station's to everybody.
+/// Send `frames` Probe Requests of the station's to everybody, for the network [`SSID`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Probe {
     /// How many, [`MOST_FRAMES`] at the most.
@@ -323,6 +325,40 @@ pub struct FromPeer {
     pub last: Option<u16>,
 }
 
+/// The beacons of one network, by their Timestamps.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Beacons {
+    /// How many came.
+    pub heard: u16,
+    /// Those whose Timestamp was above the last one's.
+    pub risen: u16,
+    /// The first one's Timestamp, in microseconds, and the last one's.
+    pub stamps: Option<(u64, u64)>,
+}
+
+impl Beacons {
+    /// None came.
+    pub const NONE: Self = Self {
+        heard: 0,
+        risen: 0,
+        stamps: None,
+    };
+
+    /// One came, stamped `micros`.
+    pub fn heard(&mut self, micros: u64) {
+        self.heard = self.heard.saturating_add(1);
+        self.stamps = Some(match self.stamps {
+            None => (micros, micros),
+            Some((first, last)) => {
+                if micros > last {
+                    self.risen = self.risen.saturating_add(1);
+                }
+                (first, micros)
+            }
+        });
+    }
+}
+
 /// What was received since the counts were taken last.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Received {
@@ -330,8 +366,10 @@ pub struct Received {
     pub from: [FromPeer; PEERS],
     /// To the group, of the station's access point.
     pub group: FromPeer,
-    /// The Probe Requests that the access point's interface was given, whosever they are.
-    pub probe_requests: u16,
+    /// The Probe Responses of the network [`SSID`] that the station's interface was given.
+    pub probe_responses: u16,
+    /// The beacons of that network that it was given.
+    pub beacons: Beacons,
     /// The frames that the engine lent, which were read where the hardware wrote them.
     pub lent: u16,
     /// Those that it gave to be copied.

@@ -328,8 +328,9 @@ fn a_handshake_carries_the_network_s_elements_and_both_group_keys_of_its_run() {
         keys.push(*igtk.key().as_bytes());
         bench.ap.finish();
         bench.steps();
-        // The frame that was on its way is the port's.
-        bench.ended(NOT_SENT);
+        // The frame that was on its way is the engine's.
+        assert_eq!(bench.ended(NOT_SENT), "bss stops");
+        bench.stopped();
     }
     keys.sort_unstable();
     keys.dedup();
@@ -887,7 +888,8 @@ fn a_finished_run_leaves_its_operation_to_the_engine() {
         let mut bench = serving(&mut slot);
         let completion = computing(&mut bench);
         bench.ap.finish();
-        assert_eq!(bench.steps(), "stopped");
+        assert_eq!(bench.steps(), "bss stops");
+        assert_eq!(bench.stopped(), "stopped");
         bench.ap.set_profile(&profile(security(), CLIENTS)).unwrap();
         bench.start();
         // One operation of an asker at a time: the next one waits for it.

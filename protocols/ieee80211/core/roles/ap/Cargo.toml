@@ -15,6 +15,7 @@ oer-portable-memory-placement = { path = "../../../../../portable/memory/placeme
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-protocols-ieee802-wire = { path = "../../../../ieee802/wire" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../contracts/lower-mac" }
+oer-protocols-ieee80211-contracts-security = { path = "../../../contracts/security" }
 oer-protocols-ieee80211-core-datapath = { path = "../../datapath" }
 oer-protocols-ieee80211-core-security-rsn = { path = "../../security/rsn" }
 oer-protocols-ieee80211-core-upper-mac = { path = "../../upper-mac" }

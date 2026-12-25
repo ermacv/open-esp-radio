@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The values of a clock domain and the relation of two domains"
+description = "The values of a clock domain"
 
 [dependencies]
 oer-portable-values-counter = { path = "../../values/counter" }

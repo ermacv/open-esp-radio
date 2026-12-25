@@ -319,7 +319,8 @@ fn neither_interface_waits_for_the_others_buffer() {
         around.port.land(&request, super::receive::meta());
         while engine.received(&mut around.turn()) == Rest::Round {}
         let _ = engine.round(&mut around.turn());
-        assert_eq!(around.port.buffers_free().get(), 0, "both are written");
+        // The two that are left are for a beacon and a Probe Response.
+        assert_eq!(around.port.buffers_free().get(), 2, "both are written");
         assert_eq!(held_too_long(&around), 0);
     });
 }

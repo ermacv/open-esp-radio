@@ -68,7 +68,7 @@ fn nobody_is_heard_before_the_engine_has_the_group_key() {
     assert_eq!(bench.steps(), "bss starts");
     assert_eq!(bench.take(&request, Integrity::Unverified), dropped);
     assert_eq!(bench.ap.stranger(client.individual()), dropped);
-    assert_eq!(bench.started(Starts::Started), "started");
+    assert_eq!(bench.started(Ok(())), "started");
     assert_eq!(bench.hear(&request), "0: authentication 0");
 }
 
@@ -91,11 +91,24 @@ fn a_start_tells_the_engine_of_the_network() {
         bench.ap.set_profile(&profile(security, 1)).unwrap();
         bench.ap.start(&mut bench.random).unwrap();
         assert_eq!(bench.steps(), "bss starts");
-        let facts = bench.starting.as_ref().unwrap();
+        let (facts, keys) = bench.starting.as_ref().unwrap();
         // The lowest basic rate of the advertisement.
         assert_eq!(facts.group_rate, PhyRate::Legacy(LegacyRate::Dsss1M));
         assert_eq!(facts.bss.own.rate(), LegacyRate::Dsss1M);
-        match &facts.keys {
+        let policy = match keys {
+            BssKeys::Open => ApSecurityPolicy::Open,
+            BssKeys::Ccmp128 { .. } => ApSecurityPolicy::Wpa2Personal,
+        };
+        assert_eq!(facts.says.security, policy.advertisement());
+        assert_eq!(
+            (facts.says.ssid, facts.says.interval, facts.says.dtim),
+            (
+                Ssid::new(SSID).unwrap(),
+                BeaconInterval::new(TimeUnits::new(100)).unwrap(),
+                DtimPeriod::new(2).unwrap()
+            )
+        );
+        match keys {
             BssKeys::Open => assert!(!protected),
             BssKeys::Ccmp128 { key_id, key, .. } => {
                 assert!(protected);
@@ -112,12 +125,12 @@ fn a_refused_start_is_told_and_another_may_follow() {
     let mut bench = Bench::idle(&mut slot);
     bench.ap.set_profile(&profile(wpa2(), 1)).unwrap();
     for (starts, told) in [
-        (Starts::Stopped, "not started NoData"),
-        (Starts::NoRate, "not started NoRate"),
+        (NotStarted::Stopped, "not started Stopped"),
+        (NotStarted::NoRate, "not started NoRate"),
     ] {
         bench.ap.start(&mut bench.random).unwrap();
         assert_eq!(bench.steps(), "bss starts");
-        assert_eq!(bench.started(starts), told);
+        assert_eq!(bench.started(Err(starts)), told);
     }
     bench.start();
 }
@@ -472,7 +485,7 @@ fn run(bench: &mut Bench<'_>) -> Vec<String> {
     let mut steps = Vec::new();
     bench.ap.start(&mut bench.random).unwrap();
     steps.push(bench.steps());
-    steps.push(bench.started(Starts::Started));
+    steps.push(bench.started(Ok(())));
     bench.admit(&mut client, 0);
     steps.push(bench.steps());
     bench.ap.stop().unwrap();
@@ -524,13 +537,13 @@ fn a_stop_during_the_start_waits_for_it() {
     bench.ap.stop().unwrap();
     assert_eq!(bench.steps(), "stopped");
     // A start that came to nothing leaves nothing either.
-    for (starts, then) in [(Starts::Started, "bss stops"), (Starts::NoRate, "stopped")] {
+    for (starts, then) in [(Ok(()), "bss stops"), (Err(NotStarted::NoRate), "stopped")] {
         bench.ap.start(&mut bench.random).unwrap();
         assert_eq!(bench.steps(), "bss starts");
         bench.ap.stop().unwrap();
         assert_eq!(bench.steps(), "");
         assert_eq!(bench.started(starts), then);
-        if starts == Starts::Started {
+        if starts.is_ok() {
             assert_eq!(bench.stopped(), "stopped");
         }
     }
@@ -543,13 +556,16 @@ fn an_idle_access_point_gives_its_permits_back() {
     let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
     bench.admit(&mut Client::new(1), 0);
     assert!(bench.ap.give().is_none(), "it serves");
-    // A frame that is the engine's outlives a run that ended with the port.
+    // The stop of a run that ended with the port waits for a frame that is the engine's, and the
+    // place of the BSS's facts comes with the stop's end.
     let request = Client::new(2).authentication();
     assert_eq!(bench.hear(&request), "1: authentication 0");
     bench.ap.finish();
-    assert_eq!(bench.steps(), "stopped");
+    assert_eq!(bench.steps(), "");
     assert!(bench.ap.give().is_none(), "a frame is on its way");
-    bench.end_of(1, NotAcknowledged);
+    assert_eq!(bench.end_of(1, NotAcknowledged), "bss stops");
+    assert!(bench.ap.give().is_none(), "the BSS stops");
+    assert_eq!(bench.stopped(), "stopped");
     let permits = bench.ap.give().expect("everything is home");
     assert_eq!(permits.clients.len(), CLIENTS);
     assert!(bench.ap.give().is_none());
@@ -559,8 +575,9 @@ fn an_idle_access_point_gives_its_permits_back() {
     );
 }
 
-/// A run that ended with the port left a client's link with the engine, unread. The next start waits
-/// for its end: read behind the start, the link would be made in the new network, of nobody's.
+/// A run that ended with the port left a client's link with the engine, unread. Its stop, and so the
+/// next start, waits for its end: read behind the start, the link would be made in the new network,
+/// of nobody's.
 #[test]
 fn a_start_waits_for_the_words_of_the_last_run() {
     let mut slot = MaybeUninit::uninit();
@@ -571,10 +588,15 @@ fn a_start_waits_for_the_words_of_the_last_run() {
     bench.holds_words();
     assert_eq!(bench.hear(&client.association()), "0: link made Ccmp");
     bench.ap.finish();
-    assert_eq!(bench.steps(), "stopped");
-    bench.ap.start(&mut bench.random).unwrap();
     assert_eq!(bench.steps(), "");
-    assert_eq!(bench.words_end(), "bss starts");
+    assert_eq!(
+        bench.ap.start(&mut bench.random),
+        Err(ApStartRefused::Serving)
+    );
+    assert_eq!(bench.words_end(), "bss stops");
+    assert_eq!(bench.stopped(), "stopped");
+    bench.ap.start(&mut bench.random).unwrap();
+    assert_eq!(bench.steps(), "bss starts");
 }
 
 /// No order holds between two lanes: the engine may read a frame before the word that was given
@@ -615,33 +637,33 @@ fn nothing_of_a_client_goes_before_its_links_making_ended() {
 #[test]
 fn a_message3_whose_block_was_taken_asks_for_the_number_again() {
     let mut slot = MaybeUninit::uninit();
-    let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
-    let mut client = Client::new(1);
-    bench.hear(&client.authentication());
-    bench.ended(Delivered);
+    let mut bench = Bench::serving(&mut slot, wpa3(), CLIENTS);
+    let mut client = Client::wpa3(1);
+    client.prove(&mut bench);
     bench.hear(&client.association());
     bench.ended(Delivered);
     client.learn(&bench.frame);
     bench.ended(Delivered);
     // One block is left, for which the engine is asked.
-    let mut others = [2, 3].map(Client::new);
+    let mut others = [2, 3].map(Client::wpa3);
     for (index, other) in others.iter_mut().enumerate() {
+        other.prove(&mut bench);
+        let did = bench.hear(&other.association());
         assert!(
-            bench
-                .hear(&other.authentication())
-                .starts_with(&format!("{}: ", index + 1))
+            did.ends_with(&format!("{}: association 0", index + 1)),
+            "{did}"
         );
     }
     let request = Client::new(9).association();
     assert_eq!(bench.hear(&request), "reply: deauthentication 9");
     bench.holds_words();
     assert_eq!(bench.hear(&client.message2()), "0: asks");
-    // A beacon takes it.
-    bench.ap.tsf_started(at(bench.now));
-    assert_eq!(bench.steps(), "beacon");
+    // An exchange takes it.
+    let (_, frame) = Client::wpa3(3).commit();
+    assert_eq!(bench.hear(&frame), "sae: commit 126");
     assert_eq!(bench.words_end(), "");
     bench.group_number = 3;
-    bench.frame_ends(TxTag::Beacon, Delivered);
+    bench.sae_ended();
     assert_eq!(bench.steps(), "0: asks");
     assert_eq!(bench.words_end(), "0: m3 #2 behind its key");
     let frame = message(&bench.frame);
@@ -657,7 +679,6 @@ fn a_frame_that_does_not_fit_its_block_ends_as_one_that_did_not_go() {
     let mut bench = Bench::with(&mut slot, permits(AP_FRAME_CAPACITY - 1));
     bench.ap.set_profile(&profile(wpa2(), CLIENTS)).unwrap();
     bench.start();
-    bench.ap.tsf_started(at(0));
     let mut client = Client::new(1);
     assert_eq!(bench.hear(&client.authentication()), "");
     assert_eq!(bench.hear(&client.association()), "0: link made Ccmp");
@@ -691,20 +712,21 @@ fn a_finished_run_owes_the_port_nothing_and_keeps_no_secret() {
         Life::Given(
             _,
             Security::Wpa2 {
-                run: Run::Ended,
+                run: Run::Stopping(..),
                 ..
             }
         )
     ));
-    assert_eq!(bench.steps(), "stopped");
+    bench.ap.finish();
+    // The frame is the engine's until its end, which tells no client anything.
+    assert_eq!(bench.steps(), "");
+    assert_eq!(bench.ended(Delivered), "bss stops");
+    bench.ap.finish();
+    assert_eq!(bench.stopped(), "stopped");
     bench.ap.finish();
     assert_eq!(bench.steps(), "");
-    // The frame is the port's until its end, across the next start: its
-    // place takes nobody, and the end tells no client anything.
     bench.start();
-    assert_eq!(bench.hear(&client.authentication()), "1: authentication 0");
-    assert_eq!(bench.ended(Delivered), "");
-    assert!(bench.ap.places[0].vacant(bench.ap.ready(place(0))));
+    assert_eq!(bench.hear(&client.authentication()), "0: authentication 0");
 }
 
 #[test]
@@ -734,31 +756,14 @@ fn an_open_network_authorizes_by_the_response_and_writes_no_key() {
 }
 
 #[test]
-fn one_reply_and_one_probe_response_are_out_at_a_time() {
+fn one_reply_is_out_at_a_time() {
     let mut slot = MaybeUninit::uninit();
     let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
     let busy = ApReceived::Dropped(ApDrop::ReplyBusy);
     let mut client = Client::new(1);
-    let probe = |client: &mut Client, ssid: &[u8]| {
-        let mut body = vec![0, u8::try_from(ssid.len()).unwrap()];
-        body.extend_from_slice(ssid);
-        client.management(4, &body)
-    };
     let request = client.association();
     assert_eq!(bench.hear(&request), "reply: deauthentication 9");
     assert_eq!(bench.take(&request, Integrity::Unverified), busy);
-    // A probe has a place of its own, named or by the wildcard.
-    for ssid in [SSID, b""] {
-        let request = probe(&mut client, ssid);
-        assert_eq!(bench.hear(&request), "probe response");
-        assert_eq!(bench.take(&request, Integrity::Unverified), busy);
-        bench.frame_ends(TxTag::ProbeResponse, NotAcknowledged);
-    }
-    let other = probe(&mut client, b"other");
-    assert_eq!(
-        bench.take(&other, Integrity::Unverified),
-        ApReceived::Dropped(ApDrop::NotServed)
-    );
     bench.reply_ended();
     assert_eq!(bench.hear(&request), "reply: deauthentication 9");
 }
@@ -800,8 +805,8 @@ fn an_association_response_names_the_place_and_the_members_protection() {
     assert_eq!(erp(&bench.frame), Some(0b111));
     // The engine knows it, for its own frames.
     let told = bench.protection.unwrap();
-    assert_eq!(told.ht, HtProtectionMode::NonHtMixed);
-    assert!(told.erp.information().use_protection() && !told.basic_rates.is_empty());
+    assert_eq!(told.ht.mode, HtProtectionMode::NonHtMixed);
+    assert!(told.erp.information().use_protection());
     // A member that leaves requires nothing any more.
     let leave = old.management(12, &[3, 0]);
     bench.hear(&leave);
