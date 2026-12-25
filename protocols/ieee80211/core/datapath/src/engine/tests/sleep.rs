@@ -2,7 +2,7 @@
 //! PS-Poll, and all of it as it listens again (IEEE Std 802.11-2020, 11.2.3.6). What the ring
 //! hears is the test's one way to say how the client is.
 
-use super::receive::{meta, uplink};
+use super::receive::{meta, ps_poll, uplink};
 use super::*;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
@@ -54,9 +54,22 @@ fn sleeps<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, client: [u8;
     let _ = says(engine, around, client, StaPowerManagement::PowerSave);
 }
 
-/// Client A polls, and its controller has no frame for it.
+/// Client A polls by its identifier.
 pub(super) fn polls<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
-    let _ = linked!(engine, 0).polled(&mut around.turn());
+    let poll = ps_poll(1, ACCESS_POINT_ADDRESS, CLIENT_A);
+    around.port.land(&poll, meta());
+    let mut rest = engine.received(&mut around.turn());
+    while rest == Rest::Round {
+        rest = engine.round(&mut around.turn());
+    }
+}
+
+/// How `client` is.
+pub(super) fn power(engine: &Two<'_, '_>, client: u8) -> StaPowerManagement {
+    match engine.parts.0.sleep(Client::new(client).unwrap()) {
+        Sleep::Awake => StaPowerManagement::Active,
+        Sleep::Asleep { .. } => StaPowerManagement::PowerSave,
+    }
 }
 
 fn offer<'id>(
@@ -127,9 +140,8 @@ fn a_client_that_falls_asleep_between_two_sections_is_sent_nothing() {
         offer(engine, &mut around, (CLIENT_B, UP0), 11..13);
         assert_eq!(went(&around), [1, 4]);
         sleeps(engine, &mut around, CLIENT_A);
-        assert_eq!(linked!(engine, 0).power(), StaPowerManagement::PowerSave);
-        assert_eq!(linked!(engine, 1).power(), StaPowerManagement::Active);
-        assert!(around.told.clients.is_empty(), "nobody has to act on it");
+        assert_eq!(power(engine, 0), StaPowerManagement::PowerSave);
+        assert_eq!(power(engine, 1), StaPowerManagement::Active);
         // The next section is a chain's end, a miss; then what the network offers; then a round.
         ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
         ends(engine, &mut around, VOICE, Air::Ack);
@@ -139,13 +151,12 @@ fn a_client_that_falls_asleep_between_two_sections_is_sent_nothing() {
             ends(engine, &mut around, BEST_EFFORT, Air::Ack);
         }
         assert_eq!(went(&around), [1, 4, 11, 12]);
-        let buffered = linked!(engine, 0).buffered(&around.port);
+        let buffered = engine.buffered(&around.port, Peer::new(0).unwrap());
         assert_eq!(buffered, BufferedTraffic::Buffered);
     });
 }
 
-/// Awake again it is sent all that waited, without a word of its controller, which hears of
-/// it alone. What missed as the client fell asleep goes first.
+/// Awake again it is sent all that waited, without a word of its controller. What missed as the client fell asleep goes first.
 #[test]
 fn a_client_that_wakes_is_sent_all_that_waited() {
     on_clients(|engine, mut around| {
@@ -154,7 +165,6 @@ fn a_client_that_wakes_is_sent_all_that_waited() {
         ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
         assert_eq!(went(&around), [1]);
         let rest = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
-        assert_eq!(around.told.clients, [Heard::Woke(0)]);
         assert_eq!(rest, Rest::Round, "the round that sends it is owed");
         let _ = engine.round(&mut around.turn());
         for _ in 0..3 {
@@ -467,7 +477,7 @@ fn a_delivery_from_before_the_sleep_answers_the_poll() {
         ends(engine, &mut around, VOICE, Air::Ack);
         let _ = engine.round(&mut around.turn());
         assert_eq!(went(&around), [1, 11], "nobody listens for it");
-        let buffered = linked!(engine, 0).buffered(&around.port);
+        let buffered = engine.buffered(&around.port, Peer::new(0).unwrap());
         assert_eq!(buffered, BufferedTraffic::Buffered);
         polls(engine, &mut around);
         assert_eq!(went(&around), [1, 11, 2]);

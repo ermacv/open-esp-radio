@@ -27,6 +27,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
+use oer_protocols_ieee80211_wire::beacon::BeaconTim;
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::data::PeerQos;
@@ -44,7 +45,7 @@ use super::{
 };
 use crate::events::DataEvent;
 use crate::names::PeerOf;
-use crate::own::{Fate, GIVEN_FRAMES, Lane, PeerAt};
+use crate::own::{Fate, GIVEN_FRAMES, GivenLines, Lane, PeerAt};
 use crate::plane::{DataLink, NewLink};
 
 /// What a frame of a controller's is. Its access category, its answer and where its numbers come
@@ -55,8 +56,9 @@ pub enum FrameClass {
     Probe,
     /// A management frame to one station.
     Management,
-    /// A beacon, which nobody acknowledges.
-    Beacon,
+    /// An access point's beacon, which nobody acknowledges, written but for its TIM: the engine puts
+    /// it in as it lays the beacon, and lets the group's frames go behind one that announced them.
+    Beacon(BeaconTim),
     /// EAPOL of this user priority, in Data for a peer with QoS or without.
     Eapol(WmmUserPriority, PeerQos),
 }
@@ -79,7 +81,7 @@ impl FrameClass {
             (Self::Eapol(priority, PeerQos::NonQos), Some((_, PeerQos::Qos)) | None) => {
                 Lane::Own(priority.access_category())
             }
-            (Self::Probe | Self::Management | Self::Beacon, _) => {
+            (Self::Probe | Self::Management | Self::Beacon(_), _) => {
                 Lane::Own(WmmAccessCategory::Voice)
             }
         })
@@ -87,7 +89,7 @@ impl FrameClass {
 
     pub(super) const fn response(self) -> TxResponse {
         match self {
-            Self::Probe | Self::Beacon => TxResponse::None,
+            Self::Probe | Self::Beacon(_) => TxResponse::None,
             Self::Management | Self::Eapol(..) => TxResponse::Ack,
         }
     }
@@ -96,7 +98,7 @@ impl FrameClass {
     pub(super) const fn header(self) -> usize {
         match self {
             Self::Eapol(_, PeerQos::Qos) => QOS_HEADER_LEN,
-            Self::Eapol(_, PeerQos::NonQos) | Self::Probe | Self::Management | Self::Beacon => {
+            Self::Eapol(_, PeerQos::NonQos) | Self::Probe | Self::Management | Self::Beacon(_) => {
                 HEADER_LEN
             }
         }
@@ -186,9 +188,6 @@ pub enum Then {
     Unlink,
     /// Another farewell. The link's data rests from the taking of this one on.
     Farewell,
-    /// Of a DTIM beacon that announced the group's frames: once it went they go, before any frame
-    /// of a client.
-    Group,
 }
 
 impl Then {
@@ -307,6 +306,8 @@ pub enum Unsent {
     NoKey,
     /// Its time was over before the air took it, or the channel does not carry its rate.
     Over,
+    /// It says that it is a beacon, and its TIM has no place in it.
+    NoBeacon,
 }
 
 /// What a frame came to.
@@ -1217,7 +1218,7 @@ where
     // A frame has three steps at most: laid, ended, followed.
     loop {
         let station = part(&mut engine.parts);
-        let sent = LINE.entry(&station.given).ended();
+        let sent = station.given.at(LINE).ended();
         let sent = sent.map(|(_, _, fate)| fate);
         let writes = station.writes(PeerOf::ACCESS_POINT);
         let unlinked = station.unlinked(PeerOf::ACCESS_POINT);
@@ -1442,7 +1443,7 @@ where
                 return None;
             };
             let rooms = core::mem::replace(&mut lane.rooms, EmptyRooms::NONE);
-            LINE.slot(&mut part(&mut engine.parts).given).read();
+            part(&mut engine.parts).given.at_mut(LINE).read();
             Some(StationEnd::Frame(ticket, end, block, rooms))
         }
         yet => {

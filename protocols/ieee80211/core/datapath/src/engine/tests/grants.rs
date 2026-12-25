@@ -198,7 +198,6 @@ fn a_frame_written_for_a_held_link_waits_for_its_release() {
         let _ = engine.offered(&mut around.turn());
         linked(&mut *engine, |peer| {
             let _ = peer.hold(&mut around.turn());
-            assert_eq!(peer.buffered(&around.port), BufferedTraffic::Buffered);
         });
         around.net.offer(2, UP0, DESTINATION);
         let _ = answered(engine, &mut around);

@@ -23,9 +23,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RetryStage, RxMeta, RxMetadata, Signal, Station, StationReceive, Stopped, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, ClientEvent, CopyPermit, DataPlace, EmptyKeyRoom, EngineOfStation, EthernetSpan,
-    FragmentContext, FrameOf, InterfacePolicy, LendPermit, NewLink, Part, Peer, PeerPlace, Rates,
-    ReceivePolicy, ReceiveRule, Rest, Room, RoomOf, StationLink, Told, Turn,
+    Carrying, CopyPermit, DataPlace, EmptyKeyRoom, EngineOfStation, EthernetSpan, FragmentContext,
+    FrameOf, InterfacePolicy, LendPermit, NewLink, Part, Peer, PeerPlace, Rates, ReceivePolicy,
+    ReceiveRule, Rest, Room, RoomOf, StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::{DataEvent, DataLoss};
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
@@ -245,7 +245,7 @@ impl<'id> Told<'id> for Controller {
         _frame: &Received<'_, M>,
     ) {
     }
-    fn client<const PEERS: usize>(&mut self, _event: ClientEvent<PEERS>) {}
+    fn stranger(&mut self, _: IndividualAddress) {}
     fn tid_named<const PEERS: usize>(
         &mut self,
         _peer: Peer<PEERS>,

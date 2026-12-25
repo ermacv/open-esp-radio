@@ -6,8 +6,11 @@
 //!
 //! - **of the BSS** ([`BssTickets`]): its start, its stop, its protection, and [`GIVEN_FRAMES`] of
 //!   frames, whomever they are for. A frame holds a block of the port, so the controller has as
-//!   many of them as it has blocks;
-//! - **of a client** ([`ClientCommand`]): its link, its release and its end, one at a time;
+//!   many of them as it has blocks. A beacon's TIM the engine writes as it lays the beacon, for it
+//!   alone knows for whom a frame waits, and the group's frames go behind the beacon that announced
+//!   them;
+//! - **of a client** ([`ClientCommand`]): its link, its release and its end, and what the engine
+//!   knows of it and of the group's packet numbers, one at a time;
 //! - **of a client's SA Query** ([`QueryCommand`]): the Request that waits for a client that sleeps
 //!   ends when its fate is known, some minutes later at most, and holds back no command of the
 //!   client's.
@@ -20,30 +23,33 @@ use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, AccessPointReceive, BackoffSource, InterfaceProtection, InterfaceRole, PhyRate,
+    AccessPoint, AccessPointReceive, BackoffSource, FrameRoom, InterfaceProtection, InterfaceRole,
+    PhyRate,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
-use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
+use oer_protocols_ieee80211_wire::beacon::ApWaiting;
+use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
 use oer_protocols_ieee80211_wire::security::{LinkProtection, Spp};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
 use super::group::{GroupKeyIs, GroupPeer, GroupTxKeyPlace, NewGroupLink};
 use super::keys::{EmptyKeyRoom, erased};
 use super::part::{AccessPointParts, Data, Has, HasClientLane, OnAir, Part, SaysHow, on_air};
 use super::station::{
-    Behind, Done, EmptyRooms, Following, FrameEnd, FrameKeys, FramePlace, GivenFrame, Keys, Place,
-    StopPlace, Then, TicketOf, Unsent, erased_word,
+    Behind, Done, EmptyRooms, Following, FrameClass, FrameEnd, FrameKeys, FramePlace, GivenFrame,
+    Keys, Place, StopPlace, Then, TicketOf, Unsent, erased_word,
 };
 use super::{
-    Carrying, DataPlace, Engine, EngineOfBoth, EnginePort, GroupPlaceNow, KeyPlace, Network, Parts,
-    PeerPlace, Query, Rates, ReceiveRule, Rest, Told, Turn, withdraw_own,
+    Carrying, DataPlace, Engine, EngineOfBoth, EnginePort, GroupPlaceNow, KeyPlace, LastHeard,
+    Network, Parts, PeerPlace, Query, Rates, ReceiveRule, Rest, Told, Turn, withdraw_own,
 };
 use crate::events::DataEvent;
 use crate::names::{Client, PeerOf, group};
-use crate::own::GIVEN_FRAMES;
+use crate::own::{GIVEN_FRAMES, GivenLines};
 use crate::plane::{BssData, NewLink, PeerLink};
 
 /// How a BSS protects its links.
@@ -142,6 +148,13 @@ pub const BSS_COMMANDS: usize = GIVEN_FRAMES + 3;
 pub struct FrameTicket<T> {
     at: Index<GIVEN_FRAMES>,
     ticket: T,
+}
+
+impl<T> FrameTicket<T> {
+    /// The frame's place among the controller's.
+    pub const fn at(&self) -> Index<GIVEN_FRAMES> {
+        self.at
+    }
 }
 
 /// The tickets of the BSS's lane.
@@ -288,6 +301,18 @@ pub enum ClientWord {
     Release,
     /// The link ends, and its key with it.
     Unlink,
+    /// What the engine knows and the controller decides by.
+    Reads,
+}
+
+/// What a controller reads of a client and of the group, as the engine takes the command.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ClientReading {
+    pub heard: LastHeard,
+    /// The last packet number that the group's key gave a frame, for a client that joins: the
+    /// receive sequence counter of its Message 3 (IEEE Std 802.11-2024, 12.7.2). Each frame draws
+    /// its number as it goes, so one that lies here yet is above it, and the client takes it.
+    pub group: CcmpPacketNumber,
 }
 
 /// A command of one client, with the client's ticket.
@@ -304,6 +329,8 @@ pub enum ClientEndWord {
     Released(Done),
     /// The link ended, and its key is not installed.
     Unlinked,
+    /// This, of a client that is linked.
+    Reads(Option<ClientReading>),
 }
 
 /// The end of a [`ClientCommand`], with its ticket.
@@ -345,6 +372,7 @@ enum ClientPlace<T> {
     Released(T, Done),
     /// Its link ends.
     Unlinks(T),
+    Reads(T, Option<ClientReading>),
 }
 
 /// The place of a frame, whom it is for, and the places of its keys that are empty again.
@@ -352,6 +380,8 @@ struct FrameCell<T, B, const CLIENTS: usize> {
     to: FrameTo<CLIENTS>,
     place: FramePlace<T, B>,
     rooms: EmptyRooms,
+    /// Whether it is a beacon that the group's frames go behind.
+    opens: BufferedTraffic,
 }
 
 /// The commands of an access point that were taken and have not ended, a place a ticket. What a
@@ -378,6 +408,7 @@ impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<T, B, K,
                         to: FrameTo::Nobodys,
                         place: FramePlace::Free,
                         rooms: EmptyRooms::NONE,
+                        opens: BufferedTraffic::Clear,
                     }
                 }; GIVEN_FRAMES],
                 start: Place::Free,
@@ -561,6 +592,7 @@ step! {
                     to,
                     place: FramePlace::Behind(ticket, frame),
                     rooms: EmptyRooms::NONE,
+                    opens: BufferedTraffic::Clear,
                 };
                 rest = rest.and(steps!(installs(engine, turn, at, to, keys)));
                 rest.and(steps!(follow(engine, turn)))
@@ -673,6 +705,12 @@ step! {
                 (ClientPlace::Released(ticket, Done::Stopped), false)
             }
             (ClientWord::Unlink, _) => (ClientPlace::Unlinks(ticket), true),
+            (ClientWord::Reads, _) => {
+                let group = <S as Has<GroupPeer<'id, P, GROUPS>>>::part(&engine.parts).last_number();
+                let heard = clients!(engine).last_heard(client);
+                let reads = heard.map(|heard| ClientReading { heard, group });
+                (ClientPlace::Reads(ticket, reads), false)
+            }
         };
         *client.index().slot(&mut engine.parts.lane().clients) = place;
         if unlinks {
@@ -775,13 +813,41 @@ step! {
         rest.and(engine.intake(turn))
     }
 
+    /// Say in `frame`, when it is a beacon, for whom frames wait: whether the group's go behind it.
+    ///
+    /// # Errors
+    ///
+    /// It is no beacon that has a place for its TIM.
+    fn tells(
+        engine,
+        turn,
+        frame: &mut GivenFrame<P::Block>
+    ) -> Result<BufferedTraffic, Unsent> {
+        let FrameClass::Beacon(tim) = frame.order.class else {
+            return Ok(BufferedTraffic::Clear);
+        };
+        let mut waiting = ApWaiting::NONE;
+        for client in Client::<CLIENTS>::every() {
+            if clients!(engine).sleeps(client)
+                && engine.buffered(turn.port, client.peer()) == BufferedTraffic::Buffered
+            {
+                waiting.mark(client.index().widen());
+            }
+        }
+        let group = <S as Has<GroupPeer<'id, P, GROUPS>>>::part(&engine.parts).window();
+        let group = engine.group_traffic(turn.port, group);
+        let length = tim.put(frame.block.octets(), frame.length, group, &waiting);
+        frame.length = length.ok_or(Unsent::NoBeacon)?;
+        Ok(tim.count().opens(group))
+    }
+
     /// Do what is next for the frame at `at`.
     fn follow_frame(engine, turn, at: Index<GIVEN_FRAMES>) -> Rest {
         let mut rest = Rest::Event;
         // A frame has three steps at most: laid, ended, followed.
         loop {
             let access_point = clients!(engine);
-            let sent = at.entry(&access_point.given).ended();
+            let sent = access_point.given.at(at).ended();
             let sent = sent.map(|(_, _, fate)| fate);
             let to = at.entry(&engine.parts.lane().frames).to;
             let access_point = clients!(engine);
@@ -789,9 +855,16 @@ step! {
             let unlinked = to.client().is_none_or(|client| access_point.unlinked(client));
             let cell = at.slot(&mut engine.parts.lane().frames);
             match core::mem::replace(&mut cell.place, FramePlace::Free) {
-                FramePlace::Behind(ticket, frame) if !writes => {
+                FramePlace::Behind(ticket, mut frame) if !writes => {
                     let whose = (at, to.client());
-                    let laid = clients!(engine).lay_given(turn.port, frame, whose, turn.now);
+                    let opens = steps!(tells(engine, turn, &mut frame));
+                    let laid = match opens {
+                        Ok(opens) => {
+                            at.slot(&mut engine.parts.lane().frames).opens = opens;
+                            clients!(engine).lay_given(turn.port, frame, whose, turn.now)
+                        }
+                        Err(why) => Err((why, frame.block, frame.then)),
+                    };
                     let cell = at.slot(&mut engine.parts.lane().frames);
                     match laid {
                         Ok(then) => cell.place = FramePlace::Lies(ticket, then),
@@ -828,7 +901,7 @@ step! {
                                 rest = rest.and(peer.release(turn));
                             }
                         }
-                        (Then::Group, _) => {
+                        (Then::Nothing, _) if cell.opens == BufferedTraffic::Buffered => {
                             cell.place = FramePlace::Ended(ticket, end);
                             if !matches!(end, FrameEnd::NotSent(_))
                                 && let DataPlace::Flowing(mut data) = data!(engine)
@@ -911,6 +984,7 @@ ends! {
                     (ticket, ClientEndWord::Linked(done, room))
                 }
                 ClientPlace::Released(ticket, done) => (ticket, ClientEndWord::Released(done)),
+                ClientPlace::Reads(ticket, reads) => (ticket, ClientEndWord::Reads(reads)),
                 ClientPlace::Unlinks(ticket) if *client.index().entry(&unlinked) => {
                     (ticket, ClientEndWord::Unlinked)
                 }
@@ -982,7 +1056,7 @@ ends! {
                 }
             };
             let rooms = core::mem::replace(&mut cell.rooms, EmptyRooms::NONE);
-            at.slot(&mut clients!(engine).given).read();
+            clients!(engine).given.at_mut(at).read();
             return Some(BssEnd::Frame(FrameTicket { at, ticket }, end, block, rooms));
         }
         // The last of the ends: nothing else is under way.

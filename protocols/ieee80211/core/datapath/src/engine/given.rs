@@ -3,9 +3,7 @@
 
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
-use oer_protocols_ieee80211_contracts_lower_mac::{
-    InterfaceRole, LayingBlock, PhyRate, ReceivePort, Seal,
-};
+use oer_protocols_ieee80211_contracts_lower_mac::{LayingBlock, PhyRate, ReceivePort, Seal};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpKeyId};
@@ -20,7 +18,7 @@ use super::station::{Agreed, FrameOrder, GivenFrame, SEQUENCE_CONTROL, Then, Uns
 use super::{EnginePort, Hold};
 use crate::names::PeerOf;
 use crate::numbers::Drawn;
-use crate::own::{Fate, GIVEN_FRAMES, Lane, Manner, OwnKind};
+use crate::own::{Commanding, Fate, GIVEN_FRAMES, GivenLines, Lane, Manner, OwnKind};
 use crate::plane::{FCS_LEN, TxWindow};
 use crate::record::{Frame, LinkSerial, PacketNumberOf, What};
 
@@ -28,7 +26,7 @@ impl<
     'r,
     'id: 'r,
     P,
-    I: InterfaceRole,
+    I: Commanding,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -146,7 +144,7 @@ where
             until: Some(until),
         };
         self.names.laid(id);
-        at.slot(&mut self.given).laid(id, lane, link, manner);
+        self.given.at_mut(at).laid(id, lane, link, manner);
         Ok(then)
     }
 

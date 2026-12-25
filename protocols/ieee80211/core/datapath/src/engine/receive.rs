@@ -83,8 +83,8 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use super::part::{LastPlace, Parts};
-use super::senders::{Checks, KeyName, RxPeer, Sender, Senders};
-use super::{Agreements, Carrying, ClientEvent, EnginePort, FrameOf, Peer, Rest, Told};
+use super::senders::{Checks, Hears, KeyName, RxPeer, Sender, Senders};
+use super::{Agreements, Carrying, EnginePort, FrameOf, Peer, Rest, Told};
 use crate::names::PeerOf;
 use crate::plane::AsksAgain;
 use oer_protocols_ieee802_wire::IndividualAddress;
@@ -728,11 +728,10 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         } = links;
         let now = section.now;
         let view = section.round.unit(&handle);
-        if let Some(event) = senders.heard::<_, PEERS>(&view, now) {
-            if let ClientEvent::Woke(_) = event {
-                section.after = After::Intake;
-            }
-            section.told.client(event);
+        match senders.heard(&view, now) {
+            Some(Hears::Goes) => section.after = After::Intake,
+            Some(Hears::Stranger(address)) => section.told.stranger(address),
+            None => {}
         }
         let stay = match &handle {
             UnitHandle::Lendable(_) => Stay::Allowed,

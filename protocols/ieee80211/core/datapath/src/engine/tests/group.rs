@@ -25,7 +25,6 @@ macro_rules! group {
         $act
     }};
 }
-pub(super) use group;
 
 /// Link the group of `engine`, its frames at 6 Mb/s.
 pub(super) fn link<'id>(
@@ -152,7 +151,7 @@ pub(super) fn beacon_of_a_shallow_store<'id>(engine: &mut Two<'_, 'id>, around: 
 }
 
 pub(super) fn traffic<'id>(engine: &mut Two<'_, 'id>, around: &Beside<'id>) -> GroupTraffic {
-    group!(engine, Linked, |group| group.traffic(&around.port))
+    engine.group_traffic(&around.port, engine.parts.1.window())
 }
 
 /// Each MSDU that went and whether it said that more follows.
@@ -523,11 +522,11 @@ fn a_client_that_joins_takes_the_frame_that_was_laid() {
         sleeps(engine, &mut around, CLIENT_A);
         offer(engine, &mut around, (ALL, UP0), 22..23);
         assert_eq!(laid(&around), [22]);
-        let told = group!(engine, Linked, |group| group.last_number());
+        let told = engine.parts.1.last_number();
         assert_eq!(told.value(), 1);
         beacon(engine, &mut around);
         assert_eq!(numbers(&around), [(1, 1), (2, 1)]);
-        let told = group!(engine, Linked, |group| group.last_number());
+        let told = engine.parts.1.last_number();
         assert_eq!(told.value(), 2);
     });
 }

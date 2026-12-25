@@ -2,7 +2,7 @@
 //! under time, a full table and a restart.
 
 use super::*;
-use ApFrameEnd::{Acknowledged, NotSent, Unacknowledged};
+use FrameEnd::{Delivered, NotAcknowledged};
 use oer_protocols_ieee80211_core_security_rsn::{
     authenticator::RsnApHandshake, frames::parse_gtk_key_data,
 };
@@ -56,7 +56,7 @@ fn a_network_is_given_before_it_starts_and_not_changed_while_it_serves() {
 }
 
 #[test]
-fn nobody_is_heard_before_the_group_key_is_written() {
+fn nobody_is_heard_before_the_engine_has_the_group_key() {
     let mut slot = MaybeUninit::uninit();
     let mut bench = Bench::idle(&mut slot);
     let mut client = Client::new(1);
@@ -65,45 +65,61 @@ fn nobody_is_heard_before_the_group_key_is_written() {
     assert_eq!(bench.take(&request, Integrity::Unverified), dropped);
     bench.ap.set_profile(&profile(wpa2(), 1)).unwrap();
     bench.ap.start(&mut bench.random).unwrap();
-    assert_eq!(bench.steps(), "install group key");
+    assert_eq!(bench.steps(), "bss starts");
     assert_eq!(bench.take(&request, Integrity::Unverified), dropped);
     assert_eq!(bench.ap.stranger(client.individual()), dropped);
-    bench.ap.group_key_ended();
-    assert_eq!(bench.steps(), "started");
+    assert_eq!(bench.started(Starts::Started), "started");
     assert_eq!(bench.hear(&request), "0: authentication 0");
 }
 
-/// Whatever the data engine tells of a client has its input here, as the
-/// engine says it: nothing is told to nobody.
+/// A stranger that the data engine tells of is told that it is none.
 #[test]
-fn what_the_engine_hears_of_a_client_the_machine_takes() {
-    use oer_protocols_ieee80211_core_datapath::engine::{ClientEvent, Peer};
-    fn tell(bench: &mut Bench<'_>, event: ClientEvent<CLIENTS>) -> Option<ApPolled> {
-        let of = |peer: Peer<CLIENTS>| place(usize::from(peer.to_u8()));
-        match event {
-            ClientEvent::Woke(peer) => bench.ap.woke(of(peer)),
-            ClientEvent::Polled(peer, association) => {
-                return Some(bench.ap.polled(of(peer), association));
-            }
-            ClientEvent::Stranger(address) => {
-                assert_eq!(bench.ap.stranger(address), ApReceived::Taken);
-            }
-        }
-        None
-    }
+fn a_stranger_is_told_that_it_is_no_client() {
     let mut slot = MaybeUninit::uninit();
     let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
-    let mut client = Client::new(1);
-    bench.admit(&mut client, 0);
-    let peer = Peer::new(0).unwrap();
-    let id = AssociationId::of_place(Index::constant::<0>());
-    let polled = tell(&mut bench, ClientEvent::Polled(peer, id));
-    assert_eq!(polled, Some(ApPolled::Holder));
-    assert_eq!(tell(&mut bench, ClientEvent::Woke(peer)), None);
-    assert_eq!(bench.steps(), "", "its data is the engine's to let go");
     let stranger = Client::new(2).individual();
-    assert_eq!(tell(&mut bench, ClientEvent::Stranger(stranger)), None);
+    assert_eq!(bench.ap.stranger(stranger), ApReceived::Taken);
     assert_eq!(bench.steps(), "reply: deauthentication 6");
+}
+
+/// The engine is told what a network is made of, with the run's group key.
+#[test]
+fn a_start_tells_the_engine_of_the_network() {
+    for (security, protected) in [(wpa2(), true), (ApSecurity::Open, false)] {
+        let mut slot = MaybeUninit::uninit();
+        let mut bench = Bench::idle(&mut slot);
+        bench.ap.set_profile(&profile(security, 1)).unwrap();
+        bench.ap.start(&mut bench.random).unwrap();
+        assert_eq!(bench.steps(), "bss starts");
+        let facts = bench.starting.as_ref().unwrap();
+        // The lowest basic rate of the advertisement.
+        assert_eq!(facts.group_rate, PhyRate::Legacy(LegacyRate::Dsss1M));
+        assert_eq!(facts.bss.own.rate(), LegacyRate::Dsss1M);
+        match &facts.keys {
+            BssKeys::Open => assert!(!protected),
+            BssKeys::Ccmp128 { key_id, key, .. } => {
+                assert!(protected);
+                assert_eq!((key_id.get(), key.as_bytes()), (1, &[1; 16]));
+            }
+        }
+    }
+}
+
+/// A start that the engine refuses is told, and the network may start again.
+#[test]
+fn a_refused_start_is_told_and_another_may_follow() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::idle(&mut slot);
+    bench.ap.set_profile(&profile(wpa2(), 1)).unwrap();
+    for (starts, told) in [
+        (Starts::Stopped, "not started NoData"),
+        (Starts::NoRate, "not started NoRate"),
+    ] {
+        bench.ap.start(&mut bench.random).unwrap();
+        assert_eq!(bench.steps(), "bss starts");
+        assert_eq!(bench.started(starts), told);
+    }
+    bench.start();
 }
 
 #[test]
@@ -112,14 +128,14 @@ fn a_lost_association_response_goes_again_and_message1_follows_its_acknowledgeme
     let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
     let mut client = Client::new(1);
     bench.hear(&client.authentication());
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     bench.hear(&client.association());
-    assert_eq!(bench.ended(Unacknowledged), "");
+    assert_eq!(bench.ended(NotAcknowledged), "");
     assert_eq!(
         bench.hear(&client.association()),
         "0: link ended, 0: link made Ccmp, 0: association 0"
     );
-    assert_eq!(bench.ended(Acknowledged), "0: m1 #1");
+    assert_eq!(bench.ended(Delivered), "0: m1 #1");
 }
 
 #[test]
@@ -129,15 +145,14 @@ fn a_client_that_comes_back_during_its_leave_is_a_new_client_after_it() {
     let mut client = Client::new(1);
     bench.admit(&mut client, 0);
     bench.ap.remove(client.individual()).unwrap();
-    assert_eq!(bench.steps(), "0: link ended, 0: deauthentication 2");
+    assert_eq!(bench.steps(), "0: deauthentication 2, then its link's end");
     // Its Authentication is dropped while the leave runs.
     let request = client.authentication();
     assert_eq!(
         bench.take(&request, Integrity::Unverified),
         ApReceived::Dropped(ApDrop::State)
     );
-    assert_eq!(bench.ended(Acknowledged), "0: remove key");
-    assert_eq!(bench.key_ended(0), "0: left Removed");
+    assert_eq!(bench.ended(Delivered), "0: left Removed");
     bench.admit(&mut client, 0);
     assert_eq!(bench.state(0), "authorized");
 }
@@ -151,14 +166,14 @@ fn at_deadline(bench: &mut Bench<'_>) -> (u64, String) {
 #[test]
 fn a_message_that_nobody_answers_goes_by_its_windows_and_then_the_client_leaves() {
     // (how the first Message 1 ended, its window).
-    for (end, first) in [(Acknowledged, 1_000_000), (Unacknowledged, 100_000)] {
+    for (end, first) in [(Delivered, 1_000_000), (NotAcknowledged, 100_000)] {
         let mut slot = MaybeUninit::uninit();
         let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
         let mut client = Client::new(1);
         bench.hear(&client.authentication());
-        bench.ended(Acknowledged);
+        bench.ended(Delivered);
         bench.hear(&client.association());
-        assert_eq!(bench.ended(Acknowledged), "0: m1 #1");
+        assert_eq!(bench.ended(Delivered), "0: m1 #1");
         // The window begins at the frame's end, not at its hand-out.
         bench.now = 50;
         bench.ended(end);
@@ -175,10 +190,10 @@ fn a_message_that_nobody_answers_goes_by_its_windows_and_then_the_client_leaves(
             at_deadline(&mut bench),
             (
                 expected,
-                "0: link ended, 0: deauthentication 15".to_string()
+                "0: deauthentication 15, then its link's end".to_string()
             )
         );
-        assert_eq!(bench.ended(NotSent), "0: left HandshakeTimeout");
+        assert_eq!(bench.ended(NOT_SENT), "0: left HandshakeTimeout");
         assert_eq!(bench.state(0), "free");
     }
 }
@@ -189,22 +204,17 @@ fn message3_takes_the_first_window_even_acknowledged_and_a_later_answer_to_it_co
     let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
     let mut client = Client::new(1);
     bench.hear(&client.authentication());
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     bench.hear(&client.association());
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     client.learn(&bench.frame);
-    // Message 2 overtakes Message 1's own end: Message 3 waits for that end
-    // and for the key's.
-    assert_eq!(bench.hear(&client.message2()), "0: install key");
-    assert_eq!(bench.key_ended(0), "");
+    // Message 2 overtakes Message 1's own end, for which Message 3 waits, and so does the question
+    // for the group's number.
+    assert_eq!(bench.hear(&client.message2()), "");
     bench.group_number = 5;
-    assert_eq!(bench.ended(Acknowledged), "0: m3 #2");
-    assert_eq!(
-        bench.number,
-        ApFrameNumber::Link(FrameProtection::Unprotected)
-    );
+    assert_eq!(bench.ended(Delivered), "0: m3 #2 behind its key");
     let first = message(&bench.frame);
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     bench.group_number = 9;
     assert_eq!(at_deadline(&mut bench), (100_000, "0: m3 #3".to_string()));
     let again = message(&bench.frame);
@@ -242,25 +252,25 @@ fn a_stopped_engine_builds_no_message3_and_its_window_tries_again() {
     let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
     let mut client = Client::new(1);
     bench.hear(&client.authentication());
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     bench.hear(&client.association());
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     client.learn(&bench.frame);
-    bench.ended(Acknowledged);
-    bench.hear(&client.message2());
-    bench.ap.pairwise_key_ended(place(0));
+    bench.ended(Delivered);
+    bench.take(&client.message2(), Integrity::Unverified);
     assert_eq!(bench.steps_on(&mut Stopped), "");
     assert_eq!(bench.state(0), "m3");
-    assert_eq!(at_deadline(&mut bench).1, "0: m3 #3");
+    // The key goes with the first that was built.
+    assert_eq!(at_deadline(&mut bench).1, "0: m3 #3 behind its key");
     // An engine that never works ends as a client that never answers.
-    bench.ended(Unacknowledged);
+    bench.ended(NotAcknowledged);
     for _ in 0..2 {
         bench.now = bench.ap.poll_deadline().unwrap().as_micros();
         assert_eq!(bench.steps_on(&mut Stopped), "");
     }
     assert_eq!(
         at_deadline(&mut bench).1,
-        "0: link ended, 0: deauthentication 15"
+        "0: deauthentication 15, then its link's end"
     );
 }
 
@@ -272,17 +282,16 @@ fn a_network_without_its_group_key_builds_no_message3_and_the_client_leaves() {
     let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
     let mut client = Client::new(1);
     bench.hear(&client.authentication());
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     bench.hear(&client.association());
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     client.learn(&bench.frame);
-    bench.ended(Acknowledged);
-    bench.hear(&client.message2());
+    bench.ended(Delivered);
+    bench.take(&client.message2(), Integrity::Unverified);
     let Life::Given(_, security) = &mut bench.ap.life else {
         panic!("the network is given")
     };
-    *security = Security::Open(OpenRun::Serving);
-    bench.ap.pairwise_key_ended(place(0));
+    *security = Security::Open(Run::Keyed(run::NoKeys, run::Keyed::Serving));
     assert_eq!(bench.steps(), "");
     let mut windows = Vec::new();
     for _ in 0..3 {
@@ -296,11 +305,10 @@ fn a_network_without_its_group_key_builds_no_message3_and_the_client_leaves() {
         at_deadline(&mut bench),
         (
             3_100_000,
-            "0: link ended, 0: deauthentication 15".to_string()
+            "0: deauthentication 15, then its link's end".to_string()
         )
     );
-    assert_eq!(bench.ended(Acknowledged), "0: remove key");
-    assert_eq!(bench.key_ended(0), "0: left HandshakeTimeout");
+    assert_eq!(bench.ended(Delivered), "0: left HandshakeTimeout");
 }
 
 /// A place is counted after its time is settled: the farewell's end frees the
@@ -311,13 +319,13 @@ fn an_open_network_stops_with_a_client_that_only_authenticated() {
     let mut bench = Bench::serving(&mut slot, ApSecurity::Open, CLIENTS);
     let mut client = Client::new(1);
     assert_eq!(bench.hear(&client.authentication()), "0: authentication 0");
-    assert_eq!(bench.ended(Acknowledged), "");
+    assert_eq!(bench.ended(Delivered), "");
     bench.ap.stop().unwrap();
     assert_eq!(bench.steps(), "0: deauthentication 2");
-    assert_eq!(bench.ended(Acknowledged), "stopped");
+    assert_eq!(bench.ended(Delivered), "bss stops");
+    assert_eq!(bench.stopped(), "stopped");
     // The network is idle: it starts again.
-    bench.ap.start(&mut bench.random).unwrap();
-    assert_eq!(bench.steps(), "started");
+    bench.start();
 }
 
 /// Two clients at one poll: every place is settled before anything is handed
@@ -334,12 +342,12 @@ fn a_member_whose_time_has_passed_is_not_in_another_s_response() {
     });
     for (index, client) in [&mut first, &mut second].into_iter().enumerate() {
         bench.hear(&client.authentication());
-        bench.end_of(index, Acknowledged);
+        bench.end_of(index, Delivered);
     }
     // The second has DSSS rates alone, and its response is not heard.
     let request = second.association_with(&[1, 2, 0x82, 0x84]);
     bench.hear(&request);
-    bench.end_of(1, Unacknowledged);
+    bench.end_of(1, NotAcknowledged);
     assert!(bench.ap.bss_protection().non_erp_present);
     let erp = |frame: &[u8]| {
         let at = frame.windows(2).position(|element| element == [42, 1]);
@@ -350,21 +358,20 @@ fn a_member_whose_time_has_passed_is_not_in_another_s_response() {
     let request = first.association();
     let authentication = first.authentication();
     bench.hear(&authentication);
-    bench.ended(Acknowledged);
-    assert_eq!(bench.hear(&request), "0: link made Open, 0: association 0");
+    bench.ended(Delivered);
+    assert_eq!(
+        bench.hear(&request),
+        "0: link made Open, 0: association 0, then its data"
+    );
     assert_ne!(erp(&bench.frame), 0);
-    bench.ended(Unacknowledged);
+    bench.ended(NotAcknowledged);
     // At that moment it does not, though the first one's place comes first.
     bench.now += 1;
     bench.take(&first.association(), Integrity::Unverified);
-    let mut responses = Vec::new();
-    while let Some(ApStep::Act(action)) = bench.ap.poll_action(at(bench.now)) {
-        if let ApAction::Transmit(transmit) = action
-            && transmit.bytes[0] == 0x10
-        {
-            responses.push(erp(transmit.bytes));
-        }
-    }
+    bench.sent.clear();
+    bench.steps();
+    let responses = bench.sent.iter().filter(|frame| frame[0] == 0x10);
+    let responses: Vec<_> = responses.map(|frame| erp(frame)).collect();
     assert_eq!(responses, [0]);
     assert_eq!(bench.state(1), "leaving");
 }
@@ -379,7 +386,7 @@ fn a_full_network_gives_a_newcomer_the_oldest_place_that_only_authenticated() {
     for (index, other) in others[..2].iter_mut().enumerate() {
         bench.now += 1;
         bench.hear(&other.authentication());
-        bench.end_of(index + 1, Acknowledged);
+        bench.end_of(index + 1, Delivered);
     }
     // The first of the two asks again: the second is the oldest now.
     bench.now += 1;
@@ -423,14 +430,15 @@ fn associated_clients_keep_their_places_and_the_limit_is_the_network_s() {
     );
     bench.reply_ended();
     let frame = clients[0].management(12, &[3, 0]);
-    assert_eq!(bench.hear(&frame), "0: link ended, 0: remove key");
-    // Its place is not free before its key is out.
+    bench.holds_words();
+    assert_eq!(bench.hear(&frame), "0: link ended");
+    // Its place is not free before its link ended.
     assert_eq!(
         bench.hear(&clients[2].authentication()),
         "reply: authentication 17"
     );
     bench.reply_ended();
-    assert_eq!(bench.key_ended(0), "0: left Departed");
+    assert_eq!(bench.words_end(), "0: left Departed");
     assert_eq!(
         bench.hear(&clients[2].authentication()),
         "0: authentication 0"
@@ -449,14 +457,13 @@ fn a_silent_client_is_asked_after_and_leaves_only_when_it_was_not_heard() {
     // Heard at 7: its time runs from there.
     assert_eq!(
         at_deadline(&mut bench),
-        (
-            inactivity + 7,
-            "0: link ended, 0: disassociation 4".to_string()
-        )
+        (inactivity + 7, "0: disassociation 4, then more".to_string())
     );
-    assert_eq!(bench.ended(Unacknowledged), "0: deauthentication 2");
-    assert_eq!(bench.ended(Unacknowledged), "0: remove key");
-    assert_eq!(bench.key_ended(0), "0: left Inactivity");
+    assert_eq!(
+        bench.ended(NotAcknowledged),
+        "0: deauthentication 2, then its link's end"
+    );
+    assert_eq!(bench.ended(NotAcknowledged), "0: left Inactivity");
 }
 
 /// Serve one client and stop, from `start` on: every step of the run.
@@ -465,25 +472,21 @@ fn run(bench: &mut Bench<'_>) -> Vec<String> {
     let mut steps = Vec::new();
     bench.ap.start(&mut bench.random).unwrap();
     steps.push(bench.steps());
-    bench.ap.group_key_ended();
-    steps.push(bench.steps());
+    steps.push(bench.started(Starts::Started));
     bench.admit(&mut client, 0);
-    bench.sleeps(0);
     steps.push(bench.steps());
     bench.ap.stop().unwrap();
     assert_eq!(bench.ap.stop(), Err(ApNotServing));
     steps.push(bench.steps());
-    steps.push(bench.ended(Acknowledged));
+    steps.push(bench.ended(Delivered));
     // Nobody is admitted while the network stops.
     let other = Client::new(2).authentication();
     assert_eq!(
         bench.take(&other, Integrity::Unverified),
         ApReceived::Dropped(ApDrop::NotServing)
     );
-    steps.push(bench.ended(Acknowledged));
-    steps.push(bench.key_ended(0));
-    bench.ap.group_key_ended();
-    steps.push(bench.steps());
+    steps.push(bench.ended(Delivered));
+    steps.push(bench.stopped());
     steps
 }
 
@@ -496,13 +499,12 @@ fn a_stop_takes_everything_down_and_the_next_run_is_as_the_first() {
     assert_eq!(
         first,
         [
-            "install group key",
+            "bss starts",
             "started",
             "",
-            "0: link ended, 0: disassociation 2",
-            "0: deauthentication 2",
-            "0: remove key",
-            "0: left Stopped, remove group key",
+            "0: disassociation 2, then more",
+            "0: deauthentication 2, then its link's end",
+            "0: left Stopped, bss stops",
             "stopped",
         ]
     );
@@ -513,7 +515,7 @@ fn a_stop_takes_everything_down_and_the_next_run_is_as_the_first() {
 }
 
 #[test]
-fn a_stop_during_the_group_key_s_write_waits_for_it() {
+fn a_stop_during_the_start_waits_for_it() {
     let mut slot = MaybeUninit::uninit();
     let mut bench = Bench::idle(&mut slot);
     bench.ap.set_profile(&profile(wpa2(), CLIENTS)).unwrap();
@@ -521,14 +523,147 @@ fn a_stop_during_the_group_key_s_write_waits_for_it() {
     // Not asked yet: nothing to take down.
     bench.ap.stop().unwrap();
     assert_eq!(bench.steps(), "stopped");
-    bench.ap.start(&mut bench.random).unwrap();
-    assert_eq!(bench.steps(), "install group key");
-    bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "");
-    bench.ap.group_key_ended();
-    assert_eq!(bench.steps(), "remove group key");
-    bench.ap.group_key_ended();
+    // A start that came to nothing leaves nothing either.
+    for (starts, then) in [(Starts::Started, "bss stops"), (Starts::NoRate, "stopped")] {
+        bench.ap.start(&mut bench.random).unwrap();
+        assert_eq!(bench.steps(), "bss starts");
+        bench.ap.stop().unwrap();
+        assert_eq!(bench.steps(), "");
+        assert_eq!(bench.started(starts), then);
+        if starts == Starts::Started {
+            assert_eq!(bench.stopped(), "stopped");
+        }
+    }
+}
+
+/// The permits are whole once the access point is idle, and nothing starts without them.
+#[test]
+fn an_idle_access_point_gives_its_permits_back() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
+    bench.admit(&mut Client::new(1), 0);
+    assert!(bench.ap.give().is_none(), "it serves");
+    // A frame that is the engine's outlives a run that ended with the port.
+    let request = Client::new(2).authentication();
+    assert_eq!(bench.hear(&request), "1: authentication 0");
+    bench.ap.finish();
     assert_eq!(bench.steps(), "stopped");
+    assert!(bench.ap.give().is_none(), "a frame is on its way");
+    bench.end_of(1, NotAcknowledged);
+    let permits = bench.ap.give().expect("everything is home");
+    assert_eq!(permits.clients.len(), CLIENTS);
+    assert!(bench.ap.give().is_none());
+    assert_eq!(
+        bench.ap.start(&mut bench.random),
+        Err(ApStartRefused::NoPermits)
+    );
+}
+
+/// A run that ended with the port left a client's link with the engine, unread. The next start waits
+/// for its end: read behind the start, the link would be made in the new network, of nobody's.
+#[test]
+fn a_start_waits_for_the_words_of_the_last_run() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
+    let mut client = Client::new(1);
+    bench.hear(&client.authentication());
+    bench.ended(Delivered);
+    bench.holds_words();
+    assert_eq!(bench.hear(&client.association()), "0: link made Ccmp");
+    bench.ap.finish();
+    assert_eq!(bench.steps(), "stopped");
+    bench.ap.start(&mut bench.random).unwrap();
+    assert_eq!(bench.steps(), "");
+    assert_eq!(bench.words_end(), "bss starts");
+}
+
+/// No order holds between two lanes: the engine may read a frame before the word that was given
+/// before it. So nothing that needs a client's link goes before the link's making ended.
+#[test]
+fn nothing_of_a_client_goes_before_its_links_making_ended() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
+    let mut client = Client::new(1);
+    bench.hear(&client.authentication());
+    bench.ended(Delivered);
+    bench.holds_words();
+    assert_eq!(bench.hear(&client.association()), "0: link made Ccmp");
+    // Asked again it is another link, and that waits too.
+    assert_eq!(bench.hear(&client.association()), "");
+    assert_eq!(bench.words_end(), "0: link ended");
+    assert_eq!(bench.words_end(), "0: link made Ccmp");
+    assert_eq!(bench.words_end(), "0: association 0");
+    assert_eq!(bench.ended(Delivered), "0: m1 #1");
+    client.learn(&bench.frame);
+    bench.ended(Delivered);
+    assert_eq!(bench.hear(&client.message2()), "0: asks");
+    bench.group_number = 7;
+    assert_eq!(bench.words_end(), "0: m3 #2 behind its key");
+    bench.ended(Delivered);
+    // The controlled port opens, and the client asks at once for another association.
+    assert_eq!(bench.hear(&client.message4()), "0: link carries, 0: joined");
+    assert_eq!(bench.hear(&client.association()), "");
+    assert_eq!(bench.words_end(), "0: link ended");
+    // A client that is removed now has no link to be told over.
+    bench.ap.remove(client.individual()).unwrap();
+    assert_eq!(bench.steps(), "0: deauthentication 2");
+    assert_eq!(bench.ended(Delivered), "");
+    assert_eq!(bench.words_end(), "0: left Removed");
+}
+
+/// The number of the group's is of the moment: one that no block waited for is asked for again.
+#[test]
+fn a_message3_whose_block_was_taken_asks_for_the_number_again() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
+    let mut client = Client::new(1);
+    bench.hear(&client.authentication());
+    bench.ended(Delivered);
+    bench.hear(&client.association());
+    bench.ended(Delivered);
+    client.learn(&bench.frame);
+    bench.ended(Delivered);
+    // One block is left, for which the engine is asked.
+    let mut others = [2, 3].map(Client::new);
+    for (index, other) in others.iter_mut().enumerate() {
+        assert!(
+            bench
+                .hear(&other.authentication())
+                .starts_with(&format!("{}: ", index + 1))
+        );
+    }
+    let request = Client::new(9).association();
+    assert_eq!(bench.hear(&request), "reply: deauthentication 9");
+    bench.holds_words();
+    assert_eq!(bench.hear(&client.message2()), "0: asks");
+    // A beacon takes it.
+    bench.ap.tsf_started(at(bench.now));
+    assert_eq!(bench.steps(), "beacon");
+    assert_eq!(bench.words_end(), "");
+    bench.group_number = 3;
+    bench.frame_ends(TxTag::Beacon, Delivered);
+    assert_eq!(bench.steps(), "0: asks");
+    assert_eq!(bench.words_end(), "0: m3 #2 behind its key");
+    let frame = message(&bench.frame);
+    let key = frame.key_frame().unwrap();
+    assert_eq!(key.key_receive_sequence()[0], 3);
+}
+
+/// A block too short for a frame makes none, and each ends as one that did not go: nothing waits
+/// for ever.
+#[test]
+fn a_frame_that_does_not_fit_its_block_ends_as_one_that_did_not_go() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::with(&mut slot, permits(AP_FRAME_CAPACITY - 1));
+    bench.ap.set_profile(&profile(wpa2(), CLIENTS)).unwrap();
+    bench.start();
+    bench.ap.tsf_started(at(0));
+    let mut client = Client::new(1);
+    assert_eq!(bench.hear(&client.authentication()), "");
+    assert_eq!(bench.hear(&client.association()), "0: link made Ccmp");
+    assert_eq!(bench.state(0), "associating");
+    bench.ap.stop().unwrap();
+    assert_eq!(bench.steps(), "0: link ended, 0: left Stopped, bss stops");
 }
 
 #[test]
@@ -538,9 +673,11 @@ fn a_finished_run_owes_the_port_nothing_and_keeps_no_secret() {
     let mut client = Client::new(1);
     bench.admit(&mut client, 0);
     // A new handshake is under way, its Message 1 on the air.
-    bench.hear(&client.association());
-    assert_eq!(bench.key_ended(0), "0: link made Ccmp, 0: association 0");
-    assert_eq!(bench.ended(Acknowledged), "0: m1 #1");
+    assert_eq!(
+        bench.hear(&client.association()),
+        "0: link ended, 0: link made Ccmp, 0: association 0"
+    );
+    assert_eq!(bench.ended(Delivered), "0: m1 #1");
     bench.ap.finish();
     assert!(
         bench
@@ -554,7 +691,7 @@ fn a_finished_run_owes_the_port_nothing_and_keeps_no_secret() {
         Life::Given(
             _,
             Security::Wpa2 {
-                run: ProtectedRun::Ended,
+                run: Run::Ended,
                 ..
             }
         )
@@ -564,13 +701,10 @@ fn a_finished_run_owes_the_port_nothing_and_keeps_no_secret() {
     assert_eq!(bench.steps(), "");
     // The frame is the port's until its end, across the next start: its
     // place takes nobody, and the end tells no client anything.
-    bench.ap.start(&mut bench.random).unwrap();
-    bench.steps();
-    bench.ap.group_key_ended();
-    bench.steps();
+    bench.start();
     assert_eq!(bench.hear(&client.authentication()), "1: authentication 0");
-    assert_eq!(bench.ended(Acknowledged), "");
-    assert_eq!(bench.ap.places[0].air, Air::Quiet);
+    assert_eq!(bench.ended(Delivered), "");
+    assert!(bench.ap.places[0].vacant(bench.ap.ready(place(0))));
 }
 
 #[test]
@@ -579,20 +713,24 @@ fn an_open_network_authorizes_by_the_response_and_writes_no_key() {
     let mut bench = Bench::serving(&mut slot, ApSecurity::Open, CLIENTS);
     let mut client = Client::new(1);
     bench.hear(&client.authentication());
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     // A client that protects is not taken down to an open one.
     assert_eq!(bench.hear(&client.association()), "reply: association 40");
     bench.reply_ended();
     client.rsn.clear();
     assert_eq!(
         bench.hear(&client.association()),
-        "0: link made Open, 0: association 0"
+        "0: link made Open, 0: association 0, then its data"
     );
-    assert_eq!(bench.ended(Acknowledged), "0: link carries, 0: joined");
+    assert_eq!(bench.ended(Delivered), "0: joined");
     bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "0: link ended, 0: disassociation 2");
-    assert_eq!(bench.ended(Acknowledged), "0: deauthentication 2");
-    assert_eq!(bench.ended(Acknowledged), "0: left Stopped, stopped");
+    assert_eq!(bench.steps(), "0: disassociation 2, then more");
+    assert_eq!(
+        bench.ended(Delivered),
+        "0: deauthentication 2, then its link's end"
+    );
+    assert_eq!(bench.ended(Delivered), "0: left Stopped, bss stops");
+    assert_eq!(bench.stopped(), "stopped");
 }
 
 #[test]
@@ -614,9 +752,7 @@ fn one_reply_and_one_probe_response_are_out_at_a_time() {
         let request = probe(&mut client, ssid);
         assert_eq!(bench.hear(&request), "probe response");
         assert_eq!(bench.take(&request, Integrity::Unverified), busy);
-        bench
-            .ap
-            .frame_ended(ApTxTag::ProbeResponse, Unacknowledged, at(0));
+        bench.frame_ends(TxTag::ProbeResponse, NotAcknowledged);
     }
     let other = probe(&mut client, b"other");
     assert_eq!(
@@ -625,35 +761,6 @@ fn one_reply_and_one_probe_response_are_out_at_a_time() {
     );
     bench.reply_ended();
     assert_eq!(bench.hear(&request), "reply: deauthentication 9");
-}
-
-#[test]
-fn the_machine_numbers_its_own_frames_in_one_space_and_a_link_its_client_s() {
-    let mut slot = MaybeUninit::uninit();
-    let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
-    let mut client = Client::new(1);
-    let number = |bench: &Bench<'_>| {
-        (
-            bench.number,
-            u16::from_le_bytes([bench.frame[22], bench.frame[23]]) >> 4,
-        )
-    };
-    bench.hear(&client.authentication());
-    assert_eq!(number(&bench), (ApFrameNumber::Written, 0));
-    bench.ended(Acknowledged);
-    bench.hear(&client.association());
-    assert_eq!(
-        number(&bench),
-        (ApFrameNumber::Link(FrameProtection::Unprotected), 0)
-    );
-    bench.ended(Acknowledged);
-    assert_eq!(
-        number(&bench),
-        (ApFrameNumber::Link(FrameProtection::Unprotected), 0)
-    );
-    bench.ended(Acknowledged);
-    bench.hear(&Client::new(2).association());
-    assert_eq!(number(&bench), (ApFrameNumber::Written, 1));
 }
 
 /// The AID of a response is its place's, and its elements say what the
@@ -666,7 +773,7 @@ fn an_association_response_names_the_place_and_the_members_protection() {
     let mut old = Client::new(1);
     old.rsn.clear();
     bench.hear(&old.authentication());
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     let mut request = old.association_with(&[1, 2, 0x82, 0x84]);
     // Its Short Preamble bit.
     request[24] &= !0x20;
@@ -679,7 +786,7 @@ fn an_association_response_names_the_place_and_the_members_protection() {
     };
     assert_eq!(bench.frame[28..30], [1, 0xc0]);
     assert_eq!(erp(&bench.frame), Some(0b111));
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     assert_eq!(
         bench.ap.bss_protection().ht.mode,
         HtProtectionMode::NonHtMixed
@@ -687,10 +794,14 @@ fn an_association_response_names_the_place_and_the_members_protection() {
     let mut new = Client::new(2);
     new.rsn.clear();
     bench.hear(&new.authentication());
-    bench.end_of(1, Acknowledged);
+    bench.end_of(1, Delivered);
     bench.hear(&new.association());
     assert_eq!(bench.frame[28..30], [2, 0xc0]);
     assert_eq!(erp(&bench.frame), Some(0b111));
+    // The engine knows it, for its own frames.
+    let told = bench.protection.unwrap();
+    assert_eq!(told.ht, HtProtectionMode::NonHtMixed);
+    assert!(told.erp.information().use_protection() && !told.basic_rates.is_empty());
     // A member that leaves requires nothing any more.
     let leave = old.management(12, &[3, 0]);
     bench.hear(&leave);
@@ -706,12 +817,8 @@ fn a_client_s_place_is_its_handshake_and_holds_no_frame_and_no_network_key() {
     std::println!(
         "place {place}, handshake {}, machine of 15 {}, of one {}",
         size_of::<RsnApHandshake>(),
-        size_of::<AccessPoint<15, 4>>(),
-        size_of::<AccessPoint<1, 4>>(),
+        size_of::<AccessPoint<Types, ModelCaps, 15, 4>>(),
+        size_of::<AccessPoint<Types, ModelCaps, 1, 4>>(),
     );
     assert!(place <= size_of::<RsnApHandshake>() + 88, "{place}");
-    assert_eq!(
-        size_of::<AccessPoint<15, 4>>() - size_of::<AccessPoint<1, 4>>(),
-        14 * place
-    );
 }

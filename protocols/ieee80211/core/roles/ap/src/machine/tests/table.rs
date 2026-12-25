@@ -11,17 +11,17 @@ const STATES: [&str; 8] = [
     "authenticated",
     "associating",
     "m1",
-    "keying",
+    "asked",
     "m3",
     "authorized",
     "leaving",
 ];
 
-/// Bring `client` to `state` in place 0. In `associating`, `keying` and
-/// `leaving` the frame or the key's write is on its way; in the others
-/// nothing is.
+/// Bring `client` to `state` in place 0. In `associating` and
+/// `leaving` the frame is on its way, in `asked` the question for the group's number, whose lane
+/// holds its words from then on; in the others nothing is.
 pub(super) fn bring(bench: &mut Bench<'_>, client: &mut Client, state: &str) {
-    use ApFrameEnd::Acknowledged;
+    use FrameEnd::Delivered;
     let position = STATES.iter().position(|name| *name == state).unwrap();
     let last = position.min(6);
     if last >= 1 {
@@ -29,7 +29,7 @@ pub(super) fn bring(bench: &mut Bench<'_>, client: &mut Client, state: &str) {
             assert_eq!(client.prove(bench), "sae: commit 126, sae: confirm 0");
         } else {
             assert_eq!(bench.hear(&client.authentication()), "0: authentication 0");
-            assert_eq!(bench.ended(Acknowledged), "");
+            assert_eq!(bench.ended(Delivered), "");
         }
     }
     if last >= 2 {
@@ -39,16 +39,17 @@ pub(super) fn bring(bench: &mut Bench<'_>, client: &mut Client, state: &str) {
         );
     }
     if last >= 3 {
-        assert_eq!(bench.ended(Acknowledged), "0: m1 #1");
+        assert_eq!(bench.ended(Delivered), "0: m1 #1");
         client.learn(&bench.frame);
-        assert_eq!(bench.ended(Acknowledged), "");
+        assert_eq!(bench.ended(Delivered), "");
     }
-    if last >= 4 {
-        assert_eq!(bench.hear(&client.message2()), "0: install key");
+    if last == 4 {
+        bench.holds_words();
+        assert_eq!(bench.hear(&client.message2()), "0: asks");
     }
     if last >= 5 {
-        assert_eq!(bench.key_ended(0), "0: m3 #2");
-        assert_eq!(bench.ended(Acknowledged), "");
+        assert_eq!(bench.hear(&client.message2()), "0: m3 #2 behind its key");
+        assert_eq!(bench.ended(Delivered), "");
     }
     if last >= 6 {
         assert_eq!(bench.hear(&client.message4()), "0: link carries, 0: joined");
@@ -58,9 +59,9 @@ pub(super) fn bring(bench: &mut Bench<'_>, client: &mut Client, state: &str) {
         assert_eq!(
             bench.steps(),
             if client.akm == Akm::Sae {
-                "0: protected deauthentication 2"
+                "0: protected deauthentication 2, then its link's end"
             } else {
-                "0: link ended, 0: deauthentication 2"
+                "0: deauthentication 2, then its link's end"
             }
         );
     }
@@ -141,10 +142,10 @@ fn an_association_request_begins_the_association_anew_in_every_state() {
                 // The response is out: the new one waits for its end.
                 "0: link ended, 0: link made Ccmp",
                 &again,
-                // The key's write is out: its end comes first.
-                "0: link ended -> associating",
-                "0: link ended, 0: remove key -> associating",
-                "0: link ended, 0: remove key -> associating",
+                // The question is out: its end comes first.
+                "-> associating",
+                &again,
+                &again,
                 "=",
             ],
             |bench, client| {
@@ -211,6 +212,10 @@ fn a_clients_link_has_qos_when_its_request_had_wmms_element() {
         );
         let facts = bench.made.expect("its link was made");
         assert_eq!(facts.qos, qos);
+        let link = bench.link.expect("and told to the engine");
+        assert_eq!(link.header.peer_qos(), qos);
+        assert_eq!(link.ht.is_some(), !ht.is_empty());
+        assert_eq!(link.management, FrameProtection::Unprotected);
         assert_eq!(matches!(facts.format, ClientFormat::Ht(_)), !ht.is_empty());
     }
 }
@@ -267,9 +272,9 @@ fn a_client_that_leaves_is_told_nothing_and_its_key_comes_off() {
         // Its response is out: its end comes first.
         "0: link ended -> leaving",
         "0: link ended, 0: left Departed -> free",
-        "0: link ended -> leaving",
-        "0: link ended, 0: remove key -> leaving",
-        "0: link ended, 0: remove key -> leaving",
+        "-> leaving",
+        "0: link ended, 0: left Departed -> free",
+        "0: link ended, 0: left Departed -> free",
         "=",
     ];
     check("deauthentication", expected, |bench, client| {
@@ -319,7 +324,7 @@ fn a_retransmission_of_the_last_management_frame_is_dropped() {
 
 #[test]
 fn message2_is_taken_while_message1_is_awaited_alone() {
-    let taken = "0: install key -> keying";
+    let taken = "0: m3 #2 behind its key -> m3";
     check(
         "message 2",
         ["=", "=", "=", taken, "=", "=", "=", "="],
@@ -349,7 +354,7 @@ fn message2_is_taken_while_message1_is_awaited_alone() {
             bench.hear(&client.message2())
         },
     );
-    let ended = "0: link ended, 0: deauthentication 2 -> leaving";
+    let ended = "0: deauthentication 2, then its link's end -> leaving";
     check(
         "a message 2 of other elements",
         ["=", "=", "=", ended, "=", "=", "=", "="],
@@ -439,39 +444,48 @@ fn the_end_of_the_frame_that_is_out_moves_the_state_it_was_sent_in() {
             "=",
             "=",
             "=",
-            "0: remove key",
+            "0: left Removed -> free",
         ],
-        |bench, _| bench.ended(ApFrameEnd::Acknowledged),
+        |bench, _| bench.ended(FrameEnd::Delivered),
     );
-    for end in [ApFrameEnd::Unacknowledged, ApFrameEnd::NotSent] {
+    for end in [FrameEnd::NotAcknowledged, NOT_SENT] {
         check(
             "an end without an answer",
-            ["=", "=", "=", "=", "=", "=", "=", "0: remove key"],
+            ["=", "=", "=", "=", "=", "=", "=", "0: left Removed -> free"],
             |bench, _| bench.ended(end),
         );
     }
 }
 
 #[test]
-fn the_key_s_end_sends_message3() {
+fn the_group_s_number_sends_message3() {
     check(
-        "the key is written",
-        ["=", "=", "=", "=", "0: m3 #2 -> m3", "=", "=", "="],
-        |bench, _| bench.key_ended(0),
+        "the engine answers",
+        [
+            "=",
+            "=",
+            "=",
+            "=",
+            "0: m3 #2 behind its key -> m3",
+            "=",
+            "=",
+            "=",
+        ],
+        |bench, _| bench.words_end(),
     );
 }
 
 #[test]
 fn a_removed_client_is_told_and_leaves() {
-    let told = "0: link ended, 0: deauthentication 2 -> leaving";
+    let told = "0: deauthentication 2, then its link's end -> leaving";
     check(
         "remove",
         [
             "=",
             "0: deauthentication 2 -> leaving",
-            "0: link ended -> leaving",
+            "-> leaving",
             told,
-            told,
+            "-> leaving",
             told,
             told,
             "=",
@@ -486,15 +500,15 @@ fn a_removed_client_is_told_and_leaves() {
 
 #[test]
 fn a_stop_ends_every_client_and_then_the_group_key() {
-    let told = "0: link ended, 0: disassociation 2 -> leaving";
+    let told = "0: disassociation 2, then more -> leaving";
     check(
         "stop",
         [
-            "remove group key",
+            "bss stops",
             "0: deauthentication 2 -> leaving",
-            "0: link ended -> leaving",
+            "-> leaving",
             told,
-            told,
+            "-> leaving",
             told,
             told,
             "=",
@@ -527,18 +541,6 @@ fn a_data_frame_without_a_link_is_answered_by_the_sender_s_state() {
     );
 }
 
-/// The holder of the data hears a client's sleep itself: the machine holds nothing for it, in
-/// any state.
-#[test]
-fn a_client_that_slept_and_woke_owes_nothing() {
-    check("awake again", ["="; 8], |bench, _| {
-        bench.sleeps(0);
-        assert_eq!(bench.steps(), "");
-        bench.wakes(0);
-        bench.steps()
-    });
-}
-
 #[test]
 fn time_ends_what_nobody_answers() {
     check(
@@ -547,11 +549,11 @@ fn time_ends_what_nobody_answers() {
             "=",
             "0: deauthentication 2 -> leaving",
             // Its response is still out.
-            "0: link ended -> leaving",
+            "-> leaving",
             "0: m1 #2",
             "=",
             "0: m3 #3",
-            "0: link ended, 0: disassociation 4 -> leaving",
+            "0: disassociation 4, then more -> leaving",
             "=",
         ],
         |bench, _| {
