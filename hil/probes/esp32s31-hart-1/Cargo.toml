@@ -27,6 +27,7 @@ oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/c
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-soc-espressif-esp32s31-drivers-cache = { path = "../../../soc/espressif/esp32s31/drivers/cache" }
+oer-soc-espressif-esp32s31-platform-layout = { path = "../../../soc/espressif/esp32s31/platform/layout" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
 oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }

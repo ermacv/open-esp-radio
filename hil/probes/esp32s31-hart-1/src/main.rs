@@ -13,6 +13,8 @@ mod misses;
 #[cfg(target_arch = "riscv32")]
 mod stray;
 #[cfg(target_arch = "riscv32")]
+mod whole;
+#[cfg(target_arch = "riscv32")]
 mod words;
 #[cfg(not(target_arch = "riscv32"))]
 fn main() {}

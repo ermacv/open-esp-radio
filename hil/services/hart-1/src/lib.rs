@@ -14,6 +14,7 @@ oer_protocols_hil_protocol::messages! {
     endpoint Miss = "hart-1/miss" => Missed;
     endpoint Clock = "hart-1/clock" => Clocked;
     endpoint Walk = "hart-1/walk" => Walked;
+    endpoint Whole = "hart-1/whole" => Wrote;
     endpoint Runs = "hart-1/runs" => Ran;
     endpoint Looks = "hart-1/looks" => Looked;
     endpoint Stray = "hart-1/stray" => Strayed;
@@ -24,6 +25,7 @@ oer_protocols_hil_protocol::messages! {
     topic Missed = "hart-1/missed";
     topic Clocked = "hart-1/clocked";
     topic Walked = "hart-1/walked";
+    topic Wrote = "hart-1/wrote";
     topic Ran = "hart-1/ran";
     topic Looked = "hart-1/looked";
     topic Strayed = "hart-1/strayed";
@@ -166,6 +168,50 @@ pub struct WalkBy {
     pub cycles: u64,
 }
 
+/// Both harts write the whole PSRAM at once and each reads what the other wrote, the
+/// program's own place among it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Whole {
+    /// The bits in which each word differs from its place's own pattern: a mix and its
+    /// complement have every bit of the memory hold both its values.
+    pub mix: u32,
+    pub spoil: Spoil,
+}
+
+/// What is made wrong on purpose between the writing and the reading.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Spoil {
+    Nothing,
+    /// One bit of the word at [`Wrote::program`], which hart 1 reads. The pass ends there: a
+    /// memory that is wrong is given no copy of the program.
+    OneWord,
+}
+
+/// What was read. The memory from `begin` to `end` was written and read, but for the
+/// program's place, `begin` to `program`, where [`Self::own`] is not its length.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Wrote {
+    pub begin: u32,
+    pub program: u32,
+    pub end: u32,
+    /// The octets of the program's place that were written and read.
+    pub own: u32,
+    pub hart0: Wrong,
+    pub hart1: Wrong,
+    /// The whole pass, by hart 0's counter.
+    pub cycles: u64,
+}
+
+/// The words that a hart read otherwise than they were written.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Wrong {
+    pub words: u32,
+    /// The first of them, what was read and what was due.
+    pub at: u32,
+    pub read: u32,
+    pub due: u32,
+}
+
 /// Hart 1's run is ended and begun again `rounds` times. In each it answers questions, asks
 /// some and waits by its timer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -274,6 +320,7 @@ oer_protocols_hil_agent::service! {
         Miss(Miss) => command miss,
         Clock(Clock) => command clock,
         Walk(Walk) => command walk,
+        Whole(Whole) => command whole,
         Runs(Runs) => command runs,
         Looks(Looks) => command looks,
         Stray(Stray) => command stray,
