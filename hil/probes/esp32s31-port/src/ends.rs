@@ -30,7 +30,8 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxRoom;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room as Lendable;
 
 use crate::memory::{BUFFERS, Caps, Lent as Home, ProbePort, RX_BYTES, TX_BYTES};
-use crate::role::{LENT, MSDU, PEERS};
+use crate::radio::Identity;
+use crate::role::{self, LENT, MSDU, PEERS};
 
 /// A buffer as the port lends it.
 type Buffer = Lendable<TxRoom<BUFFERS, TX_BYTES>, BUFFERS>;
@@ -53,7 +54,7 @@ pub(crate) struct Ends<'id> {
 }
 
 impl<'id> Ends<'id> {
-    pub(crate) fn new(own: [u8; 6], rate: PortRate<'id, Caps>, key: EmptyKeyRoom) -> Self {
+    pub(crate) fn new(own: Identity, rate: PortRate<'id, Caps>, key: EmptyKeyRoom) -> Self {
         Self {
             net: Net::new(own),
             rates: Steady {
@@ -103,7 +104,7 @@ enum Correspondent {
 /// The network, on the engine's own task: it answers a grant as it comes and keeps no received
 /// frame.
 pub(crate) struct Net {
-    own: [u8; 6],
+    own: Identity,
     peers: [Correspondent; service::PEERS],
     raised: QueueSet<PEERS>,
     answers: heapless::Deque<Answer<Buffer, PEERS, MSDU>, LENT>,
@@ -119,7 +120,7 @@ fn header(destination: [u8; 6], source: [u8; 6]) -> impl Iterator<Item = u8> {
 }
 
 impl Net {
-    const fn new(own: [u8; 6]) -> Self {
+    const fn new(own: Identity) -> Self {
         Self {
             own,
             peers: [Correspondent::Absent; service::PEERS],
@@ -159,13 +160,6 @@ impl Net {
         }
     }
 
-    /// Whether any peer is linked.
-    pub(crate) fn any_linked(&self) -> bool {
-        self.peers
-            .iter()
-            .any(|peer| matches!(peer, Correspondent::Linked { .. }))
-    }
-
     /// Nothing waits any more.
     pub(crate) fn withdraw(&mut self) {
         for peer in &mut self.peers {
@@ -178,6 +172,7 @@ impl Net {
     /// A frame of `peer` came.
     fn read(&mut self, peer: Peer<PEERS>, frame: &[u8]) {
         let from = self.address(peer);
+        let own = role::own(&self.own, peer.to_u8());
         let Some(of) = self.received.from.get_mut(usize::from(peer.to_u8())) else {
             return;
         };
@@ -191,7 +186,7 @@ impl Net {
                 .iter()
                 .copied()
                 .take(ETHERNET)
-                .eq(header(self.own, address))
+                .eq(header(own, address))
         }) && payload == service::payload(number);
         if sent {
             of.whole = of.whole.saturating_add(1);
@@ -271,13 +266,14 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
     }
 
     fn grant(&mut self, mut grant: Grant<Buffer, PEERS, MSDU>) {
+        let own = role::own(&self.own, grant.peer().to_u8());
         let answer = match self.peers.get_mut(usize::from(grant.peer().to_u8())) {
             Some(Correspondent::Linked {
                 address,
                 waiting,
                 next,
             }) if *waiting > 0 => {
-                let octets = header(*address, self.own).chain(service::payload(*next));
+                let octets = header(*address, own).chain(service::payload(*next));
                 for (to, octet) in grant.frame().iter_mut().zip(octets) {
                     *to = octet;
                 }
