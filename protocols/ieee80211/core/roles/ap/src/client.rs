@@ -583,6 +583,8 @@ pub(crate) struct Sending<'p> {
     attempt: Attempt,
     step: &'p mut Exchanging,
     pub key: &'p mut Pairwise,
+    /// Whether the client has QoS, as its link says.
+    pub qos: PeerQos,
 }
 
 impl Sending<'_> {
@@ -917,13 +919,16 @@ impl Place {
                 .then_some(Owes::AuthenticationResponse(Response(answer))),
             Client::Associating(ref mut client) => client.owes(ready),
             Client::Handshaking(Handshaking {
+                ref facts,
                 ref mut handshake,
                 ref mut step,
                 ref mut key,
                 ..
             }) => match (*step, handshake.message()) {
                 (Exchanging::Send(attempt), RsnApMessage::Message1(message)) if ready.on_link() => {
-                    Some(Owes::Message1(message, Sending { attempt, step, key }))
+                    let qos = facts.qos;
+                    let sending = Sending { attempt, step, key, qos };
+                    Some(Owes::Message1(message, sending))
                 }
                 (Exchanging::Send(attempt), RsnApMessage::Message3(_)) if ready.on_link() => {
                     Some(Owes::Read(Read::Handshaking(step, attempt)))
@@ -931,7 +936,8 @@ impl Place {
                 (Exchanging::Numbered(attempt, number), RsnApMessage::Message3(message))
                     if ready.on_link() =>
                 {
-                    let sending = Sending { attempt, step, key };
+                    let qos = facts.qos;
+                    let sending = Sending { attempt, step, key, qos };
                     Some(Owes::Message3(message, sending, number))
                 }
                 (

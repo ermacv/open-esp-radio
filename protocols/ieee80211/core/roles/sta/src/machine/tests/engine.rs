@@ -732,8 +732,8 @@ fn a_protected_link_carries_the_handshake_then_data_under_its_key_alone() {
     });
 }
 
-/// On a BSS with QoS Messages 2 and 4 go over the held link, in the open and as Data without QoS, and
-/// the data the network offered behind the release that Message 4 brings.
+/// On a BSS with QoS Messages 2 and 4 go over the held link, in the open and as QoS Data, as
+/// the data does that the network offered behind the release that Message 4 brings.
 #[test]
 fn a_handshake_goes_over_a_held_link_with_qos() {
     meeting(|engine| {
@@ -754,7 +754,7 @@ fn a_handshake_goes_over_a_held_link_with_qos() {
                 .flat_map(|publication| &publication.frames)
                 .map(|frame| (frame[0], frame[1] & 0x40 != 0))
                 .collect();
-            assert_eq!(went, [(0x08, false), (0x08, false), (0x88, true)]);
+            assert_eq!(went, [(0x88, false), (0x88, false), (0x88, true)]);
         });
     });
 }

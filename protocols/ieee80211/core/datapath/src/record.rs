@@ -389,11 +389,14 @@ const fn aggregate_rate<B, D>(outcome: &AggregateOutcome<B, D>) -> Option<PhyRat
 }
 
 /// Whether `record`'s MSDU, of a link whose data was let go at `let_go`, outlived `lifetime`,
-/// its access category's, at
-/// `now`: dot11EDCATableMSDULifetime (IEEE Std 802.11-2020,
-/// Annex C), the time after the MSDU's initial transmission after which no
-/// further attempt is made. Its age counts from when it could go
-/// ([`Frame::could_go`]), which its initial transmission follows.
+/// its access category's, at `now`: no further attempt is made then (IEEE Std 802.11-2024,
+/// 10.23.2.12.1; the attribute is dot11EDCATableMSDULifetime at a station and
+/// dot11QAPEDCATableMSDULifetime at an access point).
+///
+/// DEPARTURE: the standard's timer starts as the MSDU is passed to the MAC (the same clause). Ours
+/// counts from when the frame could go ([`Frame::could_go`]): it was laid, and its link's data was
+/// let go. What waited for a client that slept would else be old as the client asks for it, and how
+/// long the network keeps what it has not given is the network's.
 pub(crate) fn expired(record: &Frame, let_go: Instant, now: Instant, lifetime: Duration) -> bool {
     now.checked_duration_since(record.could_go(let_go))
         .is_some_and(|age| age >= lifetime)

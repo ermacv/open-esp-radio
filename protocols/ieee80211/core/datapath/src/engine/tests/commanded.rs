@@ -961,6 +961,25 @@ fn installed(engine: &Station<'_, '_>) -> (bool, usize) {
 
 const EAPOL: FrameClass = FrameClass::Eapol(UP6, PeerQos::Qos);
 
+/// EAPOL without QoS does not go over a link with QoS: it was written for another, and its peer is
+/// sent QoS Data alone. Nor does EAPOL go without a link.
+#[test]
+fn eapol_goes_over_the_link_that_it_was_written_for() {
+    on_open(|engine, mut around| {
+        let nonqos = FrameClass::Eapol(UP6, PeerQos::NonQos);
+        given(engine, &mut around, order(nonqos, OPEN), |frame| frame);
+        let unsent = Some((FrameEnd::NotSent(Unsent::NoLink), false, false));
+        assert_eq!(frame_end(engine, &mut around), unsent);
+        let _ = engine.command(StationCommand::Unlink(tickets().unlink), &mut around.turn());
+        assert_eq!(ends(engine, &mut around).0, [End::Unlinked]);
+        for class in [nonqos, EAPOL] {
+            given(engine, &mut around, order(class, OPEN), |frame| frame);
+            assert_eq!(frame_end(engine, &mut around), unsent);
+        }
+        assert_eq!(sent(&around).len(), 0);
+    });
+}
+
 /// The keys that go before a frame are written before it goes, and the frame goes open though its
 /// link has a key; the link's data goes once the frame is delivered, and not when it is not. The
 /// keys stay either way, and their places come back with the end.
@@ -1130,7 +1149,7 @@ fn a_station_says_that_it_leaves_and_that_it_is_back() {
         assert_eq!(sent(&around).len(), 1, "a chain is on the air");
         answers(engine, &mut around, BEST_EFFORT, Air::Ack);
         let null = |mpdu: &[u8]| (mpdu[0], mpdu[1]);
-        assert_eq!(null(&sent(&around)[1]), (0x48, 0x11));
+        assert_eq!(null(&sent(&around)[1]), (0xc8, 0x11));
         answers(engine, &mut around, VOICE, Air::Ack);
         assert_eq!(ends(engine, &mut around).0, [End::Is(FrameEnd::Delivered)]);
         assert_eq!(sent(&around).len(), 2, "the data rests");
@@ -1138,7 +1157,7 @@ fn a_station_says_that_it_leaves_and_that_it_is_back() {
         let _ = engine.command(home, &mut around.turn());
         let went = sent(&around);
         assert_eq!(went.len(), 4);
-        assert!(went[2..].iter().any(|mpdu| null(mpdu) == (0x48, 0x01)));
+        assert!(went[2..].iter().any(|mpdu| null(mpdu) == (0xc8, 0x01)));
         answers(engine, &mut around, VOICE, Air::NoAck);
         answers(engine, &mut around, VOICE, Air::NoAck);
         assert_eq!(

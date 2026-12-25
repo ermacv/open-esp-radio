@@ -92,11 +92,14 @@ impl WmmParameterSet {
         *category.select(&self.access_categories)
     }
 
-    /// The EDCA parameters of a QoS station whose access point advertises
-    /// none: the default dot11EDCATable of IEEE 802.11-2020 Table 9-155
-    /// for an OFDM, ERP, HT or HE PHY (aCWmin 15, aCWmax 1023), records in
-    /// ACI order.
-    pub const STANDARD_DEFAULT: Self = Self::new(
+    /// The EDCA parameters of a QoS station whose access point advertises none: WMM's, for an OFDM,
+    /// ERP, HT or HE PHY (aCWmin 15, aCWmax 1023), records in ACI order. The standard's own table
+    /// has the same contention and longer TXOPs (IEEE Std 802.11-2024, table 9-194: a limit for each
+    /// category, 4.096 ms for video and 2.080 ms for voice); ours are the ones that a WMM network
+    /// counts with.
+    ///
+    /// SOURCE: Wi-Fi Alliance WMM Specification 1.2.0, 3.2.1, table 13.
+    pub const WMM_DEFAULT: Self = Self::new(
         0,
         Uapsd::NotSupported,
         [

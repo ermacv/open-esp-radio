@@ -12,7 +12,7 @@ use crate::ByCategory;
 pub struct EdcaAcParameters {
     /// Contention, admission-control and TXOP fields advertised on air.
     pub wmm: WmmAcParameters,
-    /// Maximum retention from software admission.
+    /// The longest that an MSDU is kept.
     pub msdu_lifetime: oer_portable_time_values::Duration,
 }
 
@@ -26,13 +26,14 @@ pub struct EdcaParameterSet {
 
 impl EdcaParameterSet {
     /// Default and largest standard MSDU retention time (500 TUs).
-    // SOURCE: IEEE 802.11-2020 Annex C, dot11EDCATableMSDULifetime.
+    // SOURCE: IEEE Std 802.11-2024, Annex C, the default of dot11EDCATableMSDULifetime, a station's,
+    // and of dot11QAPEDCATableMSDULifetime, an access point's.
     pub const DEFAULT_MSDU_LIFETIME: oer_portable_time_values::Duration =
         oer_portable_time_values::Duration::from_micros(500 * 1024);
 
     /// Non-AP defaults before a BSS is known.
-    // SOURCE: IEEE 802.11-2020 9.4.2.28, Table 9-155 (OFDM/ERP/HT/HE).
-    pub const STANDARD_DEFAULT: Self = Self::from_wmm(WmmParameterSet::STANDARD_DEFAULT);
+    // SOURCE: `WmmParameterSet::WMM_DEFAULT`'s.
+    pub const WMM_DEFAULT: Self = Self::from_wmm(WmmParameterSet::WMM_DEFAULT);
 
     /// A lifetime a category. SupportedEdca validates the whole table
     /// before it can be installed.
@@ -47,9 +48,9 @@ impl EdcaParameterSet {
     }
 
     /// Convert MIB lifetime values in time units
-    /// (`dot11EDCATableMSDULifetime`, IEEE Std 802.11-2020 Annex C) at the
-    /// record boundary: an MSDU's age counts on the image's monotonic time
-    /// from its software admission.
+    /// (`dot11EDCATableMSDULifetime` of a station, `dot11QAPEDCATableMSDULifetime` of an
+    /// access point, IEEE Std 802.11-2024, Annex C) at the record boundary. From when an
+    /// MSDU's age counts is the engine's.
     pub const fn from_time_units(
         wmm: WmmParameterSet,
         lifetimes: ByCategory<oer_protocols_ieee80211_wire::tsf::TimeUnits>,
@@ -89,7 +90,9 @@ impl EdcaParameterSet {
         self.wmm
     }
 
-    /// The lifetime of an MSDU of this access category.
+    /// The lifetime of an MSDU of this access category: at a station its
+    /// dot11EDCATableMSDULifetime, at an access point its dot11QAPEDCATableMSDULifetime (IEEE Std
+    /// 802.11-2024, 10.23.2.12.1).
     pub const fn msdu_lifetime(
         &self,
         category: WmmAccessCategory,
@@ -108,6 +111,6 @@ impl EdcaParameterSet {
 
 impl Default for EdcaParameterSet {
     fn default() -> Self {
-        Self::STANDARD_DEFAULT
+        Self::WMM_DEFAULT
     }
 }

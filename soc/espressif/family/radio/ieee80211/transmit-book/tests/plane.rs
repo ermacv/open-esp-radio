@@ -651,7 +651,7 @@ fn link() -> (BssData<ModelCaps>, NewLink) {
         BEST_EFFORT => Duration::from_millis(100),
         _ => EdcaParameterSet::DEFAULT_MSDU_LIFETIME,
     });
-    let set = EdcaParameterSet::new(WmmParameterSet::STANDARD_DEFAULT, lifetimes);
+    let set = EdcaParameterSet::new(WmmParameterSet::WMM_DEFAULT, lifetimes);
     let bss = BssData {
         edca: SupportedEdca::new(set).unwrap(),
         ..BssData::unknown()

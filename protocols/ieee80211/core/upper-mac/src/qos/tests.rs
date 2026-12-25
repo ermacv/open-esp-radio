@@ -3,7 +3,7 @@ use oer_protocols_ieee80211_wire::extensions::wmm::WmmAcParameters;
 
 /// The standard default EDCA set with ACM set on `restricted`.
 fn edca(restricted: &[WmmAccessCategory]) -> WmmParameterSet {
-    let defaults = WmmParameterSet::STANDARD_DEFAULT;
+    let defaults = WmmParameterSet::WMM_DEFAULT;
     let record = |category: WmmAccessCategory| WmmAcParameters {
         admission_control_mandatory: restricted.contains(&category),
         ..defaults.access_category(category)

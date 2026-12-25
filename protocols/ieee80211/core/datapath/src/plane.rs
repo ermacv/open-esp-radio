@@ -285,7 +285,7 @@ impl<K: Ieee80211Capabilities> BssData<K> {
     pub fn unknown() -> Self {
         Self {
             edca: const {
-                match SupportedEdca::new(EdcaParameterSet::STANDARD_DEFAULT) {
+                match SupportedEdca::new(EdcaParameterSet::WMM_DEFAULT) {
                     Some(edca) => edca,
                     None => panic!("a port contends by the standard's default set"),
                 }

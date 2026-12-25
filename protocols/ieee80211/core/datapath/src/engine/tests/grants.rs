@@ -304,7 +304,7 @@ fn a_grant_names_every_priority_that_goes_its_way() {
     on_later(|engine, mut around| {
         unlink(engine, &mut around);
         let mut to = station_link(2, HOUR);
-        let standard = WmmParameterSet::STANDARD_DEFAULT;
+        let standard = WmmParameterSet::WMM_DEFAULT;
         // In the order of the ACIs, as the element has them.
         let records = [
             WmmAccessCategory::BestEffort,

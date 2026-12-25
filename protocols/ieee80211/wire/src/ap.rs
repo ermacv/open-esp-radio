@@ -6,7 +6,7 @@
 //! Management decoding splits the fixed header and each fixed body as arrays
 //! before accessing fields; variable information elements remain borrowed slices.
 
-use crate::data::{IEEE80211_LEGACY_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN, MsduHeader, PeerQos};
+use crate::data::{IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN, MsduHeader, PeerQos};
 use crate::element::ElementId;
 use crate::frame::{
     ControlSubtype, FrameControlFields, FrameType, ManagementSubtype, QosAckPolicy,
@@ -73,7 +73,7 @@ pub enum ApPeerDisconnectKind {
 /// ```compile_fail,E0080
 /// use oer_protocols_ieee80211_wire::ap::ApDataFrame;
 /// fn short(frame: ApDataFrame<'_, 64>) {
-///     let _length = frame.encode(&mut [0; 95]);
+///     let _length = frame.encode(&mut [0; 97]);
 /// }
 /// # let _built: fn(ApDataFrame<'_, 64>) = short;
 /// ```
@@ -82,6 +82,11 @@ pub struct ApDataFrame<'payload, const M: usize> {
     pub access_point: Eui48,
     pub destination: Eui48,
     pub sequence_number: SequenceNumber,
+    /// Its TID, where the client has QoS.
+    pub priority: WmmUserPriority,
+    /// Whether the client has QoS: such a one is sent QoS Data alone (IEEE Std 802.11-2024,
+    /// 10.2.3.2).
+    pub qos: PeerQos,
     pub ether_type: EtherType,
     /// The place of the payload and its length there.
     pub payload: (&'payload [u8; M], Length<M>),
@@ -91,7 +96,7 @@ impl<const M: usize> ApDataFrame<'_, M> {
     /// Write the frame: its length.
     pub fn encode<const N: usize>(self, output: &mut [u8; N]) -> Length<N> {
         const {
-            match (IEEE80211_LEGACY_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN).checked_add(M) {
+            match (IEEE80211_QOS_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN).checked_add(M) {
                 Some(longest) if longest <= N => {}
                 _ => panic!("the longest data frame fits its array"),
             }
@@ -105,18 +110,22 @@ impl<const M: usize> ApDataFrame<'_, M> {
                 source: self.access_point,
                 ether_type: self.ether_type,
             },
-            WmmUserPriority::UP7,
-            PeerQos::NonQos,
+            self.priority,
+            self.qos,
             QosAckPolicy::Normal,
         );
-        // A non-QoS header has no QoS Control, its last two octets here.
-        let [mut header @ .., _, _] = plan.header;
+        let mut header = plan.header;
         crate::encoding::write_array::<22, _, _>(
             &mut header,
             &self.sequence_number.sequence_control().to_bytes(),
         );
         let (payload, length) = self.payload;
-        crate::encoding::FrameParts([&header, &plan.llc_snap, length.prefix(payload)]).fit(output)
+        crate::encoding::FrameParts([
+            plan.header_len.prefix(&header),
+            &plan.llc_snap,
+            length.prefix(payload),
+        ])
+        .fit(output)
     }
 }
 

@@ -13,36 +13,6 @@ use oer_protocols_ieee802_wire::{EtherType, Eui48};
 mod amsdu;
 pub use amsdu::{StaProtectedAmsduFrame, sta_protected_amsdu_frame_length};
 
-/// One unprotected 802.11 data MPDU sent by a station through its AP.
-///
-/// This is the frame shape used for EAPOL before CCMP keys are installed.
-/// The caller owns the MSDU payload and the output DMA buffer.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StaDataFrame<'a> {
-    pub source: OwnAddress,
-    pub bssid: Bssid,
-    pub destination: Eui48,
-    pub sequence_number: SequenceNumber,
-    pub ether_type: EtherType,
-    pub payload: &'a [u8],
-}
-
-impl StaDataFrame<'_> {
-    pub fn encode(self, output: &mut [u8]) -> Result<&mut [u8], StationFrameError> {
-        StaOpenDataFrame {
-            source: self.source,
-            bssid: self.bssid,
-            destination: self.destination,
-            sequence_number: self.sequence_number,
-            priority: WmmUserPriority::UP7,
-            peer_qos: PeerQos::NonQos,
-            ether_type: self.ether_type,
-            payload: self.payload,
-        }
-        .encode(output)
-    }
-}
-
 /// One unprotected data MPDU sent by a station through its AP, QoS data
 /// when the access point negotiated QoS.
 ///

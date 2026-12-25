@@ -61,23 +61,21 @@ pub enum FrameClass {
 }
 
 impl FrameClass {
-    /// Where the frame lies in the port, for the peer and its kind that `link` says; `None` when it needs a
-    /// link and has none. What goes in one row
-    /// of packet numbers with data lies among that data: their receiver has one counter for it
-    /// (IEEE Std 802.11-2024, 12.5.2.4.4). For a peer with QoS that is a TID's, and for one
-    /// without it all of its data, which lies in one list.
+    /// Where the frame lies in the port, for the peer and its kind that `link` says; `None` when it
+    /// needs a link and has none, or another than it was written for: a peer with QoS is sent QoS Data
+    /// alone (IEEE Std 802.11-2024, 10.2.3.2). EAPOL is of a link, and lies among the data that goes
+    /// in one row of packet numbers with it: their receiver has one counter for it (12.5.2.4.4). For
+    /// a peer with QoS that is a TID's, and for one without it all of its data, which lies in one
+    /// list.
     pub(super) const fn lane(self, link: Option<(PeerAt, PeerQos)>) -> Option<Lane> {
         Some(match (self, link) {
-            (Self::Eapol(priority, PeerQos::Qos), Some((peer, _))) => Lane::Tid(peer, priority),
+            (Self::Eapol(priority, PeerQos::Qos), Some((peer, PeerQos::Qos))) => {
+                Lane::Tid(peer, priority)
+            }
             (Self::Eapol(_, PeerQos::NonQos), Some((peer, PeerQos::NonQos))) => {
                 Lane::Tid(peer, WmmUserPriority::UP0)
             }
-            // Nobody without a link has a TID.
-            (Self::Eapol(_, PeerQos::Qos), None) => return None,
-            // Data without QoS to a peer that has it is in none of its TIDs.
-            (Self::Eapol(priority, PeerQos::NonQos), Some((_, PeerQos::Qos)) | None) => {
-                Lane::Own(TxContender::Category(priority.access_category()))
-            }
+            (Self::Eapol(..), Some(_) | None) => return None,
             (Self::Probe | Self::Management, _) => {
                 Lane::Own(TxContender::Category(WmmAccessCategory::Voice))
             }

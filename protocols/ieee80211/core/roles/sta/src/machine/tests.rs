@@ -3813,6 +3813,7 @@ fn every_encoder_waits_for_the_block_and_orders_its_frame() {
     let seventh = WmmUserPriority::UP7;
     for (encoding, class, sealed, attempts) in [
         (0, FrameClass::Eapol(seventh, PeerQos::NonQos), OPEN, 7),
+        (1, FrameClass::Eapol(seventh, PeerQos::Qos), OPEN, 7),
         (2, FrameClass::Eapol(seventh, PeerQos::NonQos), SEALED, 7),
         (3, FrameClass::Eapol(seventh, PeerQos::Qos), SEALED, 7),
         (4, FrameClass::Probe, OPEN, 1),
@@ -3827,11 +3828,11 @@ fn every_encoder_waits_for_the_block_and_orders_its_frame() {
             let encode = |world: &mut World<'_>| {
                 let (mut context, _) = world.station.transition();
                 let given = match encoding {
-                    0 | 2 | 3 => context
+                    0..=3 => context
                         .encode_eapol(
                             (
                                 the_bssid(),
-                                if encoding == 2 {
+                                if matches!(encoding, 0 | 2) {
                                     PeerQos::NonQos
                                 } else {
                                     PeerQos::Qos
@@ -4755,7 +4756,7 @@ fn a_missing_handshake_supplicant_leaves_the_handshake() {
 fn eapol_under_a_closed_voice_category_contends_as_video_in_tid_five() {
     use oer_protocols_ieee80211_wire::extensions::wmm::{WmmAcParameters, WmmParameterSet};
     fn closed(restricted: &[WmmAccessCategory]) -> AcAdmission {
-        let defaults = WmmParameterSet::STANDARD_DEFAULT;
+        let defaults = WmmParameterSet::WMM_DEFAULT;
         AcAdmission::from_edca(WmmParameterSet::new(
             1,
             oer_protocols_ieee80211_wire::extensions::wmm::Uapsd::NotSupported,
@@ -4794,10 +4795,7 @@ fn eapol_under_a_closed_voice_category_contends_as_video_in_tid_five() {
         let Ok(StationCommand::Frame(_, went)) = given else {
             panic!("EAPOL has a category");
         };
-        assert_eq!(
-            went.order().class,
-            FrameClass::Eapol(fifth, PeerQos::NonQos)
-        );
+        assert_eq!(went.order().class, FrameClass::Eapol(fifth, PeerQos::Qos));
         world.end_transmission(at(60), went, FrameEnd::Delivered);
 
         // A BSS that closes every category leaves EAPOL none, and the block stays.

@@ -22,7 +22,7 @@ fn the_standard_default_is_the_records_of_table_9_155() {
         )
     };
     for category in WmmAccessCategory::ALL {
-        let default = WmmParameterSet::STANDARD_DEFAULT.access_category(category);
+        let default = WmmParameterSet::WMM_DEFAULT.access_category(category);
         assert!(!default.admission_control_mandatory);
         assert_eq!(
             contention(default),

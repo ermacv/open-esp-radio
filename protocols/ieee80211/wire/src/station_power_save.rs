@@ -8,18 +8,18 @@
 //! merely encoding either frame never grants permission to stop the radio:
 //! the runtime must retain the corresponding acknowledged exchange.
 
-use crate::data::PeerQos;
-use crate::frame::QosControl;
+use crate::data::{IEEE80211_LEGACY_DATA_HEADER_LEN, IEEE80211_QOS_DATA_HEADER_LEN, PeerQos};
+use crate::frame::{FrameControlFields, QosControl};
 use crate::qos::Tid;
 use crate::sequence::SequenceNumber;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 
-/// Length of a legacy Null Data MPDU, excluding the hardware-owned FCS.
-pub const STA_NULL_DATA_FRAME_LEN: usize = 24;
+/// The longest Null, without its FCS.
+pub const NULL_FRAME_CAPACITY: usize = IEEE80211_QOS_DATA_HEADER_LEN;
 
-const NULL_DATA_TO_DS_FRAME_CONTROL: crate::frame::FrameControlFields =
-    crate::frame::FrameControlFields::from_bytes([0x48, 0x01]);
+/// Data, subtype Null, every flag clear.
+const NULL_FRAME_CONTROL: FrameControlFields = FrameControlFields::from_bytes([0x48, 0x00]);
 
 /// Power-management state advertised by a station to its access point.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,83 +30,85 @@ pub enum StaPowerManagement {
     PowerSave,
 }
 
-/// Complete inputs for one station-originated legacy Null Data frame.
-///
-/// The address geometry is fixed by the To-DS data-frame form: Address 1 and
-/// Address 3 are the BSSID, while Address 2 is the station transmitter.
+/// A Null of a station's to its access point: no data, and its header says whether the station
+/// sleeps.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StaNullDataFrame {
+pub struct StaNullFrame {
     pub station_address: Eui48,
     pub bssid: Eui48,
     pub sequence_number: SequenceNumber,
     pub power_management: StaPowerManagement,
+    /// Whether the access point has QoS.
+    pub qos: PeerQos,
 }
 
-impl StaNullDataFrame {
-    /// The MPDU without its FCS.
-    ///
-    /// This is the same standard frame shape exposed by Linux mac80211's
-    /// `ieee80211_nullfunc_get`: Data/NullFunc + ToDS, BSSID/STA/BSSID address
-    /// geometry, with the caller selecting the Power Management bit.
-    pub fn to_bytes(self) -> [u8; STA_NULL_DATA_FRAME_LEN] {
-        let mut frame = [0; STA_NULL_DATA_FRAME_LEN];
-        let frame_control = NULL_DATA_TO_DS_FRAME_CONTROL.with_power_management(matches!(
-            self.power_management,
-            StaPowerManagement::PowerSave
-        ));
-        crate::encoding::write_array::<0, _, _>(&mut frame, &frame_control.to_bytes());
-        crate::encoding::write_array::<4, _, _>(&mut frame, &self.bssid.octets());
-        crate::encoding::write_array::<10, _, _>(&mut frame, &self.station_address.octets());
-        crate::encoding::write_array::<16, _, _>(&mut frame, &self.bssid.octets());
-        crate::encoding::write_array::<22, _, _>(
-            &mut frame,
-            &self.sequence_number.sequence_control().to_bytes(),
-        );
-        frame
+impl StaNullFrame {
+    /// The MPDU without its FCS, and its length.
+    pub fn to_bytes(self) -> ([u8; NULL_FRAME_CAPACITY], Length<NULL_FRAME_CAPACITY>) {
+        null_frame(
+            NULL_FRAME_CONTROL
+                .with_to_ds_bit(true)
+                .with_power_management(self.power_management == StaPowerManagement::PowerSave),
+            [self.bssid, self.station_address, self.bssid],
+            self.sequence_number,
+            self.qos,
+        )
     }
 }
 
-/// The longest [`ApNullFrame`].
-pub const AP_NULL_FRAME_CAPACITY: usize = STA_NULL_DATA_FRAME_LEN + QOS_CONTROL_LEN;
-const QOS_CONTROL_LEN: usize = 2;
-
 /// A Null of an access point's to one of its clients: no data, and the header alone says whether
-/// more waits. A QoS Null to a client that has QoS, of the highest priority.
-///
-/// SOURCE: IEEE Std 802.11-2024, 9.2.4.5 (QoS Control), 9.3.2.1 (Data frames, the addresses of a
-/// frame from the DS).
+/// more waits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApNullFrame {
     pub client: Eui48,
     pub bssid: Eui48,
     pub sequence_number: SequenceNumber,
+    /// Whether the client has QoS.
     pub qos: PeerQos,
 }
 
 impl ApNullFrame {
     /// The MPDU without its FCS, and its length.
-    pub fn to_bytes(self) -> ([u8; AP_NULL_FRAME_CAPACITY], Length<AP_NULL_FRAME_CAPACITY>) {
-        let mut frame = [0; AP_NULL_FRAME_CAPACITY];
-        let control = NULL_DATA_TO_DS_FRAME_CONTROL
-            .with_to_ds_bit(false)
-            .with_from_ds_bit(true)
-            .with_qos(self.qos == PeerQos::Qos);
-        crate::encoding::write_array::<0, _, _>(&mut frame, &control.to_bytes());
-        crate::encoding::write_array::<4, _, _>(&mut frame, &self.client.octets());
-        crate::encoding::write_array::<10, _, _>(&mut frame, &self.bssid.octets());
-        crate::encoding::write_array::<16, _, _>(&mut frame, &self.bssid.octets());
-        crate::encoding::write_array::<22, _, _>(
-            &mut frame,
-            &self.sequence_number.sequence_control().to_bytes(),
-        );
-        match self.qos {
-            PeerQos::NonQos => (frame, Length::constant::<STA_NULL_DATA_FRAME_LEN>()),
-            PeerQos::Qos => {
-                let control =
-                    QosControl::from_bytes([0; QOS_CONTROL_LEN]).with_tid(Tid::constant::<7>());
-                crate::encoding::write_array::<24, _, _>(&mut frame, &control.to_bytes());
-                (frame, Length::constant::<AP_NULL_FRAME_CAPACITY>())
-            }
+    pub fn to_bytes(self) -> ([u8; NULL_FRAME_CAPACITY], Length<NULL_FRAME_CAPACITY>) {
+        null_frame(
+            NULL_FRAME_CONTROL.with_from_ds_bit(true),
+            [self.client, self.bssid, self.bssid],
+            self.sequence_number,
+            self.qos,
+        )
+    }
+}
+
+/// A Null to one peer: a QoS Null of the highest priority to one that has QoS, which is to be sent
+/// no other (IEEE Std 802.11-2024, 10.2.3.2).
+///
+/// SOURCE: IEEE Std 802.11-2024, 9.2.4.5 (QoS Control field), 9.3.2.1 (Data frames: the addresses by
+/// To DS and From DS).
+fn null_frame(
+    control: FrameControlFields,
+    [receiver, transmitter, third]: [Eui48; 3],
+    sequence_number: SequenceNumber,
+    qos: PeerQos,
+) -> ([u8; NULL_FRAME_CAPACITY], Length<NULL_FRAME_CAPACITY>) {
+    let mut frame = [0; NULL_FRAME_CAPACITY];
+    let control = control.with_qos(qos == PeerQos::Qos);
+    crate::encoding::write_array::<0, _, _>(&mut frame, &control.to_bytes());
+    crate::encoding::write_array::<4, _, _>(&mut frame, &receiver.octets());
+    crate::encoding::write_array::<10, _, _>(&mut frame, &transmitter.octets());
+    crate::encoding::write_array::<16, _, _>(&mut frame, &third.octets());
+    crate::encoding::write_array::<22, _, _>(
+        &mut frame,
+        &sequence_number.sequence_control().to_bytes(),
+    );
+    match qos {
+        PeerQos::NonQos => (
+            frame,
+            Length::constant::<IEEE80211_LEGACY_DATA_HEADER_LEN>(),
+        ),
+        PeerQos::Qos => {
+            let control = QosControl::from_bytes([0; 2]).with_tid(Tid::constant::<7>());
+            crate::encoding::write_array::<24, _, _>(&mut frame, &control.to_bytes());
+            (frame, Length::constant::<NULL_FRAME_CAPACITY>())
         }
     }
 }
