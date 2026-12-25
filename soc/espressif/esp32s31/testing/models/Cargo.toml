@@ -9,6 +9,7 @@ publish = false
 description = "ESP32-S31 device models for the register journal that more than one crate's tests read: the analog bus master, the PHY's blocks, the regions, the PSRAM die on its command port (the composition of the die's and the port's models), a host's busy script and a counter that jumps"
 
 [dependencies]
+oer-ip-espressif-tsens-block = { path = "../../../../../ip/espressif/tsens/block" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-ip-memspi3-model = { path = "../../ip/memspi3/model" }
 oer-ip-ap-memory-octal-psram-model = { path = "../../../../../ip/ap-memory/octal-psram/model" }

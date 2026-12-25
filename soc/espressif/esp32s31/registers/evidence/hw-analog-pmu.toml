@@ -9,14 +9,6 @@ id = "HW31_S31_CK_POWER_READBACK_20261027"
 description = "SOURCE: stand s31-c rev0, run hw31-20261027-pb1e-02-registers, lease #933, measured selection244 (current selection284) tag0x3120; report /home/ermacv/dev/oer-notes/research/hw31-tsens-feest-pmuck.md. The existing typed CK_POWER enable image writes low4=15 and bit22=1, preserving all other lanes. Full before/after readbacks are0x44000000/0x44400000, XOR0x00400000, a subset of the sourced mask0x0040000f. Every observed lane outside that mask is unchanged, including reserved/undeclared lanes. Low4 reads0 both before and after its requested15, so a retained readable15 or any functional low-bit identity is not established. Read-zero, transient, conditional and ignored-write mechanisms remain unresolved."
 
 [[sources]]
-id = "HW31_S31_TSENS_COLD_DAC_20261027"
-description = "SOURCE: s31-c rev0, hw31-20261027-pb1e-03-cold-240..243, sourcee4d719ab (current selectors280..283):separate cold arms omit/inject bit 23, bit 9, ordered pair in forced TSENS mode/div15. DAC15/11/15 readback holds and OUT responds in every arm; READY0/CLK_CONF1 persists despite requested ones. Explicit-one initialization is not necessary in tested forced mode; no ignored-write, physical-bit, FSM or lifecycle identity. First read includes about2.6us overhead. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-analog-pmu.toml (source HW31_S31_TSENS_COLD_DAC_20261027)."
-
-[[sources]]
-id = "HW31_S31_TSENS_INJECTION_20261027"
-description = "SOURCE: s31-c rev0, hw31-20261027-pb1e-03-inject-250..264, sourcee4d719ab (current285..299):15 cold omission/injection arms for bit 23, bit 9, pair, one/zero/repeats50/500us. Verified DAC11/15 and ongoing OUT response remain; READY0/CLK_CONF1. No distinct per-write or zero-controlled effect identified. Single traces do not establish equivalence, command/latch/gate identity, pulse width or ignored-write semantics. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-analog-pmu.toml (source HW31_S31_TSENS_INJECTION_20261027)."
-
-[[sources]]
 id = "HW_S31_PMU_TIE_BB_I2C_READS_ZERO_20261212"
 description = "SOURCE: stand s31-a rev0 (receiver), one radio-pair run of cases bring-up and ck-power on trial branch measure/648-ck-power commit 7bbfc7943 (tree 300f541cc plus the probe's read), our image written, then a verified power cycle before the run and another after it. After the registration, which wrote the trigger of TIE_HIGH_XPD_BB_I2C, the probe esp32s31-rx-ring read PMU.IMM_HP_CK_POWER_0 (pmu+0x0f0), wrote 0x10000000 (bit 28 alone), read it, wrote the word as read with bit 28 zero (the vendor's clearing read-modify-write of phy_open_i2c_xpd_new and phy_xpd_rf_new), read it, wrote 0x10000000 again and read it: every read 0x00000000, the clearing write 0x00000000; both boards then passed bring-up (registration 54 511 and 58 939 us). The bit is a write trigger: a read returns zero whatever was written, so the vendor's read and its write of zero in bit 28 change nothing the word holds. Not established: what a write of zero in bit 28 does to the power tie it drives (no observable of the tie was read), and the word's reads on other boards and revisions. Record evidence/648/ck-power/ck.json, SHA-256 7b4a04800f4c718f6d4b74ddb11abaa030a6a04003baadf6945fa98401e343fd."
 
@@ -35,3 +27,13 @@ description = "SOURCE: stand s31-c rev0, OpenOCD, a stop at the program's first 
 [[sources]]
 id = "HW_S31_SUPPLY_FUSES_20261224"
 description = "SOURCE: stands s31-a, s31-b and s31-c rev0, OpenOCD, one halt of each board and two reads alike, runs evidence/748/efuse-s31-a-1 to efuse-s31-c-2; report oer-notes research/748-the-pmus-words-2026-12-24.md. RD_SYS_PART1_DATA4's SPI_LDO_1V_DREF and SPI_LDO_1V_MUL are 7 and 4 on s31-b and s31-c, whose eFuse block has version 0.1, and 0 and 0 on s31-a, whose block has version 0.0 and whose identity words are not 0. The supply's voltage was not measured."
+
+[[sources]]
+id = "HW_S31_TSENS_RANGE_BEHIND_POWER_ON_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a, s31-b and s31-c rev v0.0, by the debugger, 2026-12-25, two cuts of the power each, no radio. The byte that holds the range, read by the analog bus: 0x00 while the analog side has no power, 0xff while its reset is held, 0x2f once it is let go, which is the range of DAC 15 under the two bits above it as 10. With 11 written into the range and the side switched off and on, 0x2f again. The code moved by 64 to 65 between the ranges 15 and 11. evidence/734/p1-sensor, six-*."
+
+[[sources]]
+id = "HW_S31_TSENS_BITS_ABOVE_THE_RANGE_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a, s31-b and s31-c rev v0.0, by the debugger, 2026-12-25, no radio. The two bits above the range in the byte 6 of the analog block 0x69, under each of the four ranges that hold the temperature. By the ROM's formula, in the range of DAC 15: with 10, what a reset leaves, 25, 24 and 20 degrees; with 11, 26, 25 and 22; with 00, 5, 27 and 12; with 01, 50, 25 and 34. Under each value the ranges agree within 2 degrees, twice each. So a write of the byte that clears the bits moves the temperature by an amount of each chip's own. Not known: their name and what they switch. evidence/734/p1-sensor, bit-*."

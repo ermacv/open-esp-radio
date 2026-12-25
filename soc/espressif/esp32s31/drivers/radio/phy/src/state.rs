@@ -172,7 +172,7 @@ struct CommonPhyState {
     temperature_acquisition: crate::tracking::temperature::StoredAcquisition,
     references: TemperatureReferences,
     tracking_gain_base: i8,
-    sensor_range: crate::analog::temperature::TemperatureRange,
+    sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range,
     /// The cold calibration's results: written whole by it, from
     /// [`crate::calibration::cold::ColdResults::UNMEASURED`] at every
     /// registration.
@@ -233,7 +233,7 @@ pub struct PhyCommonCalibration {
     /// `phy_param[302]`, which the vendor's retained calibration restores and
     /// every registration copies into the tracking temperature.
     pub power_reference_temperature: i16,
-    pub sensor_range: crate::analog::temperature::TemperatureRange,
+    pub sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range,
     pub rc_result: u8,
     pub filter_dcap: [u8; 5],
     pub dcode: [u8; 8],
@@ -277,7 +277,8 @@ impl PhyState {
                     crate::tracking::temperature::StoredAcquisition::UNOBSERVED,
                 references: TemperatureReferences::ZERO,
                 tracking_gain_base: 0,
-                sensor_range: crate::analog::temperature::TemperatureRange::Dac15,
+                sensor_range:
+                    oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
                 cold: crate::calibration::cold::ColdResults::UNMEASURED,
             },
             wifi: WifiPhyState {

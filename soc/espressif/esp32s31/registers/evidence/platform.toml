@@ -5,10 +5,6 @@ id = "ESP_IDF_4D59230D_S31_RTC_FAST_CLOCK_SOURCE"
 description = "SOURCE: ESP-IDF 4d59230ddff16327812782151ef0afef202dc6d7, https://github.com/espressif/esp-idf/blob/4d59230ddff16327812782151ef0afef202dc6d7/components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:968-1000. clk_ll_rtc_fast_set_src selects RC_FAST with code 0 and XTAL with code 1; clk_ll_rtc_fast_get_src returns invalid for the other two codes."
 
 [[sources]]
-id = "ESP_IDF_4D59230D_S31_TSENS_STRUCT"
-description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, https://github.com/espressif/esp-idf/blob/4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d/components/soc/esp32s31/register/soc/tsens_struct.h, sha256 f8db221ea3afe8c6022f599615d10afe0a1578fc3e6bc67e6c1cad474e4e6483. tsens_clk_conf_reg_t at line158 has clk_en bit0 and reserved_1 bits31:1. Pinned phy_tsens_read_init explicitly sets bits9/23, contradicting the reserved claim for those two bits; the remaining declared reserved lanes keep their source annotation."
-
-[[sources]]
 id = "S31_MODEM_SYSCON_STRUCT"
 description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/soc/esp32s31/include/modem/modem_syscon_struct.h: modem_syscon_dev_t and its register unions specify the modem clock gates, reset bits and shared control geometry."
 
@@ -55,10 +51,6 @@ description = "Pinned ESP32-S31 libphy.a member phy_tsens.o, complete phy_tsens_
 [[sources]]
 id = "BLOB_S31_TSENS_CLK_CONF_WRITES_20261027"
 description = "SOURCE(esp32s31): pinned libphy.a, esp-phy-lib 20f1db053a0e6cb9f1c09d255c43bf42483041d0, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2, phy_tsens.o::phy_tsens_read_init size 0x36. At +0x04/+0x12 it reads/writes CLK_CONF 0x20818018 setting bit0; +0x14/+0x1a reads/writes LP peripheral clock 0x20710030 setting bit30; +0x1c/+0x24 separately reads/writes CLK_CONF setting bit23; +0x26/+0x2c freshly reads/writes CLK_CONF setting bit9. Each store preserves other lanes. Loaded-bit analysis with riscv-integer ABI and call summaries finds preservation or overwritten dependencies, without status/branch use in this body. The tail reference to phy_set_tsens_power is at +0x2e, transfer +0x32, argument0=1. Decoding, control flow and references are complete; the tail call remains semantically opaque. These facts establish initialization write positions and order, not stored gates, pulse behavior or individual physical roles."
-
-[[sources]]
-id = "BLOB_S31_TSENS_RAW_READS_20261027"
-description = "SOURCE(esp32s31): pinned rev0 ROM ELF, esp-rom-elfs release 20260528, sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. phy_tsens_code_read at 0x2f825ee0 size 0x0c loads CTRL 0x20818000 at +0x04 and returns bits7:0. phy_tsens_temp_read_local at 0x2f825f1e size 0x5e loads CTRL at +0x2c; only bits7:0 feed phy_code_to_temp at +0x46. Neither direct body accesses CLK_CONF or polls READY before its raw sample. The code-read leaf is analysis-complete; the local-read body has complete decoding/control flow/references but opaque callee semantics. These observations establish no freshness or conversion-completion guarantee."
 
 [[sources]]
 id = "S31_REG_BASE"

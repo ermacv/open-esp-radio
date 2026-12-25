@@ -313,6 +313,7 @@ The temperature sensor is a device beside the radio's partitions
 `LP_PERI_CLKRST.TSENS_CTRL`, `LP_TSENS` and the SAR's analog-I2C power and
 reset word `PMU.ANA_PERI_PWR_CTRL` (the PAC's `TemperatureSensorPeripherals`).
 Its owner powers it and lends the powered sensor to what reads it:
+Its words and the table of its ranges are the unit `ip/espressif/tsens`'s.
 
 - `power_on` is the override's first acquire: SAR-I2C reset held, its named
   1 µs settle (`SAR_I2C_RESET_SETTLE`), the bus powered, reset released,
@@ -321,7 +322,7 @@ Its owner powers it and lends the powered sensor to what reads it:
 - the power-on gives `PoweredTemperature`, whose reader
   (`TemperatureReader`) gives the sensor's atoms: its code (one read of the
   control word) and its DAC field read and written over the analog bus
-  (`read_dac`, `write_dac`, a `SensorDac` code built in a const item). The
+  (`read_dac`, `write_range`: a `Range` of the unit, written as a field). The
   reading procedure (`phy_tsens_temp_read`: the range, the selection, the
   prime after a reset) is the PHY's driver over those atoms; a PHY
   operation is lent the powered sensor for its own length;
