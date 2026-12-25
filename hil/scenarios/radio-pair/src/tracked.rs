@@ -291,3 +291,45 @@ mod tests {
         assert!(heavy(window(100, 9), passes(20, 19)).is_err());
     }
 }
+
+/// MEASURE: twenty windows of the control in one boot: the frames that went unacknowledged, and
+/// those of them that the receiver was given.
+pub(crate) fn lost(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let (station, _registration) = fresh_receiver(cx, sender)?;
+    target(cx, station)?;
+    let mut table = Vec::new();
+    for _ in 0..20 {
+        let window = |millis| Window {
+            millis,
+            record: Record::Counts,
+        };
+        cx.device(RECEIVER)?
+            .call(window(DRAIN_MS), within(DRAIN_MS))?;
+        let posted = cx.device(RECEIVER)?.post(window(1_000))?;
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let sent: Bursted = cx.device(SENDER)?.call(
+            Burst {
+                to: To::Receiver { length: LENGTH },
+                frames: FRAMES,
+                gap_micros: 0,
+                rate: Rate::Ofdm6M,
+            },
+            burst_bound(FRAMES),
+        )?;
+        let windowed: Windowed = cx.device(RECEIVER)?.wait(posted, within(1_000))?;
+        let line = match (&sent, &windowed) {
+            (Bursted::Sent { acknowledged, .. }, Windowed::Counted { counts, .. }) => {
+                format!(
+                    "lost: acknowledged {acknowledged} given {}",
+                    counts.patterns
+                )
+            }
+            other => format!("lost: {other:?}"),
+        };
+        println!("{line}");
+        table.push(line);
+    }
+    keep(cx, RECEIVER, "lost", &table);
+    Ok(())
+}

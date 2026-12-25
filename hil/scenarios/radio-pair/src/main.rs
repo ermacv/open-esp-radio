@@ -34,7 +34,11 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 19] = [
+    Case {
+        name: "m-lost",
+        run: tracked::lost,
+    },
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
