@@ -15,7 +15,7 @@ use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     level_alarm::Timg0LevelAlarm,
     platform::Entropy,
-    start::{Chip, First, Hart0Tasks, StartFault},
+    start::{Chip, First, StartFault},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     self as driver, MacEvents, MacRaise, link::Link, mac_hand_over,
@@ -55,7 +55,7 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     // task, which serves the ring itself.
     wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio_irq, hart 0, Hardware, words 4;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::console::interrupt, line 41, context app, hart 0, Hardware;
-    alarm: AppAlarm = SystimerAlarm1 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Hart0Tasks, 1, SystimerAlarm1>, line 42, context app, hart 0, Hardware;
+    alarm: AppAlarm = SystimerAlarm1 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Esp32s31, 1, SystimerAlarm1>, line 42, context app, hart 0, Hardware;
 }
 
 /// The radio level's line.

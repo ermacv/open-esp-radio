@@ -161,7 +161,6 @@ members = [
     "soc/espressif/family/interrupt-table",
     "protocols/ieee80211/runtime",
     "protocols/ieee80211/contracts/security",
-    "portable/time/embassy",
     "soc/espressif/family/platform/executor",
     "soc/espressif/family/contracts/platform",
     "soc/espressif/family/drivers/pmu",
@@ -355,7 +354,6 @@ default-members = [
     "soc/espressif/family/interrupt-table",
     "protocols/ieee80211/runtime",
     "protocols/ieee80211/contracts/security",
-    "portable/time/embassy",
     "soc/espressif/family/platform/executor",
     "soc/espressif/family/contracts/platform",
     "soc/espressif/family/drivers/pmu",
@@ -479,7 +477,6 @@ oer-soc-espressif-family-radio-ieee80211-receive-keeper = { path = "soc/espressi
 oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "soc/espressif/family/drivers/usb-serial-jtag" }
 oer-soc-espressif-esp32s31-platform-layout = { path = "soc/espressif/esp32s31/platform/layout" }
 # The HIL agent images' shared dependencies.
-embassy-time = "0.5.1"
 oer-protocols-hil-protocol = { path = "protocols/hil/protocol", default-features = false }
 oer-soc-espressif-family-platform-runtime = { path = "soc/espressif/family/platform/runtime" }
 # The host tools' shared dependencies.
@@ -625,8 +622,6 @@ mixed_read_write_in_expression = "deny"
 # One owner: no lock, and no borrow of a cell held across an `await`.
 await_holding_lock = "deny"
 await_holding_refcell_ref = "deny"
-# Execution: no wait in a critical section (`clippy.toml` names its guards).
-await_holding_invalid_type = "deny"
 # The bans of `clippy.toml` are an image's (the third list): Clippy has
 # them on by itself, so this list switches them off for the host's code and
 # for tests.

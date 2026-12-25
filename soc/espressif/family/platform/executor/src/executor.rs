@@ -19,7 +19,7 @@ use crate::chip::{
 };
 pub(crate) use crate::context::NO_EXECUTOR;
 use crate::context::Running;
-use crate::task::{Current, Ready, Spawner, TaskId, Tasks};
+use crate::task::{Current, Ready, TaskId};
 
 use oer_soc_espressif_family_contracts_platform::HARTS;
 const UNASSIGNED_CORE: usize = usize::MAX;
@@ -91,11 +91,10 @@ pub(crate) fn ready(executor: u8) -> Option<&'static Ready> {
 
 /// Run `poll` as executor `swi`'s context, at the caller's interrupt level,
 /// and restore the preempted one.
-fn as_running<B: Binding, T: Tasks<Binding = B>>(swi: u8, poll: impl FnOnce()) {
-    let _: PhantomData<T> = PhantomData;
+fn as_running<B: Binding>(swi: u8, poll: impl FnOnce()) {
     let hart = crate::chip::current_hart::<B>();
     #[cfg(oer_trace)]
-    let observer = T::observer();
+    let observer = B::observer();
     #[cfg(oer_trace)]
     oer_portable_records_contracts_observer::observe!(
         observer,
@@ -119,18 +118,6 @@ fn as_running<B: Binding, T: Tasks<Binding = B>>(swi: u8, poll: impl FnOnce()) {
             crate::observation::Phase::WorkEnd
         )
     );
-}
-
-/// One poll round of executor `T::EXECUTOR`, in its context: whether a task
-/// is ready again.
-fn poll_tasks<B: Binding, T: Tasks<Binding = B>, R: crate::task::Roots>(roots: &mut R) -> bool {
-    let swi = const {
-        match SoftwareInterrupt::from_index(T::EXECUTOR) {
-            Some(swi) => swi,
-            None => panic!("software interrupt is out of range"),
-        }
-    };
-    crate::task::poll_round::<T, R>(swi.at(&READY), swi.at(&CURRENT), roots)
 }
 
 /// The core an executor's word names: none before its start.
@@ -247,26 +234,24 @@ pub struct Executor<B, const SWI: u8> {
 }
 
 impl<B: Binding, const SWI: u8> Executor<B, SWI> {
-    /// Run the tasks `T` and `roots` on the calling core, woken through the
+    /// Run `roots` on the calling core, woken through the
     /// executor's software interrupt: `wake` is that source's token of the
     /// image's interrupt table, whose entry names
-    /// [`wake_handler::<B, SWI, _>`](wake_handler) on this core. `init`
-    /// starts the first tasks; every root is ready for the first round
-    /// ([`Roots`](crate::task::Roots), `()` for none). It never returns: the hart's program
+    /// [`wake_handler::<B, SWI, _>`](wake_handler) on this core.
+    /// Every root is ready for the first round
+    /// ([`Roots`](crate::task::Roots)). It never returns: the hart's program
     /// ends with the chip's reset. A foreign
     /// hart's entry fails at compile time; duplicate startup records a fault.
-    pub fn run<T, R: crate::task::Roots, W, C, const H: u8, IT>(
+    pub fn run<R: crate::task::Roots, W, C, const H: u8, IT>(
         self,
         hart: &Hart<H>,
         router: &oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
         wake: W,
         part: W::Part,
         mut roots: R,
-        init: impl FnOnce(&Spawner<T>),
     ) -> !
     where
         Self: SignalExecutor,
-        T: Tasks<Binding = B>,
         W: Entry<Table = IT, Byte = C::Byte>,
         W::Part: oer_soc_espressif_family_interrupt_table::InterruptSource,
         C: oer_soc_espressif_family_interrupt_table::Controller,
@@ -279,19 +264,15 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
             ) {
                 panic!("the token is not this executor's software interrupt");
             }
-            if T::EXECUTOR != SWI {
-                panic!("the tasks are another executor's");
-            }
         };
         crate::hart_binding::check::<H, W>();
         let _ = (self.not_send, self.binding);
         router.bind(wake, part).open_for_good(&hart.on_hart());
         claim_core::<B>(const { SoftwareInterrupt::constant::<SWI>() });
-        init(&Spawner::new());
-        ready_roots::<T, R, SWI>();
+        ready_roots::<R, SWI>();
         loop {
-            round::<B, T, R, SWI>(&mut roots);
-            wait_for_work::<B, T, R, SWI>();
+            round::<B, R, SWI>(&mut roots);
+            wait_for_work::<B, R, SWI>();
         }
     }
 
@@ -299,34 +280,23 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
     /// they were before: no core its own, no task ready, no deadline kept or published. The
     /// hart's interrupts are enabled meanwhile, and its own line is open
     /// ([`OwnLine::executor`]).
-    ///
-    /// A set with static tasks has none that ends, so it does not build here.
-    pub fn run_to_end<T, R, const H: u8>(&mut self, _: &Hart<H>, mut roots: R)
+    pub fn run_to_end<R, const H: u8>(&mut self, _: &Hart<H>, mut roots: R)
     where
         Self: SignalExecutor,
-        T: Tasks<Binding = B>,
         R: crate::task::Roots,
     {
-        const {
-            if T::EXECUTOR != SWI {
-                panic!("the tasks are another executor's");
-            }
-            if T::COUNT != 0 {
-                panic!("a run with static tasks does not end");
-            }
-        };
         let swi = const { SoftwareInterrupt::constant::<SWI>() };
         forget_work(swi);
         claim_core::<B>(swi);
-        ready_roots::<T, R, SWI>();
+        ready_roots::<R, SWI>();
         loop {
-            round::<B, T, R, SWI>(&mut roots);
+            round::<B, R, SWI>(&mut roots);
             match roots.standing() {
-                crate::task::Standing::Running => wait_for_work::<B, T, R, SWI>(),
+                crate::task::Standing::Running => wait_for_work::<B, R, SWI>(),
                 crate::task::Standing::Ended => break,
             }
         }
-        as_running::<B, T>(SWI, || crate::time_driver::forget::<B>(swi));
+        as_running::<B>(SWI, || crate::time_driver::forget::<B>(swi));
         release_core(swi);
         forget_work(swi);
     }
@@ -341,12 +311,12 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
     /// SOURCE(esp32s31): a masked hart leaves `wfi` for an enabled line that pends: every
     /// wait of this executor stands in `interrupt_free` ([`wait_for_work`]), on both harts
     /// (HW_S31_FROM_CPU_ACROSS_HARTS_20261223).
-    pub fn rest<T: Tasks<Binding = B>>(&mut self, mut step: impl FnMut(&mut Self) -> Looked) -> ! {
+    pub fn rest(&mut self, mut step: impl FnMut(&mut Self) -> Looked) -> ! {
         loop {
             serve_interrupt::<B, _>(const { SoftwareInterrupt::constant::<SWI>() }, || ());
             match step(self) {
                 Looked::Worked => {}
-                Looked::Nothing => crate::chip::wait_for_interrupt::<B, T>(),
+                Looked::Nothing => crate::chip::wait_for_interrupt::<B, SWI>(),
             }
         }
     }
@@ -361,15 +331,15 @@ pub enum Looked {
 }
 
 /// Every root of `R` is ready for the first round.
-fn ready_roots<T: Tasks, R: crate::task::Roots, const SWI: u8>() {
+fn ready_roots<R: crate::task::Roots, const SWI: u8>() {
     let ready = const { SoftwareInterrupt::constant::<SWI>() }.at(&READY);
-    for root in T::COUNT..crate::task::root_end::<T, R>() {
+    for root in 0..crate::task::count::<R>() {
         ready.mark(root);
     }
 }
 
 /// One round of executor `SWI`: its timers, its raised signals, then each ready task once.
-fn round<B: Binding, T: Tasks<Binding = B>, R: crate::task::Roots, const SWI: u8>(roots: &mut R)
+fn round<B: Binding, R: crate::task::Roots, const SWI: u8>(roots: &mut R)
 where
     Executor<B, SWI>: SignalExecutor,
 {
@@ -387,12 +357,13 @@ where
     const { SoftwareInterrupt::constant::<SWI>() }
         .at(&WORK_PENDING.0)
         .store(0, Ordering::Release);
-    as_running::<B, T>(SWI, || {
-        crate::time_driver::service::<B, T>(const { SoftwareInterrupt::constant::<SWI>() });
+    as_running::<B>(SWI, || {
+        crate::time_driver::service::<B>(const { SoftwareInterrupt::constant::<SWI>() });
         // Raised signals wake their tasks before the round; a signal
         // raised meanwhile marks the work flag again.
         oer_soc_espressif_family_interrupt_table::signal::service::<Executor<B, SWI>>();
-        let _ = poll_tasks::<B, T, R>(roots);
+        let swi = const { SoftwareInterrupt::constant::<SWI>() };
+        let _ = crate::task::poll_round::<B, R>(swi, swi.at(&READY), swi.at(&CURRENT), roots);
     });
 }
 
@@ -526,15 +497,15 @@ pub(crate) fn pend_task<B: Binding>(swi: SoftwareInterrupt) {
     }
 }
 
-fn wait_for_work<B: Binding, T: Tasks<Binding = B>, R: crate::task::Roots, const SWI: u8>() {
+fn wait_for_work<B: Binding, R: crate::task::Roots, const SWI: u8>() {
     let swi = const { SoftwareInterrupt::constant::<SWI>() };
     oer_portable_machine_riscv::interrupt_free(|| {
         // ORDERING: Acquire: pairs with a pend's `Release` store of 1, so the
         // ready mark the waker wrote before it is seen by `any` below.
         if swi.at(&WORK_PENDING.0).load(Ordering::Acquire) == 0
-            && !swi.at(&READY).any(crate::task::root_end::<T, R>())
+            && !swi.at(&READY).any(crate::task::count::<R>())
         {
-            crate::chip::wait_for_interrupt::<B, T>();
+            crate::chip::wait_for_interrupt::<B, SWI>();
         }
     });
 }

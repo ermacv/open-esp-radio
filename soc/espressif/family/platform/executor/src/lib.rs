@@ -1,18 +1,17 @@
 #![no_std]
-#![cfg_attr(test, feature(type_alias_impl_trait))]
 
-//! Scheduler-free static task executor and time driver for Espressif
+//! Scheduler-free executor and time driver for Espressif
 //! staged-boot applications. The executor names no chip: its code is
 //! generic over a chip binding `B` (`Binding`), whose platform port the chip
 //! HAL implements, and the chip's composition crate declares the binding's
-//! statics once with `bind!`: the storage of the port's owned blocks, the
-//! one waker vtable and the Embassy time driver's symbols. The reset root
+//! statics once with `bind!`: the storage of the port's owned blocks and the
+//! one waker vtable. The reset root
 //! supplies the port's owned blocks; interrupt parts are bound through the
 //! image's typed interrupt router. The executor owns task execution,
 //! wake-up and timer-queue integration.
 //!
-//! - Each executor's tasks are declared by [`tasks!`] into static slots and
-//!   polled by a direct call per task; [`task`] describes the slots, the
+//! - An executor's tasks are its roots, futures pinned in the frame of the function that
+//!   runs it, polled by a direct call a task; [`task`] describes the
 //!   ready mask and the binding's one waker.
 //! - `Executor<B, SWI>` runs its tasks in thread mode, woken by its software
 //!   interrupt, whose entry names `wake_handler::<B, SWI, _>`.
@@ -94,11 +93,11 @@ mod timer_queue;
 mod words;
 
 #[cfg(feature = "chip")]
-pub use binding::{Binding, Storage, TimeDriver};
+pub use binding::{Binding, Storage};
 #[cfg(feature = "chip")]
 pub use executor::{Executor, Looked, OwnLine, Raise, ThreadContext, wake_handler};
 #[cfg(any(feature = "chip", test))]
-pub use task::{AlreadyStarted, Root, Roots, Spawner, TaskId, Tasks};
+pub use task::{Root, Roots, TaskId};
 #[cfg(feature = "chip")]
 pub use time_driver::{AlarmGrant, OpenAlarm, Time, alarm_interrupt, grant, init};
 #[cfg(any(feature = "chip", test))]
@@ -108,6 +107,5 @@ pub use timer::{SystemClock, Timer};
 #[cfg(feature = "chip")]
 #[doc(hidden)]
 pub mod __bind {
-    pub use embassy_time_driver::Driver;
     pub use oer_soc_espressif_family_platform_runtime::placed_static;
 }

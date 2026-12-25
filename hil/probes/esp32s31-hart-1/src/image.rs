@@ -28,10 +28,9 @@ use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     platform::Entropy,
     second,
-    secondary::{Hart1, Hart1Running, Hart1Tasks, OnHart1},
+    secondary::{Hart1, Hart1Running, OnHart1},
     start::{
-        Beside, Chip, Claim, First, Hart0Tasks, Observe, StartFault, Stopped, Timer, TrapFrame,
-        program_fault,
+        Beside, Chip, Claim, First, Observe, StartFault, Stopped, Timer, TrapFrame, program_fault,
     },
 };
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
@@ -61,10 +60,10 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     contexts { app: 1; }
     wake: WakeToken = FromCpu0Irq => wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
-    alarm: AppAlarm = SystimerAlarm0 => alarm_interrupt::<Hart0Tasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
+    alarm: AppAlarm = SystimerAlarm0 => alarm_interrupt::<Esp32s31, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
     /// Hart 1's own.
     wake1: Wake1Token = FromCpu1Irq => wake_handler::<Esp32s31, 1, FromCpu1Irq>, line 40, context app, hart 1, Rest;
-    alarm1: Alarm1Token = SystimerAlarm1 => alarm_interrupt::<Hart1Tasks, 1, SystimerAlarm1>, line 42, context app, hart 1, Hardware;
+    alarm1: Alarm1Token = SystimerAlarm1 => alarm_interrupt::<Esp32s31, 1, SystimerAlarm1>, line 42, context app, hart 1, Hardware;
 }
 
 oer_soc_espressif_family_platform_runtime::placed_static! {

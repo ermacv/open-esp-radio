@@ -36,8 +36,7 @@ git-fetch-with-cli = true
 [env]
 # The pinned compiler's public MIR API is shipped in rustc-dev. Only the
 # image reporter may import compiler crates; image builds set their own value.
-# The firmware crates that declare executor tasks (`tasks!`), and the
-# executor's own tests of the macro, keep each task's future in a static of
+# The firmware crates that declare a level's task (`level_task!`) keep its future in a static of
 # its own type, `type_alias_impl_trait`. The list is the crates that take an
 # unstable feature, no more and no fewer (the layer tests).
-RUSTC_BOOTSTRAP = "oer_build_image_compiler_facts,oer_soc_espressif_family_platform_executor,oer_hil_probes_esp32s31_rx_ring,oer_hil_probes_esp32s31_case_c_sender,oer_hil_probes_esp32s31_port"
+RUSTC_BOOTSTRAP = "oer_build_image_compiler_facts,oer_hil_probes_esp32s31_rx_ring,oer_hil_probes_esp32s31_case_c_sender,oer_hil_probes_esp32s31_port"

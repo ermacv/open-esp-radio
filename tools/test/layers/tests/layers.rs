@@ -392,7 +392,6 @@ fn the_boundary_is_named_by_package_or_domain() {
         "soc/espressif/esp32s31/drivers/radio/ieee80211",
         "soc/espressif/esp32s31/drivers/radio/phy",
         "portable/records/trace",
-        "portable/time/embassy",
         "portable/memory/hot",
         "portable/interrupt-table",
         "os/files",
@@ -1729,8 +1728,6 @@ enum Role {
     /// `protocols/bridges/*`: the one place two protocols' codecs meet.
     Bridge,
     Portable,
-    /// `portable/time/embassy`, the adapter of the executor's clock.
-    EmbassyAdapter,
     /// `portable/machine/mmio` and `portable/machine/riscv`: volatile register access and
     /// architectural instructions.
     HardwareAccess,
@@ -1841,7 +1838,6 @@ fn role_of_path(path: &str) -> Option<Role> {
         ["protocols", "bridges", ..] => Role::Bridge,
         ["protocols", ..] => Role::Protocol(protocol_role(path)?),
         ["portable", _, "model"] => Role::TestSupport,
-        ["portable", "time", "embassy"] => Role::EmbassyAdapter,
         // The names of an ISA are a library's, not an instruction.
         ["portable", "machine", "isa"] => Role::Portable,
         ["portable", "machine", ..] => Role::HardwareAccess,
@@ -1891,7 +1887,6 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             | Role::Protocol(_)
             | Role::SharedVocabulary
             | Role::Portable
-            | Role::EmbassyAdapter
             | Role::HardwareAccess
     );
     match from {
@@ -2067,12 +2062,10 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 | Role::HilAgent
                 | Role::HilProtocol
                 | Role::Portable
-                | Role::EmbassyAdapter
         ),
         Role::Protocol(_)
         | Role::SharedVocabulary
         | Role::Portable
-        | Role::EmbassyAdapter
         | Role::HardwareAccess
         | Role::Image
         | Role::Tool => true,
@@ -2214,7 +2207,6 @@ fn a_role_follows_from_the_path_alone() {
         ("portable/memory/placement", Some(Role::Portable)),
         ("portable/machine/mmio", Some(Role::HardwareAccess)),
         ("portable/machine/riscv", Some(Role::HardwareAccess)),
-        ("portable/time/embassy", Some(Role::EmbassyAdapter)),
         ("portable/machine/model", Some(Role::TestSupport)),
         ("portable/machine/isa", Some(Role::Portable)),
         (
@@ -3487,11 +3479,7 @@ fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
                 | Role::CoreSidePolicy
                 | Role::Protocol(ProtocolRole::Wire | ProtocolRole::Cipher | ProtocolRole::Core)
         ),
-        "embassy-sync" => false,
-        "embassy-time" => path == "portable/time/embassy",
-        "embassy-time-driver" => path == "soc/espressif/family/platform/executor",
-        "trouble-host" => image_path(path),
-        "bt-hci" => false,
+        "embassy-sync" | "embassy-time" | "embassy-time-driver" | "bt-hci" => false,
         // The RustCrypto cipher is a product dependency of the software AES
         // engine alone; a host tool may take it as its reference.
         "aes" => path.starts_with("portable/crypto/software/") || role == Role::Tool,
@@ -3544,7 +3532,6 @@ fn external_crates_reject_aliased_optional_target_and_runtime_stack_edges() {
 cooperate = { workspace = true, optional = true }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 signal = { package = "embassy-sync", version = "1", optional = true }
-host = { package = "trouble-host", version = "1", optional = true }
 clock = { package = "embassy-time", version = "1" }
 abi = { package = "embassy-time-driver", version = "1" }
 codec = { package = "bt-hci", version = "1" }
@@ -3572,7 +3559,6 @@ embassy-sync = "1"
             "embassy-sync",
             "embassy-time",
             "embassy-time-driver",
-            "trouble-host",
         ]
         .map(|dependency| (path.to_owned(), dependency.to_owned()))
         .into()
@@ -3901,25 +3887,12 @@ serde = "1"
 
 #[test]
 fn external_crate_homes_and_futures_exclusions_are_explicit() {
-    for (dependency, allowed) in [
-        ("embassy-time", vec!["portable/time/embassy"]),
-        (
-            "embassy-time-driver",
-            vec!["soc/espressif/family/platform/executor"],
-        ),
-        ("trouble-host", vec!["hil/probes/esp32s31-flash-reset"]),
-        ("bt-hci", vec![]),
-    ] {
-        for path in allowed {
-            assert!(
-                external_crate_allowed(path, role(path).unwrap(), dependency),
-                "{path} -> {dependency}"
-            );
-        }
+    for dependency in ["embassy-time", "embassy-time-driver", "bt-hci"] {
         for path in [
             "portable/time/contracts/clock",
             "protocols/ieee80211/runtime",
             "soc/espressif/esp32s31/hal",
+            "soc/espressif/family/platform/executor",
             "lab/fixture-helpers",
         ] {
             assert!(
@@ -3997,7 +3970,6 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("protocols/ieee80211/runtime", true),
         ("protocols/ieee80211/contracts/lower-mac", true),
         ("protocols/network/testing/model", true),
-        ("portable/time/embassy", true),
         ("hil/probes/esp32s31-flash-reset", true),
         ("lab/fixture-helpers", true),
     ] {
@@ -5948,7 +5920,6 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_on_oer() {
                 "protocols/ieee80211/contracts/lower-mac",
                 false,
             ),
-            (Role::EmbassyAdapter, "portable/time/embassy", false),
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
         ],
     );
@@ -5995,7 +5966,6 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_on_oer() {
             (Role::Portable, "portable/memory/placement", true),
             (Role::Portable, "portable/time/values", true),
             (Role::Portable, "portable/time/contracts/clock", false),
-            (Role::EmbassyAdapter, "portable/time/embassy", false),
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
                 Role::ChipAdapter,
@@ -6010,7 +5980,6 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_on_oer() {
             (Role::Application, "oer", true),
             (Role::HilBinding, "protocols/ieee80211/hil", true),
             (Role::HilChipAgent, "hil/agent", true),
-            (Role::EmbassyAdapter, "portable/time/embassy", true),
             (
                 Role::Composition,
                 "soc/espressif/esp32s31/composition",
@@ -6056,7 +6025,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_on_oer() {
 /// and agent, and its services' dictionaries.
 fn beside_the_entry(from: Role, to: Role) -> bool {
     match to {
-        Role::Application | Role::Portable | Role::EmbassyAdapter => true,
+        Role::Application | Role::Portable => true,
         Role::HilChipAgent | Role::HilAgent | Role::HilProtocol | Role::HilBinding => {
             from == Role::HilImage
         }
@@ -6093,7 +6062,6 @@ fn an_image_on_oer_takes_nothing_else_that_knows_a_chip() {
     for (from, to, allowed) in [
         (Role::HilImage, Role::HilChipAgent, true),
         (Role::HilImage, Role::HilBinding, true),
-        (Role::HilImage, Role::EmbassyAdapter, true),
         (Role::Image, Role::Application, true),
         (Role::Image, Role::HilChipAgent, false),
         (Role::HilImage, Role::Composition, false),
@@ -10866,12 +10834,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_SMALL_BLOCKS,
     ),
     (
-        "soc/espressif/family/platform/executor/src/task.rs",
-        "clippy::allow_attributes",
-        1,
-        "a macro's attribute, of which only some expansions have a use",
-    ),
-    (
         "soc/espressif/esp32s31/drivers/psram/src/sequence.rs",
         "unsafe_code",
         1,
@@ -11138,8 +11100,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/executor/src/binding.rs",
         "clippy::new_without_default",
-        2,
-        "the one driver is a static, built in a const context / the one storage is a static, built in a const context",
+        1,
+        "the one storage is a static, built in a const context",
     ),
     (
         "soc/espressif/family/platform/executor/src/executor.rs",
@@ -11182,12 +11144,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "a level task's place holds its future in static storage entered by its line's entry and its owner at disjoint times, and the one vtable's level kind dereferences the place's wake slot",
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/task.rs",
-        "unused_doc_comments",
-        1,
-        "a task's attributes go on its poll branch for its `cfg`; its doc comment has no item there, and a set whose tasks carry none would leave an expectation unfulfilled",
     ),
     (
         "soc/espressif/family/platform/executor/src/time_driver.rs",

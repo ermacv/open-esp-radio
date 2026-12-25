@@ -10,7 +10,7 @@ use super::*;
 use crate::{
     Root, SoftwareInterrupt,
     task::{
-        Current, PollToken, Tasks, poll_round,
+        Current, poll_round,
         tests::{TestBinding, ready},
     },
     timer_queue::WakeQueue,
@@ -42,22 +42,14 @@ impl Waits for TestBinding {
     }
 }
 
-/// A set of no task: the tests' roots are all their executor runs.
-struct NoTasks;
-impl Tasks for NoTasks {
-    type Binding = TestBinding;
-    const EXECUTOR: u8 = EXECUTOR;
-    const COUNT: u8 = 0;
-    fn poll(_: u8, _: &PollToken<Self>, _: &mut Context<'_>) {}
-}
-
 /// Run `rounds` rounds of `roots`, the counter `step` further before each.
 fn run(roots: &mut impl crate::Roots, rounds: u32, step: Duration) {
     let current = Current::new();
     for _ in 0..rounds {
         COUNTED.set(COUNTED.get() + step.as_micros());
         QUEUE.with_borrow_mut(|queue| queue.dispatch_expired(COUNTED.get(), mark));
-        poll_round::<NoTasks, _>(
+        poll_round::<TestBinding, _>(
+            SoftwareInterrupt::constant::<EXECUTOR>(),
             ready(EXECUTOR).expect("a test executor"),
             &current,
             &mut *roots,

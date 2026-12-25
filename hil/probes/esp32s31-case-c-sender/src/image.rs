@@ -27,7 +27,7 @@ use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     console::Binding,
     platform::Entropy,
-    start::{Chip, First, Hart0Tasks, StartFault, SystemClock, Timer as AppTimer},
+    start::{Chip, First, StartFault, SystemClock, Timer as AppTimer},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{Link, PortLink};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyPlace, wait::PhyTimer};
@@ -90,7 +90,7 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     radio: RadioTask = oer_soc_espressif_family_interrupt_table::TaskPart => RadioLevel, line 17, context radio_task, hart 0, Task;
     radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio_irq, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
-    app_alarm: AppAlarm = SystimerAlarm1 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Hart0Tasks, 1, SystimerAlarm1>, line 42, context app, hart 0, Hardware;
+    app_alarm: AppAlarm = SystimerAlarm1 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Esp32s31, 1, SystimerAlarm1>, line 42, context app, hart 0, Hardware;
 }
 
 /// The radio level's pend: by TIMG0 T0's handler above it, or by the

@@ -1,44 +1,25 @@
 # Espressif executor
 
-`oer-soc-espressif-family-platform-executor` runs statically placed tasks over the platform port.
-The image selects its chip binding, contexts, task set and timers. Protocol
+`oer-soc-espressif-family-platform-executor` runs a program's futures over the platform port.
+The image selects its chip binding, contexts and timers. Protocol
 runtimes expose futures; images choose which executor polls them.
 
 ## Tasks
 
-Each executor's tasks are declared by `tasks!`, as a set bound to that
-executor by type (`Executor<B, N>` of the chip binding `B`). A set may extend one other set of the same executor and mode
-(`App: Executor<B, 0> extends Library { … }`): the base's tasks keep their
-indices, the extending set's follow them, and running the executor with the
-extending set polls both through direct calls. `Spawner::base` gives the
-base's start right from the extending set's spawner, so a library declares
-its service tasks once and an image adds its own after them. A base on
-another executor fails const evaluation and one of another binding or mode
-fails the `Extends` bound.
-Each task lives in a static slot of its own type; a start writes the task's
-start in place, once: a second
-start is refused (`AlreadyStarted`). The executor makes the future in place, around
-the start's handle, at the task's first poll, in its own context, and the future never moves.
-The executor keeps one ready bit per task (at most `MAX_TASKS`), polls each
-task ready when a round starts once, by a direct call per task, and drops a
-finished task's future in place. A task woken during a round waits for the
-next one, after the executor's timers and signals. A start and its future stay in the
-executor's context, so neither need be `Send`. Every waker has one vtable, the binding's, whose data is the executor and the task's
+An executor's tasks are its roots (`task::Roots`, `()` for none): futures pinned in the frame
+of the function that runs it, whose types only the image knows. They compose as pairs, at most
+`MAX_TASKS` of them, checked at monomorphization. A root borrows its state from that frame, so
+neither it nor its state need be `Send`, and nothing starts or refuses a task at run time.
+
+The executor keeps one ready bit a task, polls each
+task ready when a round starts once, by a direct call, and does not poll a
+finished root again. Every root is ready for the first round. A task woken during a round waits for the
+next one, after the executor's timers and signals. Every waker has one vtable, the binding's, whose data is the executor and the task's
 index, never a pointer; the timer queue keeps one deadline per task by that
-index. Each task's poll is one direct call of its never-inlined instance of
-`task::poll_task`, whose zero-sized first parameter, `task::PollBoundary`,
-marks it in the DWARF for the image checks; a task set whose executor the
-image never runs links no boundary and none of its tasks' code.
-A thread-mode executor's `run` also takes roots (`task::Roots`, `()` for
-none): futures pinned in the frame of the function that runs it, which
-never returns, for the futures whose types only the image knows. Each
-root is a task at the index after its set's tasks (the set and its roots
-fit `MAX_TASKS`, checked at monomorphization): its waker names it, its
-signals and timers are a task's, and every root is ready for the first
-round. A root is polled through its own never-inlined `task::poll_root`
-with the same `PollBoundary` parameter, so the image checks find it as a
-task root; a finished root is not polled again. Both executors
-implement `SignalExecutor`, so an `IrqSignal` wakes a task of either by its
+index. Each poll of a root is one direct call of its never-inlined instance of
+`task::poll_root`, whose zero-sized first parameter, `task::PollBoundary`,
+marks it in the DWARF for the image checks. An executor
+implements `SignalExecutor`, so an `IrqSignal` wakes a task by its
 `TaskId`. An executor's context is the executor that runs on the core and
 the interrupt level it entered at (`mintstatus.mil`): a hardware interrupt
 that preempts it runs at a higher level and is never its context, so it gets
@@ -54,9 +35,7 @@ comparators and the fatal path; the hart geometry is the port's. Rust has no
 generic statics, so the chip's composition crate declares the binding once
 with `bind!(Esp32s31, Port)` (`soc/espressif/esp32s31/composition`): the `Storage` of the
 port's published lines, counter latch and comparator writer, the one
-`static` waker vtable. An image whose tasks still wait through `embassy-time` declares its time driver with `time_driver!`,
-which exports the Embassy time driver's `_embassy_time_now` and
-`_embassy_time_schedule_wake` symbols. The signal lists and memory contexts
+`static` waker vtable. The signal lists and memory contexts
 (`ThreadContext<SWI>`) name no binding, since an
 image links one.
 
@@ -111,7 +90,7 @@ the output.
 
 ## A start in its place
 
-A task's start, an executor's and a level's, stays in the slot its starter wrote
+A level's task's start stays in the slot its owner wrote
 it to. The future is made around `Given`, a one-word handle to that slot, and its
 body takes the start itself:
 
@@ -130,8 +109,7 @@ language's promise: the image's report names a frame above the move limit.
 A body that keeps a large start whole, as above, lays it once, where it lives between
 the waits. Taken apart at the `take`, it crosses the frame of every poll.
 
-The handle's lifetime is its future's (`TaskHost::Future<'a>`,
-`LevelHost::Future<'a>`): a body that would keep it in an output or a static does not
+The handle's lifetime is its future's (`LevelHost::Future<'a>`): a body that would keep it in an output or a static does not
 compile (`tests/chip-ui/start_handle.rs`). So the slot is free once the future is
 dropped. A handle dropped untaken drops the start.
 
@@ -239,8 +217,7 @@ records it through the staged runtime's `fatal::reset_recording` on platform `P`
 refuses nothing. `Executor::run` never returns: the hart's program ends with the chip's
 reset. `Executor::run_to_end` returns when each of its roots has finished, and leaves the
 executor's words as they were before: no hart its own, no task ready, no deadline kept or
-published, so that a waker that outlived its task marks a bit and raises nothing. It takes
-no set with static tasks, which do not end. `Executor::rest` is the idle of a hart that
+published, so that a waker that outlived its task marks a bit and raises nothing. `Executor::rest` is the idle of a hart that
 runs nothing: it lowers the hart's own line, looks for work and waits. `Raise` is the
 notify by that line, and `OwnLine` the line installed before its executor is made on its
 hart.
@@ -272,9 +249,8 @@ neither class reads no clock in the wait.
 
 ## Trace observations
 
-`tasks!` accepts `@observer: image::Observer;` before its task declarations;
-without that entry the observer is `Noop`. `Tasks::observer` supplies the
-image-selected value for each boundary, without an executor counter. Under `oer_trace`, `observation::Activity` reports work and
+`Binding::observer` supplies the observer of each boundary, without an executor counter:
+`Noop`, unless a binding says another. Under `oer_trace`, `observation::Activity` reports work and
 idle boundaries with hart, executor, raw CLIC level and wrapping platform
 monotonic microseconds. The event uses platform kind 40, channel 7. No factory,
 clock or context read is compiled into these points without `oer_trace`.
@@ -289,10 +265,7 @@ samples on its own hart and refuses windows of zero or at least 2^31 us
 (about 35 minutes). Timestamp and cumulative-counter differences wrap. This
 information has no scheduling policy or acceptance threshold.
 
-Timer events use the same observer and cfg. Each image declares its Embassy
-time driver with `time_driver!(Binding)` (default `Noop`) or
-`time_driver!(Binding, image::Observer)` for a unit-struct observer. Alarm
-handlers name their receiving task set. All observer calls are static, with
+Timer events use the same observer and cfg. All observer calls are static, with
 no callback table. The executor retains no measurement totals or window state.
 The PHY diagnostic image owns the timer report collector and its window guard.
 Uninstrumented builds contain no observation clock reads or observer state.
