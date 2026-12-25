@@ -101,7 +101,7 @@ pub(super) const fn edca<const TU: u16>() -> SupportedEdca<Caps> {
             voice: TimeUnits::new(TU),
         };
         match SupportedEdca::new(EdcaParameterSet::from_time_units(
-            WmmParameterSet::STANDARD_DEFAULT,
+            WmmParameterSet::WMM_DEFAULT,
             lifetimes,
         )) {
             Some(edca) => edca,

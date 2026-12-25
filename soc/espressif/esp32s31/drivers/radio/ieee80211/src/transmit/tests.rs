@@ -254,7 +254,7 @@ impl SettleCounter for Ticking {
 /// The best effort's contention of the standard's defaults and its
 /// lifetime, whole.
 fn contention() -> (Contention<ModelCaps>, RemainingLifetime) {
-    let set = SupportedEdca::<ModelCaps>::new(EdcaParameterSet::STANDARD_DEFAULT)
+    let set = SupportedEdca::<ModelCaps>::new(EdcaParameterSet::WMM_DEFAULT)
         .expect("the standard's defaults fit");
     let best_effort = WmmAccessCategory::BestEffort;
     (

@@ -39,7 +39,7 @@ use oer_protocols_ieee80211_wire::management_protection::{SaQuery, SaQueryTransa
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_power_save::{
-    ApNullFrame, StaNullDataFrame, StaPowerManagement,
+    ApNullFrame, StaNullFrame, StaPowerManagement,
 };
 
 use crate::engine::FrameGoes;
@@ -389,13 +389,15 @@ impl<X> Linked<X> {
             ),
             Owed::Null(power) => {
                 let sequence = own.take();
-                let null = StaNullDataFrame {
+                let (null, length) = StaNullFrame {
                     station_address: header.transmitter(),
                     bssid: header.receiver(),
                     sequence_number: sequence,
                     power_management: *power,
-                };
-                (sequence, write(block.octets(), &[&null.to_bytes()]))
+                    qos: header.peer_qos(),
+                }
+                .to_bytes();
+                (sequence, write(block.octets(), &[length.prefix(&null)]))
             }
             Owed::Empty => {
                 let sequence = own.take();

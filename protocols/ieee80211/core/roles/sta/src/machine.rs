@@ -4597,9 +4597,9 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
 
     /// The EAPOL frame of `message` to `bssid`: written and signed in the block that it goes from,
     /// contending in the access category `admission` leaves its user priority 7, at a rate and
-    /// until a moment. In the clear it is Data without QoS. Under the pairwise key it has the
-    /// Protected bit and the CCMP header's room, which the engine fills, and on a QoS BSS it is QoS
-    /// Data of that priority, where it takes its TID's numbers as its data does.
+    /// until a moment. On a QoS BSS it is QoS Data of that priority, where it takes its
+    /// TID's numbers as its data does (IEEE Std 802.11-2024, 10.2.3.2). Under the pairwise key it has
+    /// the Protected bit and the CCMP header's room, which the engine fills.
     fn encode_eapol(
         &mut self,
         (bssid, qos): (Bssid, PeerQos),
@@ -4609,12 +4609,12 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         purpose: TxPurpose,
     ) -> Result<Command<T, K>, EapolUnsent> {
         use FrameProtection;
-        use oer_protocols_ieee80211_wire::station::{StaDataFrame, StaProtectedDataFrame};
+        use oer_protocols_ieee80211_wire::station::{StaOpenDataFrame, StaProtectedDataFrame};
         let priority = eapol_priority(admission)?;
         let source = self.config.address;
-        let (qos, sealed) = match protection {
-            EapolProtection::Open => (PeerQos::NonQos, FrameProtection::Unprotected),
-            EapolProtection::Pairwise => (qos, FrameProtection::Protected),
+        let sealed = match protection {
+            EapolProtection::Open => FrameProtection::Unprotected,
+            EapolProtection::Pairwise => FrameProtection::Protected,
         };
         let order = FrameOrder {
             class: FrameClass::Eapol(priority, qos),
@@ -4630,11 +4630,13 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         let sent = self.courier.frame(tag, order, |frame| {
             // The frame around the message, which is written behind it.
             let around = match protection {
-                EapolProtection::Open => StaDataFrame {
+                EapolProtection::Open => StaOpenDataFrame {
                     source,
                     bssid,
                     destination: bssid.get(),
                     sequence_number: UNNUMBERED,
+                    priority,
+                    peer_qos: qos,
                     ether_type: EtherType::EAPOL,
                     payload: &[],
                 }

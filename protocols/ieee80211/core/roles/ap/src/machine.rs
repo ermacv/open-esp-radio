@@ -80,7 +80,7 @@ use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpPacketNumber};
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::data::{
-    DataHeaderTemplate, DataInterfaceRole, IEEE80211_LEGACY_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN,
+    DataHeaderTemplate, DataInterfaceRole, IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN,
     PeerQos, decapsulate_data_frames,
 };
 use oer_protocols_ieee80211_wire::eapol::{GTK_KDE_LEN, IGTK_KDE_LEN};
@@ -144,7 +144,7 @@ pub const AP_FRAME_CAPACITY: usize = {
     if EAPOL_KEY_LEN + RSN_PLAIN_KEY_DATA_CAPACITY + WRAP_LEN > EAPOL_CAPACITY {
         panic!("the longest Message 3 fits the access point's EAPOL frame");
     }
-    let capacity = IEEE80211_LEGACY_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN + EAPOL_CAPACITY;
+    let capacity = IEEE80211_QOS_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN + EAPOL_CAPACITY;
     if capacity < AP_ASSOCIATION_RESPONSE_LEN {
         panic!("every frame the access point encodes fits its block");
     }
@@ -542,20 +542,23 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Desk<'_, T, K, CLIENTS> {
         self.protected(client, to, ApManagementSubtype::Action, &body)
     }
 
-    /// The message that `write` writes into its place, in an unprotected data frame without QoS.
+    /// The message that `write` writes into its place, in an unprotected data frame: QoS Data to a
+    /// client with QoS, which is sent no other (IEEE Std 802.11-2024, 10.2.3.2).
     fn eapol(
         &mut self,
         client: Index<CLIENTS>,
-        to: IndividualAddress,
+        (to, qos): (IndividualAddress, PeerQos),
         write: impl FnOnce(&mut [u8]) -> Option<&mut [u8]>,
     ) -> Result<Made<T, CLIENTS>, NotMade> {
-        let class = FrameClass::Eapol(EAPOL_PRIORITY, PeerQos::NonQos);
+        let class = FrameClass::Eapol(EAPOL_PRIORITY, qos);
         let order = self.order(class, FrameProtection::Unprotected);
         // The frame around the message, which is written behind it.
         let around = ApDataFrame {
             access_point: self.access_point(),
             destination: to.get(),
             sequence_number: UNNUMBERED,
+            priority: EAPOL_PRIORITY,
+            qos,
             ether_type: EtherType::EAPOL,
             payload: (&[], Length::ZERO),
         };
@@ -1529,7 +1532,9 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                 Owed::frame(made.map(|made| made.then(then)))
             }
             Owes::Message1(message, sending) => {
-                let made = desk.eapol(client, address, |place| message.write(place).ok());
+                let made = desk.eapol(client, (address, sending.qos), |place| {
+                    message.write(place).ok()
+                });
                 sent(desk, made, sending)
             }
             Owes::Message3(message, sending, last) => {
@@ -1538,7 +1543,7 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                     Pairwise::Given => None,
                 };
                 let made = group.ok_or(NotMade).and_then(|keys| {
-                    desk.eapol(client, address, |place| {
+                    desk.eapol(client, (address, sending.qos), |place| {
                         write_message3(message, facts.elements, keys, last, place, aes)
                     })
                 });

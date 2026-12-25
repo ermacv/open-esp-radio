@@ -21,7 +21,7 @@ const VOICE: WmmAccessCategory = WmmAccessCategory::Voice;
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
 pub(super) const OPEN: FrameProtection = FrameProtection::Unprotected;
 const SEALED: FrameProtection = FrameProtection::Protected;
-const NONQOS: FrameClass = FrameClass::Eapol(WmmUserPriority::UP6, PeerQos::NonQos);
+const EAPOL: FrameClass = FrameClass::Eapol(WmmUserPriority::UP6, PeerQos::Qos);
 /// Of a frame that waits long.
 const LONG: Instant = Instant::from_micros(1_000_000);
 pub(super) const A: Client<2> = Client::<2>::new(0).unwrap();
@@ -70,12 +70,12 @@ pub(super) fn order(class: FrameClass, sealed: FrameProtection) -> FrameOrder {
 
 /// The frame of `order` with nothing behind its headers but the octet `tag`, thrice.
 pub(super) fn frame(around: &mut Beside<'_>, order: FrameOrder, tag: u8) -> GivenFrame<ModelBlock> {
-    let control = match order.class {
-        FrameClass::Eapol(..) => 0x08,
-        FrameClass::Probe | FrameClass::Management => 0xc0,
+    let (control, header) = match order.class {
+        FrameClass::Eapol(..) => (0x88, 26),
+        FrameClass::Probe | FrameClass::Management => (0xc0, 24),
     };
     let sealed = order.sealed == SEALED;
-    let mut mpdu = vec![0; 24 + if sealed { 8 } else { 0 }];
+    let mut mpdu = vec![0; header + if sealed { 8 } else { 0 }];
     mpdu[0] = control;
     mpdu[1] = if sealed { 0x40 } else { 0 };
     mpdu.extend([tag; 3]);
@@ -236,7 +236,7 @@ pub(super) fn a_handshake<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'i
     assert_eq!(ends(engine, around), [End::Unlinked(0)]);
     tell(engine, around, A, ClientWord::Link(protected(CLIENT_A)));
     assert_eq!(ends(engine, around), [End::Linked(0, Done::Done)]);
-    let message3 = frame(around, order(NONQOS, OPEN), 3).behind(FrameKeys {
+    let message3 = frame(around, order(EAPOL, OPEN), 3).behind(FrameKeys {
         pairwise: Some(key_of(CLIENT_A, 5)),
         group: None,
     });

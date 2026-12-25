@@ -41,7 +41,7 @@ impl crate::Ieee80211Capabilities for Backend {
 }
 
 fn standard() -> SupportedEdca<Backend> {
-    SupportedEdca::new(crate::EdcaParameterSet::STANDARD_DEFAULT)
+    SupportedEdca::new(crate::EdcaParameterSet::WMM_DEFAULT)
         .expect("the standard's defaults fit the backend")
 }
 
@@ -160,7 +160,7 @@ fn received(
     ecw_max: oer_portable_values_bounded::bits::U8<4>,
 ) -> oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet {
     use oer_protocols_ieee80211_wire::extensions::wmm::{WmmAcParameters, WmmParameterSet};
-    let standard = WmmParameterSet::STANDARD_DEFAULT;
+    let standard = WmmParameterSet::WMM_DEFAULT;
     WmmParameterSet::new(
         7,
         oer_protocols_ieee80211_wire::extensions::wmm::Uapsd::Supported,

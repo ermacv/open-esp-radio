@@ -837,7 +837,7 @@ pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<Mode
 /// taken of another category shows.
 pub(super) fn lives(lifetime: Duration) -> SupportedEdca<ModelCaps> {
     SupportedEdca::new(EdcaParameterSet::new(
-        oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet::STANDARD_DEFAULT,
+        oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet::WMM_DEFAULT,
         oer_protocols_ieee80211_contracts_lower_mac::ByCategory {
             best_effort: lifetime,
             background: EdcaParameterSet::DEFAULT_MSDU_LIFETIME,

@@ -83,7 +83,13 @@ impl DataHeaderTemplate {
     }
 
     /// What the access point of `bssid` sends its group: without QoS, as a receiver may have
-    /// none, and to the group address that each MSDU names (IEEE Std 802.11-2020, 9.3.2.1).
+    /// none, and to the group address that each MSDU names (IEEE Std 802.11-2024, 9.3.2.1).
+    ///
+    /// DEPARTURE: IEEE Std 802.11-2024, 10.2.3.2, asks for QoS Data where the sender knows that every
+    /// station of the BSS has QoS, though it allows this one while a receiver has none. Ours has one
+    /// header whoever comes and goes: the frames of a group key go in one order of packet numbers,
+    /// which each receiver counts in a lane of the frame's TID or of none, and a header that changed
+    /// with the members would part what lies in the port already into two.
     pub const fn to_group(bssid: IndividualAddress, protection: LinkProtection) -> Self {
         let addresses = [Eui48::BROADCAST, bssid.get()];
         Self::of(LinkEnd::Group, addresses, PeerQos::NonQos, protection)

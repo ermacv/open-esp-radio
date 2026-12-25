@@ -660,7 +660,7 @@ fn config() -> ApConfig<ModelCaps> {
     ApConfig {
         address: address(OWN),
         advertisement: ADVERTISEMENT,
-        edca: SupportedEdca::new(EdcaParameterSet::STANDARD_DEFAULT).unwrap(),
+        edca: SupportedEdca::new(EdcaParameterSet::WMM_DEFAULT).unwrap(),
         policy: ApPolicy::new(ApPolicyValues {
             association: Duration::from_secs(15),
             handshake_first: Duration::from_millis(100),

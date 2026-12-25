@@ -283,7 +283,7 @@ const fn config() -> ApConfig<ModelCaps> {
             None => panic!("an individual address"),
         },
         advertisement: ADVERTISEMENT,
-        edca: match SupportedEdca::new(EdcaParameterSet::STANDARD_DEFAULT) {
+        edca: match SupportedEdca::new(EdcaParameterSet::WMM_DEFAULT) {
             Some(edca) => edca,
             None => panic!("the port contends by the standard's set"),
         },
@@ -729,6 +729,9 @@ fn words(tag: TxTag<CLIENTS>, to: FrameTo<CLIENTS>, order: &FrameOrder, bytes: &
         };
         return format!("{whom}protected {what}");
     }
+    if let FrameClass::Eapol(_, qos) = order.class {
+        assert_eq!(qos == PeerQos::Qos, bytes[0] == 0x88, "the class says it");
+    }
     let what = match bytes[0] {
         0xb0 if word(24) == 3 => format!(
             "{} {}",
@@ -740,7 +743,7 @@ fn words(tag: TxTag<CLIENTS>, to: FrameTo<CLIENTS>, order: &FrameOrder, bytes: &
         0x30 => format!("reassociation {}", word(26)),
         0xa0 => format!("disassociation {}", word(24)),
         0xc0 => format!("deauthentication {}", word(24)),
-        0x08 => {
+        0x08 | 0x88 => {
             let key = message(bytes);
             let key = key.key_frame().unwrap();
             let name = if key.key_info().mic() { "m3" } else { "m1" };
@@ -754,8 +757,11 @@ fn words(tag: TxTag<CLIENTS>, to: FrameTo<CLIENTS>, order: &FrameOrder, bytes: &
 /// The EAPOL packet of a data frame the access point sent.
 fn message(bytes: &[u8]) -> OwnedEapolFrame<512> {
     assert_eq!(bytes[1] & 0x43, 0x02, "an open From-DS frame");
-    assert_eq!(bytes[30..32], EtherType::EAPOL.octets());
-    OwnedEapolFrame::try_copy(RsnInterface::Station, Eui48::new(AP), &bytes[32..]).unwrap()
+    // A QoS Control field lies before the LLC/SNAP of QoS Data.
+    let payload = if bytes[0] == 0x88 { 34 } else { 32 };
+    assert_eq!(bytes[payload - 2..payload], EtherType::EAPOL.octets());
+    let packet = &bytes[payload..];
+    OwnedEapolFrame::try_copy(RsnInterface::Station, Eui48::new(AP), packet).unwrap()
 }
 
 /// The other side: one station with its own numbers and keys.

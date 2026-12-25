@@ -160,7 +160,7 @@ pub(crate) struct OverTheDevice<'a, 'id, S: Seat<'id>, A> {
 /// The lifetime of `time_units`.
 fn lifetime(time_units: u16) -> RemainingLifetime {
     let set = EdcaParameterSet::from_time_units(
-        WmmParameterSet::STANDARD_DEFAULT,
+        WmmParameterSet::WMM_DEFAULT,
         ByCategory::from_fn(|_| TimeUnits::new(time_units)),
     );
     SupportedEdca::<ModelCaps>::new(set)

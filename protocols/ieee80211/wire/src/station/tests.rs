@@ -336,7 +336,9 @@ fn he_ul_mu_power_rejects_a_rate_above_the_reference() {
 #[test]
 fn sta_data_frame_encodes_to_ds_llc_snap() {
     let mut output = [0; 64];
-    let len = StaDataFrame {
+    let len = StaOpenDataFrame {
+        priority: crate::qos::WmmUserPriority::UP7,
+        peer_qos: crate::data::PeerQos::NonQos,
         source: crate::address::OwnAddress::new(
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 3, 4, 5, 6, 7]))
                 .unwrap(),
@@ -678,7 +680,9 @@ fn station_encoders_admit_complete_capacity_before_writing() {
     let source = OwnAddress::new(IndividualAddress::new(Eui48::new(LOCAL)).unwrap());
     let bssid = Bssid::new(IndividualAddress::new(Eui48::new(BSSID)).unwrap()).unwrap();
     let sequence_number = seq(0);
-    let data = StaDataFrame {
+    let data = StaOpenDataFrame {
+        priority: crate::qos::WmmUserPriority::UP7,
+        peer_qos: crate::data::PeerQos::NonQos,
         source,
         bssid,
         destination: Eui48::new(BSSID),

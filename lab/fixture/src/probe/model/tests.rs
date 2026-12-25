@@ -22,7 +22,7 @@ const ADVERTISEMENT: Advertisement = match Advertisement::new(
     match WmmParameters::new(
         4,
         oer_protocols_ieee80211_wire::extensions::wmm::Uapsd::NotSupported,
-        [WmmParameterSet::STANDARD_DEFAULT.access_category(WmmAccessCategory::BestEffort); 4],
+        [WmmParameterSet::WMM_DEFAULT.access_category(WmmAccessCategory::BestEffort); 4],
     ) {
         Some(value) => value,
         None => panic!("the WMM parameters fit their fields"),

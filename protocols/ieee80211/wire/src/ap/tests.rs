@@ -261,28 +261,38 @@ fn the_shared_rate_is_the_highest_legacy_rate_both_have() {
 }
 
 #[test]
-fn ap_eapol_data_frame_uses_from_ds_address_mapping() {
+fn an_access_points_eapol_is_from_the_ds_and_of_its_clients_qos() {
+    use crate::data::PeerQos;
     let access_point = [2, 0, 0, 0, 0, 1];
     let peer = [2, 0, 0, 0, 0, 2];
-    let mut output = [0; 64];
-    let length = ApDataFrame {
-        access_point: Eui48::new(access_point),
-        destination: Eui48::new(peer),
-        sequence_number: seq(9),
-        ether_type: EtherType::new(0x888e),
-        payload: (&[1, 2, 3, 0xee], Length::constant::<3>()),
+    for (qos, control, tid) in [
+        (PeerQos::NonQos, 0x08, &[][..]),
+        (PeerQos::Qos, 0x88, &[7, 0]),
+    ] {
+        let mut output = [0; 64];
+        let length = ApDataFrame {
+            access_point: Eui48::new(access_point),
+            destination: Eui48::new(peer),
+            sequence_number: seq(9),
+            priority: crate::qos::WmmUserPriority::UP7,
+            qos,
+            ether_type: EtherType::new(0x888e),
+            payload: (&[1, 2, 3, 0xee], Length::constant::<3>()),
+        }
+        .encode(&mut output);
+        let expected = [
+            &[control, 0x02, 0, 0][..],
+            &peer,
+            &access_point,
+            &access_point,
+            &[0x90, 0],
+            tid,
+            &[0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e, 1, 2, 3],
+        ]
+        .concat();
+        assert_eq!(length.prefix(&output), expected);
+        assert_eq!(output[length.get()], 0, "nothing past the payload's length");
     }
-    .encode(&mut output);
-
-    assert_eq!(length.get(), 24 + 8 + 3);
-    assert_eq!(output[35], 0, "nothing past the payload's length");
-    assert_eq!(&output[..2], &0x0208_u16.to_le_bytes());
-    assert_eq!(&output[4..10], &peer);
-    assert_eq!(&output[10..16], &access_point);
-    assert_eq!(&output[16..22], &access_point);
-    assert_eq!(&output[22..24], &0x0090_u16.to_le_bytes());
-    assert_eq!(&output[24..32], &[0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e]);
-    assert_eq!(&output[32..35], &[1, 2, 3]);
 }
 
 #[test]

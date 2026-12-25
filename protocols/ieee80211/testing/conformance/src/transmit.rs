@@ -328,7 +328,7 @@ impl Ieee80211Capabilities for SuiteCaps {
 /// A contention a harness may give: the standard's AC_BE of its defaults
 /// (AIFSN 3, ECWmin 4, TXOP limit 0) with a backoff of five slots.
 pub fn a_contention<K: Ieee80211Capabilities>() -> Contention<K> {
-    let set = SupportedEdca::<K>::new(EdcaParameterSet::STANDARD_DEFAULT)
+    let set = SupportedEdca::<K>::new(EdcaParameterSet::WMM_DEFAULT)
         .expect("the standard's defaults fit the capabilities");
     let category = WmmAccessCategory::BestEffort;
     set.contention(category, set.least(category), BackoffDraw(0x2a5))
@@ -337,7 +337,7 @@ pub fn a_contention<K: Ieee80211Capabilities>() -> Contention<K> {
 /// A lifetime a publication gives the port: 377 TU, that of an AC_BE MSDU
 /// of the standard's defaults (500 TU) aged 123 TU.
 pub fn a_lifetime() -> RemainingLifetime {
-    SupportedEdca::<SuiteCaps>::new(EdcaParameterSet::STANDARD_DEFAULT)
+    SupportedEdca::<SuiteCaps>::new(EdcaParameterSet::WMM_DEFAULT)
         .expect("the standard's defaults fit the capabilities")
         .remaining(
             WmmAccessCategory::BestEffort,

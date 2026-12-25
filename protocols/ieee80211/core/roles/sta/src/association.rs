@@ -404,7 +404,7 @@ impl StaAssociatedPeer {
         {
             Some(parameters) => parameters,
             None if access_point.wmm_ie_bytes().is_empty() => WmmParameterSet::DCF,
-            None => WmmParameterSet::STANDARD_DEFAULT,
+            None => WmmParameterSet::WMM_DEFAULT,
         };
         let sent = |rate| K::CAPS.supports_rate(PhyRate::Legacy(rate), channel.channel());
         Ok(Self {

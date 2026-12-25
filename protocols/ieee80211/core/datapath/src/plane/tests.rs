@@ -63,7 +63,7 @@ fn ht() -> PhyRate {
 /// taken of another category shows.
 fn lives(lifetime: Duration) -> SupportedEdca<ModelCaps> {
     SupportedEdca::new(EdcaParameterSet::new(
-        oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet::STANDARD_DEFAULT,
+        oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet::WMM_DEFAULT,
         oer_protocols_ieee80211_contracts_lower_mac::ByCategory {
             best_effort: lifetime,
             background: EdcaParameterSet::DEFAULT_MSDU_LIFETIME,
@@ -683,7 +683,7 @@ fn edca_while_on_air(model: Installed<'_>) {
 pub(crate) fn best_effort_set(aifsn: u8, ecw_min: u8, ecw_max: u8) -> SupportedEdca<ModelCaps> {
     use oer_portable_values_bounded::bits::U8;
     use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
-    let standard = WmmParameterSet::STANDARD_DEFAULT;
+    let standard = WmmParameterSet::WMM_DEFAULT;
     let mut best_effort = standard.access_category(WmmAccessCategory::BestEffort);
     best_effort.aifsn = U8::new(aifsn).unwrap();
     best_effort.ecw_min = U8::new(ecw_min).unwrap();
@@ -1703,7 +1703,7 @@ fn txop_limit_changed(model: Installed<'_>) {
         assert_eq!(world.offer(&ethernet(tag, 500), BE), Intake::Taken(BE));
     }
     assert_eq!(world.publish().1.len(), 8);
-    let standard = WmmParameterSet::STANDARD_DEFAULT;
+    let standard = WmmParameterSet::WMM_DEFAULT;
     let limited = |category| {
         let of = standard.access_category(category);
         if category == BEST_EFFORT {

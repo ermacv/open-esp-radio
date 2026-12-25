@@ -188,7 +188,7 @@ fn the_response_has_wmms_parameters_when_the_request_had_its_element() {
 
 /// A client's data has QoS framing if its request had WMM's element, with HT
 /// or without. (Its link says so to the engine, which gives a link without
-/// QoS no agreement.)
+/// QoS no agreement.) So has the EAPOL that goes to it.
 #[test]
 fn a_clients_link_has_qos_when_its_request_had_wmms_element() {
     const INFORMATION: [u8; 9] = [221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0];
@@ -217,6 +217,8 @@ fn a_clients_link_has_qos_when_its_request_had_wmms_element() {
         assert_eq!(link.ht.is_some(), !ht.is_empty());
         assert_eq!(link.management, FrameProtection::Unprotected);
         assert_eq!(matches!(facts.format, ClientFormat::Ht(_)), !ht.is_empty());
+        assert_eq!(bench.ended(FrameEnd::Delivered), "0: m1 #1");
+        assert_eq!(bench.frame[0] & 0x80 != 0, qos == PeerQos::Qos);
     }
 }
 
