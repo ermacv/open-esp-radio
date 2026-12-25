@@ -109,10 +109,11 @@ impl Code {
     }
 }
 
-/// One of the sensor's five ranges, by the highest temperature it holds.
+/// One of the sensor's five ranges, by the highest temperature it holds: a row of the ROM's
+/// 30-byte object `phy_tsens_attribute` at 0x2f84d9ec, and of the table of the vendor's driver.
 ///
-/// SOURCE: ROM_REV0_PHY_TSENS (`phy_tsens_attribute`, 0x2f84d9ec); the vendor's driver has the
-/// same table (ESP-IDF b30ad8ba `components/esp_hal_ana_conv/esp32s31/temperature_sensor_periph.c`).
+/// SOURCE(esp32s31): ROM_REV0_PHY_TSENS; ESP-IDF b30ad8ba
+/// `components/esp_hal_ana_conv/esp32s31/temperature_sensor_periph.c`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Range {
     To125,
