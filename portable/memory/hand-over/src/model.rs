@@ -16,7 +16,10 @@ use std::boxed::Box;
 
 use loom::{sync::Arc, sync::atomic::AtomicUsize, thread};
 
-use crate::{AffineSpscQueue, Latch, LatchSet, Question, WakingSpscQueue, exchange::Exchange};
+use crate::{
+    AffineSpscQueue, Came, Latch, LatchSet, LossyQueue, Question, WakingSpscQueue, Wish,
+    exchange::Exchange,
+};
 
 const PREEMPTIONS: usize = 3;
 
@@ -237,5 +240,58 @@ fn an_exchange_wakes_both_its_ends() {
         });
         leave_none(other.join().unwrap().next());
         leave_none(asking.ask(3).answered());
+    });
+}
+
+#[derive(Clone, Copy)]
+struct Any;
+
+impl Wish for Any {
+    fn word(self) -> u32 {
+        0
+    }
+    fn of_word(_: u32) -> Self {
+        Self
+    }
+}
+
+/// Every value comes in its order or is told as lost in its place, and the wait for the last of
+/// them ends.
+#[test]
+fn a_lossy_queue_tells_each_value_or_its_loss() {
+    check(|| {
+        let queue = placed(LossyQueue::<u32, Any, 1>::new(Any));
+        let (mut sender, mut receiver) = queue.split();
+        // Each word once from this thread.
+        leave_none(receiver.ready());
+        for value in 0..2 {
+            let _ = sender.send(value);
+        }
+        while receiver.take().is_some() {}
+        let other = thread::spawn(move || {
+            for value in 0..3 {
+                let _ = sender.send(value);
+            }
+            sender
+        });
+        run(async {
+            let mut next = 0;
+            while next < 3 {
+                receiver.ready().await;
+                match receiver.take() {
+                    Some(Came::Value { lost, value }) => {
+                        assert_eq!(value, next + lost);
+                        next = value + 1;
+                    }
+                    Some(Came::Lost(lost)) => next += lost.get(),
+                    None => panic!("ready, and nothing was there"),
+                }
+            }
+            assert_eq!(next, 3);
+        });
+        let mut sender = other.join().unwrap();
+        assert!(receiver.take().is_none());
+        leave_none(receiver.ready());
+        let _ = sender.send(3);
     });
 }

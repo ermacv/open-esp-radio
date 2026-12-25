@@ -15,6 +15,8 @@
 //! - [`Circulation`]: tickets, down by a queue with a value and up by another
 //!   with an end; neither end refuses, by the brand of a [`Grant`].
 //! - [`WakingSpscQueue`]: the queue whose ends wait, each told by a notify.
+//! - [`LossyQueue`]: the queue whose sender never waits: what finds no room is counted, and
+//!   its receiver says what is worth sending.
 //! - [`exchange`]: a question and its answer over two such places.
 
 #[cfg(test)]
@@ -22,6 +24,7 @@ extern crate std;
 
 pub mod exchange;
 mod latch;
+mod lossy;
 pub mod one_context;
 mod question;
 mod queue;
@@ -35,6 +38,7 @@ mod model;
 pub use oer_portable_memory_waker::AtomicWaker;
 
 pub use latch::{Latch, LatchRaise, LatchSet, LatchTake};
+pub use lossy::{Came, LossyQueue, LossyReceiver, LossySender, Sent, Wish};
 pub use question::{AnswerPermit, Answerer, Ask, Asked, Asker, Question};
 pub use queue::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
