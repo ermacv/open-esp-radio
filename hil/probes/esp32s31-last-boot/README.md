@@ -8,6 +8,9 @@ loads from a page that nothing maps, in the flash's window or in the PSRAM's. It
 well when the host asks that. How the last start ended, and how many came in a row, answers
 the base module of the HIL agent (`base/boot`).
 
+It also takes its console off USB and puts it back, at once or over a restart, and says how it
+found it.
+
 A second future has the owner of the cores: by it a program restarts the chip or ends by a
 fault, and nothing else in the image can.
 

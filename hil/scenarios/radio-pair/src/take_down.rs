@@ -543,7 +543,7 @@ mod tests {
 
     #[test]
     fn a_warm_reset_names_each_of_its_failures() {
-        let console = vec![String::from("UsbSerialJtagConf0 None, not 0x4200")];
+        let console = vec![String::from("ConsoleKept None, not 0x1")];
         let both = warm_verdict(
             WarmResetKind::Watchdog,
             (9, Some(16)),
@@ -554,7 +554,7 @@ mod tests {
         assert_eq!(
             both,
             Err(String::from(
-                "Watchdog: the cause 0x10, not 0x09; the console's words: UsbSerialJtagConf0 None, not 0x4200; next: no traffic"
+                "Watchdog: the cause 0x10, not 0x09; the console's words: ConsoleKept None, not 0x1; next: no traffic"
             ))
         );
         assert_eq!(

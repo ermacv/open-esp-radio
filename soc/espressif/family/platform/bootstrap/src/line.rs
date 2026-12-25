@@ -30,6 +30,8 @@ lines! {
     Start,
     /// Where the boot hart stood.
     Stood,
+    /// Whether the console was found as wanted, or set up.
+    Console,
     SlowClock,
     /// Where the bias reference's code comes from, and which it is.
     BiasReference,

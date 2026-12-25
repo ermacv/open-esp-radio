@@ -667,7 +667,7 @@ macro_rules! step {
             N: Network<P::Room, P::Lent, PEERS, MSDU>,
             R: Rates<'id, P::Caps>,
             E: EventSink<DataEvent>,
-            C: Told<'id>,
+            C: Told<'id, P::Lent, P::Meta, PEERS>,
             D: BackoffSource,
             const PEERS: usize,
             const CLIENTS: usize,
@@ -1250,7 +1250,7 @@ pub trait AccessPointCommanded<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1263,7 +1263,7 @@ pub trait AccessPointCommanded<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1276,7 +1276,7 @@ pub trait AccessPointCommanded<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1290,7 +1290,7 @@ pub trait AccessPointCommanded<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
         D: BackoffSource,
     >(
         &mut self,
@@ -1316,7 +1316,7 @@ macro_rules! commanded {
             N: Network<P::Room, P::Lent, PEERS, MSDU>,
             R: Rates<'id, P::Caps>,
             E: EventSink<DataEvent>,
-            C: Told<'id>,
+            C: Told<'id, P::Lent, P::Meta, PEERS>,
             D: BackoffSource,
         >(
             &mut self,
@@ -1349,7 +1349,7 @@ macro_rules! commanded {
             N: Network<P::Room, P::Lent, PEERS, MSDU>,
             R: Rates<'id, P::Caps>,
             E: EventSink<DataEvent>,
-            C: Told<'id>,
+            C: Told<'id, P::Lent, P::Meta, PEERS>,
             D: BackoffSource,
         >(
             &mut self,
@@ -1382,7 +1382,7 @@ macro_rules! commanded {
             N: Network<P::Room, P::Lent, PEERS, MSDU>,
             R: Rates<'id, P::Caps>,
             E: EventSink<DataEvent>,
-            C: Told<'id>,
+            C: Told<'id, P::Lent, P::Meta, PEERS>,
             D: BackoffSource,
         >(
             &mut self,
@@ -1415,7 +1415,7 @@ macro_rules! commanded {
             N: Network<P::Room, P::Lent, PEERS, MSDU>,
             R: Rates<'id, P::Caps>,
             E: EventSink<DataEvent>,
-            C: Told<'id>,
+            C: Told<'id, P::Lent, P::Meta, PEERS>,
             D: BackoffSource,
         >(
             &mut self,

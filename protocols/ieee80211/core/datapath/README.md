@@ -129,7 +129,7 @@ and the data's stop) opens one
 round over the port's receive (`Round`) and closes it. A unit stays in the
 port's staging place from the ring's service to its return; the engine
 reads it there and routes it: a management frame and EAPOL to the
-controller, read by reference inside the round (`Told::frame`); a data
+controller, on loan with a ticket (`Told::heard`; **What a controller hears**, below); a data
 frame of a linked peer to the network; anything else back to the ring at
 the round's close. The ring is read in every round: a management frame,
 EAPOL and a BlockAckReq pass at once, whatever waits for the network. A
@@ -170,6 +170,40 @@ named by `at_the_wide_bounds` or by what they bound (`at_the_mutants_bounds`); C
 release, and so does `cargo test --release -p oer-protocols-ieee80211-core-datapath --lib -- --ignored`.
 Where a fact needs the wide bounds to be reached, the narrow search does not ask for it, and its
 site says so.
+
+**What a controller hears** (`heard`). It stands on another level, so a management frame or EAPOL
+goes up on loan, whole, with its header and evidence (`Heard`), and its ticket comes back with
+the word that it was read. The tickets rest at the radio's end of the lane, in the `UnitDesk`,
+which the engine asks for one a frame; the installation has as many as units may be out, four
+(`Shares`). What was lent is never taken back for a later frame: that one is dropped, and counted
+by its kind (`Unheard`). The MAC acknowledged it, so nobody sends it again.
+
+| Kind | Which | Out at the most |
+|---|---|---|
+| `Stranger` | of somebody who joins our access point, or overheard | two, one an address |
+| `Open` | in the open, in the name of a linked peer or of the access point whose BSS the station's rule names | three with those, one a client, two of a station's access point |
+| `Beacon` | the same, a beacon | one of the station's two |
+| `Handshake` | EAPOL in the open: of a client that does not carry yet, and of a station's access point always | all four, one a peer |
+| `Proven` | verified under its peer's key | all four, one a peer |
+
+- So no management frame that anybody can send takes the last unit. Forged EAPOL can, for a
+  handshake's messages come before there is a key; it holds no verified frame of its peer up.
+- The price of the kept beacon: with it and one more open frame unread, a Deauthentication that is
+  not protected waits for its repetition.
+- EAPOL in the open of a client whose data goes under its key is dropped.
+- **Each ticket that is home has a place** of the port's that no data takes (`Section::places`), beside the
+  one through which the ring is read; a window and the units leave that one free, or the desk does
+  not build (`UnitDesk::new`).
+- A Public Action to a group that names no BSS (IEEE Std 802.11-2024, 9.3.3.1) is for both
+  interfaces: one unit, which both controllers read (`Readers::Both`).
+- A run begins with every unit home (`UnitDesk::is_whole`).
+
+**A client's first data** comes a moment behind its Message 4, which its controller reads on
+another level before it lets the data go. From EAPOL of a held client on, two verified units of it wait
+in a place of their own, four of all clients, while a place stays free (`Stands`). They are in no line of
+the interface, so they stop no other client's. The release lets them go before what came later;
+the link's end, its key's, or `ReceivePolicy::first` from that EAPOL on sends them home. No fragment
+is kept so. Without that EAPOL data of a held link is refused.
 
 **What reaches the network is fresh, and once.** The hardware decrypts a
 frame and checks its integrity; it compares no packet number and hides no

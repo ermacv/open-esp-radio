@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::AggregateRetry;
+use crate::heard::{Class, Heard, Shares, UnitDesk, UnitTicket};
 use crate::lent::{LentData, Msdus};
 use crate::model::{Clients, FixedDraws, Queues, Running, running};
 use crate::plane::{AggregateRates, HtLimits};
@@ -50,6 +51,7 @@ mod client_keys;
 mod clients;
 mod clients_commanded;
 mod commanded;
+mod first_data;
 mod grants;
 mod group;
 mod lists;
@@ -87,6 +89,7 @@ pub(super) const REASSEMBLY: Duration = Duration::from_millis(1);
 /// reorder gap of 100 ms.
 pub(super) const POLICY: ReceivePolicy = ReceivePolicy {
     late: LATE,
+    first: Duration::from_millis(60),
     gap: Duration::from_millis(100),
     reassembly: REASSEMBLY,
 };
@@ -607,6 +610,13 @@ pub(super) struct Controller {
     /// The same frames' peers, each with the interface it was told to; of a peer the test
     /// knows it, by the layout of both.
     pub of: Vec<(Option<u8>, VifRole)>,
+    /// What each proved.
+    pub classes: Vec<Class>,
+    /// How many of them were for both interfaces.
+    pub both: usize,
+    pub desk: Desk,
+    /// The units of the last turn's, which it has yet.
+    pub up: Vec<ModelLent>,
     /// The addresses without a link that an access point was told of.
     pub strangers: Vec<[u8; 6]>,
     /// The key ID of each group frame told as taken while two group keys were installed.
@@ -623,23 +633,45 @@ pub(super) fn access_point_address() -> IndividualAddress {
     IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap()
 }
 
-impl<'id> Told<'id> for Controller {
+/// It reads a unit as it comes, and lets it go before the engine's next turn: one ticket is enough.
+type Desk = UnitDesk<(), 1>;
+
+impl Controller {
+    /// It keeps a unit unread for good: no ticket is home, and no place is kept for one.
+    pub(super) fn unread(&mut self) {
+        let somebody = Eui48::new([6; 6]);
+        let ticket = self.desk.take(Class::Proven, somebody, VifRole::Station);
+        drop(ticket.expect("its ticket is home"));
+    }
+}
+
+/// The desk of [`Controller`].
+pub(super) fn desk() -> Desk {
+    UnitDesk::new::<0, 2>([()], Shares::constant::<1, 1, 1>())
+}
+
+impl<'id, M, const PEERS: usize> Told<'id, ModelLent, M, PEERS> for Controller {
+    type Units = Desk;
+
+    fn units(&self) -> &Desk {
+        &self.desk
+    }
+
+    fn units_mut(&mut self) -> &mut Desk {
+        &mut self.desk
+    }
+
     fn gate_closed(&mut self) {
         self.gates += 1;
     }
 
-    fn key_ended<const PEERS: usize>(&mut self, peer: Peer<PEERS>, end: KeyWritten) {
+    fn key_ended(&mut self, peer: Peer<PEERS>, end: KeyWritten) {
         self.key_peers.push(peer.to_u8());
         self.keys.push(end);
         self.held_at_key.push(self.places.get());
     }
 
-    fn tid_named<const PEERS: usize>(
-        &mut self,
-        peer: Peer<PEERS>,
-        tid: WmmUserPriority,
-        number: SequenceNumber,
-    ) {
+    fn tid_named(&mut self, peer: Peer<PEERS>, tid: WmmUserPriority, number: SequenceNumber) {
         self.named_peers.push(peer.to_u8());
         self.named.push((tid, number));
     }
@@ -648,22 +680,26 @@ impl<'id> Told<'id> for Controller {
         self.strangers.push(address.get().octets());
     }
 
-    fn key_room<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, _room: EmptyKeyRoom) {
+    fn key_room(&mut self, _peer: Peer<PEERS>, _room: EmptyKeyRoom) {
         self.rooms += 1;
     }
 
-    fn frame<M: RxMetadata, const PEERS: usize>(
-        &mut self,
-        of: FrameOf<PEERS>,
-        frame: &Received<'_, M>,
-    ) {
-        let (peer, role) = match of {
+    fn heard(&mut self, unit: Heard<ModelLent, M, UnitTicket<(), 1>, PEERS>) {
+        let (peer, role) = match unit.of() {
             FrameOf::Peer(peer) if peer.to_u8() == 0 => (Some(0), VifRole::Station),
             FrameOf::Peer(peer) => (Some(peer.to_u8()), VifRole::AccessPoint),
-            FrameOf::Stranger(role) => (None, role),
+            FrameOf::Stranger(Readers::One(role)) => (None, role),
+            FrameOf::Stranger(Readers::Both) => {
+                self.both += 1;
+                (None, VifRole::Station)
+            }
         };
         self.of.push((peer, role));
-        self.frames.push((peer, frame.bytes.to_vec()));
+        self.frames.push((peer, unit.frame().bytes.to_vec()));
+        self.classes.push(unit.class());
+        let (unit, read) = unit.into_unit();
+        self.up.push(unit);
+        self.desk.back(read);
     }
 }
 
@@ -900,6 +936,10 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
             draws: FixedDraws,
             live: Some(live),
             told: Controller {
+                classes: Vec::new(),
+                both: 0,
+                desk: desk(),
+                up: Vec::new(),
                 gates: 0,
                 keys: Vec::new(),
                 key_peers: Vec::new(),
@@ -924,6 +964,7 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
     /// One section's turn, a microsecond after the last.
     pub fn turn(&mut self) -> TurnOver<'_, 'id, ModelPort<'id, L, P, Frame, L::Queue>, L::Grant> {
         self.micros += 1;
+        self.told.up.clear();
         Turn {
             port: &mut self.port,
             network: &mut self.net,

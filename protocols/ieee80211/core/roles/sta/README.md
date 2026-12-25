@@ -422,7 +422,7 @@ definition in the plan that the word brings.
 
 `Station::receive` takes a management frame and an EAPOL frame of the access
 point, before the connection and in it. The data engine
-(`oer-protocols-ieee80211-core-datapath`) hands both over (`Told::frame`), an
+(`oer-protocols-ieee80211-core-datapath`) hands both over (`Told::heard`, on loan), an
 EAPOL frame once its key and packet number were checked; the station reads it
 through `AdmittedData`, which asks for the port's evidence of a protected one,
 and judges the EAPOL-Key frame by its MIC and its replay counter. Data is

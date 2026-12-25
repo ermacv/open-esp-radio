@@ -1079,6 +1079,7 @@ fn the_oldest_hole_of_both_interfaces_gives_way() {
             // Number 0 of each is lost: behind it wait 1 and 2, then the other's. The model
             // has eight places.
             let mut landed = Vec::new();
+            around.told.unread();
             for number in 1..=2 {
                 landed.push((station_first, number));
             }
@@ -1340,5 +1341,32 @@ fn each_interfaces_rule_is_set_at_its_own_address() {
         rule!(station, Off).set(&StationReceive::OtherBssManagement, Open, &mut around.port);
         assert_eq!(receive(&around), (own(STATION), own(OWN)));
         assert_eq!(protection(&around), (Some(Open), Some(sealed)));
+    });
+}
+
+/// A Public Action to a group that names no BSS speaks to both interfaces, and is one unit; to one
+/// whose other's data does not flow it is that one's alone. One that names our BSS is its own.
+#[test]
+fn a_public_action_to_everybody_is_read_for_both_interfaces() {
+    on_both(|engine, mut around| {
+        let action = |bssid: [u8; 6]| {
+            let mut frame = std::vec![0xd0, 0, 0, 0];
+            frame.extend([0xff; 6]);
+            frame.extend([2, 0, 0, 0, 0, 0x70]);
+            frame.extend(bssid);
+            // Public, vendor-specific.
+            frame.extend([0, 0, 4, 9]);
+            frame
+        };
+        let mut lands = |bssid| {
+            around.port.land(&action(bssid), meta());
+            let _ = engine.received(&mut around.turn());
+            let last = around.told.of.last().map(|(_, role)| *role);
+            (around.told.frames.len(), around.told.both, last)
+        };
+        let to_both = lands([0xff; 6]);
+        assert_eq!(to_both, (1, 1, Some(VifRole::Station)));
+        let to_ours = lands(OWN);
+        assert_eq!(to_ours, (2, 1, Some(VifRole::AccessPoint)));
     });
 }

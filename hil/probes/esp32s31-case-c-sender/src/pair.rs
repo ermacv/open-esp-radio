@@ -10,7 +10,7 @@ use oer_soc_espressif_esp32s31_hal::{
 use oer_soc_espressif_family_radio_ieee80211_receive_list::Pointer;
 use service::{Item, PAGE_READINGS, Reading, Refusal, SnapshotPage, Value};
 
-use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::UsbReceived;
+use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::Found;
 use oer_soc_espressif_esp32s31_hal::power::ChipClockWords;
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::ModemBus;
 
@@ -55,7 +55,7 @@ pub(crate) fn page_with(readings: &[Reading], then: &[Reading], page: u8) -> Sna
 
 /// The snapshot before the bring-up into `readings`, which are empty: the
 /// reset cause, the radio's and the platform clocks' power, clock and reset
-/// words as the previous run left them, and the console's words as received.
+/// words as the previous run left them, and how the console was found.
 pub(crate) fn cold(
     readings: &mut Readings,
     reset_cause: u32,
@@ -63,7 +63,7 @@ pub(crate) fn cold(
     sar: u32,
     agc_disable: Value,
     platform: ChipClockWords,
-    (console, debugger): (UsbReceived, Attached),
+    (console, debugger): (Found, Attached),
 ) {
     cause_and_power(readings, reset_cause, observed, sar, platform);
     // Before the first registration: the AGC's disable gate as the boot
@@ -78,21 +78,16 @@ pub(crate) fn cold(
             Attached::No => 0,
         }),
     );
-    // The console's words as the bootloader handed them over: nothing of
-    // ours writes them before (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).
-    for (item, word) in [
-        (Item::UsbSerialJtagConf0, console.pads.record_word()),
-        (
-            Item::HpSysClkrstUsbDeviceCtrl0,
-            console.bus_clock.record_word(),
-        ),
-        (
-            Item::CnntSysHpUsbDeviceCtrl,
-            console.phy_clock_reset.record_word(),
-        ),
-    ] {
-        push(readings, item, 0, Value::Word(word));
-    }
+    // The console as the bootstrap and the ROM before it handed it over: what the take compares.
+    push(
+        readings,
+        Item::ConsoleKept,
+        0,
+        Value::Word(match console {
+            Found::AsWanted => 1,
+            Found::Differs => 0,
+        }),
+    );
 }
 
 /// The AGC's disable gate (`AGC_ANTENNA_CONTROL` bit 29) as `radio` reads

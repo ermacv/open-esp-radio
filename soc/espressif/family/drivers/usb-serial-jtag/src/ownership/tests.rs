@@ -111,6 +111,8 @@ impl EndpointRegisters for Counting<'_> {
     }
 
     fn enable_events(&mut self) {}
+
+    fn mask_events(&mut self) {}
 }
 
 fn installed(block: &Shared) -> Ownership<Parts<Task>> {

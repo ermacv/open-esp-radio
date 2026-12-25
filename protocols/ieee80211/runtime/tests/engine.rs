@@ -19,15 +19,18 @@ use oer_protocols_ieee802_wire::ethernet::HEADER_LEN as ETHERNET;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow, InterfaceProtection, KeyWritten,
-    PhyRate, PortPools, PortRate, PortRates, Protection, Received, RegulatedChannel, RetryPlan,
-    RetryStage, RxMeta, RxMetadata, Signal, Station, StationReceive, Stopped, SupportedChannel,
+    PhyRate, PortPools, PortRate, PortRates, Protection, RegulatedChannel, RetryPlan, RetryStage,
+    RxMeta, RxMetadata, Signal, Station, StationReceive, Stopped, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, CopyPermit, DataPlace, EmptyKeyRoom, EngineOfStation, FragmentContext, FrameOf,
+    Carrying, CopyPermit, DataPlace, EmptyKeyRoom, EngineOfStation, FragmentContext,
     InterfacePolicy, LendPermit, NewLink, Part, Peer, PeerPlace, Rates, ReceivePolicy, ReceiveRule,
     Rest, Room, RoomOf, StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::{DataEvent, DataLoss};
+use oer_protocols_ieee80211_core_datapath::heard::{
+    Heard as HeardUnit, Shares, UnitDesk, UnitTicket,
+};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::{
@@ -229,31 +232,46 @@ impl BackoffSource for NoDraw {
 }
 
 /// The engine tells a controller that hears the gate alone.
-#[derive(Default)]
-struct Controller {
-    gates: u32,
+/// One ticket is enough for who reads a unit as it comes.
+type Desk = UnitDesk<(), 1>;
+
+fn desk() -> Desk {
+    UnitDesk::new::<0, 2>([()], Shares::constant::<1, 1, 1>())
 }
 
-impl<'id> Told<'id> for Controller {
+struct Controller {
+    gates: u32,
+    desk: Desk,
+}
+
+impl Default for Controller {
+    fn default() -> Self {
+        Self {
+            gates: 0,
+            desk: desk(),
+        }
+    }
+}
+
+impl<'id, L: AsRef<[u8]>, M: RxMetadata, const PEERS: usize> Told<'id, L, M, PEERS> for Controller {
+    type Units = Desk;
+
+    fn units(&self) -> &Desk {
+        &self.desk
+    }
+    fn units_mut(&mut self) -> &mut Desk {
+        &mut self.desk
+    }
     fn gate_closed(&mut self) {
         self.gates += 1;
     }
-    fn key_ended<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, _end: KeyWritten) {}
-    fn key_room<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, _room: EmptyKeyRoom) {}
-    fn frame<M: RxMetadata, const PEERS: usize>(
-        &mut self,
-        _of: FrameOf<PEERS>,
-        _frame: &Received<'_, M>,
-    ) {
+    fn key_ended(&mut self, _: Peer<PEERS>, _: KeyWritten) {}
+    fn key_room(&mut self, _: Peer<PEERS>, _: EmptyKeyRoom) {}
+    fn heard(&mut self, unit: HeardUnit<L, M, UnitTicket<(), 1>, PEERS>) {
+        self.desk.back(unit.read());
     }
     fn stranger(&mut self, _: IndividualAddress) {}
-    fn tid_named<const PEERS: usize>(
-        &mut self,
-        _peer: Peer<PEERS>,
-        _tid: WmmUserPriority,
-        _number: SequenceNumber,
-    ) {
-    }
+    fn tid_named(&mut self, _: Peer<PEERS>, _: WmmUserPriority, _: SequenceNumber) {}
 }
 
 #[derive(Default)]
@@ -496,6 +514,7 @@ fn running_on(
             let rate = port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap();
             let policy = ReceivePolicy {
                 late: LATE,
+                first: Duration::from_millis(60),
                 gap: Duration::from_millis(100),
                 reassembly: Duration::from_millis(500),
             };

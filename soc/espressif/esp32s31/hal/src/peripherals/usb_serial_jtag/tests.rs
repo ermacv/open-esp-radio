@@ -4,15 +4,26 @@
 //! `EP1_CONF` 0x4, `INT_ST` 0xc, `INT_ENA` 0x10, `INT_CLR` 0x14, `CONF0`
 //! 0x18).
 
+use core::{
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
 use std::{vec, vec::Vec};
 
 use oer_portable_values_bounded::Set;
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::{
-    Bus, EndpointRegisters, Event, InterruptRegisters,
+    Bus, EndpointRegisters, Event, InterruptRegisters, device,
 };
 
-use super::{ConsoleRegisters, parts};
+use super::{
+    ConsoleRegisters, Endpoint, Fifo, Found, PhantomData, UsbClocks, UsbConsole, UsbEndpoint,
+    UsbLevel, UsbSerialJtagBusClock, UsbSerialJtagPhyClockReset, Wiring, parts,
+};
+use oer_ip_espressif_usb_serial_jtag_block::registers;
+use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_machine_model::{AsWritten, Asked, Direction, Entry, JournalLog};
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 fn memory(fill: u32) -> Vec<u32> {
     vec![fill; instances::usb_device::SIZE / 4]
@@ -32,7 +43,7 @@ fn the_console_parts_read_what_the_block_shows() {
     let (mut bus, mut phy) = clocks(0);
     let registers = ConsoleRegisters::host(&mut words, &mut events, &mut pads, &mut bus, &mut phy)
         .expect("host memory holds the blocks");
-    let (endpoint, mut interrupt, _pads) = parts(registers);
+    let (UsbConsole { endpoint, .. }, mut interrupt) = parts(registers);
     assert!(endpoint.has_room());
     assert_eq!(endpoint.bus(), Bus::Stands);
     assert!(endpoint.has_data());
@@ -48,7 +59,7 @@ fn the_handler_acknowledges_exactly_the_events_it_sampled() {
     let (mut bus, mut phy) = clocks(0);
     let registers = ConsoleRegisters::host(&mut words, &mut events, &mut pads, &mut bus, &mut phy)
         .expect("host memory holds the blocks");
-    let (_endpoint, mut interrupt, _pads) = parts(registers);
+    let (_console, mut interrupt) = parts(registers);
     assert_eq!(
         interrupt.take_events(),
         Event::InEmpty.set() | Event::BusReset.set()
@@ -66,7 +77,7 @@ fn a_quiet_block_shows_no_room_no_data_and_no_event() {
     let (mut bus, mut phy) = clocks(0);
     let registers = ConsoleRegisters::host(&mut words, &mut events, &mut pads, &mut bus, &mut phy)
         .expect("host memory holds the blocks");
-    let (endpoint, mut interrupt, _pads) = parts(registers);
+    let (UsbConsole { endpoint, .. }, mut interrupt) = parts(registers);
     assert!(!endpoint.has_room());
     assert_eq!(endpoint.bus(), Bus::InReset);
     assert!(!endpoint.has_data());
@@ -78,52 +89,182 @@ fn a_quiet_block_shows_no_room_no_data_and_no_event() {
     );
 }
 
-#[test]
-fn disconnecting_drops_the_pull_ups_and_the_pads() {
-    let (mut words, mut events, mut pads) = (memory(0), memory(0), memory(u32::MAX));
-    let (mut bus, mut phy) = clocks(u32::MAX);
-    let registers = ConsoleRegisters::host(&mut words, &mut events, &mut pads, &mut bus, &mut phy)
-        .expect("host memory holds the blocks");
-    let (_endpoint, _interrupt, usb_pads) = parts(registers);
-    usb_pads.disconnect();
-    // SOURCE: ESP-IDF 4d80c1b2 `usb_serial_jtag_reg.h` (`CONF0`):
-    // `PAD_PULL_OVERRIDE` bit 8, `DP_PULLUP` bit 9, `DM_PULLUP` bit 11,
-    // `USB_PAD_ENABLE` bit 14 (lines 541-625).
-    assert_eq!(pads[0x18 / 4], !((1 << 9) | (1 << 11) | (1 << 14)));
-    assert!(
-        bus.iter().chain(&phy).all(|word| *word == u32::MAX),
-        "the block's clocks and reset are left as they are"
-    );
+type Log = JournalLog<AsWritten>;
+
+fn poll<F: Future>(future: core::pin::Pin<&mut F>) -> Poll<F::Output> {
+    future.poll(&mut Context::from_waker(Waker::noop()))
 }
 
+/// What `future` gives at its first poll.
+fn ready<F: Future>(future: F) -> F::Output {
+    match poll(pin!(future)) {
+        Poll::Ready(value) => value,
+        Poll::Pending => panic!("the take waits"),
+    }
+}
+
+/// `CONF0` as the block's reset leaves it, the bus clock on, and the PHY clock on with the
+/// reset released.
+///
+/// SOURCE: HW_S31_USB_BLOCK_RESET_20261225, HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129.
+const AS_WANTED: [u32; 3] = [0x4200, 1, 1 << 30];
+
+/// What was done to the console's device, in order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Did {
+    BusClock(bool),
+    PhyClock(bool),
+    Reset(bool),
+    /// The pull-up of D+ and the pads together.
+    OnTheBus(bool),
+    /// So many microseconds, on the timer.
+    Waited(u64),
+}
+
+/// A switch: which of the three words it lies in, its bits, and what their change is.
+type Switch = (usize, u32, fn(bool) -> Did);
+
+/// `run` over the console of which the three words read `words`: what the writes changed, and
+/// how many accesses there were to the block's own word before the first write.
+fn on_journal(
+    words: [u32; 3],
+    run: impl FnOnce(&Log, &mut UsbConsole<Hooked<'_, Log>, Hooked<'_, Log>, Hooked<'_, Log>>),
+) -> (Vec<Did>, bool) {
+    // SOURCE: ESP-IDF 4d80c1b2 `usb_serial_jtag_reg.h` (`CONF0` at 0x18: `DP_PULLUP` bit 9,
+    // `USB_PAD_ENABLE` bit 14), `hp_sys_clkrst_reg.h` (`USB_DEVICE_CTRL0` at 0x144, bit 0) and
+    // `cnnt_sys_reg.h` (`HP_USB_DEVICE_CTRL` at 0x34, the 48 MHz clock bit 30, the reset bit 31).
+    let [conf0, bus_clock, phy_clock] = words;
+    let mut log = Log::new(AsWritten);
+    let block = log.block(regions::usb_device::REGION, conf0);
+    let bus = log.block(regions::hp_sys_clkrst::REGION, bus_clock);
+    let phy = log.block(regions::cnnt_sys::REGION, phy_clock);
+    {
+        let log = &log;
+        let hooked = "the journal holds the block";
+        let mut console = UsbConsole {
+            endpoint: UsbEndpoint(
+                Endpoint(Fifo::new(registers::Endpoint::new(
+                    Block::hooked(log, block).expect(hooked),
+                ))),
+                PhantomData,
+            ),
+            level: UsbLevel {
+                pads: Wiring::new(registers::Pads::new(
+                    Block::hooked(log, block).expect(hooked),
+                )),
+                clocks: UsbClocks {
+                    bus: UsbSerialJtagBusClock::new(Block::hooked(log, bus).expect(hooked)),
+                    phy: UsbSerialJtagPhyClockReset::new(Block::hooked(log, phy).expect(hooked)),
+                },
+            },
+        };
+        run(log, &mut console);
+    }
+    let mut stood = [conf0, bus_clock, phy_clock];
+    let mut did = Vec::new();
+    let mut read_closed = false;
+    for entry in log.entries() {
+        let access = match entry {
+            Entry::Access(access) => access,
+            Entry::Asked(Asked::Wait(length)) => {
+                did.push(Did::Waited(length.as_micros()));
+                continue;
+            }
+            other => panic!("{other:?}"),
+        };
+        let bits: &[Switch] = match access.region.name() {
+            "usb_device" => {
+                // The block answers behind an open clock and a released reset alone.
+                read_closed |= stood[1] & 1 == 0 || stood[2] >> 30 != 1;
+                assert_eq!(access.offset.get(), 0x18, "{access:?}");
+                &[(0, 1 << 9 | 1 << 14, Did::OnTheBus)]
+            }
+            "hp_sys_clkrst" => {
+                assert_eq!(access.offset.get(), 0x144, "{access:?}");
+                &[(1, 1, Did::BusClock)]
+            }
+            "cnnt_sys" => {
+                assert_eq!(access.offset.get(), 0x34, "{access:?}");
+                &[(2, 1 << 30, Did::PhyClock), (2, 1 << 31, Did::Reset)]
+            }
+            other => panic!("{other}"),
+        };
+        if access.direction == Direction::Write {
+            for (word, mask, name) in bits {
+                if (stood[*word] ^ access.value) & mask != 0 {
+                    did.push(name(access.value & mask != 0));
+                }
+            }
+            stood[bits[0].0] = access.value;
+            // The pulse gives the pads back; the journal's memory is no block.
+            if access.region.name() == "cnnt_sys" && access.value >> 31 == 1 {
+                stood[0] = 0x4200;
+            }
+        }
+    }
+    (did, read_closed)
+}
+
+/// The end of the guard, whatever stood before it.
+const DOWN: [Did; 3] = [
+    Did::OnTheBus(false),
+    Did::PhyClock(false),
+    Did::BusClock(false),
+];
+
 #[test]
-fn the_received_words_are_read_from_each_block_and_nothing_is_written() {
-    let (mut words, mut events, mut pads) = (memory(0), memory(0), memory(0));
-    let (mut bus, mut phy) = clocks(0);
-    // SOURCE: ESP-IDF 4d80c1b2 `usb_serial_jtag_reg.h` (`CONF0` at 0x18,
-    // `USB_PAD_ENABLE` bit 14), `hp_sys_clkrst_reg.h` (`USB_DEVICE_CTRL0`
-    // at 0x144, bit 0) and `cnnt_sys_reg.h` (`HP_USB_DEVICE_CTRL` at 0x34,
-    // the 48 MHz clock bit 30, the reset bit 31).
-    pads[0x18 / 4] = 1 << 14;
-    bus[0x144 / 4] = 1;
-    phy[0x34 / 4] = 1 << 31;
-    let registers = ConsoleRegisters::host(&mut words, &mut events, &mut pads, &mut bus, &mut phy)
-        .expect("host memory holds the blocks");
-    let (_endpoint, _interrupt, usb_pads) = parts(registers);
-    let received = usb_pads.received();
-    assert!(received.pads.usb_pad_enable());
-    assert_eq!(
-        received.bus_clock.reg_usb_device_apb_clk_en(),
-        oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate::Enabled
-    );
-    assert!(!received.phy_clock_reset.sys_usb_device_48m_clk_en());
-    assert_eq!(
-        received.phy_clock_reset.sys_usb_device_rst_en(),
-        oer_soc_espressif_esp32s31_pac::dictionaries::Reset::Asserted
-    );
-    assert_eq!(pads[0x18 / 4], 1 << 14);
-    assert_eq!(bus[0x144 / 4], 1);
-    assert_eq!(phy[0x34 / 4], 1 << 31);
+fn a_console_that_stands_as_wanted_is_written_by_nobody_until_its_guard_ends() {
+    let (did, read_closed) = on_journal(AS_WANTED, |log, console| {
+        let on = ready(device::on(&mut console.level, log));
+        assert_eq!(on.found(), Found::AsWanted);
+        assert!(
+            log.accesses()
+                .iter()
+                .all(|access| access.direction == Direction::Read)
+        );
+        drop(on);
+    });
+    assert_eq!(did, DOWN);
+    assert!(!read_closed);
+}
+
+/// Each compared word that is another one gives the one set-up: the host is told that the
+/// device left before the block forgets its address.
+#[test]
+fn a_console_with_another_word_leaves_the_bus_before_its_one_reset() {
+    let [conf0, bus, phy] = AS_WANTED;
+    for (words, first) in [
+        ([conf0 ^ 1 << 15, bus, phy], &[][..]),
+        ([conf0, 0, phy], &[Did::BusClock(true)]),
+        ([conf0, bus, 0], &[Did::PhyClock(true)]),
+        ([conf0, bus, phy | 1 << 31], &[Did::Reset(false)]),
+    ] {
+        let (did, read_closed) = on_journal(words, |log, console| {
+            let on = ready(device::on(&mut console.level, log));
+            assert_eq!(on.found(), Found::Differs, "{words:x?}");
+            drop(on);
+        });
+        let set_up = [
+            Did::OnTheBus(false),
+            Did::Waited(10_000),
+            Did::Reset(true),
+            Did::Reset(false),
+        ];
+        let expected: Vec<_> = first.iter().chain(&set_up).chain(&DOWN).copied().collect();
+        assert_eq!(did, expected, "{words:x?}");
+        assert!(!read_closed, "{words:x?}");
+    }
+}
+
+/// What a guard's end leaves is what the next take sets up.
+#[test]
+fn a_console_taken_down_is_set_up_by_its_next_take() {
+    on_journal(AS_WANTED, |log, console| {
+        let on = ready(device::on(&mut console.level, log));
+        drop(on);
+        let on = ready(device::on(&mut console.level, log));
+        assert_eq!(on.found(), Found::Differs);
+    });
 }
 
 #[test]

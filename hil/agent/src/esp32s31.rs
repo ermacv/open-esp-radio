@@ -69,9 +69,9 @@ pub fn boot_identity(entropy: &mut Entropy) -> Result<u64, Name<32>> {
 }
 
 /// The chip's console as the agent's transport.
-struct Usb<'a>(&'a mut Console);
+struct Usb<'a, 'd>(&'a mut Console<'d>);
 
-impl console::Transport for Usb<'_> {
+impl console::Transport for Usb<'_, '_> {
     async fn receive<'p>(&mut self, place: &'p mut [u8]) -> &'p [u8] {
         self.0.receive(place).await
     }
@@ -90,7 +90,7 @@ impl console::Transport for Usb<'_> {
 /// written whole, on an illegal instruction: the runtime's exception path records the
 /// exception and resets, and the next boot tells it as the last end.
 pub async fn serve<R, O, D>(
-    console: &mut Console,
+    console: &mut Console<'_>,
     boot: u64,
     last: &Last,
     image: Image,

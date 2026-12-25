@@ -258,6 +258,11 @@ pub(crate) trait Device {
     /// after the boot `left`, without a reset of the board. Its console is left alone for
     /// `unread` first.
     fn follow_restart(&mut self, left: u64, unread: Duration) -> Result<Boot, String>;
+    /// Open the console again, which the device took off USB and put back, on the boot `on`,
+    /// which runs on.
+    fn console_returned(&mut self, on: u64) -> Result<Boot, String>;
+    /// The device's lines of the case so far. The runner prints them after it.
+    fn heard(&mut self) -> &[String];
     /// What the image the device runs was built with.
     fn built(&self) -> &oer_build_image_bundle::BuildChoice;
     /// End the case's profile, for a case that judges it.
@@ -315,6 +320,28 @@ impl Device for Dut<'_> {
         let what = "the power cycle";
         let (link, answered) = self.reopen(what)?;
         self.take(link, answered, previous, what)
+    }
+
+    fn heard(&mut self) -> &[String] {
+        if let Some(link) = &self.link {
+            append(&mut self.notes, link.take_notes());
+        }
+        &self.notes.lines
+    }
+
+    fn console_returned(&mut self, on: u64) -> Result<Boot, String> {
+        self.let_go_running();
+        let what = "the console's return";
+        let (link, answered) = self.reopen(what)?;
+        let boot = self.take(link, answered, None, what)?;
+        if boot.boot_id == on {
+            Ok(boot)
+        } else {
+            Err(format!(
+                "after {what} another boot answered: {:016x}, not {on:016x}",
+                boot.boot_id
+            ))
+        }
     }
 
     fn follow_restart(&mut self, left: u64, unread: Duration) -> Result<Boot, String> {

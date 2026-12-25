@@ -352,6 +352,16 @@ impl<'a> Cx<'a> {
         self.only_mut()?.follow_restart()
     }
 
+    /// [`DeviceCx::heard`] on the device.
+    pub fn heard(&mut self) -> Result<&[String], Failure> {
+        Ok(self.only_mut()?.heard())
+    }
+
+    /// [`DeviceCx::console_returned`] on the device.
+    pub fn console_returned(&mut self) -> Result<(), Failure> {
+        self.only_mut()?.console_returned()
+    }
+
     /// [`DeviceCx::follow_restart_unread`] on the device.
     pub fn follow_restart_unread(&mut self, unread: Duration) -> Result<&Boot, Failure> {
         self.only_mut()?.follow_restart_unread(unread)
@@ -540,6 +550,31 @@ impl<'a> DeviceCx<'a> {
     /// now: it starts as on a charger.
     pub fn follow_restart_unread(&mut self, unread: Duration) -> Result<&Boot, Failure> {
         self.followed(unread)
+    }
+
+    /// The lines the device wrote in this case so far, for a case that judges one.
+    pub fn heard(&mut self) -> &[String] {
+        self.dut.heard()
+    }
+
+    /// Continue on the boot the case is on, whose device took its console off USB and put it
+    /// back: the console is opened again, a bounded number of times, and that boot has to
+    /// answer. A request without an answer is not sent again. Another boot fails the case; a
+    /// console that does not answer leaves it incomplete.
+    pub fn console_returned(&mut self) -> Result<(), Failure> {
+        let boot = self
+            .dut
+            .console_returned(self.boot.boot_id)
+            .map_err(|reason| {
+                if reason.contains("another boot answered") {
+                    Failure::Fail(reason)
+                } else {
+                    Failure::Incomplete(reason)
+                }
+            })?;
+        self.boot = boot;
+        self.unconfirmed = None;
+        Ok(())
     }
 
     fn followed(&mut self, unread: Duration) -> Result<&Boot, Failure> {

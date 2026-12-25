@@ -51,22 +51,17 @@ description = "The USB Serial/JTAG console: its data FIFO, interrupts and pads, 
 [[partitions.parts]]
 name = "UsbSerialJtagTask"
 instance = "USB_DEVICE"
-registers = ["EP1", "EP1_CONF", "INT_ENA", "BUS_RESET_ST"]
+division = "Endpoint"
 
 [[partitions.parts]]
 name = "UsbSerialJtagIrq"
 instance = "USB_DEVICE"
-interrupt = "USB_SERIAL_JTAG"
-registers = ["INT_RAW", "INT_ST", "INT_CLR"]
-shared = true
-copy = true
-description = "The raw, status and clear words, the owner's and the handler's: either acknowledges exactly what it read of INT_ST in INT_CLR. The enables lie with the FIFO, whose task alone writes them."
-sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG"]
+division = "Events"
 
 [[partitions.parts]]
 name = "UsbSerialJtagPads"
 instance = "USB_DEVICE"
-registers = ["CONF0"]
+division = "Pads"
 
 [[partitions.parts]]
 name = "UsbSerialJtagBusClock"
@@ -1597,11 +1592,6 @@ registers = ["I2C_MST_NOUSE", "EXT_I2C_MASK", "I2C_MASK", "DATE"]
 reason = "No owner yet: no driver reaches these words."
 
 [[unclaimed]]
-instance = "USB_DEVICE"
-registers = ["TEST", "JFIFO_ST", "FRAM_NUM", "IN_EP0_ST", "IN_EP1_ST", "IN_EP2_ST", "IN_EP3_ST", "OUT_EP0_ST", "OUT_EP1_ST", "OUT_EP2_ST", "MISC_CONF", "MEM_CONF", "CHIP_RST", "SET_LINE_CODE_W0", "SET_LINE_CODE_W1", "GET_LINE_CODE_W0", "GET_LINE_CODE_W1", "CONFIG_UPDATE", "SER_AFIFO_CONFIG", "SERIAL_EP_TIMEOUT0", "SERIAL_EP_TIMEOUT1", "DATE"]
-reason = "No owner yet: no driver reaches these words."
-
-[[unclaimed]]
 instance = "SYSTIMER"
 registers = ["UNIT1_OP", "UNIT1_LOAD_HI", "UNIT1_LOAD_LO", "UNIT1_VALUE_HI", "UNIT1_VALUE_LO", "UNIT1_LOAD", "REAL_TARGET0_LO", "REAL_TARGET0_HI", "REAL_TARGET1_LO", "REAL_TARGET1_HI", "REAL_TARGET2_LO", "REAL_TARGET2_HI", "DATE"]
 reason = "No owner yet: no driver reaches these words."
@@ -1660,12 +1650,6 @@ reason = "No owner yet: no driver reaches these words."
 instance = "TRNG"
 registers = ["CONDITION_KEY0", "CONDITION_KEY1", "CONDITION_KEY2", "CONDITION_KEY3", "CONDITION_KEY4", "CONDITION_KEY5", "CONDITION_KEY6", "CONDITION_KEY7", "INT_ENA", "INT_CLR", "INT_ST", "ARBIT_CFG", "SW_READ", "SW_READ_ST", "CRC_DATA"]
 reason = "No owner yet: no driver reaches these words."
-
-[[interrupt-snapshots]]
-name = "usb_serial_jtag_interrupt"
-status = "USB_DEVICE.INT_ST"
-events = ["USB_DEVICE.INT_ST.SERIAL_OUT_RECV_PKT_INT_ST", "USB_DEVICE.INT_ST.SERIAL_IN_EMPTY_INT_ST", "USB_DEVICE.INT_ST.USB_BUS_RESET_INT_ST"]
-sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG"]
 
 # What stands in RAW, a masked cause among it (STATUS hides those).
 [[interrupt-snapshots]]
@@ -3250,21 +3234,6 @@ value = "i8"
 arithmetic = "symmetric-saturation"
 description = "phy_txiq_set_reg clamps the signed coefficient to ±63, the most negative two's-complement endpoint excluded, before it stores the field."
 sources = ["ROM_REV0_PHY_IQ_COEFFICIENTS"]
-
-[[record-words]]
-register = "USB_DEVICE.CONF0"
-reason = "The radio pair's cold snapshot keeps the console's pad word as the ROM and the bootloader hand it over, after each kind of start."
-sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG", "HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129"]
-
-[[record-words]]
-register = "HP_SYS_CLKRST.USB_DEVICE_CTRL0"
-reason = "The radio pair's cold snapshot keeps the console's bus clock as the ROM and the bootloader hand it over, after each kind of start."
-sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE", "HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129"]
-
-[[record-words]]
-register = "CNNT_SYS.SYS_HP_USB_DEVICE_CTRL"
-reason = "The radio pair's cold snapshot keeps the console's PHY clock and reset as the ROM and the bootloader hand them over, after each kind of start."
-sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE", "HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129"]
 
 [[fixed-register-images]]
 name = "restore_pbus_group_boundary_0"

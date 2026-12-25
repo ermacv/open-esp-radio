@@ -1,0 +1,38 @@
+# How the USB Serial/JTAG controller divides among its owners, and what it asks of the SoC
+# around it. A chip binds the roles for its instance.
+
+[inputs]
+clocks = ["bus", "phy"]
+resets = ["block"]
+sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG", "HW_S31_USB_BLOCK_RESET_20261225"]
+
+[[divisions]]
+name = "Endpoint"
+description = "The console's FIFO and its configuration, the enables of all sixteen events and the state of the bus: the task's."
+registers = ["EP1", "EP1_CONF", "INT_ENA", "BUS_RESET_ST"]
+sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG"]
+
+[[divisions]]
+name = "Events"
+description = "The raw, status and clear words, the owner's and the handler's: either acknowledges exactly what it read of INT_ST in INT_CLR. The enables lie with the FIFO, whose task alone writes them."
+registers = ["INT_RAW", "INT_ST", "INT_CLR"]
+interrupt = "EVENT"
+shared = true
+copy = true
+sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG"]
+
+[[divisions]]
+name = "Pads"
+description = "The pads and their pull resistors, by which the host sees the device or none."
+registers = ["CONF0"]
+sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG", "HW_S31_USB_BLOCK_RESET_20261225"]
+
+[undivided]
+registers = ["TEST", "JFIFO_ST", "FRAM_NUM", "IN_EP0_ST", "IN_EP1_ST", "IN_EP2_ST", "IN_EP3_ST", "OUT_EP0_ST", "OUT_EP1_ST", "OUT_EP2_ST", "MISC_CONF", "MEM_CONF", "CHIP_RST", "SET_LINE_CODE_W0", "SET_LINE_CODE_W1", "GET_LINE_CODE_W0", "GET_LINE_CODE_W1", "CONFIG_UPDATE", "SER_AFIFO_CONFIG", "SERIAL_EP_TIMEOUT0", "SERIAL_EP_TIMEOUT1", "DATE"]
+reason = "No owner: no code reaches these words."
+
+[[snapshots]]
+name = "console_events"
+status = "INT_ST"
+events = ["INT_ST.SERIAL_OUT_RECV_PKT_INT_ST", "INT_ST.SERIAL_IN_EMPTY_INT_ST", "INT_ST.USB_BUS_RESET_INT_ST"]
+sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG"]

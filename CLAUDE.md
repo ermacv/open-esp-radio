@@ -198,8 +198,10 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   stage hands over running, with a user on it (the console with the host's
   session), is not reset at its take: its owner compares every word it owns
   with the values it wants, a constant; equal, it writes nothing; different,
-  it runs its one set-up, the reset first. No write is chosen by the
-  difference found.
+  it runs its one set-up, the reset first. The enable of the block's
+  interrupts is not compared: it is a step of the owner's start, one
+  constant written at every take. No write is chosen by the difference
+  found.
   A word that serves several blocks has one writing
   context: its owner gives each block's owner an operation, and does in it
   what the word's other users need. A port holds state about its hardware

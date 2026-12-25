@@ -482,18 +482,16 @@ fn cold_snapshots(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
 }
 
-/// The console's words and the values the ROM and the bootloader hand them
-/// over with, each its register's reset value in the model.
+/// What the console runs on as the ROM and the bootloader hand it over: the program had not to
+/// set its block up, and the 160 MHz reference has its reset value in the model.
 /// SOURCE: HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129.
-const CONSOLE_AS_RECEIVED: [(service::Item, u32); 4] = [
-    (service::Item::UsbSerialJtagConf0, 0x4200),
-    (service::Item::HpSysClkrstUsbDeviceCtrl0, 0x1),
-    (service::Item::CnntSysHpUsbDeviceCtrl, 0x4000_0000),
+const CONSOLE_AS_RECEIVED: [(service::Item, u32); 2] = [
+    (service::Item::ConsoleKept, 1),
     (service::Item::HpSysClkrstRef160mCtrl0, 0x102),
 ];
 
 /// The console's words in `readings` that are not as received, each with
-/// what it read: none when all four hold their values.
+/// what it read: none when both hold their values.
 pub(crate) fn console_not_as_reset(readings: &[service::Reading]) -> Vec<String> {
     CONSOLE_AS_RECEIVED
         .iter()
@@ -1088,9 +1086,7 @@ mod tests {
         vec![
             word(service::Item::ResetCause, 0x17),
             word(service::Item::HpSysClkrstRef160mCtrl0, 0x102),
-            word(service::Item::UsbSerialJtagConf0, 0x4200),
-            word(service::Item::HpSysClkrstUsbDeviceCtrl0, 0x1),
-            word(service::Item::CnntSysHpUsbDeviceCtrl, 0x4000_0000),
+            word(service::Item::ConsoleKept, 1),
         ]
     }
 
@@ -1104,18 +1100,18 @@ mod tests {
     #[test]
     fn a_console_word_that_changed_or_is_missing_is_named() {
         let mut readings = received();
-        readings[2] = word(service::Item::UsbSerialJtagConf0, 0x200);
-        readings.retain(|reading| reading.item != service::Item::CnntSysHpUsbDeviceCtrl);
+        readings[2] = word(service::Item::ConsoleKept, 0);
+        readings.retain(|reading| reading.item != service::Item::HpSysClkrstRef160mCtrl0);
         let named = console_not_as_reset(&readings);
         assert_eq!(named.len(), 2, "{named:?}");
-        assert!(named[0].starts_with("UsbSerialJtagConf0"), "{named:?}");
-        assert!(named[1].starts_with("CnntSysHpUsbDeviceCtrl"), "{named:?}");
+        assert!(named[0].starts_with("ConsoleKept"), "{named:?}");
+        assert!(named[1].starts_with("HpSysClkrstRef160mCtrl0"), "{named:?}");
     }
 
     #[test]
     fn an_unreadable_console_word_is_named() {
         let mut readings = received();
-        readings[3].value = service::Value::Unreadable;
+        readings[2].value = service::Value::Unreadable;
         assert_eq!(console_not_as_reset(&readings).len(), 1);
     }
 

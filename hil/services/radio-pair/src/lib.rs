@@ -389,13 +389,9 @@ pub enum Item {
     WifiIndexDc,
     WifiFineDc,
     WifiSharedIndexDc,
-    /// `USB_DEVICE.CONF0`, the console's pads, as the cold snapshot reads it
-    /// (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).
-    UsbSerialJtagConf0,
-    /// `HP_SYS_CLKRST.USB_DEVICE_CTRL0`, the console's bus clock.
-    HpSysClkrstUsbDeviceCtrl0,
-    /// `CNNT_SYS.SYS_HP_USB_DEVICE_CTRL`, the console's PHY clock and reset.
-    CnntSysHpUsbDeviceCtrl,
+    /// Whether the program found the console as wanted, one, or had to set it up, zero: its
+    /// pads, its two clocks and its reset.
+    ConsoleKept,
     /// The ordinary transmit queue's `WIFI_MAC` `POWER` word as the sender
     /// reads it when the snapshot is asked, signed codes: index 0 the data
     /// primary, 1 the data alternate, 2 the RTS primary, 3 the RTS

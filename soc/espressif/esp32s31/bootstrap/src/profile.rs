@@ -41,6 +41,21 @@ const _: () = {
     }
 };
 
+/// How long the console is off the host's bus where the start has to set it up.
+pub const CONSOLE_LEAVE: BootWait = const {
+    use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::LEAVE;
+    match BootWait::new("console-leave", LEAVE) {
+        Ok(wait) => wait,
+        Err(_) => panic!("a boot wait has a nonzero bound"),
+    }
+};
+
+const _: () = {
+    if !oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET.admits(CONSOLE_LEAVE) {
+        panic!("the boot budget admits the console's leave");
+    }
+};
+
 /// SOURCE: ESP-IDF 4d59230d `rtc_clk.c:122-126`, `soc/rtc.h:56`:
 /// `SOC_DELAY_RTC_FAST_CLK_SWITCH`, 3 µs after the selector write.
 pub const LP_FAST: fast::Profile = fast::Profile {
@@ -489,6 +504,7 @@ pub const fn is_in_time_unread(payload: usize, zeroed: usize) -> bool {
         .saturating_add(
             early_record_at(CpuProfile::DEFAULT.clock().rates.cpu).saturating_mul(rest as u64),
         )
+        .saturating_add(CONSOLE_LEAVE.bound())
         .saturating_add(STAGING_OF_A_KIB.saturating_mul(kibs as u64))
         .is_shorter_than(BOOT_BUDGET.duration())
 }
