@@ -14,7 +14,7 @@ fn device(words: &mut [u32]) -> PsramControllerClock<Host<'_>> {
 }
 
 #[test]
-fn the_psram_controller_s_resets_move_together_and_its_word_open() {
+fn the_psram_controller_s_resets_move_together_and_its_clocks_open() {
     let mut memory = words(0);
     let mut word = device(&mut memory);
     word.reset_controller(Reset::Asserted);
