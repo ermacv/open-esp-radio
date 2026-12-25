@@ -246,23 +246,14 @@ fn cites_a_note(line: &str) -> bool {
 }
 
 /// A task's number in `line`, outside the reason of a debt, whose step has no
-/// other name. A reason is a lint's (`reason = "…"`), a row of the layer tests'
-/// lists, a string that stands alone on its line, or the one place where those
-/// lists and the registry of terminal sites name their steps.
-fn names_a_task(path: &Path, line: &str) -> bool {
+/// other name: a lint's (`reason = "…"`). A row of the layer tests' lists and of the
+/// registry of terminal sites names its request by its number alone.
+fn names_a_task(line: &str) -> bool {
     let numbered = line.split(concat!("tas", "ks/")).skip(1).any(|after| {
         let after = after.strip_prefix('h').unwrap_or(after);
         after.starts_with(|first: char| first.is_ascii_digit())
     });
-    let line = line.trim_start();
-    let reason = line.starts_with("reason = \"")
-        || path.ends_with("tools/test/layers/tests/layers.rs")
-            && (line.starts_with('"') || line.starts_with("const BY_"))
-        || path.ends_with("tools/test/layers/terminal-sites.toml")
-            && line
-                .split_once(" = \"")
-                .is_some_and(|(_, step)| step.starts_with(concat!("tas", "ks/")));
-    numbered && !reason
+    numbered && !line.trim_start().starts_with("reason = \"")
 }
 
 /// The lines that cite a note, by file, outside the records.
@@ -274,7 +265,7 @@ fn cited_notes(fs: &dyn FileSystem, root: &Path) -> Vec<String> {
     for path in files.iter().filter(|path| !holds_records(path)) {
         let text = read_to_string(fs, path).expect("a text of the tree is UTF-8");
         for (number, line) in (1..).zip(text.lines()) {
-            if cites_a_note(line) || names_a_task(path, line) {
+            if cites_a_note(line) || names_a_task(line) {
                 let path = path.strip_prefix(root).expect("below the root");
                 cited.push(format!("{}:{number}: {}", path.display(), line.trim()));
             }
@@ -313,14 +304,8 @@ fn a_cited_note_is_found_in_code_facts_and_pages_and_not_in_a_record() {
             format!("// Decided ({task}).\n    reason = \"{task} removes it\"\n"),
         ),
         (
-            "tools/test/layers/tests/layers.rs",
-            format!(
-                "    // Of {task}.\n    \"{task}: a row's step\",\nconst BY_IT: &str = \"{task}\";\n"
-            ),
-        ),
-        (
             "tools/test/layers/terminal-sites.toml",
-            format!("it = \"{task}: the step\"\nproof = \"see {task}\"\n"),
+            format!("leaves = \"760/2\"\nproof = \"see {task}\"\n"),
         ),
         (
             "f/README.md",
@@ -340,8 +325,7 @@ fn a_cited_note_is_found_in_code_facts_and_pages_and_not_in_a_record() {
             "b/facts/chip.toml:1",
             "c/README.md:1",
             "g/src/lib.rs:1",
-            "tools/test/layers/terminal-sites.toml:2",
-            "tools/test/layers/tests/layers.rs:1"
+            "tools/test/layers/terminal-sites.toml:2"
         ]
     );
 }

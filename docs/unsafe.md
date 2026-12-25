@@ -51,12 +51,11 @@ it:
   host line's (code built only for the
   chip, under `cfg_attr(target_arch = "riscv32", …)`). `disallowed_methods`
   is expected at a banned method's own home, with its reason, or at a site of
-  debt, naming its step; never at a crate root. Every attribute that silences
-  a lint in an image's code outside tests, and in the host's a lint of the
-  second list, is listed in `SILENCED` (S8d) by
-  file and lint, with its reason; the list only shrinks. For the host's other
-  lints and in tests the compiler holds an attribute's reason and that it
-  still fires; a crate root silences nothing for its tests
+  debt, naming its step; never at a crate root. The
+  compiler holds that a silence says its reason and that its lint still
+  fires; a layer test holds that no code but a test's switches off the lints
+  that ask for it, or a group at once
+  (`no_code_switches_off_a_group_or_the_lints_that_ask_for_a_reason`); a crate root silences nothing for its tests
   (`no_crate_root_silences_a_lint_in_silence_or_for_its_tests`). The PAC
   expects `fn_params_excessive_bools` at its root
   for good: the value form of a one-bit field (`assign_`,

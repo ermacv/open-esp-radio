@@ -703,7 +703,7 @@ fn every_dependency_a_tool_declares_is_named_by_its_code() {
 
 /// `oer-os-process` hands a tool's `main` its parent through `route`;
 /// its one other maker, `Parent::test_owner`, exists only for tests
-/// (`layers.rs`' `a_right_is_forged_only_by_tests` holds its feature to
+/// (`layers/test_support.rs`' `a_right_is_forged_only_by_tests` holds its feature to
 /// the dev-dependencies). No package that depends on the crate writes its
 /// name in production code; the crate's own definition, behind that
 /// feature, is not a dependent's.

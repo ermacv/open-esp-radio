@@ -6,13 +6,8 @@ version = 1
 [proofs]
 invalid-hart = "HW_PANIC_SOURCE: soc/espressif/esp32s31/facts/chip.toml [interrupts], SOC_CPU_CORES_NUM and pinned rev0 ROM boot role; only InvalidHart is hardware-impossible, conditional on a conforming ESP32-S31 rev0, correct mhartid read and intact code/data. Its model admits IDs 0 and 1; this proves no DMA/event-order invariant."
 
-# The step a site leaves at, where our own software causes it (the debts page).
-[steps]
-hart1 = "tasks/733, request 3: hart 1"
-small-blocks = "tasks/734: the small peripherals"
-pump = "step 17: the pump, the entry and the images with a radio and a network"
-exception-path = "step 18: the CPU exception path as one module"
-bootstrap = "step 21: the rows no step rewrites"
+# What our own software causes leaves by a request, which its site names: the task's number,
+# a slash and the request's name.
 
 # Why a site stays, for the causes that are not our software's.
 [stays]
@@ -23,8 +18,8 @@ asked = "an end that a probe's host asks for: it is the case itself"
 [sites]
 
 # soc/espressif/esp32s31/composition/src/secondary.rs
-"soc/espressif/esp32s31/composition/src/secondary.rs:crate::secondary::impl Hart1Failure::reset:terminal-entry:reset:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["configuration-boot", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
-"soc/espressif/esp32s31/composition/src/secondary.rs:crate::secondary::impl Hart1Failure::reset:reset-method:reset:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["configuration-boot", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
+"soc/espressif/esp32s31/composition/src/secondary.rs:crate::secondary::impl Hart1Failure::reset:terminal-entry:reset:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["configuration-boot", "unexpected-hardware"], leaves = "764/4", stays = "hardware" }
+"soc/espressif/esp32s31/composition/src/secondary.rs:crate::secondary::impl Hart1Failure::reset:reset-method:reset:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["configuration-boot", "unexpected-hardware"], leaves = "764/4", stays = "hardware" }
 "soc/espressif/esp32s31/composition/src/secondary.rs:crate::secondary::rest:terminal-entry:rest:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["unexpected-hardware"], stays = "mechanism" }
 
 # soc/espressif/esp32s31/composition/src/start.rs
@@ -38,78 +33,78 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/esp32s31/composition/src/start.rs:crate::start::restart_chip:terminal-reference:restart_chip:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["requested-reset"], stays = "mechanism" }
 
 # soc/espressif/esp32s31/hal/src/system/cores.rs
-"soc/espressif/esp32s31/hal/src/system/cores.rs:crate::system::cores::fatal:terminal-entry:fatal:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/esp32s31/hal/src/system/cores.rs:crate::system::cores::fatal_with:terminal-entry:fatal_with:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/esp32s31/hal/src/system/cores.rs:crate::system::cores::reset_with:reset-trigger:request_system_reset:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/esp32s31/hal/src/system/cores.rs:crate::system::cores::reset_quarantined_with:reset-trigger:request_system_reset:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
+"soc/espressif/esp32s31/hal/src/system/cores.rs:crate::system::cores::fatal:terminal-entry:fatal:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/esp32s31/hal/src/system/cores.rs:crate::system::cores::fatal_with:terminal-entry:fatal_with:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/esp32s31/hal/src/system/cores.rs:crate::system::cores::reset_with:reset-trigger:request_system_reset:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/esp32s31/hal/src/system/cores.rs:crate::system::cores::reset_quarantined_with:reset-trigger:request_system_reset:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
 
 # soc/espressif/esp32s31/hal/src/system/platform/core_control.rs
-"soc/espressif/esp32s31/hal/src/system/platform/core_control.rs:crate::system::platform::core_control::impl CoreControlRegisters < P , Q , R , S , T >::request_system_reset:reset-trigger:trigger_sys_ctrl_sys_sw_rst:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
+"soc/espressif/esp32s31/hal/src/system/platform/core_control.rs:crate::system::platform::core_control::impl CoreControlRegisters < P , Q , R , S , T >::request_system_reset:reset-trigger:trigger_sys_ctrl_sys_sw_rst:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
 
 # soc/espressif/esp32s31/hal/src/system/platform/port.rs
-"soc/espressif/esp32s31/hal/src/system/platform/port.rs:crate::system::platform::port::impl port :: Platform for Port::fatal:terminal-entry:fatal:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/esp32s31/hal/src/system/platform/port.rs:crate::system::platform::port::impl port :: Platform for Port::software_reset:terminal-reference:software_reset:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
+"soc/espressif/esp32s31/hal/src/system/platform/port.rs:crate::system::platform::port::impl port :: Platform for Port::fatal:terminal-entry:fatal:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/esp32s31/hal/src/system/platform/port.rs:crate::system::platform::port::impl port :: Platform for Port::software_reset:terminal-reference:software_reset:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
 
 # soc/espressif/family/platform/executor/src/chip.rs
 "soc/espressif/family/platform/executor/src/chip.rs:crate::chip::current_hart:terminal-reference:reset_recording:1" = { owner = "soc/espressif/family/platform/executor", classes = ["unexpected-hardware"], stays = "hardware" }
 
 # soc/espressif/family/platform/executor/src/fault.rs
-"soc/espressif/family/platform/executor/src/fault.rs:crate::fault::impl Fault::reset:terminal-entry:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant", "unexpected-hardware"], leaves = "pump", stays = "hardware" }
-"soc/espressif/family/platform/executor/src/fault.rs:crate::fault::impl Fault::reset:terminal-reference:reset_fault:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant", "unexpected-hardware"], leaves = "pump", stays = "hardware" }
+"soc/espressif/family/platform/executor/src/fault.rs:crate::fault::impl Fault::reset:terminal-entry:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant", "unexpected-hardware"], leaves = "742/G", stays = "hardware" }
+"soc/espressif/family/platform/executor/src/fault.rs:crate::fault::impl Fault::reset:terminal-reference:reset_fault:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant", "unexpected-hardware"], leaves = "742/G", stays = "hardware" }
 
 # soc/espressif/family/platform/executor/src/executor.rs
-"soc/espressif/family/platform/executor/src/executor.rs:crate::executor::refuse_crossed_level_wake:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "pump" }
+"soc/espressif/family/platform/executor/src/executor.rs:crate::executor::refuse_crossed_level_wake:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "742/G" }
 
 # soc/espressif/family/platform/bootstrap/src/runtime.rs
-"soc/espressif/family/platform/bootstrap/src/runtime.rs:crate::runtime::hand_off:terminal-entry:hand_off:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot"], leaves = "bootstrap" }
-"soc/espressif/family/platform/bootstrap/src/runtime.rs:crate::runtime::panic_handler:panic-handler:panic_handler:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["rust-panic"], leaves = "bootstrap" }
-"soc/espressif/family/platform/bootstrap/src/runtime.rs:crate::runtime::fail_boot:terminal-entry:fail_boot:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot", "rust-panic"], leaves = "bootstrap" }
-"soc/espressif/family/platform/bootstrap/src/runtime.rs:crate::runtime::fail_stage:terminal-entry:fail_stage:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot", "rust-panic"], leaves = "bootstrap" }
-"soc/espressif/family/platform/bootstrap/src/runtime.rs:crate::runtime::fail:terminal-entry:fail:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot", "rust-panic"], leaves = "bootstrap" }
-"soc/espressif/family/platform/bootstrap/src/runtime.rs:crate::runtime::halt:terminal-entry:halt:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot", "rust-panic"], leaves = "bootstrap" }
+"soc/espressif/family/platform/bootstrap/src/runtime.rs:crate::runtime::hand_off:terminal-entry:hand_off:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot"], leaves = "761/4" }
+"soc/espressif/family/platform/bootstrap/src/runtime.rs:crate::runtime::panic_handler:panic-handler:panic_handler:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["rust-panic"], leaves = "761/4" }
+"soc/espressif/family/platform/bootstrap/src/runtime.rs:crate::runtime::fail_boot:terminal-entry:fail_boot:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot", "rust-panic"], leaves = "761/4" }
+"soc/espressif/family/platform/bootstrap/src/runtime.rs:crate::runtime::fail_stage:terminal-entry:fail_stage:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot", "rust-panic"], leaves = "761/4" }
+"soc/espressif/family/platform/bootstrap/src/runtime.rs:crate::runtime::fail:terminal-entry:fail:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot", "rust-panic"], leaves = "761/4" }
+"soc/espressif/family/platform/bootstrap/src/runtime.rs:crate::runtime::halt:terminal-entry:halt:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot", "rust-panic"], leaves = "761/4" }
 
 # soc/espressif/family/platform/bootstrap/src/stage_word.rs
-"soc/espressif/family/platform/bootstrap/src/stage_word.rs:crate::stage_word:retained-slot:retained_static:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot"], leaves = "bootstrap" }
+"soc/espressif/family/platform/bootstrap/src/stage_word.rs:crate::stage_word:retained-slot:retained_static:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot"], leaves = "761/4" }
 "soc/espressif/family/platform/bootstrap/src/stage_word.rs:crate::stage_word:retained-slot:retained_static:2" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["unexpected-hardware"], stays = "mechanism" }
 
 # soc/espressif/family/platform/bootstrap/src/startup.rs
-"soc/espressif/family/platform/bootstrap/src/startup.rs:crate::startup::run:terminal-entry:run:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot"], leaves = "bootstrap" }
-"soc/espressif/family/platform/bootstrap/src/startup.rs:crate::startup::run:terminal-reference:reset_all:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
+"soc/espressif/family/platform/bootstrap/src/startup.rs:crate::startup::run:terminal-entry:run:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot"], leaves = "761/4" }
+"soc/espressif/family/platform/bootstrap/src/startup.rs:crate::startup::run:terminal-reference:reset_all:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
 
 # soc/espressif/family/platform/runtime/src/fatal.rs
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::fatal_halt:terminal-entry:fatal_halt:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::fatal_halt:terminal-reference:reset_unclaimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::fatal_halt:terminal-reference:reset_claimed_with:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_recording:terminal-entry:reset_recording:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_recording:terminal-reference:reset_recording_with:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_recording_with:terminal-reference:reset_unclaimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_recording_with:terminal-reference:reset_claimed_with:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset:terminal-entry:reset:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset:terminal-reference:reset_recording:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_claimed:terminal-entry:reset_claimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_claimed:terminal-reference:reset_claimed_with:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::boot_failure:terminal-entry:boot_failure:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot"], leaves = "exception-path" }
+"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::fatal_halt:terminal-entry:fatal_halt:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::fatal_halt:terminal-reference:reset_unclaimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::fatal_halt:terminal-reference:reset_claimed_with:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_recording:terminal-entry:reset_recording:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_recording:terminal-reference:reset_recording_with:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_recording_with:terminal-reference:reset_unclaimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_recording_with:terminal-reference:reset_claimed_with:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset:terminal-entry:reset:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset:terminal-reference:reset_recording:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_claimed:terminal-entry:reset_claimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_claimed:terminal-reference:reset_claimed_with:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::boot_failure:terminal-entry:boot_failure:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot"], leaves = "760/2" }
 "soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::program_fault:terminal-entry:program_fault:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "mechanism" }
 "soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::restart_chip:terminal-entry:restart_chip:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["requested-reset"], stays = "mechanism" }
 "soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::end:terminal-entry:end:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware", "requested-reset"], stays = "mechanism" }
 "soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::end:terminal-reference:reset_unclaimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware", "requested-reset"], stays = "mechanism" }
 "soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::end:terminal-reference:reset_claimed_with:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware", "requested-reset"], stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_unclaimed:terminal-reference:reset_platform_once:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_claimed_with:terminal-reference:reset_platform_once:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_platform_once:terminal-reference:software_reset:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_unclaimed:terminal-reference:reset_platform_once:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_claimed_with:terminal-reference:reset_platform_once:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_platform_once:terminal-reference:software_reset:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
 
 # soc/espressif/family/platform/runtime/src/lib.rs
-"soc/espressif/family/platform/runtime/src/lib.rs:crate::idle:terminal-entry:idle:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/lib.rs:crate::halt:terminal-entry:halt:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/lib.rs:crate::entry:panic-handler:panic_handler:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/lib.rs:crate::entry:terminal-reference:handle:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/lib.rs:crate::entry:panic-handler:panic_handler:2" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/lib.rs:crate::entry:terminal-reference:handle:2" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
+"soc/espressif/family/platform/runtime/src/lib.rs:crate::idle:terminal-entry:idle:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/lib.rs:crate::halt:terminal-entry:halt:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/lib.rs:crate::entry:panic-handler:panic_handler:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "760/2" }
+"soc/espressif/family/platform/runtime/src/lib.rs:crate::entry:terminal-reference:handle:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "760/2" }
+"soc/espressif/family/platform/runtime/src/lib.rs:crate::entry:panic-handler:panic_handler:2" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "760/2" }
+"soc/espressif/family/platform/runtime/src/lib.rs:crate::entry:terminal-reference:handle:2" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "760/2" }
 "soc/espressif/family/platform/runtime/src/lib.rs:crate::entry:terminal-binding:__exception_handler:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["cpu-exception"], stays = "hardware" }
 "soc/espressif/family/platform/runtime/src/lib.rs:crate::entry:terminal-binding:__exception_handler:2" = { owner = "soc/espressif/family/platform/runtime", classes = ["cpu-exception"], stays = "hardware" }
 
 # soc/espressif/family/platform/runtime/src/boot_stage.rs
-"soc/espressif/family/platform/runtime/src/boot_stage.rs:crate::boot_stage:retained-slot:retained_static:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot"], leaves = "exception-path" }
+"soc/espressif/family/platform/runtime/src/boot_stage.rs:crate::boot_stage:retained-slot:retained_static:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot"], leaves = "760/2" }
 
 # soc/espressif/family/platform/runtime/src/starts.rs
 "soc/espressif/family/platform/runtime/src/starts.rs:crate::starts:retained-slot:retained_static:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "mechanism" }
@@ -118,55 +113,55 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/family/platform/runtime/src/starts.rs:crate::starts:retained-slot:retained_static:4" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "mechanism" }
 
 # soc/espressif/family/platform/runtime/src/panic.rs
-"soc/espressif/family/platform/runtime/src/panic.rs:crate::panic:retained-slot:retained_static:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::reset_fault:terminal-entry:reset_fault:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
-"soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::reset_fault:terminal-reference:reset_recording:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/panic.rs:crate::panic:retained-slot:retained_static:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::reset_fault:terminal-entry:reset_fault:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
+"soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::reset_fault:terminal-reference:reset_recording:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
 "soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::INVALID_HART:retained-reason:INVALID_HART:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["hardware-impossible"], proof = "invalid-hart", stays = "hardware" }
-"soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::handle:terminal-entry:handle:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::handle:terminal-reference:reset_claimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::handle:terminal-reference:reset_unclaimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
+"soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::handle:terminal-entry:handle:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "760/2" }
+"soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::handle:terminal-reference:reset_claimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "760/2" }
+"soc/espressif/family/platform/runtime/src/panic.rs:crate::panic::handle:terminal-reference:reset_unclaimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "760/2" }
 
 # soc/espressif/family/platform/runtime/src/panic/fault.rs
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::CounterLatchStuck:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "hardware" }
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::SecondaryLaunch:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot"], leaves = "exception-path" }
+"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::SecondaryLaunch:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot"], leaves = "760/2" }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::SecondaryEarlyFault:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "hardware" }
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::WakerCrossedHarts:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"], leaves = "exception-path" }
+"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::WakerCrossedHarts:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"], leaves = "760/2" }
 
 # soc/espressif/family/platform/runtime/src/secondary.rs
-"soc/espressif/family/platform/runtime/src/secondary.rs:crate::secondary::impl LaunchFailure < E >::reset:terminal-entry:reset:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
-"soc/espressif/family/platform/runtime/src/secondary.rs:crate::secondary::impl LaunchFailure < E >::reset:terminal-reference:reset_fault:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
-"soc/espressif/family/platform/runtime/src/secondary.rs:crate::secondary::__root:terminal-entry:__root:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
+"soc/espressif/family/platform/runtime/src/secondary.rs:crate::secondary::impl LaunchFailure < E >::reset:terminal-entry:reset:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"], leaves = "764/4", stays = "hardware" }
+"soc/espressif/family/platform/runtime/src/secondary.rs:crate::secondary::impl LaunchFailure < E >::reset:terminal-reference:reset_fault:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"], leaves = "764/4", stays = "hardware" }
+"soc/espressif/family/platform/runtime/src/secondary.rs:crate::secondary::__root:terminal-entry:__root:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"], leaves = "764/4", stays = "hardware" }
 
 # soc/espressif/family/platform/runtime/src/stacks.rs
-"soc/espressif/family/platform/runtime/src/stacks.rs:crate::stacks::invalid_hart:terminal-entry:invalid_hart:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/stacks.rs:crate::stacks::invalid_hart:panic-macro:panic:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/stacks.rs:crate::stacks::current_hart_interrupt_stack_free_bytes:panic-macro:assert:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/stacks.rs:crate::stacks::current_hart_interrupt_stack_free_bytes:panic-macro:assert:2" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
+"soc/espressif/family/platform/runtime/src/stacks.rs:crate::stacks::invalid_hart:terminal-entry:invalid_hart:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "760/2" }
+"soc/espressif/family/platform/runtime/src/stacks.rs:crate::stacks::invalid_hart:panic-macro:panic:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "760/2" }
+"soc/espressif/family/platform/runtime/src/stacks.rs:crate::stacks::current_hart_interrupt_stack_free_bytes:panic-macro:assert:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "760/2" }
+"soc/espressif/family/platform/runtime/src/stacks.rs:crate::stacks::current_hart_interrupt_stack_free_bytes:panic-macro:assert:2" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "760/2" }
 
 # hil/probes/esp32s31-ecc-facts/src/image.rs
-"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::ends:terminal-entry:ends:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["software-invariant"], leaves = "small-blocks" }
-"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["rust-panic"], leaves = "exception-path" }
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::ends:terminal-entry:ends:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["software-invariant"], leaves = "734/P8" }
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["rust-panic"], leaves = "760/2" }
 "hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["unexpected-hardware"], stays = "mechanism" }
 
 # hil/probes/esp32s31-port/src/image.rs
-"hil/probes/esp32s31-port/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-port", classes = ["rust-panic"], leaves = "exception-path" }
+"hil/probes/esp32s31-port/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-port", classes = ["rust-panic"], leaves = "760/2" }
 "hil/probes/esp32s31-port/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-port", classes = ["unexpected-hardware"], stays = "mechanism" }
 
 # hil/probes/esp32s31-profile-shares/src/image.rs
-"hil/probes/esp32s31-profile-shares/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-profile-shares", classes = ["rust-panic"], leaves = "exception-path" }
+"hil/probes/esp32s31-profile-shares/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-profile-shares", classes = ["rust-panic"], leaves = "760/2" }
 "hil/probes/esp32s31-profile-shares/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-profile-shares", classes = ["unexpected-hardware"], stays = "mechanism" }
 
 # hil/probes/esp32s31-timer-facts/src/image.rs
-"hil/probes/esp32s31-timer-facts/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-timer-facts", classes = ["rust-panic"], leaves = "exception-path" }
+"hil/probes/esp32s31-timer-facts/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-timer-facts", classes = ["rust-panic"], leaves = "760/2" }
 "hil/probes/esp32s31-timer-facts/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-timer-facts", classes = ["unexpected-hardware"], stays = "mechanism" }
-"hil/probes/esp32s31-timer-facts/src/image.rs:crate::image::follow:terminal-entry:follow:1" = { owner = "hil/probes/esp32s31-timer-facts", classes = ["configuration-boot"], leaves = "hart1" }
+"hil/probes/esp32s31-timer-facts/src/image.rs:crate::image::follow:terminal-entry:follow:1" = { owner = "hil/probes/esp32s31-timer-facts", classes = ["configuration-boot"], leaves = "734/P4" }
 # hil/probes/esp32s31-hart-extensions/src/image.rs
-"hil/probes/esp32s31-hart-extensions/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["rust-panic"], leaves = "exception-path" }
+"hil/probes/esp32s31-hart-extensions/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["rust-panic"], leaves = "760/2" }
 "hil/probes/esp32s31-hart-extensions/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["unexpected-hardware"], stays = "mechanism" }
 # hil/probes/esp32s31-hart-1/src/harts.rs
 "hil/probes/esp32s31-hart-1/src/harts.rs:crate::harts::trap:terminal-entry:trap:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["requested-reset"], stays = "asked" }
 # hil/probes/esp32s31-hart-1/src/image.rs
-"hil/probes/esp32s31-hart-1/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["rust-panic"], leaves = "exception-path" }
+"hil/probes/esp32s31-hart-1/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["rust-panic"], leaves = "760/2" }
 "hil/probes/esp32s31-hart-1/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["unexpected-hardware"], stays = "mechanism" }
 "hil/probes/esp32s31-hart-1/src/image.rs:crate::image::impl Bench <'_ >::silent:terminal-entry:silent:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["requested-reset"], stays = "asked" }
 "hil/probes/esp32s31-hart-1/src/image.rs:crate::image::impl Bench <'_ >::silent:terminal-reference:program_fault:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["requested-reset"], stays = "asked" }
@@ -174,7 +169,7 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "hil/probes/esp32s31-hart-1/src/image.rs:crate::image::impl Bench <'_ >::stuck:terminal-reference:program_fault:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["unexpected-hardware"], stays = "hardware" }
 
 # hil/probes/esp32s31-last-boot/src/image.rs
-"hil/probes/esp32s31-last-boot/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["rust-panic"], leaves = "exception-path" }
+"hil/probes/esp32s31-last-boot/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["rust-panic"], leaves = "760/2" }
 "hil/probes/esp32s31-last-boot/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["unexpected-hardware"], stays = "mechanism" }
 "hil/probes/esp32s31-last-boot/src/image.rs:crate::image:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["requested-reset"], stays = "asked" }
 "hil/probes/esp32s31-last-boot/src/image.rs:crate::image::end:terminal-reference:program_fault:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["requested-reset"], stays = "asked" }
@@ -184,26 +179,26 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "hil/probes/esp32s31-last-boot/src/image.rs:crate::image:retained-slot:retained_static:2" = { owner = "hil/probes/esp32s31-last-boot", classes = ["requested-reset"], stays = "asked" }
 
 # hil/probes/esp32s31-flash-reset/src/image.rs
-"hil/probes/esp32s31-flash-reset/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-flash-reset", classes = ["rust-panic"], leaves = "exception-path" }
+"hil/probes/esp32s31-flash-reset/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-flash-reset", classes = ["rust-panic"], leaves = "760/2" }
 "hil/probes/esp32s31-flash-reset/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-flash-reset", classes = ["unexpected-hardware"], stays = "mechanism" }
 
 # hil/probes/esp32s31-flash-reset/src/shut.rs
 "hil/probes/esp32s31-flash-reset/src/shut.rs:crate::shut:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-flash-reset", classes = ["cpu-exception"], stays = "hardware" }
 
 # soc/espressif/esp32s31/bootstrap/src/entry.rs
-"soc/espressif/esp32s31/bootstrap/src/entry.rs:crate::bootstrap_main:terminal-entry:bootstrap_main:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["configuration-boot"], leaves = "bootstrap" }
-"soc/espressif/esp32s31/bootstrap/src/entry.rs:crate:terminal-binding:panic_handler:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["rust-panic"], leaves = "bootstrap" }
+"soc/espressif/esp32s31/bootstrap/src/entry.rs:crate::bootstrap_main:terminal-entry:bootstrap_main:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["configuration-boot"], leaves = "761/4" }
+"soc/espressif/esp32s31/bootstrap/src/entry.rs:crate:terminal-binding:panic_handler:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["rust-panic"], leaves = "761/4" }
 
 # soc/espressif/esp32s31/bootstrap/src/profile/startup.rs
 "soc/espressif/esp32s31/bootstrap/src/profile/startup.rs:crate::profile::startup:retained-slot:retained_static:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["unexpected-hardware"], stays = "mechanism" }
-"soc/espressif/esp32s31/bootstrap/src/profile/startup.rs:crate::profile::startup::impl BootProfile for S31::reset_all:terminal-reference:reset_all:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "rust-panic"], proof = "invalid-hart", leaves = "exception-path", stays = "mechanism" }
+"soc/espressif/esp32s31/bootstrap/src/profile/startup.rs:crate::profile::startup::impl BootProfile for S31::reset_all:terminal-reference:reset_all:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
 
 # hil/probes/esp32s31-case-c-sender/src/image.rs
-"hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["rust-panic"], leaves = "exception-path" }
+"hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["rust-panic"], leaves = "760/2" }
 "hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["unexpected-hardware"], stays = "mechanism" }
 
 # hil/probes/esp32s31-rx-ring/src/image.rs
-"hil/probes/esp32s31-rx-ring/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["rust-panic"], leaves = "exception-path" }
+"hil/probes/esp32s31-rx-ring/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["rust-panic"], leaves = "760/2" }
 "hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["unexpected-hardware"], stays = "mechanism" }
 "hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::warm_reset:terminal-entry:warm_reset:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["requested-reset"], stays = "hardware" }
 "hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::warm_reset:terminal-reference:reset_recording:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["requested-reset"], stays = "hardware" }
@@ -218,22 +213,22 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/family/platform/runtime/src/trap.rs:crate::trap::handle:terminal-reference:reset_claimed_with:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["cpu-exception"], stays = "hardware" }
 
 # examples/formatted-text/src/start.rs
-"examples/formatted-text/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "examples/formatted-text", classes = ["rust-panic", "cpu-exception"], leaves = "exception-path", stays = "hardware" }
+"examples/formatted-text/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "examples/formatted-text", classes = ["rust-panic", "cpu-exception"], leaves = "760/2", stays = "hardware" }
 "examples/formatted-text/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "examples/formatted-text", classes = ["unexpected-hardware"], stays = "mechanism" }
 
 # hil/images/aes/src/start.rs
-"hil/images/aes/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/aes", classes = ["rust-panic", "cpu-exception"], leaves = "exception-path", stays = "hardware" }
+"hil/images/aes/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/aes", classes = ["rust-panic", "cpu-exception"], leaves = "760/2", stays = "hardware" }
 "hil/images/aes/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/aes", classes = ["unexpected-hardware"], stays = "mechanism" }
 
 # hil/images/network/src/start.rs
-"hil/images/network/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/network", classes = ["rust-panic", "cpu-exception"], leaves = "exception-path", stays = "hardware" }
+"hil/images/network/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/network", classes = ["rust-panic", "cpu-exception"], leaves = "760/2", stays = "hardware" }
 "hil/images/network/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/network", classes = ["unexpected-hardware"], stays = "mechanism" }
-"hil/images/network/src/start.rs:crate::start::start:terminal-reference:program_fault:1" = { owner = "hil/images/network", classes = ["software-invariant"], leaves = "pump" }
+"hil/images/network/src/start.rs:crate::start::start:terminal-reference:program_fault:1" = { owner = "hil/images/network", classes = ["software-invariant"], leaves = "759/2" }
 
 # hil/images/network-two-harts/src/start.rs
-"hil/images/network-two-harts/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/network-two-harts", classes = ["rust-panic", "cpu-exception"], leaves = "exception-path", stays = "hardware" }
+"hil/images/network-two-harts/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/network-two-harts", classes = ["rust-panic", "cpu-exception"], leaves = "760/2", stays = "hardware" }
 "hil/images/network-two-harts/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/network-two-harts", classes = ["unexpected-hardware"], stays = "mechanism" }
-"hil/images/network-two-harts/src/start.rs:crate::start::start:terminal-reference:program_fault:1" = { owner = "hil/images/network-two-harts", classes = ["software-invariant"], leaves = "pump" }
+"hil/images/network-two-harts/src/start.rs:crate::start::start:terminal-reference:program_fault:1" = { owner = "hil/images/network-two-harts", classes = ["software-invariant"], leaves = "759/2" }
 
 [nonterminal]
 "soc/espressif/esp32s31/hal/src/peripherals/aes.rs:crate::peripherals::aes::impl Registers for AesRegisters <'_ >::reset:reset-method:reset:1" = "the block's own reset, by its clock's owner"

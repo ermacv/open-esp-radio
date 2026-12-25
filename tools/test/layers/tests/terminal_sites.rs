@@ -8,6 +8,7 @@ use std::{
 };
 
 use oer_os_files::{FileSystem, Host, Kind, Memory};
+use oer_tools_test_layers::is_a_request;
 use proc_macro2::{Span, TokenStream, TokenTree};
 use syn::{Attribute, ReturnType, Type, spanned::Spanned, visit::Visit};
 
@@ -46,8 +47,8 @@ const REASON_DECODERS: &[(&str, &str)] = &[(
     "report_fault",
 )];
 
-/// The classes our own software causes: a site that admits one leaves at a step
-/// (`leaves`, a name of `[steps]`). Of the others a site says why it stays
+/// The classes our own software causes: a site that admits one leaves by a request
+/// (`leaves`, its name). Of the others a site says why it stays
 /// (`stays`, a name of `[stays]`).
 const SOFTWARE: &[&str] = &[
     "software-invariant",
@@ -946,46 +947,41 @@ fn registry(text: &str) -> Result<Sites, String> {
                 .as_str()
                 .is_some_and(|class| SOFTWARE.contains(&class))
         };
-        for (field, table, needed) in [
-            (
-                "leaves",
-                "steps",
-                classes.iter().any(|class| software(&class)),
-            ),
-            (
-                "stays",
-                "stays",
-                !classes.iter().all(|class| software(&class)),
-            ),
-        ] {
-            let named = entry.get(field).map(|value| {
-                value.as_str().filter(|name| {
-                    document
-                        .get(table)
-                        .and_then(|names| names.get(name))
-                        .and_then(toml::Value::as_str)
-                        .is_some_and(|text| !text.trim().is_empty())
-                })
-            });
-            match (needed, named) {
-                (true, Some(Some(name))) => {
-                    used.insert((table, name.to_owned()));
-                }
-                (false, None) => {}
-                (true, _) => return Err(format!("{id}: `{field}` names no row of [{table}]")),
-                (false, Some(_)) => {
-                    return Err(format!("{id}: `{field}` answers for no class of the site"));
-                }
+        let request = entry
+            .get("leaves")
+            .map(|value| value.as_str().is_some_and(is_a_request));
+        let named = entry.get("stays").map(|value| {
+            value.as_str().filter(|name| {
+                document
+                    .get("stays")
+                    .and_then(|names| names.get(name))
+                    .and_then(toml::Value::as_str)
+                    .is_some_and(|text| !text.trim().is_empty())
+            })
+        });
+        match (classes.iter().any(|class| software(&class)), request) {
+            (true, Some(true)) | (false, None) => {}
+            (true, _) => return Err(format!("{id}: `leaves` names no request")),
+            (false, Some(_)) => {
+                return Err(format!("{id}: `leaves` answers for no class of the site"));
+            }
+        }
+        match (!classes.iter().all(|class| software(&class)), named) {
+            (true, Some(Some(name))) => {
+                used.insert(name.to_owned());
+            }
+            (false, None) => {}
+            (true, _) => return Err(format!("{id}: `stays` names no row of [stays]")),
+            (false, Some(_)) => {
+                return Err(format!("{id}: `stays` answers for no class of the site"));
             }
         }
         sites.insert(id.clone());
     }
-    for table in ["steps", "stays"] {
-        let names = document.get(table).and_then(toml::Value::as_table);
-        for name in names.into_iter().flat_map(toml::Table::keys) {
-            if !used.contains(&(table, name.clone())) {
-                return Err(format!("[{table}] {name}: no site names it"));
-            }
+    let names = document.get("stays").and_then(toml::Value::as_table);
+    for name in names.into_iter().flat_map(toml::Table::keys) {
+        if !used.contains(name) {
+            return Err(format!("[stays] {name}: no site names it"));
         }
     }
     if let Some(nonterminal) = document.get("nonterminal").and_then(toml::Value::as_table) {
@@ -1294,52 +1290,54 @@ fn metadata_requires_an_admitted_owner_and_fault_class() {
     }
 }
 
-/// A site says of its software's causes at which step it leaves, and of the
-/// hardware's why it stays.
+/// A site says of its software's causes by which request it leaves, and of
+/// the hardware's why it stays.
 #[test]
-fn a_site_says_its_step_and_why_it_stays() {
+fn a_site_says_its_request_and_why_it_stays() {
     let read = |tables: &str, classes: &str, says: &str| {
         registry(&format!(
             "version = 1\n{tables}\n[sites]\n'hil/probes/esp32s31-hart-1/src/main.rs:crate::run:panic-macro:panic:1' = {{ owner = 'hil/probes/esp32s31-hart-1', classes = [{classes}]{says} }}\n"
         ))
         .map(|_| ())
     };
-    let (step, stay) = (
-        "[steps]\none = 'the step'",
-        "[stays]\nhardware = 'its cause'",
-    );
-    let both = format!("{step}\n{stay}");
+    let stay = "[stays]\nhardware = 'its cause'";
     let software = "'rust-panic'";
     let hardware = "'cpu-exception'";
     let mixed = "'rust-panic', 'cpu-exception'";
-    assert_eq!(read(step, software, ", leaves = 'one'"), Ok(()));
+    assert_eq!(read("", software, ", leaves = '760/2'"), Ok(()));
     assert_eq!(read(stay, hardware, ", stays = 'hardware'"), Ok(()));
-    let says = ", leaves = 'one', stays = 'hardware'";
-    assert_eq!(read(&both, mixed, says), Ok(()));
+    let says = ", leaves = '760/2', stays = 'hardware'";
+    assert_eq!(read(stay, mixed, says), Ok(()));
     for (tables, classes, says, why) in [
-        (step, software, "", "`leaves` names no row of [steps]"),
+        ("", software, "", "`leaves` names no request"),
         (
-            step,
+            "",
             software,
-            ", leaves = 'two'",
-            "`leaves` names no row of [steps]",
+            ", leaves = 'step 18'",
+            "`leaves` names no request",
         ),
         (
-            step,
+            stay,
+            hardware,
+            says,
+            "`leaves` answers for no class of the site",
+        ),
+        (
+            "",
             mixed,
-            ", leaves = 'one'",
+            ", leaves = '760/2'",
             "`stays` names no row of [stays]",
         ),
         (
-            &both,
+            stay,
             software,
             says,
             "`stays` answers for no class of the site",
         ),
         (
-            &both,
+            stay,
             software,
-            ", leaves = 'one'",
+            ", leaves = '760/2'",
             "[stays] hardware: no site names it",
         ),
     ] {
