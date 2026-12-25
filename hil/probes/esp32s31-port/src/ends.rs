@@ -35,7 +35,7 @@ use crate::role::{LENT, MSDU, PEERS};
 /// A buffer as the port lends it.
 type Buffer = Lendable<TxRoom<BUFFERS, TX_BYTES>, BUFFERS>;
 /// The one priority of the frames.
-const PRIORITY: WmmUserPriority = WmmUserPriority::UP0;
+pub(crate) const PRIORITY: WmmUserPriority = WmmUserPriority::UP0;
 /// An Ethernet header's octets.
 const ETHERNET: usize = 14;
 
@@ -157,6 +157,13 @@ impl Net {
             Some(Correspondent::Linked { address, .. }) => Some(*address),
             Some(Correspondent::Absent) | None => None,
         }
+    }
+
+    /// Whether any peer is linked.
+    pub(crate) fn any_linked(&self) -> bool {
+        self.peers
+            .iter()
+            .any(|peer| matches!(peer, Correspondent::Linked { .. }))
     }
 
     /// Nothing waits any more.

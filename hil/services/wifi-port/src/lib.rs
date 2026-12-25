@@ -45,6 +45,8 @@ oer_protocols_hil_protocol::messages! {
     topic Joined = "port/joined";
     endpoint Renew = "port/renew" => Renewed;
     topic Renewed = "port/renewed";
+    endpoint Leave = "port/leave" => Left;
+    topic Left = "port/left";
     endpoint Send = "port/send" => Sent;
     topic Sent = "port/sent";
     endpoint Take = "port/take" => Taken;
@@ -119,6 +121,37 @@ pub enum Renewed {
     /// The key was written.
     Renewed,
     /// It was not.
+    Refused(Refusal),
+}
+
+/// Send `frames` frames to peer `at`, numbered from `first`, and end its link while a chain of them
+/// is on the air. The interface's reception ends with the last link.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Leave {
+    /// The peer's number.
+    pub at: u8,
+    /// The number of the first frame.
+    pub first: u16,
+    /// How many, [`MOST_FRAMES`] at the most: half of them, rounded down, settle before
+    /// the link ends.
+    pub frames: u16,
+}
+
+/// What became of a [`Leave`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Left {
+    /// The link ended.
+    Left {
+        /// The chains that had settled.
+        settled: Settled,
+        /// The frames of the chain that was on the air.
+        on_the_air: u32,
+    },
+    /// Half of the frames did not settle within the bound: what did. The link stands.
+    Hung(Settled),
+    /// The port asked for its stop. The link stands.
+    NeedsStop(Settled),
+    /// It did not.
     Refused(Refusal),
 }
 
@@ -271,6 +304,7 @@ oer_protocols_hil_agent::service! {
         BringUp(BringUp) => command bring_up,
         Join(Join) => command join,
         Renew(Renew) => command renew,
+        Leave(Leave) => command leave,
         Send(Send) => command send,
         Take(Take) => command take,
         Stop(Stop) => command stop,
