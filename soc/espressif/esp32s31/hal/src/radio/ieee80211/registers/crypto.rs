@@ -441,6 +441,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
     /// End the interface's cipher: its word is the cold start's again, whose value of bits 16 and
     /// 17 the station's and the access point's share. The interface has no key left.
+    /// No frame that was sealed goes open for it, and open ones go on
+    /// (`HW_WIFIMAC_CIPHER_ENDS_WITH_THE_INTERFACE_20261225`).
     ///
     /// SOURCE: the value of complete `libpp.a[hal_crypto.o]::hal_crypto_init`.
     pub fn bypass_mac_crypto(&mut self, interface: MacCryptoInterface) {

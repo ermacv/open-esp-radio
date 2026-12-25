@@ -5,8 +5,8 @@
 use core::{future::poll_fn, mem::MaybeUninit, pin::pin, task::Poll};
 
 use oer_hil_services_wifi_port::{
-    self as service, BroughtUp, Command, Join, Joined, Key, Protection, Received, Refusal, Renew,
-    Renewed, Sent, Stopped, Taken,
+    self as service, BroughtUp, Command, Join, Joined, Key, Leave, Left, Protection, Received,
+    Refusal, Renew, Renewed, Sent, Settled, Stopped, Taken,
 };
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_memory_placement::{Ground, Occupied};
@@ -14,6 +14,7 @@ use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::TxPort as _;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     GateNow, Install, InterfaceProtection, PhyRate, PortPools, PortRates as _, StopFrom,
     Stopped as RadioStopped, TransmitGate,
@@ -23,6 +24,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     DataPlace, EmptyKeyRoom, KeyPlace, KeyRoom, NewKey, PeerPlace, ReceiveRule, Rest as Owed,
     RxRefusals,
 };
+use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_runtime::data::{self, Came};
 use oer_protocols_ieee80211_wire::{phy::LegacyRate, security::Spp};
@@ -44,7 +46,7 @@ use oer_soc_espressif_esp32s31_hal::{
     },
 };
 
-use crate::ends::Ends;
+use crate::ends::{Ends, PRIORITY};
 use crate::image::{Answer, RadioNotify, ends};
 use crate::memory::{
     Air, ENGINE_OCTETS, LONG_OCTETS, Memory, ProbePort, RING, RX_BYTES, Rest, RxParts, TxParts,
@@ -277,8 +279,8 @@ async fn live<'r, 'e, 'id>(
         radio.flows(&live, timer.now());
         commands = reply.answer(Answer::BroughtUp(BroughtUp::Up {
             address: role::own(&identity),
-            port_octets: octets(size_of::<ProbePort<'_, '_, '_>>()),
-            engine_octets: octets(ENGINE_OCTETS),
+            port_octets: count(size_of::<ProbePort<'_, '_, '_>>()),
+            engine_octets: count(ENGINE_OCTETS),
             lent_micros: waits.lent,
             channel_micros: waits.channel,
         }));
@@ -300,6 +302,7 @@ async fn live<'r, 'e, 'id>(
                             Err(refusal) => Renewed::Refused(refusal),
                         })
                     }
+                    Command::Leave(leave) => Answer::Left(radio.leave(leave, &timer).await),
                     Command::Send(asked) => Answer::Sent(radio.send(&asked, &timer).await),
                     Command::Take(_) => Answer::Taken(Taken::Taken(radio.taken())),
                 };
@@ -335,6 +338,13 @@ async fn live<'r, 'e, 'id>(
             anomaly: !matches!(halted.outcome, KeeperOutcome::Stopped),
         }));
     }
+}
+
+/// How a wait for chains' ends ended, with what settled.
+enum Settling {
+    Settled(Settled),
+    Hung(Settled),
+    NeedsStop(Settled),
 }
 
 /// How a pass ended.
@@ -492,37 +502,89 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
 
     /// Send the frames of `asked` and wait for their ends.
     async fn send(&mut self, asked: &service::Send, timer: &RadioTimer<'_>) -> Sent {
+        match self.settling(asked, asked.frames, timer).await {
+            Ok(Settling::Settled(settled)) => Sent::Sent(settled),
+            Ok(Settling::Hung(settled)) => Sent::Hung(settled),
+            Ok(Settling::NeedsStop(settled)) => Sent::NeedsStop(settled),
+            Err(refusal) => Sent::Refused(refusal),
+        }
+    }
+
+    /// End a peer's link while a chain of the frames asked for is on the air, and the receive rule
+    /// with the last of them. The peer's key leaves once that chain has ended.
+    async fn leave(&mut self, leave: Leave, timer: &RadioTimer<'_>) -> Left {
+        let asked = service::Send {
+            to: leave.at,
+            first: leave.first,
+            frames: leave.frames,
+        };
+        // Behind the pass in which a chain settled the next one is out.
+        let settled = match self.settling(&asked, leave.frames / 2, timer).await {
+            Ok(Settling::Settled(settled)) => settled,
+            Ok(Settling::Hung(settled)) => return Left::Hung(settled),
+            Ok(Settling::NeedsStop(settled)) => return Left::NeedsStop(settled),
+            Err(refusal) => return Left::Refused(refusal),
+        };
+        match self.unlink(leave.at, timer.now()) {
+            Ok(on_the_air) => Left::Left {
+                settled,
+                on_the_air,
+            },
+            Err(refusal) => Left::Refused(refusal),
+        }
+    }
+
+    /// End the link of peer `at`: the frames of the chain that is out.
+    fn unlink(&mut self, at: u8, now: Instant) -> Result<u32, Refusal> {
+        let name = named(at)?;
+        let (mut data, ends, port) = self.flowing().ok_or(Refusal::NotUp)?;
+        let out = port.queue(QueueId::new(name.peer(), PRIORITY).list()).out;
+        let PeerPlace::Linked(linked) = role::peer(&mut data, name) else {
+            return Err(Refusal::NotLinked);
+        };
+        let owed = linked.unlink(&mut ends.turn(port, now));
+        if !ends.net.any_linked()
+            && let ReceiveRule::Set(set) = data.rule()
+        {
+            set.end(port);
+        }
+        self.owed = self.owed.and(owed);
+        Ok(count(out.get()))
+    }
+
+    /// Offer the frames of `asked` and wait for the ends of `chains` of them.
+    async fn settling(
+        &mut self,
+        asked: &service::Send,
+        chains: u16,
+        timer: &RadioTimer<'_>,
+    ) -> Result<Settling, Refusal> {
         if !(1..=service::MOST_FRAMES).contains(&asked.frames) {
-            return Sent::Refused(Refusal::Frames);
+            return Err(Refusal::Frames);
         }
-        let peer = match named(asked.to) {
-            Ok(name) => name.peer(),
-            Err(refusal) => return Sent::Refused(refusal),
-        };
+        let peer = named(asked.to)?.peer();
         if self.ends.net.address(peer).is_none() {
-            return Sent::Refused(Refusal::NotLinked);
+            return Err(Refusal::NotLinked);
         }
-        let Some(until) = timer.now().checked_add(BOUND) else {
-            return Sent::Refused(Refusal::StepFailed);
-        };
-        self.ends.rates.settled = service::Settled::default();
+        let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
+        self.ends.rates.settled = Settled::default();
         self.ends.losses.0 = 0;
         self.ends.net.offer(peer, asked.first, asked.frames);
         loop {
             let passed = self.pass(timer, timer.wait_until(until)).await;
-            let settled = service::Settled {
+            let settled = Settled {
                 lost: self.ends.losses.0,
                 ..self.ends.rates.settled
             };
             if self.ends.net.received.needs_stop {
-                return Sent::NeedsStop(settled);
+                return Ok(Settling::NeedsStop(settled));
             }
-            if settled.by_interrupt.saturating_add(settled.otherwise) >= asked.frames {
-                return Sent::Sent(settled);
+            if settled.by_interrupt.saturating_add(settled.otherwise) >= chains {
+                return Ok(Settling::Settled(settled));
             }
             if let Passed::Command = passed {
                 self.ends.net.withdraw();
-                return Sent::Hung(settled);
+                return Ok(Settling::Hung(settled));
             }
         }
     }
@@ -603,8 +665,8 @@ fn new_key(room: EmptyKeyRoom, peer: IndividualAddress, named: Key) -> KeyRoom {
     )
 }
 
-/// A size of this chip.
-fn octets(size: usize) -> u32 {
+/// A count or a size of this chip.
+fn count(size: usize) -> u32 {
     u32::try_from(size).unwrap_or(u32::MAX)
 }
 
@@ -634,6 +696,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::BringUp(_) => Answer::BroughtUp(BroughtUp::Refused(refusal)),
         Command::Join(_) => Answer::Joined(Joined::Refused(refusal)),
         Command::Renew(_) => Answer::Renewed(Renewed::Refused(refusal)),
+        Command::Leave(_) => Answer::Left(Left::Refused(refusal)),
         Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),
         Command::Take(_) => Answer::Taken(Taken::Refused(refusal)),
         Command::Stop(_) => Answer::Stopped(Stopped::Refused(refusal)),
