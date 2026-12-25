@@ -1,16 +1,16 @@
 //! The temperature sensor: a device beside the analog bus, above the PHY.
 //!
-//! Its words are its unit's (`ip/espressif/tsens`), its clock and reset
-//! (`LP_PERICLKRST.TSENS_CTRL`) and the peripheral (SAR) analog I2C's power
-//! and reset (`PMU.ANA_PERI_PWR_CTRL`), whose SAR block holds the sensor's
-//! range. The split hands the device to the composition, which powers it
-//! and lends the powered sensor to what reads it.
+//! Its words are its unit's (`ip/espressif/tsens`), its clock and reset are
+//! `LP_PERICLKRST.TSENS_CTRL`. It stands on another device, the analog side
+//! ([`SarSide`], `PMU.ANA_PERI_PWR_CTRL`), whose SAR block holds the sensor's
+//! range and which a power-on borrows. The split hands both to the
+//! composition.
 //!
-//! Two types: [`TemperatureDevice`], the device off, and
-//! [`PoweredTemperature`], made from it by a power-on and switching it off
-//! at its end. The reading ([`PoweredTemperature::read`], rev0 ROM
-//! `phy_tsens_temp_read`) is the powered sensor's, over the analog bus's
-//! master lent for its transactions.
+//! [`TemperatureDevice`] is the device off, and [`PoweredTemperature`] is made
+//! from it by a power-on and switches it off at its end. When it can be read
+//! is held above, by `drivers/temperature-sensor`. The reading's procedure
+//! (rev0 ROM `phy_tsens_temp_read`) is the PHY's, over the atoms of
+//! [`TemperatureReader`].
 //!
 //! SOURCE: pinned IDF `phy_override.c::phy_set_tsens_power`,
 //! `sar_tsens_ctrl.c`, `sar_periph_ctrl_common.c` and S31
@@ -37,7 +37,7 @@ pub mod ops;
 pub const SAR_I2C_RESET_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
     oer_portable_time_contracts_settle::SettleLimit::constant::<1>();
 
-/// The temperature sensor's device, off: its three words.
+/// The temperature sensor's device, off.
 pub struct TemperatureDevice<P: RadioPlacement = ChipPlacement> {
     clock_reset: oer_soc_espressif_esp32s31_pac::lp_peri_clkrst::LpPericlkrst<P::LpPeri>,
     sensor: Sensor<P::Tsens>,
