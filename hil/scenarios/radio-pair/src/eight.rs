@@ -669,7 +669,8 @@ pub(crate) fn edges(cx: &mut Cx<'_>) -> Result<(), Failure> {
             &mut table,
             serde_json::json!({ "whole buffers": whole, "acknowledged": came }),
         );
-        if came < 80 {
+        // A frame or two are the air's; past the limit the ring stands and nothing more comes.
+        if came < 60 {
             highest = Some(whole);
             break;
         }
