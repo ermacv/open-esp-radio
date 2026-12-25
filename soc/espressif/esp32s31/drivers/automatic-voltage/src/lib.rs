@@ -55,7 +55,8 @@ pub struct BasebandPllHeld(());
 /// which a wake returns. An earlier stage left it running, and the flash's and the console's
 /// clocks come from it too, so it is opened and never taken down.
 ///
-/// SOURCE: ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE.
+/// SOURCE: ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE; HW_S31_BBPLL_HELD_20261225 (what a chip reads
+/// without it).
 pub fn hold_baseband_pll<P, Q, R>(
     power: &mut BootPower<P>,
     gates: &mut PllGates<Q>,
