@@ -1,7 +1,13 @@
 extern crate std;
 
 use super::*;
-use std::boxed::Box;
+use std::{
+    boxed::Box,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+};
 
 fn question() -> (Asker<3>, Answerer<3>, Ask) {
     Box::leak(Box::new(Question::new())).split()
@@ -51,26 +57,34 @@ fn a_reply_let_go_leaves_the_question_out_for_the_next_look() {
 #[test]
 fn an_answerer_on_another_thread_gives_each_answer_whole() {
     let (mut asker, mut answerer, mut ask) = question();
-    // Each side looks a bounded number of times: a broken question fails
-    // the test instead of waiting for ever.
-    const LOOKS: u32 = 10_000_000;
+    // How often the answerer has looked: what the asker's wait is bounded by. A look of its own says
+    // nothing of a thread that the machine does not run.
+    let looked = Arc::new(AtomicU32::new(0));
+    const LOOKS: u32 = 100_000;
+    let looks = Arc::clone(&looked);
     let answering = std::thread::spawn(move || {
         let mut answered = 0_u32;
-        for _ in 0..LOOKS {
-            if answered == 2_000 {
-                break;
-            }
+        // An asker that failed let its half go.
+        while answered < 2_000 && Arc::strong_count(&looks) > 1 {
             if let Some(reply) = answerer.question() {
                 answered += 1;
                 reply.answer([answered, answered * 2, answered * 3]);
             }
+            // ORDERING: a count alone, read to end a wait. A stronger one would order the question's
+            // own words, which the test is of.
+            looks.fetch_add(1, Ordering::Relaxed);
         }
         answered
     });
     for round in 1..=2_000_u32 {
         let mut asked = asker.ask(ask);
-        let mut looks = 0;
+        // ORDERING: as above.
+        let from = looked.load(Ordering::Relaxed);
         let words = loop {
+            // Asked before the answer is looked for: one that came first is found.
+            // ORDERING: as above.
+            let over = answering.is_finished()
+                || looked.load(Ordering::Relaxed).wrapping_sub(from) >= LOOKS;
             match asker.answer(asked) {
                 Ok((words, back)) => {
                     ask = back;
@@ -78,8 +92,7 @@ fn an_answerer_on_another_thread_gives_each_answer_whole() {
                 }
                 Err(out) => asked = out,
             }
-            looks += 1;
-            assert!(looks < LOOKS, "round {round}: no answer");
+            assert!(!over, "round {round}: no answer");
         };
         assert_eq!(words, [round, round * 2, round * 3]);
     }
