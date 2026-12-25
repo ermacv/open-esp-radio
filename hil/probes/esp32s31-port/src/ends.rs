@@ -1,7 +1,7 @@
 //! What the engine is lent at each section beside the port: a network that sends what the host asked
 //! for and reads what came, a policy of one rate, which counts the chains, and what is told.
 
-use core::{num::NonZeroU8, task::Context};
+use core::{mem::MaybeUninit, num::NonZeroU8, task::Context};
 
 use oer_hil_services_wifi_port::{self as service, Forwarded, Received, Settled};
 use oer_portable_memory_dma::arena::Loan;
@@ -55,7 +55,8 @@ pub(crate) type Lent<'t, 'e, 'p, 'id> =
 
 /// Everybody beside the port and the engine.
 pub(crate) struct Ends<'id> {
-    pub(crate) net: Net,
+    /// In a place of its own: the task's future would keep it across every wait.
+    pub(crate) net: &'static mut Net,
     pub(crate) rates: Steady<'id>,
     pub(crate) losses: Losses,
     pub(crate) told: Controller,
@@ -67,11 +68,11 @@ impl<'id> Ends<'id> {
     pub(crate) fn new(
         own: Identity,
         rates: [PortRate<'id, Caps>; 2],
-        key: EmptyKeyRoom,
+        (net, key): (&'static mut MaybeUninit<Net>, EmptyKeyRoom),
         words: Words,
     ) -> Self {
         Self {
-            net: Net::new(own),
+            net: net.write(Net::new(own)),
             rates: Steady {
                 rates,
                 at: service::Rate::default(),
@@ -115,7 +116,7 @@ impl<'id> Ends<'id> {
     ) -> Lent<'t, 'e, 'p, 'id> {
         Turn {
             port,
-            network: &mut self.net,
+            network: self.net,
             rates: &mut self.rates,
             events: &mut self.losses,
             told: &mut self.told,
