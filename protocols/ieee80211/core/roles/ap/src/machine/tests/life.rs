@@ -8,6 +8,9 @@ use oer_protocols_ieee80211_core_security_rsn::{
 };
 use oer_protocols_ieee80211_wire::ap::profile::ApChannelError;
 
+/// Its link did not take the frame.
+const NO_LINK: FrameEnd = FrameEnd::NotSent(Unsent::NoLink);
+
 #[test]
 fn a_network_is_given_before_it_starts_and_not_changed_while_it_serves() {
     let mut slot = MaybeUninit::uninit();
@@ -179,7 +182,11 @@ fn at_deadline(bench: &mut Bench<'_>) -> (u64, String) {
 #[test]
 fn a_message_that_nobody_answers_goes_by_its_windows_and_then_the_client_leaves() {
     // (how the first Message 1 ended, its window).
-    for (end, first) in [(Delivered, 1_000_000), (NotAcknowledged, 100_000)] {
+    for (end, first) in [
+        (Delivered, 1_000_000),
+        (NotAcknowledged, 100_000),
+        (NO_LINK, 100_000),
+    ] {
         let mut slot = MaybeUninit::uninit();
         let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
         let mut client = Client::new(1);
@@ -209,6 +216,28 @@ fn a_message_that_nobody_answers_goes_by_its_windows_and_then_the_client_leaves(
         assert_eq!(bench.ended(NOT_SENT), "0: left HandshakeTimeout");
         assert_eq!(bench.state(0), "free");
     }
+}
+
+/// A Message 3 that its link did not take goes again behind the short window, and the handshake goes
+/// on with it.
+#[test]
+fn a_message3_that_was_not_sent_goes_again_behind_the_short_window() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
+    let mut client = Client::new(1);
+    bench.hear(&client.authentication());
+    bench.ended(Delivered);
+    bench.hear(&client.association());
+    bench.ended(Delivered);
+    client.learn(&bench.frame);
+    bench.ended(Delivered);
+    assert_eq!(bench.hear(&client.message2()), "0: m3 #2 behind its key");
+    bench.now = 50;
+    assert_eq!(bench.ended(NO_LINK), "");
+    assert_eq!(at_deadline(&mut bench), (100_050, "0: m3 #3".to_string()));
+    bench.ended(Delivered);
+    bench.hear(&client.message4_to(3));
+    assert_eq!(bench.state(0), "authorized");
 }
 
 #[test]
