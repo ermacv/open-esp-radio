@@ -944,6 +944,11 @@ fn ends_under_a_stream(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// End the access point `way` under the frames of both stations; what its next start is told, and
 /// how it found the radio.
 fn end_once(cx: &mut Cx<'_>, way: Ends, name: &str) -> Result<(BootEvidence, Started), Failure> {
+    // Asked before the streams run, so that none ends while the host is late.
+    let ending = cx.device(AP)?.post(End {
+        way,
+        behind: ENDS_BEHIND,
+    })?;
     let mut posted = Vec::new();
     for station in STATIONS {
         posted.push(cx.device(station)?.post(Send {
@@ -953,15 +958,20 @@ fn end_once(cx: &mut Cx<'_>, way: Ends, name: &str) -> Result<(BootEvidence, Sta
             pace: RELAY_PACE,
         })?);
     }
-    let ap = cx.device(AP)?;
-    let ending = ap.call(
-        End {
-            way,
-            behind: ENDS_BEHIND,
-        },
-        STEP,
-    )?;
+    let ending = cx.device(AP)?.wait(ending, STEP);
+    let ending = match ending {
+        Ok(ending) => ending,
+        Err(unanswered) => {
+            // What the stations sent says whose the fault is.
+            for (station, posted) in STATIONS.into_iter().zip(posted) {
+                let sent = cx.device(station)?.wait(posted, STEP)?;
+                keep(cx, station, &format!("{name}/sent"), &sent);
+            }
+            return Err(unanswered);
+        }
+    };
     check(ending == Ending::Ends, format!("{name}: {AP}: {ending:?}"))?;
+    let ap = cx.device(AP)?;
     ap.leaves_its_boot(STEP)?;
     ap.follow_restart()?;
     let told = ap.call(GetBootStatus, STEP)?;
