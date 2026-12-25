@@ -517,6 +517,27 @@ fn every_command_ends_where_the_data_does_not_flow() {
     });
 }
 
+/// No order holds between two lanes, so a link may be taken behind the stop that was given after it:
+/// it is not made, and the stop ends.
+#[test]
+fn a_link_behind_the_stop_is_not_made() {
+    on_clients(|engine, mut around| {
+        tell(engine, &mut around, A, ClientWord::Unlink);
+        assert_eq!(ends(engine, &mut around), [End::Unlinked(0)]);
+        let _ = engine.bss(BssCommand::Stop(tickets().stop), &mut around.turn());
+        tell(
+            engine,
+            &mut around,
+            A,
+            ClientWord::Link(protected(CLIENT_A)),
+        );
+        assert_eq!(
+            ends(engine, &mut around),
+            [End::Linked(0, Done::Stopped), End::Stopped]
+        );
+    });
+}
+
 /// The engine of both interfaces takes the commands of each controller by its own lanes, and what
 /// one of them ends the other's keeps.
 #[test]

@@ -281,7 +281,8 @@ impl<T, B, K> BssEnd<T, B, K> {
 /// What is commanded of a client.
 pub enum ClientWord {
     /// Its link is so. It rests until its [`Self::Release`], and its place carries no link before:
-    /// a controller that links again waited for the end of [`Self::Unlink`].
+    /// a controller that links again waited for the end of [`Self::Unlink`]. Behind the BSS's stop
+    /// none is made.
     Link(ClientRoom),
     /// The link's data goes.
     Release,
@@ -635,9 +636,11 @@ step! {
     fn take_client(engine, turn, command: ClientCommand<T::Client, CLIENTS>) -> Rest {
         let ClientCommand { client, ticket, word } = command;
         let mut rest = Rest::Event;
+        // A link that was given before the stop is taken behind it, and nothing would end it.
+        let stops = matches!(engine.parts.lane().stop, StopPlace::Goes(_));
         let data = data!(engine);
         let (place, unlinks) = match (word, data) {
-            (ClientWord::Link(room), DataPlace::Flowing(mut data)) => {
+            (ClientWord::Link(room), DataPlace::Flowing(mut data)) if !stops => {
                 let done = match data.client(client) {
                     PeerPlace::Free(free) => {
                         // A link's numbers begin with it: its receiver knows none of them before.
@@ -653,7 +656,7 @@ step! {
                 };
                 (ClientPlace::Linked(ticket, done, room.vacate().1), false)
             }
-            (ClientWord::Link(room), DataPlace::Stopped(_) | DataPlace::Rested(_)) => {
+            (ClientWord::Link(room), _) => {
                 (ClientPlace::Linked(ticket, Done::Stopped, room.vacate().1), false)
             }
             (ClientWord::Release, DataPlace::Flowing(mut data)) => {
