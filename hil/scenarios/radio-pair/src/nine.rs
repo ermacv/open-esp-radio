@@ -430,3 +430,63 @@ pub(crate) fn gates(cx: &mut Cx<'_>) -> Result<(), Failure> {
     keep(cx, RECEIVER, "n-gates", &table);
     Ok(())
 }
+
+/// The second bank's sources, a word at a time; then the MAC's words at rest, its gates closed by
+/// their owner.
+pub(crate) fn rest(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const GATES: u32 = 0x2010_9c14;
+    let mut table = Table::new();
+    up(cx)?;
+    let (at, _) = matrix(120);
+    let mut one = |cx: &mut Cx<'_>, what: &str, store: Option<BenchStep>| -> Result<(), Failure> {
+        let mut steps_of: Vec<_> = store.into_iter().collect();
+        steps_of.extend([
+            Micros(2),
+            Read(at),
+            Read(SECOND.enable),
+            Read(SECOND.raw),
+            Read(SECOND.status),
+            Read(FIRST.raw),
+        ]);
+        let words = steps(cx, &steps_of)?;
+        told(
+            &mut table,
+            json!({"after": what, "matrix,enable,raw,status,first raw": hexed(&words)}),
+        );
+        Ok(())
+    };
+    one(cx, "up", None)?;
+    one(cx, "raw 0", Some(put(SECOND.raw, 0)))?;
+    one(cx, "raw 12", Some(put(SECOND.raw, 1 << 12)))?;
+    one(cx, "enable 12", Some(put(SECOND.enable, 1 << 12)))?;
+    one(cx, "clear 12", Some(put(SECOND.clear, 1 << 12)))?;
+    one(cx, "enable 0", Some(put(SECOND.enable, 0)))?;
+    one(cx, "raw 0", Some(put(SECOND.raw, 0)))?;
+    one(cx, "clear all", Some(put(SECOND.clear, u32::MAX)))?;
+    one(cx, "first raw 0", Some(put(FIRST.raw, 0)))?;
+    one(cx, "raw 3", Some(put(SECOND.raw, 1 << 3)))?;
+    one(cx, "raw 5", Some(put(SECOND.raw, 1 << 5)))?;
+    let before = steps(
+        cx,
+        &[Read(GATES), put(FIRST.enable, 1 << 7), Read(FIRST.enable)],
+    )?;
+    told(&mut table, json!({"up: gates, enable": hexed(&before)}));
+    crate::first_frame::stop_receiver(cx)?;
+    std::thread::sleep(Duration::from_millis(100));
+    let rest = steps(
+        cx,
+        &[
+            Read(GATES),
+            Read(FIRST.enable),
+            put(FIRST.enable, 1 << 5),
+            Read(FIRST.enable),
+            Read(at),
+        ],
+    )?;
+    told(
+        &mut table,
+        json!({"rest: gates, enable, stored, matrix": hexed(&rest)}),
+    );
+    keep(cx, RECEIVER, "n-rest", &table);
+    Ok(())
+}
