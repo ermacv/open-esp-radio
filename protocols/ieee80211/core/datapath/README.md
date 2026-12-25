@@ -162,6 +162,13 @@ to wait for (`UnitsHome`). The rule is `design/engine-model-rx.py`'s, and
 the crate's search over the real engine checks its properties by the same
 numbers.
 
+**The searches have two sets of bounds.** Those of an ordinary run are small, so that the crate's
+tests take about a minute of a debug build. The wide ones are tests of their own, `#[ignore]` and
+named by `at_the_wide_bounds` or by what they bound (`at_the_mutants_bounds`); CI runs them all in
+release, and so does `cargo test --release -p oer-protocols-ieee80211-core-datapath --lib -- --ignored`.
+Where a fact needs the wide bounds to be reached, the narrow search does not ask for it, and its
+site says so.
+
 **What reaches the network is fresh, and once.** The hardware decrypts a
 frame and checks its integrity; it compares no packet number and hides no
 duplicate. Of the frames of one key and one lane (a TID; a frame without QoS

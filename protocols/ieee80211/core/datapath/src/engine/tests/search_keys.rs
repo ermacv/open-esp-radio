@@ -121,6 +121,8 @@ struct Landed {
 struct World<'w, 'id> {
     engine: &'w mut StationEngine<'w, 'id, 8>,
     around: Around<'id, StationModel>,
+    /// What it might do at the beginning, and still may.
+    all: Bounds,
     left: Bounds,
     landed: Vec<Landed>,
     /// The frame that runs: it is the next to land.
@@ -143,7 +145,7 @@ impl<'w, 'id> World<'w, 'id> {
     fn new(
         run: Running<'id, StationModel>,
         slot: &'w mut MaybeUninit<RoomOf<StationEngine<'w, 'id, 8>>>,
-        left: Bounds,
+        all: Bounds,
     ) -> Self {
         let (engine, mut around) = station(run, slot, 8, 8, HOUR);
         around.net.lend_limit = 8;
@@ -153,7 +155,8 @@ impl<'w, 'id> World<'w, 'id> {
         Self {
             engine,
             around,
-            left,
+            all,
+            left: all,
             landed: Vec::new(),
             running: None,
             delivered: Vec::new(),
@@ -228,11 +231,11 @@ impl<'w, 'id> World<'w, 'id> {
         let plain = receive::data(u16::from(id), receive::IPV4, id);
         let frame = match under {
             Under::Pairwise => {
-                let made = BOUNDS.pairwise - self.left.pairwise;
+                let made = self.all.pairwise - self.left.pairwise;
                 receive::ciphered(&plain, 200 - 40 * made + id)
             }
             Under::Group => {
-                let made = BOUNDS.groups - self.left.groups;
+                let made = self.all.groups - self.left.groups;
                 receive::to_all(&plain, 200 - 40 * made + id, GROUP)
             }
         };
@@ -458,8 +461,13 @@ const BOUNDS: Bounds = Bounds {
     frames: 2,
     links: 2,
     pairwise: 2,
-    groups: 2,
+    groups: 1,
     chains: 1,
+};
+/// The same with a second key of the group.
+const WIDE: Bounds = Bounds {
+    groups: 2,
+    ..BOUNDS
 };
 
 /// A path's end: the problems of its last step, the moves it leaves, the state, and
@@ -471,10 +479,10 @@ struct Visit {
     reached: Vec<Fact>,
 }
 
-fn replay(path: &[Move]) -> Visit {
+fn replay(bounds: Bounds, path: &[Move]) -> Visit {
     crate::model::running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::uninit();
-        let mut world = World::new(run, &mut slot, BOUNDS);
+        let mut world = World::new(run, &mut slot, bounds);
         for (index, action) in path.iter().enumerate() {
             if index + 1 == path.len() {
                 world.problems.clear();
@@ -497,15 +505,14 @@ const CEILING: usize = 150_000;
 /// Whatever the order of links, keys and rounds, the network gets a frame of
 /// the current link's installations alone, and every one the engine read
 /// while its key was good.
-#[test]
-fn every_order_of_links_and_keys_delivers_its_own_installations_alone() {
+fn delivers_its_own_installations_alone(bounds: Bounds) {
     let mut seen = std::collections::HashSet::new();
     let mut found: Vec<(&'static str, String)> = Vec::new();
     let mut stack: Vec<Vec<Move>> = std::vec![Vec::new()];
     let mut nodes = 0_usize;
     let mut missing: Vec<Fact> = MUST.to_vec();
     while let Some(path) = stack.pop() {
-        let visit = replay(&path);
+        let visit = replay(bounds, &path);
         missing.retain(|fact| !visit.reached.contains(fact));
         for problem in visit.problems {
             if !found.iter().any(|(seen, _)| *seen == problem) {
@@ -526,4 +533,15 @@ fn every_order_of_links_and_keys_delivers_its_own_installations_alone() {
     std::println!("key search: {nodes} states");
     assert!(found.is_empty(), "{found:?}");
     assert!(missing.is_empty(), "the search did not reach {missing:?}");
+}
+
+#[test]
+fn every_order_of_links_and_keys_delivers_its_own_installations_alone() {
+    delivers_its_own_installations_alone(BOUNDS);
+}
+
+#[test]
+#[ignore = "the wide bounds: run by name"]
+fn every_order_of_links_and_keys_at_the_wide_bounds() {
+    delivers_its_own_installations_alone(WIDE);
 }

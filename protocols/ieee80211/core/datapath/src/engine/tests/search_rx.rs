@@ -1537,11 +1537,10 @@ fn every_order_with_frames_left_in_the_ring_keeps_its_properties() {
 
 /// The same under a receive agreement: the reorder's order, its gap, the
 /// place it keeps free, a hold.
-#[test]
-fn every_order_under_a_receive_agreement_keeps_its_properties() {
+fn under_a_receive_agreement(units: usize) {
     run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
-            units: 4,
+            units,
             lies: 0,
             returns: 2,
             stops: 1,
@@ -1564,6 +1563,17 @@ fn every_order_under_a_receive_agreement_keeps_its_properties() {
             Fact::StoppedOverTheReorder,
         ],
     );
+}
+
+#[test]
+fn every_order_under_a_receive_agreement_keeps_its_properties() {
+    under_a_receive_agreement(3);
+}
+
+#[test]
+#[ignore = "the wide bounds: run by name"]
+fn every_order_under_a_receive_agreement_at_the_wide_bounds() {
+    under_a_receive_agreement(4);
 }
 
 /// The same on a protected link, where a stranger sends a recorded frame
