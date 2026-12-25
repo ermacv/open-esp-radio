@@ -250,6 +250,87 @@ pub(crate) fn wrap(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )
 }
 
+/// The receive agreements that a station of ours has, one in each entry of the ordinary bank.
+/// The vendor's station has four.
+const ENTRIES: u8 = 8;
+
+/// A stream under an agreement in each entry of the receiver's bank, that one alone; then streams of
+/// three TIDs with all eight entries live, one a TID, laid two ways, so that the TID of each stream
+/// lies in another entry: the seven beside it stay as they were opened.
+pub(crate) fn entries(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let ppdu = aggregates(Spacing::NoRestriction, 7, Guard::Long, Width::Mhz20);
+    let of = |category| Stream {
+        category,
+        // The window passes the last number, as in `stream-wrap`.
+        start: 4_000,
+        ..stream(160, OF_100, ppdu)
+    };
+    brought_up(cx)?;
+    let mut failed = Vec::new();
+    for entry in 0..ENTRIES {
+        let name = format!("alone-in-{entry}");
+        failed.extend(under(cx, &name, of(Category::BestEffort), entry)?);
+    }
+    for shift in [1, 5] {
+        let place = |tid: u8| tid.wrapping_add(shift) & const { ENTRIES - 1 };
+        for category in [Category::BestEffort, Category::Video, Category::Voice] {
+            let stream = of(category);
+            let name = format!("eight-shifted-{shift}-tid-{}", category.tid());
+            let mut beside = Vec::new();
+            for tid in (0..ENTRIES).filter(|tid| *tid != category.tid()) {
+                let entry = place(tid);
+                let opened = agreement(
+                    cx,
+                    Agreement::Open {
+                        entry,
+                        tid,
+                        // Another start for each: none is the stream's.
+                        start: u16::from(tid).saturating_mul(100).saturating_add(1_000),
+                        window: WINDOW,
+                    },
+                )?;
+                beside.push((entry, opened));
+            }
+            failed.extend(under(cx, &name, stream, place(category.tid()))?);
+            for (entry, opened) in beside {
+                let closed = agreement(cx, Agreement::Close { entry })?;
+                if closed != opened {
+                    failed.push(format!(
+                        "{name}: entry {entry} beside it was {opened:?} and is {closed:?}"
+                    ));
+                }
+            }
+        }
+    }
+    stop_receiver(cx)?;
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(failed.join("; ")))
+    }
+}
+
+/// `stream` under an agreement in `entry`, kept as `name`: why it failed.
+fn under(cx: &mut Cx<'_>, name: &str, stream: Stream, entry: u8) -> Result<Vec<String>, Failure> {
+    let row = Row {
+        name: "entries",
+        stream,
+        largest: MOST,
+    };
+    let (sent, received) = run_under(cx, &stream, stream.start, entry)?;
+    told(
+        cx,
+        &format!("stream-entries/{name}"),
+        &row,
+        &sent,
+        &received,
+    );
+    Ok(verdict(&row, &sent, &received)
+        .into_iter()
+        .map(|reason| format!("{name}: {reason}"))
+        .collect())
+}
+
 /// Full frames open and protected: the cycles of the plane's intake, which
 /// copies the payload, and of its publication are records.
 pub(crate) fn copy(cx: &mut Cx<'_>) -> Result<(), Failure> {
@@ -538,7 +619,7 @@ pub(crate) fn behind(cx: &mut Cx<'_>) -> Result<(), Failure> {
             stream: stream(16, OF_100, ppdu),
             largest: MOST,
         };
-        let (sent, received) = run_under(cx, &row.stream, AHEAD)?;
+        let (sent, received) = run_under(cx, &row.stream, AHEAD, 0)?;
         let reasons = unnamed(&sent);
         told(
             cx,
@@ -751,20 +832,22 @@ pub(crate) fn each(
 /// it aggregates. The window opens first: outside one nothing takes the
 /// receiver's units, and a stream fills its buffers.
 fn run(cx: &mut Cx<'_>, stream: &Stream) -> Result<(Streamed, Received), Failure> {
-    run_under(cx, stream, stream.start)
+    run_under(cx, stream, stream.start, 0)
 }
 
-/// [`run`], its agreement opened at `start`.
+/// [`run`], its agreement opened at `start` in the receiver's `entry`.
 fn run_under(
     cx: &mut Cx<'_>,
     stream: &Stream,
     start: u16,
+    entry: u8,
 ) -> Result<(Streamed, Received), Failure> {
     let opened = match stream.ppdu {
         StreamPpdu::Singles { .. } => None,
         StreamPpdu::Aggregates { window, .. } => Some(agreement(
             cx,
             Agreement::Open {
+                entry,
                 tid: stream.category.tid(),
                 start,
                 window,
@@ -786,7 +869,7 @@ fn run_under(
     };
     let entries = match opened {
         None => None,
-        Some(opened) => Some((opened, agreement(cx, Agreement::Close)?)),
+        Some(opened) => Some((opened, agreement(cx, Agreement::Close { entry })?)),
     };
     let (after, _) = mac(cx)?;
     Ok((
