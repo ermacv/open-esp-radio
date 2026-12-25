@@ -31,16 +31,12 @@ use oer_portable_memory_placement::{Asked, Claim, ClaimCell, Single};
 use oer_portable_records_diagnostics::{FifoWriter, Lost, Note, Patience, Written};
 use oer_portable_values_counter::Reading;
 
-use crate::EndpointRegisters;
-
 #[cfg(test)]
 mod tests;
 
 /// The console's parts as the chip's root installs them: the early and
 /// fatal writers reach only their endpoint.
 pub trait Console {
-    /// The task's registers of the block.
-    type Endpoint: EndpointRegisters;
     /// The counter the early writer's waits are counted on.
     type Counter;
     /// What the early writer may wait for room in the FIFO, per record, in
@@ -48,8 +44,12 @@ pub trait Console {
     /// fastest CPU rate. Before an executor exists there is nothing to
     /// yield to.
     const PATIENCE: Patience<Self::Counter>;
-    /// The endpoint, for one record.
-    fn endpoint(&mut self) -> &mut Self::Endpoint;
+    /// Whether the IN FIFO has room for a byte.
+    fn has_room(&self) -> bool;
+    /// Appends `byte` to the IN FIFO, which has room.
+    fn push(&mut self, byte: u8);
+    /// Hands the IN FIFO's bytes to the host as one packet.
+    fn send(&mut self);
     /// Where the CPU's free-running cycle counter stands.
     fn cycles() -> Reading<Self::Counter>;
 }
@@ -75,13 +75,13 @@ pub struct Ownership<T, G = Asked> {
 /// The FIFO of a lent endpoint of the console's parts `T` for the
 /// diagnostic writer; without one it never has room and a record written to
 /// it is only counted.
-pub struct Fifo<'a, T: Console>(Option<&'a mut T::Endpoint>);
+pub struct Fifo<'a, T: Console>(Option<&'a mut T>);
 
 impl<T: Console> oer_portable_records_diagnostics::Fifo for Fifo<'_, T> {
     type Counter = T::Counter;
 
     fn has_room(&self) -> bool {
-        self.0.as_deref().is_some_and(EndpointRegisters::has_room)
+        self.0.as_deref().is_some_and(T::has_room)
     }
 
     fn push(&mut self, byte: u8) {
@@ -141,7 +141,7 @@ impl<T: Console, G> Ownership<T, G> {
         let lent = self.parts.lend(|parts| {
             if let Some(write) = write.take() {
                 dropped = write(&mut FifoWriter::new(
-                    Fifo(Some(parts.endpoint())),
+                    Fifo(Some(parts)),
                     &self.lost,
                     T::PATIENCE,
                 ));
@@ -167,12 +167,7 @@ impl<T: Console, G> Ownership<T, G> {
     pub fn write_fatal(&self, note: &Note<'_>) -> bool {
         self.parts
             .seal(|parts| {
-                FifoWriter::new(
-                    Fifo::<T>(Some(parts.endpoint())),
-                    &self.lost,
-                    Patience::NONE,
-                )
-                .note(note);
+                FifoWriter::new(Fifo::<T>(Some(parts)), &self.lost, Patience::NONE).note(note);
             })
             .is_ok()
     }

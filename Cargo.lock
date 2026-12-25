@@ -2603,6 +2603,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-ip-espressif-usb-serial-jtag-model"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-usb-serial-jtag-block",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-values-address-space",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
 name = "oer-ip-espressif-wifi-mac-block"
 version = "0.1.0"
 dependencies = [
@@ -4241,10 +4252,15 @@ name = "oer-soc-espressif-family-drivers-usb-serial-jtag"
 version = "0.1.0"
 dependencies = [
  "embedded-io-async",
+ "oer-ip-espressif-usb-serial-jtag-block",
+ "oer-ip-espressif-usb-serial-jtag-model",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
  "oer-portable-memory-placement",
  "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-soc-espressif-family-interrupt-table",
