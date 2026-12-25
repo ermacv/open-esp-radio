@@ -467,8 +467,10 @@ impl Well {
 /// The program ended its levels before it; what is not its own, this does: the other
 /// hart stopped and reset, the watchdog left armed over it, both harts reset. PSRAM is
 /// not written back, since the next boot copies its image anew: what is to outlive a
-/// restart lies in retained memory. Whether a transfer still under way ends without harm
-/// to memory is not known, so the masters of the bus are the program's to stop.
+/// restart lies in retained memory. The radio may run: the reset takes the modem down
+/// with the harts, and the next start's memory is its own.
+///
+/// SOURCE: the register evidence `HW_S31_ENDS_UNDER_A_STREAM_20261225`.
 pub fn restart_chip(_: Cores) -> ! {
     fatal::restart_chip::<Port>()
 }

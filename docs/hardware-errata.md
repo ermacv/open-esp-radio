@@ -80,3 +80,30 @@ fault.
 
 **Limits.** Observed on one board of revision v1.0. Other revisions and
 boards are unverified.
+
+## ESP32-S31 rev 0.0: a reset of the harts alone leaves the radio running
+
+**Chip:** ESP32-S31 revision v0.0, observed on `s31-a`.
+
+**Symptom.** After a debugger's reset (OpenOCD's `reset halt` or `reset run`,
+cause `0x18`) of a program whose Wi-Fi was up, the next start hangs in the
+handler of the MAC's interrupt until the RTC watchdog, ends in the bootstrap,
+or runs over a bootstrap that is not its image any more.
+
+**Condition.** The reset reaches the harts alone, and Wi-Fi was up. The MAC and
+its clocks keep running: it receives into the memory where the loader puts the
+next bootstrap. So do the causes `0x0c` (ESP-IDF's `esp_restart`) and `0x1a` (a
+hart's own lock-up, which the runtime switches off). The software's reset of
+the system (`0x03`, every end of our programs), the RTC watchdog's (`0x09`,
+`0x10`) and the USB console's (`0x17`) take the modem down.
+
+**How it was established.** `HW_S31_ENDS_UNDER_A_STREAM_20261225`: twelve ends
+by the harts' own reset, cause `0x0c`, under a stream of frames, beside two
+hundred by the software's reset of the system. That a debugger's reset is of the
+same kind is by its class in ESP-IDF's `reset_reasons.h` and by the clock block's
+words, which outlived it; none was made with the radio up.
+
+**Workaround.** Reset the board over its USB console or cut its power, then
+attach.
+
+**Limits.** One board of the revision.

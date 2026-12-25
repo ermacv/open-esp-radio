@@ -5,9 +5,9 @@
 use core::{future::poll_fn, mem::MaybeUninit, pin::pin, task::Poll};
 
 use oer_hil_services_wifi_port::{
-    self as service, BroughtUp, BssStarted, Command, GroupHeard, GroupSent, Join, Joined, Leave,
-    Left, Pace, Probed, RateSet, Received, Refusal, Relayed, Relays, Renew, Renewed, Sent, Settled,
-    Stopped, Taken,
+    self as service, BroughtUp, BssStarted, Command, Ending, GroupHeard, GroupSent, Join, Joined,
+    Leave, Left, Pace, Probed, RateSet, Received, Refusal, Relayed, Relays, Renew, Renewed, Sent,
+    Settled, Stopped, Taken,
 };
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_memory_placement::{Ground, Occupied};
@@ -344,6 +344,10 @@ async fn live<'r, 'e, 'id>(
                         Err(refusal) => Relays::Refused(refusal),
                     }),
                     Command::EndRelay(_) => Answer::Relayed(radio.end_relay(&timer).await),
+                    Command::End(asked) => {
+                        radio.receives(asked.behind, &timer).await;
+                        Answer::Ending(Ending::Ends)
+                    }
                     Command::Take(_) => Answer::Taken(Taken::Taken(radio.taken())),
                 };
                 commands = reply.answer(answer);
@@ -748,6 +752,20 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
     }
 
+    /// Pass until `frames` whole frames more came.
+    async fn receives(&mut self, frames: u16, timer: &RadioTimer<'_>) {
+        let whole = |received: &Received| {
+            received
+                .from
+                .iter()
+                .fold(0_u16, |sum, of| sum.saturating_add(of.whole))
+        };
+        self.ends.net.received = Received::default();
+        while whole(&self.ends.net.received) < frames {
+            let _turned = self.pass(timer, core::future::pending()).await;
+        }
+    }
+
     /// What was received since this was asked last.
     fn taken(&mut self) -> Received {
         let before = self.refusals;
@@ -839,5 +857,6 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::EndRelay(_) => Answer::Relayed(Relayed::Refused(refusal)),
         Command::Take(_) => Answer::Taken(Taken::Refused(refusal)),
         Command::Stop(_) => Answer::Stopped(Stopped::Refused(refusal)),
+        Command::End(_) => Answer::Ending(Ending::Refused(refusal)),
     }
 }
