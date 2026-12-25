@@ -4,14 +4,18 @@
 //! station or the library's user makes in its own place
 //! and lends to each synchronous operation. Each block waits synchronously on the
 //! accelerator's `STATE` flag.
+use oer_portable_machine_riscv::OnHart;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_drivers_ecc::{Places, Waits};
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesPolled, AesRegisters};
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{AesClock, CryptoClocksPlacement};
-use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{Done, EccMemoriesPlacement, EccPlacement};
+use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
+    Done, EccMemoriesPlacement, EccPlacement, Right,
+};
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::signal::{ForeignContext, IrqSignal, SignalExecutor};
+use oer_soc_espressif_family_interrupt_table::{Entry, Holds, Line, LineByte, Open};
 
 /// The accelerator as a synchronous AES-128 engine, its block settles
 /// counted on the adopted CPU rate's counter.
@@ -32,10 +36,16 @@ pub const fn aes_engine<'a>(
     oer_soc_espressif_esp32s31_drivers_aes::AesBlocks::new(accelerator.on(clock), counter)
 }
 
-/// The curve's engine: the ECC accelerator, on. An operation on it is one of
+/// The curve's engine: the ECC accelerator, on, whose handler is entry `I`'s of
+/// hart `H`. An operation on it is one of
 /// `oer_portable_crypto_contracts_engine::curve`'s.
-pub type EccEngine<'h, 's, E, T> =
-    oer_soc_espressif_esp32s31_drivers_ecc::EccCurve<'h, 's, OnChip, EccWaits<E, T>, CycleCounter>;
+pub type EccEngine<'h, I, const H: u8, E, T> = oer_soc_espressif_esp32s31_drivers_ecc::EccCurve<
+    'h,
+    OnChip,
+    EccRight<I, H>,
+    EccWaits<E, T>,
+    CycleCounter,
+>;
 
 /// What stopped the engine last, its driver's record ([`EccEngine`]'s
 /// `last_stop`).
@@ -48,6 +58,39 @@ impl Places for OnChip {
     type Ecc = EccPlacement;
     type Clocks = CryptoClocksPlacement;
     type Power = EccMemoriesPlacement;
+}
+
+/// The right to the accelerator's handler: the line of entry `I`, whose part
+/// is the block's [`Done`], and the proof that its holder runs on its hart.
+pub struct EccRight<I: Entry, const H: u8> {
+    line: Line<I>,
+    hart: OnHart<H>,
+}
+
+impl<I: Entry, const H: u8> EccRight<I, H>
+where
+    I::Part: Holds<Done<EccPlacement>>,
+    I::Byte: LineByte<H>,
+{
+    /// Over `line`, which the bind of the entry gave.
+    pub const fn new(line: Line<I>, hart: OnHart<H>) -> Self {
+        Self { line, hart }
+    }
+}
+
+impl<I: Entry, const H: u8> Right for EccRight<I, H>
+where
+    I::Part: Holds<Done<EccPlacement>>,
+    I::Byte: LineByte<H>,
+{
+    type Open<'l>
+        = Open<'l, I, H>
+    where
+        Self: 'l;
+
+    fn open(&mut self) -> Self::Open<'_> {
+        self.line.open(&self.hart)
+    }
 }
 
 /// What the curve's engine waits with on the executor `E`: a timer lent to its
@@ -68,7 +111,7 @@ impl<E: SignalExecutor, T: Timer> EccWaits<E, T> {
 /// The accelerator's interrupt: clear its status and tell the end.
 #[inline(always)]
 pub fn ecc_interrupt<E: SignalExecutor>(
-    done: &mut Done<'static, EccPlacement>,
+    done: &mut Done<EccPlacement>,
     signal: &'static IrqSignal<E>,
 ) {
     done.acknowledge();

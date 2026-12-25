@@ -10,13 +10,14 @@ use oer_hil_services_profile::sampler as profile;
 use oer_portable_memory_placement::Place;
 use oer_portable_records_diagnostics::{Name, name};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
+use oer_soc_espressif_esp32s31_composition::crypto::EccRight;
 use oer_soc_espressif_esp32s31_composition::sampler::{Storage, Timer0};
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     platform::Entropy,
     start::{self, Chip, Hart0Tasks, Last, StartFault},
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{Done, EccPlacement};
+use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{Done, EccParts, EccPlacement, split};
 use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::peripherals::timg1_alarm::Timg1AlarmInterrupt;
@@ -33,7 +34,7 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Hart0Tasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
-    ecc: EccDone = Done<'static, EccPlacement> => crate::bench::interrupt, line 43, context app, hart 0, Hardware;
+    ecc: EccDone = Done<EccPlacement> => crate::bench::interrupt, line 43, context app, hart 0, Hardware;
     sample: SampleToken = Timg1AlarmInterrupt => crate::image::sample, line 44, context sampler, hart 0, Hardware;
 }
 
@@ -76,11 +77,20 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     // The pads stay held by this frame, which lives as long as the program.
     let (console, _pads) =
         usb::open(&hart.on_hart(), hart.router(), console_usb).map_err(|error| error.reason())?;
-    let (writer, rights) = chip.rights.next();
-    let (status, _rights) = rights.next();
-    let (bench, done) = Bench::new(
+    let (writer, _rights) = chip.rights.next();
+    let EccParts {
+        engine,
+        status,
+        memories,
+        surroundings,
+    } = chip.ecc;
+    let (block, done) = split(engine, status);
+    let line = hart.router().bind(ecc, done);
+    let bench = Bench::new(
         Crypto {
-            ecc: chip.ecc,
+            ecc: block.served(EccRight::new(line, hart.on_hart())),
+            memories,
+            surroundings,
             // Its blocks are polled: no entry of the table binds the AES interrupt.
             aes: chip.aes.into_polled(),
             clocks: chip.crypto_clocks,
@@ -89,9 +99,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         chip.cycles,
         chip.cycles.cycles(MICROSECOND),
         time.timer(),
-        status,
     );
-    hart.router().bind(ecc, done).open_for_good(&hart.on_hart());
     let sampler = SAMPLER
         .init(chip.timg1_alarm, &hart.on_hart(), hart.router(), sample)
         .ok_or(name!("sampler"; 32))?;
@@ -153,6 +161,10 @@ impl service::Commander for Owner<'_> {
 
     async fn calculate(&mut self, request: service::Calculate) -> service::Calculated {
         self.0.calculate(&request)
+    }
+
+    async fn look(&mut self, request: service::Look) -> service::Looked {
+        self.0.look(&request)
     }
 
     fn operate(&mut self, request: service::Operate) -> impl Future<Output = service::Operated> {

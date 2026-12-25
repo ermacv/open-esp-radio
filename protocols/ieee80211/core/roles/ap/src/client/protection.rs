@@ -58,10 +58,11 @@ enum Query {
     /// asked whether a frame of it was verified since. One was: the client is there, and the
     /// procedure is as answered (the same clauses, which let an access point refuse then, and
     /// their NOTE 1).
-    Unheard(Instant),
-    /// The last one was not answered, and nothing of the client was verified
-    /// while it ran. Until this moment, or until a management frame of the client is
-    /// opened under its key, an association request goes through.
+    Unheard(Asked),
+    /// The last one was not answered, and nothing of the client was verified since it began, as its
+    /// data's holder said a moment ago. An association request goes through while that word is
+    /// fresh. One that comes later is told to come back, and the holder is asked again: a frame that
+    /// the engine took meanwhile, data or a Block Ack Action, keeps the client.
     ///
     /// DEPARTURE: an SA Query without an answer ends no association by
     /// itself: the association request that follows it does. The client's
@@ -73,7 +74,22 @@ enum Query {
     /// disassociates the client at once (pinned
     /// `libnet80211.a[ieee80211_hostap.o]::ap_sa_query_timeout_process`
     /// +0x70).
-    Unanswered(Instant),
+    Unanswered {
+        asked: Asked,
+        /// Until then the holder's word is fresh: for as long as a query runs, whose silence it
+        /// ends. A client that is told to come back at once does so as its own timer ends, some
+        /// tenths of a second later, and is not to be asked for the word anew each time.
+        fresh: Instant,
+    },
+}
+
+/// A query that ended without an answer.
+#[derive(Clone, Copy)]
+struct Asked {
+    /// When it began.
+    since: Instant,
+    /// Until then it says that the client may be gone.
+    until: Instant,
 }
 
 /// Whether the Response to an SA Query Request of the client is owed.
@@ -139,11 +155,14 @@ impl Protection {
                     }
                 };
                 ended.then_some(match reached {
-                    Reached::Yes => Query::Unheard(*since),
+                    Reached::Yes => Query::Unheard(Asked {
+                        since: *since,
+                        until: now.saturating_add(policy.association),
+                    }),
                     Reached::No => Query::Idle,
                 })
             }
-            Query::Unanswered(until) => (*until <= now).then_some(Query::Idle),
+            Query::Unanswered { asked, .. } => (asked.until <= now).then_some(Query::Idle),
             Query::Idle | Query::Unheard(_) => None,
         };
         if let Some(next) = over {
@@ -156,13 +175,16 @@ impl Protection {
         matches!(self.query, Query::Unheard(_))
     }
 
-    /// A data frame of the client was last verified at `verified`.
+    /// A frame of the client was last verified at `verified`.
     pub fn last_verified(&mut self, verified: Instant, now: Instant, policy: &ApPolicyValues) {
-        if let Query::Unheard(since) = self.query {
-            self.query = if since <= verified {
+        if let Query::Unheard(asked) = self.query {
+            self.query = if asked.since <= verified {
                 Query::Idle
             } else {
-                Query::Unanswered(now.saturating_add(policy.association))
+                Query::Unanswered {
+                    asked,
+                    fresh: now.saturating_add(policy.sa_query.timeout),
+                }
             };
         }
     }
@@ -198,7 +220,7 @@ impl Protection {
                 asking: Asking::Owed | Asking::Sleeps | Asking::Goes | Asking::Out,
                 ..
             } => Some(query.timeout()),
-            Query::Unanswered(until) => Some(*until),
+            Query::Unanswered { asked, .. } => Some(asked.until),
         }
     }
 
@@ -214,7 +236,11 @@ impl Protection {
     ) -> Passage {
         self.settle(now, policy);
         let left = match &self.query {
-            Query::Unanswered(_) => return Passage::Begins,
+            Query::Unanswered { fresh, .. } if now < *fresh => return Passage::Begins,
+            Query::Unanswered { asked, .. } => {
+                self.query = Query::Unheard(*asked);
+                Duration::ZERO
+            }
             Query::Running { query, .. } => query.timeout().saturating_duration_since(now),
             // The request comes back when the holder of its data has answered.
             Query::Unheard(_) => Duration::ZERO,
@@ -321,7 +347,7 @@ impl Protection {
             }
             | Query::Idle
             | Query::Unheard(_)
-            | Query::Unanswered(_) => BufferedTraffic::Clear,
+            | Query::Unanswered { .. } => BufferedTraffic::Clear,
         }
     }
 
@@ -338,13 +364,13 @@ impl Protection {
             }
             | Query::Idle
             | Query::Unheard(_)
-            | Query::Unanswered(_) => BufferedTraffic::Clear,
+            | Query::Unanswered { .. } => BufferedTraffic::Clear,
         }
     }
 
     /// A frame of the client was opened under its key: the client is there.
     pub const fn heard(&mut self) {
-        if let Query::Unheard(_) | Query::Unanswered(_) = self.query {
+        if let Query::Unheard(_) | Query::Unanswered { .. } = self.query {
             self.query = Query::Idle;
         }
     }

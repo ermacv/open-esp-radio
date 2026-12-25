@@ -9,6 +9,7 @@ publish = false
 description = "The HIL ECC facts service: one calculation of the ECC accelerator, of the software curve or of AES at a time, its operands from the host, its result and its time in the hart's cycles"
 
 [dependencies]
+oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol", default-features = false }
 postcard-schema = { version = "0.2.5", default-features = false, features = ["derive"] }

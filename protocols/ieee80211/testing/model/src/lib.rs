@@ -908,6 +908,10 @@ pub enum Fault {
     DroppedFreesPlace,
     /// A buffer that is lent is not waited for at the memory's return.
     LentForgotten,
+    /// A block that is lent is not.
+    BlockForgotten,
+    /// The port says of a protected unit that it did not open that its key verified it.
+    SealedIsVerified,
     /// A service of the ring stops one place early.
     ServiceOneShort,
     /// A frame that is no frame keeps the place it would have been staged into.
@@ -1363,6 +1367,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             .is_some_and(|stamp| !self.installed.iter().any(|key| key.stamp == stamp));
         if gone && !self.has(Fault::EveryKeyPresent) {
             RxEvidence::HardwareObserved(RxCryptoStatus::VerifiedUnderAnEarlierKey)
+        } else if self.has(Fault::SealedIsVerified) && landed.meta.crypto == RxEvidence::Unavailable
+        {
+            RxEvidence::HardwareObserved(RxCryptoStatus::DecryptedAndIntegrityVerified)
         } else {
             landed.meta.crypto
         }
@@ -2171,7 +2178,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
         self.free(returned);
         let lent =
             !self.out.get().is_empty() || self.places.iter().any(|place| place.is == PlaceIs::Lent);
-        let written = !self.lent.out.is_empty() && !self.has(Fault::LentForgotten);
+        let block = !self.has(Fault::BlockForgotten);
+        let mut out = self.lent.out.iter();
+        let written =
+            out.any(|(_, of)| block || *of != LentFor::Block) && !self.has(Fault::LentForgotten);
         if lent || written {
             self.waits(cx);
             Poll::Pending

@@ -554,6 +554,38 @@ fn an_unanswered_query_opens_nothing_for_long() {
     }
 }
 
+/// A request that comes long behind an unanswered query is not let through by it alone: the holder
+/// of the client's data is asked again, and a frame that it verified meanwhile keeps the client. A
+/// client that is gone is let through as the request comes back.
+#[test]
+fn a_late_request_asks_again_whether_the_client_was_heard() {
+    for heard in [true, false] {
+        let mut slot = MaybeUninit::uninit();
+        let mut bench = serving(&mut slot);
+        let mut client = Client::wpa3(1);
+        bench.admit(&mut client, 0);
+        bench.now += 1;
+        unanswered(&mut bench, &mut client);
+        if heard {
+            // A frame that the data engine takes, and the machine never hears of.
+            bench.verified = bench.now + 1;
+        }
+        bench.now += POLICY.sa_query.timeout.as_micros();
+        assert_eq!(bench.hear(&client.association()), "reply: association 30");
+        assert_eq!(comeback(&bench.frame), 1);
+        bench.reply_ended();
+        // Told to come back at once, a client does as its own timer ends.
+        bench.now += 500_000;
+        let did = bench.hear(&client.association());
+        if heard {
+            // Another query begins.
+            assert!(did.starts_with("0: protected query"), "{did}");
+        } else {
+            assert_eq!(did, "0: protected disassociation 2");
+        }
+    }
+}
+
 #[test]
 fn a_query_needs_a_random_number_and_the_refusal_does_not() {
     let mut slot = MaybeUninit::uninit();

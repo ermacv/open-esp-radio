@@ -158,9 +158,6 @@ fn management(count: usize) {
                 _ => {}
             }
         }
-        if let Some(subtype) = ApManagementSubtype::parse(bytes) {
-            let _ = subtype.is_robust(bytes.get(MANAGEMENT_HEADER_LEN..).unwrap_or_default());
-        }
     });
 }
 

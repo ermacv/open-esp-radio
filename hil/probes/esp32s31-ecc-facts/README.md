@@ -17,7 +17,9 @@ The host program holds the expected results and the verdict
 
 ## Access
 
-The accelerator's parts and AES's are the root's (`Hardware::ecc`,
+The accelerator is made with the right to its handler, the line the image's
+table gives, which each calculation of the driver opens; a calculation the
+probe polls itself leaves it closed. The parts are the root's (`Hardware::ecc`,
 `Hardware::aes`), and so are the crypto clocks they run on
 (`Hardware::crypto_clocks`). Clocks that are on have no other source, so a
 command that asks for another takes them down and sets them up. The 240 MHz
@@ -33,6 +35,7 @@ The software curve is the `p256` crate itself (`src/software.rs` says why not
 |---|---|
 | `ecc-facts/find` | the words around the accelerator before the image's first write to them |
 | `ecc-facts/calculate` | one calculation: its time, the verdict, the memories |
+| `ecc-facts/look` | a multiplication modulo p over and over, its raw status read once each time and a cycle later than the last |
 | `ecc-facts/operate` | one operation by the driver, with its interrupt; to its end, or let go in the middle |
 | `ecc-facts/chain` | a root modulo p by the accelerator's multiplications |
 | `ecc-facts/compute` | the same operations by `p256` |

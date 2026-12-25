@@ -11,6 +11,11 @@ name = "DONE"
 description = "The end of a calculation."
 sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"]
 
+[[interrupt-pairs]]
+status = "INT_ST"
+clear = "INT_CLR"
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"]
+
 [review]
 sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"]
 provenance = "imported"
