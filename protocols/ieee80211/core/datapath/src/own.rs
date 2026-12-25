@@ -6,8 +6,9 @@
 //! for. Each is owed by a state of its own. As a frame is written its debt is over; what came to
 //! nobody is owed again as its end says ([`Fate`]).
 //!
-//! Each of the two writers has a line ([`Line`]) of one frame at a time, so the engine's takes one
-//! buffer, and a frame of either says in its line how it goes and until when. They go by lists of
+//! The engine has a line ([`Line`]) of one frame at a time, so its own take one buffer, and a
+//! controller a line for each frame that it may give at a time ([`GIVEN_FRAMES`]). A frame of
+//! either says in its line how it goes and until when. They go by lists of
 //! their interface's ([`TxList::Own`]) before the data of their access category: so what a peer
 //! counts in one line goes in one order, whoever wrote it. EAPOL of a link with QoS is Data of its
 //! TID, and goes behind that TID's.
@@ -34,6 +35,7 @@ use oer_protocols_ieee80211_wire::frame::{
 };
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::management::{MANAGEMENT_HEADER_LEN, ManagementHeader};
+use oer_protocols_ieee80211_wire::management_protection::{SaQuery, SaQueryTransaction};
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_power_save::{StaNullDataFrame, StaPowerManagement};
@@ -49,7 +51,8 @@ use crate::record::{
 
 mod line;
 
-pub(crate) use line::{Lane, Line, Lying, Manner, Names, OwnId};
+pub use line::GIVEN_FRAMES;
+pub(crate) use line::{Lane, Line, Lying, Manner, Names, OwnId, PeerAt};
 
 /// The buffers that no loan takes from the engine for an interface: what it writes itself waits for
 /// no data's end, nor for what the other interface wrote.
@@ -68,6 +71,8 @@ pub(crate) enum OwnKind {
     Ask(WmmUserPriority),
     /// A Null that says whether the station sleeps, as its controller asked.
     Null(StaPowerManagement),
+    /// The SA Query Request that the access point's controller asked for.
+    Query,
     /// The controller's own.
     Given,
 }
@@ -83,6 +88,8 @@ pub(crate) enum Owed {
     Ask(AgreementAsk, SequenceNumber),
     /// The word that the station sleeps, or does not.
     Null(StaPowerManagement),
+    /// The question to a client whether it holds its association (IEEE Std 802.11-2024, 11.13).
+    Query(SaQueryTransaction),
 }
 
 impl Owed {
@@ -99,6 +106,7 @@ impl Owed {
             Self::Request(tid, _) => (OwnKind::Request(*tid), tid.access_category()),
             Self::Ask(ask, _) => (OwnKind::Ask(ask.tid), WmmAccessCategory::Voice),
             Self::Null(power) => (OwnKind::Null(*power), WmmAccessCategory::Voice),
+            Self::Query(_) => (OwnKind::Query, WmmAccessCategory::Voice),
         }
     }
 }
@@ -325,7 +333,7 @@ impl<X> Linked<X> {
         let header = self.link.header;
         let mut block = port.lend_block().map_err(|_| NotWritten::NoBuffer)?;
         let sealed = match owed {
-            Owed::Reply(..) | Owed::Ask(..) => self.link.management,
+            Owed::Reply(..) | Owed::Ask(..) | Owed::Query(_) => self.link.management,
             Owed::Request(..) | Owed::Null(_) => FrameProtection::Unprotected,
         };
         let drawn = match sealed {
@@ -362,6 +370,13 @@ impl<X> Linked<X> {
         let (sequence, length) = match owed {
             Owed::Reply(_, reply) => action(reply.body(), own),
             Owed::Ask(ask, first) => action(&ask.body(*first), own),
+            Owed::Query(transaction) => action(
+                &SaQuery::Request {
+                    transaction: *transaction,
+                }
+                .encode(),
+                own,
+            ),
             Owed::Null(power) => {
                 let sequence = own.take();
                 let null = StaNullDataFrame {
@@ -420,6 +435,7 @@ const ACTION: FrameControlFields = match FrameControlFields::management(Manageme
 /// The octets of the longest frame that the engine writes: a protected ADDBA Request or Response, or
 /// a BlockAckReq.
 const LONGEST: usize = {
+    // An SA Query Request is shorter than either.
     let body = if RxBlockAckReply::LONGEST > ADDBA_ACTION_BODY_LEN {
         RxBlockAckReply::LONGEST
     } else {
@@ -514,8 +530,8 @@ impl<'id, K: Ieee80211Capabilities> Going<'id, K> {
 struct Publication<'p, 'r, 'id, K, D, Q> {
     /// Whether the key whose packet number a frame has is installed.
     keyed: Q,
-    /// The frames of the two lines that lie in the list, as they go now.
-    going: &'p [Option<Going<'id, K>>; 2],
+    /// The frames of the interface's lines, as they go now.
+    going: &'p [Option<Going<'id, K>>],
     /// The head, once the port asked of it.
     head: Head,
     color: BssColor,
@@ -582,8 +598,8 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     DataPlane<'_, K, X, I, COUNT>
 {
     /// Publish the head of the interface's own list of `category` behind the open gate, or withdraw
-    /// it when it is not to go any more. `going` are the frames of the two lines that lie there
-    /// and may go; `installed` is the key that a peer has now.
+    /// it when it is not to go any more. `going` are the frames of the interface's lines
+    /// that may go; `installed` is the key that a peer has now.
     pub(crate) fn attempt_own<
         'id,
         P,
@@ -598,7 +614,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         _gate: &OpenGate<'_, 'id>,
         category: WmmAccessCategory,
         (going, installed): (
-            &[Option<Going<'id, K>>; 2],
+            &[Option<Going<'id, K>>],
             impl Fn(PeerOf<I, COUNT>) -> Option<KeySerial>,
         ),
         starting: &mut Starting<'_, R, D>,
@@ -661,6 +677,7 @@ pub(crate) fn manner(
             | OwnKind::Delba(_)
             | OwnKind::Ask(_)
             | OwnKind::Null(_)
+            | OwnKind::Query
             | OwnKind::Given => TxResponse::Ack,
         },
         until: match kind {
@@ -669,6 +686,7 @@ pub(crate) fn manner(
             | OwnKind::Delba(_)
             | OwnKind::Request(_)
             | OwnKind::Null(_)
+            | OwnKind::Query
             | OwnKind::Given => None,
         },
     }
