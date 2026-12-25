@@ -49,6 +49,8 @@ pub trait BootProfile: Sized {
     /// What supplies the harts and the LP system: the regulators, the loop that can drive
     /// them, and what says whether it does on this chip.
     type CoreVoltage;
+    /// The PLL that more than one block runs from, held on for the program's life.
+    type SharedPll;
     /// The loop driving the regulators, as long as it lives, or nothing on a chip that it
     /// does not drive.
     type VoltageKept<'a>
@@ -180,17 +182,18 @@ pub trait BootProfile: Sized {
         voltage: &mut Self::CoreVoltage,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<&'static str, BootFailure>;
-    /// Give the regulators of `voltage` to the loop, on a chip that carries what the loop
-    /// needs, with the clock it runs from held on over `clock` and `active`: the loop
-    /// running, and the boot's word of what drives.
+    /// Hold the PLL on that the flash, the console and the radio run from, over `clock` and
+    /// `active`, whatever stage left it running and whatever this chip carries. Known values alone, no wait and no failure.
+    fn hold_shared_pll(clock: &mut Self::Clock, active: &mut Self::Active) -> Self::SharedPll;
+    /// Give the regulators of `voltage` to the loop, which runs from `pll`, on a chip that
+    /// carries what the loop needs: the loop running, and the boot's word of what drives.
     ///
     /// # Errors
     /// The driver's failure, as the bootstrap reports it; the regulators are at their known
     /// code then.
     fn automatic_voltage<'a>(
         voltage: &'a mut Self::CoreVoltage,
-        clock: &mut Self::Clock,
-        active: &mut Self::Active,
+        pll: Self::SharedPll,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<
         (
@@ -442,16 +445,13 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         deadline,
     ));
     crate::cpu_clock_started::<B::Port>(start);
+    // On every chip: the flash's sweep below runs from it, and the console does already.
+    let pll = B::hold_shared_pll(&mut clock, &mut active);
     // The loop runs from here on, and the hand-off leaves it to the runtime. The vendor starts
     // it before the CPU's clock is raised; here the harts run at their full rate already, at
     // the regulators' known code, which `cpu_clock` wrote first.
     // SOURCE: ESP_IDF_B30AD8BA_S31_PVT_LOOP (`pmu_init`).
-    let (driven, driving) = checked::<B, _>(B::automatic_voltage(
-        &mut voltage,
-        &mut clock,
-        &mut active,
-        deadline,
-    ));
+    let (driven, driving) = checked::<B, _>(B::automatic_voltage(&mut voltage, pll, deadline));
     crate::voltage_driven::<B::Port>(driving);
     crate::reached::<B::Port>(BootStage::Init, Line::Init);
     let (supply, taken) = B::psram_supply(&psram);

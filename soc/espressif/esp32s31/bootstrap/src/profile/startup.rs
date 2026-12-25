@@ -55,6 +55,7 @@ impl BootProfile for S31 {
         oer_soc_espressif_esp32s31_ip_pmu_block::Plls,
     >;
     type CoreVoltage = CoreVoltageParts;
+    type SharedPll = automatic_voltage::BasebandPllHeld;
     type VoltageKept<'a> = Option<automatic_voltage::AutomaticVoltage<'a>>;
     type Psram = super::PsramOwners;
     type PsramSupply = oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
@@ -260,10 +261,12 @@ impl BootProfile for S31 {
         .map_err(super::cpu_clock_failure)?;
         Ok(start.word())
     }
+    fn hold_shared_pll(clock: &mut Self::Clock, active: &mut Self::Active) -> Self::SharedPll {
+        automatic_voltage::hold_baseband_pll(&mut clock.power, &mut clock.gates, active)
+    }
     fn automatic_voltage<'a>(
         voltage: &'a mut Self::CoreVoltage,
-        clock: &mut Self::Clock,
-        active: &mut Self::Active,
+        pll: Self::SharedPll,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<
         (
@@ -283,14 +286,13 @@ impl BootProfile for S31 {
         let Some(measured) = fuses.code_distance() else {
             return Ok((None, CoreVoltage::Fixed));
         };
-        let on = automatic_voltage::hold_baseband_pll(&mut clock.power, &mut clock.gates, active);
         let driven = automatic_voltage::start(
             automatic_voltage::Devices {
                 supply,
                 monitor,
                 clock: monitor_clock,
             },
-            on,
+            pll,
             automatic_voltage::LoopDistance::of(measured),
             super::VOLTAGE_WAITS,
             deadline,
