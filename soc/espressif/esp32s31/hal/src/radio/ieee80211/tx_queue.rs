@@ -26,6 +26,7 @@ use oer_portable_values_bounded::Index;
 use crate::layouts::DmaWindow;
 use crate::radio::ieee80211::dma::transmit::TxInstallation;
 use crate::radio::ieee80211::registers::{Chip, MacPlacement, WifiRadioRegisters};
+use oer_portable_memory_dma::arena::Brand;
 
 /// The right to the four queues, as the type of an open MAC that sends names
 /// it.
@@ -74,13 +75,18 @@ impl<'m, M: MacPlacement> MacTransmit<'m, M> {
     }
 
     /// Program `queue` for the chain of `installation` whose first frame lies
-    /// in buffer `head` and start it. The caller's own state is the proof that
+    /// at the place `head` and start it. The caller's own state is the proof that
     /// the queue holds no chain: nothing is read.
     /// [`Mac::start_chain_mac_tx`](oer_ip_espressif_wifi_mac_block::Mac::start_chain_mac_tx).
-    pub fn start_chain_tx<const N: usize, const BYTES: usize>(
+    pub fn start_chain_tx<
+        B: Brand<Window = DmaWindow>,
+        const PLACE: usize,
+        const N: usize,
+        const BYTES: usize,
+    >(
         &mut self,
         queue: MacTxQueueIndex,
-        installation: &TxInstallation<N, BYTES>,
+        installation: &TxInstallation<B, PLACE, N, BYTES>,
         head: Index<N>,
         program: MacTxProgram,
     ) {

@@ -46,6 +46,7 @@ use oer_soc_espressif_family_radio_ieee80211_receive_list::{
 use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl};
 use crate::radio::ieee80211::client::{OpenMac, ResetMac};
 use crate::radio::ieee80211::dma::descriptor::{RxDescriptor, cursor_ring_index, rx_armed_word};
+use crate::radio::ieee80211::dma::{FLOOR, FRAME_AT};
 use crate::radio::ieee80211::registers::rx::walker::{held::Operations, of};
 use crate::radio::ieee80211::registers::{Reload, Walker};
 
@@ -222,11 +223,9 @@ where
         None => panic!("a receive buffer's size fits a descriptor's size field"),
     };
 
-    /// The ring's floor is the unit's header.
-    const HEADER: () = if B::FLOOR
-        != crate::layouts::WifiRxControlPrefix::SIZE + crate::layouts::WifiRxControlTail::SIZE
-    {
-        panic!("a receive buffer's floor is the unit's header")
+    /// The ring's floor is the MAC's.
+    const HEADER: () = if B::FLOOR != FLOOR {
+        panic!("a receive buffer's floor is the MAC's: what it may write after a release")
     };
 
     /// The cold publication, built in its place: the walker's buffer
@@ -574,8 +573,8 @@ where
 
     fn single(&self, length: u16) -> Option<Span<B>> {
         usize::from(length)
-            .checked_sub(B::FLOOR)
-            .and_then(|bytes| Span::new(B::FLOOR, bytes))
+            .checked_sub(FRAME_AT)
+            .and_then(|bytes| Span::new(FRAME_AT, bytes))
     }
 
     fn single_len(&self, frame: Span<B>) -> usize {
@@ -620,8 +619,8 @@ where
         // descriptor and then its slot hold the spare: the walker does not
         // write this buffer again (`HW_RX_REBIND_BEFORE_LAST_20261118`,
         // `HW_RX_REBIND_AT_LAST_20261118`), released once. The span begins at
-        // the floor: the late header bytes 48 to 52 lie under no span
-        // (`HW_RX_HEADER_LATE_WRITE_20261118`).
+        // the frame. The late header bytes, 48 to 55, lie below the floor and so
+        // under no span (`super::FLOOR`).
         let released = unsafe { Released::assume(*slot, unit.frame()) };
         *slot = spare;
         self.arena.reclaim(released)
@@ -686,10 +685,10 @@ where
 }
 
 /// A chain being copied: its reader is the only access to its bytes, which
-/// it copies out in order from the unit's first octet: the header, below the
-/// first buffer's floor, then the frame
+/// it copies out in order from the unit's first octet: what lies below the
+/// first buffer's floor, then the header's rest and the frame
 /// (`HW_RX_CHAIN_LAPS_20261117`: `(n - 1) × SIZE` plus the last descriptor's
-/// `LENGTH` are the unit's bytes). The header's octets 48 to 52, which the MAC
+/// `LENGTH` are the unit's bytes). The header's octets 48 to 55, which the MAC
 /// may write after the completion, are copied as they stand then; they hold no
 /// field of `WifiRxControlPrefix` (`HW_RX_HEADER_LATE_WRITE_20261118`).
 pub struct Chain<'f, B, const BYTES: usize>
@@ -733,7 +732,7 @@ where
             // them exists.
             let quiet = unsafe { Quiet::assume(lent, span) };
             self.arena.inspect(&quiet, |handle| {
-                let floor: [u8; 64] = self.arena.floor(handle).copy();
+                let floor: [u8; FLOOR] = self.arena.floor(handle).copy();
                 let floor = floor.get(..below).unwrap_or(&floor);
                 for bytes in [floor, self.arena.bytes(handle)] {
                     // What was copied lies in `out`, so its rest is there.

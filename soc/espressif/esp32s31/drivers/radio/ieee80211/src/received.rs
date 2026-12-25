@@ -8,10 +8,11 @@ use oer_protocols_ieee80211_wire::{channel::Channel, power::Dbm, signal::HtSig};
 use oer_soc_espressif_esp32s31_hal::layouts::{
     WifiRxControlPrefix, WifiRxControlPrefixBbFormat, WifiRxControlTail,
 };
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::FRAME_AT;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::FrameBytes;
 
 /// The octets of a receive header without optional ones: the prefix, then the tail.
-pub const HEADER: usize = WifiRxControlPrefix::SIZE + WifiRxControlTail::SIZE;
+pub const HEADER: usize = FRAME_AT;
 /// A frame's FCS, which the MAC checks and writes to no buffer.
 const FCS: usize = 4;
 /// The MIC of CCMP-128, the one cipher whose keys the port writes (IEEE Std 802.11-2020, 12.5.3.2).

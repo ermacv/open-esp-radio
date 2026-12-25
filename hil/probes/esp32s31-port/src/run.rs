@@ -43,8 +43,7 @@ use oer_soc_espressif_esp32s31_hal::{
 use crate::ends::{Ends, PRIORITY};
 use crate::image::{Answer, RadioNotify, ends};
 use crate::memory::{
-    Air, ENGINE_OCTETS, LONG_OCTETS, Memory, ProbePort, RING, RX_BYTES, Rest, RxParts, TxParts,
-    Words,
+    Air, ENGINE_OCTETS, LONG_OCTETS, Memory, PLACE, ProbePort, RING, Rest, RxParts, TxParts, Words,
 };
 use crate::radio::{Cold, Identity, Questions, RadioTimer, TaskTimer, Work, begin};
 use crate::role::{self, Engine, Layout, On};
@@ -76,16 +75,15 @@ pub(crate) async fn serve<'id>(
         rest,
         rx,
         book,
-        room,
+        table,
+        arena,
         powers,
         ground,
         key,
         words,
     } = memory;
     let mut installation = MaybeUninit::uninit();
-    let installation = TxInstallation::claim(&mut installation, room, |room| {
-        book.give(room.buffer(), room);
-    });
+    let installation = TxInstallation::claim(&mut installation, arena, table);
     let mut air = MaybeUninit::uninit();
     let tx = TxSide {
         book,
@@ -255,7 +253,7 @@ async fn live<'r, 'e, 'id>(
         };
         let (Rest { ring, place, at }, rest_place) = rest.vacate();
         let (mac, ring, walker) =
-            begin::<_, RX_BYTES, RING, LONG_OCTETS, _>(prepared, |open| open, power, place, ring);
+            begin::<_, PLACE, RING, LONG_OCTETS, _>(prepared, |open| open, power, place, ring);
         radio.ends.rates.begins(ends());
         let (running, live) = radio.port.start(
             starting,

@@ -100,7 +100,7 @@ pub trait Device<const N: usize, const BYTES: usize, const H: usize, C: Copy, S,
     DeviceTypes
 {
     /// A hardware queue's free view.
-    type Free<'d>: Free<N, C, S, A, Laid = Self::Laid>
+    type Free<'d>: Free<N, C, S, A, Laid = Self::Laid, Memory = Self::Memory>
     where
         Self: 'd;
     /// An ended chain.
@@ -147,26 +147,56 @@ pub trait Device<const N: usize, const BYTES: usize, const H: usize, C: Copy, S,
     );
 }
 
+/// A laid frame as the book gives it to a chain: its place, what its lay answered, and the memory of
+/// its buffer, in which the device writes what goes around the MPDU of this chain.
+pub struct Laid<'m, M, L, const N: usize> {
+    /// The place, which is the buffer's in the book.
+    pub at: Index<N>,
+    /// What the lay answered.
+    pub laid: L,
+    /// The buffer's memory, which no chain holds yet.
+    pub memory: &'m mut M,
+}
+
 /// A hardware queue's free view: it alone links a chain.
 pub trait Free<const N: usize, C, S, A>: Sized {
     /// The chain linked and not yet started.
     type Linked: Linked<C>;
+    /// An aggregate whose frames are being linked.
+    type Linking: Linking<N, Laid = Self::Laid, Memory = Self::Memory, Linked = Self::Linked>;
     /// What a lay answered of its frame.
     type Laid;
+    /// The memory of a buffer.
+    type Memory;
 
-    /// Link the frame `first`, its buffer and what its lay answered, alone,
-    /// as a single MPDU sent as `plan` says.
-    fn link_single(self, first: (Index<N>, Self::Laid), plan: &S) -> Self::Linked;
+    /// Link `frame` alone, as a single MPDU sent as `plan` says.
+    fn link_single(self, frame: Laid<'_, Self::Memory, Self::Laid, N>, plan: &S) -> Self::Linked;
 
-    /// Link the frame `first` and each of `rest`, in their order, each its
-    /// buffer and what its lay answered, as one aggregate sent as `plan`
-    /// says.
+    /// Link the first frame of one aggregate sent as `plan` says; behind it comes the one at
+    /// `next`, or none.
     fn link_aggregate(
         self,
-        first: (Index<N>, Self::Laid),
-        rest: impl Iterator<Item = (Index<N>, Self::Laid)>,
+        first: Laid<'_, Self::Memory, Self::Laid, N>,
+        next: Option<Index<N>>,
         plan: &A,
-    ) -> Self::Linked;
+    ) -> Self::Linking;
+}
+
+/// An aggregate whose frames are being linked, in their order.
+pub trait Linking<const N: usize>: Sized {
+    /// The chain linked and not yet started.
+    type Linked;
+    /// What a lay answered of its frame.
+    type Laid;
+    /// The memory of a buffer.
+    type Memory;
+
+    /// Link the frame that the one before named as its next; behind it comes the one at `next`, or
+    /// none.
+    fn frame(&mut self, frame: Laid<'_, Self::Memory, Self::Laid, N>, next: Option<Index<N>>);
+
+    /// The chain, its last frame linked: the one behind which none came.
+    fn linked(self) -> Self::Linked;
 }
 
 /// A linked chain: it alone starts, with the book's value of it.
@@ -725,50 +755,80 @@ where
         let Some(free) = self.device.free(*book.hardware.at(queue.category())) else {
             return Published::Busy;
         };
-        let line = place.slot(&mut book.queues);
-        if line.list.length != 0 {
-            let head = line.list.head.at();
-            if head.slot(&mut book.buffers).here().is_none() {
-                line.list.unlink(&mut book.links, None, head);
-                return Published::Lost(head.read(&book.records));
-            }
+        let Line { list, .. } = place.slot(&mut book.queues);
+        if list.length == 0 {
+            return Published::Nothing;
         }
-        let book = &*book;
+        let first = list.head.at();
         // A frame whose buffer is out ends the chain before it: it is the head of a
         // later publication, and lost there.
-        let mut frames = book
-            .frames(place)
-            .take_while(|(at, _)| book.memory(*at).is_some());
-        let Some((first, head)) = frames.next() else {
-            return Published::Nothing;
-        };
+        if first.slot(&mut book.buffers).here().is_none() {
+            list.unlink(&mut book.links, None, first);
+            return Published::Lost(first.read(&book.records));
+        }
+        let laid = list.length();
         // So does a frame of another seal than the head's: a chain names one key, or none.
         let seal = first.read(&book.seals);
-        let mut frames = frames
-            .take_while(|(at, _)| at.read(&book.seals) == seal)
-            .peekable();
-        let next = frames.peek().map(|&(_, record)| record);
+        // The frame behind the one at `at`, the `count`th of the queue.
+        let behind = |book: &Book<Q, R, D::Memory, D::Laid, N, H, QUEUES>, at: Index<N>, count| {
+            let next = (count < laid.get()).then(|| at.read(&book.links).at())?;
+            let joins = book.memory(next).is_some() && next.read(&book.seals) == seal;
+            joins.then_some(next)
+        };
+        let next = behind(book, first, 1).map(|next| next.entry(&book.records));
+        let head = first.entry(&book.records);
         let Some(ppdu) = publication.first(head, next) else {
             return Published::Nothing;
         };
-        // The book counts the frames as it gives them: the first, then each
-        // the device takes, at most a chain's `CHAIN_FRAMES` in all, so that
-        // the count is exact.
+        // The book counts the frames as it gives them: the first, then each that joins it, at most
+        // a chain's `CHAIN_FRAMES` in all, so that the count is exact.
         let mut count = ChainLength::constant::<1>();
+        // The frame at `at` with its buffer's memory. `None` is not a case: a frame is given that was
+        // seen to be here, and nothing lends a buffer meanwhile.
+        fn frame<Q, R, M, L: Copy, const N: usize, const H: usize, const QUEUES: usize>(
+            book: &mut Book<Q, R, M, L, N, H, QUEUES>,
+            at: Index<N>,
+        ) -> Option<Laid<'_, M, L, N>> {
+            Some(Laid {
+                at,
+                laid: at.read(&book.laid),
+                memory: at.slot(&mut book.buffers).here()?,
+            })
+        }
         let linked = match &ppdu {
-            Ppdu::Single(plan) => free.link_single((first, first.read(&book.laid)), plan),
-            Ppdu::Aggregate(plan) => free.link_aggregate(
-                (first, first.read(&book.laid)),
-                frames
-                    .take_while(|(_, record)| publication.joins(record) == Joins::Yes)
-                    .take(CHAIN_FRAMES.saturating_sub(1))
-                    .map(|(at, _)| {
-                        count = count.increment();
-                        (at, at.read(&book.laid))
-                    }),
-                plan,
-            ),
+            Ppdu::Single(plan) => {
+                let Some(frame) = frame(book, first) else {
+                    return Published::Nothing;
+                };
+                free.link_single(frame, plan)
+            }
+            Ppdu::Aggregate(plan) => {
+                let mut joining = |book: &Book<_, R, _, _, N, H, QUEUES>,
+                                   at,
+                                   count: ChainLength| {
+                    if count.get() >= CHAIN_FRAMES {
+                        return None;
+                    }
+                    behind(book, at, count.get())
+                        .filter(|next| publication.joins(next.entry(&book.records)) == Joins::Yes)
+                };
+                let mut next = joining(book, first, count);
+                let Some(head) = frame(book, first) else {
+                    return Published::Nothing;
+                };
+                let mut linking = free.link_aggregate(head, next, plan);
+                while let Some(at) = next {
+                    count = count.increment();
+                    next = joining(book, at, count);
+                    if let Some(frame) = frame(book, at) {
+                        linking.frame(frame, next);
+                    }
+                }
+                linking.linked()
+            }
         };
+        let book = &*book;
+        let head = first.entry(&book.records);
         // The contention and the lifetime are asked once, here, as the chain
         // starts: one draw a start; the lifetime of the frames it linked.
         let contention = publication.contention();

@@ -30,12 +30,60 @@ const EVERY: FrameSet = FrameSet::from_bits(u64::MAX);
 
 pub(crate) type Queue = WmmAccessCategory;
 /// The suite's book.
-pub(crate) type SuiteBook =
-    Book<Queue, Record, TxRoom<FRAMES, BYTES>, TxLaid<BYTES>, FRAMES, TX_QUEUES, 4>;
-type SuiteDevice<'a, 'm, 'id, M> =
-    TxDevice<'a, 'm, 'id, M, ModelCaps, Ticking, Raised, Chain<Queue>, FRAMES, BYTES>;
-type SuitePort<'a, 'm, 'id, M> =
-    Port<'a, Queue, Record, SuiteDevice<'a, 'm, 'id, M>, FRAMES, TX_QUEUES, 4>;
+pub(crate) type SuiteBook<B, const PLACE: usize> =
+    Book<Queue, Record, TxRoom<B, PLACE, BYTES>, TxLaid<BYTES>, FRAMES, TX_QUEUES, 4>;
+/// The suite's installation.
+pub(crate) type SuiteInstallation<B, const PLACE: usize> = TxInstallation<B, PLACE, FRAMES, BYTES>;
+type SuiteDevice<'a, 'm, 'id, M, B> =
+    TxDevice<'a, 'm, 'id, M, ModelCaps, Ticking, Raised, Chain<Queue>, B, PLACE, FRAMES, BYTES>;
+type SuitePort<'a, 'm, 'id, M, B> =
+    Port<'a, Queue, Record, SuiteDevice<'a, 'm, 'id, M, B>, FRAMES, TX_QUEUES, 4>;
+
+/// The octets of the buffers of [`over_the_device`].
+const PLACE: usize = FRAMES * SIZE;
+
+/// A book of `rooms`, one at each of its places, and an installation of them.
+pub(crate) fn transmit_side<'p, B: Brand<Window = DmaWindow>, const PLACE: usize>(
+    arena: Arena<B, PLACE>,
+    rooms: impl Iterator<Item = TxRoom<B, PLACE, BYTES>>,
+    book: &'p mut MaybeUninit<SuiteBook<B, PLACE>>,
+) -> (
+    &'p mut SuiteBook<B, PLACE>,
+    Occupied<'static, SuiteInstallation<B, PLACE>>,
+) {
+    let book = SuiteBook::place(book, CATEGORY_QUEUES);
+    for (at, room) in Index::every().zip(rooms) {
+        book.give(at, room);
+    }
+    (book, installation(arena))
+}
+
+/// The octets of the chain from the descriptor at `head`, as the hardware
+/// reads them: each frame as long as its entry says, without its FCS and, of a sealed
+/// one, the MIC, which the MAC writes.
+pub(crate) fn chain<B: Brand<Window = DmaWindow>, const PLACE: usize>(
+    installation: &SuiteInstallation<B, PLACE>,
+    book: &SuiteBook<B, PLACE>,
+    head: u32,
+) -> Vec<Vec<u8>> {
+    let first = Index::<FRAMES>::every()
+        .find(|at| installation.head(*at).address().get() & 0xf_ffff == head)
+        .expect("the queue's head is a descriptor of the installation");
+    let chain = core::iter::successors(Some(first), |at| installation.next(*at));
+    let mpdus: Vec<_> = chain
+        .take(FRAMES + 1)
+        .map(|at| {
+            let room = book.memory(at).expect("a laid frame's buffer");
+            let entry = room.entry().try_into().expect("an entry's octets");
+            let length = WifiTxMetadataEntry::new(&entry).control().mpdu_len();
+            let mpdu = &room.octets()[..usize::from(length) - TX_FCS_BYTES];
+            let mic = if mpdu[1] & 0x40 == 0 { 0 } else { CCMP_MIC_LEN };
+            mpdu[..mpdu.len() - mic].to_vec()
+        })
+        .collect();
+    assert!(mpdus.len() <= FRAMES, "a chain ends");
+    mpdus
+}
 
 /// What the air does with a queue's chains.
 #[derive(Clone, Copy)]
@@ -60,21 +108,23 @@ pub(crate) trait Seat<'id> {
     type Rates: PortRates<'id, Caps = ModelCaps>;
     fn port(&mut self) -> &mut Self::Port;
     fn rates(&self) -> &Self::Rates;
-    /// The buffers as the hardware reads them, and the book of them.
-    fn laid(&self) -> (&TxInstallation<FRAMES, BYTES>, &SuiteBook);
+    /// The [`chain`] at `head`.
+    fn chain(&self, head: u32) -> Vec<Vec<u8>>;
     /// The radio's stop ends what is on the air.
     fn stop(&mut self);
 }
 
 /// The book and the device alone.
-struct TheDevice<'a, 'm, 'id, M: MacPlacement> {
-    port: SuitePort<'a, 'm, 'id, M>,
+struct TheDevice<'a, 'm, 'id, M: MacPlacement, B: Brand<Window = DmaWindow>> {
+    port: SuitePort<'a, 'm, 'id, M, B>,
     rates: &'a RatePort<'id>,
     reset: &'a ResetMac<M>,
 }
 
-impl<'a, 'm, 'id, M: MacPlacement> Seat<'id> for TheDevice<'a, 'm, 'id, M> {
-    type Port = SuitePort<'a, 'm, 'id, M>;
+impl<'a, 'm, 'id, M: MacPlacement, B: Brand<Window = DmaWindow>> Seat<'id>
+    for TheDevice<'a, 'm, 'id, M, B>
+{
+    type Port = SuitePort<'a, 'm, 'id, M, B>;
     type Rates = RatePort<'id>;
     fn port(&mut self) -> &mut Self::Port {
         &mut self.port
@@ -82,8 +132,8 @@ impl<'a, 'm, 'id, M: MacPlacement> Seat<'id> for TheDevice<'a, 'm, 'id, M> {
     fn rates(&self) -> &RatePort<'id> {
         self.rates
     }
-    fn laid(&self) -> (&TxInstallation<FRAMES, BYTES>, &SuiteBook) {
-        (&*self.port.device.parts.installation, &*self.port.book)
+    fn chain(&self, head: u32) -> Vec<Vec<u8>> {
+        chain(self.port.device.parts.installation, self.port.book, head)
     }
     fn stop(&mut self) {
         self.port.device.parts.air.ended_by_reset(self.reset);
@@ -133,31 +183,6 @@ impl<'a, 'id, S: Seat<'id>, A> OverTheDevice<'a, 'id, S, A> {
         }
     }
 
-    /// The octets of the chain from the descriptor at `head`, as the hardware
-    /// reads them: each frame as long as its entry says, without its FCS and, of a sealed
-    /// one, the MIC, which the MAC writes.
-    fn chain(&self, head: u32) -> Vec<Vec<u8>> {
-        let (installation, book) = self.seat.laid();
-        let first = Index::<FRAMES>::every()
-            .find(|at| installation.head(*at).address().get() & 0xf_ffff == head)
-            .expect("the queue's head is a descriptor of the installation");
-        let chain = core::iter::successors(Some(first), |at| installation.next(*at));
-        let mpdus: Vec<_> = chain
-            .take(FRAMES + 1)
-            .map(|at| {
-                let mut entry = *installation.entry(at);
-                let length = WifiTxMetadataEntryMut::new(&mut entry).control().mpdu_len();
-                let length = usize::from(length) - TX_FCS_BYTES;
-                let room = book.memory(at).expect("a laid frame's buffer");
-                let mpdu = &room.bytes().mpdu[..length];
-                let mic = if mpdu[1] & 0x40 == 0 { 0 } else { CCMP_MIC_LEN };
-                mpdu[..length - mic].to_vec()
-            })
-            .collect();
-        assert!(mpdus.len() <= FRAMES, "a chain ends");
-        mpdus
-    }
-
     /// Take what was started since the last call onto the air.
     fn take(&mut self) {
         for Started {
@@ -170,7 +195,7 @@ impl<'a, 'id, S: Seat<'id>, A> OverTheDevice<'a, 'id, S, A> {
             key,
         } in self.queues.started()
         {
-            let mpdus = self.chain(head);
+            let mpdus = self.seat.chain(head);
             self.queues.take_on_air(queue);
             self.went.push(mpdus.clone());
             if mpdus.iter().any(|mpdu| mpdu[1] & 0x40 != 0) {
@@ -303,12 +328,13 @@ impl<'id, S: Seat<'id>, A> TxHarness<BYTES, FRAMES> for OverTheDevice<'_, 'id, S
 
 /// `run` over the book and the device of [`FRAMES`] buffers, each category on its
 /// queue.
-fn over_the_device(
+fn over_the_device<B: Brand<Window = DmaWindow>>(
+    stock: Stock<B, PLACE>,
     run: impl for<'a, 'm, 'id> FnOnce(
-        &mut OverTheDevice<'a, 'id, TheDevice<'a, 'm, 'id, Journal<'_>>, AsWritten>,
+        &mut OverTheDevice<'a, 'id, TheDevice<'a, 'm, 'id, Journal<'_>, B>, AsWritten>,
     ),
 ) {
-    let asked = core::pin::pin!(with_port(|rates| built(rates, run)));
+    let asked = core::pin::pin!(with_port(|rates| built(rates, stock, run)));
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
     assert!(
         matches!(
@@ -320,10 +346,11 @@ fn over_the_device(
 }
 
 /// [`over_the_device`], its publications' rates `rates`'.
-fn built<'id>(
+fn built<'id, B: Brand<Window = DmaWindow>>(
     rates: &RatePort<'id>,
+    stock: Stock<B, PLACE>,
     run: impl for<'a, 'm> FnOnce(
-        &mut OverTheDevice<'a, 'id, TheDevice<'a, 'm, 'id, Journal<'_>>, AsWritten>,
+        &mut OverTheDevice<'a, 'id, TheDevice<'a, 'm, 'id, Journal<'_>, B>, AsWritten>,
     ),
 ) {
     let mut log = JournalLog::new(MacTransmitQueues::new(AsWritten));
@@ -335,23 +362,9 @@ fn built<'id>(
             ResetMac::for_journal(access)
         })
         .expect("the first lending took the same memories");
-        let place: &'static ZeroedStatic<TxPlace<FRAMES, BYTES>> =
-            Box::leak(Box::new(ZeroedStatic::new()));
-        let place = Placed::host(place.try_take().expect("the first take"));
-        let into: &'static mut MaybeUninit<TxInstallation<FRAMES, BYTES>> =
-            Box::leak(Box::new(MaybeUninit::uninit()));
         let mut book = MaybeUninit::uninit();
-        let book = Book::<
-            Queue,
-            Record,
-            TxRoom<FRAMES, BYTES>,
-            TxLaid<BYTES>,
-            FRAMES,
-            TX_QUEUES,
-            4,
-        >::place(&mut book, CATEGORY_QUEUES);
-        let mut installation =
-            TxInstallation::claim(into, place, |room| book.give(room.buffer(), room));
+        let (book, mut installation) =
+            transmit_side(stock.arena, stock.rooms.into_iter(), &mut book);
         let mut air = MaybeUninit::uninit();
         let mut air = TxAir::build(&mut air);
         let powers = TxPowerTable::new(
@@ -388,7 +401,7 @@ fn built<'id>(
 
 #[test]
 fn the_device_passes_the_suite() {
-    over_the_device(|harness| transmit::every_case(harness));
+    over_the_device(stock!(8), |harness| transmit::every_case(harness));
 }
 
 /// A publication of the head alone.
@@ -425,7 +438,7 @@ impl<'id> Publish<Record, Single<'id>, Burst<'id>, ModelCaps> for Alone<'id> {
 #[test]
 fn each_category_leaves_on_its_own_queue() {
     use WmmAccessCategory::{Background, BestEffort, Video, Voice};
-    over_the_device(|harness| {
+    over_the_device(stock!(8), |harness| {
         let every = [
             (BestEffort, MacTxQueueIndex::Two),
             (Background, MacTxQueueIndex::Three),

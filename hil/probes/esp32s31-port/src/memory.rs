@@ -3,9 +3,9 @@
 
 use core::mem::MaybeUninit;
 
-use oer_ip_espressif_wifi_mac_block::{TX_TAIL_BYTES, TxPowerTable};
+use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_memory_dma::{
-    arena::{Arena, Handle, HandleSet, Home},
+    arena::{Arena, Brand, Handle, HandleSet, Home},
     placed::Placed,
 };
 use oer_portable_memory_hand_over::AffineSpscQueue;
@@ -13,7 +13,7 @@ use oer_portable_memory_placement::{
     Ground, Next, Occupied, Place, Rights as Places, zeroed::zeroed,
 };
 use oer_portable_records_diagnostics::{Name, name};
-use oer_portable_values_bounded::bits::U8;
+use oer_portable_values_bounded::{Index, bits::U8};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduCapabilities, AmpduLengthTable, Band, ChainLength, FormatWidths, Ieee80211Capabilities,
     LongestAmpdu, LowerMacCapabilities, MpduOctets, PhyFormat, RateSupport, ReceiveFilter,
@@ -27,7 +27,12 @@ use oer_protocols_ieee80211_core_datapath::{
     engine::{EmptyKeyRoom, Frame, NewKey, RoomOf},
     queues::TxList,
 };
-use oer_protocols_ieee80211_wire::phy::{HtMcs, SpatialStreams};
+use oer_protocols_ieee80211_core_roles_ap::machine::AP_FRAME_CAPACITY;
+use oer_protocols_ieee80211_wire::{
+    beacon::{AP_BEACON_CAPACITY, AP_PROBE_RESPONSE_CAPACITY},
+    data::DataHeaderTemplate,
+    phy::{HtMcs, SpatialStreams},
+};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     HalRing, MacSeen, PortEnds, Receive,
     link::StopNeeded,
@@ -40,8 +45,9 @@ use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     radio::ieee80211::{
         dma::{
+            longest_mpdu,
             receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
-            transmit::{TX_ENTRY_BYTES, TxPlace, TxRoom},
+            transmit::{TxRoom, TxTable},
         },
         registers::{Chip, WifiRxDmaRegisters},
     },
@@ -60,57 +66,84 @@ use crate::role::{Engine, Layout, PEERS};
 /// MPDU a buffer.
 pub(crate) const RING: usize = 32;
 pub(crate) const STAGING: usize = 21;
-const COUNT: usize = 56;
-const SIZE: usize = 1_664;
-pub(crate) const RX_BYTES: usize = COUNT * SIZE;
+/// The receive side's buffers.
+const RECEIVED: usize = 56;
+/// The transmit side's.
+pub(crate) const BUFFERS: usize = 8;
+/// The octets of all of them.
+pub(crate) const PLACE: usize = PortBuffers::COUNT * PortBuffers::SIZE;
+const _: () = {
+    if PortBuffers::COUNT != RECEIVED + BUFFERS {
+        panic!("every buffer is one of a side's");
+    }
+};
 /// The long places and the octets of each: a unit of two buffers.
 const LONG: usize = 2;
 pub(crate) const LONG_OCTETS: usize = 3_328;
 /// A cell for every buffer beyond the ring's and for each long place.
-const DOWN: usize = COUNT - RING + LONG;
-/// The transmit buffers.
-pub(crate) const BUFFERS: usize = 8;
-/// The longest MPDU of a transmit buffer, without its MIC and FCS: with what lies before and behind
-/// it the buffer is as long as a receive one. A longer frame than this is no frame of the engine's.
-pub(crate) const TX_BYTES: usize = SIZE - TX_ENTRY_BYTES - TX_TAIL_BYTES;
+const DOWN: usize = RECEIVED - RING + LONG;
+/// The longest MPDU of a buffer, without its MIC and FCS, whichever way it goes: a longer frame is no
+/// frame of the engine's.
+pub(crate) const MPDU: usize = longest_mpdu(PortBuffers::SIZE);
+
+/// The longest frames of each kind fit it; the engine compares its own, an Action the longest, with
+/// it itself.
+const _: () = {
+    // The network's: 1 500 octets behind the longest header with its CCMP header, LLC and SNAP.
+    if DataHeaderTemplate::MAX_PREFIX_LEN + 1_500 > MPDU {
+        panic!("a network's frame fits a buffer");
+    }
+    if AP_BEACON_CAPACITY > MPDU {
+        panic!("a beacon fits a buffer");
+    }
+    if AP_PROBE_RESPONSE_CAPACITY > MPDU {
+        panic!("a Probe Response fits a buffer");
+    }
+    // The longest of the access point's others, a Message 3.
+    if AP_FRAME_CAPACITY > MPDU {
+        panic!("a Message 3 fits a buffer");
+    }
+};
 
 oer_portable_memory_dma::arena! {
-    /// The port's receive buffers.
-    pub(crate) PortRx: window DmaWindow, count 56, size 1_664, floor 64,
-        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_rx", for OfRx;
+    /// The port's buffers, of both sides.
+    pub(crate) PortBuffers: window DmaWindow, count 64, size 1_664, floor 56,
+        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
     static RX_TABLE: RxDescriptors<RING> = zeroed in block "port_probe_rx_table", for OfRxTable;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
-    static TX_PLACE: TxPlace<BUFFERS, TX_BYTES> = zeroed in block "port_probe_tx", for OfTx;
+    static TX_TABLE: TxTable<BUFFERS> = zeroed in block "port_probe_tx_table", for OfTxTable;
 }
 
 /// Where a loan of the port's comes home.
 pub(crate) struct Lent;
-static HOME: HandleSet<PortRx> = HandleSet::new();
+static HOME: HandleSet<PortBuffers> = HandleSet::new();
 /// The spares.
-static SPARES: HandleSet<PortRx> = HandleSet::new();
+static SPARES: HandleSet<PortBuffers> = HandleSet::new();
 impl Home for Lent {
-    type Brand = PortRx;
-    const SET: &'static HandleSet<PortRx> = &HOME;
+    type Brand = PortBuffers;
+    const SET: &'static HandleSet<PortBuffers> = &HOME;
     /// Nothing lends a unit here: a dropped loan is the port's at its next round.
     fn came() {}
 }
 
-pub(crate) type Ring = RxRing<PortRx, RX_BYTES, RING, WifiRxDmaRegisters>;
-type Served = HalRing<PortRx, RX_BYTES, RING, WifiRxDmaRegisters>;
+pub(crate) type Ring = RxRing<PortBuffers, PLACE, RING, WifiRxDmaRegisters>;
+type Served = HalRing<PortBuffers, PLACE, RING, WifiRxDmaRegisters>;
 /// The ring is served by the port's own task: the simpler of the two servers. What a level of its
 /// own buys is measured by the probe of the data path.
 type Server = TaskServer<Served, LONG_OCTETS>;
-pub(crate) type RxParts = RxSide<'static, Lent, Server, RX_BYTES, LONG_OCTETS, DOWN, LONG, STAGING>;
+pub(crate) type RxParts = RxSide<'static, Lent, Server, PLACE, LONG_OCTETS, DOWN, LONG, STAGING>;
 type Queue = TxList<PEERS>;
 /// The port's lists: the engine's.
 const QUEUES: usize = Queue::COUNT;
-pub(crate) type TxParts<'p, 'id> = TxSide<'p, 'id, Caps, Queue, Frame, BUFFERS, TX_BYTES, QUEUES>;
+pub(crate) type TxParts<'p, 'id> =
+    TxSide<'p, 'id, Caps, Queue, Frame, PortBuffers, PLACE, BUFFERS, MPDU, QUEUES>;
 pub(crate) type Air<'id> = TxAir<'id, Caps, Chain<Queue>>;
-type TxBook =
-    Book<Queue, Frame, TxRoom<BUFFERS, TX_BYTES>, TxLaid<TX_BYTES>, BUFFERS, TX_QUEUES, QUEUES>;
+/// A frame's room.
+pub(crate) type TxBuffer = TxRoom<PortBuffers, PLACE, MPDU>;
+type TxBook = Book<Queue, Frame, TxBuffer, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;
 pub(crate) type ProbePort<'e, 'p, 'id> = Port<'e, 'id, Types, TxParts<'p, 'id>, RxParts>;
 
 /// What the port is made over.
@@ -152,7 +185,7 @@ impl Ieee80211Capabilities for Caps {
             formats: PhyFormat::Ht.set(),
             max_length: &AmpduLengthTable::uniform(Some(LongestAmpdu::constant::<65_535>())),
         },
-        max_mpdu_length: MpduOctets::constant::<TX_BYTES>(),
+        max_mpdu_length: MpduOctets::constant::<MPDU>(),
         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
         individual_no_ack: PhyFormat::NonHt.set(),
         station_receive_filters: ReceiveRule::BSS_MEMBER,
@@ -178,7 +211,7 @@ static STAGES: Place<OfStaging, Staging<Lent, LONG_OCTETS, STAGING>> = Place::ne
 type OfDown = Next<OfStaging>;
 static DOWN_QUEUE: Place<
     OfDown,
-    AffineSpscQueue<Down<'static, Handle<PortRx>, LONG_OCTETS>, DOWN>,
+    AffineSpscQueue<Down<'static, Handle<PortBuffers>, LONG_OCTETS>, DOWN>,
 > = Place::new(AffineSpscQueue::new());
 type OfLong = Next<OfDown>;
 static LONG_QUEUE: Place<OfLong, AffineSpscQueue<LongPlace<'static, LONG_OCTETS>, LONG>> =
@@ -198,11 +231,11 @@ type OfGround = Next<OfPowers>;
 static GROUND: Place<OfGround, Ground<ENGINE_OCTETS>> = Place::new(zeroed());
 pub(crate) const ENGINE_OCTETS: usize =
     size_of::<RoomOf<Engine<'static, 'static, 'static, 'static>>>();
-type OfRx = Next<OfKey>;
-type OfRxTable = Next<OfRx>;
-type OfTx = Next<OfRxTable>;
+type OfBuffers = Next<OfKey>;
+type OfRxTable = Next<OfBuffers>;
+type OfTxTable = Next<OfRxTable>;
 type OfKey = Next<OfGround>;
-type OfBss = Next<OfTx>;
+type OfBss = Next<OfTxTable>;
 #[cfg(not(feature = "access-point"))]
 type OfGroupKey = Next<OfBss>;
 /// The place in which a pairwise key crosses to the engine.
@@ -225,7 +258,7 @@ pub(crate) struct Words {
 
 /// What a run takes and its halt gives back, in its place until the run takes it.
 pub(crate) struct Rest {
-    pub(crate) ring: RxRingParts<PortRx, RX_BYTES, RING, WifiRxDmaRegisters>,
+    pub(crate) ring: RxRingParts<PortBuffers, PLACE, RING, WifiRxDmaRegisters>,
     /// The ring's place while it runs.
     pub(crate) place: &'static mut MaybeUninit<Ring>,
     pub(crate) at: <RxParts as ReceiveSide>::Resting,
@@ -238,8 +271,9 @@ pub(crate) struct Memory {
     pub(crate) rest: Occupied<'static, Rest>,
     pub(crate) rx: RxParts,
     pub(crate) book: &'static mut TxBook,
-    /// The transmit memory, which becomes the installation on the port's task.
-    pub(crate) room: Placed<TxPlace<BUFFERS, TX_BYTES>>,
+    /// The transmit descriptors, which become the installation on the port's task over the arena.
+    pub(crate) table: Placed<TxTable<BUFFERS>>,
+    pub(crate) arena: Arena<PortBuffers, PLACE>,
     pub(crate) powers: &'static mut MaybeUninit<TxPowerTable>,
     pub(crate) ground: &'static mut Ground<ENGINE_OCTETS>,
     pub(crate) key: EmptyKeyRoom,
@@ -268,9 +302,9 @@ impl Memory {
         let (powers, rights) = rights.next();
         let (ground, rights) = rights.next();
         let (key, rights) = rights.next();
-        let (rx_buffers, rights) = rights.next();
+        let (buffers, rights) = rights.next();
         let (rx_table, rights) = rights.next();
-        let (tx, rights) = rights.next();
+        let (tx_table, rights) = rights.next();
         let (_bss, rights) = rights.next();
         let (_group, _left) = rights.next();
         let words = Words {
@@ -279,8 +313,13 @@ impl Memory {
             #[cfg(not(feature = "access-point"))]
             group: GROUP_KEY.take(_group),
         };
-        let (arena, mut fresh) = Arena::<PortRx, RX_BYTES>::claim(rx_buffers);
+        let (arena, mut fresh) = Arena::<PortBuffers, PLACE>::claim(buffers);
         let handles = first_of(&mut fresh).ok_or(name!("rx-ring"; 32))?;
+        let book = Book::place(BOOK.take(book), CATEGORY_QUEUES);
+        for (at, room) in Index::every().zip(fresh.by_ref()) {
+            book.give(at, TxRoom::of(arena.whole(room)));
+        }
+        // The rest are the ring's spares.
         for spare in fresh {
             SPARES.put(spare);
         }
@@ -291,8 +330,6 @@ impl Memory {
                 return Err(name!("rx-long"; 32));
             }
         }
-        let book = Book::place(BOOK.take(book), CATEGORY_QUEUES);
-        let room = TX_PLACE.take(tx);
         Ok(Self {
             seen,
             session,
@@ -313,7 +350,7 @@ impl Memory {
                     },
                 },
             ),
-            rx: RxSide::new(
+            rx: RxSide::new::<BUFFERS>(
                 arena,
                 STAGES.take(stages),
                 Receive::new(
@@ -326,7 +363,8 @@ impl Memory {
                 ),
             ),
             book,
-            room,
+            table: TX_TABLE.take(tx_table),
+            arena,
             powers: POWERS.take(powers),
             ground: GROUND.take(ground),
             key: KEY.take(key),

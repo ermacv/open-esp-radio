@@ -49,7 +49,7 @@ use oer_soc_espressif_esp32s31_hal::{
 use oer_soc_espressif_family_platform_executor::{LevelLine, LevelNotify, Root, Waits};
 
 /// The sender's receive ring: eight descriptors, each buffer of 256
-/// octets with the 64-octet header below its floor. The MAC's start takes
+/// octets, a frame's header of 64 before it. The MAC's start takes
 /// it; the sender serves no frame of it, and the counters report its state.
 const RING: usize = 8;
 /// The longest unit the sender serves of its ring: none.
@@ -60,7 +60,7 @@ const BYTES: usize = BUFFERS * SIZE;
 
 oer_portable_memory_dma::arena! {
     /// The sender's receive buffers.
-    pub(crate) SenderRx: window DmaWindow, count 8, size 256, floor 64,
+    pub(crate) SenderRx: window DmaWindow, count 8, size 256, floor 56,
         placed by oer_soc_espressif_esp32s31_hal::dma_static
         in block "case_c_sender_rx", for OfRx;
 }
@@ -76,7 +76,9 @@ type OfCommands = Next<OfRelease>;
 type OfRx = Next<OfCommands>;
 type OfRxTable = Next<OfRx>;
 type OfTx = Next<OfRxTable>;
-type OfQueues = Next<OfTx>;
+type OfTxTable = Next<OfTx>;
+type OfQueues = Next<OfTxTable>;
+type OfQueuesTable = Next<OfQueues>;
 type Ring = RxRing<SenderRx, BYTES, RING, WifiRxDmaRegisters>;
 static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::StaticCell::new();
 /// The radio's domain, for the image's life: the program's first place.
@@ -819,7 +821,9 @@ impl Claims {
         let (rx, dma) = dma.next();
         let (rx_table, dma) = dma.next();
         let (tx, dma) = dma.next();
-        let (queues, _left) = dma.next();
+        let (tx_table, dma) = dma.next();
+        let (queues, dma) = dma.next();
+        let (queues_table, _left) = dma.next();
         let table = RxTable::new(RX_TABLE.share(rx_table));
         let (arena, mut fresh) = Arena::<SenderRx, BYTES>::claim(rx);
         let ring: [Handle<SenderRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
@@ -831,9 +835,9 @@ impl Claims {
             arena,
             ring,
             place,
-            transmit: transmit::claim(tx, sources)?,
+            transmit: transmit::claim((tx, tx_table), sources)?,
             msdu: stream::msdu()?,
-            frames: queues::Frames::claim(queues)?,
+            frames: queues::Frames::claim((queues, queues_table))?,
         })
     }
 }

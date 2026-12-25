@@ -19,13 +19,13 @@ macro_rules! test_static {
     };
 }
 
-oer_portable_memory_placement::own_series! { pub(super) OfRx; pub(super) OfLn; OfTx; OfFl; OfIn; }
+oer_portable_memory_placement::own_series! { pub(super) OfRx; pub(super) OfLn; OfTx; OfFl; OfIn; pub(super) OfWh; }
 
 /// The tests' brands. In this crate the macro's own expansion is linted;
 /// in another crate it is not.
 #[expect(unsafe_code, reason = "this crate's own expansion of `arena!`")]
 mod brands {
-    use super::{DmaStatic, OfFl, OfIn, OfLn, OfRx, OfTx, Own, Window};
+    use super::{DmaStatic, OfFl, OfIn, OfLn, OfRx, OfTx, OfWh, Own, Window};
 
     crate::arena! {
         pub(in crate::arena) Rx: window Window, count 40, size 64, floor 8,
@@ -35,6 +35,11 @@ mod brands {
     crate::arena! {
         pub(in crate::arena) Ln: window Window, count 3, size 32, floor 8,
             placed by test_static in ".dma.bss.test_loan", for Own<OfLn>;
+    }
+
+    crate::arena! {
+        pub(in crate::arena) Wh: window Window, count 3, size 32, floor 8,
+            placed by test_static in ".dma.bss.test_whole", for Own<OfWh>;
     }
 
     crate::arena! {
@@ -52,10 +57,10 @@ mod brands {
             placed by test_static in ".dma.bss.test_inspect", for Own<OfIn>;
     }
 }
-#[cfg(not(feature = "loom"))]
-pub(super) use brands::Ln;
 pub(super) use brands::Rx;
 use brands::{Fl, In, Tx};
+#[cfg(not(feature = "loom"))]
+pub(super) use brands::{Ln, Wh};
 
 /// Where the host model places each storage.
 const BASE: u32 = crate::placed::host_base::<Window>();
@@ -230,6 +235,9 @@ fn a_held_buffer_s_floor_copies_out_exactly_its_bytes_below_the_floor() {
         core::array::from_fn(|k| (64 + k) as u8),
         "from byte 0, all 16"
     );
+    // It may go on above the floor, whose bytes the handle's holder reads too.
+    let further: [u8; 20] = arena.floor(&middle).copy();
+    assert_eq!(further, core::array::from_fn(|k| (64 + k) as u8));
     // The handle's own bytes still begin at the floor.
     assert_eq!(arena.bytes(&middle).first(), Some(&(64 + 16)));
     let last = handles.pop().expect("the third");

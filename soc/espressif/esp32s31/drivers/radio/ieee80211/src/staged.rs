@@ -20,6 +20,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     StagedPlaces, Taken,
 };
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::FLOOR;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, FrameBytes, Place};
 
 use crate::{
@@ -168,8 +169,8 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
             if STAGING == 0 || STAGING > PLACES {
                 panic!("a round has a bit for each staging place");
             }
-            if H::Brand::FLOOR != HEADER {
-                panic!("a buffer's floor is the receive header");
+            if H::Brand::FLOOR != FLOOR {
+                panic!("a buffer's floor is the MAC's");
             }
         }
         Self {

@@ -12,7 +12,7 @@ pub(crate) use super::as_station::{
     flows, join, numbered, opens, probe, probed, refusals, renew, rests, stops, unlink,
 };
 use super::{BUDGET, LENT, MSDU, On, RECEIVE, WINDOW, policy};
-use crate::memory::{BUFFERS, ProbePort, STAGING, TX_BYTES};
+use crate::memory::{BUFFERS, MPDU, ProbePort, STAGING};
 use crate::radio::Identity;
 
 pub(crate) const PEERS: usize = 1;
@@ -26,7 +26,7 @@ pub(crate) type Engine<'r, 'e, 'p, 'id> = EngineOfStation<
     GROUPS,
     AGREEMENTS,
     MSDU,
-    TX_BYTES,
+    MPDU,
     BUFFERS,
     STAGING,
     WINDOW,

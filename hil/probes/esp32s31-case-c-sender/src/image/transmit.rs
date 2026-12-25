@@ -21,6 +21,7 @@ use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::{
     MacTxPowerCode, MacTxQueueIndex, MacTxQueueOwnership, TX_TAIL_BYTES,
 };
+use oer_portable_memory_dma::arena::{Arena, Brand};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::Index;
@@ -45,9 +46,11 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
     NoDenial, TX_QUEUES, TxAir, TxAnomaly, TxDevice, TxIndication, TxLaid, TxMac, TxParts, TxSent,
     entries,
 };
+use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, ResetMac};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
-    TX_ENTRY_BYTES, TxInstallation, TxPlace, TxRoom, TxRoomBytes,
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::{
+    longest_mpdu,
+    transmit::{TX_ENTRY_BYTES, TxInstallation, TxRoom, TxTable},
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::query_tx_power_table;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip;
@@ -60,10 +63,15 @@ use service::Rate;
 
 /// Case C's longest frame: the provenance series' 1 500.
 pub(super) const FRAME: usize = 1_500;
-/// A buffer's octets: a protected QoS Data MPDU of Ethernet's 1 500 octets
+/// The longest MPDU of a buffer: a protected QoS Data MPDU of Ethernet's 1 500 octets
 /// before its MIC (a header of 26, the CCMP header's 8, LLC/SNAP's 8, the
-/// payload), and two more to whole words, which the HAL's buffer checks.
-pub(super) const BYTES: usize = 26 + 8 + 8 + FRAME + 2;
+/// payload), and two more to whole words.
+pub(super) const BYTES: usize = longest_mpdu(SenderTx::SIZE);
+const _: () = {
+    if BYTES != 26 + 8 + 8 + FRAME + 2 {
+        panic!("a buffer is as long as the longest frame needs");
+    }
+};
 /// The buffers: a stream's longest aggregate. The other frames are laid one
 /// at a time.
 pub(super) const BUFFERS: usize = if cfg!(feature = "buffers-64") { 64 } else { 8 };
@@ -192,7 +200,11 @@ impl<'id> Publish<Record, SinglePlan<'id>, AggregatePlan<'id>, Caps> for Publica
     }
 }
 
-type Installation = TxInstallation<BUFFERS, BYTES>;
+/// The octets of the transmit buffers.
+const PLACE: usize = BUFFERS * SenderTx::SIZE;
+/// A buffer's room.
+pub(super) type TxBuffer = TxRoom<SenderTx, PLACE, BYTES>;
+type Installation = TxInstallation<SenderTx, PLACE, BUFFERS, BYTES>;
 /// The device's place: the plans it holds are of the installation `'id`.
 pub(super) type Air<'id> = TxAir<'id, Caps, Chain<Queue>>;
 /// The book's queues are the engine's: a TID each.
@@ -200,16 +212,29 @@ type Queue = TxList<1>;
 const TX_LISTS: usize = Queue::COUNT;
 /// The queue every frame waits in, but a stream's.
 const LIST: Queue = QueueId::of_tid(PRIORITY).list();
-type TxBook =
-    Book<Queue, Record, TxRoom<BUFFERS, BYTES>, TxLaid<BYTES>, BUFFERS, TX_QUEUES, TX_LISTS>;
+type TxBook = Book<Queue, Record, TxBuffer, TxLaid<BYTES>, BUFFERS, TX_QUEUES, TX_LISTS>;
 type Device<'a, 'm, 'id, K> =
-    TxDevice<'a, 'm, 'id, Chip, Caps, K, Raised, Chain<Queue>, BUFFERS, BYTES>;
+    TxDevice<'a, 'm, 'id, Chip, Caps, K, Raised, Chain<Queue>, SenderTx, PLACE, BUFFERS, BYTES>;
 /// The book and the device, lent together for a call.
 pub(super) type ProbePort<'p, 'a, 'm, 'id, K> =
     Port<'p, Queue, Record, Device<'a, 'm, 'id, K>, BUFFERS, TX_QUEUES, TX_LISTS>;
 
+#[cfg(not(feature = "buffers-64"))]
+oer_portable_memory_dma::arena! {
+    /// The transmit buffers.
+    pub(super) SenderTx: window DmaWindow, count 8, size 1620, floor 56,
+        placed by oer_soc_espressif_esp32s31_hal::dma_static
+        in block "case_c_sender_tx", for super::OfTx;
+}
+#[cfg(feature = "buffers-64")]
+oer_portable_memory_dma::arena! {
+    /// The transmit buffers.
+    pub(super) SenderTx: window DmaWindow, count 64, size 1620, floor 56,
+        placed by oer_soc_espressif_esp32s31_hal::dma_static
+        in block "case_c_sender_tx", for super::OfTx;
+}
 oer_soc_espressif_esp32s31_hal::dma_static! {
-    static TX_PLACE: TxPlace<BUFFERS, BYTES> = zeroed in block "case_c_sender_tx", for super::OfTx;
+    static TX_TABLE: TxTable<BUFFERS> = zeroed in block "case_c_sender_tx_table", for super::OfTxTable;
 }
 static INSTALLATION_PLACE: static_cell::StaticCell<MaybeUninit<Installation>> =
     static_cell::StaticCell::new();
@@ -219,8 +244,7 @@ static LAID: static_cell::ConstStaticCell<Laid> = static_cell::ConstStaticCell::
     [const {
         Bytes {
             entry: [0; TX_ENTRY_BYTES],
-            mpdu: [0; BYTES],
-            tail: [0; TX_TAIL_BYTES],
+            octets: [0; BYTES + TX_TAIL_BYTES],
         }
     }; BUFFERS],
 ));
@@ -228,8 +252,8 @@ static LAID: static_cell::ConstStaticCell<Laid> = static_cell::ConstStaticCell::
 /// A buffer's bytes as the probe laid them.
 struct Bytes {
     entry: [u8; TX_ENTRY_BYTES],
-    mpdu: [u8; BYTES],
-    tail: [u8; TX_TAIL_BYTES],
+    /// The MPDU's, then the MIC's and the FCS's.
+    octets: [u8; BYTES + TX_TAIL_BYTES],
 }
 
 /// Every buffer's bytes as the probe laid them, compared after each
@@ -250,16 +274,14 @@ struct Changes {
 impl Laid {
     /// Copy every buffer's bytes as they lie. The book has each buffer's room: the
     /// probe lends none past one call.
-    fn take(&mut self, installation: &Installation, book: &TxBook) {
+    fn take(&mut self, book: &TxBook) {
         for (at, copy) in Index::<BUFFERS>::every().zip(&mut self.0) {
             let Some(room) = book.memory(at) else {
                 continue;
             };
-            let entry = installation.entry(at);
-            let TxRoomBytes { mpdu, tail } = room.bytes();
-            copy.entry = *entry;
-            copy.mpdu = *mpdu;
-            copy.tail = *tail;
+            // Both are as long as their copies: a room is a whole buffer.
+            let _all = oer_portable_values_bounded::copy(&mut copy.entry, room.entry());
+            let _all = oer_portable_values_bounded::copy(&mut copy.octets, room.octets());
         }
     }
 
@@ -267,26 +289,19 @@ impl Laid {
     /// change is counted once. A frame `kept` was rewritten by the probe:
     /// its Retry bit (Frame Control's second octet, IEEE 802.11-2020
     /// 9.2.4.1.6) is no change.
-    fn compare(
-        &mut self,
-        (installation, book): (&Installation, &TxBook),
-        frame: u16,
-        kept: Keep,
-        into: &mut Changes,
-    ) {
+    fn compare(&mut self, book: &TxBook, frame: u16, kept: Keep, into: &mut Changes) {
         for (at, copy) in Index::<BUFFERS>::every().zip(&self.0) {
             let Some(room) = book.memory(at) else {
                 continue;
             };
-            let entry = installation.entry(at);
-            let TxRoomBytes { mpdu, tail } = room.bytes();
+            let (entry, octets) = (room.entry(), room.octets());
             // The whole buffer compared at once first: a walk byte by byte
             // is for a buffer that changed.
-            if entry == &copy.entry && mpdu == &copy.mpdu && tail == &copy.tail {
+            if entry == copy.entry && octets == copy.octets {
                 continue;
             }
-            let found = entry.iter().chain(mpdu).chain(tail);
-            let laid = copy.entry.iter().chain(&copy.mpdu).chain(&copy.tail);
+            let found = entry.iter().chain(octets);
+            let laid = copy.entry.iter().chain(&copy.octets);
             for (offset, (&found, &laid)) in found.zip(laid).enumerate() {
                 if found == laid {
                     continue;
@@ -307,7 +322,7 @@ impl Laid {
                 }
             }
         }
-        self.take(installation, book);
+        self.take(book);
     }
 }
 
@@ -381,10 +396,13 @@ pub(super) struct Claimed {
 /// Claim the transmit half's places and the power table the PHY's profile
 /// gives (the one the MAC's cold start writes); every buffer's bytes copied.
 pub(super) fn claim(
-    right: oer_portable_memory_placement::Right<super::OfTx>,
+    (buffers, table): (
+        oer_portable_memory_placement::Right<super::OfTx>,
+        oer_portable_memory_placement::Right<super::OfTxTable>,
+    ),
     sources: &mut Sources,
 ) -> Result<Claimed, Failure> {
-    let place = TX_PLACE.take(right);
+    let (arena, fresh) = Arena::<SenderTx, PLACE>::claim(buffers);
     let into = INSTALLATION_PLACE
         .try_init(MaybeUninit::uninit())
         .ok_or((tx_phase::PLACE, 2))?;
@@ -401,12 +419,15 @@ pub(super) fn claim(
             voice: queue,
         },
     );
-    let installation = Installation::claim(into, place, |room| book.give(room.buffer(), room));
+    let installation = Installation::claim(into, arena, TX_TABLE.take(table));
+    for (at, handle) in Index::every().zip(fresh) {
+        book.give(at, TxRoom::of(arena.whole(handle)));
+    }
     let powers = POWERS
         .try_init(query_tx_power_table(sources))
         .ok_or((tx_phase::PLACE, 6))?;
     let laid = LAID.try_take().ok_or((tx_phase::PLACE, 7))?;
-    laid.take(&installation, book);
+    laid.take(book);
     Ok(Claimed {
         installation,
         book,
@@ -516,7 +537,7 @@ impl<'id> Sender<'_, 'id> {
         });
         laid?;
         if bytes == Compared::Yes {
-            self.laid.take(&self.installation, self.book);
+            self.laid.take(self.book);
         }
         let first = self
             .attempt(access, timer, frame, (stage, keep, bytes))
@@ -559,8 +580,7 @@ impl<'id> Sender<'_, 'id> {
             });
             if let Some(settled) = settled {
                 if bytes == Compared::Yes {
-                    let lie = (&*self.installation, &*self.book);
-                    self.laid.compare(lie, frame, keep, &mut self.changes);
+                    self.laid.compare(self.book, frame, keep, &mut self.changes);
                 }
                 // One frame was published: an aggregate is not its end.
                 return settled.end.ok_or((tx_phase::END, 4));

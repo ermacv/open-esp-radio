@@ -54,7 +54,10 @@ use oer_soc_espressif_esp32s31_hal::{
     },
     radio::ieee80211::{
         client::OpenMac,
-        dma::receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
+        dma::{
+            FRAME_AT,
+            receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
+        },
         registers::{MacInterruptSeen, MacInterruptSeenSet, WifiRxDmaRegisters},
         tx_queue::NoTransmit,
     },
@@ -65,7 +68,7 @@ use oer_soc_espressif_family_radio_ieee80211_receive_keeper as keeper;
 
 /// The ring: sixteen descriptors; the arena's other sixteen buffers
 /// are the spares a lent unit is exchanged for. Each buffer is 256 octets
-/// with the 64-octet header below its floor: case C's 700- and 1 500-octet
+/// a frame's header of 64 before it: case C's 700- and 1 500-octet
 /// frames are chains of three and of seven descriptors.
 #[cfg(not(any(feature = "small-ring", feature = "buffers-1664")))]
 pub(crate) const RING: usize = 16;
@@ -75,7 +78,7 @@ pub(crate) const RING: usize = 16;
 #[cfg(feature = "small-ring")]
 pub(crate) const RING: usize = 6;
 /// The decided geometry with `buffers-1664`: thirty-two descriptors of
-/// 1 664 octets, one ordinary MPDU a buffer (1 600 octets above the floor),
+/// 1 664 octets, one ordinary MPDU a buffer (1 600 octets behind the header),
 /// and twenty-four spares, the probe's number for these runs.
 #[cfg(feature = "buffers-1664")]
 pub(crate) const RING: usize = 32;
@@ -84,12 +87,11 @@ pub(crate) const RING: usize = 32;
 const RECEIVE_PHASE: u32 = 12;
 
 const SIZE: usize = <RingRx as oer_portable_memory_dma::arena::Brand>::SIZE;
-const FLOOR: usize = <RingRx as oer_portable_memory_dma::arena::Brand>::FLOOR;
 const BUFFERS: usize = <RingRx as oer_portable_memory_dma::arena::Brand>::COUNT;
 pub(crate) const BYTES: usize = BUFFERS * SIZE;
 /// A long place: the longest unit joined, its header, then its frame with its
 /// FCS and padding.
-pub(crate) const COPY: usize = FLOOR + 1_600;
+pub(crate) const COPY: usize = FRAME_AT + 1_600;
 /// The longest unit the ring is sized for: the long place on the ring of
 /// sixteen; on the ring of six, the walker's list of five but its tail.
 #[cfg(not(feature = "small-ring"))]
@@ -100,14 +102,14 @@ const RING_LONGEST: usize = (RING - 2) * SIZE;
 #[cfg(not(feature = "buffers-1664"))]
 oer_portable_memory_dma::arena! {
     /// The ring's buffers and the spares.
-    pub(crate) RingRx: window DmaWindow, count 32, size 256, floor 64,
+    pub(crate) RingRx: window DmaWindow, count 32, size 256, floor 56,
         placed by oer_soc_espressif_esp32s31_hal::dma_static
         in block "rx_ring_probe", for OfRx;
 }
 #[cfg(feature = "buffers-1664")]
 oer_portable_memory_dma::arena! {
     /// The ring's buffers and the spares, of the decided geometry.
-    pub(crate) RingRx: window DmaWindow, count 56, size 1664, floor 64,
+    pub(crate) RingRx: window DmaWindow, count 56, size 1664, floor 56,
         placed by oer_soc_espressif_esp32s31_hal::dma_static
         in block "rx_ring_probe", for OfRx;
 }
@@ -839,7 +841,7 @@ fn check(frame: &[u8], written: usize, station: [u8; 6], sender: [u8; 6]) -> See
     // The bytes after the header are the MPDU without its FCS, rounded up to
     // a word. SOURCE: `HW_RX_CHAIN_LAPS_20261117` in
     // soc/espressif/esp32s31/registers/evidence/hw-rx-radio.toml.
-    let length_agrees = word_padded(FLOOR + length) == FLOOR + written;
+    let length_agrees = word_padded(FRAME_AT + length) == FRAME_AT + written;
     let bytes_agree = (0..length).all(|offset| {
         // Duration and Sequence Control are the MAC's; so is the Retry flag.
         if matches!(offset, 2 | 3 | 22 | 23) {
@@ -999,7 +1001,7 @@ async fn window(
                 keeper::Down::Rebound { buffer, len } => {
                     let len = len.get();
                     counts.singles = counts.singles.saturating_add(1);
-                    let header = arena.floor(&buffer).copy::<FLOOR>();
+                    let header = arena.floor(&buffer).copy::<FRAME_AT>();
                     let frame = arena.bytes(&buffer);
                     let seen = check(frame, len, station, sender);
                     if let Seen::Foreign = seen {
@@ -1014,7 +1016,7 @@ async fn window(
                     // The unit from its first octet: its header, its frame.
                     let (header, frame) = place
                         .get(..len.get())
-                        .and_then(<[u8]>::split_first_chunk::<FLOOR>)
+                        .and_then(<[u8]>::split_first_chunk::<FRAME_AT>)
                         .ok_or((RECEIVE_PHASE, 3))?;
                     let seen = check(frame, frame.len(), station, sender);
                     if let Seen::Foreign = seen {
@@ -1056,7 +1058,7 @@ async fn window(
 fn take(
     counts: &mut Counts,
     marks: Option<&mut AirMarks>,
-    (header, frame): (&[u8; FLOOR], &[u8]),
+    (header, frame): (&[u8; FRAME_AT], &[u8]),
     seen: &Seen,
 ) {
     match seen {
@@ -1097,7 +1099,7 @@ fn name(counts: &mut Counts, frame: &[u8], len: usize, kind: service::UnitKind) 
 /// counted: the RX-control prefix's L-SIG RATE code
 /// (`WIFI_RX_CONTROL_PREFIX.RATE`) and its RSSI in dBm, a signed byte
 /// (`WIFI_RX_CONTROL_PREFIX.RSSI`).
-fn rate(counts: &mut Counts, header: &[u8; FLOOR]) {
+fn rate(counts: &mut Counts, header: &[u8; FRAME_AT]) {
     use oer_soc_espressif_esp32s31_hal::layouts::{WifiRxControlPrefix, WifiRxControlPrefixRate};
     let Some(prefix) = header.first_chunk::<{ WifiRxControlPrefix::SIZE }>() else {
         return;
@@ -1117,7 +1119,7 @@ fn rate(counts: &mut Counts, header: &[u8; FLOOR]) {
 
 /// Whether the port vouches for the unit by its header: a state of success, and lengths that agree
 /// with what the ring gave. A tail that came after the copy leaves an earlier unit's.
-fn told(counts: &mut Counts, header: &[u8; FLOOR], frame: &[u8]) {
+fn told(counts: &mut Counts, header: &[u8; FRAME_AT], frame: &[u8]) {
     use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received;
     let vouched = received::frame(header, keeper::FrameBytes::new(frame.len()));
     counts.headers = counts.headers.saturating_add(u32::from(vouched.is_err()));
@@ -1126,7 +1128,7 @@ fn told(counts: &mut Counts, header: &[u8; FLOOR], frame: &[u8]) {
 /// How a `stream` frame came, by its receive header: kept of the first, and
 /// of a later one counted where its format or its HE-SIG-A1 is another. An
 /// HT PPDU's HT-SIG holds its length, which is each PPDU's own.
-fn came(units: &mut service::StreamUnits, header: &[u8; FLOOR]) {
+fn came(units: &mut service::StreamUnits, header: &[u8; FRAME_AT]) {
     use oer_protocols_ieee80211_contracts_lower_mac::{Aggregation, RxEvidence};
     use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received;
     use oer_soc_espressif_esp32s31_hal::layouts::{

@@ -10,13 +10,17 @@
 //! offset below.
 
 use core::mem::MaybeUninit;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Memory, Reg, Segment};
 use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerPair, TxPowerTable};
 use oer_portable_machine_model::{AsWritten, JournalLog};
-use oer_portable_memory_dma::placed::Placed;
-use oer_portable_memory_placement::zeroed::ZeroedStatic;
+use oer_portable_memory_dma::{
+    arena::{Arena, Brand as _},
+    placed::Placed,
+};
+use oer_portable_memory_placement::{OfOneTest as _, Own, own_series, zeroed::ZeroedStatic};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
@@ -30,15 +34,16 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
     TX_QUEUES, TxAir, TxDevice, TxIndication, TxMac, TxParts,
 };
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
-    TX_ENTRY_BYTES, TxInstallation, TxPlace,
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::{
+    longest_mpdu,
+    transmit::{TX_ENTRY_BYTES, TxInstallation, TxRoom, TxTable},
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
 use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Device as _, Free as _};
+use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Device as _, Free as _, Laid};
 
 use super::rates::{Minted, with_port};
 use super::{Devices, Made, Pair, Start, Step, Structures, structure};
@@ -259,7 +264,23 @@ fn models(_case: Case) -> Devices {
 
 /// The buffers of our side's installation: the frame and the one after it.
 const FRAMES: usize = 2;
-const ROOM: usize = 512;
+const PLACE: usize = FRAMES * Tx::SIZE;
+const ROOM: usize = longest_mpdu(Tx::SIZE);
+
+own_series! { Buffers; }
+oer_portable_memory_dma::arena! {
+    Tx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 2, size 640, floor 56,
+        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "ampdu_delimiters",
+        for Own<Buffers>;
+}
+
+/// The two buffers, claimed once for the program: a case has them for its run, one at a time.
+type Rooms = (Arena<Tx, PLACE>, Vec<TxRoom<Tx, PLACE, ROOM>>);
+static ROOMS: LazyLock<Mutex<Rooms>> = LazyLock::new(|| {
+    let (arena, fresh) = Arena::claim(Own::right());
+    let rooms = fresh.map(|handle| TxRoom::of(arena.whole(handle)));
+    Mutex::new((arena, rooms.collect()))
+});
 
 struct Unraised;
 
@@ -312,14 +333,15 @@ fn link<'c, 'id>(
     log: &'c JournalLog<Devices, Mark>,
     memories: oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
 ) -> Result<[u8; TX_ENTRY_BYTES], String> {
-    let place: &'static ZeroedStatic<TxPlace<FRAMES, ROOM>> =
-        Box::leak(Box::new(ZeroedStatic::new()));
-    let place = Placed::host(place.try_take().ok_or("the place is taken")?);
-    let into: &'static mut MaybeUninit<TxInstallation<FRAMES, ROOM>> =
-        Box::leak(Box::new(MaybeUninit::uninit()));
-    let mut rooms = Vec::new();
-    let mut installation = TxInstallation::claim(into, place, |room| rooms.push(room));
-    let mut rooms = <[_; FRAMES]>::try_from(rooms).map_err(|_| "a room a buffer")?;
+    let mut rooms = ROOMS.lock().unwrap_or_else(PoisonError::into_inner);
+    let (arena, rooms) = &mut *rooms;
+    let [first, second] = &mut rooms[..] else {
+        return Err("a room a frame".to_owned());
+    };
+    let table: &'static ZeroedStatic<TxTable<FRAMES>> = Box::leak(Box::new(ZeroedStatic::new()));
+    let table = Placed::host(table.try_take().ok_or("the place is taken")?);
+    let mut installation = MaybeUninit::uninit();
+    let mut installation = TxInstallation::claim(&mut installation, *arena, table);
     let mut air = MaybeUninit::uninit();
     let mut air = TxAir::<'id, Minted, u8>::build(&mut air);
     let powers = TxPowerTable::new(
@@ -343,15 +365,21 @@ fn link<'c, 'id>(
                 indication: &mut Unraised,
             },
         };
-        let (first, second) = (Index::constant::<0>(), Index::constant::<1>());
-        let [first, second] = [first, second].map(|at: Index<FRAMES>| {
-            let room = at.slot(&mut rooms);
-            (at, device.lay::<Station>(at, room, Seal::Open, mpdu))
-        });
+        let [head, next] = [Index::<FRAMES>::constant::<0>(), Index::constant::<1>()];
+        let laid = device.lay::<Station>(head, first, Seal::Open, mpdu);
+        let _behind = device.lay::<Station>(next, second, Seal::Open, mpdu);
         let queue = Index::<TX_QUEUES>::constant::<0>();
         let free = device.free(queue).ok_or("the queue is not free")?;
-        let _linked = free.link_aggregate(first, core::iter::once(second), ppdu);
-        Ok::<_, String>(*device.parts.installation.entry(first.0))
+        let frame = Laid {
+            at: head,
+            laid,
+            memory: first,
+        };
+        let _linking = free.link_aggregate(frame, Some(next), ppdu);
+        first
+            .entry()
+            .try_into()
+            .map_err(|_| "an entry has its octets".to_owned())
     })
     .map_err(|error| format!("{error:?}"))?
 }
