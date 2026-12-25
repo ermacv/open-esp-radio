@@ -1826,6 +1826,7 @@ dependencies = [
  "oer-build-image-build",
  "oer-build-image-bundle",
  "oer-build-image-checks",
+ "oer-build-image-report",
  "oer-build-pins-artifacts",
  "oer-build-repository-checkout",
  "oer-hil-host-link",

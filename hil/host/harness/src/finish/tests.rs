@@ -52,6 +52,7 @@ fn a_cleanup_keeps_a_pass_from_passing_and_never_makes_a_failure_pass() {
     let mut out = Vec::new();
     let passed = run::summary(
         &SCENARIO,
+        &[],
         &[outcome(Verdict::Pass)],
         Some(&recovered),
         &mut out,
@@ -60,6 +61,7 @@ fn a_cleanup_keeps_a_pass_from_passing_and_never_makes_a_failure_pass() {
     assert!(String::from_utf8(out).unwrap().starts_with("cleanup: "));
     let failed = run::summary(
         &SCENARIO,
+        &[],
         &[outcome(Verdict::Fail("wrong".into()))],
         Some(&recovered),
         &mut Vec::new(),
@@ -67,6 +69,7 @@ fn a_cleanup_keeps_a_pass_from_passing_and_never_makes_a_failure_pass() {
     assert_eq!(failed, Verdict::Fail("wrong".into()));
     let clean = run::summary(
         &SCENARIO,
+        &[],
         &[outcome(Verdict::Pass)],
         Some(&Cleanup::Clean),
         &mut Vec::new(),
