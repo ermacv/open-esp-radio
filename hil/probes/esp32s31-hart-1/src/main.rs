@@ -3,6 +3,8 @@
 //! Two harts whose tasks wake each other (`hil/services/hart-1`). See the README.
 
 #[cfg(target_arch = "riscv32")]
+mod clock;
+#[cfg(target_arch = "riscv32")]
 mod harts;
 #[cfg(target_arch = "riscv32")]
 mod image;

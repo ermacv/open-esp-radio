@@ -26,7 +26,9 @@
 //! sees a word of the newest completed copy, VALID reads false while a
 //! hart's own strobe has not completed, and one hart's strobe reaches the
 //! latch before its next read of it. These are the same model's assumptions
-//! as for one hart; no stand run has measured concurrent strobes. A
+//! as for one hart. No reading of four million, two harts at the latch without
+//! rest, was out of its place (SOURCE(esp32s31):
+//! `HW_S31_SYSTIMER_TWO_HARTS_20261225`). A
 //! verified read returns one whole copy that completed during the read,
 //! whichever hart strobed it; a read that starts after another returned, on
 //! either hart, returns no less. What

@@ -11448,6 +11448,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the probe's second claim of a line and a source that no code has a right to",
     ),
     (
+        "hil/probes/esp32s31-hart-1/src/clock.rs",
+        "clippy::disallowed_methods",
+        1,
+        "the probe's second claim of the counter's latch, which every context may strobe",
+    ),
+    (
+        "hil/probes/esp32s31-hart-1/src/clock.rs",
+        "unsafe_code",
+        1,
+        "the probe's second claim of the counter's latch, which every context may strobe",
+    ),
+    (
         "hil/probes/esp32s31-hart-1/src/words.rs",
         "clippy::disallowed_methods",
         1,

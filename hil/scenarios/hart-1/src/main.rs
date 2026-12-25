@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_host_link::CallError;
 use oer_hil_services_hart_1::{
-    Arbitration, Cross, Crossed, Hang, Lies, Lock, Looks, MOST_READS, Miss, Missed, OPENED, Ran,
-    Request, Runs, SILENT, Stray, Strayed, TrapBoth, Which,
+    Arbitration, Clock, Clocked, Cross, Crossed, Hang, Lies, Lock, Looks, MOST_READS, Miss, Missed,
+    OPENED, Other, Ran, ReadBy, Request, Runs, SILENT, Stray, Strayed, TrapBoth, Walk, WalkBy,
+    Walked, Which,
 };
 use oer_protocols_hil_protocol::{
     Service as _,
@@ -41,6 +42,10 @@ const WALKS: usize = 16;
 /// waited up to a millisecond (esp-idf's issue 19682), or its hart took an access fault
 /// after 65 535 cycles.
 const STARVED_NANOS: u64 = 20_000;
+
+/// The runs in which both harts read the counter, and hart 0's reads in one.
+const CLOCKS: usize = 8;
+const READS: u32 = 250_000;
 
 /// The runs that end and begin again.
 const RESTARTS: u32 = 100;
@@ -75,6 +80,14 @@ const CASES: &[Case] = &[
     Case {
         name: "misses-beside-a-polling-hart",
         run: misses_beside_a_polling_hart,
+    },
+    Case {
+        name: "both-harts-read-the-clock",
+        run: both_harts_read_the_clock,
+    },
+    Case {
+        name: "a-walk-beside-a-walk",
+        run: a_walk_beside_a_walk,
     },
     Case {
         name: "starts-ends-and-starts",
@@ -246,6 +259,96 @@ fn misses_beside_a_polling_hart(cx: &mut Cx<'_>) -> Result<(), Failure> {
     // What the held one does is a record, to compare with: it is no image's.
     walks(cx, Arbitration::Held)?;
     image.doubt().map_or(Ok(()), |why| Err(Failure::Fail(why)))
+}
+
+/// Why the runs do not show that the clock is one for both harts; none where they do.
+fn two_times(runs: &[Clocked]) -> Option<String> {
+    for run in runs {
+        for (hart, read) in [("hart 0", run.hart0), ("hart 1", run.hart1)] {
+            if read.back > 0 || read.behind > 0 || read.ahead > 0 {
+                return Some(format!("{hart} read a time that was not: {read:?}"));
+            }
+        }
+        // Hart 1 begins before hart 0 and ends after it, at much the same pace.
+        if run.hart0.reads != READS || run.hart1.reads < READS / 2 {
+            return Some(format!("too few reads side by side to say: {run:?}"));
+        }
+    }
+    None
+}
+
+fn both_harts_read_the_clock(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut runs = Vec::new();
+    for _ in 0..CLOCKS {
+        runs.push(cx.call(Clock { reads: READS }, ANSWER)?);
+    }
+    for (hart, of) in [
+        ("hart0", (|run| run.hart0) as fn(&Clocked) -> ReadBy),
+        ("hart1", |run| run.hart1),
+    ] {
+        let all =
+            |value: fn(&ReadBy) -> u32| runs.iter().map(|run| value(&of(run))).collect::<Vec<_>>();
+        cx.measure(
+            format!("clock/{hart}"),
+            serde_json::json!({
+                "reads": all(|read| read.reads),
+                "unverified": all(|read| read.unverified),
+                "back": all(|read| read.back),
+                "behind": all(|read| read.behind),
+                "ahead": all(|read| read.ahead),
+                "longest_cycles": all(|read| read.longest_cycles),
+            }),
+        );
+    }
+    two_times(&runs).map_or(Ok(()), |why| Err(Failure::Fail(why)))
+}
+
+/// Why a walk says nothing of the PSRAM or of the other hart; none where it does.
+fn no_walk(other: Other, run: &Walked) -> Option<String> {
+    let beside = match (other, run.hart1) {
+        (Other::Rests, None) => true,
+        (Other::Walks, Some(walk)) => walk.cycles >= run.hart0.cycles,
+        _ => false,
+    };
+    (run.lies != Lies::Psram || run.hart0.reads != MOST_READS || !beside)
+        .then(|| format!("{other:?}: {run:?}"))
+}
+
+/// The cycles of one read of a walk, in hundredths.
+fn a_read(walk: WalkBy) -> Option<u64> {
+    walk.cycles.checked_mul(100)?.checked_div(walk.reads.into())
+}
+
+/// What a second hart costs the first is a record: no run says how much it may.
+fn a_walk_beside_a_walk(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    // In turn, so that what drifts drifts in both.
+    let mut walks = [(Other::Rests, Vec::new()), (Other::Walks, Vec::new())];
+    for _ in 0..WALKS {
+        for (other, runs) in &mut walks {
+            let asked = Walk {
+                other: *other,
+                reads: MOST_READS,
+            };
+            let run = cx.call(asked, ANSWER)?;
+            if let Some(why) = no_walk(*other, &run) {
+                return Err(Failure::Fail(why));
+            }
+            runs.push(run);
+        }
+    }
+    for (other, runs) in &walks {
+        let hart1 = || runs.iter().filter_map(|run| run.hart1);
+        cx.measure(
+            format!("walk-{other:?}").to_lowercase(),
+            serde_json::json!({
+                "hart0_hundredths_a_read": runs.iter().map(|run| a_read(run.hart0)).collect::<Vec<_>>(),
+                "hart0_longest_cycles": runs.iter().map(|run| run.hart0.longest_cycles).max(),
+                "hart1_hundredths_a_read": hart1().map(a_read).collect::<Vec<_>>(),
+                "hart1_longest_cycles": hart1().map(|walk| walk.longest_cycles).max(),
+            }),
+        );
+    }
+    Ok(())
 }
 
 /// Why a run was not as the one before it; none where each was.
@@ -598,6 +701,56 @@ mod tests {
             told(1, WATCHDOG_OF_ALL, [Stood::At(4), Stood::Untold]),
         ] {
             assert!(unlike_a_lock_up(&other).is_some(), "{other:?} passes");
+        }
+    }
+
+    #[test]
+    fn a_clock_is_one_only_where_no_reading_is_out_of_its_place() {
+        let read = ReadBy {
+            reads: READS,
+            unverified: 3,
+            back: 0,
+            behind: 0,
+            ahead: 0,
+            longest_cycles: 900,
+        };
+        let run = |hart1| Clocked { hart0: read, hart1 };
+        assert_eq!(two_times(&[run(read)]), None);
+        for wrong in [
+            ReadBy { back: 1, ..read },
+            ReadBy { behind: 1, ..read },
+            ReadBy { ahead: 1, ..read },
+            ReadBy {
+                reads: READS / 2 - 1,
+                ..read
+            },
+        ] {
+            assert!(two_times(&[run(read), run(wrong)]).is_some(), "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn a_walk_counts_only_beside_the_other_hart_s_whole_one() {
+        let walk = |cycles| WalkBy {
+            reads: MOST_READS,
+            longest_cycles: 500,
+            cycles,
+        };
+        let run = |hart1, lies| Walked {
+            hart0: walk(1_000),
+            hart1,
+            lies,
+        };
+        assert_eq!(no_walk(Other::Rests, &run(None, Lies::Psram)), None);
+        let whole = run(Some(walk(1_000)), Lies::Psram);
+        assert_eq!(no_walk(Other::Walks, &whole), None);
+        assert!(no_walk(Other::Rests, &whole).is_some());
+        for wrong in [
+            run(None, Lies::Psram),
+            run(Some(walk(999)), Lies::Psram),
+            run(Some(walk(1_000)), Lies::Elsewhere),
+        ] {
+            assert!(no_walk(Other::Walks, &wrong).is_some(), "{wrong:?}");
         }
     }
 
