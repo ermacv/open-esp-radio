@@ -1,5 +1,5 @@
-//! What every program over the link serves, whatever else it does: who it is, what it answers and
-//! how its side of the link fares. None of it changes the program.
+//! What every program over the link serves, whatever else it does: who it is, what it answers,
+//! how its side of the link fares, and which lines of its log it lets through.
 
 mod image_keys;
 
@@ -12,12 +12,14 @@ pub use image_keys::{
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
-use crate::Service;
+use crate::{Level, Service};
 
 crate::messages! {
     topic GetHello = "base/hello/get";
     endpoint GetImageKeys = "base/image-keys/get" => ImageKeyPage;
     topic ImageKeyPage = "base/image-keys";
+    endpoint SetLevels = "base/lanes/set-levels" => LevelsSet;
+    topic LevelsSet = "base/lanes/levels-set";
     endpoint GetLinkHealth = "base/link-health/get" => LinkHealth;
     topic LinkHealth = "base/link-health";
 }
@@ -31,6 +33,7 @@ impl Service for Base {
         <GetHello as crate::Message>::KEY,
         <GetImageKeys as crate::Message>::KEY,
         <GetLinkHealth as crate::Message>::KEY,
+        <SetLevels as crate::Message>::KEY,
     ];
 }
 
@@ -44,6 +47,21 @@ pub struct GetHello;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct GetImageKeys {
     pub first: u16,
+}
+
+/// Let the lines of some lanes through down to a level, until the program ends or is asked again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct SetLevels {
+    /// The lanes by their bits: the lowest is the first that the Hello names.
+    pub lanes: u16,
+    /// The last level that they let through; with none they say nothing.
+    pub least: Option<Level>,
+}
+
+/// The lanes that let through what was asked: those of the asked that the program has.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct LevelsSet {
+    pub lanes: u16,
 }
 
 /// Ask what the program's side of the link counted since its start.

@@ -254,7 +254,7 @@ struct Host<'t> {
 /// through the owner.
 async fn serve(host: &mut Host<'_>) {
     let mut console = host.console.on(&host.hart, &host.timer).await;
-    oer_hil_agent::serve::<Request, _, _>(
+    oer_hil_agent::serve::<Request, _, _, _, _>(
         console.stream(),
         host.boot,
         &host.last,
@@ -263,6 +263,7 @@ async fn serve(host: &mut Host<'_>) {
             writer: host.writer,
             observer: &mut Observing,
             commander: &mut host.owner,
+            lanes: &mut oer_hil_agent::lanes::Lanes::none(),
         },
     )
     .await

@@ -10,11 +10,16 @@ description = "The device's half of the link between a program and its host: who
 
 [dependencies]
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
+oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
+oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
+oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
+oer-protocols-host-link-line = { path = "../line" }
 oer-protocols-host-link-wire = { path = "../wire" }
 embassy-futures = "0.1.2"
 
 [dev-dependencies]
+oer-portable-time-model = { path = "../../../portable/time/model" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
 postcard-schema = { version = "0.2.5", features = ["derive"] }
 serde = { version = "1.0", features = ["derive"] }

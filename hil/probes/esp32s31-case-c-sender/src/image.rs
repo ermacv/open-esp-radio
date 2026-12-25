@@ -320,7 +320,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let console_timer = own.timer();
     let host = pin!(async {
         let mut console = console.on(&console_hart, &console_timer).await;
-        oer_hil_agent::serve::<SenderRequest, _, _>(
+        oer_hil_agent::serve::<SenderRequest, _, _, _, _>(
             console.stream(),
             boot,
             &last,
@@ -329,6 +329,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 writer,
                 observer: &mut observing,
                 commander: &mut owner,
+                lanes: &mut oer_hil_agent::lanes::Lanes::none(),
             },
         )
         .await;

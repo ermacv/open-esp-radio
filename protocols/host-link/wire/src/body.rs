@@ -3,6 +3,9 @@
 use oer_portable_values_bounded::bits::U8;
 use oer_portable_values_wire::{Error, Reader};
 
+use postcard_schema::Schema;
+use serde::{Deserialize, Serialize};
+
 use crate::base::KeysSaid;
 use crate::frame::Octets;
 use crate::message::Key;
@@ -54,7 +57,7 @@ impl Kind {
 }
 
 /// How much a line matters. A lane that lets one through lets every line before it through.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize, Schema)]
 pub enum Level {
     Error,
     Warn,
@@ -174,6 +177,15 @@ impl LaneNames {
             *slot = Some(*lane);
         }
         Ok(names)
+    }
+
+    /// `lanes` in their order; what is past [`MAX_LANES`] is left out.
+    pub fn of(lanes: impl Iterator<Item = LaneSaid>) -> Self {
+        let mut names = Self::NONE;
+        for (slot, lane) in names.lanes.iter_mut().zip(lanes) {
+            *slot = Some(lane);
+        }
+        names
     }
 
     pub fn iter(&self) -> impl Iterator<Item = LaneSaid> + '_ {

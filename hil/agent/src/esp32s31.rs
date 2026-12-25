@@ -9,6 +9,7 @@ use oer_protocols_hil_protocol::{
     BootEvidence, End, ExceptionFault, GetBootStatus, LockupException, PlatformPanic, ResetReason,
     Stood, TrapObservation, TrapState,
 };
+use oer_protocols_host_link_device::lanes::Lanes;
 use oer_protocols_host_link_device::link::{self, Identity, Writer};
 use oer_protocols_host_link_device::serve::{Run, Serve};
 use oer_protocols_host_link_wire::{Table, base::ImageKeySet};
@@ -22,11 +23,14 @@ use oer_soc_espressif_esp32s31_composition::{
 };
 
 /// What the console of an image is made of, all the image's: the writer's
-/// place, what observes and what commands, split once at its composition.
-pub struct Mount<'a, O, C> {
+/// place, what observes and what commands, split once at its composition, and
+/// its lanes: [`Lanes::none`] of an image that logs nothing.
+pub struct Mount<'a, O, C, const LANES: usize, const LINES: usize> {
     pub writer: &'a mut Writer,
     pub observer: &'a mut O,
     pub commander: &'a mut C,
+    /// The link's ends of its log's lanes.
+    pub lanes: &'a mut Lanes<'a, LANES, LINES>,
 }
 
 /// What the image announces in its Hello, the keys of its services, and who says that it is
@@ -84,12 +88,12 @@ impl link::Transport for Usb<'_, '_> {
 /// time. It ends for nothing but a command whose answer asks for a trap: here, once
 /// written whole, on an illegal instruction: the runtime's exception path records the
 /// exception and resets, and the next boot tells it as the last end.
-pub async fn serve<R, O, D>(
+pub async fn serve<R, O, D, const LANES: usize, const LINES: usize>(
     console: &mut Console<'_>,
     boot: u64,
     last: &Last,
     image: Image,
-    mount: Mount<'_, O, D>,
+    mount: Mount<'_, O, D, LANES, LINES>,
 ) -> !
 where
     R: Serve<O>,
@@ -108,18 +112,20 @@ where
         writer,
         observer,
         commander,
+        lanes,
     } = mount;
     let mut observers = Observers {
         boot: Observed { last },
         own: observer,
     };
-    let _trap = link::run::<Beside<R>, _, D, _>(
+    let _trap = link::run::<Beside<R>, _, D, _, LANES, LINES>(
         writer,
         &mut observers,
         commander,
         &mut Usb(console),
         &identity,
         &image.well,
+        lanes,
     )
     .await;
     oer_portable_machine_riscv::illegal_instruction()

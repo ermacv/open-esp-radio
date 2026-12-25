@@ -3118,9 +3118,14 @@ name = "oer-protocols-host-link-device"
 version = "0.1.0"
 dependencies = [
  "embassy-futures",
+ "oer-portable-memory-hand-over",
  "oer-portable-records-diagnostics",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-model",
+ "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-protocols-host-link-line",
  "oer-protocols-host-link-wire",
  "postcard-schema",
  "serde",
