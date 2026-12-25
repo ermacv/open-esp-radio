@@ -31,6 +31,8 @@ lines! {
     /// Where the boot hart stood.
     Stood,
     SlowClock,
+    /// Where the bias reference's code comes from, and which it is.
+    BiasReference,
     Brownout,
     Caches,
     Flash,

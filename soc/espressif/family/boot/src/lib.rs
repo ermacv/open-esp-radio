@@ -34,6 +34,7 @@ extern crate self as oer_soc_espressif_family_boot;
 extern crate std;
 
 pub mod adoption;
+pub mod bias;
 pub mod boot_clock;
 pub mod cache;
 pub mod clock;
@@ -72,6 +73,8 @@ pub enum BootFailure {
     Mmu(MmuFailure),
     /// A flash read or the flash timing was refused.
     Flash(FlashFailure),
+    /// Every calibration of the bias reference ended where its search begins.
+    BiasReference,
     /// The PSRAM did not come up.
     Psram(PsramFailure),
     /// The slow clock's measurement ended without its rate.
@@ -112,6 +115,7 @@ impl BootFailure {
             Self::Psram(failure) => failure.reason(),
             Self::SlowClock(failure) => failure.reason(),
             Self::Pma(_) => "pma-readback",
+            Self::BiasReference => "bias-reference",
             Self::RtcWatchdogHold => "rtc-watchdog-hold",
         }
     }

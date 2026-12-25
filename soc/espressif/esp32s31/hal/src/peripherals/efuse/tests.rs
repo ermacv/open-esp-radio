@@ -82,3 +82,27 @@ fn a_supply_is_given_as_it_is_burnt_and_is_none_where_nothing_is() {
         );
     }
 }
+
+#[test]
+fn the_bias_code_is_given_of_a_block_of_version_one_to_four_alone() {
+    // The version's minor and major, and the code's byte.
+    let read = |minor: u32, major: u32, code: u32| {
+        let mut words = memory(instances::efuse::SIZE, 0);
+        words[0x5c / 4] = minor << 26 | major << 29;
+        words[0x60 / 4] = code << 8;
+        CoreFuseRegisters::host(&mut words)
+            .expect("host memory holds the block")
+            .bias_code()
+            .map(|code| code.get())
+    };
+    // s31-a, s31-b and s31-c.
+    assert_eq!(read(0, 0, 0), None);
+    assert_eq!(read(1, 0, 75), Some(75));
+    assert_eq!(read(1, 0, 79), Some(79));
+    // The vendor's versions end at 4.
+    assert_eq!(read(4, 0, 79), Some(79));
+    assert_eq!(read(5, 0, 79), None);
+    assert_eq!(read(1, 1, 79), None);
+    // A version without a code.
+    assert_eq!(read(1, 0, 0), None);
+}

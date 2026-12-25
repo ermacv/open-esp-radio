@@ -3558,6 +3558,7 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-soc-espressif-esp32s31-drivers-automatic-voltage",
+ "oer-soc-espressif-esp32s31-drivers-bias-reference",
  "oer-soc-espressif-esp32s31-drivers-brownout",
  "oer-soc-espressif-esp32s31-drivers-cache",
  "oer-soc-espressif-esp32s31-drivers-cpu-clock",
@@ -3629,6 +3630,23 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-ip-pvt-block",
+ "oer-soc-espressif-esp32s31-knowledge",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-boot",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-drivers-bias-reference"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-values",
+ "oer-portable-values-bounded",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-ip-lp-ana-block",
  "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",

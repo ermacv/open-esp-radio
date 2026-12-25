@@ -33,7 +33,11 @@ retained words and installs the console.
 Before that it looks whether the program that ended asked for the widest reset
 (`stage_word::asked`), and makes it at once (`BootProfile::reset_all`).
 It then selects LP-fast, contains secondary harts and initializes APM/TRNG,
-takes over watchdogs with RTC still armed, applies brownout policy, takes
+takes over watchdogs with RTC still armed, sets the bias reference
+(`BootProfile::bias_reference`: the code that the chip's maker measured, or the
+reference's own calibration, made anew where it failed;
+`OER_BOOT bias-reference=<efuse|own>` says whose, with the code and the calibrations that
+the start made), applies brownout policy, takes
 the L1 caches (`BootProfile::take_caches`: the chip's driver holds the caches'
 clocks open and writes each cache's arbitration, on the S31 as the vendor's loader does,
 and compares their autoload with off, its known state, and turns it off where one is on;

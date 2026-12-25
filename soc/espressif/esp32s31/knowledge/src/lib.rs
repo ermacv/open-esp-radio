@@ -24,6 +24,7 @@ pub mod ieee802154;
 
 pub mod tx_power;
 
+pub mod bias;
 pub mod supply;
 
 /// The flash and PSRAM MMU windows, each its virtual addresses, and the
