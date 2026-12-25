@@ -9,10 +9,10 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
-    Agreed, Agreement, AgreementEntry, AmpduAir, BlockAckSeen, Carried, Category, Disturb, EntryIs,
-    Guard, HeAir, HeGuard, HtAir, Rate, Record, RtsThreshold, SingleAir, Spacing, Stream,
-    StreamBss, StreamCipher, StreamEnded, StreamPpdu, StreamUnits, Streamed, UnitAir, UnitFormat,
-    Width, Window, Windowed,
+    Agreed, Agreement, AgreementEntry, AmpduAir, AskRecord, BlockAckSeen, Carried, Category,
+    Disturb, EntryIs, Guard, HeAir, HeGuard, HtAir, Rate, Record, RecordTold, RtsThreshold,
+    SingleAir, Spacing, Stream, StreamBss, StreamCipher, StreamEnded, StreamPpdu, StreamUnits,
+    Streamed, UnitAir, UnitFormat, Width, Window, Windowed,
 };
 
 use crate::figures::mac;
@@ -329,6 +329,125 @@ fn under(cx: &mut Cx<'_>, name: &str, stream: Stream, entry: u8) -> Result<Vec<S
         .into_iter()
         .map(|reason| format!("{name}: {reason}"))
         .collect())
+}
+
+/// How many frames each stream of [`by_request`] has: fewer than a BlockAck's bits.
+const OF_A_RECORD: u16 = 32;
+
+/// What a BlockAckReq does to the recipient's record in the MAC, which no software writes meanwhile:
+/// in the station's bank and in the access point's.
+///
+/// A stream fills the record from 100. A request from 100 reads it; one from 300 moves the window past
+/// it, as a peer does that gives frames up; one from 100 again asks what is left of the old record. Then
+/// a stream from 300 is to be answered as the first was. What the standard says of each is
+/// 10.25.6.3, c), and 10.25.6.5 of IEEE Std 802.11-2024.
+pub(crate) fn by_request(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let ppdu = aggregates(Spacing::NoRestriction, 7, Guard::Long, Width::Mhz20);
+    let of = |start| Stream {
+        start,
+        ..stream(OF_A_RECORD, OF_100, ppdu)
+    };
+    let Addresses { receiver, .. } = brought_up(cx)?;
+    // The access point's address: the station's with its local bit turned.
+    let [first, rest @ ..] = receiver;
+    let mut as_access_point = [first ^ 2, 0, 0, 0, 0, 0];
+    for (place, octet) in as_access_point.iter_mut().skip(1).zip(rest) {
+        *place = octet;
+    }
+    let (entry, tid, start, window) = (0, Category::BestEffort.tid(), 100, WINDOW);
+    let banks = [
+        (
+            "station",
+            receiver,
+            Agreement::Open {
+                entry,
+                tid,
+                start,
+                window,
+            },
+            Agreement::Close { entry },
+        ),
+        (
+            "access-point",
+            as_access_point,
+            Agreement::OpenAsAccessPoint {
+                address: as_access_point,
+                entry,
+                tid,
+                start,
+                window,
+            },
+            Agreement::CloseAsAccessPoint { entry },
+        ),
+    ];
+    let whole = const { (1_u64 << OF_A_RECORD) - 1 };
+    let mut failed = Vec::new();
+    for (bank, address, open, close) in banks {
+        target(cx, address)?;
+        let opened = cx.device(RECEIVER)?.call(open, STEP)?;
+        let asks = |cx: &mut Cx<'_>, start: u16| -> Result<RecordTold, Failure> {
+            cx.device(SENDER)?.call(AskRecord { tid, start }, STEP)
+        };
+        let empty = asks(cx, 100)?;
+        let first = beside_a_window(cx, of(100))?;
+        let filled = asks(cx, 100)?;
+        let moved = asks(cx, 300)?;
+        let behind = asks(cx, 100)?;
+        let second = beside_a_window(cx, of(300))?;
+        let refilled = asks(cx, 300)?;
+        let closed = cx.device(RECEIVER)?.call(close, STEP)?;
+        let after = asks(cx, 300)?;
+        keep(
+            cx,
+            SENDER,
+            &format!("window-by-request/{bank}"),
+            &serde_json::json!({
+                "opened": opened,
+                "empty": empty,
+                "first": first,
+                "filled": filled,
+                "moved": moved,
+                "behind": behind,
+                "second": second,
+                "refilled": refilled,
+                "closed": closed,
+                "after": after,
+            }),
+        );
+        let told = |start, bitmap| RecordTold::Told { start, bitmap };
+        let expected = [
+            ("empty", empty, told(100, 0)),
+            ("filled", filled, told(100, whole)),
+            ("moved", moved, told(300, 0)),
+            ("refilled", refilled, told(300, whole)),
+        ];
+        failed.extend(
+            expected
+                .into_iter()
+                .filter(|(_, got, expected)| got != expected)
+                .map(|(at, got, expected)| format!("{bank}: {at}: {got:?}, not {expected:?}")),
+        );
+    }
+    stop_receiver(cx)?;
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(failed.join("; ")))
+    }
+}
+
+/// `stream` sent while a window of the receiver takes its units.
+fn beside_a_window(cx: &mut Cx<'_>, stream: Stream) -> Result<Streamed, Failure> {
+    let opened = cx.device(RECEIVER)?.post(Window {
+        millis: WINDOW_MS,
+        record: Record::Counts,
+    })?;
+    std::thread::sleep(LEAD);
+    let sent = cx.device(SENDER)?.call(stream, within(WINDOW_MS))?;
+    match cx.device(RECEIVER)?.wait(opened, within(WINDOW_MS))? {
+        Windowed::Counted { .. } => Ok(sent),
+        windowed => Err(Failure::Fail(format!("receiver: window: {windowed:?}"))),
+    }
 }
 
 /// Full frames open and protected: the cycles of the plane's intake, which
@@ -890,7 +1009,9 @@ fn run_under(
 fn agreement(cx: &mut Cx<'_>, request: Agreement) -> Result<AgreementEntry, Failure> {
     match cx.device(RECEIVER)?.call(request, STEP)? {
         Agreed::Entry(entry) => Ok(entry),
-        other @ Agreed::Refused(_) => Err(Failure::Fail(format!("receiver: agreement: {other:?}"))),
+        other @ (Agreed::Refused(_) | Agreed::AsAccessPoint) => {
+            Err(Failure::Fail(format!("receiver: agreement: {other:?}")))
+        }
     }
 }
 
