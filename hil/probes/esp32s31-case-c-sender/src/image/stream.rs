@@ -7,7 +7,7 @@ use super::installed::Layout;
 use super::rates::{Caps, ampdu_air, single_air};
 use super::transmit::{
     Addresses, AggregatePlan, BUFFERS, BYTES, FRAME, KEY, ProbePort, Record, Sender, SinglePlan,
-    edca, install_key, remove_key, tx_phase,
+    TxBuffer, edca, install_key, remove_key, tx_phase,
 };
 use super::{Duration, Failure, Timer, service, wait_micros};
 use core::marker::PhantomData;
@@ -48,7 +48,6 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{NoDenial, TxSent};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxRoom;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Block, Room};
 use service::{AmpduAir, Disturb, SingleAir, StreamCipher, StreamEnded, StreamPpdu, Streamed};
 
@@ -176,8 +175,8 @@ impl<'id, K: SettleCounter> PortBase<'id> for Transmit<'_, '_, '_, '_, '_, 'id, 
 }
 
 impl<K: SettleCounter> TxTypes for Transmit<'_, '_, '_, '_, '_, '_, K> {
-    type Room = Room<TxRoom<BUFFERS, BYTES>, BUFFERS>;
-    type Block = Block<TxRoom<BUFFERS, BYTES>, BUFFERS>;
+    type Room = Room<TxBuffer, BUFFERS>;
+    type Block = Block<TxBuffer, BUFFERS>;
     type Ack = MacAckSnr;
     type BlockAck = MacAckSnr;
     type Denial = NoDenial;

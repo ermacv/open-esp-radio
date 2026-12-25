@@ -18,7 +18,7 @@ use super::{
     as_station::{self, AGREEMENTS as STATION_AGREEMENTS, GROUPS as STATION_GROUPS},
     policy,
 };
-use crate::memory::{BUFFERS, ProbePort, STAGING, TX_BYTES};
+use crate::memory::{BUFFERS, MPDU, ProbePort, STAGING};
 use crate::radio::Identity;
 
 /// The station's access point, the clients and the group.
@@ -42,7 +42,7 @@ pub(crate) type Engine<'r, 'e, 'p, 'id> = EngineOfBoth<
     GROUPS,
     AGREEMENTS,
     MSDU,
-    TX_BYTES,
+    MPDU,
     BUFFERS,
     STAGING,
     WINDOW,

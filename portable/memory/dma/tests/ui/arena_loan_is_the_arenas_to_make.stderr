@@ -6,8 +6,8 @@ error[E0624]: method `bytes` is private
    |
   ::: src/arena.rs
    |
-   |     fn bytes<'h>(&'static self, handle: &'h Handle<B>) -> &'h [u8] {
-   |     -------------------------------------------------------------- private method defined here
+   |     fn bytes<'h>(&'static self, held: &'h impl Custody<B>) -> &'h [u8] {
+   |     ------------------------------------------------------------------ private method defined here
 
 error[E0624]: method `bytes_mut` is private
   --> tests/ui/arena_loan_is_the_arenas_to_make.rs:50:19
@@ -17,8 +17,8 @@ error[E0624]: method `bytes_mut` is private
    |
   ::: src/arena.rs
    |
-   |     fn bytes_mut<'h>(&'static self, handle: &'h mut Handle<B>) -> &'h mut [u8] {
-   |     -------------------------------------------------------------------------- private method defined here
+   |     fn bytes_mut<'h>(&'static self, held: &'h mut impl Custody<B>) -> &'h mut [u8] {
+   |     ------------------------------------------------------------------------------ private method defined here
 
 error[E0624]: associated function `of` is private
   --> tests/ui/arena_loan_is_the_arenas_to_make.rs:51:11

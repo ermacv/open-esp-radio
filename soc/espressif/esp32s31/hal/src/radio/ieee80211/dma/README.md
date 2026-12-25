@@ -36,8 +36,8 @@ unchanged, including its Retry bit.
 
 Every storage is placed ([`Placed`, and `SharedPlaced` where the hardware writes
 too](../../../../../../../../portable/memory/dma/src/placed.rs)): the receive
-ring's table (`RxTable::new`), its buffers, an arena over a placed static, and a
-transmit installation's place (`TxInstallation::claim`). A placed value comes with
+ring's table (`RxTable::new`), the buffers of both sides, an arena over a placed
+static, and a transmit installation's descriptors (`TxInstallation::claim`). A placed value comes with
 its address, and what is published is that address or a part's, made of the
 value's type; a host model's value has a synthetic one. The
 render gives every placed static a region of the DMA window, and the script keeps
@@ -84,8 +84,10 @@ order's proofs of their limits.
 A unit's header is read from the
 floor of the `Handle` its holder has (`Arena::floor`), by the PAC's
 layouts; a chain is joined from its unit's first octet, so its header lies at
-the head of the place it is joined into. Bytes 48 to 52 of the prefix, which the MAC writes late, hold no
-field of `WifiRxControlPrefix`.
+the head of the place it is joined into. The arena's floor is 56 (`FLOOR`) and a
+frame begins at 64 (`FRAME_AT`): bytes 48 to 55 of the prefix, which the MAC writes late, lie below
+the floor and hold no field of `WifiRxControlPrefix`; the two words between hold the header's tail
+of a received unit, and the transmit entry of a frame to be sent.
 
 ## The ring's start and stop
 
@@ -139,11 +141,12 @@ completion (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`) and `abort_tx_queue`
 the queues lies in the open MAC, which lends them (`OpenMac::transmit`); a MAC
 at its reset lends them for the retirement of what the reset ended
 (`ResetMac::retiring`), and an opening that sends nothing gives the right up
-(`OpenMac::without_transmit`). A buffer's room is a value that knows its buffer
-(`TxRoom`), so a frame is described by the descriptor of the room it lies in.
-Memory the MAC only reads (a transmit buffer)
-has no custody: the device that lays a frame and starts its queue is the
-port's.
+(`OpenMac::without_transmit`). A frame's room (`TxRoom`) is a buffer of the arena
+held whole, and any room serves any place: a lay writes where its entry lies into
+the place's descriptor. The longest MPDU of a buffer is one number whichever way
+the frame goes (`longest_mpdu`). The MAC only reads a transmit buffer, so nothing
+is lent for a send: the room stays its owner's, and the port's device, which lays a
+frame and starts its queue, keeps it from being written meanwhile.
 
 ## Source and test boundary
 

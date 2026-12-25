@@ -3,50 +3,68 @@
 extern crate std;
 
 use core::mem::MaybeUninit;
-use oer_ip_espressif_wifi_mac_block::{TX_TAIL_BYTES, TxMic};
 use std::boxed::Box;
 use std::vec::Vec;
 
-use oer_portable_memory_placement::Occupied;
+use oer_ip_espressif_wifi_mac_block::{TX_TAIL_BYTES, TxMic};
+use oer_portable_machine_mmio::LayoutWord;
+use oer_portable_memory_dma::{arena::ArenaPlace, placed::Placed};
 use oer_portable_memory_placement::zeroed::ZeroedStatic;
+use oer_portable_memory_placement::{Occupied, OfOneTest};
 use oer_portable_values_bounded::{Index, Length};
 
-use super::{
-    TxBuffer, TxContainer, TxExtraDelimiters, TxInstallation, TxPlace, TxPublication, TxRoom,
-};
+use super::*;
 use crate::layouts::WifiTxMetadataEntry;
-use oer_portable_memory_dma::placed::Placed;
+use crate::radio::ieee80211::dma::longest_mpdu;
 
 const COUNT: usize = 4;
-const BYTES: usize = 64;
+const SIZE: usize = 140;
+const PLACE: usize = COUNT * SIZE;
+const BYTES: usize = longest_mpdu(SIZE);
 const MPDU: usize = 24;
 
-type Installation = TxInstallation<COUNT, BYTES>;
+type Installation<B> = TxInstallation<B, PLACE, COUNT, BYTES>;
+type Room<B> = TxRoom<B, PLACE, BYTES>;
 
-/// The rooms the claim gave, each at its buffer's index.
-type Rooms = Vec<TxRoom<COUNT, BYTES>>;
+macro_rules! test_static {
+    (static $name:ident: $ty:ty = zeroed in $section:literal, for $right:ty;) => {
+        static $name: oer_portable_memory_dma::placed::DmaStatic<$right, $ty> =
+            // SAFETY: the test publishes no address of it to any hardware.
+            unsafe { oer_portable_memory_dma::placed::DmaStatic::placed() };
+    };
+}
 
-fn installation() -> (Occupied<'static, Installation>, Rooms) {
-    let place: &'static ZeroedStatic<TxPlace<COUNT, BYTES>> =
-        Box::leak(Box::new(ZeroedStatic::new()));
-    let place = Placed::host(place.try_take().expect("the first take"));
-    let into: &'static mut MaybeUninit<Installation> = Box::leak(Box::new(MaybeUninit::uninit()));
-    let mut rooms = Rooms::new();
-    let installation = Installation::claim(into, place, |room| {
-        assert_eq!(
-            room.buffer().get(),
-            rooms.len(),
-            "each once, in their order"
-        );
-        rooms.push(room);
-    });
-    assert_eq!(rooms.len(), COUNT);
-    (installation, rooms)
+/// An installation and its rooms over an arena of the test's own: a brand's place is claimed once.
+macro_rules! installation {
+    () => {{
+        #[expect(unsafe_code, reason = "the tests' placement")]
+        mod own {
+            oer_portable_memory_placement::own_series! { pub(super) Series; }
+            oer_portable_memory_dma::arena! {
+                pub(super) Tx: window crate::layouts::DmaWindow, count 4, size 140, floor 56,
+                    placed by test_static in ".dma.bss.transmit_test",
+                        for oer_portable_memory_placement::Own<Series>;
+            }
+        }
+        installation::<own::Tx>()
+    }};
+}
+
+fn installation<B>() -> (Occupied<'static, Installation<B>>, Vec<Room<B>>)
+where
+    B: Brand<Window = DmaWindow, Place = ArenaPlace<B, PLACE>, Right: OfOneTest>,
+{
+    let (arena, fresh) = Arena::<B, PLACE>::claim(B::Right::right());
+    let rooms = fresh.map(|handle| Room::of(arena.whole(handle))).collect();
+    let table: &'static ZeroedStatic<TxTable<COUNT>> = Box::leak(Box::new(ZeroedStatic::new()));
+    let table = Placed::host(table.try_take().expect("the first take"));
+    let into = Box::leak(Box::new(MaybeUninit::uninit()));
+    (Installation::claim(into, arena, table), rooms)
 }
 
 /// An MPDU of [`MPDU`] bytes, each `byte`, written in `room`, whose every byte
 /// was `0xee` before: its length.
-fn frame(room: &mut TxRoom<COUNT, BYTES>, byte: u8) -> Length<BYTES> {
+fn frame<B: Brand<Window = DmaWindow>>(room: &mut Room<B>, byte: u8) -> Length<BYTES> {
     let bytes = room.as_mut();
     assert_eq!(bytes.len(), BYTES, "the MPDU's room, without its tail");
     bytes.fill(0xee);
@@ -55,134 +73,120 @@ fn frame(room: &mut TxRoom<COUNT, BYTES>, byte: u8) -> Length<BYTES> {
 }
 
 /// Each descriptor's three words.
-fn words(installation: &Installation) -> Vec<(u32, u32, u32)> {
-    installation
-        .descriptors
-        .iter()
-        .map(|descriptor| {
-            (
-                descriptor.control().read().word(),
-                descriptor.buffer().read().address(),
-                descriptor.next().read().address(),
-            )
-        })
-        .collect()
+fn words<B: Brand<Window = DmaWindow>>(installation: &Installation<B>) -> Vec<(u32, u32, u32)> {
+    let words = |descriptor: &WifiTxDmaDescriptor| {
+        (
+            descriptor.control().read().word(),
+            descriptor.buffer().read().address(),
+            descriptor.next().read().address(),
+        )
+    };
+    installation.descriptors.iter().map(words).collect()
 }
 
-use oer_portable_machine_mmio::LayoutWord;
-
+/// Every room serves every place: a lay writes the place's buffer word with where the room's entry
+/// lies, the entry, the control word, and nothing past the MIC's and the FCS's room.
 #[test]
-fn the_claim_writes_each_buffer_word_once_and_a_lay_writes_its_entry_and_control_word() {
-    let (mut installation, mut rooms) = installation();
-    let stride = u32::try_from(size_of::<TxBuffer<BYTES>>()).unwrap();
-    assert_eq!(stride as usize, 8 + BYTES + TX_TAIL_BYTES);
-    let claimed = words(&installation);
-    let first = claimed[0].1;
-    for (at, (control, buffer, next)) in claimed.iter().enumerate() {
-        assert_eq!((*control, *next), (0, 0));
-        assert_eq!(*buffer, first + stride * u32::try_from(at).unwrap());
-    }
-    // The hardware's way from the first buffer to the first descriptor is the
-    // memory's own.
-    let descriptors = installation.head(Index::FIRST).address().get();
-    let way = |to: usize, from: usize| to.wrapping_sub(from) as u32;
-    assert_eq!(
-        descriptors.wrapping_sub(first),
-        way(
-            core::ptr::from_ref(installation.descriptors).addr(),
-            core::ptr::from_ref(&*installation.entries[0]).addr()
-        )
-    );
+fn a_lay_writes_its_rooms_address_its_entry_and_its_control_word() {
+    let (mut installation, mut rooms) = installation!();
+    assert_eq!(words(&installation), [(0, 0, 0); COUNT], "the claim");
+    // The rooms' order turned round: none lies at its own index.
+    rooms.reverse();
+    let reads: Vec<u32> = rooms
+        .iter()
+        .map(|room| installation.arena.read_at(&room.0).get())
+        .collect();
     for (at, byte) in Index::<COUNT>::every().zip(1_u8..) {
-        let mic = if byte % 2 == 0 {
-            TxMic::Ccmp128
-        } else {
-            TxMic::None
+        let mic = match byte % 2 {
+            0 => TxMic::Ccmp128,
+            _ => TxMic::None,
         };
         let room = &mut rooms[at.get()];
         let length = frame(room, byte);
-        installation.lay(room, mic, length);
+        installation.lay(at, room, mic, length);
     }
-    for (at, (control, buffer, next)) in words(&installation).iter().enumerate() {
-        let mic = if at % 2 == 1 { 8 } else { 0 };
-        let word = Index::<COUNT>::residue(at)
-            .entry(installation.descriptors)
-            .control()
-            .read();
+    let buffer = u32::try_from(SIZE).unwrap();
+    for (at, (control, reads_at, next)) in words(&installation).iter().enumerate() {
+        let behind = if at % 2 == 1 { 12 } else { 4 };
+        let word = Index::<COUNT>::residue(at).entry(installation.descriptors);
+        let word = word.control().read();
         assert_eq!(*control, word.word());
         assert_eq!(
             usize::from(word.size()),
-            8 + BYTES + TX_TAIL_BYTES,
+            TX_ENTRY_BYTES + BYTES + TX_TAIL_BYTES,
             "the whole buffer"
         );
         assert_eq!(
             usize::from(word.length()),
-            8 + MPDU + mic + 4,
+            TX_ENTRY_BYTES + MPDU + behind,
             "the transfer"
         );
         assert!(word.tx_owned() && word.tx_last());
-        assert_eq!(*buffer, claimed[at].1, "the buffer word is the claim's");
+        assert_eq!(*reads_at, reads[at]);
+        assert_eq!(*reads_at, reads[0] - buffer * u32::try_from(at).unwrap());
         assert_eq!(*next, 0, "no link before a send");
-    }
-    for (at, (room, byte)) in rooms.iter().zip(1_u8..).enumerate() {
-        let buffer = room.bytes();
-        let mic = if at % 2 == 1 { 8 } else { 0 };
-        let entry = WifiTxMetadataEntry::new(installation.entries[at]);
-        assert_eq!(usize::from(entry.control().mpdu_len()), MPDU + mic + 4);
+        let room = &rooms[at];
+        let entry = room.entry().try_into().expect("an entry's octets");
+        let entry = WifiTxMetadataEntry::new(&entry);
+        assert_eq!(usize::from(entry.control().mpdu_len()), MPDU + behind);
         assert!(!entry.control().single());
         assert_eq!(entry.delimiters().deli_num(), 0);
-        assert_eq!(&buffer.mpdu[..MPDU], &[byte; MPDU]);
+        let octets = room.octets();
+        assert_eq!(octets[..MPDU], [u8::try_from(at).unwrap() + 1; MPDU]);
+        assert!(octets[MPDU..MPDU + behind].iter().all(|octet| *octet == 0));
         assert!(
-            buffer.mpdu[MPDU..MPDU + mic + 4].iter().all(|&b| b == 0),
-            "the MIC and FCS room"
-        );
-        assert!(
-            buffer.mpdu[MPDU + mic + 4..].iter().all(|&b| b == 0xee),
-            "nothing past the room is written"
+            octets[MPDU + behind..BYTES]
+                .iter()
+                .all(|octet| *octet == 0xee),
+            "nothing past the MIC and the FCS is written"
         );
     }
 }
 
 #[test]
 fn the_room_of_a_frame_at_its_longest_reaches_into_the_tail() {
-    let (mut installation, mut rooms) = installation();
+    let (mut installation, mut rooms) = installation!();
     rooms[0].as_mut().fill(7);
     let length = Length::constant::<BYTES>();
-    installation.lay(&mut rooms[0], TxMic::Ccmp128, length);
-    let buffer = rooms[0].bytes();
-    assert_eq!(buffer.mpdu, [7; BYTES]);
-    assert_eq!(buffer.tail, [0; TX_TAIL_BYTES]);
+    installation.lay(Index::FIRST, &mut rooms[0], TxMic::Ccmp128, length);
+    let (mpdu, tail) = rooms[0].octets().split_at(BYTES);
+    assert_eq!(mpdu, [7; BYTES]);
+    assert_eq!(tail, [0; TX_TAIL_BYTES]);
     let word = installation.descriptors[0].control().read();
-    assert_eq!(usize::from(word.length()), 8 + BYTES + TX_TAIL_BYTES);
+    assert_eq!(
+        usize::from(word.length()),
+        TX_ENTRY_BYTES + BYTES + TX_TAIL_BYTES
+    );
 }
 
 #[test]
 fn a_publication_writes_its_entry_fields_and_keeps_the_length() {
-    let (mut installation, mut rooms) = installation();
-    let length = frame(&mut rooms[0], 1);
-    installation.lay(&mut rooms[0], TxMic::None, length);
-    installation.publish(
-        Index::FIRST,
-        TxPublication {
-            container: TxContainer::HeSingleMpdu,
-            delimiters: TxExtraDelimiters::new(3),
-        },
-    );
-    let entry = WifiTxMetadataEntry::new(installation.entries[0]);
-    assert!(entry.control().single());
-    assert_eq!(entry.delimiters().deli_num(), 3);
-    assert_eq!(entry.delimiters().cbw40_deli_num(), 3);
-    assert_eq!(usize::from(entry.control().mpdu_len()), MPDU + 4);
-    installation.publish(Index::FIRST, TxPublication::default());
-    let entry = WifiTxMetadataEntry::new(installation.entries[0]);
-    assert!(!entry.control().single());
-    assert_eq!(entry.delimiters().deli_num(), 0);
-    assert_eq!(entry.delimiters().cbw40_deli_num(), 0);
+    let (mut installation, mut rooms) = installation!();
+    let room = &mut rooms[0];
+    let length = frame(room, 1);
+    installation.lay(Index::FIRST, room, TxMic::None, length);
+    room.publish(TxPublication {
+        container: TxContainer::HeSingleMpdu,
+        delimiters: TxExtraDelimiters::new(3),
+    });
+    let read = |room: &Room<_>| {
+        let entry = room.entry().try_into().expect("an entry's octets");
+        let entry = WifiTxMetadataEntry::new(&entry);
+        (
+            entry.control().single(),
+            entry.delimiters().deli_num(),
+            entry.delimiters().cbw40_deli_num(),
+            usize::from(entry.control().mpdu_len()),
+        )
+    };
+    assert_eq!(read(room), (true, 3, 3, MPDU + 4));
+    room.publish(TxPublication::default());
+    assert_eq!(read(room), (false, 0, 0, MPDU + 4));
 }
 
 #[test]
 fn a_link_writes_the_next_descriptor_s_address_and_the_last_link_zero() {
-    let (mut installation, _) = installation();
+    let (mut installation, _) = installation!();
     let second = Index::<COUNT>::residue(1);
     installation.link(Index::FIRST, Some(second));
     installation.link(second, None);
@@ -198,48 +202,32 @@ fn a_link_writes_the_next_descriptor_s_address_and_the_last_link_zero() {
 }
 
 #[test]
-fn a_rewrite_lends_the_mpdu_and_leaves_the_entry_and_the_control_word() {
-    let (mut installation, mut rooms) = installation();
-    let length = frame(&mut rooms[0], 2);
-    let psdu = installation.lay(&mut rooms[0], TxMic::None, length);
+fn a_rewrite_lends_the_mpdu_as_it_was_laid_and_leaves_the_entry_and_the_descriptor() {
+    let (mut installation, mut rooms) = installation!();
+    let room = &mut rooms[0];
+    let length = frame(room, 2);
+    let psdu = installation.lay(Index::FIRST, room, TxMic::Ccmp128, length);
     let before = words(&installation);
-    let entry = *installation.entries[0];
-    let mpdu = rooms[0].laid(psdu);
-    assert_eq!(mpdu.len(), MPDU, "what was laid, not the room");
+    let entry = room.entry().to_vec();
+    let mpdu = room.laid(psdu);
+    assert_eq!(
+        mpdu.len(),
+        MPDU,
+        "what was laid, not the room nor the MIC's"
+    );
     mpdu[1] |= 0x08;
-    assert_eq!(rooms[0].bytes().mpdu[1], 2 | 0x08);
-    assert_eq!(*installation.entries[0], entry);
+    assert_eq!(room.octets()[1], 2 | 0x08);
+    assert_eq!(room.entry(), entry);
     assert_eq!(words(&installation), before);
-}
-
-#[test]
-fn a_buffer_s_bytes_are_its_entry_its_mpdu_and_its_tail_as_they_lie() {
-    let (mut installation, mut rooms) = installation();
-    let second = Index::<COUNT>::residue(1);
-    let length = frame(&mut rooms[1], 3);
-    let psdu = installation.lay(&mut rooms[1], TxMic::Ccmp128, length);
-    let mpdu = rooms[1].laid(psdu);
-    assert_eq!(mpdu.len(), MPDU, "without the MIC's room");
-    mpdu[0] = 9;
-    let entry = installation.entry(second);
-    let bytes = rooms[1].bytes();
-    assert_eq!(entry, &*installation.entries[1]);
-    assert_eq!(bytes.mpdu[0], 9);
-    assert_eq!(bytes.mpdu[1..MPDU], [3; MPDU - 1]);
-    // The MIC's room after the MPDU is zeroed by the lay; the rest of the
-    // room is the writer's.
-    assert_eq!(bytes.mpdu[MPDU..MPDU + 8], [0; 8]);
-    assert_eq!(bytes.mpdu[MPDU + 12..], [0xee; BYTES - MPDU - 12]);
-    assert_eq!(bytes.tail, [0; TX_TAIL_BYTES]);
-    // Another buffer's bytes are its own: untouched.
-    let first = rooms[0].bytes();
-    assert_eq!(first.mpdu, [0; BYTES]);
-    assert_eq!(installation.entry(Index::FIRST), &[0; 8]);
 }
 
 /// The hardware may still read a chain as the installation's handle is let go:
 /// that drops the installation, and so must give no memory away.
 #[test]
 fn an_installation_let_go_gives_no_memory_away() {
-    assert!(!core::mem::needs_drop::<Installation>());
+    fn drops<B: Brand>(_: &Installation<B>) -> bool {
+        core::mem::needs_drop::<Installation<B>>()
+    }
+    let (installation, _) = installation!();
+    assert!(!drops(&installation));
 }

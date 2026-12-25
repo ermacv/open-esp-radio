@@ -26,16 +26,15 @@ use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_wire::{
     frame::ManagementSubtype, qos::WmmUserPriority, sequence::SequenceNumber,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxRoom;
 
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room as Lendable;
 
-use crate::memory::{BUFFERS, Caps, Lent as Home, ProbePort, RX_BYTES, TX_BYTES, Words};
+use crate::memory::{BUFFERS, Caps, Lent as Home, PLACE, ProbePort, TxBuffer, Words};
 use crate::radio::Identity;
 use crate::role::{self, LENT, MSDU, PEERS};
 
 /// A buffer as the port lends it.
-type Buffer = Lendable<TxRoom<BUFFERS, TX_BYTES>, BUFFERS>;
+type Buffer = Lendable<TxBuffer, BUFFERS>;
 /// The one priority of the frames.
 pub(crate) const PRIORITY: WmmUserPriority = WmmUserPriority::UP0;
 /// The address of a group's frames.
@@ -258,7 +257,7 @@ impl NetworkWake for Net {
     }
 }
 
-impl Receives<Loan<Home, RX_BYTES>, PEERS> for Net {
+impl Receives<Loan<Home, PLACE>, PEERS> for Net {
     fn round_begins(&mut self) {}
 
     /// A frame is read as it comes, so neither room ever fills.
@@ -270,7 +269,7 @@ impl Receives<Loan<Home, RX_BYTES>, PEERS> for Net {
         &mut self,
         peer: Peer<PEERS>,
         _: LendPermit,
-        unit: Loan<Home, RX_BYTES>,
+        unit: Loan<Home, PLACE>,
         EthernetSpan { offset, length }: EthernetSpan,
     ) {
         self.received.lent = self.received.lent.saturating_add(1);

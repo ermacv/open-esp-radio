@@ -4,7 +4,7 @@
 //! frame is the ring's first unit, a single in d0 or a chain from d0, and
 //! the first service, the receive keeper's, gives it whole. The case is the
 //! regression case of a defect in which a first frame of 193 to
-//! 252 octets left a unit below the floor.
+//! 252 octets left a unit whose last buffer ended inside a header's length.
 //!
 //! The keeper serves the frame when it arrives, so its descriptors are
 //! armed again before the case can read them: the case reads what the
@@ -25,7 +25,7 @@ use oer_hil_services_radio_pair::{
 use crate::{BRING_UP, RECEIVER, SENDER, STEP, keep, within};
 
 /// The lengths: the edges of R's buffer, of the word rounding and of d0's.
-/// d0 alone, a chain whose terminal is below the floor, at the floor, and of
+/// d0 alone, a chain whose terminal ends inside a header's length, at its end, and of
 /// three descriptors.
 pub(crate) const LENGTHS: [u16; 4] = [100, 252, 253, 700];
 /// Complete boots a length, and the boots a length may take in all.
@@ -33,11 +33,11 @@ const BOOTS: usize = 3;
 const ATTEMPTS: usize = BOOTS + 5;
 /// The window after the frame.
 const WINDOW_MS: u32 = 1_000;
-/// A unit's first buffer: 256 octets, the 64-octet header below its floor,
+/// A unit's first buffer: 256 octets, the 64-octet header before the frame,
 /// so 192 octets of frame; every later buffer of a chain 256.
 const FIRST: u16 = 192;
 const BUFFER: u16 = 256;
-const FLOOR: u16 = 64;
+const HEADER: u16 = 64;
 
 /// `value` over `unit`, rounded up; `unit` is never zero here.
 const fn units(value: u16, unit: u16) -> u16 {
@@ -75,7 +75,7 @@ pub(crate) struct Expected {
 
 pub(crate) fn expected(length: u16) -> Expected {
     let terminal = if length <= FIRST {
-        (0, FLOOR.saturating_add(word_rounded(length)))
+        (0, HEADER.saturating_add(word_rounded(length)))
     } else {
         let past = length.saturating_sub(FIRST);
         let more = units(past, BUFFER);
@@ -486,7 +486,7 @@ mod tests {
         };
         assert!(
             fixed(&ring, &standing, &sent(0, 1), 252).is_err(),
-            "a unit left below the floor"
+            "a unit whose last buffer ends inside a header's length"
         );
         let foreign = service::Counts {
             patterns: 0,
