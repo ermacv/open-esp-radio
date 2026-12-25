@@ -53,7 +53,7 @@ use oer_soc_espressif_esp32s31_hal::{
     system::{
         cores::{Cores, StopError, StopTheWorld},
         platform::{BOOT_HART, HARTS, Hart, InterruptController, LineEnable, Port},
-        root::{Cpu0Line, Hardware, Hart1Parts, Root as ChipRoot, SystemTimerParts},
+        root::{Cpu0Line, Hardware, Hart1Parts, ProgramMemory, Root as ChipRoot, SystemTimerParts},
     },
 };
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
@@ -284,7 +284,7 @@ impl<O> Chip<O> {
         stood(|hart| self.root.lockup(hart))
     }
 
-    /// Take the ground over from the bootstrap: the watchdog armed, its clock compared,
+    /// Take the ground over from the bootstrap: the watchdog armed,
     /// hart 0's interrupt context over `table` with every source silent. How the last
     /// boot ended is printed on the way.
     ///
@@ -292,8 +292,7 @@ impl<O> Chip<O> {
     /// drops in sight.
     ///
     /// # Errors
-    /// The bootstrap left a clock no settle can be counted on, or the image has no
-    /// interrupt stack.
+    /// The bootstrap left no rate of the slow clock, or the image has no interrupt stack.
     pub fn adopt<T: Table>(self, table: T) -> Result<(Hardware, T::Tokens, Hart0<T>), StartFault> {
         let (hardware, (tokens, _own), hart, _hart1) = self.ground(table)?;
         Ok((hardware, tokens, hart))
@@ -319,7 +318,7 @@ impl<O> Chip<O> {
         // Before the adoption prints the records and lets them go.
         let hang = reset_causes::hang_reset(self.causes, Before::of(&last::end(), self.starts));
         let stood = self.stood();
-        let ((mut hardware, right, mut hart1), adopted) = adoption::run::<Esp32s31, _, _>(
+        let ((mut hardware, right, mut hart1, memory), adopted) = adoption::run::<Esp32s31, _, _>(
             self.entered,
             self.root.into_runtime(),
             |parts| crate::arm_watchdogs(parts, hang),
@@ -346,7 +345,15 @@ impl<O> Chip<O> {
         hart1.monitor_clock.open();
         hart1.permit.monitor().record(BOOT_HART);
         exception::report_stack_guard();
-        Ok((hardware, table.tokens(right), Hart0 { adopted }, hart1))
+        Ok((
+            hardware,
+            table.tokens(right),
+            Hart0 {
+                adopted,
+                _memory: memory,
+            },
+            hart1,
+        ))
     }
 }
 
@@ -373,6 +380,8 @@ type BringUpClock = BootClock<SystimerCounter>;
 /// Hart 0 before its interrupts are enabled: its entries are bound, nothing runs.
 pub struct Hart0<T: Table> {
     adopted: Adopted<InterruptController, T>,
+    /// The memory the program runs from: kept with the hart that runs, and lent to nobody.
+    _memory: ProgramMemory,
 }
 
 impl<T: Table> Hart0<T> {

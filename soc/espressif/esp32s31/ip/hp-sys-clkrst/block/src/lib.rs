@@ -30,6 +30,8 @@
 //!
 //! And [`VoltageMonitorClock`], the voltage monitor's clocks.
 //!
+//! Who runs from the tree has its [`Share`], and the tree is the [`Trunk`] once they are out.
+//!
 //! The root clock has no off: the device is handed over running, and its
 //! owner compares and writes, never resets it.
 
@@ -54,6 +56,7 @@ mod calibration;
 mod crypto;
 mod flash;
 mod psram;
+mod shares;
 #[cfg(test)]
 mod tests;
 mod timer_group;
@@ -71,6 +74,7 @@ pub use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 /// A reset's two states, as [`PsramControllerClock::reset_controller`] takes them.
 pub use oer_soc_espressif_esp32s31_pac::dictionaries::Reset;
 pub use psram::PsramControllerClock;
+pub use shares::{Share, Shares, Trunk, holder, node};
 pub use timer_group::{TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running};
 pub use voltage_monitor::VoltageMonitorClock;
 
@@ -154,16 +158,6 @@ pub const RESET_DIVIDERS: BusDividers = BusDividers {
     apb: 1,
 };
 
-/// The CPU's divider as it reads: its integer code and whether a
-/// fractional part is set.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CpuDivider {
-    /// The integer divisor minus one.
-    pub integer: u8,
-    /// Whether the fractional divider's numerator is nonzero.
-    pub fractional: bool,
-}
-
 /// The boot clock words of `HP_SYS_CLKRST`.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct BootClocks<P: Placement = Placed> {
@@ -182,28 +176,29 @@ impl<P: Placement> BootClocks<P> {
     }
 
     /// The dividers as they read now: the CPU's, the memory's, the
-    /// system's and the APB's, in that order.
-    pub fn dividers(&self) -> BusDividers {
+    /// system's and the APB's, in that order; none where one has a fractional
+    /// part, which no [`BusDividers`] says.
+    pub fn dividers(&self) -> Option<BusDividers> {
         let clocks = &self.part;
-        BusDividers {
-            cpu: clocks.read_cpu_freq_ctrl0().reg_cpu_clk_div_num(),
+        let (cpu, sys, apb) = (
+            clocks.read_cpu_freq_ctrl0(),
+            clocks.read_sys_freq_ctrl0(),
+            clocks.read_apb_freq_ctrl0(),
+        );
+        let whole = cpu.reg_cpu_clk_div_numerator().get() == 0
+            && sys.reg_sys_clk_div_numerator().get() == 0
+            && apb.reg_apb_clk_div_numerator().get() == 0;
+        let dividers = BusDividers {
+            cpu: cpu.reg_cpu_clk_div_num(),
             mem: if clocks.read_mem_freq_ctrl0().reg_mem_clk_div_num() {
                 MemDivider::Half
             } else {
                 MemDivider::Same
             },
-            sys: clocks.read_sys_freq_ctrl0().reg_sys_clk_div_num(),
-            apb: clocks.read_apb_freq_ctrl0().reg_apb_clk_div_num(),
-        }
-    }
-
-    /// The CPU's divider (`CPU_FREQ_CTRL0`), one read.
-    pub fn cpu_divider(&self) -> CpuDivider {
-        let word = self.part.read_cpu_freq_ctrl0();
-        CpuDivider {
-            integer: word.reg_cpu_clk_div_num(),
-            fractional: word.reg_cpu_clk_div_numerator().get() != 0,
-        }
+            sys: sys.reg_sys_clk_div_num(),
+            apb: apb.reg_apb_clk_div_num(),
+        };
+        whole.then_some(dividers)
     }
 
     /// Write every divider with its fractional parts zero, then the root:

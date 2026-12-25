@@ -1,5 +1,5 @@
-//! The settle counter: the CPU's cycle counter (`mcycle`) at the rate the
-//! runtime's adoption gave.
+//! The settle counter: the CPU's cycle counter (`mcycle`) at the harts' rate,
+//! which the image's bootstrap brought them to.
 #![forbid(unsafe_code)]
 
 use oer_portable_machine_riscv::HartCycles;
@@ -24,7 +24,7 @@ const _: () = {
     }
 };
 
-/// The CPU's cycle counter at the adopted rate: a copy for each driver
+/// The CPU's cycle counter at the harts' rate: a copy for each driver
 /// that settles. It holds the rate the image runs at, and a copy does not
 /// learn of a change: were the rate lowered, a settle would wait longer
 /// than its limit, never shorter.
@@ -36,7 +36,7 @@ pub struct CycleCounter {
 }
 
 impl CycleCounter {
-    /// The counter at the adopted `rate`.
+    /// The counter at `rate`.
     pub const fn new(rate: CounterRate<HartCycles>) -> Self {
         Self {
             micro: rate.micro_up(),
@@ -56,7 +56,7 @@ impl SettleCounter for CycleCounter {
         {
             oer_portable_machine_riscv::cycle32()
         }
-        // No counter is made on the host: its adoption samples no rate. The
+        // No counter is made on the host, which has no hart. The
         // arm only lets host builds type-check the drivers over it.
         #[cfg(not(target_arch = "riscv32"))]
         {

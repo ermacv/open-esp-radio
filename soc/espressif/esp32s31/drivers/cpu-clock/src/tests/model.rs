@@ -184,7 +184,12 @@ impl ClockTree {
         let clocks = BootClocks::new(
             HpSysClkrstBootClock::host(&mut words).expect("the copy holds the block"),
         );
-        (clocks.root(), clocks.dividers())
+        (
+            clocks.root(),
+            clocks
+                .dividers()
+                .expect("a stage leaves no fractional part"),
+        )
     }
 
     fn pair(&self) -> CpllDividers {

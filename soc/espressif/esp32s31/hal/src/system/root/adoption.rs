@@ -7,6 +7,7 @@ use super::{
 };
 use crate::peripherals::software_interrupt::{FromCpu1, FromCpu1Irq};
 use crate::peripherals::usb_serial_jtag::{self, ConsoleSetup};
+use crate::system::boot::Clocks;
 use crate::system::cores::{self, Cores};
 use oer_portable_memory_placement::Right;
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
@@ -60,6 +61,8 @@ pub struct Watchdogs {
 
 /// Remaining unstarted resources. Interrupt publication stays after arming.
 pub struct RuntimeResources {
+    pub(super) clocks: Clocks,
+    pub(super) psram: super::ProgramMemory,
     pub(super) rights: super::ProgramRights,
     pub(super) table: Right<TableRight>,
     pub(super) aes: crate::peripherals::aes::AesParts,
@@ -106,6 +109,8 @@ pub struct PlatformParts {
     pub table: Right<TableRight>,
     /// What hart 1 is brought up with, for an image that runs it.
     pub hart1: Hart1Parts,
+    /// The memory the program runs from, for the platform to keep.
+    pub psram: super::ProgramMemory,
 }
 
 /// The system timer, and the one right to the cell in which every clock finds its counter.
@@ -135,6 +140,8 @@ pub struct Hart1Parts {
 
 /// Hardware consumed by tasks or a verifier session after driver adoption.
 pub struct Hardware {
+    /// The clock tree, whose shares say who runs from it.
+    pub clocks: Clocks,
     /// The program's rights to its places.
     pub rights: super::ProgramRights,
     /// The owner of the cores: a secondary hart's state, park and start. It stays
@@ -172,7 +179,7 @@ pub struct Hardware {
     pub reset_cause: ResetCauseRegisters,
     pub wifi_interrupts: WifiInterruptBanks,
     pub radio: RadioHardware,
-    /// The settle counter at the adopted CPU rate: a copy for each driver
+    /// The settle counter at the harts' rate ([`Clocks::HARTS`]): a copy for each driver
     /// that settles.
     pub cycles: crate::system::cycles::CycleCounter,
     /// The flash's controllers' partitions, at rest, with the word of their clock.
@@ -183,7 +190,6 @@ pub struct Hardware {
 }
 
 impl Port for RuntimePort {
-    type CpuClock = crate::system::boot::RuntimeCpuClock;
     type Console = ConsoleSetup;
     type CoreControl = CoreParts;
     type Cores = Cores;
@@ -208,13 +214,10 @@ impl Port for RuntimePort {
     fn publish_debug_status(debug: DebugParts) {
         crate::system::platform::port::publish_debug_status(debug.0, debug.1);
     }
-    fn finish(
-        resources: RuntimeResources,
-        cores: Cores,
-        watchdogs: Watchdogs,
-        cpu: oer_portable_values_counter::Hertz,
-    ) -> PlatformParts {
+    fn finish(resources: RuntimeResources, cores: Cores, watchdogs: Watchdogs) -> PlatformParts {
         let RuntimeResources {
+            clocks,
+            psram,
             rights,
             table,
             aes,
@@ -242,9 +245,11 @@ impl Port for RuntimePort {
         } = resources;
         PlatformParts {
             table,
+            psram,
             hart1,
             interrupts: InterruptBlocks::new(interrupt_matrix),
             hardware: Hardware {
+                clocks,
                 rights,
                 cores,
                 aes,
@@ -267,7 +272,7 @@ impl Port for RuntimePort {
                 wifi_interrupts,
                 radio,
                 cycles: crate::system::cycles::CycleCounter::new(
-                    oer_portable_time_values::CounterRate::new(cpu),
+                    oer_portable_time_values::CounterRate::new(Clocks::HARTS),
                 ),
                 flash,
                 cache,

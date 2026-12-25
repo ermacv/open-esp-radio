@@ -7,7 +7,6 @@ use std::{cell::RefCell, marker::PhantomData, vec::Vec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
-    Cpu,
     Console,
     Cores,
     Debug,
@@ -21,18 +20,12 @@ pub enum Op {
 pub struct Log {
     pub clock: VirtualClock,
     pub events: RefCell<Vec<(Instant, Op)>>,
-    /// What the CPU clock's sample answers.
-    pub cpu: adoption::CpuRate,
 }
 impl Log {
     pub fn new() -> Self {
         Self {
             clock: VirtualClock::new(),
             events: RefCell::new(Vec::new()),
-            cpu: adoption::CpuRate::Integer(
-                oer_portable_values_counter::Hertz::new(160_000_000)
-                    .expect("a test rate is nonzero"),
-            ),
         }
     }
     pub fn push(&self, op: Op) {
@@ -45,7 +38,6 @@ impl Log {
     pub fn owners(&self) -> Owners<Fake<'_>> {
         let part = |id| Part { log: self, id };
         Owners {
-            cpu_clock: part(10),
             console: part(11),
             core_control: part(13),
             debug: part(14),
@@ -61,8 +53,6 @@ pub struct Part<'a> {
 }
 pub struct Fake<'a>(PhantomData<&'a ()>);
 pub struct Hardware<'a> {
-    pub cpu: oer_portable_values_counter::Hertz,
-    /// The CPU clock's owner, at rest after its sample.
     pub resources: Part<'a>,
     /// What the core control's installation made.
     pub cores: Part<'a>,
@@ -75,7 +65,6 @@ pub fn arm(part: Part<'_>) -> Result<Part<'_>, adoption::NoSlowClock> {
     Ok(part)
 }
 impl<'a> Port for Fake<'a> {
-    type CpuClock = Part<'a>;
     type Console = Part<'a>;
     type CoreControl = Part<'a>;
     type Cores = Part<'a>;
@@ -94,24 +83,12 @@ impl<'a> Port for Fake<'a> {
     fn publish_debug_status(part: Part<'a>) {
         part.log.push(Op::Debug);
     }
-    fn finish(
-        resources: Part<'a>,
-        cores: Part<'a>,
-        watchdogs: Part<'a>,
-        cpu: oer_portable_values_counter::Hertz,
-    ) -> Hardware<'a> {
+    fn finish(resources: Part<'a>, cores: Part<'a>, watchdogs: Part<'a>) -> Hardware<'a> {
         resources.log.push(Op::Finish);
         Hardware {
             resources,
-            cpu,
             cores,
             watchdogs,
         }
-    }
-}
-impl adoption::CpuClock for Part<'_> {
-    fn sample(&self) -> adoption::CpuRate {
-        self.log.push(Op::Cpu);
-        self.log.cpu
     }
 }

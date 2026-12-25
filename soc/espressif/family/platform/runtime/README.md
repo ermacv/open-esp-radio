@@ -65,11 +65,10 @@ returns the projected hardware and interrupt context together.
 HIL reports reset/retained evidence in that callback and emits its startup banner
 and layout checks after successful adoption.
 Adoption writes no CPU clock, PSRAM, cache or MMU register and repeats no cold boot.
-It reads the CPU's rate from the clock registers as a value; a clock of no known
-rate or a fractional divider is its failure (`UnsupportedCpuClock`), which stops the
-boot. The HAL's `CycleCounter`, made of that rate, counts every settle of the image: it
-samples `mcycle` and rounds a limit up to whole cycles, so a lower rate than the
-adopted one makes a settle longer and never shorter.
+It reads none of them back either: the bootstrap of the same image brought the CPU to its
+profile, or ended the start. The HAL's `CycleCounter`, made of that profile's rate, counts
+every settle of the image: it samples `mcycle` and rounds a limit up to whole cycles, so a
+lower rate makes a settle longer and never shorter.
 
 Adoption makes the boot hart's controller from its grant
 (`adoption::Binding::controller`, on the boot hart), installs the SRAM

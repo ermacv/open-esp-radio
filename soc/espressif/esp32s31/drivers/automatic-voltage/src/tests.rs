@@ -7,13 +7,13 @@ use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region, Unmar
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::VoltageMonitorClock;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, VoltageMonitorClock};
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CoreSupply, Plls};
 use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
 use oer_soc_espressif_esp32s31_knowledge::supply::CodeDistance;
 use oer_soc_espressif_esp32s31_pac::{
     hp_alive_sys::HpAliveSysPllClock,
-    hp_sys_clkrst::HpSysClkrstPvt,
+    hp_sys_clkrst::{HpSysClkrstBootClock, HpSysClkrstPvt},
     pmu::{PmuActiveCkPower, PmuBootClock, PmuCoreSupply},
     pvt::PvtLoop,
 };
@@ -117,7 +117,10 @@ fn run_to(budget: u64, end: impl FnOnce(&Log, Running<'_, '_>)) -> (Log, Result<
         let mut clock = VoltageMonitorClock::new(HpSysClkrstPvt::new(
             Block::hooked(log, clkrst).expect("held"),
         ));
-        let held = hold_baseband_pll(
+        let (_trunk, shares) = hold_baseband_pll(
+            BootClocks::new(HpSysClkrstBootClock::new(
+                Block::hooked(log, clkrst).expect("held"),
+            )),
             &mut BootPower::new(PmuBootClock::new(Block::hooked(log, pmu).expect("held"))),
             &mut PllGates::new(HpAliveSysPllClock::new(
                 Block::hooked(log, alive).expect("held"),
@@ -138,7 +141,7 @@ fn run_to(budget: u64, end: impl FnOnce(&Log, Running<'_, '_>)) -> (Log, Result<
                 monitor: &mut monitor,
                 clock: &mut clock,
             },
-            held,
+            shares.voltage,
             LoopDistance::of(CodeDistance::Minus(U32::constant::<6>())),
             WAITS,
             &deadline,

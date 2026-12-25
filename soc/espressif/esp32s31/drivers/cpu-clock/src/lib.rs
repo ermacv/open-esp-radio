@@ -14,7 +14,8 @@
 //!
 //! The clock's owner takes the clock as an earlier stage left it running
 //! (the ROM, or the vendor's loader), and compares every word it owns with
-//! what is wanted: the root, the dividers and the PLL's pair.
+//! what is wanted: the root, the dividers with no fractional part, and the
+//! PLL's pair.
 //!
 //! - Equal: nothing of the clock is written ([`ClockStart::Kept`]).
 //! - Different: the one set-up runs from its start, whatever was found
@@ -154,7 +155,7 @@ where
     supply.supply_harts();
     supply.supply_lp_system();
     let wanted = clocks.root() == root
-        && clocks.dividers() == dividers
+        && clocks.dividers() == Some(dividers)
         && pll.is_none_or(|pair| divider.dividers() == pair);
     if wanted {
         return Ok(ClockStart::Kept);
@@ -171,7 +172,7 @@ where
         clocks.stop_cpll_calibration();
     }
     apply(clocks, root, dividers, waits, deadline)?;
-    if clocks.root() != root || clocks.dividers() != dividers {
+    if clocks.root() != root || clocks.dividers() != Some(dividers) {
         return Err(CpuClockFailure::Readback);
     }
     Ok(ClockStart::SetUp)

@@ -55,12 +55,13 @@ oer_soc_espressif_family_platform_executor::bind!(
 impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
     type Platform = oer_soc_espressif_esp32s31_hal::system::platform::Port;
     type Driver = oer_soc_espressif_esp32s31_hal::system::root::RuntimePort;
-    /// The devices, the right to the tokens of the program's table, and what hart 1 is
-    /// brought up with.
+    /// The devices, the right to the tokens of the program's table, what hart 1 is
+    /// brought up with, and the memory the program runs from.
     type Hardware = (
         oer_soc_espressif_esp32s31_hal::system::root::Hardware,
         oer_portable_memory_placement::Right<oer_soc_espressif_family_interrupt_table::TableRight>,
         oer_soc_espressif_esp32s31_hal::system::root::Hart1Parts,
+        oer_soc_espressif_esp32s31_hal::system::root::ProgramMemory,
     );
     type Interrupts = oer_soc_espressif_esp32s31_hal::system::platform::Hart0Grant;
     type Controller = oer_soc_espressif_esp32s31_hal::system::platform::InterruptController;
@@ -69,7 +70,7 @@ impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
         parts: oer_soc_espressif_esp32s31_hal::system::root::PlatformParts,
     ) -> (Self::Hardware, Self::Interrupts) {
         (
-            (parts.hardware, parts.table, parts.hart1),
+            (parts.hardware, parts.table, parts.hart1, parts.psram),
             parts.interrupts.grant,
         )
     }

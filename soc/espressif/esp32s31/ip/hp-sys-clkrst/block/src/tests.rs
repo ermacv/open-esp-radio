@@ -31,26 +31,19 @@ fn a_staged_root_and_dividers_read_back_each_from_its_own_field() {
     ] {
         clocks.stage(root, dividers);
         assert_eq!(clocks.root(), root);
-        assert_eq!(clocks.dividers(), dividers);
+        assert_eq!(clocks.dividers(), Some(dividers));
     }
     clocks.stage(RESET_ROOT, RESET_DIVIDERS);
-    assert_eq!(clocks.dividers(), RESET_DIVIDERS);
-    assert_eq!(
-        clocks.cpu_divider(),
-        CpuDivider {
-            integer: 0,
-            fractional: false,
-        }
-    );
+    assert_eq!(clocks.dividers(), Some(RESET_DIVIDERS));
 }
 
 #[test]
-fn a_stage_clears_the_fractional_parts_a_cpu_divider_reports() {
+fn a_divider_with_a_fractional_part_is_none_and_a_stage_clears_it() {
     let mut memory = words(u32::MAX);
     let mut clocks = device(&mut memory);
-    assert!(clocks.cpu_divider().fractional);
+    assert_eq!(clocks.dividers(), None);
     clocks.stage(CpuRoot::Cpll, BusDividers::default());
-    assert!(!clocks.cpu_divider().fractional);
+    assert_eq!(clocks.dividers(), Some(BusDividers::default()));
     let view = HpSysClkrstBootClock::host(&mut memory).expect("host memory holds it");
     assert_eq!(
         view.read_sys_freq_ctrl0().reg_sys_clk_div_numerator().get(),

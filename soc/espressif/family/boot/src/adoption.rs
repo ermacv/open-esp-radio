@@ -1,63 +1,10 @@
 //! Adoption of an already initialized platform, without cold boot or a
 //! platform-runtime dependency. Isolated verifier sessions use this same API.
 
-use oer_portable_values_counter::Hertz;
-
-/// Read-only observation of the clock already driving the CPU: an integer
-/// rate, or what makes it one no settle can be counted on.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CpuRate {
-    /// An integer divider of a root of known rate.
-    Integer(Hertz),
-    /// A clock no settle can be counted on.
-    Unsupported(UnsupportedCpuClock),
-}
-
-/// Why the CPU's clock is one no settle can be counted on.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum UnsupportedCpuClock {
-    /// The root, or the root and its dividers, give no known rate; the
-    /// divider is then not read.
-    UnknownRate,
-    /// A root of known rate under a fractional divider.
-    FractionalDivider,
-}
-
-impl UnsupportedCpuClock {
-    /// The `reason=` word of the failure line.
-    pub const fn reason(self) -> &'static str {
-        match self {
-            Self::UnknownRate => "cpu-clock-rate-unknown",
-            Self::FractionalDivider => "cpu-clock-fractional",
-        }
-    }
-}
-
-/// The reader of the CPU clock's words, which ends with the adoption: no program moves
-/// the clock it runs from.
-pub trait CpuClock {
-    /// Read the CPU clock once; no clock register is written.
-    fn sample(&self) -> CpuRate;
-}
-
-/// The adopted rate, the value the settle counter is made from, or why the
-/// clock is one no settle can be counted on.
-///
-/// # Errors
-/// [`UnsupportedCpuClock`] for a clock of no known rate or a fractional
-/// divider.
-pub fn adopt_cpu_clock<C: CpuClock>(clock: &C) -> Result<Hertz, UnsupportedCpuClock> {
-    match clock.sample() {
-        CpuRate::Integer(hz) => Ok(hz),
-        CpuRate::Unsupported(unsupported) => Err(unsupported),
-    }
-}
-
 /// Hardware adapters supplied by the chip. Each method transfers its exact
 /// affine owners; this driver owns the order. A watchdog is armed at each step: the
 /// bootstrap's, which it handed over fed, until the runtime's own is.
 pub trait Port: Sized {
-    type CpuClock: CpuClock;
     type Console;
     type CoreControl;
     /// The cores' owner, which the installation of the core control makes.
@@ -79,14 +26,12 @@ pub trait Port: Sized {
         resources: Self::Resources,
         cores: Self::Cores,
         watchdogs: Self::ArmedWatchdogs,
-        cpu: Hertz,
     ) -> Self::Output;
 }
 
 /// The reset claim's unstarted owners. No ready runtime is contained here.
 #[must_use = "the adoption driver consumes the unstarted owners"]
 pub struct Owners<P: Port> {
-    pub cpu_clock: P::CpuClock,
     pub console: P::Console,
     pub core_control: P::CoreControl,
     pub debug: P::Debug,
@@ -98,30 +43,20 @@ pub struct Owners<P: Port> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NoSlowClock;
 
-/// Why the chip was not adopted.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Unadopted {
-    /// The runtime's watchdogs are not armed; the bootstrap's is.
-    SlowClock(NoSlowClock),
-    /// No settle can be counted on the CPU's clock.
-    CpuClock(UnsupportedCpuClock),
-}
-
 /// Adopt existing clocks and install runtime owners: the core control, then
-/// `arm_watchdogs`, the chip's arming step, then the CPU clock's sample, the console
+/// `arm_watchdogs`, the chip's arming step, then the console
 /// and the debug status, then the port's finish. This neither resets/remaps PSRAM nor
 /// starts a second cold boot. The output is hardware for a session or a staged runner,
 /// not a staged `Runtime`.
 ///
 /// # Errors
-/// [`Unadopted`]. The chip can be reset by then, so a refusal never ends in a halt. A
-/// watchdog is armed at each: the bootstrap's at the first, the runtime's at the others.
+/// [`NoSlowClock`]. The chip can be reset by then, and the bootstrap's watchdog is armed, so a
+/// refusal never ends in a halt.
 pub fn initialize<P: Port>(
     owners: Owners<P>,
     arm_watchdogs: impl FnOnce(P::Watchdogs) -> Result<P::ArmedWatchdogs, NoSlowClock>,
-) -> Result<P::Output, Unadopted> {
+) -> Result<P::Output, NoSlowClock> {
     let Owners {
-        cpu_clock,
         console,
         core_control,
         debug,
@@ -131,11 +66,10 @@ pub fn initialize<P: Port>(
     // First what a refusal below needs: the words its fatal path resets the chip with,
     // and then a watchdog that does it where they do not.
     let cores = P::install_core_control(core_control);
-    let watchdogs = arm_watchdogs(watchdogs).map_err(Unadopted::SlowClock)?;
-    let cpu = adopt_cpu_clock(&cpu_clock).map_err(Unadopted::CpuClock)?;
+    let watchdogs = arm_watchdogs(watchdogs)?;
     P::install_console(console);
     P::publish_debug_status(debug);
-    Ok(P::finish(resources, cores, watchdogs, cpu))
+    Ok(P::finish(resources, cores, watchdogs))
 }
 
 #[cfg(test)]

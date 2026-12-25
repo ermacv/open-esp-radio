@@ -51,6 +51,8 @@ pub trait BootProfile: Sized {
     type CoreVoltage;
     /// The PLL that more than one block runs from, held on for the program's life.
     type SharedPll;
+    /// The clock tree's devices once somebody runs from it.
+    type SharedClock;
     /// The loop driving the regulators, as long as it lives, or nothing on a chip that it
     /// does not drive.
     type VoltageKept<'a>
@@ -184,7 +186,11 @@ pub trait BootProfile: Sized {
     ) -> Result<&'static str, BootFailure>;
     /// Hold the PLL on that the flash, the console and the radio run from, over `clock` and
     /// `active`, whatever stage left it running and whatever this chip carries. Known values alone, no wait and no failure.
-    fn hold_shared_pll(clock: &mut Self::Clock, active: &mut Self::Active) -> Self::SharedPll;
+    /// It gives the tree as it is once somebody runs from it, and the loop's right to.
+    fn hold_shared_pll(
+        clock: Self::Clock,
+        active: &mut Self::Active,
+    ) -> (Self::SharedClock, Self::SharedPll);
     /// Give the regulators of `voltage` to the loop, which runs from `pll`, on a chip that
     /// carries what the loop needs: the loop running, and the boot's word of what drives.
     ///
@@ -273,7 +279,7 @@ pub trait BootProfile: Sized {
     fn psram(
         psram: Self::Psram,
         supply: Self::PsramSupply,
-        clock: &mut Self::Clock,
+        clock: &mut Self::SharedClock,
         analog: &mut Self::AnalogBusOn<'_>,
         active: &mut Self::Active,
         caches: &mut Self::Caches,
@@ -446,7 +452,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     ));
     crate::cpu_clock_started::<B::Port>(start);
     // On every chip: the flash's sweep below runs from it, and the console does already.
-    let pll = B::hold_shared_pll(&mut clock, &mut active);
+    let (mut clock, pll) = B::hold_shared_pll(clock, &mut active);
     // The loop runs from here on, and the hand-off leaves it to the runtime. The vendor starts
     // it before the CPU's clock is raised; here the harts run at their full rate already, at
     // the regulators' known code, which `cpu_clock` wrote first.
