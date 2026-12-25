@@ -668,15 +668,19 @@ impl AirMarks {
     }
 
     fn times(&self, page: u8) -> service::TimesAre {
+        let mut units = heapless::Vec::new();
+        for place in TIMES
+            .iter()
+            .take(usize::from(self.timed))
+            .skip(usize::from(page).saturating_mul(service::PAGE_TIMES))
+            .take(service::PAGE_TIMES)
+        {
+            // As many as a page has.
+            let _fits = units.push(get_time(place));
+        }
         service::TimesAre::Page {
             seen: self.timed,
-            units: TIMES
-                .iter()
-                .take(usize::from(self.timed))
-                .skip(usize::from(page).saturating_mul(service::PAGE_TIMES))
-                .take(service::PAGE_TIMES)
-                .map(get_time)
-                .collect(),
+            units,
         }
     }
 

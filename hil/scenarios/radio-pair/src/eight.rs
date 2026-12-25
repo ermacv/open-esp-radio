@@ -439,7 +439,7 @@ pub(crate) fn searched(cx: &mut Cx<'_>) -> Result<(), Failure> {
                         cx,
                         SENDER,
                         (To::Receiver { length: 100 }, Rate::Ofdm6M),
-                        (150, 0),
+                        (1_200, 0),
                     )
                     .map(Some)
                 } else {
@@ -478,18 +478,26 @@ pub(crate) fn limits(cx: &mut Cx<'_>) -> Result<(), Failure> {
     told(&mut table, serde_json::json!({ "at rest": first }));
     let low = first[1] & 0xf_ffff;
     let (upper, lower) = (first[4], first[5]);
-    let end = low + DESCRIPTOR * RING;
+    // The buffers lie behind the descriptors, thirty-two of 256 octets (`.dma.bss` of the image).
+    let buffers = low + DESCRIPTOR * RING;
+    let end = buffers + 32 * 256;
     for (name, last, begins) in [
         ("as started", upper, lower),
-        ("the descriptors alone, the buffers above", end - 1, lower),
-        ("the descriptors alone, by both", end - 1, low),
-        ("half of the ring", low + DESCRIPTOR * RING / 2 - 1, lower),
-        ("as started again", upper, lower),
+        ("the image's DMA memory alone", end - 1, low),
+        ("as started 2", upper, lower),
+        ("without the last buffer", end - 257, low),
+        ("as started 3", upper, lower),
+        ("without its last octet", end - 2, low),
+        ("as started 4", upper, lower),
         (
-            "the lower limit past half of the ring",
-            upper,
-            low + DESCRIPTOR * RING / 2,
+            "without the first descriptor's first octet",
+            end - 1,
+            low + 1,
         ),
+        ("as started 5", upper, lower),
+        ("the buffers without the descriptors", end - 1, buffers),
+        ("as started 6", upper, lower),
+        ("half of the buffers", buffers + 16 * 256 - 1, low),
         ("as started at the end", upper, lower),
     ] {
         let mut lines = Vec::new();
