@@ -92,7 +92,9 @@ pub trait BootProfile: Sized {
     /// The chip's root, for the image's rights from their beginning.
     fn claim(rights: Rights<Program>) -> Self::Root;
     fn split(root: Self::Root) -> Owners<Self>;
-    fn install_console(console: Self::Console);
+    /// Compare the console that the loader or the program before left, set it up where it
+    /// differs, and give it to the early writer: the word for which of the two.
+    fn install_console(console: Self::Console) -> &'static str;
     /// Open the owned timer clock, then call the family's named
     /// `Monotonic::start_initial_latch_check`, before a deadline exists.
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck>;
@@ -417,8 +419,9 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         }
     }
     let previous = crate::start::<B::Port>(B::stood());
-    B::install_console(console);
+    let found = B::install_console(console);
     crate::started::<B::Port>(previous);
+    crate::console_taken::<B::Port>(found);
     checked::<B, _>(resources.pma.map_err(Into::into));
     let (deadline, held) = checked::<B, _>(timed);
     let deadline = &deadline;

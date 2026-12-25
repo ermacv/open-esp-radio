@@ -23,8 +23,8 @@ pub use oer_soc_espressif_family_platform_executor::{Root, Waits};
 /// The USB Serial/JTAG console.
 #[cfg(feature = "console")]
 pub mod console {
-    pub use oer_soc_espressif_esp32s31_composition::console::{Console, Pads};
-    pub use oer_soc_espressif_esp32s31_interrupt_table::console::open;
+    pub use oer_soc_espressif_esp32s31_composition::console::{Console, ConsoleClock, Device, On};
+    pub use oer_soc_espressif_esp32s31_interrupt_table::console::device;
 }
 
 /// Hart 1, which the image's start brings up ([`Chip::adopt_both`]) and the program lends

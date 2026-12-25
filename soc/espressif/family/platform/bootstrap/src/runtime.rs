@@ -139,6 +139,13 @@ pub fn cpu_clock_started<C: EarlyText>(start: &'static str) {
     named::<C>(Line::CpuClock, "OER_BOOT cpu-clock=", start);
 }
 
+/// Print the console's `OER_BOOT` line: `found`, the chip's word for whether its take kept the
+/// block or set it up.
+#[cfg(target_arch = "riscv32")]
+pub fn console_taken<C: EarlyText>(found: &'static str) {
+    named::<C>(Line::Console, "OER_BOOT console=", found);
+}
+
 /// Print the caches' `OER_BOOT` line: `start`, the chip driver's word for
 /// whether the caches it took loaded ahead by themselves.
 #[cfg(target_arch = "riscv32")]

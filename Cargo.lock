@@ -2080,6 +2080,7 @@ dependencies = [
 name = "oer-hil-probes-esp32s31-last-boot"
 version = "0.1.0"
 dependencies = [
+ "embassy-futures",
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-last-boot",
@@ -2588,6 +2589,16 @@ dependencies = [
  "oer-build-registers-shape",
  "oer-portable-machine-mmio",
  "oer-portable-time-values",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
+name = "oer-ip-espressif-usb-serial-jtag-block"
+version = "0.1.0"
+dependencies = [
+ "oer-build-registers-shape",
+ "oer-portable-machine-mmio",
+ "oer-portable-time-contracts-settle",
  "oer-portable-values-bounded",
 ]
 
@@ -3818,6 +3829,7 @@ dependencies = [
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-timg-block",
  "oer-ip-espressif-tsens-block",
+ "oer-ip-espressif-usb-serial-jtag-block",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-bus-byte-registers",
  "oer-portable-machine-mmio",
@@ -4122,6 +4134,7 @@ dependencies = [
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-timg-block",
  "oer-ip-espressif-tsens-block",
+ "oer-ip-espressif-usb-serial-jtag-block",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-bus-byte-registers",
  "oer-portable-machine-mmio",

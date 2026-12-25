@@ -98,8 +98,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm0);
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
-    // The pads stay held by this frame, which lives as long as the program.
-    let (console, _pads) = CONSOLE.open(&hart.on_hart(), hart.router(), console_usb)?;
+    let (_clocks, shares) = chip.clocks.running();
+    let mut console = CONSOLE.device(hart.router(), console_usb, shares.console)?;
+    let on_hart = hart.on_hart();
+    let mut console = console.on(&on_hart);
     let (writer, rights) = chip.rights.next();
     let (cases, rights) = rights.next();
     let (orders, rights) = rights.next();
@@ -116,7 +118,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         cases,
     });
     let mut host = Host {
-        console,
+        console: console.stream(),
         boot,
         last,
         writer: WRITER.take(writer),
@@ -297,8 +299,8 @@ impl Owner<'_> {
 }
 
 /// What the host's link takes at boot.
-struct Host {
-    console: Console,
+struct Host<'t, 'd> {
+    console: &'t mut Console<'d>,
     boot: u64,
     last: Last,
     writer: &'static mut oer_hil_agent::Writer,
@@ -308,9 +310,9 @@ struct Host {
 
 /// The application level's task: the HIL console, which runs each case on
 /// hart 1 through the owner.
-async fn serve(host: &mut Host) {
+async fn serve(host: &mut Host<'_, '_>) {
     oer_hil_agent::serve::<Request, _, _>(
-        &mut host.console,
+        host.console,
         host.boot,
         &host.last,
         IMAGE,

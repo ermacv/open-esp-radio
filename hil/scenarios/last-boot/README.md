@@ -36,6 +36,12 @@ A second case, `each-cut-is-answered`, cuts the port's power twelve times, and e
 to say its Hello. The host finds the board with a reset of the bus, which takes what the
 program had written and nobody had read; the console writes that again.
 
+A third, `the-console-comes-back`, takes the console off USB and puts it back. Behind a restart
+the program finds the console as wanted, since the restart does not reach it. Then the program
+switches it off and on three times: each time it finds it otherwise and sets it up, the host
+sees it go, and the same boot answers. Last the program restarts with the console off and its
+clocks closed, which the bootstrap of the next start has to set up.
+
 A hang has the narrow reset, which keeps where the program stood, but in a start whose last
 start hung, or failed by its record without having called itself well. A start that came of the
 whole chip's reset is clean, so its hang has the narrow one. A failure that is recorded has the

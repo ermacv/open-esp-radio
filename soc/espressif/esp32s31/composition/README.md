@@ -116,8 +116,11 @@ program's life.
   resets nothing.
 
 `console::Binding` mounts the family USB driver on image-selected interrupt and
-executor entries. The nominal `Console` implements async Read/Write, and `Pads`
-retains the independent right to disconnect USB. Early output and lost-record
+executor entries, and gives the console as a device (`Device`). `Device::on` compares the
+block with what is wanted, sets it up where it differs, enables its events and opens its
+line; the guard it gives (`On`) lends the byte stream, `Console`, and its end closes the
+line, masks the events, takes the device off USB and closes its clocks. A start that may
+still refuse has the console last: the host loses a console whose guard ends. Early output and lost-record
 accounting keep the HAL's existing exclusive writer protocol.
 
 `sampler::Storage<N, T>` is a sampler of the program counter on a TIMG1 timer

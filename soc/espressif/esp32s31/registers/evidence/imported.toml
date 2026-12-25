@@ -1151,17 +1151,5 @@ id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_UART_REG_H"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/uart_reg.h, sha256 01c790eccc82b0af902063139c61548b0981ac7526ca6c5f76b1e7ad3fb63ada: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
 
 [[sources]]
-id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_USB_SERIAL_JTAG_REG_H"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/usb_serial_jtag_reg.h, sha256 3c25b77a29a35c122a88331456bec2437ee1512cf8a26ce351eb322bf8cd4bb0: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
-
-[[sources]]
-id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_USB_SERIAL_JTAG_REG_H_L16"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/usb_serial_jtag_reg.h:16 (file sha256 3c25b77a29a35c122a88331456bec2437ee1512cf8a26ce351eb322bf8cd4bb0): the line an imported fact cites."
-
-[[sources]]
-id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_USB_SERIAL_JTAG_STRUCT_H_L30"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/usb_serial_jtag_struct.h:30 (file sha256 1791e1f478cd17b96f657e5adc50224184eb13e79ec5318e4bebfbe3c1df7b96): the line an imported fact cites."
-
-[[sources]]
 id = "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"
 description = "Vendor SVD pinned in artifacts.toml: https://github.com/ermacv/esp-pacs at a1f6cf68e199f4ee469dbc7cff9de5539e81d7da, esp32s31/svd/esp32s31.base.svd, sha256 aab379aadb23b2c1f40e3692291347f6be426d711b2fd4d974259e039d13748c (its licenseText). The import takes register and field names, offsets, address-block sizes, interrupt bindings and the reset of bits no header field states from it; every header disagreement is decided by the header."

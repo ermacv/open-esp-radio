@@ -668,7 +668,6 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
     // handlers', the software lines' and the modem low-power timer's.
     for (part, source) in [
         ("Ieee802154MacIrq", 132),
-        ("UsbSerialJtagIrq", 2),
         ("FromCpu0", 65),
         ("FromCpu3", 68),
         ("BtdmRuntimeControl", 127),
@@ -694,11 +693,9 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
     }
     assert!(!rendered.contains("fn configure_bluetooth_cte_six_buffer_limit"));
     // The hardware facts the types state: the analog-I2C host words written
-    // from zero and the console's own snapshot events.
+    // from zero.
     for item in [
         "pub fn write_i2c0_ctrl(",
-        "pub fn sample_usb_serial_jtag_interrupt(&self)",
-        "pub const EVENTS: u32 = 0x0000020c;",
         "pub mod analog_i2c {",
         "pub const BBPLL: Block = Block::new(0x66);",
     ] {

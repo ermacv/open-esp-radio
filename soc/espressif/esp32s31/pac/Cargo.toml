@@ -12,6 +12,7 @@ oer-ip-espressif-aes-block = { path = "../../../../ip/espressif/aes/block" }
 oer-ip-espressif-ecc-block = { path = "../../../../ip/espressif/ecc/block" }
 oer-ip-espressif-timg-block = { path = "../../../../ip/espressif/timg/block" }
 oer-ip-espressif-tsens-block = { path = "../../../../ip/espressif/tsens/block" }
+oer-ip-espressif-usb-serial-jtag-block = { path = "../../../../ip/espressif/usb-serial-jtag/block" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block" }
 oer-soc-espressif-family-registers-analog-i2c = { path = "../../family/registers/analog-i2c" }
 oer-portable-bus-byte-registers = { path = "../../../../portable/bus/byte-registers" }

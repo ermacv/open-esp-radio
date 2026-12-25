@@ -7,10 +7,6 @@ id = "HW26_S31_IEEE_ABORT_20261027"
 description = "SOURCE: s31-c rev0, hw26-20261027-generic-01/#913 and hw26-20261027-generic-02/#915; ermacv/oer-notes research/hw-irq-generic-2.md, ed.json and ed-stop.json tags 0x22300-0x223f1. Digital ED_START without RF immediately yields positive RX_ABORT/event bit4, RX_STATUS abort reason26/ED_COEX_REJECT and matrix source132/bank4 bit4. In run02 TXRX_PTI=ACK_PTI=3 reads back but the same rejection remains. ENA=0 hides EVENT_STATUS/output while preserving hidden pending, which reappears on unmask. A positive sample retained across masking clears while ENA=0. A fresh enabled abort clears at ENA=1. The STOP variant already has reason26 before STOP, so it is not evidence for ED_STOP. ED_DONE, other abort reasons, other event lanes and coincident arrivals remain unqualified."
 
 [[sources]]
-id = "HW26_S31_USB_EVENTS_20261027"
-description = "SOURCE: s31-c rev0, hw26-20261027-generic-01 usb-setup/packet.json:initial RAW0x310f/ST=ENA0x0c differs from HW7; writer/reset value unknown. Host OUT produces bit 2; mask retainsRAW and retained sample clears under mask without reassert while FIFO occupied. Two consumed IN publications each produce new bit 3; empty FIFO alone stays quiet. Constructed SOF enable survives endpoint RMW/console CLR and delivers independently. No same-cycle or universal boot claim. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/irq-generic-2.toml (source HW26_S31_USB_EVENTS_20261027)."
-
-[[sources]]
 id = "HW26_S31_SYSTIMER_REARM_WRAP_20261027"
 description = "SOURCE: s31-c rev0, hw26-20261027-generic-01 expiry/simultaneous/wrap.json:unit0 target0 CLR/new future expiry redelivers; equal target0/1 ticks latch independently and selective CLR preserves sibling. Loaded counters cross low32/full52 boundaries with target modulo52+16000, no earlyRAW and later positive delivery. Ordered bounded examples, not simultaneous set/clear arbitration or universal no-lost-wakeup proof. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/irq-generic-2.toml (source HW26_S31_SYSTIMER_REARM_WRAP_20261027)."
 

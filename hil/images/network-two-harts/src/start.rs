@@ -98,9 +98,10 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
         memory,
         alarm: hart1.alarm(time.clock, alarm1, time.alarm0),
     }));
-
-    // The pads stay held by this frame, which lives as long as the program.
-    let (mut console, _pads) = console::open(&hart, console_usb)?;
+    let (_clocks, shares) = chip.clocks.running();
+    let mut console = console::device(&hart, console_usb, shares.console)?;
+    let on_hart = hart.on_hart();
+    let mut console = console.on(&on_hart);
     let mut carrier = Carrier::new(services::Host(host.here()));
     let mut asks = services::Asks(asks.here());
 
@@ -112,7 +113,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
         }
     });
     let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
-        &mut console,
+        console.stream(),
         boot,
         &last,
         services::IMAGE,

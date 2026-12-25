@@ -25,6 +25,7 @@ name = "SYS_USB_DEVICE_48M_CLK_EN"
 bits = "30"
 class = "plain"
 description = "The USB Serial/JTAG's 48 MHz full-speed PHY clock: one enables it. The vendor's bus-clock enable writes it with HP_SYS_CLKRST.USB_DEVICE_CTRL0.REG_USB_DEVICE_APB_CLK_EN."
+values = { dictionary = "CLOCK_GATE" }
 
 [[registers.fields]]
 name = "SYS_USB_DEVICE_RST_EN"

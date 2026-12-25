@@ -1,0 +1,40 @@
+# The USB Serial/JTAG controller's own facts: the vendor's header and driver, and what boards
+# have shown.
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG"
+description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/soc/esp32s31/register/soc/usb_serial_jtag_reg.h sha256 3c25b77a29a35c122a88331456bec2437ee1512cf8a26ce351eb322bf8cd4bb0. EP1 at + 0x0: RDWR_BYTE 7:0 (R/W; a write appends to the IN FIFO, a read takes from the OUT FIFO). EP1_CONF at + 0x4: WR_DONE 0 (WT), SERIAL_IN_EP_DATA_FREE 1 (RO, reset one; clear after WR_DONE until the host read the FIFO), SERIAL_OUT_EP_DATA_AVAIL 2 (RO). INT_ST at + 0xc (RO), INT_ENA at + 0x10 (R/W) and INT_CLR at + 0x14 (WT): SERIAL_OUT_RECV_PKT bit 2 and SERIAL_IN_EMPTY bit 3 of sixteen interrupt bits. CONF0 at + 0x18: PAD_PULL_OVERRIDE 8, DP_PULLUP 9 (reset one), DM_PULLUP 11, USB_PAD_ENABLE 14 (reset one), all R/W. usb_serial_jtag_struct.h sha256 1791e1f478cd17b96f657e5adc50224184eb13e79ec5318e4bebfbe3c1df7b96 declares EP1 bits 31:8, EP1_CONF bits 31:3, the interrupt words' bits 31:16 and CONF0 bits 0 and 31:17 reserved. reg_base.h sha256 24a0c98ca63b042ed32d42c5566b979d412e04ec7b1b9d305bb7addc12577f9d sets DR_REG_USB_SERIAL_JTAG_BASE to 0x20391000."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_USB_SERIAL_JTAG_REG_H"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/usb_serial_jtag_reg.h, sha256 3c25b77a29a35c122a88331456bec2437ee1512cf8a26ce351eb322bf8cd4bb0: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_USB_SERIAL_JTAG_REG_H_L16"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/usb_serial_jtag_reg.h:16 (file sha256 3c25b77a29a35c122a88331456bec2437ee1512cf8a26ce351eb322bf8cd4bb0): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_USB_SERIAL_JTAG_STRUCT_H_L30"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/usb_serial_jtag_struct.h:30 (file sha256 1791e1f478cd17b96f657e5adc50224184eb13e79ec5318e4bebfbe3c1df7b96): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"
+description = "Vendor SVD pinned in artifacts.toml: https://github.com/ermacv/esp-pacs at a1f6cf68e199f4ee469dbc7cff9de5539e81d7da, esp32s31/svd/esp32s31.base.svd, sha256 aab379aadb23b2c1f40e3692291347f6be426d711b2fd4d974259e039d13748c (its licenseText). The import takes register and field names, offsets, address-block sizes, interrupt bindings and the reset of bits no header field states from it; every header disagreement is decided by the header."
+
+[[sources]]
+id = "HW26_S31_USB_EVENTS_20261027"
+description = "SOURCE: s31-c rev0, hw26-20261027-generic-01 usb-setup/packet.json:initial RAW0x310f/ST=ENA0x0c differs from HW7; writer/reset value unknown. Host OUT produces bit 2; mask retainsRAW and retained sample clears under mask without reassert while FIFO occupied. Two consumed IN publications each produce new bit 3; empty FIFO alone stays quiet. Constructed SOF enable survives endpoint RMW/console CLR and delivers independently. No same-cycle or universal boot claim. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/irq-generic-2.toml (source HW26_S31_USB_EVENTS_20261027)."
+
+[[sources]]
+id = "HW7_S31_USB_20261026"
+description = "SOURCE: s31-a rev0, hw7-20261026-generic-02/-03 usb.json:first post-loader ENA/ST0, RAW0xb30f, not reset values. IN_EMPTY repeatedly delivers unacked; CLR stays quiet4096cycles despite available FIFO. Fresh host-consumed IN produces positive; mask retainsRAW, reenable redelivers, and retained positive sample clears under mask. All16-enable mask silences output. Only IN_EMPTY/sequential windows, not other-cause equations or collisions. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/irq-generic.toml (source HW7_S31_USB_20261026)."
+
+[[sources]]
+id = "HW_S31_USB_BLOCK_RESET_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c, s31-a and s31-b rev0, 2026-12-25, no radio, the probe last-boot with a throwaway service (03d1980d1, not merged), the console's block reset by CNNT_SYS.SYS_HP_USB_DEVICE_CTRL.SYS_USB_DEVICE_RST_EN set and cleared at once, under the running program, nothing on its way. While the bit is set every word of the block from 0x04 to 0x80 reads 0. Right after it is cleared each reads its reset value: CONF0 0x4200, also where the pad and both pull-ups had been switched off before, INT_ENA 0, INT_RAW with SERIAL_IN_EMPTY alone. HP_SYS_CLKRST.USB_DEVICE_CTRL0 and the PHY clock's gate stand. The pulse alone leaves a deaf console: the host sees no leave, a request on its open port got no answer in 4 s, and the bus shows no reset, while FRAM_NUM counts on within 1 ms (3 of 3 on s31-c, 1 of 1 on each other board). Behind a leave (PAD_PULL_OVERRIDE set, both pull-ups and USB_PAD_ENABLE cleared) the host's kernel saw the device go and come within 0.27 s, the bus stood in reset 0.28 to 0.32 s after the pulse for 15 ms, and the same boot answered: a leave of 10 ms 3 of 3 on s31-c and 1 of 1 on each other board, one of 10 us 3 of 3 on s31-c. As received, INT_ENA is 0 behind a power-on (s31-c, once) and 0x20c, what the program before had written, behind the software's reset of the harts' system (each board). Not observed: a pulse with a packet on its way, another host or hub. evidence/734-P5."
+
+[[sources]]
+id = "HW_S31_USB_BUS_RESET_TAKES_THE_PACKET_20261224"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c, the probe last-boot over ce0cf86bf with twelve cuts of its port's power, 2026-12-24, no radio. In the nine starts that gave the host no Hello the debugger read the console's block some thirty seconds later, the host at the port and asking: INT_RAW with USB_BUS_RESET and without SERIAL_IN_EMPTY, INT_ENA 0x0c, INT_ST 0, EP1_CONF 0x4 (the host's packet unread, no room), IN_EP1_ST 0x1 (both addresses of the IN FIFO zero). So the bus reset by which a host finds the device anew takes a packet that it was given and has not read, without the event that tells a reading, and the FIFO tells no room from then on. An empty packet handed over at once at that event was taken as well, with no second one, in twelve starts of twelve; one handed over once BUS_RESET_ST told the reset's end was read, its reading told and the room back, and the packet sent again came, in twelve of twelve. The run's file is in the notes' evidence of tasks/746 (cuts)."
