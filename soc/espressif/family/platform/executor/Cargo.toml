@@ -20,19 +20,19 @@ chip = [
 [dependencies]
 oer-portable-records-contracts-observer = { path = "../../../../../portable/records/contracts/observer" }
 oer-portable-records-trace = { path = "../../../../../portable/records/trace" }
-oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
-bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "zeroable_atomics"] }
-oer-portable-memory-hand-over = { path = "../../../../../portable/memory/hand-over" }
-oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
-oer-soc-espressif-family-contracts-layout.workspace = true
 portable-atomic = { version = "1.11", default-features = false, optional = true }
-oer-soc-espressif-family-interrupt-table = { path = "../../interrupt-table" }
-oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio", optional = true }
 oer-soc-espressif-family-platform-runtime = { path = "../runtime", optional = true }
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "zeroable_atomics"] }
+oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
+oer-portable-memory-hand-over = { path = "../../../../../portable/memory/hand-over" }
+oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv" }
+oer-soc-espressif-family-interrupt-table = { path = "../../interrupt-table" }
+oer-soc-espressif-family-contracts-layout.workspace = true
 oer-soc-espressif-family-contracts-platform = { path = "../../contracts/platform" }
 oer-soc-espressif-family-drivers-system-timer = { path = "../../drivers/system-timer" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
@@ -42,6 +42,10 @@ tempfile = "=3.27.0"
 oer-tools-test-ui-cases = { path = "../../../../../tools/test/ui-cases" }
 
 [dev-dependencies]
+oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "zeroable_atomics"] }
+oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
+oer-portable-memory-hand-over = { path = "../../../../../portable/memory/hand-over" }
 oer-soc-espressif-family-contracts-platform = { path = "../../contracts/platform" }
 oer-soc-espressif-family-drivers-system-timer = { path = "../../drivers/system-timer" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
