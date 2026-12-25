@@ -8,15 +8,14 @@ use oer_portable_memory_dma::arena::Loan;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Length;
-use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, KeyWritten, PortRate, Protection, Received as Heard, RetryPlan,
     RetryStage, RxMetadata, Signal,
 };
 use oer_protocols_ieee80211_core_datapath::{
     engine::{
-        ClientEvent, CopyPermit, EmptyKeyRoom, EthernetSpan, FrameOf, LendPermit, Peer, Rates,
-        Room, Told, Turn,
+        CopyPermit, EmptyKeyRoom, EthernetSpan, FrameOf, LendPermit, Peer, Rates, Room, Told, Turn,
     },
     events::DataEvent,
     network::{Answer, Grant, More, Receives, Sends},
@@ -423,7 +422,7 @@ impl<'id> Told<'id> for Controller {
         _frame: &Heard<'_, M>,
     ) {
     }
-    fn client<const PEERS: usize>(&mut self, _event: ClientEvent<PEERS>) {}
+    fn stranger(&mut self, _: IndividualAddress) {}
     fn tid_named<const PEERS: usize>(
         &mut self,
         _peer: Peer<PEERS>,

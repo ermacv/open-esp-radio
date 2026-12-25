@@ -104,7 +104,7 @@ fn a_held_clients_frames_hold_nobody_in_any_category() {
         gone.sort_unstable();
         assert_eq!(gone, [1, 2, 3, 4, 21, 22, 23, 24]);
         assert_eq!(
-            linked!(engine, 0).buffered(&around.port),
+            engine.buffered(&around.port, Peer::new(0).unwrap()),
             BufferedTraffic::Buffered
         );
         chains_end(&mut *engine, &mut around);
@@ -114,7 +114,7 @@ fn a_held_clients_frames_hold_nobody_in_any_category() {
         gone.sort_unstable();
         assert_eq!(gone, [11, 12, 13, 14]);
         assert_eq!(
-            linked!(engine, 0).buffered(&around.port),
+            engine.buffered(&around.port, Peer::new(0).unwrap()),
             BufferedTraffic::Clear,
             "a frame on the air waits for nothing"
         );
@@ -134,11 +134,11 @@ fn an_msdu_in_the_engines_queue_is_its_clients_buffered_data() {
         let _ = engine.offered(&mut around.turn());
         assert!(laid(&around).is_empty(), "nothing is laid for it");
         assert_eq!(
-            linked!(engine, 0).buffered(&around.port),
+            engine.buffered(&around.port, Peer::new(0).unwrap()),
             BufferedTraffic::Buffered
         );
         assert_eq!(
-            linked!(engine, 1).buffered(&around.port),
+            engine.buffered(&around.port, Peer::new(1).unwrap()),
             BufferedTraffic::Clear
         );
     });
@@ -206,7 +206,7 @@ fn a_client_that_carries_gets_the_buffers_of_the_one_held_longest() {
         let _ = engine.offered(&mut around.turn());
         assert_eq!(lost(&around, DataLoss::HeldTooLong), 3);
         assert_eq!(
-            linked!(engine, LONGEST).buffered(&around.port),
+            engine.buffered(&around.port, Peer::new(LONGEST).unwrap()),
             BufferedTraffic::Buffered,
             "voice's is left"
         );
@@ -214,13 +214,13 @@ fn a_client_that_carries_gets_the_buffers_of_the_one_held_longest() {
         let _ = engine.offered(&mut around.turn());
         assert_eq!(lost(&around, DataLoss::HeldTooLong), 4);
         assert_eq!(
-            linked!(engine, LONGEST).buffered(&around.port),
+            engine.buffered(&around.port, Peer::new(LONGEST).unwrap()),
             BufferedTraffic::Clear,
             "its bit in the TIM goes out"
         );
         for other in [0, 1, 2, 4, 5, 6] {
             assert_eq!(
-                linked!(engine, other).buffered(&around.port),
+                engine.buffered(&around.port, Peer::new(other).unwrap()),
                 BufferedTraffic::Buffered
             );
         }

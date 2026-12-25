@@ -3,6 +3,7 @@
 //! rows 10, 13, 14, 17, 18 and 29) as the engine's; 15 and 16 are the
 //! reorder's (C2).
 
+use super::sleep::power;
 use super::*;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::ManagementTxPlan;
@@ -3271,23 +3272,9 @@ pub(super) fn ps_poll(association: u16, receiver: [u8; 6], transmitter: [u8; 6])
     frame
 }
 
-/// How client `peer` is, as its view says.
-fn power(engine: &mut ApEngine<'_, '_, 2, 3, 8>, peer: u8) -> StaPowerManagement {
-    let mut flowing = ap_flowing(engine);
-    let PeerPlace::Linked(linked) = flowing.client(Client::new(peer).unwrap()) else {
-        panic!("the client is linked");
-    };
-    linked.power()
-}
-
-/// What it told of its clients, as [`heard_of`].
-fn told_of(frames: &[Vec<u8>]) -> Vec<Heard> {
-    heard_of(frames).0
-}
-
-/// The access point's engine with clients A and B linked: what it told
-/// of its clients once `frames` were read, each in its own round, and how each is then.
-fn heard_of(frames: &[Vec<u8>]) -> (Vec<Heard>, [StaPowerManagement; 2]) {
+/// The access point's engine with clients A and B linked, once `frames` were read, each in its own
+/// round: the strangers that it told of, and how each client is then.
+fn heard_of(frames: &[Vec<u8>]) -> (Vec<[u8; 6]>, [StaPowerManagement; 2]) {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
@@ -3295,8 +3282,8 @@ fn heard_of(frames: &[Vec<u8>]) -> (Vec<Heard>, [StaPowerManagement; 2]) {
             around.port.land(frame, meta());
             let _ = engine.received(&mut around.turn());
         }
-        let powers = [0, 1].map(|peer| power(&mut *engine, peer));
-        (around.told.clients, powers)
+        let powers = [0, 1].map(|client| power(engine, client));
+        (around.told.strangers, powers)
     })
 }
 
@@ -3308,8 +3295,7 @@ const PM: u16 = 0x1000;
 const MORE_FRAGMENTS: u16 = 0x0400;
 
 /// A client listens from its link's making on, and its state is what its last exchange said,
-/// each client's by itself, from data, a Null and a management frame alike. Its waking is
-/// told, once.
+/// each client's by itself, from data, a Null and a management frame alike.
 #[test]
 fn a_clients_power_state_is_its_last_exchanges() {
     for kind in [DATA, NULL, ACTION] {
@@ -3321,18 +3307,18 @@ fn a_clients_power_state_is_its_last_exchanges() {
             uplink(kind, CLIENT_A),
             uplink(kind, CLIENT_A),
         ];
-        let expected: [(&[Heard], _); 7] = [
-            (&[], [AWAKE, AWAKE]),
-            (&[], [AWAKE, AWAKE]),
-            (&[], [ASLEEP, AWAKE]),
-            (&[], [ASLEEP, ASLEEP]),
-            (&[], [ASLEEP, ASLEEP]),
-            (&[Heard::Woke(0)], [AWAKE, ASLEEP]),
-            (&[Heard::Woke(0)], [AWAKE, ASLEEP]),
+        let expected = [
+            [AWAKE, AWAKE],
+            [AWAKE, AWAKE],
+            [ASLEEP, AWAKE],
+            [ASLEEP, ASLEEP],
+            [ASLEEP, ASLEEP],
+            [AWAKE, ASLEEP],
+            [AWAKE, ASLEEP],
         ];
-        for (count, (told, powers)) in expected.into_iter().enumerate() {
+        for (count, powers) in expected.into_iter().enumerate() {
             let heard = heard_of(&frames[..count]);
-            assert_eq!(heard, (told.to_vec(), powers), "{kind:04x} {count}");
+            assert_eq!(heard, (std::vec![], powers), "{kind:04x} {count}");
         }
     }
 }
@@ -3352,23 +3338,6 @@ fn a_request_to_join_says_nothing_of_power() {
         ]);
         assert_eq!(heard, (std::vec![], [ASLEEP, AWAKE]), "{kind:04x}");
     }
-}
-
-/// What a frame says of its client is told before the frame is handed on:
-/// the controller has the state as it reads it.
-#[test]
-fn a_clients_state_is_told_before_its_frame() {
-    running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
-        let (engine, mut around) = access_point(run, &mut slot, 4);
-        for control in [ACTION | PM, ACTION] {
-            around.port.land(&uplink(control, CLIENT_A), meta());
-            let _ = engine.received(&mut around.turn());
-        }
-        assert_eq!(around.told.clients, [Heard::Woke(0)]);
-        assert_eq!(around.told.frames.len(), 2);
-        assert_eq!(around.told.frames_at_client, [1]);
-    });
 }
 
 /// The bit counts from the end of an exchange: a fragment that others follow
@@ -3412,34 +3381,41 @@ fn a_new_link_begins_with_a_client_that_listens() {
                     &mut around.turn(),
                 );
             }
-            assert_eq!(power(&mut *engine, 0), AWAKE);
+            assert_eq!(power(engine, 0), AWAKE);
             around.port.land(&uplink(NULL | PM, CLIENT_A), meta());
             let _ = engine.received(&mut around.turn());
-            assert_eq!(power(&mut *engine, 0), ASLEEP);
+            assert_eq!(power(engine, 0), ASLEEP);
         }
-        assert!(around.told.clients.is_empty());
     });
 }
 
-/// Every PS-Poll of a client is told, with the identifier it names; one to
-/// another BSS is not.
+/// A PS-Poll of a client that sleeps brings what waits for it, when it names the client's own
+/// identifier and asks this BSS; any other brings nothing.
 #[test]
-fn a_ps_poll_is_told_with_its_identifier() {
-    let id = |value| AssociationId::new(value).unwrap();
-    let told = told_of(&[
-        ps_poll(2, ACCESS_POINT_ADDRESS, CLIENT_B),
-        ps_poll(2, ACCESS_POINT_ADDRESS, CLIENT_B),
-        ps_poll(7, ACCESS_POINT_ADDRESS, CLIENT_A),
-        ps_poll(2, DESTINATION, CLIENT_B),
-    ]);
-    assert_eq!(
-        told,
-        [
-            Heard::Polled(1, id(2)),
-            Heard::Polled(1, id(2)),
-            Heard::Polled(0, id(7)),
-        ]
-    );
+fn a_ps_poll_asks_by_the_clients_own_identifier() {
+    for (association, receiver, brings) in [
+        (2, ACCESS_POINT_ADDRESS, 1),
+        (1, ACCESS_POINT_ADDRESS, 0),
+        (7, ACCESS_POINT_ADDRESS, 0),
+        (2, DESTINATION, 0),
+    ] {
+        running::<AccessPointModel<2>, _>(|run| {
+            let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+            let (engine, mut around) = access_point(run, &mut slot, 4);
+            around.port.land(&uplink(NULL | PM, CLIENT_B), meta());
+            let _ = engine.received(&mut around.turn());
+            around.net.offer(1, WmmUserPriority::UP0, CLIENT_B);
+            let _ = engine.offered(&mut around.turn());
+            assert!(around.port.published().is_empty(), "B sleeps");
+            let poll = ps_poll(association, receiver, CLIENT_B);
+            around.port.land(&poll, meta());
+            let mut rest = engine.received(&mut around.turn());
+            while rest == Rest::Round {
+                rest = engine.round(&mut around.turn());
+            }
+            assert_eq!(around.port.published().len(), brings, "{association}");
+        });
+    }
 }
 
 /// Data, a Null and a PS-Poll of an address without a link are a stranger's;
@@ -3455,8 +3431,8 @@ fn data_without_a_link_is_a_strangers() {
         uplink(ACTION, STRANGER),
         uplink(DATA, [3, 0, 0, 0, 0, 0x77]),
     ];
-    let expected = [Heard::Stranger(STRANGER); 3];
-    assert_eq!(told_of(&frames), expected);
+    let expected = [STRANGER; 3];
+    assert_eq!(heard_of(&frames).0, expected);
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
@@ -3471,7 +3447,7 @@ fn data_without_a_link_is_a_strangers() {
             around.port.land(frame, meta());
         }
         let _ = engine.received(&mut around.turn());
-        assert_eq!(around.told.clients, expected);
+        assert_eq!(around.told.strangers, expected);
         assert!(around.net.received.is_empty());
     });
 }
@@ -3484,12 +3460,9 @@ fn a_client_was_last_heard_with_its_last_frame() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
-        let heard = |engine: &mut ApEngine<'_, '_, 2, 3, 8>, peer: u8| {
-            let mut flowing = ap_flowing(engine);
-            let PeerPlace::Linked(linked) = flowing.client(Client::new(peer).unwrap()) else {
-                panic!("the client is linked");
-            };
-            linked.last_heard().unwrap()
+        let heard = |engine: &ApEngine<'_, '_, 2, 3, 8>, client: u8| {
+            let client = Client::new(client).unwrap();
+            engine.parts.0.last_heard(client).unwrap()
         };
         let made = [heard(engine, 0), heard(engine, 1)];
         let frames = [
@@ -3538,15 +3511,13 @@ fn a_new_link_is_heard_as_it_is_made() {
             Carrying::Carrying,
             &mut around.turn(),
         );
-        let PeerPlace::Linked(peer) = flowing.client(Client::new(0).unwrap()) else {
-            panic!("client A is linked again");
-        };
         let made = Instant::from_micros(around.micros);
         let heard = LastHeard {
             frame: made,
             verified: made,
         };
-        assert_eq!(peer.last_heard(), Some(heard));
+        let client = Client::new(0).unwrap();
+        assert_eq!(engine.parts.0.last_heard(client), Some(heard));
     });
 }
 
@@ -3562,7 +3533,6 @@ fn a_station_is_told_of_no_client() {
             around.port.land(&frame, meta());
         }
         let _ = engine.received(&mut around.turn());
-        assert!(around.told.clients.is_empty());
         assert_eq!(tags(&around), [1]);
     });
 }

@@ -51,7 +51,7 @@ use crate::record::{
 
 mod line;
 
-pub use line::GIVEN_FRAMES;
+pub use line::{Commanding, GIVEN_FRAMES, GivenLines};
 pub(crate) use line::{Lane, Line, Lying, Manner, Names, OwnId, PeerAt};
 
 /// The buffers that no loan takes from the engine for an interface: what it writes itself waits for

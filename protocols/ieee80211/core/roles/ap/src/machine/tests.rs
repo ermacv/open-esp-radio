@@ -2,6 +2,7 @@
 //! each step down as words; a [`Client`] is the other side, with its own
 //! frames and its own keys.
 
+use std::boxed::Box;
 use std::string::{String, ToString};
 use std::vec::Vec;
 use std::{format, vec};
@@ -10,6 +11,11 @@ use oer_portable_crypto_contracts_engine::block::EngineStopped;
 use oer_portable_crypto_contracts_engine::random::RandomRefused;
 use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_portable_time_values::Duration;
+use oer_protocols_ieee80211_contracts_lower_mac::{EdcaParameterSet, FrameRoom, FrontLength};
+use oer_protocols_ieee80211_core_datapath::engine::{
+    BSS_COMMANDS, BssTickets, ClientEndWord, ClientReading, ClientWord, Done, EmptyRooms,
+    FrameTicket, LastHeard, Starts,
+};
 use oer_protocols_ieee80211_core_security_rsn::{
     OwnedEapolFrame, Pmk, Ptk, PtkContext,
     frames::{OwnedAssociationSecurityIes, OwnedRsnIe},
@@ -23,6 +29,7 @@ use oer_protocols_ieee80211_core_security_rsn::{
         token::{SaeTokenDerivation, SaeTokenProgress},
     },
 };
+use oer_protocols_ieee80211_testing_model::ModelCaps;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId};
 use oer_protocols_ieee80211_wire::eapol::Nonce;
 use oer_protocols_ieee80211_wire::sae::SaeCommitValues;
@@ -31,8 +38,10 @@ use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 
 use super::*;
 use crate::client::Exchanging;
+use crate::policy::ApPolicyValues;
 use crate::profile::ApClientLimit;
 use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
+use oer_protocols_ieee80211_wire::management_protection::SaQuery;
 use oer_protocols_ieee80211_wire::{
     ap::profile::{LegacyRates, WmmParameters},
     extensions::wmm::WmmAcParameters,
@@ -95,7 +104,49 @@ const RSN3: [u8; 28] = [
 const RSNXE3: [u8; 3] = [244, 1, 0x20];
 const PASSWORD: &[u8] = b"mekmitasdigoat";
 
-type Ap = AccessPoint<CLIENTS, EXCHANGES>;
+type Ap = AccessPoint<Types, ModelCaps, CLIENTS, EXCHANGES>;
+
+/// What the access point under test shares with its engine, which is the bench.
+enum Types {}
+impl AccessPointTypes for Types {
+    type Tickets = ();
+    type Block = Block;
+}
+
+/// A block of a port.
+struct Block(Vec<u8>);
+
+impl FrameRoom for Block {
+    fn front(&self) -> FrontLength {
+        FrontLength::ZERO
+    }
+    fn octets(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
+}
+
+/// Of a frame whose time was over.
+const NOT_SENT: FrameEnd = FrameEnd::NotSent(Unsent::Over);
+
+/// A place of what crosses to the engine.
+fn leaked<V>() -> &'static mut MaybeUninit<V> {
+    Box::leak(Box::new(MaybeUninit::uninit()))
+}
+
+/// The permits of an access point whose blocks have `octets` octets.
+fn permits(octets: usize) -> AccessPointPermits<Types, ModelCaps, CLIENTS> {
+    AccessPointPermits {
+        tickets: BssTickets::of([(); BSS_COMMANDS]),
+        blocks: core::array::from_fn(|_| Block(vec![0xa5; octets])),
+        bss: leaked(),
+        clients: core::array::from_fn(|_| ClientPermits {
+            word: (),
+            query: (),
+            link: leaked(),
+            key: leaked(),
+        }),
+    }
+}
 
 const POLICY: ApPolicyValues = ApPolicyValues {
     association: Duration::from_secs(15),
@@ -103,6 +154,7 @@ const POLICY: ApPolicyValues = ApPolicyValues {
     handshake_later: Duration::from_secs(1),
     handshake_repeats: Index::constant::<3>(),
     inactivity: Duration::from_secs(300),
+    frame: Duration::from_millis(500),
     sae: SaePolicy {
         open: 2,
         kept: Duration::from_secs(15),
@@ -161,29 +213,56 @@ impl Aes128Engine for Stopped {
     }
 }
 
-/// The access point, its surroundings and what it did, in words.
+/// The access point, its engine, which is the bench, and what it did, in words.
 struct Bench<'p> {
     ap: Occupied<'p, Ap>,
     random: Random,
     now: u64,
     /// The last packet number of the group key.
     group_number: u64,
-    /// The clients an MSDU waits for, and whether the group's does.
-    waiting: Vec<usize>,
-    /// The clients that sleep, as the holder of their data hears it.
-    asleep: Vec<usize>,
-    group: GroupTraffic,
     /// When a client was last heard.
     heard: u64,
     /// And by a frame that its key verified.
     verified: u64,
     did: Vec<String>,
-    /// The last frame handed out and its number's writer.
+    /// The last frame handed out, and how it is to go.
     frame: Vec<u8>,
-    number: ApFrameNumber,
+    order: Option<FrameOrder>,
+    /// Every frame handed out.
+    sent: Vec<Vec<u8>>,
+    /// The frames that are on their way: whose, and what comes back with the end.
+    out: Vec<Out>,
+    /// When a client's word ends.
+    lane: Lane,
+    /// The clients that a question is on its way to.
+    asked: Vec<DataClient<CLIENTS>>,
+    /// Until when the last question goes.
+    until: Option<Instant>,
+    /// The start that is on its way.
+    starting: Option<BssFacts<ModelCaps>>,
     curve: CurveEngine,
-    /// What the last link was made of.
+    /// What the last association made known.
     made: Option<ClientFacts>,
+    /// The link that was made last.
+    link: Option<PeerLink>,
+    /// What the members ask of every transmitter, as the engine was told last.
+    protection: Option<BssProtection>,
+}
+
+/// A frame that is on its way.
+struct Out {
+    tag: TxTag<CLIENTS>,
+    ticket: FrameTicket<()>,
+    block: Block,
+    rooms: EmptyRooms,
+}
+
+/// The clients' lane of the engine.
+enum Lane {
+    /// Each word ends at once.
+    Runs,
+    /// Each ends when the test says so.
+    Holds(Vec<ClientEnd<(), CLIENTS>>),
 }
 
 /// The curve engine beside the machine.
@@ -194,13 +273,17 @@ enum CurveEngine {
     Holds(Vec<Completion<ResponderAsker>>),
 }
 
-const fn config() -> ApConfig {
+const fn config() -> ApConfig<ModelCaps> {
     ApConfig {
         address: match IndividualAddress::new(Eui48::new(AP)) {
             Some(address) => address,
             None => panic!("an individual address"),
         },
         advertisement: ADVERTISEMENT,
+        edca: match SupportedEdca::new(EdcaParameterSet::STANDARD_DEFAULT) {
+            Some(edca) => edca,
+            None => panic!("the port contends by the standard's set"),
+        },
         policy: match ApPolicy::new(POLICY) {
             Ok(policy) => policy,
             Err(_) => panic!("a policy"),
@@ -246,43 +329,36 @@ const fn wpa2() -> ApSecurity {
     }
 }
 
-/// How `client` is, `asleep` the clients that sleep.
-fn power(asleep: &[usize], client: Index<CLIENTS>) -> StaPowerManagement {
-    if asleep.contains(&client.get()) {
-        StaPowerManagement::PowerSave
-    } else {
-        StaPowerManagement::Active
-    }
-}
-
 impl<'p> Bench<'p> {
-    /// The client at `index` sleeps, which the machine is not told.
-    fn sleeps(&mut self, index: usize) {
-        self.asleep.push(index);
-    }
-
-    /// It listens again.
-    fn wakes(&mut self, index: usize) {
-        self.asleep.retain(|asleep| *asleep != index);
-        self.ap.woke(place(index));
-    }
-
     /// An idle access point without a network.
     fn idle(place: &'p mut MaybeUninit<Ap>) -> Self {
+        Self::with(place, permits(AP_FRAME_CAPACITY))
+    }
+
+    /// The same with `permits`.
+    fn with(
+        place: &'p mut MaybeUninit<Ap>,
+        permits: AccessPointPermits<Types, ModelCaps, CLIENTS>,
+    ) -> Self {
         Self {
-            ap: AccessPoint::build(place, config()),
+            ap: AccessPoint::build(place, config(), permits),
             random: Random::Next(0),
             now: 0,
             group_number: 0,
-            waiting: Vec::new(),
-            asleep: Vec::new(),
-            group: GroupTraffic::Nothing,
             heard: 0,
             verified: 0,
             did: Vec::new(),
             frame: Vec::new(),
+            order: None,
+            sent: Vec::new(),
+            until: None,
+            out: Vec::new(),
+            lane: Lane::Runs,
+            asked: Vec::new(),
+            starting: None,
             made: None,
-            number: ApFrameNumber::Written,
+            link: None,
+            protection: None,
             curve: CurveEngine::Runs,
         }
     }
@@ -290,17 +366,32 @@ impl<'p> Bench<'p> {
     /// An access point that serves `security` to at most `limit` clients.
     fn serving(place: &'p mut MaybeUninit<Ap>, security: ApSecurity, limit: usize) -> Self {
         let mut bench = Self::idle(place);
-        let open = matches!(security, ApSecurity::Open);
         bench.ap.set_profile(&profile(security, limit)).unwrap();
-        bench.ap.start(&mut bench.random).unwrap();
-        if open {
-            assert_eq!(bench.steps(), "started");
-        } else {
-            assert_eq!(bench.steps(), "install group key");
-            bench.ap.group_key_ended();
-            assert_eq!(bench.steps(), "started");
-        }
+        bench.start();
         bench
+    }
+
+    /// Start the network that was given.
+    fn start(&mut self) {
+        self.ap.start(&mut self.random).unwrap();
+        assert_eq!(self.steps(), "bss starts");
+        assert_eq!(self.started(Starts::Started), "started");
+    }
+
+    /// The start came to `starts`.
+    fn started(&mut self, starts: Starts) -> String {
+        self.starting.take().expect("a start is on its way");
+        let ticket = BssTickets::of([(); BSS_COMMANDS]).start;
+        self.ap
+            .bss_ended(BssEnd::Started(ticket, starts, leaked()), at(self.now));
+        self.steps()
+    }
+
+    /// The interface is empty.
+    fn stopped(&mut self) -> String {
+        let ticket = BssTickets::of([(); BSS_COMMANDS]).stop;
+        self.ap.bss_ended(BssEnd::Stopped(ticket), at(self.now));
+        self.steps()
     }
 
     /// Carry out every step the machine owes now: what it did, in words.
@@ -311,85 +402,170 @@ impl<'p> Bench<'p> {
     fn steps_on<E: Aes128Engine>(&mut self, aes: &mut E) -> String {
         for _ in 0..200 {
             let now = at(self.now);
-            let action = match self.ap.poll_action(now) {
-                None => return core::mem::take(&mut self.did).join(", "),
-                Some(ApStep::Act(action)) => Some(action),
-                Some(ApStep::Ask(ApAsk::GroupNumber(ask))) => {
-                    ask.answer(CcmpPacketNumber::new(self.group_number).unwrap(), aes)
+            let Some(action) = self.ap.poll_action(now, aes) else {
+                return core::mem::take(&mut self.did).join(", ");
+            };
+            let word = match action {
+                ApAction::Compute(operation) => {
+                    let completion = oer_portable_crypto_software_curve::run(operation);
+                    match &mut self.curve {
+                        CurveEngine::Runs => {
+                            self.ap.computed(completion, now, &mut self.random);
+                            None
+                        }
+                        CurveEngine::Holds(held) => {
+                            held.push(completion);
+                            Some("compute".to_string())
+                        }
+                    }
                 }
-                Some(ApStep::Ask(ApAsk::Waiting(ask))) => Some(ask.answer(
-                    |client| {
-                        let data = if self.waiting.contains(&client.get()) {
-                            BufferedTraffic::Buffered
-                        } else {
-                            BufferedTraffic::Clear
-                        };
-                        (power(&self.asleep, client), data)
-                    },
-                    self.group,
-                )),
-                Some(ApStep::Ask(ApAsk::Sleeps(ask))) => {
-                    let power = power(&self.asleep, ask.client());
-                    ask.answer(power)
+                ApAction::Bss(command) => self.command(command),
+                ApAction::Client(command) => self.word(command),
+                ApAction::Query(command) => {
+                    let client = command.client;
+                    self.asked.push(client);
+                    self.until = Some(command.word.how.until);
+                    let [_, _, first, second] = SaQuery::Request {
+                        transaction: command.word.transaction,
+                    }
+                    .encode();
+                    Some(format!(
+                        "{}: question {}",
+                        client.index().get(),
+                        u16::from_le_bytes([first, second])
+                    ))
                 }
-                Some(ApStep::Ask(ApAsk::LastHeard(ask))) => {
-                    ask.answer(ApLastHeard {
-                        frame: at(self.heard),
-                        verified: at(self.verified),
-                    });
+                ApAction::Associated { facts, .. } => {
+                    self.made = Some(facts);
                     None
                 }
-            };
-            let Some(action) = action else { continue };
-            if let ApAction::Compute(operation) = action {
-                let completion = oer_portable_crypto_software_curve::run(operation);
-                match &mut self.curve {
-                    CurveEngine::Runs => {
-                        self.ap.computed(completion, now, &mut self.random);
-                    }
-                    CurveEngine::Holds(held) => {
-                        held.push(completion);
-                        self.did.push("compute".to_string());
-                    }
-                }
-                continue;
-            }
-            let word = match action {
-                ApAction::Transmit(transmit) => {
-                    self.frame = transmit.bytes.to_vec();
-                    self.number = transmit.number;
-                    words(&transmit)
-                }
-                ApAction::Link { client, link } => match link {
-                    ApLink::Make {
-                        protection, facts, ..
-                    } => {
-                        self.made = Some(facts);
-                        format!("{}: link made {protection:?}", client.get())
-                    }
-                    ApLink::Carry => format!("{}: link carries", client.get()),
-                    ApLink::End => format!("{}: link ended", client.get()),
-                },
-                ApAction::InstallPairwiseKey { client, .. } => {
-                    format!("{}: install key", client.get())
-                }
-                ApAction::RemovePairwiseKey { client } => format!("{}: remove key", client.get()),
-                ApAction::InstallGroupKey { .. } => "install group key".to_string(),
-                ApAction::RemoveGroupKey => "remove group key".to_string(),
-                ApAction::Compute(_) => unreachable!("computed above"),
-                ApAction::GroupAfterBeacon => "group after beacon".to_string(),
-                ApAction::Notify(notice) => match notice {
+                ApAction::Notify(notice) => Some(match notice {
                     ApNotice::Started => "started".to_string(),
+                    ApNotice::NotStarted(why) => format!("not started {why:?}"),
                     ApNotice::Stopped => "stopped".to_string(),
                     ApNotice::Joined { client, .. } => format!("{}: joined", client.get()),
                     ApNotice::Left { client, cause, .. } => {
                         format!("{}: left {cause:?}", client.get())
                     }
-                },
+                }),
             };
-            self.did.push(word);
+            self.did.extend(word);
         }
         panic!("the machine owes for ever: {:?}", self.did);
+    }
+
+    /// Take `command` of the BSS, in words.
+    fn command(&mut self, command: BssCommand<(), Block, ModelCaps, CLIENTS>) -> Option<String> {
+        match command {
+            BssCommand::Frame(ticket, to, mut given) => {
+                let tag = self.ap.courier.tag(ticket.at()).expect("the frame is out");
+                self.frame = given.mpdu().to_vec();
+                let order = *given.order();
+                self.order = Some(order);
+                self.sent.push(self.frame.clone());
+                let mut word = words(tag, to, &order, &self.frame);
+                let (block, before, then) = given.into_parts();
+                let mut rooms = EmptyRooms::NONE;
+                if let Some(key) = before.pairwise {
+                    word += " behind its key";
+                    rooms.pairwise = Some(key.vacate().1);
+                }
+                word += match then {
+                    Then::Nothing => "",
+                    Then::Release => ", then its data",
+                    Then::Farewell => ", then more",
+                    Then::Unlink => ", then its link's end",
+                    Then::Keys(_) => panic!("an access point's keys go before a frame"),
+                };
+                self.out.push(Out {
+                    tag,
+                    ticket,
+                    block,
+                    rooms,
+                });
+                Some(word)
+            }
+            BssCommand::Start(_, room) => {
+                self.starting = Some(room.vacate().0);
+                Some("bss starts".to_string())
+            }
+            BssCommand::Protection(ticket, protection) => {
+                self.protection = Some(protection);
+                let end = BssEnd::Protected(ticket, Done::Done);
+                self.ap.bss_ended(end, at(self.now));
+                None
+            }
+            BssCommand::Stop(_) => Some("bss stops".to_string()),
+        }
+    }
+
+    /// Take a client's `command`, in words: a reading that is answered at once has none.
+    fn word(&mut self, command: ClientCommand<(), CLIENTS>) -> Option<String> {
+        let ClientCommand {
+            client,
+            ticket,
+            word,
+        } = command;
+        let index = client.index().get();
+        let holds = matches!(self.lane, Lane::Holds(_));
+        let (did, word) = match word {
+            ClientWord::Link(room) => {
+                let (link, room) = room.vacate();
+                self.link = Some(link);
+                (
+                    Some(format!("{index}: link made {:?}", link.header.protection())),
+                    ClientEndWord::Linked(Done::Done, room),
+                )
+            }
+            ClientWord::Release => (
+                Some(format!("{index}: link carries")),
+                ClientEndWord::Released(Done::Done),
+            ),
+            ClientWord::Unlink => (
+                Some(format!("{index}: link ended")),
+                ClientEndWord::Unlinked,
+            ),
+            ClientWord::Reads => (
+                holds.then(|| format!("{index}: asks")),
+                ClientEndWord::Reads(Some(self.reading())),
+            ),
+        };
+        let end = ClientEnd {
+            client,
+            ticket,
+            word,
+        };
+        match &mut self.lane {
+            Lane::Runs => self.ap.client_ended(end, at(self.now)),
+            Lane::Holds(held) => held.push(end),
+        }
+        did
+    }
+
+    /// What the engine knows now.
+    fn reading(&self) -> ClientReading {
+        ClientReading {
+            heard: LastHeard {
+                frame: at(self.heard),
+                verified: at(self.verified),
+            },
+            group: CcmpPacketNumber::new(self.group_number).unwrap(),
+        }
+    }
+
+    /// The clients' words end when the test says so.
+    fn holds_words(&mut self) {
+        self.lane = Lane::Holds(Vec::new());
+    }
+
+    /// The words that were held end, and the later ones are held on.
+    fn words_end(&mut self) -> String {
+        if let Lane::Holds(held) = &mut self.lane {
+            for end in core::mem::take(held) {
+                self.ap.client_ended(end, at(self.now));
+            }
+        }
+        self.steps()
     }
 
     /// Take `frame` with `integrity`.
@@ -419,47 +595,63 @@ impl<'p> Bench<'p> {
     }
 
     /// The frame of place 0 ended.
-    fn ended(&mut self, end: ApFrameEnd) -> String {
+    fn ended(&mut self, end: FrameEnd) -> String {
         self.end_of(0, end)
     }
 
-    fn end_of(&mut self, client: usize, end: ApFrameEnd) -> String {
-        self.ap
-            .frame_ended(ApTxTag::Client(place(client)), end, at(self.now));
+    fn end_of(&mut self, client: usize, end: FrameEnd) -> String {
+        self.frame_ends(TxTag::Client(place(client)), end);
         self.steps()
     }
 
-    fn reply_ended(&mut self) {
+    /// The frame of `tag` came to `end`, when it is on its way.
+    fn frame_ends(&mut self, tag: TxTag<CLIENTS>, end: FrameEnd) {
+        let Some(at_out) = self.out.iter().position(|out| out.tag == tag) else {
+            return;
+        };
+        let Out {
+            ticket,
+            block,
+            rooms,
+            ..
+        } = self.out.remove(at_out);
         self.ap
-            .frame_ended(ApTxTag::Reply, ApFrameEnd::Acknowledged, at(self.now));
+            .bss_ended(BssEnd::Frame(ticket, end, block, rooms), at(self.now));
+    }
+
+    fn reply_ended(&mut self) {
+        self.frame_ends(TxTag::Reply, FrameEnd::Delivered);
     }
 
     fn sae_ended(&mut self) {
-        self.ap
-            .frame_ended(ApTxTag::Sae, ApFrameEnd::Acknowledged, at(self.now));
+        self.frame_ends(TxTag::Sae, FrameEnd::Delivered);
     }
 
-    fn key_ended(&mut self, client: usize) -> String {
-        self.ap.pairwise_key_ended(place(client));
+    /// The question to the client of place 0 came to `end`.
+    fn question_ended(&mut self, end: FrameEnd) -> String {
+        let end = QueryEnd {
+            client: self.asked.remove(0),
+            ticket: (),
+            end,
+        };
+        self.ap.query_ended(end);
         self.steps()
     }
 
     /// Bring `client` to an authorized one of place `at_place`.
     fn admit(&mut self, client: &mut Client, at_place: usize) {
-        use ApFrameEnd::Acknowledged;
         if client.akm == Akm::Sae {
             client.prove(self);
         } else {
             self.hear(&client.authentication());
-            self.end_of(at_place, Acknowledged);
+            self.end_of(at_place, FrameEnd::Delivered);
         }
         self.hear(&client.association());
-        self.end_of(at_place, Acknowledged);
+        self.end_of(at_place, FrameEnd::Delivered);
         client.learn(&self.frame);
-        self.end_of(at_place, Acknowledged);
+        self.end_of(at_place, FrameEnd::Delivered);
         self.hear(&client.message2());
-        self.key_ended(at_place);
-        self.end_of(at_place, Acknowledged);
+        self.end_of(at_place, FrameEnd::Delivered);
         assert_eq!(
             self.hear(&client.message4()),
             format!("{at_place}: link carries, {at_place}: joined")
@@ -474,7 +666,7 @@ impl<'p> Bench<'p> {
             super::Client::Associating(_) => "associating",
             super::Client::Handshaking(client) => match (client.handshake.ptk(), client.step) {
                 (None, _) => "m1",
-                (Some(_), Exchanging::Begin | Exchanging::KeyOut) => "keying",
+                (Some(_), Exchanging::Asked(_)) => "asked",
                 (Some(_), _) => "m3",
             },
             super::Client::Authorized(_) => "authorized",
@@ -488,23 +680,23 @@ fn place(client: usize) -> Index<CLIENTS> {
 }
 
 /// A frame the machine sends, in words.
-fn words(transmit: &ApTransmit<'_, CLIENTS>) -> String {
-    let bytes = &*transmit.bytes;
+fn words(tag: TxTag<CLIENTS>, to: FrameTo<CLIENTS>, order: &FrameOrder, bytes: &[u8]) -> String {
     let word = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
-    let to = match transmit.tag {
-        ApTxTag::Client(client) => format!("{}: ", client.get()),
-        ApTxTag::Reply => "reply: ".to_string(),
-        ApTxTag::Sae => "sae: ".to_string(),
-        ApTxTag::Beacon | ApTxTag::ProbeResponse => String::new(),
+    let whom = match tag {
+        TxTag::Client(client) => format!("{}: ", client.get()),
+        TxTag::Reply => "reply: ".to_string(),
+        TxTag::Sae => "sae: ".to_string(),
+        TxTag::Beacon | TxTag::ProbeResponse => String::new(),
     };
-    assert_eq!(bytes[4..10], transmit.receiver.octets());
+    if let FrameTo::Client(client) = to {
+        assert_eq!(tag, TxTag::Client(client.index()));
+    }
+    assert_eq!(bytes[22..24], [0; 2], "the engine numbers it");
     let protected = bytes[1] & 0x40 != 0;
-    assert_eq!(
-        protected,
-        transmit.number == ApFrameNumber::Link(FrameProtection::Protected)
-    );
+    assert_eq!(protected, order.sealed == FrameProtection::Protected);
     if protected {
-        // Room for the CCMP header, which the link's holder fills.
+        // Room for the CCMP header, which the engine fills.
+        assert!(matches!(to, FrameTo::Client(_)), "a key is of a link");
         assert_eq!(bytes[24..32], [0; 8]);
         let what = match (bytes[0], &bytes[32..]) {
             (0xa0, [reason, 0]) => format!("disassociation {reason}"),
@@ -517,7 +709,7 @@ fn words(transmit: &ApTransmit<'_, CLIENTS>) -> String {
             }
             other => panic!("an unexpected protected frame {other:?}"),
         };
-        return format!("{to}protected {what}");
+        return format!("{whom}protected {what}");
     }
     let what = match bytes[0] {
         0xb0 if word(24) == 3 => format!(
@@ -540,7 +732,7 @@ fn words(transmit: &ApTransmit<'_, CLIENTS>) -> String {
         }
         other => panic!("an unexpected frame {other:#x}"),
     };
-    format!("{to}{what}")
+    format!("{whom}{what}")
 }
 
 /// The EAPOL packet of a data frame the access point sent.

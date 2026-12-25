@@ -199,62 +199,123 @@ pub struct ApBss<'a> {
     pub switch: Option<ChannelSwitch>,
 }
 
-/// What one beacon says beside its BSS.
-#[derive(Clone, Copy, Debug)]
-pub struct ApBeaconNow<'a> {
-    pub sequence: SequenceNumber,
-    pub dtim_period: DtimPeriod,
-    pub dtim_count: DtimCount,
-    /// What of the group's frames has not gone ([`DtimCount::announced`]).
-    pub group: GroupTraffic,
-    pub waiting: &'a ApWaiting,
+/// The TIM of a beacon that was written without it: where it goes, and what of it the beacon's
+/// writer knows. Who holds the frames that wait puts it there, as the beacon is laid.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BeaconTim {
+    /// The octets before it.
+    at: Length<AP_PROBE_RESPONSE_CAPACITY>,
+    count: DtimCount,
+    period: DtimPeriod,
+}
+
+impl BeaconTim {
+    /// The beacons before the next DTIM one.
+    pub const fn count(&self) -> DtimCount {
+        self.count
+    }
+
+    /// Put the TIM into `beacon`, whose first `length` octets were written without it: that
+    /// frames wait for the clients of `waiting`, and `group` of the group's. The beacon's length
+    /// with it; `None`, and nothing changed, when this is no TIM of the beacon's or its place is
+    /// too short.
+    pub fn put<const N: usize>(
+        self,
+        beacon: &mut [u8],
+        length: Length<N>,
+        group: GroupTraffic,
+        waiting: &ApWaiting,
+    ) -> Option<Length<N>> {
+        let (offset, bitmap, octets) = waiting.partial();
+        let control = TimBitmapControl::from_bytes([0])
+            .with_offset(offset)
+            .with_group(self.count.announced(group) == BufferedTraffic::Buffered);
+        let [control] = control.to_bytes();
+        let fields = [
+            ElementId::TIM.value(),
+            octets.after::<TIM_FIELDS_LEN, TIM_BODY_CAPACITY>().to_u8(),
+            self.count.get(),
+            self.period.get(),
+            control,
+        ];
+        let bitmap = octets.prefix(&bitmap);
+        let at = self.at.get();
+        let tim = fields.len().saturating_add(bitmap.len());
+        let whole = Length::new(length.get().saturating_add(tim)).ok()?;
+        let place = beacon
+            .get_mut(at..whole.get())
+            .filter(|_| at <= length.get())?;
+        // What lies behind the TIM moves up by its length.
+        let rest = place.len().saturating_sub(tim);
+        for from in (0..rest).rev() {
+            let moved = place.get(from).copied();
+            if let (Some(octet), Some(to)) = (moved, place.get_mut(from.saturating_add(tim))) {
+                *to = octet;
+            }
+        }
+        let octets = fields.iter().chain(bitmap);
+        for (octet, value) in place.iter_mut().zip(octets) {
+            *octet = *value;
+        }
+        Some(whole)
+    }
 }
 
 impl ApBss<'_> {
-    /// Write the beacon `now`: its length. The Timestamp goes zero: the
-    /// transmitter writes the TSF there as the beacon goes out (IEEE Std
-    /// 802.11-2020, 9.4.1.10).
+    /// The TIM of the beacon that [`Self::write_beacon`] writes, which counts `count` beacons of
+    /// `period` to the next DTIM one.
+    pub fn tim(&self, period: DtimPeriod, count: DtimCount) -> BeaconTim {
+        BeaconTim {
+            at: self.before_tim(),
+            count,
+            period,
+        }
+    }
+
+    /// Write the beacon but for its TIM ([`BeaconTim::put`]): its length without it. The Timestamp
+    /// goes zero: the transmitter writes the TSF there as the beacon goes out (IEEE Std
+    /// 802.11-2020, 9.4.1.10). So does the Sequence Number, which whoever lays the beacon writes.
     ///
     /// An array shorter than the longest beacon does not build:
     ///
     /// ```compile_fail,E0080
-    /// use oer_protocols_ieee80211_wire::beacon::{AP_BEACON_CAPACITY, ApBeaconNow, ApBss};
-    /// fn short(bss: &ApBss<'_>, now: &ApBeaconNow<'_>) {
-    ///     let _length = bss.write_beacon(&mut [0; AP_BEACON_CAPACITY - 1], now);
+    /// use oer_protocols_ieee80211_wire::beacon::{AP_BEACON_CAPACITY, ApBss};
+    /// use oer_portable_values_bounded::Length;
+    /// const SHORT: usize = AP_BEACON_CAPACITY - 1;
+    /// fn short(bss: &ApBss<'_>) {
+    ///     let _length: Length<SHORT> = bss.write_beacon(&mut [0; SHORT]);
     /// }
-    /// # let _built: fn(&ApBss<'_>, &ApBeaconNow<'_>) = short;
+    /// # let _built: fn(&ApBss<'_>) = short;
     /// ```
-    pub fn write_beacon<const N: usize>(
-        &self,
-        output: &mut [u8; N],
-        now: &ApBeaconNow<'_>,
-    ) -> Length<N> {
+    pub fn write_beacon<const N: usize>(&self, output: &mut [u8; N]) -> Length<N> {
         const {
             if N < AP_BEACON_CAPACITY {
                 panic!("the longest beacon fits its array");
             }
         }
-        let (offset, bitmap, octets) = now.waiting.partial();
-        let control = TimBitmapControl::from_bytes([0])
-            .with_offset(offset)
-            .with_group(now.dtim_count.announced(now.group) == BufferedTraffic::Buffered);
-        let [control] = control.to_bytes();
-        let tim = [
-            ElementId::TIM.value(),
-            octets.after::<TIM_FIELDS_LEN, TIM_BODY_CAPACITY>().to_u8(),
-            now.dtim_count.get(),
-            now.dtim_period.get(),
-            control,
-        ];
-        self.write(
-            self.fixed(
-                BEACON_FRAME_CONTROL,
-                Eui48::BROADCAST,
-                now.sequence,
-                TsfInstant::EPOCH,
-            ),
-            [&tim, octets.prefix(&bitmap)],
-            output,
+        let fixed = self.fixed(
+            BEACON_FRAME_CONTROL,
+            Eui48::BROADCAST,
+            SequenceNumber::ZERO,
+            TsfInstant::EPOCH,
+        );
+        self.write(fixed, output)
+    }
+
+    /// The octets of a beacon before its TIM: its fixed part and the elements that go before
+    /// ([`Self::write`]).
+    fn before_tim(&self) -> Length<AP_PROBE_RESPONSE_CAPACITY> {
+        const RATES: usize = 2 + LegacyRates::SUPPORTED_LEN as usize;
+        const DSSS: usize = 3;
+        let dsss = match self.channel.get().band() {
+            Band::Ghz2_4 => DSSS,
+            Band::Ghz5 => 0,
+        };
+        let ssid = self.ssid.length().get();
+        Length::clamped(
+            const { FIXED_LEN + 2 + RATES }
+                .saturating_add(ssid)
+                .saturating_add(dsss),
         )
     }
 
@@ -274,7 +335,6 @@ impl ApBss<'_> {
         }
         self.write(
             self.fixed(PROBE_RESPONSE_FRAME_CONTROL, peer, sequence, tsf),
-            [&[], &[]],
             output,
         )
     }
@@ -310,7 +370,7 @@ impl ApBss<'_> {
         fixed
     }
 
-    /// `fixed`, then every element, `tim` in its place. The caller checked
+    /// `fixed`, then every element but a beacon's TIM. The caller checked
     /// that the longest of it fits `output`.
     ///
     /// The elements go in the order of their frame's table, the vendor's own,
@@ -320,12 +380,7 @@ impl ApBss<'_> {
     /// SOURCE: IEEE Std 802.11-2020, 9.3.3.1 (elements go in the order
     /// specified), 9.3.3.2, Table 9-32 (Beacon) and 9.3.3.10, Table 9-39
     /// (Probe Response), which order these elements alike.
-    fn write<const N: usize>(
-        &self,
-        fixed: [u8; FIXED_LEN],
-        [tim, bitmap]: [&[u8]; 2],
-        output: &mut [u8; N],
-    ) -> Length<N> {
+    fn write<const N: usize>(&self, fixed: [u8; FIXED_LEN], output: &mut [u8; N]) -> Length<N> {
         let channel = self.channel.get();
         // The 2.4 GHz BSS carries the DSSS Parameter Set and the ERP element;
         // a 5 GHz one carries neither.
@@ -350,8 +405,7 @@ impl ApBss<'_> {
             ],
             self.advertisement.legacy_rates.supported(),
             if ghz2_4 { &dsss } else { &[] },
-            tim,
-            bitmap,
+            // The TIM goes here ([`Self::before_tim`]).
             announcement,
             if ghz2_4 { &erp } else { &[] },
             &[

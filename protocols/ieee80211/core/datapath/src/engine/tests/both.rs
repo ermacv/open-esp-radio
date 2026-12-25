@@ -353,10 +353,6 @@ fn a_received_frame_is_its_own_interfaces() {
             let _ = engine.received(&mut around.turn());
             let refusals = flowing!(engine, station).refusals();
             let got = (tags(&around), around.told.of.clone(), refusals.foreign);
-            let polls = usize::from(matches!(whither, Whither::Polls));
-            let polled = around.told.clients.iter();
-            let polled = polled.filter(|heard| matches!(heard, Heard::Polled(A, _)));
-            assert_eq!(polled.count(), polls, "row {index}");
             let expected = match whither {
                 Whither::Back | Whither::Polls => (std::vec![], std::vec![], 0),
                 Whither::Network => (std::vec![tag], std::vec![], 0),

@@ -13,7 +13,7 @@
 
 use super::clients_commanded::{A, B, asks, frame, order, tell, tickets};
 use super::search_both::{Visit, search};
-use super::sleep::{Beside, Two, says};
+use super::sleep::{Beside, Two, polls, says};
 use super::*;
 use crate::own::GIVEN_FRAMES;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
@@ -185,11 +185,7 @@ impl World<'_, '_> {
             Move::Polls => {
                 self.says -= 1;
                 self.polled = self.asked;
-                let mut data = ap_flowing(&mut *self.engine);
-                let PeerPlace::Linked(mut peer) = data.client(A) else {
-                    panic!("A is linked");
-                };
-                let _ = peer.polled(&mut self.around.turn());
+                polls(&mut *self.engine, &mut self.around);
             }
             Move::Ends(delivered) => {
                 self.losses -= u8::from(!delivered);

@@ -14,7 +14,7 @@
 //! - `G5`: what a beacon would say of the group is what is there;
 //! - `G6`: nothing that may go waits beside a free queue with no answer outstanding.
 
-use super::group::{ALL, beacon, beacon_of_a_shallow_store, group, install, link, offer, traffic};
+use super::group::{ALL, beacon, beacon_of_a_shallow_store, install, link, offer, traffic};
 use super::receive::{meta, uplink};
 use super::search_both::{Visit, search};
 use super::sleep::{Beside, Two, ends, polls, says};
@@ -395,7 +395,7 @@ impl World<'_, '_> {
         if self.open && !more_of_the_group && !self.group_on_air() {
             self.open = false;
         }
-        let told = group!(self.engine, Linked, |group| group.last_number());
+        let told = self.engine.parts.1.last_number();
         if told.value() != u64::from(self.number) {
             self.problems
                 .push("G2 a client that joins is told another number");

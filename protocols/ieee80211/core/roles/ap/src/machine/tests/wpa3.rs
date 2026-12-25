@@ -3,7 +3,7 @@
 
 use super::table::check_on;
 use super::*;
-use ApFrameEnd::{Acknowledged, NotSent, Unacknowledged};
+use FrameEnd::{Delivered, NotAcknowledged};
 use oer_protocols_ieee80211_core_security_rsn::frames::parse_gtk_key_data;
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
 
@@ -72,12 +72,13 @@ fn open_system_is_answered_and_takes_nobody_s_proof() {
     let mut bench = serving(&mut slot);
     let mut client = Client::wpa3(1);
     client.prove(&mut bench);
-    let until = bench.ap.places[0].deadline();
+    let until = |bench: &Bench<'_>| bench.ap.places[0].deadline(bench.ap.ready(place(0)));
+    let first = until(&bench);
     bench.now = 1_000;
     bench.hear(&client.authentication());
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     // Nor does it hold the place longer.
-    assert_eq!(bench.ap.places[0].deadline(), until);
+    assert_eq!(until(&bench), first);
     assert_eq!(
         bench.hear(&client.association()),
         "0: link made Ccmp, 0: association 0"
@@ -95,8 +96,8 @@ fn an_association_request_ends_no_association_of_an_authorized_client() {
             "0: link made Ccmp, 0: association 0 -> associating",
             "0: link ended, 0: link made Ccmp",
             "0: link ended, 0: link made Ccmp, 0: association 0 -> associating",
-            "0: link ended -> associating",
-            "0: link ended, 0: remove key -> associating",
+            "-> associating",
+            "0: link ended, 0: link made Ccmp, 0: association 0 -> associating",
             "0: protected query 9252, reply: association 30",
             "=",
         ],
@@ -129,7 +130,7 @@ fn an_open_end_is_taken_until_the_client_s_key_is_known_and_dropped_from_then_on
     disassociated[1] = "=";
     check("disassociation", disassociated, |bench, client| {
         let frame = client.management(10, &[8, 0]);
-        let keyed = matches!(bench.state(0), "keying" | "m3" | "authorized");
+        let keyed = matches!(bench.state(0), "asked" | "m3" | "authorized");
         let received = bench.take(&frame, Integrity::Unverified);
         assert_eq!(
             received == ApReceived::Dropped(ApDrop::Unprotected),
@@ -155,9 +156,9 @@ fn a_protected_end_is_taken_when_it_verifies_and_only_then() {
                 "=",
                 "=",
                 "=",
-                "0: link ended -> leaving",
-                "0: link ended, 0: remove key -> leaving",
-                "0: link ended, 0: remove key -> leaving",
+                "-> leaving",
+                "0: link ended, 0: left Departed -> free",
+                "0: link ended, 0: left Departed -> free",
                 "=",
             ],
             |bench, client| {
@@ -200,16 +201,16 @@ fn an_sa_query_request_is_answered_by_an_authorized_client_s_key_alone() {
 
 #[test]
 fn a_client_that_is_ended_is_told_under_its_key_from_its_installation_on() {
-    let open = "0: link ended, 0: deauthentication 2 -> leaving";
-    let protected = "0: protected deauthentication 2 -> leaving";
+    let open = "0: deauthentication 2, then its link's end -> leaving";
+    let protected = "0: protected deauthentication 2, then its link's end -> leaving";
     check(
         "remove",
         [
             "=",
             "0: deauthentication 2 -> leaving",
-            "0: link ended -> leaving",
+            "-> leaving",
             open,
-            open,
+            "-> leaving",
             protected,
             protected,
             "=",
@@ -219,16 +220,16 @@ fn a_client_that_is_ended_is_told_under_its_key_from_its_installation_on() {
             bench.steps()
         },
     );
-    let open = "0: link ended, 0: disassociation 2 -> leaving";
-    let protected = "0: protected disassociation 2 -> leaving";
+    let open = "0: disassociation 2, then more -> leaving";
+    let protected = "0: protected disassociation 2, then more -> leaving";
     check(
         "stop",
         [
-            "remove group key",
+            "bss stops",
             "0: deauthentication 2 -> leaving",
-            "0: link ended -> leaving",
+            "-> leaving",
             open,
-            open,
+            "-> leaving",
             protected,
             protected,
             "=",
@@ -243,11 +244,11 @@ fn a_client_that_is_ended_is_told_under_its_key_from_its_installation_on() {
         [
             "=",
             "0: deauthentication 2 -> leaving",
-            "0: link ended -> leaving",
+            "-> leaving",
             "0: m1 #2",
             "=",
             "0: m3 #3",
-            "0: protected disassociation 4 -> leaving",
+            "0: protected disassociation 4, then more -> leaving",
             "=",
         ],
         |bench, _| {
@@ -262,8 +263,7 @@ fn a_client_that_is_ended_is_told_under_its_key_from_its_installation_on() {
     );
 }
 
-/// The link numbers the frames of the leave: it ends after the last of them,
-/// and its key after it.
+/// The key of the link seals the frames of the leave: both end behind the last of them.
 #[test]
 fn a_protected_leave_keeps_its_link_until_the_last_frame_is_out() {
     let mut slot = MaybeUninit::uninit();
@@ -271,13 +271,14 @@ fn a_protected_leave_keeps_its_link_until_the_last_frame_is_out() {
     let mut client = Client::wpa3(1);
     bench.admit(&mut client, 0);
     bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "0: protected disassociation 2");
-    assert_eq!(bench.ended(NotSent), "0: protected deauthentication 2");
+    assert_eq!(bench.steps(), "0: protected disassociation 2, then more");
+    assert_eq!(
+        bench.ended(NOT_SENT),
+        "0: protected deauthentication 2, then its link's end"
+    );
     assert_eq!(bench.steps(), "");
-    assert_eq!(bench.ended(Unacknowledged), "0: link ended, 0: remove key");
-    assert_eq!(bench.key_ended(0), "0: left Stopped, remove group key");
-    bench.ap.group_key_ended();
-    assert_eq!(bench.steps(), "stopped");
+    assert_eq!(bench.ended(NotAcknowledged), "0: left Stopped, bss stops");
+    assert_eq!(bench.stopped(), "stopped");
 }
 
 /// Message 1 names the PMK, Message 3 carries the network's RSNXE and both
@@ -289,22 +290,20 @@ fn a_handshake_carries_the_network_s_elements_and_both_group_keys_of_its_run() {
     bench.ap.set_profile(&profile(wpa3(), CLIENTS)).unwrap();
     let mut keys = Vec::new();
     for _ in 0..2 {
-        bench.ap.start(&mut bench.random).unwrap();
-        bench.steps();
-        bench.ap.group_key_ended();
-        bench.steps();
+        bench.start();
         let mut client = Client::wpa3(1);
         client.prove(&mut bench);
         bench.hear(&client.association());
-        assert_eq!(bench.ended(Acknowledged), "0: m1 #1");
+        assert_eq!(bench.ended(Delivered), "0: m1 #1");
         let named = message(&bench.frame);
         let mut kde = vec![0xdd, 20, 0x00, 0x0f, 0xac, 4];
         kde.extend_from_slice(&client.pmkid);
         assert_eq!(named.key_frame().unwrap().key_data(), kde);
         client.learn(&bench.frame);
-        bench.ended(Acknowledged);
-        bench.hear(&client.message2());
-        assert_eq!(bench.key_ended(0), "0: m3 #2");
+        bench.ended(Delivered);
+        assert_eq!(bench.hear(&client.message2()), "0: m3 #2 behind its key");
+        // The engine seals and opens this client's management frames.
+        assert_eq!(bench.link.unwrap().management, FrameProtection::Protected);
         let frame = message(&bench.frame);
         let mut wrapped = frame.key_frame().unwrap().key_data().to_vec();
         let plain = oer_portable_crypto_modes::rfc3394::unwrap(
@@ -330,7 +329,7 @@ fn a_handshake_carries_the_network_s_elements_and_both_group_keys_of_its_run() {
         bench.ap.finish();
         bench.steps();
         // The frame that was on its way is the port's.
-        bench.ended(NotSent);
+        bench.ended(NOT_SENT);
     }
     keys.sort_unstable();
     keys.dedup();
@@ -361,7 +360,7 @@ fn a_run_draws_every_key_or_does_not_start() {
         assert_eq!(bench.steps(), "");
     }
     bench.ap.start(&mut Ends(3)).unwrap();
-    assert_eq!(bench.steps(), "install group key");
+    assert_eq!(bench.steps(), "bss starts");
 }
 
 /// The client is there: it answers, and nothing of its association changed.
@@ -383,7 +382,7 @@ fn a_forged_association_request_ends_with_the_client_s_answer() {
     let rsnxe = bench.frame.windows(3).filter(|octets| *octets == RSNXE3);
     assert_eq!(rsnxe.count(), 1);
     bench.reply_ended();
-    assert_eq!(bench.ended(Unacknowledged), "");
+    assert_eq!(bench.ended(NotAcknowledged), "");
     // While it runs another request is told the time that is left, rounded
     // up, and starts no other.
     bench.now = start + 1_024 * 100 + 1;
@@ -395,10 +394,11 @@ fn a_forged_association_request_ends_with_the_client_s_answer() {
         let due = bench.ap.poll_deadline().unwrap();
         assert_eq!(due, at(start + ordinal * 200_000));
         bench.now = due.as_micros();
-        assert_eq!(bench.steps(), format!("0: protected query {identifier}"));
+        // By the engine, which keeps it for a client that sleeps, until the procedure's end.
+        assert_eq!(bench.steps(), format!("0: question {identifier}"));
         // One that waits for its end is not asked twice.
         assert_eq!(bench.ap.poll_deadline(), Some(at(start + 1_024_000)));
-        bench.ended(Acknowledged);
+        bench.question_ended(Delivered);
     }
     // An answer to a Request of another procedure ends nothing.
     let other = client.sa_query(1, 9255);
@@ -423,12 +423,12 @@ fn a_forged_association_request_ends_with_the_client_s_answer() {
 /// Bring the query that `client` lost its association for to an end: it acknowledges each
 /// Request and answers none.
 fn unanswered(bench: &mut Bench<'_>, client: &mut Client) {
-    asked(bench, &client.association(), Acknowledged);
+    asked(bench, &client.association(), Delivered);
 }
 
 /// Bring the query that `request` starts to an end without an answer, each Request of it ended
 /// by `end`.
-fn asked(bench: &mut Bench<'_>, request: &[u8], end: ApFrameEnd) {
+fn asked(bench: &mut Bench<'_>, request: &[u8], end: FrameEnd) {
     let did = bench.hear(request);
     assert!(did.starts_with("0: protected query"), "{did}");
     assert!(did.ends_with("association 30"), "{did}");
@@ -436,8 +436,8 @@ fn asked(bench: &mut Bench<'_>, request: &[u8], end: ApFrameEnd) {
     bench.ended(end);
     for _ in 0..5 {
         bench.now = bench.ap.poll_deadline().unwrap().as_micros();
-        assert!(bench.steps().starts_with("0: protected query"));
-        bench.ended(end);
+        assert!(bench.steps().starts_with("0: question"));
+        bench.question_ended(end);
     }
     bench.now = bench.ap.poll_deadline().unwrap().as_micros();
     assert_eq!(bench.steps(), "", "the client is told nothing");
@@ -460,21 +460,19 @@ fn an_unanswered_query_lets_the_request_that_comes_back_through() {
     // The request may be forged for all that: the client is told under its old key.
     assert_eq!(
         bench.hear(&client.association()),
-        "0: protected disassociation 2"
+        "0: protected disassociation 2, then more"
     );
-    assert_eq!(
-        bench.number,
-        ApFrameNumber::Link(FrameProtection::Protected)
-    );
-    // The link, which numbers that frame, ends behind it.
+    // The link, whose key seals that frame, ends behind it.
     assert_eq!(bench.hear(&client.association()), "");
-    assert_eq!(bench.ended(Unacknowledged), "0: link ended, 0: remove key");
-    assert_eq!(bench.key_ended(0), "0: link made Ccmp, 0: association 0");
+    assert_eq!(
+        bench.ended(NotAcknowledged),
+        "0: link ended, 0: link made Ccmp, 0: association 0"
+    );
     // It proves the PMK of its last exchange.
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     client.learn(&bench.frame);
-    bench.ended(Acknowledged);
-    assert_eq!(bench.hear(&client.message2()), "0: install key");
+    bench.ended(Delivered);
+    assert_eq!(bench.hear(&client.message2()), "0: m3 #2 behind its key");
 }
 
 /// The request that comes before the holder of the client's data was asked comes back once
@@ -488,14 +486,17 @@ fn a_request_at_the_query_s_very_end_comes_back_at_once() {
     bench.now += 1;
     bench.hear(&client.association());
     bench.reply_ended();
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     bench.now += 1_024_000 - 1;
     // The next Request goes too, and is on its way at the end.
     let did = bench.hear(&client.association());
-    assert!(did.starts_with("0: protected query"), "{did}");
+    assert!(did.starts_with("0: question"), "{did}");
     assert!(did.ends_with("reply: association 30"), "{did}");
     assert_eq!(comeback(&bench.frame), 1);
-    for (state, did) in [("authorized", "reply: association 30"), ("associating", "")] {
+    for (state, did) in [
+        ("authorized", "reply: association 30"),
+        ("associating", "0: protected disassociation 2, then more"),
+    ] {
         bench.reply_ended();
         bench.now += 1;
         assert_eq!(bench.hear(&client.association()), did);
@@ -581,7 +582,7 @@ fn a_late_request_asks_again_whether_the_client_was_heard() {
             // Another query begins.
             assert!(did.starts_with("0: protected query"), "{did}");
         } else {
-            assert_eq!(did, "0: protected disassociation 2");
+            assert_eq!(did, "0: protected disassociation 2, then more");
         }
     }
 }
@@ -599,72 +600,39 @@ fn a_query_needs_a_random_number_and_the_refusal_does_not() {
     assert_eq!(bench.ap.poll_deadline(), inactivity);
 }
 
-/// The first Request goes to a client that sleeps too, for the one that asked listens. The next
-/// one waits: its bit is in the TIM, and it goes when the client polls for it or wakes.
+/// The first Request goes to a client that sleeps too, for the one that asked listens. The next one
+/// is the engine's, which keeps it for a client that sleeps, no longer than the query runs. Our
+/// Response to the client's own Request goes beside it.
 #[test]
-fn a_query_waits_for_a_client_that_sleeps() {
-    for polls in [true, false] {
-        let mut slot = MaybeUninit::uninit();
-        let mut bench = serving(&mut slot);
-        let mut client = Client::wpa3(1);
-        bench.admit(&mut client, 0);
-        bench.ap.tsf_started(at(bench.now));
-        bench.steps();
-        bench.sleeps(0);
-        assert_eq!(
-            bench
-                .ap
-                .polled(place(0), AssociationId::of_place(Index::constant::<0>())),
-            ApPolled::Holder
-        );
-        // Of another identifier than its own, a poll is nobody's.
-        assert_eq!(
-            bench
-                .ap
-                .polled(place(0), AssociationId::of_place(Index::constant::<1>())),
-            ApPolled::NotIts
-        );
-        let did = bench.hear(&client.association());
-        assert!(did.starts_with("0: protected query"), "{did}");
-        bench.ended(Unacknowledged);
-        bench.now += 200_000;
-        assert_eq!(bench.steps(), "", "the next one waits");
-        // Our Response to its own does not wait.
-        let request = client.sa_query(0, 9);
-        assert_eq!(bench.hear(&request), "0: protected answer 9");
-        bench.ended(Acknowledged);
-        bench
-            .ap
-            .frame_ended(ApTxTag::Beacon, NotSent, at(bench.now));
-        bench.now = bench.ap.poll_deadline().unwrap().as_micros();
-        assert_eq!(bench.steps(), "beacon");
-        let tim = bench
-            .frame
-            .windows(2)
-            .position(|element| element == [5, 4])
-            .unwrap();
-        // The client's association identifier is 1.
-        assert_eq!(bench.frame[tim + 5], 0b10);
-        if polls {
-            assert_eq!(
-                bench
-                    .ap
-                    .polled(place(0), AssociationId::of_place(Index::constant::<0>())),
-                ApPolled::Machine
-            );
-            assert!(bench.steps().starts_with("0: protected query"));
-            assert_eq!(
-                bench
-                    .ap
-                    .polled(place(0), AssociationId::of_place(Index::constant::<0>())),
-                ApPolled::Holder
-            );
-        } else {
-            bench.wakes(0);
-            let did = bench.steps();
-            assert!(did.contains("0: protected query"), "{did}");
-        }
-    }
+fn a_later_request_of_a_query_is_the_engines_to_keep() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = serving(&mut slot);
+    let mut client = Client::wpa3(1);
+    bench.admit(&mut client, 0);
+    let start = bench.now;
+    let did = bench.hear(&client.association());
+    assert!(did.starts_with("0: protected query"), "{did}");
+    bench.reply_ended();
+    bench.ended(NotAcknowledged);
+    bench.now += 200_000;
+    assert!(bench.steps().starts_with("0: question"));
+    assert_eq!(bench.until, Some(at(start + 1_024_000)));
+    let request = client.sa_query(0, 9);
+    assert_eq!(bench.hear(&request), "0: protected answer 9");
+    bench.ended(Delivered);
+    // It did not go in its time: the procedure ends as if none had run, and the next one's first
+    // Request does not wait for the last one's end, which says nothing of it.
+    bench.now = start + 1_024_000;
+    assert_eq!(bench.steps(), "");
+    let did = bench.hear(&client.association());
+    assert!(did.starts_with("0: protected query"), "{did}");
+    assert_eq!(bench.question_ended(Delivered), "");
+    bench.ended(NotAcknowledged);
+    bench.reply_ended();
+    bench.now += 1_024_000;
+    bench.steps();
+    let did = bench.hear(&client.association());
+    assert!(did.contains("association 30"), "nobody heard us: {did}");
 }
 
 /// Two forged association requests end no association of a client that dozes, however often they
@@ -685,29 +653,32 @@ fn forged_frames_end_no_association_of_a_client_that_did_not_hear_us() {
             // The Current AP Address follows the capabilities and the listen interval.
             request.splice(28..28, AP);
         }
-        bench.sleeps(0);
         for _ in 0..3 {
             let start = bench.now;
             let did = bench.hear(&request);
             assert!(did.starts_with("0: protected query"), "{did}");
             assert!(did.ends_with("association 30"), "{did}");
             bench.reply_ended();
-            assert_eq!(bench.ended(Unacknowledged), "");
-            for due in [start + 200_000, start + 1_024_000] {
-                assert_eq!(bench.ap.poll_deadline(), Some(at(due)));
-                bench.now = due;
-                assert_eq!(bench.steps(), "");
+            assert_eq!(bench.ended(NotAcknowledged), "");
+            for (due, does) in [(200_000, "0: question"), (1_024_000, "")] {
+                assert_eq!(bench.ap.poll_deadline(), Some(at(start + due)));
+                bench.now = start + due;
+                assert!(bench.steps().starts_with(does));
                 assert_eq!(bench.state(0), "authorized");
             }
+            // The client slept all the while.
+            bench.question_ended(NOT_SENT);
         }
-        bench.wakes(0);
-        for end in [Unacknowledged, NotSent] {
+        for end in [NotAcknowledged, NOT_SENT] {
             for _ in 0..2 {
                 asked(&mut bench, &request, end);
             }
         }
         unanswered(&mut bench, &mut client);
-        assert_eq!(bench.hear(&request), "0: protected disassociation 2");
+        assert_eq!(
+            bench.hear(&request),
+            "0: protected disassociation 2, then more"
+        );
         assert_eq!(bench.state(0), "associating");
     }
 }
@@ -725,7 +696,7 @@ fn an_association_that_ends_beside_the_last_one_s_farewell_is_told_under_its_key
         unanswered(&mut bench, &mut client);
         assert_eq!(
             bench.hear(&client.association()),
-            "0: protected disassociation 2"
+            "0: protected disassociation 2, then more"
         );
         if heard {
             bench.ap.remove(client.individual()).unwrap();
@@ -734,10 +705,15 @@ fn an_association_that_ends_beside_the_last_one_s_farewell_is_told_under_its_key
         }
         assert_eq!(bench.steps(), "", "the first frame is on its way");
         assert_eq!(
-            bench.ended(Unacknowledged),
-            "0: protected deauthentication 2"
+            bench.ended(NotAcknowledged),
+            "0: protected deauthentication 2, then its link's end"
         );
-        assert_eq!(bench.ended(Unacknowledged), "0: link ended, 0: remove key");
+        let cause = if heard {
+            "Removed"
+        } else {
+            "AssociationTimeout"
+        };
+        assert_eq!(bench.ended(NotAcknowledged), format!("0: left {cause}"));
     }
 }
 
@@ -751,10 +727,10 @@ fn a_cached_pmksa_admits_by_open_system_and_nothing_else_does() {
     client.prove(&mut bench);
     bench.ap.remove(client.individual()).unwrap();
     bench.steps();
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     assert_eq!(bench.state(0), "free");
     assert_eq!(bench.hear(&client.authentication()), "0: authentication 0");
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     let naming = |pmkid: &[u8; 16]| {
         let mut rsn = RSN3.to_vec();
         rsn[1] = 26 + 16;
@@ -781,10 +757,10 @@ fn a_cached_pmksa_admits_by_open_system_and_nothing_else_does() {
         bench.hear(&client.association()),
         "0: link made Ccmp, 0: association 0"
     );
-    bench.ended(Acknowledged);
+    bench.ended(Delivered);
     client.learn(&bench.frame);
-    bench.ended(Acknowledged);
-    assert_eq!(bench.hear(&client.message2()), "0: install key");
+    bench.ended(Delivered);
+    assert_eq!(bench.hear(&client.message2()), "0: m3 #2 behind its key");
     // One that proved itself is admitted whatever it names.
     other.rsn = naming(&[7; 16]);
     assert_eq!(
@@ -839,7 +815,7 @@ fn a_client_proven_by_sae_gives_way_to_another_one_by_sae_alone() {
     for (index, client) in forged[..2].iter_mut().enumerate() {
         bench.now += 1;
         bench.hear(&client.authentication());
-        bench.end_of(index + 1, Acknowledged);
+        bench.end_of(index + 1, Delivered);
     }
     // The oldest of all is the proven one, and it stays.
     bench.now += 1;
@@ -847,7 +823,7 @@ fn a_client_proven_by_sae_gives_way_to_another_one_by_sae_alone() {
         bench.hear(&forged[2].authentication()),
         "1: authentication 0"
     );
-    bench.end_of(1, Acknowledged);
+    bench.end_of(1, Delivered);
     assert_eq!(holds(&bench, &proven[0]), Some(0));
     for (index, at_place) in [(1, 2), (2, 1)] {
         bench.now += 1;
@@ -897,9 +873,8 @@ fn a_stop_waits_for_the_operation_that_is_on_its_way() {
     bench.ap.stop().unwrap();
     assert_eq!(bench.steps(), "", "neither the key nor the end");
     bench.ap.computed(completion, at(1), &mut bench.random);
-    assert_eq!(bench.steps(), "remove group key");
-    bench.ap.group_key_ended();
-    assert_eq!(bench.steps(), "stopped");
+    assert_eq!(bench.steps(), "bss stops");
+    assert_eq!(bench.stopped(), "stopped");
     assert_eq!(bench.ap.sae_counts(), SaeCounts::default());
 }
 
@@ -914,10 +889,7 @@ fn a_finished_run_leaves_its_operation_to_the_engine() {
         bench.ap.finish();
         assert_eq!(bench.steps(), "stopped");
         bench.ap.set_profile(&profile(security(), CLIENTS)).unwrap();
-        bench.ap.start(&mut bench.random).unwrap();
-        bench.steps();
-        bench.ap.group_key_ended();
-        bench.steps();
+        bench.start();
         // One operation of an asker at a time: the next one waits for it.
         let (_, frame) = Client::wpa3(2).commit();
         assert_eq!(bench.hear(&frame), "");
@@ -1005,5 +977,5 @@ fn a_frame_of_an_exchange_is_awaited_before_the_next_one() {
     bench.ap.stop().unwrap();
     assert_eq!(bench.steps(), "");
     bench.sae_ended();
-    assert_eq!(bench.steps(), "remove group key");
+    assert_eq!(bench.steps(), "bss stops");
 }

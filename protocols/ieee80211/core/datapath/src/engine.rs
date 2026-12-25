@@ -97,8 +97,7 @@ pub use oer_protocols_ieee80211_core_upper_mac::fragmentation::FragmentContext;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::Fragments;
 use oer_protocols_ieee80211_wire::beacon::GroupTraffic;
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
-use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
-use oer_protocols_ieee80211_wire::management::AssociationId;
+use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
 #[cfg(test)]
 use oer_protocols_ieee80211_wire::qos::Tid;
@@ -106,13 +105,12 @@ use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
-use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 
 use crate::events::{DataEvent, DataLoss};
 use crate::names;
 pub use crate::names::{Client, Member, PeerOf, Whose};
 use crate::network::Said;
-use crate::own::{Fate, OWN_BLOCKS};
+use crate::own::{Commanding, Fate, OWN_BLOCKS};
 pub use crate::plane::NewLink;
 use crate::plane::{
     AggregateRates, BssData, DataPlane, Form, Linked, NotRenumbered, PlanRates, PpduPlan,
@@ -192,9 +190,9 @@ pub trait Told<'id> {
         frame: &Received<'_, M>,
     );
 
-    /// What an access point hears of its clients, before the frame that says
-    /// it goes its own way. A station's engine tells none.
-    fn client<const PEERS: usize>(&mut self, event: ClientEvent<PEERS>);
+    /// Data or a PS-Poll came to an access point from `address`, which has no link, before the
+    /// frame that says it goes its own way. A station's engine tells none.
+    fn stranger(&mut self, address: IndividualAddress);
 
     /// The TID `peer`'s link named ([`UnnamedTids::name`]) has nothing in
     /// the port's places: `number` is the one its next data MPDU carries,
@@ -216,19 +214,6 @@ pub enum FrameOf<const PEERS: usize> {
     /// Of a station that has no link, for the interface of this role: to it, to a group, or
     /// what a station overhears.
     Stranger(VifRole),
-}
-
-/// What an access point's controller is told of a client from the frames the
-/// ring gave.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ClientEvent<const PEERS: usize> {
-    /// The client slept and listens again: its view says how it is ([`LinkedPeer::power`]).
-    Woke(Peer<PEERS>),
-    /// The client asked for one frame, by the identifier it says is its own. Whose turn it is
-    /// the controller says: its own frame's, or the data's ([`LinkedPeer::polled`]).
-    Polled(Peer<PEERS>, AssociationId),
-    /// Data or a PS-Poll came from an address that has no link.
-    Stranger(IndividualAddress),
 }
 
 /// What one section is lent: the port, the network's end, the rate policy,
@@ -507,7 +492,7 @@ impl Hold {
     }
 }
 
-/// When a client was last heard ([`LinkedPeer::last_heard`]); before its first frame, when its
+/// When a client was last heard ([`ClientReading`]); before its first frame, when its
 /// link was made.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LastHeard {
@@ -1262,6 +1247,29 @@ where
         (self.parts.goes(group) == Goes::First).then(|| QueueId::new(group, GROUP_TID))
     }
 
+    /// Whether a frame waits for `peer` that is kept for it while it sleeps: data at the network,
+    /// in a buffer being written, or in the port, not on the air; or a reply of a receive agreement
+    /// or our SA Query Request (IEEE Std 802.11-2024, 11.2.2). It is what an access point's beacon
+    /// says of a client that sleeps, read from the bits, the lists and the debts and kept beside
+    /// none.
+    fn buffered(&self, port: &P, peer: Peer<PEERS>) -> BufferedTraffic {
+        let Self { queues, parts, .. } = self;
+        either(parts.reply_waits(peer), more_than(queues, port, peer, 0))
+    }
+
+    /// What of the group's frames has not gone, for a beacon that is laid, its `window` being so.
+    fn group_traffic(&self, port: &P, window: WindowIs) -> GroupTraffic {
+        let group = names::group();
+        if window == WindowIs::Open {
+            return GroupTraffic::Going;
+        }
+        let waits = more_than(&self.queues, port, group, 0) == BufferedTraffic::Buffered;
+        match self.parts.goes(group) {
+            Goes::Ahead if waits => GroupTraffic::Waits,
+            _ => GroupTraffic::Nothing,
+        }
+    }
+
     /// The queue that answers `peer`'s poll: of the highest access category that has
     /// anything, and there one whose frame is laid or being written (IEEE Std 802.11-2020,
     /// 11.2.3.6, g)). `None` when nothing waits for it.
@@ -1723,7 +1731,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
-    I: InterfaceRole,
+    I: Commanding,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2099,7 +2107,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
-    I: InterfaceRole,
+    I: Commanding,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2225,7 +2233,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
-    I: InterfaceRole,
+    I: Commanding,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2329,16 +2337,6 @@ where
         self.peer.peer()
     }
 
-    /// Whether a frame waits for the peer that is kept for it while it sleeps: data at the network,
-    /// in a buffer being written, or in the port, not on the air; or a reply of a receive agreement
-    /// or our SA Query Request (IEEE Std 802.11-2024, 11.2.2). It is what an access point's beacon says of a client that
-    /// sleeps, read from the bits, the lists and the debts and kept beside none.
-    pub fn buffered(&self, port: &P) -> BufferedTraffic {
-        let Engine { queues, parts, .. } = &*self.engine.0;
-        let peer = self.peer.peer();
-        either(parts.reply_waits(peer), more_than(queues, port, peer, 0))
-    }
-
     /// The TID's transmit agreement ended.
     pub fn tx_agreement_ended<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
@@ -2406,7 +2404,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
-    I: InterfaceRole,
+    I: Commanding,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2454,7 +2452,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
-    I: InterfaceRole,
+    I: Commanding,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2497,7 +2495,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
-    I: InterfaceRole,
+    I: Commanding,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2574,7 +2572,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
-    I: InterfaceRole,
+    I: Commanding,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2602,7 +2600,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
-    I: InterfaceRole,
+    I: Commanding,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2804,7 +2802,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
-    I: InterfaceRole,
+    I: Commanding,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2857,7 +2855,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
-    I: InterfaceRole,
+    I: Commanding,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2952,35 +2950,6 @@ where
         // What the fragments' contexts hold was received under the key.
         engine.forget_fragments(peer);
         engine.changed(turn)
-    }
-}
-
-/// What is asked of an access point's client.
-impl<
-    'a,
-    'r,
-    'id: 'r,
-    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<access_point!()>,
-    const PEERS: usize,
-    const COUNT: usize,
-    const LENT: usize,
-    const AGREEMENTS: usize,
-    const MSDU: usize,
-    const BYTES: usize,
-    const FRAMES: usize,
-    const STAGING: usize,
-    const WINDOW: usize,
-> LinkedPeer<'a, engine!(), access_point!()>
-{
-    /// When the client was last heard. `None` never for a linked peer's handle, which
-    /// borrows the engine.
-    pub fn last_heard(&self) -> Option<LastHeard> {
-        let kept = &self.engine.part().plane.linked(self.peer)?.kept;
-        Some(LastHeard {
-            frame: kept.heard,
-            verified: kept.verified,
-        })
     }
 }
 
@@ -3320,54 +3289,6 @@ impl<
     }
 }
 
-impl<
-    'r,
-    'id: 'r,
-    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<access_point!()>,
-    const PEERS: usize,
-    const COUNT: usize,
-    const LENT: usize,
-    const AGREEMENTS: usize,
-    const MSDU: usize,
-    const BYTES: usize,
-    const FRAMES: usize,
-    const STAGING: usize,
-    const WINDOW: usize,
-> LinkedPeer<'_, engine!(), access_point!()>
-where
-    P::Ack: Copy,
-    P::BlockAck: Copy,
-    P::Denial: Copy,
-{
-    /// Whether the client listens now, by the last exchange it began.
-    pub fn power(&self) -> StaPowerManagement {
-        match self.engine.part().sleep(self.peer) {
-            Sleep::Awake => StaPowerManagement::Active,
-            Sleep::Asleep { .. } => StaPowerManagement::PowerSave,
-        }
-    }
-
-    /// The client polled ([`ClientEvent::Polled`]), and no frame of its controller goes first:
-    /// one MSDU of it goes, of the highest access category that has one, as one MPDU that says
-    /// whether more waits, and again after a miss, within its plan. A poll asks for nothing
-    /// while the MSDU of an earlier one is on its way, of a client that listens or is held,
-    /// and when nothing waits.
-    pub fn polled<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
-        self.engine.part_mut().polled(self.peer, turn.now);
-        self.engine.0.intake(turn)
-    }
-}
-
 /// What an access point's group is now.
 pub enum GroupPlaceNow<'a, E, G, M> {
     /// It has no link: nothing goes to it.
@@ -3495,20 +3416,6 @@ where
         engine.0.goes_on(turn)
     }
 
-    /// What of the group's frames has not gone, for a beacon that is due.
-    pub fn traffic(&self, port: &P) -> GroupTraffic {
-        let Self(engine, _) = self;
-        let group = names::group();
-        if engine.part().window() == WindowIs::Open {
-            return GroupTraffic::Going;
-        }
-        let waits = more_than(&engine.0.queues, port, group, 0) == BufferedTraffic::Buffered;
-        match engine.0.parts.goes(group) {
-            Goes::Ahead if waits => GroupTraffic::Waits,
-            _ => GroupTraffic::Nothing,
-        }
-    }
-
     /// A DTIM beacon that announced the group's frames went. All that waited goes now, before
     /// any frame of a client of the access point (IEEE Std 802.11-2020, 11.2.3.4 and 11.2.3.6,
     /// f)): at most as many frames as the network's store holds ([`Sends::GROUP_FRAMES`]) and the
@@ -3518,7 +3425,7 @@ where
     ///
     /// What the hardware was given before the beacon, a chain a category at most, goes as it
     /// goes. A frame to the group among it that says that no more follows is the window's last.
-    pub fn after_beacon<
+    pub(crate) fn after_beacon<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
@@ -3533,14 +3440,6 @@ where
         let queue = QueueId::new(names::group(), GROUP_TID);
         engine.part_mut().open(queue, turn.port, frames, turn.now);
         engine.0.intake(turn)
-    }
-
-    /// The last packet number the group's key gave a frame, for a client that joins: the
-    /// receive sequence counter of its Message 3 (IEEE Std 802.11-2020, 12.7.2). Each frame
-    /// draws its number as it goes, so one that lies here yet is above it, and the client takes
-    /// it.
-    pub fn last_number(&self) -> CcmpPacketNumber {
-        self.0.part().last_number()
     }
 
     /// The place of the group's key.
@@ -3709,7 +3608,7 @@ fn taken_lanes(receive: &CcmpRxReplayState) -> std::string::String {
     (0..16)
         .filter_map(Tid::new)
         .map(|lane| (lane, receive.highest(lane)))
-        .filter(|(_, highest)| *highest != CcmpPacketNumber::ZERO)
+        .filter(|(_, highest)| highest.value() != 0)
         .map(|(lane, highest)| std::format!(" {lane:?}:{}", highest.value()))
         .collect()
 }
@@ -3736,6 +3635,22 @@ impl Kept {
 }
 
 impl Linked<Kept> {
+    /// Its client polled at `now`: one frame is owed it, of what is kept for it or of the highest
+    /// access category that has data, which says whether more waits, and again after a miss, within
+    /// its plan. A poll asks for nothing while the answer of an earlier one is on its way, of a
+    /// client that listens or is held, and when nothing waits.
+    fn polled(&mut self, now: Instant) {
+        if self.kept.carriage == Carriage::Carrying
+            && let Sleep::Asleep {
+                poll: poll @ Retrieval::Nothing,
+                ..
+            } = &mut self.kept.sleep
+        {
+            *poll = Retrieval::Owed;
+            self.goes_from(now);
+        }
+    }
+
     /// The link's data goes from `now` on.
     fn carries(&mut self, now: Instant) {
         if self.kept.carriage != Carriage::Carrying {
@@ -3921,16 +3836,18 @@ mod given;
 mod group;
 mod keys;
 mod part;
+mod permit;
 mod receive;
 mod room;
 mod senders;
 mod station;
+pub use crate::own::GIVEN_FRAMES;
 use access_point::AccessPointLane;
 pub use access_point::{
     AccessPointCommanded, AccessPointTickets, BSS_COMMANDS, BssCommand, BssEnd, BssEndWord,
     BssFacts, BssKeys, BssRoom, BssTickets, BssWord, ClientCommand, ClientEnd, ClientEndWord,
-    ClientRoom, ClientWord, EmptyBssRoom, EmptyClientRoom, FrameTicket, FrameTo, QueryCommand,
-    QueryEnd, QueryWord, Starts, bss_kind,
+    ClientReading, ClientRoom, ClientWord, EmptyBssRoom, EmptyClientRoom, FrameTicket, FrameTo,
+    QueryCommand, QueryEnd, QueryWord, Starts, bss_kind,
 };
 pub use group::{EmptyGroupTxKey, GroupPeer, GroupTxKeyPlace, InstalledGroupTxKey, NewGroupLink};
 use group::{GROUP_ADDRESS, GROUP_TID, Sleeper, WindowIs};
@@ -3938,6 +3855,7 @@ use keys::{Asked, KeyIs, Keyed};
 pub use keys::{EmptyKeyRoom, KeyRoom, NewKey};
 use part::{AccessPointParts, Both, Data, Has, Interface, StationParts, disown};
 pub use part::{BothAddresses, Part, Parts, SaysHow};
+pub use permit::Permit;
 pub use receive::{AMSDU_MSDUS, CopyPermit, EthernetSpan, LendPermit, Room, RxRefusal, RxRefusals};
 use receive::{Receive, ReceiveRoom, Ring, Rounded};
 use room::EngineRoom;
