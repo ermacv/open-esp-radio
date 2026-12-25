@@ -49,6 +49,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, channel::Channel, qos::WmmAccessCategory};
+use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
     client::{HaltedMac, ResetMac},
     dma::receive::WalkerEdge,
@@ -74,11 +75,22 @@ use crate::{
 
 /// The transmit side's parts, each where it was built. The book's hardware queues are
 /// [`CATEGORY_QUEUES`](crate::transmit::CATEGORY_QUEUES)'.
-pub struct TxSide<'p, 'id, Caps, Q, R, const N: usize, const BYTES: usize, const QUEUES: usize> {
+pub struct TxSide<
+    'p,
+    'id,
+    Caps,
+    Q,
+    R,
+    B: Brand<Window = DmaWindow>,
+    const PLACE: usize,
+    const N: usize,
+    const BYTES: usize,
+    const QUEUES: usize,
+> {
     /// The order of the buffers.
-    pub book: &'p mut Book<Q, R, TxRoom<N, BYTES>, TxLaid<BYTES>, N, TX_QUEUES, QUEUES>,
+    pub book: &'p mut Book<Q, R, TxRoom<B, PLACE, BYTES>, TxLaid<BYTES>, N, TX_QUEUES, QUEUES>,
     /// The buffers' descriptors.
-    pub installation: Occupied<'p, TxInstallation<N, BYTES>>,
+    pub installation: Occupied<'p, TxInstallation<B, PLACE, N, BYTES>>,
     /// What each queue carries.
     pub air: Occupied<'p, TxAir<'id, Caps, Chain<Q>>>,
 }
@@ -113,7 +125,8 @@ impl<
     const STAGING: usize,
 > RxSide<'p, H, V, BYTES, L, DOWN, LONG, STAGING>
 {
-    /// The parts put together. The arena's buffers are the ring's, one a staging place and a
+    /// The parts put together. `ROOMS` of the arena's buffers are its transmit side's, and none is
+    /// where that has an arena of its own. The others are the ring's, one a staging place and a
     /// reserve, and the queue down has a cell for every one that is not in the ring and for each
     /// long place: so no unit's way down is ever full, and a place is what a unit waits for.
     ///
@@ -124,7 +137,7 @@ impl<
     /// # };
     /// # use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
     /// # oer_portable_memory_dma::arena! {
-    /// #     Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 5, size 128, floor 64,
+    /// #     Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 8, size 128, floor 56,
     /// #         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "doc_side",
     /// #         for oer_portable_memory_placement::Program;
     /// # }
@@ -135,20 +148,21 @@ impl<
     /// #     const SET: &'static HandleSet<Rx> = &SET;
     /// #     fn came() {}
     /// # }
-    /// type Server = TaskServer<HalRing<Rx, 640, 2, WifiRxDmaRegisters>, 192>;
-    /// // Five buffers: two in the ring, two staging places, one more; and one long place.
+    /// type Server = TaskServer<HalRing<Rx, 1024, 2, WifiRxDmaRegisters>, 192>;
+    /// // Eight buffers: two in the ring, two staging places, one more, and three rooms of the
+    /// // transmit side; and one long place.
     /// pub fn side(
-    ///     arena: Arena<Rx, 640>,
+    ///     arena: Arena<Rx, 1024>,
     ///     staging: &'static mut Staging<Port, 192, 2>,
     ///     receive: Receive<Server, 192, 4, 1>,
-    /// ) -> RxSide<'static, Port, Server, 640, 192, 4, 1, 2> {
-    ///     RxSide::new(arena, staging, receive)
+    /// ) -> RxSide<'static, Port, Server, 1024, 192, 4, 1, 2> {
+    ///     RxSide::new::<3>(arena, staging, receive)
     /// }
     /// # let _made: fn(
-    /// #     Arena<Rx, 640>,
+    /// #     Arena<Rx, 1024>,
     /// #     &'static mut Staging<Port, 192, 2>,
     /// #     Receive<Server, 192, 4, 1>,
-    /// # ) -> RxSide<'static, Port, Server, 640, 192, 4, 1, 2> = side;
+    /// # ) -> RxSide<'static, Port, Server, 1024, 192, 4, 1, 2> = side;
     /// ```
     ///
     /// Another geometry does not build:
@@ -160,7 +174,7 @@ impl<
     /// # };
     /// # use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
     /// # oer_portable_memory_dma::arena! {
-    /// #     Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 5, size 128, floor 64,
+    /// #     Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 8, size 128, floor 56,
     /// #         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "doc_side",
     /// #         for oer_portable_memory_placement::Program;
     /// # }
@@ -171,29 +185,32 @@ impl<
     /// #     const SET: &'static HandleSet<Rx> = &SET;
     /// #     fn came() {}
     /// # }
-    /// type Server = TaskServer<HalRing<Rx, 640, 2, WifiRxDmaRegisters>, 192>;
+    /// type Server = TaskServer<HalRing<Rx, 1024, 2, WifiRxDmaRegisters>, 192>;
     /// // A cell too few in the queue down.
     /// pub fn side(
-    ///     arena: Arena<Rx, 640>,
+    ///     arena: Arena<Rx, 1024>,
     ///     staging: &'static mut Staging<Port, 192, 2>,
     ///     receive: Receive<Server, 192, 3, 1>,
-    /// ) -> RxSide<'static, Port, Server, 640, 192, 3, 1, 2> {
-    ///     RxSide::new(arena, staging, receive)
+    /// ) -> RxSide<'static, Port, Server, 1024, 192, 3, 1, 2> {
+    ///     RxSide::new::<3>(arena, staging, receive)
     /// }
     /// # let _made: fn(
-    /// #     Arena<Rx, 640>,
+    /// #     Arena<Rx, 1024>,
     /// #     &'static mut Staging<Port, 192, 2>,
     /// #     Receive<Server, 192, 3, 1>,
-    /// # ) -> RxSide<'static, Port, Server, 640, 192, 3, 1, 2> = side;
+    /// # ) -> RxSide<'static, Port, Server, 1024, 192, 3, 1, 2> = side;
     /// ```
-    pub const fn new(
+    pub const fn new<const ROOMS: usize>(
         arena: Arena<H::Brand, BYTES>,
         staging: &'p mut Staging<H, L, STAGING>,
         receive: Receive<V, L, DOWN, LONG>,
     ) -> Self {
         const {
             let ring = <V::Ring as KeeperRing>::DESCRIPTORS;
-            let Some(beyond) = <H::Brand as Brand>::COUNT.checked_sub(ring) else {
+            let Some(received) = <H::Brand as Brand>::COUNT.checked_sub(ROOMS) else {
+                panic!("the arena has the transmit side's rooms");
+            };
+            let Some(beyond) = received.checked_sub(ring) else {
                 panic!("the arena has the ring's buffers");
             };
             if beyond < STAGING {
@@ -706,8 +723,16 @@ pub trait TransmitSide {
     fn nothing_out(&self) -> Poll<()>;
 }
 
-impl<Caps, Q, R, const N: usize, const BYTES: usize, const QUEUES: usize> TransmitSide
-    for TxSide<'_, '_, Caps, Q, R, N, BYTES, QUEUES>
+impl<
+    Caps,
+    Q,
+    R,
+    B: Brand<Window = DmaWindow>,
+    const PLACE: usize,
+    const N: usize,
+    const BYTES: usize,
+    const QUEUES: usize,
+> TransmitSide for TxSide<'_, '_, Caps, Q, R, B, PLACE, N, BYTES, QUEUES>
 where
     Q: TxQueuePlace<QUEUES>,
     R: Copy + Default,
@@ -935,22 +960,36 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'e, 'id
 }
 
 /// The transmit side's book with the device over it, lent for one call.
-type Lent<'a, 'm, 'id, C, Q, R, const N: usize, const BYTES: usize, const QUEUES: usize> =
-    BookPort<'a, Q, R, Device<'a, 'm, 'id, C, Q, N, BYTES>, N, TX_QUEUES, QUEUES>;
-
-/// The device of the port over `C`.
-type Device<'a, 'm, 'id, C, Q, const N: usize, const BYTES: usize> = TxDevice<
+type Lent<
     'a,
     'm,
     'id,
-    <C as PortTypes>::Mac,
-    <C as PortTypes>::Caps,
-    <C as PortTypes>::Counter,
-    Needs,
-    Chain<Q>,
-    N,
-    BYTES,
->;
+    C,
+    Q,
+    R,
+    B,
+    const PLACE: usize,
+    const N: usize,
+    const BYTES: usize,
+    const QUEUES: usize,
+> = BookPort<'a, Q, R, Device<'a, 'm, 'id, C, Q, B, PLACE, N, BYTES>, N, TX_QUEUES, QUEUES>;
+
+/// The device of the port over `C`.
+type Device<'a, 'm, 'id, C, Q, B, const PLACE: usize, const N: usize, const BYTES: usize> =
+    TxDevice<
+        'a,
+        'm,
+        'id,
+        <C as PortTypes>::Mac,
+        <C as PortTypes>::Caps,
+        <C as PortTypes>::Counter,
+        Needs,
+        Chain<Q>,
+        B,
+        PLACE,
+        N,
+        BYTES,
+    >;
 
 impl<
     'id,
@@ -958,16 +997,18 @@ impl<
     W: ReceiveSide,
     Q: TxQueuePlace<QUEUES>,
     R: Copy + Default,
+    B: Brand<Window = DmaWindow>,
+    const PLACE: usize,
     const N: usize,
     const BYTES: usize,
     const QUEUES: usize,
-> Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, N, BYTES, QUEUES>, W>
+> Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
 {
     /// `call` with the book and the device: over the MAC's queues while the radio runs, with none
     /// while it is stopped.
     fn transmit<A>(
         &mut self,
-        call: impl FnOnce(&mut Lent<'_, '_, 'id, C, Q, R, N, BYTES, QUEUES>) -> A,
+        call: impl FnOnce(&mut Lent<'_, '_, 'id, C, Q, R, B, PLACE, N, BYTES, QUEUES>) -> A,
     ) -> A {
         let Self {
             tx:
@@ -1004,21 +1045,41 @@ impl<
     }
 }
 
-impl<'id, C: PortTypes, W, Q, R, const N: usize, const BYTES: usize, const QUEUES: usize> TxTypes
-    for Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, N, BYTES, QUEUES>, W>
+impl<
+    'id,
+    C: PortTypes,
+    W,
+    Q,
+    R,
+    B: Brand<Window = DmaWindow>,
+    const PLACE: usize,
+    const N: usize,
+    const BYTES: usize,
+    const QUEUES: usize,
+> TxTypes for Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
 where
     W: ReceiveSide,
 {
-    type Room = Room<TxRoom<N, BYTES>, N>;
-    type Block = Block<TxRoom<N, BYTES>, N>;
+    type Room = Room<TxRoom<B, PLACE, BYTES>, N>;
+    type Block = Block<TxRoom<B, PLACE, BYTES>, N>;
     type Ack = MacAckSnr;
     type BlockAck = MacAckSnr;
     type Denial = NoDenial;
 }
 
-impl<'id, C, W, Q, R, const N: usize, const BYTES: usize, const QUEUES: usize>
-    TxPort<Q, R, SinglePpdu<'id, C::Caps>, AggregatePpdu<'id, C::Caps>, BYTES, N>
-    for Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, N, BYTES, QUEUES>, W>
+impl<
+    'id,
+    C,
+    W,
+    Q,
+    R,
+    B: Brand<Window = DmaWindow>,
+    const PLACE: usize,
+    const N: usize,
+    const BYTES: usize,
+    const QUEUES: usize,
+> TxPort<Q, R, SinglePpdu<'id, C::Caps>, AggregatePpdu<'id, C::Caps>, BYTES, N>
+    for Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
 where
     C: PortTypes,
     W: ReceiveSide,
@@ -1107,8 +1168,18 @@ where
     }
 }
 
-impl<'id, C, W, Q, R, const N: usize, const BYTES: usize, const QUEUES: usize> PortWake<'id>
-    for Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, N, BYTES, QUEUES>, W>
+impl<
+    'id,
+    C,
+    W,
+    Q,
+    R,
+    B: Brand<Window = DmaWindow>,
+    const PLACE: usize,
+    const N: usize,
+    const BYTES: usize,
+    const QUEUES: usize,
+> PortWake<'id> for Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
 where
     C: PortTypes,
     W: ReceiveSide,

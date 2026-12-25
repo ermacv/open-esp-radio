@@ -42,7 +42,7 @@ macro_rules! home {
     ($brand:ident, $home:ident, $series:ident, $block:literal) => {
         oer_portable_memory_placement::own_series! { $series; }
         oer_portable_memory_dma::arena! {
-            $brand: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 5, size 128, floor 64,
+            $brand: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 5, size 128, floor 56,
                 placed by oer_soc_espressif_esp32s31_hal::dma_static in block $block,
                 for oer_portable_memory_placement::Own<$series>;
         }

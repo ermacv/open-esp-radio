@@ -42,7 +42,7 @@ use oer_protocols_ieee80211_wire::{
 };
 
 use crate::ends::Ends;
-use crate::memory::{Caps, ProbePort, TX_BYTES};
+use crate::memory::{Caps, MPDU, ProbePort};
 
 /// The clients that an access point has places for.
 #[cfg(any(feature = "access-point", feature = "both"))]
@@ -52,7 +52,7 @@ pub(crate) const LENT: usize = 4;
 /// The receive window of an agreement: it leaves staging places free.
 const WINDOW: usize = 16;
 /// The longest payload behind an Ethernet header.
-pub(crate) const MSDU: usize = TX_BYTES - DataHeaderTemplate::MAX_PREFIX_LEN;
+pub(crate) const MSDU: usize = MPDU - DataHeaderTemplate::MAX_PREFIX_LEN;
 /// The buffers that a section grants at the most.
 const BUDGET: u8 = 2;
 

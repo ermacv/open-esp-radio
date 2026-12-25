@@ -49,8 +49,8 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
-    AirIs, Block, Book, Chain, Device, DeviceTypes, Ended as ChainEnded, Free, Linked,
-    Port as BookPort, Room, Settled as ChainSettled,
+    AirIs, Block, Book, Chain, Device, DeviceTypes, Ended as ChainEnded, Free, Laid, Linked,
+    Linking, Port as BookPort, Room, Settled as ChainSettled,
 };
 
 const STATION: Eui48 = Eui48::new([2, 0, 0, 0, 0, 1]);
@@ -271,26 +271,39 @@ impl<C: Copy, S: Copy, A: Copy> Device<BUFFERS, BYTES, QUEUES, C, S, A> for Mode
 
 impl<'d, C, S: Copy, A: Copy> Free<BUFFERS, C, S, A> for FreeView<'d, C, S, A> {
     type Linked = LinkedView<'d, C, S, A>;
+    type Linking = LinkedView<'d, C, S, A>;
     type Laid = ();
+    type Memory = Vec<u8>;
 
-    fn link_single(self, (first, ()): (Index<BUFFERS>, ()), plan: &S) -> LinkedView<'d, C, S, A> {
-        LinkedView(self.0, self.1, vec![first], Ppdu::Single(*plan))
+    fn link_single(
+        self,
+        frame: Laid<'_, Vec<u8>, (), BUFFERS>,
+        plan: &S,
+    ) -> LinkedView<'d, C, S, A> {
+        LinkedView(self.0, self.1, vec![frame.at], Ppdu::Single(*plan))
     }
 
     fn link_aggregate(
         self,
-        (first, ()): (Index<BUFFERS>, ()),
-        rest: impl Iterator<Item = (Index<BUFFERS>, ())>,
+        first: Laid<'_, Vec<u8>, (), BUFFERS>,
+        _next: Option<Index<BUFFERS>>,
         plan: &A,
     ) -> LinkedView<'d, C, S, A> {
-        LinkedView(
-            self.0,
-            self.1,
-            core::iter::once(first)
-                .chain(rest.map(|(at, ())| at))
-                .collect(),
-            Ppdu::Aggregate(*plan),
-        )
+        LinkedView(self.0, self.1, vec![first.at], Ppdu::Aggregate(*plan))
+    }
+}
+
+impl<C, S, A> Linking<BUFFERS> for LinkedView<'_, C, S, A> {
+    type Linked = Self;
+    type Laid = ();
+    type Memory = Vec<u8>;
+
+    fn frame(&mut self, frame: Laid<'_, Vec<u8>, (), BUFFERS>, _next: Option<Index<BUFFERS>>) {
+        self.2.push(frame.at);
+    }
+
+    fn linked(self) -> Self {
+        self
     }
 }
 

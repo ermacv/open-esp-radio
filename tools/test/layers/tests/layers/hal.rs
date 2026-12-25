@@ -117,7 +117,7 @@ const TX_INSTALLATION_ATOMS: &str =
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/descriptor.rs", 235, "734/28"),
-    ("radio/ieee80211/dma/receive.rs", 748, "734/27"),
+    ("radio/ieee80211/dma/receive.rs", 747, "734/27"),
     (
         "radio/ieee80211/dma/transmit.rs",
         323,

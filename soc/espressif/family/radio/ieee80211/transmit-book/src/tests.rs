@@ -345,10 +345,14 @@ impl<const N: usize, const H: usize, C, const B: usize> Model<N, H, C, B> {
     }
 
     /// [`Self::going`] of a frame the book gives: with its own lay's
-    /// answer.
-    fn given(&mut self, (at, laid): (Index<N>, Stamp)) -> (Index<N>, Seen<B>) {
-        let going = self.going(at);
-        assert_eq!(laid, going.1.laid, "a frame goes with its own lay's answer");
+    /// answer, and its own buffer's memory.
+    fn given(&mut self, frame: &Given<'_, N, B>) -> (Index<N>, Seen<B>) {
+        let going = self.going(frame.at);
+        assert_eq!(
+            frame.laid, going.1.laid,
+            "a frame goes with its own lay's answer"
+        );
+        assert_eq!(*frame.memory, going.1.bytes, "and in its own buffer");
         going
     }
 
@@ -469,25 +473,55 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Free<N, C, u8, u8>
     for FreeView<'d, N, H, C, B>
 {
     type Linked = LinkedView<'d, N, H, C, B>;
+    type Linking = LinkingView<'d, N, H, C, B>;
     type Laid = Stamp;
+    type Memory = Memory<B>;
 
-    fn link_single(self, first: (Index<N>, Stamp), plan: &u8) -> LinkedView<'d, N, H, C, B> {
-        let going = self.0.given(first);
+    fn link_single(self, frame: Given<'_, N, B>, plan: &u8) -> LinkedView<'d, N, H, C, B> {
+        let going = self.0.given(&frame);
         LinkedView(self.0, self.1, Ppdu::Single(*plan), std::vec![going])
     }
 
     fn link_aggregate(
         self,
-        first: (Index<N>, Stamp),
-        rest: impl Iterator<Item = (Index<N>, Stamp)>,
+        first: Given<'_, N, B>,
+        next: Option<Index<N>>,
         plan: &u8,
-    ) -> LinkedView<'d, N, H, C, B> {
-        let mut frames = std::vec![self.0.given(first)];
-        for frame in rest {
-            let going = self.0.given(frame);
-            frames.push(going);
+    ) -> LinkingView<'d, N, H, C, B> {
+        let going = self.0.given(&first);
+        LinkingView {
+            chain: LinkedView(self.0, self.1, Ppdu::Aggregate(*plan), std::vec![going]),
+            next,
         }
-        LinkedView(self.0, self.1, Ppdu::Aggregate(*plan), frames)
+    }
+}
+
+/// A frame as the book gives it to the model.
+type Given<'m, const N: usize, const B: usize> = Laid<'m, Memory<B>, Stamp, N>;
+
+/// An aggregate being linked in the model, and which frame comes next.
+struct LinkingView<'d, const N: usize, const H: usize, C, const B: usize> {
+    chain: LinkedView<'d, N, H, C, B>,
+    next: Option<Index<N>>,
+}
+
+impl<'d, const N: usize, const H: usize, C, const B: usize> Linking<N>
+    for LinkingView<'d, N, H, C, B>
+{
+    type Linked = LinkedView<'d, N, H, C, B>;
+    type Laid = Stamp;
+    type Memory = Memory<B>;
+
+    fn frame(&mut self, frame: Given<'_, N, B>, next: Option<Index<N>>) {
+        assert_eq!(Some(frame.at), self.next, "the one that was named");
+        let LinkedView(model, .., frames) = &mut self.chain;
+        frames.push(model.given(&frame));
+        self.next = next;
+    }
+
+    fn linked(self) -> LinkedView<'d, N, H, C, B> {
+        assert_eq!(self.next, None, "none was named that did not come");
+        self.chain
     }
 }
 

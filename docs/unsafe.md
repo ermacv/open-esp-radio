@@ -282,6 +282,10 @@ with it.
   even the bytes the hardware shares below the slices. The brand of an arena names
   its one place, whose type names the brand, and the right that opens it, of which
   there is one.
+- A handle becomes a `Whole`, the same buffer held by its one owner with every byte above
+  the floor: what the hardware may write behind a release lies below the floor, which is
+  the image's arena and the HAL's constant at once. The hardware may read such a buffer,
+  and is given its address alone.
 - A lent buffer comes back by `Released::assume`, and is read while it is lent by
   `Quiet::assume`. Both are claims about the hardware, made only by the HAL's atom
   that observed it, with the record of its stand run: a unit exchanged after its

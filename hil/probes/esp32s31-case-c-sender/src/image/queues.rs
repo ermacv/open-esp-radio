@@ -23,21 +23,27 @@ use oer_ip_espressif_wifi_mac_block::{
     MacTxQueueSettings, MacTxTimeout, Pti, TxMic,
 };
 use oer_portable_machine_mmio::Fence;
-use oer_portable_memory_dma::DmaRef;
+use oer_portable_memory_dma::{
+    DmaRef,
+    arena::{Arena, Brand},
+};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, hold};
 use oer_portable_values_bounded::bits::{U16, U32};
 use oer_portable_values_bounded::{Index, Length};
-use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptor;
+use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiTxDmaDescriptor};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::longest_mpdu;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
-    TxInstallation, TxPlace, TxPublication, TxRoom,
+    TxInstallation, TxPublication, TxRoom, TxTable,
 };
 use oer_soc_espressif_esp32s31_hal::types::MacInterface;
 use service::{LaneEnds, Order, QueueRan, QueueRun};
 
-/// A frame's octets, without its FCS.
-const OCTETS: usize = 100;
+/// A frame's octets, without its FCS: as many as its buffer holds.
+const OCTETS: usize = longest_mpdu(QueuesTx::SIZE);
+/// The octets of the frames' buffers.
+const PLACE: usize = QueuesTx::COUNT * QueuesTx::SIZE;
 /// Its PSDU's: with the FCS.
 const PSDU: u32 = OCTETS as u32 + 4;
 /// The time a frame has to leave, in TU: longer than [`BOUND_MICROS`].
@@ -53,10 +59,17 @@ const POLL_MICROS: u64 = 20;
 /// The failures' phase of a run; its step is the index.
 const PHASE: u32 = 38;
 
-type Installation = TxInstallation<2, OCTETS>;
+type FrameRoom = TxRoom<QueuesTx, PLACE, OCTETS>;
+type Installation = TxInstallation<QueuesTx, PLACE, 2, OCTETS>;
 
+oer_portable_memory_dma::arena! {
+    /// The frames' buffers, for frames of 100 octets.
+    pub(super) QueuesTx: window DmaWindow, count 2, size 176, floor 56,
+        placed by oer_soc_espressif_esp32s31_hal::dma_static
+        in block "case_c_sender_queues", for super::OfQueues;
+}
 oer_soc_espressif_esp32s31_hal::dma_static! {
-    static PLACE: TxPlace<2, OCTETS> = zeroed in block "case_c_sender_queues", for super::OfQueues;
+    static TABLE: TxTable<2> = zeroed in block "case_c_sender_queues_table", for super::OfQueuesTable;
 }
 static INSTALLATION: static_cell::StaticCell<MaybeUninit<Installation>> =
     static_cell::StaticCell::new();
@@ -514,7 +527,7 @@ fn program(
 /// The runs' frames: two buffers, one a lane.
 pub(super) struct Frames {
     installation: Occupied<'static, Installation>,
-    rooms: [TxRoom<2, OCTETS>; 2],
+    rooms: [FrameRoom; 2],
 }
 
 /// A lane of a run: its buffer, its counts and this repeat's end.
@@ -527,23 +540,22 @@ struct Running {
 
 impl Frames {
     pub(super) fn claim(
-        right: oer_portable_memory_placement::Right<super::OfQueues>,
+        (buffers, table): (
+            oer_portable_memory_placement::Right<super::OfQueues>,
+            oer_portable_memory_placement::Right<super::OfQueuesTable>,
+        ),
     ) -> Result<Self, Failure> {
-        let place = PLACE.take(right);
         let into = INSTALLATION
             .try_init(MaybeUninit::uninit())
             .ok_or((PHASE, 2))?;
-        let mut rooms = [None, None];
-        let installation = Installation::claim(into, place, |room| {
-            let buffer = room.buffer();
-            *buffer.slot(&mut rooms) = Some(room);
-        });
-        let [Some(first), Some(second)] = rooms else {
+        let (arena, mut fresh) = Arena::<QueuesTx, PLACE>::claim(buffers);
+        let (Some(first), Some(second)) = (fresh.next(), fresh.next()) else {
             return Err((PHASE, 7));
         };
+        let installation = Installation::claim(into, arena, TABLE.take(table));
         Ok(Self {
             installation,
-            rooms: [first, second],
+            rooms: [first, second].map(|handle| TxRoom::of(arena.whole(handle))),
         })
     }
 
@@ -562,8 +574,8 @@ impl Frames {
             *cell = frame.octet(offset);
         }
         let whole = Length::constant::<OCTETS>();
-        let psdu = self.installation.lay(room, TxMic::None, whole);
-        self.installation.publish(buffer, TxPublication::default());
+        let psdu = self.installation.lay(buffer, room, TxMic::None, whole);
+        room.publish(TxPublication::default());
         self.installation.link(buffer, None);
         match bank(running.lane.queue) {
             Bank::Low(queue, _) => access.transmit().start_chain_tx(

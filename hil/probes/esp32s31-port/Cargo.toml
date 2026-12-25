@@ -31,6 +31,7 @@ oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../protocols/ieee80211/contracts/lower-mac" }
 oer-protocols-ieee80211-core-datapath = { path = "../../../protocols/ieee80211/core/datapath" }
+oer-protocols-ieee80211-core-roles-ap = { path = "../../../protocols/ieee80211/core/roles/ap" }
 oer-protocols-ieee80211-core-upper-mac = { path = "../../../protocols/ieee80211/core/upper-mac" }
 oer-protocols-ieee80211-runtime = { path = "../../../protocols/ieee80211/runtime" }
 oer-portable-records-contracts-events = { path = "../../../portable/records/contracts/events" }

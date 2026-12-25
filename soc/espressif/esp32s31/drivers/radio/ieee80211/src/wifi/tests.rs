@@ -16,10 +16,8 @@ use std::vec::Vec;
 
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
 use oer_portable_memory_dma::arena::{ArenaPlace, Handle};
-use oer_portable_memory_dma::placed::Placed;
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, LatchRaise};
 use oer_portable_memory_placement::OfOneTest;
-use oer_portable_memory_placement::zeroed::ZeroedStatic;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -34,7 +32,6 @@ use oer_protocols_radio_contracts_installation::{Mint, branded};
 use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEnabled;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxPlace;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::channel::model::{
     BusyFor, MacActivityModel,
@@ -66,7 +63,7 @@ use crate::received::HEADER;
 use crate::run::PowerEvents;
 use crate::server::TaskServer;
 use crate::transmit::CATEGORY_QUEUES;
-use crate::transmit::tests::suite::{FRAMES, OverTheDevice, Queue, Seat, SuiteBook};
+use crate::transmit::tests::suite::{self as device, FRAMES, OverTheDevice, Queue, Seat};
 use crate::transmit::tests::{BYTES as TX_BYTES, KEY, RATE, Single, single};
 use suite::transmit::Record;
 
@@ -74,9 +71,9 @@ const SIZE: usize = 192;
 /// The ring takes what the longest case lands before a round.
 const RING: usize = 6;
 const STAGING: usize = 3;
-/// The ring's buffers, one a staging place and one in reserve.
-const COUNT: usize = RING + STAGING + 1;
-const RX_BYTES: usize = COUNT * SIZE;
+/// The ring's buffers, one a staging place and one in reserve, and the transmit side's.
+const COUNT: usize = RING + STAGING + 1 + FRAMES;
+const PLACE: usize = COUNT * SIZE;
 /// A long place, which these cases join nothing into.
 const LONG: usize = HEADER + 128;
 const DOWN: usize = STAGING + 2;
@@ -109,8 +106,8 @@ struct Landing {
 }
 
 /// The ring, of buffers of its own and what landed.
-struct TestRing<H: Home> {
-    arena: Arena<H::Brand, RX_BYTES>,
+struct TestRing<H: Dma> {
+    arena: Arena<H::Brand, PLACE>,
     buffers: VecDeque<Handle<H::Brand>>,
     landing: Rc<RefCell<Landing>>,
     walker: WifiRxDmaRegisters<Mac>,
@@ -125,7 +122,7 @@ fn header(octets: usize) -> [u8; HEADER] {
     header
 }
 
-impl<H: Home> KeeperRing for TestRing<H> {
+impl<H: Dma> KeeperRing for TestRing<H> {
     type Enabled = ();
     type Edge = WalkerEdge;
     type Spares = HandleSet<H::Brand>;
@@ -183,11 +180,11 @@ impl<H: Home> KeeperRing for TestRing<H> {
 }
 
 type Server<H> = TaskServer<TestRing<H>, LONG>;
-type Side<H> = RxSide<'static, H, Server<H>, RX_BYTES, LONG, DOWN, 1, STAGING>;
+type Side<H> = RxSide<'static, H, Server<H>, PLACE, LONG, DOWN, 1, STAGING>;
 type At<H> = <Side<H> as ReceiveSide>::Resting;
 
 /// What the radio's life holds while it is stopped, and what a test tells it.
-struct Life<H: Home> {
+struct Life<H: Dma> {
     /// The MAC's registers: a run's own, since the block's reset leaves nothing of the last.
     log: &'static Log,
     memories: RadioMemories,
@@ -202,7 +199,7 @@ struct Life<H: Home> {
     waits: Option<Waker>,
 }
 
-impl<H: Home> Life<H> {
+impl<H: Dma> Life<H> {
     fn registers() -> (&'static Log, RadioMemories) {
         let activity = MacActivityModel::new(BusyFor::Time(Duration::from_micros(3)), AsWritten);
         let mut log = Log::new(MacTransmitQueues::new(activity));
@@ -221,19 +218,19 @@ impl<H: Home> Life<H> {
 
 /// The receive side, whose headers are told by the ring and not read below a buffer's floor, where
 /// the hardware alone writes. Beside it the radio's life.
-struct Told<H: Home> {
+struct Told<H: Dma> {
     side: Side<H>,
     landing: Rc<RefCell<Landing>>,
     life: Life<H>,
 }
 
-impl<H: Home> ReceiveSide for Told<H> {
+impl<H: Dma> ReceiveSide for Told<H> {
     type Ring = TestRing<H>;
     type Hart = ();
     type Resting = At<H>;
     type Serving = <Side<H> as ReceiveSide>::Serving;
     type Held = Held<H>;
-    type Lent = Loan<H, RX_BYTES>;
+    type Lent = Loan<H, PLACE>;
     const STAGING: usize = STAGING;
     const UNITS: RingUnits = <Side<H> as ReceiveSide>::UNITS;
 
@@ -304,7 +301,7 @@ impl<H: Home> ReceiveSide for Told<H> {
     fn joined_mut(&mut self, place: Index<PLACES>) -> &mut [u8] {
         self.side.joined_mut(place)
     }
-    fn lend(&mut self, place: Index<PLACES>, held: Held<H>) -> Loan<H, RX_BYTES> {
+    fn lend(&mut self, place: Index<PLACES>, held: Held<H>) -> Loan<H, PLACE> {
         self.side.lend(place, held)
     }
     fn close<E: BankEnable>(
@@ -317,14 +314,20 @@ impl<H: Home> ReceiveSide for Told<H> {
     }
 }
 
-type Transmit<'p, 'id> = TxSide<'p, 'id, ModelCaps, Queue, Record, FRAMES, TX_BYTES, 4>;
-type TestPort<'p, 'id, H, L> = Port<'static, 'id, Types<L>, Transmit<'p, 'id>, Told<H>>;
+type Transmit<'p, 'id, B> =
+    TxSide<'p, 'id, ModelCaps, Queue, Record, B, PLACE, FRAMES, TX_BYTES, 4>;
+type TestPort<'p, 'id, H, L> =
+    Port<'static, 'id, Types<L>, Transmit<'p, 'id, <H as Home>::Brand>, Told<H>>;
+
+/// The home of an arena in the MAC's window.
+trait Dma: Home<Brand: Brand<Window = DmaWindow>> {}
+impl<H: Home<Brand: Brand<Window = DmaWindow>>> Dma for H {}
 
 /// The place of what each queue carries.
 type Air<'id> = TxAir<'id, ModelCaps, Chain<Queue>>;
 
 /// The radio's life of these tests over the port's own calls.
-impl<'id, H: Home, L: Layout> RadioPort<'id> for TestPort<'_, 'id, H, L> {
+impl<'id, H: Dma, L: Layout> RadioPort<'id> for TestPort<'_, 'id, H, L> {
     type Channel = Channel;
     type Released<'a>
         = ()
@@ -470,7 +473,7 @@ impl<'id, H: Home, L: Layout> RadioPort<'id> for TestPort<'_, 'id, H, L> {
 }
 
 /// The port under the suite, with what its hardware does.
-struct Stand<'q, 'p, 'id, H: Home, L: Layout> {
+struct Stand<'q, 'p, 'id, H: Dma, L: Layout> {
     port: Occupied<'q, TestPort<'p, 'id, H, L>>,
     landing: Rc<RefCell<Landing>>,
     handler: LatchRaise<MacInterruptSeenSet>,
@@ -481,13 +484,13 @@ struct Stand<'q, 'p, 'id, H: Home, L: Layout> {
     holds: bool,
     /// The queues whose chains are on the air.
     on: Vec<oer_ip_espressif_wifi_mac_block::MacTxQueueIndex>,
-    rooms: Vec<Room<TxRoom<FRAMES, TX_BYTES>, FRAMES>>,
-    blocks: Vec<Block<TxRoom<FRAMES, TX_BYTES>, FRAMES>>,
+    rooms: Vec<Room<TxRoom<H::Brand, PLACE, TX_BYTES>, FRAMES>>,
+    blocks: Vec<Block<TxRoom<H::Brand, PLACE, TX_BYTES>, FRAMES>>,
 }
 
-impl<'q, 'p, 'id, H: Home, L: Layout> Stand<'q, 'p, 'id, H, L>
+impl<'q, 'p, 'id, H: Dma, L: Layout> Stand<'q, 'p, 'id, H, L>
 where
-    H::Brand: Brand<Place = ArenaPlace<H::Brand, RX_BYTES>, Right: OfOneTest>,
+    H::Brand: Brand<Place = ArenaPlace<H::Brand, PLACE>, Right: OfOneTest>,
 {
     /// The port of a stopped radio, over parts of its own.
     fn new(
@@ -498,7 +501,13 @@ where
         let (arena, mut fresh) = Arena::claim(<H::Brand as Brand>::Right::right());
         let buffers = fresh.by_ref().take(RING).collect();
         let spares: &'static HandleSet<H::Brand> = Box::leak(Box::default());
-        fresh.for_each(|handle| spares.put(handle));
+        fresh
+            .by_ref()
+            .take(STAGING + 1)
+            .for_each(|handle| spares.put(handle));
+        let rooms = fresh.map(|handle| TxRoom::of(arena.whole(handle)));
+        let book = Box::leak(Box::new(MaybeUninit::uninit()));
+        let (book, installation) = device::transmit_side(arena, rooms, book);
         let (down_tx, down) = Box::leak(Box::new(AffineSpscQueue::new())).split();
         let (places, places_rx) = Box::leak(Box::new(AffineSpscQueue::new())).split();
         assert!(places.try_send(Box::leak(Box::new([0; LONG]))).is_ok());
@@ -525,7 +534,7 @@ where
             held: false,
             waits: None,
         };
-        let side = RxSide::new(
+        let side = RxSide::new::<FRAMES>(
             arena,
             Box::leak(Box::new(Staging::new())),
             Receive::new(
@@ -545,7 +554,11 @@ where
                 place,
                 Rights::new(key),
                 (
-                    transmit_side(air),
+                    TxSide {
+                        book,
+                        installation,
+                        air: TxAir::build(air),
+                    },
                     Told {
                         side,
                         landing: Rc::clone(&landing),
@@ -572,23 +585,7 @@ fn channel() -> Channel {
     Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap()
 }
 
-/// A transmit side of buffers that nobody had.
-fn transmit_side<'p, 'id>(air: &'p mut MaybeUninit<Air<'id>>) -> Transmit<'p, 'id> {
-    let place: &'static ZeroedStatic<TxPlace<FRAMES, TX_BYTES>> =
-        Box::leak(Box::new(ZeroedStatic::new()));
-    let place = Placed::host(place.try_take().expect("the first take"));
-    let book = SuiteBook::place(Box::leak(Box::new(MaybeUninit::uninit())), CATEGORY_QUEUES);
-    let into: &'static mut MaybeUninit<TxInstallation<FRAMES, TX_BYTES>> =
-        Box::leak(Box::new(MaybeUninit::uninit()));
-    let installation = TxInstallation::claim(into, place, |room| book.give(room.buffer(), room));
-    TxSide {
-        book,
-        installation,
-        air: TxAir::build(air),
-    }
-}
-
-impl<H: Home, L: Layout> Stand<'_, '_, '_, H, L> {
+impl<H: Dma, L: Layout> Stand<'_, '_, '_, H, L> {
     fn queues(&self) -> &'static MacTransmitQueues<MacActivityModel<AsWritten>> {
         self.port.rx.life.log.answers()
     }
@@ -657,7 +654,7 @@ enum Wrong {
 
 type Writes = Vec<(u32, u32)>;
 
-impl<'p, 'id, H: Home, L: Layout> suite::Harness<'id, L> for Stand<'_, 'p, 'id, H, L> {
+impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'_, 'p, 'id, H, L> {
     type Port = TestPort<'p, 'id, H, L>;
     type Record = Writes;
     type State = Vec<Vec<u32>>;
@@ -811,10 +808,10 @@ impl<'p, 'id, H: Home, L: Layout> suite::Harness<'id, L> for Stand<'_, 'p, 'id, 
 }
 
 /// Run `body` with the port of a fresh installation over the brand of `H`.
-fn installed<H: Home, L: Layout>(
+fn installed<H: Dma, L: Layout>(
     body: impl for<'q, 'p, 'id> FnOnce(Stand<'q, 'p, 'id, H, L>, suite::Rights<'id, L>),
 ) where
-    H::Brand: Brand<Place = ArenaPlace<H::Brand, RX_BYTES>, Right: OfOneTest>,
+    H::Brand: Brand<Place = ArenaPlace<H::Brand, PLACE>, Right: OfOneTest>,
 {
     let asked = pin!(branded(async |mint: Mint<'_, PortPools<L>>, _grant| {
         let install = mint.into_pools();
@@ -844,7 +841,7 @@ macro_rules! cases {
         fn $case() {
             oer_portable_memory_placement::own_series! { Series; }
             oer_portable_memory_dma::arena! {
-                Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 10, size 192, floor 64,
+                Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 18, size 192, floor 56,
                     placed by oer_soc_espressif_esp32s31_hal::dma_static in block $block,
                     for oer_portable_memory_placement::Own<Series>;
             }
@@ -872,13 +869,13 @@ fn address() -> IndividualAddress {
 }
 
 /// The running port as the seat of the suite's transmit cases, whose air is theirs.
-struct Seated<'q, 'p, 'id, H: Home> {
+struct Seated<'q, 'p, 'id, H: Dma> {
     stand: Stand<'q, 'p, 'id, H, StationModel>,
     right: StopRight<'id>,
     running: Option<Running<'id>>,
 }
 
-impl<'q, 'p, 'id, H: Home> Seated<'q, 'p, 'id, H> {
+impl<'q, 'p, 'id, H: Dma> Seated<'q, 'p, 'id, H> {
     fn new(
         stand: Stand<'q, 'p, 'id, H, StationModel>,
         rights: suite::Rights<'id, StationModel>,
@@ -905,7 +902,7 @@ impl<'q, 'p, 'id, H: Home> Seated<'q, 'p, 'id, H> {
     }
 }
 
-impl<'p, 'id, H: Home> Seat<'id> for Seated<'_, 'p, 'id, H> {
+impl<'p, 'id, H: Dma> Seat<'id> for Seated<'_, 'p, 'id, H> {
     type Port = TestPort<'p, 'id, H, StationModel>;
     type Rates = Self::Port;
     fn port(&mut self) -> &mut Self::Port {
@@ -914,8 +911,9 @@ impl<'p, 'id, H: Home> Seat<'id> for Seated<'_, 'p, 'id, H> {
     fn rates(&self) -> &Self::Port {
         &self.stand.port
     }
-    fn laid(&self) -> (&TxInstallation<FRAMES, TX_BYTES>, &SuiteBook) {
-        (&self.stand.port.tx.installation, &*self.stand.port.tx.book)
+    fn chain(&self, head: u32) -> Vec<Vec<u8>> {
+        let tx = &self.stand.port.tx;
+        device::chain(&tx.installation, tx.book, head)
     }
     /// The radio stops, and runs again for the next case.
     fn stop(&mut self) {
@@ -1008,7 +1006,18 @@ fn an_engine_runs_on_the_port() {
         'static,
         'id,
         Types<StationModel>,
-        TxSide<'p, 'id, ModelCaps, TxList<PEERS>, Frame, FRAMES, TX_BYTES, QUEUES>,
+        TxSide<
+            'p,
+            'id,
+            ModelCaps,
+            TxList<PEERS>,
+            Frame,
+            <H as Home>::Brand,
+            PLACE,
+            FRAMES,
+            TX_BYTES,
+            QUEUES,
+        >,
         Told<H>,
     >;
     /// The receive window leaves a staging place free.
@@ -1026,7 +1035,7 @@ fn an_engine_runs_on_the_port() {
         { STAGING - 1 },
     >;
     /// It is built in its place, over a port of a shorter life than the installation's.
-    fn placed<'r, 'p, 'id: 'p, H: Home>(
+    fn placed<'r, 'p, 'id: 'p, H: Dma>(
         room: &'r mut MaybeUninit<RoomOf<Engine<'r, 'p, 'id, H>>>,
         policy: ReceivePolicy,
         of: (IndividualAddress, InterfacePolicy<ModelCaps>),
@@ -1038,7 +1047,7 @@ fn an_engine_runs_on_the_port() {
     let _ = placed::<Nowhere>;
     enum Nowhere {}
     oer_portable_memory_dma::arena! {
-        Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 10, size 192, floor 64,
+        Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 18, size 192, floor 56,
             placed by oer_soc_espressif_esp32s31_hal::dma_static in block "wifi_test_engine",
                 for oer_portable_memory_placement::Program;
     }

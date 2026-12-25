@@ -13,8 +13,8 @@ which this probe includes. The session is composed of the parts of
 readings between them (`src/phy.rs`).
 
 The ring:
-- 16 descriptors, in an arena of 32 buffers of 256 octets with the
-  64-octet header below the floor;
+- 16 descriptors, in an arena of 32 buffers of 256 octets with a
+  frame's header of 64 octets before it;
 - the other 16 buffers are the spares a single is lent for;
 - case C's 700- and 1 500-octet frames are chains of 3 and 7 descriptors.
 

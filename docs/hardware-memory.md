@@ -281,17 +281,19 @@ static unplaced. A storage that publishes its own addresses
 binds from a placed value: the receive ring's descriptor table, which the
 walker writes, is one (`RxTable::new`) and its buffers are an arena over a placed
 static (`arena!` over `dma_static!`, claimed for the brand's right); the transmit installation claims only
-a placed place (`TxInstallation::claim`), which the MAC only reads. The claim gives the
+a placed table of descriptors (`TxInstallation::claim`). The claim gives the
 value with its address, and the address of a part is made of the value's type:
 an item of a run by its index (`DmaRef::element`), the two of a pair where the
 compiler laid them (`Placed::split`). So nothing is projected, compared or
 refused at run time: the link proves the window, the type the rest. Host models
 use `Placed::host` and `SharedPlaced::host` (test support), at a synthetic address. `cargo fw` refuses an image that enables `test-support`.
 
-A transmit buffer is memory the MAC only reads: it has no custody. The
-transmit installation (`dma::transmit`) holds its buffers and descriptors in
-one placed place; its claim gives out each buffer's room, the MPDU's octets and the MIC
-and FCS room after them (`TxRoom`), as an ordinary `&'static mut`. The port's book has it
+A transmit buffer is memory the MAC only reads: nothing is lent for a send. It is a buffer of
+an arena, the receive ring's own where the image makes them one, held whole by its owner
+(`Whole`, two words) as a frame's room (`TxRoom`): the transmit entry, the MPDU's octets where a
+received frame's lie, and the MIC and FCS room after them. The transmit installation
+(`dma::transmit`) holds the descriptors, one a place, and a lay writes the room's address into its
+place's. The port's book has the room
 (`oer-soc-espressif-family-radio-ieee80211-transmit-book`), or whoever writes the next
 payload in it. The port's transmit device lays a frame in a buffer, starts
 its queue with the buffer's first descriptor and takes the queue's right back

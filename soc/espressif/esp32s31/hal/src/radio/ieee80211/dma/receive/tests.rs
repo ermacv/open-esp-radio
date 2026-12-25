@@ -26,8 +26,8 @@ use oer_soc_espressif_family_radio_ieee80211_receive_list::{
 };
 
 use super::{
-    Atoms, Chain, LastBytes, Reload, RxDescriptors, RxRing, RxRingParts, RxTable, Walker,
-    WalkerEnabled, WalkerStart,
+    Atoms, Chain, FLOOR, FRAME_AT, LastBytes, Reload, RxDescriptors, RxRing, RxRingParts, RxTable,
+    Walker, WalkerEnabled, WalkerStart,
 };
 
 /// The walker's anomaly as the ring's order reports it.
@@ -350,7 +350,7 @@ macro_rules! brand {
         mod $name {
             oer_portable_memory_placement::own_series! { pub(crate) Series; }
             oer_portable_memory_dma::arena! {
-                pub(crate) Rx: window crate::layouts::DmaWindow, count 8, size 128, floor 64,
+                pub(crate) Rx: window crate::layouts::DmaWindow, count 8, size 128, floor 56,
                     placed by test_static in ".dma.bss.receive_test",
                         for oer_portable_memory_placement::Own<Series>;
             }
@@ -562,10 +562,10 @@ fn a_single_unit_is_exchanged_for_a_spare_linked_behind_the_tail_and_rung_once()
     assert_eq!(
         ring.arena.bytes(&lent),
         &frame[..],
-        "the frame, from the floor"
+        "the frame, behind the header"
     );
     assert_eq!(
-        ring.arena.floor(&lent).copy::<64>(),
+        ring.arena.floor(&lent).copy::<FRAME_AT>(),
         [0xaa; 64],
         "its header below"
     );
@@ -800,11 +800,12 @@ fn lend_first<B: Brand<Window = DmaWindow> + 'static>(
 
 brand!(long);
 #[test]
-fn a_length_past_the_buffer_or_below_the_floor_stops_the_view_as_an_anomaly() {
+fn a_length_past_the_buffer_or_inside_the_header_stops_the_view_as_an_anomaly() {
     let mut bench = bench::<long::Rx>();
     for (length, case) in [
         (SIZE as u32 + 4, "past the buffer"),
         (30, "below the floor"),
+        (FRAME_AT as u32 - 4, "inside the header, above the floor"),
     ] {
         bench.complete(0, length, true);
         bench.cursor(Some(0), Some(1));
@@ -909,7 +910,7 @@ fn a_stopped_ring_s_release_gives_every_buffer_back_and_publishes_again() {
             .iter()
             .map(|handle| handle.span().len())
             .collect::<Vec<_>>(),
-        [SIZE - 64; RING],
+        [SIZE - FLOOR; RING],
         "every handle the whole buffer above the floor"
     );
     assert_eq!(

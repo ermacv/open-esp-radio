@@ -13,10 +13,9 @@
 //! - a link: each frame's entry fields of the PPDU and its descriptor's
 //!   link word. A single ([`Free::link_single`]) is its chain's last: its
 //!   link word is zero. An aggregate's frames ([`Free::link_aggregate`]) are
-//!   linked as the book gives them, from the head on: a frame's empty
-//!   delimiters and its link word are written when the next comes, so that
-//!   the last has none, and the A-MPDU's length and its frames are counted
-//!   on the way;
+//!   linked as the book gives them, from the head on, each with the place of the next: its empty
+//!   delimiters and its link word name that, and the last has none; the A-MPDU's length and its
+//!   frames are counted on the way ([`TxLinking`]);
 //! - a start ([`Linked::start`]): the queue's program, then ENABLE|VALID.
 //!   The PPDU's part is of the publication ([`program`]); the queue's
 //!   settings are the device's: the lifetime and the contention the
@@ -51,6 +50,7 @@ use oer_ip_espressif_wifi_mac_block::{
 };
 
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
+use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::bits::U32;
@@ -65,6 +65,7 @@ use oer_protocols_ieee80211_wire::ampdu::{
     AmpduLength, EmptyDelimiters, PsduOctets, SubframeDistance,
 };
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
     TxContainer, TxExtraDelimiters, TxInstallation, TxPublication, TxRoom,
@@ -72,7 +73,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{MacInterface, MacPlacement};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
-    AirIs, Device, DeviceTypes, Ended, Free, Linked, Settled,
+    AirIs, Device, DeviceTypes, Ended, Free, Laid, Linked, Linking, Settled,
 };
 
 use program::Ampdu;
@@ -373,15 +374,28 @@ pub struct StillOut {
 ///
 /// Of a stopped radio it lends and lays buffers, and settles the chains that the MAC's reset
 /// ended; it has no queue that is free.
-pub struct TxDevice<'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
-where
+pub struct TxDevice<
+    'a,
+    'm,
+    'id,
+    M,
+    Caps,
+    K,
+    R,
+    C,
+    B,
+    const PLACE: usize,
+    const N: usize,
+    const BYTES: usize,
+> where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
 {
     /// The MAC's queues.
     pub mac: TxMac<'a, 'm, M>,
     /// The port's own.
-    pub parts: TxParts<'a, 'id, Caps, K, R, C, N, BYTES>,
+    pub parts: TxParts<'a, 'id, Caps, K, R, C, B, PLACE, N, BYTES>,
 }
 
 /// The MAC's queues, as the device has them.
@@ -395,12 +409,23 @@ pub enum TxMac<'a, 'm, M: MacPlacement> {
 
 /// What of the device is the port's own: the installation, its place, the power table, the counter
 /// of the abort's settle and the one told of an anomaly.
-pub struct TxParts<'a, 'id, Caps, K, R, C, const N: usize, const BYTES: usize>
-where
+pub struct TxParts<
+    'a,
+    'id,
+    Caps,
+    K,
+    R,
+    C,
+    B,
+    const PLACE: usize,
+    const N: usize,
+    const BYTES: usize,
+> where
     K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
 {
     /// The installation.
-    pub installation: &'a mut TxInstallation<N, BYTES>,
+    pub installation: &'a mut TxInstallation<B, PLACE, N, BYTES>,
     /// The device's place.
     pub air: &'a mut TxAir<'id, Caps, C>,
     /// The counter the abort's settle is held on.
@@ -410,18 +435,31 @@ where
 }
 
 /// The view of one queue: the device's parts, lent, and the queue. Two words.
-pub struct TxView<'d, 'a, 'id, Caps, K, R, C, const N: usize, const BYTES: usize>
-where
+pub struct TxView<
+    'd,
+    'a,
+    'id,
+    Caps,
+    K,
+    R,
+    C,
+    B,
+    const PLACE: usize,
+    const N: usize,
+    const BYTES: usize,
+> where
     K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
 {
-    parts: &'d mut TxParts<'a, 'id, Caps, K, R, C, N, BYTES>,
+    parts: &'d mut TxParts<'a, 'id, Caps, K, R, C, B, PLACE, N, BYTES>,
     queue: Index<TX_QUEUES>,
 }
 
-impl<'id, Caps, K, R, C, const N: usize, const BYTES: usize>
-    TxView<'_, '_, 'id, Caps, K, R, C, N, BYTES>
+impl<'id, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
+    TxView<'_, '_, 'id, Caps, K, R, C, B, PLACE, N, BYTES>
 where
     K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
 {
     /// The queue as the MAC names it.
     fn mac_queue(&self) -> MacTxQueueIndex {
@@ -450,26 +488,54 @@ where
 }
 
 /// The view of a free queue, with the MAC that starts its next chain.
-pub struct TxFree<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
-where
+pub struct TxFree<
+    'd,
+    'a,
+    'm,
+    'id,
+    M,
+    Caps,
+    K,
+    R,
+    C,
+    B,
+    const PLACE: usize,
+    const N: usize,
+    const BYTES: usize,
+> where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
 {
     mac: &'d mut MacTransmit<'m, M>,
     powers: &'a TxPowerTable,
-    view: TxView<'d, 'a, 'id, Caps, K, R, C, N, BYTES>,
+    view: TxView<'d, 'a, 'id, Caps, K, R, C, B, PLACE, N, BYTES>,
 }
 
 /// A chain linked from `head` with its publication, not yet started; its
 /// frames go as `role`.
-pub struct TxLinked<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
-where
+pub struct TxLinked<
+    'd,
+    'a,
+    'm,
+    'id,
+    M,
+    Caps,
+    K,
+    R,
+    C,
+    B,
+    const PLACE: usize,
+    const N: usize,
+    const BYTES: usize,
+> where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
 {
     mac: &'d mut MacTransmit<'m, M>,
     powers: &'a TxPowerTable,
-    view: TxView<'d, 'a, 'id, Caps, K, R, C, N, BYTES>,
+    view: TxView<'d, 'a, 'id, Caps, K, R, C, B, PLACE, N, BYTES>,
     head: Index<N>,
     role: VifRole,
     linked: Ppdu<(SinglePpdu<'id, Caps>, TxPsdu<BYTES>), (AggregatePpdu<'id, Caps>, Ampdu)>,
@@ -478,25 +544,40 @@ where
 /// The view of an ended chain, and who ended it. Its value and its plan lie
 /// in its queue's state, how it went in the MAC: a view let go took
 /// nothing.
-pub struct TxEnded<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
-where
+pub struct TxEnded<
+    'd,
+    'a,
+    'm,
+    'id,
+    M,
+    Caps,
+    K,
+    R,
+    C,
+    B,
+    const PLACE: usize,
+    const N: usize,
+    const BYTES: usize,
+> where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
 {
-    view: TxView<'d, 'a, 'id, Caps, K, R, C, N, BYTES>,
+    view: TxView<'d, 'a, 'id, Caps, K, R, C, B, PLACE, N, BYTES>,
     by: EndedBy<'d, 'm, M>,
 }
 
-impl<M, Caps, K, R, C, const N: usize, const BYTES: usize> DeviceTypes
-    for TxDevice<'_, '_, '_, M, Caps, K, R, C, N, BYTES>
+impl<M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize> DeviceTypes
+    for TxDevice<'_, '_, '_, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
 {
     type Ack = MacAckSnr;
     type BlockAck = MacAckSnr;
     type Denial = NoDenial;
-    type Memory = TxRoom<N, BYTES>;
+    type Memory = TxRoom<B, PLACE, BYTES>;
     type Laid = TxLaid<BYTES>;
 }
 
@@ -505,9 +586,11 @@ fn queues() -> impl Iterator<Item = Index<TX_QUEUES>> {
     core::iter::successors(Some(Index::constant::<0>()), |queue| queue.next())
 }
 
-impl<Caps, K, R, C, const N: usize, const BYTES: usize> TxParts<'_, '_, Caps, K, R, C, N, BYTES>
+impl<Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
+    TxParts<'_, '_, Caps, K, R, C, B, PLACE, N, BYTES>
 where
     K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
 {
     /// The first queue whose chain the MAC's reset ended.
     fn ended_by_reset(&self) -> Option<Index<TX_QUEUES>> {
@@ -532,11 +615,12 @@ where
     }
 }
 
-impl<M, Caps, K, R, C, const N: usize, const BYTES: usize>
-    TxDevice<'_, '_, '_, M, Caps, K, R, C, N, BYTES>
+impl<M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
+    TxDevice<'_, '_, '_, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
 {
     /// Whether a chain ended and is not settled: the port's transmit fact, which stands until
     /// a settlement finds none. A chain held until the MAC's reset is none: nobody can take it
@@ -553,22 +637,23 @@ where
     }
 }
 
-impl<'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
+impl<'a, 'm, 'id, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
     Device<N, BYTES, TX_QUEUES, C, SinglePpdu<'id, Caps>, AggregatePpdu<'id, Caps>>
-    for TxDevice<'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>
+    for TxDevice<'a, 'm, 'id, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
     M: MacPlacement,
     Caps: Ieee80211Capabilities,
     K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
     R: TxIndication,
     C: Copy,
 {
     type Free<'d>
-        = TxFree<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>
+        = TxFree<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, PLACE, N, BYTES>
     where
         Self: 'd;
     type Ended<'d>
-        = TxEnded<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>
+        = TxEnded<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, PLACE, N, BYTES>
     where
         Self: 'd;
 
@@ -611,21 +696,21 @@ where
 
     fn lay<I: InterfaceRole>(
         &mut self,
-        _buffer: Index<N>,
-        room: &mut TxRoom<N, BYTES>,
+        at: Index<N>,
+        room: &mut TxRoom<B, PLACE, BYTES>,
         seal: Seal,
         length: Length<BYTES>,
     ) -> TxLaid<BYTES> {
         TxLaid {
             role: I::ROLE,
-            psdu: self.parts.installation.lay(room, mic(seal), length),
+            psdu: self.parts.installation.lay(at, room, mic(seal), length),
         }
     }
 
     fn rewrite(
         &mut self,
         (_, laid): (Index<N>, TxLaid<BYTES>),
-        room: &mut TxRoom<N, BYTES>,
+        room: &mut TxRoom<B, PLACE, BYTES>,
         write: impl FnOnce(&mut [u8]),
     ) {
         // The descriptor's control word and the entry stay as the lay wrote
@@ -644,39 +729,40 @@ const fn interface(role: VifRole) -> MacInterface {
     }
 }
 
-impl<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
+impl<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
     Free<N, C, SinglePpdu<'id, Caps>, AggregatePpdu<'id, Caps>>
-    for TxFree<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>
+    for TxFree<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
     M: MacPlacement,
     Caps: Ieee80211Capabilities,
     K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
     R: TxIndication,
     C: Copy,
 {
-    type Linked = TxLinked<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>;
+    type Linked = TxLinked<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, PLACE, N, BYTES>;
+    type Linking = TxLinking<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, PLACE, N, BYTES>;
     type Laid = TxLaid<BYTES>;
+    type Memory = TxRoom<B, PLACE, BYTES>;
 
     fn link_single(
         self,
-        (first, laid): (Index<N>, TxLaid<BYTES>),
+        frame: Laid<'_, Self::Memory, Self::Laid, N>,
         plan: &SinglePpdu<'id, Caps>,
     ) -> Self::Linked {
         let Self { mac, powers, view } = self;
+        let Laid { at, laid, memory } = frame;
         // The format's container, and no delimiters.
-        view.parts.installation.publish(
-            first,
-            TxPublication {
-                container: program::container(plan.rate.phy()),
-                delimiters: TxExtraDelimiters::NONE,
-            },
-        );
-        view.parts.installation.link(first, None);
+        memory.publish(TxPublication {
+            container: program::container(plan.rate.phy()),
+            delimiters: TxExtraDelimiters::NONE,
+        });
+        view.parts.installation.link(at, None);
         TxLinked {
             mac,
             powers,
             view,
-            head: first,
+            head: at,
             role: laid.role,
             linked: Ppdu::Single((*plan, laid.psdu)),
         }
@@ -684,44 +770,118 @@ where
 
     fn link_aggregate(
         self,
-        (first, laid): (Index<N>, TxLaid<BYTES>),
-        rest: impl Iterator<Item = (Index<N>, TxLaid<BYTES>)>,
+        first: Laid<'_, Self::Memory, Self::Laid, N>,
+        next: Option<Index<N>>,
         plan: &AggregatePpdu<'id, Caps>,
-    ) -> Self::Linked {
+    ) -> Self::Linking {
         let Self { mac, powers, view } = self;
-        let minimum = program::minimum(plan);
-        let installation = &mut *view.parts.installation;
-        let mut length = AmpduLength::of_head(octets(laid.psdu));
-        let mut after_head = Length::<REST>::ZERO;
-        let mut last = first;
-        for (at, TxLaid { psdu, .. }) in rest {
-            let empty = length.empty_delimiters(SubframeDistance::new(minimum.get()));
-            installation.publish(
-                last,
-                TxPublication {
-                    container: TxContainer::Mpdu,
-                    delimiters: extra_delimiters(empty),
-                },
-            );
-            installation.link(last, Some(at));
-            length = length.with(empty, octets(psdu));
-            after_head = after_head.increment();
-            last = at;
-        }
-        // Nothing follows the last: neither a frame nor a delimiter.
-        installation.publish(last, TxPublication::default());
-        installation.link(last, None);
-        TxLinked {
+        let mut linking = TxLinking {
             mac,
             powers,
             view,
-            head: first,
-            role: laid.role,
+            head: first.at,
+            role: first.laid.role,
+            plan: *plan,
+            minimum: SubframeDistance::new(program::minimum(plan).get()),
+            length: AmpduLength::of_head(octets(first.laid.psdu)),
+            after_head: Length::ZERO,
+            gap: EmptyDelimiters::NONE,
+        };
+        linking.goes(first, next);
+        linking
+    }
+}
+
+/// An aggregate whose frames are being linked, with what of it is counted so far.
+pub struct TxLinking<
+    'd,
+    'a,
+    'm,
+    'id,
+    M,
+    Caps,
+    K,
+    R,
+    C,
+    B,
+    const PLACE: usize,
+    const N: usize,
+    const BYTES: usize,
+> where
+    M: MacPlacement,
+    K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
+{
+    mac: &'d mut MacTransmit<'m, M>,
+    powers: &'a TxPowerTable,
+    view: TxView<'d, 'a, 'id, Caps, K, R, C, B, PLACE, N, BYTES>,
+    head: Index<N>,
+    role: VifRole,
+    plan: AggregatePpdu<'id, Caps>,
+    /// The least distance of two subframes' starts.
+    minimum: SubframeDistance,
+    /// The aggregate up to the frame linked last.
+    length: AmpduLength,
+    after_head: Length<REST>,
+    /// The empty delimiters behind the frame linked last.
+    gap: EmptyDelimiters,
+}
+
+impl<M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
+    TxLinking<'_, '_, '_, '_, M, Caps, K, R, C, B, PLACE, N, BYTES>
+where
+    M: MacPlacement,
+    K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
+{
+    /// `frame`, which is counted, goes before the one at `next`, or last: then nothing follows it,
+    /// neither a frame nor a delimiter.
+    fn goes(
+        &mut self,
+        frame: Laid<'_, TxRoom<B, PLACE, BYTES>, TxLaid<BYTES>, N>,
+        next: Option<Index<N>>,
+    ) {
+        self.gap = match next {
+            Some(_) => self.length.empty_delimiters(self.minimum),
+            None => EmptyDelimiters::NONE,
+        };
+        frame.memory.publish(TxPublication {
+            container: TxContainer::Mpdu,
+            delimiters: extra_delimiters(self.gap),
+        });
+        self.view.parts.installation.link(frame.at, next);
+    }
+}
+
+impl<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
+    Linking<N> for TxLinking<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, PLACE, N, BYTES>
+where
+    M: MacPlacement,
+    K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
+{
+    type Linked = TxLinked<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, PLACE, N, BYTES>;
+    type Laid = TxLaid<BYTES>;
+    type Memory = TxRoom<B, PLACE, BYTES>;
+
+    fn frame(&mut self, frame: Laid<'_, Self::Memory, Self::Laid, N>, next: Option<Index<N>>) {
+        self.length = self.length.with(self.gap, octets(frame.laid.psdu));
+        self.after_head = self.after_head.increment();
+        self.goes(frame, next);
+    }
+
+    fn linked(self) -> Self::Linked {
+        TxLinked {
+            mac: self.mac,
+            powers: self.powers,
+            view: self.view,
+            head: self.head,
+            role: self.role,
             linked: Ppdu::Aggregate((
-                *plan,
+                self.plan,
                 Ampdu {
-                    octets: length.octets(),
-                    count: MacTxDescriptorCount::of_head_and(after_head),
+                    octets: self.length.octets(),
+                    count: MacTxDescriptorCount::of_head_and(self.after_head),
                 },
             )),
         }
@@ -784,12 +944,13 @@ fn settings<K: Ieee80211Capabilities>(
     }
 }
 
-impl<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize> Linked<C>
-    for TxLinked<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>
+impl<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
+    Linked<C> for TxLinked<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
     M: MacPlacement,
     Caps: Ieee80211Capabilities,
     K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
     R: TxIndication,
     C: Copy,
 {
@@ -949,11 +1110,12 @@ fn aggregate_outcome(
     })
 }
 
-impl<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize> Ended<C>
-    for TxEnded<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>
+impl<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
+    Ended<C> for TxEnded<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
     R: TxIndication,
     C: Copy,
 {

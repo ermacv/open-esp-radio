@@ -14,7 +14,7 @@ pub(crate) use super::as_access_point::{
     flows, join, numbered, opens, refusals, renew, rests, start_bss, stops, unlink,
 };
 use super::{BUDGET, CLIENTS, LENT, MSDU, On, RECEIVE, WINDOW, policy};
-use crate::memory::{BUFFERS, ProbePort, STAGING, TX_BYTES};
+use crate::memory::{BUFFERS, MPDU, ProbePort, STAGING};
 use crate::radio::Identity;
 
 /// The clients and the group.
@@ -32,7 +32,7 @@ pub(crate) type Engine<'r, 'e, 'p, 'id> = EngineOfAccessPoint<
     GROUPS,
     AGREEMENTS,
     MSDU,
-    TX_BYTES,
+    MPDU,
     BUFFERS,
     STAGING,
     WINDOW,

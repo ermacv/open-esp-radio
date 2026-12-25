@@ -29,12 +29,17 @@
 //! its buffer out of the arena for good: the owners keep theirs. Nothing here is a pool: which buffer goes
 //! where, spares and pressure are the owners'. Handles that wait for their next owner, whoever that is,
 //! rest in a [`HandleSet`], and one lent to another owner finds its way there by itself ([`Loan`]).
+//!
+//! A buffer that the hardware only reads is not lent: it stays its holder's, all of it above the
+//! floor, as a [`Whole`], and the hardware is told where it lies ([`Arena::read_at`]).
 
 mod at_rest;
 mod loan;
+mod whole;
 
 pub use at_rest::HandleSet;
 pub use loan::{Beyond, Held, Home, Loan};
+pub use whole::Whole;
 
 use core::{cell::UnsafeCell, marker::PhantomData};
 
@@ -126,33 +131,35 @@ impl<B: Brand, const BYTES: usize> DmaLayout for ArenaPlace<B, BYTES> {
 /// the claimed one, and a [`Loan`], which an arena alone makes. On any other place of the brand's
 /// type, which safe code can make, they would give bytes that no handle holds.
 impl<B: Brand, const BYTES: usize> ArenaPlace<B, BYTES> {
-    /// The CPU's bytes of a held buffer: its handle's span.
-    fn bytes<'h>(&'static self, handle: &'h Handle<B>) -> &'h [u8] {
-        let start = self.cpu_start(handle.index, handle.span);
+    /// The CPU's bytes of a held buffer: its handle's span, or all above the floor.
+    fn bytes<'h>(&'static self, held: &'h impl Custody<B>) -> &'h [u8] {
+        let (index, span) = held.custody();
+        let start = self.cpu_start(index, span);
         #[expect(unsafe_code, reason = "a held buffer's CPU bytes")]
         // SAFETY: `self` is the brand's one place, which its arena claimed
-        // (`Arena::claim`, `Loan::of`). `handle` is the one handle of its
-        // buffer (`Handle`). While a
-        // handle exists the hardware touches no byte of its span: what it may
+        // (`Arena::claim`, `Loan::of`, `Whole::of`). `held` is the one custody of its
+        // buffer (`Custody`: a `Handle`, or the `Whole` it was made). While one
+        // exists the hardware writes no byte of its span: what it may
         // still write after a release lies outside (`Released::assume`,
         // `Quiet::assume`) and is read by `Floor` alone. The span lies in
         // buffer `index < COUNT` (`Span`: `FLOOR <= start <= end <= SIZE`),
         // inside the place (`claim`'s geometry), which is `'static`. The
-        // slice lives while `handle` is borrowed shared, so no `&mut` of the
+        // slice lives while `held` is borrowed shared, so no `&mut` of the
         // same bytes exists meanwhile.
         unsafe {
-            core::slice::from_raw_parts(start, handle.span.len())
+            core::slice::from_raw_parts(start, span.len())
         }
     }
 
     /// [`Self::bytes`], to write.
-    fn bytes_mut<'h>(&'static self, handle: &'h mut Handle<B>) -> &'h mut [u8] {
-        let start = self.cpu_start(handle.index, handle.span);
+    fn bytes_mut<'h>(&'static self, held: &'h mut impl Custody<B>) -> &'h mut [u8] {
+        let (index, span) = held.custody();
+        let start = self.cpu_start(index, span);
         #[expect(unsafe_code, reason = "a held buffer's CPU bytes")]
-        // SAFETY: as `bytes`; the slice lives while `handle` is borrowed
+        // SAFETY: as `bytes`; the slice lives while `held` is borrowed
         // unique, so no other slice of the same bytes exists meanwhile.
         unsafe {
-            core::slice::from_raw_parts_mut(start, handle.span.len())
+            core::slice::from_raw_parts_mut(start, span.len())
         }
     }
 
@@ -204,6 +211,20 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
     /// The CPU's bytes of a held buffer, to write: its handle's span.
     pub fn bytes_mut<'h>(&self, handle: &'h mut Handle<B>) -> &'h mut [u8] {
         self.place.bytes_mut(handle)
+    }
+
+    /// Hold a buffer whole: all of its bytes above the floor are its holder's.
+    pub const fn whole(&self, handle: Handle<B>) -> Whole<B, BYTES> {
+        Whole::of(self.place, handle)
+    }
+
+    /// Where the hardware reads a buffer that is held whole: its first byte above the floor. The
+    /// buffer stays its holder's, who writes nothing in it while the hardware reads.
+    pub const fn read_at(&self, whole: &Whole<B, BYTES>) -> DmaWindowAddress<B::Window> {
+        let floor = B::FLOOR as u32;
+        // Inside the buffer: the floor is below its size (`geometry_refusal`).
+        self.at
+            .byte_within(buffer_offset::<B>(whole.index()).wrapping_add(floor))
     }
 
     /// Hold a buffer by an owner that brings the handle to rest in its home, `H`, as it is let go.
@@ -291,13 +312,15 @@ pub struct Floor<'h, B: Brand, const BYTES: usize> {
 }
 
 impl<B: Brand, const BYTES: usize> Floor<'_, B, BYTES> {
-    /// The `N = FLOOR` bytes below the floor, copied out by volatile reads:
+    /// The buffer's first `N` bytes, all below the floor and what of them lies above it, copied out by volatile reads:
     /// no reference to them is made, so a write of the hardware in progress
     /// (the receive header's late bytes) is no data race of a slice.
     pub fn copy<const N: usize>(&self) -> [u8; N] {
         const {
-            if N != B::FLOOR {
-                panic!("a floor's copy is the brand's floor")
+            if N < B::FLOOR || N > B::SIZE {
+                panic!(
+                    "a floor's copy is the brand's floor at the least, and its buffer at the most"
+                )
             }
         };
         let first = self
@@ -311,9 +334,10 @@ impl<B: Brand, const BYTES: usize> Floor<'_, B, BYTES> {
             #[expect(unsafe_code, reason = "a held buffer's floor, copied out")]
             // SAFETY: the buffer `index < COUNT` is held by the handle this
             // view borrows (`Arena::floor`); a lent buffer has no handle. Its
-            // first `FLOOR < SIZE` bytes lie inside it, inside the place
+            // first `N <= SIZE` bytes lie inside it, inside the place
             // (`claim`'s geometry), which is `'static`. A volatile read makes
-            // no reference to the byte, which the hardware may still write.
+            // no reference to the byte: below the floor the hardware may still write
+            // it, and above it no `&mut` of it lives, for the handle is borrowed shared.
             let value = unsafe { core::ptr::read_volatile(first.wrapping_add(offset)) };
             *byte = value;
         }
@@ -366,6 +390,18 @@ impl<B: Brand> Handle<B> {
             index: self.index,
             span: self.span,
         }
+    }
+}
+
+/// What gives a buffer's bytes: its one custody, of which buffer and which bytes. It is this
+/// module's alone, so nothing else says that it is one.
+trait Custody<B: Brand> {
+    fn custody(&self) -> (u16, Span<B>);
+}
+
+impl<B: Brand> Custody<B> for Handle<B> {
+    fn custody(&self) -> (u16, Span<B>) {
+        (self.index, self.span)
     }
 }
 
