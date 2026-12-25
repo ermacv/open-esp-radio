@@ -105,11 +105,11 @@ point.**
   its link, so the link ends after the last of these frames.
 - An association request comes open and in anybody's name. An authorized
   client is asked first by an SA Query, and the request is told status 30 and
-  when to come back. An answer keeps the client, and so does a data frame that
+  when to come back. An answer keeps the client, and so does any frame that
   its key verified since the query began: the holder of its data is asked when
-  the query's time is up (`ApAsk::LastHeard`). Without either the next request
-  within `association` goes through, unless a management frame of the client is
-  opened under its key meanwhile; the client is told by a Disassociation under
+  the query's time is up (`ApAsk::LastHeard`), and again when a request comes later than
+  one `retry` behind that word, which is told to come back at once. Without either the next request
+  within `association` goes through; the client is told by a Disassociation under
   its old key before that link ends.
 - The first Request goes at once: who sent an association request listens for
   its answer. Those after it wait for a client that sleeps: its bit is set in the
@@ -155,9 +155,6 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 
 ## Limits
 
-- What the client's key verified is asked once, at the end of the query. Data of
-  the client that comes after it, and before the request that comes back, does
-  not close what the query opened; `association` bounds that time.
 - WPA2 clients' management frames are not protected: a management frame of
   theirs that says it is protected is dropped.
 - The group keys are not renewed while a run lasts, a client that leaves

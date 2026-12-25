@@ -51,7 +51,8 @@ mod line;
 
 pub(crate) use line::{Lane, Line, Lying, Manner, Names, OwnId};
 
-/// The buffers that no loan takes from the engine: what it writes itself waits for no data's end.
+/// The buffers that no loan takes from the engine for an interface: what it writes itself waits for
+/// no data's end, nor for what the other interface wrote.
 pub(crate) const OWN_BLOCKS: usize = 1;
 
 /// What a frame that is no data of the network's is.

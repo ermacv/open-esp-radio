@@ -91,8 +91,8 @@ where
 
 /// The serial of a link, its generation: each link is given the next, and the record
 /// of a frame carries the one it was laid for, so that a frame of an ended
-/// link is told from those of the link that holds. It wraps: two links
-/// 2^16 links apart are one generation, and no frame waits as long.
+/// link is told from those of the link that holds. It wraps, and no two links that hold have one
+/// ([`DataPlane::link`](crate::plane::DataPlane::link)): a frame waits for no 2^16 links to end.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct LinkSerial(u16);
 
@@ -104,6 +104,12 @@ impl LinkSerial {
     #[must_use]
     pub(crate) const fn next(self) -> Self {
         Self(self.0.wrapping_add(1))
+    }
+
+    /// The generation of this number, for the cases of the wrap.
+    #[cfg(test)]
+    pub(crate) const fn of(number: u16) -> Self {
+        Self(number)
     }
 }
 

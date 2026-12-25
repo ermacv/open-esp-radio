@@ -7,7 +7,8 @@
 //!
 //! - `Z1`: a chain to a client that sleeps answers an open poll;
 //! - `Z2`: a poll brings one MSDU, in a PPDU of its own, again after a miss and no other;
-//! - `Z3`: it is of the highest access category that has one;
+//! - `Z3`: it is of the highest access category that has one, and the reply to the client's ADDBA
+//!   Request before them all, which waits and is brought as an MSDU is;
 //! - `Z4`: it says that more waits whenever something does, and to a client that listens
 //!   nothing says so;
 //! - `Z5`: nothing that may go waits beside a free queue with no answer outstanding;
@@ -34,6 +35,8 @@ struct Bounds {
     sleeps: u8,
     polls: u8,
     drops: u8,
+    /// How often the client asks for a receive agreement.
+    asks: u8,
 }
 
 /// Beside another client, in one access category.
@@ -44,6 +47,7 @@ const BESIDE: Bounds = Bounds {
     sleeps: 2,
     polls: 2,
     drops: 0,
+    asks: 0,
 };
 
 /// Alone, in two categories.
@@ -58,7 +62,26 @@ const ALONE: Bounds = Bounds {
     sleeps: 2,
     polls: 2,
     drops: 1,
+    asks: 0,
 };
+
+/// Alone, with a reply that it is owed beside its data.
+const ANSWERED: Bounds = Bounds {
+    a: [
+        WmmUserPriority::UP0,
+        WmmUserPriority::UP6,
+        WmmUserPriority::UP0,
+    ],
+    b: false,
+    losses: 1,
+    sleeps: 1,
+    polls: 2,
+    drops: 0,
+    asks: 1,
+};
+
+/// The name of the reply among client A's frames, of the highest category.
+const REPLY: u32 = 0;
 
 const CATEGORIES: [WmmAccessCategory; 2] = [BEST_EFFORT, WmmAccessCategory::Voice];
 
@@ -75,6 +98,8 @@ enum Move {
     Sleeps,
     Wakes,
     Polls,
+    /// It asks for a receive agreement, and says how it is.
+    Asks,
     Leaves,
 }
 
@@ -99,6 +124,12 @@ enum Fact {
     WokeAsItWent,
     WokeToWhatWaited,
     LeftAsItWent,
+    /// A poll brought the reply.
+    AnsweredByTheReply,
+    /// Another brought the data that waited behind it.
+    AnsweredBehindTheReply,
+    /// A poll brought data, with no reply before.
+    AnsweredByData,
 }
 
 /// How client A is, as its own frames said.
@@ -127,6 +158,10 @@ struct World<'w, 'id> {
     /// Whether the network dropped an MSDU.
     dropped: bool,
     offered: usize,
+    /// Whether the client is owed a reply, on the air or not.
+    owed: bool,
+    /// Whether a poll brought it: history, which no state has.
+    replied: bool,
     is: Is,
     /// The MSDU on the air to client A as it fell asleep.
     slept_over: Option<u32>,
@@ -142,6 +177,9 @@ fn of_a(id: u32) -> bool {
 
 impl World<'_, '_> {
     fn category(&self, id: u32) -> WmmAccessCategory {
+        if id == REPLY {
+            return WmmAccessCategory::Voice;
+        }
         let tid = if of_a(id) {
             self.left.a[id as usize - 1]
         } else {
@@ -150,12 +188,23 @@ impl World<'_, '_> {
         tid.access_category()
     }
 
+    /// Each publication ([`sent`]), the reply by its name.
+    fn chains(&self) -> Vec<(Vec<u32>, bool, bool)> {
+        let mut chains = sent(&self.around);
+        for (ids, ..) in &mut chains {
+            if ids.is_empty() {
+                ids.push(REPLY);
+            }
+        }
+        chains
+    }
+
     /// The MSDU on the air in `of`.
     fn on_air(&self, of: WmmAccessCategory) -> Option<u32> {
         if self.around.port.air(of) == HardwareIs::Free {
             return None;
         }
-        let went = sent(&self.around);
+        let went = self.chains();
         let ids = went.iter().rev().flat_map(|(ids, ..)| ids);
         ids.copied().find(|id| self.category(*id) == of)
     }
@@ -177,7 +226,13 @@ impl World<'_, '_> {
         let mut waits = self.laid();
         waits.extend(self.around.net.offered());
         waits.retain(|id| of_a(*id));
+        waits.extend(self.reply_waits());
         waits
+    }
+
+    /// The reply, while it waits.
+    fn reply_waits(&self) -> Option<u32> {
+        (self.owed && self.on_air(WmmAccessCategory::Voice) != Some(REPLY)).then_some(REPLY)
     }
 
     /// Whether a buffer is with the network for client A.
@@ -207,6 +262,9 @@ impl World<'_, '_> {
                     moves.push(Move::Ends(of, false));
                 }
             }
+        }
+        if self.left.asks > 0 && self.is != Is::Gone {
+            moves.push(Move::Asks);
         }
         match self.is {
             Is::Awake if self.left.sleeps > 0 => moves.extend([Move::Sleeps, Move::Leaves]),
@@ -283,7 +341,18 @@ impl World<'_, '_> {
                     self.is = Is::Asleep(Open::Asked);
                 }
             }
+            Move::Asks => {
+                self.left.asks -= 1;
+                self.owed = true;
+                let mut frame = super::receive::asks(CLIENT_A, 0);
+                if self.is != Is::Awake {
+                    frame[1] |= 0x10;
+                }
+                self.around.port.land(&frame, meta());
+                let _ = self.engine.received(&mut self.around.turn());
+            }
             Move::Leaves => {
+                self.owed = false;
                 if matches!(self.is, Is::Asleep(Open::By(_))) && before.1.is_some() {
                     self.reached.push(Fact::LeftAsItWent);
                 }
@@ -316,6 +385,10 @@ impl World<'_, '_> {
 
     fn ends(&mut self, of: WmmAccessCategory, delivered: bool) {
         let ended = self.on_air(of).unwrap();
+        if delivered && ended == REPLY {
+            self.owed = false;
+            self.replied = self.is == Is::Asleep(Open::By(REPLY));
+        }
         if !delivered {
             self.left.losses -= 1;
         }
@@ -346,7 +419,7 @@ impl World<'_, '_> {
                 .push("a chain is not sealed by the key it names");
         }
         let waits = self.a_waits();
-        for (ids, more, again) in sent(&self.around).into_iter().skip(self.read) {
+        for (ids, more, again) in self.chains().into_iter().skip(self.read) {
             let id = ids[0];
             if ids.len() != 1 {
                 self.problems.push("Z2 two MSDUs in one PPDU");
@@ -368,6 +441,14 @@ impl World<'_, '_> {
             match open {
                 Open::None => self.problems.push("Z1 a chain to a client that sleeps"),
                 Open::Asked => {
+                    self.reached.push(match id {
+                        REPLY => Fact::AnsweredByTheReply,
+                        _ if self.replied => Fact::AnsweredBehindTheReply,
+                        _ => Fact::AnsweredByData,
+                    });
+                    if waits.contains(&REPLY) {
+                        self.problems.push("Z3 the reply waits behind data");
+                    }
                     if waits.iter().any(|other| {
                         self.category(*other) == WmmAccessCategory::Voice
                             && self.category(id) == BEST_EFFORT
@@ -383,7 +464,7 @@ impl World<'_, '_> {
                 self.problems.push("Z4 it does not say whether more waits");
             }
         }
-        self.read = sent(&self.around).len();
+        self.read = self.chains().len();
         let settled = self.around.net.held.is_empty();
         if self.is == Is::Asleep(Open::Asked) && waits.is_empty() && settled {
             self.is = Is::Asleep(Open::None);
@@ -391,6 +472,7 @@ impl World<'_, '_> {
         }
         let mut goes = self.laid();
         goes.extend(self.around.net.offered());
+        goes.extend(self.reply_waits());
         // An open poll that was answered waits for its own MSDU alone.
         goes.retain(|id| {
             !of_a(*id)
@@ -428,7 +510,13 @@ impl World<'_, '_> {
     fn key(&self) -> std::string::String {
         std::format!(
             "{:?}|{:?}|{:?}|{:?}|{}|{}|{}",
-            (self.offered, self.left.b, self.dropped),
+            (
+                self.offered,
+                self.left.b,
+                self.dropped,
+                self.left.asks,
+                self.owed
+            ),
             (
                 self.left.losses,
                 self.left.sleeps,
@@ -457,6 +545,8 @@ fn replay(bounds: Bounds, path: &[Move]) -> Visit<Move, Fact> {
             left: bounds,
             dropped: false,
             offered: 0,
+            owed: false,
+            replied: false,
             is: Is::Awake,
             slept_over: None,
             read: 0,
@@ -519,4 +609,22 @@ fn search_every_order_of_a_clients_sleep_over_two_categories() {
         &must,
         bounds,
     );
+}
+
+/// The same of a client that asks for a receive agreement, awake or asleep: the reply is kept for it
+/// as its data is, and a poll brings the one or the other.
+#[test]
+fn search_every_order_of_a_reply_to_a_client_that_sleeps() {
+    let must = [
+        Fact::MissedAsItSlept,
+        Fact::AnsweredByTheReply,
+        Fact::AnsweredBehindTheReply,
+        Fact::AnsweredByAnother,
+        Fact::WentAgain,
+        Fact::WokeAsItWent,
+        Fact::WokeToWhatWaited,
+        Fact::LeftAsItWent,
+    ];
+    let bounds = |path: &[Move]| replay(ANSWERED, path);
+    search("a reply to a client that sleeps", 150_000, &must, bounds);
 }

@@ -481,6 +481,7 @@ struct Stand<'q, 'p, 'id, H: Home, L: Layout> {
     /// The queues whose chains are on the air.
     on: Vec<oer_ip_espressif_wifi_mac_block::MacTxQueueIndex>,
     rooms: Vec<Room<TxRoom<FRAMES, TX_BYTES>, FRAMES>>,
+    blocks: Vec<Block<TxRoom<FRAMES, TX_BYTES>, FRAMES>>,
 }
 
 impl<'q, 'p, 'id, H: Home, L: Layout> Stand<'q, 'p, 'id, H, L>
@@ -561,6 +562,7 @@ where
             holds: false,
             on: Vec::new(),
             rooms: Vec::new(),
+            blocks: Vec::new(),
         }
     }
 }
@@ -675,6 +677,10 @@ impl<'p, 'id, H: Home, L: Layout> suite::Harness<'id, L> for Stand<'_, 'p, 'id, 
         }
     }
     /// A frame that runs as the radio stops lands in no ring.
+    fn land_sealed(&mut self, bytes: &[u8]) {
+        // The header that it is served with says that no MIC was checked.
+        self.land(bytes);
+    }
     fn begin_frame(&mut self, _: &[u8]) {}
     fn end_frame(&mut self) {}
     type Anomaly = Wrong;
@@ -750,12 +756,24 @@ impl<'p, 'id, H: Home, L: Layout> suite::Harness<'id, L> for Stand<'_, 'p, 'id, 
         });
         left.map(|Leave(category, acknowledged)| (category, acknowledged))
     }
-    fn lend(&mut self) {
-        let room = self.port.lend(WmmAccessCategory::Voice, FrontLength::ZERO);
-        self.rooms
-            .push(room.unwrap_or_else(|_| panic!("a buffer is free")));
+    fn lend(&mut self, what: suite::Lent) {
+        match what {
+            suite::Lent::Room => {
+                let room = self.port.lend(WmmAccessCategory::Voice, FrontLength::ZERO);
+                self.rooms
+                    .push(room.unwrap_or_else(|_| panic!("a buffer is free")));
+            }
+            suite::Lent::Block => {
+                let block = self.port.lend_block();
+                self.blocks
+                    .push(block.unwrap_or_else(|_| panic!("a buffer is free")));
+            }
+        }
     }
     fn written(&mut self) {
+        for block in self.blocks.drain(..) {
+            self.port.block_unused(block);
+        }
         for room in self.rooms.drain(..) {
             self.port.unused(room);
         }
@@ -962,6 +980,8 @@ cases! {
         |stand, rights| suite::a_dropped_unit_keeps_its_place_until_the_stop(&mut stand, rights);
     a_buffer_being_written_keeps_the_memory_out: StationModel, "wifi_test_written",
         |stand, rights| suite::a_buffer_being_written_keeps_the_memory_out(&mut stand, rights);
+    a_sealed_frame_is_not_said_to_be_verified: StationModel, "wifi_test_sealed",
+        |stand, rights| suite::a_sealed_frame_is_not_said_to_be_verified(&mut stand, rights);
     a_round_services_the_ring_once: StationModel, "wifi_test_once",
         |stand, rights| suite::a_round_services_the_ring_once(
             &mut stand, rights, STAGING, |stand| stand.landing.borrow().services);

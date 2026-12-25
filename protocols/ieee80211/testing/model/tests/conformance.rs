@@ -13,9 +13,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, Air, Anomaly, Fault, HardwareState, InterfaceState, MODEL_PLACES,
-    MODEL_SHORT_AMPDU_MCS, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelAggregate, ModelCaps, ModelPort,
-    ModelRoom, ModelSingle, Programmed, Served, Stamp, StationAccessPointModel, StationModel,
-    Switched,
+    MODEL_SHORT_AMPDU_MCS, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelAggregate, ModelBlock, ModelCaps,
+    ModelPort, ModelRoom, ModelSingle, Programmed, Served, Stamp, StationAccessPointModel,
+    StationModel, Switched,
 };
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtRate, LegacyRate, PpduBandwidth};
@@ -171,6 +171,7 @@ struct Model<'id, L: Served = StationModel> {
     port: Port<'id, L>,
     /// The transmit buffers a frame's writer holds.
     lent: Vec<ModelRoom>,
+    blocks: Vec<ModelBlock>,
 }
 
 impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
@@ -189,6 +190,12 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     fn land(&mut self, bytes: &[u8]) {
         self.port
             .land(bytes, RxMeta::unavailable(channel(6).channel()));
+    }
+    fn land_sealed(&mut self, bytes: &[u8]) {
+        let meta = RxMeta::unavailable(channel(6).channel());
+        let under: Option<Stamp> = self.port.begin_protected(bytes, meta);
+        assert!(under.is_none(), "no key of its is there");
+        self.port.end_protected();
     }
     fn begin_frame(&mut self, bytes: &[u8]) {
         let meta = RxMeta::unavailable(channel(6).channel());
@@ -247,11 +254,22 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
             })
             .map(|leave| (leave.category, leave.acknowledged))
     }
-    fn lend(&mut self) {
-        let lent = self.port.lend(WmmAccessCategory::Voice, FrontLength::ZERO);
-        self.lent.push(lent.expect("a buffer is free"));
+    fn lend(&mut self, what: suite::Lent) {
+        match what {
+            suite::Lent::Room => {
+                let lent = self.port.lend(WmmAccessCategory::Voice, FrontLength::ZERO);
+                self.lent.push(lent.expect("a buffer is free"));
+            }
+            suite::Lent::Block => {
+                let lent = self.port.lend_block();
+                self.blocks.push(lent.expect("a buffer is free"));
+            }
+        }
     }
     fn written(&mut self) {
+        for block in self.blocks.drain(..) {
+            self.port.block_unused(block);
+        }
         for room in self.lent.drain(..) {
             self.port.unused(room);
         }
@@ -303,6 +321,7 @@ fn installed_past_the_rules<L: Served>(
         let model = Model {
             port,
             lent: Vec::new(),
+            blocks: Vec::new(),
         };
         body(
             model,
@@ -495,6 +514,13 @@ fn a_unit_is_in_one_place() {
 fn a_buffer_being_written_keeps_the_memory_out() {
     installed(|mut model, rights| {
         suite::a_buffer_being_written_keeps_the_memory_out(&mut model, rights);
+    });
+}
+
+#[test]
+fn a_sealed_frame_is_not_said_to_be_verified() {
+    installed(|mut model, rights| {
+        suite::a_sealed_frame_is_not_said_to_be_verified(&mut model, rights);
     });
 }
 
@@ -1362,6 +1388,12 @@ fails! { life:
     a_buffer_being_written_fails_when_it_is_forgotten: LentForgotten,
         "a buffer lent keeps the memory out",
         |model, rights| suite::a_buffer_being_written_keeps_the_memory_out(model, rights);
+    a_block_being_written_fails_when_it_is_forgotten: BlockForgotten,
+        "a block lent keeps the memory out",
+        |model, rights| suite::a_buffer_being_written_keeps_the_memory_out(model, rights);
+    a_sealed_frame_fails_when_it_is_called_verified: SealedIsVerified,
+        "nobody opened it",
+        |model, rights| suite::a_sealed_frame_is_not_said_to_be_verified(model, rights);
     a_round_fails_when_a_service_stops_one_place_early: ServiceOneShort,
         "a round hands what one service staged",
         |model, rights| suite::a_round_services_the_ring_once(

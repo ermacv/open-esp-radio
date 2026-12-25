@@ -276,8 +276,10 @@ another fact, whether the link has its keys, and what a sleeping client sends is
 | its chain misses | kept, and goes again | kept, and stays: no lesson for the rates and no attempt of its frames | goes again within its plan; a chain from before the sleep as when no poll is open |
 | a chain from before the sleep is delivered | | nothing | the poll is over, while nothing went for it: the client takes that chain for its answer |
 
-- **A poll brings one MSDU**, of the highest access category that has one, in one MPDU
-  whatever its TID's agreement, and is open until that one was delivered or given up. When what
+- **A poll brings one frame**: a reply of a receive agreement that the client is owed, which is
+  buffered as an MSDU is (IEEE Std 802.11-2024, 11.2.2), or else one MSDU, of the highest access
+  category that has one, in one MPDU whatever its TID's agreement. It is open until that one was
+  delivered or given up. When what
   was said to wait is gone, it ends with nothing: the client hears so at the next beacon.
 - **More Data is written as the frame goes** (`TxPort::rewrite`), again after each miss: whether
   anything else is laid, is being written or is said to wait at the network. It may promise
@@ -658,16 +660,20 @@ cost.
 agreements and a BlockAckReq by the plane's window, and no controller hears of it; an ADDBA
 Request by its controller's `Ask`, and a Null by its `Is`, whose ends they are. An interface
 writes one frame at a time, its peers in turn, in a buffer lent for no queue
-(`TxPort::lend_block`): the network's loans always leave one (`OWN_BLOCKS`). It goes before the data
-of its access category: a management frame's is voice, a BlockAckReq's its TID's (10.2.3.2). It goes
+(`TxPort::lend_block`): the network's loans always leave one an interface (`OWN_BLOCKS`), so neither
+waits for the other's. It goes before the data
+of its access category, and once it missed behind one chain of that data, so that who answers
+nothing holds the others for an attempt and not for a whole plan. The station's wait for the group's
+window in best effort, as its data does. A management frame's is voice, a BlockAckReq's its TID's (10.2.3.2). It goes
 at the rate and as often as the BSS's facts say (`BssData::own`). It lies as long as it is needed,
 an ADDBA Request as an MSDU of its category lives, and it teaches the rates nothing and is charged to no account.
 
 | | ADDBA Response | DELBA | BlockAckReq |
 |---|---|---|---|
-| is written | while the link's data goes, not on a link that is held, to a client that sleeps or as a key is being written | the same | the same |
+| is written | while the link's data goes, not on a link that is held or as a key is being written | the same | the same |
+| its client sleeps | waits, and the TIM says so; a poll brings it before the data, one a poll | the same | waits for its waking: it is no frame to buffer |
 | on a link that protects management frames | under the pairwise key, with a packet number of its data's; it waits for the key | the same | open |
-| nobody answers it, its plan spent | is over: who asked asks again | is over | is owed again once the recipient answers any frame |
+| nobody answers it, its plan spent | is over: who asked asks again | is over | is owed again once the recipient answers any frame, or a data frame of its own is taken |
 | it lies with attempts left as the link's data stops to go or its key ends | is owed again | the same | the same |
 | it lies and is needed no more: the peer asked anew, the agreement ended, the link did | is withdrawn | the same | the same |
 
