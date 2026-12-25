@@ -151,6 +151,16 @@ product package, a plain edge to test support among them.
 and without its default features: it is the second reading of the standards
 that our TCP is checked against.
 
+## Where a rule lies
+
+`tests/layers/` is one program, a file for each family of rules: `names`, `boundary` (the packages
+that hold `unsafe`, and Miri), `sans_io`, `units`, `roles`, `edges`, `protocols`, `waits`, `images`,
+`test_support`, `hal`, `state`, `bans`, `lints` and `debts`. `tree` and `source` read the workspace
+for all of them. Any other rule with a reader of its own is a file of `tests/`.
+
+A row of a list of debt names the request that ends it (`758/17`: its task and its own name), or
+says behind `correct: ` why it stays (`the_rule_lists_name_their_removers`).
+
 ## Deviation lists
 
 An edge, inclusion or HAL file that the tree still has against a rule is

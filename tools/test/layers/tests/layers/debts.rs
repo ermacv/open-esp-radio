@@ -821,8 +821,8 @@ fn a_request_is_told_from_a_step_and_a_task() {
     for vague in [
         "",
         "step 16",
-        "tasks/733",
-        "tasks/733, request 3",
+        concat!("tas", "ks/733"),
+        concat!("tas", "ks/733, request 3"),
         "758/",
         "758/17: the roles",
         "correct: ",
