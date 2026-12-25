@@ -3,6 +3,7 @@ use std::vec::Vec;
 use embassy_futures::block_on;
 use embassy_futures::select::select;
 use oer_protocols_hil_protocol::{BootEvidence, End, ResetReason, Stood};
+use oer_protocols_host_link_device::lanes::Lanes;
 use oer_protocols_host_link_device::link::{Identity, Program, Transport, Writer, run};
 use oer_protocols_host_link_device::service::NoRequests;
 use oer_protocols_host_link_wire::{
@@ -89,13 +90,14 @@ fn an_image_serves_the_evidence_beside_its_services() {
     };
     let mut writer = Writer::new();
     block_on(select(
-        run::<Beside<NoRequests>, _, _, _>(
+        run::<Beside<NoRequests>, _, _, _, 0, 1>(
             &mut writer,
             &mut observers,
             &mut (),
             &mut host,
             &identity,
             &Unheard,
+            &mut Lanes::none(),
         ),
         async {
             for _ in 0..100 {

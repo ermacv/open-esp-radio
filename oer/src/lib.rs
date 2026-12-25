@@ -7,6 +7,8 @@
 //! names the chip (`oer::esp32s31`). Everything else of it takes what the start hands
 //! over by a trait or by a type of [`time`] and [`network`].
 
+#[cfg(feature = "host-link")]
+pub mod host_link;
 #[cfg(feature = "network")]
 pub mod network;
 pub mod print;

@@ -16,7 +16,7 @@ oer_protocols_hil_agent::image_keys! {
 #[cfg(target_arch = "riscv32")]
 pub const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
     keys: KEYS,
-    well: oer_hil_agent::SaysWell::Agent,
+    well: oer_hil_agent::SaysWell::Link,
 };
 
 /// The console's end of the cable.

@@ -286,6 +286,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             | Role::ObservationContract
             | Role::Protocol(_)
             | Role::SharedVocabulary
+            | Role::HostLink
             | Role::Portable
             | Role::HardwareAccess
     );

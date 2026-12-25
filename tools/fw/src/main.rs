@@ -32,6 +32,7 @@ mod console;
 mod diagnostics;
 mod idf;
 mod image;
+mod monitor;
 
 use oer_build_image_build::probe;
 
@@ -54,6 +55,26 @@ impl From<LevelArg> for oer_build_image_build::Level {
         match level {
             LevelArg::Size => Self::Size,
             LevelArg::Speed => Self::Speed,
+        }
+    }
+}
+
+/// How much a line of a log matters: each lets the ones before it through too.
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum Severity {
+    Error,
+    Warn,
+    Info,
+    Debug,
+}
+
+impl From<Severity> for oer_protocols_host_link_wire::Level {
+    fn from(level: Severity) -> Self {
+        match level {
+            Severity::Error => Self::Error,
+            Severity::Warn => Self::Warn,
+            Severity::Info => Self::Info,
+            Severity::Debug => Self::Debug,
         }
     }
 }
@@ -175,8 +196,17 @@ enum Command {
     },
     /// Print a board's console without resetting it, or after a reset into
     /// its flashed image with `--start`. A board rests in its ROM's download
-    /// mode between leases.
+    /// mode between leases. The lines of a program's log are text by the table of
+    /// the image that is named; without it they are numbers.
     Monitor {
+        /// The image that runs on the board, as `build` names it.
+        image: Option<String>,
+        /// The `texts.json` of an image of another build.
+        #[arg(long)]
+        texts: Option<std::path::PathBuf>,
+        /// Ask every lane of the program to let its lines through down to this level.
+        #[arg(long, value_enum)]
+        level: Option<Severity>,
         #[arg(long)]
         board: String,
         /// Reset the board into its flashed image first.
@@ -353,7 +383,23 @@ fn tool(parent: oer_os_process::Parent) -> ExitCode {
                     },
                 );
             }
-            Command::Monitor { board, start } => command::monitor(parent, &board, start)?,
+            Command::Monitor {
+                image,
+                texts,
+                level,
+                board,
+                start,
+            } => command::monitor(
+                parent,
+                &root,
+                &board,
+                &command::Watched {
+                    start,
+                    image,
+                    texts,
+                    least: level.map(Severity::into),
+                },
+            )?,
             Command::Boards => command::list_boards(parent)?,
             Command::PowerCycle { board } => return command::power_cycle(parent, &board),
             Command::Idf {

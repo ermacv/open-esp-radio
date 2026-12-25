@@ -85,7 +85,8 @@ A refusal, a payload of another type or a reboot fails the
 case; a request that was not sent, a request without a response, a broken
 link or a cancellation leaves it incomplete, and an unconfirmed request
 leaves the rest of its boot incomplete. The program prints the device's
-diagnostic lines and how many were lost after each case; at the end of the
+diagnostic lines, those of its log as text by the image's `texts.json` (copied into the run's folder),
+and how many were lost after each case; at the end of the
 cases, for each device, a line for each boot its links counted with device
 messages missing from its sequence or unawaited, once however many links
 counted it, and one for the frames their decoders began and discarded

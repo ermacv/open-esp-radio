@@ -69,6 +69,23 @@ impl From<Severity> for Level {
     }
 }
 
+/// The table of one image as a line is shown by: its name, and each number's text in their order.
+pub type Shown<'a> = (Table, Vec<(Text, Entry<'a>)>);
+
+impl Texts {
+    /// Both tables, the bootstrap's first.
+    ///
+    /// # Errors
+    ///
+    /// As [`ImageTexts::name`] and [`ImageTexts::entries`].
+    pub fn tables(&self) -> Result<Vec<Shown<'_>>> {
+        [&self.bootstrap, &self.program]
+            .into_iter()
+            .map(|image| Ok((image.name()?, image.entries()?)))
+            .collect()
+    }
+}
+
 impl ImageTexts {
     /// The table of the image whose section of texts is `section`.
     ///

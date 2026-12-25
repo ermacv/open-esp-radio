@@ -99,8 +99,8 @@ impl Line {
         for pair in 0..kinds_octets(V::COUNT) {
             let kind = |at: usize| V::kind(at).map_or(U8::constant::<0>(), ValueKind::code);
             let first = pair.saturating_mul(2);
-            line.push(
-                &KindsField::from_bytes([0])
+            line.push_whole(
+                KindsField::from_bytes([0])
                     .with_first(kind(first))
                     .with_second(kind(first.saturating_add(1)))
                     .to_bytes(),
@@ -135,6 +135,19 @@ impl Line {
     /// The octets that a value may still take.
     fn room(&self) -> usize {
         VALUES.saturating_sub(usize::from(self.length))
+    }
+
+    /// The octets of a value whose length its type says, laid at once. They fit: [`Line::new`]
+    /// has counted them.
+    fn push_whole<const N: usize>(&mut self, octets: [u8; N]) {
+        let rest = self.octets.get_mut(usize::from(self.length)..);
+        if let Some(place) = rest.and_then(<[u8]>::first_chunk_mut) {
+            *place = octets;
+            // A line's room is below 256, so no value's octets are left out here.
+            self.length = self
+                .length
+                .saturating_add(u8::try_from(N).unwrap_or(u8::MAX));
+        }
     }
 
     /// The next value's octets. They fit: [`Line::new`] has counted them, and a path asks for

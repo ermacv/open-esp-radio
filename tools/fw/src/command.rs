@@ -16,8 +16,9 @@ use oer_lab_records::claims::Claim;
 use oer_os_process::deadline::Deadline;
 
 use crate::{
-    console::{Followed, Opened, REOPENS, Stops, left, lines},
+    console::{Followed, Opened, REOPENED, REOPENS, Stops, chunks, left, lines},
     image::{self, WhenBroken},
+    monitor::Monitor,
 };
 use oer_build_image_build::Result;
 use oer_build_image_bundle::ImageBundle;
@@ -384,20 +385,84 @@ fn hil_run(
 /// `start`, until the command is stopped. Without `start` it shows what the
 /// board runs now: in its ROM's download mode, unless an enclosing lease
 /// started an image.
-pub fn monitor(parent: oer_os_process::Parent, selector: &str, start: bool) -> Result<()> {
+/// What `monitor` shows a board's lines by.
+pub struct Watched {
+    /// The board is reset into its flashed image first.
+    pub start: bool,
+    /// The image that runs on it: its texts are its bundle's.
+    pub image: Option<String>,
+    /// A file with the texts of an image, of another build too.
+    pub texts: Option<std::path::PathBuf>,
+    /// What each lane is asked to let through.
+    pub least: Option<oer_protocols_host_link_wire::Level>,
+}
+
+pub fn monitor(
+    parent: oer_os_process::Parent,
+    root: &Path,
+    selector: &str,
+    watched: &Watched,
+) -> Result<()> {
     let board = board(selector)?;
+    let files = watched
+        .image
+        .as_deref()
+        .map(|name| {
+            oer_build_image_build::images::bundle(&oer_os_files::Host, root, name, None)?
+                .texts()
+                .ok_or_else(|| format!("{name} has no table of texts").into())
+        })
+        .into_iter()
+        .chain(watched.texts.clone().map(Ok))
+        .collect::<Result<Vec<_>>>()?;
+    let tables = files
+        .iter()
+        .map(|path| {
+            let refused = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
+            let bytes = std::fs::read(path).map_err(|error| refused(&error))?;
+            serde_json::from_slice(&bytes).map_err(|error| refused(&error).into())
+        })
+        .collect::<Result<Vec<oer_build_image_bundle::texts::Texts>>>()?;
+    let tables = tables
+        .iter()
+        .map(oer_build_image_bundle::texts::Texts::tables)
+        .collect::<Result<Vec<_>>>()?
+        .concat();
+    let held: Vec<_> = tables
+        .iter()
+        .map(|(name, entries)| oer_protocols_host_link_line::Texts {
+            name: *name,
+            entries,
+        })
+        .collect();
+
     let mut client = lease(parent, &board)?;
-    let mut lines = follow(&mut client, &board, start)?;
+    let first = chunks(console(&mut client, &board, watched.start)?);
+    let mut console = Followed::new(first, REOPENS, || {
+        console(&mut client, &board, false).map(chunks)
+    });
     eprintln!("fw: console of {}", board.id);
-    let mut diagnostics = crate::diagnostics::Decoder::default();
+    let mut monitor = Monitor::new(watched.least);
+    // Whoever names an image or a level knows that the board speaks the link: a program whose
+    // log waits to be asked says nothing before.
+    let joins = watched.image.is_some() || watched.least.is_some();
+    let mut asks: Vec<_> = joins.then(|| monitor.join()).into_iter().collect();
     loop {
-        let Some(line) = lines.next(Duration::from_secs(1))? else {
+        for ask in asks.drain(..) {
+            if let Some(board) = console.held() {
+                board.send(&ask)?;
+            }
+        }
+        let Some(octets) = console.next(Duration::from_secs(1))? else {
             continue;
         };
-        match diagnostics.line(&line) {
-            Ok(Some(text)) => println!("{text}"),
-            Ok(None) => {}
-            Err(error) => eprintln!("fw: {error}"),
+        let told = monitor.take(&octets, &held);
+        for line in told.lines {
+            println!("{line}");
+        }
+        asks = told.asks;
+        if joins && octets == REOPENED.as_bytes() {
+            asks.push(monitor.join());
         }
     }
 }

@@ -1170,6 +1170,9 @@ dependencies = [
  "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-line",
+ "oer-protocols-host-link-wire",
  "oer-protocols-ieee802-wire",
  "oer-protocols-network-contracts-ethernet",
  "oer-protocols-network-core",
@@ -1412,6 +1415,7 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
  "oer-portable-time-values",
+ "oer-protocols-host-link-line",
  "oer-protocols-host-link-wire",
  "postcard",
  "postcard-schema",
@@ -1787,6 +1791,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-examples-log"
+version = "0.1.0"
+dependencies = [
+ "oer",
+ "oer-portable-memory-placement",
+]
+
+[[package]]
 name = "oer-hil-agent"
 version = "0.1.0"
 dependencies = [
@@ -1858,6 +1870,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-address-space",
  "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-line",
  "oer-protocols-host-link-wire",
  "oer-protocols-ieee80211-wire",
  "postcard-schema",
@@ -2116,9 +2129,13 @@ dependencies = [
  "oer-portable-records-contracts-events",
  "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
+ "oer-portable-time-contracts-settle",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-counter",
  "oer-protocols-hil-agent",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-line",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-contracts-security",
@@ -3122,9 +3139,14 @@ name = "oer-protocols-host-link-device"
 version = "0.1.0"
 dependencies = [
  "embassy-futures",
+ "oer-portable-memory-hand-over",
  "oer-portable-records-diagnostics",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-model",
+ "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-protocols-host-link-line",
  "oer-protocols-host-link-wire",
  "postcard-schema",
  "serde",
@@ -3559,6 +3581,8 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
  "oer-soc-espressif-esp32s31-drivers-aes",
  "oer-soc-espressif-esp32s31-drivers-ecc",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
@@ -4501,6 +4525,8 @@ dependencies = [
  "oer-os-files",
  "oer-os-process",
  "oer-portable-records-diagnostics",
+ "oer-protocols-host-link-line",
+ "oer-protocols-host-link-wire",
  "serde_json",
 ]
 

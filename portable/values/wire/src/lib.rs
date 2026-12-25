@@ -455,10 +455,92 @@ pub mod __private {
         width >= 64 || value < (1_u64 << width)
     }
 
-    // The array and const geometry prove that every field octet is present.
-    // Traversal skips lower octets and stops at the field's end, retaining
-    // surrounding bits without any panicking slice operations. Saturating
-    // counter steps cannot saturate: each step consumes admitted octets/bits.
+    // A field lies in nine octets at the most: 64 bits that do not begin at an octet's. Each is
+    // read or written by one call that the compiler folds, since where it stands is known from
+    // the field's geometry. A loop over them is folded at no level that optimises for size.
+    //
+    // The checked geometry proves that every octet of the field is present, and that no shift
+    // reaches the width of its word: the ninth octet is there only behind a first one that is
+    // cut.
+
+    /// Where octet `part` of a field from bit `START` on stands among `N`, counted from the
+    /// first; `None` where the field that ends at `END` has no such octet.
+    #[inline(always)]
+    const fn octet<const START: usize, const END: usize, const LITTLE: bool, const N: usize>(
+        part: usize,
+    ) -> Option<usize> {
+        let at = const { START / 8 }.saturating_add(part);
+        if at.saturating_mul(8) >= END {
+            None
+        } else if LITTLE {
+            Some(at)
+        } else {
+            N.checked_sub(at.saturating_add(1))
+        }
+    }
+
+    /// `value`'s bits that lie in octet `part` of a field from bit `START` on.
+    #[inline(always)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the octet of the value is what is asked for"
+    )]
+    const fn cut<const START: usize>(value: u64, part: usize) -> u8 {
+        let first = const { START % 8 };
+        if part == 0 {
+            (value << first) as u8
+        } else {
+            (value >> part.saturating_mul(8).saturating_sub(first)) as u8
+        }
+    }
+
+    /// All bits of a field of `END - START`.
+    #[inline(always)]
+    const fn ones<const START: usize, const END: usize>() -> u64 {
+        u64::MAX >> const { 64 - (END - START) }
+    }
+
+    #[inline(always)]
+    const fn read<const START: usize, const END: usize, const LITTLE: bool, const N: usize>(
+        bytes: &[u8; N],
+        part: usize,
+    ) -> u64 {
+        let Some(at) = octet::<START, END, LITTLE, N>(part) else {
+            return 0;
+        };
+        let Some((_, from)) = bytes.as_slice().split_at_checked(at) else {
+            return 0;
+        };
+        let Some((byte, _)) = from.split_first() else {
+            return 0;
+        };
+        let first = const { START % 8 };
+        if part == 0 {
+            (*byte >> first) as u64
+        } else {
+            (*byte as u64) << part.saturating_mul(8).saturating_sub(first)
+        }
+    }
+
+    #[inline(always)]
+    const fn write<const START: usize, const END: usize, const LITTLE: bool, const N: usize>(
+        bytes: &mut [u8; N],
+        value: u64,
+        part: usize,
+    ) {
+        let Some(at) = octet::<START, END, LITTLE, N>(part) else {
+            return;
+        };
+        let Some((_, from)) = bytes.as_mut_slice().split_at_mut_checked(at) else {
+            return;
+        };
+        let Some((byte, _)) = from.split_first_mut() else {
+            return;
+        };
+        let mask = cut::<START>(ones::<START, END>(), part);
+        *byte = (*byte & !mask) | (cut::<START>(value, part) & mask);
+    }
+
     #[inline(always)]
     pub const fn get<const START: usize, const END: usize, const LITTLE: bool, const N: usize>(
         bytes: &[u8; N],
@@ -468,38 +550,16 @@ pub mod __private {
                 panic!("invalid wire field geometry or value");
             }
         }
-        let mut bytes = bytes.as_slice();
-        let mut skip = const { START / 8 };
-        let mut result = 0;
-        let mut shift = const { START % 8 };
-        let mut remaining = const { END - START };
-        let mut destination = 0_usize;
-        while let Some((&byte, rest)) = if LITTLE {
-            bytes.split_first()
-        } else {
-            bytes.split_last()
-        } {
-            bytes = rest;
-            if skip != 0 {
-                skip = skip.saturating_sub(1);
-                continue;
-            }
-            let available = 8_usize.saturating_sub(shift);
-            let count = if remaining < available {
-                remaining
-            } else {
-                available
-            };
-            let mask = u8::MAX >> 8_usize.saturating_sub(count);
-            result |= (((byte >> shift) & mask) as u64) << destination;
-            remaining = remaining.saturating_sub(count);
-            if remaining == 0 {
-                break;
-            }
-            destination = destination.saturating_add(count);
-            shift = 0;
-        }
-        result
+        (read::<START, END, LITTLE, N>(bytes, 0)
+            | read::<START, END, LITTLE, N>(bytes, 1)
+            | read::<START, END, LITTLE, N>(bytes, 2)
+            | read::<START, END, LITTLE, N>(bytes, 3)
+            | read::<START, END, LITTLE, N>(bytes, 4)
+            | read::<START, END, LITTLE, N>(bytes, 5)
+            | read::<START, END, LITTLE, N>(bytes, 6)
+            | read::<START, END, LITTLE, N>(bytes, 7)
+            | read::<START, END, LITTLE, N>(bytes, 8))
+            & ones::<START, END>()
     }
 
     #[inline(always)]
@@ -512,36 +572,15 @@ pub mod __private {
                 panic!("invalid wire field geometry or value");
             }
         }
-        let mut bytes = bytes.as_mut_slice();
-        let mut skip = const { START / 8 };
-        let mut shift = const { START % 8 };
-        let mut remaining = const { END - START };
-        let mut source = 0_usize;
-        while let Some((byte, rest)) = if LITTLE {
-            bytes.split_first_mut()
-        } else {
-            bytes.split_last_mut()
-        } {
-            bytes = rest;
-            if skip != 0 {
-                skip = skip.saturating_sub(1);
-                continue;
-            }
-            let available = 8_usize.saturating_sub(shift);
-            let count = if remaining < available {
-                remaining
-            } else {
-                available
-            };
-            let mask = (u8::MAX >> 8_usize.saturating_sub(count)) << shift;
-            *byte = (*byte & !mask) | (((value >> source) as u8) << shift & mask);
-            remaining = remaining.saturating_sub(count);
-            if remaining == 0 {
-                break;
-            }
-            source = source.saturating_add(count);
-            shift = 0;
-        }
+        write::<START, END, LITTLE, N>(bytes, value, 0);
+        write::<START, END, LITTLE, N>(bytes, value, 1);
+        write::<START, END, LITTLE, N>(bytes, value, 2);
+        write::<START, END, LITTLE, N>(bytes, value, 3);
+        write::<START, END, LITTLE, N>(bytes, value, 4);
+        write::<START, END, LITTLE, N>(bytes, value, 5);
+        write::<START, END, LITTLE, N>(bytes, value, 6);
+        write::<START, END, LITTLE, N>(bytes, value, 7);
+        write::<START, END, LITTLE, N>(bytes, value, 8);
     }
 }
 

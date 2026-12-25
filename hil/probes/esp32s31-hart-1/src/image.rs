@@ -290,7 +290,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     // and ends in `()` by its type, though `serve` never ends.
     let host = pin!(async {
         let mut console = console.on(&on_hart, &console_timer).await;
-        oer_hil_agent::serve::<Request, _, _>(
+        oer_hil_agent::serve::<Request, _, _, _, _>(
             console.stream(),
             boot,
             &last,
@@ -299,6 +299,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
                 writer: WRITER.take(writer),
                 observer: &mut observer,
                 commander: &mut ordering,
+                lanes: &mut oer_hil_agent::lanes::Lanes::none(),
             },
         )
         .await;
@@ -758,7 +759,7 @@ oer_protocols_hil_agent::image_keys! {
 
 const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
     keys: KEYS,
-    well: oer_hil_agent::SaysWell::Agent,
+    well: oer_hil_agent::SaysWell::Link,
 };
 
 /// What the console answers at once: nothing; every request is a command.

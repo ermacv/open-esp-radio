@@ -320,7 +320,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let console_timer = own.timer();
     let host = pin!(async {
         let mut console = console.on(&console_hart, &console_timer).await;
-        oer_hil_agent::serve::<SenderRequest, _, _>(
+        oer_hil_agent::serve::<SenderRequest, _, _, _, _>(
             console.stream(),
             boot,
             &last,
@@ -329,6 +329,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 writer,
                 observer: &mut observing,
                 commander: &mut owner,
+                lanes: &mut oer_hil_agent::lanes::Lanes::none(),
             },
         )
         .await;
@@ -353,7 +354,7 @@ oer_protocols_hil_agent::image_keys! {
 /// What the sender announces in its Hello.
 const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
     keys: KEYS,
-    well: oer_hil_agent::SaysWell::Agent,
+    well: oer_hil_agent::SaysWell::Link,
 };
 
 /// What the console keeps where it lies: the console's writer, and the

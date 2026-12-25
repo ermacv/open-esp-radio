@@ -229,7 +229,8 @@ async fn served(
                 Found::Differs => service::Found::SetUp,
             };
             let mut observer = Observing;
-            let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
+            let mut lanes = oer_hil_agent::lanes::Lanes::none();
+            let serve = pin!(oer_hil_agent::serve::<Request, _, _, _, _>(
                 console.stream(),
                 host.boot,
                 &host.last,
@@ -238,6 +239,7 @@ async fn served(
                     writer: &mut *host.writer,
                     observer: &mut observer,
                     commander: &mut host.asking,
+                    lanes: &mut lanes
                 },
             ));
             let leave = pin!(async {
