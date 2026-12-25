@@ -559,6 +559,14 @@ impl QosControl {
             .with_tid(tid)
             .with_ack_policy(ack_policy.field())
     }
+
+    /// Whether its receiver answers it with a BlockAck alone, when it is asked for one: the frame is
+    /// of a block ack agreement.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 9.2.4.5.4 (Ack Policy Indicator subfield): Block Ack is 3.
+    pub const fn is_under_block_ack(self) -> bool {
+        self.ack_policy().get() == 3
+    }
 }
 
 /// The octets of a data or management header: at most those of a QoS Data header of four

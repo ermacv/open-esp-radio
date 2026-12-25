@@ -217,6 +217,9 @@ pub enum RxRefusal {
     /// nothing of the unit is delivered. So whoever holds the group's key reaches nobody
     /// alone, and a client sends in its own name only.
     AmsduAddresses,
+    /// Of a Block Ack agreement that this end does not have, by its Ack Policy: its peer is told so
+    /// by a DELBA.
+    NoAgreement,
     /// The reorder gave it back: an old frame or a duplicate.
     Reorder,
 }
@@ -240,6 +243,7 @@ pub struct RxRefusals {
     pub fragment: u16,
     pub undecapsulable: u16,
     pub amsdu_addresses: u16,
+    pub no_agreement: u16,
     pub reorder: u16,
 }
 
@@ -263,6 +267,7 @@ impl RxRefusals {
             RxRefusal::Fragment => &mut self.fragment,
             RxRefusal::Undecapsulable => &mut self.undecapsulable,
             RxRefusal::AmsduAddresses => &mut self.amsdu_addresses,
+            RxRefusal::NoAgreement => &mut self.no_agreement,
             RxRefusal::Reorder => &mut self.reorder,
         };
         *count = count.saturating_add(1);
@@ -507,6 +512,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
                     fragment: 0,
                     undecapsulable: 0,
                     amsdu_addresses: 0,
+                    no_agreement: 0,
                     reorder: 0,
                 },
                 windows_moved: 0,
@@ -728,7 +734,20 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             UnitHandle::Lendable(_) => Stay::Allowed,
             UnitHandle::Joined(_) => Stay::Never,
         };
-        match route(&view, stay, &mut senders, now) {
+        let route = route(&view, stay, &mut senders, now);
+        // One place for every link: a protected one's repeats are refused before the agreement.
+        if let Some(lane) = route.lane() {
+            agreements.heard(now, lane);
+        }
+        let unknown = route
+            .uses_agreement(&view)
+            .filter(|lane| !agreements.orders(*lane));
+        if let Some(lane) = unknown {
+            let owed = agreements.not_agreed(lane);
+            section.replies(owed);
+        }
+        let view = section.round.unit(&handle);
+        match route {
             Route::Back => {}
             Route::Controller(peer, class) => {
                 let of = peer.map_or(FrameOf::Stranger(readers), |peer: PeerOf<I, COUNT>| {
@@ -737,7 +756,9 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
                 self.delivery.up(section, (of, class), I::ROLE, handle);
                 return LastPlace::Free;
             }
-            Route::Refuse(reason) => self.delivery.refusals.count(reason),
+            Route::Refuse(reason) | Route::Repeats(_, reason) => {
+                self.delivery.refusals.count(reason);
+            }
             Route::Unheard(class) => section.told.units_mut().dropped(class),
             Route::Agreements(from, action) => offer(section, agreements, &from, action),
             Route::Fragment(mut sender) => {
@@ -764,6 +785,9 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             // Read here: the request goes back at the round's close.
             Route::Window(lane, sequence) => {
                 agreements.block_ack_request(now, lane, sequence, &mut ());
+            }
+            Route::Data(_) if unknown.is_some() => {
+                self.delivery.refusals.count(RxRefusal::NoAgreement);
             }
             Route::Data(ordered) => {
                 // The places taken outside the core before the frame
@@ -1183,6 +1207,46 @@ enum Route<'s, 'r, 'id, I, const COUNT: usize, const GROUPS: usize> {
     Unheard(Class),
     /// Refused, counted, back.
     Refuse(RxRefusal),
+    /// The same of a repeat of what the linked peer sent, in the lane of the agreement that would
+    /// order it.
+    Repeats(Option<RxLane<COUNT>>, RxRefusal),
+}
+
+impl<I, const COUNT: usize, const GROUPS: usize> Route<'_, '_, '_, I, COUNT, GROUPS> {
+    /// The lane of the agreement that the unit is of, when there is one.
+    fn lane(&self) -> Option<RxLane<COUNT>> {
+        match self {
+            Self::Data(arrival) => arrival.as_ref().map(|arrival| arrival.lane),
+            Self::Window(lane, _) => Some(*lane),
+            Self::Repeats(lane, _) => *lane,
+            Self::Back
+            | Self::Controller(..)
+            | Self::Fragment(_)
+            | Self::Agreements(..)
+            | Self::Unheard(_)
+            | Self::Refuse(_) => None,
+        }
+    }
+
+    /// The lane whose agreement `view`, which goes this way, takes for granted: a BlockAckReq does,
+    /// and data that asks for a BlockAck alone.
+    fn uses_agreement<M>(&self, view: &Received<'_, M>) -> Option<RxLane<COUNT>> {
+        match self {
+            Self::Window(lane, _) => Some(*lane),
+            Self::Data(Some(arrival)) => {
+                let qos = view.head.header()?.qos?;
+                qos.is_under_block_ack().then_some(arrival.lane)
+            }
+            Self::Data(None)
+            | Self::Back
+            | Self::Controller(..)
+            | Self::Fragment(_)
+            | Self::Agreements(..)
+            | Self::Unheard(_)
+            | Self::Refuse(_)
+            | Self::Repeats(..) => None,
+        }
+    }
 }
 
 /// Whether `action` is of an agreement this end receives under: the peer
@@ -1260,6 +1324,19 @@ where
     Some((lane, request.starting_sequence))
 }
 
+/// The lane of the agreement that a data frame of `peer` is of: an individually addressed QoS
+/// frame's.
+fn agreement_lane<I: InterfaceRole, const COUNT: usize>(
+    header: &RxHeader,
+    peer: PeerOf<I, COUNT>,
+) -> Option<RxLane<COUNT>> {
+    let tid = header.qos.filter(|_| individual(header))?.tid();
+    Some(RxLane {
+        peer: peer.index(),
+        tid,
+    })
+}
+
 /// How a whole data frame of `peer`, of `age`, arrives at the agreement that
 /// would order it: an individually addressed QoS frame's (IEEE Std
 /// 802.11-2020, 10.25.6).
@@ -1269,12 +1346,8 @@ fn ordered<M: RxMetadata, I: InterfaceRole, const COUNT: usize>(
     peer: PeerOf<I, COUNT>,
     (age, stay): (Age, Stay),
 ) -> Option<RxArrival<COUNT>> {
-    let tid = header.qos.filter(|_| individual(header))?.tid();
     Some(RxArrival {
-        lane: RxLane {
-            peer: peer.index(),
-            tid,
-        },
+        lane: agreement_lane(header, peer)?,
         arrival: Arrival {
             sequence: SequenceNumber::from_sequence_control(header.sequence_control),
             age,
@@ -1363,6 +1436,9 @@ where
     match look(view, header, &mut sender) {
         Ok(_) if fragment(header) => Route::Fragment(sender),
         Ok(age) => Route::Data(ordered(view, header, from.peer, (age, stay))),
+        Err(reason @ (RxRefusal::Duplicate | RxRefusal::Replayed)) => {
+            Route::Repeats(agreement_lane(header, from.peer), reason)
+        }
         Err(reason) => Route::Refuse(reason),
     }
 }
@@ -1542,6 +1618,14 @@ fn numbered<M>(view: &Received<'_, M>, header: &RxHeader) -> Result<Option<Numbe
 /// only rising while its key lives; refused here it never moves the window
 /// of an agreement, whose Sequence Number is not authenticated (IEEE Std
 /// 802.11-2020, 12.5.3.3.3).
+///
+/// **A departure**: the filter of duplicates has the frames of a block ack agreement too, where they
+/// are to stay out of it (IEEE Std 802.11-2024, 10.3.2.14.3, table 10-6, RC9 and
+/// RR4). It catches two repeats
+/// that nothing else does: one of a frame that was taken under the key before this one, whose new
+/// packet number is no repeat, and one of the last frame before an agreement began or after it
+/// ended, which its window does not know. A frame of the agreement that is no repeat never meets it:
+/// the filter knows the last number taken alone, and that of a retry.
 fn look<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
     header: &RxHeader,

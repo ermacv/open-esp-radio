@@ -90,6 +90,9 @@ impl ReasonCode {
     pub const NOT_AUTHENTICATED: Self = Self(9);
     /// 4-way handshake timeout.
     pub const FOUR_WAY_HANDSHAKE_TIMEOUT: Self = Self(15);
+    /// The sender received frames of a mechanism for which a setup has not been completed: of a block
+    /// ack agreement that it does not have (`UNKNOWN_BA`).
+    pub const UNKNOWN_BLOCK_ACK: Self = Self(38);
     /// Requested from the peer STA due to timeout.
     pub const TIMEOUT: Self = Self(39);
 

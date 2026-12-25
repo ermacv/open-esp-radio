@@ -448,20 +448,30 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         }
     }
 
+    /// The peer sent something of the agreement at `now`: an MPDU of its TID, one that is taken or a
+    /// repeat, or a BlockAckReq. Its inactivity restarts.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 11.5.4 (the inactivity timer at a recipient).
+    pub fn heard(&mut self, now: Instant) {
+        if let Inactivity::At(_) = self.inactivity
+            && let Some(at) = now.checked_add(inactivity_duration(self.negotiation.timeout))
+            && let Some(at) = NonZeroU64::new(at.as_micros())
+        {
+            self.inactivity = Inactivity::At(at);
+        }
+    }
+
     /// Let the common in-order MPDU of `sequence` pass ([`RxReorderBuffer::pass`]): it needs
-    /// no slot. The agreement's inactivity restarts as for one that is
-    /// admitted, and a hole behind it has its own time from now.
+    /// no slot, and a hole behind it has its own time from now.
     pub fn pass(
         &mut self,
         now: Instant,
         sequence: SequenceNumber,
         gap_timeout: Duration,
     ) -> Result<Passage, RxBlockAckError> {
-        let inactivity = self.next_inactivity(now)?;
         let next = gap_deadline(now, gap_timeout)?;
         let passage = self.reorder.pass(sequence);
         if passage == Passage::AtOnce {
-            self.inactivity = inactivity;
             // With no hole open nothing is held, and none opens here.
             if self.gap != GapWait::Idle {
                 self.gap = GapWait::of_another_hole(self.reorder.occupied(), next);
@@ -471,19 +481,14 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     }
 
     /// Admit any other MPDU ([`RxReorderBuffer::admit`]). The window does not change
-    /// until it is taken ([`AdmittedFrame::take`]). The agreement's inactivity
-    /// restarts at once: the MPDU came, and one that the window does not take, a
-    /// repeat or one behind it, is as much a sign of the peer (IEEE Std
-    /// 802.11-2020, 11.5.4).
+    /// until it is taken ([`AdmittedFrame::take`]).
     pub fn admit(
         &mut self,
         now: Instant,
         frame: RxReorderMpdu,
         gap_timeout: Duration,
     ) -> Result<AdmittedFrame<'_, WINDOW, SLOTS>, RxBlockAckError> {
-        let inactivity = self.next_inactivity(now)?;
         let next_gap = gap_deadline(now, gap_timeout)?;
-        self.inactivity = inactivity;
         Ok(AdmittedFrame {
             mpdu: self
                 .reorder
@@ -538,10 +543,8 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         gap_timeout: Duration,
         out: impl FnMut(RxReorderMpdu),
     ) -> Result<Option<RxReorderMoved>, RxBlockAckError> {
-        let inactivity = self.next_inactivity(now)?;
         let next = gap_deadline(now, gap_timeout)?;
         let moved = self.reorder.move_window_to(starting_sequence, out);
-        self.inactivity = inactivity;
         if let Some(moved) = &moved {
             self.gap.after(moved, next);
         }
@@ -552,18 +555,6 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     /// it.
     pub fn stop(&mut self, out: impl FnMut(RxReorderMpdu)) -> RxReorderMoved {
         self.reorder.stop(out)
-    }
-
-    fn next_inactivity(&self, now: Instant) -> Result<Inactivity, RxBlockAckError> {
-        let timeout = self.negotiation.timeout;
-        if timeout == TimeUnits::ZERO {
-            Ok(Inactivity::Off)
-        } else {
-            now.checked_add(inactivity_duration(timeout))
-                .and_then(|at| NonZeroU64::new(at.as_micros()))
-                .map(Inactivity::At)
-                .ok_or(RxBlockAckError::DeadlineOverflow)
-        }
     }
 }
 

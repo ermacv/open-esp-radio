@@ -650,6 +650,7 @@ impl World {
                     RxRefusal::NoLink
                     | RxRefusal::Unverified
                     | RxRefusal::AmsduAddresses
+                    | RxRefusal::NoAgreement
                     | RxRefusal::Fragment
                     | RxRefusal::Reorder => {
                         problems.push("P7 a refusal without its reason");

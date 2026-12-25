@@ -1229,15 +1229,76 @@ fn the_holes_frame_at_the_last_place_moves_the_window_and_is_refused() {
     });
 }
 
-/// A control frame no agreement reads (a BlockAckReq without one) goes
-/// back to the ring: nothing delivered, nothing refused.
+/// The access point uses an agreement that the station does not have, by a BlockAckReq or by data that
+/// asks for a BlockAck alone. It is told so by a DELBA, once until that went, and such data is not
+/// delivered (IEEE Std 802.11-2024, 11.5.4). Data of a common Ack Policy is taken without one.
 #[test]
-fn a_control_frame_without_an_agreement_goes_back() {
+fn a_peer_that_uses_no_agreement_of_ours_is_told_so() {
+    on_open(|engine, mut around| {
+        let told = [(ACCESS_POINT_ADDRESS, Own::Delba(0))];
+        around.port.land(&bar(5), meta());
+        around.port.land(&bar(6), meta());
+        assert_eq!(engine.received(&mut around.turn()), Rest::Round);
+        let went = own_frames!(engine, around);
+        assert_eq!(named_own(&went), told);
+        assert_eq!(went[0][28..30], [38, 0], "the reason: no such agreement");
+        assert_eq!(refusals(&mut *engine), RxRefusals::default());
+
+        let mut data = qos_data(7, 7);
+        data[24] |= 3 << 5;
+        around.port.land(&data, meta());
+        around.port.land(&qos_data(8, 8), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [8]);
+        assert_eq!(refusals(&mut *engine).no_agreement, 1);
+        assert_eq!(named_own(&own_frames!(engine, around)), told);
+    });
+}
+
+/// A repeat of what was taken keeps its agreement, on a protected link too, where its packet number
+/// refuses it before the agreement sees it: the peer did not hear our acknowledgement (IEEE Std
+/// 802.11-2024, 11.5.4).
+#[test]
+fn a_protected_repeat_keeps_its_agreement() {
+    on_protected(|engine, mut around| {
+        let mut asks = addba(100);
+        // A Block Ack Timeout of one time unit.
+        asks[29] = 1;
+        around.port.land(&asks, meta());
+        let _ = engine.received(&mut around.turn());
+        drop(own_frames!(engine, around));
+        let frame = ciphered(&qos_data(100, 1), 9);
+        around.port.land(&frame, verified());
+        let _ = engine.received(&mut around.turn());
+        around.pass(900);
+        around.port.land(&frame, verified());
+        let _ = engine.received(&mut around.turn());
+        let counts = refusals(&mut *engine);
+        assert_eq!((counts.replayed, counts.duplicate), (1, 0));
+        around.pass(900);
+        let _ = engine.due(&mut around.turn());
+        assert!(own_frames!(engine, around).is_empty(), "it was heard since");
+        around.pass(200);
+        let _ = engine.due(&mut around.turn());
+        assert_eq!(
+            named_own(&own_frames!(engine, around)),
+            [(ACCESS_POINT_ADDRESS, Own::Delba(0))]
+        );
+    });
+}
+
+/// A control frame that names no agreement of the station's goes back to the ring: nothing
+/// delivered, nothing refused.
+#[test]
+fn a_control_frame_for_somebody_else_goes_back() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
-        around.port.land(&bar(5), meta());
+        let mut of_another = bar(5);
+        of_another[10] ^= 4;
+        around.port.land(&of_another, meta());
         let _ = engine.received(&mut around.turn());
+        assert!(own_frames!(engine, around).is_empty());
         assert!(around.net.received.is_empty());
         assert_eq!(refusals(&mut *engine), RxRefusals::default());
         assert_eq!(around.port.places_held(), 0);

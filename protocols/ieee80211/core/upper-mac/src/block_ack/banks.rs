@@ -262,6 +262,24 @@ enum Owed {
     Written(Reply),
 }
 
+/// Why this end sends a DELBA.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Tears {
+    /// It ended the agreement.
+    GaveUp,
+    /// It has none, and the peer uses one.
+    Unknown,
+}
+
+impl Tears {
+    const fn reason(self) -> ReasonCode {
+        match self {
+            Self::GaveUp => ReasonCode::TIMEOUT,
+            Self::Unknown => ReasonCode::UNKNOWN_BLOCK_ACK,
+        }
+    }
+}
+
 /// What a peer is replied.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Reply {
@@ -269,8 +287,8 @@ enum Reply {
     /// once it ended.
     Acceptance,
     Decline(AddbaResponse),
-    /// The DELBA of an agreement this end ended.
-    Delba,
+    /// A DELBA, and why.
+    Delba(Tears),
 }
 
 /// A place of a retained frame.
@@ -286,14 +304,18 @@ enum Cell<F> {
     Released(F, u8),
 }
 
-/// The window released the frame of `mpdu`: it goes behind what was released before, in the
-/// delivery order.
-fn deliver<F>(cells: &mut [Cell<F>], mpdu: RxReorderMpdu) {
-    let before = released(cells);
-    if let Some(cell) = cells.get_mut(usize::from(mpdu.slot))
-        && let Some(frame) = cell.take()
-    {
-        *cell = Cell::Released(frame, before);
+/// What takes the frames that the window releases: each goes behind what was released before it, in
+/// the delivery order. The cells are counted once, at the first.
+fn deliver<F>(cells: &mut [Cell<F>]) -> impl FnMut(RxReorderMpdu) {
+    let mut waits: Option<u8> = None;
+    move |mpdu| {
+        let before = waits.unwrap_or_else(|| released(cells));
+        if let Some(cell) = cells.get_mut(usize::from(mpdu.slot))
+            && let Some(frame) = cell.take()
+        {
+            *cell = Cell::Released(frame, before);
+            waits = Some(before.saturating_add(1));
+        }
     }
 }
 
@@ -614,6 +636,34 @@ impl<
         self.bank(lane).is_some()
     }
 
+    /// The peer of `lane` sent something of its TID at `now`, whatever becomes of it: the inactivity of
+    /// its agreement restarts.
+    pub fn heard(&mut self, now: Instant, lane: RxLane<PEERS>) {
+        if let Some(active) = self
+            .bank(lane)
+            .and_then(|index| self.banks.get_mut(index))
+            .and_then(|bank| active_mut(bank))
+        {
+            active.session.heard(now);
+        }
+    }
+
+    /// The peer of `lane` uses an agreement that this end does not have: it sent a frame that asks for
+    /// a BlockAck alone, or a BlockAckReq. It is owed a DELBA; one that is owed another reply of the
+    /// TID learns of it by that.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 11.5.4 (a recipient without an active agreement).
+    pub fn not_agreed(&mut self, lane: RxLane<PEERS>) -> RxReplyOwed {
+        let place = self.reply(lane);
+        match place {
+            Owed::Nothing => {
+                *place = Owed::Yet(Reply::Delba(Tears::Unknown));
+                RxReplyOwed::Owed
+            }
+            Owed::Yet(_) | Owed::Written(_) => RxReplyOwed::Nothing,
+        }
+    }
+
     /// The link of `peer` ended, or the key its frames came under is
     /// removed: its agreements end, each through `port` at once, and it is
     /// owed nothing. What they retained is released ([`Self::pop_ready`]),
@@ -654,7 +704,7 @@ impl<
             let frames = &mut self.tables.frames;
             if let Some(active) = self.banks.get_mut(index).and_then(|bank| active_mut(bank))
                 && active.peer == peer
-                && let Some(moved) = active.session.give_up_holes(|mpdu| deliver(frames, mpdu))
+                && let Some(moved) = active.session.give_up_holes(deliver(frames))
             {
                 let lane = active.lane();
                 report(events, || {
@@ -715,7 +765,10 @@ impl<
 
     /// Answer one ADDBA Request: start or repeat its agreement, a started
     /// one added through `port` at once. A running agreement of the lane
-    /// asked anew with other parameters is ended first, in the same step.
+    /// asked anew with other parameters ends in the same step, once the new one is
+    /// accepted: a refused request leaves it as it was.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 10.25.2 (a block ack agreement that is modified).
     ///
     /// # Errors
     ///
@@ -729,30 +782,32 @@ impl<
         asked: RxAddbaRequest,
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) -> Result<AddbaOutcome, AddbaResponse> {
-        if let Some(index) = self.bank(lane) {
-            if let Some(active) = self.banks.get(index).and_then(|bank| active(bank))
-                && let Some(response) = active.session.repeated_request(asked)
-            {
-                return match response.status {
-                    AddbaStatus::Success => Ok(AddbaOutcome::Repeated {
-                        window: active.session.window(),
-                    }),
-                    AddbaStatus::RequestDeclined | AddbaStatus::InvalidParameters => Err(response),
-                };
-            }
-            // A lane has at most one running agreement: one asked anew with
-            // other parameters ends here, its slot free for the new one.
-            self.stop(index, AgreementStop::Replaced, port, events);
+        let runs = self.bank(lane);
+        if let Some(active) = runs
+            .and_then(|index| self.banks.get(index))
+            .and_then(|bank| active(bank))
+            && let Some(response) = active.session.repeated_request(asked)
+        {
+            return match response.status {
+                AddbaStatus::Success => Ok(AddbaOutcome::Repeated {
+                    window: active.session.window(),
+                }),
+                AddbaStatus::RequestDeclined | AddbaStatus::InvalidParameters => Err(response),
+            };
         }
         if from.agreements == RxAgreements::Declined {
             return Err(asked.declined());
         }
+        let others = |active: &Active<_, PEERS, FRAMES, WINDOW>| {
+            active.peer == lane.peer && active.lane() != lane
+        };
         let its = self
             .banks
             .iter()
-            .filter(|bank| active(bank).is_some_and(|active| active.peer == lane.peer))
+            .filter(|bank| active(bank).is_some_and(others))
             .count();
-        if its >= usize::from(self.share.0) {
+        let free = self.banks.iter().any(|bank| bank.is() == AgreementIs::Slot);
+        if its >= usize::from(self.share.0) || (runs.is_none() && !free) {
             return Err(asked.declined());
         }
         let Some(tid) = SupportedTid::<T::Caps>::new(lane.tid) else {
@@ -770,6 +825,10 @@ impl<
         let window = negotiation.window();
         let agreement =
             SupportedBlockAck::new(from.address, tid, negotiation.starting_sequence(), window);
+        // A lane has at most one running agreement: the one before ends here, its slot free.
+        if let Some(index) = runs {
+            self.stop(index, AgreementStop::Replaced, port, events);
+        }
         // The first bank that is free takes it; a running one stays.
         let added = self.banks.iter_mut().find_map(|bank| {
             bank.write(
@@ -813,7 +872,7 @@ impl<
             port,
             |()| None,
             |active| {
-                let moved = active.session.restart(start, |mpdu| deliver(frames, mpdu));
+                let moved = active.session.restart(start, deliver(frames));
                 begun = Some((active.lane(), moved));
                 AgreementNext::BeginsAnew(active.agreement.starting_at(start))
             },
@@ -844,7 +903,7 @@ impl<
             port,
             |()| None,
             |active| {
-                let moved = active.session.stop(|mpdu| deliver(frames, mpdu));
+                let moved = active.session.stop(deliver(frames));
                 stopped = Some((active.lane(), moved));
                 AgreementNext::Ends(())
             },
@@ -854,7 +913,7 @@ impl<
         };
         if matches!(reason, AgreementStop::Timeout | AgreementStop::InvalidGap) {
             // This end gave it up: its peer is told.
-            *self.reply(lane) = Owed::Yet(Reply::Delba);
+            *self.reply(lane) = Owed::Yet(Reply::Delba(Tears::GaveUp));
         }
         report(events, || RxBlockAckEvent::Stopped { lane, reason });
         report(events, || reordered(lane, ReorderCause::Stop, &moved));
@@ -883,10 +942,10 @@ impl<
                     response(active(bank)?.session.response())
                 }
                 Owed::Yet(Reply::Decline(declined)) => response(*declined),
-                Owed::Yet(Reply::Delba) => RxBlockAckReply::Delba(encode_delba(
+                Owed::Yet(Reply::Delba(why)) => RxBlockAckReply::Delba(encode_delba(
                     tid,
                     DelbaInitiator::Recipient,
-                    ReasonCode::TIMEOUT,
+                    why.reason(),
                 )),
             };
             Some((lane, reply))
@@ -906,7 +965,7 @@ impl<
     pub fn lies(&self, lane: RxLane<PEERS>) -> bool {
         match lane.tid.select(lane.peer.entry(&self.tables.replies)) {
             Owed::Written(Reply::Acceptance) => self.bank(lane).is_some(),
-            Owed::Written(Reply::Decline(_) | Reply::Delba) => true,
+            Owed::Written(Reply::Decline(_) | Reply::Delba(_)) => true,
             Owed::Nothing | Owed::Yet(_) => false,
         }
     }
@@ -948,7 +1007,7 @@ impl<
             } else {
                 let frames = &mut self.tables.frames;
                 let session = &mut active.session;
-                match session.expire_gap(now, self.gap_timeout, |mpdu| deliver(frames, mpdu)) {
+                match session.expire_gap(now, self.gap_timeout, deliver(frames)) {
                     Ok(None) => continue,
                     Ok(Some(moved)) => {
                         report(events, || reordered(lane, ReorderCause::Timeout, &moved));
@@ -1047,7 +1106,7 @@ impl<
         // Its cell first: the taking may release it.
         *cell.slot(&mut self.tables.frames) = Cell::Retained(frame);
         let frames = &mut self.tables.frames;
-        let moved = admitted.take(stay, |mpdu| deliver(frames, mpdu));
+        let moved = admitted.take(stay, deliver(frames));
         report(events, || reordered(lane, ReorderCause::Receive, &moved));
         match (stay, moved.missing) {
             _ if moved.released == Length::ZERO => RxDisposition::Retained,
@@ -1083,9 +1142,7 @@ impl<
             let lane = active.lane();
             let frames = &mut self.tables.frames;
             let session = &mut active.session;
-            if let Ok(moved) =
-                session.give_up_hole(now, self.gap_timeout, |mpdu| deliver(frames, mpdu))
-            {
+            if let Ok(moved) = session.give_up_hole(now, self.gap_timeout, deliver(frames)) {
                 report(events, || reordered(lane, ReorderCause::LastPlace, &moved));
             }
         }
@@ -1109,9 +1166,7 @@ impl<
             && let Ok(Some(moved)) =
                 active
                     .session
-                    .block_ack_request(now, sequence, self.gap_timeout, |mpdu| {
-                        deliver(frames, mpdu)
-                    })
+                    .block_ack_request(now, sequence, self.gap_timeout, deliver(frames))
         {
             report(events, || reordered(lane, ReorderCause::Bar, &moved));
         }
