@@ -38,8 +38,11 @@
 #[cfg(test)]
 extern crate std;
 
+use core::num::NonZeroU32;
+
 use oer_portable_machine_mmio::{At, CommandBusy, Placement};
 use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::{
         HpSysClkrstBootClock, ref_500m_ctrl0::RegRef500mSel, soc_clk_sel::RegSocClkSel,
@@ -135,6 +138,51 @@ pub struct BusDividers {
     pub sys: u8,
     pub apb: u8,
 }
+
+/// The rates of the branches the CPU's root feeds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ClockRates {
+    pub cpu: Hertz,
+    pub mem: Hertz,
+    pub sys: Hertz,
+    pub apb: Hertz,
+}
+
+/// The rates `dividers` give from `root`: the CPU divides the
+/// root, the memory and system clocks divide the CPU clock, the APB clock
+/// divides the system clock, each by its code plus one. `None` where a branch is
+/// left with no whole hertz.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:664-762`
+/// (integer dividers and the CPU -> memory/system -> APB clock tree).
+pub const fn rates(root: Hertz, dividers: BusDividers) -> Option<ClockRates> {
+    /// `rate` behind a divider of `code`.
+    const fn behind(rate: Hertz, code: u8) -> Option<Hertz> {
+        rate.divided(NonZeroU32::MIN.saturating_add(code as u32))
+    }
+    let Some(cpu) = behind(root, dividers.cpu) else {
+        return None;
+    };
+    let mem = match dividers.mem {
+        MemDivider::Same => Some(cpu),
+        MemDivider::Half => behind(cpu, 1),
+    };
+    let (Some(mem), Some(sys)) = (mem, behind(cpu, dividers.sys)) else {
+        return None;
+    };
+    match behind(sys, dividers.apb) {
+        Some(apb) => Some(ClockRates { cpu, mem, sys, apb }),
+        None => None,
+    }
+}
+
+/// The highest memory clock.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_hw_support/port/esp32s31/rtc_clk.c:224`
+/// (`MEM_CLK <= 160MHz`).
+pub const MAX_MEM: Hertz = Hertz::constant::<160_000_000>();
 
 /// The CPU clock as the power-on reset leaves it: the crystal undivided.
 ///

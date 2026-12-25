@@ -8,6 +8,7 @@ repository.workspace = true
 description = "ESP32-S31 IP block: the CPU PLL's divider pair and LP-fast's source selector of LP_AON_CLKRST"
 
 [dependencies]
+oer-portable-values-counter = { path = "../../../../../../portable/values/counter" }
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
 oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }

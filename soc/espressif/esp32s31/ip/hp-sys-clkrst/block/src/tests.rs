@@ -153,3 +153,20 @@ fn both_clocks_of_the_bus_monitor_open_beside_what_else_the_word_holds() {
         assert_eq!(word.reg_busmon_core1_clk_force_on(), kept);
     }
 }
+
+/// The power-on reset's four rates from the crystal, as the vendor's text has them.
+#[test]
+fn the_reset_s_dividers_give_the_crystal_s_rates() {
+    use oer_portable_values_counter::Hertz;
+    assert_eq!(
+        rates(Hertz::constant::<40_000_000>(), RESET_DIVIDERS),
+        Some(ClockRates {
+            cpu: Hertz::constant::<40_000_000>(),
+            mem: Hertz::constant::<20_000_000>(),
+            sys: Hertz::constant::<13_333_333>(),
+            apb: Hertz::constant::<6_666_666>(),
+        })
+    );
+    // A branch without a whole hertz has no rate.
+    assert_eq!(rates(Hertz::constant::<1>(), RESET_DIVIDERS), None);
+}

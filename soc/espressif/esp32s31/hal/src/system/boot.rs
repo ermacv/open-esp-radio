@@ -53,44 +53,16 @@ pub struct FlashParts {
 
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BusDividers, CpuRoot, MemDivider};
-use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CpllDividers;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
+    BusDividers, ClockRates, CpuRoot, MAX_MEM, MemDivider, rates,
+};
+use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CPLL, CPLL_320, CpllDividers};
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::InputTiming;
-
-use core::num::NonZeroU32;
-
-use oer_portable_values_counter::Hertz;
 
 #[cfg(test)]
 mod register_tests;
 #[cfg(test)]
 mod tests;
-
-/// The CPU PLL's rate.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:448-453`
-/// (`CLK_LL_PLL_320M_FREQ_MHZ`, the only CPLL rate, from the 40 MHz XTAL).
-pub const CPLL: Hertz = Hertz::constant::<320_000_000>();
-
-/// The CPU PLL's dividers for [`CPLL`]: feedback 8 over reference 1.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:422-440`
-/// (`clk_ll_cpll_set_freq_mhz`: feedback 8, reference 1).
-pub const CPLL_320: CpllDividers = CpllDividers {
-    feedback: 8,
-    reference: U32::constant::<1>(),
-};
-
-/// The rates of a profile's branches.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ClockRates {
-    pub cpu: Hertz,
-    pub mem: Hertz,
-    pub sys: Hertz,
-    pub apb: Hertz,
-}
 
 /// One CPU clock profile: what the bootstrap gives the CPU clock driver,
 /// each value in its block's type, and the rates they give.
@@ -176,42 +148,6 @@ impl CpuProfile {
         }
     }
 }
-
-/// The rates `dividers` give from `root`: the CPU divides the
-/// root, the memory and system clocks divide the CPU clock, the APB clock
-/// divides the system clock, each by its code plus one. `None` where a branch is
-/// left with no whole hertz.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:664-762`
-/// (integer dividers and the CPU -> memory/system -> APB clock tree).
-pub const fn rates(root: Hertz, dividers: BusDividers) -> Option<ClockRates> {
-    /// `rate` behind a divider of `code`.
-    const fn behind(rate: Hertz, code: u8) -> Option<Hertz> {
-        rate.divided(NonZeroU32::MIN.saturating_add(code as u32))
-    }
-    let Some(cpu) = behind(root, dividers.cpu) else {
-        return None;
-    };
-    let mem = match dividers.mem {
-        MemDivider::Same => Some(cpu),
-        MemDivider::Half => behind(cpu, 1),
-    };
-    let (Some(mem), Some(sys)) = (mem, behind(cpu, dividers.sys)) else {
-        return None;
-    };
-    match behind(sys, dividers.apb) {
-        Some(apb) => Some(ClockRates { cpu, mem, sys, apb }),
-        None => None,
-    }
-}
-
-/// The highest memory clock.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_hw_support/port/esp32s31/rtc_clk.c:224`
-/// (`MEM_CLK <= 160MHz`).
-pub const MAX_MEM: Hertz = Hertz::constant::<160_000_000>();
 
 const _: () = {
     if CpuProfile::Mhz160.clock().rates.cpu.get() != 160_000_000 {
