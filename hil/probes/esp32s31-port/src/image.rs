@@ -216,11 +216,14 @@ impl oer_hil_agent::serve::Answer for Answer {
     }
 }
 
+/// How a wait of either end of [`ENDINGS`] is told: both run on the application's level.
+type Told = AtomicWaker;
+
 /// The console's end of the port, one command at a time, and its word to the future that ends the
 /// program.
 struct Owner {
     commands: Commands<Command, Answer, RadioNotify>,
-    ends: WakingSpscSender<'static, service::Way, 1, AtomicWaker, AtomicWaker>,
+    ends: WakingSpscSender<'static, service::Way, 1, Told, Told>,
 }
 
 impl oer_hil_agent::serve::Run<Owner> for Command {
@@ -245,7 +248,7 @@ const LEAVES: Duration = Duration::from_millis(50);
 /// End the program as the host asked it, once its answer is out. The radio is told nothing: it
 /// runs, and receives.
 async fn end(
-    mut asked: WakingSpscReceiver<'static, service::Way, 1, AtomicWaker, AtomicWaker>,
+    mut asked: WakingSpscReceiver<'static, service::Way, 1, Told, Told>,
     timer: Timer<'_>,
     cores: Cores,
 ) -> ! {
@@ -299,7 +302,7 @@ static FATAL: Place<OfFatal, AffineSpscQueue<u32, 1>> = Place::new(AffineSpscQue
 type OfRelease = Next<OfFatal>;
 static RELEASE: Place<OfRelease, Exchange<Release, ()>> = Place::new(Exchange::new());
 type OfEnds = Next<OfRelease>;
-static ENDINGS: Place<OfEnds, WakingSpscQueue<service::Way, 1, AtomicWaker, AtomicWaker>> =
+static ENDINGS: Place<OfEnds, WakingSpscQueue<service::Way, 1, Told, Told>> =
     Place::new(WakingSpscQueue::new());
 /// The port's own places, from here on ([`run::Memory::take`]).
 pub(crate) type OfPort = Next<OfEnds>;
