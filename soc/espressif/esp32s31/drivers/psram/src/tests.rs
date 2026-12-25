@@ -38,7 +38,7 @@ use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::{HpSysClkrstBootClock, HpSysClkrstPsramClock, ana_pll_ctrl0},
     i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite},
     i2c_ana_mst_mem::PhyI2cCommandRam,
-    iomux_mspi_pin::IomuxMspiPsramPins,
+    iomux_mspi_pin::{IomuxMspiPsramPins, psram_dqs_0_pin0::RegPsramDqs0Phase},
     lp_aonclkrst::{LpAonClkrstMemoryPll, mspi_div},
     pmu::{PmuActiveCkPower, PmuBootClock},
     spi_mem_s::{Memspi2Psram, Memspi2PsramMmu},
@@ -58,6 +58,7 @@ use oer_soc_espressif_family_boot::{
     wait::{BootBudget, BootDeadline, BootWait, WaitFailure},
 };
 
+use crate::read_point::{ReadPointTaken, ReadSearch};
 use crate::sequence::{Mmu, WINDOW, start, whole_lines};
 use crate::{MemoryPllAnalog, PsramDevices, PsramProfile, PsramStartFailure, PsramWaits, Size};
 
@@ -112,8 +113,23 @@ const IN_ORDER: [(Address, FieldValue<Request>); 4] = [
 ];
 
 fn profile(bytes: u32) -> PsramProfile {
-    PsramProfile::octal(Size::new(usize::try_from(bytes).unwrap()).unwrap(), ANALOG).unwrap()
+    profile_with(bytes, ReadSearch::new(9, 2).unwrap())
 }
+
+fn profile_with(bytes: u32, search: ReadSearch) -> PsramProfile {
+    PsramProfile::octal(
+        Size::new(usize::try_from(bytes).unwrap()).unwrap(),
+        ANALOG,
+        search,
+    )
+    .unwrap()
+}
+
+/// What every word of the pads holds before the start.
+const PADS_BEFORE: u32 = 0x0000_00f6;
+
+/// The points that read right on a board (HW_S31_PSRAM_READ_WINDOW_20261225).
+const SEEN: core::ops::RangeInclusive<u32> = 7..=22;
 
 /// The byte an analog read is answered with before any write.
 const ANSWERED: u8 = 0b1010_0101;
@@ -153,13 +169,51 @@ struct Timed {
     caches: Caches,
     /// The sync engine's commands.
     synced: RefCell<Vec<cache::Started>>,
+    /// The pads' words as written, and the points at which the port hears the die.
+    pads: RefCell<Vec<u32>>,
+    heard: Vec<u32>,
     /// The PSRAM MMU's content reads as an entry never written.
     forgets_pages: core::cell::Cell<bool>,
     writes: RefCell<Vec<(Region, oer_portable_values_address_space::Offset, u64)>>,
 }
 
+impl Timed {
+    /// The point of the walk that the pads stand at; none where the delays name none.
+    fn point(&self) -> Option<u32> {
+        let mut words = self.pads.borrow().clone();
+        let pads = IomuxMspiPsramPins::host(&mut words).unwrap();
+        let strobe = pads.read_psram_dqs_0_pin0();
+        let data = [
+            pads.read_psram_d_pin0().reg_psram_d_dlc(),
+            pads.read_psram_q_pin0().reg_psram_q_dlc(),
+            pads.read_psram_wp_pin0().reg_psram_wp_dlc(),
+            pads.read_psram_hold_pin0().reg_psram_hold_dlc(),
+            pads.read_psram_dq4_pin0().reg_psram_dq4_dlc(),
+            pads.read_psram_dq5_pin0().reg_psram_dq5_dlc(),
+            pads.read_psram_dq6_pin0().reg_psram_dq6_dlc(),
+            pads.read_psram_dq7_pin0().reg_psram_dq7_dlc(),
+            pads.read_psram_ck_pin0().reg_psram_ck_dlc(),
+            pads.read_psram_cs_pin0().reg_psram_cs_dlc(),
+        ]
+        .map(U32::get);
+        let delay = strobe.reg_psram_dqs_0_delay_90().get();
+        let alike = strobe.reg_psram_dqs_0_phase() == RegPsramDqs0Phase::Deg67
+            && strobe.reg_psram_dqs_0_delay_270().get() == delay
+            && data.iter().all(|one| *one == data[0]);
+        (alike && (delay == 0 || data[0] == 0)).then(|| 15 + data[0] - delay)
+    }
+}
+
 impl Answers for Timed {
     fn written(&self, write: &Write) {
+        if write.region == regions::iomux_mspi_pin::REGION {
+            self.pads.borrow_mut()[write.offset.get() as usize / 4] = write.word;
+            self.model.read_wrong(
+                !self
+                    .point()
+                    .is_some_and(|point| self.heard.contains(&point)),
+            );
+        }
         self.model.written(write);
         self.analog.written(write);
         self.synced.borrow_mut().extend(self.caches.written(write));
@@ -225,6 +279,17 @@ fn journal(registers: [u8; 10], completion: Completion) -> (Log, Memories) {
 }
 
 fn journal_with(registers: [u8; 10], completion: Completion, stuck: Stuck) -> (Log, Memories) {
+    journal_heard(registers, completion, stuck, SEEN.collect())
+}
+
+/// [`journal_with`] where the port hears the die at the points `heard` alone. The pads
+/// stand at another point before the start, as one before it may have left them.
+fn journal_heard(
+    registers: [u8; 10],
+    completion: Completion,
+    stuck: Stuck,
+    heard: Vec<u32>,
+) -> (Log, Memories) {
     let mut log = JournalLog::new(Timed {
         model: Model::new(registers, completion),
         stuck,
@@ -245,6 +310,8 @@ fn journal_with(registers: [u8; 10], completion: Completion, stuck: Stuck) -> (L
             },
         ),
         synced: RefCell::new(Vec::new()),
+        pads: RefCell::new(std::vec![PADS_BEFORE; regions::iomux_mspi_pin::REGION.bytes() / 4]),
+        heard,
         forgets_pages: core::cell::Cell::new(false),
         writes: RefCell::new(Vec::new()),
     });
@@ -254,7 +321,7 @@ fn journal_with(registers: [u8; 10], completion: Completion, stuck: Stuck) -> (L
         alive: log.block(regions::hp_alive_sys::REGION, 0),
         memspi2: log.block(regions::memspi2::REGION, 0),
         memspi3: log.block(regions::memspi3::REGION, 0),
-        pins: log.block(regions::iomux_mspi_pin::REGION, 0),
+        pins: log.block(regions::iomux_mspi_pin::REGION, PADS_BEFORE),
         cache: log.block(regions::cache::REGION, 0),
         aon: log.block(regions::lp_aon_clkrst::REGION, 0),
         analog: log.block(regions::i2c_ana_mst::REGION, 0),
@@ -273,6 +340,8 @@ fn mmu<'a>(log: &'a Log, memories: &Memories) -> PsramMmu<Hooked<'a, Log>> {
 struct Run {
     /// The memory given out: its first byte's address and its bytes.
     answered: Result<(usize, usize), PsramStartFailure>,
+    /// The read point that a start took.
+    taken: Option<ReadPointTaken>,
     /// The range the memory was made of, once it was asked for.
     mapped: Option<MappedRange>,
     /// The owner given back with the failure wrote its
@@ -367,14 +436,18 @@ fn run(log: &Log, memories: &Memories, profile: PsramProfile) -> Run {
         },
     );
     let (answered, owner) = match result {
-        Ok(memory) => (Ok((memory.as_ptr().addr(), size_of_val(memory))), None),
+        Ok((memory, taken)) => (
+            Ok((memory.as_ptr().addr(), size_of_val(memory))),
+            Err(taken),
+        ),
         Err(not_mapped) => {
             let failure = not_mapped.failure();
             let (owner, _) = not_mapped.into_parts();
-            (Err(failure), Some(owner))
+            (Err(failure), Ok(owner))
         }
     };
-    let owner_returned = owner.is_some_and(|mut owner| {
+    let taken = owner.as_ref().err().copied();
+    let owner_returned = owner.is_ok_and(|mut owner| {
         let before = log.accesses().len();
         owner.write_entry(EntryIndex::constant::<1023>(), U32::constant::<0>());
         log.accesses()[before..].iter().any(|access| {
@@ -383,6 +456,7 @@ fn run(log: &Log, memories: &Memories, profile: PsramProfile) -> Run {
     });
     Run {
         answered,
+        taken,
         mapped,
         owner_returned,
     }
@@ -402,6 +476,14 @@ fn writes_at(
             access.direction == Direction::Write && access.region == region && access.offset == at
         })
         .map(|(index, access)| (index, access.value))
+        .collect()
+}
+
+/// The mode registers' transactions, those of the search apart.
+fn mode_registers(log: &Log) -> Vec<Transaction> {
+    let all = log.answers().model.transactions();
+    all.into_iter()
+        .filter(|one| !matches!(one.command, Some(Command::SyncRead | Command::SyncWrite)))
         .collect()
 }
 
@@ -444,7 +526,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
         [0x0d, 0xa5, 0xa5]
     );
     assert_eq!(registers[2], 0xc5, "MR2 is read, never written");
-    let transactions = log.answers().model.transactions();
+    let transactions = mode_registers(&log);
     let write = |address: u8, pair: [u8; 2]| Transaction {
         command: Some(Command::ModeRegisterWrite),
         address: u32::from(address),
@@ -486,10 +568,16 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
         ]
     );
     // The input word is read once a mode register read, never after a
-    // write.
+    // write: up to the search, whose first transaction is the port's eighth.
+    let starts = writes_at(
+        &log,
+        regions::memspi3::REGION,
+        offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+    );
     let input_reads = log
         .accesses()
         .iter()
+        .take(starts[7].0)
         .filter(|access| {
             access.region == regions::memspi3::REGION
                 && access.direction == Direction::Read
@@ -1204,4 +1292,115 @@ fn the_idle_and_the_end_are_each_polled_from_their_own_start() {
         oer_ip_ap_memory_octal_psram_block::write_pair(&mut port, mr2::ADDRESS, [1, 2], wait);
     assert_eq!(pair, Ok(()));
     assert_eq!(log.answers().reads.get(), 9);
+}
+
+/// The numbers of what a search took: the window's ends and the point.
+fn numbers(taken: ReadPointTaken) -> (u32, u32, u32) {
+    let ReadPointTaken { window, point } = taken;
+    let [first, last, point] =
+        [window.first(), window.last(), point].map(|point| point.number().to_u32());
+    (first, last, point)
+}
+
+/// The search's place among the steps: behind the size, before the cache can
+/// reach the die; its writes where no pad is delayed, whatever stood in the
+/// pads; and the pads left at the point told.
+#[test]
+fn a_start_reads_at_the_middle_of_the_window_it_found() {
+    for (heard, taken) in [
+        (7..=22, (7, 22, 15)),
+        (12..=30, (12, 30, 21)),
+        (3..=15, (3, 15, 9)),
+    ] {
+        let (log, memories) = journal_heard(
+            REGISTERS,
+            Completion::AfterBusyReads(0),
+            Stuck::Nothing,
+            heard.collect(),
+        );
+        let run = run(&log, &memories, profile(16 * MIB));
+        assert!(run.answered.is_ok(), "{:?}", run.answered);
+        assert_eq!(run.taken.map(numbers), Some(taken));
+        assert_eq!(log.answers().point(), Some(taken.2));
+        let commands: Vec<_> = log
+            .answers()
+            .model
+            .transactions()
+            .into_iter()
+            .map(|one| (one.command.unwrap(), one.address, one.dummy_cycles))
+            .collect();
+        // Two blocks of 128 octets: four transactions of 64.
+        let writes: Vec<_> = (0..4)
+            .map(|half| (Command::SyncWrite, 64 * half, 16))
+            .collect();
+        assert_eq!(commands[7..11], writes);
+        let reads = &commands[11..];
+        assert!(
+            reads
+                .iter()
+                .all(|(command, at, dummy)| *command == Command::SyncRead
+                    && at % 64 == 0
+                    && *dummy == 34)
+        );
+        // Every good point is read whole, a bad one to its first error.
+        let width = (taken.1 - taken.0 + 1) as usize;
+        assert_eq!(reads.len(), 4 * width + (31 - width));
+        let last = writes_at(
+            &log,
+            regions::memspi3::REGION,
+            offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+        )
+        .last()
+        .unwrap()
+        .0;
+        let access = writes_at(
+            &log,
+            regions::memspi2::REGION,
+            offset!(oer_soc_espressif_esp32s31_pac::spi_mem_s::cache_fctrl::OFFSET),
+        );
+        assert!(!access.is_empty() && access.iter().all(|(at, _)| *at > last));
+    }
+}
+
+/// A window under the least width refuses the start with what was found, the
+/// pads without a delay, nothing mapped and the owner given back.
+#[test]
+fn a_window_under_the_least_width_refuses_the_start() {
+    for (heard, found) in [
+        (std::vec![], None),
+        (std::vec![15], Some((15, 15))),
+        ((11..=18).collect(), Some((11, 18))),
+    ] {
+        let (log, memories) = journal_heard(
+            REGISTERS,
+            Completion::AfterBusyReads(0),
+            Stuck::Nothing,
+            heard,
+        );
+        let run = run(&log, &memories, profile(16 * MIB));
+        let Err(PsramStartFailure::ReadWindow { found: told }) = run.answered else {
+            panic!("the window is refused: {:?}", run.answered);
+        };
+        let ends = |window: crate::read_point::ReadWindow| {
+            (
+                window.first().number().to_u32(),
+                window.last().number().to_u32(),
+            )
+        };
+        assert_eq!(told.map(ends), found);
+        assert!(run.mapped.is_none() && run.owner_returned);
+        assert_eq!(log.answers().point(), Some(15));
+    }
+    // Nine points are enough where nine are asked for, and not where ten are.
+    for (least, starts) in [(9, true), (10, false)] {
+        let (log, memories) = journal_heard(
+            REGISTERS,
+            Completion::AfterBusyReads(0),
+            Stuck::Nothing,
+            (11..=19).collect(),
+        );
+        let search = ReadSearch::new(least, 2).unwrap();
+        let run = run(&log, &memories, profile_with(16 * MIB, search));
+        assert_eq!(run.answered.is_ok(), starts, "{least}");
+    }
 }

@@ -436,6 +436,7 @@ name = "REG_PSRAM_DQS_0_PHASE"
 bits = "2:1"
 class = "plain"
 description = "psram dqs0 phase"
+values = [{ name = "DEG_67", value = 0, description = "67.5 degrees.", sources = ["ESP_IDF_B30AD8BA_S31_PSRAM_READ_POINT"] }, { name = "DEG_78", value = 1, description = "78.75 degrees.", sources = ["ESP_IDF_B30AD8BA_S31_PSRAM_READ_POINT"] }, { name = "DEG_90", value = 2, description = "90 degrees.", sources = ["ESP_IDF_B30AD8BA_S31_PSRAM_READ_POINT"] }, { name = "DEG_101", value = 3, description = "101.25 degrees.", sources = ["ESP_IDF_B30AD8BA_S31_PSRAM_READ_POINT"] }]
 
 [[registers.fields]]
 name = "REG_PSRAM_DQS_0_DLI"

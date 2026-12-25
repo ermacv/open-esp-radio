@@ -44,6 +44,8 @@ lines! {
     CoreVoltage,
     Init,
     PsramSupply,
+    /// Where the PSRAM is read, between which ends, and how warm the die is.
+    PsramWindow,
     Psram,
     SourceCrc,
     DestinationCrc,

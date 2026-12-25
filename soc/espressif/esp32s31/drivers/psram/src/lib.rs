@@ -28,15 +28,19 @@
 //!    strength), MR4 (write latency), MR8 (burst of 2 KiB with row-boundary
 //!    crossing, x8), each read then written back as a pair, then MR2's
 //!    density read and compared with the profile's size;
-//! 6. the cache's octal DDR access;
-//! 7. the size mapped from the PSRAM's first page into the MMU's window
+//! 6. the read point, searched for ([`read_point`]): test data written through
+//!    the command port, read back at each point of the walk, and the middle of
+//!    the window taken; a window narrower than the program's least is a
+//!    failure. Until here the port reads at the point without a delay, and
+//!    nothing else reads the PSRAM;
+//! 7. the cache's octal DDR access, then the size mapped from the PSRAM's first page into the MMU's window
 //!    ([`mmu::map`](oer_soc_espressif_family_boot::mmu::map)), its memory
 //!    given to the data cache's engine, which drops its lines and gives it
 //!    back;
 //! 8. the MMU's owner retired and the mapped bytes lent.
 //!
-//! Every step before 7 keeps the MMU's owner: a failure gives it back
-//! ([`NotMapped`]). After 7 no owner can map the window again, so the
+//! Every step before the mapping keeps the MMU's owner: a failure gives it back
+//! ([`NotMapped`]). After it no owner can map the window again, so the
 //! slice is the one loan of the PSRAM's bytes.
 //!
 //! SOURCE: esp-hal 1f646c5 `esp-hal/src/psram/esp32s31.rs:136-187` (steps
@@ -73,6 +77,7 @@ use oer_soc_espressif_family_boot::{
     wait::{BootWait, WaitFailure},
 };
 
+pub mod read_point;
 #[cfg(any(test, target_arch = "riscv32"))]
 mod sequence;
 #[cfg(target_arch = "riscv32")]
@@ -144,6 +149,8 @@ pub struct PsramProfile {
     memory_pll_analog: MemoryPllAnalog,
     /// The PHY supply's level.
     supply: PsramSupplyLevel,
+    /// How the read point is searched for.
+    search: read_point::ReadSearch,
 }
 
 impl PsramProfile {
@@ -155,6 +162,11 @@ impl PsramProfile {
     /// The memory PLL's analog values.
     pub const fn memory_pll_analog(&self) -> MemoryPllAnalog {
         self.memory_pll_analog
+    }
+
+    /// How the read point is searched for.
+    pub const fn search(&self) -> read_point::ReadSearch {
+        self.search
     }
 
     /// The PHY supply's level.
@@ -173,7 +185,7 @@ impl PsramProfile {
     }
 
     /// The octal PSRAM of `size` bytes, its memory PLL's analog values
-    /// `memory_pll_analog`. Its supply's level is computed for 1.8 V, and its clocks and
+    /// `memory_pll_analog`, its read point found by `search`. Its supply's level is computed for 1.8 V, and its clocks and
     /// latencies are this driver's ([`MEMORY_PLL`], [`PSRAM_CLOCK`]).
     ///
     /// # Errors
@@ -183,12 +195,14 @@ impl PsramProfile {
     pub const fn octal(
         size: Size,
         memory_pll_analog: MemoryPllAnalog,
+        search: read_point::ReadSearch,
     ) -> Result<Self, LinesRefused> {
         match Lines::cover(memspi2::WINDOW_BASE, size.to_u32()) {
             Ok(_) => Ok(Self {
                 size,
                 memory_pll_analog,
                 supply: SUPPLY,
+                search,
             }),
             Err(refused) => Err(refused),
         }
@@ -246,7 +260,7 @@ pub struct PsramWaits {
     pub memory_pll_rate: BootWait,
     /// Each wait of each analog transaction of the memory PLL.
     pub memory_pll_transaction: BootWait,
-    /// Each poll of a mode register transaction, the port idle and its
+    /// Each poll of a command port's transaction, the port idle and its
     /// end, each from its own start ([`TRANSACTION_WAIT`] the driver's).
     pub transaction: BootWait,
     /// Each poll of the data cache's invalidation of the window: the sync
@@ -310,6 +324,11 @@ pub enum PsramStartFailure {
     UnsupportedDensity(u8),
     /// MR2's density differs from the profile's size.
     DensityMismatch { found: Size },
+    /// The search's longest run of good points is narrower than the least of the
+    /// profile, or there is none.
+    ReadWindow {
+        found: Option<read_point::ReadWindow>,
+    },
     /// The mapping failed.
     Mapping(BootFailure),
     /// The data cache's engine does not take the mapped memory's lines.

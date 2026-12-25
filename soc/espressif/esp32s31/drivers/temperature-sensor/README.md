@@ -10,6 +10,8 @@ which it can be read. The HAL has the device, its writes and the guard of its po
   switches the sensor off, as `SwitchedOff` does that keeps it for later.
 - `Powered::settled` waits for what is left, by the timer it is lent, and gives `Settled`. That
   is the one way to a reading, and it holds the sensor alone.
+- `Powered::settled_by` is the same for a start, which has no executor: the hold it is lent spends
+  what is left. The bootstrap reads the sensor so, beside the search of the PSRAM's read point.
 - An operation that reads takes `Settled`. If it wrote the range, the 300 us behind that begin when
   `Settled` is let go, not at the write: a little later than they could, so that a plain
   function needs no clock.

@@ -37,13 +37,20 @@ impl Answers for Fixture {
             let mut seen = self.started.take();
             seen.push(started);
             self.started.set(seen);
-            self.port.load(self.input);
+            self.port.load(self.input.map(first));
         }
     }
 
     fn answer(&self, read: &Read) -> u32 {
         self.port.answer(read).unwrap_or_else(|| read.written())
     }
+}
+
+/// The data words of a transaction whose first is `word`.
+fn first(word: u32) -> [u32; DATA_WORDS] {
+    let mut words = [0; DATA_WORDS];
+    words[0] = word;
+    words
 }
 
 fn journal(completion: Completion, input: Option<u32>) -> (JournalLog<Fixture>, JournalBlock) {
@@ -91,7 +98,7 @@ fn a_start_takes_the_command_address_output_and_dummy_from_the_words() {
         [Started {
             opcode: 0x4040,
             address: 8,
-            output: 0,
+            output: [0; DATA_WORDS],
             dummy_cycles: 16,
         }]
     );
@@ -114,7 +121,7 @@ fn a_start_without_a_dummy_phase_has_none_and_an_unanswered_one_reads_as_written
     words.write_w(Index::constant::<0>(), 0x1234);
     assert!(words.start_cmd_usr().is_ok());
     assert_eq!(started(&log)[0].dummy_cycles, 0, "the phase is off");
-    assert_eq!(started(&log)[0].output, 0x1234);
+    assert_eq!(started(&log)[0].output, first(0x1234));
     assert!(!words.cmd_usr_busy());
     assert_eq!(words.read_w(Index::constant::<0>()).buf(), 0x1234);
 }
@@ -132,4 +139,22 @@ fn a_transaction_that_never_ends_reads_busy_and_another_word_starts_nothing() {
         assert!(words.cmd_usr_busy());
     }
     assert_eq!(started(&log).len(), 1);
+}
+
+#[test]
+fn every_data_word_goes_out_and_an_answer_covers_them_all() {
+    let (log, memory) = journal(Completion::AfterBusyReads(0), Some(7));
+    let mut words = words(&log, memory);
+    for index in Index::<DATA_WORDS>::every() {
+        words.write_w(index, 100 + index.to_u32());
+    }
+    assert!(words.start_cmd_usr().is_ok());
+    assert_eq!(
+        started(&log)[0].output,
+        core::array::from_fn(|index| 100 + index as u32)
+    );
+    assert_eq!(
+        Index::<DATA_WORDS>::array().map(|index| words.read_w(index).buf()),
+        first(7)
+    );
 }

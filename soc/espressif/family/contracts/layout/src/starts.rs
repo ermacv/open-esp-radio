@@ -9,7 +9,9 @@
 //! The bootstrap alone writes these words. A start that ends before that is not counted.
 //!
 //! Beside them the bootstrap hands on where each hart stood when it was reset, as the mask
-//! ROM kept it, and what it measured in this start: the slow clock's rate. A start clears it as it is counted, so a rate that is read is this start's.
+//! ROM kept it, and what it measured in this start: the slow clock's rate, and where the PSRAM
+//! is read ([`PsramRead`]). A start clears both as it is counted, so what is read is this start's.
+//! A start that the PSRAM refuses leaves its word too, for a host that asks a dark board.
 //!
 //! A word is checked by itself, since a reset may come between two of them and other
 //! words have another writer: it lies beside its complement ([`checked`]). Memory without
@@ -94,8 +96,9 @@ impl Mark {
 }
 
 /// The bootstrap's words: this start's number, checked, the stage found, where each hart
-/// stood, and the slow clock's rate in hertz, checked.
-pub type StartWords = [u32; 7];
+/// stood, the slow clock's rate in hertz, checked, and what it found of the PSRAM's read
+/// point, checked.
+pub type StartWords = [u32; 9];
 
 /// The program counter each hart had at its last reset, by its number, as the chip's mask ROM
 /// keeps it. Zero is none: the supply or a reset of the whole chip took it, or the hart's
@@ -120,7 +123,7 @@ pub const fn started(held: StartWords, found: Option<BootStage>, stood: Stood) -
         None => 0,
     };
     let [first, second] = stood;
-    [number, complement, found, first, second, 0, 0]
+    [number, complement, found, first, second, 0, 0, 0, 0]
 }
 
 /// This start's number, as the bootstrap wrote it; none where no bootstrap of this
@@ -147,7 +150,17 @@ pub const fn stood(held: StartWords) -> Stood {
 
 /// `held` with the slow clock's rate, in hertz, that this start measured.
 pub const fn measured(held: StartWords, slow_clock_hertz: u32) -> StartWords {
-    let [number, number_complement, found, first, second, ..] = held;
+    let [
+        number,
+        number_complement,
+        found,
+        first,
+        second,
+        _,
+        _,
+        read,
+        read_complement,
+    ] = held;
     let [rate, complement] = checked(slow_clock_hertz);
     [
         number,
@@ -157,26 +170,121 @@ pub const fn measured(held: StartWords, slow_clock_hertz: u32) -> StartWords {
         second,
         rate,
         complement,
+        read,
+        read_complement,
     ]
+}
+
+/// What a start found of the PSRAM's read point: points by their numbers in the chip's walk,
+/// and the temperature sensor's code beside them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PsramRead {
+    /// It is read at `chosen`, the middle of the run of good points from `first` to `last`.
+    At {
+        first: u8,
+        last: u8,
+        chosen: u8,
+        sensor: u8,
+    },
+    /// The longest run of good points was too short, and the start ended.
+    TooNarrow { first: u8, last: u8, sensor: u8 },
+    /// No point was good, and the start ended.
+    Nowhere { sensor: u8 },
+}
+
+impl PsramRead {
+    /// The octet of a point that there is not: no walk is as long.
+    const NONE: u8 = u8::MAX;
+
+    /// It as one word.
+    pub const fn word(self) -> u32 {
+        u32::from_le_bytes(match self {
+            Self::At {
+                first,
+                last,
+                chosen,
+                sensor,
+            } => [sensor, first, last, chosen],
+            Self::TooNarrow {
+                first,
+                last,
+                sensor,
+            } => [sensor, first, last, Self::NONE],
+            Self::Nowhere { sensor } => [sensor, Self::NONE, Self::NONE, Self::NONE],
+        })
+    }
+
+    /// What [`Self::word`] wrote.
+    pub const fn read(word: u32) -> Self {
+        match word.to_le_bytes() {
+            [sensor, Self::NONE, ..] => Self::Nowhere { sensor },
+            [sensor, first, last, Self::NONE] => Self::TooNarrow {
+                first,
+                last,
+                sensor,
+            },
+            [sensor, first, last, chosen] => Self::At {
+                first,
+                last,
+                chosen,
+                sensor,
+            },
+        }
+    }
+}
+
+/// `held` with what this start found of the PSRAM's read point.
+pub const fn searched(held: StartWords, found: PsramRead) -> StartWords {
+    let [
+        number,
+        number_complement,
+        stage,
+        first,
+        second,
+        rate,
+        rate_complement,
+        ..,
+    ] = held;
+    let [read, complement] = checked(found.word());
+    [
+        number,
+        number_complement,
+        stage,
+        first,
+        second,
+        rate,
+        rate_complement,
+        read,
+        complement,
+    ]
+}
+
+/// What this start found of the PSRAM's read point; none before its search ended.
+pub const fn psram_read(held: StartWords) -> Option<PsramRead> {
+    let [.., word, complement] = held;
+    match read([word, complement]) {
+        Some(word) => Some(PsramRead::read(word)),
+        None => None,
+    }
 }
 
 /// The slow clock's rate in hertz as this start measured it; none before it did.
 pub const fn slow_clock_hertz(held: StartWords) -> Option<u32> {
-    let [.., rate, complement] = held;
+    let [_, _, _, _, _, rate, complement, ..] = held;
     read([rate, complement])
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Mark, Start, StartWords, checked, found, measured, number, read, slow_clock_hertz, started,
-        stood,
+        Mark, PsramRead, Start, StartWords, checked, found, measured, number, psram_read, read,
+        searched, slow_clock_hertz, started, stood,
     };
     use crate::boot_stage::BootStage;
 
     #[test]
     fn each_start_has_the_next_number_and_keeps_where_the_last_one_ended() {
-        let mut held: StartWords = [0; 7];
+        let mut held: StartWords = [0; 9];
         for (count, stage) in [
             (1, None),
             (2, Some(BootStage::RuntimeEntered)),
@@ -193,11 +301,11 @@ mod tests {
     fn a_count_that_memory_does_not_hold_begins_anew() {
         let [seven, complement] = checked(7);
         for torn in [
-            [0; 7],
-            [u32::MAX; 7],
-            [seven, 0, 0, 0, 0, 0, 0],
-            [seven, complement ^ 1, 0, 0, 0, 0, 0],
-            [0, !0, 0, 0, 0, 0, 0],
+            [0; 9],
+            [u32::MAX; 9],
+            [seven, 0, 0, 0, 0, 0, 0, 0, 0],
+            [seven, complement ^ 1, 0, 0, 0, 0, 0, 0, 0],
+            [0, !0, 0, 0, 0, 0, 0, 0, 0],
         ] {
             assert_eq!(number(torn), None, "{torn:x?}");
             assert_eq!(number(started(torn, None, [0; 2])), Some(Start::FIRST));
@@ -208,7 +316,7 @@ mod tests {
     /// The rate that is read is this start's: the one before it left none behind.
     #[test]
     fn a_rate_is_the_start_s_that_measured_it() {
-        let first = started([0; 7], None, [1, 2]);
+        let first = started([0; 9], None, [1, 2]);
         assert_eq!(slow_clock_hertz(first), None);
         let told = measured(first, 152_286);
         assert_eq!(slow_clock_hertz(told), Some(152_286));
@@ -238,5 +346,33 @@ mod tests {
         assert_eq!(last.next(), Start::FIRST);
         assert_eq!(Start::FIRST.before(), None);
         assert_eq!(Start::FIRST.next().before(), Some(Start::FIRST));
+    }
+
+    /// What a start found of the PSRAM's read point is read as it was left, beside the rate,
+    /// and the next start has none of it.
+    #[test]
+    fn a_read_point_is_the_start_s_that_searched_it() {
+        let measured = measured(started([0; 9], None, [1, 2]), 152_286);
+        assert_eq!(psram_read(measured), None);
+        for found in [
+            PsramRead::At {
+                first: 7,
+                last: 22,
+                chosen: 15,
+                sensor: 69,
+            },
+            PsramRead::TooNarrow {
+                first: 11,
+                last: 18,
+                sensor: 255,
+            },
+            PsramRead::Nowhere { sensor: 0 },
+        ] {
+            let told = searched(measured, found);
+            assert_eq!(psram_read(told), Some(found));
+            assert_eq!(slow_clock_hertz(told), Some(152_286));
+            assert_eq!((number(told), stood(told)), (Some(Start::FIRST), [1, 2]));
+            assert_eq!(psram_read(started(told, None, [0; 2])), None);
+        }
     }
 }

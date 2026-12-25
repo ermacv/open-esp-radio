@@ -3474,6 +3474,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-flash",
  "oer-soc-espressif-esp32s31-drivers-lp-clocks",
  "oer-soc-espressif-esp32s31-drivers-psram",
+ "oer-soc-espressif-esp32s31-drivers-temperature-sensor",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",

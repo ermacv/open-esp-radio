@@ -49,7 +49,7 @@
 extern crate std;
 
 use oer_portable_bus_contracts_command_port::{
-    AddressPhase, ChipSelectLine, Data, Dummy, INPUT_WORDS, OctalDdr, Transaction,
+    AddressPhase, ChipSelectLine, Data, Dummy, INPUT_WORDS, OUTPUT_WORDS, OctalDdr, Transaction,
 };
 use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::{Index, bits::U32};
@@ -177,7 +177,7 @@ impl<'a, P: Placement> Idle<'a, P> {
             };
             match transaction.data {
                 Data::None => w.clear_usr_mosi().clear_usr_miso(),
-                Data::Out { .. } => w.set_usr_mosi().clear_usr_miso(),
+                Data::Out { .. } | Data::OutBlock(_) => w.set_usr_mosi().clear_usr_miso(),
                 Data::In { .. } => w.clear_usr_mosi().set_usr_miso(),
             };
             match transaction.dummy {
@@ -216,6 +216,11 @@ impl<'a, P: Placement> Idle<'a, P> {
         let (output, input, word) = match transaction.data {
             Data::None => (U32::constant::<0>(), U32::constant::<0>(), None),
             Data::Out { last_bit, word } => (U32::from(last_bit), U32::constant::<0>(), Some(word)),
+            Data::OutBlock(_) => (
+                U32::from(Index::<512>::constant::<{ OUTPUT_WORDS * 32 - 1 }>()),
+                U32::constant::<0>(),
+                None,
+            ),
             Data::In { last_bit } => (U32::constant::<0>(), U32::from(last_bit), None),
         };
         words.modify_mosi_dlen(|w| {
@@ -226,6 +231,11 @@ impl<'a, P: Placement> Idle<'a, P> {
         });
         if let Some(word) = word {
             words.write_w(FIRST_WORD, word);
+        }
+        if let Data::OutBlock(block) = transaction.data {
+            for (index, word) in Index::<OUTPUT_WORDS>::every().zip(block) {
+                words.write_w(index, word);
+            }
         }
         let (cs0, cs1) = match select {
             ChipSelectLine::Zero => (ChipSelect::Active, ChipSelect::Disabled),

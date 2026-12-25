@@ -28,6 +28,7 @@ oer-soc-espressif-esp32s31-drivers-cpu-clock = { path = "../drivers/cpu-clock" }
 oer-soc-espressif-esp32s31-drivers-psram = { path = "../drivers/psram" }
 oer-soc-espressif-esp32s31-drivers-flash = { path = "../drivers/flash" }
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../drivers/watchdog" }
+oer-soc-espressif-esp32s31-drivers-temperature-sensor = { path = "../drivers/temperature-sensor" }
 oer-soc-espressif-esp32s31-knowledge = { path = "../knowledge" }
 oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../ip/pmu/block" }
 oer-soc-espressif-family-boot = { path = "../../family/boot" }

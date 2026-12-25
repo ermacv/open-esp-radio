@@ -72,7 +72,7 @@ fn held() -> starts::StartWords {
 }
 
 fn read(words: &RetainedCell<starts::StartWords>) -> starts::StartWords {
-    words.try_lock().map_or([0; 7], |words| {
+    words.try_lock().map_or([0; 9], |words| {
         oer_portable_machine_mmio::read_volatile(&*words)
     })
 }
@@ -305,11 +305,11 @@ mod tests {
     #[test]
     fn the_rate_is_what_the_bootstrap_measured_and_a_zero_or_a_torn_word_is_none() {
         oer_soc_espressif_family_contracts_layout::retained_static! {
-            static KEPT: [u32; 7];
+            static KEPT: [u32; 9];
         }
         let hold = |words| *KEPT.try_lock().unwrap() = words;
         assert_eq!(rate(&KEPT), None, "memory without a start");
-        let counted = starts::started([0; 7], None, [0; 2]);
+        let counted = starts::started([0; 9], None, [0; 2]);
         hold(counted);
         assert_eq!(rate(&KEPT), None, "a start that measured none");
         hold(starts::measured(counted, 152_286));

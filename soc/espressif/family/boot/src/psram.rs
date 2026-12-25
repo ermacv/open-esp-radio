@@ -11,6 +11,34 @@ pub enum PsramFailure {
     /// MR2's density differs from the board's PSRAM: the bytes it names, for the
     /// record.
     DensityMismatch { found: u32 },
+    /// The points at which the PSRAM reads right are fewer in a row than a start goes on
+    /// with: the longest run, if there is any, and how warm the die is, without which a chip
+    /// that is only very cold or very hot looks like a bad one.
+    ReadWindow {
+        found: Option<ReadWindow>,
+        sensor: SensorCode,
+    },
+}
+
+/// The points of the chip's read strobe at which its PSRAM reads right, both ends by
+/// their numbers in the chip's walk.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReadWindow {
+    pub first: u8,
+    pub last: u8,
+}
+
+/// What the chip's temperature sensor counted, in the range that its power-on leaves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SensorCode(pub u8);
+
+/// The point that the PSRAM is read at from this start on, the window it is the middle
+/// of, and how warm the die was.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReadPointTaken {
+    pub window: ReadWindow,
+    pub chosen: u8,
+    pub sensor: SensorCode,
 }
 
 impl PsramFailure {
@@ -19,6 +47,7 @@ impl PsramFailure {
         match self {
             Self::UnsupportedDensity(_) => "psram-density-unknown",
             Self::DensityMismatch { .. } => "psram-density-mismatch",
+            Self::ReadWindow { .. } => "psram-read-window",
         }
     }
 }

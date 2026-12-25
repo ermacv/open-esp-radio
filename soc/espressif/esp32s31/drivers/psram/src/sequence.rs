@@ -11,7 +11,8 @@ use oer_ip_ap_memory_octal_psram_block::{
     write_pair,
 };
 use oer_portable_bus_contracts_command_port::{
-    CommandPort, INPUT_WORDS, Input, MappedAccess, OctalDdr, Transaction,
+    CommandPort, INPUT_WORDS, Input, MappedAccess, MappedCommand, MappedWrite, OUTPUT_WORDS,
+    OctalDdr, Transaction,
 };
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
@@ -30,9 +31,12 @@ use oer_soc_espressif_family_boot::{
     wait::{Boot, BootDeadline, BootWait, WaitFailure},
 };
 
+use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::{PsramPads, ReadPoint};
+
 use crate::{
     MEMORY_PLL, NotMapped, PSRAM_CLOCK, PsramDevices, PsramProfile, PsramStartFailure, PsramWaits,
     Size,
+    read_point::{BLOCK_BYTES, ReadPointTaken, ReadSearch, data, longest},
 };
 
 /// The divisor from the memory PLL to the PSRAM's clock: the PLL's rate a
@@ -216,8 +220,8 @@ pub fn bring_up<K: Clock<Boot> + ?Sized>(
     profile: PsramProfile,
     waits: PsramWaits,
     deadline: &BootDeadline<'_, K>,
-) -> Result<&'static mut [u8], NotMapped> {
-    let memory = start(devices, mmu, cache, profile, waits, deadline, |range| {
+) -> Result<(&'static mut [u8], ReadPointTaken), NotMapped> {
+    let (memory, taken) = start(devices, mmu, cache, profile, waits, deadline, |range| {
         #[expect(
             unsafe_code,
             reason = "the PSRAM's driver lends the bytes it mapped, once"
@@ -242,7 +246,7 @@ pub fn bring_up<K: Clock<Boot> + ?Sized>(
             core::slice::from_raw_parts_mut(range.virtual_start as *mut Line, whole_lines(range))
         }
     })?;
-    Ok(bytemuck::must_cast_slice_mut(memory))
+    Ok((bytemuck::must_cast_slice_mut(memory), taken))
 }
 
 /// The whole lines of the bytes `range` shows.
@@ -254,9 +258,9 @@ pub(crate) fn whole_lines(range: MappedRange) -> usize {
     range.len as usize / LINE
 }
 
-/// What [`start`] ends with: the PSRAM's memory, or the failure with the
+/// What [`start`] ends with: the PSRAM's memory and the point it is read at, or the failure with the
 /// MMU's owner given back.
-pub(crate) type Started<P> = Result<&'static mut [Line], NotMapped<PsramMmu<P>>>;
+pub(crate) type Started<P> = Result<(&'static mut [Line], ReadPointTaken), NotMapped<PsramMmu<P>>>;
 
 /// Steps 1 to 8: the PSRAM up and mapped, its memory made by `lend` from what
 /// the window shows and its lines dropped from the data cache, the MMU's
@@ -285,7 +289,7 @@ where
     P: Placement,
 {
     let mut mmu = mmu;
-    let memory = initialize(devices, profile, waits, deadline).and_then(|()| {
+    let memory = initialize(devices, profile, waits, deadline).and_then(|taken| {
         let range = mmu::map(
             &mut Mmu(&mut mmu),
             WINDOW.virtual_base(),
@@ -293,7 +297,8 @@ where
             profile.size().to_u32(),
         )
         .map_err(PsramStartFailure::Mapping)?;
-        drop_lines(cache, lend(range), waits.cache_sync, deadline)
+        let memory = drop_lines(cache, lend(range), waits.cache_sync, deadline)?;
+        Ok((memory, taken))
     });
     match memory {
         Ok(memory) => {
@@ -353,13 +358,13 @@ const fn size_of_die(density: mr2::Density) -> Size {
     }
 }
 
-/// Steps 1 to 6.
+/// Steps 1 to 6, and the cache's access to the die.
 fn initialize<A, B, C, D, E, F, G, N, Q, K>(
     devices: PsramDevices<'_, A, B, C, D, E, F, G, N, Q>,
     profile: PsramProfile,
     waits: PsramWaits,
     deadline: &BootDeadline<'_, K>,
-) -> Result<(), PsramStartFailure>
+) -> Result<ReadPointTaken, PsramStartFailure>
 where
     A: Placement,
     B: Placement,
@@ -445,6 +450,9 @@ where
     port.set_clock(PORT_CLOCK);
     controller.enable_dll();
     pads.configure();
+    // An earlier start may have left another: the mode registers are read here, as the
+    // vendor reads them.
+    pads.read_at(ReadPoint::UNDELAYED);
     controller.set_chip_select_timing(CHIP_SELECT);
 
     let wait = waits.transaction;
@@ -475,8 +483,96 @@ where
         return Err(PsramStartFailure::DensityMismatch { found });
     }
 
+    let taken = search(port, pads, profile.search(), wait)?;
     controller.configure_cache_access(&ACCESS);
-    Ok(())
+    Ok(taken)
+}
+
+/// The mapped write of [`ACCESS`].
+const WRITE: MappedCommand = match ACCESS.write {
+    MappedWrite::Command(command) => command,
+    MappedWrite::None => panic!("the die takes writes"),
+};
+
+/// The words of one transaction of the search.
+const HALF_WORDS: u32 = 16;
+
+/// Its octets.
+const HALF_BYTES: u32 = HALF_WORDS * 4;
+
+/// The transactions of a block.
+const HALVES: u32 = BLOCK_BYTES / HALF_BYTES;
+
+const _: () = {
+    if INPUT_WORDS != HALF_WORDS as usize
+        || OUTPUT_WORDS != HALF_WORDS as usize
+        || HALVES * HALF_BYTES != BLOCK_BYTES
+    {
+        panic!("a block is whole transactions, sent and read alike");
+    }
+};
+
+/// The words of the search's data in its transaction `number`.
+fn half(number: u32) -> [u32; OUTPUT_WORDS] {
+    let first = number.wrapping_mul(HALF_WORDS);
+    Index::<OUTPUT_WORDS>::array().map(|index| data(first.wrapping_add(index.to_u32())))
+}
+
+/// The read point: the search's blocks written at the point without a delay, read
+/// back at each point until the first that is wrong, and the middle of the longest
+/// run taken. The pads are left at it, or without a delay where the window is
+/// refused. The blocks lie from the die's first octet on, where the program's image
+/// is copied later.
+///
+/// The write is made at the clock of the reads. The vendor makes his at 20 MHz: a
+/// program writes at this clock from its first page on, so a test that wrote slower
+/// would ask less than the program does; and a write does not take the point, on
+/// three boards.
+///
+/// SOURCE: ESP_IDF_B30AD8BA_S31_PSRAM_READ_POINT; HW_S31_PSRAM_READ_WINDOW_20261225.
+fn search<F, G, K>(
+    port: &mut Port<'_, '_, '_, F, K>,
+    pads: &mut PsramPads<G>,
+    search: ReadSearch,
+    wait: BootWait,
+) -> Result<ReadPointTaken, PsramStartFailure>
+where
+    F: Placement,
+    G: Placement,
+    K: Clock<Boot> + ?Sized,
+{
+    let halves = search.blocks().saturating_mul(HALVES);
+    let address = |number: u32| number.wrapping_mul(HALF_BYTES);
+    for number in 0..halves {
+        port.transact(
+            &ACCESS.write_block(WRITE, address(number), half(number)),
+            wait,
+        )?;
+    }
+    let found = longest(|point| {
+        pads.read_at(point);
+        for number in 0..halves {
+            let read = port.transact(&ACCESS.read_block(address(number)), wait)?;
+            let right = Index::<INPUT_WORDS>::every()
+                .zip(half(number))
+                .all(|(index, word)| read.word(index) == word);
+            if !right {
+                return Ok(false);
+            }
+        }
+        Ok::<_, WaitFailure>(true)
+    })?;
+    match found {
+        Some(window) if window.width() >= search.least() => {
+            let point = window.middle();
+            pads.read_at(point);
+            Ok(ReadPointTaken { window, point })
+        }
+        found => {
+            pads.read_at(ReadPoint::UNDELAYED);
+            Err(PsramStartFailure::ReadWindow { found })
+        }
+    }
 }
 
 /// The command port and the boot's deadline, as the die's operations take

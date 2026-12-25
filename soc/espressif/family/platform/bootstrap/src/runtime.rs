@@ -193,6 +193,69 @@ impl SupplyRecord {
     }
 }
 
+/// Print the PSRAM's read point's `OER_BOOT` line: the window that this start found, the point
+/// it took, and the temperature sensor's code beside them.
+#[cfg(target_arch = "riscv32")]
+pub fn psram_read_at<C: EarlyText>(taken: oer_soc_espressif_family_boot::psram::ReadPointTaken) {
+    say::<C>(Line::PsramWindow, |text| {
+        ReadPointRecord(taken).write(|octets| text.push(octets));
+    });
+}
+
+#[cfg(any(test, target_arch = "riscv32"))]
+struct ReadPointRecord(oer_soc_espressif_family_boot::psram::ReadPointTaken);
+
+#[cfg(any(test, target_arch = "riscv32"))]
+impl ReadPointRecord {
+    fn write(self, mut output: impl FnMut(&[u8])) {
+        let oer_soc_espressif_family_boot::psram::ReadPointTaken {
+            window,
+            chosen,
+            sensor,
+        } = self.0;
+        output(b"OER_BOOT psram-window");
+        for (name, value) in [
+            (&b" first="[..], window.first),
+            (b" last=", window.last),
+            (b" chosen=", chosen),
+            (b" tsens=", sensor.0),
+        ] {
+            output(name);
+            decimal(usize::from(value), &mut output);
+        }
+        output(b"\r\n");
+    }
+}
+
+/// What a start tells its record of the PSRAM's read point: as it goes on, and as it ends.
+#[cfg(any(test, target_arch = "riscv32"))]
+pub(crate) fn psram_told(
+    found: Result<
+        oer_soc_espressif_family_boot::psram::ReadPointTaken,
+        oer_soc_espressif_family_boot::BootFailure,
+    >,
+) -> Option<oer_soc_espressif_family_contracts_layout::starts::PsramRead> {
+    use oer_soc_espressif_family_boot::{BootFailure, psram::PsramFailure};
+    use oer_soc_espressif_family_contracts_layout::starts::PsramRead;
+    match found {
+        Ok(taken) => Some(PsramRead::At {
+            first: taken.window.first,
+            last: taken.window.last,
+            chosen: taken.chosen,
+            sensor: taken.sensor.0,
+        }),
+        Err(BootFailure::Psram(PsramFailure::ReadWindow { found, sensor })) => Some(match found {
+            Some(window) => PsramRead::TooNarrow {
+                first: window.first,
+                last: window.last,
+                sensor: sensor.0,
+            },
+            None => PsramRead::Nowhere { sensor: sensor.0 },
+        }),
+        Err(_) => None,
+    }
+}
+
 /// Print the bias reference's `OER_BOOT` line: whose code it has, the code, and how many
 /// calibrations this start made.
 #[cfg(target_arch = "riscv32")]
@@ -740,6 +803,19 @@ impl BootFailureRecord {
             BootFailure::Psram(PsramFailure::UnsupportedDensity(code)) => {
                 output(b" code=");
                 decimal(code as usize, &mut output);
+            }
+            BootFailure::Psram(PsramFailure::ReadWindow { found, sensor }) => {
+                match found {
+                    Some(window) => {
+                        output(b" first=");
+                        decimal(usize::from(window.first), &mut output);
+                        output(b" last=");
+                        decimal(usize::from(window.last), &mut output);
+                    }
+                    None => output(b" window=none"),
+                }
+                output(b" tsens=");
+                decimal(usize::from(sensor.0), &mut output);
             }
             BootFailure::Pma(failure) => {
                 for (name, value) in [

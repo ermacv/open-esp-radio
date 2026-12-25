@@ -57,7 +57,12 @@ millisecond behind the start, from which the loop moves on; the hand-off leaves 
 running for the runtime, `BootProfile::hand_off_voltage`), chooses the level the PSRAM is supplied at
 (`BootProfile::psram_supply`;
 `OER_BOOT psram-supply=<computed|measured|refused>` says which, with the codes read
-where the chip carries any), brings up the PSRAM, puts the radio's power at its power-on value
+where the chip carries any), brings up the PSRAM and finds the point it is read at, with the
+temperature sensor read beside the search
+(`OER_BOOT psram-window first= last= chosen= tsens=`; the runtime gets the same in the start's words,
+`starts::psram_read`; a chip whose window is too narrow ends the start with
+`reason=psram-read-window`, the window and the sensor's code, and leaves them in those words for a
+host that asks the dark board), puts the radio's power at its power-on value
 (`BootProfile::rest_radio_power`: a reset may keep it of the program before; it
 comes after the analog bus's last use, whose clock may end with it), stages and
 checks CRCs, tunes

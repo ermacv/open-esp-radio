@@ -282,7 +282,8 @@ pub trait BootProfile: Sized {
     /// Bring the board's PSRAM up at `supply` with the chip's PSRAM driver over
     /// `psram`'s devices, `clock`, `active` and the analog bus lent, the bus on, and its
     /// window's lines dropped from the data cache through `caches`: the PSRAM's bytes, lent
-    /// once.
+    /// once, and the point it is read at from here on, with the die's temperature at the
+    /// search for it.
     ///
     /// # Errors
     /// The driver's failure, as the bootstrap reports it.
@@ -294,7 +295,13 @@ pub trait BootProfile: Sized {
         active: &mut Self::Active,
         caches: &mut Self::Caches,
         deadline: &BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<&'static mut [u8], BootFailure>;
+    ) -> Result<
+        (
+            &'static mut [u8],
+            oer_soc_espressif_family_boot::psram::ReadPointTaken,
+        ),
+        BootFailure,
+    >;
 }
 
 /// The root's unstarted parts. Construction itself performs no startup.
@@ -481,7 +488,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     crate::reached::<B::Port>(BootStage::Init, Line::Init);
     let (supply, taken) = B::psram_supply(&psram);
     crate::psram_supplied::<B::Port>(taken);
-    let memory = checked::<B, _>(B::psram(
+    let started = B::psram(
         psram,
         supply,
         &mut clock,
@@ -489,7 +496,14 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         &mut active,
         &mut caches,
         deadline,
-    ));
+    );
+    // Before a refusal ends the start: a dark board says why once a host asks.
+    let found = started.as_ref().map(|(_, taken)| *taken);
+    if let Some(found) = crate::psram_told(found.map_err(|failure| *failure)) {
+        crate::stage_word::psram_read(found);
+    }
+    let (memory, taken) = checked::<B, _>(started);
+    crate::psram_read_at::<B::Port>(taken);
     // The analog bus's last use, the PSRAM's, is over.
     B::rest_radio_power(&mut radio_power, &mut active);
     let flash_image = mmu::FlashImage {

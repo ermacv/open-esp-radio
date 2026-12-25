@@ -25,8 +25,17 @@ hold to be at its rate (`psram-mpll-rate`), and the controller's function clock 
 before any command leaves. The driver's own page says where this departs from the vendor's
 order.
 
-The profile (`PsramProfile::octal`) takes the board's size and the memory
-PLL's analog values. The PHY's supply is the level computed for 1.8 V, or one the
+**The read point** ([`read_point`](src/read_point.rs)) is searched for at each start, behind the
+size and before the cache can reach the die. Test data, each block its own, are written through
+the command port at the clock of the reads, and read back at each of the 31 points of the
+vendor's walk over the pads' delays (`ReadPoint` of `esp32s31/ip/iomux-mspi-pin`) until the first
+error. The longest run is the window, and its middle the point; a window narrower than the
+profile's least refuses the start (`PsramStartFailure::ReadWindow`) with what was found. The
+vendor goes on in that case, at an end of the walk. The phase of the strobe stands at the one he
+keeps on our boards. The least width and the number of blocks (`ReadSearch`) are the bootstrap's.
+
+The profile (`PsramProfile::octal`) takes the board's size, the memory
+PLL's analog values and the search. The PHY's supply is the level computed for 1.8 V, or one the
 composition gives (`PsramProfile::with_supply`): where a level comes from the driver does not
 know. The two bus clocks' divider (the memory
 PLL's 500 MHz over the PSRAM's 250 MHz, divided in a const item) and the

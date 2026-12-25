@@ -19,7 +19,7 @@ use oer_soc_espressif_esp32s31_knowledge::{
     devices::PSRAM_SUPPLY,
     supply::{Microvolts, SupplyRange},
 };
-use oer_soc_espressif_family_boot::psram::{SupplyCodes, SupplyTaken};
+use oer_soc_espressif_family_boot::psram::{SensorCode, SupplyCodes, SupplyTaken};
 use oer_soc_espressif_family_boot::{cache::CacheFailure, drivers::entropy, wait::BootWait};
 
 include!(concat!(env!("OUT_DIR"), "/lp-fast-source.rs"));
@@ -179,6 +179,7 @@ pub const PSRAM: psram::PsramProfile = const {
             reference: boot::MEMORY_PLL_DHREF,
             disable: boot::MEMORY_PLL_IR_CAL_ENX_CAP_CLEAR,
         },
+        READ_SEARCH,
     ) {
         Ok(profile) => profile,
         Err(_) => panic!("the PSRAM holds a cache line"),
@@ -272,7 +273,51 @@ pub struct Caches {
 pub struct PsramOwners {
     pub parts: boot::PsramParts,
     pub supply_fuses: SupplyFuseRegisters,
+    /// What tells how warm the die is at the search of the read point.
+    pub sensor: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureDevice,
+    /// The analog side the sensor stands on.
+    pub sar: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SarSide,
 }
+
+/// The least width of the PSRAM's read window, in points of the walk, that a start goes on
+/// with: a point and four to either side. One is for the step between the window that the
+/// command port sees and the cache's, one for the soft point at an end, two for the drift
+/// with the temperature and the voltage while a program runs, which nothing follows yet and
+/// nobody has measured.
+///
+/// SOURCE: a policy value. Three boards have sixteen points
+/// (HW_S31_PSRAM_READ_WINDOW_20261225), all at 19 to 38 degrees.
+pub const READ_WINDOW_LEAST: u32 = 9;
+
+/// The blocks of 128 octets read at each point, each with its own data.
+///
+/// Sixty and not more, since the search is paid for at every start and a start takes the
+/// middle of the window: an end that is told wrong by a point moves the middle by half a
+/// one, with some eight points left to either end. More blocks find a soft end more
+/// often, one block of a hundred wrong in two starts of three with a hundred of them and in
+/// somewhat less than half with sixty, and change little of what is taken. A search takes
+/// 15.5 ms so, and 25.9 ms with a hundred.
+///
+/// SOURCE: a policy value; HW_S31_PSRAM_READ_WINDOW_20261225,
+/// HW_S31_PSRAM_READ_POINT_AT_A_START_20261225.
+pub const READ_BLOCKS: u32 = 60;
+
+/// The search of the PSRAM's read point.
+const READ_SEARCH: psram::read_point::ReadSearch =
+    match psram::read_point::ReadSearch::new(READ_WINDOW_LEAST, READ_BLOCKS) {
+        Some(search) => search,
+        None => panic!("the walk has the least width and the die the blocks"),
+    };
+
+/// The reset of the temperature sensor's analog side held before its power.
+pub const SENSOR_SETTLE: BootWait = const {
+    let settle =
+        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
+    match BootWait::new("temperature-sensor-reset", settle.limit()) {
+        Ok(wait) => wait,
+        Err(_) => panic!("a boot wait has a nonzero bound"),
+    }
+};
 
 /// The voltages that the maker's pair may name by the vendor's formula and be taken: a
 /// guard against nonsense in an eFuse and against nothing else. A policy value, with no
@@ -432,10 +477,13 @@ const _: () = {
 };
 
 /// What a start takes from its first wait to its hand-off beside its lines and its image's
-/// staging, more than twice the longest that a stand has shown where the console was read.
+/// staging, more than twice the longest that a stand has shown where the console was read,
+/// with the search of the PSRAM's read point, some 16 ms where sixteen points read right and,
+/// by its count of blocks, 30 ms where all 31 do.
 ///
-/// SOURCE: the register evidence `HW_S31_START_UNREAD_20261224`.
-const BRING_UP: Duration = Duration::from_millis(200);
+/// SOURCE: the register evidence `HW_S31_START_UNREAD_20261224`,
+/// `HW_S31_PSRAM_READ_POINT_AT_A_START_20261225`.
+const BRING_UP: Duration = Duration::from_millis(240);
 
 /// What the staging of 1 024 octets of an image takes, its two checksums and its copy, rounded
 /// up from the 323 us that a stand has shown. Octets that are only zeroed take less.
@@ -592,9 +640,11 @@ pub fn apply_brownout<
 }
 
 /// The boot's failure of the PSRAM's: a wait by its name, the density as the PSRAM's, the mapping's
-/// as it is, lines not dropped as the caches'.
+/// as it is, lines not dropped as the caches'; a window too narrow with the die's temperature,
+/// which `sensor` reads.
 pub fn psram_failure(
     failure: psram::PsramStartFailure,
+    sensor: impl FnOnce() -> Result<SensorCode, oer_soc_espressif_family_boot::wait::WaitFailure>,
 ) -> oer_soc_espressif_family_boot::BootFailure {
     use oer_soc_espressif_family_boot::{BootFailure, PsramFailure};
     use psram::PsramStartFailure;
@@ -609,8 +659,38 @@ pub fn psram_failure(
                 found: found.to_u32(),
             })
         }
+        PsramStartFailure::ReadWindow { found } => match sensor() {
+            Ok(sensor) => BootFailure::Psram(PsramFailure::ReadWindow {
+                found: found.map(read_window),
+                sensor,
+            }),
+            Err(wait) => BootFailure::Wait(wait),
+        },
         PsramStartFailure::Mapping(failure) => failure,
         PsramStartFailure::NotDropped(refused) => lines_refused(refused),
+    }
+}
+
+/// The window as the boot's record has it: its ends by their numbers in the walk.
+fn read_window(
+    window: psram::read_point::ReadWindow,
+) -> oer_soc_espressif_family_boot::psram::ReadWindow {
+    oer_soc_espressif_family_boot::psram::ReadWindow {
+        first: window.first().number().to_u8(),
+        last: window.last().number().to_u8(),
+    }
+}
+
+/// The read point that the search took, as the boot's record has it, with the die's
+/// temperature at the search.
+pub fn read_point(
+    taken: psram::read_point::ReadPointTaken,
+    sensor: SensorCode,
+) -> oer_soc_espressif_family_boot::psram::ReadPointTaken {
+    oer_soc_espressif_family_boot::psram::ReadPointTaken {
+        window: read_window(taken.window),
+        chosen: taken.point.number().to_u8(),
+        sensor,
     }
 }
 

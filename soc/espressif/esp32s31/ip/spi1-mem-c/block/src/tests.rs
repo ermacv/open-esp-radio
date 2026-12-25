@@ -210,6 +210,27 @@ fn an_output_sends_its_word_and_length_on_its_mode_s_lines() {
 }
 
 #[test]
+fn a_block_goes_out_whole_on_its_mode_s_lines() {
+    let block = core::array::from_fn(|index| 0xa500 + index as u32);
+    let mut words = memory(0);
+    configure(
+        &mut words,
+        &Transaction {
+            data: Data::OutBlock(block),
+            ..output(SpiMode::QuadIo)
+        },
+        ChipSelectLine::Zero,
+    );
+    let view = Spi1Flash::host(&mut words).expect("host memory holds it");
+    let user = view.read_user();
+    assert!(user.usr_mosi() && !user.usr_miso() && user.fwrite_qio());
+    assert_eq!(view.read_mosi_dlen().usr_mosi_dbitlen().get(), 511);
+    assert_eq!(view.read_miso_dlen().usr_miso_dbitlen().get(), 0);
+    let sent = Index::<OUTPUT_WORDS>::array().map(|index| view.read_w(index).buf());
+    assert_eq!(sent, block);
+}
+
+#[test]
 fn a_transaction_without_output_takes_the_output_s_phase_length_and_lines_back() {
     let none = Transaction {
         data: Data::None,

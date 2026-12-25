@@ -6,6 +6,10 @@
 //! The composition records each transaction started: the die's command
 //! its opcode names, the address, the output word and the dummy cycles,
 //! as the port's words gave them.
+//!
+//! What is read of the memory can be told to be wrong ([`Psram::read_wrong`]):
+//! the read strobe at a point where the port does not hear the die. A mode
+//! register read stays right.
 
 use alloc::vec::Vec;
 use core::cell::Cell;
@@ -35,6 +39,7 @@ pub struct Psram {
     port: CommandPort,
     die: Die,
     transactions: Cell<Vec<Transaction>>,
+    wrong: Cell<bool>,
 }
 
 impl Psram {
@@ -45,7 +50,13 @@ impl Psram {
             port: CommandPort::new(MEMSPI3, completion),
             die: Die::new(registers),
             transactions: Cell::new(Vec::new()),
+            wrong: Cell::new(false),
         }
+    }
+
+    /// Whether one bit of what is read of the memory is wrong from here on.
+    pub fn read_wrong(&self, wrong: bool) {
+        self.wrong.set(wrong);
     }
 
     /// The die's mode registers now.
@@ -66,22 +77,29 @@ impl Psram {
         let Some(started) = self.port.written(write) else {
             return;
         };
+        let command = Command::of(started.opcode);
         let mut transactions = self.transactions.take();
         transactions.push(Transaction {
-            command: Command::of(started.opcode),
+            command,
             address: started.address,
-            output: started.output,
+            output: started.output.first().copied().unwrap_or(0),
             dummy_cycles: started.dummy_cycles,
         });
         self.transactions.set(transactions);
-        self.port.load(
-            self.die
-                .transact(started.opcode, started.address, started.output),
-        );
+        let mut answer = self
+            .die
+            .transact(started.opcode, started.address, &started.output);
+        if self.wrong.get()
+            && command == Some(Command::SyncRead)
+            && let Some(last) = answer.as_mut().and_then(|answer| answer.last_mut())
+        {
+            *last ^= 1;
+        }
+        self.port.load(answer);
     }
 
-    /// The answer of `read` when it reads the port's command word or its
-    /// first data word.
+    /// The answer of `read` when it reads the port's command word or one
+    /// of its data words.
     pub fn answer(&self, read: &Read) -> Option<u32> {
         self.port.answer(read)
     }
