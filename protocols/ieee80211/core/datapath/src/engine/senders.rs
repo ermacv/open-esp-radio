@@ -17,11 +17,12 @@ use oer_protocols_ieee80211_wire::block_ack::frame::parse_compressed_block_ack_r
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::frame::{FrameControlFields, FrameProtection, ManagementSubtype};
+use oer_protocols_ieee80211_wire::management::AssociationId;
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 
 use super::keys::PeerKey;
 use super::part::BothAddresses;
-use super::{Carrying, ClientEvent, Data, GroupKey, Kept, Retrieval, Sleep};
+use super::{Carrying, Data, GroupKey, Kept, Retrieval, Sleep};
 use crate::names::PeerOf;
 use crate::plane::{AsksAgain, DataPlane, Linked, TxWindow, is_here};
 
@@ -316,11 +317,7 @@ where
     }
 
     /// What a frame says of a client, beside its own way: a station has none.
-    pub(super) fn heard<M, const PEERS: usize>(
-        &mut self,
-        view: &Received<'_, M>,
-        now: Instant,
-    ) -> Option<ClientEvent<PEERS>> {
+    pub(super) fn heard<M>(&mut self, view: &Received<'_, M>, now: Instant) -> Option<Hears> {
         if I::ROLE == VifRole::Station {
             return None;
         }
@@ -332,9 +329,16 @@ where
                 return match self.plane.at_mut(poll.transmitter) {
                     Some((peer, linked)) => {
                         linked.kept.heard = now;
-                        Some(ClientEvent::Polled(peer.peer(), poll.association))
+                        // SOURCE(esp32s31): pinned `libnet80211.a[ieee80211_hostap.o]::
+                        // hostap_recv_ctl` +0x6e..+0xc6: a poll by another identifier is
+                        // ignored.
+                        let its = AssociationId::of_place(peer.index().widen());
+                        (poll.association == its).then(|| {
+                            linked.polled(now);
+                            Hears::Goes
+                        })
                     }
-                    None => IndividualAddress::new(poll.transmitter).map(ClientEvent::Stranger),
+                    None => IndividualAddress::new(poll.transmitter).map(Hears::Stranger),
                 };
             }
         };
@@ -344,10 +348,10 @@ where
         if header.receiver != own || header.control.ds() != u16::from(data) {
             return None;
         }
-        let Some((peer, linked)) = self.plane.at_mut(header.transmitter) else {
+        let Some((_, linked)) = self.plane.at_mut(header.transmitter) else {
             return IndividualAddress::new(header.transmitter)
                 .filter(|_| data)
-                .map(ClientEvent::Stranger);
+                .map(Hears::Stranger);
         };
         linked.kept.heard = now;
         // It holds from the end of a frame exchange on: not while more
@@ -371,11 +375,19 @@ where
             (false, Sleep::Asleep { .. }) => {
                 linked.kept.sleep = Sleep::Awake;
                 linked.goes_from(now);
-                Some(ClientEvent::Woke(peer.peer()))
+                Some(Hears::Goes)
             }
             (true, Sleep::Asleep { .. }) | (false, Sleep::Awake) => None,
         }
     }
+}
+
+/// What a frame says of a client beside its own way.
+pub(super) enum Hears {
+    /// It woke, or polled: something of its may go.
+    Goes,
+    /// Data or a PS-Poll came from an address that has no link.
+    Stranger(IndividualAddress),
 }
 
 /// Whether a frame asks an access point to take its sender in: an Authentication, an Association

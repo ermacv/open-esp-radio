@@ -37,6 +37,7 @@ use oer_protocols_ieee80211_wire::phy::{
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::security::LinkProtection;
+use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 use std::collections::VecDeque;
 use std::vec::Vec;
 
@@ -597,21 +598,11 @@ pub(super) struct Controller {
     /// The same frames' peers, each with the interface it was told to; of a peer the test
     /// knows it, by the layout of both.
     pub of: Vec<(Option<u8>, VifRole)>,
-    /// What was heard of an access point's clients.
-    pub clients: Vec<Heard>,
-    /// The frames read as each was told.
-    pub frames_at_client: Vec<usize>,
+    /// The addresses without a link that an access point was told of.
+    pub strangers: Vec<[u8; 6]>,
     /// The key ID of each group frame told as taken while two group keys were installed.
     /// The places of keys that came back.
     pub rooms: usize,
-}
-
-/// A [`ClientEvent`], its peer by its index.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Heard {
-    Woke(u8),
-    Polled(u8, AssociationId),
-    Stranger([u8; 6]),
 }
 
 /// The tests' access point.
@@ -644,13 +635,8 @@ impl<'id> Told<'id> for Controller {
         self.named.push((tid, number));
     }
 
-    fn client<const PEERS: usize>(&mut self, event: ClientEvent<PEERS>) {
-        self.frames_at_client.push(self.frames.len());
-        self.clients.push(match event {
-            ClientEvent::Woke(peer) => Heard::Woke(peer.to_u8()),
-            ClientEvent::Polled(peer, association) => Heard::Polled(peer.to_u8(), association),
-            ClientEvent::Stranger(address) => Heard::Stranger(address.get().octets()),
-        });
+    fn stranger(&mut self, address: IndividualAddress) {
+        self.strangers.push(address.get().octets());
     }
 
     fn key_room<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, _room: EmptyKeyRoom) {
@@ -890,8 +876,7 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
                 named_peers: Vec::new(),
                 frames: Vec::new(),
                 of: Vec::new(),
-                clients: Vec::new(),
-                frames_at_client: Vec::new(),
+                strangers: Vec::new(),
                 rooms: 0,
             },
             micros: 1,

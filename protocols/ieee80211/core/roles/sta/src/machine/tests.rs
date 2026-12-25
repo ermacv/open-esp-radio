@@ -812,7 +812,9 @@ impl<'id, const G: usize> World<'id, G> {
         let Courier::Holds(permits) = &mut self.station.courier else {
             panic!("the station has its permits");
         };
-        let courier::Permit::Home((_, block)) = &mut permits.frame else {
+        let oer_protocols_ieee80211_core_datapath::engine::Permit::Home((_, block)) =
+            &mut permits.frame
+        else {
             panic!("the station has its block");
         };
         block.0.truncate(length);
@@ -1051,7 +1053,7 @@ impl<'id, const G: usize> World<'id, G> {
             match order.class {
                 FrameClass::Eapol(_, peer) => eapol && (peer == PeerQos::Qos) == qos,
                 FrameClass::Probe => subtype == 0x0040 && frame[4] & 1 == 1,
-                FrameClass::Beacon => false,
+                FrameClass::Beacon(_) => false,
                 FrameClass::Management => subtype & 0x000c == 0 && frame[4] & 1 == 0,
             },
             "{:?} {subtype:#x}",
@@ -1291,7 +1293,7 @@ impl<'id, const G: usize> World<'id, G> {
                     }
                     (Then::Unlink, _) => self.unlink(),
                     (Then::Release | Then::Nothing, _) => {}
-                    (Then::Farewell | Then::Group, _) => panic!("an access point's"),
+                    (Then::Farewell, _) => panic!("an access point's"),
                 }
                 let rooms = core::mem::replace(&mut self.rooms, EmptyRooms::NONE);
                 StationEnd::Frame(tickets().frame, end, block, rooms)
@@ -2406,7 +2408,8 @@ fn a_frame_of_the_previous_connection_holds_the_block_until_its_end_which_change
         let Courier::Holds(permits) = &mut world.station.courier else {
             unreachable!()
         };
-        let courier::Permit::Out(tag) = &mut permits.frame else {
+        let oer_protocols_ieee80211_core_datapath::engine::Permit::Out(tag) = &mut permits.frame
+        else {
             unreachable!()
         };
         tag.epoch = left;

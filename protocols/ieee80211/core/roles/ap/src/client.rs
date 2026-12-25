@@ -1,10 +1,13 @@
 //! One client of the access point: a sum by state, and its steps.
 //!
-//! A client's place ([`Place`]) holds the client and whether a frame of it is
-//! on its way. At most one is, so a frame's end names the place alone. The
-//! place is given to another client only when it is free and quiet: no end
-//! and no key's write can come late to a later client, and no number has to
-//! tell two clients of one place apart.
+//! A client's place ([`Place`]) holds the client. What of it is on its way the machine's courier
+//! knows, which holds the client's tickets, and says so to each step ([`Ready`]): at most one frame
+//! is, one word of its lane and one question, so an end names the place alone. The place is given
+//! to another client only when it is free and nothing of it is on its way: no end can come late to
+//! a later client, and no number has to tell two clients of one place apart.
+//!
+//! No order holds between two lanes. So a frame that needs the client's link goes once the link's
+//! making ended, and a word waits for the end of the last one.
 //!
 //! An input changes the client. [`Place::settle`] then does what time and the
 //! finished steps do, the one function in which a state follows another
@@ -19,12 +22,15 @@ use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
-use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_core_datapath::engine::{
+    ClientReading, Done, FrameEnd, LastHeard, Then,
+};
 use oer_protocols_ieee80211_core_security_rsn::authenticator::{
     Message1, Message3, RSN_AP_REPLAY_WINDOW, RsnApEapol, RsnApError, RsnApHandshake, RsnApMessage,
 };
 use oer_protocols_ieee80211_core_security_rsn::{OwnedEapolFrame, Pmk};
 use oer_protocols_ieee80211_wire::ap::{ApAssociationAsked, ApPeerDisconnectKind};
+use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::ht::HtPeerCapabilities;
@@ -32,13 +38,94 @@ use oer_protocols_ieee80211_wire::management_protection::SaQuery;
 use oer_protocols_ieee80211_wire::phy::{DsssPreamble, LegacyRate};
 use oer_protocols_ieee80211_wire::security::{LinkProtection, rsn::Akm};
 use oer_protocols_ieee80211_wire::sequence::SequenceControl;
-use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 
 use crate::policy::ApPolicyValues;
 
 pub(crate) mod protection;
 use protection::{Management, NoUse, OwedSaQuery, Passage, Protection};
+
+/// Where something is that goes with a command and comes back with its end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Lies {
+    Here,
+    /// The engine has it.
+    Away,
+}
+
+impl Lies {
+    const fn here(self) -> bool {
+        matches!(self, Self::Here)
+    }
+}
+
+/// What may be done for a client now, as its tickets and the frames' blocks say.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Ready {
+    /// A block for a frame.
+    pub block: Lies,
+    /// The last frame of the client.
+    pub frame: Lies,
+    /// The last word of its lane.
+    pub word: Lies,
+    /// The last question to it.
+    pub query: Lies,
+}
+
+impl Ready {
+    /// Of an access point that gave its tickets back.
+    pub const NOTHING: Self = Self {
+        block: Lies::Away,
+        frame: Lies::Away,
+        word: Lies::Away,
+        query: Lies::Away,
+    };
+
+    /// Whether a block is here.
+    const fn block(self) -> bool {
+        self.block.here()
+    }
+
+    /// Whether no frame of the client is on its way.
+    const fn quiet(self) -> bool {
+        self.frame.here()
+    }
+
+    /// Whether no word of its lane is.
+    const fn word(self) -> bool {
+        self.word.here()
+    }
+
+    /// Whether no question to it is.
+    const fn query(self) -> bool {
+        self.query.here()
+    }
+
+    /// Whether a frame of the client may go.
+    const fn frame(self) -> bool {
+        self.block() && self.quiet()
+    }
+
+    /// Whether a frame that needs the client's link may go: nothing that makes the link or ends it
+    /// is on its way.
+    const fn on_link(self) -> bool {
+        self.frame() && self.word()
+    }
+
+    /// Whether nothing of the client is on its way.
+    pub const fn rests(self) -> bool {
+        self.quiet() && self.word() && self.query()
+    }
+}
+
+/// What a word of the client's lane came to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Told {
+    Linked(Done),
+    Read(Option<ClientReading>),
+    /// What nobody waits for but the next word.
+    Nothing,
+}
 
 /// The formats a client receives.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -95,28 +182,6 @@ pub(crate) enum Answer {
     Given,
 }
 
-/// The pairwise key's place in the port, while its client is not the one
-/// that uses it any more.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum PortKey {
-    None,
-    /// Its write was asked and has not ended.
-    Writing,
-    Installed,
-    /// Its removal was asked and has not ended.
-    Removing,
-}
-
-impl PortKey {
-    /// The key's write or removal ended.
-    pub const fn ended(self) -> Self {
-        match self {
-            Self::Writing | Self::Installed => Self::Installed,
-            Self::Removing | Self::None => Self::None,
-        }
-    }
-}
-
 /// What a client's authentication proved, the lesser first.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Proof {
@@ -153,15 +218,16 @@ pub(crate) enum Accepting {
     /// request that ends it may be forged (IEEE Std 802.11-2020, 11.3.5.3, j) and 11.3.5.5,
     /// i)). One that sent the request has no key any more and ignores it.
     Tell,
-    /// The end of that frame, which the link numbers, is awaited.
+    /// The end of that frame is awaited.
     Told,
-    /// The client's earlier link ends first.
-    EndLink(PortKey),
-    /// Then its key comes off.
-    Clear(PortKey),
+    /// The client's earlier link ends first, and its key with it.
+    Unlink,
+    /// The rates of its frames begin from what its request made known.
+    Announce,
     /// The link of this association is made, held: it passes the
     /// handshake's EAPOL and no data.
     Link,
+    /// The response goes, once the link is made.
     Respond,
     Responding,
     /// The response went and was not acknowledged: the client asks again, or
@@ -188,15 +254,26 @@ pub(crate) type Attempt = Index<RSN_AP_REPLAY_WINDOW>;
 /// handshake says.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Exchanging {
-    /// Nothing of it was done. Message 3 begins with the write of the
-    /// pairwise key, so that a protected Message 4 is readable.
-    Begin,
-    KeyOut,
-    /// The message goes.
+    /// The message goes. A Message 3 names the last packet number of the group's key as it goes
+    /// (IEEE Std 802.11-2024, 12.7.2), first or repeated: the engine is asked for it before each.
     Send(Attempt),
-    /// It is on its way.
+    /// It was asked.
+    Asked(Attempt),
+    /// This is the number: the Message 3 goes with it at once.
+    Numbered(Attempt, CcmpPacketNumber),
+    /// The message is on its way.
     Out(Attempt),
     Await(Attempt, Instant),
+}
+
+/// Who has a client's pairwise key.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Pairwise {
+    /// The handshake alone: it goes before the next Message 3.
+    Ours,
+    /// The engine too: it went with a Message 3, before the message, so that a protected
+    /// Message 4 is readable.
+    Given,
 }
 
 /// State 3: associated, the four-way handshake running, the controlled port
@@ -206,6 +283,7 @@ pub(crate) struct Handshaking {
     pub facts: ClientFacts,
     pub handshake: RsnApHandshake,
     pub step: Exchanging,
+    pub key: Pairwise,
 }
 
 impl Handshaking {
@@ -215,17 +293,11 @@ impl Handshaking {
         matches!(self.handshake.akm(), Akm::Sae) && self.handshake.ptk().is_some()
     }
 
-    /// The pairwise key as the port holds it.
-    const fn key(&self) -> PortKey {
-        match self.step {
-            Exchanging::Begin => PortKey::None,
-            Exchanging::KeyOut => PortKey::Writing,
-            Exchanging::Send(_) | Exchanging::Out(_) | Exchanging::Await(..) => {
-                match self.handshake.ptk() {
-                    None => PortKey::None,
-                    Some(_) => PortKey::Installed,
-                }
-            }
+    /// How the client is told of its end: under its key once the engine has it.
+    const fn farewells(&self) -> FrameProtection {
+        match self.key {
+            Pairwise::Given if self.shielded() => FrameProtection::Protected,
+            Pairwise::Given | Pairwise::Ours => FrameProtection::Unprotected,
         }
     }
 }
@@ -233,10 +305,10 @@ impl Handshaking {
 /// Who was told that a client is authorized.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Announced {
-    /// Nobody: the holder of its link, made held, lets the data go first.
+    /// Nobody: the engine, which has its link held, lets the data go first.
     Nobody,
-    /// The link's holder. The application is next.
-    Holder,
+    /// The engine. The application is next.
+    Engine,
     Everyone,
 }
 
@@ -248,13 +320,20 @@ pub(crate) enum Watch {
     Silent,
 }
 
+/// Whether the engine is asked when a client was last heard.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Reading {
+    Idle,
+    Asked,
+}
+
 /// State 4: the controlled port is open.
 pub(crate) struct Authorized {
     pub peer: Peer,
     pub facts: ClientFacts,
-    pub key: PortKey,
     pub announced: Announced,
     pub watch: Watch,
+    pub reading: Reading,
     pub management: Management,
 }
 
@@ -322,17 +401,24 @@ impl Farewell {
     }
 }
 
+/// Where a client is told that it leaves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Under {
+    /// At its address: it has no link.
+    Nobody,
+    /// Over its link, which ends behind the last word. A client whose management frames are
+    /// protected is told under its key.
+    Link(FrameProtection),
+}
+
 /// Where a client's leave stands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Leave {
-    /// A client whose management frames are protected is told under its key,
-    /// which its link numbers: so the link ends after the last frame did.
-    Tell(Farewell),
-    /// The link ends; what is still to be said is said openly.
-    EndLink(Farewell, PortKey),
-    Say(Farewell, PortKey),
-    /// The last frame's end is awaited, then the key comes off.
-    Clear(PortKey),
+    Say(Farewell, Under),
+    /// The link of a client that is told nothing ends.
+    Unlink,
+    /// What is on its way ends.
+    Clear,
 }
 
 /// The client leaves: what is out for it ends, and nothing new begins.
@@ -418,63 +504,55 @@ impl Client {
     }
 }
 
-/// Whether a frame of the place's client is on its way.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Air {
-    Quiet,
-    Busy,
-}
-
-/// How a frame ended.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ApFrameEnd {
-    /// Its receiver acknowledged it.
-    Acknowledged,
-    /// It went and no acknowledgement came, or none was solicited.
-    Unacknowledged,
-    /// It did not go.
-    NotSent,
-}
-
 /// What a client owes, as the view of the state that owes it.
 pub(crate) enum Owes<'p> {
     AuthenticationResponse(Response<'p>),
+    /// Tell what the accepted association made known of the client.
+    Announce(Announce<'p>),
     /// Make the link of an accepted association, held.
     Link(MakeLink<'p>),
     AssociationResponse(AssociationResponse<'p>),
-    /// Write the pairwise key.
-    InstallKey(InstallKey<'p>),
     Message1(Message1<'p>, Sending<'p>),
-    /// The group key's last packet number is asked first.
-    Message3(Message3<'p>, Sending<'p>),
+    /// With the group's last packet number.
+    Message3(Message3<'p>, Sending<'p>, CcmpPacketNumber),
+    /// Ask the engine what it knows of the client and of the group.
+    Read(Read<'p>),
     /// Let the link's data go.
-    Carry(Carry<'p>),
+    Release(Release<'p>),
     Joined(Joined<'p>),
     /// An SA Query frame under the client's key.
     SaQuery(OwedSaQuery<'p>),
-    LastHeard(LastHeard<'p>),
-    EndLink(EndLink<'p>),
+    Unlink(EndLink<'p>),
     Farewell(SayFarewell<'p>),
-    RemoveKey(RemoveKey<'p>),
     Left(Left<'p>),
 }
 
 /// The response to an Authentication.
-pub(crate) struct Response<'p> {
-    answer: &'p mut Answer,
-    air: &'p mut Air,
-}
+pub(crate) struct Response<'p>(&'p mut Answer);
 
 impl Response<'_> {
     pub const fn went(self) {
-        *self.answer = Answer::Out;
-        *self.air = Air::Busy;
+        *self.0 = Answer::Out;
+    }
+}
+
+/// What an accepted association made known of its client.
+pub(crate) struct Announce<'p> {
+    pub facts: ClientFacts,
+    step: &'p mut Accepting,
+}
+
+impl Announce<'_> {
+    pub const fn went(self) {
+        *self.step = Accepting::Link;
     }
 }
 
 /// The link of an accepted association.
 pub(crate) struct MakeLink<'p> {
     pub protection: LinkProtection,
+    /// Whether the client's robust management frames are protected.
+    pub management: FrameProtection,
     pub facts: ClientFacts,
     step: &'p mut Accepting,
 }
@@ -489,28 +567,14 @@ impl MakeLink<'_> {
 pub(crate) struct AssociationResponse<'p> {
     pub asked: ApAssociationAsked,
     pub format: ClientFormat,
+    /// Its delivery authorizes the client of an open network, whose data goes then.
+    pub then: Then,
     step: &'p mut Accepting,
-    air: &'p mut Air,
 }
 
 impl AssociationResponse<'_> {
-    pub const fn went(self) {
+    pub fn went(self) {
         *self.step = Accepting::Responding;
-        *self.air = Air::Busy;
-    }
-}
-
-/// The write of the pairwise key.
-pub(crate) struct InstallKey<'p> {
-    key: Ccmp128Key,
-    step: &'p mut Exchanging,
-}
-
-impl InstallKey<'_> {
-    /// The key to write.
-    pub fn went(self) -> Ccmp128Key {
-        *self.step = Exchanging::KeyOut;
-        self.key
     }
 }
 
@@ -518,13 +582,12 @@ impl InstallKey<'_> {
 pub(crate) struct Sending<'p> {
     attempt: Attempt,
     step: &'p mut Exchanging,
-    air: &'p mut Air,
+    pub key: &'p mut Pairwise,
 }
 
 impl Sending<'_> {
     pub const fn went(self) {
         *self.step = Exchanging::Out(self.attempt);
-        *self.air = Air::Busy;
     }
 
     /// The message was not built: it ends as one that did not go, and its
@@ -538,12 +601,29 @@ impl Sending<'_> {
     }
 }
 
-/// The holder of an authorized client's link lets its data go.
-pub(crate) struct Carry<'p>(&'p mut Announced);
+/// The engine is asked, in two states.
+pub(crate) enum Read<'p> {
+    /// For the number that a Message 3 names.
+    Handshaking(&'p mut Exchanging, Attempt),
+    /// When the client was last heard.
+    Authorized(&'p mut Reading),
+}
 
-impl Carry<'_> {
+impl Read<'_> {
     pub const fn went(self) {
-        *self.0 = Announced::Holder;
+        match self {
+            Self::Handshaking(step, attempt) => *step = Exchanging::Asked(attempt),
+            Self::Authorized(reading) => *reading = Reading::Asked,
+        }
+    }
+}
+
+/// The engine lets an authorized client's data go.
+pub(crate) struct Release<'p>(&'p mut Announced);
+
+impl Release<'_> {
+    pub const fn went(self) {
+        *self.0 = Announced::Engine;
     }
 }
 
@@ -556,48 +636,17 @@ impl Joined<'_> {
     }
 }
 
-/// When a client was last heard.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ApLastHeard {
-    /// By any frame in its name, which anybody can send.
-    pub frame: Instant,
-    /// By a frame that its key verified and that was not played back, data or management.
-    pub verified: Instant,
-}
-
-/// A client's silence is asked after, or whether it was there while it answered no SA Query.
-pub(crate) struct LastHeard<'p>(&'p mut Authorized);
-
-impl LastHeard<'_> {
-    /// It was heard at `last`, which answers both.
-    pub fn heard(self, last: ApLastHeard, now: Instant, policy: &ApPolicyValues) {
-        let Self(client) = self;
-        if let Management::Ccmp(protection) = &mut client.management {
-            protection.last_verified(last.verified, now, policy);
-        }
-        let until = last.frame.saturating_add(policy.inactivity);
-        // Nothing asks a silent client whether it is there before it goes.
-        // SOURCE(esp32s31): pinned `libnet80211.a[ieee80211_hostap.o]::
-        // hostap_handle_timer_process` +0xd8..0x13c.
-        client.watch = if until <= now {
-            Watch::Silent
-        } else {
-            Watch::Until(until)
-        };
-    }
-}
-
-/// The link ends in two states, and each names its next step.
+/// The link ends, in two states.
 pub(crate) enum EndLink<'p> {
-    Associating(&'p mut Accepting, PortKey),
-    Leaving(&'p mut Leave, Farewell, PortKey),
+    Associating(&'p mut Accepting),
+    Leaving(&'p mut Leave),
 }
 
 impl EndLink<'_> {
     pub const fn went(self) {
         match self {
-            Self::Associating(step, key) => *step = Accepting::Clear(key),
-            Self::Leaving(step, farewell, key) => *step = Leave::Say(farewell, key),
+            Self::Associating(step) => *step = Accepting::Announce,
+            Self::Leaving(step) => *step = Leave::Clear,
         }
     }
 }
@@ -606,9 +655,8 @@ impl EndLink<'_> {
 pub(crate) struct SayFarewell<'p> {
     pub kind: ApPeerDisconnectKind,
     pub reason: ReasonCode,
-    pub protection: FrameProtection,
+    pub under: Under,
     step: Saying<'p>,
-    air: &'p mut Air,
 }
 
 /// The states that tell a client of an end.
@@ -619,26 +667,28 @@ enum Saying<'p> {
 }
 
 impl SayFarewell<'_> {
+    /// What follows the frame: the client's link ends behind the last one.
+    pub const fn then(&self) -> Then {
+        match (&self.step, self.under) {
+            (_, Under::Nobody) => Then::Nothing,
+            (Saying::Leaving(_, Leave::Clear), Under::Link(_)) => Then::Unlink,
+            (Saying::Associating(_) | Saying::Leaving(..), Under::Link(_)) => Then::Farewell,
+        }
+    }
+
     pub const fn went(self) {
         match self.step {
             Saying::Associating(step) => *step = Accepting::Told,
             Saying::Leaving(step, next) => *step = next,
         }
-        *self.air = Air::Busy;
     }
-}
 
-/// The pairwise key comes off, in two states.
-pub(crate) enum RemoveKey<'p> {
-    Associating(&'p mut Accepting),
-    Leaving(&'p mut Leave),
-}
-
-impl RemoveKey<'_> {
-    pub const fn went(self) {
-        match self {
-            Self::Associating(step) => *step = Accepting::Clear(PortKey::Removing),
-            Self::Leaving(step) => *step = Leave::Clear(PortKey::Removing),
+    /// The frame was not made: nothing more is said, and the link ends by itself.
+    pub const fn unsaid(self) {
+        match (self.step, self.under) {
+            (Saying::Associating(step), _) => *step = Accepting::Unlink,
+            (Saying::Leaving(step, _), Under::Link(_)) => *step = Leave::Unlink,
+            (Saying::Leaving(step, _), Under::Nobody) => *step = Leave::Clear,
         }
     }
 }
@@ -685,83 +735,56 @@ pub(crate) enum EapolRefused {
 /// One client's place.
 pub(crate) struct Place {
     pub client: Client,
-    pub air: Air,
 }
 
 impl Place {
     pub const fn new() -> Self {
         Self {
             client: Client::Free,
-            air: Air::Quiet,
         }
     }
 
     /// Whether the place may be given to a client.
-    pub const fn vacant(&self) -> bool {
-        matches!(
-            self,
-            Self {
-                client: Client::Free,
-                air: Air::Quiet
-            }
-        )
+    pub const fn vacant(&self, ready: Ready) -> bool {
+        matches!(self.client, Client::Free) && ready.rests()
     }
 
-    /// End the client for `cause`: its link, its frames and its key, in that
-    /// order. A free place and a leaving client stay as they are.
+    /// End the client for `cause`: it is told, then its link ends. A free place and a leaving
+    /// client stay as they are.
     pub fn leave(&mut self, cause: ApLeaveCause) {
-        /// What the leave starts with.
-        enum Holds {
-            /// A link whose client's management frames are protected by the
-            /// key in the port.
-            Shielded,
-            Link(PortKey),
-            Key(PortKey),
-        }
-        let (peer, stage, holds) = match &self.client {
+        let (peer, stage, under) = match &self.client {
             Client::Free | Client::Leaving(_) | Client::Left(..) => return,
-            Client::Authenticated(client) => {
-                (client.peer, Stage::Authenticated, Holds::Key(PortKey::None))
-            }
+            Client::Authenticated(client) => (client.peer, Stage::Authenticated, Under::Nobody),
             Client::Associating(client) => (
                 client.peer,
                 Stage::Associated,
                 match client.step {
-                    Accepting::Tell | Accepting::Told => Holds::Shielded,
-                    Accepting::EndLink(key) => Holds::Link(key),
-                    Accepting::Clear(key) => Holds::Key(key),
-                    Accepting::Link => Holds::Key(PortKey::None),
-                    Accepting::Respond | Accepting::Responding | Accepting::Unheard => {
-                        Holds::Link(PortKey::None)
-                    }
+                    Accepting::Tell | Accepting::Told => Under::Link(FrameProtection::Protected),
+                    Accepting::Announce | Accepting::Link => Under::Nobody,
+                    Accepting::Unlink
+                    | Accepting::Respond
+                    | Accepting::Responding
+                    | Accepting::Unheard => Under::Link(FrameProtection::Unprotected),
                 },
             ),
             Client::Handshaking(client) => (
                 client.peer,
                 Stage::Associated,
-                if client.shielded() && client.key() == PortKey::Installed {
-                    Holds::Shielded
-                } else {
-                    Holds::Link(client.key())
-                },
+                Under::Link(client.farewells()),
             ),
             Client::Authorized(client) => (
                 client.peer,
                 Stage::Associated,
-                match client.management {
-                    Management::Ccmp(_) => Holds::Shielded,
-                    Management::Open => Holds::Link(client.key),
-                },
+                Under::Link(match client.management {
+                    Management::Ccmp(_) => FrameProtection::Protected,
+                    Management::Open => FrameProtection::Unprotected,
+                }),
             ),
         };
-        let farewell = Farewell::of(cause, stage);
-        let step = match (holds, farewell) {
-            (Holds::Shielded, Farewell::Silent) => {
-                Leave::EndLink(Farewell::Silent, PortKey::Installed)
-            }
-            (Holds::Shielded, _) => Leave::Tell(farewell),
-            (Holds::Link(key), _) => Leave::EndLink(farewell, key),
-            (Holds::Key(key), _) => Leave::Say(farewell, key),
+        let step = match (Farewell::of(cause, stage), under) {
+            (Farewell::Silent, Under::Link(_)) => Leave::Unlink,
+            (Farewell::Silent, Under::Nobody) => Leave::Clear,
+            (farewell, _) => Leave::Say(farewell, under),
         };
         self.client = Client::Leaving(Leaving {
             peer,
@@ -771,8 +794,7 @@ impl Place {
         });
     }
 
-    /// The client's accepted association begins: what an earlier one of it
-    /// holds in the port ends first. A free place and a leaving client stay
+    /// The client's accepted association begins: an earlier one's link ends first. A free place and a leaving client stay
     /// as they are.
     pub fn associate(
         &mut self,
@@ -783,28 +805,26 @@ impl Place {
     ) {
         let (peer, step) = match &self.client {
             Client::Free | Client::Leaving(_) | Client::Left(..) => return,
-            Client::Authenticated(client) => (client.peer, Accepting::Link),
+            Client::Authenticated(client) => (client.peer, Accepting::Announce),
             Client::Associating(client) => (
                 client.peer,
                 match client.step {
-                    step @ (Accepting::Tell
-                    | Accepting::Told
-                    | Accepting::EndLink(_)
-                    | Accepting::Clear(_)
-                    | Accepting::Link) => step,
+                    step @ (Accepting::Tell | Accepting::Told | Accepting::Unlink) => step,
+                    // The rates begin from this request's facts.
+                    Accepting::Announce | Accepting::Link => Accepting::Announce,
                     // The link was made of the earlier request's facts.
                     Accepting::Respond | Accepting::Responding | Accepting::Unheard => {
-                        Accepting::EndLink(PortKey::None)
+                        Accepting::Unlink
                     }
                 },
             ),
-            Client::Handshaking(client) => (client.peer, Accepting::EndLink(client.key())),
+            Client::Handshaking(client) => (client.peer, Accepting::Unlink),
             Client::Authorized(client) => (
                 client.peer,
                 match client.management {
                     // It was asked and did not answer (`Self::passage`).
                     Management::Ccmp(_) => Accepting::Tell,
-                    Management::Open => Accepting::EndLink(client.key),
+                    Management::Open => Accepting::Unlink,
                 },
             ),
         };
@@ -821,7 +841,7 @@ impl Place {
     /// Do what time and the finished steps do at `now`: a passed deadline
     /// ends its state, and a step with nothing left to do gives way to the
     /// next. After it the client owes something or waits.
-    pub fn settle(&mut self, now: Instant, policy: &ApPolicyValues) {
+    pub fn settle(&mut self, now: Instant, ready: Ready, policy: &ApPolicyValues) {
         match &mut self.client {
             Client::Authenticated(Authenticated { until, .. })
             | Client::Associating(Associating { until, .. })
@@ -830,11 +850,8 @@ impl Place {
                 self.leave(ApLeaveCause::AssociationTimeout);
             }
             Client::Associating(client) => {
-                if client.step == Accepting::Told && self.air == Air::Quiet {
-                    client.step = Accepting::EndLink(PortKey::Installed);
-                }
-                if client.step == Accepting::Clear(PortKey::None) {
-                    client.step = Accepting::Link;
+                if client.step == Accepting::Told && ready.quiet() {
+                    client.step = Accepting::Unlink;
                 }
             }
             Client::Handshaking(client) => {
@@ -848,6 +865,14 @@ impl Place {
                         Some(next) => client.step = Exchanging::Send(next),
                         None => self.leave(ApLeaveCause::HandshakeTimeout),
                     }
+                }
+                // Another frame took the last block, and the group's numbers go on: the engine is
+                // asked again.
+                if let Client::Handshaking(client) = &mut self.client
+                    && let Exchanging::Numbered(attempt, _) = client.step
+                    && !ready.block()
+                {
+                    client.step = Exchanging::Send(attempt);
                 }
             }
             Client::Authorized(Authorized {
@@ -865,28 +890,22 @@ impl Place {
             | Client::Left(..) => {}
         }
         // A leave may begin here and have nothing to do.
-        if let Client::Leaving(client) = &mut self.client {
-            if client.step == Leave::Tell(Farewell::Silent) && self.air == Air::Quiet {
-                client.step = Leave::EndLink(Farewell::Silent, PortKey::Installed);
-            }
-            if let Leave::Say(Farewell::Silent, key) = client.step {
-                client.step = Leave::Clear(key);
-            }
-            if client.step == Leave::Clear(PortKey::None) && self.air == Air::Quiet {
-                self.client = match client.stage {
-                    Stage::Associated => Client::Left(client.peer, client.cause),
-                    Stage::Authenticated => Client::Free,
-                };
-            }
+        if let Client::Leaving(client) = &mut self.client
+            && client.step == Leave::Clear
+            && ready.rests()
+        {
+            self.client = match client.stage {
+                Stage::Associated => Client::Left(client.peer, client.cause),
+                Stage::Authenticated => Client::Free,
+            };
         }
     }
 
-    /// What the settled client owes at `now` and to whom, or `None` while it
+    /// What the settled client owes at `now` and to whom, as far as it is `ready`; `None` while it
     /// waits.
-    pub fn owes(&mut self, now: Instant) -> Option<(IndividualAddress, Owes<'_>)> {
-        let Self { client, air } = self;
+    pub fn owes(&mut self, now: Instant, ready: Ready) -> Option<(IndividualAddress, Owes<'_>)> {
+        let Self { client } = self;
         let address = client.peer()?.address;
-        let quiet = *air == Air::Quiet;
         let owes = match *client {
             Client::Free => None,
             // It replaces its state: what it says is copied out.
@@ -894,147 +913,78 @@ impl Place {
             Client::Authenticated(Authenticated {
                 response: ref mut answer,
                 ..
-            }) => (*answer == Answer::Owed && quiet)
-                .then_some(Owes::AuthenticationResponse(Response { answer, air })),
-            Client::Associating(Associating {
-                asked,
-                facts,
-                ref start,
-                ref mut step,
-                ..
-            }) => match *step {
-                Accepting::EndLink(key) => Some(Owes::EndLink(EndLink::Associating(step, key))),
-                Accepting::Clear(PortKey::Installed) => {
-                    Some(Owes::RemoveKey(RemoveKey::Associating(step)))
-                }
-                Accepting::Link => Some(Owes::Link(MakeLink {
-                    protection: match start {
-                        Start::Open => LinkProtection::Open,
-                        Start::Rsn(_) => LinkProtection::Ccmp,
-                    },
-                    facts,
-                    step,
-                })),
-                Accepting::Respond if quiet => {
-                    Some(Owes::AssociationResponse(AssociationResponse {
-                        asked,
-                        format: facts.format,
-                        step,
-                        air,
-                    }))
-                }
-                Accepting::Tell if quiet => Some(Owes::Farewell(SayFarewell {
-                    kind: ApPeerDisconnectKind::Disassociation,
-                    reason: ReasonCode::PREVIOUS_AUTHENTICATION_INVALID,
-                    protection: FrameProtection::Protected,
-                    step: Saying::Associating(step),
-                    air,
-                })),
-                Accepting::Tell
-                | Accepting::Told
-                | Accepting::Clear(PortKey::None | PortKey::Writing | PortKey::Removing)
-                | Accepting::Respond
-                | Accepting::Responding
-                | Accepting::Unheard => None,
-            },
+            }) => (*answer == Answer::Owed && ready.frame())
+                .then_some(Owes::AuthenticationResponse(Response(answer))),
+            Client::Associating(ref mut client) => client.owes(ready),
             Client::Handshaking(Handshaking {
                 ref mut handshake,
                 ref mut step,
+                ref mut key,
                 ..
             }) => match (*step, handshake.message()) {
-                (Exchanging::Begin, RsnApMessage::Message3(message)) => {
-                    Some(Owes::InstallKey(InstallKey {
-                        key: message.pairwise_key(),
-                        step,
-                    }))
+                (Exchanging::Send(attempt), RsnApMessage::Message1(message)) if ready.on_link() => {
+                    Some(Owes::Message1(message, Sending { attempt, step, key }))
                 }
-                (Exchanging::Begin, RsnApMessage::Message1(message)) if quiet => {
-                    let attempt = Attempt::constant::<0>();
-                    Some(Owes::Message1(message, Sending { attempt, step, air }))
+                (Exchanging::Send(attempt), RsnApMessage::Message3(_)) if ready.on_link() => {
+                    Some(Owes::Read(Read::Handshaking(step, attempt)))
                 }
-                (Exchanging::Send(attempt), message) if quiet => {
-                    let sending = Sending { attempt, step, air };
-                    Some(match message {
-                        RsnApMessage::Message1(message) => Owes::Message1(message, sending),
-                        RsnApMessage::Message3(message) => Owes::Message3(message, sending),
-                    })
+                (Exchanging::Numbered(attempt, number), RsnApMessage::Message3(message))
+                    if ready.on_link() =>
+                {
+                    let sending = Sending { attempt, step, key };
+                    Some(Owes::Message3(message, sending, number))
                 }
                 (
-                    Exchanging::Begin
-                    | Exchanging::KeyOut
-                    | Exchanging::Send(_)
+                    Exchanging::Send(_)
+                    | Exchanging::Asked(_)
+                    // Only a Message 3 has a number.
+                    | Exchanging::Numbered(..)
                     | Exchanging::Out(_)
                     | Exchanging::Await(..),
                     _,
                 ) => None,
             },
-            Client::Authorized(ref mut client) => {
-                if client.announced == Announced::Nobody {
-                    Some(Owes::Carry(Carry(&mut client.announced)))
-                } else if client.announced == Announced::Holder {
-                    Some(Owes::Joined(Joined(&mut client.announced)))
-                } else if client.asks_last_heard(now) {
-                    Some(Owes::LastHeard(LastHeard(client)))
-                } else if let Management::Ccmp(protection) = &mut client.management
-                    && quiet
-                {
-                    protection.owes(air).map(Owes::SaQuery)
-                } else {
-                    None
+            Client::Authorized(ref mut client) => client.owes(now, ready),
+            Client::Leaving(Leaving { ref mut step, .. }) => match *step {
+                Leave::Unlink => ready.word().then_some(Owes::Unlink(EndLink::Leaving(step))),
+                Leave::Say(farewell, under) => {
+                    let goes = match under {
+                        Under::Nobody => ready.frame(),
+                        Under::Link(_) => ready.on_link(),
+                    };
+                    let (kind, reason, next) = farewell.frame().filter(|_| goes)?;
+                    let next = match next {
+                        Farewell::Silent => Leave::Clear,
+                        next @ (Farewell::Disassociation(_) | Farewell::Deauthentication(_)) => {
+                            Leave::Say(next, under)
+                        }
+                    };
+                    Some(Owes::Farewell(SayFarewell {
+                        kind,
+                        reason,
+                        under,
+                        step: Saying::Leaving(step, next),
+                    }))
                 }
-            }
-            Client::Leaving(Leaving { ref mut step, .. }) => {
-                let said = match *step {
-                    Leave::Tell(farewell) if quiet => {
-                        farewell.frame().map(|(kind, reason, next)| {
-                            (kind, reason, FrameProtection::Protected, Leave::Tell(next))
-                        })
-                    }
-                    Leave::Say(farewell, key) if quiet => {
-                        farewell.frame().map(|(kind, reason, next)| {
-                            let next = Leave::Say(next, key);
-                            (kind, reason, FrameProtection::Unprotected, next)
-                        })
-                    }
-                    Leave::Tell(_) | Leave::EndLink(..) | Leave::Say(..) | Leave::Clear(_) => None,
-                };
-                match (*step, said) {
-                    (_, Some((kind, reason, protection, next))) => {
-                        Some(Owes::Farewell(SayFarewell {
-                            kind,
-                            reason,
-                            protection,
-                            step: Saying::Leaving(step, next),
-                            air,
-                        }))
-                    }
-                    (Leave::EndLink(farewell, key), None) => {
-                        Some(Owes::EndLink(EndLink::Leaving(step, farewell, key)))
-                    }
-                    (Leave::Clear(PortKey::Installed), None) if quiet => {
-                        Some(Owes::RemoveKey(RemoveKey::Leaving(step)))
-                    }
-                    (Leave::Tell(_) | Leave::Say(..) | Leave::Clear(_), None) => None,
-                }
-            }
+                Leave::Clear => None,
+            },
         }?;
         Some((address, owes))
     }
 
     /// The place's frame ended.
-    pub fn frame_ended(&mut self, end: ApFrameEnd, now: Instant, policy: &ApPolicyValues) {
-        self.air = Air::Quiet;
+    pub fn frame_ended(&mut self, end: FrameEnd, now: Instant, policy: &ApPolicyValues) {
         match &mut self.client {
             Client::Authenticated(client) if client.response == Answer::Out => {
                 client.response = Answer::Given;
                 // The time of a proof by SAE is the proof's: an Open System
                 // request, which anybody can forge, does not renew it.
-                if end == ApFrameEnd::Acknowledged && client.proof == Proof::Open {
+                if end == FrameEnd::Delivered && client.proof == Proof::Open {
                     client.until = now.saturating_add(policy.association);
                 }
             }
             Client::Associating(client) if client.step == Accepting::Responding => {
-                if end == ApFrameEnd::Acknowledged {
+                if end == FrameEnd::Delivered {
                     // The client has its response: an RSN association starts
                     // its handshake, an open one is authorized.
                     let (peer, facts) = (client.peer, client.facts);
@@ -1043,10 +993,11 @@ impl Place {
                     // `Start::Open` holds nothing and lies there until the
                     // assignment that this expression ends in.
                     self.client = match core::mem::replace(&mut client.start, Start::Open) {
+                        // Its data goes since the delivery of the response.
                         Start::Open => Client::Authorized(Authorized::new(
                             peer,
                             facts,
-                            PortKey::None,
+                            Announced::Engine,
                             Management::Open,
                             now.saturating_add(policy.inactivity),
                         )),
@@ -1054,7 +1005,8 @@ impl Place {
                             peer,
                             facts,
                             handshake,
-                            step: Exchanging::Begin,
+                            step: Exchanging::Send(Attempt::constant::<0>()),
+                            key: Pairwise::Ours,
                         }),
                     };
                 } else {
@@ -1068,9 +1020,9 @@ impl Place {
                     // `src/ap/wpa_auth.c` (`eapol_key_timeout_first`,
                     // `wpa_auth_eapol_key_tx_status`).
                     let reached = match (end, client.handshake.ptk()) {
-                        (ApFrameEnd::Acknowledged, None) => Reached::Yes,
-                        (ApFrameEnd::Acknowledged, Some(_))
-                        | (ApFrameEnd::Unacknowledged | ApFrameEnd::NotSent, _) => Reached::No,
+                        (FrameEnd::Delivered, None) => Reached::Yes,
+                        (FrameEnd::Delivered, Some(_))
+                        | (FrameEnd::NotAcknowledged | FrameEnd::NotSent(_), _) => Reached::No,
                     };
                     client.step = Exchanging::Await(
                         attempt,
@@ -1088,6 +1040,61 @@ impl Place {
             | Client::Authorized(_)
             | Client::Leaving(_)
             | Client::Left(..) => {}
+        }
+    }
+
+    /// The question to the client ended.
+    pub fn question_ended(&mut self, end: FrameEnd) {
+        if let Client::Authorized(Authorized {
+            management: Management::Ccmp(protection),
+            ..
+        }) = &mut self.client
+        {
+            protection.question_ended(end);
+        }
+    }
+
+    /// The last word of the client's lane came to `told`.
+    pub fn told(&mut self, told: Told, now: Instant, policy: &ApPolicyValues) {
+        match (&mut self.client, told) {
+            // The radio stopped, and there is no link to answer over: the client asks again.
+            (Client::Associating(client), Told::Linked(Done::Stopped))
+                if client.step == Accepting::Respond =>
+            {
+                client.step = Accepting::Unheard;
+            }
+            (Client::Handshaking(client), Told::Read(reading)) => {
+                if let Exchanging::Asked(attempt) = client.step {
+                    client.step = match reading {
+                        Some(reading) => Exchanging::Numbered(attempt, reading.group),
+                        // It has no link, and ends as one whose message did not go.
+                        None => Exchanging::Await(
+                            attempt,
+                            now.saturating_add(window(attempt, Reached::No, policy)),
+                        ),
+                    };
+                }
+            }
+            (Client::Authorized(client), Told::Read(reading))
+                if client.reading == Reading::Asked =>
+            {
+                client.reading = Reading::Idle;
+                match reading {
+                    Some(reading) => client.last_heard(reading.heard, now, policy),
+                    // The engine has no link of it.
+                    None => client.watch = Watch::Silent,
+                }
+            }
+            (
+                Client::Free
+                | Client::Authenticated(_)
+                | Client::Associating(_)
+                | Client::Authorized(_)
+                | Client::Leaving(_)
+                | Client::Left(..),
+                _,
+            )
+            | (Client::Handshaking(_), Told::Linked(_) | Told::Nothing) => {}
         }
     }
 
@@ -1112,14 +1119,14 @@ impl Place {
         };
         match client.handshake.on_eapol(pmk, frame, aes) {
             Ok(RsnApEapol::Keyed) => {
-                client.step = Exchanging::Begin;
+                client.step = Exchanging::Send(Attempt::constant::<0>());
             }
             // Its Message 4 verified: the controlled port opens.
             Ok(RsnApEapol::Authorized) => {
                 self.client = Client::Authorized(Authorized::new(
                     client.peer,
                     client.facts,
-                    PortKey::Installed,
+                    Announced::Nobody,
                     if client.shielded() {
                         Management::Ccmp(Protection::new())
                     } else {
@@ -1134,41 +1141,6 @@ impl Place {
             }
         }
         Ok(())
-    }
-
-    /// The write or the removal of the place's pairwise key ended.
-    pub fn key_ended(&mut self) {
-        match &mut self.client {
-            Client::Associating(Associating {
-                step: Accepting::EndLink(key) | Accepting::Clear(key),
-                ..
-            })
-            | Client::Leaving(Leaving {
-                step: Leave::EndLink(_, key) | Leave::Say(_, key) | Leave::Clear(key),
-                ..
-            }) => *key = key.ended(),
-            Client::Handshaking(client) if client.step == Exchanging::KeyOut => {
-                client.step = Exchanging::Send(Attempt::constant::<0>());
-            }
-            Client::Free
-            | Client::Authenticated(_)
-            | Client::Associating(_)
-            | Client::Handshaking(_)
-            | Client::Authorized(_)
-            | Client::Leaving(_)
-            | Client::Left(..) => {}
-        }
-    }
-
-    /// The client woke: what of the machine's waited for it goes.
-    pub const fn woke(&mut self) {
-        if let Client::Authorized(Authorized {
-            management: Management::Ccmp(protection),
-            ..
-        }) = &mut self.client
-        {
-            protection.woke();
-        }
     }
 
     /// How an admitted association request of the client goes on: only a
@@ -1231,27 +1203,9 @@ impl Place {
         protection.on_sa_query(query)
     }
 
-    /// The client asked for one frame by a PS-Poll: whether one of the
-    /// machine's waits for it.
-    pub const fn polled(&mut self) -> BufferedTraffic {
-        match &mut self.client {
-            Client::Authorized(Authorized {
-                management: Management::Ccmp(protection),
-                ..
-            }) => protection.polled(),
-            Client::Free
-            | Client::Authenticated(_)
-            | Client::Associating(_)
-            | Client::Handshaking(_)
-            | Client::Authorized(_)
-            | Client::Leaving(_)
-            | Client::Left(..) => BufferedTraffic::Clear,
-        }
-    }
-
     /// When the client next needs its owner without an input: `None` while
     /// it waits for one, or owes something now.
-    pub fn deadline(&self) -> Option<Instant> {
+    pub fn deadline(&self, ready: Ready) -> Option<Instant> {
         match &self.client {
             Client::Authenticated(Authenticated { until, .. })
             | Client::Associating(Associating { until, .. })
@@ -1261,7 +1215,8 @@ impl Place {
             }) => Some(*until),
             Client::Authorized(client) => {
                 let watch = match client.watch {
-                    Watch::Until(until) => Some(until),
+                    // It is asked after by a word: the end of the present one comes first.
+                    Watch::Until(until) => ready.word().then_some(until),
                     Watch::Silent => None,
                 };
                 let query = match &client.management {
@@ -1275,25 +1230,124 @@ impl Place {
     }
 }
 
+impl Associating {
+    /// See [`Place::owes`].
+    fn owes(&mut self, ready: Ready) -> Option<Owes<'_>> {
+        let Self {
+            asked,
+            facts,
+            start,
+            step,
+            ..
+        } = self;
+        let facts = *facts;
+        match *step {
+            Accepting::Tell if ready.on_link() => Some(Owes::Farewell(SayFarewell {
+                kind: ApPeerDisconnectKind::Disassociation,
+                reason: ReasonCode::PREVIOUS_AUTHENTICATION_INVALID,
+                under: Under::Link(FrameProtection::Protected),
+                step: Saying::Associating(step),
+            })),
+            Accepting::Unlink if ready.word() => Some(Owes::Unlink(EndLink::Associating(step))),
+            // The last link's end comes first, as the rates are of the link that is.
+            Accepting::Announce if ready.word() => Some(Owes::Announce(Announce { facts, step })),
+            Accepting::Link if ready.word() => {
+                let (protection, management) = match start {
+                    Start::Open => (LinkProtection::Open, FrameProtection::Unprotected),
+                    Start::Rsn(handshake) => (
+                        LinkProtection::Ccmp,
+                        match handshake.akm() {
+                            Akm::Sae => FrameProtection::Protected,
+                            Akm::Psk | Akm::PskSha256 => FrameProtection::Unprotected,
+                        },
+                    ),
+                };
+                Some(Owes::Link(MakeLink {
+                    protection,
+                    management,
+                    facts,
+                    step,
+                }))
+            }
+            Accepting::Respond if ready.on_link() => {
+                Some(Owes::AssociationResponse(AssociationResponse {
+                    asked: *asked,
+                    format: facts.format,
+                    then: match start {
+                        Start::Open => Then::Release,
+                        Start::Rsn(_) => Then::Nothing,
+                    },
+                    step,
+                }))
+            }
+            Accepting::Tell
+            | Accepting::Told
+            | Accepting::Unlink
+            | Accepting::Announce
+            | Accepting::Link
+            | Accepting::Respond
+            | Accepting::Responding
+            | Accepting::Unheard => None,
+        }
+    }
+}
+
 impl Authorized {
     const fn new(
         peer: Peer,
         facts: ClientFacts,
-        key: PortKey,
+        announced: Announced,
         management: Management,
         until: Instant,
     ) -> Self {
         Self {
             peer,
             facts,
-            key,
-            announced: Announced::Nobody,
+            announced,
             watch: Watch::Until(until),
+            reading: Reading::Idle,
             management,
         }
     }
 
-    /// Whether the holder of its data is asked at `now` when it was last heard.
+    /// See [`Place::owes`].
+    fn owes(&mut self, now: Instant, ready: Ready) -> Option<Owes<'_>> {
+        match self.announced {
+            Announced::Nobody => {
+                return ready
+                    .word()
+                    .then_some(Owes::Release(Release(&mut self.announced)));
+            }
+            Announced::Engine => return Some(Owes::Joined(Joined(&mut self.announced))),
+            Announced::Everyone => {}
+        }
+        if self.asks_last_heard(now) && self.reading == Reading::Idle && ready.word() {
+            return Some(Owes::Read(Read::Authorized(&mut self.reading)));
+        }
+        match &mut self.management {
+            Management::Open => None,
+            Management::Ccmp(protection) => protection.owes(ready).map(Owes::SaQuery),
+        }
+    }
+
+    /// The client was heard at `last`, which answers its inactivity and an SA Query that it did not
+    /// answer.
+    fn last_heard(&mut self, last: LastHeard, now: Instant, policy: &ApPolicyValues) {
+        if let Management::Ccmp(protection) = &mut self.management {
+            protection.last_verified(last.verified, now, policy);
+        }
+        let until = last.frame.saturating_add(policy.inactivity);
+        // Nothing asks a silent client whether it is there before it goes.
+        // SOURCE(esp32s31): pinned `libnet80211.a[ieee80211_hostap.o]::
+        // hostap_handle_timer_process` +0xd8..0x13c.
+        self.watch = if until <= now {
+            Watch::Silent
+        } else {
+            Watch::Until(until)
+        };
+    }
+
+    /// Whether the engine is asked at `now` when it was last heard.
     fn asks_last_heard(&self, now: Instant) -> bool {
         let silent = match self.watch {
             Watch::Until(until) => until <= now,
@@ -1304,14 +1358,5 @@ impl Authorized {
                 Management::Open => false,
                 Management::Ccmp(protection) => protection.asks_last_heard(),
             }
-    }
-
-    /// Whether a frame of the machine's waits until the client, which
-    /// sleeps, is awake or asks for it.
-    pub const fn waiting(&self) -> BufferedTraffic {
-        match &self.management {
-            Management::Open => BufferedTraffic::Clear,
-            Management::Ccmp(protection) => protection.waiting(),
-        }
     }
 }

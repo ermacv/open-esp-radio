@@ -355,7 +355,7 @@ fn a_poll_ends_with_the_key_its_msdu_went_under() {
         let _ = engine.received(&mut around.turn());
         around.net.offer(1, UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
-        let _ = linked!(engine, 0).polled(&mut around.turn());
+        super::sleep::polls(engine, &mut around);
         assert_eq!(around.port.published().len(), 1);
         let _ = key!(engine, 0, Installed).remove(&mut around.turn());
         around.port.set_air(BEST_EFFORT, Air::NoAck);
@@ -367,7 +367,7 @@ fn a_poll_ends_with_the_key_its_msdu_went_under() {
         around.net.offer(2, UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.port.published().len(), 1, "it waits for a poll");
-        let _ = linked!(engine, 0).polled(&mut around.turn());
+        super::sleep::polls(engine, &mut around);
         assert_eq!(around.port.published().len(), 2);
     });
 }
@@ -403,15 +403,15 @@ fn a_number_a_sleeper_may_have_seen_is_not_drawn_again() {
 #[test]
 fn a_client_is_verified_by_new_frames_under_its_key_alone() {
     on_keyed_clients(|engine, mut around| {
-        let other = linked!(engine, 1).last_heard();
+        let other = engine.parts.0.last_heard(Client::new(1).unwrap());
         let mut hear = |frame: &[u8], meta| {
             around.pass(1_000);
             around.port.land(frame, meta);
             let _ = engine.received(&mut around.turn());
             let now = Instant::from_micros(around.micros);
-            let heard = linked!(engine, 0).last_heard().unwrap();
+            let heard = engine.parts.0.last_heard(Client::new(0).unwrap()).unwrap();
             assert_eq!(heard.frame, now);
-            assert_eq!(linked!(engine, 1).last_heard(), other);
+            assert_eq!(engine.parts.0.last_heard(Client::new(1).unwrap()), other);
             (heard.verified, now)
         };
         let open = |sequence| to_ds(CLIENT_A, data(sequence, IPV4, 5));

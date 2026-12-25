@@ -251,16 +251,12 @@ key before:
 met at a publication, a settlement or a renewal it is told as lost
 (`DataLoss::BufferLost`), and its TID's window moves past it.
 
-**What an access point is told of its clients** (`Told::client`,
-`ClientEvent`), read from the ring before a frame's own way:
+**What an access point is told of its clients** beside their frames is a stranger alone
+(`Told::stranger`), before the frame's own way: data or a PS-Poll came from an address that has no
+link. That a client fell asleep, listens again or polls the engine reads from the ring and acts on
+itself. A poll that names another identifier than the client's own is ignored.
 
-- that a client which slept listens again (`ClientEvent::Woke`). That it fell asleep
-  asks nothing of the controller, and is read in the client's view
-  (`LinkedPeer::power`);
-- a PS-Poll, with the identifier it names;
-- a data frame or a PS-Poll of an address that has no link.
-
-When a client was last heard is asked, not told (`LinkedPeer::last_heard`), and the answer has
+When a client was last heard is read by the client's command (`ClientWord::Reads`), and the answer has
 two instants: of any of these frames, and of a frame that the client's key verified and
 whose packet number was new; before the first, of the link's making. But for the second none of
 this is authenticated:
@@ -280,10 +276,10 @@ another fact, whether the link has its keys, and what a sleeping client sends is
 
 | Event | It listens | It sleeps | It sleeps, and its poll is open |
 |---|---|---|---|
-| something waits for it | goes in its turn | stays, and `buffered` says so for the TIM | the same: another poll brings it |
+| something waits for it | goes in its turn | stays, and the next beacon's TIM says so | the same: another poll brings it |
 | it says that it sleeps | nothing goes from this frame on, what is on the air settles | nothing | nothing |
 | it says that it listens | nothing | all goes; the section answers `Rest::Round` | the same, what a poll brought among it |
-| it polls (`LinkedPeer::polled`) | nothing | one MSDU, or none when nothing waits | nothing |
+| it polls | nothing | one MSDU, or none when nothing waits | nothing |
 | its chain misses | kept, and goes again | kept, and stays: no lesson for the rates and no attempt of its frames | goes again within its plan; a chain from before the sleep as when no poll is open |
 | a chain from before the sleep is delivered | | nothing | the poll is over, while nothing went for it: the client takes that chain for its answer |
 
@@ -298,8 +294,6 @@ another fact, whether the link has its keys, and what a sleeping client sends is
   that listens never reads it.
 - **An MSDU's lifetime counts from when it could go**: from its laying, or from the waking,
   the poll or the release that let its link's data go, the later of the two.
-- **The controller says whose frame answers a poll**, its own or the data's, so it
-  is told of the poll and calls `polled` when the data's turn is.
 
 **An access point's group** is a peer of the radio and no client (`GroupPeer`). Its frames wait
 in the network's storage as a client's do, are lent buffers and take their turn of the air by the
@@ -310,7 +304,7 @@ installs its key.
 | Event | Nobody sleeps | A client sleeps | A DTIM beacon announced it: its window |
 |---|---|---|---|
 | something waits for it | goes in its turn | one frame is laid ahead, the rest stays | goes at once, before any frame of a client, and in best effort before the station's |
-| a DTIM beacon went (`LinkedGroup::after_beacon`) | what waits goes | the window opens | it is as long again, but behind its last frame |
+| a DTIM beacon went | what waits goes | the window opens | it is as long again, but behind its last frame |
 | the last sleeper wakes, leaves or is held | | all goes, its lifetime from now | the same |
 | a client's frame waits | goes in its turn | the same | waits for the window's end, a poll's answer too, and bars nobody |
 | the station's frame waits | goes in its turn | the same | goes; in best effort where no frame of the group lies |
@@ -328,11 +322,11 @@ installs its key.
   in the window yet, which nobody has heard the end of.
 - **Its packet number is drawn as it goes**, with More Data (`TxPort::rewrite`). So nothing goes
   under the last number drawn again, which Message 3 tells a client that joins
-  (`LinkedGroup::last_number`), and a frame that lies here then is above it.
+  (`ClientReading::group`), and a frame that lies here then is above it.
 - **Its frame ahead is not given up** for another's data. A group that has no buffer at all, or
   whose key left, does not keep the clients back in its window: their frames may have every buffer. One that is
   being written does: the network has the flight of the frame before it to answer.
-- **A beacon says what the group's place is** (`LinkedGroup::traffic`): nothing, frames that
+- **A beacon says what the group's place is**: nothing, frames that
   wait, or an open window, which the bit of the beacons behind the DTIM one stands for.
 
 **An access point forwards no EAPOL.** What a client is sent of EAPOL is the
@@ -751,7 +745,7 @@ from then on it has one end, which brings the ticket back.
 | Lane | Its tickets | Commands |
 |---|---|---|
 | the BSS's | one of its start, one of its stop, one of its protection, and `GIVEN_FRAMES` of frames | `Start` sets the receive rule, links the group and installs its key; `Protection` gives the protection that the members ask for; `Frame` sends a frame to a client or to an address without one, a beacon among them; `Stop` lets the frames given before go, by their time at the latest, and leaves the interface empty |
-| the clients' | one a client | `Link`, held; `Release`; `Unlink`, whose end is told once no key is left |
+| the clients' | one a client | `Link`, held; `Release`; `Unlink`, whose end is told once no key is left; `Reads`, which ends in the same pass with when the client was last heard and the last packet number of the group's key |
 | the questions' | one a client | an SA Query Request, whose end is what the Request came to |
 
 - **A frame has a place, and not its client**: the controller has as many tickets of frames as blocks,
@@ -760,10 +754,15 @@ from then on it has one end, which brings the ticket back.
 - **The question waits in its client's place** (`Kept::query`) as a reply of a receive agreement does:
   a client that sleeps hears of it by the TIM, and a poll or its waking brings it. It has a ticket of
   its own, so that the client's link may end, or a farewell go, while it waits.
+- **A role has its own number of lines** for its controller's frames (`Commanding::Given`): a station's
+  one, an access point's `GIVEN_FRAMES`.
 - **A farewell of two frames** rests the link's data from the first on (`Then::Farewell`,
   `Then::Unlink`).
 - **The group's frames go behind the beacon that announced them** by the engine itself, once the
-  beacon went (`Then::Group`).
+  beacon went, before any frame of a client.
+- **The engine writes a beacon's TIM** as it lays the beacon (`FrameClass::Beacon`, `BeaconTim`), for
+  it alone knows who sleeps and for whom a frame waits. A frame that has no place for one does not go
+  (`Unsent::NoBeacon`).
 - The stop's end is told behind every end of the three lanes. No other order holds between two lanes.
 
 **A frame waits behind its own peer's of its own TID alone.** So:
@@ -791,7 +790,7 @@ is another cause, as there: it is read when a frame is published, so not while
 its client's data waits.
 
 What the client sees of it is less data than it was told of, or none. Whether
-data waits for a client (`LinkedPeer::buffered`, for the TIM) is read from the
+data waits for a client (for the TIM) is read from the
 lists, the buffers being written and the network's bits at each asking and kept nowhere, so its bit goes out with
 its last frame; a client that still found the bit set and polls gets what is
 left.

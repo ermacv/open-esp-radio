@@ -14,15 +14,15 @@ use super::station::StationLane;
 use super::{
     Agreements, AgreementsRoom, BackoffSource, BufferedTraffic, Carriage, Carrying, DataEvent,
     DataPlane, Duration, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace,
-    Hold, Instant, InterfacePolicy, InterfaceRights, InterfaceRole, Kept, KeyIs, KeyWritten,
+    Hold, Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard,
     LinkProtection, NotLaid, NotRenumbered, OwnTurn, Peer, PlanRates, Query, QueueId,
     RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage, Sleep,
     Starting, Told, VifRole, WmmUserPriority, here, more_than, withdraw_queue,
 };
 use crate::names::{self, Member, PeerOf, QueueOf, Whose};
 use crate::own::{
-    self, Came, Fate, GIVEN_FRAMES, Going, Lane, Line, Lying, Manner, Names, Owed, OwnEnded, OwnId,
-    OwnKind, PeerAt,
+    self, Came, Commanding, Fate, GIVEN_FRAMES, GivenLines, Going, Lane, Line, Lying, Manner,
+    Names, Owed, OwnEnded, OwnId, OwnKind, PeerAt,
 };
 use crate::plane::{
     Form, Given, IntakeRefusal, Linked, Order, PeerLink, PlaneRoom, Publishing, transmissions,
@@ -58,7 +58,7 @@ pub struct Part<
     'r,
     'id,
     P: ReceivePort<'id>,
-    I: InterfaceRole,
+    I: Commanding,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -91,7 +91,7 @@ pub struct Part<
     /// The frame that it wrote itself.
     pub(super) written: Line,
     /// The frames that its controller gave it.
-    pub(super) given: [Line; GIVEN_FRAMES],
+    pub(super) given: I::Given,
     /// The agreement that its controller asked a peer for.
     pub(super) asked: Asked<PeerOf<I, COUNT>>,
     /// What its controller has it tell its first peer, a station's one, of its sleep.
@@ -103,7 +103,7 @@ pub struct PartRoom<
     'r,
     'id,
     P: ReceivePort<'id>,
-    I: InterfaceRole,
+    I: Commanding,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -121,7 +121,7 @@ impl<
     'r,
     'id,
     P: ReceivePort<'id>,
-    I: InterfaceRole,
+    I: Commanding,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -174,7 +174,7 @@ impl<
     'r,
     'id: 'r,
     P: ReceivePort<'id>,
-    I: InterfaceRole,
+    I: Commanding,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -226,7 +226,7 @@ impl<
                 served: PeerOf::of_index(Index::residue(0)),
                 names: Names::NONE,
                 written: Line::EMPTY,
-                given: [Line::EMPTY; GIVEN_FRAMES],
+                given: I::Given::EMPTY,
                 asked: Asked::Nothing,
                 says: Says::Nothing,
             },
@@ -239,7 +239,11 @@ impl<
         std::format!(
             "{} {:?} {:?} {:?}|{:?} {:?}|{}",
             self.written.key(),
-            self.given.each_ref().map(Line::key),
+            self.given
+                .lines()
+                .iter()
+                .map(Line::key)
+                .collect::<std::vec::Vec<_>>(),
             self.asked,
             self.says,
             self.keys
@@ -1566,7 +1570,7 @@ impl<
     'r,
     'id: 'r,
     P: ReceivePort<'id>,
-    I: InterfaceRole,
+    I: Commanding,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1826,7 +1830,7 @@ impl<
     'r,
     'id: 'r,
     P: ReceivePort<'id>,
-    I: InterfaceRole,
+    I: Commanding,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1903,7 +1907,7 @@ impl<
             Says::Yet(_, SaysHow { until, .. }) => Some(until),
             Says::Nothing | Says::Written | Says::Ended(_) => None,
         };
-        let given = self.given.iter().filter_map(Line::until);
+        let given = self.given.lines().iter().filter_map(Line::until);
         let queries = PeerOf::every().filter_map(|peer| match self.query(peer) {
             Query::Waits(_, SaysHow { until, .. }) => Some(until),
             Query::Nothing | Query::Written(..) | Query::Ended(_) => None,
@@ -1937,6 +1941,24 @@ impl<
         self.plane
             .linked(peer)
             .map_or(Sleep::Awake, |linked| linked.kept.sleep)
+    }
+
+    /// Whether the data of `peer`, a client, goes, and it sleeps: what waits for it is told in the
+    /// TIM.
+    pub(super) fn sleeps(&self, peer: PeerOf<I, COUNT>) -> bool {
+        let goes = |kept: &Kept| kept.carriage == Carriage::Carrying && kept.sleep != Sleep::Awake;
+        self.plane
+            .linked(peer)
+            .is_some_and(|linked| goes(&linked.kept))
+    }
+
+    /// When `peer`, a client, was last heard, while it is linked.
+    pub(super) fn last_heard(&self, peer: PeerOf<I, COUNT>) -> Option<LastHeard> {
+        let kept = &self.plane.linked(peer)?.kept;
+        Some(LastHeard {
+            frame: kept.heard,
+            verified: kept.verified,
+        })
     }
 
     /// Whether a client whose data goes sleeps.
@@ -1999,21 +2021,6 @@ impl<
             manner,
             ..holds
         })
-    }
-
-    /// `peer` polled at `now`: one MSDU is owed, when it sleeps, its link carries and no other
-    /// is on its way.
-    pub(super) fn polled(&mut self, peer: PeerOf<I, COUNT>, now: Instant) {
-        if let Some(linked) = self.plane.linked_mut(peer)
-            && linked.kept.carriage == Carriage::Carrying
-            && let Sleep::Asleep {
-                poll: poll @ Retrieval::Nothing,
-                ..
-            } = &mut linked.kept.sleep
-        {
-            *poll = Retrieval::Owed;
-            linked.goes_from(now);
-        }
     }
 
     /// Since when `peer`'s data waits.
@@ -2115,7 +2122,7 @@ impl<
     /// A chain of `category`'s data went.
     fn data_went(&mut self, category: WmmAccessCategory) {
         self.written.passed(category);
-        for given in &mut self.given {
+        for given in self.given.lines_mut() {
             given.passed(category);
         }
     }
@@ -2310,12 +2317,12 @@ impl<
 
     /// The interface's lines.
     fn lines(&self) -> impl Iterator<Item = &Line> + Clone {
-        core::iter::once(&self.written).chain(&self.given)
+        core::iter::once(&self.written).chain(self.given.lines())
     }
 
     /// The controller's frame that `id` names, while it lies in the port.
     fn given(&self, id: OwnId) -> Option<&Lying> {
-        self.given.iter().find_map(|line| line.of(id))
+        self.given.lines().iter().find_map(|line| line.of(id))
     }
 
     /// Look at the lines: a frame that is over, that is needed no more or whose link ended or
@@ -2332,7 +2339,7 @@ impl<
         self.written.look(now, |_| stands);
         let plane = &self.plane;
         let holds = |link| link == LinkSerial::BEFORE_ANY || plane.of_serial(link).is_some();
-        for given in &mut self.given {
+        for given in self.given.lines_mut() {
             given.look(now, holds);
             self.written.gives_way(given);
         }
@@ -2348,7 +2355,7 @@ impl<
             }
         }
         // Behind another of the controller's.
-        for given in &mut self.given {
+        for given in self.given.lines_mut() {
             given.given_up();
         }
         self.ends_behind(port);
@@ -2382,8 +2389,8 @@ impl<
     ) where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
-        for at in Index::<GIVEN_FRAMES>::every() {
-            let Some((peer, tid)) = at.entry(&self.given).over_behind() else {
+        for at in Index::<GIVEN_FRAMES>::every().take(I::Given::COUNT) {
+            let Some((peer, tid)) = self.given.at(at).over_behind() else {
                 continue;
             };
             let queue = Self::peer_at(peer).queue(tid);
@@ -2394,7 +2401,7 @@ impl<
                 self.plane.gave_up(queue, record.sequence);
                 self.own_came(own::left(&record));
             } else {
-                at.slot(&mut self.given).rest();
+                self.given.at_mut(at).rest();
             }
         }
     }
@@ -2403,7 +2410,7 @@ impl<
     pub(super) fn own_withdrawn(&mut self) {
         for category in WmmAccessCategory::ALL {
             self.written.withdrawn(Lane::Own(category));
-            for given in &mut self.given {
+            for given in self.given.lines_mut() {
                 given.withdrawn(Lane::Own(category));
             }
         }
@@ -2412,7 +2419,7 @@ impl<
 
     /// What waited behind the data of `queue` was withdrawn.
     pub(super) fn withdrawn(&mut self, queue: QueueOf<I, COUNT>) {
-        for given in &mut self.given {
+        for given in self.given.lines_mut() {
             given.withdrawn(Lane::Tid(Self::place_of(queue.peer()), queue.tid()));
         }
     }
@@ -2431,7 +2438,7 @@ impl<
     pub(super) fn rest_lines(&mut self) {
         self.written.rest();
         self.wrote();
-        for given in &mut self.given {
+        for given in self.given.lines_mut() {
             given.rest();
         }
         if let Asked::Rests(..) = self.asked {
@@ -2454,7 +2461,7 @@ impl<
     /// peer is being written.
     fn gives<const PEERS: usize>(&self) -> QueueSet<PEERS> {
         let mut gives = QueueSet::EMPTY;
-        for lane in self.given.iter().filter_map(Line::waits) {
+        for lane in self.given.lines().iter().filter_map(Line::waits) {
             if let Lane::Tid(peer, tid) = lane {
                 let peer = Self::peer_at(peer);
                 if peer.index().entry(&self.keys).is() != KeyIs::Writing {
@@ -2474,6 +2481,7 @@ impl<
         let lane = Lane::Tid(Self::place_of(queue.peer()), queue.tid());
         let lying = self
             .given
+            .lines()
             .iter()
             .filter_map(Line::lies)
             .filter(|lying| lying.lane == lane)
@@ -2486,7 +2494,11 @@ impl<
 
     /// The blocks that the port owes the controller: one for each frame that ended.
     fn owed_blocks(&self) -> usize {
-        let ended = self.given.iter().filter(|line| line.ended().is_some());
+        let ended = self
+            .given
+            .lines()
+            .iter()
+            .filter(|line| line.ended().is_some());
         ended.count()
     }
 
@@ -2578,8 +2590,10 @@ impl<
             let lying = line.lies()?;
             Going::new(port, lying.id, lying.manner)
         };
-        let [first, second, third, fourth] = self.given.each_ref().map(going);
-        let going = [going(&self.written), first, second, third, fourth];
+        let going: [_; 1 + GIVEN_FRAMES] = {
+            let mut lines = self.lines();
+            core::array::from_fn(|_| lines.next().and_then(going))
+        };
         let came = self
             .plane
             .attempt_own(port, gate, category, (&going, installed), starting);
@@ -2630,7 +2644,7 @@ impl<
             linked.answers();
         }
         // A name is of one line: the others do not know it.
-        for given in &mut self.given {
+        for given in self.given.lines_mut() {
             given.came(came);
         }
         self.written.came(came);

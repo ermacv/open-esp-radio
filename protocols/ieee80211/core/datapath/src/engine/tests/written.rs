@@ -185,11 +185,8 @@ fn what_is_owed_to_a_sleeper_waits_for_its_waking() {
 }
 
 /// What `client`'s beacon says of it.
-fn waits<'id>(engine: &mut Two<'_, 'id>, around: &Beside<'id>, client: u8) -> BufferedTraffic {
-    match ap_flowing(&mut *engine).client(Client::new(client).unwrap()) {
-        PeerPlace::Linked(linked) => linked.buffered(&around.port),
-        PeerPlace::Free(_) => panic!("the client is linked"),
-    }
+fn waits<'id>(engine: &Two<'_, 'id>, around: &Beside<'id>, client: u8) -> BufferedTraffic {
+    engine.buffered(&around.port, Peer::new(client).unwrap())
 }
 
 /// A client that sleeps and lives on its polls is told by its beacon that a reply waits, and a poll

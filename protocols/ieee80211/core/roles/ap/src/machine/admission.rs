@@ -17,7 +17,7 @@ use oer_protocols_ieee80211_wire::eapol::Nonce;
 use oer_protocols_ieee80211_wire::security::SaePwe;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
-use crate::client::{Air, Authenticated, Client, Place, Proof, Start};
+use crate::client::{Authenticated, Client, Place, Proof, Ready, Start};
 use crate::profile::ApClientLimit;
 use crate::security_policy::{NotOffered, admit_open, admit_psk, admit_sae};
 
@@ -33,7 +33,7 @@ pub(super) enum Admission<'m, const EXCHANGES: usize> {
 }
 
 /// The place a client takes that authenticates with `proof`: a vacant one
-/// within the network's limit, else that of the oldest client which only
+/// within the network's limit, of which nothing is on its way as `ready` says, else that of the oldest client which only
 /// authenticated, which gives way.
 ///
 /// DEPARTURE: a client that authenticated and did not associate gives its
@@ -50,12 +50,13 @@ pub(super) fn place_for_newcomer<const CLIENTS: usize>(
     places: &[Place; CLIENTS],
     limit: ApClientLimit<CLIENTS>,
     proof: Proof,
+    ready: impl Fn(Index<CLIENTS>) -> Ready,
 ) -> Option<Index<CLIENTS>> {
     let taken = places
         .iter()
         .filter(|place| !matches!(place.client, Client::Free))
         .count();
-    let vacant = Index::<CLIENTS>::every().find(|place| place.entry(places).vacant());
+    let vacant = Index::<CLIENTS>::every().find(|place| place.entry(places).vacant(ready(*place)));
     if taken < limit.get() && vacant.is_some() {
         return vacant;
     }
@@ -63,8 +64,9 @@ pub(super) fn place_for_newcomer<const CLIENTS: usize>(
         .filter_map(|index| match index.entry(places) {
             Place {
                 client: Client::Authenticated(client),
-                air: Air::Quiet,
-            } if client.proof <= proof => Some(((client.proof, client.until), index)),
+            } if client.proof <= proof && ready(index).rests() => {
+                Some(((client.proof, client.until), index))
+            }
             _ => None,
         })
         .min_by_key(|(order, _)| *order)

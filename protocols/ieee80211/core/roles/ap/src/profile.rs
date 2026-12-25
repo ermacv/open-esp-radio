@@ -97,6 +97,9 @@ pub enum ApProfileError {
     Serving,
     /// The access point's advertisement cannot be sent on the channel.
     Channel(ApChannelError),
+    /// The access point advertises no basic rate that the channel's band has: it has none for its
+    /// own frames.
+    NoBasicRate,
 }
 
 #[cfg(test)]

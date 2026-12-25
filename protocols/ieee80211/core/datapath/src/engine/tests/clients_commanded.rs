@@ -2,20 +2,31 @@
 //! frames of several clients beside each other, and the question that waits for a client that
 //! sleeps.
 
-use super::sleep::{Beside, Two, says};
+use super::sleep::{Beside, Two, polls, says};
 use super::*;
 use crate::plane::PeerLink;
 use core::num::NonZeroU8;
+use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPointReceive, ManagementTxPlan, ReceiveRule as Receives, SupportedFilter,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
-use oer_protocols_ieee80211_wire::beacon::GroupTraffic;
+use oer_protocols_ieee80211_wire::ap::profile::{
+    Advertisement, ApChannel, LegacyRates, WmmParameters,
+};
+use oer_protocols_ieee80211_wire::beacon::{AP_BEACON_CAPACITY, ApBss, DtimPeriod, GroupTraffic};
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
+use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
+use oer_protocols_ieee80211_wire::extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
+use oer_protocols_ieee80211_wire::ht::{HtCapabilityInfo, HtLocalCapabilities};
+use oer_protocols_ieee80211_wire::management::CapabilityInformation;
 use oer_protocols_ieee80211_wire::management_protection::{SaQuery, SaQueryTransaction};
-use oer_protocols_ieee80211_wire::security::Spp;
+use oer_protocols_ieee80211_wire::protection::ApBssProtection;
+use oer_protocols_ieee80211_wire::security::{BssSecurityElements, Spp};
+use oer_protocols_ieee80211_wire::ssid::Ssid;
+use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits, TsfInstant};
 use std::vec;
 
 const VOICE: WmmAccessCategory = WmmAccessCategory::Voice;
@@ -39,6 +50,7 @@ enum End {
     Linked(u8, Done),
     Released(u8, Done),
     Unlinked(u8),
+    Reads(u8, Option<ClientReading>),
     Asked(u8, FrameEnd),
 }
 
@@ -68,7 +80,7 @@ pub(super) fn order(class: FrameClass, sealed: FrameProtection) -> FrameOrder {
 /// The frame of `order` with nothing behind its headers but the octet `tag`, thrice.
 pub(super) fn frame(around: &mut Beside<'_>, order: FrameOrder, tag: u8) -> GivenFrame<ModelBlock> {
     let control = match order.class {
-        FrameClass::Beacon => 0x80,
+        FrameClass::Beacon(_) => 0x80,
         FrameClass::Eapol(..) => 0x08,
         FrameClass::Probe | FrameClass::Management => 0xc0,
     };
@@ -151,6 +163,7 @@ fn ends<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) -> Vec<End> {
             ClientEndWord::Linked(done, _) => End::Linked(client, done),
             ClientEndWord::Released(done) => End::Released(client, done),
             ClientEndWord::Unlinked => End::Unlinked(client),
+            ClientEndWord::Reads(reads) => End::Reads(client, reads),
         });
     }
     while let Some(QueryEnd { client, end, .. }) = engine.query_ended() {
@@ -360,20 +373,8 @@ fn each_frame_ends_by_itself_whatever_lies_before_it() {
 }
 
 /// Whether the beacon says that something waits for client A.
-fn waits<'id>(engine: &mut Two<'_, 'id>, around: &Beside<'id>) -> bool {
-    let mut data = ap_flowing(engine);
-    let PeerPlace::Linked(linked) = data.client(A) else {
-        panic!("the client is linked");
-    };
-    linked.buffered(&around.port) == BufferedTraffic::Buffered
-}
-
-fn polls<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
-    let mut data = ap_flowing(engine);
-    let PeerPlace::Linked(mut linked) = data.client(A) else {
-        panic!("the client is linked");
-    };
-    let _ = linked.polled(&mut around.turn());
+fn waits<'id>(engine: &Two<'_, 'id>, around: &Beside<'id>) -> bool {
+    engine.buffered(&around.port, A.peer()) == BufferedTraffic::Buffered
 }
 
 /// The question to a client that sleeps waits in its place: the beacon says so, a poll brings it
@@ -438,6 +439,73 @@ fn a_question_ends_by_its_time_and_with_its_link() {
     });
 }
 
+/// The advertisement of the beacons.
+const ADVERTISEMENT: Advertisement = {
+    let access = WmmAcParameters {
+        admission_control_mandatory: false,
+        aifsn: U8::constant::<3>(),
+        ecw_min: U8::constant::<4>(),
+        ecw_max: U8::constant::<10>(),
+        txop_limit: TxopLimit::new(0),
+    };
+    let Some(wmm) = WmmParameters::new(4, Uapsd::NotSupported, [access; 4]) else {
+        panic!("the parameters fit their fields");
+    };
+    let ht = HtLocalCapabilities::new(HtCapabilityInfo::from_bytes([0x0c, 0x10]), 3, 0xff, 1);
+    let rates = LegacyRates::new(
+        [0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60],
+        [0x6c, 0x12, 0x24, 0x48],
+    );
+    let said = CapabilityInformation::from_bytes([0x21, 0x04]);
+    match Advertisement::new(rates, ht, wmm, said) {
+        Some(advertisement) => advertisement,
+        None => panic!("privacy is not the hardware's"),
+    }
+};
+
+/// The beacon of a period of `period` beacons, the next of which is `behind` a DTIM one.
+fn beacon(around: &mut Beside<'_>, period: u8, behind: u64) -> GivenFrame<ModelBlock> {
+    let channel = Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap();
+    let interval = BeaconInterval::new(TimeUnits::new(100)).unwrap();
+    let bss = ApBss {
+        advertisement: &ADVERTISEMENT,
+        access_point: Eui48::new(ACCESS_POINT_ADDRESS),
+        ssid: &Ssid::new(b"ap").unwrap(),
+        channel: ApChannel::new(channel, &ADVERTISEMENT).unwrap(),
+        interval,
+        security: BssSecurityElements::OPEN,
+        protection: ApBssProtection::default(),
+        switch: None,
+    };
+    let period = DtimPeriod::new(period).unwrap();
+    let tsf = TsfInstant::from_micros(behind * 102_400);
+    let mut written = [0; AP_BEACON_CAPACITY];
+    let tim = bss.tim(period, period.count_at(interval, tsf));
+    let length = bss.write_beacon(&mut written);
+    let block = around.port.lend_block().expect("a block is free");
+    let encoded = GivenFrame::encode(block, order(FrameClass::Beacon(tim), OPEN), |octets| {
+        let place = octets.get_mut(..length.get())?;
+        place.copy_from_slice(length.prefix(&written));
+        Some(place)
+    });
+    let Ok(frame) = encoded else {
+        panic!("the frame fits its block");
+    };
+    frame
+}
+
+/// The body of the TIM of the beacon that went first.
+fn tim(around: &Beside<'_>) -> Vec<u8> {
+    let mut rest = &around.port.published()[0].frames[0][36..];
+    loop {
+        let (element, after) = rest.split_at(2 + usize::from(rest[1]));
+        if element[0] == 5 {
+            return element[2..].to_vec();
+        }
+        rest = after;
+    }
+}
+
 /// The group's frames go behind the beacon that announced them, once it went and by itself; behind
 /// one that did not go they wait.
 #[test]
@@ -448,13 +516,12 @@ fn the_groups_frames_go_behind_their_beacon() {
             let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
             super::group::offer(engine, &mut around, (super::group::ALL, UP0), 1..2);
             assert!(around.port.published().is_empty(), "A sleeps");
-            let mut order = order(FrameClass::Beacon, OPEN);
+            let mut beacon = beacon(&mut around, 1, 0);
             if !went {
-                order.until = Instant::from_micros(500);
+                beacon.order.until = Instant::from_micros(500);
                 let mut data = ap_flowing(&mut *engine);
                 let _ = close_gate!(data, around);
             }
-            let beacon = frame(&mut around, order, 0).then(Then::Group);
             give(engine, &mut around, (0, FrameTo::Nobodys), beacon);
             around.micros = 600;
             let _ = engine.due(&mut around.turn());
@@ -464,16 +531,84 @@ fn the_groups_frames_go_behind_their_beacon() {
                 false => FrameEnd::NotSent(Unsent::Over),
             };
             assert_eq!(ends(engine, &mut around), [End::Frame(0, end)]);
-            let traffic = super::group::group!(engine, Linked, |group| group.traffic(&around.port));
             let going = if went {
                 GroupTraffic::Going
             } else {
                 GroupTraffic::Waits
             };
-            assert_eq!(traffic, going);
+            assert_eq!(super::group::traffic(engine, &around), going);
             assert_eq!(around.port.published().len(), if went { 2 } else { 0 });
         });
     }
+}
+
+/// A beacon says for whom frames wait as it is laid: for each client that sleeps, not for one that
+/// listens, and for the group in a DTIM beacon alone, behind which alone the group's go.
+#[test]
+fn a_beacon_says_for_whom_frames_wait() {
+    // The DTIM Count and Period, the group's bit, and the map: B's identifier is two.
+    for (behind, count, says_group, map, behind_it) in [(1, 0, 1, 0b100, 1), (0, 1, 0, 0b100, 0)] {
+        on_clients(|engine, mut around| {
+            super::group::link(engine, &mut around, LinkProtection::Open);
+            let _ = says(engine, &mut around, CLIENT_B, StaPowerManagement::PowerSave);
+            super::group::offer(engine, &mut around, (super::group::ALL, UP0), 1..2);
+            super::group::offer(engine, &mut around, (CLIENT_B, UP0), 2..3);
+            assert!(around.port.published().is_empty(), "B sleeps");
+            let beacon = beacon(&mut around, 2, behind);
+            give(engine, &mut around, (0, FrameTo::Nobodys), beacon);
+            answers(engine, &mut around, Air::Ack);
+            assert_eq!(
+                ends(engine, &mut around),
+                [End::Frame(0, FrameEnd::Delivered)]
+            );
+            assert_eq!(tim(&around), [count, 2, says_group, map]);
+            assert_eq!(around.port.published().len(), 1 + behind_it);
+        });
+    }
+}
+
+/// A frame that says it is a beacon and has no place for its TIM does not go, and its block is
+/// back.
+#[test]
+fn a_beacon_without_a_place_for_its_tim_does_not_go() {
+    on_clients(|engine, mut around| {
+        let FrameClass::Beacon(tim) = beacon(&mut around, 1, 0).order.class else {
+            panic!("it is a beacon");
+        };
+        let short = frame(&mut around, order(FrameClass::Beacon(tim), OPEN), 7);
+        give(engine, &mut around, (0, FrameTo::Nobodys), short);
+        let none = FrameEnd::NotSent(Unsent::NoBeacon);
+        assert_eq!(ends(engine, &mut around), [End::Frame(0, none)]);
+        assert!(around.port.published().is_empty());
+    });
+}
+
+/// What a controller reads of a client is the engine's as it takes the command: when the client was
+/// heard, and the number that the group's last frame drew. Of nobody it reads nothing.
+#[test]
+fn a_client_is_read_with_the_groups_number() {
+    on_clients(|engine, mut around| {
+        super::group::link(engine, &mut around, LinkProtection::Ccmp);
+        super::group::install(engine, &mut around, 1);
+        around.micros = 700;
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
+        let said = Instant::from_micros(around.micros);
+        super::group::offer(engine, &mut around, (super::group::ALL, UP0), 1..3);
+        tell(engine, &mut around, A, ClientWord::Reads);
+        let [End::Reads(0, Some(reads))] = ends(engine, &mut around)[..] else {
+            panic!("A is linked");
+        };
+        assert_eq!(reads.heard.frame, said);
+        assert_eq!(
+            reads.group.value(),
+            1,
+            "the second draws its own as it goes"
+        );
+        tell(engine, &mut around, A, ClientWord::Unlink);
+        assert_eq!(ends(engine, &mut around), [End::Unlinked(0)]);
+        tell(engine, &mut around, A, ClientWord::Reads);
+        assert_eq!(ends(engine, &mut around), [End::Reads(0, None)]);
+    });
 }
 
 /// Commands to an interface whose data does not flow end at once and change nothing.
