@@ -16,9 +16,13 @@ use oer_portable_records_diagnostics::{Name, name};
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduCapabilities, AmpduLengthTable, Band, ChainLength, FormatWidths, Ieee80211Capabilities,
-    LongestAmpdu, LowerMacCapabilities, MpduOctets, PhyFormat, RateSupport, ReceiveRule, Support,
-    Width,
+    LongestAmpdu, LowerMacCapabilities, MpduOctets, PhyFormat, RateSupport, ReceiveFilter,
+    ReceiveRule, Support, Width,
 };
+#[cfg(any(feature = "access-point", feature = "both"))]
+use oer_protocols_ieee80211_core_datapath::engine::{BssFacts, EmptyBssRoom};
+#[cfg(not(feature = "access-point"))]
+use oer_protocols_ieee80211_core_datapath::engine::{EmptyGroupRoom, GroupWord};
 use oer_protocols_ieee80211_core_datapath::{
     engine::{EmptyKeyRoom, Frame, NewKey, RoomOf},
     queues::TxList,
@@ -120,6 +124,10 @@ impl PortTypes for Types {
     type Power = MacPowerInterruptRegisters;
 }
 
+/// What an access point asks to receive: its BSS and the Probe Requests that it answers.
+pub(crate) const ACCESS_POINT_RECEIVES: ReceiveFilter =
+    ReceiveRule::BSS_MEMBER.union(ReceiveRule::ProbeRequests.set());
+
 /// What the probe's rates and rules are checked against: singles at non-HT rates.
 pub(crate) struct Caps;
 impl Ieee80211Capabilities for Caps {
@@ -148,7 +156,9 @@ impl Ieee80211Capabilities for Caps {
         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
         individual_no_ack: PhyFormat::NonHt.set(),
         station_receive_filters: ReceiveRule::BSS_MEMBER,
-        access_point_receive_filters: ReceiveRule::BSS_MEMBER,
+        // The MAC's policy of an access point compares the BSSID of no Probe Request that it
+        // hears to be asked of everybody; the port narrows to the rules.
+        access_point_receive_filters: ACCESS_POINT_RECEIVES,
         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
         rx_block_ack_max_window: Some(
             oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
@@ -193,8 +203,26 @@ type OfRx = Next<OfKey>;
 type OfRxTable = Next<OfRx>;
 type OfTx = Next<OfRxTable>;
 type OfKey = Next<OfGround>;
+type OfBss = Next<OfTx>;
+#[cfg(not(feature = "access-point"))]
+type OfGroupKey = Next<OfBss>;
 /// The place in which a pairwise key crosses to the engine.
 static KEY: Place<OfKey, MaybeUninit<NewKey>> = Place::new(MaybeUninit::uninit());
+
+/// The place in which the access point's BSS crosses to the engine.
+#[cfg(any(feature = "access-point", feature = "both"))]
+static BSS: Place<OfBss, MaybeUninit<BssFacts<Caps>>> = Place::new(MaybeUninit::uninit());
+/// The place in which the station's group key does.
+#[cfg(not(feature = "access-point"))]
+static GROUP_KEY: Place<OfGroupKey, MaybeUninit<GroupWord>> = Place::new(MaybeUninit::uninit());
+
+/// The places in which a controller's words cross, beside the pairwise key's.
+pub(crate) struct Words {
+    #[cfg(any(feature = "access-point", feature = "both"))]
+    pub(crate) bss: EmptyBssRoom<Caps>,
+    #[cfg(not(feature = "access-point"))]
+    pub(crate) group: EmptyGroupRoom,
+}
 
 /// What a run takes and its halt gives back, in its place until the run takes it.
 pub(crate) struct Rest {
@@ -216,6 +244,7 @@ pub(crate) struct Memory {
     pub(crate) powers: &'static mut MaybeUninit<TxPowerTable>,
     pub(crate) ground: &'static mut Ground<ENGINE_OCTETS>,
     pub(crate) key: EmptyKeyRoom,
+    pub(crate) words: Words,
 }
 
 impl Memory {
@@ -242,7 +271,15 @@ impl Memory {
         let (key, rights) = rights.next();
         let (rx_buffers, rights) = rights.next();
         let (rx_table, rights) = rights.next();
-        let (tx, _left) = rights.next();
+        let (tx, rights) = rights.next();
+        let (_bss, rights) = rights.next();
+        let (_group, _left) = rights.next();
+        let words = Words {
+            #[cfg(any(feature = "access-point", feature = "both"))]
+            bss: BSS.take(_bss),
+            #[cfg(not(feature = "access-point"))]
+            group: GROUP_KEY.take(_group),
+        };
         let (arena, mut fresh) = Arena::<PortRx, RX_BYTES>::claim(rx_buffers);
         let handles = first_of(&mut fresh).ok_or(name!("rx-ring"; 32))?;
         for spare in fresh {
@@ -294,6 +331,7 @@ impl Memory {
             powers: POWERS.take(powers),
             ground: GROUND.take(ground),
             key: KEY.take(key),
+            words,
         })
     }
 }

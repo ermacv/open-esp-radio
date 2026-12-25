@@ -5,8 +5,8 @@
 use core::{future::poll_fn, mem::MaybeUninit, pin::pin, task::Poll};
 
 use oer_hil_services_wifi_port::{
-    self as service, BroughtUp, Command, Join, Joined, Leave, Left, Received, Refusal, Renew,
-    Renewed, Sent, Settled, Stopped, Taken,
+    self as service, BroughtUp, BssStarted, Command, GroupHeard, GroupSent, Join, Joined, Leave,
+    Left, Probed, Received, Refusal, Renew, Renewed, Sent, Settled, Stopped, Taken,
 };
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_memory_placement::{Ground, Occupied};
@@ -16,7 +16,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::TxPort as _;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Install, PhyRate, PortPools, PortRates as _, StopFrom, Stopped as RadioStopped, TransmitGate,
 };
-use oer_protocols_ieee80211_core_datapath::engine::{EmptyKeyRoom, Rest as Owed, RxRefusals};
+use oer_protocols_ieee80211_core_datapath::engine::{
+    EmptyKeyRoom, FrameEnd, Rest as Owed, RxRefusals,
+};
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_runtime::data::{self, Came};
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
@@ -42,6 +44,7 @@ use crate::ends::{Ends, PRIORITY};
 use crate::image::{Answer, RadioNotify, ends};
 use crate::memory::{
     Air, ENGINE_OCTETS, LONG_OCTETS, Memory, ProbePort, RING, RX_BYTES, Rest, RxParts, TxParts,
+    Words,
 };
 use crate::radio::{Cold, Identity, Questions, RadioTimer, TaskTimer, Work, begin};
 use crate::role::{self, Engine, Layout, On};
@@ -77,6 +80,7 @@ pub(crate) async fn serve<'id>(
         powers,
         ground,
         key,
+        words,
     } = memory;
     let mut installation = MaybeUninit::uninit();
     let installation = TxInstallation::claim(&mut installation, room, |room| {
@@ -98,6 +102,7 @@ pub(crate) async fn serve<'id>(
             powers,
             ground,
             key,
+            words,
         },
         waits
     ))
@@ -110,6 +115,7 @@ struct Start {
     powers: &'static mut MaybeUninit<TxPowerTable>,
     ground: &'static mut Ground<ENGINE_OCTETS>,
     key: EmptyKeyRoom,
+    words: Words,
 }
 
 /// The port in its place over both `sides`, and the engine in its room.
@@ -133,6 +139,7 @@ async fn over<'id>(
         powers,
         ground,
         key: key_room,
+        words,
     } = start;
     let mut port = MaybeUninit::uninit();
     let mut port = ProbePort::build(
@@ -146,7 +153,7 @@ async fn over<'id>(
     pin!(engine_over(
         &mut port,
         (data, gate, stopped),
-        (ground, key_room),
+        (ground, key_room, words),
         around,
         (rest, powers),
         waits
@@ -158,7 +165,7 @@ async fn over<'id>(
 async fn engine_over<'e, 'id>(
     port: &mut ProbePort<'e, '_, 'id>,
     (data, gate, stopped): (role::Rights<'id>, TransmitGate<'id>, RadioStopped<'id>),
-    (ground, key_room): (&'static mut Ground<ENGINE_OCTETS>, EmptyKeyRoom),
+    (ground, key_room, words): (&'static mut Ground<ENGINE_OCTETS>, EmptyKeyRoom, Words),
     around: &'e mut Around,
     start: (
         Occupied<'static, Rest>,
@@ -177,7 +184,7 @@ async fn engine_over<'e, 'id>(
     let mut radio = Radio {
         port,
         engine: &mut engine,
-        ends: Ends::new(around.identity, rate, key_room),
+        ends: Ends::new(around.identity, rate, key_room, words),
         identity: around.identity,
         owed: Owed::Event,
         refusals: RxRefusals::default(),
@@ -288,6 +295,23 @@ async fn live<'r, 'e, 'id>(
                             Err(refusal) => Renewed::Refused(refusal),
                         })
                     }
+                    Command::StartBss(asked) => {
+                        Answer::BssStarted(match radio.start_bss(asked, timer.now()) {
+                            Ok(()) => BssStarted::Started,
+                            Err(refusal) => BssStarted::Refused(refusal),
+                        })
+                    }
+                    Command::HearGroup(asked) => {
+                        Answer::GroupHeard(match radio.probe(Some(asked.key), &timer).await {
+                            Ok(Some(_)) => GroupHeard::Installed,
+                            Ok(None) => GroupHeard::Hung,
+                            Err(refusal) => GroupHeard::Refused(refusal),
+                        })
+                    }
+                    Command::SendGroup(asked) => {
+                        Answer::GroupSent(radio.send_group(asked, &timer).await)
+                    }
+                    Command::Probe(asked) => Answer::Probed(radio.probes(asked, &timer).await),
                     Command::Leave(leave) => Answer::Left(radio.leave(leave, &timer).await),
                     Command::Send(asked) => Answer::Sent(radio.send(&asked, &timer).await),
                     Command::Take(_) => Answer::Taken(Taken::Taken(radio.taken())),
@@ -418,6 +442,87 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         Ok(())
     }
 
+    /// Start the access point's BSS with its group.
+    fn start_bss(&mut self, asked: service::StartBss, now: Instant) -> Result<(), Refusal> {
+        let owed = role::start_bss(self.on(now), asked.group)?;
+        self.owed = self.owed.and(owed);
+        Ok(())
+    }
+
+    /// Send one Probe Request of the station's, behind the group key `key` when there is one: what
+    /// it came to, or nothing within the bound.
+    async fn probe(
+        &mut self,
+        key: Option<service::Key>,
+        timer: &RadioTimer<'_>,
+    ) -> Result<Option<FrameEnd>, Refusal> {
+        let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
+        let own = self.identity.station;
+        let before = ends();
+        let owed = role::probe(self.on(timer.now()), own, key)?;
+        self.owed = self.owed.and(owed);
+        loop {
+            let (owed, end) = role::probed(self.on(timer.now()));
+            self.owed = self.owed.and(owed);
+            if end.is_some() {
+                self.ends.rates.apart(ends().wrapping_sub(before));
+                return Ok(end);
+            }
+            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// Send the Probe Requests of `asked`, one behind another.
+    async fn probes(&mut self, asked: service::Probe, timer: &RadioTimer<'_>) -> Probed {
+        if !(1..=service::MOST_FRAMES).contains(&asked.frames) {
+            return Probed::Refused(Refusal::Frames);
+        }
+        let mut sent = 0_u16;
+        for _ in 0..asked.frames {
+            match self.probe(None, timer).await {
+                Ok(Some(FrameEnd::Delivered)) => sent = sent.saturating_add(1),
+                Ok(Some(FrameEnd::NotAcknowledged | FrameEnd::NotSent(_))) => {}
+                Ok(None) => break,
+                Err(refusal) => return Probed::Refused(refusal),
+            }
+        }
+        Probed::Sent(sent)
+    }
+
+    /// Send the frames of `asked` to the group and wait until none is left. Nobody acknowledges
+    /// them, and the rate policy learns of none.
+    async fn send_group(&mut self, asked: service::SendGroup, timer: &RadioTimer<'_>) -> GroupSent {
+        if !(1..=service::MOST_FRAMES).contains(&asked.frames) {
+            return GroupSent::Refused(Refusal::Frames);
+        }
+        let Some(group) = self.ends.net.group() else {
+            return GroupSent::Refused(Refusal::NoGroup);
+        };
+        let Some(until) = timer.now().checked_add(BOUND) else {
+            return GroupSent::Refused(Refusal::StepFailed);
+        };
+        let before = ends();
+        self.ends.net.offer(group, asked.first, asked.frames);
+        let queue = QueueId::new(group, PRIORITY).list();
+        loop {
+            let passed = self.pass(timer, timer.wait_until(until)).await;
+            let now = self.port.queue(queue);
+            if self.ends.net.is_drained(group) && now.laid.get() == 0 && now.lent.get() == 0 {
+                let ends = ends().wrapping_sub(before);
+                self.ends.rates.apart(ends);
+                return GroupSent::Sent {
+                    ends: u16::try_from(ends).unwrap_or(u16::MAX),
+                };
+            }
+            if let Passed::Command = passed {
+                self.ends.net.withdraw();
+                return GroupSent::Hung;
+            }
+        }
+    }
+
     /// Put another key in the place of a peer's.
     fn renew(&mut self, renew: Renew, now: Instant) -> Result<(), Refusal> {
         let owed = role::renew(self.on(now), renew)?;
@@ -513,7 +618,9 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         let now = role::refusals(self.engine).unwrap_or(before);
         self.refusals = now;
         let received = core::mem::take(&mut self.ends.net.received);
+        let probe_requests = core::mem::take(&mut self.ends.told.probe_requests);
         Received {
+            probe_requests,
             earlier_key: now.earlier_key.saturating_sub(before.earlier_key),
             refused: others(&now).saturating_sub(others(&before)),
             ..received
@@ -587,6 +694,10 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::BringUp(_) => Answer::BroughtUp(BroughtUp::Refused(refusal)),
         Command::Join(_) => Answer::Joined(Joined::Refused(refusal)),
         Command::Renew(_) => Answer::Renewed(Renewed::Refused(refusal)),
+        Command::StartBss(_) => Answer::BssStarted(BssStarted::Refused(refusal)),
+        Command::HearGroup(_) => Answer::GroupHeard(GroupHeard::Refused(refusal)),
+        Command::SendGroup(_) => Answer::GroupSent(GroupSent::Refused(refusal)),
+        Command::Probe(_) => Answer::Probed(Probed::Refused(refusal)),
         Command::Leave(_) => Answer::Left(Left::Refused(refusal)),
         Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),
         Command::Take(_) => Answer::Taken(Taken::Refused(refusal)),

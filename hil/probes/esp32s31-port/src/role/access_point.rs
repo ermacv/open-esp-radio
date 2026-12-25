@@ -2,17 +2,18 @@
 
 use core::mem::MaybeUninit;
 
+use oer_hil_services_wifi_port::{Key, Refusal};
 use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{AccessPoint, InterfaceRights, TransmitGate};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    AccessPointLayout, EngineOfAccessPoint, RoomOf,
+    AccessPointLayout, EngineOfAccessPoint, FrameEnd, Rest, RoomOf,
 };
 
 use super::as_access_point::AGREEMENTS;
 pub(crate) use super::as_access_point::{
-    flows, join, numbered, opens, refusals, renew, rests, stops, unlink,
+    flows, join, numbered, opens, refusals, renew, rests, start_bss, stops, unlink,
 };
-use super::{BUDGET, CLIENTS, LENT, MSDU, RECEIVE, WINDOW, policy};
+use super::{BUDGET, CLIENTS, LENT, MSDU, On, RECEIVE, WINDOW, policy};
 use crate::memory::{BUFFERS, ProbePort, STAGING, TX_BYTES};
 use crate::radio::Identity;
 
@@ -59,4 +60,18 @@ pub(crate) fn place<'r, 'e, 'p, 'id>(
         gate,
         &mut [],
     ))
+}
+
+/// An access point asks nobody, and receives nothing of its own group.
+pub(crate) const fn probe(
+    _on: On<'_, '_, '_, '_, '_>,
+    _own: [u8; 6],
+    _key: Option<Key>,
+) -> Result<Rest, Refusal> {
+    Err(Refusal::Role)
+}
+
+/// None is under way.
+pub(crate) const fn probed(_on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
+    (Rest::Event, None)
 }

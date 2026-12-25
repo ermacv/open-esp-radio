@@ -168,6 +168,10 @@ fn radio_run<'a>(start: Given<'a, RadioStart>, _own: OwnLevel) -> RadioRun<'a> {
 pub(crate) enum Answer {
     BroughtUp(service::BroughtUp),
     Joined(service::Joined),
+    BssStarted(service::BssStarted),
+    GroupHeard(service::GroupHeard),
+    GroupSent(service::GroupSent),
+    Probed(service::Probed),
     Renewed(service::Renewed),
     Left(service::Left),
     Sent(service::Sent),
@@ -183,6 +187,10 @@ impl oer_hil_agent::serve::Answer for Answer {
         match self {
             Self::BroughtUp(answer) => frame.write(answer),
             Self::Joined(answer) => frame.write(answer),
+            Self::BssStarted(answer) => frame.write(answer),
+            Self::GroupHeard(answer) => frame.write(answer),
+            Self::GroupSent(answer) => frame.write(answer),
+            Self::Probed(answer) => frame.write(answer),
             Self::Renewed(answer) => frame.write(answer),
             Self::Left(answer) => frame.write(answer),
             Self::Sent(answer) => frame.write(answer),
