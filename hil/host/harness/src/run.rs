@@ -589,7 +589,7 @@ fn device_name<'a>(roles: &[Role], role: &'a Role) -> &'a str {
 fn print_notes(dut: &mut Dut<'_>, roles: &[Role], role: &Role, out: &mut dyn Write) {
     let notes = dut.take_notes();
     let name = device_name(roles, role);
-    for note in notes.lines {
+    for note in notes.lines.into_iter().chain(dut.shown(&notes.log)) {
         let _ = writeln!(out, "{name}: {note}");
     }
     if notes.lost > 0 {

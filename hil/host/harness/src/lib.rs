@@ -783,6 +783,7 @@ fn scenario_main(
                             dut::RECONNECT,
                         )
                         .with_images(device.images())
+                        .with_texts(device.texts())
                         .with_profile(
                             profiled
                                 .zip(code.as_ref())

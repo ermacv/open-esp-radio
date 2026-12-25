@@ -13,7 +13,8 @@ that a call reads as its request's response type. It stores nothing.
 | `Link::call`, `Link::call_told` | One request and its typed response or `Rejected`, in a slot reserved before the request leaves; `NotSent` when it did not leave the host, `Unconfirmed` without a response, `Rebooted` when a frame of another start arrives. `call_told` gives the octets of a response that borrows them |
 | `Link::hello_again` | Whether a boot is there still, and who it is |
 | `Health` | What came over the line piece by piece (frames, text, torn and corrupt pieces), boots seen, the running boot's and the last ended boots' missing and unawaited messages, lost diagnostic lines |
-| `Link::take_notes` | The device's `OER-DIAG` lines rendered as text and how many were lost; a garbled one stays visible as `OER-DIAG-ERROR` |
+| `LogReader`, `Heard` | What a program says of its log, read from its frames, and shown as text by the table of the image that spoke and by no other: without it a line is the number of its text and its values |
+| `Link::take_notes` | The device's `OER-DIAG` lines rendered as text and how many were lost; a garbled one stays visible as `OER-DIAG-ERROR`. The lines of the log beside them, as `Heard` |
 
 Every queue is bounded. Host frames wait in `OUTBOUND_CAPACITY` places and
 at most `MAX_PENDING` requests wait for responses; either limit refuses a

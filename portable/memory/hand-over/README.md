@@ -56,6 +56,12 @@ for one task that waits. `Latest` is the last value one side said, for one that 
   (`Asked::arrived`): when the deadline comes first the question is still in work, and
   what then is its program's to say.
 
+- `LossyQueue`: the queue of a sender that may not wait and has nowhere to keep a value. What
+  finds no room is lost and counted by the sender, and each value carries the count, so the
+  receiver learns how many are missing and where. The other way goes one word, what the
+  receiver wishes to be sent (`Wish`): the sender reads it before it makes a value, and nothing
+  else is ordered by it.
+
 Ends on two harts wake as ends on one do: a waker reaches its task from any hart. The
 place then lies in SRAM, since either hart may write its words at any time. What a handle in
 it names has one owner at a time, the hart that holds the handle, and lies where that owner
@@ -80,7 +86,7 @@ each have a data cache brings its own layout with that fact.
 
 The unit tests and Miri run each form in one thread. Between two, every schedule of at
 most three preemptions is run by `loom`, with each load free to answer what the orders let
-it: the ring, the ends that wait, the latch, the question and the exchange
+it: the ring, the ends that wait, the latch, the question, the lossy queue and the exchange
 (`src/model.rs`). A slot is the checker's cell there, so two accesses that nothing orders
 fail, and a wake that is lost leaves its thread asleep, which fails too. The circulation is
 not among them: its brand is a scope's, and the checker's threads outlive one.

@@ -72,6 +72,8 @@ oer_protocols_host_link_wire::messages! {
     topic Relayed = "port/relayed";
     endpoint Take = "port/take" => Taken;
     topic Taken = "port/taken";
+    endpoint AskLines = "port/lines" => LinesTaken;
+    topic LinesTaken = "port/lines-taken";
     endpoint Stop = "port/stop" => Stopped;
     topic Stopped = "port/stopped";
     endpoint AskStart = "port/start" => Started;
@@ -409,6 +411,43 @@ pub enum Relayed {
     Refused(Refusal),
 }
 
+/// Take what the lines of the log cost the radio's task, which begins anew.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskLines {}
+
+/// The cycles of some calls, each whole, with what interrupted it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Cost {
+    pub times: u32,
+    pub least: u32,
+    pub most: u32,
+    /// The sum of them.
+    pub all: u32,
+}
+
+/// What a line cost its writer, the radio's task at a pass with work, by what came of it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Lines {
+    /// One without a value, queued. It is the first of its pass, so its code is the coldest.
+    pub bare: Cost,
+    /// One with a number of 32 bits, queued.
+    pub number: Cost,
+    /// One with a word, queued.
+    pub word: Cost,
+    /// One that found no room.
+    pub lost: Cost,
+    /// One that its lane does not let through.
+    pub not_asked: Cost,
+    /// A read of the clock that each line but the last kind makes, alone.
+    pub clock: Cost,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum LinesTaken {
+    Taken(Lines),
+    Refused(Refusal),
+}
+
 /// Take the counts of what was received, which begin anew.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Take {}
@@ -600,6 +639,7 @@ oer_protocols_host_link_device::service! {
         Relay(Relay) => command relay,
         EndRelay(EndRelay) => command end_relay,
         Take(Take) => command take,
+        AskLines(AskLines) => command ask_lines,
         Stop(Stop) => command stop,
         AskStart(AskStart) => observe ask_start,
         End(End) => command end,

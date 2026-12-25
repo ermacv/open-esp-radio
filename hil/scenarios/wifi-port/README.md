@@ -13,6 +13,7 @@ frames: the host names the boards to each other. Every case boots all three afre
 | `open-behind-sealed` | an open access point and two stations with a key each: 40 sealed frames of a station, its link ended with a chain on the air, an open link of the same interface, no start between; then the same with the access point sealed and the stations open | the open board got nothing of the sealed frames though it acknowledged them, a chain was on the air at the end, and the 200 open frames each way behind it are as below |
 | `beacons` | `ap`'s BSS for 1.5 s, its stop, half a second in which RF closes, and the BSS again; `c`, of no network, hears its beacons | in either run `c` hears eight at the least, each Timestamp above the last one's, counted from that run's start |
 | `relay` | `b` and `c` send to each other through `ap`, 1 000 frames each way at once, a frame of each in 2 ms, each station under its own key; at OFDM 24 Mb/s, then at HT MCS 7 | `ap` sends each frame on out of the buffer it came in and copies none, at most a tenth finds no place to wait in; each that `ap` was acknowledged came whole, with every octet as the other station wrote it, in order, none of the station's own; the stop behind it finds every buffer home |
+| `lines` | the frames of `each-way` with the log of the radio's task off, on, and off again: at each pass with work it says a line without a value, one with a number, one with a word, and one that its lane does not let through | the frames are as below each time; no line is said while the lane is off, and each kind while it is on |
 | `ends-under-a-stream` | `ap` ends while both stations send to it, its radio running: three restarts, then three illegal instructions, each behind 60 frames of 400; after each it starts again and gets 200 frames of either | the next start is told the end that was asked for and the software's reset, finds the modem's clocks as the first start did, and gets the frames as below |
 | `second-start` | a sealed run, the stop of all three, a second start, the same frames open | the stop leaves every buffer and unit home and names no anomaly; both runs as below |
 | `both-roles` | `b` built `both`: a station of `ap`'s network and the access point of `c`'s; 200 frames each way of each link, then `ap` and `c` sending to it at once; open, then under two different keys | each way as below; at once, the frames of each sender whole under its own peer |
@@ -25,7 +26,10 @@ whole to the receiver's network as the right peer's, none came with another head
 another peer's or, but right behind a renewal, as an earlier key's, and the port asks for no stop.
 
 The measures: `port-octets` and `engine-octets`, the port and the engine's room; `<case>/sent-to-…`
-and `<case>/received-from-…`, the counts of the service.
+and `<case>/received-from-…`, the counts of the service; `lines-…/cost`, the cycles of a call of
+`log!` by what came of it, its clock's read among them, and of that read alone. Each line is made
+right behind the one before it, but the first, whose code is the coldest: a value's price is the
+difference of the least.
 
 Run it with `cargo hil run wifi-port --board ap=<board> --board b=<board> --board c=<board>
 --features ap=access-point` under a lease. With `--features b=both` besides, `both-roles`, `probe-requests` and `one-key-id` run too, and the

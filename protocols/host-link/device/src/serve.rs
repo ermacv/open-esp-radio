@@ -105,9 +105,12 @@ impl Frames {
 
     /// The next frame, of the start `start`: who the program is.
     pub(crate) fn hello(&mut self, start: u8, hello: Hello) -> Written<'_> {
-        self.make(start, |place, head| {
-            write_sent(place, head, &Sent::Hello(hello))
-        })
+        self.saying(start, &Sent::Hello(hello))
+    }
+
+    /// The next frame, of the start `start`, that says `sent`.
+    pub(crate) fn saying(&mut self, start: u8, sent: &Sent<'_>) -> Written<'_> {
+        self.make(start, |place, head| write_sent(place, head, sent))
     }
 
     /// Make the next frame of the start `start` by `make`.

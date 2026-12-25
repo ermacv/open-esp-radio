@@ -10,10 +10,15 @@ use std::{format, string::String, vec, vec::Vec};
 use embassy_futures::block_on;
 use embassy_futures::select::{Either as Race, select};
 use oer_portable_records_diagnostics::{Fifo, FifoWriter, Patience};
+use oer_portable_time_model::VirtualClock;
+use oer_protocols_host_link_line::{line, text};
 use oer_protocols_host_link_wire::base::Base;
-use oer_protocols_host_link_wire::{Head, Sent, Service, write, write_request};
+use oer_protocols_host_link_wire::{
+    Head, LaneNames, LaneSaid, Level, Sent, Service, write, write_request,
+};
 
 use super::*;
+use crate::lanes::{LanePlace, Logs, Said};
 use crate::serve::{Answer, Trap};
 use crate::service::NoRequests;
 use crate::test_messages::{
@@ -163,6 +168,8 @@ impl Host {
                     refusal.request.0, refusal.reason
                 )
             }
+            Sent::Log(log) => format!("{number} log {} {:?}", log.lane.0, log.values),
+            Sent::Lost(lost) => format!("{number} lost {} {}", lost.lane.0, lost.lines),
             other => format!("{number} {other:?}"),
         })
     }
@@ -298,16 +305,33 @@ where
     R: Serve<O>,
     R::Command: Run<C>,
 {
+    run_with::<R, O, C, 0, 1>(before, observer, commander, host, &mut Lanes::none(), done)
+}
+
+/// As [`run_after`], for a program with `lanes`.
+fn run_with<R, O, C, const N: usize, const L: usize>(
+    before: Tally,
+    observer: &mut O,
+    commander: &mut C,
+    host: &Host,
+    lanes: &mut Lanes<'_, N, L>,
+    done: impl Fn(&Host) -> bool,
+) -> (Option<<R::Command as Run<C>>::Trap>, u32)
+where
+    R: Serve<O>,
+    R::Command: Run<C>,
+{
     let mut writer = Writer::new();
     let mut stream = Stream(host.clone(), before);
     let (identity, told) = (identity(), Told::default());
-    let run = run::<R, O, C, _>(
+    let run = run::<R, O, C, _, N, L>(
         &mut writer,
         observer,
         commander,
         &mut stream,
         &identity,
         &told,
+        lanes,
     );
     let watch = async {
         for _ in 0..10_000 {
@@ -785,16 +809,98 @@ fn a_request_is_answered_only_once_the_frame_and_its_trailer_are_written() {
         let mut output = Stuck { stuck, calls: 0 };
         let mut observer = ();
         let mut rest = request.as_slice();
-        let fed = pin!(feed::<NoRequests, (), _>(
+        let mut lanes = Lanes::none();
+        let fed = pin!(feed::<NoRequests, (), _, 0, 1>(
             &mut writer,
             &mut observer,
             &mut output,
             &identity,
             &told,
+            &mut lanes,
             &mut rest,
         ));
         let polled = fed.poll(&mut Context::from_waker(Waker::noop()));
         assert_eq!(polled.is_pending(), stuck <= 2);
         assert_eq!(told.0.get(), u32::from(stuck > 2), "{stuck}");
     }
+}
+
+/// The Hello names the lanes; a line comes behind the answer to what the host asked before it,
+/// and a loss before the line that follows it.
+#[test]
+fn the_lines_of_a_lane_come_behind_what_the_host_asked() {
+    let host = Host::default();
+    host.send(1, GetImageKeys { first: 99 });
+    let clock = VirtualClock::<2>::default();
+    let mut place = LanePlace::<2>::new(Logs::FromTheStart(Level::Info));
+    let (mut lane, end) = place.split(text!("work"), &clock);
+    let mut lanes = Lanes::new([end]);
+    for number in 0..4_u8 {
+        lane.say(Level::Info, || line!(Info, "{}", number));
+    }
+    run_with::<NoRequests, _, _, _, _>(Tally::new(), &mut (), &mut (), &host, &mut lanes, |host| {
+        host.frames().len() == 5
+    });
+    let frames = host.frames();
+    assert!(frames[1].starts_with("1 answer 1 "));
+    assert_eq!(
+        frames[2..],
+        ["2 log 1 [1, 0]", "3 log 1 [1, 1]", "4 lost 1 2"]
+    );
+    let named = host.heard(|_, sent| match sent {
+        Sent::Hello(hello) => hello.lanes.iter().collect(),
+        _ => Vec::new(),
+    });
+    let work = LaneSaid {
+        name: text!("work"),
+        least: Some(Level::Info),
+    };
+    assert_eq!(named[0], [work]);
+}
+
+/// A lane that waits for its host says nothing until it is asked, also while a command works.
+#[test]
+fn a_lane_speaks_once_the_host_asks_it() {
+    let host = Host::default();
+    host.send(1, Probe(ProbeMode::Stall));
+    let clock = VirtualClock::<2>::default();
+    let mut place = LanePlace::<2>::new(Logs::WhenAsked);
+    let (lane, end) = place.split(text!("work"), &clock);
+    let lane = RefCell::new(lane);
+    let mut lanes = Lanes::new([end]);
+    let say = || lane.borrow_mut().say(Level::Warn, || line!(Warn, "said"));
+    assert_eq!(say(), Said::NotAsked);
+    let (gate, started) = (Cell::new(false), Cell::new(0));
+    let (asked, said) = (Cell::new(false), Cell::new(false));
+    let mut commanding = Commanding {
+        gate: &gate,
+        started: &started,
+    };
+    run_with::<Probes, _, _, _, _>(
+        Tally::new(),
+        &mut Observing::default(),
+        &mut commanding,
+        &host,
+        &mut lanes,
+        |host| {
+            match (host.frames().len(), asked.replace(true)) {
+                (1, false) => {
+                    let least = Some(Level::Warn);
+                    host.send(
+                        2,
+                        SetLevels {
+                            lanes: 0b101,
+                            least,
+                        },
+                    );
+                }
+                (2, _) if !said.replace(true) => assert_eq!(say(), Said::Queued),
+                _ => {}
+            }
+            host.frames().len() == 3
+        },
+    );
+    assert_eq!(host.answer(2), Some(LevelsSet { lanes: 0b001 }));
+    assert!(!gate.get(), "the command is still in work");
+    assert_eq!(host.frames()[2], "2 log 1 []");
 }

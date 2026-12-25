@@ -44,7 +44,8 @@ pub const REOPENS: Reopens = Reopens {
 /// meanwhile is lost, and the numbers of its records with it.
 pub const REOPENED: &str = "fw: the console closed and was opened again";
 
-/// The lines of a console, each without its line ending, and at last why it ended.
+/// The lines of a console, each without its line ending, or its octets as they came, and at last
+/// why it ended.
 pub type Lines = Receiver<Result<Vec<u8>, String>>;
 
 /// An opening of a console: its lines, and what stops it; or why it was not opened.
@@ -53,11 +54,48 @@ pub type Opened<S> = Result<(Lines, S), String>;
 /// Stops the console's operation as it goes.
 pub struct Stops(Input);
 
+impl Stops {
+    /// Send `bytes` to the board.
+    pub fn send(&self, bytes: &[u8]) -> Result<(), String> {
+        self.0.send(bytes)
+    }
+}
+
 impl Drop for Stops {
     fn drop(&mut self) {
         // An operation that has ended needs no stop, and the lease's end stops any.
         let _ = self.0.cancel();
     }
+}
+
+/// What the operation `console` gives, as it comes: the octets of a program that speaks in
+/// frames, where the end of a line is an octet as any other.
+pub fn chunks(console: Running) -> (Lines, Stops) {
+    let stop = Stops(console.input());
+    let (send, chunks) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut console = console;
+        let mut place = [0; 4096];
+        loop {
+            let why = match std::io::Read::read(&mut console, &mut place) {
+                Ok(0) => {
+                    let ended = console.finish(&mut std::io::sink());
+                    ended.map_or_else(|why| why, |_| "it closed".to_owned())
+                }
+                Ok(length) => {
+                    let octets = place.get(..length).unwrap_or_default().to_vec();
+                    if send.send(Ok(octets)).is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                Err(error) => error.to_string(),
+            };
+            let _ = send.send(Err(why));
+            return;
+        }
+    });
+    (chunks, stop)
 }
 
 /// The lines of the operation `console`. One that its end cut short is none.
@@ -152,6 +190,11 @@ impl<S, O: FnMut() -> Opened<S>> Followed<S, O> {
                 return Ok(Some(REOPENED.as_bytes().to_vec()));
             }
         }
+    }
+
+    /// What the console that is open now is held by; none after it was given up.
+    pub fn held(&self) -> Option<&S> {
+        self.stop.as_ref()
     }
 
     fn reopen(&mut self, mut ended: String) -> Result<(), String> {

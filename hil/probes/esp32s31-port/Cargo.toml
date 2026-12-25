@@ -29,6 +29,10 @@ oer-portable-records-diagnostics = { path = "../../../portable/records/diagnosti
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
+oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/settle" }
+oer-portable-values-counter = { path = "../../../portable/values/counter" }
+oer-protocols-host-link-device = { path = "../../../protocols/host-link/device" }
+oer-protocols-host-link-line = { path = "../../../protocols/host-link/line" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../protocols/ieee80211/contracts/lower-mac" }
 oer-protocols-ieee80211-core-datapath = { path = "../../../protocols/ieee80211/core/datapath" }
 oer-protocols-ieee80211-core-roles-ap = { path = "../../../protocols/ieee80211/core/roles/ap" }

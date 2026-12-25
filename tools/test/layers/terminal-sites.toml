@@ -213,6 +213,9 @@ asked = "an end that a probe's host asks for: it is the case itself"
 # examples/formatted-text/src/start.rs
 "examples/formatted-text/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "examples/formatted-text", classes = ["rust-panic", "cpu-exception"], leaves = "760/2", stays = "hardware" }
 "examples/formatted-text/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "examples/formatted-text", classes = ["unexpected-hardware"], stays = "mechanism" }
+# examples/log/src/start.rs
+"examples/log/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "examples/log", classes = ["rust-panic", "cpu-exception"], leaves = "760/2", stays = "hardware" }
+"examples/log/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "examples/log", classes = ["unexpected-hardware"], stays = "mechanism" }
 
 # hil/images/aes/src/start.rs
 "hil/images/aes/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/aes", classes = ["rust-panic", "cpu-exception"], leaves = "760/2", stays = "hardware" }

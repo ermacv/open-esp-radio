@@ -135,7 +135,7 @@ macro_rules! numbers {
             const OCTETS: usize = size_of::<$type>();
             fn put(&self, line: &mut Line) {
                 let $value = *self;
-                line.push(&$octets);
+                line.push_whole($octets);
             }
         }
     )*};
@@ -155,7 +155,7 @@ impl LineValue for bool {
     const KIND: ValueKind = ValueKind::Flag;
     const OCTETS: usize = 1;
     fn put(&self, line: &mut Line) {
-        line.push(&[u8::from(*self)]);
+        line.push_whole([u8::from(*self)]);
     }
 }
 
@@ -181,7 +181,7 @@ impl LineValue for Ipv4 {
     const KIND: ValueKind = ValueKind::Ipv4;
     const OCTETS: usize = 4;
     fn put(&self, line: &mut Line) {
-        line.push(&self.0);
+        line.push_whole(self.0);
     }
 }
 

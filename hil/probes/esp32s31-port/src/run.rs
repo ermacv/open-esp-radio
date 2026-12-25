@@ -6,8 +6,8 @@ use core::{future::poll_fn, mem::MaybeUninit, pin::pin, task::Poll};
 
 use oer_hil_services_wifi_port::{
     self as service, BroughtUp, BssStarted, Command, Ending, GroupHeard, GroupSent, Join, Joined,
-    Leave, Left, Pace, Probed, RateSet, Received, Refusal, Relayed, Relays, Renew, Renewed, Sent,
-    Settled, Stopped, Taken,
+    Leave, Left, LinesTaken, Pace, Probed, RateSet, Received, Refusal, Relayed, Relays, Renew,
+    Renewed, Sent, Settled, Stopped, Taken,
 };
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_machine_riscv::OnHart;
@@ -44,6 +44,7 @@ use oer_soc_espressif_family_interrupt_table::Line;
 
 use crate::ends::{Ends, Net, PRIORITY};
 use crate::image::{Answer, RadioNotify, ends};
+use crate::lines::Lines;
 use crate::memory::{
     Air, ENGINE_OCTETS, LONG_OCTETS, Memory, PLACE, ProbePort, RING, Rest, RxParts, TxParts, Words,
 };
@@ -77,7 +78,7 @@ pub(crate) struct Around {
 /// transmit half's places, then the port over them.
 pub(crate) async fn serve<'id>(
     mint: Mint<'id, PortPools<Layout>>,
-    (around, hart): (&mut Around, &OnHart<0>),
+    (around, lines, hart): (&mut Around, &mut Lines, &OnHart<0>),
     memory: Memory,
     waits: &TaskTimer,
 ) -> ! {
@@ -107,7 +108,7 @@ pub(crate) async fn serve<'id>(
         mint,
         (tx, rx),
         (seen, session),
-        (around, hart),
+        (around, lines, hart),
         Start {
             rest,
             powers,
@@ -136,7 +137,7 @@ async fn over<'id>(
     mint: Mint<'id, PortPools<Layout>>,
     sides: (TxParts<'_, 'id>, RxParts),
     told: (MacSeen, StopNeeded),
-    (around, hart): (&mut Around, &OnHart<0>),
+    (around, lines, hart): (&mut Around, &mut Lines, &OnHart<0>),
     start: Start,
     waits: &TaskTimer,
 ) -> ! {
@@ -168,7 +169,7 @@ async fn over<'id>(
         &mut port,
         (data, gate, stopped),
         (ground, (net, key_room), words),
-        (around, hart),
+        (around, lines, hart),
         (rest, powers),
         waits
     ))
@@ -184,7 +185,7 @@ async fn engine_over<'e, 'id>(
         (&'static mut MaybeUninit<Net>, EmptyKeyRoom),
         Words,
     ),
-    (around, hart): (&'e mut Around, &'e OnHart<0>),
+    (around, lines, hart): (&'e mut Around, &mut Lines, &'e OnHart<0>),
     start: (
         Occupied<'static, Rest>,
         &'static mut MaybeUninit<TxPowerTable>,
@@ -208,6 +209,7 @@ async fn engine_over<'e, 'id>(
         identity: around.identity,
         owed: Owed::Event,
         refusals: RxRefusals::default(),
+        lines,
     };
     pin!(live(&mut radio, stopped, (around, hart), start, waits)).await
 }
@@ -222,6 +224,7 @@ struct Radio<'a, 'r, 'e, 'p, 'id> {
     owed: Owed,
     /// The engine's refusals as they were taken last.
     refusals: RxRefusals,
+    lines: &'a mut Lines,
 }
 
 /// The radio's life: its starts, its stops, and the host's commands in between.
@@ -349,6 +352,7 @@ async fn live<'r, 'e, 'id>(
                         Answer::Ending(Ending::Ends)
                     }
                     Command::Take(_) => Answer::Taken(Taken::Taken(radio.taken())),
+                    Command::AskLines(_) => Answer::Lines(LinesTaken::Taken(radio.lines.take())),
                 };
                 commands = reply.answer(answer);
             }
@@ -474,6 +478,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         self.ends.rates.section(ends());
         let mut turn = self.ends.turn(self.port, timer.now());
         self.owed = data::turn(self.engine, self.owed, came, &mut turn);
+        self.lines.pass(ends());
     }
 
     /// The engine with what a section of the host's is lent.
@@ -858,6 +863,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::Relay(_) => Answer::Relays(Relays::Refused(refusal)),
         Command::EndRelay(_) => Answer::Relayed(Relayed::Refused(refusal)),
         Command::Take(_) => Answer::Taken(Taken::Refused(refusal)),
+        Command::AskLines(_) => Answer::Lines(LinesTaken::Refused(refusal)),
         Command::Stop(_) => Answer::Stopped(Stopped::Refused(refusal)),
         Command::End(_) => Answer::Ending(Ending::Refused(refusal)),
     }

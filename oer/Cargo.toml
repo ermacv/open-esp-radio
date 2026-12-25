@@ -20,6 +20,13 @@ esp32s31 = [
 ]
 ## The USB Serial/JTAG console as the application's byte stream.
 console = ["oer-soc-espressif-esp32s31-interrupt-table?/console"]
+## The host link over the console: requests of the host, and a log.
+host-link = [
+    "console",
+    "dep:oer-protocols-host-link-device",
+    "dep:oer-protocols-host-link-line",
+    "dep:oer-protocols-host-link-wire",
+]
 ## Hart 1: the program's side of it, and its executor's alarm.
 second-hart = ["oer-soc-espressif-esp32s31-interrupt-table?/second-hart"]
 ## The network: the core, its runtime and what a port of theirs needs, as the
@@ -37,6 +44,9 @@ network = [
 oer-portable-records-diagnostics = { path = "../portable/records/diagnostics" }
 oer-portable-time-contracts-clock = { path = "../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../portable/time/values" }
+oer-protocols-host-link-device = { path = "../protocols/host-link/device", optional = true }
+oer-protocols-host-link-line = { path = "../protocols/host-link/line", optional = true }
+oer-protocols-host-link-wire = { path = "../protocols/host-link/wire", optional = true }
 oer-protocols-ieee802-wire = { path = "../protocols/ieee802/wire", optional = true }
 oer-protocols-network-contracts-ethernet = { path = "../protocols/network/contracts/ethernet", optional = true }
 oer-protocols-network-core = { path = "../protocols/network/core", optional = true }

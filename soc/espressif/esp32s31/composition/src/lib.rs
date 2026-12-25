@@ -29,6 +29,8 @@
 //! [`sampler`] is the program-counter sampler on TIMG1 T0 an image may
 //! select, reporting through its observer.
 //!
+//! `host_link` serves a program's host over its USB console.
+//!
 //! `start` is a program's start: what its `main` is given, and the steps it writes.
 //!
 //! [`secondary`] is hart 1: its bring-up by the image's start, and the runs a program
@@ -151,5 +153,7 @@ pub mod platform;
 
 #[cfg(target_arch = "riscv32")]
 pub mod console;
+#[cfg(target_arch = "riscv32")]
+pub mod host_link;
 #[cfg(target_arch = "riscv32")]
 pub mod start;

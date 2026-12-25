@@ -15,22 +15,24 @@
 //! as internal and counted. What follows a command's write ([`After`]) is done here, after the
 //! write: a trap ends the run.
 //!
-//! The device says nothing unasked but its Hello. The link formats no text, and writes one note,
-//! of what its carrier's early writer lost. A run ends by a trap a command asked for, or never.
+//! The device says nothing unasked but its Hello and the lines that its lanes let through
+//! ([`Lanes`]): each behind what the host asks, and none in the middle of a frame. The link formats
+//! no text, and writes one note, of what its carrier's early writer lost. A run ends by a trap a command asked for, or never.
 
 use core::{convert::Infallible, future::Future, pin::pin};
 
-use embassy_futures::select::{Either, select};
+use embassy_futures::select::{Either, Either3, select, select3};
 use oer_portable_records_diagnostics::{Console, MAX_NOTE_LINE, Note, Tally};
 use oer_portable_values_bounded::Length;
 use oer_protocols_host_link_wire::base::{
-    GetHello, GetImageKeys, GetLinkHealth, ImageKeySet, LinkHealth,
+    GetHello, GetImageKeys, GetLinkHealth, ImageKeySet, LevelsSet, LinkHealth, SetLevels,
 };
 use oer_protocols_host_link_wire::{
-    Asked, Broken, Hello, LaneNames, Message, PLACE, Piece, Receiver, RejectReason, Request,
-    RequestNumber, Table, Undecoded, read,
+    Asked, Broken, Hello, Log, Lost, Message, PLACE, Piece, Receiver, RejectReason, Request,
+    RequestNumber, Sent, Table, Undecoded, read,
 };
 
+use crate::lanes::{Due, Lanes};
 use crate::serve::{After, Frame, Frames, Ran, Run, Serve, Served, Unanswered, Written};
 
 /// The link's octets both ways, as its carrier brings them, in order. Neither call refuses: a
@@ -64,13 +66,13 @@ pub struct Identity<'a> {
 }
 
 impl Identity<'_> {
-    fn hello(&self) -> Hello {
+    fn hello<const N: usize, const L: usize>(&self, lanes: &Lanes<'_, N, L>) -> Hello {
         Hello {
             boot: self.boot,
             image: self.image,
             table: self.table,
             keys: self.keys.said(),
-            lanes: LaneNames::NONE,
+            lanes: lanes.said(),
         }
     }
 }
@@ -188,15 +190,16 @@ enum Then {
 
 /// What the link answers by itself, in `frame`; the frame again where another serves the
 /// request.
-fn base<'f>(
+fn base<'f, const N: usize, const L: usize>(
     asked: &Request<'_>,
     identity: &Identity<'_>,
+    lanes: &mut Lanes<'_, N, L>,
     counts: &LinkHealth,
     frame: Frame<'f>,
 ) -> Served<'f, Infallible> {
     let written = if asked.key == GetHello::KEY {
         match read(asked.payload) {
-            Ok(GetHello) => frame.hello(identity.hello()),
+            Ok(GetHello) => frame.hello(identity.hello(lanes)),
             Err(Undecoded) => return Served::Undecoded(frame),
         }
     } else if asked.key == GetImageKeys::KEY {
@@ -209,6 +212,16 @@ fn base<'f>(
             Ok(GetLinkHealth) => frame.write(counts),
             Err(Undecoded) => return Served::Undecoded(frame),
         }
+    } else if asked.key == SetLevels::KEY {
+        match read(asked.payload) {
+            Ok(SetLevels {
+                lanes: which,
+                least,
+            }) => frame.write(&LevelsSet {
+                lanes: lanes.set(which, least),
+            }),
+            Err(Undecoded) => return Served::Undecoded(frame),
+        }
     } else {
         return Served::Unserved(frame);
     };
@@ -217,10 +230,11 @@ fn base<'f>(
 
 /// Takes `rest`'s octets until they end a request that is to be answered or a command. No wait:
 /// a request ends here, and only its answer's frame is left of it for the wait that sends it.
-fn take<'f, R: Serve<O>, O>(
+fn take<'f, R: Serve<O>, O, const N: usize, const L: usize>(
     writer: &'f mut Writer,
     observer: &mut O,
     identity: &Identity<'_>,
+    lanes: &mut Lanes<'_, N, L>,
     rest: &mut &[u8],
 ) -> Taken<'f, R::Command> {
     let Writer {
@@ -253,7 +267,7 @@ fn take<'f, R: Serve<O>, O>(
         if asked.boot != identity.boot && !discovery {
             return Taken::Answered(answer.refuse(RejectReason::BootId), Then::Nothing);
         }
-        let answer = match base(&asked, identity, counts, answer) {
+        let answer = match base(&asked, identity, lanes, counts, answer) {
             Served::Observed(written) => {
                 return Taken::Answered(written, Then::Answered(number));
             }
@@ -279,16 +293,17 @@ fn take<'f, R: Serve<O>, O>(
 
 /// Feeds `rest`, answering what the link and the observing value answer as it is heard; the
 /// first command ends it, and `rest` is what follows it.
-async fn feed<R: Serve<O>, O, E: Transport>(
+async fn feed<R: Serve<O>, O, E: Transport, const N: usize, const L: usize>(
     writer: &mut Writer,
     observer: &mut O,
     tx: &mut E,
     identity: &Identity<'_>,
     program: &impl Program,
+    lanes: &mut Lanes<'_, N, L>,
     rest: &mut &[u8],
 ) -> Option<(RequestNumber, R::Command)> {
     loop {
-        let (delivery, then) = match take::<R, O>(writer, observer, identity, rest) {
+        let (delivery, then) = match take::<R, O, N, L>(writer, observer, identity, lanes, rest) {
             Taken::All => return None,
             Taken::Command(request, command) => return Some((request, command)),
             Taken::Answered(written, then) => {
@@ -310,21 +325,51 @@ async fn feed<R: Serve<O>, O, E: Transport>(
 }
 
 /// Feeds `rest` whole while a command is in work: another is refused busy.
-async fn feed_busy<R: Serve<O>, O, E: Transport>(
+async fn feed_busy<R: Serve<O>, O, E: Transport, const N: usize, const L: usize>(
     writer: &mut Writer,
     observer: &mut O,
     tx: &mut E,
     identity: &Identity<'_>,
     program: &impl Program,
+    lanes: &mut Lanes<'_, N, L>,
     mut rest: &[u8],
 ) {
     loop {
         // Of a command that is refused its number is enough.
-        let refused = feed::<R, O, E>(writer, observer, tx, identity, program, &mut rest)
-            .await
-            .map(|(request, _)| request);
+        let refused =
+            feed::<R, O, E, N, L>(writer, observer, tx, identity, program, lanes, &mut rest)
+                .await
+                .map(|(request, _)| request);
         let Some(request) = refused else { return };
         refuse(writer, tx, identity.start, request, RejectReason::Busy).await;
+    }
+}
+
+/// Says what one lane has: the lines that it lost, and the line behind them.
+async fn tell<const N: usize, const L: usize>(
+    writer: &mut Writer,
+    tx: &mut impl Transport,
+    start: u8,
+    lanes: &mut Lanes<'_, N, L>,
+) {
+    let Some(Due { lane, lost, line }) = lanes.next() else {
+        return;
+    };
+    if lost != 0 {
+        let lost = Sent::Lost(Lost { lane, lines: lost });
+        let written = writer.frames.saying(start, &lost);
+        // One that could not be made is counted there, and nobody waits for it.
+        let (Delivery::Whole | Delivery::Unmade) = send(&mut writer.counts, tx, written).await;
+    }
+    if let Some((at, line)) = line {
+        let log = Sent::Log(Log {
+            lane,
+            at,
+            text: line.text(),
+            values: line.values(),
+        });
+        let written = writer.frames.saying(start, &log);
+        let (Delivery::Whole | Delivery::Unmade) = send(&mut writer.counts, tx, written).await;
     }
 }
 
@@ -346,20 +391,21 @@ fn made<'f, A: crate::serve::Answer, T>(
 /// it, answers what every program is asked and the program's observations (on `observer`) as
 /// they are heard, runs its commands (on `commander`) one at a time and writes their answers.
 /// Ends with the trap a command's answer asked for, once it is written, and for nothing else.
-pub async fn run<R, O, C, E: Transport>(
+pub async fn run<R, O, C, E: Transport, const N: usize, const L: usize>(
     writer: &mut Writer,
     observer: &mut O,
     commander: &mut C,
     endpoint: &mut E,
     identity: &Identity<'_>,
     program: &impl Program,
+    lanes: &mut Lanes<'_, N, L>,
 ) -> <R::Command as Run<C>>::Trap
 where
     R: Serve<O>,
     R::Command: Run<C>,
 {
     let start = identity.start;
-    let hello = writer.frames.hello(start, identity.hello());
+    let hello = writer.frames.hello(start, identity.hello(lanes));
     match send(&mut writer.counts, endpoint, hello).await {
         Delivery::Whole | Delivery::Unmade => {}
     }
@@ -381,10 +427,18 @@ where
         // Idle: feed what is left of the last read, then read again.
         let (request, command) = loop {
             if unfed.is_empty() {
-                unfed = endpoint.receive(&mut chunk).await;
+                unfed = loop {
+                    // The host's octets first: no answer waits behind more than one line.
+                    match select(endpoint.receive(&mut chunk), lanes.ready()).await {
+                        Either::First(bytes) => break bytes,
+                        Either::Second(()) => tell(writer, endpoint, start, lanes).await,
+                    }
+                };
             }
-            if let Some(command) =
-                feed::<R, O, E>(writer, observer, endpoint, identity, program, &mut unfed).await
+            if let Some(command) = feed::<R, O, E, N, L>(
+                writer, observer, endpoint, identity, program, lanes, &mut unfed,
+            )
+            .await
             {
                 break command;
             }
@@ -395,11 +449,15 @@ where
         let made = {
             let mut work = pin!(command.run(commander));
             loop {
-                feed_busy::<R, O, E>(writer, observer, endpoint, identity, program, unfed).await;
+                feed_busy::<R, O, E, N, L>(
+                    writer, observer, endpoint, identity, program, lanes, unfed,
+                )
+                .await;
                 unfed = &[];
-                match select(work.as_mut(), endpoint.receive(&mut chunk)).await {
-                    Either::First(ran) => break made(ran, &mut writer.frames, start, request),
-                    Either::Second(bytes) => unfed = bytes,
+                match select3(work.as_mut(), endpoint.receive(&mut chunk), lanes.ready()).await {
+                    Either3::First(ran) => break made(ran, &mut writer.frames, start, request),
+                    Either3::Second(bytes) => unfed = bytes,
+                    Either3::Third(()) => tell(writer, endpoint, start, lanes).await,
                 }
             }
         };

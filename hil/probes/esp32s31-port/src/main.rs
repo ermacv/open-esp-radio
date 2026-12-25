@@ -12,6 +12,8 @@ mod ends;
 #[cfg(target_arch = "riscv32")]
 mod image;
 #[cfg(target_arch = "riscv32")]
+mod lines;
+#[cfg(target_arch = "riscv32")]
 mod memory;
 #[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/radio.rs"]

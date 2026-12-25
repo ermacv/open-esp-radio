@@ -76,6 +76,8 @@ pub(crate) struct SessionDevice {
     /// The functions of the images written, which name an examination's
     /// addresses.
     images: Vec<crate::examine::Image>,
+    /// What the numbers of the image's log stand for.
+    texts: Option<oer_build_image_bundle::texts::Texts>,
     /// The chip the image is for.
     chip: String,
     /// The run's copies of its ELF files, by what each is.
@@ -134,6 +136,31 @@ impl SessionDevice {
     pub(crate) fn images(&self) -> &[crate::examine::Image] {
         &self.images
     }
+
+    /// What the numbers of the image's log stand for.
+    pub(crate) fn texts(&self) -> Option<&oer_build_image_bundle::texts::Texts> {
+        self.texts.as_ref()
+    }
+}
+
+/// The table of texts of `role`'s `bundle`, copied into the run's folder `run` as the ELF files
+/// are. Without one the lines of the image's log are numbers, said on standard error; it decides
+/// nothing.
+fn texts(
+    bundle: &ImageBundle,
+    run: &Path,
+    role: &str,
+) -> Option<oer_build_image_bundle::texts::Texts> {
+    let built = bundle.texts()?;
+    let copy = run.join(format!("{role}-texts.json"));
+    let read = || -> Result<_> {
+        std::fs::create_dir_all(run)?;
+        std::fs::copy(&built, &copy)?;
+        Ok(serde_json::from_slice(&std::fs::read(&copy)?)?)
+    };
+    read()
+        .inspect_err(|error| eprintln!("hil: {} is not in the run: {error}", built.display()))
+        .ok()
 }
 
 /// The runtime and bootstrap ELF files of `role`'s `bundle`, copied into the
@@ -239,7 +266,8 @@ impl Session {
                 .map(|staged| staged.runtime_crc32)
                 .ok_or("the image is not staged: it has no identity to check")?;
             let elfs = elfs(&bundle, &run, role.name);
-            bundles.push((bundle, built, image_crc32, elfs, broken));
+            let texts = texts(&bundle, &run, role.name);
+            bundles.push((bundle, built, image_crc32, elfs, texts, broken));
         }
         let mut client = Client::open(parent, &format!("hil {}", scenario.name))?;
         let names = boards
@@ -266,7 +294,7 @@ impl Session {
         )?;
         let client = std::rc::Rc::new(Mutex::new(client));
         let mut devices = Vec::with_capacity(boards.len());
-        for ((board, role), (bundle, built, image_crc32, elfs, broken)) in
+        for ((board, role), (bundle, built, image_crc32, elfs, texts, broken)) in
             boards.iter().zip(scenario.roles()).zip(bundles)
         {
             let stand_board = StandBoard {
@@ -285,6 +313,7 @@ impl Session {
                 board: stand_board,
                 board_id: board.id.clone(),
                 images: images(&elfs),
+                texts,
                 chip: bundle.chip.clone(),
                 elfs,
                 broken,
