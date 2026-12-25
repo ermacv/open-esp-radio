@@ -9,7 +9,6 @@ use oer::esp32s31::{
     secondary::{self, OnHart1},
 };
 use oer::network::core::{ImageNetwork, NetworkClaim};
-use oer::network::runtime::EndCause;
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_images_network::{
     cable::{self, Cable},
@@ -144,7 +143,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
 /// Hart 1: the network is made here, where its task runs, and runs until it ends.
 fn second(hart: &mut OnHart1<'_, Second>, errand: &'static mut Errand) -> &'static mut Errand {
     // The parts go to the network for good, and its end takes their place.
-    let ended = Errand::Ended(place::end(EndCause::Stopped));
+    let ended = Errand::Ended(place::ended());
     match core::mem::replace(errand, ended) {
         Errand::Network(parts) => *errand = Errand::Ended(network(hart, parts)),
         Errand::Ended(reason) => *errand = Errand::Ended(reason),
@@ -175,10 +174,10 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> Name<32> {
     let waits = Waits::new();
     let own = alarm.waits(&waits);
     let timer = own.timer();
-    let (ended, mut cause) = (Bell::new(), EndCause::Stopped);
+    let ended = Bell::new();
     {
         let network = pin!(async {
-            cause = service.run(&timer, &mut ()).await;
+            service.run(&timer, &mut ()).await;
             ended.ring();
         });
         let users = pin!(async {
@@ -192,5 +191,5 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> Name<32> {
         });
         let _alarm = hart.run(own, (Root::new(network), Root::new(users)));
     }
-    place::end(cause)
+    place::ended()
 }

@@ -188,7 +188,7 @@ impl<B: Brand> Client for Own<B> {
         while let Some(demand) = stack.poll_demand(local) {
             passes.one();
             stack
-                .transmit(local, demand.grant(), unproduced, &())
+                .transmit(local, demand.grant(), unproduced, |_| true, &())
                 .unwrap();
         }
         core::mem::take(&mut stack.port_mut().sent)

@@ -292,7 +292,7 @@ fn sent<B>(access: &mut Access<B>, now: Instant) -> Vec<Vec<u8>> {
         passes.one();
         let length = demand.ready().length;
         access
-            .transmit(now, demand.grant(), unproduced, &())
+            .transmit(now, demand.grant(), unproduced, |_| true, &())
             .unwrap();
         let frame = access.port().sent.last().unwrap();
         assert_eq!(frame.len(), length, "the length it was listed with");
@@ -1054,16 +1054,19 @@ fn a_reply_waits_for_the_port_and_a_later_one_takes_its_stead() {
                     at(0),
                     access.poll_demand(at(0)).unwrap().grant(),
                     unproduced,
+                    |_| true,
                     &()
                 )
                 .unwrap_err(),
-            Unsent::Port("full")
+            Unsent::NoBuffer
         );
         let old = access.poll_demand(at(0)).unwrap().grant();
         access.input(at(1), &Ask::select(CLIENT, leased(0)).frame(), &mut events);
         access.port_mut().faults.clear(PortFault::Full);
         assert_eq!(
-            access.transmit(at(1), old, unproduced, &()).unwrap_err(),
+            access
+                .transmit(at(1), old, unproduced, |_| true, &())
+                .unwrap_err(),
             Unsent::Stale,
             "the offer is owed no more"
         );
@@ -1090,15 +1093,17 @@ fn a_reply_waits_for_the_port_and_a_later_one_takes_its_stead() {
 fn a_reply_refused_for_good_ends_and_a_repeat_is_answered() {
     serve::<2>(terms(), |access| {
         for message in [Ask::discover(CLIENT), Ask::verify(OTHER, [198, 51, 100, 9])] {
-            access.port_mut().faults.inject(PortFault::Rejects);
+            access.port_mut().room = Some(0);
             access.input(at(0), &message.frame(), &mut ());
             let grant = access.poll_demand(at(0)).unwrap().grant();
             assert_eq!(
-                access.transmit(at(0), grant, unproduced, &()).unwrap_err(),
-                Unsent::Rejected("rejected")
+                access
+                    .transmit(at(0), grant, unproduced, |_| true, &())
+                    .unwrap_err(),
+                Unsent::SlotTooShort
             );
             assert!(access.idle());
-            access.port_mut().faults.clear(PortFault::Rejects);
+            access.port_mut().room = None;
             let _told = reply(access, at(1), &message);
         }
     });

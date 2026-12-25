@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use oer_hil_services_ethernet::{Give, Given, Rest, Taken, Worked, parts};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_network_contracts_ethernet::{FrameMeta, FramePort, Slot, Unpublished, WorkLeft};
+use oer_protocols_network_contracts_ethernet::{Answer, FramePort, Lent, More, Slot};
 use oer_protocols_network_core::{
     BlockPlace, Brand, ConnectionStorage, Connections, Interface, Ipv4, LeasePlace, LeaseTable,
     LeaseTime, Link, NetworkOwner, Probe, Secret, Server, Servers, Serving, ServingMtu, TcpTerms,
@@ -68,26 +68,52 @@ type Core<'s, B> = NetworkOwner<
     &'s mut Connections<'s, 's, B, SIZE>,
 >;
 
-/// The core's port: what it writes goes to the host, which puts it on the wire.
-pub struct Outbox(Sender<Vec<u8>>);
+/// The core's port: what it writes goes to the host, which puts it on the wire. It always has
+/// room for a frame, so it lends one for each that is raised.
+pub struct Outbox {
+    out: Sender<Vec<u8>>,
+    raised: Raised,
+}
+
+/// Whether the core said that something waits, since a place was lent last.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Raised {
+    Nothing,
+    Something,
+}
+
+/// The octets of the longest frame.
+const LONGEST: usize = 1514;
+
+impl Outbox {
+    const fn new(out: Sender<Vec<u8>>) -> Self {
+        Self {
+            out,
+            raised: Raised::Nothing,
+        }
+    }
+}
 
 impl FramePort for Outbox {
-    type Refusal = ();
-    type Ticket = ();
-
-    fn leaves((): &()) -> WorkLeft {
-        WorkLeft::Waits
+    fn raise(&mut self) {
+        self.raised = Raised::Something;
     }
 
-    fn publish<E>(
-        &mut self,
-        meta: FrameMeta,
-        fill: impl FnOnce(&mut Slot<'_>) -> Result<(), E>,
-    ) -> Result<(), Unpublished<(), E>> {
-        let mut frame = vec![0; meta.length];
-        fill(&mut Slot::new(&mut frame, None)).map_err(Unpublished::Fill)?;
-        // The host lives as long as its core, and hears every frame.
-        self.0.send(frame).map_err(|_| Unpublished::Port(()))
+    fn lend(&mut self, write: impl FnOnce(&mut Slot<'_>) -> Answer) -> Lent {
+        if self.raised == Raised::Nothing {
+            return Lent::None;
+        }
+        self.raised = Raised::Nothing;
+        let mut place = vec![0; LONGEST];
+        if let Answer::Written { frame, more } = write(&mut Slot::new(&mut place, None)) {
+            place.truncate(frame.octets());
+            // The host lives as long as its core, and hears every frame.
+            let _heard = self.out.send(place);
+            if more == More::Yes {
+                self.raised = Raised::Something;
+            }
+        }
+        Lent::One
     }
 }
 
@@ -140,7 +166,7 @@ pub fn with_host<D: Device, C: Case<D>>(
         );
         let interface = Interface::serving(STATION, ServingMtu::ETHERNET, table.server());
         let (writes, written) = channel();
-        let net = NetworkOwner::with_tcp(brand, interface, pool.plain(), Outbox(writes), tcp);
+        let net = NetworkOwner::with_tcp(brand, interface, pool.plain(), Outbox::new(writes), tcp);
         let mut host = Host {
             device,
             net,
@@ -287,10 +313,10 @@ impl<'s, B: Brand + 's, D: Device> Host<'_, 's, B, D> {
     fn write(&mut self, now: Instant) {
         self.net.tick(now, &mut ());
         while let Some(demand) = self.net.poll_demand(now) {
-            // The outbox takes every frame, so nothing is refused.
+            // The outbox has a place for every frame.
             if self
                 .net
-                .transmit(now, demand.grant(), |_, (), _| Ok(()), &())
+                .transmit(now, demand.grant(), |_, (), _| Ok(()), |_| true, &())
                 .is_err()
             {
                 break;

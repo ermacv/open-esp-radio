@@ -18,7 +18,6 @@
 //! ```
 
 mod boundary;
-mod device;
 mod diagnostics;
 mod local;
 mod observation;
@@ -28,7 +27,6 @@ mod socket;
 mod streams;
 mod watch;
 
-pub use device::DevicePort;
 pub use diagnostics::{
     Counters, Counting, Counts, CountsReader, Diagnosis, Diagnostics, DiagnosticsClock, Reading,
     ReadingClock, STAGES, Stage, Ticks,
@@ -40,9 +38,7 @@ pub use observation::{
     Blocks, Credits, LocalEvent, PublishEnd, RequestKind, ServiceEvent, TurnEnd,
 };
 pub use returns::{NotHome, ReturnEnd, ReturnLane, Returner};
-pub use service::{
-    BindRefused, EndCause, Ended, MemoryPolicy, Opening, Service, StopLane, serve_late_loans,
-};
+pub use service::{BindRefused, Ended, MemoryPolicy, Opening, Service, StopLane, serve_late_loans};
 pub use socket::{
     LateSocket, LateSocketState, LendingLanes, LendingSocket, Lent, Observer, RESERVE_AHEAD,
     Received, Refusal, Refused, Sent, Socket, SocketClosed, SocketLanes,

@@ -62,7 +62,7 @@ fn an_answerer_on_another_thread_gives_each_answer_whole() {
     let looked = Arc::new(AtomicU32::new(0));
     const LOOKS: u32 = 100_000;
     let looks = Arc::clone(&looked);
-    let answering = std::thread::spawn(move || {
+    let mut answering = Some(std::thread::spawn(move || {
         let mut answered = 0_u32;
         // An asker that failed let its half go.
         while answered < 2_000 && Arc::strong_count(&looks) > 1 {
@@ -75,16 +75,21 @@ fn an_answerer_on_another_thread_gives_each_answer_whole() {
             looks.fetch_add(1, Ordering::Relaxed);
         }
         answered
-    });
+    }));
+    let mut ended = None;
     for round in 1..=2_000_u32 {
         let mut asked = asker.ask(ask);
         // ORDERING: as above.
         let from = looked.load(Ordering::Relaxed);
         let words = loop {
-            // Asked before the answer is looked for: one that came first is found.
+            // Joined before the answer is looked for: what the answerer wrote is seen from then on.
+            // That a thread is finished says nothing of its writes.
+            if let Some(over) = answering.take_if(|answering| answering.is_finished()) {
+                ended = Some(over.join().expect("the answerer ends"));
+            }
             // ORDERING: as above.
-            let over = answering.is_finished()
-                || looked.load(Ordering::Relaxed).wrapping_sub(from) >= LOOKS;
+            let over =
+                ended.is_some() || looked.load(Ordering::Relaxed).wrapping_sub(from) >= LOOKS;
             match asker.answer(asked) {
                 Ok((words, back)) => {
                     ask = back;
@@ -96,5 +101,8 @@ fn an_answerer_on_another_thread_gives_each_answer_whole() {
         };
         assert_eq!(words, [round, round * 2, round * 3]);
     }
-    assert_eq!(answering.join().expect("the answerer ends"), 2_000);
+    if let Some(answering) = answering {
+        ended = Some(answering.join().expect("the answerer ends"));
+    }
+    assert_eq!(ended, Some(2_000));
 }

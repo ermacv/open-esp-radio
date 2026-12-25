@@ -132,7 +132,7 @@ pub use machine::{
     Outcome, Queued, Remote, RetiredResults, SendRefusal, SendRefused, SocketId, StaleSocket,
     TagState, Undelivered, WhyUndelivered, WorkId,
 };
-pub use owner::{Broken, Intake, LentDatagram, NetworkOwner, Retired, Transmitted, Unsent};
+pub use owner::{Intake, LentDatagram, NetworkOwner, Retired, Transmitted, Unsent};
 pub use payload::{Payload, PayloadFull};
 pub use tcp::{
     Accepted, ClosedWindow, Coalesce, ConnectRefused, ConnectionId, ConnectionOptions,

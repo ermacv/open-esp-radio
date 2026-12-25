@@ -37,7 +37,10 @@ fn send(way: Way, datagrams: &[(u16, usize)]) -> (Vec<Option<Undelivered>>, Vec<
                 brand,
                 interface,
                 pool.plain(),
-                Port(Rc::clone(&went)),
+                Port {
+                    went: Rc::clone(&went),
+                    raised: false,
+                },
                 table,
             );
         let ours = net.open(5000, Dscp::default()).unwrap();
@@ -76,8 +79,14 @@ fn send(way: Way, datagrams: &[(u16, usize)]) -> (Vec<Option<Undelivered>>, Vec<
             // A question to the neighbor and its answer come before the datagram.
             for _ in 0..4 {
                 while let Some(demand) = net.poll_demand(at(now)) {
-                    net.transmit(at(now), demand.grant(), |_, (), _| unreachable!(), &())
-                        .unwrap();
+                    net.transmit(
+                        at(now),
+                        demand.grant(),
+                        |_, (), _| unreachable!(),
+                        |_| true,
+                        &(),
+                    )
+                    .unwrap();
                 }
                 for frame in went.take() {
                     if let Way::Narrow(limit) = way

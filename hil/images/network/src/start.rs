@@ -75,8 +75,8 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
 
     let timer = own.timer();
     let network = pin!(async {
-        let cause = service.run(&timer, &mut ()).await;
-        program_fault(chip.cores, place::end(cause))
+        service.run(&timer, &mut ()).await;
+        program_fault(chip.cores, place::ended())
     });
     let users = pin!(async {
         let Ends { udp, tcp, counts } = ends;

@@ -20,7 +20,7 @@ fn wide(test: impl for<'n> FnOnce(&mut Wide<LocalNetwork<'n>>)) {
         stack.input(at(0), &request, &mut ());
         let reply = stack.poll_demand(at(0)).unwrap();
         stack
-            .transmit(at(0), reply.grant(), unproduced, &())
+            .transmit(at(0), reply.grant(), unproduced, |_| true, &())
             .unwrap();
         stack.port_mut().sent.clear();
         test(&mut stack);
@@ -50,7 +50,7 @@ fn send_wide<B: core::fmt::Debug>(
 fn transmit_next<B>(stack: &mut Wide<B>) {
     let demand = stack.poll_demand(at(1)).unwrap();
     stack
-        .transmit(at(1), demand.grant(), unproduced, &())
+        .transmit(at(1), demand.grant(), unproduced, |_| true, &())
         .unwrap();
 }
 
@@ -96,7 +96,7 @@ fn an_end_met_again_is_not_told_again() {
         );
         // Its grant and its socket's close meet an end already.
         assert_eq!(
-            stack.transmit(at(1), stale, unproduced, &()),
+            stack.transmit(at(1), stale, unproduced, |_| true, &()),
             Err(Unsent::Stale)
         );
         assert!(stack.queued().next().is_none());
@@ -173,7 +173,7 @@ fn the_ends_of_a_closed_socket_tell_nothing_of_the_next_in_its_place() {
         let command = stack.send(at(0), &second, broadcast, block).unwrap();
         let demand = stack.poll_demand(at(0)).unwrap();
         stack
-            .transmit(at(0), demand.grant(), unproduced, &())
+            .transmit(at(0), demand.grant(), unproduced, |_| true, &())
             .unwrap();
         assert_eq!(stack.next_end(&old, &()), None, "another socket's end");
         assert_eq!(stack.next_end(&second.ends(), &()), Some(command.work()));

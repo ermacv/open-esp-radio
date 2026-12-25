@@ -21,10 +21,9 @@ that the boot zeroes, and makes the network there: 17 blocks of 1 536 octets, on
 socket, one TCP seat and one stranger who may wait for it. The address comes by DHCP from
 the host. Every number of it is compared when the image is built.
 
-Nobody stops this network: its service ends by a fault of its port alone, and that ends the
-image as its own fault, under the cause's name (`network-port-fault`,
-`network-port-contract`), where the service's future ends. The seed of its transaction
-and sequence numbers is a constant, as its wire has one host, which is no stranger.
+Nobody stops this network, and nothing of its port ends it. If its service ended all the same, that
+would end the image as its own fault (`network-stopped`). The seed of its transaction and sequence
+numbers is a constant, as its wire has one host, which is no stranger.
 
 Everything but the start is the package's library, of which
 [`hil-network-two-harts`](../network-two-harts/README.md) is another start: the network on

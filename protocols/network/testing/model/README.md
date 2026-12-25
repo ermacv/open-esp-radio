@@ -4,14 +4,11 @@ One shared medium with several peers, for checking the network's transmit path o
 the host. No product package depends on it.
 
 `Medium` is a port and the radio's view of its peers at once: a frame holds the air
-for a time set by its peer's rate and retries, one frame at a time, and completes
-with what it cost. What the radio estimates is apart from what the air costs. A peer
-can sleep or change association, the port can refuse, and a cost can be unknown.
-It knows no scheduler, and it answers ARP so the real stack resolves its peers.
-As the station's buffers do, a frame's ticket is its buffer's place below the
-port's depth, free again only once its notice is taken. `Medium::batch` tells the
-ends of that many landed frames at once, or fewer once the air is idle: a Block
-Ack's settlements, without modelling the aggregate's air.
+for a time set by its peer's rate and retries, one frame at a time, and the medium
+counts what it cost. A peer can sleep, and the port can be without a buffer. It knows no scheduler, and it answers ARP so the real stack resolves its peers.
+A buffer is free again once its frame landed. `Medium::batch` frees those of that many landed
+frames at once, or fewer once the air is idle: a Block Ack's, without modelling the aggregate's
+air.
 
 The scenarios in `tests/` run the real sockets, service and core, and judge by
 what the medium counted, which the service never sees.
@@ -34,7 +31,7 @@ a dev-dependency of this package alone, which a layer test holds.
 the real service and core, the image's network geometry and a
 local producer of load datagrams, a header and filler, unpaced, to one peer.
 The medium's air is so fast that the service bounds the load, as a hart it
-saturates does, and it tells a Block Ack's 32 settlements at once. The
+saturates does, and it frees a Block Ack's 32 buffers at once. The
 service's diagnostics, always on here, and the producer count the work: turns,
 places walked, fills and offers.
 A case bounds that work per frame.

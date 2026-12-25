@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_network_contracts_ethernet::{FrameMeta, FramePort, Slot, Unpublished, WorkLeft};
+use oer_protocols_network_contracts_ethernet::{Answer, FramePort, Lent, More, Slot};
 use oer_protocols_network_core::{
     BlockPlace, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, End, Ending,
     Interface, Ipv4, ListenOptions, Mtu, NetworkOwner, NoServer, Progress, Read, Remote, Secret,
@@ -92,27 +92,29 @@ impl Chance {
     }
 }
 
-/// Our port: what went.
+/// Our port: what went. It has a buffer for each frame that is raised.
 #[derive(Default)]
-struct Port(Rc<RefCell<Vec<Vec<u8>>>>);
+struct Port {
+    went: Rc<RefCell<Vec<Vec<u8>>>>,
+    raised: bool,
+}
 
 impl FramePort for Port {
-    type Refusal = ();
-    type Ticket = ();
-
-    fn leaves((): &()) -> WorkLeft {
-        WorkLeft::Waits
+    fn raise(&mut self) {
+        self.raised = true;
     }
 
-    fn publish<E>(
-        &mut self,
-        meta: FrameMeta,
-        fill: impl FnOnce(&mut Slot<'_>) -> Result<(), E>,
-    ) -> Result<(), Unpublished<(), E>> {
-        let mut frame = vec![0; meta.length];
-        fill(&mut Slot::new(&mut frame, None)).map_err(Unpublished::Fill)?;
-        self.0.borrow_mut().push(frame);
-        Ok(())
+    fn lend(&mut self, write: impl FnOnce(&mut Slot<'_>) -> Answer) -> Lent {
+        if !core::mem::take(&mut self.raised) {
+            return Lent::None;
+        }
+        let mut buffer = vec![0; 1514];
+        if let Answer::Written { frame, more } = write(&mut Slot::new(&mut buffer, None)) {
+            buffer.truncate(frame.octets());
+            self.went.borrow_mut().push(buffer);
+            self.raised = more == More::Yes;
+        }
+        Lent::One
     }
 }
 
@@ -228,7 +230,10 @@ fn run(case: Case, seed: u64) -> (End, u64) {
                 brand,
                 interface,
                 pool.plain(),
-                Port(Rc::clone(&went)),
+                Port {
+                    went: Rc::clone(&went),
+                    raised: false,
+                },
                 table,
             );
 
@@ -376,8 +381,14 @@ fn run(case: Case, seed: u64) -> (End, u64) {
             peer.poll(time, &mut wire, &mut sockets);
             net.tick(at(now), &mut ());
             while let Some(demand) = net.poll_demand(at(now)) {
-                net.transmit(at(now), demand.grant(), |_, (), _| unreachable!(), &())
-                    .unwrap();
+                net.transmit(
+                    at(now),
+                    demand.grant(),
+                    |_, (), _| unreachable!(),
+                    |_| true,
+                    &(),
+                )
+                .unwrap();
             }
             // Into the air.
             let ours = went.take().into_iter().map(|frame| (false, frame));

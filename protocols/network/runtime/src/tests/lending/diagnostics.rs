@@ -84,8 +84,8 @@ fn return_servicing_counts_its_batches_and_the_credits_it_restored() {
         assert_eq!(total.ticks(Stage::Waiting), Ticks::new(2));
         assert_eq!(
             probe.0.borrow().clock,
-            7 * u64::from(total.turns) + 2 * 2,
-            "seven reads a turn, two a pass with returns"
+            6 * u64::from(total.turns) + 2 * 2,
+            "six reads a turn, two a pass with returns"
         );
     });
 }

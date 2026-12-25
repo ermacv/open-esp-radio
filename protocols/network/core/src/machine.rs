@@ -14,7 +14,7 @@ use oer_portable_values_bounded::{Length, copy};
 use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::ethernet::{self, EthernetHeader};
 use oer_protocols_network_contracts_ethernet::{
-    Class, CopyReason, EthernetFrameView, FrameMeta, Holding, LinkSnapshot, LinkState, Ready,
+    Class, CopyReason, EthernetFrameView, Filled, Holding, LinkSnapshot, LinkState, Ready,
 };
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
@@ -195,7 +195,6 @@ pub(crate) enum Frame<'a, T, R, W> {
     Segment {
         headers: [u8; IP_HEADERS],
         segment: W,
-        dscp: Dscp,
     },
 }
 
@@ -225,8 +224,7 @@ pub enum Declined {
     Unwritable,
 }
 
-/// Why the core's own fill of a slot failed, which the port hands back as
-/// [`Unpublished::Fill`](oer_protocols_network_contracts_ethernet::Unpublished::Fill).
+/// Why the core's own fill of a slot failed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FillFailed {
     /// The room a port gave does not hold the frame.
@@ -236,26 +234,6 @@ pub enum FillFailed {
 }
 
 impl<T: Copy, R: ServerReply + Copy, W: SegmentText> Frame<'_, T, R, W> {
-    /// What the port is told of the frame before it is written: its length,
-    /// and the DSCP its IP header carries, the same field the write puts
-    /// there.
-    pub(crate) fn meta(&self) -> FrameMeta {
-        let dscp = match self {
-            Self::Arp(_) => None,
-            Self::Datagram { headers, .. }
-            | Self::Produced { headers, .. }
-            | Self::Dhcp { headers, .. }
-            | Self::Leasing { headers, .. } => Some(headers.dscp),
-            // An echo reply's header is written best effort.
-            Self::Echo { .. } => Some(BEST_EFFORT),
-            Self::Segment { dscp, .. } => Some(*dscp),
-        };
-        FrameMeta {
-            length: self.length(),
-            dscp,
-        }
-    }
-
     pub(crate) fn length(&self) -> usize {
         match self {
             Self::Arp(frame) => frame.len(),
@@ -421,8 +399,6 @@ pub(crate) struct UdpHeaders<'a> {
     template: Template<'a>,
     length: u16,
     identification: u16,
-    /// The DSCP its IPv4 header carries.
-    dscp: Dscp,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -444,7 +420,6 @@ impl<'a> UdpHeaders<'a> {
             template: Template::Own(UdpFrameTemplate::new(ethernet, ip, ports)),
             length: fits(length)?,
             identification: ip.identification,
-            dscp: Dscp::from_field(ip.services.dscp()),
         })
     }
 
@@ -455,7 +430,6 @@ impl<'a> UdpHeaders<'a> {
             template: Template::Prepared(&prepared.template),
             length: fits(length)?,
             identification,
-            dscp: prepared.dscp,
         })
     }
 
@@ -511,7 +485,6 @@ struct Prepared {
     /// The look and the station address it found; none for a broadcast.
     found: Option<(Holds, Eui48)>,
     template: UdpFrameTemplate,
-    dscp: Dscp,
 }
 
 impl Prepared {
@@ -530,7 +503,6 @@ impl Prepared {
             hop,
             found,
             template: UdpFrameTemplate::new(ethernet, ip, ports),
-            dscp: Dscp::from_field(ip.services.dscp()),
         }
     }
 
@@ -652,15 +624,15 @@ pub enum Outcome {
     Closed,
     /// The socket's close finished.
     SocketClosed,
-    /// The port contradicted itself, so whether the datagram went out is not
-    /// known. It is not sent again.
+    /// Its result was taken before, so whether the datagram went out is not known here. It is
+    /// not sent again.
     Unknown,
     /// The core retired before the port accepted it.
     Retired,
     /// The stack took it back before the port accepted it.
     Evicted(Eviction),
-    /// The port refused this frame, or the neighbor request it waited for,
-    /// for good. It did not go out.
+    /// This frame, or the neighbor request it waited for, fits no buffer of the port. It did
+    /// not go out.
     Rejected,
     /// Its producer declined to fill it, or its source moved on before the
     /// port took it. It did not go out.
@@ -888,14 +860,6 @@ enum Mode {
     Lend,
     /// Nothing: it only sends.
     SendOnly,
-}
-
-/// Whether the port's taken work had its frame written in the port's slot.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum FrameWritten {
-    Written,
-    /// The port said it took the work without a written frame.
-    Missing,
 }
 
 /// Whether a socket is open, and what it has then. A socket being closed
@@ -2993,8 +2957,42 @@ impl<
         })
     }
 
+    /// Write the frame of `grant` into `slot`; `None` if the work is no longer that one.
+    ///
+    /// # Errors
+    /// [`FillFailed`]: the slot holds no frame, and the work is as it was.
+    #[inline(never)]
+    pub(crate) fn write_frame(
+        &self,
+        now: Instant,
+        grant: &Grant<B>,
+        slot: &mut Slot<'_>,
+        produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
+    ) -> Option<Result<Filled, FillFailed>> {
+        let frame = self.frame(now, grant)?;
+        let length = frame.length();
+        let written = frame.write(slot, produce);
+        Some(written.and_then(|()| slot.filled(length).ok_or(FillFailed::SlotTooShort)))
+    }
+
+    /// The first of [`Self::demands`] that `goes`. Its walk has a frame of its own, which whoever
+    /// writes a frame beside it does not carry.
+    #[inline(never)]
+    pub fn first<C: Count + ?Sized>(
+        &self,
+        now: Instant,
+        goes: impl Fn(&Demand<B>) -> bool,
+        count: &C,
+    ) -> Option<Demand<B>> {
+        // Certainly no work: nothing is walked.
+        if self.idle() {
+            return None;
+        }
+        self.demands(now, count).find(goes)
+    }
+
     /// The next ready work, and the next socket's turn. A direct interface
-    /// grants this at once; a port's refusal leaves it ready.
+    /// grants this at once; a port without a buffer leaves it ready.
     pub fn poll_demand(&self, now: Instant) -> Option<Demand<B>> {
         self.demands(now, &()).next()
     }
@@ -3072,11 +3070,7 @@ impl<
             segment.length(),
             &mut Writer::new(&mut headers),
         )?;
-        Some(Frame::Segment {
-            headers,
-            segment,
-            dscp,
-        })
+        Some(Frame::Segment { headers, segment })
     }
 
     /// Ethernet and IPv4 headers to `peer`, between two addresses, of a
@@ -3484,16 +3478,14 @@ impl<
         self.forget_unneeded();
     }
 
-    /// The port took the granted work, or said it did without a written
-    /// frame: then its datagram ends `Unknown`, and nothing is sent again. A
-    /// declared work the port took with its frame written ends `Accepted`
+    /// The granted work's frame was written: it is the port's from now on. A
+    /// declared work ends `Accepted`
     /// here, its place free, and comes back with its tag for its producer:
     /// its one outcome, given at once.
     pub(crate) fn commit<const BLOCKS: usize>(
         &mut self,
         now: Instant,
         grant: Grant<B>,
-        frame: FrameWritten,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
     ) -> Option<(WorkId, T)> {
         match grant.work {
@@ -3531,20 +3523,13 @@ impl<
             } => {
                 self.cursor = socket.slot().wrapping_add(1);
                 self.identification = self.identification.wrapping_add(1);
-                let outcome = match frame {
-                    FrameWritten::Written => Outcome::Accepted,
-                    FrameWritten::Missing => Outcome::Unknown,
-                };
                 let places = self
                     .sockets
                     .get_mut(socket.slot())
                     .map(|open| &mut open.places)
                     .filter(|places| places.of(place, serial).is_some());
                 let (protection, given) = match places {
-                    Some(places) if frame == FrameWritten::Written => {
-                        places.end_given(place, outcome, pool)
-                    }
-                    Some(places) => (places.end(place, outcome, pool), None),
+                    Some(places) => places.end_given(place, Outcome::Accepted, pool),
                     None => (Protection::NoneHeld, None),
                 };
                 if protection == Protection::Ended {

@@ -13,21 +13,16 @@ with a head, and no neighbor entry owing a request (a look at each of the
 table's entries); `false` says only that work may be ready. A `Grant` chooses one piece, named by a serial that never returns and
 by the station address it was chosen for, so an old grant sends neither later
 work nor work to another address. `NetworkOwner` alone holds the core, the pool
-and the port, and its `transmit` builds the frame, lets the port write and
-accept it, and commits the answer in one call. No frame leaves unknown to the
+and the port, and its `transmit` writes the frame in the buffer that the port lends and commits
+it in one call. No frame leaves unknown to the
 core, and the core has no state for work at the port. A datagram's outcome means
 accepted by the port, not delivered: until then its block stays with the core,
-and a refusal moves nothing. The owner keeps its own record of what the frame's
-fill did and reads the port's answer against it. A fill that fails comes back as
-the fill's own error, never as a port refusal, and ends a datagram
-`Outcome::Rejected`, or a producer's declined work `Outcome::Declined`. A port whose answer contradicts that record stops all
-publishing until the core retires: `Ok` after a failed or missing fill ends the
-work `Outcome::Unknown`, not repeated, whatever the fill's error, and a refusal of
-its own after a failed fill ends the work by the fill's cause. A port fault
-after a whole fill (`WorkLeft::EndsWithPort`, such as a buffer its memory refused)
-ends the work `Outcome::Rejected`, since the frame did not go, not repeated,
-and stops publishing the same way (`Unsent::PortFault`, `Broken::Fault`). Every end at
-publication, a frame taken or refused for good, passes the turn to the next
+and a port without a buffer moves nothing. The port lends its buffer for the call alone, and the
+owner answers it there, so nothing of a buffer is the network's behind it. A frame that its buffer
+does not hold ends its datagram `Outcome::Rejected`, and a producer's declined work ends
+`Outcome::Declined`; the buffer goes back unused either way. With each frame that is written the port
+is told whether more waits. Every end at
+publication, a frame written or one that fits no buffer, passes the turn to the next
 socket.
 
 ## Materialising the chosen work
@@ -113,8 +108,7 @@ the work's `WorkId`, and `open_local` gives the producer a send-only socket, who
 the UDP checksum, summed over that data in the slot, goes last. A frame the port
 took with its data written ends its declared work `Accepted` in that call:
 `Transmitted::ended` gives the work and its tag, the place is free, and no end
-of it is told later; the frame's own life after the port (its ticket, its air
-and its return) is the port's. A producer that declines
+of it is told later; the frame's own life after the port is the port's. A producer that declines
 (`Declined`) ends the work `Outcome::Declined`, which also passes the turn to
 the next socket, and `withdraw_declared` ends every work whose tag the producer
 no longer keeps so before any port saw it. A declared work is never queued
@@ -238,7 +232,7 @@ client that leaves loses no lease. A retired core gives the server back
   octets every client takes, so no option is ever left out.
 - A place owes one reply, the last its client asked for, eight in all; a client
   without a place gets its NAK or its INFORM's answer one at a time. A reply
-  past these bounds, or one the port refuses for good, is not sent, and the
+  past these bounds, or one that fits no buffer of the port, is not sent, and the
   client asks again (4.1).
 
 What the core does not take or do is told once, `NetEvent::Leasing`: an address

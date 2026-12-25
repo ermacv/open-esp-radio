@@ -1364,7 +1364,7 @@ pub(crate) mod sealed {
         /// The port took the frame of `serial` at `now`: a reply is owed no
         /// more, and a probe's wait begins.
         fn went(&mut self, now: Instant, serial: Serial);
-        /// The port refused the frame of `serial` for good: a reply is owed
+        /// The frame of `serial` fits no buffer of the port: a reply is owed
         /// no more, and an address that was not asked for is not offered. The
         /// client asks again, RFC 2131, 4.1.
         fn refused(&mut self, serial: Serial);

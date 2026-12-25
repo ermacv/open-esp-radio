@@ -49,10 +49,10 @@ fn produce_next<B>(
     stack: &mut Stack<B>,
     now: Instant,
     fill: impl FnOnce(WorkId, u32, &mut Payload<'_>) -> Result<(), Declined>,
-) -> Result<Option<(WorkId, u32)>, Unsent<&'static str>> {
+) -> Result<Option<(WorkId, u32)>, Unsent> {
     let demand = stack.poll_demand(now).unwrap();
     stack
-        .transmit(now, demand.grant(), fill, &())
+        .transmit(now, demand.grant(), fill, |_| true, &())
         .map(|sent| sent.ended)
 }
 
@@ -323,7 +323,7 @@ fn a_longer_frame_writes_past_the_run_and_another_frame_ends_it() {
         let _sent = stack.send(at(1), &channel, peer(), block).unwrap();
         let demand = stack.poll_demand(at(1)).unwrap();
         stack
-            .transmit(at(1), demand.grant(), unproduced, &())
+            .transmit(at(1), demand.grant(), unproduced, |_| true, &())
             .unwrap();
         assert_eq!(stack.port().buffer.as_ref().unwrap().1, None);
     });
@@ -346,7 +346,6 @@ fn a_fill_that_writes_part_of_its_data_is_declined_and_sends_nothing() {
             Some((work, 17, Outcome::Declined))
         );
         assert!(stack.port().sent.is_empty());
-        assert!(!stack.port_broken());
     });
 }
 
@@ -359,7 +358,7 @@ fn a_declared_work_waits_for_its_neighbor_without_a_slot() {
         assert_eq!(demand.ready().class, Class::Control, "its neighbor first");
         let calls = Cell::new(0);
         stack
-            .transmit(at(0), demand.grant(), writes(&calls), &())
+            .transmit(at(0), demand.grant(), writes(&calls), |_| true, &())
             .unwrap();
         assert_eq!(calls.get(), 0, "an ARP request fills no data");
         assert!(stack.poll_demand(at(0)).is_none(), "no slot during ARP");
@@ -381,7 +380,7 @@ fn a_refusal_before_the_fill_never_calls_it_and_the_work_stays() {
         let calls = Cell::new(0);
         assert_eq!(
             produce_next(stack, at(0), writes(&calls)),
-            Err(Unsent::Port("full"))
+            Err(Unsent::NoBuffer)
         );
         assert_eq!(calls.get(), 0);
         assert_eq!(end_of(stack, &socket.ends()), None, "it stays");
@@ -413,7 +412,6 @@ fn a_declining_fill_ends_its_work_declined_and_passes_the_turn() {
             end_of(stack, &local.ends()),
             Some((first, 20, Outcome::Declined))
         );
-        assert!(!stack.port_broken());
         let next = stack.poll_demand(at(0)).unwrap();
         assert_eq!(
             next.ready().flow,
@@ -421,7 +419,7 @@ fn a_declining_fill_ends_its_work_declined_and_passes_the_turn() {
             "the other socket goes first"
         );
         stack
-            .transmit(at(0), next.grant(), unproduced, &())
+            .transmit(at(0), next.grant(), unproduced, |_| true, &())
             .unwrap();
         assert_eq!(finished(stack.take_result(other)), Outcome::Accepted);
         assert_eq!(
@@ -429,47 +427,6 @@ fn a_declining_fill_ends_its_work_declined_and_passes_the_turn() {
             Some((second, 21))
         );
         assert_eq!(stack.port().sent.len(), 2);
-    });
-}
-
-#[test]
-fn a_yes_after_a_declined_fill_is_unknown_and_the_port_s_fault() {
-    world!(|stack| {
-        let socket = stack.open_local(6000, best_effort()).unwrap();
-        let work = stack.declare(at(0), &socket, broadcast(), 8, 22).unwrap();
-        stack.port_mut().faults.inject(PortFault::Careless);
-        let calls = Cell::new(0);
-        assert_eq!(
-            produce_next(stack, at(0), declines(&calls)),
-            Err(Unsent::PortContract)
-        );
-        assert_eq!(
-            end_of(stack, &socket.ends()),
-            Some((work, 22, Outcome::Unknown)),
-            "an unwritten frame the port took is no accepted work"
-        );
-        assert!(stack.port_broken());
-        assert!(stack.poll_demand(at(0)).is_none(), "never again");
-    });
-}
-
-#[test]
-fn a_port_refusal_after_a_declined_fill_ends_it_declined_and_is_the_port_s_fault() {
-    world!(|stack| {
-        let socket = stack.open_local(6000, best_effort()).unwrap();
-        let work = stack.declare(at(0), &socket, broadcast(), 8, 23).unwrap();
-        stack.port_mut().faults.inject(PortFault::Misreports);
-        let calls = Cell::new(0);
-        assert_eq!(
-            produce_next(stack, at(0), declines(&calls)),
-            Err(Unsent::FillMisreported("misreported"))
-        );
-        assert_eq!(
-            end_of(stack, &socket.ends()),
-            Some((work, 23, Outcome::Declined)),
-            "the fill's recorded cause"
-        );
-        assert!(stack.port_broken());
     });
 }
 
@@ -489,7 +446,6 @@ fn a_slot_too_short_for_a_produced_frame_ends_it_rejected_unfilled() {
             end_of(stack, &socket.ends()),
             Some((work, 24, Outcome::Rejected))
         );
-        assert!(!stack.port_broken());
     });
 }
 
@@ -520,7 +476,7 @@ fn a_close_ends_declared_work_and_its_stale_grant_fills_nothing() {
         let close = stack.close(socket).unwrap();
         let calls = Cell::new(0);
         assert_eq!(
-            stack.transmit(at(0), stale, writes(&calls), &()),
+            stack.transmit(at(0), stale, writes(&calls), |_| true, &()),
             Err(Unsent::Stale)
         );
         assert_eq!(calls.get(), 0, "no fill");
@@ -674,9 +630,9 @@ fn the_neighbor_counter_moves_on_every_release_of_protection() {
         // A final refusal of the port.
         let block = filled(stack.pool(), b"x");
         let command = stack.send(at(1), &channel, peer(), block).unwrap();
-        stack.port_mut().faults.inject(PortFault::Rejects);
+        stack.port_mut().room = Some(0);
         assert!(send_next(stack, at(1)).is_err());
-        stack.port_mut().faults.clear(PortFault::Rejects);
+        stack.port_mut().room = None;
         moved(stack, "a reject");
         let _ = stack.take_result(command);
         // An eviction.
@@ -708,7 +664,7 @@ fn the_neighbor_counter_moves_on_every_release_of_protection() {
         while let Some(demand) = stack.poll_demand(now) {
             passes.one();
             stack
-                .transmit(now, demand.grant(), unproduced, &())
+                .transmit(now, demand.grant(), unproduced, |_| true, &())
                 .unwrap();
             now = stack.poll_deadline().unwrap();
             stack.tick(now, &mut ());

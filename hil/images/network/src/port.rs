@@ -4,8 +4,8 @@ use core::task::{Context, Poll};
 
 use oer::network::EthernetHeader;
 use oer::network::ethernet::{
-    CopyReason, EthernetFrameView, FrameMeta, FramePort, FrameSource, Holding, Keep, LinkSnapshot,
-    LinkState, NeverHeld, PortWakes, Slot, Taken, Unpublished, WorkLeft,
+    Answer, CopyReason, EthernetFrameView, FramePort, FrameSource, Holding, Keep, Lent,
+    LinkSnapshot, LinkState, More, NeverHeld, PortWakes, Slot, Taken,
 };
 use oer_portable_memory_hand_over::QueueNotify;
 
@@ -14,70 +14,58 @@ use crate::cable::Plug;
 /// The network's end of the cable, as its port. `W` tells it, and `P` the console.
 pub struct HostPort<W: 'static, P: 'static> {
     plug: Plug<W, P>,
-    /// What the frame it refused last waits for.
-    refused: Refused,
+    raised: Raised,
 }
 
-/// What a refused frame waits for.
+/// Whether the network said that something waits, since a place was lent last.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Refused {
+enum Raised {
     Nothing,
-    Room,
-}
-
-/// Why the port did not take a frame.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Refusal {
-    /// The console has not taken those before it.
-    NoRoom,
-    /// Longer than a frame of the wire.
-    TooLong,
+    Something,
 }
 
 impl<W, P> HostPort<W, P> {
     pub const fn new(plug: Plug<W, P>) -> Self {
         Self {
             plug,
-            refused: Refused::Nothing,
+            raised: Raised::Nothing,
         }
     }
 }
 
 impl<W: QueueNotify, P: QueueNotify> FramePort for HostPort<W, P> {
-    type Refusal = Refusal;
-    type Ticket = ();
-
-    fn leaves(refusal: &Refusal) -> WorkLeft {
-        match refusal {
-            Refusal::NoRoom => WorkLeft::Waits,
-            Refusal::TooLong => WorkLeft::Ends,
-        }
+    fn raise(&mut self) {
+        self.raised = Raised::Something;
     }
 
-    fn publish<E>(
-        &mut self,
-        meta: FrameMeta,
-        fill: impl FnOnce(&mut Slot<'_>) -> Result<(), E>,
-    ) -> Result<(), Unpublished<Refusal, E>> {
+    fn lend(&mut self, write: impl FnOnce(&mut Slot<'_>) -> Answer) -> Lent {
+        if self.raised == Raised::Nothing {
+            return Lent::None;
+        }
         let Some(frame) = self.plug.out.vacant() else {
-            self.refused = Refused::Room;
-            return Err(Unpublished::Port(Refusal::NoRoom));
+            return Lent::None;
         };
-        let octets = frame
-            .of(meta.length)
-            .ok_or(Unpublished::Port(Refusal::TooLong))?;
-        // What a fill refuses is not sent: its place is the next frame's.
-        fill(&mut Slot::new(octets, None)).map_err(Unpublished::Fill)?;
-        self.plug.out.send();
-        self.refused = Refused::Nothing;
-        Ok(())
+        self.raised = Raised::Nothing;
+        // The place of one that is not sent is the next frame's.
+        if let Answer::Written {
+            frame: written,
+            more,
+        } = write(&mut Slot::new(frame.room(), None))
+        {
+            frame.holds(written.octets());
+            self.plug.out.send();
+            if more == More::Yes {
+                self.raised = Raised::Something;
+            }
+        }
+        Lent::One
     }
 }
 
 impl<W: QueueNotify, P: QueueNotify> PortWakes for HostPort<W, P> {
     fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let received = self.plug.came.poll_oldest(cx).is_ready();
-        let room = self.refused == Refused::Room && self.plug.out.poll_next(cx).is_ready();
+        let room = self.raised == Raised::Something && self.plug.out.poll_next(cx).is_ready();
         if received || room {
             Poll::Ready(())
         } else {
@@ -87,7 +75,6 @@ impl<W: QueueNotify, P: QueueNotify> PortWakes for HostPort<W, P> {
 }
 
 impl<W: QueueNotify, P: QueueNotify> FrameSource for HostPort<W, P> {
-    type Notice = ();
     type Held = NeverHeld;
 
     fn take_frame(
@@ -112,10 +99,6 @@ impl<W: QueueNotify, P: QueueNotify> FrameSource for HostPort<W, P> {
         Taken::Read
     }
 
-    fn take_notice(&mut self) -> Option<()> {
-        None
-    }
-
     fn link(&self) -> LinkSnapshot {
         LinkSnapshot {
             state: LinkState::Up,
@@ -123,3 +106,6 @@ impl<W: QueueNotify, P: QueueNotify> FrameSource for HostPort<W, P> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -78,8 +78,6 @@ pub enum Stage {
     Returns,
     /// Received frames taken in.
     Receive,
-    /// The port's notices taken.
-    Notices,
     /// The producer's offers, and publishing.
     Publish,
     /// Eviction, the delivery of results and datagrams, and the turn's end.

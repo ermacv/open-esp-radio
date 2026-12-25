@@ -93,7 +93,6 @@ pub struct Cycles {
     pub intake: u64,
     pub returns: u64,
     pub receive: u64,
-    pub notices: u64,
     pub publish: u64,
     pub settle: u64,
     /// What came home while the network waited.
@@ -133,6 +132,16 @@ impl Frame {
     pub fn of(&mut self, length: usize) -> Option<&mut [u8]> {
         self.length = Length::new(length).ok()?;
         Some(self.length.prefix_mut(&mut self.octets))
+    }
+
+    /// Room for the longest frame, whose octets [`Self::holds`] counts once they are written.
+    pub const fn room(&mut self) -> &mut [u8] {
+        &mut self.octets
+    }
+
+    /// Hold the first `length` octets of the [`Self::room`], [`MAX_FRAME`] at the most.
+    pub fn holds(&mut self, length: usize) {
+        self.length = Length::clamped(length);
     }
 
     /// Hold nothing.

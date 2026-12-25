@@ -197,8 +197,8 @@ fn an_image_places_two_networks_and_runs_each_beside_its_application() {
     };
     let clock: &'static VirtualClock = Box::leak(Box::new(VirtualClock::new()));
     let served = task(async move { first.run(clock, &mut ()).await });
-    let (cause, (echoed, ())) = run_tasks(clock, served, join(app, meets));
-    assert_eq!((cause, echoed), (EndCause::Stopped, 6));
+    let ((), (echoed, ())) = run_tasks(clock, served, join(app, meets));
+    assert_eq!(echoed, 6);
     // The other's are of its own brand, for the same code.
     drop((
         task(async move { second.run(clock, &mut ()).await }),
@@ -251,6 +251,5 @@ fn a_placed_service_evicts_as_its_policy_says() {
         }
         stop.try_send(()).ok().unwrap();
     };
-    let (cause, ()) = run_tasks(clock, service.run(clock, &mut ()), app);
-    assert_eq!(cause, EndCause::Stopped);
+    let ((), ()) = run_tasks(clock, service.run(clock, &mut ()), app);
 }
