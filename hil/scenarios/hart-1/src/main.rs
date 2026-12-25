@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_host_link::CallError;
 use oer_hil_services_hart_1::{
-    Arbitration, Clock, Clocked, Cross, Crossed, Hang, Lies, Lock, Looks, MOST_READS, Miss, Missed,
-    OPENED, Other, Ran, ReadBy, Request, Runs, SILENT, Spoil, Stray, Strayed, Together, TrapBoth,
-    Wait, Waited, WaitsBy, Walk, WalkBy, Walked, Which, Whole, Wrong, Wrote,
+    Arbitration, COPY_READS, Clock, Clocked, Copied, Copy, CopyEnd, Cross, Crossed, Hang, Harts,
+    Kept, Lies, Lock, Looks, MOST_KEPT, MOST_READS, Miss, Missed, OPENED, Other, Ran, ReadBy,
+    Request, Runs, SILENT, Spoil, Stray, Strayed, Together, TrapBoth, UPKEEPS, Upkeep, Wait,
+    Waited, WaitsBy, Walk, WalkBy, Walked, Way, Which, Whole, Work, Wrong, Wrote,
 };
 use oer_protocols_hil_protocol::{
     Service as _,
@@ -99,6 +100,14 @@ const CASES: &[Case] = &[
     Case {
         name: "a-walk-beside-a-walk",
         run: a_walk_beside_a_walk,
+    },
+    Case {
+        name: "harts-beside-the-dma",
+        run: harts_beside_the_dma,
+    },
+    Case {
+        name: "the-cache-s-upkeep",
+        run: the_cache_s_upkeep,
     },
     Case {
         name: "both-harts-write-the-whole-psram",
@@ -409,6 +418,129 @@ fn a_walk_beside_a_walk(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 "hart1_longest_cycles": hart1().map(|walk| walk.longest_cycles).max(),
             }),
         );
+    }
+    Ok(())
+}
+
+const WAYS: [Way; 3] = [Way::SramToPsram, Way::PsramToSram, Way::WithinPsram];
+/// How often each way is copied beside each work of the harts.
+const COPIES: usize = 12;
+
+/// Why a copy says nothing of what it cost, or shows that its data are not whole; none
+/// where neither.
+fn no_copy(asked: Copy, run: &Copied) -> Option<String> {
+    let behind = !matches!(asked.way, Way::PsramToSram);
+    let harts = match (asked.harts, run.hart0, run.hart1) {
+        // What was read before the copy is in the cache still, where nothing was loaded
+        // since: some of it is old, or the drop has nothing to do here.
+        (Harts::Rest, None, None) => (run.stale > 0) == behind,
+        (Harts::Hart0Walks, Some(hart0), None) => hart0.reads == COPY_READS && run.outlasted,
+        (Harts::BothWalk, Some(hart0), Some(hart1)) => {
+            hart0.reads == COPY_READS && run.outlasted && hart1.cycles >= hart0.cycles
+        }
+        _ => false,
+    };
+    let whole = run.end == CopyEnd::Whole && run.wrong == 0 && run.beside == 0 && run.octets > 0;
+    (run.lies != Lies::Psram || !harts || !whole).then(|| format!("{asked:?}: {run:?}"))
+}
+
+/// The octets of a microsecond, in hundredths, by a counter of 320 a microsecond.
+fn a_micro(run: &Copied) -> Option<u64> {
+    u64::from(run.octets)
+        .checked_mul(32_000)?
+        .checked_div(run.cycles)
+}
+
+/// What the DMA controller costs the harts, and what they cost it, is a record. That what it
+/// wrote is read whole is asked.
+fn harts_beside_the_dma(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let harts = [Harts::Rest, Harts::Hart0Walks, Harts::BothWalk];
+    let mut alone = [(Other::Rests, Vec::new()), (Other::Walks, Vec::new())];
+    let mut rows = harts
+        .iter()
+        .flat_map(|harts| WAYS.map(|way| (Copy { way, harts: *harts }, Vec::new())))
+        .collect::<Vec<_>>();
+    // In turn, so that what drifts drifts in all.
+    for _ in 0..COPIES {
+        for (other, runs) in &mut alone {
+            let asked = Walk {
+                other: *other,
+                reads: COPY_READS,
+            };
+            runs.push(cx.call(asked, ANSWER)?.hart0);
+        }
+        for (asked, runs) in &mut rows {
+            let run = cx.call(*asked, ANSWER)?;
+            if let Some(why) = no_copy(*asked, &run) {
+                return Err(Failure::Fail(why));
+            }
+            runs.push(run);
+        }
+    }
+    for (other, runs) in &alone {
+        cx.measure(
+            format!("no-copy/{other:?}").to_lowercase(),
+            serde_json::json!({
+                "hart0_hundredths_a_read": runs.iter().map(|run| a_read(*run)).collect::<Vec<_>>(),
+                "hart0_longest_cycles": runs.iter().map(|run| run.longest_cycles).max(),
+            }),
+        );
+    }
+    for (asked, runs) in &rows {
+        let hart =
+            |of: fn(&Copied) -> Option<WalkBy>| runs.iter().filter_map(of).collect::<Vec<_>>();
+        let (hart0, hart1) = (hart(|run| run.hart0), hart(|run| run.hart1));
+        let reads = |walks: &[WalkBy]| walks.iter().map(|walk| a_read(*walk)).collect::<Vec<_>>();
+        cx.measure(
+            format!("copy/{:?}/{:?}", asked.way, asked.harts).to_lowercase(),
+            serde_json::json!({
+                "hundredths_of_octets_a_micro": runs.iter().map(a_micro).collect::<Vec<_>>(),
+                "hart0_hundredths_a_read": reads(&hart0),
+                "hart0_longest_cycles": hart0.iter().map(|walk| walk.longest_cycles).max(),
+                "hart1_hundredths_a_read": reads(&hart1),
+                "hart1_longest_cycles": hart1.iter().map(|walk| walk.longest_cycles).max(),
+                "stale_words": runs.iter().map(|run| run.stale).collect::<Vec<_>>(),
+            }),
+        );
+    }
+    Ok(())
+}
+
+/// What the data cache's work over a buffer takes, and what hart 0's loads take meanwhile.
+fn the_cache_s_upkeep(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for octets in [64, 1_536, MOST_KEPT] {
+        for work in [
+            Work::None,
+            Work::WriteBackWritten,
+            Work::WriteBackClean,
+            Work::Drop,
+        ] {
+            for hart0 in [Other::Rests, Other::Walks] {
+                let kept: Kept = cx.call(
+                    Upkeep {
+                        work,
+                        octets,
+                        hart0,
+                    },
+                    ANSWER,
+                )?;
+                if kept.done != UPKEEPS {
+                    return Err(Failure::Fail(format!(
+                        "{work:?} over {octets} octets: {kept:?}"
+                    )));
+                }
+                cx.measure(
+                    format!("upkeep/{work:?}/{octets}/{hart0:?}").to_lowercase(),
+                    serde_json::json!({
+                        "least_cycles": kept.least_cycles,
+                        "longest_cycles": kept.longest_cycles,
+                        "loads": kept.loads.reads,
+                        "hundredths_a_load": a_read(kept.loads),
+                        "longest_load_cycles": kept.loads.longest_cycles,
+                    }),
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -843,6 +975,67 @@ mod tests {
         ] {
             assert!(two_times(&[run(read), run(wrong)]).is_some(), "{wrong:?}");
         }
+    }
+
+    #[test]
+    fn a_copy_counts_where_it_outlasts_the_walk_and_its_data_are_whole() {
+        let walk = |cycles| {
+            Some(WalkBy {
+                reads: COPY_READS,
+                longest_cycles: 200,
+                cycles,
+            })
+        };
+        let good = Copied {
+            hart0: walk(1_000),
+            hart1: walk(1_000),
+            octets: 4_032,
+            cycles: 1_000,
+            outlasted: true,
+            end: CopyEnd::Whole,
+            stale: 0,
+            wrong: 0,
+            beside: 0,
+            lies: Lies::Psram,
+        };
+        let asked = |way, harts| Copy { way, harts };
+        let both = asked(Way::SramToPsram, Harts::BothWalk);
+        assert_eq!(no_copy(both, &good), None);
+        for bad in [
+            Copied {
+                hart1: walk(999),
+                ..good
+            },
+            Copied {
+                outlasted: false,
+                ..good
+            },
+            Copied {
+                end: CopyEnd::Faulted,
+                ..good
+            },
+            Copied { wrong: 1, ..good },
+            Copied { beside: 1, ..good },
+            Copied { octets: 0, ..good },
+            Copied {
+                lies: Lies::Elsewhere,
+                ..good
+            },
+        ] {
+            assert!(no_copy(both, &bad).is_some(), "{bad:?}");
+        }
+        // With the harts at rest the old words are the control of the drop.
+        let rest = |stale| Copied {
+            hart0: None,
+            hart1: None,
+            stale,
+            ..good
+        };
+        let to = |way| asked(way, Harts::Rest);
+        assert_eq!(no_copy(to(Way::WithinPsram), &rest(1)), None);
+        assert!(no_copy(to(Way::WithinPsram), &rest(0)).is_some());
+        assert_eq!(no_copy(to(Way::PsramToSram), &rest(0)), None);
+        assert_eq!(a_micro(&rest(0)), Some(129_024));
     }
 
     #[test]

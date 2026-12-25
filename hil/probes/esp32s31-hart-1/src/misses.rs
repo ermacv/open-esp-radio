@@ -114,6 +114,22 @@ pub fn walk(reads: u32) -> Walk {
     walk_in(&ASKED.walked, |reads| reads >= asked)
 }
 
+/// One load of hart 0's walk, its `at`-th.
+pub fn load(at: u32) -> Ticks<HartCycles> {
+    let at = at as usize;
+    let word = ASKED
+        .walked
+        .get(at % LINES)
+        .and_then(|line| line.0.get((at / LINES) % WORDS));
+    let start = cycle32();
+    if let Some(word) = word {
+        // ORDERING: Relaxed: nobody writes the memory.
+        let _read = word.load(Ordering::Relaxed);
+    }
+    fence();
+    cycle32().since(start)
+}
+
 /// Walk a memory as large beside it until `is_over`: hart 1's.
 pub fn walk_beside(is_over: impl Fn() -> bool) -> Walk {
     walk_in(&ASKED.beside, |_| is_over())

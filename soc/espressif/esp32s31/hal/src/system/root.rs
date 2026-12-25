@@ -377,6 +377,8 @@ impl Root {
             // The bootstrap measured RC_SLOW by timer group zero's frequency counter
             // (`drivers/lp-clocks`); the runtime measures nothing.
             slow_clock_calibration: _,
+            // Nothing transfers by this controller.
+            axi_dma: _,
         } = self.partitions;
         let BootPeripherals {
             hp_sys_clkrst_boot_clock,

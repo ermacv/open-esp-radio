@@ -2043,6 +2043,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-drivers-cache",
  "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-platform-layout",
  "oer-soc-espressif-family-drivers-system-timer",

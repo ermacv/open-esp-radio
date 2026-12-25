@@ -52,6 +52,24 @@ signed capacitor correction's spill into the frequency-memory mode byte.
   volatile word access. After a proven handover (a completed RX unit), the
   bytes are plain memory the CPU owns.
 
+## A buffer in the PSRAM or in SRAM
+
+A controller that reaches both, as the S31's `AXI_DMA` does, takes a buffer in either. In
+the PSRAM it shares one path with both harts, whose code, data and stacks lie there: while it
+copies, a hart's load past the cache takes about twice as long at the least, and four times where
+both harts load and it writes (`HW_S31_HARTS_BESIDE_THE_DMA_20261225`). The harts slow it by
+a fifth to two fifths. The upkeep beside it is small: a drop of up to 1 536 octets takes a
+microsecond, a write-back of as many written ones five
+(`HW_S31_CACHE_UPKEEP_20261225`), and a write-back holds the harts as a copy does. So:
+
+- **SRAM** for what is short and frequent, and for what is in work while a deadline runs:
+  descriptors always, a peripheral's small frames, a ring that is never empty.
+- **The PSRAM** for what is large and rare, where SRAM has no room. The cost lasts as long as
+  the octets take. The buffer is whole lines of the cache that hold nothing else: it is
+  dropped behind what the hardware wrote, and written back before what it reads. Without the
+  drop a hart reads what was there before.
+- A copy within the PSRAM is the dearest of all to the harts.
+
 ## Three layers
 
 Same split as for registers: the model says what lies where and who writes

@@ -5,6 +5,8 @@
 #[cfg(target_arch = "riscv32")]
 mod clock;
 #[cfg(target_arch = "riscv32")]
+mod copies;
+#[cfg(target_arch = "riscv32")]
 mod harts;
 #[cfg(target_arch = "riscv32")]
 mod image;

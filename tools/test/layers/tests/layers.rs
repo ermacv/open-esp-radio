@@ -11361,6 +11361,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_RADIO_PROBES,
     ),
     (
+        "hil/probes/esp32s31-hart-1/src/copies.rs",
+        "clippy::disallowed_methods",
+        1,
+        "the probe copies by the DMA controller, which nothing else claims: its words, a buffer's address behind the cache and the lines that are dropped",
+    ),
+    (
+        "hil/probes/esp32s31-hart-1/src/copies.rs",
+        "unsafe_code",
+        1,
+        "the probe copies by the DMA controller, which nothing else claims: its words, a buffer's address behind the cache and the lines that are dropped",
+    ),
+    (
         "hil/probes/esp32s31-hart-1/src/stray.rs",
         "clippy::disallowed_methods",
         1,
