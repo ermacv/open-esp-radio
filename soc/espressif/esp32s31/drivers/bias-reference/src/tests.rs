@@ -69,9 +69,9 @@ struct Behind(Rc<Reference>);
 
 impl AnalogSpace for Behind {
     fn written(&self, address: Address, byte: u8, now: RunInstant) {
-        if address == RUNS.address() {
+        if address == IR_RESETB.address() {
             let before = self.0.bytes.byte(address).unwrap_or(RUNNING);
-            if RUNS.extract(before) == 0 && RUNS.extract(byte) == 1 {
+            if IR_RESETB.extract(before) == 0 && IR_RESETB.extract(byte) == 1 {
                 self.0.polls.set(0);
                 let code = self.0.next.borrow_mut().pop_front();
                 self.0
@@ -83,9 +83,9 @@ impl AnalogSpace for Behind {
     }
 
     fn answer(&self, address: Address, _: RunInstant) -> u8 {
-        if address == CALIBRATED.address() {
+        if address == CODE.address() {
             self.0.code.get()
-        } else if address == DONE.address() {
+        } else if address == O_DONE_FLAG.address() {
             // The bandgap's flag stands meanwhile, as it did on s31-a.
             let polls = self.0.polls.get().saturating_add(1);
             self.0.polls.set(polls);
@@ -93,7 +93,7 @@ impl AnalogSpace for Behind {
                 Some(slow) if polls > slow => 0x49,
                 _ => 0x48,
             }
-        } else if address == RUNS.address() {
+        } else if address == IR_RESETB.address() {
             self.0.bytes.byte(address).unwrap_or(RUNNING)
         } else {
             self.0.bytes.byte(address).unwrap_or(0x07)
@@ -159,9 +159,9 @@ fn the_makers_code_is_forced_and_the_byte_s_other_bits_stay() {
         taken(&reference, Some(79)),
         Ok(Taken::Maker(BiasCode::new(79)))
     );
-    assert_eq!(reference.bytes.byte(EXTERNAL.address()), Some(79));
+    assert_eq!(reference.bytes.byte(EXT_CODE.address()), Some(79));
     // The brownout's threshold, 7, lies in the same byte.
-    assert_eq!(reference.bytes.byte(FORCED.address()), Some(0x47));
+    assert_eq!(reference.bytes.byte(IR_FORCE_CODE.address()), Some(0x47));
 }
 
 /// A good calibration is not touched, at the ends of the failed band's neighbours either.
@@ -180,7 +180,7 @@ fn a_failed_calibration_is_made_anew_until_it_is_good() {
         let reference = Rc::new(Reference::new(code, &[87], Some(40)));
         assert_eq!(taken(&reference, None), own(87, 1));
         // The calibration runs on, the byte's other bits as they were.
-        assert_eq!(reference.bytes.byte(RUNS.address()), Some(RUNNING));
+        assert_eq!(reference.bytes.byte(IR_RESETB.address()), Some(RUNNING));
     }
     let reference = Rc::new(Reference::new(128, &[129, 127, 86], Some(3)));
     assert_eq!(taken(&reference, None), own(86, 3));
@@ -206,7 +206,7 @@ fn a_calibration_that_does_not_end_is_a_wait_by_its_name() {
         )))
     );
     // The reset is let go all the same.
-    assert_eq!(reference.bytes.byte(RUNS.address()), Some(RUNNING));
+    assert_eq!(reference.bytes.byte(IR_RESETB.address()), Some(RUNNING));
 }
 
 #[test]

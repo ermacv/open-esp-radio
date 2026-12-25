@@ -27,16 +27,16 @@ fn vendor(reference: &Rc<Reference>, start: Start, code: Option<u8>) -> Vec<Comm
         };
         if let Some(code) = code {
             // set_ocode_by_efuse
-            set(routed!(EXTERNAL).value_in(code));
-            set(bit!(FORCED, 1));
+            set(routed!(EXT_CODE).value_in(code));
+            set(bit!(IR_FORCE_CODE, 1));
             return;
         }
         // calibrate_ocode
-        set(bit!(RUNS, 0));
-        set(bit!(RUNS, 1));
+        set(bit!(IR_RESETB, 0));
+        set(bit!(IR_RESETB, 1));
         let mut flag =
             |field| read_field(master.renew(), field, bus).expect("the bus answers") == 1;
-        while !flag(routed!(DONE)) || !flag(routed!(BANDGAP_DONE)) {}
+        while !flag(routed!(O_DONE_FLAG)) || !flag(routed!(BG_O_DONE_FLAG)) {}
     })
     .0
 }
@@ -53,7 +53,7 @@ fn ours(reference: &Rc<Reference>, code: Option<u8>) -> Vec<Command> {
 fn looks(reference: &Rc<Reference>) -> Vec<Command> {
     over(reference, HostIdle::AtFirstRead, |master, deadline| {
         let bus = deadline.bounded(WAITS.bus);
-        read_field(master, routed!(CALIBRATED), bus).expect("the bus answers");
+        read_field(master, routed!(CODE), bus).expect("the bus answers");
     })
     .0
 }

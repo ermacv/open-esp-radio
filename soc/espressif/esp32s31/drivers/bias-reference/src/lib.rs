@@ -35,7 +35,7 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{
     Fault, FieldValue, Master, Request, read_field, routed_field, write_field,
 };
 use oer_soc_espressif_esp32s31_ip_lp_ana_block::bias::{
-    BANDGAP_DONE, CALIBRATED, DONE, EXTERNAL, FORCED, RUNS,
+    BG_O_DONE_FLAG, CODE, EXT_CODE, IR_FORCE_CODE, IR_RESETB, O_DONE_FLAG,
 };
 pub use oer_soc_espressif_esp32s31_knowledge::bias::BiasCode;
 use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline, BootWait, WaitFailure};
@@ -130,14 +130,14 @@ pub fn take<P: Placement, C: Clock<Boot> + ?Sized>(
     let bus = deadline.bounded(waits.bus);
     if let Some(code) = maker {
         // The field is the whole byte.
-        let external: FieldValue<Request> = routed!(EXTERNAL).value_in(code.get());
+        let external: FieldValue<Request> = routed!(EXT_CODE).value_in(code.get());
         write_field(master.renew(), external, bus)?;
-        write_field(master, bit!(FORCED, 1), bus)?;
+        write_field(master, bit!(IR_FORCE_CODE, 1), bus)?;
         return Ok(Taken::Maker(code));
     }
     let mut calibrations = Length::constant::<0>();
     loop {
-        let code = BiasCode::new(read_field(master.renew(), routed!(CALIBRATED), bus)?);
+        let code = BiasCode::new(read_field(master.renew(), routed!(CODE), bus)?);
         if !FAILED.contains(&code.get()) {
             return Ok(Taken::Own { code, calibrations });
         }
@@ -157,10 +157,10 @@ fn calibrate<P: Placement, C: Clock<Boot> + ?Sized>(
     deadline: &BootDeadline<'_, C>,
 ) -> Result<(), BiasFailure> {
     let bus = deadline.bounded(waits.bus);
-    write_field(master.renew(), bit!(RUNS, 0), bus)?;
-    write_field(master.renew(), bit!(RUNS, 1), bus)?;
+    write_field(master.renew(), bit!(IR_RESETB, 0), bus)?;
+    write_field(master.renew(), bit!(IR_RESETB, 1), bus)?;
     let flags = deadline.poll(waits.calibration, || {
-        for flag in [routed!(DONE), routed!(BANDGAP_DONE)] {
+        for flag in [routed!(O_DONE_FLAG), routed!(BG_O_DONE_FLAG)] {
             match read_field(master.renew(), flag, bus) {
                 Ok(1) => {}
                 Ok(_) => return None,

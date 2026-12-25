@@ -38,22 +38,22 @@ use oer_soc_espressif_esp32s31_pac::{instances, lp_ana::LpAnaBrownout};
 /// register space beside the detector's threshold, unrouted: the driver of the reference
 /// routes them as the detector's does.
 ///
-/// SOURCE: ESP_IDF_B30AD8BA_S31_OCODE; HW_S31_BIAS_REFERENCE_20261225 ([`CALIBRATED`](bias::CALIBRATED)).
+/// SOURCE: ESP_IDF_B30AD8BA_S31_OCODE; HW_S31_BIAS_REFERENCE_20261225 ([`CODE`](bias::CODE)).
 pub mod bias {
     use oer_soc_espressif_esp32s31_pac::analog_i2c::ulp_bod;
 
     /// The code that the reference's own calibration came to.
-    pub use ulp_bod::bias_reference_code::CODE as CALIBRATED;
+    pub use ulp_bod::bias_reference_code::CODE;
     /// The external code.
-    pub use ulp_bod::bias_reference_external_code::EXT_CODE as EXTERNAL;
+    pub use ulp_bod::bias_reference_external_code::EXT_CODE;
     /// The bandgap's part of the calibration ended.
-    pub use ulp_bod::bias_reference_flags::BG_O_DONE_FLAG as BANDGAP_DONE;
+    pub use ulp_bod::bias_reference_flags::BG_O_DONE_FLAG;
     /// The calibration ended.
-    pub use ulp_bod::bias_reference_flags::O_DONE_FLAG as DONE;
+    pub use ulp_bod::bias_reference_flags::O_DONE_FLAG;
     /// The calibration's reset, active low.
-    pub use ulp_bod::bias_reference_reset::IR_RESETB as RUNS;
+    pub use ulp_bod::bias_reference_reset::IR_RESETB;
     /// The external code drives the reference.
-    pub use ulp_bod::i2c_bod_threshold::IR_FORCE_CODE as FORCED;
+    pub use ulp_bod::i2c_bod_threshold::IR_FORCE_CODE;
 }
 
 #[cfg(test)]
