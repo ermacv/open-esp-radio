@@ -1867,19 +1867,75 @@ pub mod check {
     /// disjoint byte registers of it. A byte a block only observes of a
     /// shared block ([`Registers::OBSERVED_SHARED_BYTES`](super::Registers))
     /// is no claim: its shared block lists it.
-    pub const fn disjoint_blocks(blocks: &[Claimed]) -> bool {
-        let mut rest = blocks;
-        while let [first, others @ ..] = rest {
-            let mut tail = others;
-            while let [second, more @ ..] = tail {
-                if !disjoint_claims(*first, *second) {
+    ///
+    /// Only blocks whose [`Span`]s meet are compared place by place: a chip's root claims
+    /// hundreds, and the compiler limits what a constant's evaluation takes.
+    pub const fn disjoint_blocks<const N: usize>(blocks: &[Claimed; N]) -> bool {
+        let mut spans = [Span::Unknown; N];
+        let (mut unfilled, mut claims) = (spans.as_mut_slice(), blocks.as_slice());
+        while let ([span, spans @ ..], [claim, more @ ..]) = (unfilled, claims) {
+            *span = Span::of(*claim);
+            (unfilled, claims) = (spans, more);
+        }
+        let (mut rest, mut spans) = (blocks.as_slice(), spans.as_slice());
+        while let ([first, others @ ..], [span, their_spans @ ..]) = (rest, spans) {
+            let (mut tail, mut tail_spans) = (others, their_spans);
+            while let ([second, more @ ..], [second_span, more_spans @ ..]) = (tail, tail_spans) {
+                if span.meets(*second_span) && !disjoint_claims(*first, *second) {
                     return false;
                 }
-                tail = more;
+                (tail, tail_spans) = (more, more_spans);
             }
-            rest = others;
+            (rest, spans) = (others, their_spans);
         }
         true
+    }
+
+    /// The words from a claim's first place to its last.
+    #[derive(Clone, Copy)]
+    enum Span {
+        /// By the addresses of the first word and of the last.
+        Words(usize, usize),
+        /// It ends past the address space, or holds no place: it is compared with every one.
+        Unknown,
+    }
+
+    impl Span {
+        const fn of((base, words, bytes): Claimed) -> Self {
+            let (first, last) = match (ends(words), ends(bytes)) {
+                (Some(ends), None) | (None, Some(ends)) => ends,
+                (Some((word, last_word)), Some((byte, last_byte))) => (
+                    if word < byte { word } else { byte },
+                    if last_word > last_byte {
+                        last_word
+                    } else {
+                        last_byte
+                    },
+                ),
+                (None, None) => return Self::Unknown,
+            };
+            match (base.checked_add(first), base.checked_add(last)) {
+                (Some(first), Some(last)) => Self::Words(first & !3, last & !3),
+                _ => Self::Unknown,
+            }
+        }
+
+        const fn meets(self, other: Self) -> bool {
+            match (self, other) {
+                (Self::Words(first, last), Self::Words(other, other_last)) => {
+                    first <= other_last && other <= last
+                }
+                _ => true,
+            }
+        }
+    }
+
+    /// The first and the last of ascending offsets.
+    const fn ends(offsets: &[usize]) -> Option<(usize, usize)> {
+        match (offsets.first(), offsets.last()) {
+            (Some(first), Some(last)) => Some((*first, *last)),
+            _ => None,
+        }
     }
 
     /// Whether two claimed blocks claim no common place.

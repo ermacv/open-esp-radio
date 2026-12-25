@@ -199,6 +199,23 @@ fn interleaved_blocks_are_disjoint_unless_they_share_a_word() {
 }
 
 #[test]
+fn blocks_that_meet_at_an_end_alone_are_compared() {
+    use super::check::{Claimed, disjoint_blocks};
+    let first: Claimed = (0x1000, &[0, 0x40], &[]);
+    // The last word of one is the first of the other, by a word and by a byte of it, either
+    // way round, and with a block between that meets neither.
+    let far: Claimed = (0x9000, &[0], &[]);
+    let word: Claimed = (0x1040, &[0, 0x40], &[]);
+    let byte: Claimed = (0x1000, &[0x80], &[0x43]);
+    for shared in [word, byte] {
+        assert!(!disjoint_blocks(&[first, far, shared]));
+        assert!(!disjoint_blocks(&[shared, far, first]));
+    }
+    let next: Claimed = (0x1044, &[0], &[]);
+    assert!(disjoint_blocks(&[first, far, next]));
+}
+
+#[test]
 fn two_blocks_share_a_word_only_as_disjoint_bytes_of_it() {
     use super::check::{Claimed, disjoint_blocks};
     // A line's word as four byte registers, held by two blocks: the
