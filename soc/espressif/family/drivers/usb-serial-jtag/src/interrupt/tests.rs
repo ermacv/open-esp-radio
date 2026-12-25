@@ -29,7 +29,7 @@ fn a_handler_without_events_raises_nothing() {
 fn a_raised_event_waits_on_the_signal_for_the_task() {
     let interrupt = interrupt();
     let block = Shared::default();
-    block.lock().events.out_received = true;
+    block.lock().events = crate::Event::OutReceived.set();
     interrupt.service(&mut Irq(block.clone()));
     assert_eq!(
         interrupt.signal().has_pending(),

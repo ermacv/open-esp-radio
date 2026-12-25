@@ -98,23 +98,6 @@ impl TrapRegisters {
     }
 }
 
-/// The handler the current hart's active vector table (MTVT) holds for
-/// `vector`; `None` beyond the table.
-#[cfg(target_arch = "riscv32")]
-#[inline(always)]
-pub fn current_hart_vector_slot(vector: usize) -> Option<u32> {
-    if vector >= VECTORS {
-        return None;
-    }
-    let table = oer_portable_machine_riscv::read_mtvt() as *const u32;
-    // SAFETY: MTVT addresses the hart's table of `VECTORS` entries, which
-    // the runtime installed, and `vector` is below `VECTORS`.
-    let entry = unsafe { table.add(vector) };
-    // SAFETY: the entry is a word-aligned word of that table in SRAM;
-    // reading it calls nothing.
-    Some(unsafe { entry.read_volatile() })
-}
-
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
 use crate::retained_fault::{Claim, Ends};
 use crate::starts::Start;

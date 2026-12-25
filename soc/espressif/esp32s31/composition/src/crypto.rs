@@ -97,13 +97,13 @@ where
 /// task, the signal its handler raises ([`ecc_interrupt`]) and the executor's
 /// other tasks.
 pub struct EccWaits<E: SignalExecutor, T> {
-    signal: &'static IrqSignal<E>,
+    signal: &'static IrqSignal<E, EccFact>,
     timer: T,
 }
 
 impl<E: SignalExecutor, T: Timer> EccWaits<E, T> {
     /// Over `signal`, which [`ecc_interrupt`] alone raises.
-    pub const fn new(signal: &'static IrqSignal<E>, timer: T) -> Self {
+    pub const fn new(signal: &'static IrqSignal<E, EccFact>, timer: T) -> Self {
         Self { signal, timer }
     }
 }
@@ -112,14 +112,20 @@ impl<E: SignalExecutor, T: Timer> EccWaits<E, T> {
 #[inline(always)]
 pub fn ecc_interrupt<E: SignalExecutor>(
     done: &mut Done<EccPlacement>,
-    signal: &'static IrqSignal<E>,
+    signal: &'static IrqSignal<E, EccFact>,
 ) {
     done.acknowledge();
-    signal.raise(ENDED);
+    signal.raise(EccFact::Ended.set());
 }
 
-/// The one fact of the engine's signal.
-const ENDED: u32 = 1;
+oer_portable_values_bounded::members! {
+    /// The one fact of the engine's signal.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum EccFact {
+        /// The calculation ended.
+        Ended,
+    }
+}
 
 impl<E: SignalExecutor, T: Timer> Clock for EccWaits<E, T> {
     fn now(&self) -> Instant {

@@ -34,7 +34,9 @@
 mod binding;
 mod cell;
 pub use binding::{FromHandler, FromOwnTask, Raisers};
-pub use cell::{AccessRefused, Raiser, SignalCore, SignalList};
+pub use cell::{AccessRefused, SignalList};
+
+use cell::SignalCore;
 
 use core::{
     marker::PhantomData,
@@ -42,6 +44,8 @@ use core::{
 };
 
 use oer_portable_machine_mmio::SourceNumber;
+use oer_portable_memory_hand_over::LatchSet;
+use oer_portable_values_bounded::{Member, Set};
 
 use crate::{Entered, ExecutionContext};
 
@@ -57,7 +61,7 @@ pub trait SignalExecutor: Sized + 'static {
     type Context: ExecutionContext;
     /// Software interrupt source of this executor.
     const SOURCE: SourceNumber;
-    fn pend(signal: &'static IrqSignal<Self>);
+    fn pend<M: Member>(signal: &'static IrqSignal<Self, M>);
     fn list() -> &'static SignalList<Self::Task, Self::Context>;
     /// The task whose poll runs now, named by `cx`'s waker.
     ///
@@ -90,12 +94,32 @@ fn context_task<E: SignalExecutor>(
     }
 }
 
-/// One coalesced word of facts from an interrupt handler to one task,
+/// The word of `facts`, as the signal's atomic keeps it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a signal keeps its facts' word, as a latch does"
+)]
+#[inline(always)]
+fn word<M: Member>(facts: Set<M>) -> u32 {
+    facts.word()
+}
+
+/// The facts of `word`, a union of the words of [`word`].
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a signal keeps its facts' word, as a latch does"
+)]
+#[inline(always)]
+fn facts<M: Member>(word: u32) -> Set<M> {
+    Set::of_word(word)
+}
+
+/// The facts `M` from an interrupt handler to one task, coalesced in one word and
 /// bound to its executor at the type level.
 #[repr(transparent)]
-pub struct IrqSignal<E: SignalExecutor> {
+pub struct IrqSignal<E: SignalExecutor, M: Member> {
     core: SignalCore<E::Task, E::Context>,
-    executor: PhantomData<fn() -> E>,
+    kinds: PhantomData<fn() -> (E, M)>,
 }
 
 /// The caller cannot access the signal's executor-owned state: it runs in
@@ -109,7 +133,7 @@ pub struct ForeignContext;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ForeignTask;
 
-impl<E: SignalExecutor> IrqSignal<E> {
+impl<E: SignalExecutor, M: Member> IrqSignal<E, M> {
     /// A signal of `E` with no fact. `Target` is its executor's table entry;
     /// `R` names every raising handler or task (`FromHandler`,
     /// `FromOwnTask`, or nested pairs).
@@ -135,7 +159,7 @@ impl<E: SignalExecutor> IrqSignal<E> {
     const fn empty() -> Self {
         Self {
             core: SignalCore::new(),
-            executor: PhantomData,
+            kinds: PhantomData,
         }
     }
 
@@ -150,7 +174,7 @@ impl<E: SignalExecutor> IrqSignal<E> {
     /// construction; this method does not check the caller's context.
     /// Inlined into the interrupt handler's placement.
     #[inline(always)]
-    pub fn raise(&'static self, facts: u32) -> bool {
+    pub fn raise(&'static self, facts: Set<M>) -> bool {
         match self.raise_deferred(facts).pend {
             Some(pend) => {
                 pend.pend();
@@ -163,11 +187,11 @@ impl<E: SignalExecutor> IrqSignal<E> {
     /// Raise facts, deferring a new fact's pend until the register
     /// transaction ends.
     #[inline(always)]
-    pub fn raise_deferred(&'static self, facts: u32) -> Raised<E> {
-        let previous = self.core.raise(facts);
+    pub fn raise_deferred(&'static self, raised: Set<M>) -> Raised<E, M> {
+        let previous = facts::<M>(self.core.raise(word(raised)));
         Raised {
             previous,
-            pend: (facts & !previous != 0).then_some(SignalPend { signal: self }),
+            pend: (!previous.includes(raised)).then_some(SignalPend { signal: self }),
         }
     }
 
@@ -186,21 +210,24 @@ impl<E: SignalExecutor> IrqSignal<E> {
     /// # Errors
     /// The executor context is unavailable, including a nested state borrow;
     /// facts stay raised.
-    pub fn take(&'static self) -> Result<u32, ForeignContext> {
-        self.core.take(&context::<E>()?.0).ok_or(ForeignContext)
+    pub fn take(&'static self) -> Result<Set<M>, ForeignContext> {
+        self.core
+            .take(&context::<E>()?.0)
+            .map(facts)
+            .ok_or(ForeignContext)
     }
 
     /// Retain facts in the existing atomic instrumentation mask.
     #[cfg(oer_debug_control)]
-    pub fn debug_hold(&'static self, facts: u32) {
-        self.core.debug_hold(facts);
+    pub fn debug_hold(&'static self, facts: Set<M>) {
+        self.core.debug_hold(word(facts));
     }
 
     /// Let go the facts [`Self::debug_hold`] retains. It touches no
     /// task-owned state; the image arranges another owning poll.
     #[cfg(oer_debug_control)]
-    pub fn debug_release(&'static self, facts: u32) {
-        self.core.debug_release(facts);
+    pub fn debug_release(&'static self, facts: Set<M>) {
+        self.core.debug_release(word(facts));
     }
 
     /// Register the polling task, then take facts; pending while none
@@ -210,14 +237,14 @@ impl<E: SignalExecutor> IrqSignal<E> {
     /// The caller runs outside the signal's executor, or `cx`'s waker names
     /// no task that executor polls now ([`ForeignTask`]), or executor-owned
     /// state is already borrowed; facts stay raised.
-    pub fn poll_take(&'static self, cx: &mut Context<'_>) -> Poll<Result<u32, ForeignContext>> {
+    pub fn poll_take(&'static self, cx: &mut Context<'_>) -> Poll<Result<Set<M>, ForeignContext>> {
         let (token, task) = match context_task::<E>(cx) {
             Ok(found) => found,
             Err(e) => return Poll::Ready(Err(e)),
         };
         self.core
             .poll_take(task, E::list(), &token.0)
-            .map(|result| result.map_err(|_| ForeignContext))
+            .map(|result| result.map(facts).map_err(|_| ForeignContext))
     }
 
     /// Register the polling task, then report pending facts without taking
@@ -252,7 +279,7 @@ impl<E: SignalExecutor> IrqSignal<E> {
     ///
     /// # Errors
     /// The executor context is unavailable, including a nested state borrow.
-    pub async fn wait(&'static self) -> Result<u32, ForeignContext> {
+    pub async fn wait(&'static self) -> Result<Set<M>, ForeignContext> {
         core::future::poll_fn(|cx| self.poll_take(cx)).await
     }
 
@@ -267,18 +294,18 @@ impl<E: SignalExecutor> IrqSignal<E> {
 
 /// One raise: the previous facts and the pend a new fact owes.
 #[must_use = "pend the executor after ending the register transaction"]
-pub struct Raised<E: SignalExecutor> {
-    pub previous: u32,
-    pub pend: Option<SignalPend<E>>,
+pub struct Raised<E: SignalExecutor, M: Member> {
+    pub previous: Set<M>,
+    pub pend: Option<SignalPend<E, M>>,
 }
 
 /// The pend a newly raised fact owes its executor.
 #[must_use = "pend the executor after ending the register transaction"]
-pub struct SignalPend<E: SignalExecutor> {
-    signal: &'static IrqSignal<E>,
+pub struct SignalPend<E: SignalExecutor, M: Member> {
+    signal: &'static IrqSignal<E, M>,
 }
 
-impl<E: SignalExecutor> SignalPend<E> {
+impl<E: SignalExecutor, M: Member> SignalPend<E, M> {
     /// Pend the signal's executor.
     #[inline(always)]
     pub fn pend(self) {
@@ -301,8 +328,10 @@ pub fn service<E: SignalExecutor>() {
 #[cfg(any(test, feature = "test-support"))]
 pub mod host {
     extern crate std;
-    use super::{ContextToken, ForeignTask, IrqSignal, SignalExecutor, SourceNumber};
-    use crate::signal::{Raiser, SignalList};
+    use super::{
+        ContextToken, ForeignTask, IrqSignal, Member, Set, SignalExecutor, SignalList,
+        SourceNumber, cell, word,
+    };
     use core::{cell::Cell, task::Context};
     use std::{boxed::Box, task::Waker, vec::Vec};
 
@@ -311,6 +340,31 @@ pub mod host {
         static DEFERRED_LIST: &'static SignalList<HostTask, crate::HostContext> = Box::leak(Box::new(SignalList::new()));
         static FOREIGN_LIST: &'static SignalList<HostTask, crate::Never> = Box::leak(Box::new(SignalList::new()));
         static TASKS: Cell<Vec<&'static Waker>> = const { Cell::new(Vec::new()) };
+    }
+
+    oer_portable_values_bounded::members! {
+        /// The facts of a test's signal.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub enum Fact {
+            One,
+            Two,
+            Three,
+        }
+    }
+
+    /// The atomic half of a signal, which may cross a thread: no signal, list, task or proof.
+    #[derive(Clone, Copy)]
+    pub struct Raiser(cell::Raiser<'static>);
+
+    impl Raiser {
+        pub(super) fn of<E: SignalExecutor>(signal: &'static IrqSignal<E, Fact>) -> Self {
+            Self(signal.core.raiser())
+        }
+
+        /// Publish `facts` for the owner's service; whether any is new.
+        pub fn raise(self, facts: Set<Fact>) -> bool {
+            self.0.raise(word(facts))
+        }
     }
 
     /// One test task: a waker leaked on its thread's first poll with it.
@@ -367,7 +421,7 @@ pub mod host {
         type Context = crate::HostContext;
         type Task = HostTask;
         const SOURCE: SourceNumber = SourceNumber::new(5);
-        fn pend(signal: &'static IrqSignal<Self>) {
+        fn pend<M: Member>(signal: &'static IrqSignal<Self, M>) {
             signal.service();
         }
         fn list() -> &'static SignalList<HostTask, Self::Context> {
@@ -388,7 +442,7 @@ pub mod host {
         type Context = crate::HostContext;
         type Task = HostTask;
         const SOURCE: SourceNumber = SourceNumber::new(5);
-        fn pend(_: &'static IrqSignal<Self>) {}
+        fn pend<M: Member>(_: &'static IrqSignal<Self, M>) {}
         fn list() -> &'static SignalList<HostTask, Self::Context> {
             DEFERRED_LIST.with(|list| *list)
         }
@@ -407,7 +461,7 @@ pub mod host {
         type Context = crate::Never;
         type Task = HostTask;
         const SOURCE: SourceNumber = SourceNumber::new(6);
-        fn pend(_: &'static IrqSignal<Self>) {}
+        fn pend<M: Member>(_: &'static IrqSignal<Self, M>) {}
         fn list() -> &'static SignalList<HostTask, Self::Context> {
             FOREIGN_LIST.with(|list| *list)
         }
@@ -420,15 +474,15 @@ pub mod host {
         fn wake(_: HostTask, _: &ContextToken<Self::Context>) {}
     }
 
-    pub fn signal() -> (&'static IrqSignal<Host>, Raiser<'static>) {
+    pub fn signal() -> (&'static IrqSignal<Host, Fact>, Raiser) {
         let owner = Box::leak(Box::new(IrqSignal::for_host_test()));
-        (owner, owner.core.raiser())
+        (owner, Raiser::of(owner))
     }
-    pub fn deferred_signal() -> (&'static IrqSignal<Deferred>, Raiser<'static>) {
+    pub fn deferred_signal() -> (&'static IrqSignal<Deferred, Fact>, Raiser) {
         let owner = Box::leak(Box::new(IrqSignal::for_host_test()));
-        (owner, owner.core.raiser())
+        (owner, Raiser::of(owner))
     }
-    pub fn foreign_signal() -> &'static IrqSignal<Foreign> {
+    pub fn foreign_signal<M: Member>() -> &'static IrqSignal<Foreign, M> {
         Box::leak(Box::new(IrqSignal::for_host_test()))
     }
 }

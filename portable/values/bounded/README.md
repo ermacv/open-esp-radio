@@ -22,7 +22,8 @@ loses nothing.
   in its enum. `members!` makes an enum a set's members and proves at
   compile time that each place is its position and has one of 32 bits.
   A set's operations are `const fn`; its word leaves this crate only for
-  the hand-over's latch, inside `portable/`.
+  an atomic word that keeps it: the hand-over's latch's and the interrupt table's
+  signal's.
 
 Beside the values, one operation bounded in the same way: `copy` copies the
 shorter of two slices' lengths as one block and answers how many octets. It

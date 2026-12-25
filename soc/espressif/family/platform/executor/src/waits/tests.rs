@@ -9,7 +9,7 @@ use oer_soc_espressif_family_drivers_system_timer::Rate;
 /// The tasks whose deadline has come by `now`, in their order.
 fn due(waits: &Waits, now: u64) -> Vec<u8> {
     let mut due = Vec::new();
-    waits.take_due(Count::new(now), |index| due.push(index));
+    waits.take_due(Count::new(now), |index| due.push(index.to_u8()));
     due
 }
 
@@ -17,27 +17,20 @@ fn due(waits: &Waits, now: u64) -> Vec<u8> {
 fn a_task_is_woken_once_at_the_earliest_deadline_it_asked_for() {
     let waits = Waits::new();
     assert_eq!(waits.earliest(), None);
-    waits.wake_at(0, Count::new(200));
-    waits.wake_at(1, Count::new(110));
-    waits.wake_at(2, Count::new(120));
-    waits.wake_at(0, Count::new(300));
+    waits.wake_at(TaskIndex::constant::<0>(), Count::new(200));
+    waits.wake_at(TaskIndex::constant::<1>(), Count::new(110));
+    waits.wake_at(TaskIndex::constant::<2>(), Count::new(120));
+    waits.wake_at(TaskIndex::constant::<0>(), Count::new(300));
     assert_eq!(waits.earliest(), Some(Count::new(110)));
     assert_eq!(due(&waits, 109), []);
     assert_eq!(due(&waits, 120), [1, 2], "at its deadline, not after it");
     assert_eq!(waits.earliest(), Some(Count::new(200)), "not the later one");
-    waits.wake_at(1, Count::new(150));
+    waits.wake_at(TaskIndex::constant::<1>(), Count::new(150));
     assert_eq!(due(&waits, 1_000), [0, 1]);
     assert_eq!(
         (waits.earliest(), due(&waits, u64::MAX - 1)),
         (None, vec![])
     );
-}
-
-#[test]
-fn a_task_past_the_last_waits_nowhere() {
-    let waits = Waits::new();
-    waits.wake_at(MAX_TASKS, Count::new(100));
-    assert_eq!(waits.earliest(), None);
 }
 
 /// A counter that stands where the test puts it, `lag` further at each strobe. It never
@@ -90,11 +83,11 @@ fn a_deadline_is_loaded_once_for_as_long_as_it_is_the_earliest() {
     let (mut held, mut loads) = (Held::Far, Loads::default());
     assert_eq!(held.settle(&waits, &mut loads, &counter), Settled::Kept);
     let ahead = |at| Settled::Loaded(Count::new(at), Loaded::Ahead);
-    waits.wake_at(0, Count::new(500));
+    waits.wake_at(TaskIndex::constant::<0>(), Count::new(500));
     assert_eq!(held.settle(&waits, &mut loads, &counter), ahead(500));
-    waits.wake_at(1, Count::new(700));
+    waits.wake_at(TaskIndex::constant::<1>(), Count::new(700));
     assert_eq!(held.settle(&waits, &mut loads, &counter), Settled::Kept);
-    waits.wake_at(1, Count::new(300));
+    waits.wake_at(TaskIndex::constant::<1>(), Count::new(300));
     assert_eq!(held.settle(&waits, &mut loads, &counter), ahead(300));
     assert_eq!(due(&waits, 300), [1]);
     assert_eq!(held.settle(&waits, &mut loads, &counter), ahead(500));
@@ -116,7 +109,7 @@ fn a_deadline_that_came_under_its_load_is_not_slept_on_and_is_loaded_again() {
     let (waits, mut counter) = (Waits::new(), Counter::at(100));
     counter.lag = 1;
     let (mut held, mut loads) = (Held::Far, Loads::default());
-    waits.wake_at(0, Count::new(110));
+    waits.wake_at(TaskIndex::constant::<0>(), Count::new(110));
     for _ in 0..2 {
         let settled = held.settle(&waits, &mut loads, &counter);
         assert_eq!(settled, Settled::Loaded(Count::new(110), Loaded::Due));
@@ -133,7 +126,7 @@ fn a_deadline_that_came_under_its_load_is_not_slept_on_and_is_loaded_again() {
 fn a_deadline_whose_alarm_came_on_an_unverified_read_is_loaded_again() {
     let (waits, counter) = (Waits::new(), Counter::at(100));
     let (mut held, mut loads) = (Held::Far, Loads::default());
-    waits.wake_at(0, Count::new(500));
+    waits.wake_at(TaskIndex::constant::<0>(), Count::new(500));
     let ahead = Settled::Loaded(Count::new(500), Loaded::Ahead);
     assert_eq!(held.settle(&waits, &mut loads, &counter), ahead);
     // The counter is there, and what the round reads is a floor from before.
@@ -150,8 +143,8 @@ fn a_deadline_whose_alarm_came_on_an_unverified_read_is_loaded_again() {
 #[test]
 fn a_cleared_place_is_as_a_new_one() {
     let waits = Waits::new();
-    waits.wake_at(0, Count::new(200));
-    waits.wake_at(3, Count::new(300));
+    waits.wake_at(TaskIndex::constant::<0>(), Count::new(200));
+    waits.wake_at(TaskIndex::constant::<3>(), Count::new(300));
     waits.clear();
     assert_eq!(waits.earliest(), None);
     assert_eq!(due(&waits, 1_000), []);

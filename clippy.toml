@@ -8,11 +8,13 @@ disallowed-methods = [
     { path = "std::mem::zeroed", reason = "zero initialization uses a Zeroable proof" },
     { path = "std::mem::transmute", reason = "representation changes use typed conversions or a documented narrow boundary" },
     { path = "core::hint::spin_loop", reason = "production radio code must yield through its executor or platform" },
-    # A set's word leaves `oer-portable-values-bounded` only for the hand-over's
-    # latch, which keeps it in its atomic word: no crate above
-    # `portable/` reads or writes a set's bits.
+    # A set's word leaves `oer-portable-values-bounded` only for an atomic word that
+    # keeps it: the hand-over's latch and an interrupt table's signal, the two that
+    # call `LatchSet`. No other code reads or writes a set's bits.
     { path = "oer_portable_values_bounded::set::Set::latch_word", reason = "a set's word is the hand-over latch's alone" },
     { path = "oer_portable_values_bounded::set::Set::of_latch_word", reason = "a set's word is the hand-over latch's alone" },
+    { path = "oer_portable_memory_hand_over::latch::LatchSet::word", reason = "a set's word is the hand-over latch's and the interrupt table's signal's alone" },
+    { path = "oer_portable_memory_hand_over::latch::LatchSet::of_word", reason = "a set's word is the hand-over latch's and the interrupt table's signal's alone" },
     # Typed register blocks are claimed once, by the chip PAC's root from
     # the single reset root (docs/unsafe.md, Registers).
     { path = "oer_portable_machine_mmio::assume_owned", reason = "register blocks are claimed by the chip PAC's root from the single reset root" },

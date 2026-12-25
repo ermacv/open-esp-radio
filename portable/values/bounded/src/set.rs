@@ -9,9 +9,10 @@
 //! is its position and has a bit. A set's operations are `const fn`, so a
 //! set of named members is built in a `const` item.
 //!
-//! A set's word leaves this crate only for the hand-over's latch
-//! (`oer-portable-memory-hand-over`), which keeps it in its atomic word: no crate
-//! above `portable/` reads or writes a set's bits.
+//! A set's word leaves this crate only for an atomic word that keeps it, through
+//! `LatchSet` of `oer-portable-memory-hand-over`. Two call it: that crate's latch, and the
+//! signal of an interrupt table, a latch with a task to wake. No other code reads or writes
+//! a set's bits.
 
 use core::marker::PhantomData;
 
@@ -115,10 +116,11 @@ impl<M> Set<M> {
         self.bits == 0
     }
 
-    /// The set's word, for the hand-over's latch alone: the one reader of a
-    /// set's bits outside this crate, inside `portable/`.
+    /// The set's word, for the hand-over's `LatchSet` alone: the one reader of a
+    /// set's bits outside this crate.
     #[doc(hidden)]
     #[must_use]
+    #[inline(always)]
     pub const fn latch_word(self) -> u32 {
         self.bits
     }
@@ -141,6 +143,7 @@ impl<M: Member> Set<M> {
     /// kept: its members' bits alone.
     #[doc(hidden)]
     #[must_use]
+    #[inline(always)]
     pub const fn of_latch_word(word: u32) -> Self {
         Self {
             bits: word & Self::all().bits,

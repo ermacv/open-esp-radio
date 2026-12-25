@@ -4,6 +4,7 @@
 //! Unprivileged ISA, Zicntr (stable RV32 high/low/high counter read), FENCE and
 //! Zifencei; RISC-V CLIC specification (threshold and status); RISC-V Debug
 //! Specification, Sdtrig (trigger selection, control and NAPOT store matching).
+use crate::clic::HartLevel;
 use core::arch::asm;
 
 use oer_portable_values_counter::Reading;
@@ -155,20 +156,20 @@ pub fn disable_interrupts() {
 }
 
 /// Raise the current hart's CLIC threshold to its maximum, which admits no
-/// level, returning the low byte of the one before.
+/// level, returning the one before.
 #[inline(always)]
-pub fn mask_interrupt_threshold() -> u8 {
+pub fn mask_interrupt_threshold() -> HartLevel {
     let previous: usize;
     // SAFETY: the threshold changes only local interrupt admission, not memory.
     unsafe {
         asm!("csrrw {previous}, {csr}, {threshold}", previous = out(reg) previous,
-            threshold = in(reg) usize::from(u8::MAX), csr = const crate::clic::MINTTHRESH,
+            threshold = in(reg) usize::from(HartLevel::HIGHEST.byte()), csr = const crate::clic::MINTTHRESH,
             options(nomem, nostack))
     };
-    oer_portable_values_bounded::bits::U8::<8>::field_usize::<0>(previous).get()
+    HartLevel::of_byte(oer_portable_values_bounded::bits::U8::<8>::field_usize::<0>(previous).get())
 }
 
-/// Restore a raw CLIC threshold and give pending interrupts three instructions
+/// Restore a CLIC threshold and give pending interrupts three instructions
 /// to enter before the caller continues. Compiler barriers remain the caller's.
 /// SOURCE: esp-hal 1f646c5 `esp-sync/src/raw.rs` (`SingleCoreInterruptLock`).
 ///
@@ -177,11 +178,11 @@ pub fn mask_interrupt_threshold() -> u8 {
 /// As for [`enable_interrupts`]: nothing on this hart relies on the mask any
 /// more.
 #[inline(always)]
-pub unsafe fn restore_interrupt_threshold(threshold: u8) {
+pub unsafe fn restore_interrupt_threshold(threshold: HartLevel) {
     // SAFETY: writing the local threshold and three nops access no memory.
     unsafe {
         asm!("csrw {csr}, {threshold}", "nop", "nop", "nop",
-            threshold = in(reg) usize::from(threshold), csr = const crate::clic::MINTTHRESH,
+            threshold = in(reg) usize::from(threshold.byte()), csr = const crate::clic::MINTTHRESH,
             options(nomem, nostack))
     };
 }

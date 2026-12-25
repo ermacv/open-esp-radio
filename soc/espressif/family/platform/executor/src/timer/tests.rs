@@ -4,16 +4,18 @@ use super::*;
 use crate::{
     Root, SoftwareInterrupt,
     task::{
-        Current, poll_round,
-        tests::{TestBinding, ready},
+        Current, TaskIndex, poll_round,
+        tests::{TestBinding, ready, task_of},
     },
 };
 use core::task::Waker;
 use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::Length;
 use oer_soc_espressif_family_drivers_system_timer::Rate;
 
 /// The executor the tests' roots run on.
 const EXECUTOR: u8 = 1;
+const ON: SoftwareInterrupt = SoftwareInterrupt::constant::<EXECUTOR>();
 /// The counter's steps in a microsecond.
 const RATE: u64 = 16;
 
@@ -22,8 +24,8 @@ std::thread_local! {
     static COUNTED: Cell<u64> = const { Cell::new(0) };
 }
 
-fn mark(index: u8) {
-    ready(EXECUTOR).expect("a test executor").mark(index);
+fn mark(index: TaskIndex) {
+    ready(ON).mark(index);
 }
 
 /// The latch of this test thread's counter.
@@ -53,12 +55,7 @@ fn run(waits: &Waits, roots: &mut impl crate::Roots, rounds: u32, step: Duration
     for _ in 0..rounds {
         COUNTED.set(COUNTED.get() + step.as_micros());
         waits.take_due(count(&COUNTER), mark);
-        poll_round::<TestBinding, _>(
-            SoftwareInterrupt::constant::<EXECUTOR>(),
-            ready(EXECUTOR).expect("a test executor"),
-            &current,
-            &mut *roots,
-        );
+        poll_round::<TestBinding, _>(ON, ready(ON), &current, &mut *roots);
     }
 }
 
@@ -85,7 +82,7 @@ fn a_root_waits_by_its_timer_and_is_polled_only_when_it_is_due() {
         ended.set(Some(COUNTED.get()));
     });
     let mut roots = Root::new(task.as_mut());
-    mark(0);
+    mark(TaskIndex::constant::<0>());
     run(&waits, &mut roots, 6, Duration::from_micros(10));
     assert_eq!(ended.get(), Some(30));
     assert_eq!(polls.get(), 2, "once to register, once when it is due");
@@ -126,8 +123,8 @@ fn a_wait_behind_a_waker_of_its_own_ends_when_due_and_the_other_roots_run_meanwh
         Poll::Pending
     }));
     let mut roots = (Root::new(parent.as_mut()), Root::new(other.as_mut()));
-    mark(0);
-    mark(1);
+    mark(TaskIndex::constant::<0>());
+    mark(TaskIndex::constant::<1>());
     run(&waits, &mut roots, 4, Duration::from_micros(10));
     assert_eq!(ended.get(), Some(30));
     assert_eq!(beside.get(), 4, "the other root is polled in each round");
@@ -168,14 +165,17 @@ fn a_wait_polled_by_another_executor_s_task_is_woken_at_once_and_stands_nowhere(
     let waits = Waits::new();
     let timer = timer(&waits);
     let mut wait = pin!(timer.wait_until(after(30)));
-    let other = TaskId::from_index(0, 3).expect("a task of the other executor");
+    let other = task_of(SoftwareInterrupt::Zero, 3);
     let polled = wait
         .as_mut()
         .poll(&mut Context::from_waker(&other.waker::<TestBinding>()));
     assert!(polled.is_pending());
-    assert!(ready(0).expect("a test executor").any(4), "it asks again");
+    assert!(
+        ready(SoftwareInterrupt::Zero).any(Length::constant::<4>()),
+        "it asks again"
+    );
     assert_eq!(waits.earliest(), None);
-    let own = TaskId::from_index(EXECUTOR, 3).expect("a task of this one");
+    let own = task_of(ON, 3);
     let polled = wait
         .as_mut()
         .poll(&mut Context::from_waker(&own.waker::<TestBinding>()));

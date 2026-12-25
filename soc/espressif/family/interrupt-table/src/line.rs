@@ -16,7 +16,7 @@
 
 use oer_portable_machine_riscv::OnHart;
 
-use crate::{Context, Entry, Here};
+use crate::{Entry, Here};
 
 /// The enable byte of one line on hart `H`, fixed at the bind: two stores of the
 /// whole byte, which read nothing.
@@ -58,7 +58,6 @@ impl<E: Entry> core::fmt::Debug for Line<E> {
 impl<E: Entry> Line<E> {
     pub const LEVEL: u8 = E::LEVEL;
     pub const HART: u8 = E::HART;
-    pub const CONTEXT: Context = E::CONTEXT;
 
     pub(crate) const fn new(byte: E::Byte) -> Self {
         Self { byte }

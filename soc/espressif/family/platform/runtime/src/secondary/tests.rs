@@ -158,7 +158,7 @@ fn an_entry_that_never_reports_times_out_without_an_acknowledgement() {
 fn an_early_fault_is_reported_with_its_observations_before_the_boot_word_retires() {
     let mut hart = Hart::new();
     let fault = EarlyFault {
-        kind: KIND_PMA,
+        kind: EarlyKind::Pma as u32,
         cause: 0x103,
         pc: 0x0b40_0000,
         value: 0,
@@ -180,7 +180,7 @@ fn a_hart_that_never_reports_ready_or_faults_after_the_acknowledgement_fails() {
     );
     let mut hart = Hart::new();
     let fault = EarlyFault {
-        kind: KIND_INTERRUPT_STACK,
+        kind: EarlyKind::InterruptStack as u32,
         cause: 2,
         pc: 0,
         value: 0,
@@ -278,12 +278,12 @@ fn each_failure_keeps_its_stage_and_observations_in_the_retained_words() {
 #[test]
 fn the_handshake_reports_a_fault_after_its_observations() {
     let handshake = Handshake::new();
-    handshake.report_fault(KIND_PMP, 1, 0, 0x1f);
+    handshake.report_fault(EarlyKind::Pmp, 1, 0, 0x1f);
     assert_eq!(HandshakeView::ready(&handshake), FAULT);
     assert_eq!(
         HandshakeView::fault(&handshake),
         EarlyFault {
-            kind: KIND_PMP,
+            kind: EarlyKind::Pmp as u32,
             cause: 1,
             pc: 0,
             value: 0x1f

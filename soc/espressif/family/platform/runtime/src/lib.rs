@@ -92,10 +92,6 @@ pub use secondary::{EarlyFault, LaunchFailure, LaunchWaits, Mailbox};
     reason = "per-hart interrupt stacks and the trap entries switching onto them"
 )]
 pub mod stacks;
-#[cfg_attr(
-    target_arch = "riscv32",
-    expect(unsafe_code, reason = "volatile reads of the installed vector table")
-)]
 pub mod trap;
 
 #[doc(hidden)]

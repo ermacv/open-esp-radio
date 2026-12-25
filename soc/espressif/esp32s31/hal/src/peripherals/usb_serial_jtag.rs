@@ -25,6 +25,7 @@ use crate::system::root::rights::ConsoleParts;
 use oer_portable_memory_placement::Right;
 use oer_portable_records_diagnostics::{Note, Patience, Written};
 use oer_portable_time_values::{CounterRate, Duration};
+use oer_portable_values_bounded::Set;
 use oer_portable_values_counter::{Hertz, Reading, Ticks};
 use oer_soc_espressif_esp32s31_pac::{
     cnnt_sys::UsbSerialJtagPhyClockReset,
@@ -36,7 +37,7 @@ use oer_soc_espressif_esp32s31_pac::{
 pub use oer_soc_espressif_family_drivers_usb_serial_jtag::ownership::RetireError;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::ownership::{Console, Ownership};
 use oer_soc_espressif_family_drivers_usb_serial_jtag::{
-    Bus, EndpointRegisters, Events, InterruptRegisters,
+    Bus, EndpointRegisters, Event, InterruptRegisters,
 };
 
 use crate::system::boot::{FASTEST_CPU, SLOWEST_CPU};
@@ -331,13 +332,13 @@ impl<P: Placement> InterruptRegisters for UsbInterrupt<P> {
     ///
     /// SOURCE: ESP-IDF 4d80c1b2 `usb_serial_jtag_ll.h`
     /// (`usb_serial_jtag_ll_get_intsts_mask`, `usb_serial_jtag_ll_clr_intsts_mask`).
-    fn take_events(&mut self) -> Events {
+    fn take_events(&mut self) -> Set<Event> {
         let status = self.0.sample_usb_serial_jtag_interrupt();
-        let events = Events {
-            in_empty: status.serial_in_empty_int_st(),
-            out_received: status.serial_out_recv_pkt_int_st(),
-            bus_reset: status.usb_bus_reset_int_st(),
-        };
+        let events = Set::of_present([
+            (status.serial_in_empty_int_st(), Event::InEmpty),
+            (status.serial_out_recv_pkt_int_st(), Event::OutReceived),
+            (status.usb_bus_reset_int_st(), Event::BusReset),
+        ]);
         if !status.is_clear() {
             self.0.acknowledge_usb_serial_jtag_interrupt(status);
         }

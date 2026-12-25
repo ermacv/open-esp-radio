@@ -56,7 +56,7 @@ impl<T: SamplerTimer, const N: usize> Service for Sampler<T, N> {
         self.0.sample().map(|sample| Tick {
             pc: sample.pc(),
             caller: sample.caller(),
-            level: sample.level(),
+            level: sample.level().byte(),
         })
     }
 }

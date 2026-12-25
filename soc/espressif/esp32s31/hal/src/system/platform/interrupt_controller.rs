@@ -179,11 +179,11 @@ impl Unserved {
         }
     }
 
-    fn lines(&self) -> impl Iterator<Item = u8> + '_ {
-        (0_u8..clic::ip::COUNT as u8).filter(|line| {
-            self.0.get(usize::from(*line / 32)).is_some_and(|word| {
+    fn lines(&self) -> impl Iterator<Item = Index<{ clic::ip::COUNT }>> + '_ {
+        Index::every().filter(|line| {
+            self.0.get(line.get() / 32).is_some_and(|word| {
                 // ORDERING: Relaxed: as in `mark`.
-                word.load(Ordering::Relaxed) & 1 << (line % 32) != 0
+                word.load(Ordering::Relaxed) & 1 << (line.get() % 32) != 0
             })
         })
     }
@@ -198,7 +198,7 @@ static UNSERVED: [Unserved; crate::system::platform::HARTS] =
 #[cfg(target_arch = "riscv32")]
 #[inline(always)]
 pub(crate) fn close_unserved(entered: &oer_soc_espressif_family_interrupt_table::Unserved<'_>) {
-    if let Some(Ok(line)) = entered.line().map(Index::new) {
+    if let Some(Ok(line)) = entered.line().map(|line| Index::new(line.get())) {
         close_and_mark(line);
     }
 }
@@ -226,12 +226,17 @@ fn close_and_mark(line: Index<{ clic::ip::COUNT }>) {
 /// The lines of `hart` that raised an interrupt since the chip's reset though nobody serves
 /// them, without a row in the image's table or with one that nobody bound: what no hardware of ours must do. Each was closed at its first
 /// entry. For the diagnostics of whoever asks.
-pub fn unserved(hart: crate::system::platform::Hart) -> impl Iterator<Item = u8> {
+pub fn unserved(
+    hart: crate::system::platform::Hart,
+) -> impl Iterator<Item = Index<{ clic::ip::COUNT }>> {
     hart.at(&UNSERVED).lines()
 }
 
+/// The words of a bank's pending sources, one bit each.
+const STATUS_WORDS: usize = 6;
+
 trait PendingStatus {
-    fn word(&self, word: u16) -> Option<u32>;
+    fn word(&self, word: Index<STATUS_WORDS>) -> u32;
 }
 
 macro_rules! pending_status {
@@ -239,16 +244,16 @@ macro_rules! pending_status {
         impl<P: Placement> PendingStatus
             for oer_soc_espressif_esp32s31_pac::interrupt_core::$status<P>
         {
-            fn word(&self, word: u16) -> Option<u32> {
-                Some(match word {
+            fn word(&self, word: Index<STATUS_WORDS>) -> u32 {
+                match word.get() {
                     0 => self.read_int_status_reg_0().int_status_0(),
                     1 => self.read_int_status_reg_1().int_status_1(),
                     2 => self.read_int_status_reg_2().int_status_2(),
                     3 => self.read_int_status_reg_3().int_status_3(),
                     4 => self.read_int_status_reg_4().int_status_4(),
-                    5 => self.read_int_status_reg_5().int_status_5().get(),
-                    _ => return None,
-                })
+                    // The index lies below six: the last word.
+                    _ => self.read_int_status_reg_5().int_status_5().get(),
+                }
             }
         }
     };
@@ -265,10 +270,8 @@ mod tests;
 /// SOURCE: ESP-IDF 4d80c1b2 `interrupt_core0_reg.h`
 /// (`INTERRUPT_CORE0_INT_STATUS_REG_0..5`: sources 0 to 168, one bit each).
 fn pending_in(status: &impl PendingStatus, source: SourceNumber) -> bool {
-    let source = source.get();
-    status
-        .word(source / 32)
-        .is_some_and(|word| word & (1 << (source % 32)) != 0)
+    let source = usize::from(source.get());
+    Index::new(source / 32).is_ok_and(|word| status.word(word) & (1 << (source % 32)) != 0)
 }
 
 impl InterruptBlocks {

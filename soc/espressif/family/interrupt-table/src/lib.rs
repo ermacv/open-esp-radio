@@ -365,17 +365,6 @@ pub trait Entry: __private::Single + Sized + 'static {
     const LEVEL: u8;
     const HART: u8;
     const CLASS: Class;
-    const CONTEXT: Context = Context {
-        level: Self::LEVEL,
-        hart: Self::HART,
-    };
-}
-
-/// Scheduling metadata; register ownership is carried by the interrupt part.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Context {
-    pub level: u8,
-    pub hart: u8,
 }
 
 /// Arbitration among pending lines of the same level, from the chip facts.

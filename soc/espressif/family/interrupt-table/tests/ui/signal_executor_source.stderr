@@ -2,7 +2,7 @@ error[E0080]: evaluation panicked: an executor's entry must name its software in
  --> $RUST/core/src/panic.rs
   |
   |         $crate::panicking::panic_display(&$arg);
-  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `oer_soc_espressif_family_interrupt_table::signal::IrqSignal::<oer_soc_espressif_family_interrupt_table::signal::host::Deferred>::new::<oer_soc_espressif_family_interrupt_table::signal::FromHandler<IrqToken>, WakeToken>::{constant#0}` failed here
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `oer_soc_espressif_family_interrupt_table::signal::IrqSignal::<oer_soc_espressif_family_interrupt_table::signal::host::Deferred, oer_soc_espressif_family_interrupt_table::signal::host::Fact>::new::<oer_soc_espressif_family_interrupt_table::signal::FromHandler<IrqToken>, WakeToken>::{constant#0}` failed here
   |
  ::: src/signal.rs
   |

@@ -187,9 +187,9 @@ _runtime_secondary_report_h\hart:
     entered_value = const crate::secondary::ENTERED,
     ack_value = const crate::secondary::ACK,
     fault = const crate::secondary::FAULT,
-    kind_exception = const crate::secondary::KIND_EXCEPTION,
-    kind_pmp = const crate::secondary::KIND_PMP,
-    kind_pma = const crate::secondary::KIND_PMA,
+    kind_exception = const crate::secondary::EarlyKind::Exception as u32,
+    kind_pmp = const crate::secondary::EarlyKind::Pmp as u32,
+    kind_pma = const crate::secondary::EarlyKind::Pma as u32,
 );
 
 // Each secondary hart's entry marker, its one `SecondaryEntry` mint and its

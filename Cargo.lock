@@ -4188,6 +4188,7 @@ dependencies = [
  "embedded-io-async",
  "oer-portable-memory-placement",
  "oer-portable-records-diagnostics",
+ "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-soc-espressif-family-interrupt-table",
 ]
@@ -4201,6 +4202,7 @@ dependencies = [
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
+ "oer-portable-values-bounded",
  "oer-soc-espressif-family-interrupt-table",
  "oer-tools-test-ui-cases",
  "tempfile",
@@ -4242,6 +4244,7 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
  "oer-portable-time-values",
+ "oer-portable-values-bounded",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-drivers-system-timer",

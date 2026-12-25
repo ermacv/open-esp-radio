@@ -9,6 +9,7 @@ use crate::{
     SoftwareInterrupt,
     timer::{Counts, SystemClock},
 };
+use oer_portable_machine_riscv::clic::HartLevel;
 use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Hart, HartLine, InvalidHart};
 #[cfg(any(oer_trace, oer_cpu_load))]
 use oer_soc_espressif_family_drivers_system_timer as system_timer;
@@ -20,13 +21,7 @@ use crate::software_line::{SoftwareLine, serve};
 pub(crate) type PortOf<B> = <B as Binding>::Port;
 
 /// The software interrupts an executor can own.
-pub(crate) const SOFTWARE_INTERRUPT_COUNT: usize = crate::task::EXECUTORS as usize;
-
-/// The core running the caller.
-#[inline(always)]
-pub(crate) fn current_core<B: Binding>() -> usize {
-    current_hart::<B>().get()
-}
+pub(crate) const SOFTWARE_INTERRUPT_COUNT: usize = crate::task::EXECUTORS;
 
 /// The hart the architectural ID names. An ID no word of 32 bits holds names none.
 #[inline(always)]
@@ -71,7 +66,7 @@ pub(crate) fn checked_hart() -> Option<Hart> {
 /// and restores on its return; 0 in thread mode. The core takes interrupts
 /// through a CLIC.
 #[inline(always)]
-pub(crate) fn interrupt_level() -> u8 {
+pub(crate) fn interrupt_level() -> HartLevel {
     let status = oer_portable_machine_riscv::read_mintstatus();
     oer_portable_machine_riscv::clic::mil(status)
 }
@@ -120,20 +115,22 @@ pub(crate) fn wait_for_interrupt<B: Binding, const SWI: u8>() {
         let ended = counted::<B>();
         // The hart's idle account (`cpu-load`): this wait's span.
         #[cfg(oer_cpu_load)]
-        if let Some(account) = crate::IDLE.get(current_core::<B>()) {
-            account.record(ended.saturating_sub(started));
-        }
+        current_hart::<B>()
+            .at(&crate::IDLE)
+            .record(ended.saturating_sub(started));
         #[cfg(oer_trace)]
         {
             let observer = B::observer();
+            let swi = const { SoftwareInterrupt::constant::<SWI>() };
+            let hart = current_hart::<B>().index();
             // Publish both edges after the wait, while still masked: observer
             // work is busy time, and the waking handler has not run yet.
             oer_portable_records_contracts_observer::observe!(
                 observer,
                 crate::observation::Activity::new(
                     started,
-                    SWI,
-                    crate::words::low_octet(current_core::<B>()),
+                    swi,
+                    hart,
                     interrupt_level(),
                     crate::observation::Phase::IdleStart
                 )
@@ -142,8 +139,8 @@ pub(crate) fn wait_for_interrupt<B: Binding, const SWI: u8>() {
                 observer,
                 crate::observation::Activity::new(
                     ended,
-                    SWI,
-                    crate::words::low_octet(current_core::<B>()),
+                    swi,
+                    hart,
                     interrupt_level(),
                     crate::observation::Phase::IdleEnd
                 )

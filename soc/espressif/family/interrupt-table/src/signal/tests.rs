@@ -7,9 +7,14 @@ use core::{
 };
 use std::{boxed::Box, sync::Arc, task::Wake};
 
+use super::host::{Fact, Raiser};
 use super::*;
-use crate::signal::{Raiser, SignalList};
 use core::sync::atomic::{AtomicU32, Ordering};
+
+const NONE: Set<Fact> = Set::EMPTY;
+const ONE: Set<Fact> = Fact::One.set();
+const TWO: Set<Fact> = Fact::Two.set();
+const THREE: Set<Fact> = Fact::Three.set();
 
 #[cfg(oer_debug_control)]
 #[test]
@@ -18,34 +23,34 @@ fn held_facts_survive_service_and_unrelated_wakes_until_release() {
     let (counting, waker) = counting(None);
     let mut cx = Context::from_waker(&waker);
     assert_eq!(signal.poll_take(&mut cx), Poll::Pending);
-    signal.debug_hold(0b10);
-    signal.raise(0b10);
+    signal.debug_hold(TWO);
+    signal.raise(TWO);
     signal.service();
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 0);
     assert_eq!(signal.has_pending(), Ok(false));
     assert_eq!(signal.poll_take(&mut cx), Poll::Pending);
-    signal.raise(0b01);
+    signal.raise(ONE);
     signal.service();
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 1);
-    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(Ok(0b01)));
+    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(Ok(ONE)));
     assert_eq!(signal.poll_take(&mut cx), Poll::Pending);
-    signal.debug_release(0b10);
+    signal.debug_release(TWO);
     signal.service();
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 2);
-    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(Ok(0b10)));
+    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(Ok(TWO)));
     assert_eq!(signal.poll_take(&mut cx), Poll::Pending);
 }
 
 #[cfg(oer_debug_control)]
 #[test]
 fn a_control_from_another_context_never_consumes_task_facts() {
-    let signal = host::foreign_signal();
-    signal.debug_hold(1);
-    signal.raise(1);
-    signal.debug_release(1);
+    let signal = host::foreign_signal::<Fact>();
+    signal.debug_hold(ONE);
+    signal.raise(ONE);
+    signal.debug_release(ONE);
     assert_eq!(signal.take(), Err(ForeignContext));
     assert!(
-        !signal.raise(1),
+        !signal.raise(ONE),
         "the refused context retained the pending fact"
     );
 }
@@ -73,7 +78,7 @@ impl SignalExecutor for TestExecutor {
     type Context = Self;
     type Task = host::HostTask;
     const SOURCE: SourceNumber = SourceNumber::new(5);
-    fn pend(_: &'static IrqSignal<Self>) {
+    fn pend<M: Member>(_: &'static IrqSignal<Self, M>) {
         PENDS.with(|pends| pends.set(pends.get() + 1));
     }
     fn list() -> &'static SignalList<host::HostTask, Self::Context> {
@@ -93,14 +98,14 @@ impl SignalExecutor for TestExecutor {
 fn pends() -> u32 {
     PENDS.with(Cell::get)
 }
-fn signal() -> &'static IrqSignal<TestExecutor> {
+fn signal() -> &'static IrqSignal<TestExecutor, Fact> {
     Box::leak(Box::new(IrqSignal::for_host_test()))
 }
 
 /// A waker that counts its wakes and runs `on_wake` in them.
 struct Counting {
     wakes: AtomicU32,
-    on_wake: Option<Raiser<'static>>,
+    on_wake: Option<Raiser>,
 }
 
 impl Wake for Counting {
@@ -112,15 +117,15 @@ impl Wake for Counting {
         self.wakes.fetch_add(1, Ordering::Relaxed);
         // A fact raised while the executor walks its signals.
         if let Some(signal) = self.on_wake {
-            signal.raise(0b100);
+            signal.raise(THREE);
         }
     }
 }
 
-fn counting(on_wake: Option<&'static IrqSignal<TestExecutor>>) -> (Arc<Counting>, Waker) {
+fn counting(on_wake: Option<&'static IrqSignal<TestExecutor, Fact>>) -> (Arc<Counting>, Waker) {
     let counting = Arc::new(Counting {
         wakes: AtomicU32::new(0),
-        on_wake: on_wake.map(|signal| signal.core.raiser()),
+        on_wake: on_wake.map(Raiser::of),
     });
     (counting.clone(), Waker::from(counting))
 }
@@ -133,14 +138,14 @@ fn raised_facts_coalesce_into_one_pend_and_one_wake() {
     assert_eq!(signal.poll_take(&mut cx), Poll::Pending);
     let before = pends();
     // Two raises before the executor runs: one new-fact edge.
-    assert!(signal.raise(0b01));
-    assert!(signal.raise(0b10));
-    assert!(!signal.raise(0b01));
+    assert!(signal.raise(ONE));
+    assert!(signal.raise(TWO));
+    assert!(!signal.raise(ONE));
     assert_eq!(pends() - before, 2);
     assert_eq!(signal.has_pending(), Ok(true));
     service::<TestExecutor>();
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 1);
-    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(Ok(0b11)));
+    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(Ok(ONE | TWO)));
     assert_eq!(signal.has_pending(), Ok(false));
     // Without facts the executor wakes nobody.
     service::<TestExecutor>();
@@ -153,14 +158,14 @@ fn a_fact_raised_while_the_executor_walks_its_signals_is_not_lost() {
     let (counting, waker) = counting(Some(signal));
     let mut cx = Context::from_waker(&waker);
     assert_eq!(signal.poll_take(&mut cx), Poll::Pending);
-    signal.raise(0b01);
+    signal.raise(ONE);
     let before = pends();
     // The test waker publishes another atomic fact without accessing payload.
     // It lands in the swapped word and the owning task takes it below.
     service::<TestExecutor>();
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 1);
     assert_eq!(pends() - before, 0);
-    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(Ok(0b101)));
+    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(Ok(ONE | THREE)));
 }
 
 #[test]
@@ -179,8 +184,8 @@ fn the_executor_wakes_every_signal_its_tasks_polled() {
             .poll_take(&mut Context::from_waker(&waker_two))
             .is_pending()
     );
-    first.raise(1);
-    second.raise(1);
+    first.raise(ONE);
+    second.raise(ONE);
     service::<TestExecutor>();
     assert_eq!(
         (
@@ -200,13 +205,13 @@ fn outside_its_executor_a_signal_only_raises() {
         signal.poll_take(&mut Context::from_waker(&waker)),
         Poll::Ready(Err(ForeignContext))
     );
-    assert!(signal.raise(1));
+    assert!(signal.raise(ONE));
     assert_eq!(signal.take(), Err(ForeignContext));
     service::<TestExecutor>();
     RUNNING.with(|running| running.set(true));
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 0);
     // The fact waited for the executor's context.
-    assert_eq!(signal.take(), Ok(1));
+    assert_eq!(signal.take(), Ok(ONE));
 }
 
 #[test]
@@ -216,9 +221,9 @@ fn the_host_executor_wakes_at_the_raise() {
     let mut wait = pin!(signal.wait());
     let mut cx = Context::from_waker(&waker);
     assert!(wait.as_mut().poll(&mut cx).is_pending());
-    signal.raise(0b1);
+    signal.raise(ONE);
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 1);
-    assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(Ok(0b1)));
+    assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(Ok(ONE)));
 }
 
 #[test]
@@ -227,13 +232,13 @@ fn a_pending_poll_leaves_the_facts_for_the_take() {
     let (counting, waker) = counting(None);
     let mut cx = Context::from_waker(&waker);
     assert_eq!(signal.poll_pending(&mut cx), Poll::Pending);
-    signal.raise(0b10);
+    signal.raise(TWO);
     service::<TestExecutor>();
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 1);
     // Ready until the task takes the fact, however often it polls.
     assert_eq!(signal.poll_pending(&mut cx), Poll::Ready(Ok(())));
     assert_eq!(signal.poll_pending(&mut cx), Poll::Ready(Ok(())));
-    assert_eq!(signal.take(), Ok(0b10));
+    assert_eq!(signal.take(), Ok(TWO));
     assert_eq!(signal.poll_pending(&mut cx), Poll::Pending);
     RUNNING.with(|running| running.set(false));
     assert_eq!(
@@ -252,7 +257,7 @@ fn service_outside_the_context_neither_reads_the_list_nor_consumes_facts() {
             .poll_take(&mut Context::from_waker(&waker))
             .is_pending()
     );
-    signal.raise(0b101);
+    signal.raise(ONE | THREE);
     let before = LIST_READS.with(Cell::get);
     RUNNING.with(|running| running.set(false));
     service::<TestExecutor>();
@@ -261,7 +266,7 @@ fn service_outside_the_context_neither_reads_the_list_nor_consumes_facts() {
     RUNNING.with(|running| running.set(true));
     service::<TestExecutor>();
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 1);
-    assert_eq!(signal.take(), Ok(0b101));
+    assert_eq!(signal.take(), Ok(ONE | THREE));
 }
 
 #[test]
@@ -280,8 +285,8 @@ fn two_signals_share_the_executor_list_and_one_service_traversal() {
             .poll_take(&mut Context::from_waker(&second_waker))
             .is_pending()
     );
-    first.raise(1);
-    second.raise(2);
+    first.raise(ONE);
+    second.raise(TWO);
     let before = LIST_READS.with(Cell::get);
     service::<TestExecutor>();
     assert_eq!(LIST_READS.with(Cell::get) - before, 1);
@@ -292,23 +297,23 @@ fn two_signals_share_the_executor_list_and_one_service_traversal() {
         ),
         (1, 1)
     );
-    assert_eq!((first.take(), second.take()), (Ok(1), Ok(2)));
+    assert_eq!((first.take(), second.take()), (Ok(ONE), Ok(TWO)));
 }
 
 #[test]
 fn each_new_fact_pends_once_and_duplicates_do_not_pend() {
     let signal = signal();
     let before = pends();
-    assert!(!signal.raise(0));
-    assert!(signal.raise(1));
-    assert!(!signal.raise(1));
-    assert!(signal.raise(3));
-    assert!(!signal.raise(3));
+    assert!(!signal.raise(NONE));
+    assert!(signal.raise(ONE));
+    assert!(!signal.raise(ONE));
+    assert!(signal.raise(ONE | TWO));
+    assert!(!signal.raise(ONE | TWO));
     assert_eq!(pends() - before, 2);
-    assert_eq!(signal.take(), Ok(3));
-    let raised = signal.raise_deferred(1);
+    assert_eq!(signal.take(), Ok(ONE | TWO));
+    let raised = signal.raise_deferred(ONE);
     assert_eq!(pends() - before, 2);
-    assert!(signal.raise_deferred(1).pend.is_none());
+    assert!(signal.raise_deferred(ONE).pend.is_none());
     raised.pend.expect("one new fact").pend();
     assert_eq!(pends() - before, 3);
 }
@@ -336,7 +341,7 @@ fn a_waker_of_no_task_is_refused_without_registering() {
         type Context = Self;
         type Task = host::HostTask;
         const SOURCE: SourceNumber = SourceNumber::new(5);
-        fn pend(_: &'static IrqSignal<Self>) {}
+        fn pend<M: Member>(_: &'static IrqSignal<Self, M>) {}
         fn list() -> &'static SignalList<host::HostTask, Self::Context> {
             REFUSING_LIST.with(|list| *list)
         }
@@ -350,19 +355,19 @@ fn a_waker_of_no_task_is_refused_without_registering() {
             WAKES.with(|wakes| wakes.set(wakes.get() + 1));
         }
     }
-    let signal = Box::leak(Box::new(IrqSignal::<Refusing>::for_host_test()));
+    let signal = Box::leak(Box::new(IrqSignal::<Refusing, Fact>::for_host_test()));
     let mut cx = Context::from_waker(Waker::noop());
     assert_eq!(signal.poll_take(&mut cx), Poll::Ready(Err(ForeignContext)));
     assert_eq!(
         signal.poll_pending(&mut cx),
         Poll::Ready(Err(ForeignContext))
     );
-    signal.raise(1);
+    signal.raise(ONE);
     // Never linked: the executor's walk neither finds nor wakes it, and the
     // fact stays for a take.
     service::<Refusing>();
     assert_eq!(WAKES.with(Cell::get), 0);
-    assert_eq!(signal.take(), Ok(1));
+    assert_eq!(signal.take(), Ok(ONE));
 }
 
 #[test]
@@ -380,7 +385,7 @@ fn a_new_task_replaces_the_registered_one() {
             .poll_take(&mut Context::from_waker(&second_waker))
             .is_pending()
     );
-    signal.raise(1);
+    signal.raise(ONE);
     service::<TestExecutor>();
     assert_eq!(
         (
@@ -400,9 +405,9 @@ fn cross_thread_raiser_publishes_without_accessing_or_waking_payload() {
     let mut cx = Context::from_waker(&waker);
     assert_eq!(signal.poll_take(&mut cx), Poll::Pending);
     std::thread::spawn(move || {
-        assert!(raiser.raise(0b01));
-        assert!(!raiser.raise(0b01));
-        assert!(raiser.raise(0b10));
+        assert!(raiser.raise(ONE));
+        assert!(!raiser.raise(ONE));
+        assert!(raiser.raise(TWO));
     })
     .join()
     .expect("raising thread");
@@ -410,8 +415,8 @@ fn cross_thread_raiser_publishes_without_accessing_or_waking_payload() {
     assert_eq!(signal.has_pending(), Ok(true));
     signal.service();
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 1);
-    assert_eq!(signal.take(), Ok(0b11));
-    assert_eq!(signal.take(), Ok(0));
+    assert_eq!(signal.take(), Ok(ONE | TWO));
+    assert_eq!(signal.take(), Ok(NONE));
 }
 
 #[test]
@@ -419,13 +424,13 @@ fn deferred_owners_keep_independent_payloads_while_raisers_cross_threads() {
     let (first, first_raiser) = host::deferred_signal();
     let (second, second_raiser) = host::deferred_signal();
     std::thread::spawn(move || {
-        first_raiser.raise(1);
-        second_raiser.raise(2);
+        first_raiser.raise(ONE);
+        second_raiser.raise(TWO);
     })
     .join()
     .expect("raising thread");
-    assert_eq!(first.take(), Ok(1));
-    assert_eq!(second.take(), Ok(2));
-    assert_eq!(first.take(), Ok(0));
-    assert_eq!(second.take(), Ok(0));
+    assert_eq!(first.take(), Ok(ONE));
+    assert_eq!(second.take(), Ok(TWO));
+    assert_eq!(first.take(), Ok(NONE));
+    assert_eq!(second.take(), Ok(NONE));
 }
