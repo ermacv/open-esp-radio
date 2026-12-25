@@ -10,9 +10,11 @@
 //! - `B4`: the group's frames go past a client that sleeps behind a DTIM beacon alone that announced
 //!   them;
 //! - `B5`: one Probe Response is out at a time, and each goes once;
+//! - `B7`: each beacon and Probe Response behind the order of a switch counts the target times until
+//!   it, and from it on neither goes;
 //! - `B6`: the stop leaves no TSF, no beacon and no buffer behind.
 
-use super::beacons::{INTERVAL, asks, start};
+use super::beacons::{INTERVAL, asks, orders, start};
 use super::clients_commanded::tickets;
 use super::search_both::{Visit, search};
 use super::sleep::{Beside, Two, says};
@@ -33,6 +35,8 @@ struct Bounds {
     to_all: u8,
     to_one: u8,
     looks: u8,
+    /// The orders of a switch, two target times ahead.
+    switches: u8,
     /// The sleeps and the wakings of client A.
     says: u8,
 }
@@ -49,6 +53,7 @@ enum Move {
     Sleeps,
     Wakes,
     Looks,
+    Switches,
     Stops,
 }
 
@@ -65,6 +70,8 @@ enum Fact {
     /// The group went behind a beacon, past a client that sleeps.
     GroupWent,
     Answered,
+    /// A target time passed behind a switch.
+    Silent,
 }
 
 struct World<'w, 'id> {
@@ -78,6 +85,8 @@ struct World<'w, 'id> {
     asleep: bool,
     /// The group's window is open: behind the beacon that announced it.
     announced: bool,
+    /// The target time of the switch that was ordered.
+    switch: Option<u64>,
     stopped: bool,
     read: usize,
     reached: Vec<Fact>,
@@ -120,6 +129,9 @@ impl World<'_, '_> {
         }
         if self.bounds.looks > 0 {
             moves.push(Move::Looks);
+        }
+        if self.bounds.switches > 0 {
+            moves.push(Move::Switches);
         }
         if self.bounds.says > 0 {
             moves.push(if self.asleep {
@@ -183,6 +195,15 @@ impl World<'_, '_> {
                 self.bounds.looks -= 1;
                 asks(&mut *self.engine, &mut self.around, 0x70, b"ap");
             }
+            Move::Switches => {
+                self.bounds.switches -= 1;
+                let at = self.time + 2;
+                let begins = Switches::At(Instant::from_micros(at * INTERVAL));
+                if orders(&mut *self.engine, &mut self.around, at * INTERVAL) != begins {
+                    self.problems.push("B7 a switch is at another time");
+                }
+                self.switch = Some(at);
+            }
             Move::Stops => {
                 self.stopped = true;
                 let stop = BssCommand::Stop(tickets().stop);
@@ -221,6 +242,9 @@ impl World<'_, '_> {
         self.read += published.len();
         for went in published {
             let frame = &went.frames[0];
+            if matches!(frame[0], 0x80 | 0x50) {
+                self.said(frame, frame[0]);
+            }
             match frame[0] {
                 0x80 => {
                     let mut rest = &frame[36..];
@@ -255,7 +279,34 @@ impl World<'_, '_> {
         }
     }
 
+    /// What `frame`, a beacon or a Probe Response, says of the switch.
+    fn said(&mut self, frame: &[u8], kind: u8) {
+        let mut rest = &frame[36..];
+        while rest.len() > 2 && rest[0] != 37 {
+            rest = &rest[2 + usize::from(rest[1])..];
+        }
+        let count = (rest.len() > 2).then(|| u64::from(rest[4]));
+        match self.switch {
+            Some(at) if at <= self.time => {
+                self.problems.push("B7 it says something behind the switch")
+            }
+            // One that was written before the order says nothing of it.
+            Some(at) if count.is_some_and(|count| count != at - self.time) => {
+                self.problems.push("B7 the count is of another time");
+            }
+            Some(at) if kind == 0x80 && count.is_none() && at - self.time == 1 => {
+                self.problems.push("B7 the last beacon does not say it");
+            }
+            Some(_) => {}
+            None if count.is_some() => self.problems.push("B7 nobody ordered a switch"),
+            None => {}
+        }
+    }
+
     fn check(&mut self) {
+        if !self.stopped && self.switch.is_some_and(|at| at <= self.time) {
+            self.reached.push(Fact::Silent);
+        }
         if self.beacon_goes() {
             self.reached.push(Fact::Rested);
             if !self.out(TxContender::Beacon) {
@@ -278,8 +329,9 @@ impl World<'_, '_> {
 
     fn key(&self) -> std::string::String {
         std::format!(
-            "{:?} {} {} {} {} {}|{}|{}|{}",
+            "{:?} {:?} {} {} {} {} {}|{}|{}|{}",
             self.bounds,
+            self.switch,
             self.time,
             self.asleep,
             self.announced,
@@ -315,6 +367,7 @@ fn replay(queue: BeaconQueue, bounds: Bounds, path: &[Move]) -> Visit<Move, Fact
             next: 0,
             asleep: false,
             announced: false,
+            switch: None,
             stopped: false,
             read: 0,
             reached: Vec::new(),
@@ -343,6 +396,7 @@ const DATA: Bounds = Bounds {
     to_all: 1,
     to_one: 1,
     looks: 0,
+    switches: 0,
     says: 1,
 };
 /// One beside somebody who looks for the network, twice.
@@ -351,6 +405,16 @@ const LOOKS: Bounds = Bounds {
     to_all: 0,
     to_one: 1,
     looks: 2,
+    switches: 0,
+    says: 0,
+};
+/// Both beside the order of a switch.
+const SWITCH: Bounds = Bounds {
+    times: 3,
+    to_all: 0,
+    to_one: 1,
+    looks: 1,
+    switches: 1,
     says: 0,
 };
 
@@ -383,5 +447,15 @@ fn search_every_order_of_beacons_beside_who_looks() {
     for queue in [BeaconQueue::Apart, BeaconQueue::WithVoice] {
         let replay = |path: &[Move]| replay(queue, LOOKS, path);
         search("beacons beside who looks", 60_000, &must, replay);
+    }
+}
+
+/// Every order of beacons, answers and a frame beside the order of a switch.
+#[test]
+fn search_every_order_of_beacons_beside_a_switch() {
+    let must = [Fact::Rested, Fact::Answered, Fact::Silent];
+    for queue in [BeaconQueue::Apart, BeaconQueue::WithVoice] {
+        let replay = |path: &[Move]| replay(queue, SWITCH, path);
+        search("beacons beside a switch", 60_000, &must, replay);
     }
 }

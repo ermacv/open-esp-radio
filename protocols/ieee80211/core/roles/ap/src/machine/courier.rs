@@ -8,11 +8,11 @@ use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::FrameRoom;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    AccessPointTickets, BssCommand, BssFacts, BssKeys, BssTickets, Client, ClientCommand,
-    ClientEnd, ClientEndWord, ClientWord, EmptyBssKeyRoom, EmptyBssRoom, EmptyClientRoom,
-    EmptyKeyRoom, EmptyRooms, FrameKeys, FrameOrder, FrameTicket, FrameTo, GIVEN_FRAMES,
-    GivenFrame, Keys, NewKey, NotStarted, Permit, QueryCommand, QueryWord, Starts, Then, TicketOf,
-    bss_kind,
+    AccessPointTickets, BssCommand, BssFacts, BssKeys, BssSwitch, BssTickets, Client,
+    ClientCommand, ClientEnd, ClientEndWord, ClientWord, EmptyBssKeyRoom, EmptyBssRoom,
+    EmptyClientRoom, EmptyKeyRoom, EmptyRooms, FrameKeys, FrameOrder, FrameTicket, FrameTo,
+    GIVEN_FRAMES, GivenFrame, Keys, NewKey, NotStarted, Permit, QueryCommand, QueryWord, Starts,
+    Then, TicketOf, bss_kind,
 };
 use oer_protocols_ieee80211_core_datapath::plane::PeerLink;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
@@ -116,6 +116,7 @@ pub(super) struct Permits<T: AccessPointTypes, K: 'static, const CLIENTS: usize>
     facts: Permit<EmptyBssRoom<K>, ()>,
     bss_key: Permit<EmptyBssKeyRoom, ()>,
     protection: Permit<Ticket<bss_kind::Protection, T>, ()>,
+    switch: Permit<Ticket<bss_kind::Switch, T>, ()>,
     stop: Permit<Ticket<bss_kind::Stop, T>, ()>,
     clients: [OfClient<T>; CLIENTS],
 }
@@ -179,6 +180,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
             facts: Permit::Home(bss),
             bss_key: Permit::Home(key),
             protection: Permit::Home(tickets.protection),
+            switch: Permit::Home(tickets.switch),
             stop: Permit::Home(tickets.stop),
             clients: clients.map(|client| OfClient {
                 word: Permit::Home(client.word),
@@ -245,6 +247,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
                 && has.bss_key.is_home()
                 && has.stop.is_home()
                 && has.protection.is_home()
+                && has.switch.is_home()
                 && has.clients.iter().all(|client| client.word.is_home())
         })
     }
@@ -254,6 +257,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
         self.permits().is_none_or(|has| {
             has.frames.iter().all(Permit::is_home)
                 && has.protection.is_home()
+                && has.switch.is_home()
                 && has.clients.iter().all(OfClient::is_home)
         })
     }
@@ -331,6 +335,17 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
     ) -> Option<Command<T, K, CLIENTS>> {
         let ticket = self.permits_mut()?.protection.take(())?;
         Some(BssCommand::Protection(ticket, protection))
+    }
+
+    /// Whether a switch may be told.
+    pub(super) fn may_switch(&self) -> bool {
+        self.permits().is_some_and(|has| has.switch.is_home())
+    }
+
+    /// Tell it where the BSS moves.
+    pub(super) fn switch(&mut self, switch: BssSwitch) -> Option<Command<T, K, CLIENTS>> {
+        let ticket = self.permits_mut()?.switch.take(())?;
+        Some(BssCommand::Switch(ticket, switch))
     }
 
     /// Leave the interface empty, the last command of a run.
@@ -447,6 +462,11 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
         self.permits_mut()?.protection.back(ticket)
     }
 
+    /// The word of a switch ended.
+    pub(super) fn switches(&mut self, ticket: Ticket<bss_kind::Switch, T>) -> Option<()> {
+        self.permits_mut()?.switch.back(ticket)
+    }
+
     /// The stop ended, and brought the place of the BSS's facts.
     pub(super) fn stopped(
         &mut self,
@@ -515,6 +535,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
             facts: Permit::Home(bss),
             bss_key: Permit::Home(key),
             protection: Permit::Home(protection),
+            switch: Permit::Home(switch),
             stop: Permit::Home(stop),
             clients,
         }) = core::mem::replace(self, Self::Empty)
@@ -529,6 +550,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
                 frames: [one, two, three, four],
                 start,
                 protection,
+                switch,
                 stop,
             },
             blocks: [first, second, third, fourth],

@@ -336,15 +336,18 @@ enum Sleep {
 /// What a client that sleeps asked for by a PS-Poll: one MSDU a poll, and until that one was
 /// delivered or given up another poll asks for nothing (IEEE Std 802.11-2020, 11.2.3.6, g)).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Retrieval {
+pub enum Retrieval {
     /// Nothing: no poll is open.
     Nothing,
     /// One MSDU, of the highest access category that has one. None went yet.
     Owed,
+    /// Nothing waits for the client: it is told so by a Null, which is not on the air yet.
+    Empty,
     /// The MSDU went, of this TID: it is on the air, or missed and goes again.
     Sent(WmmUserPriority),
-    /// A reply of a receive agreement went for it, or our SA Query Request, each of which is a frame to buffer as an MSDU is (IEEE
-    /// Std 802.11-2024, 11.2.2): it is on the air, or missed and goes again.
+    /// A reply of a receive agreement went for it, or our SA Query Request, each of which is a
+    /// frame to buffer as an MSDU is (IEEE Std 802.11-2024, 11.2.2), or the Null: it is on the air,
+    /// or missed and goes again.
     Reply,
 }
 
@@ -357,7 +360,7 @@ pub enum Goes {
     Next,
     /// The head of this TID's list again, which answered a poll and missed.
     Again(WmmUserPriority),
-    /// Nothing: a reply that the interface owes the client answers its poll.
+    /// Nothing: a reply that the interface owes the client answers its poll, or a Null.
     Reply,
     /// Nothing, of a group that a sleeper holds: one frame is laid ahead for the next DTIM beacon.
     Ahead,
@@ -1263,18 +1266,26 @@ where
             .max_by_key(|queue| (rank(queue.tid()), here(port, *queue) != 0))
     }
 
-    /// End each poll that nothing is left to answer: what was said to wait is gone, or the
-    /// frame that answered it was withdrawn. The client hears at the next beacon that nothing
-    /// waits (IEEE Std 802.11-2020, 11.2.3.7, c)).
+    /// Each poll that nothing is left to answer: one that found nothing, or whose frame was gone
+    /// before it went, is answered by a Null, or its client would stay awake until the next beacon
+    /// (IEEE Std 802.11-2024, 11.2.3.7). One whose frame went and was withdrawn is over: its client
+    /// may have had it, and was told then whether more waited.
     fn end_polls(&mut self, port: &P) {
+        let lies = |peer| {
+            let mut queues = WmmUserPriority::ALL.into_iter();
+            queues.any(|tid| port.queue(QueueId::new(peer, tid).list()).laid.get() != 0)
+        };
         for peer in Peer::every() {
-            let answered = match self.parts.goes(peer) {
-                Goes::Nothing | Goes::All | Goes::Ahead | Goes::First | Goes::Reply => continue,
-                Goes::Next => self.next_of(port, peer).is_none(),
-                Goes::Again(tid) => port.queue(QueueId::new(peer, tid).list()).laid.get() == 0,
-            };
-            if answered {
-                self.parts.poll_ended(peer);
+            match self.parts.goes(peer) {
+                Goes::Nothing | Goes::All | Goes::Ahead | Goes::First | Goes::Reply => {}
+                // A chain of its own from before it slept answers the poll, or misses and does then.
+                Goes::Next if self.next_of(port, peer).is_none() && !lies(peer) => {
+                    self.parts.poll_is(peer, Retrieval::Empty);
+                }
+                Goes::Again(tid) if port.queue(QueueId::new(peer, tid).list()).laid.get() == 0 => {
+                    self.parts.poll_is(peer, Retrieval::Nothing);
+                }
+                Goes::Next | Goes::Again(_) => {}
             }
         }
     }
@@ -1496,6 +1507,8 @@ where
                     ended => break ended,
                 }
             };
+            // A poll that finds nothing is known once the network has answered.
+            self.end_polls(turn.port);
             // Behind the grants: what the data left the port is the engine's own.
             self.parts.write_own(turn.port, turn.now);
             if self.publish(turn) == Publishing::Nothing {
@@ -1621,7 +1634,6 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Publishing {
-        self.end_polls(turn.port);
         self.parts.end_window(turn.port, &self.queues);
         let mut going = self.going_now(turn.port);
         // The controller's frame goes on a held link too: a handshake is what lets its data go.
@@ -3812,10 +3824,10 @@ pub use crate::own::GIVEN_FRAMES;
 use access_point::AccessPointLane;
 pub use access_point::{
     AccessPointCommanded, AccessPointTickets, BSS_COMMANDS, BssCommand, BssEnd, BssEndWord,
-    BssFacts, BssKeyRoom, BssKeys, BssRoom, BssTickets, BssWord, ClientCommand, ClientEnd,
-    ClientEndWord, ClientReading, ClientRoom, ClientWord, EmptyBssKeyRoom, EmptyBssRoom,
+    BssFacts, BssKeyRoom, BssKeys, BssRoom, BssSwitch, BssTickets, BssWord, ClientCommand,
+    ClientEnd, ClientEndWord, ClientReading, ClientRoom, ClientWord, EmptyBssKeyRoom, EmptyBssRoom,
     EmptyClientRoom, FrameTicket, FrameTo, NotStarted, QueryCommand, QueryEnd, QueryWord, Starts,
-    bss_kind,
+    Switches, bss_kind,
 };
 pub use beacons::BssSays;
 pub use group::{EmptyGroupTxKey, GroupPeer, GroupTxKeyPlace, InstalledGroupTxKey, NewGroupLink};

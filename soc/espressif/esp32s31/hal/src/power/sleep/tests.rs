@@ -3,18 +3,24 @@
 
 use std::{vec, vec::Vec};
 
-use oer_soc_espressif_esp32s31_pac::instances;
+use oer_soc_espressif_esp32s31_pac::{dictionaries::PmuWakeSources, instances};
 use oer_soc_espressif_family_drivers_pmu::sleep::{
-    Outcome, RtcTicks, SleepClocks, SleepRequest, now, sleep_until,
+    Count, Outcome, SleepClocks, SleepError, SleepRequest, now, sleep_until,
 };
 
-use super::SleepRegisters;
+use super::{MIN_SLEEP, Sleep, SleepRegisters, SlowWaits};
+use oer_portable_values_counter::Hertz;
 
-type HostSleep<'a> = SleepRegisters<
+type HostSleep<'a> = Sleep<
     oer_portable_machine_mmio::Host<'a>,
     oer_portable_machine_mmio::Host<'a>,
     oer_portable_machine_mmio::Host<'a>,
 >;
+
+/// The fastest slow clock of the three boards that were measured.
+///
+/// SOURCE: HW_S31_RC_SLOW_THREE_BOARDS_20261225.
+const FASTEST: Hertz = Hertz::constant::<152_911>();
 
 /// Host memory of `bytes` bytes, each word `fill`.
 fn memory(bytes: usize, fill: u32) -> Vec<u32> {
@@ -29,14 +35,15 @@ fn with_owner(control_fill: u32, timer_fill: u32, check: impl FnOnce(&mut HostSl
     let mut control = memory(instances::pmu::SIZE, control_fill);
     let mut timer = memory(instances::rtc_timer::SIZE, timer_fill);
     let mut owner = SleepRegisters::host(&mut state, &mut control, &mut timer)
-        .expect("host memory holds the blocks");
+        .expect("host memory holds the blocks")
+        .with_waits(SlowWaits::at(FASTEST).expect("every wait fits"));
     check(&mut owner);
 }
 
 fn request(clocks: SleepClocks) -> SleepRequest {
     SleepRequest {
-        wake_at: RtcTicks::new(0x0001_2345_6789).expect("a 48-bit count"),
-        give_up_after: RtcTicks::new(0x0001_2345_9999).expect("a 48-bit count"),
+        wake_at: Count::new(0x0001_2345_6789),
+        give_up_after: Count::new(0x0001_2345_9999),
         clocks,
     }
 }
@@ -46,7 +53,7 @@ fn a_counter_reading_joins_the_high_and_low_words() {
     // Every timer word reads 0x0102: the high word's 16-bit field and the
     // low word's 32-bit field both hold it.
     with_owner(0, 0x0102, |owner| {
-        assert_eq!(now(owner).map(RtcTicks::get), Ok(0x0102_0000_0102));
+        assert_eq!(now(owner), Count::new(0x0102_0000_0102));
     });
 }
 
@@ -57,7 +64,7 @@ fn a_sleep_keeps_every_domain_and_oscillator_on_and_stalls_the_cpu() {
     with_owner(u32::MAX, 0, |owner| {
         let slept = sleep_until(owner, request(SleepClocks::Running)).expect("an outcome");
         assert!(matches!(slept.outcome, Outcome::Rejected { .. }));
-        let state = &owner.state;
+        let state = &owner.registers.state;
         let power = state.read_hp_sleep_dig_power();
         assert_eq!(
             power.hp_sleep_pd_top_pd_en(),
@@ -124,15 +131,19 @@ fn a_sleep_keeps_every_domain_and_oscillator_on_and_stalls_the_cpu() {
 fn a_record_reads_what_the_last_request_left_without_acknowledging() {
     // Every control and timer word reads ones.
     with_owner(u32::MAX, u32::MAX, |owner| {
-        let record = owner.record();
+        let record = owner.registers.record();
         assert!(record.woke && record.rejected && record.target_fired);
         assert_eq!(
-            record.wake_causes,
-            owner.control.read_slp_wakeup_status0().wakeup_cause()
+            record.wake_causes.0,
+            owner
+                .registers
+                .control
+                .read_slp_wakeup_status0()
+                .wakeup_cause()
         );
-        assert_eq!(record.rtc, 0xffff_ffff_ffff);
+        assert_eq!(record.rtc, Count::new(0xffff_ffff_ffff));
         assert!(
-            owner.control.read_int_raw().soc_wakeup_int_raw(),
+            owner.registers.control.read_int_raw().soc_wakeup_int_raw(),
             "nothing acknowledged"
         );
     });
@@ -142,7 +153,7 @@ fn a_record_reads_what_the_last_request_left_without_acknowledging() {
 fn gated_clocks_close_every_gate() {
     with_owner(u32::MAX, 0, |owner| {
         sleep_until(owner, request(SleepClocks::Gated)).expect("an outcome");
-        let state = &owner.state;
+        let state = &owner.registers.state;
         assert_eq!(
             state.read_hp_sleep_icg_hp_func().hp_sleep_dig_icg_func_en(),
             0
@@ -159,12 +170,69 @@ fn gated_clocks_close_every_gate() {
 fn the_target_splits_into_the_timer_words_and_the_wake_ends_disabled() {
     with_owner(u32::MAX, 0, |owner| {
         sleep_until(owner, request(SleepClocks::Running)).expect("an outcome");
-        assert_eq!(owner.timer.read_tar0_high().main_timer_tar_high0(), 0x0001);
         assert_eq!(
-            owner.timer.read_tar0_low().main_timer_tar_low0(),
+            owner
+                .registers
+                .timer
+                .read_tar0_high()
+                .main_timer_tar_high0(),
+            0x0001
+        );
+        assert_eq!(
+            owner.registers.timer.read_tar0_low().main_timer_tar_low0(),
             0x2345_6789
         );
-        assert_eq!(owner.control.read_slp_wakeup_cntl2().wakeup_ena(), 0);
-        assert!(!owner.control.read_slp_wakeup_cntl0().slp_reject_en());
+        assert_eq!(
+            owner.registers.control.read_slp_wakeup_cntl2().wakeup_ena(),
+            PmuWakeSources::EMPTY
+        );
+        assert!(
+            !owner
+                .registers
+                .control
+                .read_slp_wakeup_cntl0()
+                .slp_reject_en()
+        );
     });
+}
+
+/// The entry takes its own time beside the minimum sleep: a target behind one minimum alone is
+/// refused, and nothing is written.
+#[test]
+fn a_target_within_twice_the_minimum_sleep_is_too_soon() {
+    // The words answer an outcome at once, so a request that is made ends too.
+    with_owner(u32::MAX, 0, |owner| {
+        // The timer stands at 0; the minimum is 69 counts at this rate.
+        let refused = sleep_until(
+            owner,
+            SleepRequest {
+                wake_at: Count::new(138),
+                give_up_after: Count::new(1_000),
+                clocks: SleepClocks::Running,
+            },
+        );
+        assert!(matches!(refused, Err(SleepError::TooSoon { .. })));
+        assert!(
+            !owner
+                .registers
+                .state
+                .read_hp_sleep_xtal()
+                .hp_sleep_xpd_xtal()
+        );
+    });
+}
+
+/// The words count the clock that runs, so a wait is never shorter than it is told: at the
+/// nominal 136 kHz the fastest board's 450 us were 403.
+#[test]
+fn the_slow_waits_last_as_long_as_they_are_told_at_the_measured_rate() {
+    with_owner(u32::MAX, 0, |owner| {
+        sleep_until(owner, request(SleepClocks::Running)).expect("an outcome");
+        let word = owner.registers.control.read_slp_wakeup_cntl3();
+        let counts = u64::from(word.hp_min_slp_val());
+        assert_eq!(word.lp_min_slp_val(), word.hp_min_slp_val());
+        assert!(counts * 1_000_000 >= MIN_SLEEP.as_micros() * u64::from(FASTEST.get()));
+        assert!((counts - 1) * 1_000_000 < MIN_SLEEP.as_micros() * u64::from(FASTEST.get()));
+    });
+    assert_eq!(SlowWaits::at(Hertz::constant::<600_000>()), None);
 }

@@ -35,6 +35,7 @@ enum End {
     /// Or why it did not.
     Started(Option<NotStarted>),
     Protected(Done),
+    Switches(Switches),
     Stopped,
     Linked(u8, Done),
     Released(u8, Done),
@@ -166,6 +167,7 @@ fn ends<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) -> Vec<End> {
             BssEndWord::Started(Starts::Started, _) => End::Started(None),
             BssEndWord::Started(Starts::Refused(why, _), _) => End::Started(Some(why)),
             BssEndWord::Protected(done) => End::Protected(done),
+            BssEndWord::Switches(switches) => End::Switches(switches),
             BssEndWord::Stopped(_) => End::Stopped,
         });
     }

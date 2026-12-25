@@ -16,6 +16,7 @@ extern crate std;
 
 use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_counter::Hertz;
 pub use oer_soc_espressif_esp32s31_pac::lp_aonclkrst::root_clk_conf::FastClkSel as LpFastSource;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
@@ -37,6 +38,23 @@ pub struct CpllDividers {
     pub feedback: u8,
     pub reference: U32<4>,
 }
+
+/// The CPU PLL's rate.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:448-453`
+/// (`CLK_LL_PLL_320M_FREQ_MHZ`, the only CPLL rate, from the 40 MHz XTAL).
+pub const CPLL: Hertz = Hertz::constant::<320_000_000>();
+
+/// The CPU PLL's dividers for [`CPLL`]: feedback 8 over reference 1.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:422-440`
+/// (`clk_ll_cpll_set_freq_mhz`: feedback 8, reference 1).
+pub const CPLL_320: CpllDividers = CpllDividers {
+    feedback: 8,
+    reference: U32::constant::<1>(),
+};
 
 /// The CPU PLL's divider word.
 #[must_use = "dropping a register owner permanently loses its register authority"]

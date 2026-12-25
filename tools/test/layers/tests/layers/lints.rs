@@ -490,7 +490,7 @@ fn the_rules_of_a_chip_s_table_find_it_and_not_the_family_s() {
 pub(crate) const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
     ("soc/espressif/esp32s31/hal", 14, 6, "762/7"),
     ("soc/espressif/family/boot", 0, 12, "715/9"),
-    ("soc/espressif/family/drivers/pmu", 1, 1, "715/9"),
+    ("soc/espressif/family/drivers/pmu", 1, 0, "715/9"),
     ("soc/espressif/family/radio/phy", 0, 7, "762/7"),
 ];
 

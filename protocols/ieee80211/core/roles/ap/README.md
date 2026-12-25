@@ -149,6 +149,9 @@ Each is signed at its site with the vendor's `SOURCE:`
 - An SA Query without an answer ends no association; the vendor disassociates
   the client. One that reached nobody is none: a departure from the standard's
   letter too, which counts the time from the beginning.
+- A station that authenticated and did not associate is told by a Disassociation
+  that its data is not taken, and stays authenticated (IEEE Std 802.11-2024,
+  11.3.5.1); the vendor sends a Deauthentication.
 - A client that announces hash to element and proved itself by hunting and
   pecking is refused with status 1; the vendor's open part has no such check.
 
@@ -178,7 +181,9 @@ The core names none of them (`ApPolicyValues`). The vendor's:
   responses announce is the members' (`AccessPoint::bss_protection`).
 - The access point asks its clients for no Block Ack agreement: a client's link has no retry of
   aggregates.
-- A network does not move to another channel while it serves.
+- A network announces its move to another channel (`AccessPoint::switch`) and
+  falls silent at it, and nothing moves the radio there: only a stop and a new
+  start serve again.
 - Whether the access point's advertisement can be sent on a network's channel
   (`ApChannel`) is asked when the network is given: the advertisement is the
   image's and the channel the application's.

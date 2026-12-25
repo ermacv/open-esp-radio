@@ -1,10 +1,9 @@
 use oer_portable_time_values::Duration;
 use oer_portable_values_counter::Hertz;
 
-use super::{
-    BOOT_BUDGET, BOOTLOADER_RTC_WATCHDOG, ClockRates, CpuProfile, CpuRoot, FLASH_TIMING_CANDIDATES,
-    MAX_MEM, MemDivider,
-};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{ClockRates, MAX_MEM, MemDivider};
+
+use super::{BOOT_BUDGET, BOOTLOADER_RTC_WATCHDOG, CpuProfile, CpuRoot, FLASH_TIMING_CANDIDATES};
 
 #[test]
 fn the_default_profile_is_the_fast_one() {

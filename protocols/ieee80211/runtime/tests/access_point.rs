@@ -522,6 +522,7 @@ fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
             frames: [first, second, third, fourth],
             start,
             protection: bss_tickets.protection,
+            switch: bss_tickets.switch,
             stop,
         };
         (tickets, [of_first, of_second], [asks_first, asks_second])

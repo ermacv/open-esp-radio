@@ -8,6 +8,7 @@ repository.workspace = true
 description = "ESP32-S31 IP block: the boot clock words of HP_SYS_CLKRST: the CPU root and dividers, the clock update, the CPU PLL's calibration, the flash and PSRAM clocks, the memory PLL's references, the frequency counter's target, the timer groups' clock and reset words, and the crypto blocks' clocks"
 
 [dependencies]
+oer-portable-values-counter = { path = "../../../../../../portable/values/counter" }
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
 oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
