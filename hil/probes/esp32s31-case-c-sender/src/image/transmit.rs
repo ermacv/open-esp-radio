@@ -1104,6 +1104,7 @@ impl<'id> Sender<'_, 'id> {
         station: [u8; 6],
         length: usize,
         sequence: u16,
+        rate: Rate,
         timer: &(impl Timer + SettleCounter),
     ) -> Result<service::FrameEnd, Failure> {
         #[expect(
@@ -1121,7 +1122,7 @@ impl<'id> Sender<'_, 'id> {
                     length,
                     cipher: Cipher::Open,
                     plan: Plan {
-                        rate: Rate::Ofdm6M,
+                        rate,
                         response: TxResponse::None,
                     },
                     keep: Keep::Never,

@@ -12,10 +12,11 @@ pub(crate) struct Lane {
     pub(crate) queue: Index<8>,
     pub(crate) aifsn: U8<4>,
     pub(crate) backoff: U16<10>,
+    pub(crate) lifetime: U16<12>,
 }
 
 impl Lane {
-    fn of(lane: service::Lane) -> Result<Self, Refusal> {
+    fn of(lane: service::Lane, lifetime: U16<12>) -> Result<Self, Refusal> {
         let refused = Refusal::NoSuchQueue;
         if lane.aifsn == 0 {
             return Err(refused);
@@ -24,6 +25,7 @@ impl Lane {
             queue: Index::new(usize::from(lane.queue)).map_err(|_| refused)?,
             aifsn: U8::new(lane.aifsn).map_err(|_| refused)?,
             backoff: U16::new(lane.backoff).map_err(|_| refused)?,
+            lifetime,
         })
     }
 }
@@ -38,8 +40,12 @@ pub(crate) fn lanes(request: &QueueRun) -> Result<(Lane, Option<Lane>), Refusal>
     if !(1..=QUEUE_REPEATS).contains(&request.repeats) {
         return Err(Refusal::NoSuchQueue);
     }
-    let lane = Lane::of(request.lane)?;
-    let against = request.against.map(Lane::of).transpose()?;
+    let lifetime = U16::new(request.lifetime_tu).map_err(|_| Refusal::NoSuchQueue)?;
+    let lane = Lane::of(request.lane, lifetime)?;
+    let against = request
+        .against
+        .map(|lane| Lane::of(lane, lifetime))
+        .transpose()?;
     if against.is_some_and(|against| against.queue == lane.queue) {
         return Err(Refusal::NoSuchQueue);
     }
@@ -84,7 +90,7 @@ pub(crate) enum Ended {
     /// Its collision bit rose, and no completion.
     Collided(AtStop),
     /// Its timeout bit rose, and neither of the two.
-    TimedOut(AtStop),
+    TimedOut(AtStop, u32),
     /// Nothing rose within the bound.
     Silent(AtStop),
 }
@@ -117,7 +123,13 @@ pub(crate) fn count(ends: &mut LaneEnds, ended: &Ended) {
             ends.collided = ends.collided.saturating_add(1);
             stop
         }
-        Ended::TimedOut(stop) => {
+        Ended::TimedOut(stop, micros) => {
+            ends.shortest_edge_micros = if ends.timed_out == 0 {
+                *micros
+            } else {
+                ends.shortest_edge_micros.min(*micros)
+            };
+            ends.longest_edge_micros = ends.longest_edge_micros.max(*micros);
             ends.timed_out = ends.timed_out.saturating_add(1);
             stop
         }
@@ -159,6 +171,8 @@ mod tests {
         lane: LANE,
         against: Some(service::Lane { queue: 0, ..LANE }),
         repeats: QUEUE_REPEATS,
+        lifetime_tu: 40,
+        channel: service::ChannelStays::Free,
     };
 
     fn completed(poll: u32, micros: u32) -> Ended {
@@ -227,7 +241,7 @@ mod tests {
                 status: Status::Other,
             },
             Ended::Collided(AtStop::Valid),
-            Ended::TimedOut(AtStop::Clear),
+            Ended::TimedOut(AtStop::Clear, 70),
             Ended::Silent(AtStop::Valid),
         ] {
             count(&mut ends, &ended);
@@ -243,6 +257,8 @@ mod tests {
                 interrupted: 2,
                 shortest_micros: 200,
                 longest_micros: 900,
+                shortest_edge_micros: 70,
+                longest_edge_micros: 70,
                 otherwise: 1,
             }
         );

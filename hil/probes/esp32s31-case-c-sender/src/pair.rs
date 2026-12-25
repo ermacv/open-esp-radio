@@ -342,3 +342,38 @@ pub(crate) fn standing_of<const N: usize>(standing: Standing<N>) -> service::Sta
         },
     }
 }
+
+/// MEASURE: the word at `address`, as the hardware holds it.
+pub(crate) fn at(address: usize) -> u32 {
+    #[expect(unsafe_code, reason = "MEASURE: a word read whole")]
+    // SAFETY: a word of `WIFI_MAC` or the MAC's local time, whose clocks are on while the run is
+    // up; the read changes nothing.
+    unsafe {
+        core::ptr::with_exposed_provenance::<u32>(address).read_volatile()
+    }
+}
+
+/// MEASURE: the host's words written, then read.
+pub(crate) fn words(request: &service::Words) -> service::WordsAre {
+    let known = |offset: u16| offset < 0x2000 && offset.is_multiple_of(4);
+    if !request.writes.iter().all(|(offset, _)| known(*offset))
+        || !request.reads.iter().all(|offset| known(*offset))
+    {
+        return service::WordsAre::NoSuchWord;
+    }
+    for (offset, value) in &request.writes {
+        #[expect(unsafe_code, reason = "MEASURE: a word that the host names")]
+        // SAFETY: a word of `WIFI_MAC`, whose clock is on while the run is up; the radio level's one
+        // task alone calls this.
+        unsafe {
+            core::ptr::with_exposed_provenance_mut::<u32>(0x2010_4000 + usize::from(*offset))
+                .write_volatile(*value);
+        }
+    }
+    let mut read = heapless::Vec::new();
+    for offset in &request.reads {
+        // As many words fit as offsets.
+        let _fits = read.push(at(0x2010_4000 + usize::from(*offset)));
+    }
+    service::WordsAre::Read(read)
+}

@@ -578,6 +578,8 @@ fn every_request_fits_one_frame() {
             lane: LANE,
             against: Some(LANE),
             repeats: u8::MAX,
+            lifetime_tu: u16::MAX,
+            channel: ChannelStays::Held,
         }),
         encoded_length(&Marks { page: u8::MAX }),
         encoded_length(&SnapshotCold { page: u8::MAX }),

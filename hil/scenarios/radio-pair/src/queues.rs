@@ -221,6 +221,8 @@ pub(crate) fn queues(cx: &mut Cx<'_>) -> Result<(), Failure> {
         lane: soon(queue),
         against: None,
         repeats: QUEUE_REPEATS,
+        lifetime_tu: 40,
+        channel: service::ChannelStays::Free,
     };
     // The lane `queue` against queue 0: the lane's contention the shorter,
     // then queue 0's.
@@ -228,17 +230,23 @@ pub(crate) fn queues(cx: &mut Cx<'_>) -> Result<(), Failure> {
         lane: soon(queue),
         against: Some(voice(0)),
         repeats: QUEUE_REPEATS,
+        lifetime_tu: 40,
+        channel: service::ChannelStays::Free,
     };
     let behind = |queue| QueueRun {
         lane: late(queue),
         against: Some(soon(0)),
         repeats: QUEUE_REPEATS,
+        lifetime_tu: 40,
+        channel: service::ChannelStays::Free,
     };
     // Queue 0's again, by one field of the lane's at a time.
     let behind_by = |lane| QueueRun {
         lane,
         against: Some(voice(0)),
         repeats: QUEUE_REPEATS,
+        lifetime_tu: 40,
+        channel: service::ChannelStays::Free,
     };
     let sender = fresh_sender(cx, None)?;
     fresh_receiver(cx, sender)?;
@@ -293,6 +301,8 @@ mod tests {
         lane: soon(4),
         against: Some(voice(0)),
         repeats: 4,
+        lifetime_tu: 40,
+        channel: service::ChannelStays::Free,
     };
 
     #[test]

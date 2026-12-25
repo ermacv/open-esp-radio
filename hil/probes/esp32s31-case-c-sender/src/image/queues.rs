@@ -29,7 +29,7 @@ use oer_portable_memory_dma::{
 };
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, hold};
-use oer_portable_values_bounded::bits::{U16, U32};
+use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_bounded::{Index, Length};
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiTxDmaDescriptor};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
@@ -46,8 +46,6 @@ const OCTETS: usize = longest_mpdu(QueuesTx::SIZE);
 const PLACE: usize = QueuesTx::COUNT * QueuesTx::SIZE;
 /// Its PSDU's: with the FCS.
 const PSDU: u32 = OCTETS as u32 + 4;
-/// The time a frame has to leave, in TU: longer than [`BOUND_MICROS`].
-const LIFETIME_TU: u16 = 40;
 /// How long a frame's end is awaited: a frame of [`OCTETS`] takes about
 /// 0.2 ms at 6 Mb/s, and another station's traffic kept two frames of a
 /// hundred past 5 ms.
@@ -405,7 +403,7 @@ impl Blocks {
         let power = powers.at(RATE.power_entry());
         let high = &mut self.high;
         high.modify_tx_queues_7_4_config(at, |w| {
-            w.set_timeout(U32::constant::<{ LIFETIME_TU as u32 }>());
+            w.set_timeout(U32::field::<0>(u32::from(lane.lifetime.get())));
         });
         high.modify_tx_queues_7_4_control(at, |w| {
             w.set_descriptor_address_low(head)
@@ -512,7 +510,7 @@ fn program(
         data_power: MacTxPowerCode::of_index(power.primary),
         response: MacLegacyTxResponse::None,
         queue: MacTxQueueSettings {
-            timeout: MacTxTimeout::time_units(U16::<12>::constant::<LIFETIME_TU>()),
+            timeout: MacTxTimeout::time_units(lane.lifetime),
             scheduler_priority: Pti::from_bits(U32::constant::<1>()),
             packet_priority: Pti::from_bits(U32::constant::<1>()),
             priority_count: MacTxPtiCount::from_bits(U32::constant::<1>()),
@@ -627,7 +625,12 @@ impl Frames {
             };
             let lane_first = repeat % 2 == 0;
             match &against {
-                None => self.publish(&mut blocks, access, &lane, &frame(&lane), powers),
+                None => {
+                    if matches!(request.channel, service::ChannelStays::Held) {
+                        blocks.channel(Channel::Held);
+                    }
+                    self.publish(&mut blocks, access, &lane, &frame(&lane), powers);
+                }
                 Some(against) => {
                     blocks.channel(Channel::Held);
                     let (one, other) = if lane_first {
@@ -637,12 +640,16 @@ impl Frames {
                     };
                     self.publish(&mut blocks, access, one, &frame(one), powers);
                     self.publish(&mut blocks, access, other, &frame(other), powers);
-                    blocks.channel(Channel::Released);
+                    if matches!(request.channel, service::ChannelStays::Free) {
+                        blocks.channel(Channel::Released);
+                    }
                 }
             }
             let began = timer.now();
             let bound = began
-                .checked_add(Duration::from_micros(BOUND_MICROS))
+                .checked_add(Duration::from_micros(
+                    BOUND_MICROS.max(2_048 * u64::from(request.lifetime_tu) + BOUND_MICROS),
+                ))
                 .ok_or((PHASE, 4))?;
             for poll in 0_u32.. {
                 let now = timer.now();
@@ -668,7 +675,7 @@ impl Frames {
                             })
                         }
                         Risen::Collision => Some(Ended::Collided(blocks.stop(queue, timer))),
-                        Risen::Timeout => Some(Ended::TimedOut(blocks.stop(queue, timer))),
+                        Risen::Timeout => Some(Ended::TimedOut(blocks.stop(queue, timer), micros)),
                         Risen::Nothing if now >= bound => {
                             Some(Ended::Silent(blocks.stop(queue, timer)))
                         }
@@ -699,7 +706,9 @@ impl Frames {
                 first(order, &ended, &other);
             }
             if !whole {
-                let sent = sender.probe_request(access, station, 0, 0, timer).await;
+                let sent = sender
+                    .probe_request(access, station, 0, 0, service::Rate::Ofdm6M, timer)
+                    .await;
                 if !matches!(sent, Ok(service::FrameEnd::Sent)) {
                     hung = Some(repeat);
                     break;

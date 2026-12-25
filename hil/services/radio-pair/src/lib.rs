@@ -88,6 +88,12 @@ oer_protocols_hil_protocol::messages! {
     topic Moved = "radio-pair/moved";
     endpoint ResetWords = "radio-pair/reset-words" => ResetWordsRead;
     topic ResetWordsRead = "radio-pair/reset-words-read";
+    endpoint Words = "radio-pair/words" => WordsAre;
+    topic WordsAre = "radio-pair/words-are";
+    endpoint Times = "radio-pair/times" => TimesAre;
+    topic TimesAre = "radio-pair/times-are";
+    endpoint Everything = "radio-pair/everything" => EverythingIs;
+    topic EverythingIs = "radio-pair/everything-is";
 }
 
 /// The most waits one [`LevelWait`] answers.
@@ -1005,6 +1011,11 @@ pub struct Burst {
 /// a burst at.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Rate {
+    /// MEASURE: the rates of 802.11b, their preamble long.
+    Dsss1M,
+    Dsss2M,
+    Cck5M5,
+    Cck11M,
     Ofdm6M,
     Ofdm9M,
     Ofdm12M,
@@ -1424,6 +1435,66 @@ pub enum StreamEnded {
     Refused(Refusal),
 }
 
+/// MEASURE: words of `WIFI_MAC` by their offsets: written in order, then read in order.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Words {
+    pub writes: heapless::Vec<(u16, u32), 8>,
+    pub reads: heapless::Vec<u16, 16>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum WordsAre {
+    Read(heapless::Vec<u32, 16>),
+    /// An offset outside the block's words.
+    NoSuchWord,
+    Refused(Refusal),
+}
+
+/// MEASURE: the times of the last window's units: page `page` of them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Times {
+    pub page: u8,
+}
+
+pub const PAGE_TIMES: usize = 16;
+pub const WINDOW_TIMES: usize = 192;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct UnitTime {
+    /// The receive header's time, and the MAC's local time as the task took the unit.
+    pub header: u32,
+    pub taken: u32,
+    pub octets: u16,
+    /// Frame Control and Sequence Control.
+    pub control: u16,
+    pub sequence: u16,
+    /// The transmitter's last octet.
+    pub from: u8,
+    pub format: UnitFormat,
+    pub rate: u8,
+    /// Whether it came in an A-MPDU, by the header.
+    pub ampdu: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TimesAre {
+    Page {
+        seen: u16,
+        units: heapless::Vec<UnitTime, PAGE_TIMES>,
+    },
+    Refused(Refusal),
+}
+
+/// MEASURE: receive every frame on the air from now on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Everything;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum EverythingIs {
+    Received,
+    Refused(Refusal),
+}
+
 /// The receiver's Block Ack agreement with the sender, in a recipient entry of its MAC: one
 /// of the eight of a station's bank.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1667,6 +1738,15 @@ pub struct QueueRun {
     pub lane: Lane,
     pub against: Option<Lane>,
     pub repeats: u8,
+    /// MEASURE: each frame's lifetime, and whether the channel stays held.
+    pub lifetime_tu: u16,
+    pub channel: ChannelStays,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum ChannelStays {
+    Free,
+    Held,
 }
 
 /// The most repeats of a [`QueueRun`].
@@ -1732,6 +1812,9 @@ pub struct LaneEnds {
     /// seen, in microseconds: polled every 20.
     pub shortest_micros: u32,
     pub longest_micros: u32,
+    /// MEASURE: from the publication to the timeout's edge.
+    pub shortest_edge_micros: u32,
+    pub longest_edge_micros: u32,
     /// The completions whose status or detail was not zero, a frame sent
     /// whole ending with both zero.
     pub otherwise: u16,
@@ -2424,6 +2507,7 @@ oer_protocols_hil_agent::service! {
         Stream(Stream) => command stream,
         QueueRun(QueueRun) => command queue_run,
         LevelRestart(LevelRestart) => command level_restart,
+        Words(Words) => command words,
     }
 }
 
@@ -2454,6 +2538,9 @@ oer_protocols_hil_agent::service! {
         ResetWords(ResetWords) => command reset_words,
         Agreement(Agreement) => command agreement,
         Marks(Marks) => command marks,
+        Words(Words) => command words,
+        Times(Times) => command times,
+        Everything(Everything) => command everything,
     }
 }
 

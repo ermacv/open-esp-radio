@@ -27,14 +27,58 @@ use oer_protocols_hil_protocol::Service as _;
 const RECEIVER: &str = "receiver";
 const SENDER: &str = "sender";
 
-const ROLES: &[Role] = &[
-    Role::new(RECEIVER, "esp32s31-rx-ring", &[ReceiverRequest::KEYS]),
-    Role::new(SENDER, "esp32s31-case-c-sender", &[SenderRequest::KEYS]),
-];
+/// MEASURE: a third board that fills the channel, where the build asks for it.
+const JAMMER: &str = "jammer";
+const JAMS: bool = option_env!("OER_JAM").is_some();
+
+const ROLES: &[Role] = if JAMS {
+    &[
+        Role::new(RECEIVER, "esp32s31-rx-ring", &[ReceiverRequest::KEYS]),
+        Role::new(SENDER, "esp32s31-case-c-sender", &[SenderRequest::KEYS]),
+        Role::new(JAMMER, "esp32s31-case-c-sender", &[SenderRequest::KEYS]),
+    ]
+} else {
+    &[
+        Role::new(RECEIVER, "esp32s31-rx-ring", &[ReceiverRequest::KEYS]),
+        Role::new(SENDER, "esp32s31-case-c-sender", &[SenderRequest::KEYS]),
+    ]
+};
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 26] = [
+    Case {
+        name: "m-times",
+        run: eight::times,
+    },
+    Case {
+        name: "m-crowd",
+        run: eight::crowd,
+    },
+    Case {
+        name: "m-slots",
+        run: eight::slots,
+    },
+    Case {
+        name: "m-held",
+        run: eight::held,
+    },
+    Case {
+        name: "m-jammed",
+        run: eight::jammed,
+    },
+    Case {
+        name: "m-asked",
+        run: eight::asked,
+    },
+    Case {
+        name: "m-searched",
+        run: eight::searched,
+    },
+    Case {
+        name: "m-limits",
+        run: eight::limits,
+    },
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -345,6 +389,7 @@ static ADDRESSES: Mutex<Option<Addresses>> = Mutex::new(None);
 /// run began after a power cycle.
 static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
 
+mod eight;
 mod figures;
 mod first_frame;
 mod heard;

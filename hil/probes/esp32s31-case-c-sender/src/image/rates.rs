@@ -5,8 +5,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RateSupport, ReceiveRule, Support, Width,
 };
 use oer_protocols_ieee80211_wire::phy::{
-    Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, HtGuardInterval, HtMcs, HtRate, LegacyRate,
-    PpduBandwidth, SpatialStreams,
+    Dcm, DsssPreamble, FecCoding, HeGiLtf, HeMcs, HeRate, HtGuardInterval, HtMcs, HtRate,
+    LegacyRate, PpduBandwidth, SpatialStreams,
 };
 use service::Rate;
 
@@ -55,6 +55,10 @@ impl Ieee80211Capabilities for Caps {
 /// The air's rate of the service's rate.
 pub(super) const fn air(rate: Rate) -> LegacyRate {
     match rate {
+        Rate::Dsss1M => LegacyRate::Dsss1M,
+        Rate::Dsss2M => LegacyRate::Dsss2M(DsssPreamble::Long),
+        Rate::Cck5M5 => LegacyRate::Cck5M5(DsssPreamble::Long),
+        Rate::Cck11M => LegacyRate::Cck11M(DsssPreamble::Long),
         Rate::Ofdm6M => LegacyRate::Ofdm6M,
         Rate::Ofdm9M => LegacyRate::Ofdm9M,
         Rate::Ofdm12M => LegacyRate::Ofdm12M,

@@ -593,12 +593,39 @@ struct AirMarks {
     /// Every one of the window's, those past the list too.
     seen: u16,
     kept: heapless::Vec<u16, { service::WINDOW_MARKS }>,
+    /// MEASURE: the times of the window's first units.
+    timed: u16,
+    times: heapless::Vec<service::UnitTime, { service::WINDOW_TIMES }>,
 }
 
 impl AirMarks {
     fn clear(&mut self) {
         self.seen = 0;
         self.kept.clear();
+        self.timed = 0;
+        self.times.clear();
+    }
+
+    fn time(&mut self, header: &[u8; FRAME_AT], frame: &[u8]) {
+        let taken = pair::at(0x2010_d800);
+        self.timed = self.timed.saturating_add(1);
+        if let Some(unit) = unit_time(taken, header, frame) {
+            // The units past the list are counted alone.
+            let _kept = self.times.push(unit);
+        }
+    }
+
+    fn times(&self, page: u8) -> service::TimesAre {
+        service::TimesAre::Page {
+            seen: self.timed,
+            units: self
+                .times
+                .iter()
+                .skip(usize::from(page).saturating_mul(service::PAGE_TIMES))
+                .take(service::PAGE_TIMES)
+                .copied()
+                .collect(),
+        }
     }
 
     fn take(&mut self, mark: u16) {
@@ -1058,10 +1085,13 @@ async fn window(
 /// unit's and a joined one's lie the same.
 fn take(
     counts: &mut Counts,
-    marks: Option<&mut AirMarks>,
+    mut marks: Option<&mut AirMarks>,
     (header, frame): (&[u8; FRAME_AT], &[u8]),
     seen: &Seen,
 ) {
+    if let Some(marks) = marks.as_deref_mut() {
+        marks.time(header, frame);
+    }
     match seen {
         Seen::Foreign => {}
         Seen::Group { mark } => {
@@ -1125,6 +1155,43 @@ fn told(counts: &mut Counts, header: &[u8; FRAME_AT], frame: &[u8]) {
     use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received;
     let vouched = received::frame(header, keeper::FrameBytes::new(frame.len()));
     counts.headers = counts.headers.saturating_add(u32::from(vouched.is_err()));
+}
+
+/// MEASURE: when a unit came, by its header and as it was taken.
+fn unit_time(taken: u32, header: &[u8; FRAME_AT], frame: &[u8]) -> Option<service::UnitTime> {
+    use oer_protocols_ieee80211_contracts_lower_mac::{Aggregation, RxEvidence};
+    use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received;
+    use oer_soc_espressif_esp32s31_hal::layouts::{
+        WifiRxControlPrefix, wifi_rx_control_prefix::bb_format::BbFormat,
+    };
+    let header = header.first_chunk::<{ WifiRxControlPrefix::SIZE }>()?;
+    let two = |at: usize| -> u16 {
+        frame
+            .get(at..at + 2)
+            .and_then(|octets| <[u8; 2]>::try_from(octets).ok())
+            .map_or(0, u16::from_le_bytes)
+    };
+    let prefix = WifiRxControlPrefix::new(header);
+    Some(service::UnitTime {
+        header: prefix.timestamp().value(),
+        taken,
+        octets: u16::try_from(frame.len()).unwrap_or(u16::MAX),
+        control: two(0),
+        sequence: two(22),
+        from: frame.get(15).copied().unwrap_or(0),
+        format: match prefix.bb_format().bb_format_variant() {
+            Some(BbFormat::DsssCck) => service::UnitFormat::DsssCck,
+            Some(BbFormat::Ofdm) => service::UnitFormat::Ofdm,
+            Some(BbFormat::Ht) => service::UnitFormat::Ht,
+            Some(BbFormat::HeSu) => service::UnitFormat::HeSu,
+            Some(_) | None => service::UnitFormat::Other(prefix.bb_format().bb_format()),
+        },
+        rate: prefix.rate().rate(),
+        ampdu: matches!(
+            received::aggregation(header),
+            RxEvidence::HardwareObserved(Aggregation::Ampdu)
+        ),
+    })
 }
 
 /// How a `stream` frame came, by its receive header: kept of the first, and
@@ -1399,6 +1466,27 @@ pub(crate) enum Answer {
     ResetWords(service::ResetWordsRead),
     Agreed(service::Agreed),
     Marked(service::Marked),
+    WordsAre(service::WordsAre),
+    TimesAre(service::TimesAre),
+    EverythingIs(service::EverythingIs),
+}
+
+impl From<service::WordsAre> for Answer {
+    fn from(answer: service::WordsAre) -> Self {
+        Self::WordsAre(answer)
+    }
+}
+
+impl From<service::TimesAre> for Answer {
+    fn from(answer: service::TimesAre) -> Self {
+        Self::TimesAre(answer)
+    }
+}
+
+impl From<service::EverythingIs> for Answer {
+    fn from(answer: service::EverythingIs) -> Self {
+        Self::EverythingIs(answer)
+    }
 }
 
 impl From<service::Agreed> for Answer {
@@ -1582,6 +1670,9 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::ResetWords(answer) => frame.write(answer),
             Self::Agreed(answer) => frame.write(answer),
             Self::Marked(answer) => frame.write(answer),
+            Self::WordsAre(answer) => frame.write(answer),
+            Self::TimesAre(answer) => frame.write(answer),
+            Self::EverythingIs(answer) => frame.write(answer),
         }
     }
 }
@@ -1920,6 +2011,9 @@ pub(crate) fn refused(request: ReceiverCommand, refusal: Refusal) -> Answer {
         ReceiverCommand::LastPass(_) => service::LastPassed::Refused(refusal).into(),
         ReceiverCommand::SetPasses(_) => service::PassesSet::Refused(refusal).into(),
         ReceiverCommand::Marks(_) => service::Marked::Refused(refusal).into(),
+        ReceiverCommand::Words(_) => service::WordsAre::Refused(refusal).into(),
+        ReceiverCommand::Times(_) => service::TimesAre::Refused(refusal).into(),
+        ReceiverCommand::Everything(_) => service::EverythingIs::Refused(refusal).into(),
         ReceiverCommand::Agreement(_) => service::Agreed::Refused(refusal).into(),
     }
 }
@@ -2391,6 +2485,15 @@ async fn running<'x>(
                 id.answer(Outcome::Marks(Marks { taken, answering }))
             }
             ReceiverCommand::Marks(request) => answer(id, || kept.marks.page(request.page)),
+            ReceiverCommand::Words(request) => answer(id, || pair::words(&request)),
+            ReceiverCommand::Times(request) => answer(id, || kept.marks.times(request.page)),
+            ReceiverCommand::Everything(_) => {
+                up.run
+                    .access()
+                    .wifi_mac_hal()
+                    .configure_open_promiscuous_receive();
+                answer(id, || service::EverythingIs::Received)
+            }
             ReceiverCommand::ResetWords(_) => {
                 answer(id, || match (kept.first_words, kept.stop_words) {
                     (Some(first), Some((running, reset))) => service::ResetWordsRead::Read {

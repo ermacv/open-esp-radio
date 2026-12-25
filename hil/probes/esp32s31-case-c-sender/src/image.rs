@@ -385,6 +385,13 @@ pub(crate) enum Answer {
     KeyedSent(service::KeyedSent),
     Streamed(service::Streamed),
     QueueRan(service::QueueRan),
+    WordsAre(service::WordsAre),
+}
+
+impl From<service::WordsAre> for Answer {
+    fn from(answer: service::WordsAre) -> Self {
+        Self::WordsAre(answer)
+    }
 }
 
 impl From<service::QueueRan> for Answer {
@@ -490,6 +497,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::KeyedSent(answer) => frame.write(answer),
             Self::Streamed(answer) => frame.write(answer),
             Self::QueueRan(answer) => frame.write(answer),
+            Self::WordsAre(answer) => frame.write(answer),
             Self::Bursted(answer) => frame.write(answer),
         }
     }
@@ -711,6 +719,7 @@ fn refuse<'e>(identity: Reply<'e>, request: SenderCommand, refusal: Refusal) -> 
             service::Streamed::of(service::StreamEnded::Refused(refusal))
         }),
         SenderCommand::QueueRun(_) => answer(identity, || service::QueueRan::Refused(refusal)),
+        SenderCommand::Words(_) => answer(identity, || service::WordsAre::Refused(refusal)),
         SenderCommand::LevelRestart(_) => {
             answer(identity, || service::LevelRestarted::Refused(refusal))
         }
@@ -994,6 +1003,10 @@ async fn serving<'e, 'id>(
                     service::Streamed::of(service::StreamEnded::Refused(Refusal::StepFailed))
                 });
             }
+            SenderCommand::Words(request) => {
+                let _open: &mut _ = run.open();
+                inbox = answer(id, || pair::words(&request));
+            }
             SenderCommand::QueueRun(_) if matches!(steps, Steps::Failed) => {
                 inbox = answer(id, || service::QueueRan::Refused(Refusal::StepFailed));
             }
@@ -1137,6 +1150,7 @@ async fn serving<'e, 'id>(
                                     station,
                                     usize::from(length),
                                     next(&mut sequence),
+                                    request.rate,
                                     timer,
                                 )
                                 .await
