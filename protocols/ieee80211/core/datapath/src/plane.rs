@@ -78,6 +78,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RemainingLifetime, RetryPlan, RxMetadata, Seal, SingleEnd, SingleOutcome, SingleResponse,
     Station, SupportedEdca, TxOutcome, TxResponse, VifRole, Waiting, WindowExponent,
 };
+use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
 use oer_protocols_ieee80211_core_upper_mac::sequence::{SequenceCounter, SequenceSpace};
 use oer_protocols_ieee80211_core_upper_mac::{
     management,
@@ -268,7 +269,7 @@ pub struct BssData<K> {
     /// The protection facts of the BSS; the publications follow its HE TXOP
     /// Duration RTS Threshold
     /// ([`ProtectionPolicy::every_he_txop_protection`](oer_protocols_ieee80211_core_upper_mac::ProtectionPolicy::every_he_txop_protection)).
-    pub protection: oer_protocols_ieee80211_core_upper_mac::protection::BssProtection,
+    pub protection: BssProtection,
     /// The color its HE PPDUs carry: the BSS's while it uses one, else
     /// [`BssColor::ZERO`].
     pub color: BssColor,
@@ -1277,6 +1278,11 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         for (category, window) in self.windows.each_mut() {
             *window = edca.within(category, *window);
         }
+    }
+
+    /// The protection facts of the interface's BSS are these from now on.
+    pub(crate) fn protects(&mut self, protection: BssProtection) {
+        self.bss.protection = protection;
     }
 
     /// The window of `category` after a chain of it ended as `next` says.

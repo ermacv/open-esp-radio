@@ -1051,6 +1051,7 @@ impl<'id, const G: usize> World<'id, G> {
             match order.class {
                 FrameClass::Eapol(_, peer) => eapol && (peer == PeerQos::Qos) == qos,
                 FrameClass::Probe => subtype == 0x0040 && frame[4] & 1 == 1,
+                FrameClass::Beacon => false,
                 FrameClass::Management => subtype & 0x000c == 0 && frame[4] & 1 == 0,
             },
             "{:?} {subtype:#x}",
@@ -1290,6 +1291,7 @@ impl<'id, const G: usize> World<'id, G> {
                     }
                     (Then::Unlink, _) => self.unlink(),
                     (Then::Release | Then::Nothing, _) => {}
+                    (Then::Farewell | Then::Group, _) => panic!("an access point's"),
                 }
                 let rooms = core::mem::replace(&mut self.rooms, EmptyRooms::NONE);
                 StationEnd::Frame(tickets().frame, end, block, rooms)
