@@ -16,7 +16,7 @@ use oer_portable_records_diagnostics::name;
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     platform::Entropy,
-    start::{self, Chip, Hart0Tasks, Last, StartFault},
+    start::{self, Chip, Last, StartFault},
 };
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_esp32s31_drivers_flash::WINDOW;
@@ -33,7 +33,7 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     contexts { app: 1; }
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
-    alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Hart0Tasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
+    alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Esp32s31, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
 }
 
 oer_soc_espressif_family_platform_runtime::placed_static! {

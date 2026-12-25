@@ -52,7 +52,7 @@ crosses the link.
 
 | Domain | Counted by | Type | Relation to monotonic time |
 | --- | --- | --- | --- |
-| Monotonic CPU time (`Monotonic`) | the system timer, as an image's executor reads it (`oer-soc-espressif-family-platform-executor`); the two radio probes read it through `oer-portable-time-embassy` | `oer_portable_time_values::Instant` | itself |
+| Monotonic CPU time (`Monotonic`) | the system timer, as an image's executor reads it (`oer-soc-espressif-family-platform-executor`) | `oer_portable_time_values::Instant` | itself |
 | The boot's (`Boot`) | the system timer from its own zero, before the image has a clock | `oer_soc_espressif_family_boot::wait::BootInstant` | the image's lies 2^31 µs later on the same counter; nothing converts one to the other |
 | ESP32-S31 Wi-Fi MAC local time | the MAC's local time register (`MacLocalTime`) | `Ieee80211Stamp`, of a received frame (`RxMeta::timestamp`) | none in the code: no port says a frame's time yet |
 | A settle's counter (`SettleTime`) | the counter a driver's settles are counted on: on a chip the hart's cycles, at the adopted rate | `oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PollSpan`, a poll's length; it has no instants | none: a poll's time and a wait's do not add |
@@ -87,8 +87,7 @@ crosses the link.
   the reception time converts the stamp.
 - Hardware counters and alarms belong to their driver and reach the layers
   above as read-only capabilities (`MacLocalTime`) or port operations.
-- Only adapters, the executor binding (`soc/espressif/family/platform/executor`, the time
-  driver) and the firmware depend on `embassy-time`, dev dependencies
-  included; every lower layer reads and waits through the `oer-portable-time-contracts-clock` ports,
-  takes its timer from its owner or caller, and is tested with
-  `oer-portable-time-model`.
+- Nothing on the chip reads a global clock: every layer reads and waits through the
+  `oer-portable-time-contracts-clock` ports, takes its timer from its owner or caller, and is
+  tested with `oer-portable-time-model`. The program lends the first one
+  (`soc/espressif/family/platform/executor`).
