@@ -208,6 +208,9 @@ rest at the radio's stop (`DataPlace::Rested`): no key outlives what it was
 for. The crate's search of links and keys (`engine/tests/search_keys.rs`)
 holds it: the model port stamps each frame with the installation it was
 decrypted under, and nothing is delivered of another link's.
+What is sent is held by `engine/tests/search_seals.rs`: chains of a sealed link on two
+hardware queues beside its key's removal, installation and renewal, where no key is written
+under a chain that it seals and no packet number goes with two frames.
 
 A frame of a key may be read after the key has gone: it lay in the ring, or it ran on
 the air as the key was written. The port says so of the unit

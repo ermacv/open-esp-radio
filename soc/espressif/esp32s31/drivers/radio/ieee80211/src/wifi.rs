@@ -125,7 +125,8 @@ impl<
     /// # use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
     /// # oer_portable_memory_dma::arena! {
     /// #     Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 5, size 128, floor 64,
-    /// #         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "doc_side";
+    /// #         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "doc_side",
+    /// #         for oer_portable_memory_placement::Program;
     /// # }
     /// # struct Port;
     /// # static SET: HandleSet<Rx> = HandleSet::new();
@@ -160,7 +161,8 @@ impl<
     /// # use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
     /// # oer_portable_memory_dma::arena! {
     /// #     Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 5, size 128, floor 64,
-    /// #         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "doc_side";
+    /// #         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "doc_side",
+    /// #         for oer_portable_memory_placement::Program;
     /// # }
     /// # struct Port;
     /// # static SET: HandleSet<Rx> = HandleSet::new();

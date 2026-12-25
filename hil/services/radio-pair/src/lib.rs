@@ -1069,7 +1069,8 @@ pub struct Unheard {
 }
 
 /// The keyed check: the receiver's pairwise key in the
-/// sender's key entry zero, then `frames` open non-QoS Data frames of
+/// sender's key entry four and a group key in its entry zero, which the
+/// open frames select, then `frames` open non-QoS Data frames of
 /// `length` octets (without their FCS) to the receiver and `frames`
 /// protected ones, sealed by the sender's MAC, alternately; every second
 /// protected frame kept once and sent again with Retry. After every
@@ -1180,7 +1181,7 @@ impl Category {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum StreamCipher {
     Open,
-    /// Under the pair's pairwise key in the sender's key entry zero, sealed
+    /// Under the pair's pairwise key in the sender's key entry four, sealed
     /// by its MAC. The receiver holds no key.
     Ccmp128,
 }

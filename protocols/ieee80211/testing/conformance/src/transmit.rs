@@ -13,10 +13,10 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac as port;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, BackoffDraw, BlockAckReport, ChainKey, Contention, Delivery, EdcaParameterSet,
-    FrameRoom, FrameSet, FrontLength, HardwareIs, Ieee80211Capabilities, IndeterminateCause, Joins,
-    Laying, LayingBlock, NoBuffer, NotLaid, PairwiseAt, Ppdu, Publish, Published, QueueNow,
-    RemainingLifetime, Seal, Sent, Settlement, SingleEnd, SingleResponse, Station, SupportedEdca,
-    TxOutcome, TxPort, TxTypes, Waiting,
+    FrameRoom, FrameSet, FrontLength, GroupAt, HardwareIs, Ieee80211Capabilities,
+    IndeterminateCause, Joins, Laying, LayingBlock, NoBuffer, NotLaid, PairwiseAt, Ppdu, Publish,
+    Published, QueueNow, RemainingLifetime, Seal, Sent, Settlement, SingleEnd, SingleResponse,
+    Station, SupportedEdca, TxOutcome, TxPort, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     encode_block_ack_request, parse_compressed_block_ack_request,
@@ -88,6 +88,13 @@ pub trait TxHarness<const BYTES: usize, const FRAMES: usize> {
     /// The publications put on the air since the last call, each its
     /// MPDUs as they went.
     fn went(&mut self) -> Vec<Vec<Vec<u8>>>;
+    /// What tells one place of a key from another, as the hardware names it.
+    type Key: core::fmt::Debug + PartialEq;
+    /// The name of the station's key at `key`.
+    fn key(&self, key: ChainKey) -> Self::Key;
+    /// The keys that the sealed chains of [`Self::went`] went under, in their order: called before
+    /// it. An open chain has none, whatever the hardware's words name.
+    fn went_under(&mut self) -> Vec<Self::Key>;
     /// The chains the hardware queue `hardware` carries now.
     fn chains_on(&self, hardware: Self::Hardware) -> usize;
     /// The port's stop: each chain on the air ended as aborted, every
@@ -404,7 +411,16 @@ impl<S: Copy, A: Copy, K> Publish<Record, S, A, K> for Choice<S, A, K> {
 
     fn key(&mut self, head: &Record) -> ChainKey {
         self.keyed.push(head.tag);
-        ChainKey::Pairwise(PairwiseAt::at(Index::<256>::residue(head.tag.into())))
+        key_of(head.tag)
+    }
+}
+
+/// The key of the frame of `tag`: the station's pairwise key of an odd one, and a group key of an
+/// even one, so that chains one behind another go under different places.
+fn key_of(tag: u8) -> ChainKey {
+    match tag % 2 {
+        1 => ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST)),
+        _ => ChainKey::Group(GroupAt::at(Index::<1>::FIRST)),
     }
 }
 
@@ -1163,8 +1179,9 @@ pub fn a_withdrawal_takes_the_oldest_that_waits<
 
 /// **A rewrite lends each frame that waits**: the frames of a queue behind the
 /// chain out of it go to it oldest first, each with its record and of the length
-/// it was laid with, whatever is on the air, and go as it wrote them. The chain's
-/// own frames are not lent.
+/// it was laid with, whatever is on the air, and go as it wrote them, their records too: a frame
+/// that takes a number of another key says so in its record, and the chain's key is told of
+/// that. The chain's own frames are not lent.
 pub fn a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air<
     const BYTES: usize,
     const FRAMES: usize,
@@ -1188,6 +1205,7 @@ pub fn a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air<
             };
             lent.push((record.tag, mpdu.len()));
             mpdu[MARKED] = 0xc0 | record.tag;
+            record.attempts = record.attempts.saturating_add(16);
         });
         lent
     };
@@ -1240,7 +1258,13 @@ pub fn a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air<
     let mut kept = marked(2);
     kept[1] = REWRITTEN;
     assert_eq!(harness.went(), [[kept, marked(3), marked(4)]]);
-    drop(settle_all(harness, &[]));
+    let settled = settle_all(harness, &[]);
+    let record = |tag, attempts| Record { tag, attempts };
+    assert_eq!(
+        settled[0].seen,
+        [record(2, 17), record(3, 32), record(4, 32)],
+        "each record is the one that its rewrites wrote"
+    );
     harness.answer(Ac::Voice, Answer::Ack);
     let single = harness.single();
     let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
@@ -1543,7 +1567,8 @@ pub fn a_block_is_lent_for_no_queue_and_laid_in_one<
 
 /// **A chain is of one seal**: the first frame of another seal than the head's ends the chain,
 /// and nobody is asked whether it joins, nor shown it as the one after the head. The key is
-/// asked of a sealed chain alone, once, of its head: an open one is started without a question.
+/// asked of a sealed chain alone, once, of its head, and the chain goes under it: an open one is
+/// started without a question.
 pub fn a_chain_is_of_one_seal<
     const BYTES: usize,
     const FRAMES: usize,
@@ -1583,6 +1608,8 @@ pub fn a_chain_is_of_one_seal<
         assert_eq!(choice.asked, frames, "those of the head's seal alone");
         assert_eq!(choice.next, [next]);
         assert_eq!(choice.keyed, keyed);
+        let under: Vec<_> = keyed.iter().map(|tag| harness.key(key_of(*tag))).collect();
+        assert_eq!(harness.went_under(), under, "the key that it was told");
         let went: Vec<_> = frames.iter().map(|tag| laid(*tag).0).collect();
         assert_eq!(harness.went(), [went]);
         harness.acknowledge(FrameSet::from_bits(u64::MAX));

@@ -1,5 +1,6 @@
 extern crate std;
 
+use oer_portable_memory_placement::{OfOneTest, Own, Program};
 use std::vec::Vec;
 
 use super::*;
@@ -12,41 +13,43 @@ impl DmaWindow for Window {
 
 /// The tests' own placement: a static of the test's image, never published.
 macro_rules! test_static {
-    (static $name:ident: $ty:ty = zeroed in $section:literal;) => {
+    (static $name:ident: $ty:ty = zeroed in $section:literal, for $right:ty;) => {
         // SAFETY: the test publishes no address of it to any hardware.
-        static $name: DmaStatic<$ty> = unsafe { DmaStatic::placed() };
+        static $name: DmaStatic<$right, $ty> = unsafe { DmaStatic::placed() };
     };
 }
+
+oer_portable_memory_placement::own_series! { pub(super) OfRx; pub(super) OfLn; OfTx; OfFl; OfIn; }
 
 /// The tests' brands. In this crate the macro's own expansion is linted;
 /// in another crate it is not.
 #[expect(unsafe_code, reason = "this crate's own expansion of `arena!`")]
 mod brands {
-    use super::{DmaStatic, Window};
+    use super::{DmaStatic, OfFl, OfIn, OfLn, OfRx, OfTx, Own, Window};
 
     crate::arena! {
         pub(in crate::arena) Rx: window Window, count 40, size 64, floor 8,
-            placed by test_static in ".dma.bss.test_rx";
+            placed by test_static in ".dma.bss.test_rx", for Own<OfRx>;
     }
 
     crate::arena! {
         pub(in crate::arena) Ln: window Window, count 3, size 32, floor 8,
-            placed by test_static in ".dma.bss.test_loan";
+            placed by test_static in ".dma.bss.test_loan", for Own<OfLn>;
     }
 
     crate::arena! {
         pub(super) Tx: window Window, count 3, size 16, floor 0,
-            placed by test_static in ".dma.bss.test_tx";
+            placed by test_static in ".dma.bss.test_tx", for Own<OfTx>;
     }
 
     crate::arena! {
         pub(super) Fl: window Window, count 3, size 32, floor 16,
-            placed by test_static in ".dma.bss.test_floor";
+            placed by test_static in ".dma.bss.test_floor", for Own<OfFl>;
     }
 
     crate::arena! {
         pub(super) In: window Window, count 3, size 16, floor 0,
-            placed by test_static in ".dma.bss.test_inspect";
+            placed by test_static in ".dma.bss.test_inspect", for Own<OfIn>;
     }
 }
 #[cfg(not(feature = "loom"))]
@@ -65,14 +68,10 @@ fn release<B: Brand>(lent: BufferIndex<B>, start: usize, len: usize) -> Released
     }
 }
 
-// One test holds each place: a brand's place is taken once.
+// One test holds each place: a brand's right comes once.
 #[test]
 fn custody_moves_from_the_cpu_to_the_hardware_and_back_by_a_release() {
-    let (arena, fresh) = Arena::<Rx, { 40 * 64 }>::claim().expect("the first claim");
-    assert!(
-        Arena::<Rx, { 40 * 64 }>::claim().is_none(),
-        "a place is claimed once"
-    );
+    let (arena, fresh) = Arena::<Rx, { 40 * 64 }>::claim(Own::right());
     let mut handles: Vec<_> = fresh.collect();
     assert_eq!(handles.len(), 40, "every buffer once");
     assert!(handles.iter().all(|handle| handle.span() == Span::FULL));
@@ -111,7 +110,7 @@ fn custody_moves_from_the_cpu_to_the_hardware_and_back_by_a_release() {
 
 #[test]
 fn a_brand_without_shared_bytes_gives_its_whole_buffer() {
-    let (arena, fresh) = Arena::<Tx, { 3 * 16 }>::claim().expect("the first claim");
+    let (arena, fresh) = Arena::<Tx, { 3 * 16 }>::claim(Own::right());
     let mut handles: Vec<_> = fresh.collect();
     assert_eq!(handles.len(), 3);
     let mut last = handles.pop().expect("three");
@@ -135,10 +134,12 @@ macro_rules! geometry {
             const SIZE: usize = $size;
             const FLOOR: usize = $floor;
             type Place = ArenaPlace<Self, 0>;
-            const PLACE: &'static DmaStatic<Self::Place> = {
+            type Right = Program;
+            const PLACE: &'static DmaStatic<Self::Right, Self::Place> = {
                 #[expect(unsafe_code, reason = "a place of no bytes")]
-                // SAFETY: the static has no byte an address could name.
-                static NONE: DmaStatic<ArenaPlace<$name, 0>> = unsafe { DmaStatic::placed() };
+                static NONE: DmaStatic<Program, ArenaPlace<$name, 0>> =
+                    // SAFETY: the static has no byte an address could name.
+                    unsafe { DmaStatic::placed() };
                 &NONE
             };
         }
@@ -208,7 +209,7 @@ fn a_span_lies_between_the_floor_and_the_buffer_end() {
 // The floor brand's own place.
 #[test]
 fn a_held_buffer_s_floor_copies_out_exactly_its_bytes_below_the_floor() {
-    let (arena, fresh) = Arena::<Fl, { 3 * 32 }>::claim().expect("the first claim");
+    let (arena, fresh) = Arena::<Fl, { 3 * 32 }>::claim(Own::right());
     let mut handles: Vec<_> = fresh.collect();
     // The hardware's header in each buffer: buffer `b`'s byte `k` is
     // `b * 64 + k`, below the floor and above it.
@@ -240,7 +241,7 @@ fn a_held_buffer_s_floor_copies_out_exactly_its_bytes_below_the_floor() {
 // and, as the hardware, writes.
 #[test]
 fn a_borrowed_release_reads_the_lent_buffer_s_bytes_in_place() {
-    let (arena, fresh) = Arena::<In, { 3 * 16 }>::claim().expect("the first claim");
+    let (arena, fresh) = Arena::<In, { 3 * 16 }>::claim(Own::right());
     let mut handles: Vec<_> = fresh.collect();
     let second = handles.remove(1);
     let (lent, _) = arena.lend(second);

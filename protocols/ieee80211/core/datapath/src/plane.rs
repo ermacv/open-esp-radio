@@ -1337,7 +1337,8 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// on under the one whose `numbers` these are: each takes the next of them,
     /// in the order it goes, its record says so, and it keeps its Sequence Number, its Retry
     /// bit and
-    /// its attempts. An open link's have no packet number and stay as they are.
+    /// its attempts. A frame whose number is nobody's stays as it is: an open link's, whose
+    /// controller may hold a key all the same, and an open frame of the controller's.
     /// Its caller waited for every chain written under the key to end, so no
     /// aggregate has frames of both. A frame that has no buffer to be written in is
     /// lost, and the TID's window moves past it.
@@ -1371,12 +1372,15 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
                 queue.id(),
                 port,
                 events,
-                |header, record, mpdu| match numbers.draw(CcmpKeyId::PAIRWISE) {
-                    Ok(drawn) => {
-                        header.renumber(mpdu, drawn.ccmp);
-                        record.number = PacketNumberOf::Key(drawn.under);
-                    }
-                    Err(_) => spent = Err(NotRenumbered),
+                |header, record, mpdu| match record.number {
+                    PacketNumberOf::Nobody => {}
+                    PacketNumberOf::Key(_) => match numbers.draw(CcmpKeyId::PAIRWISE) {
+                        Ok(drawn) => {
+                            header.renumber(mpdu, drawn.ccmp);
+                            record.number = PacketNumberOf::Key(drawn.under);
+                        }
+                        Err(_) => spent = Err(NotRenumbered),
+                    },
                 },
             );
         spent

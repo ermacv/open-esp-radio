@@ -73,6 +73,9 @@ jobs:
           cargo test --locked --release -p oer-portable-memory-hand-over --features loom --lib
           # The arena's handles at rest, the same.
           cargo test --locked --release -p oer-portable-memory-dma --features loom --lib at_rest
+          # The data engine's sections at the three wider bounds, which the workspace run skips.
+          cargo test --locked --release -p oer-protocols-ieee80211-core-datapath --lib \
+            search::every_order_at_the -- --ignored
       - name: Tests under each instrumentation cfg
         # The default members whose sources hold code under an
         # instrumentation class's cfg, tested once with it, each cfg in a

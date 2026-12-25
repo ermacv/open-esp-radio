@@ -56,7 +56,7 @@ const PHASE: u32 = 38;
 type Installation = TxInstallation<2, OCTETS>;
 
 oer_soc_espressif_esp32s31_hal::dma_static! {
-    static PLACE: TxPlace<2, OCTETS> = zeroed in block "case_c_sender_queues";
+    static PLACE: TxPlace<2, OCTETS> = zeroed in block "case_c_sender_queues", for super::OfQueues;
 }
 static INSTALLATION: static_cell::StaticCell<MaybeUninit<Installation>> =
     static_cell::StaticCell::new();
@@ -526,8 +526,10 @@ struct Running {
 }
 
 impl Frames {
-    pub(super) fn claim() -> Result<Self, Failure> {
-        let place = PLACE.take().ok_or((PHASE, 1))?;
+    pub(super) fn claim(
+        right: oer_portable_memory_placement::Right<super::OfQueues>,
+    ) -> Result<Self, Failure> {
+        let place = PLACE.take(right);
         let into = INSTALLATION
             .try_init(MaybeUninit::uninit())
             .ok_or((PHASE, 2))?;

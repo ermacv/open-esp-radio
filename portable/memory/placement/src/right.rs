@@ -145,10 +145,10 @@ pub struct Place<N, T> {
 }
 
 #[expect(unsafe_code, reason = "the place gives its value for its one right")]
-// SAFETY: a shared place offers no access but `take`, which gives the value to one
-// caller in the program's life. The value was made by the compiler or by the boot's
-// zeroes and by no thread; handing the `&'static mut T` on needs `T: Send` by the
-// ordinary rules. `ZeroedStatic` rests on the same argument.
+// SAFETY: a shared place offers no access but `take` and `share`, which give the value to
+// one caller in the program's life. The value was made by the compiler or by the boot's
+// zeroes and by no thread; handing the `&'static mut T` or the `Sole<T>` on needs
+// `T: Send` by the ordinary rules. `ZeroedStatic` rests on the same argument.
 unsafe impl<N, T> Sync for Place<N, T> {}
 
 impl<N, T> Place<N, T> {
@@ -176,6 +176,64 @@ impl<N, T> Place<N, T> {
         // used up here: of all places that name `N`, this one call gives a
         // reference to a value, and it is the only one to it.
         unsafe { &mut *self.value.get() }
+    }
+
+    /// The value, for the right this place names, where hardware writes it too: shared from
+    /// here on, since an exclusive reference would promise that nobody else writes it.
+    #[expect(unsafe_code, reason = "the one right gives the only reference")]
+    pub fn share(&'static self, right: Right<N>) -> Sole<T>
+    where
+        N: Placed,
+    {
+        drop(right);
+        // SAFETY: as in `take`: the one right is used up here, so no exclusive reference
+        // to the value exists or will be made.
+        Sole(unsafe { &*self.value.get() })
+    }
+}
+
+/// The one reference to a place's value, shared though nobody else
+/// has it: whoever else writes the value, a device, breaks no promise of it.
+/// What the value lets a shared reference change (a volatile cell), its holder
+/// changes.
+///
+/// It is not copied, so there stays one:
+///
+/// ```compile_fail,E0382
+/// use oer_portable_memory_placement::Sole;
+/// fn both(one: Sole<u32>) {
+///     let other = one;
+///     let _both = (one, other);
+/// }
+/// ```
+pub struct Sole<T: 'static>(&'static T);
+
+#[expect(unsafe_code, reason = "the one reference goes where its value may")]
+// SAFETY: a `Sole` is made only for its place's one right (`Place::share`), or of an
+// exclusive reference given up for it (`host`), and is neither
+// `Clone` nor `Copy`; `deref` lends no longer than it is borrowed, and
+// `into_ref` ends it. So the value has no other reference on the thread it
+// leaves, and sending it is sending the value.
+unsafe impl<T: Send> Send for Sole<T> {}
+
+impl<T> Sole<T> {
+    /// A test's own value, whose exclusive reference is given up.
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn host(value: &'static mut T) -> Self {
+        Self(value)
+    }
+
+    /// The reference itself, which stays on its thread unless `T: Sync`.
+    pub const fn into_ref(self) -> &'static T {
+        self.0
+    }
+}
+
+impl<T> core::ops::Deref for Sole<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.0
     }
 }
 
@@ -205,10 +263,79 @@ impl<T> Rights<Test<T>> {
     }
 }
 
+/// What a test has once in its program: a series of rights of its own, which opens places.
+///
+/// [`own_series!`](crate::own_series!) declares it.
+#[cfg(any(test, feature = "test-support"))]
+pub trait Once: 'static {
+    /// Whether the series was begun: one static of the type's own.
+    const BEGUN: &'static core::sync::atomic::AtomicBool;
+}
+
+/// The series of `T`, which begins once in the life of the test's program and opens places as
+/// the program's own does.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug)]
+pub struct Own<T>(Of<T>);
+
+#[cfg(any(test, feature = "test-support"))]
+impl<T: Once> sealed::Sealed for Own<T> {}
+
+#[cfg(any(test, feature = "test-support"))]
+impl<T: Once> Rights<Own<T>> {
+    /// The series, from its beginning.
+    ///
+    /// # Panics
+    ///
+    /// It was begun before: two series would open each place twice.
+    pub fn of_one_test() -> Self {
+        // ORDERING: Relaxed: nothing is published with it, one swap alone answers `false`.
+        let begun = T::BEGUN.swap(true, core::sync::atomic::Ordering::Relaxed);
+        assert!(!begun, "a test begins its own series once");
+        Self(PhantomData)
+    }
+}
+
+/// A right that a test takes of a series of its own: the first.
+#[cfg(any(test, feature = "test-support"))]
+pub trait OfOneTest: Placed + Sized {
+    /// The right.
+    ///
+    /// # Panics
+    ///
+    /// The series was begun before.
+    fn right() -> Right<Self>;
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl<T: Once> OfOneTest for Own<T> {
+    fn right() -> Right<Self> {
+        Rights::<Self>::of_one_test().next().0
+    }
+}
+
+/// Declares the types whose series of rights a test begins once
+/// ([`Rights::of_one_test`](crate::Rights::of_one_test)).
+#[cfg(any(test, feature = "test-support"))]
+#[macro_export]
+macro_rules! own_series {
+    ($($vis:vis $name:ident;)*) => {$(
+        $vis enum $name {}
+
+        impl $crate::Once for $name {
+            const BEGUN: &'static ::core::sync::atomic::AtomicBool = {
+                static BEGUN: ::core::sync::atomic::AtomicBool =
+                    ::core::sync::atomic::AtomicBool::new(false);
+                &BEGUN
+            };
+        }
+    )*};
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Claim, ClaimCell, OnceValue};
+    use crate::{Claim, ClaimCell, OnceValue, zeroed};
     use core::mem::MaybeUninit;
     use static_assertions::assert_not_impl_any;
 
@@ -247,13 +374,56 @@ mod tests {
         assert_eq!((once.is_requested(), once.get()), (true, Some(&9)));
     }
 
+    crate::own_series! { Shared; Written; Twice; }
+
+    #[test]
+    fn a_shared_place_is_written_through_its_one_reference() {
+        use core::sync::atomic::{AtomicU32, Ordering};
+        static WORDS: Place<Own<Shared>, [AtomicU32; 4]> = Place::new(zeroed::zeroed());
+        let words = WORDS.share(Own::right());
+        words[1].store(7, Ordering::Relaxed);
+        assert_eq!(words.into_ref()[1].load(Ordering::Relaxed), 7);
+    }
+
+    #[test]
+    fn a_write_from_outside_leaves_a_shared_place_whole() {
+        static WORD: Place<Own<Written>, UnsafeCell<u32>> = Place::new(UnsafeCell::new(0));
+        let value = WORD.share(Own::right());
+        // The device's own way to the place, made of the static and not of what it gave.
+        let device = WORD.value.get().cast::<u32>();
+        // The holder writes first: an exclusive reference above it would be in
+        // use from here, and the device's write would end it.
+        #[expect(unsafe_code, reason = "the holder's write of its cell")]
+        // SAFETY: one thread, and no exclusive reference to the word.
+        unsafe {
+            value.get().write_volatile(3);
+        }
+        #[expect(unsafe_code, reason = "the test is the device")]
+        // SAFETY: the static's own word; no reference to it is live over the
+        // write but the holder's, whose word is a cell.
+        unsafe {
+            device.write_volatile(5);
+        }
+        #[expect(unsafe_code, reason = "the holder's read of its cell")]
+        // SAFETY: one thread, and no exclusive reference to the word.
+        let read = unsafe { value.get().read_volatile() };
+        assert_eq!(read, 5);
+    }
+
+    #[test]
+    #[should_panic(expected = "a test begins its own series once")]
+    fn a_tests_own_series_does_not_begin_twice() {
+        let _first = Rights::<Own<Twice>>::of_one_test();
+        let _second = Rights::<Own<Twice>>::of_one_test();
+    }
+
     fn blocks_of(place: &mut MaybeUninit<*const u8>) -> *const u8 {
         *place.write(core::ptr::null())
     }
 
     #[test]
     fn a_place_is_the_boots_zeroes_when_its_value_is() {
-        let place: Place<Program, [u8; 16]> = crate::zeroed::zeroed();
+        let place: Place<Program, [u8; 16]> = zeroed::zeroed();
         assert_eq!(place.value.into_inner(), [0; 16]);
     }
 
@@ -263,4 +433,9 @@ mod tests {
 
     // A second series would give each right twice.
     assert_not_impl_any!(Rights<()>: Clone, Copy, Default);
+
+    // It is sent as the value is: a second one would stay behind on the thread the
+    // value left, and a value that stays on its thread stays with it.
+    assert_not_impl_any!(Sole<()>: Clone, Copy);
+    assert_not_impl_any!(Sole<*mut ()>: Send);
 }

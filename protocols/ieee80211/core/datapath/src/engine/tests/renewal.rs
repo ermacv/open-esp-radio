@@ -384,3 +384,28 @@ fn a_removal_without_a_next_key_ends_the_agreements() {
         assert_eq!(around.port.published().len(), 1);
     });
 }
+
+/// A key that an open link holds is renewed: a frame of it that waits has a number of nobody's,
+/// stays as it was laid and goes open.
+#[test]
+fn a_renewal_on_an_open_link_leaves_its_frames_as_they_are() {
+    super::receive::on_open(|engine, mut around| {
+        let _ = install_key(&mut *engine, &mut around, 1);
+        for id in 1..=2 {
+            around.net.offer(id, UP0, DESTINATION);
+        }
+        let _ = engine.offered(&mut around.turn());
+        let waits = mpdu_of(&around, 2).expect("2 is laid behind the chain of 1");
+        renew(engine, &mut around);
+        ends(engine, &mut around, Air::Ack);
+        assert_eq!(key_writes(&around), [true, false, true]);
+        let went = around.port.published();
+        let went: Vec<_> = went
+            .iter()
+            .map(|went| (went.sealed, &went.frames))
+            .collect();
+        assert_eq!(went.len(), 2);
+        assert_eq!(went[1], (None, &[waits].to_vec()));
+        assert!(around.port.counts().sealed_well());
+    });
+}

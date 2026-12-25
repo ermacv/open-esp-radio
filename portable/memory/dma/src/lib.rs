@@ -11,7 +11,7 @@
 //! [`arena`] gives the custody of buffers the hardware reads or writes: a
 //! handle the CPU holds, lent to the hardware and given back only by a
 //! release proof. [`placed`] is the static the link places in a window,
-//! claimed once with its address, which gives the addresses of its parts.
+//! given for its right with its address, which gives the addresses of its parts.
 
 pub mod arena;
 mod dma_address;
