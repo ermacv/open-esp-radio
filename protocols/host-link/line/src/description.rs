@@ -1,0 +1,254 @@
+//! What a text's number stands for, and a line as text. It is the host's to use: nothing here
+//! is reached by a program on a chip.
+
+use core::fmt::{self, Write};
+
+use oer_portable_values_wire::Reader;
+use oer_protocols_host_link_wire::{Level, Speaking, Stage, Table, Text};
+
+use crate::path::PathField;
+use crate::value::{HalfField, ValueKind, WideField, WordField};
+
+/// The description of one line.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Description<'a> {
+    pub level: Level,
+    /// The source file, its path within the repository, and the line in it.
+    pub file: &'a str,
+    pub line: u32,
+    /// The format as it was written: a `{}` for each value.
+    pub format: &'a str,
+    pub kinds: &'a [ValueKind],
+}
+
+/// What a number stands for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Entry<'a> {
+    Line(Description<'a>),
+    /// A word: the name of an error's variant or of a lane, a value of a closed set.
+    Word(&'a str),
+}
+
+/// The texts of one image.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Texts<'a> {
+    pub name: Table,
+    /// In the order of their numbers.
+    pub entries: &'a [(Text, Entry<'a>)],
+}
+
+/// Why no table says what the numbers mean. A line is shown as its numbers then, and never by a
+/// table of another name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NoTexts {
+    /// Nobody said yet which image speaks.
+    Unsaid,
+    /// It is an image whose table is not among those held.
+    NotHeld(Stage),
+}
+
+/// The table of `held` that the image which is speaking has.
+///
+/// # Errors
+///
+/// There is none.
+pub fn texts_of<'t, 'a>(
+    held: &'t [Texts<'a>],
+    speaking: &Speaking,
+) -> Result<&'t Texts<'a>, NoTexts> {
+    let stage = match speaking {
+        Speaking::Unknown => return Err(NoTexts::Unsaid),
+        Speaking::Image(stage) => *stage,
+    };
+    held.iter()
+        .find(|texts| texts.name == stage.table)
+        .ok_or(NoTexts::NotHeld(stage))
+}
+
+/// Why a line of the right table cannot be shown: a defect of ours.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Unreadable {
+    /// The number is none of the table's, or a word stands where a line is meant or the reverse.
+    Text(Text),
+    /// The values are not those of the description.
+    Values,
+    /// The format has not one `{}` for each value.
+    Format,
+}
+
+impl<'a> Texts<'a> {
+    fn entry(&self, text: Text) -> Option<&Entry<'a>> {
+        let at = self
+            .entries
+            .binary_search_by_key(&text, |(text, _)| *text)
+            .ok()?;
+        self.entries.get(at).map(|(_, entry)| entry)
+    }
+
+    /// The word that `text` stands for.
+    ///
+    /// # Errors
+    ///
+    /// It stands for none.
+    pub fn word(&self, text: Text) -> Result<&'a str, Unreadable> {
+        match self.entry(text) {
+            Some(Entry::Word(word)) => Ok(word),
+            Some(Entry::Line(_)) | None => Err(Unreadable::Text(text)),
+        }
+    }
+
+    /// The line of `text` with the octets `values`, to be written.
+    ///
+    /// # Errors
+    ///
+    /// The table does not say what they are. All of it is read here, so what is given can be
+    /// written whole.
+    pub fn show<'l>(&'l self, text: Text, values: &'l [u8]) -> Result<Shown<'l>, Unreadable> {
+        let Some(Entry::Line(description)) = self.entry(text) else {
+            return Err(Unreadable::Text(text));
+        };
+        let shown = Shown {
+            texts: self,
+            description,
+            values,
+        };
+        shown.write(&mut Nowhere).map(|()| shown)
+    }
+}
+
+/// A line that can be shown.
+#[derive(Clone, Copy, Debug)]
+pub struct Shown<'l> {
+    texts: &'l Texts<'l>,
+    pub description: &'l Description<'l>,
+    values: &'l [u8],
+}
+
+struct Nowhere;
+
+impl Write for Nowhere {
+    fn write_str(&mut self, _: &str) -> fmt::Result {
+        Ok(())
+    }
+}
+
+impl fmt::Display for Shown<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write(formatter).map_err(|_| fmt::Error)
+    }
+}
+
+impl Shown<'_> {
+    fn write(&self, to: &mut impl Write) -> Result<(), Unreadable> {
+        let mut from = Reader::new(self.values);
+        let mut format = self.description.format;
+        for kind in self.description.kinds {
+            let (before, behind) = format.split_once("{}").ok_or(Unreadable::Format)?;
+            plain(to, before)?;
+            self.value(*kind, &mut from, to)?;
+            format = behind;
+        }
+        plain(to, format)?;
+        if from.is_empty() {
+            Ok(())
+        } else {
+            Err(Unreadable::Values)
+        }
+    }
+
+    fn value(
+        &self,
+        kind: ValueKind,
+        from: &mut Reader<'_>,
+        to: &mut impl Write,
+    ) -> Result<(), Unreadable> {
+        match kind {
+            ValueKind::U8 => put(to, format_args!("{}", octet(from)?)),
+            ValueKind::U16 => put(to, format_args!("{}", half(from)?)),
+            ValueKind::U32 => put(to, format_args!("{}", word(from)?)),
+            ValueKind::U64 => put(to, format_args!("{}", wide(from)?)),
+            ValueKind::I8 => put(to, format_args!("{}", octet(from)?.cast_signed())),
+            ValueKind::I16 => put(to, format_args!("{}", half(from)?.cast_signed())),
+            ValueKind::I32 => put(to, format_args!("{}", word(from)?.cast_signed())),
+            ValueKind::Flag => match read(from)? {
+                [0] => put(to, format_args!("false")),
+                [1] => put(to, format_args!("true")),
+                _ => Err(Unreadable::Values),
+            },
+            ValueKind::Hex => put(to, format_args!("{:#x}", word(from)?)),
+            ValueKind::Ipv4 => {
+                let [a, b, c, d] = read(from)?;
+                put(to, format_args!("{a}.{b}.{c}.{d}"))
+            }
+            ValueKind::Text => put(to, format_args!("{}", self.named(from)?)),
+            ValueKind::Path => self.path(from, to),
+            ValueKind::Octets => {
+                let [length] = read(from)?;
+                let octets = from
+                    .take(usize::from(length))
+                    .map_err(|_| Unreadable::Values)?;
+                put(to, format_args!("{}", octets.escape_ascii()))
+            }
+        }
+    }
+
+    fn named(&self, from: &mut Reader<'_>) -> Result<&str, Unreadable> {
+        self.texts
+            .word(Text::read(from).map_err(|_| Unreadable::Values)?)
+    }
+
+    /// The names nested as in a value's own `Debug`, `Failed(Run(Late))`, the numbers behind
+    /// them, and a mark where something was left out.
+    fn path(&self, from: &mut Reader<'_>, to: &mut impl Write) -> Result<(), Unreadable> {
+        let field = PathField::from_bytes(read(from)?);
+        let names = field.names().get();
+        for index in 0..names {
+            let open = if index == 0 { "" } else { "(" };
+            put(to, format_args!("{open}{}", self.named(from)?))?;
+        }
+        for _ in 1..names {
+            put(to, format_args!(")"))?;
+        }
+        for index in 0..field.words().get() {
+            let before = if index == 0 { " numbers=" } else { "," };
+            put(to, format_args!("{before}{}", word(from)?))?;
+        }
+        if field.cut() {
+            put(to, format_args!(" line-truncated"))?;
+        }
+        Ok(())
+    }
+}
+
+/// A piece of a format, which holds no brace.
+fn plain(to: &mut impl Write, piece: &str) -> Result<(), Unreadable> {
+    if piece.contains(['{', '}']) {
+        return Err(Unreadable::Format);
+    }
+    put(to, format_args!("{piece}"))
+}
+
+/// What refuses the text is where it goes, and says so itself.
+fn put(to: &mut impl Write, text: fmt::Arguments<'_>) -> Result<(), Unreadable> {
+    to.write_fmt(text).map_err(|_| Unreadable::Values)
+}
+
+fn octet(from: &mut Reader<'_>) -> Result<u8, Unreadable> {
+    from.u8().map_err(|_| Unreadable::Values)
+}
+
+fn half(from: &mut Reader<'_>) -> Result<u16, Unreadable> {
+    read(from).map(|octets| HalfField::from_bytes(octets).value())
+}
+
+fn word(from: &mut Reader<'_>) -> Result<u32, Unreadable> {
+    read(from).map(|octets| WordField::from_bytes(octets).value())
+}
+
+fn wide(from: &mut Reader<'_>) -> Result<u64, Unreadable> {
+    read(from).map(|octets| WideField::from_bytes(octets).value())
+}
+
+fn read<const N: usize>(from: &mut Reader<'_>) -> Result<[u8; N], Unreadable> {
+    from.read().map_err(|_| Unreadable::Values)
+}

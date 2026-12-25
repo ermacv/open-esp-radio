@@ -12,8 +12,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
     engine::{
-        Carrying, FlowingData, FrameClass, FrameEnd, FrameKeys, FrameOrder, FreePeer, GivenFrame,
-        GroupWord, STATION_COMMANDS, StationCommand, StationCommanded as _, StationEnd,
+        Carrying, FlowingData, FrameClass, FrameEnd, FrameGoes, FrameKeys, FrameOrder, FreePeer,
+        GivenFrame, GroupWord, STATION_COMMANDS, StationCommand, StationCommanded as _, StationEnd,
         StationLink, StationTickets,
     },
     names::PeerOf,
@@ -118,6 +118,7 @@ pub(crate) fn probe(
         sealed: FrameProtection::Unprotected,
         plan: ManagementTxPlan::new(LegacyRate::Ofdm6M, NonZeroU8::MIN),
         until,
+        goes: FrameGoes::Home,
     };
     let block = on.port.lend_block().map_err(|_| Refusal::StepFailed)?;
     let encoded = GivenFrame::encode(block, order, |octets| {

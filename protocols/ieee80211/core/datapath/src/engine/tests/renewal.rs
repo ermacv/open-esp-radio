@@ -124,14 +124,18 @@ fn what_waited_in_a_window_is_delivered_before_the_old_key_leaves() {
         renew(engine, &mut around);
         assert_eq!(tags(&around), [1, 3, 5]);
         assert_eq!(key_writes(&around), [true], "the old key is still there");
-        assert_eq!(around.told.keys, [KeyWritten::Installed]);
+        assert_eq!(key_ends(&around), [KeyWritten::Installed]);
         assert_eq!(engine.rx_held().1, 0);
 
         ends(engine, &mut around, Air::Ack);
         assert_eq!(key_writes(&around), [true, false, true]);
         assert_eq!(
-            around.told.keys,
-            [KeyWritten::Installed, KeyWritten::Installed]
+            key_ends(&around),
+            [
+                KeyWritten::Installed,
+                KeyWritten::Removed,
+                KeyWritten::Installed
+            ]
         );
         assert_eq!(agreement_writes(&around), [(0, true)], "it was not ended");
         // The new key's numbers begin anew; the window begins after 105 and

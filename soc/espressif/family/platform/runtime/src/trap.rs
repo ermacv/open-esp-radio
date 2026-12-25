@@ -239,7 +239,7 @@ pub(crate) fn previous_exception(view: &View<'_>) -> Option<PreviousException> {
 
 pub(crate) fn report_exception(
     view: View<'_>,
-    mut emit: impl FnMut(&[u8]) -> Result<(), ()>,
+    early: &mut impl oer_soc_espressif_family_contracts_platform::EarlyText,
 ) -> Result<(), ()> {
     if view.reason != CPU_EXCEPTION || view.class != Class::CpuException {
         return Err(());
@@ -247,19 +247,22 @@ pub(crate) fn report_exception(
     let [ra, .., mepc, mcause, _, _, mtval, mscratch] = view
         .decode::<[u32; EXCEPTION_WORDS]>(Domain::CpuException)
         .map_err(|_| ())?;
-    oer_portable_records_diagnostics::emit_note(
-        &oer_portable_records_diagnostics::Note::fatal_exception(
+    early
+        .note(&oer_portable_records_diagnostics::Note::fatal_exception(
             view.hart, mcause, mepc, mtval, ra, mscratch,
-        ),
-        &mut emit,
-    )
-    .map_err(|_| ())
+        ))
+        .is_whole()
+        .then_some(())
+        .ok_or(())
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use oer_portable_records_diagnostics::fault::{Record, Whole};
+    use oer_portable_records_diagnostics::{
+        Written,
+        fault::{Record, Whole},
+    };
     /// The record of `frame()` on `hart`, made in start `start`.
     pub(crate) fn record(hart: u32, start: u32) -> Record {
         let (_, words) = exception_record(&frame(), hart, 0x4ff12340);
@@ -318,25 +321,54 @@ pub(crate) mod tests {
         );
         assert!(
             record
-                .report(|view| report_exception(view, |_| Err(())))
+                .report(|view| report_exception(
+                    view,
+                    &mut Notes {
+                        room: 0,
+                        topics: Vec::new()
+                    }
+                ))
                 .is_err()
         );
-        let mut bytes = Vec::new();
+        let mut early = Notes {
+            room: 1,
+            topics: Vec::new(),
+        };
         record
-            .report(|view| {
-                report_exception(view, |part| {
-                    bytes.extend_from_slice(part);
-                    Ok(())
-                })
-            })
+            .report(|view| report_exception(view, &mut early))
             .unwrap();
-        assert_eq!(frames(&bytes), 1);
+        assert_eq!(
+            early.topics,
+            [oer_portable_records_diagnostics::Topic::FatalException]
+        );
         assert!(record.peek().is_err());
     }
-    /// The console frames in `bytes`.
-    fn frames(bytes: &[u8]) -> usize {
-        let prefix = oer_portable_records_diagnostics::console::PREFIX;
-        bytes.windows(prefix.len()).filter(|w| *w == prefix).count()
+    /// A console with room for so many notes, and what they were.
+    struct Notes {
+        room: usize,
+        topics: Vec<oer_portable_records_diagnostics::Topic>,
+    }
+    impl oer_soc_espressif_family_contracts_platform::EarlyText for Notes {
+        fn text(&mut self, _: &[u8]) -> Written {
+            panic!("an exception is a note")
+        }
+        fn note(&mut self, note: &oer_portable_records_diagnostics::Note<'_>) -> Written {
+            let taken = self.topics.len() < self.room;
+            if taken {
+                self.topics.push(note.topic);
+            }
+            if taken {
+                Written::Whole
+            } else {
+                Written::Partial { dropped: 1 }
+            }
+        }
+        fn previous_panic(
+            &mut self,
+            _: &oer_portable_records_diagnostics::PreviousPanic<'_>,
+        ) -> Result<Written, oer_portable_records_diagnostics::PanicTextError> {
+            panic!("an exception is a note")
+        }
     }
     #[test]
     fn the_previous_exception_is_read_without_clearing_and_only_from_its_record() {

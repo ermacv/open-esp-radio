@@ -159,12 +159,12 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     };
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let (_clocks, shares) = chip.clocks.running();
-    let device = CONSOLE.device(hart.router(), console_usb, shares.console)?;
+    let mut device = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
     let (writer, rights) = chip.rights.next();
     let (asks, rights) = rights.next();
     let (leaves, _rights) = rights.next();
     let (ask, asked) = ASKS.take(asks).split();
-    let (leave, left) = LEAVES_USB.take(leaves).split();
+    let (leave, mut left) = LEAVES_USB.take(leaves).split();
     let asking = Asking {
         ask,
         leave,
@@ -177,18 +177,13 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     };
     let timer = own.timer();
     let on_hart = hart.on_hart();
-    let host = pin!(served(
-        device,
-        &on_hart,
-        Host {
-            boot,
-            last,
-            writer: WRITER.take(writer),
-            asking,
-        },
-        left,
-        timer,
-    ));
+    let mut host = Host {
+        boot,
+        last,
+        writer: WRITER.take(writer),
+        asking,
+    };
+    let host = pin!(served(&mut device, &on_hart, &mut host, &mut left, &timer,));
     let lines = chip.software_interrupts;
     // Its word outlives a software reset (`HW_S31_SOFTWARE_LINE_OUTLIVES_RESET_20261224`):
     // raised by the last program, it would trap this one too.
@@ -218,16 +213,16 @@ struct Host {
 /// Serve the host over the console, which is taken off USB and put back as the host asks: its
 /// guard's end is the one, and the next [`Device::on`] the other.
 async fn served(
-    mut device: Device<ConsoleUsb>,
+    device: &mut Device<ConsoleUsb>,
     hart: &OnHart<0>,
-    mut host: Host,
-    mut left: WakingSpscReceiver<'static, Leave, 1, Notify, Notify>,
-    timer: Timer<'_>,
+    host: &mut Host,
+    left: &mut WakingSpscReceiver<'static, Leave, 1, Notify, Notify>,
+    timer: &Timer<'_>,
 ) {
     loop {
         // The guard ends with this block.
         let leave = {
-            let mut console = device.on(hart, &timer).await;
+            let mut console = device.on(hart, timer).await;
             host.asking.console.on = host.asking.console.on.saturating_add(1);
             host.asking.console.found = match console.found() {
                 Found::AsWanted => service::Found::AsWanted,
@@ -246,8 +241,8 @@ async fn served(
                 },
             ));
             let leave = pin!(async {
-                let leave = received(&mut left).await;
-                settled(&timer).await;
+                let leave = received(left).await;
+                settled(timer).await;
                 leave
             });
             // The agent waits for the host's next request by then: a read let go has taken

@@ -98,15 +98,15 @@ impl Text {
 
 /// Print `line`, which `write` puts together.
 #[cfg(target_arch = "riscv32")]
-pub(crate) fn say<C: EarlyText>(_line: Line, write: impl FnOnce(&mut Text)) {
-    record::<C>(write);
+pub(crate) fn say(console: &mut impl EarlyText, _line: Line, write: impl FnOnce(&mut Text)) {
+    record(console, write);
 }
 
 /// Print a line that ends the start, which `write` puts together.
 #[cfg(target_arch = "riscv32")]
-pub(crate) fn record<C: EarlyText>(write: impl FnOnce(&mut Text)) {
+pub(crate) fn record(console: &mut impl EarlyText, write: impl FnOnce(&mut Text)) {
     let mut text = Text::new();
     write(&mut text);
-    // Best effort: the writer counts what found no room.
-    C::text(text.octets());
+    // Best effort: the writer counts what found no room, and tells it.
+    let _counted = console.text(text.octets());
 }

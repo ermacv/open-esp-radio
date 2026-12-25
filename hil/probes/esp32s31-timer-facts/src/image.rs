@@ -127,7 +127,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let rate = bench.calibrate();
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let (_clocks, shares) = chip.clocks.running();
-    let console = CONSOLE.device(hart.router(), console_usb, shares.console)?;
+    let console = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
     let (writer, _rights) = chip.rights.next();
     // The run does not end: hart 1 loops for the program's life.
     let _running = hart1.run(Hart1Parts {

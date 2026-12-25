@@ -152,6 +152,9 @@ fn the_warnings_are_the_gates_that_did_not_apply_or_reported_then_the_checks() {
             "a partial bound",
         ]
     );
+    // A check that did not pass is broken, whether it stopped the build or not.
+    let broken = report.analysis.broken().map(|gate| gate.check.as_str());
+    assert_eq!(broken.collect::<Vec<_>>(), ["copies", "panics"]);
     assert!(record(Analyzed::default()).warnings().is_empty());
 }
 

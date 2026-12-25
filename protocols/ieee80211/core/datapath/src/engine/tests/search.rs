@@ -222,8 +222,6 @@ struct World<'w, 'id> {
     /// The chain on the air is a BlockAckReq.
     asking: bool,
     closing: Awaited,
-    /// The gate's closings told ended so far.
-    gates_told: u32,
     /// A key change or removal asked, no `key_ended` yet.
     keying: Awaited,
     key: KeyTold,
@@ -308,7 +306,6 @@ impl<'w, 'id> World<'w, 'id> {
             asked_to_move: false,
             asked_by_a_release: false,
             asking: false,
-            gates_told: 0,
             keying: Awaited::No,
             key: KeyTold::Empty,
             keys_told: 0,
@@ -530,15 +527,20 @@ impl<'w, 'id> World<'w, 'id> {
         };
         self.owed = rest.unwrap_or(Rest::Event);
         self.read_the_gate();
-        for end in &self.around.told.keys[self.keys_told..] {
+        for end in &key_ends(&self.around)[self.keys_told..] {
             self.keying = Awaited::No;
             self.key = match end {
                 KeyWritten::Installed => KeyTold::Installed,
                 KeyWritten::Removed => KeyTold::Empty,
             };
         }
-        self.keys_told = self.around.told.keys.len();
-        for (tid, number) in self.around.told.named.drain(..) {
+        self.keys_told = key_ends(&self.around).len();
+        // A key that waited and does not come is written by nobody.
+        if self.engine.parts.0.keys[0].is() != KeyIs::Writing {
+            self.keying = Awaited::No;
+        }
+        let named = self.engine.parts.0.number_of(PeerOf::ACCESS_POINT);
+        if let Some((tid, number)) = named.filter(|_| !self.told) {
             let tid = tid_index(tid);
             if self.hold != Some(tid) {
                 self.problems
@@ -561,13 +563,9 @@ impl<'w, 'id> World<'w, 'id> {
         self.check(rest);
     }
 
-    /// A closing's end told since the last look: it is asked, and the gate is shut.
+    /// A closing that was asked is over once the gate is shut.
     fn read_the_gate(&mut self) {
-        if self.around.told.gates != self.gates_told {
-            self.gates_told = self.around.told.gates;
-            if self.closing == Awaited::No || !self.gate_shut() {
-                self.problems.push("a closing's end told but at its end");
-            }
+        if self.gate_shut() {
             self.closing = Awaited::No;
         }
     }
@@ -1033,7 +1031,7 @@ impl<'w, 'id> World<'w, 'id> {
                     Ask::InstallKey => match linked.key() {
                         KeyPlace::Empty(empty) => {
                             self.keying = Awaited::Yes;
-                            Some(empty.install(new_key(1), &mut turn))
+                            Some(empty.install(new_key(1), &mut turn).0)
                         }
                         KeyPlace::Installed(_) | KeyPlace::Writing(_) => {
                             self.problems.push(refused);
@@ -1065,7 +1063,7 @@ impl<'w, 'id> World<'w, 'id> {
     /// The installation's halt: the data's stop, at once, then the
     /// radio's stop with the places' rest, and its start again.
     fn stop_data(&mut self) {
-        let keys = self.around.told.keys.len();
+        let keys = key_ends(&self.around).len();
         let lost = self.lost();
         // The frames of the chain at the stop, on the air or ended and not settled.
         let chained = self.around.port.air(TxContender::Category(BEST_EFFORT)) != HardwareIs::Free;
@@ -1085,7 +1083,7 @@ impl<'w, 'id> World<'w, 'id> {
         }
         // The stop is the end of the run's keys: it tells none, and a
         // write that waited is not written.
-        if self.around.told.keys.len() != keys {
+        if key_ends(&self.around).len() != keys {
             self.problems.push("a stop told a key's end");
         }
         self.keying = Awaited::No;
@@ -1109,6 +1107,8 @@ impl<'w, 'id> World<'w, 'id> {
         );
         self.running = Some(running);
         self.around.live = Some(live);
+        // The port's record begins anew.
+        self.keys_told = key_ends(&self.around).len();
         self.closing = Awaited::No;
         self.stop = Stop::Stopped;
         // Each frame of the chain the stop ended was reported lost once,

@@ -35,7 +35,7 @@ use core::{marker::PhantomData, pin::pin};
 
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::Right;
-use oer_portable_records_diagnostics::{Name, Note, name};
+use oer_portable_records_diagnostics::{Name, name};
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
@@ -48,7 +48,6 @@ use oer_soc_espressif_esp32s31_hal::{
             Alarm, Enables, Started, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2,
             SystimerCounter,
         },
-        usb_serial_jtag::{early_text, fatal_note},
     },
     system::{
         cores::{Cores, StopError, StopTheWorld},
@@ -77,7 +76,7 @@ pub use oer_soc_espressif_family_platform_runtime::{
 };
 
 use crate::{
-    Esp32s31, console, exception,
+    Esp32s31, exception,
     reset_causes::{self, HpcoreResetCause, ResetCause},
     secondary::{self, Hart1, Hart1Failure, Second},
     stood::{self, Lockup, Stood},
@@ -318,19 +317,18 @@ impl<O> Chip<O> {
         // Before the adoption prints the records and lets them go.
         let hang = reset_causes::hang_reset(self.causes, Before::of(&last::end(), self.starts));
         let stood = self.stood();
-        let ((mut hardware, right, mut hart1, memory), adopted) = adoption::run::<Esp32s31, _, _>(
+        let ((mut hardware, right, mut hart1, memory), adopted) = adoption::run::<Esp32s31, _>(
             self.entered,
             self.root.into_runtime(),
             |parts| crate::arm_watchdogs(parts, hang),
             table,
-            |parts| {
-                reset_causes::say(self.causes);
-                stood::say(&stood, |note| console::early(note).is_whole());
+            |(hardware, ..)| {
+                let early = &mut hardware.console;
+                reset_causes::say(self.causes, early);
+                stood::say(&stood, |note| early.note(note).is_whole());
                 if let Some(record) = panic::peek_previous() {
-                    // A record that was not written whole stays for the next boot.
-                    let _unwritten = diagnostics::emit_previous_panic(whole, &record);
+                    diagnostics::say_previous_panic(early, &record);
                 }
-                parts
             },
         )?
         .into_parts();
@@ -344,7 +342,7 @@ impl<O> Chip<O> {
         // relied on is written here.
         hart1.monitor_clock.open();
         hart1.permit.monitor().record(BOOT_HART);
-        exception::report_stack_guard();
+        exception::report_stack_guard(&mut hardware.console);
         Ok((
             hardware,
             table.tokens(right),
@@ -479,18 +477,7 @@ pub fn restart_chip(_: Cores) -> ! {
 /// start is told [`End::Program`], and counts. Like [`restart_chip`] it is the program's
 /// alone.
 pub fn program_fault(_: Cores, reason: Name<32>) -> ! {
-    fatal::program_fault::<Port>(reason, || say(reason))
-}
-
-/// Say `reason` on the console, if nobody holds it: the next start says it from the
-/// record.
-fn say(reason: Name<32>) {
-    let _note = fatal_note(&Note::runtime_fail(reason));
-}
-
-/// Write `bytes` whole to the early console, or fail.
-fn whole(bytes: &[u8]) -> Result<(), ()> {
-    early_text(bytes).is_whole().then_some(()).ok_or(())
+    fatal::program_fault::<Port>(reason)
 }
 
 /// Why a start did not come to its end.
@@ -505,11 +492,11 @@ pub enum StartFault {
 }
 
 impl StartFault {
-    /// The end of a program that did not start: the reason goes to the retained record
-    /// and the console, and the chip is reset. The next boot says it.
+    /// The end of a program that did not start: the reason goes to the retained record,
+    /// and the chip is reset. The next boot says it.
     pub fn record_and_reset(self) -> ! {
         match self {
-            Self::Named(reason) => fatal::boot_failure::<Port>(reason, || say(reason)),
+            Self::Named(reason) => fatal::boot_failure::<Port>(reason),
             Self::Platform(fault) => fault.reset::<Port>(),
             Self::Hart1(failure) => failure.reset(),
         }
@@ -519,13 +506,6 @@ impl StartFault {
 impl From<Name<32>> for StartFault {
     fn from(reason: Name<32>) -> Self {
         Self::Named(reason)
-    }
-}
-
-impl<I> From<console::NotOpened<I>> for StartFault {
-    /// The token ends with the start, which nothing binds after.
-    fn from(_: console::NotOpened<I>) -> Self {
-        Self::Named(name!("console-retire"; 32))
     }
 }
 

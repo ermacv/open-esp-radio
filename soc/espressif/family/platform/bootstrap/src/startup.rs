@@ -16,9 +16,9 @@ use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
 /// The chip's binding to the family cold-start sequence. No method chooses
 /// cross-block startup order; that order belongs to `run`.
 pub trait BootProfile: Sized {
-    type Port: EarlyText;
     type Root;
     type Console;
+    type Early: EarlyText;
     type Timer;
     type Monotonic: Clock<Boot>;
     type Soc: cores::Registers + access_control::Registers + entropy::Registers;
@@ -101,8 +101,8 @@ pub trait BootProfile: Sized {
         console: &mut Self::Console,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<&'static str, BootFailure>;
-    /// Give the console to the early writer.
-    fn install_console(console: Self::Console);
+    /// The one early writer, of the console that was taken.
+    fn early_writer(console: Self::Console) -> Self::Early;
     /// Open the owned timer clock, then call the family's named
     /// `Monotonic::start_initial_latch_check`, before a deadline exists.
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck>;
@@ -433,61 +433,64 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
             oer_portable_machine_riscv::wait_for_interrupt();
         }
     }
-    let previous = crate::start::<B::Port>(B::stood());
+    let previous = crate::start(B::stood());
     // Without a clock there is no wait: the console stays as it was left, and the failure is
     // said on it.
     let found = match &timed {
         Ok((deadline, _)) => Some(B::set_up_console(&mut console, deadline)),
         Err(_) => None,
     };
-    B::install_console(console);
-    crate::started::<B::Port>(previous);
+    let mut console = B::early_writer(console);
+    let console = &mut console;
+    crate::started(console, previous);
     if let Some(found) = found {
-        crate::console_taken::<B::Port>(checked::<B, _>(found));
+        let found = checked(console, found);
+        crate::console_taken(console, found);
     }
-    checked::<B, _>(resources.pma.map_err(Into::into));
-    let (deadline, held) = checked::<B, _>(timed);
+    checked(console, resources.pma.map_err(Into::into));
+    let (deadline, held) = checked(console, timed);
     let deadline = &deadline;
-    checked::<B, _>(held.map_err(Into::into));
-    checked::<B, _>(B::select_lp_fast(&mut lp_fast, deadline));
+    checked(console, held.map_err(Into::into));
+    checked(console, B::select_lp_fast(&mut lp_fast, deadline));
     oer_soc_espressif_family_boot::drivers::soc::initialize(&mut soc, &B::ENTROPY, deadline)
-        .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=soc-init\r\n"));
+        .unwrap_or_else(|_| fail(console, "OER_BOOT bootstrap=FAIL reason=soc-init\r\n"));
     let watchdogs = B::take_watchdogs(watchdogs);
-    let slow_clock_rate = checked::<B, _>(B::slow_clock(&mut slow_clock, deadline));
-    crate::slow_clock_measured::<B::Port>(slow_clock_rate);
+    let slow_clock_rate = checked(console, B::slow_clock(&mut slow_clock, deadline));
+    crate::slow_clock_measured(console, slow_clock_rate);
     crate::stage_word::slow_clock(slow_clock_rate);
-    let watchdogs = checked::<B, _>(B::arm_rtc_watchdog(watchdogs, slow_clock_rate));
-    let bias = checked::<B, _>(B::bias_reference(
-        &voltage,
-        &mut B::analog_on(&mut analog),
-        deadline,
-    ));
-    crate::bias_taken::<B::Port>(bias);
-    B::brownout(&mut brownout, &mut B::analog_on(&mut analog), deadline)
-        .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
-    crate::reached::<B::Port>(BootStage::Brownout, Line::Brownout);
-    crate::caches_taken::<B::Port>(B::take_caches(&mut caches));
+    let watchdogs = checked(console, B::arm_rtc_watchdog(watchdogs, slow_clock_rate));
+    let bias = checked(
+        console,
+        B::bias_reference(&voltage, &mut B::analog_on(&mut analog), deadline),
+    );
+    crate::bias_taken(console, bias);
+    B::brownout(&mut brownout, &mut B::analog_on(&mut analog), deadline).unwrap_or_else(|_| {
+        fail(
+            console,
+            "OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n",
+        )
+    });
+    crate::reached(console, BootStage::Brownout, Line::Brownout);
+    crate::caches_taken(console, B::take_caches(&mut caches));
     // The flash leaves any PLL before the CPU clock's set-up calibrates one.
-    let flash_start = checked::<B, _>(B::take_flash(&mut flash, &mut caches, deadline));
-    crate::flash_started::<B::Port>(flash_start);
-    let start = checked::<B, _>(B::cpu_clock(
-        &mut clock,
-        &mut active,
-        &mut voltage,
-        deadline,
-    ));
-    crate::cpu_clock_started::<B::Port>(start);
+    let flash_start = checked(console, B::take_flash(&mut flash, &mut caches, deadline));
+    crate::flash_started(console, flash_start);
+    let start = checked(
+        console,
+        B::cpu_clock(&mut clock, &mut active, &mut voltage, deadline),
+    );
+    crate::cpu_clock_started(console, start);
     // On every chip: the flash's sweep below runs from it, and the console does already.
     let (mut clock, pll) = B::hold_shared_pll(clock, &mut active);
     // The loop runs from here on, and the hand-off leaves it to the runtime. The vendor starts
     // it before the CPU's clock is raised; here the harts run at their full rate already, at
     // the regulators' known code, which `cpu_clock` wrote first.
     // SOURCE: ESP_IDF_B30AD8BA_S31_PVT_LOOP (`pmu_init`).
-    let (driven, driving) = checked::<B, _>(B::automatic_voltage(&mut voltage, pll, deadline));
-    crate::voltage_driven::<B::Port>(driving);
-    crate::reached::<B::Port>(BootStage::Init, Line::Init);
+    let (driven, driving) = checked(console, B::automatic_voltage(&mut voltage, pll, deadline));
+    crate::voltage_driven(console, driving);
+    crate::reached(console, BootStage::Init, Line::Init);
     let (supply, taken) = B::psram_supply(&psram);
-    crate::psram_supplied::<B::Port>(taken);
+    crate::psram_supplied(console, taken);
     let started = B::psram(
         psram,
         supply,
@@ -502,8 +505,8 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     if let Some(found) = crate::psram_told(found.map_err(|failure| *failure)) {
         crate::stage_word::psram_read(found);
     }
-    let (memory, taken) = checked::<B, _>(started);
-    crate::psram_read_at::<B::Port>(taken);
+    let (memory, taken) = checked(console, started);
+    crate::psram_read_at(console, taken);
     // The analog bus's last use, the PSRAM's, is over.
     B::rest_radio_power(&mut radio_power, &mut active);
     let flash_image = mmu::FlashImage {
@@ -514,14 +517,17 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         .addr() as u32;
     // The span stays mapped through the hand-off, as the vendor's loader
     // leaves its own entries for the same pages.
-    let mapped_image = checked::<B, _>(B::map_image(
-        &mut flash,
-        flash_image,
-        resources.payload.as_ptr().addr() as u32,
-        span_end,
-    ));
+    let mapped_image = checked(
+        console,
+        B::map_image(
+            &mut flash,
+            flash_image,
+            resources.payload.as_ptr().addr() as u32,
+            span_end,
+        ),
+    );
     if memory.as_ptr() as usize != resources.layout.psram.origin() as usize {
-        fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=psram-init\r\n");
+        fail(console, "OER_BOOT bootstrap=FAIL reason=psram-init\r\n");
     }
     let image = crate::stage(
         resources.layout,
@@ -530,25 +536,26 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         deadline,
         |progress| match progress {
             crate::StageProgress::Psram => {
-                crate::reached::<B::Port>(BootStage::Psram, Line::Psram);
+                crate::reached(console, BootStage::Psram, Line::Psram);
                 // The copy reads the payload only inside the mapped span.
                 if let Err(failure) = mapped_image.region(
                     resources.payload.as_ptr().addr() as u32,
                     resources.payload.len() as u32,
                 ) {
-                    crate::fail_boot::<B::Port>(failure.into());
+                    crate::fail_boot(console, failure.into());
                 }
             }
             crate::StageProgress::SourceCrc => {
-                crate::reached::<B::Port>(BootStage::SourceCrc, Line::SourceCrc)
+                crate::reached(console, BootStage::SourceCrc, Line::SourceCrc)
             }
             crate::StageProgress::DestinationCrc => {
-                crate::reached::<B::Port>(BootStage::DestinationCrc, Line::DestinationCrc)
+                crate::reached(console, BootStage::DestinationCrc, Line::DestinationCrc)
             }
         },
     )
-    .unwrap_or_else(|error| crate::fail_stage::<B::Port>(error));
-    let tuning = checked::<B, _>(
+    .unwrap_or_else(|error| crate::fail_stage(console, error));
+    let tuning = checked(
+        console,
         mapped_image
             .region(
                 core::ptr::from_ref(resources.tuning_reference).addr() as u32,
@@ -556,26 +563,33 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
             )
             .map_err(Into::into),
     );
-    let timing = checked::<B, _>(B::tune_flash(
-        &mut flash,
-        &mut caches,
-        Tuning {
-            capacity: resources.flash_capacity,
-            flash_address: tuning.physical_start,
-            mapped: resources.tuning_reference,
-        },
-        deadline,
-    ));
-    crate::flash_tuned::<B::Port>(timing);
-    crate::reached::<B::Port>(BootStage::FlashTuned, Line::FlashTuned);
-    let image = checked::<B, _>(
+    let timing = checked(
+        console,
+        B::tune_flash(
+            &mut flash,
+            &mut caches,
+            Tuning {
+                capacity: resources.flash_capacity,
+                flash_address: tuning.physical_start,
+                mapped: resources.tuning_reference,
+            },
+            deadline,
+        ),
+    );
+    crate::flash_tuned(console, timing);
+    crate::reached(console, BootStage::FlashTuned, Line::FlashTuned);
+    let image = checked(
+        console,
         image.publish(|start, bytes| B::publish(&mut caches, start as u32, bytes as u32, deadline)),
     );
-    checked::<B, _>(B::open_secondary_fetch(&mut caches, HARTS, deadline));
+    checked(
+        console,
+        B::open_secondary_fetch(&mut caches, HARTS, deadline),
+    );
     // SAFETY: this function's caller promises the image, its entry, the
     // publication by `B` above, the hart and its disabled interrupts.
     unsafe {
-        crate::hand_off::<B::Port, ENTRY>(image, || {
+        crate::hand_off::<_, ENTRY>(console, image, || {
             B::hand_off_voltage(driven);
             B::hand_off_watchdogs(watchdogs);
         })
@@ -583,8 +597,11 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
 }
 
 #[cfg(target_arch = "riscv32")]
-fn checked<B: BootProfile, T>(result: Result<T, oer_soc_espressif_family_boot::BootFailure>) -> T {
-    result.unwrap_or_else(|error| crate::fail_boot::<B::Port>(error))
+fn checked<T>(
+    console: &mut impl EarlyText,
+    result: Result<T, oer_soc_espressif_family_boot::BootFailure>,
+) -> T {
+    result.unwrap_or_else(|error| crate::fail_boot(console, error))
 }
 
 #[cfg(test)]

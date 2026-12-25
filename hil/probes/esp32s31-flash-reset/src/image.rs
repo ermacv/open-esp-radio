@@ -65,7 +65,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let record = crate::shut::kept().ok_or(name!("record"; 32))?;
     let (_clocks, shares) = chip.clocks.running();
-    let console = CONSOLE.device(hart.router(), console_usb, shares.console)?;
+    let console = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
     let (writer, _rights) = chip.rights.next();
     let mut host = Host {
         console,

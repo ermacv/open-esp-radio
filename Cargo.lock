@@ -1826,6 +1826,7 @@ dependencies = [
  "oer-build-image-build",
  "oer-build-image-bundle",
  "oer-build-image-checks",
+ "oer-build-image-report",
  "oer-build-pins-artifacts",
  "oer-build-repository-checkout",
  "oer-hil-host-link",
@@ -2603,6 +2604,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-ip-espressif-usb-serial-jtag-model"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-usb-serial-jtag-block",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-values-address-space",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
 name = "oer-ip-espressif-wifi-mac-block"
 version = "0.1.0"
 dependencies = [
@@ -3083,6 +3095,7 @@ dependencies = [
  "oer-portable-memory-hand-over",
  "oer-portable-records-diagnostics",
  "oer-portable-values-bounded",
+ "oer-portable-values-counter",
  "oer-protocols-hil-protocol",
  "postcard-schema",
  "serde",
@@ -3100,6 +3113,31 @@ dependencies = [
  "postcard",
  "postcard-schema",
  "serde",
+ "zeroize",
+]
+
+[[package]]
+name = "oer-protocols-host-link-line"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-crypto-contracts-engine",
+ "oer-portable-values-bounded",
+ "oer-portable-values-wire",
+ "oer-protocols-host-link-wire",
+ "oer-protocols-ieee80211-contracts-security",
+ "oer-protocols-ieee80211-core-security-rsn",
+ "oer-protocols-network-core",
+ "oer-tools-test-ui-cases",
+]
+
+[[package]]
+name = "oer-protocols-host-link-wire"
+version = "0.1.0"
+dependencies = [
+ "cobs",
+ "crc",
+ "oer-portable-values-bounded",
+ "oer-portable-values-wire",
  "zeroize",
 ]
 
@@ -3484,6 +3522,7 @@ dependencies = [
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-drivers-system-timer",
+ "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-platform-bootstrap",
 ]
 
@@ -4211,6 +4250,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-portable-machine-mmio",
  "oer-portable-memory-placement",
+ "oer-portable-records-diagnostics",
  "oer-portable-values-bounded",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-interrupt-table",
@@ -4242,12 +4282,17 @@ name = "oer-soc-espressif-family-drivers-usb-serial-jtag"
 version = "0.1.0"
 dependencies = [
  "embedded-io-async",
- "oer-portable-memory-placement",
+ "oer-ip-espressif-usb-serial-jtag-block",
+ "oer-ip-espressif-usb-serial-jtag-model",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
  "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
 ]
 

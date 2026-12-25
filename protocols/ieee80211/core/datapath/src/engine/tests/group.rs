@@ -440,8 +440,7 @@ fn a_protected_groups_frames_draw_rising_numbers_as_they_go() {
         offer(engine, &mut around, (ALL, UP0), 21..22);
         assert!(went(&around).is_empty(), "it has no key");
         install(engine, &mut around, 1);
-        assert_eq!(around.told.keys, [KeyWritten::Installed]);
-        assert_eq!(around.told.key_peers, [2], "the group's name");
+        assert_eq!(key_ends(&around), [KeyWritten::Installed]);
         offer(engine, &mut around, (ALL, UP0), 22..23);
         offer(engine, &mut around, (MANY, UP6), 23..24);
         for _ in 0..3 {
@@ -487,9 +486,9 @@ fn the_groups_key_leaves_when_its_air_is_quiet() {
             assert_eq!(key.remove(), Rest::Round);
             assert!(matches!(group.key(), GroupTxKeyPlace::Leaving));
         });
-        assert_eq!(around.told.keys, [KeyWritten::Installed]);
+        assert_eq!(key_ends(&around), [KeyWritten::Installed]);
         ends(engine, &mut around, BEST_EFFORT, Air::Ack);
-        assert_eq!(around.told.keys[1..], [KeyWritten::Removed]);
+        assert_eq!(key_ends(&around)[1..], [KeyWritten::Removed]);
         assert_eq!(ids(&around), [21]);
         install(engine, &mut around, 2);
         assert_eq!(numbers(&around), [(1, 1), (1, 2)]);

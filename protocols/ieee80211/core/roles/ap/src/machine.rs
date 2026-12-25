@@ -48,8 +48,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     BssCommand, BssEnd, BssFacts, BssSays, BssSwitch, Client as DataClient, ClientCommand,
-    ClientEnd, FrameClass, FrameEnd, FrameOrder, FrameTo, NewKey, NotStarted, QueryCommand,
-    QueryEnd, QueryWord, SaysHow, Switches, Then, Unsent,
+    ClientEnd, FrameClass, FrameEnd, FrameGoes, FrameOrder, FrameTo, NewKey, NotStarted,
+    QueryCommand, QueryEnd, QueryWord, SaysHow, Switches, Then, Unsent,
 };
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, HtLimits, PeerLink};
 use oer_protocols_ieee80211_core_security_rsn::{
@@ -432,6 +432,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Desk<'_, T, K, CLIENTS> {
             sealed,
             plan: unicast(self.rate),
             until: self.now.saturating_add(self.config.policy.values().frame),
+            goes: FrameGoes::Home,
         }
     }
 
@@ -864,8 +865,8 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
     /// transmit. A later order takes the place of this one, until the switch begins.
     /// [`ApNotice::Switches`] tells when that is, or that it is too late.
     ///
-    /// From the switch on the network says nothing of itself, until [`Self::stop`]: nothing moves the
-    /// radio here.
+    /// From the switch on the network says nothing, until the radio has moved with it, which is not
+    /// this machine's to do, or until [`Self::stop`].
     ///
     /// # Errors
     ///

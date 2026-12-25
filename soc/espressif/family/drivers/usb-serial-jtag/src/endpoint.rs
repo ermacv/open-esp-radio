@@ -14,28 +14,47 @@
 
 use core::convert::Infallible;
 use core::future::poll_fn;
+use core::marker::PhantomData;
 use core::task::{Context, Poll};
 
 use oer_soc_espressif_family_interrupt_table::signal::{IrqSignal, SignalExecutor};
 
+use oer_portable_records_diagnostics::Tally;
 use oer_portable_values_bounded::Set;
 
-use crate::{Bus, EndpointRegisters, Event, PACKET};
+use oer_ip_espressif_usb_serial_jtag_block::{Bus, Event, Fifo, PACKET, Placement};
 
 #[cfg(test)]
 mod tests;
 
-/// The console's endpoint over the task's registers `R`, woken by the
-/// interrupt's signal of executor `E`.
-pub struct Endpoint<E: SignalExecutor, R: EndpointRegisters> {
-    registers: R,
+/// The console's endpoint over the task's words of the block, woken by the
+/// interrupt's signal of executor `E`. It stays on the hart of its executor:
+///
+/// ```compile_fail,E0277
+/// use oer_ip_espressif_usb_serial_jtag_block::{Event, Placement};
+/// use oer_soc_espressif_family_drivers_usb_serial_jtag::Endpoint;
+/// use oer_soc_espressif_family_interrupt_table::signal::{IrqSignal, SignalExecutor};
+/// fn other_hart<T: Send>(_: T) {}
+/// fn moves<E: SignalExecutor, P: Placement + Send>(endpoint: Endpoint<'_, E, P>)
+/// where
+///     IrqSignal<E, Event>: Sync,
+/// {
+///     other_hart(endpoint);
+/// }
+/// ```
+pub struct Endpoint<'d, E: SignalExecutor, P: Placement> {
+    registers: &'d mut Fifo<P>,
     signal: &'static IrqSignal<E, Event>,
     /// Events taken from the signal and not yet used.
     came: Set<Event>,
+    /// What the early writer left to say.
+    before: Tally,
+    /// Not `Send`.
+    hart: PhantomData<*const ()>,
 }
 
 /// It masks what it enabled. Its handler's line is closed by then.
-impl<E: SignalExecutor, R: EndpointRegisters> Drop for Endpoint<E, R> {
+impl<E: SignalExecutor, P: Placement> Drop for Endpoint<'_, E, P> {
     fn drop(&mut self) {
         self.registers.mask_events();
     }
@@ -49,16 +68,28 @@ enum HandedOver {
     Lost,
 }
 
-impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
+impl<'d, E: SignalExecutor, P: Placement> Endpoint<'d, E, P> {
     /// The endpoint over `registers`, which the interrupt that raises
     /// `signal` wakes: it enables the console's interrupts.
-    pub fn new(mut registers: R, signal: &'static IrqSignal<E, Event>) -> Self {
+    pub fn new(
+        registers: &'d mut Fifo<P>,
+        signal: &'static IrqSignal<E, Event>,
+        before: Tally,
+    ) -> Self {
         registers.enable_events();
         Self {
             registers,
             signal,
             came: Set::EMPTY,
+            before,
+            hart: PhantomData,
         }
+    }
+
+    /// What the early writer lost and the number of the next note, once: a loss is told to the
+    /// host by who writes here first.
+    pub const fn take_before(&mut self) -> Tally {
+        core::mem::replace(&mut self.before, Tally::new())
     }
 
     /// Moves the events raised so far into the endpoint.
@@ -223,11 +254,11 @@ fn again<T>(cx: &Context<'_>) -> Poll<T> {
     Poll::Pending
 }
 
-impl<E: SignalExecutor, R: EndpointRegisters> embedded_io_async::ErrorType for Endpoint<E, R> {
+impl<E: SignalExecutor, P: Placement> embedded_io_async::ErrorType for Endpoint<'_, E, P> {
     type Error = Infallible;
 }
 
-impl<E: SignalExecutor, R: EndpointRegisters> embedded_io_async::Write for Endpoint<E, R> {
+impl<E: SignalExecutor, P: Placement> embedded_io_async::Write for Endpoint<'_, E, P> {
     /// As [`Endpoint::send`]: all of `buffer`.
     async fn write(&mut self, buffer: &[u8]) -> Result<usize, Infallible> {
         self.send(buffer).await;
@@ -240,7 +271,7 @@ impl<E: SignalExecutor, R: EndpointRegisters> embedded_io_async::Write for Endpo
     }
 }
 
-impl<E: SignalExecutor, R: EndpointRegisters> embedded_io_async::Read for Endpoint<E, R> {
+impl<E: SignalExecutor, P: Placement> embedded_io_async::Read for Endpoint<'_, E, P> {
     /// As [`Endpoint::receive`].
     async fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Infallible> {
         Ok(self.receive(buffer).await.len())

@@ -114,7 +114,7 @@ pub(super) fn on(
 const QUEUES: [BeaconQueue; 2] = [BeaconQueue::Apart, BeaconQueue::WithVoice];
 
 /// It is `micros` now, and the engine has its turn at each deadline until then.
-fn pass_to<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, micros: u64) {
+pub(super) fn pass_to<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, micros: u64) {
     while let Some(due) = engine.deadline().filter(|due| due.as_micros() <= micros) {
         around.micros = around.micros.max(due.as_micros());
         let _ = engine.due(&mut around.turn());
@@ -124,14 +124,14 @@ fn pass_to<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, micros: u64
 }
 
 /// Every chain that the air answered is settled, and what goes behind it goes.
-fn settle<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
+pub(super) fn settle<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
     for _ in 0..6 {
         let _ = engine.transmitted(&mut around.turn());
     }
 }
 
 /// The frames that went from the `from`th publication on, by their first octet.
-fn went(around: &Beside<'_>, from: usize) -> Vec<u8> {
+pub(super) fn went(around: &Beside<'_>, from: usize) -> Vec<u8> {
     let went = around.port.published()[from..].iter();
     went.flat_map(|went| &went.frames)
         .map(|frame| frame[0] & 0xfc)
@@ -451,6 +451,14 @@ pub(super) fn orders<'id>(
     switches
 }
 
+/// When the switch that `switches` tells of begins; `None` of one that was refused.
+pub(super) fn begins(switches: Switches) -> Option<u64> {
+    match switches {
+        Switches::At(announced) => Some(announced.begins().as_micros()),
+        Switches::TooLate | Switches::Stopped => None,
+    }
+}
+
 /// What each beacon and Probe Response that went says of a switch: its mode, the channel's number and
 /// the count.
 fn announced(around: &Beside<'_>) -> Vec<(u8, Option<[u8; 3]>)> {
@@ -476,8 +484,8 @@ fn a_switch_is_announced_by_the_target_times_and_ends_what_the_bss_says() {
             start(engine, &mut around, 1);
             settle(engine, &mut around);
             // Any instant: the switch is at the first target time that is not before it.
-            let begins = Switches::At(Instant::from_micros(5 * INTERVAL));
-            assert_eq!(orders(engine, &mut around, 4 * INTERVAL + 1), begins);
+            let switches = orders(engine, &mut around, 4 * INTERVAL + 1);
+            assert_eq!(begins(switches), Some(5 * INTERVAL));
             asks(engine, &mut around, 0x70, SSID);
             settle(engine, &mut around);
             pass_to(engine, &mut around, INTERVAL + 10);
@@ -521,11 +529,12 @@ fn a_switch_needs_a_beacon_before_it_and_the_last_order_holds() {
         for at in [0, 10, INTERVAL] {
             assert_eq!(orders(engine, &mut around, at), Switches::TooLate);
         }
-        let begins = |interval| Switches::At(Instant::from_micros(interval * INTERVAL));
-        assert_eq!(orders(engine, &mut around, 9 * INTERVAL), begins(9));
+        let at = begins(orders(engine, &mut around, 9 * INTERVAL));
+        assert_eq!(at, Some(9 * INTERVAL));
         assert_eq!(orders(engine, &mut around, INTERVAL), Switches::TooLate);
         pass_to(engine, &mut around, INTERVAL + 10);
-        assert_eq!(orders(engine, &mut around, 3 * INTERVAL), begins(3));
+        let at = begins(orders(engine, &mut around, 3 * INTERVAL));
+        assert_eq!(at, Some(3 * INTERVAL));
         pass_to(engine, &mut around, 9 * INTERVAL);
         let said: Vec<_> = announced(&around)
             .into_iter()
@@ -560,11 +569,8 @@ fn a_switch_is_its_bsss_alone() {
         for _ in 0..2 {
             start(engine, &mut around, 1);
             settle(engine, &mut around);
-            let begins = engine.deadline().unwrap().as_micros() + INTERVAL;
-            assert_eq!(
-                orders(engine, &mut around, begins),
-                Switches::At(Instant::from_micros(begins))
-            );
+            let at = engine.deadline().unwrap().as_micros() + INTERVAL;
+            assert_eq!(begins(orders(engine, &mut around, at)), Some(at));
             let stop = BssCommand::Stop(tickets().stop);
             let _ = engine.bss(stop, &mut around.turn());
             settle(engine, &mut around);

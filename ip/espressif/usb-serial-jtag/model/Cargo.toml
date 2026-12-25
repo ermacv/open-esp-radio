@@ -1,0 +1,21 @@
+[package]
+name = "oer-ip-espressif-usb-serial-jtag-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The host model of Espressif's USB Serial/JTAG controller: its console's FIFOs, its events, and the host that reads, sends and resets the bus"
+
+[dependencies]
+oer-ip-espressif-usb-serial-jtag-block = { path = "../block" }
+oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+
+[dev-dependencies]
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+
+[lints]
+workspace = true

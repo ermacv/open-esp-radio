@@ -15,23 +15,29 @@ use oer_soc_espressif_family_interrupt_table::signal::host::{Host, foreign_signa
 
 use super::Endpoint;
 use crate::{
-    Event, Interrupt, PACKET,
-    fake::{Irq, Shared, Task},
+    Interrupt,
+    bench::{Bench, Place},
 };
+use oer_ip_espressif_usb_serial_jtag_block::{Event, PACKET};
+use oer_ip_espressif_usb_serial_jtag_model::Raised;
+use oer_portable_records_diagnostics::Tally;
 
 /// The block, the endpoint over it and its interrupt.
 struct Console {
-    block: Shared,
-    endpoint: Endpoint<Host, Task>,
-    interrupt: &'static Interrupt<Host, Irq>,
+    block: Bench,
+    endpoint: Endpoint<'static, Host, Place>,
+    interrupt: &'static Interrupt<Host>,
 }
 
 impl Console {
     fn new() -> Self {
-        let block = Shared::default();
-        let interrupt: &'static Interrupt<Host, Irq> =
-            Box::leak(Box::new(Interrupt::for_host_test()));
-        let endpoint = Endpoint::new(Task(block.clone()), interrupt.signal());
+        let block = Bench::new();
+        let interrupt: &'static Interrupt<Host> = Box::leak(Box::new(Interrupt::for_host_test()));
+        let endpoint = Endpoint::new(
+            Box::leak(Box::new(block.fifo())),
+            interrupt.signal(),
+            Tally::new(),
+        );
         Self {
             block,
             endpoint,
@@ -41,9 +47,9 @@ impl Console {
 }
 
 /// The host reads the packet in flight, and the interrupt fires.
-fn host_reads(block: &Shared, interrupt: &'static Interrupt<Host, Irq>) {
-    block.lock().host_reads();
-    interrupt.service(&mut Irq(block.clone()));
+fn host_reads(block: &Bench, interrupt: &'static Interrupt<Host>) {
+    block.host_reads();
+    interrupt.service(&mut block.handler());
 }
 
 fn poll<F: Future>(future: core::pin::Pin<&mut F>) -> Poll<F::Output> {
@@ -52,13 +58,17 @@ fn poll<F: Future>(future: core::pin::Pin<&mut F>) -> Poll<F::Output> {
 
 #[test]
 fn the_console_s_interrupts_are_enabled_for_as_long_as_the_endpoint_lives() {
-    let block = Shared::default();
-    assert!(!block.lock().enabled);
-    let interrupt: &'static Interrupt<Host, Irq> = Box::leak(Box::new(Interrupt::for_host_test()));
-    let endpoint = Endpoint::new(Task(block.clone()), interrupt.signal());
-    assert!(block.lock().enabled);
+    let block = Bench::new();
+    assert_eq!(block.enabled(), 0);
+    let interrupt: &'static Interrupt<Host> = Box::leak(Box::new(Interrupt::for_host_test()));
+    let endpoint = Endpoint::new(
+        Box::leak(Box::new(block.fifo())),
+        interrupt.signal(),
+        Tally::new(),
+    );
+    assert_ne!(block.enabled(), 0);
     drop(endpoint);
-    assert!(!block.lock().enabled);
+    assert_eq!(block.enabled(), 0);
 }
 
 #[test]
@@ -73,10 +83,10 @@ fn a_write_completes_only_after_the_host_read_its_packet() {
         poll(write.as_mut()).is_pending(),
         "the host has not read yet"
     );
-    assert!(block.lock().in_flight, "the packet was handed over");
+    assert!(block.is_in_flight(), "the packet was handed over");
     host_reads(&block, interrupt);
     assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(5)));
-    assert_eq!(block.lock().packets, vec![b"hello".to_vec()]);
+    assert_eq!(block.packets(), vec![b"hello".to_vec()]);
 }
 
 #[test]
@@ -87,8 +97,8 @@ fn an_event_from_before_the_hand_over_completes_nothing() {
         interrupt,
     } = Console::new();
     // IN-empty is set after reset: the event is pending before any write.
-    block.lock().events = Event::InEmpty.set();
-    interrupt.service(&mut Irq(block.clone()));
+    block.raise(Raised::InEmpty);
+    interrupt.service(&mut block.handler());
     let mut write = pin!(endpoint.write(b"ok"));
     assert!(
         poll(write.as_mut()).is_pending(),
@@ -108,8 +118,8 @@ fn an_event_without_room_keeps_the_write_waiting() {
     let mut write = pin!(endpoint.write(b"wait"));
     assert!(poll(write.as_mut()).is_pending());
     // An IN-empty of an earlier packet arrives late: the FIFO is still full.
-    block.lock().events = Event::InEmpty.set();
-    interrupt.service(&mut Irq(block.clone()));
+    block.raise(Raised::InEmpty);
+    interrupt.service(&mut block.handler());
     assert!(poll(write.as_mut()).is_pending(), "no room yet");
     host_reads(&block, interrupt);
     assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(4)));
@@ -132,7 +142,7 @@ fn a_long_write_goes_out_packet_by_packet() {
     );
     host_reads(&block, interrupt);
     assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(100)));
-    let packets = block.lock().packets.clone();
+    let packets = block.packets();
     assert_eq!(
         packets,
         vec![bytes[..PACKET].to_vec(), bytes[PACKET..].to_vec()]
@@ -156,13 +166,13 @@ fn a_write_ending_on_a_full_packet_ends_the_transfer_with_an_empty_one() {
     );
     host_reads(&block, interrupt);
     assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(PACKET)));
-    assert_eq!(block.lock().packets, vec![bytes.to_vec(), Vec::new()]);
+    assert_eq!(block.packets(), vec![bytes.to_vec(), Vec::new()]);
 }
 
 /// The host resets the bus, and the interrupt fires.
-fn host_resets_the_bus(block: &Shared, interrupt: &'static Interrupt<Host, Irq>) {
-    block.lock().host_resets_the_bus();
-    interrupt.service(&mut Irq(block.clone()));
+fn host_resets_the_bus(block: &Bench, interrupt: &'static Interrupt<Host>) {
+    block.host_resets_the_bus();
+    interrupt.service(&mut block.handler());
 }
 
 /// A device that wrote before the host found it: the reset takes the packet and tells no
@@ -182,11 +192,11 @@ fn a_packet_that_a_bus_reset_took_goes_again_once_the_host_reads() {
     for _ in 0..2 {
         host_resets_the_bus(&block, interrupt);
         assert!(poll(write.as_mut()).is_pending());
-        assert!(!block.lock().in_flight, "nothing goes into the reset");
-        block.lock().in_reset = false;
+        assert!(!block.is_in_flight(), "nothing goes into the reset");
+        block.host_releases_the_bus();
         assert!(poll(write.as_mut()).is_pending());
-        assert!(block.lock().in_flight, "an empty one asks for the host");
-        assert!(block.lock().fifo.is_empty());
+        assert!(block.is_in_flight(), "an empty one asks for the host");
+        assert!(block.in_fifo().is_empty());
     }
     host_reads(&block, interrupt);
     assert!(
@@ -196,7 +206,7 @@ fn a_packet_that_a_bus_reset_took_goes_again_once_the_host_reads() {
     host_reads(&block, interrupt);
     assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(bytes.len())));
     assert_eq!(
-        block.lock().packets,
+        block.packets(),
         vec![
             bytes[..PACKET].to_vec(),
             Vec::new(),
@@ -218,11 +228,11 @@ fn a_transfer_s_end_that_a_bus_reset_took_goes_again() {
     host_reads(&block, interrupt);
     assert!(poll(write.as_mut()).is_pending(), "its end is out");
     host_resets_the_bus(&block, interrupt);
-    block.lock().in_reset = false;
+    block.host_releases_the_bus();
     assert!(poll(write.as_mut()).is_pending());
     host_reads(&block, interrupt);
     assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(PACKET)));
-    assert_eq!(block.lock().packets, vec![bytes.to_vec(), Vec::new()]);
+    assert_eq!(block.packets(), vec![bytes.to_vec(), Vec::new()]);
 }
 
 /// The reset had begun before the write, whose packet it would take without another event.
@@ -236,12 +246,12 @@ fn a_write_waits_for_the_end_of_a_bus_reset_and_loses_nothing_to_it() {
     host_resets_the_bus(&block, interrupt);
     let mut write = pin!(endpoint.write(b"ok"));
     assert!(poll(write.as_mut()).is_pending());
-    assert!(!block.lock().in_flight);
-    block.lock().in_reset = false;
+    assert!(!block.is_in_flight());
+    block.host_releases_the_bus();
     assert!(poll(write.as_mut()).is_pending());
     host_reads(&block, interrupt);
     assert_eq!(poll(write.as_mut()), Poll::Ready(Ok(2)));
-    assert_eq!(block.lock().packets, vec![b"ok".to_vec()]);
+    assert_eq!(block.packets(), vec![b"ok".to_vec()]);
 }
 
 #[test]
@@ -255,8 +265,8 @@ fn a_read_takes_what_the_host_sent_and_waits_for_more() {
     {
         let mut read = pin!(endpoint.read(&mut buffer));
         assert!(poll(read.as_mut()).is_pending(), "nothing was sent");
-        block.lock().host_sends(b"abc");
-        interrupt.service(&mut Irq(block.clone()));
+        block.host_sends(b"abc");
+        interrupt.service(&mut block.handler());
         assert_eq!(poll(read.as_mut()), Poll::Ready(Ok(3)));
     }
     assert_eq!(&buffer[..3], b"abc");
@@ -269,8 +279,8 @@ fn a_short_buffer_leaves_the_rest_for_the_next_read() {
         mut endpoint,
         interrupt,
     } = Console::new();
-    block.lock().host_sends(b"abcdef");
-    interrupt.service(&mut Irq(block.clone()));
+    block.host_sends(b"abcdef");
+    interrupt.service(&mut block.handler());
     let mut buffer = [0; 4];
     assert_eq!(poll(pin!(endpoint.read(&mut buffer))), Poll::Ready(Ok(4)));
     assert_eq!(poll(pin!(endpoint.read(&mut buffer))), Poll::Ready(Ok(2)));
@@ -286,8 +296,8 @@ fn an_abandoned_read_loses_no_byte_and_no_event() {
     } = Console::new();
     let mut buffer = [0; 8];
     assert!(poll(pin!(endpoint.read(&mut buffer))).is_pending());
-    block.lock().host_sends(b"hi");
-    interrupt.service(&mut Irq(block.clone()));
+    block.host_sends(b"hi");
+    interrupt.service(&mut block.handler());
     // The select that polled the read chose another branch and dropped it.
     {
         let mut write = pin!(endpoint.write(b"x"));
@@ -313,8 +323,12 @@ fn an_endpoint_outside_its_executor_asks_again() {
     let counted = Arc::new(Counted(AtomicUsize::new(0)));
     let waker = Waker::from(counted.clone());
     let mut cx = Context::from_waker(&waker);
-    let block = Shared::default();
-    let mut endpoint = Endpoint::new(Task(block.clone()), foreign_signal());
+    let block = Bench::new();
+    let mut endpoint = Endpoint::new(
+        Box::leak(Box::new(block.fifo())),
+        foreign_signal(),
+        Tally::new(),
+    );
     {
         let mut send = pin!(endpoint.send(b"x"));
         for asked in 1..=2 {
@@ -322,13 +336,13 @@ fn an_endpoint_outside_its_executor_asks_again() {
             assert_eq!(counted.0.load(Ordering::SeqCst), asked);
         }
     }
-    assert!(!block.lock().in_flight, "nothing went out");
+    assert!(!block.is_in_flight(), "nothing went out");
     let mut place = [0; 4];
     {
         let mut receive = pin!(endpoint.receive(&mut place));
         assert!(receive.as_mut().poll(&mut cx).is_pending());
         assert_eq!(counted.0.load(Ordering::SeqCst), 3);
-        block.lock().host_sends(b"abc");
+        block.host_sends(b"abc");
         assert!(receive.as_mut().poll(&mut cx).is_pending());
     }
     let mut receive = pin!(endpoint.receive(&mut place));
@@ -342,16 +356,14 @@ fn an_endpoint_outside_its_executor_asks_again() {
 #[test]
 fn the_handler_raises_only_what_it_acknowledged() {
     let Console {
-        block, interrupt, ..
+        block,
+        endpoint: _enabled,
+        interrupt,
     } = Console::new();
-    block.lock().host_sends(b"z");
-    interrupt.service(&mut Irq(block.clone()));
-    interrupt.service(&mut Irq(block.clone()));
-    assert_eq!(
-        block.lock().acknowledged,
-        vec![
-            Event::OutReceived.set(),
-            oer_portable_values_bounded::Set::EMPTY
-        ]
-    );
+    block.host_sends(b"z");
+    interrupt.service(&mut block.handler());
+    interrupt.service(&mut block.handler());
+    // The second entry sees nothing, and clears nothing.
+    assert_eq!(block.cleared().len(), 1);
+    assert_eq!(interrupt.signal().take(), Ok(Event::OutReceived.set()));
 }

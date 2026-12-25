@@ -7,7 +7,6 @@ use std::{cell::RefCell, marker::PhantomData, vec::Vec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
-    Console,
     Cores,
     Debug,
     /// The chip's arming step ran.
@@ -53,6 +52,8 @@ pub struct Part<'a> {
 }
 pub struct Fake<'a>(PhantomData<&'a ()>);
 pub struct Hardware<'a> {
+    /// The console as it was split, for who prints.
+    pub console: Part<'a>,
     pub resources: Part<'a>,
     /// What the core control's installation made.
     pub cores: Part<'a>,
@@ -73,9 +74,6 @@ impl<'a> Port for Fake<'a> {
     type Watchdogs = Part<'a>;
     type ArmedWatchdogs = Part<'a>;
     type Output = Hardware<'a>;
-    fn install_console(part: Part<'a>) {
-        part.log.push(Op::Console);
-    }
     fn install_core_control(part: Part<'a>) -> Part<'a> {
         part.log.push(Op::Cores);
         part
@@ -83,9 +81,15 @@ impl<'a> Port for Fake<'a> {
     fn publish_debug_status(part: Part<'a>) {
         part.log.push(Op::Debug);
     }
-    fn finish(resources: Part<'a>, cores: Part<'a>, watchdogs: Part<'a>) -> Hardware<'a> {
+    fn finish(
+        console: Part<'a>,
+        resources: Part<'a>,
+        cores: Part<'a>,
+        watchdogs: Part<'a>,
+    ) -> Hardware<'a> {
         resources.log.push(Op::Finish);
         Hardware {
+            console,
             resources,
             cores,
             watchdogs,

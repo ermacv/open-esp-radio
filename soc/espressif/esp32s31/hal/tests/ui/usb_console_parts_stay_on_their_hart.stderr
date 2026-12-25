@@ -1,22 +1,28 @@
 error[E0277]: `*const ()` cannot be sent between threads safely
   --> tests/ui/usb_console_parts_stay_on_their_hart.rs:11:16
    |
-11 |     other_hart(endpoint); // ui-error: E0277
-   |     ---------- ^^^^^^^^ `*const ()` cannot be sent between threads safely
+11 |     other_hart(early); // ui-error: E0277
+   |     ---------- ^^^^^ `*const ()` cannot be sent between threads safely
    |     |
    |     required by a bound introduced by this call
    |
-   = help: within `UsbEndpoint`, the trait `Send` is not implemented for `*const ()`
+   = help: within `oer_soc_espressif_family_drivers_usb_serial_jtag::early::Early<oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::generated::instances::UsbDevice>, UsbClocks, EarlyWaits>`, the trait `Send` is not implemented for `*const ()`
 note: required because it appears within the type `PhantomData<*const ()>`
   --> $RUST/core/src/marker.rs
    |
    | pub struct PhantomData<T: PointeeSized>;
    |            ^^^^^^^^^^^
-note: required because it appears within the type `UsbEndpoint`
-  --> src/peripherals/usb_serial_jtag.rs
+   = note: required because it appears within the type `(fn() -> EarlyWaits, PhantomData<*const ()>)`
+note: required because it appears within the type `PhantomData<(fn() -> EarlyWaits, PhantomData<*const ()>)>`
+  --> $RUST/core/src/marker.rs
    |
-   | pub struct UsbEndpoint<P: Placement = UsbSerialJtagPlacement>(Endpoint<P>, ThisHart);
+   | pub struct PhantomData<T: PointeeSized>;
    |            ^^^^^^^^^^^
+note: required because it appears within the type `oer_soc_espressif_family_drivers_usb_serial_jtag::early::Early<oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::generated::instances::UsbDevice>, UsbClocks, EarlyWaits>`
+  --> $WORKSPACE/soc/espressif/family/drivers/usb-serial-jtag/src/early.rs
+   |
+   | pub struct Early<P: Placement, C, W> {
+   |            ^^^^^
 note: required by a bound in `other_hart`
   --> tests/ui/usb_console_parts_stay_on_their_hart.rs:4:18
    |
@@ -31,22 +37,17 @@ error[E0277]: `*const ()` cannot be sent between threads safely
    |     |
    |     required by a bound introduced by this call
    |
-   = help: within `UsbConsole`, the trait `Send` is not implemented for `*const ()`
+   = help: within `oer_soc_espressif_family_drivers_usb_serial_jtag::early::Block<oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::generated::instances::UsbDevice>, UsbClocks>`, the trait `Send` is not implemented for `*const ()`
 note: required because it appears within the type `PhantomData<*const ()>`
   --> $RUST/core/src/marker.rs
    |
    | pub struct PhantomData<T: PointeeSized>;
    |            ^^^^^^^^^^^
-note: required because it appears within the type `UsbEndpoint`
-  --> src/peripherals/usb_serial_jtag.rs
+note: required because it appears within the type `oer_soc_espressif_family_drivers_usb_serial_jtag::early::Block<oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::generated::instances::UsbDevice>, UsbClocks>`
+  --> $WORKSPACE/soc/espressif/family/drivers/usb-serial-jtag/src/early.rs
    |
-   | pub struct UsbEndpoint<P: Placement = UsbSerialJtagPlacement>(Endpoint<P>, ThisHart);
-   |            ^^^^^^^^^^^
-note: required because it appears within the type `UsbConsole`
-  --> src/peripherals/usb_serial_jtag.rs
-   |
-   | pub struct UsbConsole<
-   |            ^^^^^^^^^^
+   | pub struct Block<P: Placement, C> {
+   |            ^^^^^
 note: required by a bound in `other_hart`
   --> tests/ui/usb_console_parts_stay_on_their_hart.rs:4:18
    |

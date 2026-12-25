@@ -115,9 +115,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
         "Diagnostics::on",
         "predicate: the switchable diagnostics are on",
     ),
-    ("EarlyText::text", "predicate: the bytes are whole text"),
-    ("EndpointRegisters::has_data", SAMPLED_BIT),
-    ("EndpointRegisters::has_room", SAMPLED_BIT),
     ("ExecutorPlatform::debugger_connected", SAMPLED_BIT),
     (
         "ExecutionContext::running",

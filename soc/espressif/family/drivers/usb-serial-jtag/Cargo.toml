@@ -9,16 +9,21 @@ publish.workspace = true
 description = "The USB Serial/JTAG console of Espressif chips over the chip HAL's registers: the block's ownership with its early and fatal writers, the duplex endpoint and its interrupt signal"
 
 [dependencies]
+oer-ip-espressif-usb-serial-jtag-block = { path = "../../../../../ip/espressif/usb-serial-jtag/block" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
 oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
 embedded-io-async = "0.7.0"
 oer-portable-records-diagnostics = { path = "../../../../../portable/records/diagnostics" }
+oer-soc-espressif-family-contracts-platform = { path = "../../contracts/platform" }
 oer-soc-espressif-family-interrupt-table = { path = "../../interrupt-table" }
-oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
 
 [dev-dependencies]
+oer-ip-espressif-usb-serial-jtag-model = { path = "../../../../../ip/espressif/usb-serial-jtag/model" }
+oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio", features = ["test-support"] }
+oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
+oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
 oer-soc-espressif-family-interrupt-table = { path = "../../interrupt-table", features = ["test-support"] }
 
 [lints]

@@ -43,10 +43,9 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
 use super::{
-    BackoffSource, DataEvent, DataLoss, EnginePort, EngineTx, FrontLength, Goes, Peer, Rest,
-    Starting, Told, Turn,
+    BackoffSource, DataEvent, DataLoss, EnginePort, EngineTx, FrontLength, Goes, Rest, Starting,
+    Turn,
 };
-use crate::names;
 use crate::numbers::{Drawn, KeyNumbers, KeySerial};
 use crate::plane::{
     AggregateRates, Air, Form, IntakeRefusal, Linked, NewLink, Order, PeerLink, PlanRates,
@@ -302,6 +301,14 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
         }
     }
 
+    /// The interface rests: no beacon of it opens a window until it is back, and an open one is over.
+    /// Whoever sleeps listened for what was announced until the next beacon at the most.
+    pub(super) fn rests(&mut self) {
+        if let Some(linked) = self.linked_mut() {
+            linked.kept.window = Window::Shut;
+        }
+    }
+
     /// The window ends once its last frame is off the air and no other may go or waits;
     /// `waits` says whether one does, in the port or at the network.
     pub(super) fn end_window<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
@@ -487,14 +494,13 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
     }
 
     /// The place of the key, by what it is.
-    pub(super) fn key_now<const PEERS: usize>(&mut self) -> GroupTxKeyPlace<'_, 'id, P, PEERS> {
+    pub(super) fn key_now(&mut self) -> GroupTxKeyPlace<'_, 'id, P> {
         let place = Index::<GROUPS>::FIRST.slot(&mut self.keys);
         match place.live().map(|key| key.stay) {
             None => GroupTxKeyPlace::Empty(EmptyGroupTxKey {
                 place,
                 last: &mut self.last,
                 link: &mut self.link,
-                group: names::group(),
             }),
             Some(Stay::Leaves) => GroupTxKeyPlace::Leaving,
             Some(Stay::Stays) => GroupTxKeyPlace::Installed(InstalledGroupTxKey { place }),
@@ -542,41 +548,32 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
 }
 
 /// What the place of the group's key is now.
-pub enum GroupTxKeyPlace<'a, 'id, P: PortBase<'id>, const PEERS: usize> {
+pub enum GroupTxKeyPlace<'a, 'id, P: PortBase<'id>> {
     /// Empty: a key may be installed.
-    Empty(EmptyGroupTxKey<'a, 'id, P, PEERS>),
+    Empty(EmptyGroupTxKey<'a, 'id, P>),
     Installed(InstalledGroupTxKey<'a, 'id>),
-    /// The key leaves once the group's last frame is off the air ([`Told::key_ended`]).
+    /// The key leaves once the group's last frame is off the air.
     Leaving,
 }
 
 /// The handle of the group key's empty place, and of the group's link, whose data it lets go.
-pub struct EmptyGroupTxKey<'a, 'id, P: PortBase<'id>, const PEERS: usize> {
+pub struct EmptyGroupTxKey<'a, 'id, P: PortBase<'id>> {
     place: &'a mut GroupPlace<'id, AccessPoint, TxKey>,
     last: &'a mut KeySerial,
     link: &'a mut GroupLink<'id, P>,
-    /// The group's name, for what is told.
-    group: Peer<PEERS>,
 }
 
-impl<'id, P: LinkCommands<'id> + ReceivePort<'id>, const PEERS: usize>
-    EmptyGroupTxKey<'_, 'id, P, PEERS>
-{
+impl<'id, P: LinkCommands<'id> + ReceivePort<'id>> EmptyGroupTxKey<'_, 'id, P> {
     /// Install `key` at once: its packet numbers begin anew, `step` apart. The group's data goes
     /// from now on, what was laid under the last key too, whose age counts from here; the round
     /// that sends it is owed.
-    pub fn install<N, R, E, C: Told<'id, P::Lent, P::Meta, PEERS>, D>(
+    pub fn install<N, R, E, C, D>(
         self,
         (key_id, key): (GroupKeyId, &Ccmp128Key),
         step: CcmpPacketNumberStep,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let Self {
-            place,
-            last,
-            link,
-            group,
-        } = self;
+        let Self { place, last, link } = self;
         let new = || {
             *last = last.next();
             let serial = *last;
@@ -591,11 +588,8 @@ impl<'id, P: LinkCommands<'id> + ReceivePort<'id>, const PEERS: usize>
             })
         };
         // The place is empty for as long as this handle borrows it.
-        let written = place.write(turn.port, new, |_| KeyStays::Stays);
+        let _: Option<KeyWritten> = place.write(turn.port, new, |_| KeyStays::Stays);
         link.goes_from(turn.now);
-        if let Some(written) = written {
-            turn.told.key_ended(group, written);
-        }
         Rest::Round
     }
 }
@@ -606,7 +600,7 @@ pub struct InstalledGroupTxKey<'a, 'id> {
 }
 
 impl InstalledGroupTxKey<'_, '_> {
-    /// Remove the key, once the group's last frame is off the air ([`Told::key_ended`]): the
+    /// Remove the key, once the group's last frame is off the air: the
     /// round that may write it is owed. What is laid stays, and goes under the next key.
     pub fn remove(self) -> Rest {
         if let Some(key) = self.place.live_mut() {

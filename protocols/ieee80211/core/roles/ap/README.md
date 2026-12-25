@@ -182,8 +182,9 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 - The access point asks its clients for no Block Ack agreement: a client's link has no retry of
   aggregates.
 - A network announces its move to another channel (`AccessPoint::switch`) and
-  falls silent at it, and nothing moves the radio there: only a stop and a new
-  start serve again.
+  falls silent at it until the radio has moved with it; no machine here moves the
+  radio (`Engine::leaves` of the data path): without that a stop and a new start
+  serve again.
 - Whether the access point's advertisement can be sent on a network's channel
   (`ApChannel`) is asked when the network is given: the advertisement is the
   image's and the channel the application's.

@@ -324,9 +324,6 @@ topics! {
     /// Bytes the synchronous USB writer had to drop because the FIFO was full.
     DiagLost = 9, diag_lost, "OPEN_RADIO_HIL diag-lost"
         ("bytes" bytes: dec);
-    /// A HIL runtime stopped at a failed boot check.
-    RuntimeFail = 12, runtime_fail, "OPEN_RADIO_HIL runtime=FAIL"
-        ("reason" reason: name);
     /// The trap vector registers an exception hook read after the trap of
     /// `start` (its `fatal_start`), whose `mepc` it repeats; the
     /// hook's other observations follow it.

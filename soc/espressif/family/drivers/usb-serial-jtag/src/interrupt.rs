@@ -2,26 +2,24 @@
 //! image. The handler's registers are the interrupt table entry's part,
 //! which the router moves where only the handler reaches it.
 
-use core::marker::PhantomData;
-
 use oer_soc_espressif_family_interrupt_table::signal::{IrqSignal, SignalExecutor};
 
-use crate::{Event, InterruptRegisters};
+use oer_ip_espressif_usb_serial_jtag_block::{Event, Handler, Placement};
 
 #[cfg(test)]
 mod tests;
 
 /// The console's interrupt side, a `static` of the image placed where its
 /// handler runs: the signal of the task's executor `E`, which the handler
-/// raises from the registers `R` its table entry holds.
-pub struct Interrupt<E: SignalExecutor, R> {
+/// raises from the part its table entry holds.
+pub struct Interrupt<E: SignalExecutor> {
     signal: IrqSignal<E, Event>,
-    registers: PhantomData<fn(&mut R)>,
 }
 
-impl<E: SignalExecutor, R: InterruptRegisters> Interrupt<E, R> {
+impl<E: SignalExecutor> Interrupt<E> {
     pub const fn new<
-        Source: oer_soc_espressif_family_interrupt_table::Entry<Part = R>,
+        P: Placement,
+        Source: oer_soc_espressif_family_interrupt_table::Entry<Part = Handler<P>>,
         Target: oer_soc_espressif_family_interrupt_table::Entry,
     >() -> Self
     where
@@ -32,7 +30,6 @@ impl<E: SignalExecutor, R: InterruptRegisters> Interrupt<E, R> {
                 oer_soc_espressif_family_interrupt_table::signal::FromHandler<Source>,
                 Target,
             >(),
-            registers: PhantomData,
         }
     }
 
@@ -44,8 +41,8 @@ impl<E: SignalExecutor, R: InterruptRegisters> Interrupt<E, R> {
     /// The handler's work over the part its entry holds: take the pending
     /// events, acknowledging exactly those, and raise them to the endpoint.
     #[inline(always)]
-    pub fn service(&'static self, registers: &mut R) {
-        let events = registers.take_events();
+    pub fn service<P: Placement>(&'static self, handler: &mut Handler<P>) {
+        let events = handler.take_events();
         if !events.is_empty() {
             self.signal.raise(events);
         }
@@ -53,11 +50,10 @@ impl<E: SignalExecutor, R: InterruptRegisters> Interrupt<E, R> {
 }
 
 #[cfg(test)]
-impl<E: SignalExecutor, R: InterruptRegisters> Interrupt<E, R> {
+impl<E: SignalExecutor> Interrupt<E> {
     pub const fn for_host_test() -> Self {
         Self {
             signal: IrqSignal::for_host_test(),
-            registers: PhantomData,
         }
     }
 }

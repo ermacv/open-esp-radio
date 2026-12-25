@@ -8,15 +8,19 @@
 //! - [`registers`] is rendered from the unit's facts (`../facts/`).
 //! - [`Fifo`] is what the console's task holds: the bytes, the state of the bus and the events'
 //!   enables.
+//! - [`Handler`] is what the interrupt's handler holds: it takes the [`Event`]s that came.
 //! - [`Wiring`] is the pads, by which the host sees the device or none.
 
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_machine_mmio::Placement;
+/// Where a block lies: who is generic over it names it, and needs no access of its own.
+pub use oer_portable_machine_mmio::Placement;
+use oer_portable_machine_mmio::{At, InterruptSource, SourceNumber};
 use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::Set;
 
-use registers::{Endpoint, Pads};
+use registers::{Endpoint, Events, Outputs, Pads};
 
 /// The registers and the divisions, rendered from the unit's facts.
 #[expect(
@@ -28,6 +32,31 @@ pub mod registers {
 }
 #[cfg(test)]
 mod tests;
+
+/// The bytes of one full-speed bulk packet: the size of the IN FIFO.
+pub const PACKET: usize = 64;
+
+oer_portable_values_bounded::members! {
+    /// The events the console uses, of the block's sixteen.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum Event {
+        /// The IN FIFO became empty: the host read the last packet.
+        InEmpty,
+        /// The OUT endpoint received a packet.
+        OutReceived,
+        /// The host reset the bus, as it finds the device anew: a packet that it had not read
+        /// is gone, and no other event tells it.
+        BusReset,
+    }
+}
+
+/// The bus as the block sees it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Bus {
+    /// The host holds it in its reset: what the IN FIFO is given meanwhile is taken too.
+    InReset,
+    Stands,
+}
 
 /// How long the pads are off before the block's reset, for the host to see the device leave:
 /// it finds a new one behind it. A leave that the host misses gives a deaf console, whose
@@ -67,10 +96,14 @@ impl<P: Placement> Fifo<P> {
         self.0.trigger_ep1_conf_wr_done();
     }
 
-    /// Whether the bus stands: the host holds it in no reset.
-    pub fn bus_stands(&self) -> bool {
+    /// What the host does with the bus now.
+    pub fn bus(&self) -> Bus {
         // The bit is set once the reset is released.
-        self.0.read_bus_reset_st().usb_bus_reset_st()
+        if self.0.read_bus_reset_st().usb_bus_reset_st() {
+            Bus::Stands
+        } else {
+            Bus::InReset
+        }
     }
 
     /// Whether the OUT FIFO holds a byte.
@@ -83,9 +116,8 @@ impl<P: Placement> Fifo<P> {
         self.0.pop_ep1()
     }
 
-    /// Enable the three events of the console (the host read the last packet, a packet came,
-    /// the host reset the bus) and no other: every lane of the word gets its value, whatever
-    /// stood there.
+    /// Enable the three [`Event`]s and no other: every lane of the word gets its value,
+    /// whatever stood there.
     ///
     /// SOURCE: HW_S31_USB_BLOCK_RESET_20261225: the word is 0 behind a power-on and what the
     /// program before wrote behind the software's reset.
@@ -131,6 +163,37 @@ impl<P: Placement> Fifo<P> {
                 .clear_set_line_code_int_ena();
         });
     }
+}
+
+/// The handler's words of the block.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct Handler<P: Placement>(Events<P>);
+
+impl<P: Placement> Handler<P> {
+    pub const fn new(words: Events<P>) -> Self {
+        Self(words)
+    }
+
+    /// Take the events that came and are enabled, and clear exactly those.
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b2 `usb_serial_jtag_ll.h`
+    /// (`usb_serial_jtag_ll_get_intsts_mask`, `usb_serial_jtag_ll_clr_intsts_mask`).
+    pub fn take_events(&mut self) -> Set<Event> {
+        let status = self.0.sample_console_events();
+        let events = Set::of_present([
+            (status.serial_in_empty_int_st(), Event::InEmpty),
+            (status.serial_out_recv_pkt_int_st(), Event::OutReceived),
+            (status.usb_bus_reset_int_st(), Event::BusReset),
+        ]);
+        if !status.is_clear() {
+            self.0.acknowledge_console_events(status);
+        }
+        events
+    }
+}
+
+impl<I: Outputs> InterruptSource for Handler<At<I>> {
+    const SOURCE: SourceNumber = I::EVENT;
 }
 
 /// How the pads stand against what the block's reset gives them.

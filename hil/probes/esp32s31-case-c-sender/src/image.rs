@@ -226,7 +226,12 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let boot = oer_hil_agent::boot_identity(&mut entropy)?;
     let seed = entropy.random().map_err(|_| name!("entropy"; 32))?;
     let (_clocks, shares) = chip.clocks.running();
-    let mut console = CONSOLE.device(hart.router(), interrupts.console_usb, shares.console)?;
+    let mut console = CONSOLE.device(
+        hart.router(),
+        chip.console,
+        interrupts.console_usb,
+        shares.console,
+    );
     let console_hart = hart.on_hart();
     // The owner's cold snapshot, read before the radio is split between its
     // two tasks.

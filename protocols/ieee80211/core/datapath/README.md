@@ -51,11 +51,12 @@ its own: every instant and every arena is its caller's. It holds today:
   else's. A key goes into an empty place alone (`EmptyKey::install`), and an
   installed one is removed (`InstalledKey::remove`) or gives its place to
   another (`InstalledKey::renew`: the removal, the reading of what the ring
-  held of it, and the installation, told once). A removal ends the peer's receive
+  held of it, and the installation). A removal ends the peer's receive
   agreements and gives back what they retain, each unit counted (`EarlierKey`; at a link's end
   `NoLink`), since our MAC acknowledged it; a renewal keeps them (**A key put
-  in the place of the link's**, below). Each write ends in
-  `Told::key_ended`. The interface's receive rule has its place beside them
+  in the place of the link's**, below). A key that waits says so
+  (`KeyPlace::Writing`), and the memory it crossed in comes back with the end of the command that
+  brought it, or is asked for (`Engine::key_room`). The interface's receive rule has its place beside them
   (**An interface's receive rule**, below). A station's group keys lie
   in their slots' places with their receive frontiers, and what its controller says of one
   (`GroupWord`) changes them at once. **At most one key of an ID is installed**, since a frame names
@@ -197,6 +198,32 @@ by its kind (`Unheard`). The MAC acknowledged it, so nobody sends it again.
 - A Public Action to a group that names no BSS (IEEE Std 802.11-2024, 9.3.3.1) is for both
   interfaces: one unit, which both controllers read (`Readers::Both`).
 - A run begins with every unit home (`UnitDesk::is_whole`).
+
+**Where the radio is** (`engine/radio.rs`). There is one gate for both interfaces, so a part says by
+itself whether its frames go on the channel where the radio stands. A move begins with
+`Engine::leaves`, which says for whom, and ends as `Engine::arrives` opens the gate again; what lies
+between is the installation machine's. The parts are told in one place (`Parts::radio_is`).
+
+| | On its channel | The station is away | From the access point's switch on, until the radio moved |
+|---|---|---|---|
+| a station's data, and what the engine writes for it | goes | rests | |
+| a controller's frame `FrameGoes::Home` | goes | waits, until its time | waits, until its time |
+| one `FrameGoes::In` this stay | goes | goes | goes |
+| the BSS's beacons, Probe Responses, its group, its clients' data and replies | go | rest | rest |
+| what is heard for the access point | is its | is `Foreign`: whoever uses a client's name there is not on our channel | is its |
+
+- **What rests keeps what it has.** No frame of it is attempted, no lesson is drawn, no buffer lent. Its
+  times run on: an MSDU's life, a frame's `until`. It names no deadline but those, so no target time
+  that passes wakes anybody, and none is made up for.
+- **The group's window ends** as its interface begins to rest.
+- **A stay has a name** (`Stay`), which the arrival tells, with the next target time of a BSS that is
+  on its channel. A frame that is for one stay is over behind it.
+- **A BSS leaves its channel by its own word alone.** `Leaves::Bss` takes the `Announced` that its last
+  switch ended with. An earlier one, one of a BSS that stopped, and a move for good without any are
+  refused (`Stays::Unannounced`), and the gate stays open. So does one to another band: a link does not
+  outlive its band.
+- **A switch that begins while the station is away waits for it.** The BSS is silent then anyway;
+  home again it rests at once, and the radio may leave with it.
 
 **A client's first data** comes a moment behind its Message 4, which its controller reads on
 another level before it lets the data go. From EAPOL of a held client on, two verified units of it wait
@@ -391,14 +418,17 @@ the zero and is a DTIM one.
   given up, and as the next TBTT comes at the latest, also when the last beacon still has the
   buffer and none was written.
 - **It is given up at the next TBTT.** One that never went opens no window for the group.
+- **A beacon and a Probe Response are of the stay on the channel in which they were written**
+  (`FrameGoes::In`): one that waits as the radio moves does not go on the channel that it comes to.
 - **A switch of the channel is announced by the target times** (`BssCommand::Switch`,
   IEEE Std 802.11-2024, 9.4.2.17 and 11.8.8.2). It is made at the first TBTT that is not before the
   instant it was ordered for, and each beacon and Probe Response says how many are left, a TBTT that
   brought no beacon counted as any: one in the last beacon. A count that the field does not hold is
   not said: the announcement begins 255 TBTTs before the switch. The command ends as it is
   taken, with the instant of the switch, or as too late when no beacon goes before it. A later order
-  takes the place of the last until the switch began. From the switch on neither a beacon nor a Probe
-  Response goes, until the interface stops: a port that moves with its BSS is none of this.
+  takes the place of the last until the switch began. From the switch on nothing of the interface goes
+  on the old channel, its clients' data neither: it rests until the radio has moved with it, or it
+  stops (**Where the radio is**, below).
 - **Who looks for the network is answered by the engine**: a Probe Request to our address, to the
   BSS or to everybody, of our name or of any, gets a Probe Response, transmitted once and given up
   after `BssSays::answers`. One is out at a time; another request meanwhile is dropped, and its
@@ -640,7 +670,7 @@ once.
   nobody; such an answer finds its buffer nobody's, and a frame in it is told as left
   behind. A frame that comes back while its key is renewed is laid under the installed
   key and rewritten with the others; one of a held link is laid and waits; a named TID's
-  number is told once nothing of it is being written. Answers are taken in every state of
+  number is there once nothing of it is being written. Answers are taken in every state of
   the data, stopped too.
 - **It answers its oldest grant within a time**, which its composition states beside `LENT`: below
   the shortest chain that a category sends. The engine counts on it and does not measure it: a
@@ -857,7 +887,7 @@ from then on it has one end, which brings the ticket back.
 - a link's end takes all its waiting frames at once, also while its chain is
   on the air. The next link's frames may lie in the same list behind that
   chain: its settlement takes the chain's frames alone;
-- a TID that is named waits for its own list alone: its number is told once
+- a TID that is named waits for its own list alone: its number is there once
   that list is empty, whatever its category has on the air.
 
 **When no buffer is free**, an access point takes one from the client that is

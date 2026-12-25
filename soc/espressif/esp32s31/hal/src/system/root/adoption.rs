@@ -6,7 +6,7 @@ use super::{
     SystemTimer, Timg0AlarmParts, Timg1AlarmParts, Uart0ClockRegisters, WifiInterruptBanks,
 };
 use crate::peripherals::software_interrupt::{FromCpu1, FromCpu1Irq};
-use crate::peripherals::usb_serial_jtag::{self, ConsoleSetup};
+use crate::peripherals::usb_serial_jtag::{ConsoleParts, EarlyConsole};
 use crate::system::boot::Clocks;
 use crate::system::cores::{self, Cores};
 use oer_portable_memory_placement::Right;
@@ -142,6 +142,8 @@ pub struct Hart1Parts {
 pub struct Hardware {
     /// The clock tree, whose shares say who runs from it.
     pub clocks: Clocks,
+    /// The console, as the early writer until its device is made of it.
+    pub console: EarlyConsole,
     /// The program's rights to its places.
     pub rights: super::ProgramRights,
     /// The owner of the cores: a secondary hart's state, park and start. It stays
@@ -190,7 +192,7 @@ pub struct Hardware {
 }
 
 impl Port for RuntimePort {
-    type Console = ConsoleSetup;
+    type Console = ConsoleParts;
     type CoreControl = CoreParts;
     type Cores = Cores;
     type Debug = DebugParts;
@@ -199,9 +201,6 @@ impl Port for RuntimePort {
     type ArmedWatchdogs = Watchdogs;
     type Output = PlatformParts;
 
-    fn install_console(console: ConsoleSetup) {
-        usb_serial_jtag::install(console);
-    }
     fn install_core_control(parts: CoreParts) -> Cores {
         let CoreParts {
             core,
@@ -214,7 +213,12 @@ impl Port for RuntimePort {
     fn publish_debug_status(debug: DebugParts) {
         crate::system::platform::port::publish_debug_status(debug.0, debug.1);
     }
-    fn finish(resources: RuntimeResources, cores: Cores, watchdogs: Watchdogs) -> PlatformParts {
+    fn finish(
+        console: ConsoleParts,
+        resources: RuntimeResources,
+        cores: Cores,
+        watchdogs: Watchdogs,
+    ) -> PlatformParts {
         let RuntimeResources {
             clocks,
             psram,
@@ -249,6 +253,7 @@ impl Port for RuntimePort {
             hart1,
             interrupts: InterruptBlocks::new(interrupt_matrix),
             hardware: Hardware {
+                console: EarlyConsole::new(console),
                 clocks,
                 rights,
                 cores,

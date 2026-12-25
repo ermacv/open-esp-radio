@@ -68,7 +68,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     )
     .map_err(NotPlaced::reason)?;
     let (_clocks, shares) = chip.clocks.running();
-    let mut console = console::device(&hart, console_usb, shares.console)?;
+    let mut console = console::device(&hart, chip.console, console_usb, shares.console);
     let on_hart = hart.on_hart();
     let mut carrier = Carrier::new(services::Host(host.here()));
     let mut asks = services::Asks(asks.here());

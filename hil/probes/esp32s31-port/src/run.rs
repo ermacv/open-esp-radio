@@ -91,6 +91,7 @@ pub(crate) async fn serve<'id>(
         arena,
         powers,
         ground,
+        net,
         key,
         words,
     } = memory;
@@ -111,6 +112,7 @@ pub(crate) async fn serve<'id>(
             rest,
             powers,
             ground,
+            net,
             key,
             words,
         },
@@ -124,6 +126,7 @@ struct Start {
     rest: Occupied<'static, Rest>,
     powers: &'static mut MaybeUninit<TxPowerTable>,
     ground: &'static mut Ground<ENGINE_OCTETS>,
+    net: &'static mut MaybeUninit<Net>,
     key: EmptyKeyRoom,
     words: Words,
 }
@@ -148,6 +151,7 @@ async fn over<'id>(
         rest,
         powers,
         ground,
+        net,
         key: key_room,
         words,
     } = start;
@@ -163,7 +167,7 @@ async fn over<'id>(
     pin!(engine_over(
         &mut port,
         (data, gate, stopped),
-        (ground, key_room, words),
+        (ground, (net, key_room), words),
         around,
         (rest, powers),
         waits
@@ -175,7 +179,11 @@ async fn over<'id>(
 async fn engine_over<'e, 'id>(
     port: &mut ProbePort<'e, '_, 'id>,
     (data, gate, stopped): (role::Rights<'id>, TransmitGate<'id>, RadioStopped<'id>),
-    (ground, key_room, words): (&'static mut Ground<ENGINE_OCTETS>, EmptyKeyRoom, Words),
+    (ground, rooms, words): (
+        &'static mut Ground<ENGINE_OCTETS>,
+        (&'static mut MaybeUninit<Net>, EmptyKeyRoom),
+        Words,
+    ),
     around: &'e mut Around,
     start: (
         Occupied<'static, Rest>,
@@ -196,7 +204,7 @@ async fn engine_over<'e, 'id>(
     let mut radio = Radio {
         port,
         engine: &mut engine,
-        ends: Ends::new(around.identity, [ofdm, ht], key_room, words),
+        ends: Ends::new(around.identity, [ofdm, ht], rooms, words),
         identity: around.identity,
         owed: Owed::Event,
         refusals: RxRefusals::default(),
@@ -440,7 +448,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     /// One pass of the pump, let go when `asked` ends first.
     async fn pass(&mut self, timer: &RadioTimer<'_>, asked: impl Future<Output = ()>) -> Passed {
         let came = {
-            let Ends { net, .. } = &mut self.ends;
+            let net = &mut *self.ends.net;
             let mut came = pin!(data::wait(self.engine, self.port, net, self.owed, timer));
             let mut asked = pin!(asked);
             poll_fn(|cx| {
@@ -719,7 +727,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             at: timer.now(),
         };
         loop {
-            offers = offers.offer(asked.pace, &mut self.ends.net, peer, timer.now());
+            offers = offers.offer(asked.pace, self.ends.net, peer, timer.now());
             let next = match offers {
                 Offers::Due { at, .. } => at.min(until),
                 Offers::Done => until,

@@ -4,6 +4,7 @@ mod fault;
 use crate::retained_fault::Claim;
 use crate::{retained_fault, starts::Start};
 pub use fault::FaultReason;
+use oer_soc_espressif_family_contracts_platform::EarlyText;
 const INVALID_HART: u32 = 2;
 use crate::{
     adoption::Refused,
@@ -11,7 +12,10 @@ use crate::{
 };
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_portable_records_diagnostics::fault::{Class, Head};
-use oer_portable_records_diagnostics::fault::{Domain, Record, View};
+use oer_portable_records_diagnostics::{
+    Written,
+    fault::{Domain, Record, View},
+};
 /// Bytes of the location's file path kept: its end, which names the file.
 pub const FILE_BYTES: usize = 48;
 /// Bytes of a static panic message kept: its start.
@@ -208,62 +212,64 @@ pub fn clear_previous(record: &PanicRecord) {
 }
 
 #[cfg(target_arch = "riscv32")]
-pub(crate) fn report_previous_fault<P: oer_soc_espressif_family_contracts_platform::EarlyText>(
-    beside: impl FnOnce(&PreviousException, &[u8]) -> Result<(), Refused>,
+pub(crate) fn report_previous_fault<E: EarlyText>(
+    early: &mut E,
+    beside: impl FnOnce(&mut E, &PreviousException, &[u8]) -> Result<(), Refused>,
 ) {
     if let Some(mut slot) = retained_fault::peek(&SLOT) {
-        report_fault_early(
-            &mut slot,
-            |bytes| P::text(bytes).then_some(()).ok_or(()),
-            beside,
-        );
+        report_fault_early(&mut slot, early, beside);
     }
 }
 
-/// Print the record that lies in `slot` by `whole`, with what an exception's hook read after
+/// `line`, as a step of a report, which a line that did not go out whole ends.
+const fn whole(line: Written) -> Result<(), ()> {
+    if line.is_whole() { Ok(()) } else { Err(()) }
+}
+
+/// Print the record that lies in `slot` by `early`, with what an exception's hook read after
 /// it, which `beside` prints, and clear it once every line of both was taken: a line that is
 /// refused keeps both.
-fn report_fault_early(
+fn report_fault_early<E: EarlyText>(
     slot: &mut Record,
-    mut whole: impl FnMut(&[u8]) -> Result<(), ()>,
-    beside: impl FnOnce(&PreviousException, &[u8]) -> Result<(), Refused>,
+    early: &mut E,
+    beside: impl FnOnce(&mut E, &PreviousException, &[u8]) -> Result<(), Refused>,
 ) {
     let _reported = slot.report(|view| {
-        report_end(view, &mut whole, beside)?;
+        report_end(view, early, beside)?;
         // Which start it ended: one that is not the last is of an older one, whose
         // record was never printed whole.
-        oer_portable_records_diagnostics::emit_note(
-            &oer_portable_records_diagnostics::Note::fatal_start(view.hart, view.start),
-            &mut whole,
+        whole(
+            early.note(&oer_portable_records_diagnostics::Note::fatal_start(
+                view.hart, view.start,
+            )),
         )
     });
 }
 
 /// Print what a record holds, but its start. A panic is not printed here: its frame is
 /// the image's to number ([`diagnostics`](crate::diagnostics)).
-fn report_end(
+fn report_end<E: EarlyText>(
     view: View<'_>,
-    mut whole: impl FnMut(&[u8]) -> Result<(), ()>,
-    beside: impl FnOnce(&PreviousException, &[u8]) -> Result<(), Refused>,
+    early: &mut E,
+    beside: impl FnOnce(&mut E, &PreviousException, &[u8]) -> Result<(), Refused>,
 ) -> Result<(), ()> {
     let is = |domain: Domain| view.domain == domain as u32;
     if is(Domain::InvalidHart) {
         if view.reason != INVALID_HART || !view.payload.is_empty() {
             return Err(());
         }
-        return oer_portable_records_diagnostics::emit_note(
-            &oer_portable_records_diagnostics::Note::fatal_fail(
+        return whole(
+            early.note(&oer_portable_records_diagnostics::Note::fatal_fail(
                 view.hart,
                 oer_portable_records_diagnostics::name!("InvalidHart"),
-            ),
-            whole,
+            )),
         );
     }
     if is(Domain::CpuException) {
         if let (Some(exception), Some(read)) = (previous_exception(&view), view.supplement) {
-            beside(&exception, read).map_err(|Refused| ())?;
+            beside(early, &exception, read).map_err(|Refused| ())?;
         }
-        return crate::trap::report_exception(view, whole);
+        return crate::trap::report_exception(view, early);
     }
     let said: Option<&[u8]> = if is(Domain::Boot) {
         Some(b"previous boot failure: ")
@@ -275,13 +281,15 @@ fn report_end(
         None
     };
     if let Some(said) = said {
-        whole(said)?;
-        whole(view.payload)?;
-        return whole(b"\n");
+        whole(early.text(said))?;
+        whole(early.text(view.payload))?;
+        return whole(early.text(b"\n"));
     }
     let observations = view.decode::<[u32; 4]>(Domain::Runtime).map_err(|_| ())?;
     let reason = FaultReason::from_code(view.reason).ok_or(())?;
-    write_named_fault(reason.name(), observations, whole)
+    write_named_fault(reason.name(), observations, |bytes| {
+        whole(early.text(bytes))
+    })
 }
 
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
@@ -511,14 +519,41 @@ pub(crate) mod tests {
         slot
     }
 
+    /// A console that takes each line as it is told.
+    struct Lines<'a>(&'a dyn Fn() -> bool);
+
+    impl Lines<'_> {
+        fn line(&self) -> Written {
+            match (self.0)() {
+                true => Written::Whole,
+                false => Written::Partial { dropped: 1 },
+            }
+        }
+    }
+
+    impl EarlyText for Lines<'_> {
+        fn text(&mut self, _: &[u8]) -> Written {
+            self.line()
+        }
+        fn note(&mut self, _: &oer_portable_records_diagnostics::Note<'_>) -> Written {
+            self.line()
+        }
+        fn previous_panic(
+            &mut self,
+            _: &oer_portable_records_diagnostics::PreviousPanic<'_>,
+        ) -> Result<Written, oer_portable_records_diagnostics::PanicTextError> {
+            Ok(self.line())
+        }
+    }
+
     #[test]
     fn a_named_fault_survives_a_refused_report_and_clears_after_a_whole_one() {
         let mut slot = committed(FaultReason::SecondaryEarlyFault, [2, 3, 0, 1]);
-        let none = |_: &PreviousException, _: &[u8]| panic!("no exception");
-        report_fault_early(&mut slot, |_| Err(()), none);
+        let none = |_: &mut Lines<'_>, _: &PreviousException, _: &[u8]| panic!("no exception");
+        report_fault_early(&mut slot, &mut Lines(&|| false), none);
         let view = slot.peek().expect("a refused report keeps the record");
         assert_eq!(view.reason, FaultReason::SecondaryEarlyFault as u32);
-        report_fault_early(&mut slot, |_| Ok(()), none);
+        report_fault_early(&mut slot, &mut Lines(&|| true), none);
         assert!(slot.peek().is_err(), "a whole report clears it");
     }
 
@@ -537,17 +572,16 @@ pub(crate) mod tests {
             let at = core::cell::Cell::new(0);
             let line = || {
                 at.set(at.get() + 1);
-                if at.get() == refused { Err(()) } else { Ok(()) }
+                at.get() != refused
             };
-            report_fault_early(
-                &mut slot,
-                |_| line(),
-                |exception, read| {
-                    assert_eq!((exception.hart, exception.start), (1, Start::new(7)));
-                    assert_eq!(read, READ);
-                    (0..OF_HOOK).try_for_each(|_| line()).map_err(|()| Refused)
-                },
-            );
+            report_fault_early(&mut slot, &mut Lines(&line), |early, exception, read| {
+                assert_eq!((exception.hart, exception.start), (1, Start::new(7)));
+                assert_eq!(read, READ);
+                (0..OF_HOOK)
+                    .all(|_| early.text(b"").is_whole())
+                    .then_some(())
+                    .ok_or(Refused)
+            });
             let kept = slot.peek().ok().map(|view| view.supplement == Some(&READ));
             (at.get(), kept)
         };

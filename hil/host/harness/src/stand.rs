@@ -77,9 +77,16 @@ pub(crate) struct SessionDevice {
     chip: String,
     /// The run's copies of its ELF files, by what each is.
     elfs: Vec<(&'static str, PathBuf)>,
+    /// The checks of the linked image that it broke.
+    broken: Vec<crate::run::Broken>,
 }
 
 impl SessionDevice {
+    /// The checks of the linked image that it broke.
+    pub(crate) fn broken(&self) -> &[crate::run::Broken] {
+        &self.broken
+    }
+
     /// The chip the image is for.
     pub(crate) fn chip(&self) -> &str {
         &self.chip
@@ -220,7 +227,7 @@ impl Session {
         let run = run_folder(&root, scenario);
         let mut bundles = Vec::with_capacity(boards.len());
         for (at, role) in scenario.roles().iter().enumerate() {
-            let bundle = build(
+            let (bundle, broken) = build(
                 parent,
                 &root,
                 role.image,
@@ -235,7 +242,7 @@ impl Session {
                 .map(|staged| staged.runtime_crc32)
                 .ok_or("the image is not staged: it has no identity to check")?;
             let elfs = elfs(&bundle, &run, role.name);
-            bundles.push((bundle, built, image_crc32, elfs));
+            bundles.push((bundle, built, image_crc32, elfs, broken));
         }
         let mut client = Client::open(parent, &format!("hil {}", scenario.name))?;
         let names = boards
@@ -262,7 +269,7 @@ impl Session {
         )?;
         let client = std::rc::Rc::new(Mutex::new(client));
         let mut devices = Vec::with_capacity(boards.len());
-        for ((board, role), (bundle, built, image_crc32, elfs)) in
+        for ((board, role), (bundle, built, image_crc32, elfs, broken)) in
             boards.iter().zip(scenario.roles()).zip(bundles)
         {
             let stand_board = StandBoard {
@@ -283,6 +290,7 @@ impl Session {
                 images: images(&elfs),
                 chip: bundle.chip.clone(),
                 elfs,
+                broken,
             });
         }
         let equipment = StandEquipment {
@@ -535,7 +543,8 @@ fn output_of(output: &Path, features: &[String]) -> PathBuf {
     output.with_file_name(name)
 }
 
-/// Build `image` through the image pipeline into its bundle.
+/// Build `image` through the image pipeline into its bundle: every check is
+/// reported, and those it broke are given beside it.
 fn build(
     parent: oer_os_process::Parent,
     root: &Path,
@@ -543,7 +552,7 @@ fn build(
     features: &[String],
     default_features: bool,
     layout_seed: Option<NonZeroU32>,
-) -> Result<ImageBundle> {
+) -> Result<(ImageBundle, Vec<crate::run::Broken>)> {
     eprintln!("hil: building {image}");
     // The tree is the host's.
     let profile = oer_build_image_build::profile(&oer_os_files::Host, root, images::CHIP)?;
@@ -564,7 +573,7 @@ fn build(
     for warning in report.warnings() {
         eprintln!("warning: {warning}");
     }
-    Ok(bundle)
+    Ok((bundle, crate::run::Broken::of(&report)))
 }
 
 /// Each role's board on `stand` as `selection` names it (the one device

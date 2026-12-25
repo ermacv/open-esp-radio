@@ -226,13 +226,19 @@ fn a_named_tids_number_waits_for_what_is_being_written() {
             let _ = unnamed.name(UP0, &mut around.turn()).unwrap();
         });
         assert!(
-            around.told.named.is_empty(),
+            engine.parts.0.number_of(PeerOf::ACCESS_POINT).is_none(),
             "a frame of it is being written"
         );
         let _ = answered(engine, &mut around);
-        assert!(around.told.named.is_empty(), "it is on the air");
+        assert!(
+            engine.parts.0.number_of(PeerOf::ACCESS_POINT).is_none(),
+            "it is on the air"
+        );
         ends(engine, &mut around, Air::Ack);
-        assert_eq!(around.told.named, [(UP0, SequenceNumber::new(1).unwrap())]);
+        assert_eq!(
+            engine.parts.0.number_of(PeerOf::ACCESS_POINT),
+            Some((UP0, SequenceNumber::new(1).unwrap()))
+        );
     });
 }
 
@@ -248,10 +254,16 @@ fn a_named_tids_number_is_told_as_its_last_buffer_comes_back_unused() {
             };
             let _ = unnamed.name(UP0, &mut around.turn()).unwrap();
         });
-        assert!(around.told.named.is_empty(), "a buffer of it is out");
+        assert!(
+            engine.parts.0.number_of(PeerOf::ACCESS_POINT).is_none(),
+            "a buffer of it is out"
+        );
         around.net.decline_oldest();
         assert_eq!(engine.offered(&mut around.turn()), Rest::Event);
-        assert_eq!(around.told.named, [(UP0, SequenceNumber::ZERO)]);
+        assert_eq!(
+            engine.parts.0.number_of(PeerOf::ACCESS_POINT),
+            Some((UP0, SequenceNumber::ZERO))
+        );
     });
 }
 

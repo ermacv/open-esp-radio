@@ -81,7 +81,7 @@ fn an_unknown_topic_or_a_wrong_count_is_an_error_not_a_note() {
 #[test]
 fn a_count_past_the_note_arrays_is_refused_when_read() {
     // Seven names declared, six sent: the count alone is refused.
-    let mut bytes = encode(&Note::runtime_fail(crate::name!("step")));
+    let mut bytes = encode(&Note::fatal_fail(0, crate::name!("step")));
     bytes[4] = 1 + MAX_NAMES as u8;
     for _ in 0..MAX_NAMES - 1 {
         bytes.extend([1, b'x']);
@@ -91,13 +91,13 @@ fn a_count_past_the_note_arrays_is_refused_when_read() {
 
 #[test]
 fn names_beyond_their_limits_are_refused_when_read() {
-    let mut bytes = encode(&Note::runtime_fail(crate::name!("Full")));
+    let mut bytes = encode(&Note::fatal_fail(0, crate::name!("Full")));
     // Same record with the name longer than a name may be.
     let name_at = bytes.len() - 5;
     bytes[name_at] = (MAX_NAME + 1) as u8;
     bytes.extend(core::iter::repeat_n(b'x', MAX_NAME));
     assert_eq!(decode(&bytes), Err(DecodeError::Payload));
-    let mut text = encode(&Note::runtime_fail(crate::name!("Full")));
+    let mut text = encode(&Note::fatal_fail(0, crate::name!("Full")));
     let last = text.len() - 1;
     text[last] = 0xff;
     assert_eq!(decode(&text), Err(DecodeError::Payload));

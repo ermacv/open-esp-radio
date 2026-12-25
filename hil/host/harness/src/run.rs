@@ -468,6 +468,55 @@ pub(crate) struct Ran {
     pub(crate) layout_seed: Option<std::num::NonZeroU32>,
     /// The names of the image's ELF files in the run's folder.
     pub(crate) elfs: Vec<String>,
+    /// The checks of the linked image that it broke.
+    pub(crate) broken: Vec<Broken>,
+}
+
+/// A check that a run's image did not pass. A run builds its images with every check reported
+/// and none enforced, so what `cargo fw build` would refuse is named by the run.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub(crate) struct Broken {
+    /// The check, and of which of the image's two ELFs.
+    pub(crate) check: String,
+    /// What it found.
+    pub(crate) found: String,
+}
+
+impl Broken {
+    pub(crate) fn of(report: &oer_build_image_report::Report) -> Vec<Self> {
+        report
+            .analysis
+            .broken()
+            .map(|gate| Self {
+                check: format!("{} ({:?})", gate.check, gate.elf),
+                found: gate.verdict.result().to_string(),
+            })
+            .collect()
+    }
+}
+
+/// The end of a run's last line: each check that an image broke, by the image's name; nothing
+/// where every image holds them all.
+fn broken(scenario: &Scenario, devices: &[Ran]) -> String {
+    let named = scenario
+        .roles()
+        .iter()
+        .zip(devices)
+        .filter(|(_, device)| !device.broken.is_empty())
+        .map(|(role, device)| {
+            let checks = device
+                .broken
+                .iter()
+                .map(|broken| broken.check.as_str())
+                .collect::<Vec<_>>();
+            format!("{} broke {}", role.image, checks.join(", "))
+        })
+        .collect::<Vec<_>>();
+    if named.is_empty() {
+        String::new()
+    } else {
+        format!("; checks: {}", named.join("; "))
+    }
 }
 
 /// The results file of a run of `source`.
@@ -505,6 +554,7 @@ fn run_results(
                 "build": device.built,
                 "layout_seed": device.layout_seed,
                 "elf": device.elfs,
+                "broken_checks": device.broken,
             })
         })
         .collect::<Vec<_>>();
@@ -641,11 +691,13 @@ fn ready(link: &Link, boot: Boot, role: &Role, image_crc32: u32) -> Result<Boot,
     }
 }
 
-/// Print the cleanup and the summary of `outcomes` to `out`; the
+/// Print the cleanup and the summary of `outcomes` to `out`, with the checks
+/// that the images of `devices` broke, which decide nothing; the
 /// scenario's verdict: a failure over an incomplete case over a pass, and a
 /// passing scenario whose `cleanup` was not clean is incomplete.
 pub fn summary(
     scenario: &Scenario,
+    devices: &[Ran],
     outcomes: &[Outcome],
     cleanup: Option<&Cleanup>,
     out: &mut impl Write,
@@ -682,8 +734,9 @@ pub fn summary(
     let [passed, failed, incomplete] = counts;
     let _ = writeln!(
         out,
-        "scenario {}: {passed} pass, {failed} fail, {incomplete} incomplete",
-        scenario.name
+        "scenario {}: {passed} pass, {failed} fail, {incomplete} incomplete{}",
+        scenario.name,
+        broken(scenario, devices)
     );
     worst
 }

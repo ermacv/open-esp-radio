@@ -49,14 +49,14 @@ CPU-exception handler. The image
 passes the HAL reset root's unstarted runtime partition to `adoption::run`,
 with its composition binding, the chip's arming of its watchdogs, its interrupt table and its
 previous-fault reporter. The runner calls `oer-soc-espressif-family-boot::adoption::initialize`
-for CPU-rate/clock adoption, console/core/debug installation, runtime watchdog
+for CPU-rate/clock adoption, core/debug installation, runtime watchdog
 arming and interrupt-owner publication. Isolated verifiers call that same driver
 without linking the runtime. The HAL split performs no startup effects.
 
-The image's ownership projection callback runs after console installation and
-watchdog arming, before the interrupt context. It consumes the reset-cause
-owner once, reports raw causes for every hart, reports image retained records,
-and forwards the owners needed by the image. HIL also keeps the reset-cause
+The image's callback is lent the hardware after watchdog arming, before the
+interrupt context. It reports raw causes for every hart and the image's retained
+records by the early console writer, which lies in the hardware
+(`Binding::early`) and passes through to the program. HIL also keeps the reset-cause
 value snapshot for later boot evidence. The runner reports the runtime's named,
 boot and CPU-exception records, then
 installs the interrupt context. Only a successful arm/adopt path constructs
@@ -169,7 +169,7 @@ previous-layout decoder.
 
 `panic::peek_previous` only reads: it returns a retained panic and writes or
 clears nothing. Every other retained fault is reported by `adoption::run`
-after the console's parts are installed, an exception with what its hook read beside it in
+by the early writer it is lent, an exception with what its hook read beside it in
 one report: a line that is refused, of either, keeps both. The diagnostics renderers clear an
 ordinary panic only after whole output of its exact snapshot; named faults and
 image reporters likewise clear only after their complete output went out whole

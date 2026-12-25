@@ -122,9 +122,10 @@ line; the guard it gives (`On`) lends the byte stream, `Console`, and its end cl
 line, masks the events, takes the device off USB and closes its clocks. A set-up waits 10 ms
 for the host to see the device leave, so `on` is awaited, in the root's future; a console that
 stands as wanted, which every start finds behind its bootstrap, waits for nothing. What a
-start prints before its executor goes by the early writer, which lasts until the device is
-made (`Binding::device`): a start has that last among what may refuse. Early output and lost-record
-accounting keep the HAL's existing exclusive writer protocol.
+start prints before its executor goes by the early writer (`Hardware::console`), which the
+device is made of (`Binding::device`, which cannot refuse): what the writer lost, and the number
+of its next note, go with it to the first stream (`Endpoint::take_before`). A start that refuses
+says nothing itself, whether it still had the writer or not: the next one says it.
 
 `sampler::Storage<N, T>` is a sampler of the program counter on a TIMG1 timer
 `T` (`Timer0` on hart 0, `Timer1` on hart 1) for an image that binds its

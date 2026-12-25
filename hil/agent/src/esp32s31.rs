@@ -3,7 +3,7 @@
 
 pub mod profile;
 
-use oer_portable_records_diagnostics::{Name, name};
+use oer_portable_records_diagnostics::{Name, Tally, name};
 use oer_protocols_hil_agent::base::Intake;
 use oer_protocols_hil_agent::console::{self, Writer};
 use oer_protocols_hil_agent::serve::{Run, Serve};
@@ -26,16 +26,6 @@ pub struct Mount<'a, O, C> {
     pub writer: &'a mut Writer,
     pub observer: &'a mut O,
     pub commander: &'a mut C,
-}
-
-/// What the early USB writer dropped before the console took the
-/// peripheral.
-struct EarlyUsb;
-
-impl console::Immediate for EarlyUsb {
-    fn take_lost() -> u32 {
-        oer_soc_espressif_esp32s31_composition::console::take_early_lost()
-    }
 }
 
 /// What the image announces in its Hello, the keys of its services, and who says that it is
@@ -79,6 +69,10 @@ impl console::Transport for Usb<'_, '_> {
     async fn send(&mut self, bytes: &[u8]) {
         self.0.send(bytes).await;
     }
+
+    fn take_before(&mut self) -> Tally {
+        self.0.take_before()
+    }
 }
 
 /// Serve the host over `console` (the chip's, or a probe's own of its type)
@@ -114,7 +108,7 @@ where
         observer,
         commander,
     } = mount;
-    let _trap = console::run::<EarlyUsb, R, O, D, _>(
+    let _trap = console::run::<R, O, D, _>(
         writer,
         observer,
         commander,
