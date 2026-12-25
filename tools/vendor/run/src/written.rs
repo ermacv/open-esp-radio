@@ -23,14 +23,30 @@ struct Word {
 
 type Ended = (Vec<Word>, Vec<(String, u8)>);
 
-fn run(fill: u32) -> Result<Ended, String> {
+/// The registration's models, the analog registers holding `fill` before their first write.
+fn devices(analog: u8, detector: registration::Detector) -> registration::Devices {
+    let mut devices = registration::devices(detector);
+    if analog != 0 {
+        devices.analog = oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster::new(
+            oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript::Idle(
+                oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle::AtFirstRead,
+            ),
+            registration::Settled(
+                oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten::new(0xff),
+            ),
+        );
+    }
+    devices
+}
+
+fn run(fill: u32, analog: u8, detector: registration::Detector) -> Result<Ended, String> {
     let mut log: JournalLog<registration::Devices, Mark> =
-        JournalLog::marked(registration::devices(registration::Detector::Near));
+        JournalLog::marked(devices(analog, detector));
     let memories = RadioMemories::new(&mut log, fill);
     let counter = Counting::new(&log);
     let mut state = PhyState::new(PhyConfig::production());
     let mut words = Vec::new();
-    let mut analog = Vec::new();
+    let mut bytes = Vec::new();
     with_powered_sensed_hardware(&log, memories, SensorPower::ForRegistration, |hardware| {
         let begins = log.entries().len();
         crate::ours::to_end(
@@ -46,6 +62,11 @@ fn run(fill: u32) -> Result<Ended, String> {
             {
                 let bytes =
                     usize::try_from(access.offset.get()).map_err(|error| error.to_string())?;
+                if std::env::var("OER_DUMP").is_ok_and(|places| {
+                    places.contains(&format!("{}+0x{:03x}", access.region.name(), bytes & !3))
+                }) {
+                    println!("{}+0x{bytes:03x} {:#010x}", access.region.name(), access.value);
+                }
                 *writes
                     .entry((access.region.name(), bytes & !3))
                     .or_insert(0_usize) += 1;
@@ -68,7 +89,7 @@ fn run(fill: u32) -> Result<Ended, String> {
                 }
             }
         }
-        analog = registration::state(&log)
+        bytes = registration::state(&log)
             .analog
             .into_iter()
             .map(|(address, byte)| {
@@ -83,13 +104,22 @@ fn run(fill: u32) -> Result<Ended, String> {
         Ok::<(), String>(())
     })
     .map_err(|error| format!("{error:?}"))??;
-    Ok((words, analog))
+    Ok((words, bytes))
 }
 
 /// The file: a line a word, `word BLOCK+OFFSET ADDRESS DECIDED END WRITES`.
 pub fn file() -> Result<String, String> {
-    let (zeros, analog) = run(0)?;
-    let (ones, _) = run(u32::MAX)?;
+    use registration::Detector::{Far, Near};
+    let (zeros, analog) = run(0, 0, Near)?;
+    let (ones, _) = run(u32::MAX, 0, Near)?;
+    let (behind, analog_ones) = run(0, 0xff, Near)?;
+    let (far, _) = run(0, 0, Far)?;
+    let follows = |words: &[Word], word: &Word| {
+        words
+            .iter()
+            .find(|other| other.address == word.address)
+            .map_or(u32::MAX, |other| other.end ^ word.end)
+    };
     let mut out = String::from(
         "# our registration over the models: place, address, bits decided, end, writes\n",
     );
@@ -101,16 +131,26 @@ pub fn file() -> Result<String, String> {
         };
         let decided = !(word.end ^ other.end);
         out.push_str(&format!(
-            "word {}+0x{:03x} {:#010x} {decided:#010x} {:#010x} {}\n",
+            "word {}+0x{:03x} {:#010x} {decided:#010x} {:#010x} {} {:#x} {:#x}\n",
             word.block,
             word.offset,
             word.address,
             word.end & decided,
-            word.writes
+            word.writes,
+            follows(&behind, word) & decided,
+            follows(&far, word) & decided
         ));
     }
     for (address, byte) in &analog {
-        out.push_str(&format!("analog {address} {byte:#04x}\n"));
+        let other = analog_ones
+            .iter()
+            .find(|(other, _)| other == address)
+            .map_or(!*byte, |(_, other)| *other);
+        let decided = !(byte ^ other);
+        out.push_str(&format!(
+            "analog {address} {:#04x} {decided:#04x}\n",
+            byte & decided
+        ));
     }
     if !parted.is_empty() || zeros.len() != ones.len() {
         return Err(format!(
