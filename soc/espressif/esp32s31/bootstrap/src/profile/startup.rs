@@ -1,6 +1,7 @@
 //! The S31 binding: owned parts, unchanged profiles and narrow HAL adapters.
 use oer_portable_memory_placement::{Program, Rights};
 use oer_soc_espressif_esp32s31_drivers_automatic_voltage as automatic_voltage;
+use oer_soc_espressif_esp32s31_drivers_bias_reference as bias_reference;
 use oer_soc_espressif_esp32s31_drivers_cache as cache;
 use oer_soc_espressif_esp32s31_drivers_cpu_clock as cpu_clock;
 use oer_soc_espressif_esp32s31_drivers_flash as flash;
@@ -333,6 +334,27 @@ impl BootProfile for S31 {
             cache::open_second_core(caches, &cache::SUSPEND, deadline)?;
         }
         Ok(())
+    }
+    fn bias_reference(
+        voltage: &Self::CoreVoltage,
+        bus: &mut boot::AnalogBusOn<'_>,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<
+        oer_soc_espressif_family_boot::bias::BiasTaken,
+        oer_soc_espressif_family_boot::BootFailure,
+    > {
+        use bias_reference::Taken;
+        use oer_soc_espressif_family_boot::bias::BiasTaken;
+        let maker = voltage.fuses.bias_code();
+        let taken = bias_reference::take(bus.master(), maker, super::BIAS_WAITS, deadline)
+            .map_err(super::bias_failure)?;
+        Ok(match taken {
+            Taken::Maker(code) => BiasTaken::Maker { code: code.get() },
+            Taken::Own { code, calibrations } => BiasTaken::Own {
+                code: code.get(),
+                calibrations: calibrations.to_u8(),
+            },
+        })
     }
     fn brownout(
         owner: &mut Self::Brownout,

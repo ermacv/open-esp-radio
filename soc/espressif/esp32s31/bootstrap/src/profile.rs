@@ -3,6 +3,7 @@
 use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::{Hertz, Ticks};
+use oer_soc_espressif_esp32s31_drivers_bias_reference as bias_reference;
 use oer_soc_espressif_esp32s31_drivers_brownout as brownout;
 use oer_soc_espressif_esp32s31_drivers_cache as cache;
 use oer_soc_espressif_esp32s31_drivers_flash as flash;
@@ -168,6 +169,46 @@ pub const PSRAM: psram::PsramProfile = const {
         Err(_) => panic!("the PSRAM holds a cache line"),
     }
 };
+
+/// The bias reference's waits.
+///
+/// SOURCE: ESP_IDF_B30AD8BA_S31_OCODE, `calibrate_ocode`: 10 ms for a calibration;
+/// HW_S31_BIAS_REFERENCE_20261225: 1.6 ms the longest seen. The bus's is the detector's.
+pub const BIAS_WAITS: bias_reference::Waits = bias_reference::Waits {
+    bus: const {
+        match BootWait::new("bias-bus", Duration::from_millis(1)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
+    calibration: const {
+        match BootWait::new("bias-calibration", Duration::from_millis(10)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
+};
+
+const _: () = {
+    let budget = boot::BOOT_BUDGET;
+    if !budget.admits(BIAS_WAITS.bus) || !budget.admits(BIAS_WAITS.calibration) {
+        panic!("the boot budget admits the bias reference's waits");
+    }
+};
+
+/// The boot's failure of the bias reference's: a wait by its name, a reference that no
+/// calibration sets as itself.
+pub const fn bias_failure(
+    failure: bias_reference::BiasFailure,
+) -> oer_soc_espressif_family_boot::BootFailure {
+    use bias_reference::BiasFailure;
+    use oer_soc_espressif_family_boot::BootFailure;
+    match failure {
+        BiasFailure::Bus(fault) => BootFailure::Wait(fault.exhausted),
+        BiasFailure::Calibration(wait) => BootFailure::Wait(wait),
+        BiasFailure::Stuck(_) => BootFailure::BiasReference,
+    }
+}
 
 /// The settles of the loop's start.
 ///

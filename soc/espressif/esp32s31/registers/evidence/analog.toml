@@ -18,6 +18,15 @@ id = "ESP_IDF_4D59230D_S31_REGI2C_BROWNOUT"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/soc/esp32s31/include/soc/regi2c_brownout.h, sha256 16899306abc81b1d3bc51d55579556b600d1b6f43103d83a827bb0053376bdd5. Named block/index/field geometry only. Headers establish no reset image, reserved gaps or read safety."
 
 [[sources]]
+id = "ESP_IDF_B30AD8BA_S31_OCODE"
+description = "SOURCE: ESP-IDF b30ad8bac20b2d768f14438f5ccce8fe98412223, components/esp_hw_support/port/esp32s31/ocode_init.c sha256 35fe4c24c15a268e450ace7eed2f8d5e1bd74609455526a2a1a3191c0e48e145 and components/soc/esp32s31/include/soc/regi2c_lp_bias.h sha256 3ab41d2314879afda8e90d907c4053f247b26a2cf87085787447e1d43a6dc8ae. The block 0x61 has the reference of the LP system's bias (the ULP bandgap): register 0 bit 0 IR_RESETB, register 3 bits 0 and 3 O_DONE_FLAG and BG_O_DONE_FLAG, register 5 bit 6 IR_FORCE_CODE, register 6 EXT_CODE. esp_ocode_calib_init, called at a power-on alone (pmu_init.c:256-259): for a calibration block of version 1 to 4 set_ocode_by_efuse writes OCODE of the eFuse to EXT_CODE and then sets IR_FORCE_CODE; for another version calibrate_ocode takes the CPU to the crystal, clears IR_RESETB and sets it, polls both flags for 10 ms at most, warns where they do not come, and takes the CPU back. It reads no code."
+
+[[sources]]
+id = "HW_S31_BIAS_REFERENCE_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a, s31-b and s31-c rev v0.0, by the debugger, 2026-12-25; between a cut of the power and a reading nothing was written to the block 0x61. Register 0 read 0x1f, register 3 0x49 (both done flags), register 5 0x07, register 6 0x80 on each. Register 4 read 84 to 89 on s31-a, 76 on s31-b, 78 to 83 on s31-c, the eFuse's OCODE none, 75 and 79: the code that the reference's own calibration came to at the power-on. In 4 of 60 cuts on s31-a it read 127, 127, 129 and 129, the flags as ever: a search that ended at its beginning, 128. After IR_RESETB cleared and set 7 us apart register 4 went through 128, 96, 64, 80 and on, in four searches, and stood at 84 to 89 in 90 of 90 calibrations, three of them behind a failed one; both flags stood 0.95 to 1.6 ms after the set and O_DONE_FLAG did not stand in between. The harts ran at 320 MHz meanwhile. The USB drops for a moment at each. IR_RESETB held clear for milliseconds takes the board from the USB until its power is cut. evidence/748/bias. Not established: the vendor's name of register 4; the reference's voltage; whether s31-b and s31-c ever fail (ten cuts of s31-c did not)."
+
+[[sources]]
 id = "ESP_IDF_4D59230D_S31_REGI2C_DIG_REG"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/soc/esp32s31/include/soc/regi2c_dig_reg.h, sha256 02bcd403417a325906696c9ae958f5dcb8f8ddf0e16e4e28bf26bf016b6e5f07. Named block/index/field geometry only. Headers establish no reset image, reserved gaps or read safety."
 

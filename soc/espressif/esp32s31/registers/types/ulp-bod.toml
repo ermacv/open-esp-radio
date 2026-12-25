@@ -3,9 +3,9 @@ schema = 3
 
 [type]
 name = "ULP_BOD"
-description = "The ULP_BOD analog-I2C block (code 0x61)."
+description = "The ULP_BOD analog-I2C block (code 0x61): the reference of the LP system's bias, the brownout detector's threshold and paths of the PHY's calibrations."
 space = "byte-registers"
-sources = ["ESP_IDF_4D59230D_S31_REGI2C_BROWNOUT"]
+sources = ["ESP_IDF_4D59230D_S31_REGI2C_BROWNOUT", "ESP_IDF_B30AD8BA_S31_OCODE"]
 
 [review]
 sources = ["BLOB_LIBPHY_PHY_XTAL_DUTY_CAL"]
@@ -34,6 +34,81 @@ sources = ["BLOB_LIBPHY_PHY_I2C"]
 [review.entity."RC_CALIBRATION_DOUT_PATH_ENABLE"]
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 
+[review.entity."BIAS_REFERENCE_RESET"]
+sources = ["ESP_IDF_B30AD8BA_S31_OCODE"]
+
+[review.entity."BIAS_REFERENCE_RESET.IR_RESETB"]
+sources = ["ESP_IDF_B30AD8BA_S31_OCODE"]
+naming = "vendor"
+
+[review.entity."BIAS_REFERENCE_FLAGS"]
+sources = ["ESP_IDF_B30AD8BA_S31_OCODE"]
+
+[review.entity."BIAS_REFERENCE_FLAGS.O_DONE_FLAG"]
+sources = ["ESP_IDF_B30AD8BA_S31_OCODE"]
+naming = "vendor"
+
+[review.entity."BIAS_REFERENCE_FLAGS.BG_O_DONE_FLAG"]
+sources = ["ESP_IDF_B30AD8BA_S31_OCODE"]
+naming = "vendor"
+
+[review.entity."BIAS_REFERENCE_CODE"]
+sources = ["HW_S31_BIAS_REFERENCE_20261225"]
+
+[review.entity."BIAS_REFERENCE_CODE.CODE"]
+sources = ["HW_S31_BIAS_REFERENCE_20261225"]
+provenance = "observed"
+
+[review.entity."BIAS_REFERENCE_EXTERNAL_CODE"]
+sources = ["ESP_IDF_B30AD8BA_S31_OCODE"]
+
+[review.entity."BIAS_REFERENCE_EXTERNAL_CODE.EXT_CODE"]
+sources = ["ESP_IDF_B30AD8BA_S31_OCODE"]
+naming = "vendor"
+
+[review.entity."I2C_BOD_THRESHOLD.IR_FORCE_CODE"]
+sources = ["ESP_IDF_B30AD8BA_S31_OCODE"]
+naming = "vendor"
+
+[[registers]]
+name = "BIAS_REFERENCE_RESET"
+offset = 0x0
+width = 8
+
+[[registers.fields]]
+name = "IR_RESETB"
+bits = "0"
+class = "plain"
+description = "The reset of the reference's calibration, active low: cleared and set, the calibration runs anew. Held clear, the chip loses the reference."
+
+[[registers]]
+name = "BIAS_REFERENCE_FLAGS"
+offset = 0x3
+width = 8
+
+[[registers.fields]]
+name = "O_DONE_FLAG"
+bits = "0"
+class = "read-only"
+description = "The calibration ended. It stands at one that failed too."
+
+[[registers.fields]]
+name = "BG_O_DONE_FLAG"
+bits = "3"
+class = "read-only"
+description = "The bandgap's calibration ended."
+
+[[registers]]
+name = "BIAS_REFERENCE_CODE"
+offset = 0x4
+width = 8
+
+[[registers.fields]]
+name = "CODE"
+bits = "7:0"
+class = "read-only"
+description = "The code that the calibration came to, which the reference has while no external one is forced. The search begins at 128."
+
 [[registers]]
 name = "I2C_BOD_THRESHOLD"
 offset = 0x5
@@ -45,6 +120,23 @@ bits = "2:0"
 class = "unknown"
 description = "The supply voltage below which the brownout detector trips."
 values = [{ name = "MV_3140", value = 2, description = "About 3.14 V: ESP_BROWNOUT_DET_LVL_SEL_2.", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS"] }, { name = "MV_2950", value = 3, description = "About 2.95 V: ESP_BROWNOUT_DET_LVL_SEL_3.", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS"] }, { name = "MV_2790", value = 4, description = "About 2.79 V: ESP_BROWNOUT_DET_LVL_SEL_4.", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS"] }, { name = "MV_2650", value = 5, description = "About 2.65 V: ESP_BROWNOUT_DET_LVL_SEL_5.", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS"] }, { name = "MV_2510", value = 6, description = "About 2.51 V: ESP_BROWNOUT_DET_LVL_SEL_6.", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS"] }, { name = "MV_2400", value = 7, description = "About 2.4 V: ESP_BROWNOUT_DET_LVL_SEL_7.", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS"] }]
+
+[[registers.fields]]
+name = "IR_FORCE_CODE"
+bits = "6"
+class = "plain"
+description = "The reference has the external code, and not its calibration's."
+
+[[registers]]
+name = "BIAS_REFERENCE_EXTERNAL_CODE"
+offset = 0x6
+width = 8
+
+[[registers.fields]]
+name = "EXT_CODE"
+bits = "7:0"
+class = "plain"
+description = "The external code of the reference. Its reset is 128."
 
 [[registers]]
 name = "XTAL_DUTY_CALIBRATION_PATH_ENABLE"

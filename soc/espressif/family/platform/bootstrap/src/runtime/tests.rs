@@ -530,3 +530,24 @@ fn the_voltage_s_line_names_what_drives_and_what_the_loop_came_to() {
         "OER_BOOT core-voltage=automatic harts=23 lp-system=31 count=148\r\n"
     );
 }
+
+#[test]
+fn the_bias_references_line_says_whose_code_it_is_and_how_many_calibrations() {
+    use oer_soc_espressif_family_boot::bias::BiasTaken;
+    let line = |taken| {
+        let mut text = Vec::new();
+        BiasRecord(taken).write(|bytes| text.extend_from_slice(bytes));
+        std::string::String::from_utf8(text).unwrap()
+    };
+    assert_eq!(
+        line(BiasTaken::Maker { code: 79 }),
+        "OER_BOOT bias-reference=efuse code=79\r\n"
+    );
+    assert_eq!(
+        line(BiasTaken::Own {
+            code: 87,
+            calibrations: 1
+        }),
+        "OER_BOOT bias-reference=own code=87 calibrations=1\r\n"
+    );
+}

@@ -1,0 +1,26 @@
+[package]
+name = "oer-soc-espressif-esp32s31-drivers-bias-reference"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ESP32-S31 bias reference: the chip's own code from its maker, or its calibration made anew where it failed, set by the bootstrap over the analog bus"
+
+[dependencies]
+oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../ip/i2c-ana-mst/block" }
+oer-soc-espressif-esp32s31-ip-lp-ana-block = { path = "../../ip/lp-ana/block" }
+oer-soc-espressif-family-boot = { path = "../../../family/boot" }
+oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
+oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
+oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
+oer-soc-espressif-esp32s31-knowledge = { path = "../../knowledge" }
+
+[dev-dependencies]
+oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
+oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
+oer-portable-time-values = { path = "../../../../../portable/time/values" }
+oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
+
+[lints]
+workspace = true

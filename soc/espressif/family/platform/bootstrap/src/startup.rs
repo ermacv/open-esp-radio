@@ -236,6 +236,17 @@ pub trait BootProfile: Sized {
         harts: u32,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<(), BootFailure>;
+    /// Set the bias reference with the chip's driver over `bus`, lent on: the code that the
+    /// chip's maker measured, which `voltage`'s fuses hold, or a calibration of its own that
+    /// did not fail. Before anything rests on it that a start sets up.
+    ///
+    /// # Errors
+    /// The driver's failure, as the bootstrap reports it.
+    fn bias_reference(
+        voltage: &Self::CoreVoltage,
+        bus: &mut Self::AnalogBusOn<'_>,
+        deadline: &BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<oer_soc_espressif_family_boot::bias::BiasTaken, BootFailure>;
     /// Apply the brownout policy with the chip's brownout driver, its
     /// threshold written over `bus`, lent on.
     ///
@@ -416,6 +427,12 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     crate::slow_clock_measured::<B::Port>(slow_clock_rate);
     crate::stage_word::slow_clock(slow_clock_rate);
     let watchdogs = checked::<B, _>(B::arm_rtc_watchdog(watchdogs, slow_clock_rate));
+    let bias = checked::<B, _>(B::bias_reference(
+        &voltage,
+        &mut B::analog_on(&mut analog),
+        deadline,
+    ));
+    crate::bias_taken::<B::Port>(bias);
     B::brownout(&mut brownout, &mut B::analog_on(&mut analog), deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
     crate::reached::<B::Port>(BootStage::Brownout, Line::Brownout);
