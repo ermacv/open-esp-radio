@@ -18,7 +18,9 @@ use core::task::{Context, Poll};
 
 use oer_soc_espressif_family_interrupt_table::signal::{IrqSignal, SignalExecutor};
 
-use crate::{BUS_RESET, Bus, EndpointRegisters, IN_EMPTY, OUT_RECEIVED, PACKET};
+use oer_portable_values_bounded::Set;
+
+use crate::{Bus, EndpointRegisters, Event, PACKET};
 
 #[cfg(test)]
 mod tests;
@@ -27,9 +29,9 @@ mod tests;
 /// interrupt's signal of executor `E`.
 pub struct Endpoint<E: SignalExecutor, R> {
     registers: R,
-    signal: &'static IrqSignal<E>,
-    /// Facts taken from the signal and not yet used.
-    facts: u32,
+    signal: &'static IrqSignal<E, Event>,
+    /// Events taken from the signal and not yet used.
+    came: Set<Event>,
 }
 
 /// What became of a packet that the host was given.
@@ -43,20 +45,20 @@ enum HandedOver {
 impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
     /// The endpoint over `registers`, which the interrupt that raises
     /// `signal` wakes: it enables the console's interrupts.
-    pub fn new(mut registers: R, signal: &'static IrqSignal<E>) -> Self {
+    pub fn new(mut registers: R, signal: &'static IrqSignal<E, Event>) -> Self {
         registers.enable_events();
         Self {
             registers,
             signal,
-            facts: 0,
+            came: Set::EMPTY,
         }
     }
 
-    /// Moves the facts raised so far into the endpoint.
-    async fn take_facts(&mut self) {
+    /// Moves the events raised so far into the endpoint.
+    async fn take_events(&mut self) {
         poll_fn(|cx| match self.signal.take() {
-            Ok(facts) => {
-                self.facts |= facts;
+            Ok(events) => {
+                self.came = self.came | events;
                 Poll::Ready(())
             }
             Err(_) => elsewhere(cx),
@@ -64,17 +66,17 @@ impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
         .await;
     }
 
-    /// Waits for one of `facts`, then uses up those that came.
-    async fn wait(&mut self, facts: u32) -> u32 {
+    /// Waits for one of `events`, then uses up those that came.
+    async fn wait(&mut self, events: Set<Event>) -> Set<Event> {
         poll_fn(|cx| {
             loop {
-                let came = self.facts & facts;
-                if came != 0 {
-                    self.facts &= !came;
+                let came = self.came.intersection(events);
+                if !came.is_empty() {
+                    self.came = self.came.without(came);
                     return Poll::Ready(came);
                 }
                 match self.signal.poll_take(cx) {
-                    Poll::Ready(Ok(facts)) => self.facts |= facts,
+                    Poll::Ready(Ok(events)) => self.came = self.came | events,
                     Poll::Ready(Err(_)) => return elsewhere(cx),
                     Poll::Pending => return Poll::Pending,
                 }
@@ -87,17 +89,19 @@ impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
     /// one since [`Self::bus_stands`].
     async fn hand_over(&mut self) -> HandedOver {
         // IN-empty is an event: only one after this hand-over completes it.
-        self.take_facts().await;
-        self.facts &= !IN_EMPTY;
+        self.take_events().await;
+        self.came = self.came.without(Event::InEmpty.set());
         self.registers.send();
         loop {
-            let came = self.wait(IN_EMPTY | BUS_RESET).await;
+            let came = self
+                .wait(Event::InEmpty.set() | Event::BusReset.set())
+                .await;
             // Room tells the host read the packet; the event alone may be
             // the one of an earlier packet that came late.
-            if came & IN_EMPTY != 0 && self.registers.has_room() {
+            if came.contains(Event::InEmpty) && self.registers.has_room() {
                 return HandedOver::Read;
             }
-            if came & BUS_RESET != 0 {
+            if came.contains(Event::BusReset) {
                 return HandedOver::Lost;
             }
         }
@@ -107,8 +111,8 @@ impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
     /// here on a reset is an event. Its end is none, so the task asks each round of its
     /// executor; a host holds it for some tens of milliseconds.
     async fn bus_stands(&mut self) {
-        self.take_facts().await;
-        self.facts &= !BUS_RESET;
+        self.take_events().await;
+        self.came = self.came.without(Event::BusReset.set());
         poll_fn(|cx| match self.registers.bus() {
             Bus::InReset => again(cx),
             Bus::Stands => Poll::Ready(()),
@@ -176,7 +180,7 @@ impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
             if length > 0 {
                 return place.get(..length).unwrap_or(&[]);
             }
-            self.wait(OUT_RECEIVED).await;
+            self.wait(Event::OutReceived.set()).await;
         }
     }
 

@@ -383,7 +383,7 @@ macro_rules! impl_executor_constructors {
             type Context = ThreadContext<$number>;
             const SOURCE: SourceNumber =
                 software_interrupt_source::<PortOf<B>>(SoftwareInterrupt::constant::<$number>());
-            fn pend(_: &'static IrqSignal<Self>) {
+            fn pend<M: oer_portable_values_bounded::Member>(_: &'static IrqSignal<Self, M>) {
                 pend::<B>(const { SoftwareInterrupt::constant::<$number>() });
             }
             fn list() -> &'static SignalList<TaskId, Self::Context> {

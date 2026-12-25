@@ -6,7 +6,7 @@ use core::marker::PhantomData;
 
 use oer_soc_espressif_family_interrupt_table::signal::{IrqSignal, SignalExecutor};
 
-use crate::{Events, InterruptRegisters};
+use crate::{Event, InterruptRegisters};
 
 #[cfg(test)]
 mod tests;
@@ -15,7 +15,7 @@ mod tests;
 /// handler runs: the signal of the task's executor `E`, which the handler
 /// raises from the registers `R` its table entry holds.
 pub struct Interrupt<E: SignalExecutor, R> {
-    signal: IrqSignal<E>,
+    signal: IrqSignal<E, Event>,
     registers: PhantomData<fn(&mut R)>,
 }
 
@@ -37,7 +37,7 @@ impl<E: SignalExecutor, R: InterruptRegisters> Interrupt<E, R> {
     }
 
     /// The signal the endpoint waits on.
-    pub fn signal(&'static self) -> &'static IrqSignal<E> {
+    pub fn signal(&'static self) -> &'static IrqSignal<E, Event> {
         &self.signal
     }
 
@@ -46,8 +46,8 @@ impl<E: SignalExecutor, R: InterruptRegisters> Interrupt<E, R> {
     #[inline(always)]
     pub fn service(&'static self, registers: &mut R) {
         let events = registers.take_events();
-        if events != Events::NONE {
-            self.signal.raise(events.facts());
+        if !events.is_empty() {
+            self.signal.raise(events);
         }
     }
 }

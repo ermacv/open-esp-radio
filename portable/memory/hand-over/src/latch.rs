@@ -19,18 +19,19 @@ pub trait LatchSet: Copy {
     fn of_word(word: u32) -> Self;
 }
 
-/// A set of an enum's members is what a latch holds: its word stays
-/// between this crate and `oer-portable-values-bounded`, and a word taken from the
-/// latch keeps only the members' bits.
+/// A set of an enum's members is what a latch holds, and a word taken from it keeps only
+/// the members' bits. Two call these: [`Latch`] and the signal of an interrupt table.
 #[expect(
     clippy::disallowed_methods,
     reason = "the latch is the one home of a set's word outside its crate"
 )]
 impl<M: oer_portable_values_bounded::Member> LatchSet for oer_portable_values_bounded::Set<M> {
+    #[inline(always)]
     fn word(self) -> u32 {
         self.latch_word()
     }
 
+    #[inline(always)]
     fn of_word(word: u32) -> Self {
         Self::of_latch_word(word)
     }
@@ -78,6 +79,7 @@ pub struct LatchTake<S: 'static> {
 impl<S: LatchSet> LatchRaise<S> {
     /// Add `set` to what the latch holds. What the raiser wrote before it is
     /// seen by the reader whose take holds it (`Release`).
+    #[expect(clippy::disallowed_methods, reason = "the latch keeps the set's word")]
     pub fn raise(&self, set: S) {
         // ORDERING: Release: what the raiser wrote before the raise is seen by
         // the reader whose `Acquire` take holds these bits.
@@ -88,6 +90,7 @@ impl<S: LatchSet> LatchRaise<S> {
 impl<S: LatchSet> LatchTake<S> {
     /// Everything raised since the last take, the latch empty again. What a
     /// raiser wrote before its raise is seen after the take (`Acquire`).
+    #[expect(clippy::disallowed_methods, reason = "the latch keeps the set's word")]
     pub fn take(&mut self) -> S {
         // ORDERING: Acquire: pairs with each raise's `Release`, so what a
         // raiser wrote before the bits it raised is seen after the take.

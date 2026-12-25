@@ -199,7 +199,9 @@ mod thread_signals {
     use super::*;
     use crate::context::Running;
     use oer_portable_machine_riscv::clic::HartLevel;
+    use oer_portable_values_bounded::Set;
     use oer_soc_espressif_family_interrupt_table::signal::SignalList;
+    use oer_soc_espressif_family_interrupt_table::signal::host::Fact;
     use oer_soc_espressif_family_interrupt_table::signal::{
         ContextToken, ForeignTask, IrqSignal, SignalExecutor,
     };
@@ -242,7 +244,7 @@ mod thread_signals {
         type Task = TaskId;
         const SOURCE: oer_soc_espressif_family_interrupt_table::SourceNumber =
             oer_soc_espressif_family_interrupt_table::SourceNumber::new(5);
-        fn pend(_: &'static IrqSignal<Self>) {
+        fn pend<M: oer_portable_values_bounded::Member>(_: &'static IrqSignal<Self, M>) {
             pend(EXECUTOR);
         }
         fn list() -> &'static SignalList<TaskId, TestThread> {
@@ -260,9 +262,9 @@ mod thread_signals {
     }
 
     std::thread_local! {
-        pub(super) static SIGNAL: &'static IrqSignal<TestThread> = Box::leak(Box::new(IrqSignal::for_host_test()));
+        pub(super) static SIGNAL: &'static IrqSignal<TestThread, Fact> = Box::leak(Box::new(IrqSignal::for_host_test()));
         /// Preempted's signal: each test owns its thread-local signal.
-        pub(super) static PREEMPTED_SIGNAL: &'static IrqSignal<TestThread> = Box::leak(Box::new(IrqSignal::for_host_test()));
+        pub(super) static PREEMPTED_SIGNAL: &'static IrqSignal<TestThread, Fact> = Box::leak(Box::new(IrqSignal::for_host_test()));
     }
 
     /// One run of the executor's loop: its signals, then a poll round.
@@ -277,7 +279,7 @@ mod thread_signals {
     }
 
     /// A task that takes the signal's facts into `taken`.
-    pub(super) struct Waits<'t>(pub(super) &'t Cell<u32>);
+    pub(super) struct Waits<'t>(pub(super) &'t Cell<Set<Fact>>);
     impl Future for Waits<'_> {
         type Output = ();
         fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
@@ -293,9 +295,9 @@ mod thread_signals {
     /// it.
     #[derive(Default)]
     pub(super) struct Seized {
-        pub(super) own: Option<Poll<Result<u32, ForeignContext>>>,
-        pub(super) take: Option<Result<u32, ForeignContext>>,
-        pub(super) poll_take: Option<Poll<Result<u32, ForeignContext>>>,
+        pub(super) own: Option<Poll<Result<Set<Fact>, ForeignContext>>>,
+        pub(super) take: Option<Result<Set<Fact>, ForeignContext>>,
+        pub(super) poll_take: Option<Poll<Result<Set<Fact>, ForeignContext>>>,
     }
 
     /// A task whose poll a hardware interrupt at `level` preempts, which
@@ -328,22 +330,24 @@ mod thread_signals {
 
 #[test]
 fn a_signal_raised_for_a_thread_executor_task_wakes_it() {
+    use oer_portable_values_bounded::Set;
+    use oer_soc_espressif_family_interrupt_table::signal::host::Fact;
     use thread_signals::{SIGNAL, Waits, run_round};
-    let taken = Cell::new(0);
+    let taken = Cell::new(Set::EMPTY);
     let mut waits = Waits(&taken);
     let mut roots = Root::new(Pin::new(&mut waits));
     marks().mark(TaskIndex::constant::<0>());
     // The first poll registers the task with the signal.
     assert!(!run_round(&mut roots));
-    assert_eq!(taken.get(), 0);
+    assert_eq!(taken.get(), Set::EMPTY);
     // An interrupt raises a fact: the executor is pended, not the task run.
     let before = pends(EXECUTOR);
-    assert!(SIGNAL.with(|signal| signal.raise(0b10)));
+    assert!(SIGNAL.with(|signal| signal.raise(Fact::Two.set())));
     assert_eq!(pends(EXECUTOR), before + 1);
-    assert_eq!(taken.get(), 0);
+    assert_eq!(taken.get(), Set::EMPTY);
     // The executor's next run services the signal, which wakes the task.
     assert!(!run_round(&mut roots));
-    assert_eq!(taken.get(), 0b10);
+    assert_eq!(taken.get(), Fact::Two.set());
     // Without a new fact the task stays asleep.
     assert!(!run_round(&mut roots));
     assert!(!marks().any(Length::constant::<1>()));
@@ -352,6 +356,7 @@ fn a_signal_raised_for_a_thread_executor_task_wakes_it() {
 #[test]
 fn a_hardware_interrupt_that_preempts_a_thread_executor_task_is_refused_its_signals() {
     use oer_soc_espressif_family_interrupt_table::signal::ForeignContext;
+    use oer_soc_espressif_family_interrupt_table::signal::host::Fact;
     use thread_signals::{PREEMPTED_SIGNAL, Preempted, Seized, run_round};
     let seized = core::cell::RefCell::<Seized>::default();
     let mut preempted = Preempted {
@@ -372,10 +377,10 @@ fn a_hardware_interrupt_that_preempts_a_thread_executor_task_is_refused_its_sign
     }
     // A fact raised now reaches the task in its own context, untouched by
     // the interrupt that preempts it again.
-    assert!(PREEMPTED_SIGNAL.with(|signal| signal.raise(0b1)));
+    assert!(PREEMPTED_SIGNAL.with(|signal| signal.raise(Fact::One.set())));
     assert!(!run_round(&mut roots));
     let seized = seized.borrow();
-    assert_eq!(seized.own, Some(Poll::Ready(Ok(0b1))));
+    assert_eq!(seized.own, Some(Poll::Ready(Ok(Fact::One.set()))));
     assert_eq!(seized.take, Some(Err(ForeignContext)));
 }
 

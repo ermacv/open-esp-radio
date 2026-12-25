@@ -1,7 +1,3 @@
-#![expect(
-    clippy::struct_excessive_bools,
-    reason = "the small peripherals as units"
-)]
 #![no_std]
 #![forbid(unsafe_code)]
 #![expect(
@@ -33,6 +29,8 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_portable_values_bounded::Set;
+
 mod endpoint;
 mod interrupt;
 pub mod ownership;
@@ -43,39 +41,18 @@ pub use interrupt::Interrupt;
 /// The bytes of one full-speed bulk packet: the size of the IN FIFO.
 pub const PACKET: usize = 64;
 
-/// The console's interrupt events, as the handler takes them and the
-/// endpoint's signal carries them.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Events {
-    /// The IN FIFO became empty: the host read the last packet.
-    pub in_empty: bool,
-    /// The OUT endpoint received a packet.
-    pub out_received: bool,
-    /// The host reset the bus, as it finds the device anew: a packet that it had not read
-    /// is gone, and no other event tells it.
-    pub bus_reset: bool,
-}
-
-/// The signal's fact of [`Events::in_empty`].
-const IN_EMPTY: u32 = 1 << 0;
-/// The signal's fact of [`Events::out_received`].
-const OUT_RECEIVED: u32 = 1 << 1;
-/// The signal's fact of [`Events::bus_reset`].
-const BUS_RESET: u32 = 1 << 2;
-
-impl Events {
-    /// No event.
-    pub const NONE: Self = Self {
-        in_empty: false,
-        out_received: false,
-        bus_reset: false,
-    };
-
-    /// The events as the facts of the endpoint's signal.
-    const fn facts(self) -> u32 {
-        (if self.in_empty { IN_EMPTY } else { 0 })
-            | (if self.out_received { OUT_RECEIVED } else { 0 })
-            | (if self.bus_reset { BUS_RESET } else { 0 })
+oer_portable_values_bounded::members! {
+    /// The console's interrupt events, as the handler takes them and the
+    /// endpoint's signal carries them.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum Event {
+        /// The IN FIFO became empty: the host read the last packet.
+        InEmpty,
+        /// The OUT endpoint received a packet.
+        OutReceived,
+        /// The host reset the bus, as it finds the device anew: a packet that it had not read
+        /// is gone, and no other event tells it.
+        BusReset,
     }
 }
 
@@ -113,7 +90,7 @@ pub trait EndpointRegisters {
 /// The interrupt handler's registers of the block.
 pub trait InterruptRegisters {
     /// Reads the pending console events and acknowledges exactly those.
-    fn take_events(&mut self) -> Events;
+    fn take_events(&mut self) -> Set<Event>;
 }
 
 #[cfg(test)]

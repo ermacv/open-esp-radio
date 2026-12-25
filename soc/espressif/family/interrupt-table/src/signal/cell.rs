@@ -254,6 +254,7 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> SignalCore<T, X> {
         self.service_next(token, &mut wake);
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     /// Only the atomic half may cross a local owner's thread boundary.
     pub const fn raiser(&self) -> Raiser<'_> {
         Raiser {
@@ -331,11 +332,13 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> Default for SignalList<
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 /// Transferable atomic publication, without a signal, list, task or proof.
 #[derive(Clone, Copy)]
 pub struct Raiser<'a> {
     pending: &'a AtomicU32,
 }
+#[cfg(any(test, feature = "test-support"))]
 impl Raiser<'_> {
     /// Publish facts for owner service, returning whether any fact is new.
     #[inline(always)]

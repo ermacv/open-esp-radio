@@ -9604,12 +9604,6 @@ const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
     ("soc/espressif/esp32s31/hal", 14, 6, BY_MAC_UNIT),
     ("soc/espressif/family/boot", 0, 12, BY_BLOCKS),
     ("soc/espressif/family/drivers/pmu", 1, 1, BY_BLOCKS),
-    (
-        "soc/espressif/family/drivers/usb-serial-jtag",
-        1,
-        0,
-        BY_SMALL_BLOCKS,
-    ),
     ("soc/espressif/family/radio/phy", 0, 7, BY_PHY_BLOCKS),
 ];
 
@@ -11043,12 +11037,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_SMALL_BLOCKS,
     ),
     (
-        "soc/espressif/family/drivers/usb-serial-jtag/src/lib.rs",
-        "clippy::struct_excessive_bools",
-        1,
-        BY_SMALL_BLOCKS,
-    ),
-    (
         "soc/espressif/family/platform/bootstrap/src/app_descriptor.rs",
         "unsafe_code",
         1,
@@ -11447,8 +11435,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/memory/hand-over/src/latch.rs",
         "clippy::disallowed_methods",
-        1,
-        "the latch is the one home of a set's word outside its crate",
+        3,
+        "the latch keeps a set's word: `LatchSet` for a set, and its two callers here",
     ),
     (
         "portable/memory/hand-over/src/queue.rs",
@@ -11515,6 +11503,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "slot owners attest symbol names, kinds and exact ABI types",
+    ),
+    (
+        "soc/espressif/family/interrupt-table/src/signal.rs",
+        "clippy::disallowed_methods",
+        2,
+        "a signal keeps its facts' word, as the latch does: the way there and the way back",
     ),
     (
         "soc/espressif/family/interrupt-table/src/task.rs",

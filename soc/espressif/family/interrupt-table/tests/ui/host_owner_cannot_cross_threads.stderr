@@ -7,23 +7,23 @@ error[E0277]: `*mut ()` cannot be shared between threads safely
    | |                   required by a bound introduced by this call
  7 | |         let _ = signal.take();
  8 | |         signal.service();
- 9 | |         signal.raise(1);
+ 9 | |         signal.raise(host::Fact::One.set());
 10 | |     });
    | |_____^ `*mut ()` cannot be shared between threads safely
    |
    = help: the trait `Sync` is not implemented for `*mut ()`
    = note: required for `ContextCell<signal::cell::Owned<HostTask, HostContext>, Entered<HostContext>>` to implement `Sync`
-note: required because it appears within the type `SignalCore<HostTask, HostContext>`
+note: required because it appears within the type `signal::cell::SignalCore<HostTask, HostContext>`
   --> src/signal/cell.rs
    |
    | pub struct SignalCore<T: 'static, X: ExecutionContext> {
    |            ^^^^^^^^^^
-note: required because it appears within the type `IrqSignal<Host>`
+note: required because it appears within the type `IrqSignal<Host, Fact>`
   --> src/signal.rs
    |
-   | pub struct IrqSignal<E: SignalExecutor> {
+   | pub struct IrqSignal<E: SignalExecutor, M: Member> {
    |            ^^^^^^^^^
-   = note: required for `&IrqSignal<Host>` to implement `Send`
+   = note: required for `&IrqSignal<Host, Fact>` to implement `Send`
 note: required because it's used within this closure
   --> tests/ui/host_owner_cannot_cross_threads.rs:6:38
    |

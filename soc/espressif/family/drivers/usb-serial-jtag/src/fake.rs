@@ -7,7 +7,8 @@ use std::{
     vec::Vec,
 };
 
-use crate::{Bus, EndpointRegisters, Events, InterruptRegisters, PACKET};
+use crate::{Bus, EndpointRegisters, Event, InterruptRegisters, PACKET};
+use oer_portable_values_bounded::Set;
 
 /// The block's state, shared by the task's and the handler's registers.
 #[derive(Default)]
@@ -25,11 +26,11 @@ pub(crate) struct Block {
     /// Bytes waiting in the OUT FIFO.
     pub(crate) out: VecDeque<u8>,
     /// Pending events.
-    pub(crate) events: Events,
+    pub(crate) events: Set<Event>,
     /// Whether the task enabled the interrupts.
     pub(crate) enabled: bool,
     /// Every acknowledgement the handler wrote.
-    pub(crate) acknowledged: Vec<Events>,
+    pub(crate) acknowledged: Vec<Set<Event>>,
 }
 
 /// The block as both sides of the fake see it.
@@ -51,7 +52,7 @@ impl Block {
             self.packets.push(packet);
             self.in_flight = false;
             self.full = false;
-            self.events.in_empty = true;
+            self.events = self.events | Event::InEmpty.set();
         }
     }
 
@@ -65,13 +66,13 @@ impl Block {
         self.in_flight = false;
         self.fifo.clear();
         self.out.clear();
-        self.events.bus_reset = true;
+        self.events = self.events | Event::BusReset.set();
     }
 
     /// The host sends `bytes` as one packet.
     pub(crate) fn host_sends(&mut self, bytes: &[u8]) {
         self.out.extend(bytes);
-        self.events.out_received = true;
+        self.events = self.events | Event::OutReceived.set();
     }
 }
 
@@ -135,7 +136,7 @@ impl oer_soc_espressif_family_interrupt_table::InterruptSource for Irq {
 }
 
 impl InterruptRegisters for Irq {
-    fn take_events(&mut self) -> Events {
+    fn take_events(&mut self) -> Set<Event> {
         let mut block = self.0.lock();
         let events = core::mem::take(&mut block.events);
         block.acknowledged.push(events);
