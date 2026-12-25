@@ -906,23 +906,24 @@ fn agreement(
     sender: [u8; 6],
     request: service::Agreement,
 ) -> service::Agreed {
-    use oer_soc_espressif_esp32s31_hal::types::{
-        MacInterface, MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence, MacRxBlockAckTid,
-        MacRxBlockAckWindow,
-    };
+    use oer_ip_espressif_wifi_mac_block::{MacRxAgreementIndex, MacRxAgreementWindow};
+    use oer_portable_values_bounded::bits::U32;
+    use oer_soc_espressif_esp32s31_hal::types::MacInterface;
     let mut hal = access.wifi_mac_hal();
     let (service::Agreement::Open { entry, .. } | service::Agreement::Close { entry }) = request;
-    let Some(entry) = MacRxBlockAckEntryIndex::new(entry.into()) else {
+    let Some(entry) = MacRxAgreementIndex::try_from_byte(entry) else {
         return service::Agreed::Refused(Refusal::NoSuchWindow);
     };
     if let service::Agreement::Open {
         tid, start, window, ..
     } = request
     {
-        let (Some(tid), Some(start), Some(window)) = (
-            MacRxBlockAckTid::new(tid.into()),
-            MacRxBlockAckStartingSequence::new(start.into()),
-            MacRxBlockAckWindow::new(window.into()),
+        let (Ok(tid), Ok(start), Some(window)) = (
+            U32::new(tid.into()),
+            U32::new(start.into()),
+            U32::new(window.into())
+                .ok()
+                .and_then(MacRxAgreementWindow::new),
         ) else {
             return service::Agreed::Refused(Refusal::NoSuchWindow);
         };
@@ -938,10 +939,10 @@ fn agreement(
         } else {
             service::EntryIs::Empty
         },
-        tid: held.tid,
-        window: held.window,
-        current: held.current_sequence,
-        loaded: held.loaded_start_sequence,
+        tid: held.tid.to_u8(),
+        window: held.window.to_u8(),
+        current: held.current_sequence.to_u16(),
+        loaded: held.loaded_start_sequence.to_u16(),
         bitmap: held.bitmap_status,
     })
 }

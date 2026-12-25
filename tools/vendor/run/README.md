@@ -253,15 +253,16 @@ where a pair is refused or the tool could not run.
 | `mac-tx-program` | libpp's `hal_mac_tx_set_ppdu`, a frame's structures given: a non-HT PPDU answered by an ACK, by a BlockAck and by nothing; an HT and an HE A-MPDU, HE's with the stack's unwritten octets zeros and ones; an HT MPDU alone, with an RTS asked for and without; an HE one alone under software's HE Control, and without it for a traffic identifier that the vendor arms for a Trigger and for one that it does not | the unit's `Mac::program_ppdu` | the BSS color is the program's, not read back; nothing is armed for a Trigger; an RTS is asked for after the contention's words |
 | `rx-agreement-added` | libpp's `hal_agreement_add_rx_ba`, a station's agreement in each of the eight entries | `writes::add_agreement` | every store follows a read of its word; nothing is read back for a log |
 | `rx-agreement-moved` | libpp's `hal_agreement_clr_rx_ba`, a running agreement moved to another window | `writes::end_agreement`, then `writes::add_agreement` | the agreement is ended and added again, each word of its entry left as the vendor leaves it; every store follows a read of its word |
+| `key-installed` | libpp's `wDev_Insert_KeyEntry`, a CCMP key of each kind in the entries that the port gives it | `LinkWrites::install_pairwise`, `LinkWrites::install_group` | the entry's ten words are zeroed first; the entry is valid once its key is whole |
 | `key-end` | libpp's `hal_crypto_clr_key_entry` | `LinkWrites::remove_key` of an interface's last key, its reception off | the interface's cipher word is the cold start's again |
 | `systimer-target` | the ROM's `systimer_hal_set_alarm_target`, its conversion of a time given as the identity | `SystimerTarget0`'s `AlarmTarget::load` | the comparator is not switched off around its load; the target's words are read, and their bits without a field kept |
 
-The MAC's seven run in an image of their own: the pinned `libpp.a` linked over
+The MAC's eight run in an image of their own: the pinned `libpp.a` linked over
 the ROM, the names only other libraries define at address zero, which no
 segment holds, so that a run that reached one would stop there. `systimer-target`, a function
 of the ROM alone, runs in that image too. `mac-start` runs
 the library's `wdev_funcs_init` first, which fills the ROM's table of the MAC's
-functions, and so does `mac-tx-program`; nothing runs before the other five.
+functions, and so does `mac-tx-program`; nothing runs before the others.
 
 **In a whole run** the vendor's run marks each call of a pair's function
 (`Mark::PairedBegan`, `Mark::PairedEnded`), and the pair's expectation stands

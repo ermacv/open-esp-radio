@@ -1,6 +1,6 @@
 //! What the shared values admit, and a queue's place in the arrays.
 
-use super::{MacKeyEntryIndex, MacTxQueueIndex};
+use super::MacTxQueueIndex;
 
 #[test]
 fn a_queue_s_number_is_below_four_and_its_banks_lie_in_reverse() {
@@ -13,13 +13,4 @@ fn a_queue_s_number_is_below_four_and_its_banks_lie_in_reverse() {
         }
     }
     assert!(MacTxQueueIndex::new(u32::MAX).is_none());
-}
-
-/// The table has twenty-five entries.
-#[test]
-fn a_key_entry_s_number_is_below_twenty_five() {
-    assert_eq!(MacKeyEntryIndex::MAX, 24);
-    for number in 0..64 {
-        assert_eq!(MacKeyEntryIndex::new(number).is_some(), number < 25);
-    }
 }

@@ -40,6 +40,8 @@ file each under `src/mac/`:
 | `coex_init.rs` | the cold priorities, and the three that a reader asks for |
 | `interface_address.rs` | an interface's receive address |
 | `receive_policy.rs` | what each interface receives: the cold policies, a BSSID, a station's policy, its scan's, an access point's, both at once, and their ends |
+| `keys.rs` | a CCMP key written into an entry of the key table and taken out of it, the whole table erased, an interface's cipher and its end |
+| `receive_agreements.rs` | a receive Block Ack agreement added and ended in each of the two banks, moved in the second, an entry read back; the last Block Ack the MAC sent by itself |
 | `promiscuous.rs` | promiscuous reception and its end |
 | `receive_statistics.rs` | the receive and hang counters, and their differences |
 

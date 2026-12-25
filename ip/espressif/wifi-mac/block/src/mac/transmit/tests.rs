@@ -36,7 +36,7 @@ fn queue_settings() -> MacTxQueueSettings {
         aifsn: MacAifsn::slots(U8::<4>::constant::<0x2>()),
         backoff: MacBackoff::slots(U16::<10>::constant::<0x0f>()),
         interface: Interface::Station,
-        key: MacTxKey::entry(MacKeyEntryIndex::new(0x11).expect("an entry of the table")),
+        key: MacTxKey::entry(MacKeyEntryIndex::constant::<0x11>()),
     }
 }
 

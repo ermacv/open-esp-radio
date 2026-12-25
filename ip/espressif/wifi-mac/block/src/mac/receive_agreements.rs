@@ -1,59 +1,65 @@
-//! The finite MAC BlockAck register leaves.
+//! The receive Block Ack agreements: the ordinary bank's entries and those of the access point's
+//! second bank, which one window of words stages; and what the MAC says of an entry and of its
+//! own Block Ack.
 
-use oer_ip_espressif_wifi_mac_block::registers::BlockAck;
 use oer_portable_machine_mmio::Placement;
-use oer_portable_values_bounded::Index;
-use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_bounded::{Index, bits::U32};
 
-use super::{
-    MacExtraSoftApRxBlockAckEntryIndex, MacInterface, MacPlacement, MacRxBlockAckEntryIndex,
-    MacRxBlockAckStartingSequence, MacRxBlockAckTid, MacRxBlockAckWindow, WifiRadioRegisters,
+use super::Mac;
+use crate::registers::{
+    BlockAck, control_sequence, dictionaries::Interface, extra_softap_rx_block_ack_control,
+    rx_block_ack_agreement_update::ExtraSoftapReadbackLatch, rx_block_ack_entry_control,
+    rx_block_ack_entry_current_sequence, rx_block_ack_entry_peer_tail_and_policy,
 };
 
+/// The entries of one bank.
+const ENTRIES: usize = rx_block_ack_entry_control::COUNT;
+
+/// An entry of either receive agreements' bank, in the vendor's order.
+pub type MacRxAgreementIndex = Index<ENTRIES>;
+
+/// The window that an agreement is given: never zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct InternalTxBlockAckSnapshot {
-    bitmap: u64,
-    fragment_number: u8,
-    starting_sequence: u16,
-    tid: u8,
-}
+pub struct MacRxAgreementWindow(U32<{ rx_block_ack_entry_peer_tail_and_policy::WINDOW_WIDTH }>);
 
-impl InternalTxBlockAckSnapshot {
-    pub const fn bitmap(self) -> u64 {
-        self.bitmap
-    }
-
-    pub const fn fragment_number(self) -> u8 {
-        self.fragment_number
-    }
-
-    pub const fn starting_sequence(self) -> u16 {
-        self.starting_sequence
-    }
-
-    pub const fn tid(self) -> u8 {
-        self.tid
+impl MacRxAgreementWindow {
+    /// The window `window`, of one and more.
+    pub const fn new(
+        window: U32<{ rx_block_ack_entry_peer_tail_and_policy::WINDOW_WIDTH }>,
+    ) -> Option<Self> {
+        if window.get() == 0 {
+            None
+        } else {
+            Some(Self(window))
+        }
     }
 }
 
-/// Live image of one ordinary receive BlockAck hardware bank.
+/// The last Block Ack that the MAC sent by itself.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacInternalTxBlockAck {
+    pub bitmap: u64,
+    pub fragment_number: U32<{ control_sequence::FRAGMENT_NUMBER_WIDTH }>,
+    pub starting_sequence: U32<{ control_sequence::STARTING_SEQUENCE_WIDTH }>,
+    pub tid: U32<{ control_sequence::TID_WIDTH }>,
+}
+
+/// An entry of the ordinary bank as its words say it. What the MAC keeps up and what software
+/// loads stand apart, as the MAC has them.
 ///
-/// SOURCE: complete `libpp[hal_ampdu.o]::hal_ba_session_store`.
-/// The status and load words are deliberately exposed separately: the blob
-/// snapshots the hardware-maintained words and restores them through their
-/// adjacent software-load words.
+/// SOURCE(esp32s31): complete `libpp[hal_ampdu.o]::hal_ba_session_store` takes the words that the
+/// MAC keeps up, and `hal_ba_session_restore` gives them back through the words of the load beside
+/// them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RxBlockAckEntrySnapshot {
+pub struct MacRxAgreement {
     pub enabled: bool,
-    pub tid: u8,
-    pub write_enabled: bool,
-    pub valid: bool,
-    pub control_unknown_clear: bool,
+    pub tid: U32<{ rx_block_ack_entry_control::TID_WIDTH }>,
     pub peer: [u8; 6],
-    pub interface: MacInterface,
-    pub window: u8,
-    pub current_sequence: u16,
-    pub loaded_start_sequence: u16,
+    pub interface: Interface,
+    /// Zero in an entry that nobody wrote.
+    pub window: U32<{ rx_block_ack_entry_peer_tail_and_policy::WINDOW_WIDTH }>,
+    pub current_sequence: U32<{ rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH }>,
+    pub loaded_start_sequence: U32<{ rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH }>,
     pub bitmap_status: u64,
     pub bitmap_load: u64,
 }
@@ -70,25 +76,32 @@ const fn block_ack_bitmap(bitmap_low: u32, bitmap_high: u32) -> u64 {
 /// vendor's entry `hardware_index`: the banks are reverse-addressed, so
 /// element `i` is the vendor's entry `7 − i`. This is the one place the
 /// index is translated.
-fn rx_block_ack_element(hardware_index: MacRxBlockAckEntryIndex) -> Index<8> {
-    const {
-        if MacRxBlockAckEntryIndex::MAX != 7 {
-            panic!("the bank's last entry is its last element");
-        }
-    }
-    // Below the count as it is: the entry is at most seven.
-    Index::residue(7 - hardware_index.get() as usize)
+fn rx_block_ack_element(entry: MacRxAgreementIndex) -> Index<ENTRIES> {
+    // Below the count as it is: the entry is at most the last.
+    Index::residue(const { ENTRIES - 1 }.saturating_sub(entry.get()))
 }
 
 /// The bit of `ORDINARY_ENTRY_UPDATE` that publishes the vendor's entry
 /// `hardware_index`: the update field counts entries in vendor order.
-const fn rx_block_ack_update_bit(hardware_index: MacRxBlockAckEntryIndex) -> u8 {
-    1 << hardware_index.get()
+const fn rx_block_ack_update_bit(hardware_index: MacRxAgreementIndex) -> u8 {
+    const {
+        if ENTRIES > 8 {
+            panic!("an entry's bit lies in the field");
+        }
+    }
+    1_u8.wrapping_shl(hardware_index.to_u32())
 }
 
 /// The extra-SoftAP staging index field of a bounded entry index.
-const fn extra_softap_index(hardware_index: MacExtraSoftApRxBlockAckEntryIndex) -> U32<5> {
-    hardware_index.field()
+const fn extra_softap_index(
+    hardware_index: MacRxAgreementIndex,
+) -> U32<{ extra_softap_rx_block_ack_control::INDEX_WIDTH }> {
+    const {
+        if ENTRIES > 1 << extra_softap_rx_block_ack_control::INDEX_WIDTH {
+            panic!("the field names every entry");
+        }
+    }
+    U32::field::<0>(hardware_index.to_u32())
 }
 
 /// The one-way peer split of a 48-bit address: four head bytes, two tail.
@@ -102,10 +115,10 @@ const fn peer_words(peer: [u8; 6]) -> (u32, u16) {
 /// and window, bits 31:25 zero.
 fn store_rx_block_ack_peer<P: Placement>(
     block: &mut BlockAck<P>,
-    entry: Index<8>,
-    interface: MacInterface,
+    entry: Index<ENTRIES>,
+    interface: Interface,
     peer: [u8; 6],
-    window: MacRxBlockAckWindow,
+    window: MacRxAgreementWindow,
 ) {
     let (head, tail) = peer_words(peer);
     block.modify_rx_block_ack_entry_peer_head(entry, |w| {
@@ -114,14 +127,14 @@ fn store_rx_block_ack_peer<P: Placement>(
     block.modify_rx_block_ack_entry_peer_tail_and_policy(entry, |w| {
         w.set_peer_address_tail(tail)
             .set_interface(interface)
-            .set_window(window.field())
+            .set_window(window.0)
             .set_bits_25_31_opaque(U32::constant::<0>());
     });
 }
 
 /// Zero both bitmap load words of one ordinary entry: the
 /// `clear_rx_block_ack_bitmap_low_load` and `..._high_load` zero writes.
-fn clear_rx_block_ack_bitmap_load<P: Placement>(block: &mut BlockAck<P>, entry: Index<8>) {
+fn clear_rx_block_ack_bitmap_load<P: Placement>(block: &mut BlockAck<P>, entry: Index<ENTRIES>) {
     block.modify_rx_block_ack_entry_bitmap_low_load(entry, |w| {
         w.set_bitmap(0);
     });
@@ -131,7 +144,7 @@ fn clear_rx_block_ack_bitmap_load<P: Placement>(block: &mut BlockAck<P>, entry: 
 }
 
 /// The `clear_rx_block_ack_entry_control` zero write of one ordinary entry.
-fn clear_rx_block_ack_entry_control<P: Placement>(block: &mut BlockAck<P>, entry: Index<8>) {
+fn clear_rx_block_ack_entry_control<P: Placement>(block: &mut BlockAck<P>, entry: Index<ENTRIES>) {
     block.modify_rx_block_ack_entry_control(entry, |w| {
         w.clear_enable()
             .set_bits_1_11_opaque(U32::constant::<0>())
@@ -145,7 +158,7 @@ fn clear_rx_block_ack_entry_control<P: Placement>(block: &mut BlockAck<P>, entry
 /// The `request_rx_block_ack_entry_update` indexed bit set.
 fn request_rx_block_ack_entry_update<P: Placement>(
     block: &mut BlockAck<P>,
-    hardware_index: MacRxBlockAckEntryIndex,
+    hardware_index: MacRxAgreementIndex,
 ) {
     let bit = rx_block_ack_update_bit(hardware_index);
     block.modify_rx_block_ack_agreement_update(|w| {
@@ -158,13 +171,13 @@ fn request_rx_block_ack_entry_update<P: Placement>(
 /// and valid set, every opaque field zero.
 fn publish_rx_block_ack_active_control<P: Placement>(
     block: &mut BlockAck<P>,
-    entry: Index<8>,
-    tid: MacRxBlockAckTid,
+    entry: Index<ENTRIES>,
+    tid: U32<{ rx_block_ack_entry_control::TID_WIDTH }>,
 ) {
     block.modify_rx_block_ack_entry_control(entry, |w| {
         w.set_enable()
             .set_bits_1_11_opaque(U32::constant::<0>())
-            .set_tid(tid.field())
+            .set_tid(tid)
             .set_bits_16_29_opaque(U32::constant::<0>())
             .set_write()
             .set_valid();
@@ -183,17 +196,17 @@ fn clear_extra_softap_bitmap<P: Placement>(block: &mut BlockAck<P>) {
 }
 
 /// Select one extra-SoftAP entry in the staging window.
-fn select_extra_softap_entry<P: Placement>(block: &mut BlockAck<P>, index: U32<5>) {
+fn select_extra_softap_entry<P: Placement>(
+    block: &mut BlockAck<P>,
+    index: U32<{ extra_softap_rx_block_ack_control::INDEX_WIDTH }>,
+) {
     block.modify_extra_softap_rx_block_ack_control(|w| {
         w.set_index(index);
     });
 }
 
 /// Set or release the extra-SoftAP readback latch.
-fn set_extra_softap_latch<P: Placement>(
-    block: &mut BlockAck<P>,
-    latch: oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch,
-) {
+fn set_extra_softap_latch<P: Placement>(block: &mut BlockAck<P>, latch: ExtraSoftapReadbackLatch) {
     block.modify_rx_block_ack_agreement_update(|w| {
         w.set_extra_softap_readback_latch(latch);
     });
@@ -209,28 +222,28 @@ fn commit_extra_softap_entry<P: Placement>(block: &mut BlockAck<P>) {
     });
 }
 
-impl<M: MacPlacement> WifiRadioRegisters<M> {
+impl<P: Placement> Mac<P> {
     /// Program one ordinary receive BlockAck entry.
     ///
-    /// SOURCE: complete `libpp[hal_ampdu.o]::hal_agreement_add_rx_ba`, size `0x12e`.
+    /// SOURCE(esp32s31): complete `libpp[hal_ampdu.o]::hal_agreement_add_rx_ba`, size `0x12e`.
     ///
     /// The eight entries are direct reverse-addressed banks, not the shared
     /// extra-SoftAP staging window at `0x2010_4ea4`. Logical index zero lives
     /// at `0x2010_4274`; each successive index subtracts `0x24`.
     pub fn program_rx_block_ack_entry(
         &mut self,
-        hardware_index: MacRxBlockAckEntryIndex,
-        interface: MacInterface,
+        hardware_index: MacRxAgreementIndex,
+        interface: Interface,
         peer: [u8; 6],
-        tid: MacRxBlockAckTid,
-        starting_sequence: MacRxBlockAckStartingSequence,
-        window: MacRxBlockAckWindow,
+        tid: U32<{ rx_block_ack_entry_control::TID_WIDTH }>,
+        starting_sequence: U32<{ rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH }>,
+        window: MacRxAgreementWindow,
     ) {
-        let block = &mut self.mac.block_ack;
+        let block = &mut self.block_ack;
         let entry = rx_block_ack_element(hardware_index);
         store_rx_block_ack_peer(block, entry, interface, peer, window);
         block.modify_rx_block_ack_entry_start_sequence_load(entry, |w| {
-            w.set_sequence(starting_sequence.field());
+            w.set_sequence(starting_sequence);
         });
         block.modify_rx_block_ack_entry_control(entry, |w| {
             w.clear_valid();
@@ -242,9 +255,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
     /// Delete one ordinary receive BlockAck entry.
     ///
-    /// SOURCE: complete `libpp[hal_ampdu.o]::hal_agreement_del_rx_ba`, size `0x72`.
-    pub fn delete_rx_block_ack_entry(&mut self, hardware_index: MacRxBlockAckEntryIndex) {
-        let block = &mut self.mac.block_ack;
+    /// SOURCE(esp32s31): complete `libpp[hal_ampdu.o]::hal_agreement_del_rx_ba`, size `0x72`.
+    pub fn delete_rx_block_ack_entry(&mut self, hardware_index: MacRxAgreementIndex) {
+        let block = &mut self.block_ack;
         let entry = rx_block_ack_element(hardware_index);
         block.modify_rx_block_ack_entry_control(entry, |w| {
             w.clear_valid();
@@ -260,7 +273,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Program one extra-SoftAP receive BlockAck entry through the shared
     /// staging window.
     ///
-    /// SOURCE: complete `libpp[hal_ampdu.o]::hal_agreement_add_extra_softap_rx_ba`, size `0x130`.
+    /// SOURCE(esp32s31): complete `libpp[hal_ampdu.o]::hal_agreement_add_extra_softap_rx_ba`, size `0x130`.
     ///
     /// This transaction is distinct from the eight direct ordinary banks.
     /// The selected entry is staged, committed through update bit eight,
@@ -269,14 +282,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// its ordered volatile readback is retained here.
     pub fn program_extra_softap_rx_block_ack_entry(
         &mut self,
-        hardware_index: MacExtraSoftApRxBlockAckEntryIndex,
-        interface: MacInterface,
+        hardware_index: MacRxAgreementIndex,
+        interface: Interface,
         peer: [u8; 6],
-        tid: MacRxBlockAckTid,
-        starting_sequence: MacRxBlockAckStartingSequence,
-        window: MacRxBlockAckWindow,
+        tid: U32<{ rx_block_ack_entry_control::TID_WIDTH }>,
+        starting_sequence: U32<{ rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH }>,
+        window: MacRxAgreementWindow,
     ) {
-        let block = &mut self.mac.block_ack;
+        let block = &mut self.block_ack;
         let index = extra_softap_index(hardware_index);
         let (peer_head, peer_tail) = peer_words(peer);
 
@@ -287,11 +300,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         block.modify_extra_softap_rx_block_ack_peer_tail_and_policy(|w| {
             w.set_peer_address_tail(peer_tail)
                 .set_interface(interface)
-                .set_window(window.field())
+                .set_window(window.0)
                 .set_bits_25_31_opaque(U32::constant::<0>());
         });
         block.modify_extra_softap_rx_block_ack_start_sequence(|w| {
-            w.set_sequence(starting_sequence.field());
+            w.set_sequence(starting_sequence);
         });
         clear_extra_softap_bitmap(block);
         // The zero-based `extra_softap_rx_block_ack_active_control` store.
@@ -300,14 +313,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 .set_bits_1_4_opaque(U32::constant::<0>())
                 .set_index(index)
                 .set_bits_10_11_opaque(U32::constant::<0>())
-                .set_tid(tid.field())
+                .set_tid(tid)
                 .set_bits_16_29_opaque(U32::constant::<0>())
                 .set_write()
                 .set_valid();
         });
 
         commit_extra_softap_entry(block);
-        set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Latched);
+        set_extra_softap_latch(block, ExtraSoftapReadbackLatch::Latched);
 
         // REDUNDANT: five reads of the entry just committed, in the vendor's order. Their values
         // feed his wifi_log alone (complete `hal_agreement_add_extra_softap_rx_ba`, the source
@@ -319,12 +332,12 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let _ = block.read_extra_softap_rx_block_ack_peer_tail_and_policy();
         let _ = block.read_extra_softap_rx_block_ack_control();
 
-        set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Released);
+        set_extra_softap_latch(block, ExtraSoftapReadbackLatch::Released);
     }
 
     /// Move one live extra-SoftAP receive BlockAck entry to a new window.
     ///
-    /// SOURCE: complete `libpp[hal_ampdu.o]::hal_agreement_clr_extra_softap_rx_ba`, size `0xc6`.
+    /// SOURCE(esp32s31): complete `libpp[hal_ampdu.o]::hal_agreement_clr_extra_softap_rx_ba`, size `0xc6`.
     ///
     /// Despite the vendor leaf's `clr` name, this does not delete the entry.
     /// It preserves peer, interface, TID and validity, replaces the starting
@@ -333,20 +346,20 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// call and therefore does not cross this register-only boundary.
     pub fn reset_extra_softap_rx_block_ack_window(
         &mut self,
-        hardware_index: MacExtraSoftApRxBlockAckEntryIndex,
-        starting_sequence: MacRxBlockAckStartingSequence,
-        window: MacRxBlockAckWindow,
+        hardware_index: MacRxAgreementIndex,
+        starting_sequence: U32<{ rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH }>,
+        window: MacRxAgreementWindow,
     ) {
-        let block = &mut self.mac.block_ack;
+        let block = &mut self.block_ack;
         select_extra_softap_entry(block, extra_softap_index(hardware_index));
-        set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Latched);
+        set_extra_softap_latch(block, ExtraSoftapReadbackLatch::Latched);
         let _ = block.read_extra_softap_rx_block_ack_control();
-        set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Released);
+        set_extra_softap_latch(block, ExtraSoftapReadbackLatch::Released);
         block.modify_extra_softap_rx_block_ack_start_sequence(|w| {
-            w.set_sequence(starting_sequence.field());
+            w.set_sequence(starting_sequence);
         });
         block.modify_extra_softap_rx_block_ack_peer_tail_and_policy(|w| {
-            w.set_window(window.field());
+            w.set_window(window.0);
         });
         clear_extra_softap_bitmap(block);
         commit_extra_softap_entry(block);
@@ -354,16 +367,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
     /// Delete one extra-SoftAP receive BlockAck entry.
     ///
-    /// SOURCE: complete `libpp[hal_ampdu.o]::hal_agreement_del_extra_softap_rx_ba`, size `0x94`.
-    pub fn delete_extra_softap_rx_block_ack_entry(
-        &mut self,
-        hardware_index: MacExtraSoftApRxBlockAckEntryIndex,
-    ) {
-        let block = &mut self.mac.block_ack;
+    /// SOURCE(esp32s31): complete `libpp[hal_ampdu.o]::hal_agreement_del_extra_softap_rx_ba`, size `0x94`.
+    pub fn delete_extra_softap_rx_block_ack_entry(&mut self, hardware_index: MacRxAgreementIndex) {
+        let block = &mut self.block_ack;
         select_extra_softap_entry(block, extra_softap_index(hardware_index));
-        set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Latched);
+        set_extra_softap_latch(block, ExtraSoftapReadbackLatch::Latched);
         let _ = block.read_extra_softap_rx_block_ack_control();
-        set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Released);
+        set_extra_softap_latch(block, ExtraSoftapReadbackLatch::Released);
         block.modify_extra_softap_rx_block_ack_control(|w| {
             w.clear_valid();
         });
@@ -374,9 +384,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Sample both hardware-maintained and software-load words of one entry.
     pub fn rx_block_ack_entry_snapshot(
         &self,
-        hardware_index: MacRxBlockAckEntryIndex,
-    ) -> RxBlockAckEntrySnapshot {
-        let block = &self.mac.block_ack;
+        hardware_index: MacRxAgreementIndex,
+    ) -> MacRxAgreement {
+        let block = &self.block_ack;
         let entry = rx_block_ack_element(hardware_index);
         let control = block.read_rx_block_ack_entry_control(entry);
         let [h0, h1, h2, h3] = block
@@ -401,24 +411,18 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 .read_rx_block_ack_entry_bitmap_high_load(entry)
                 .bitmap(),
         );
-        RxBlockAckEntrySnapshot {
+        MacRxAgreement {
             enabled: control.enable(),
-            tid: control.tid().to_u8(),
-            write_enabled: control.write(),
-            valid: control.valid(),
-            control_unknown_clear: control.bits_1_11_opaque().get() == 0
-                && control.bits_16_29_opaque().get() == 0,
+            tid: control.tid(),
             peer: [h0, h1, h2, h3, t0, t1],
             interface: peer_tail_and_policy.interface(),
-            window: peer_tail_and_policy.window().to_u8(),
-            current_sequence: (block
+            window: peer_tail_and_policy.window(),
+            current_sequence: block
                 .read_rx_block_ack_entry_current_sequence(entry)
-                .sequence())
-            .to_u16(),
-            loaded_start_sequence: (block
+                .sequence(),
+            loaded_start_sequence: block
                 .read_rx_block_ack_entry_start_sequence_load(entry)
-                .sequence())
-            .to_u16(),
+                .sequence(),
             bitmap_status,
             bitmap_load,
         }
@@ -426,20 +430,20 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
     /// Sample the standalone internal WDEVTXBA result.
     ///
-    /// SOURCE: complete `libpp[hal_debug.o]::dbg_read_internal_txba`; the bitmap and control fields are exact. The
+    /// SOURCE(esp32s31): complete `libpp[hal_debug.o]::dbg_read_internal_txba`; the bitmap and control fields are exact. The
     /// two unqualified transmitter-address words remain evidence-only until
     /// their byte ordering is established and are not exposed by production.
-    pub fn internal_tx_block_ack_snapshot(&self) -> InternalTxBlockAckSnapshot {
-        let block = &self.mac.internal_tx_block_ack;
+    pub fn internal_tx_block_ack_snapshot(&self) -> MacInternalTxBlockAck {
+        let block = &self.internal_tx_block_ack;
         let control = block.read_control_sequence();
-        InternalTxBlockAckSnapshot {
+        MacInternalTxBlockAck {
             bitmap: block_ack_bitmap(
                 block.read_bitmap_low().bitmap(),
                 block.read_bitmap_high().bitmap(),
             ),
-            fragment_number: control.fragment_number().to_u8(),
-            starting_sequence: control.starting_sequence().to_u16(),
-            tid: control.tid().to_u8(),
+            fragment_number: control.fragment_number(),
+            starting_sequence: control.starting_sequence(),
+            tid: control.tid(),
         }
     }
 }

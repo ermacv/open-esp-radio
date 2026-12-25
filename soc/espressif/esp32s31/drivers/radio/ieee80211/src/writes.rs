@@ -21,9 +21,13 @@
 //! station's has 0 to 3 of the ordinary bank alone (`ampdu_alloc_rx_ba_index`). Ours gives the
 //! station the ordinary bank whole, since the access point has a bank of its own.
 
-use oer_ip_espressif_wifi_mac_block::registers::entry_peer_control;
+use oer_ip_espressif_wifi_mac_block::{
+    MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher, MacRxAgreementIndex,
+    MacRxAgreementWindow,
+    registers::{dictionaries::SppAmsdu, entry_peer_control},
+};
 use oer_portable_time_values::{Duration, Instant};
-use oer_portable_values_bounded::{Index, Length, bits::U32};
+use oer_portable_values_bounded::{Length, bits::U32};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AgreementAt, ChainKey, Ieee80211Capabilities, InterfaceProtection, ReceiveFilter, ReceiveRule,
@@ -32,57 +36,11 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, security::Spp};
 use oer_soc_espressif_esp32s31_hal::{
-    radio::ieee80211::{
-        mac::WifiMacHal,
-        registers::{
-            MacCcmpKeyIdentity, MacCryptoInterface, MacExtraSoftApRxBlockAckEntryIndex,
-            MacInterfaceCipher, MacPlacement, MacRxBlockAckEntryIndex,
-            MacRxBlockAckStartingSequence, MacRxBlockAckTid, MacRxBlockAckWindow, MacSppMode,
-        },
-    },
+    radio::ieee80211::{mac::WifiMacHal, registers::MacPlacement},
     types::MacInterface,
 };
 
-use crate::{
-    staged::Asked,
-    transmit::entries::{self, BANK},
-};
-
-const ORDINARY: [MacRxBlockAckEntryIndex; BANK] = {
-    let mut bank = [match MacRxBlockAckEntryIndex::new(0) {
-        Some(entry) => entry,
-        None => panic!("the bank has an entry"),
-    }; BANK];
-    let mut rest: &mut [MacRxBlockAckEntryIndex] = &mut bank;
-    let mut next = 0;
-    while let [entry, after @ ..] = rest {
-        *entry = match MacRxBlockAckEntryIndex::new(next) {
-            Some(entry) => entry,
-            None => panic!("the bank has the entry"),
-        };
-        next = next.saturating_add(1);
-        rest = after;
-    }
-    bank
-};
-
-const SECOND: [MacExtraSoftApRxBlockAckEntryIndex; BANK] = {
-    let mut bank = [match MacExtraSoftApRxBlockAckEntryIndex::new(0) {
-        Some(entry) => entry,
-        None => panic!("the bank has an entry"),
-    }; BANK];
-    let mut rest: &mut [MacExtraSoftApRxBlockAckEntryIndex] = &mut bank;
-    let mut next = 0;
-    while let [entry, after @ ..] = rest {
-        *entry = match MacExtraSoftApRxBlockAckEntryIndex::new(next) {
-            Some(entry) => entry,
-            None => panic!("the bank has the entry"),
-        };
-        next = next.saturating_add(1);
-        rest = after;
-    }
-    bank
-};
+use crate::{staged::Asked, transmit::entries};
 
 /// The window that the MAC is given for every agreement, whatever was agreed: the reorder of the
 /// engine keeps the agreed one. The standard's recipient has the smaller of 64 and the agreed size
@@ -92,9 +50,9 @@ const SECOND: [MacExtraSoftApRxBlockAckEntryIndex; BANK] = {
 /// SOURCE(esp32s31): `libnet80211[ieee80211_ht.o]::ht_recv_action_ba_addba_request` of
 /// `esp32-wifi-lib@66c5b501` passes 64 to `ic_add_rx_ba` and `ic_add_extra_softap_rx_ba`
 /// (`+0x356`), beside the window that it answers.
-const WINDOW: MacRxBlockAckWindow = match MacRxBlockAckWindow::new(64) {
+const WINDOW: MacRxAgreementWindow = match MacRxAgreementWindow::new(U32::constant::<64>()) {
     Some(window) => window,
-    None => panic!("the MAC has the window"),
+    None => panic!("a window is not zero"),
 };
 
 /// The most keys an interface has: a key for each entry of the table.
@@ -208,10 +166,10 @@ const fn cipher_of(protection: InterfaceProtection) -> MacInterfaceCipher {
     match protection {
         InterfaceProtection::Open => MacInterfaceCipher::Bypass,
         InterfaceProtection::Ccmp128(Spp::Negotiated) => {
-            MacInterfaceCipher::Ccmp(MacSppMode::Authenticated)
+            MacInterfaceCipher::Ccmp(SppAmsdu::Authenticated)
         }
         InterfaceProtection::Ccmp128(Spp::NotNegotiated) => {
-            MacInterfaceCipher::Ccmp(MacSppMode::Unauthenticated)
+            MacInterfaceCipher::Ccmp(SppAmsdu::Unauthenticated)
         }
     }
 }
@@ -495,31 +453,26 @@ pub fn add_agreement<K: Ieee80211Capabilities, M: MacPlacement>(
 ) {
     let (peer, tid, start, _) = agreement.get();
     let peer = peer.get().octets();
-    let tid = MacRxBlockAckTid::from_bits(U32::field::<0>(u32::from(tid.get())));
-    let start = MacRxBlockAckStartingSequence::from_bits(U32::field::<0>(u32::from(start.get())));
-    let at: Index<BANK> = at.of();
+    let tid = U32::field::<0>(u32::from(tid.get()));
+    let start = U32::field::<0>(u32::from(start.get()));
+    let at: MacRxAgreementIndex = at.of();
     let interface = of(role).0;
     match role {
         VifRole::Station => {
-            mac.program_rx_block_ack_entry(at.read(&ORDINARY), interface, peer, tid, start, WINDOW);
+            mac.program_rx_block_ack_entry(at, interface, peer, tid, start, WINDOW);
         }
-        VifRole::AccessPoint => mac.program_extra_softap_rx_block_ack_entry(
-            at.read(&SECOND),
-            interface,
-            peer,
-            tid,
-            start,
-            WINDOW,
-        ),
+        VifRole::AccessPoint => {
+            mac.program_extra_softap_rx_block_ack_entry(at, interface, peer, tid, start, WINDOW)
+        }
     }
 }
 
 /// End the agreement at the place `at` of the interface of `role`.
 pub fn end_agreement<M: MacPlacement>(mac: &mut WifiMacHal<'_, M>, role: VifRole, at: AgreementAt) {
-    let at: Index<BANK> = at.of();
+    let at: MacRxAgreementIndex = at.of();
     match role {
-        VifRole::Station => mac.delete_rx_block_ack_entry(at.read(&ORDINARY)),
-        VifRole::AccessPoint => mac.delete_extra_softap_rx_block_ack_entry(at.read(&SECOND)),
+        VifRole::Station => mac.delete_rx_block_ack_entry(at),
+        VifRole::AccessPoint => mac.delete_extra_softap_rx_block_ack_entry(at),
     }
 }
 

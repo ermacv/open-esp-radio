@@ -466,7 +466,7 @@ fn publication(queue: MacTxQueueIndex, control: u32, config: u32, plcp1: u32) ->
         aifsn: u8::try_from(config.aifsn().get()).ok()?,
         backoff: u16::try_from(config.contention_window().get()).ok()?,
         timeout: u16::try_from(config.timeout().get()).ok()?,
-        key: MacKeyEntryIndex::new(key.get())?,
+        key: MacKeyEntryIndex::new(usize::from(key.to_u8())).ok()?,
     })
 }
 

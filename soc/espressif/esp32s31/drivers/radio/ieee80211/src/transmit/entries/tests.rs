@@ -24,13 +24,13 @@ fn no_two_keys_of_both_interfaces_share_an_entry() {
     let clients = Index::<15>::every()
         .map(|at| entry(VifRole::AccessPoint, ChainKey::Pairwise(PairwiseAt::at(at))));
     let own = ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST));
-    let every: Vec<u32> = groups(VifRole::Station)
+    let every: Vec<usize> = groups(VifRole::Station)
         .chain(groups(VifRole::AccessPoint))
         .chain([entry(VifRole::Station, own)])
         .chain(clients)
         .map(MacKeyEntryIndex::get)
         .collect();
-    let expected: Vec<u32> = (0..=4).chain(8..=22).collect();
+    let expected: Vec<usize> = (0..=4).chain(8..=22).collect();
     assert_eq!(every, expected, "they rise, so no two are one");
 }
 

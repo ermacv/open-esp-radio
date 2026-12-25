@@ -36,6 +36,7 @@ pub mod bt_tx_pwctrl;
 pub mod dis_hw_set_freq;
 pub mod he_ampdu_length;
 pub mod key_end;
+mod key_installed;
 pub mod mac_quiet;
 pub mod mac_start;
 pub mod mac_stop;
@@ -696,6 +697,8 @@ pub enum Paired {
     /// `hal_agreement_clr_rx_ba`, a running receive agreement moved to another window, against our
     /// end and addition.
     RxAgreementMoved,
+    /// `wDev_Insert_KeyEntry`, a key written into its entry, against ours.
+    KeyInstalled,
     /// `hal_crypto_clr_key_entry`, against our removal of an interface's last key.
     KeyEnd,
     /// `systimer_hal_set_alarm_target`, a comparator's load, against ours.
@@ -704,7 +707,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -719,6 +722,7 @@ impl Paired {
         Self::MacTxProgram,
         Self::RxAgreementAdded,
         Self::RxAgreementMoved,
+        Self::KeyInstalled,
         Self::KeyEnd,
         Self::SystimerTarget,
     ];
@@ -740,6 +744,7 @@ impl Paired {
             Self::MacTxProgram => mac_tx_program::PAIR.name,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.name,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.name,
+            Self::KeyInstalled => key_installed::PAIR.name,
             Self::KeyEnd => key_end::PAIR.name,
             Self::SystimerTarget => systimer_target::PAIR.name,
         }
@@ -762,6 +767,7 @@ impl Paired {
             Self::MacTxProgram => mac_tx_program::PAIR.vendor,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.vendor,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.vendor,
+            Self::KeyInstalled => key_installed::PAIR.vendor,
             Self::KeyEnd => key_end::PAIR.vendor,
             Self::SystimerTarget => systimer_target::PAIR.vendor,
         }
@@ -784,6 +790,7 @@ impl Paired {
             Self::MacTxProgram => mac_tx_program::PAIR.standing(),
             Self::RxAgreementAdded => rx_agreement_added::PAIR.standing(),
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.standing(),
+            Self::KeyInstalled => key_installed::PAIR.standing(),
             Self::KeyEnd => key_end::PAIR.standing(),
             Self::SystimerTarget => systimer_target::PAIR.standing(),
         }
@@ -806,6 +813,7 @@ impl Paired {
             Self::MacTxProgram => mac_tx_program::PAIR.differences.len(),
             Self::RxAgreementAdded => rx_agreement_added::PAIR.differences.len(),
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.differences.len(),
+            Self::KeyInstalled => key_installed::PAIR.differences.len(),
             Self::KeyEnd => key_end::PAIR.differences.len(),
             Self::SystimerTarget => systimer_target::PAIR.differences.len(),
         }
@@ -828,6 +836,7 @@ impl Paired {
             Self::MacTxProgram => mac_tx_program::PAIR.start,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.start,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.start,
+            Self::KeyInstalled => key_installed::PAIR.start,
             Self::KeyEnd => key_end::PAIR.start,
             Self::SystimerTarget => systimer_target::PAIR.start,
         }
@@ -894,6 +903,9 @@ impl Paired {
                     format!("{case:?}")
                 })
             }
+            Self::KeyInstalled => report(&key_installed::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
             Self::KeyEnd => report(&key_end::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),

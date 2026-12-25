@@ -162,7 +162,7 @@ impl<M: MacPlacement> ResetMac<M> {
 
         // `hal_crypto_init`: even unencrypted promiscuous frames traverse the
         // common RX crypto bypass block.
-        registers.initialize_mac_crypto_bypass();
+        registers.mac.initialize_crypto_bypass();
 
         // Complete `hal_attenna_init`: 34 RMW edges, including both reverse
         // traversals of the eight queue/vector-bank words.
