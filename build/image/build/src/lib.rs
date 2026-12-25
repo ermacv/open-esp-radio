@@ -53,6 +53,7 @@ mod strict;
 mod taken;
 pub mod target_features;
 mod test_support;
+mod texts;
 
 use std::{
     num::NonZeroU32,

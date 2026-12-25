@@ -27,6 +27,8 @@
 //! checking its ELF files is `oer-build-image-checks`, and a flash writer
 //! (`oer-board-device`) reads a bundle without either.
 
+pub mod texts;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     num::NonZeroU32,
@@ -61,6 +63,7 @@ pub mod files {
     pub const OTADATA: &str = "otadata.bin";
     pub const PLACEMENT_REPORT: &str = "placement.txt";
     pub const BUILD_LOG: &str = "build.log";
+    pub const TEXTS: &str = "texts.json";
 }
 
 /// Which ELF of an image a check examined.
@@ -477,6 +480,11 @@ impl ImageBundle {
         self.flash
             .contains_key(&Content::OtaSelection)
             .then(|| self.path(files::OTADATA))
+    }
+
+    /// What the numbers of the staged boot's texts stand for ([`texts::Texts`]).
+    pub fn texts(&self) -> Option<PathBuf> {
+        self.staged.as_ref().map(|_| self.path(files::TEXTS))
     }
 
     /// The staged boot's packed runtime.

@@ -683,11 +683,13 @@ fn a_board_needs_no_laboratory() {
 
 /// Whether a package under `build/` may depend on the workspace package at
 /// `path`: what an image is made with stands on the analyzer, the computer's
-/// system and `portable/`; its tests also on the compile-fail cases' runner.
+/// system, `portable/` and the form of a program's lines; its tests also on the compile-fail cases' runner.
 fn build_may_take(path: &str) -> bool {
     ["build/", "analysis/", "portable/", "os/"]
         .iter()
         .any(|root| path.starts_with(root))
+        // How a program's texts lie in its ELF, of which the build makes their tables.
+        || path.starts_with("protocols/host-link/")
         || path == "tools/test/ui-cases"
 }
 

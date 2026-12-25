@@ -42,6 +42,9 @@ fn shared_script() -> (String, [(std::fs::File, String); 2]) {
     (entry.1.clone(), [entry, module])
 }
 
+/// The description of a text, which each of the two objects has.
+const TEXT: &[u8] = b"alike";
+
 /// Two objects model an entry calling an out-of-line dependency, linked
 /// through the shared script, which needs no annotation. Constants, explicit
 /// flash inputs and the `extra` section exercise it. The linked ELF's bytes.
@@ -83,6 +86,16 @@ fn linked(name: &str, extra: Option<(&str, SectionKind)>) -> Vec<u8> {
             },
         )
         .unwrap();
+    let text = |object: &mut Writer<'_>, name: &str| {
+        let section =
+            object.add_section(Vec::new(), b".oer.text".to_vec(), SectionKind::ReadOnlyData);
+        object.append_section_data(section, TEXT, 1);
+        object.add_symbol(Symbol {
+            kind: SymbolKind::Data,
+            ..symbol(name, SymbolSection::Section(section), TEXT.len() as u64)
+        });
+    };
+    text(&mut entry, "text_of_entry");
     let entry = held("entry", &entry.write().unwrap());
 
     let mut dependency = make();
@@ -112,6 +125,7 @@ fn linked(name: &str, extra: Option<(&str, SectionKind)>) -> Vec<u8> {
             ..symbol(name, SymbolSection::Section(section), size as u64)
         });
     }
+    text(&mut dependency, "text_of_dependency");
     if let Some((name, kind)) = extra {
         let section = dependency.add_section(Vec::new(), name.as_bytes().to_vec(), kind);
         dependency.append_section_data(section, &[0x13, 0, 0, 0], 4);
@@ -177,6 +191,22 @@ fn the_bootstrap_script_places_out_of_line_code_and_constants_in_sram() {
             "{name}"
         );
     }
+}
+
+/// A text's number is its place in the section of texts, which takes no memory of the image: two
+/// alike texts have two numbers, and none is zero. The word of the table's name is loaded.
+#[test]
+fn the_texts_lie_in_the_elf_alone_and_each_has_a_number_of_its_own() {
+    let bytes = linked("texts", None);
+    let elf = oer_analysis_riscv_program::rv32::executable(&bytes).unwrap();
+    let section = elf.section_by_name(".oer.text").unwrap();
+    assert!(!section.allocated);
+    assert_eq!(section.data, [&[0][..], TEXT, TEXT].concat());
+    assert_eq!(elf.address("text_of_entry"), Some(1));
+    assert_eq!(elf.address("text_of_dependency"), Some(6));
+    let (sram, _) = regions();
+    let name = elf.address("__texts_name").unwrap();
+    assert!(sram.contains_range(name, name + 4));
 }
 
 #[test]

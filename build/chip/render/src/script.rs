@@ -431,6 +431,18 @@ fn stage_two_header(chip: &Chip<'_>, body: &mut Vec<Statement>) -> Result<()> {
     Ok(())
 }
 
+/// The word of the name of the image's table of texts.
+fn texts_name(chip: &Chip<'_>, body: &mut Vec<Statement>) {
+    let source =
+        || family("the name of the image's table of texts, which the image pipeline writes");
+    body.push(Statement::Align(number(4), source()));
+    body.push(Statement::Symbol(Symbol::here(
+        &chip.rows.link.symbols.texts_name,
+        source(),
+    )));
+    body.push(Statement::Word(number(0), source()));
+}
+
 /// Each hart's interrupt stack, from the region's start: its bottom, its
 /// guard's end and its top.
 fn interrupt_stacks(chip: &Chip<'_>, body: &mut Vec<Statement>) {
@@ -629,6 +641,7 @@ fn build(chip: &Chip<'_>, image: SectionImage, rows: &[&Row], index: usize) -> R
             family("the stack takes the rest of its region"),
         )),
         Some(Body::PayloadEnd) => payload_end(chip, region, &mut body)?,
+        Some(Body::TextsName) => texts_name(chip, &mut body),
         None => {}
     }
     for input in &row.inputs {
@@ -700,6 +713,7 @@ fn sections(chip: &Chip<'_>, image: SectionImage) -> Result<Sections> {
     for metadata in &chip.rows.link.metadata {
         entries.push(Entry::Info {
             name: metadata.name.clone(),
+            begins: metadata.begins,
             source: family(&metadata.reason),
         });
     }

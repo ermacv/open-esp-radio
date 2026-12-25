@@ -51,6 +51,7 @@ pub fn sections() -> Sections {
     });
     entries.extend(METADATA.map(|name| Entry::Info {
         name: name.to_string(),
+        begins: 0,
         source: source("the toolchain's metadata, which takes no memory"),
     }));
     entries.extend(DEBUG.iter().chain(&TABLES).map(|name| Entry::Unallocated {
