@@ -213,7 +213,8 @@ Module map:
   unsent request after the policy's interval while attempts remain. A
   refusal, spent attempts or a response outside the request (which owes a
   DELBA) close the TID for the association. The access point's DELBA as the
-  recipient ends an agreement without an answer; an agreement idle for the
+  recipient ends an agreement without an answer; an agreement without a BlockAck
+  (`Station::tx_block_ack`) for the
   policy's inactivity, or for the Block Ack Timeout that the access point answered with when that is
   shorter, ends with the station's DELBA (reason 39), and new
   data negotiates again. The engine is told how every negotiation ended and when an agreement

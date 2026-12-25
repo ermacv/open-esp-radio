@@ -17,6 +17,11 @@ pub enum DataEvent {
 /// How one data aggregate's members settled.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct AggregateSettled {
+    /// Its TID.
+    pub tid: oer_protocols_ieee80211_wire::qos::WmmUserPriority,
+    /// Whether a BlockAck answered it, whatever that acknowledged: its agreement's inactivity counts
+    /// from here (IEEE Std 802.11-2024, 11.5.4).
+    pub answered: bool,
     /// Its members: the subframes it went with.
     pub members: u8,
     /// Members the BlockAck acknowledged.

@@ -60,8 +60,8 @@ use crate::own::{self, Came, Fate, Going, OwnId};
 use crate::queues::{QueueId, QueueSet, TxList};
 use crate::record::{
     AggregatePlan, Attempt, Ended, EngineTx, Frame, Holds, LinkSerial, Miss, NextWindow, OwnReads,
-    PacketNumberOf, Settled, Settling, SinglePlan, Tries, What, engaged, expired, publish_chosen,
-    settle_one, withdraw_waiting,
+    PacketNumberOf, Settled, Settling, SinglePlan, Tries, Under, What, engaged, expired,
+    publish_chosen, settle_one, withdraw_sent, withdraw_waiting,
 };
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -397,6 +397,8 @@ pub(crate) struct Linked<X> {
     pub(crate) kept: X,
     /// The generation of the link, which each record of it carries.
     generation: LinkSerial,
+    /// Of each TID, what its chain on the air went under.
+    under: [Under; 8],
     /// When its data was let go last, after it waited: no frame's lifetime counts from
     /// before ([`Frame::could_go`]).
     let_go: Instant,
@@ -411,17 +413,19 @@ impl<X> Linked<X> {
             link: data,
             kept,
             generation,
+            under: [Under::Runs; 8],
             // Nothing of it is laid: each frame's own time is later.
             let_go: Instant::EPOCH,
         }
     }
 
     /// What a settlement reads of the link, when `record` is of it and it still holds.
-    pub(crate) fn current(&self, record: &Frame) -> Option<Holds> {
+    pub(crate) fn current(&self, tid: WmmUserPriority, record: &Frame) -> Option<Holds> {
         (self.generation == record.link).then_some(Holds {
             retry: self.link.retry,
             let_go: self.let_go,
             miss: Miss::Counts,
+            under: *tid.select(&self.under),
             manner: None,
         })
     }
@@ -562,7 +566,7 @@ impl<X> Linked<X> {
                             .into(),
                     ),
                     admitted: now,
-                    what: What::Msdu(Tries::Never),
+                    what: What::Msdu(Tries::NONE),
                 },
                 length: Length::clamped(mpdu),
             })
@@ -1291,6 +1295,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         *window = match next {
             NextWindow::Least => self.bss.edca.least(category),
             NextWindow::Widened => self.bss.edca.widened(category, *window),
+            NextWindow::Stays => *window,
         };
     }
 
@@ -1429,13 +1434,40 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         }
     }
 
-    /// `queue`'s transmit agreement became operational with `window`, or
-    /// ended (`None`). Frames of a TID without agreement go as single
-    /// MPDUs.
-    pub fn agreement(&mut self, queue: QueueOf<I, COUNT>, window: Option<TxWindow>) {
+    /// A transmit agreement of `queue` runs from now on, with `window`.
+    pub fn agreement(&mut self, queue: QueueOf<I, COUNT>, window: TxWindow) {
         if let Some(linked) = self.linked_mut(queue.peer()) {
-            *queue.tid().select_mut(&mut linked.link.windows) = window;
+            *queue.tid().select_mut(&mut linked.link.windows) = Some(window);
         }
+    }
+
+    /// The transmit agreement of `queue` ended, whoever ended it: what was sent under it and is not
+    /// acknowledged is not sent again. What waits for its retry is withdrawn here, and a chain that is
+    /// on the air leaves at its end. What was never sent goes on, alone.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 11.5.3.4 (the procedure at the originator). It lets the last MPDU
+    /// be tried once more, first and alone; that is left out here.
+    pub fn agreement_ended<'id, P, E, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        queue: QueueOf<I, COUNT>,
+        port: &mut P,
+        events: &mut E,
+    ) where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+        E: EventSink<DataEvent>,
+    {
+        let tid = queue.tid();
+        let Some(linked) = self.linked_mut(queue.peer()) else {
+            return;
+        };
+        if tid.select_mut(&mut linked.link.windows).take().is_none() {
+            return;
+        }
+        let list = queue.id::<PEERS>().list();
+        if port.queue(list).out.get() != 0 {
+            *tid.select_mut(&mut linked.under) = Under::Ended;
+        }
+        withdraw_sent(port, list, events);
     }
 
     /// The TID of `queue`, whose agreement began at the number its request named, has nothing in
@@ -1588,8 +1620,8 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
 
     /// What a settlement reads of `peer`'s link, when `record` is of it and it still holds.
     /// Its misses count: whether the peer slept its holder says.
-    pub(crate) fn current(&self, peer: PeerOf<I, COUNT>, record: &Frame) -> Option<Holds> {
-        self.linked(peer)?.current(record)
+    pub(crate) fn current(&self, queue: QueueOf<I, COUNT>, record: &Frame) -> Option<Holds> {
+        self.linked(queue.peer())?.current(queue.tid(), record)
     }
 
     /// A chain of `queue` ended so: the category's window and the TID's move.
@@ -1601,6 +1633,10 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         // The category's window moves at its chain's end, from the set the
         // link holds now.
         self.contended(queue.category(), ended.window);
+        if let Some(linked) = self.linked_mut(queue.peer()) {
+            // The last chain of an agreement that ended is over.
+            *queue.tid().select_mut(&mut linked.under) = Under::Runs;
+        }
         if let Some(head) = ended.window_to
             && let Some(linked) = self.linked_mut(queue.peer())
         {
@@ -1679,7 +1715,7 @@ impl<K: Ieee80211Capabilities, X> DataPlane<'_, K, X, Station, 1> {
         let ended = settle_one(
             port,
             |_| self.settling(now),
-            |queue, record| self.current(PeerOf::alone(queue.peer()), record),
+            |queue, record| self.current(QueueOf::alone(queue), record),
             |plan| transmissions(rates, plan),
             OwnReads {
                 settling: |_| self.settling(now),
@@ -1927,11 +1963,11 @@ where
             self.head = Head::OfAnotherKey(head.sequence);
             return None;
         }
-        if let What::Own(id, attempts) = head.what {
+        if let What::Own(id, tries) = head.what {
             let stage = self
                 .going
                 .filter(|going| going.id == id)
-                .and_then(|going| going.stage(attempts, self.now));
+                .and_then(|going| going.stage(tries.singles(), self.now));
             self.head = match &stage {
                 Some(_) => Head::Given(id),
                 None => Head::Expired(head.sequence),
@@ -2013,14 +2049,13 @@ where
         } else {
             TxResponse::None
         };
-        let (_, singles) = head.attempts();
         let Some(stage) = self
             .rates
             .single(PpduPlan {
                 queue,
                 kind: PpduKind::Single,
             })
-            .stage_at(singles, response)
+            .stage_at(head.tries().singles(), response)
         else {
             self.head = Head::RetryLimit(head.sequence);
             return None;

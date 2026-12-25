@@ -49,7 +49,7 @@ use crate::plane::{Contending, DataPlane, FCS_LEN, Linked, Starting};
 use crate::queues::TxList;
 use crate::record::{
     AggregatePlan, EngineTx, Frame, NextWindow, PacketNumberOf, SentPlans, Settling, SinglePlan,
-    What, single_reached,
+    Tries, What, moves_the_window, single_tried,
 };
 
 mod line;
@@ -141,22 +141,21 @@ pub enum Fate {
 }
 
 impl Fate {
-    /// Of a frame that nobody answered and that may have reached its peer `attempts` times.
-    pub(crate) const fn unheard(attempts: u8) -> Self {
-        if attempts == 0 {
-            Self::Unsent
-        } else {
+    /// Of a frame that nobody answered.
+    pub(crate) const fn unheard(tries: Tries) -> Self {
+        if tries.seen() {
             Self::Unanswered
+        } else {
+            Self::Unsent
         }
     }
 
-    /// Of a frame that left the port as it waited there, when it may have reached its peer
-    /// `attempts` times.
-    pub(crate) const fn withdrawn(attempts: u8) -> Self {
-        if attempts == 0 {
-            Self::Unsent
-        } else {
+    /// Of a frame that left the port as it waited there.
+    pub(crate) const fn withdrawn(tries: Tries) -> Self {
+        if tries.seen() {
             Self::CutShort
+        } else {
+            Self::Unsent
         }
     }
 }
@@ -180,8 +179,8 @@ pub(crate) enum Came {
     Nothing,
     /// It is on the air.
     Went(OwnId),
-    /// It lies in its list again and goes once more; it may have reached its peer so often.
-    Stays(OwnId, u8),
+    /// It lies in its list again and goes once more, after these attempts.
+    Stays(OwnId, Tries),
     /// It left the port.
     Left(OwnId, Fate),
 }
@@ -195,15 +194,13 @@ pub(crate) fn came<A, D>(
     manner: Option<Manner>,
     now: Instant,
 ) -> Came {
-    if single_reached(outcome) {
-        record.what = record.what.attempted();
-    }
-    let (_, attempts) = record.attempts();
-    let unheard = Fate::unheard(attempts);
+    let tries = record.tries().single(single_tried(outcome), 1);
+    record.what = What::Own(id, tries);
+    let unheard = Fate::unheard(tries);
     match outcome {
         outcome if outcome.is_delivered() => Came::Left(id, Fate::Answered),
-        TxOutcome::Ended(_) if manner.is_some_and(|manner| !manner.over(attempts, now)) => {
-            Came::Stays(id, attempts)
+        TxOutcome::Ended(_) if manner.is_some_and(|manner| !manner.over(tries.singles(), now)) => {
+            Came::Stays(id, tries)
         }
         TxOutcome::Ended(_)
         | TxOutcome::Indeterminate(_)
@@ -218,16 +215,8 @@ pub struct OwnEnded {
     pub(crate) role: VifRole,
     pub(crate) contender: TxContender,
     pub(crate) came: Came,
-}
-
-impl OwnEnded {
-    /// Where its category's contention window moves (IEEE Std 802.11-2020, 10.23.2.2).
-    pub(crate) const fn window(self) -> NextWindow {
-        match self.came {
-            Came::Left(..) => NextWindow::Least,
-            Came::Stays(..) | Came::Went(_) | Came::Nothing => NextWindow::Widened,
-        }
-    }
+    /// Where its category's contention window moves (IEEE Std 802.11-2024, 10.23.2.2).
+    pub(crate) window: NextWindow,
 }
 
 impl<'a, 'id, Caps, C, K, B, D> OwnEnd<'a, 'id, Caps, C, K, B, D> {
@@ -248,10 +237,16 @@ impl<'a, 'id, Caps, C, K, B, D> OwnEnd<'a, 'id, Caps, C, K, B, D> {
     }
 
     pub(crate) fn ended(self) -> OwnEnded {
+        let window = match self.came {
+            _ if !moves_the_window(&self.sent) => NextWindow::Stays,
+            Came::Left(..) => NextWindow::Least,
+            Came::Stays(..) | Came::Went(_) | Came::Nothing => NextWindow::Widened,
+        };
         OwnEnded {
             role: self.role,
             contender: self.contender,
             came: self.came,
+            window,
         }
     }
 }
@@ -287,7 +282,7 @@ impl<Caps, C: Fn(&Frame) -> Option<Manner>, K, B, D> Settlement<Frame>
 
     fn lost(&mut self, record: &mut Frame) {
         self.came = match self.settle(record) {
-            Came::Stays(id, attempts) => Came::Left(id, Fate::unheard(attempts)),
+            Came::Stays(id, tries) => Came::Left(id, Fate::unheard(tries)),
             left => left,
         };
     }
@@ -441,7 +436,7 @@ impl<X> Linked<X> {
                         .into(),
                 ),
                 admitted: now,
-                what: What::Own(id, 0),
+                what: What::Own(id, Tries::NONE),
             },
         };
         let (_, category) = owed.kind();
@@ -605,8 +600,7 @@ impl<'id, K: Ieee80211Capabilities, D: BackoffSource, Q: Fn(&Frame) -> bool>
         self.head = Head::Over;
         // As data: under the key whose packet number it has, or not at all.
         let going = Going::of(self.going, head).filter(|_| (self.keyed)(head))?;
-        let (_, attempts) = head.attempts();
-        let stage = going.stage(attempts, self.now)?;
+        let stage = going.stage(head.tries().singles(), self.now)?;
         self.head = Head::Goes(going.id);
         Some(Ppdu::Single(stage.in_bss(self.color)))
     }
@@ -706,7 +700,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
 /// The frame of `record` left the port as it waited there.
 pub(crate) fn left(record: &Frame) -> Came {
     match record.what {
-        What::Own(id, attempts) => Came::Left(id, Fate::withdrawn(attempts)),
+        What::Own(id, tries) => Came::Left(id, Fate::withdrawn(tries)),
         What::Msdu(_) => Came::Nothing,
     }
 }

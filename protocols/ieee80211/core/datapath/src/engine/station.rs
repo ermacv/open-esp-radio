@@ -918,7 +918,7 @@ where
         }
         StationCommand::Agreement(ticket, tid, agreed) => {
             let whose = (PeerOf::ACCESS_POINT, tid);
-            part(&mut engine.parts).agreed(turn.port, whose, agreed);
+            part(&mut engine.parts).agreed(turn.port, turn.events, whose, agreed);
             engine.parts.lane().agreement = Place::Taken(ticket);
         }
         StationCommand::Link(ticket, room) => {

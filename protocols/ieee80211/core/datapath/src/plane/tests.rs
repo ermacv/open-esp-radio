@@ -274,7 +274,7 @@ impl<'id> World<'id> {
         let head = self.next(tid);
         self.plane.agreement(
             QueueOf::of_tid(tid),
-            Some(TxWindow::new(head, BlockAckWindow::new(size).unwrap())),
+            TxWindow::new(head, BlockAckWindow::new(size).unwrap()),
         );
     }
 
@@ -829,14 +829,14 @@ fn single_stages(model: Installed<'_>) {
 fn single_unreached(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
     world.taken(0, BE);
-    // The protection drew no CTS: the MPDU never reached the air, so no
+    // The air was denied: the MPDU never reached it, so no
     // transmission of the plan is spent and no Retry bit is set.
     for _ in 0..3 {
         let (went, frames) = world.publish();
         assert_eq!(went, Went::Single);
         assert!(!retried(&frames[0]));
         assert_eq!(world.went_at(), world.single.get(), "still the first stage");
-        world.answer(Air::NoCts);
+        world.answer(Air::Deny);
         assert!(world.settle().lost.is_empty());
         assert_eq!(world.listed(), [0]);
     }
@@ -844,7 +844,7 @@ fn single_unreached(model: Installed<'_>) {
     // does not deliver it drops it expired.
     world.publish();
     world.micros += 100_000;
-    world.answer(Air::NoCts);
+    world.answer(Air::Deny);
     assert_eq!(world.settle().lost, [DataLoss::Expired]);
     assert_eq!(world.returned_sequences(), [0]);
 }
@@ -1377,26 +1377,17 @@ fn agreement_end(model: Installed<'_>) {
         world.taken(tag, BE);
     }
     world.publish();
-    world.plane.agreement(QueueOf::of_tid(BE), None);
+    let queue = QueueOf::of_tid(BE);
+    let mut told = Told::default();
+    let plane = &mut world.plane;
+    plane.agreement_ended(queue, &mut world.port, &mut told);
+    assert!(told.lost.is_empty(), "all of it is on the air");
     world.block_ack(positions(&[0]));
     let settled = world.settle();
-    assert_eq!(settled.counts, Some((1, 0, 2)));
+    assert_eq!(settled.counts, Some((1, 2, 0)));
+    assert_eq!(settled.lost, [DataLoss::LeftBehind; 2]);
     assert_eq!(settled.bar, None);
-    assert_eq!(world.returned_sequences(), [0]);
-    // The kept frames go one MPDU at a time, with the Retry bit of their
-    // A-MPDU.
-    let (went, frames) = world.publish();
-    assert_eq!((went, frames.len()), (Went::Single, 1));
-    assert_eq!(sequence(&frames[0]), 1);
-    assert!(retried(&frames[0]));
-    world.settle();
-    assert_eq!(world.returned_sequences(), [1]);
-    let (_, frames) = world.publish();
-    assert_eq!(sequence(&frames[0]), 2);
-    world.answer(Air::NoAck);
-    let settled = world.settle();
-    assert_eq!((settled.lost.len(), settled.bar), (1, None));
-    assert_eq!(world.returned_sequences(), [2]);
+    assert_eq!(world.returned_sequences(), [0, 1, 2], "none goes again");
     // A frame laid after the agreement carries no Retry bit.
     world.taken(3, BE);
     let (_, frames) = world.publish();

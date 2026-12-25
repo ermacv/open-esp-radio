@@ -428,14 +428,13 @@ fn queue_offers_one_idle_tid_and_never_a_live_one() {
 }
 
 /// A response that grants what cannot be used ends the negotiation it names
-/// and closes that TID, and no other: a window past the one asked for,
-/// another TID's.
+/// and closes that TID, and no other: no window, another TID's.
 #[test]
 fn an_unusable_response_ends_its_negotiation_and_closes_the_tid() {
     let tid = WmmUserPriority::UP7;
     let at = Instant::from_micros(0);
     for unusable in [
-        |token| response(token, 7, 0, 64),
+        |token| response(token, 7, 0, 0),
         |token| response(token, 5, 0, 32),
     ] {
         let mut originator = originator(32, &[]);

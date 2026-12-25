@@ -141,20 +141,8 @@ pub struct Frame {
 pub(crate) enum What {
     /// The network's MSDU.
     Msdu(Tries),
-    /// What the engine wrote itself or its controller gave it, and its transmissions that may have
-    /// reached its peer.
-    Own(OwnId, u8),
-}
-
-impl What {
-    /// The same after one more transmission of a frame that is no data of the network's.
-    #[must_use]
-    pub(crate) const fn attempted(self) -> Self {
-        match self {
-            Self::Own(id, attempts) => Self::Own(id, attempts.saturating_add(1)),
-            Self::Msdu(tries) => Self::Msdu(tries),
-        }
-    }
+    /// What the engine wrote itself or its controller gave it.
+    Own(OwnId, Tries),
 }
 
 /// Whose packet number a frame has.
@@ -174,43 +162,104 @@ impl PacketNumberOf {
     }
 }
 
-/// The transmissions of a frame that may have reached a receiver.
+/// The failed attempts of a frame, and whether it was sent in one.
+///
+/// SOURCE: IEEE Std 802.11-2024, 10.23.2.12.1: the retry count takes every failed transmission of the
+/// frame, that of an RTS before it too; the Retry bit is of a frame whose own acknowledgement
+/// failed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Tries {
-    /// None did: nobody has seen its number.
-    Never,
-    /// One did, or more. The counts are its attempts and may both be nought: a miss of a client
-    /// that fell asleep is none of them ([`Miss::Excused`]).
-    Maybe {
-        /// The aggregates it went in: counted against the agreement's
-        /// `AggregateRetry::attempts`.
-        aggregates: u8,
-        /// Its transmissions as a single MPDU: counted against its plan's transmissions, and
-        /// the index of its plan's stage. A member that leaves the aggregates starts its plan
-        /// from the first stage.
-        singles: u8,
-    },
+pub(crate) struct Tries {
+    /// Whether it may have reached a receiver.
+    seen: Seen,
+    /// The aggregates it went in: counted against the agreement's
+    /// `AggregateRetry::attempts`. A miss of a client that fell asleep is none of the counts
+    /// ([`Miss::Excused`]).
+    aggregates: u8,
+    /// Its attempts as a single MPDU: counted against its plan's transmissions, and
+    /// the index of its plan's stage. A member that leaves the aggregates starts its plan
+    /// from the first stage.
+    singles: u8,
+}
+
+/// Whether a frame may have reached a receiver.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Seen {
+    /// Nobody has seen its number.
+    ByNobody,
+    Maybe,
+}
+
+/// What an attempt of a frame came to that did not deliver it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Tried {
+    /// It was none: nothing was sent, or nobody knows.
+    Not,
+    /// Its RTS found no answer: the frame itself was not sent.
+    AsRts,
+    /// It went, or may have gone.
+    Sent,
+}
+
+impl Tries {
+    pub(crate) const NONE: Self = Self {
+        seen: Seen::ByNobody,
+        aggregates: 0,
+        singles: 0,
+    };
+
+    /// Whether the frame may have reached a receiver.
+    pub(crate) const fn seen(self) -> bool {
+        matches!(self.seen, Seen::Maybe)
+    }
+
+    /// The attempts as a single MPDU.
+    pub(crate) const fn singles(self) -> u8 {
+        self.singles
+    }
+
+    /// The same after one more attempt of the frame alone, `counts` of them.
+    #[must_use]
+    pub(crate) const fn single(self, tried: Tried, counts: u8) -> Self {
+        let counted = Self {
+            singles: self.singles.saturating_add(counts),
+            ..self
+        };
+        self.after(tried, counted)
+    }
+
+    /// The same after one more in an aggregate.
+    #[must_use]
+    const fn aggregate(self, tried: Tried, counts: u8) -> Self {
+        let counted = Self {
+            aggregates: self.aggregates.saturating_add(counts),
+            ..self
+        };
+        self.after(tried, counted)
+    }
+
+    const fn after(self, tried: Tried, counted: Self) -> Self {
+        match tried {
+            Tried::Not => self,
+            Tried::AsRts => counted,
+            Tried::Sent => Self {
+                seen: Seen::Maybe,
+                ..counted
+            },
+        }
+    }
 }
 
 impl Frame {
     /// Whether a transmission of it may have reached a receiver, as a
     /// single or in an aggregate.
     pub(crate) const fn reached_air(&self) -> bool {
-        match self.what {
-            What::Msdu(tries) => matches!(tries, Tries::Maybe { .. }),
-            What::Own(_, attempts) => attempts != 0,
-        }
+        self.tries().seen()
     }
 
-    /// Its attempts in aggregates, and as a single.
-    pub(crate) const fn attempts(&self) -> (u8, u8) {
+    /// Its failed attempts.
+    pub(crate) const fn tries(&self) -> Tries {
         match self.what {
-            What::Msdu(Tries::Never) => (0, 0),
-            What::Msdu(Tries::Maybe {
-                aggregates,
-                singles,
-            }) => (aggregates, singles),
-            What::Own(_, attempts) => (0, attempts),
+            What::Msdu(tries) | What::Own(_, tries) => tries,
         }
     }
 
@@ -233,7 +282,7 @@ impl Default for Frame {
             number: PacketNumberOf::Nobody,
             psdu: PsduOctets::ZERO,
             admitted: Instant::EPOCH,
-            what: What::Msdu(Tries::Never),
+            what: What::Msdu(Tries::NONE),
         }
     }
 }
@@ -246,33 +295,76 @@ const fn only(position: u8) -> FrameSet {
     })
 }
 
-/// Whether an aggregate's end may have reached a receiver.
-const fn reached<B, D>(outcome: &AggregateOutcome<B, D>) -> bool {
-    matches!(
-        outcome,
+/// What an aggregate's end says of the attempt of its frames.
+const fn aggregate_tried<B, D>(outcome: &AggregateOutcome<B, D>) -> Tried {
+    match outcome {
         TxOutcome::Ended(
             AggregateEnd::Delivered { .. }
-                | AggregateEnd::AckTimeout(_)
-                | AggregateEnd::CtsTimeout(Some(_))
-                | AggregateEnd::ContentionLimit(Some(_))
-                | AggregateEnd::AirDenied { air: Some(_), .. }
-        ) | TxOutcome::Indeterminate(_)
-    )
+            | AggregateEnd::AckTimeout(_)
+            | AggregateEnd::CtsTimeout(Some(_))
+            | AggregateEnd::ContentionLimit(Some(_))
+            | AggregateEnd::AirDenied { air: Some(_), .. },
+        )
+        | TxOutcome::Indeterminate(_) => Tried::Sent,
+        TxOutcome::Ended(AggregateEnd::CtsTimeout(None)) => Tried::AsRts,
+        TxOutcome::Ended(
+            AggregateEnd::ContentionLimit(None) | AggregateEnd::AirDenied { air: None, .. },
+        )
+        | TxOutcome::Expired { .. }
+        | TxOutcome::Withdrawn(_) => Tried::Not,
+    }
 }
 
-/// Whether a single's end may have reached a receiver: its MPDU went on
-/// the air, or whether it went is not known.
-pub(crate) const fn single_reached<A, D>(outcome: &SingleOutcome<A, D>) -> bool {
-    matches!(
-        outcome,
+/// The same of a single's: its MPDU went on the air, or whether it went is not known.
+pub(crate) const fn single_tried<A, D>(outcome: &SingleOutcome<A, D>) -> Tried {
+    match outcome {
         TxOutcome::Ended(
             SingleEnd::Delivered { .. }
-                | SingleEnd::AckTimeout(_)
-                | SingleEnd::CtsTimeout(Some(_))
-                | SingleEnd::ContentionLimit(Some(_))
-                | SingleEnd::AirDenied { air: Some(_), .. }
-        ) | TxOutcome::Indeterminate(_)
-    )
+            | SingleEnd::AckTimeout(_)
+            | SingleEnd::CtsTimeout(Some(_))
+            | SingleEnd::ContentionLimit(Some(_))
+            | SingleEnd::AirDenied { air: Some(_), .. },
+        )
+        | TxOutcome::Indeterminate(_) => Tried::Sent,
+        TxOutcome::Ended(SingleEnd::CtsTimeout(None)) => Tried::AsRts,
+        TxOutcome::Ended(
+            SingleEnd::ContentionLimit(None) | SingleEnd::AirDenied { air: None, .. },
+        )
+        | TxOutcome::Expired { .. }
+        | TxOutcome::Withdrawn(_) => Tried::Not,
+    }
+}
+
+/// Whether a chain's end was a transmission or a collision: such a one alone moves the contention
+/// window.
+///
+/// SOURCE: IEEE Std 802.11-2024, 10.23.2.2: the window stays where a backoff is invoked with
+/// neither, reasons a), g) and h).
+const fn contends_anew<A, B, D>(outcome: &Outcome<'_, A, B, D>) -> bool {
+    match outcome {
+        Outcome::Single(outcome) => {
+            !matches!(single_tried(outcome), Tried::Not)
+                || matches!(outcome, TxOutcome::Ended(SingleEnd::ContentionLimit(_)))
+        }
+        Outcome::Aggregate(outcome) => {
+            !matches!(aggregate_tried(outcome), Tried::Not)
+                || matches!(outcome, TxOutcome::Ended(AggregateEnd::ContentionLimit(_)))
+        }
+    }
+}
+
+/// The outcome of a chain of either form.
+enum Outcome<'o, A, B, D> {
+    Single(&'o SingleOutcome<A, D>),
+    Aggregate(&'o AggregateOutcome<B, D>),
+}
+
+/// Whether the end of `sent` moves the contention window of its category ([`contends_anew`]).
+pub(crate) const fn moves_the_window<Caps, K, B, D>(sent: &SentPlans<'_, Caps, K, B, D>) -> bool {
+    contends_anew(&match sent {
+        Sent::Single { outcome, .. } => Outcome::Single(outcome),
+        Sent::Aggregate { outcome, .. } => Outcome::Aggregate(outcome),
+    })
 }
 
 /// The rate an aggregate's last transmission went at.
@@ -329,8 +421,21 @@ pub(crate) struct Holds {
     /// Since when its data goes.
     pub(crate) let_go: Instant,
     pub(crate) miss: Miss,
+    /// Whether the agreement that the chain went under still runs.
+    pub(crate) under: Under,
     /// How a frame of the controller's goes, while it is not given up.
     pub(crate) manner: Option<Manner>,
+}
+
+/// What a chain that is on the air went under.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Under {
+    /// The agreement that runs, or none.
+    #[default]
+    Runs,
+    /// An agreement that ended since. What it leaves unacknowledged is discarded (IEEE Std
+    /// 802.11-2024, 11.5.3.4).
+    Ended,
 }
 
 /// What a chain comes to that no response answered.
@@ -593,19 +698,17 @@ where
         if record.reached_air() {
             tally.transmission = Transmission::Retried;
         }
-        let (went, answered) = match &self.sent {
-            Sent::Single { outcome, .. } => (single_reached(outcome), outcome.is_delivered()),
+        let (tried, answered) = match &self.sent {
+            Sent::Single { outcome, .. } => (single_tried(outcome), outcome.is_delivered()),
             Sent::Aggregate { outcome, .. } => (
-                reached(outcome),
+                aggregate_tried(outcome),
                 matches!(outcome, TxOutcome::Ended(AggregateEnd::Delivered { .. })),
             ),
         };
         if let (What::Own(id, _), Sent::Single { outcome, .. }) = (record.what, &self.sent) {
             // EAPOL behind its TID's data: its number moves the window as theirs do.
             let came = match (came(record, id, outcome, link.manner, now), buffer) {
-                (Came::Stays(id, attempts), BufferIs::Lost) => {
-                    Came::Left(id, Fate::unheard(attempts))
-                }
+                (Came::Stays(id, tries), BufferIs::Lost) => Came::Left(id, Fate::unheard(tries)),
                 (came, BufferIs::Here | BufferIs::Lost) => came,
             };
             tally.given = came;
@@ -628,20 +731,13 @@ where
         }
         tally.miss = if answered { Miss::Counts } else { link.miss };
         // A frame goes once a publication: its count of the publication's
-        // kind counts those that may have reached a receiver, this one
-        // included, unless its miss is excused.
-        let (mut aggregates, mut singles) = record.attempts();
-        if went {
-            let attempt = u8::from(tally.miss == Miss::Counts);
-            match &self.sent {
-                Sent::Single { .. } => singles = singles.saturating_add(attempt),
-                Sent::Aggregate { .. } => aggregates = aggregates.saturating_add(attempt),
-            }
-            record.what = What::Msdu(Tries::Maybe {
-                aggregates,
-                singles,
-            });
-        }
+        // kind takes each failed attempt, this one included, unless its miss is excused.
+        let counts = u8::from(tally.miss == Miss::Counts);
+        let tries = match &self.sent {
+            Sent::Single { .. } => record.tries().single(tried, counts),
+            Sent::Aggregate { .. } => record.tries().aggregate(tried, counts),
+        };
+        record.what = What::Msdu(tries);
         let delivered = match &self.sent {
             Sent::Single { .. } => answered,
             Sent::Aggregate { outcome, .. } => match outcome {
@@ -661,6 +757,8 @@ where
         }
         tally.missed = tally.missed.union(only(position));
         let loss = match &self.sent {
+            // Its agreement ended under it: it is not sent again, alone or under the next one.
+            _ if link.under == Under::Ended => Some(DataLoss::LeftBehind),
             Sent::Single {
                 outcome: TxOutcome::Indeterminate(_),
                 ..
@@ -687,12 +785,12 @@ where
                 Some(DataLoss::Expired)
             }
             // A single's plan: its transmissions ran out.
-            Sent::Single { .. } => (u16::from(singles)
+            Sent::Single { .. } => (u16::from(tries.singles)
                 >= (self.budget)(PpduPlan::data(self.queue)))
             .then_some(DataLoss::RetryLimit),
             Sent::Aggregate { .. } => link
                 .retry
-                .is_none_or(|retry| aggregates >= retry.attempts)
+                .is_none_or(|retry| tries.aggregates >= retry.attempts)
                 .then_some(DataLoss::RetryLimit),
         };
         let loss = loss.or(match buffer {
@@ -725,6 +823,8 @@ pub enum NextWindow {
     /// Doubled, at most ECWmax: nothing was delivered and a frame is kept
     /// for a retry.
     Widened,
+    /// Where it is: there was neither a transmission nor a collision.
+    Stays,
 }
 
 /// What a chain's end came to, read once its frames were asked.
@@ -743,6 +843,8 @@ pub struct Ended<K, B, D, const PEERS: usize> {
     pub delivered: u8,
     /// Frames dropped.
     pub dropped: u8,
+    /// Frames kept for a retry.
+    pub kept: u8,
     /// The number its TID's window moves to: the oldest kept, else the one
     /// after the last that left; `None` when it was not current.
     pub window_to: Option<SequenceNumber>,
@@ -768,7 +870,9 @@ where
             tally,
             ..
         } = self;
-        let window = if tally.delivered == 0 && tally.kept > 0 {
+        let window = if !moves_the_window(&sent) {
+            NextWindow::Stays
+        } else if tally.delivered == 0 && tally.kept > 0 {
             NextWindow::Widened
         } else {
             NextWindow::Least
@@ -786,14 +890,16 @@ where
             _ if !current => None,
             Sent::Single { outcome, .. } => Some(RateLesson::Single(outcome)),
             Sent::Aggregate { outcome, .. } => {
+                let answered = matches!(outcome, TxOutcome::Ended(AggregateEnd::Delivered { .. }));
                 let settled = AggregateSettled {
+                    tid: queue.tid(),
+                    answered,
                     members: tally.went,
                     acknowledged: tally.delivered,
                     retried: tally.kept,
                     dropped: tally.dropped,
-                    holes: (tally.transmission == Transmission::First
-                        && matches!(outcome, TxOutcome::Ended(AggregateEnd::Delivered { .. })))
-                    .then_some(tally.missed),
+                    holes: (tally.transmission == Transmission::First && answered)
+                        .then_some(tally.missed),
                     rate: aggregate_rate(&outcome),
                 };
                 report(events, || DataEvent::AggregateSettled(settled));
@@ -812,6 +918,7 @@ where
             lesson,
             delivered: tally.delivered,
             dropped: tally.dropped,
+            kept: tally.kept,
             window_to: tally.moves.window_to().filter(|_| current),
             given: tally.given,
         }
@@ -962,6 +1069,36 @@ pub(crate) fn withdraw_waiting<
             report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
         }
         each(record);
+    }
+}
+
+/// Withdraw the MSDUs at the head of `list` that were sent and wait for their retry, each left
+/// behind: they lie before all that was not.
+pub(crate) fn withdraw_sent<
+    'id,
+    P,
+    E,
+    const PEERS: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+>(
+    port: &mut P,
+    list: TxList<PEERS>,
+    events: &mut E,
+) where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    E: EventSink<DataEvent>,
+{
+    let mut sent = 0_usize;
+    let mut goes_on = true;
+    port.rewrite(list, |record, _| {
+        goes_on &= matches!(record.what, What::Msdu(tries) if tries.seen());
+        sent = sent.saturating_add(usize::from(goes_on));
+    });
+    for _ in 0..sent {
+        if port.withdraw(list).is_some() {
+            report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
+        }
     }
 }
 

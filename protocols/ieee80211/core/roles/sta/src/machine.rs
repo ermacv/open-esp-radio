@@ -2723,14 +2723,23 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         }
     }
 
-    /// Data of `tid` was taken for the connected link at `now`: an idle TID
-    /// negotiates its transmit agreement, a live one stays active.
-    pub fn tx_traffic(&mut self, tid: WmmUserPriority, now: Instant) -> StaTraffic {
+    /// A BlockAck of `tid` came over the connected link at `now`, which its engine's
+    /// `AggregateSettled` says: the TID's transmit agreement is not idle.
+    pub fn tx_block_ack(&mut self, tid: WmmUserPriority, now: Instant) {
+        if let State::Connected(connected) = &mut self.state
+            && let Some(tx) = tx_agreements(&mut self.config.tx_block_ack, connected)
+        {
+            tx.answered(tid, now);
+        }
+    }
+
+    /// Data of `tid` was taken for the connected link: a TID without a transmit agreement
+    /// negotiates one.
+    pub fn tx_traffic(&mut self, tid: WmmUserPriority) -> StaTraffic {
         let State::Connected(connected) = &mut self.state else {
             return StaTraffic::Recorded;
         };
-        if tx_agreements(&mut self.config.tx_block_ack, connected)
-            .is_some_and(|tx| tx.traffic(tid, now))
+        if tx_agreements(&mut self.config.tx_block_ack, connected).is_some_and(|tx| tx.traffic(tid))
         {
             StaTraffic::Input
         } else {

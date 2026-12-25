@@ -337,10 +337,10 @@ fn an_access_points_delba_in_the_midst_of_a_renewal_ends_its_agreement() {
     }
 }
 
-/// It ends the station's agreement too, while the key is being replaced: the
-/// rest of the aggregate goes under the new key one MPDU at a time.
+/// It ends the station's agreement too, while the key is being replaced: what of the aggregate was
+/// not acknowledged is not sent again, under the new key neither, and what was never sent goes alone.
 #[test]
-fn a_transmit_agreement_ended_in_the_midst_of_a_renewal_leaves_its_rest_to_singles() {
+fn a_transmit_agreement_ended_in_the_midst_of_a_renewal_leaves_nothing_that_was_sent() {
     on_an_aggregate(|engine, mut around| {
         renew(engine, &mut around);
         linked(&mut *engine, |peer| {
@@ -348,20 +348,12 @@ fn a_transmit_agreement_ended_in_the_midst_of_a_renewal_leaves_its_rest_to_singl
         });
         around.port.acknowledge(FrameSet::from_bits(0b0101));
         ends(engine, &mut around, Air::Ack);
-        let mut went = Vec::new();
-        for _ in 0..3 {
-            went.push(last_sent(&around));
-            ends(engine, &mut around, Air::Ack);
-        }
-        assert_eq!(
-            went,
-            [
-                [(1, 1, true, Some(2))],
-                [(3, 2, true, Some(4))],
-                [(4, 3, false, Some(5))]
-            ]
-        );
+        assert_eq!(last_sent(&around), [(4, 1, false, Some(5))]);
+        ends(engine, &mut around, Air::Ack);
         assert!(laid(&around).is_empty());
+        let lost = around.seen.0.iter();
+        let lost = lost.filter(|event| matches!(event, Event::Lost(_)));
+        assert!(lost.eq(&[Event::Lost(DataLoss::LeftBehind); 2]));
     });
 }
 

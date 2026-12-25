@@ -37,8 +37,8 @@ pub struct StaTxBlockAckPolicy {
     pub negotiation_timeout: Duration,
     /// How many requests one negotiation makes and how far apart.
     pub retry: TxBlockAckRetry,
-    /// How long an agreement may carry no data before the station ends it, unless the access point's
-    /// Block Ack Timeout ends it sooner.
+    /// How long an agreement may go without a BlockAck before the station ends it, unless the access
+    /// point's Block Ack Timeout ends it sooner.
     pub inactivity: Duration,
     /// How often an aggregate's missing member is retried; how long is its
     /// access category's MSDU lifetime, of the link's EDCA set.
@@ -73,8 +73,8 @@ pub struct StaTxBlockAck {
     retry: TxBlockAckRetry,
     inactivity: Duration,
     retry_members: oer_protocols_ieee80211_core_datapath::AggregateRetry,
-    /// When data of each TID last came while the association admits agreements.
-    traffic: [Option<Instant>; TX_BLOCK_ACK_MAX_TIDS],
+    /// When a BlockAck of each TID last came, or its agreement began.
+    answered: [Option<Instant>; TX_BLOCK_ACK_MAX_TIDS],
     /// Whether each TID's ended agreement owes the access point a DELBA.
     delba: [Owing; TX_BLOCK_ACK_MAX_TIDS],
     /// The current association admits agreements: an HT access point of a QoS BSS.
@@ -142,7 +142,7 @@ impl StaTxBlockAck {
             retry: policy.retry,
             inactivity: policy.inactivity,
             retry_members: policy.retry_members,
-            traffic: [None; TX_BLOCK_ACK_MAX_TIDS],
+            answered: [None; TX_BLOCK_ACK_MAX_TIDS],
             delba: [Owing::Clear; TX_BLOCK_ACK_MAX_TIDS],
             admitted: BlockAckAdmission::Refused,
             timing: None,
@@ -156,7 +156,7 @@ impl StaTxBlockAck {
     /// agreements.
     pub(crate) fn associate(&mut self, admitted: BlockAckAdmission) {
         self.originator.stop_all();
-        self.traffic = [None; TX_BLOCK_ACK_MAX_TIDS];
+        self.answered = [None; TX_BLOCK_ACK_MAX_TIDS];
         self.delba = [Owing::Clear; TX_BLOCK_ACK_MAX_TIDS];
         self.admitted = admitted;
         self.changed = true;
@@ -193,24 +193,15 @@ impl StaTxBlockAck {
             .min()
     }
 
-    /// Data of `tid` came at `now`: an idle TID negotiates, a live one stays
-    /// active. Whether that changed what [`Self::poll`] owes or when.
-    pub(crate) fn traffic(&mut self, tid: WmmUserPriority, now: Instant) -> bool {
+    /// Data of `tid` came: a TID without an agreement negotiates. Whether that changed what [`Self::poll`] owes or when.
+    pub(crate) fn traffic(&mut self, tid: WmmUserPriority) -> bool {
         if self.admitted == BlockAckAdmission::Refused {
             return false;
-        }
-        *tid.select_mut(&mut self.traffic) = Some(now);
-        let mut changed = false;
-        // An operational agreement's inactivity ends no earlier than this.
-        if let Some(idle) = self.idle_until(tid) {
-            let timing = Some(self.timing.map_or(idle, |at| at.min(idle)));
-            changed |= timing != self.timing;
-            self.timing = timing;
         }
         match self.originator.queue(tid, self.retry) {
             Ok(()) => {
                 self.pending = self.originator.next_pending_deadline();
-                changed = true;
+                true
             }
             // Its normal state: data comes to a TID that has its agreement,
             // asks for one, or was refused.
@@ -220,9 +211,16 @@ impl StaTxBlockAck {
                 | TxNotQueued::Operational
                 | TxNotQueued::Closed
                 | TxNotQueued::NoAttempts,
-            ) => {}
+            ) => false,
         }
-        changed
+    }
+
+    /// A BlockAck of `tid` came at `now`: its agreement is not idle.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 11.5.4 (the inactivity timer at the originator).
+    pub(crate) fn answered(&mut self, tid: WmmUserPriority, now: Instant) {
+        // The timing that is set comes too early now, and is taken again as it comes.
+        *tid.select_mut(&mut self.answered) = Some(now);
     }
 
     /// How long an aggregate's missing member is retried.
@@ -335,7 +333,7 @@ impl StaTxBlockAck {
                     TxBlockAckResponseDisposition::Matched(matched) => {
                         if let TxBlockAckResponse::Operational(agreement) = matched.response {
                             // The agreement is idle from its start.
-                            *agreement.tid.select_mut(&mut self.traffic) = Some(now);
+                            *agreement.tid.select_mut(&mut self.answered) = Some(now);
                         }
                     }
                     // A token that owns no live negotiation is stale.
@@ -385,7 +383,7 @@ impl StaTxBlockAck {
     /// When `tid`'s operational agreement ends for inactivity.
     fn idle_until(&self, tid: WmmUserPriority) -> Option<Instant> {
         let agreement = self.originator.operational(tid)?;
-        let last = (*tid.select(&self.traffic))?;
+        let last = (*tid.select(&self.answered))?;
         Some(last.saturating_add(agreement.idles(self.inactivity)))
     }
 }

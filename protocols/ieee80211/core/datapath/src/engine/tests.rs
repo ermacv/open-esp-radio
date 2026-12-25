@@ -2560,8 +2560,8 @@ fn an_access_points_msdu_is_laid_and_its_memory_comes_home_at_once() {
     });
 }
 
-/// An access point's single that never reaches the air (its protection
-/// draws no CTS) stays, its plan's transmission unspent, until its access
+/// An access point's single that never reaches the air (it is
+/// denied) stays, its plan's transmission unspent, until its access
 /// category's MSDU lifetime of the engine's EDCA set runs out: then the
 /// next end that does not deliver it drops it expired.
 #[test]
@@ -2575,7 +2575,7 @@ fn an_access_points_single_that_never_reaches_the_air_lives_its_edca_lifetime() 
         assert_eq!(around.port.published().len(), 1);
         // Ten milliseconds short of its lifetime: kept, and sent again.
         around.pass(AP_LIFETIME.as_micros() - 10_000);
-        around.port.set_air(BEST_EFFORT, Air::NoCts);
+        around.port.set_air(BEST_EFFORT, Air::Deny);
         let _ = engine.transmitted(&mut around.turn());
         assert_eq!(laid(&around).len(), 1, "kept");
         assert!(
@@ -2591,6 +2591,95 @@ fn an_access_points_single_that_never_reaches_the_air_lives_its_edca_lifetime() 
         let _ = engine.transmitted(&mut around.turn());
         assert!(laid(&around).is_empty());
         assert!(around.seen.0.contains(&Event::Lost(DataLoss::Expired)));
+    });
+}
+
+/// A single whose RTS nobody answers has its plan's attempts and no more, though it was never sent
+/// itself: it goes without the Retry bit, each time behind a wider window, and is given up (IEEE Std
+/// 802.11-2024, 10.23.2.12.1).
+#[test]
+fn a_single_whose_rts_nobody_answers_is_given_up_at_its_plans_end() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        around.rates.plan = RetryPlan::new(RetryStage {
+            transmissions: NonZeroU8::new(3).unwrap(),
+            ..*around.rates.plan.first()
+        });
+        around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
+        around.port.set_air(BEST_EFFORT, Air::Hold);
+        let _ = engine.offered(&mut around.turn());
+        for _ in 0..3 {
+            around.port.set_air(BEST_EFFORT, Air::NoCts);
+            let _ = engine.transmitted(&mut around.turn());
+        }
+        let published = around.port.published();
+        assert_eq!(published.len(), 3);
+        assert!(published.iter().all(|went| went.frames[0][1] & 0x08 == 0));
+        let backoffs = published.iter().map(|went| went.backoff.get());
+        assert!(backoffs.is_sorted_by(|before, after| before < after));
+        assert!(laid(&around).is_empty());
+        assert_eq!(around.seen.0, [Event::Lost(DataLoss::RetryLimit)]);
+    });
+}
+
+/// An end with neither a transmission nor a collision leaves the contention window where it was
+/// (IEEE Std 802.11-2024, 10.23.2.2).
+#[test]
+fn a_denied_air_moves_no_contention_window() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        lists::transmissions(&mut around, 8);
+        around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
+        around.port.set_air(BEST_EFFORT, Air::Hold);
+        let _ = engine.offered(&mut around.turn());
+        for air in [Air::NoAck, Air::Deny, Air::Deny, Air::NoAck] {
+            around.port.set_air(BEST_EFFORT, air);
+            let _ = engine.transmitted(&mut around.turn());
+            around.port.set_air(BEST_EFFORT, Air::Hold);
+        }
+        let published = around.port.published().iter();
+        let backoffs: Vec<_> = published.map(|went| went.backoff.get()).collect();
+        assert_eq!(backoffs, [15, 31, 31, 31, 63]);
+    });
+}
+
+/// A transmit agreement ends while what a BlockAck missed waits for its retry: that is withdrawn, and
+/// what was never sent goes on alone (IEEE Std 802.11-2024, 11.5.3.4).
+#[test]
+fn what_waits_for_its_retry_goes_with_its_agreement() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
+            agree(peer, WmmUserPriority::UP0, 2, &mut around);
+        });
+        for id in 1..=2 {
+            around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
+        }
+        let _ = engine.offered(&mut around.turn());
+        around.net.offer(3, WmmUserPriority::UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        // The gate closes, so that what misses waits.
+        let _ = close_gate!(station_flowing(&mut *engine), around);
+        around.port.set_air(BEST_EFFORT, Air::NoAck);
+        let _ = engine.transmitted(&mut around.turn());
+        assert_eq!(laid(&around).len(), 2, "both wait for their retry");
+        around.seen.0.clear();
+        linked(&mut *engine, |peer| {
+            let _ = peer.tx_agreement_ended(WmmUserPriority::UP0, &mut around.turn());
+        });
+        assert_eq!(around.seen.0, [Event::Lost(DataLoss::LeftBehind); 2]);
+        let _ = open_gate!(station_flowing(&mut *engine), around);
+        let _ = engine.round(&mut around.turn());
+        let last = around.port.published().last().unwrap();
+        assert_eq!(last.frames.len(), 1);
+        assert_eq!(last.frames[0][1] & 0x08, 0, "3 goes for the first time");
+        assert!(
+            take_own(&mut around).is_empty(),
+            "no window is left to move"
+        );
     });
 }
 

@@ -32,8 +32,8 @@ use crate::plane::{
 };
 use crate::queues::{CONTENDERS, QueueSet, TxList, TxQueues};
 use crate::record::{
-    Attempt, Ended, Frame, Holds, LinkSerial, Miss, NextWindow, OwnReads, PacketNumberOf, Settled,
-    Settling, What, settle_one,
+    Attempt, Ended, Frame, Holds, LinkSerial, Miss, OwnReads, PacketNumberOf, Settled, Settling,
+    What, settle_one,
 };
 use core::mem::MaybeUninit;
 use oer_portable_memory_placement::Occupied;
@@ -974,9 +974,8 @@ macro_rules! of_one_part {
                 |part, own| {
                     part.plane.settled(own.queue(queue.tid()), &ended);
                     part.own_came(ended.given);
-                    // A single's window widens as its frame is kept, and then alone: else what
-                    // answered a poll was delivered or given up.
-                    if ended.window == NextWindow::Least {
+                    // What answered a poll was delivered or given up.
+                    if ended.kept == 0 || ended.delivered != 0 {
                         part.answered(own, queue.tid());
                     }
                     if ended.delivered != 0 {
@@ -986,8 +985,7 @@ macro_rules! of_one_part {
                 },
                 |ap, group| {
                     ap.plane.contended(GROUP_CATEGORY, ended.window);
-                    // Its window widens as its frame is kept, and then alone.
-                    if ended.window == NextWindow::Widened {
+                    if ended.kept != 0 {
                         group.kept();
                     }
                     // Nobody answers a frame to the group: it teaches nothing.
@@ -2292,7 +2290,7 @@ impl<
     /// ([`DataPlane::current`]). A client that sleeps was sent the answer to its poll, which it
     /// listens for, or a chain that it fell asleep under.
     fn current(&self, queue: QueueOf<I, COUNT>, record: &Frame) -> Option<Holds> {
-        let holds = self.plane.current(queue.peer(), record)?;
+        let holds = self.plane.current(queue, record)?;
         let miss = match self.sleep(queue.peer()) {
             Sleep::Asleep { poll, .. } if poll != Retrieval::Sent(queue.tid()) => Miss::Excused,
             Sleep::Awake | Sleep::Asleep { .. } => Miss::Counts,
@@ -2951,7 +2949,7 @@ impl<
     /// A chain of an own list of the interface ended.
     fn own_ended(&mut self, ended: OwnEnded) {
         if let TxContender::Category(category) = ended.contender {
-            self.plane.contended(category, ended.window());
+            self.plane.contended(category, ended.window);
         }
         self.own_came(ended.came);
     }

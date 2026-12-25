@@ -40,7 +40,7 @@ fn response(dialog_token: u8, tid: u8, status: u16, window: u16) -> BlockAckActi
 pub(crate) fn negotiating(tid: WmmUserPriority) -> StaTxBlockAck {
     let mut tx = StaTxBlockAck::new(POLICY).unwrap();
     tx.associate(BlockAckAdmission::Admitted);
-    tx.traffic(tid, at(0));
+    tx.traffic(tid);
     tx
 }
 
@@ -50,7 +50,7 @@ fn a_refused_response_owes_the_delba_of_its_own_tid() {
     let mut tx = negotiating(WmmUserPriority::UP5);
     tx.poll(at(0), SendRoom::Free);
     let request = tx.begin(WmmUserPriority::UP5, at(0)).unwrap();
-    assert!(tx.on_action(response(request.ask.dialog_token.value(), 5, 0, 64), at(1)));
+    assert!(tx.on_action(response(request.ask.dialog_token.value(), 5, 0, 0), at(1)));
     assert_eq!(
         tx.poll(at(1), SendRoom::Free),
         Some(TxBlockAckOwed::Delba {
@@ -72,7 +72,7 @@ pub(crate) fn unassociated() -> StaTxBlockAck {
 pub(crate) fn operational() -> StaTxBlockAck {
     let mut tx = StaTxBlockAck::new(POLICY).unwrap();
     tx.associate(BlockAckAdmission::Admitted);
-    tx.traffic(WmmUserPriority::UP0, at(0));
+    tx.traffic(WmmUserPriority::UP0);
     assert_eq!(
         tx.poll(at(0), SendRoom::Free),
         Some(TxBlockAckOwed::Negotiate {
@@ -118,7 +118,7 @@ fn a_policy_that_cannot_negotiate_is_refused() {
 fn data_of_a_tid_negotiates_it_only_with_an_admitting_association() {
     let mut tx = StaTxBlockAck::new(POLICY).unwrap();
     tx.associate(BlockAckAdmission::Refused);
-    tx.traffic(WmmUserPriority::UP0, at(0));
+    tx.traffic(WmmUserPriority::UP0);
     assert_eq!(
         tx.poll(at(0), SendRoom::Free),
         None,
@@ -127,7 +127,7 @@ fn data_of_a_tid_negotiates_it_only_with_an_admitting_association() {
     assert_eq!(tx.deadline(SendRoom::Free), None);
 
     tx.associate(BlockAckAdmission::Admitted);
-    tx.traffic(WmmUserPriority::UP6, at(0));
+    tx.traffic(WmmUserPriority::UP6);
     assert_eq!(
         tx.deadline(SendRoom::Blocked),
         None,
@@ -167,7 +167,7 @@ fn data_of_a_tid_negotiates_it_only_with_an_admitting_association() {
 fn an_unanswered_negotiation_retries_then_closes_its_tid() {
     let mut tx = StaTxBlockAck::new(POLICY).unwrap();
     tx.associate(BlockAckAdmission::Admitted);
-    tx.traffic(WmmUserPriority::UP0, at(0));
+    tx.traffic(WmmUserPriority::UP0);
     let mut now = at(0);
     for _ in 0..2 {
         assert_eq!(
@@ -186,14 +186,14 @@ fn an_unanswered_negotiation_retries_then_closes_its_tid() {
         now = now.saturating_add(Duration::from_millis(10));
     }
     assert_eq!(tx.poll(now, SendRoom::Free), None);
-    tx.traffic(WmmUserPriority::UP0, now);
+    tx.traffic(WmmUserPriority::UP0);
     assert_eq!(
         tx.poll(now, SendRoom::Free),
         None,
         "a TID whose attempts ran out stays closed"
     );
     tx.associate(BlockAckAdmission::Admitted);
-    tx.traffic(WmmUserPriority::UP0, now);
+    tx.traffic(WmmUserPriority::UP0);
     assert_eq!(
         tx.poll(now, SendRoom::Free),
         Some(TxBlockAckOwed::Negotiate {
@@ -207,7 +207,7 @@ fn an_unanswered_negotiation_retries_then_closes_its_tid() {
 fn a_request_that_did_not_leave_retries_after_the_interval() {
     let mut tx = StaTxBlockAck::new(POLICY).unwrap();
     tx.associate(BlockAckAdmission::Admitted);
-    tx.traffic(WmmUserPriority::UP1, at(0));
+    tx.traffic(WmmUserPriority::UP1);
     assert_eq!(
         tx.poll(at(0), SendRoom::Free),
         Some(TxBlockAckOwed::Negotiate {
@@ -231,7 +231,7 @@ fn only_due_work_makes_the_agreements_owe() {
     let mut tx = StaTxBlockAck::new(POLICY).unwrap();
     tx.associate(BlockAckAdmission::Admitted);
     assert!(!tx.may_owe(at(0)), "a new association owes nothing");
-    tx.traffic(WmmUserPriority::UP2, at(0));
+    tx.traffic(WmmUserPriority::UP2);
     assert!(tx.may_owe(at(0)), "queued data negotiates at once");
     assert_eq!(
         tx.poll(at(0), SendRoom::Free),
@@ -257,7 +257,7 @@ fn only_due_work_makes_the_agreements_owe() {
         response(request.ask.dialog_token.value(), 2, 0, 32),
         at(111)
     ));
-    tx.traffic(WmmUserPriority::UP2, at(111));
+    tx.traffic(WmmUserPriority::UP2);
     assert!(
         !tx.may_owe(at(112)),
         "a live agreement with fresh data owes nothing"
@@ -282,8 +282,9 @@ fn an_idle_agreement_ends_by_the_shorter_of_the_two_timeouts() {
         *timeout = oer_protocols_ieee80211_wire::tsf::TimeUnits::new(units);
         assert!(tx.on_action(answer, at(1)));
         assert_eq!(tx.deadline(SendRoom::Free), Some(at(ends)), "{units}");
-        // Fresh data moves the end by the same span.
-        tx.traffic(WmmUserPriority::UP0, at(1_000));
+        // A BlockAck moves the end by the same span, and data alone does not.
+        tx.traffic(WmmUserPriority::UP0);
+        tx.answered(WmmUserPriority::UP0, at(1_000));
         assert_eq!(tx.poll(at(ends), SendRoom::Free), None);
         let delba = Some(TxBlockAckOwed::Delba {
             tid: WmmUserPriority::UP0,
@@ -296,43 +297,52 @@ fn an_idle_agreement_ends_by_the_shorter_of_the_two_timeouts() {
 fn a_refusal_closes_the_tid_without_a_delba() {
     let mut tx = StaTxBlockAck::new(POLICY).unwrap();
     tx.associate(BlockAckAdmission::Admitted);
-    tx.traffic(WmmUserPriority::UP0, at(0));
+    tx.traffic(WmmUserPriority::UP0);
     tx.poll(at(0), SendRoom::Free);
     let request = tx.begin(WmmUserPriority::UP0, at(0)).unwrap();
     assert!(tx.on_action(response(request.ask.dialog_token.value(), 0, 37, 0), at(1)));
     assert_eq!(tx.stands(WmmUserPriority::UP0), Told::Nothing);
-    tx.traffic(WmmUserPriority::UP0, at(2));
+    tx.traffic(WmmUserPriority::UP0);
     assert_eq!(tx.poll(at(2), SendRoom::Free), None);
 }
 
+/// A larger window than was asked for is an acceptance of ours (IEEE Std 802.11-2024, 10.25.2). An
+/// acceptance that names none is refused with a DELBA.
 #[test]
-fn a_response_beyond_the_requested_window_ends_with_a_delba() {
-    let mut tx = StaTxBlockAck::new(POLICY).unwrap();
-    tx.associate(BlockAckAdmission::Admitted);
-    tx.traffic(WmmUserPriority::UP0, at(0));
-    tx.poll(at(0), SendRoom::Free);
-    let request = tx.begin(WmmUserPriority::UP0, at(0)).unwrap();
-    assert!(tx.on_action(response(request.ask.dialog_token.value(), 0, 0, 64), at(1)));
-    assert_eq!(tx.stands(WmmUserPriority::UP0), Told::Nothing);
-    assert_eq!(
-        tx.poll(at(1), SendRoom::Free),
-        Some(TxBlockAckOwed::Delba {
-            tid: WmmUserPriority::UP0
-        })
-    );
-    tx.delba_sent(WmmUserPriority::UP0);
-    tx.traffic(WmmUserPriority::UP0, at(2));
-    assert_eq!(tx.poll(at(2), SendRoom::Free), None, "the TID stays closed");
+fn a_response_with_a_larger_window_is_an_acceptance() {
+    for (window, accepted) in [(64, true), (0, false)] {
+        let mut tx = negotiating(WmmUserPriority::UP0);
+        tx.poll(at(0), SendRoom::Free);
+        let request = tx.begin(WmmUserPriority::UP0, at(0)).unwrap();
+        let token = request.ask.dialog_token.value();
+        assert!(tx.on_action(response(token, 0, 0, window), at(1)));
+        if accepted {
+            assert_eq!(tx.stands(WmmUserPriority::UP0), Told::Window(POLICY.window));
+            assert_eq!(tx.poll(at(1), SendRoom::Free), None);
+            continue;
+        }
+        assert_eq!(tx.stands(WmmUserPriority::UP0), Told::Nothing);
+        assert_eq!(
+            tx.poll(at(1), SendRoom::Free),
+            Some(TxBlockAckOwed::Delba {
+                tid: WmmUserPriority::UP0
+            })
+        );
+        tx.delba_sent(WmmUserPriority::UP0);
+        tx.traffic(WmmUserPriority::UP0);
+        assert_eq!(tx.poll(at(2), SendRoom::Free), None, "the TID stays closed");
+    }
 }
 
 #[test]
 fn an_idle_agreement_ends_with_a_delba_and_new_data_renegotiates() {
     let mut tx = operational();
-    tx.traffic(WmmUserPriority::UP0, at(1_000));
+    tx.answered(WmmUserPriority::UP0, at(1_000));
+    tx.traffic(WmmUserPriority::UP0);
     assert_eq!(
         tx.poll(at(5_999), SendRoom::Free),
         None,
-        "data kept it active"
+        "a BlockAck kept it active"
     );
     assert_eq!(
         tx.poll(at(6_000), SendRoom::Blocked),
@@ -353,7 +363,7 @@ fn an_idle_agreement_ends_with_a_delba_and_new_data_renegotiates() {
     );
     tx.delba_sent(WmmUserPriority::UP0);
     assert_eq!(tx.poll(at(6_000), SendRoom::Free), None);
-    tx.traffic(WmmUserPriority::UP0, at(7_000));
+    tx.traffic(WmmUserPriority::UP0);
     assert_eq!(
         tx.poll(at(7_000), SendRoom::Free),
         Some(TxBlockAckOwed::Negotiate {
@@ -416,23 +426,23 @@ fn a_stale_response_changes_nothing() {
 fn traffic_changes_the_agreements_only_when_it_queues_a_negotiation() {
     let mut tx = StaTxBlockAck::new(POLICY).unwrap();
     assert!(
-        !tx.traffic(WmmUserPriority::UP0, at(0)),
+        !tx.traffic(WmmUserPriority::UP0),
         "before admission it changes nothing"
     );
     tx.associate(BlockAckAdmission::Admitted);
     assert!(
-        tx.traffic(WmmUserPriority::UP0, at(0)),
+        tx.traffic(WmmUserPriority::UP0),
         "an idle TID queues its negotiation"
     );
     assert!(
-        !tx.traffic(WmmUserPriority::UP0, at(1)),
+        !tx.traffic(WmmUserPriority::UP0),
         "a queued one is only recorded"
     );
     let mut tx = operational();
     let deadline = tx.deadline(SendRoom::Free);
     assert!(deadline.is_some());
     assert!(
-        !tx.traffic(WmmUserPriority::UP0, at(1_000)),
+        !tx.traffic(WmmUserPriority::UP0),
         "an operational one keeps its earlier inactivity end"
     );
     assert_eq!(tx.deadline(SendRoom::Free), deadline);
