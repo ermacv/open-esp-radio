@@ -6,7 +6,8 @@
 //! the RTC watchdog the bootloader armed. A wait ends with its value, or with
 //! a [`WaitFailure`] naming it: past its own bound, or past the deadline.
 //!
-//! Like `oer-portable-time-contracts-settle`, a poll reads the time before each attempt and
+//! A poll's first attempt runs before it reads the time. Like
+//! `oer-portable-time-contracts-settle`, it reads the time before each later one and
 //! runs one attempt after the limit was seen, so an interrupt between an
 //! attempt and the time check never fails a wait whose hardware completed
 //! meanwhile.
@@ -167,8 +168,8 @@ impl<'clock, C: Clock<D> + ?Sized, D: Deadlines> BootDeadline<'clock, C, D> {
     /// and one [`TICK`] (the least time the bound gives), or the deadline,
     /// have passed; the first attempt always runs, and so does
     /// one after either limit was seen. The bound is counted from this
-    /// wait's own start: what ran before it is counted against the deadline
-    /// alone.
+    /// wait's own start, the end of a first attempt that found nothing: what ran
+    /// before it is counted against the deadline alone.
     pub fn poll<T>(
         &self,
         wait: BootWait,
@@ -187,13 +188,19 @@ impl<'clock, C: Clock<D> + ?Sized, D: Deadlines> BootDeadline<'clock, C, D> {
         state: T,
         mut attempt: impl FnMut(T) -> Result<U, T>,
     ) -> Result<U, WaitFailure> {
+        // What is ready at once is given without a look at the clock: it would be given
+        // whatever the clock said. A start that runs thousands of short transactions
+        // reads the clock for those alone that it waits for.
+        let mut state = match attempt(state) {
+            Ok(next) => return Ok(next),
+            Err(refused) => refused,
+        };
         // One tick more: the start's tick may be nearly over when it is read.
         let limit = self
             .clock
             .now()
             .saturating_add(on_its_clock(wait.bound))
             .saturating_add(on_its_clock(TICK));
-        let mut state = state;
         loop {
             let now = self.clock.now();
             state = match attempt(state) {
