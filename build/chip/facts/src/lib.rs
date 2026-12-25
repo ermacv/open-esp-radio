@@ -45,9 +45,6 @@ pub use model::*;
 pub use pma::{PMA_ADDRESS_INDEX, Pma, PmaEntry, PmaWindow, PmaWrite};
 pub use vectors::Vectors;
 
-/// Format of every layer file.
-pub const SCHEMA: u32 = 2;
-
 /// The keys of a chip layer that hold the image registry, not facts
 /// (`oer-build-chip-profile` reads them): a caller takes them out of the resolved
 /// table before [`Facts::from_table`].
@@ -1639,7 +1636,7 @@ pub(crate) mod tests {
         impl Source for Stray {
             fn read(&mut self, path: &str) -> Result<String> {
                 match path {
-                    "soc/espressif/x/facts/boards/b.toml" => Ok("schema = 2\n".into()),
+                    "soc/espressif/x/facts/boards/b.toml" => Ok("".into()),
                     _ => Err(format!("no {path}").into()),
                 }
             }

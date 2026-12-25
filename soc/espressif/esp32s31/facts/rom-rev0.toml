@@ -1,7 +1,6 @@
 # The ROM layer of the ESP32-S31's facts: the mask ROM of the revision 0
 # chip the board carries. It extends the chip layer; the part (parts/)
 # extends it.
-schema = 2
 extends = "chip.toml"
 
 # The mask ROM the stack analyses read: the pinned ROM ELF

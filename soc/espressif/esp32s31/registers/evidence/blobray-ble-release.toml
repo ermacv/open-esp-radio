@@ -1,5 +1,4 @@
 # Reviewed access facts only; instruction listings remain in ignored scratch.
-schema = 1
 
 [[sources]]
 id = "BLOB_S31_BLE_IRQ_RELEASE_SCOPE_20261027"

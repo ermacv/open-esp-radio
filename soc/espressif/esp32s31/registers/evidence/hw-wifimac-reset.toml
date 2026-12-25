@@ -1,6 +1,5 @@
 # SOURCE: what an RST_WIFIMAC pulse does to the words inside WIFI_MAC that
 # are the PHY's and the shared radio's; raw evidence is outside git.
-schema = 1
 
 [[sources]]
 id = "HW_WIFIMAC_RESET_KEYS_INVALID_WORDS_KEPT_20261220"

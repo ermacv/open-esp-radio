@@ -1,6 +1,5 @@
 # The AES accelerator's registers: the vendor's header, its driver interface
 # and the reference manual. What it cites is in sources.toml.
-schema = 3
 
 [type]
 name = "AES"

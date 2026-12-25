@@ -1,4 +1,4 @@
-//! The stack policy of an image family (`stack.toml`, schema 7): the stacks
+//! The stack policy of an image family (`stack.toml`): the stacks
 //! the gate bounds, each by the function that runs on it, the compiler move
 //! reporting limit, the margin above a proven bound and the guards below
 //! the stacks.
@@ -34,14 +34,10 @@ use serde::Deserialize;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-/// The policy schema this gate reads.
-pub const SCHEMA: u32 = 8;
-
 /// A target's stack policy.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct StackPolicy {
-    pub schema: u32,
     /// The reporting threshold for recorded function frames and implicit copies
     /// or moves (`-Z move-size-limit` with `-W large-assignments`).
     pub max_move_bytes: u64,
@@ -428,7 +424,6 @@ pub struct InterruptStack {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Extension {
-    schema: u32,
     extends: PathBuf,
     #[serde(default)]
     frame_exceptions: FrameExceptions,
@@ -471,15 +466,6 @@ impl StackPolicy {
                 .into());
             }
             let mut base = Self::parse(&base_path, &base_source)?;
-            if extension.schema != base.schema {
-                return Err(format!(
-                    "{} has schema {} but its base has schema {}",
-                    path.display(),
-                    extension.schema,
-                    base.schema
-                )
-                .into());
-            }
             base.frame_exceptions
                 .runtime
                 .extend(extension.frame_exceptions.runtime);
@@ -500,13 +486,6 @@ impl StackPolicy {
     }
 
     pub fn validate(&self) -> Result<()> {
-        if self.schema != SCHEMA {
-            return Err(format!(
-                "unsupported stack policy schema {}; expected {SCHEMA}",
-                self.schema
-            )
-            .into());
-        }
         if self.max_move_bytes == 0 {
             return Err("the move limit must be positive".into());
         }
@@ -980,13 +959,13 @@ mod tests {
         let directory = Path::new(POLICIES);
         fs.put(
             &directory.join("base.toml"),
-            b"schema=8\nmax_move_bytes=4096\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\nobserved_functions=['core::fmt::write']",
+            b"max_move_bytes=4096\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\nobserved_functions=['core::fmt::write']",
         )
         .unwrap();
         let extension = directory.join("image.toml");
         fs.put(
             &extension,
-            b"schema=8\nextends='base.toml'\nobserved_functions=['app::*']",
+            b"extends='base.toml'\nobserved_functions=['app::*']",
         )
         .unwrap();
         let policy = StackPolicy::load(&fs, &extension).unwrap();
@@ -994,7 +973,7 @@ mod tests {
         for patterns in ["['']", "['core::fmt::write']"] {
             fs.put(
                 &extension,
-                format!("schema=8\nextends='base.toml'\nobserved_functions={patterns}").as_bytes(),
+                format!("extends='base.toml'\nobserved_functions={patterns}").as_bytes(),
             )
             .unwrap();
             assert!(StackPolicy::load(&fs, &extension).is_err());
@@ -1010,7 +989,7 @@ mod tests {
         fs.put(&base_path, base_source.as_bytes()).unwrap();
         let base = StackPolicy::load(&fs, &base_path).unwrap();
         let path = directory.join("stack.toml");
-        let extension = "schema = 8\nextends = 'base.toml'\n\
+        let extension = "extends = 'base.toml'\n\
             [[frame_exceptions.runtime]]\nfunction = 'test::frame::<u8>'\n\
             reason = 'the local packet buffer'\nceiling_bytes = 8192\n";
         fs.put(&path, extension.as_bytes()).unwrap();
@@ -1052,8 +1031,7 @@ mod tests {
         let platform = root.join("soc/espressif/esp32s31/facts");
         let policy = platform.join("policy.toml");
         let base = platform.join("base.toml");
-        fs.put(&policy, b"schema = 8\nextends = 'base.toml'\n")
-            .unwrap();
+        fs.put(&policy, b"extends = 'base.toml'\n").unwrap();
         fs.put(
             &base,
             include_bytes!("../../../../soc/espressif/esp32s31/facts/stack.toml"),
@@ -1270,7 +1248,6 @@ mod tests {
     }
     fn policy() -> StackPolicy {
         StackPolicy {
-            schema: SCHEMA,
             max_move_bytes: 4096,
             max_copy_bytes: 2048,
             max_interrupt_copy_bytes: 512,
@@ -1428,7 +1405,7 @@ mod tests {
         fs.put(&path, source.as_bytes()).unwrap();
         StackPolicy::load(&fs, &path)
     }
-    const CORE_0: &str = "schema = 8\nmax_move_bytes = 4096\nmax_copy_bytes = 2048\nmax_interrupt_copy_bytes = 512\nmax_future_own_bytes = 512\n\
+    const CORE_0: &str = "max_move_bytes = 4096\nmax_copy_bytes = 2048\nmax_interrupt_copy_bytes = 512\nmax_future_own_bytes = 512\n\
         analysis_stack_bytes = 0x4000\n\
         [core.0.stack]\nroot = 'runtime_main'\n\
         [core.0.interrupt_stack]\n";
@@ -1441,7 +1418,7 @@ mod tests {
             "bottom_symbol = 'b'\ntop_symbol = 't'\n",
         ] {
             let task = format!(
-                "schema = 8\nmax_move_bytes = 4096\nmax_copy_bytes = 2048\nmax_interrupt_copy_bytes = 512\nmax_future_own_bytes = 512\n\
+                "max_move_bytes = 4096\nmax_copy_bytes = 2048\nmax_interrupt_copy_bytes = 512\nmax_future_own_bytes = 512\n\
                  analysis_stack_bytes = 0x4000\n\
                  [core.0.stack]\nroot = 'main'\n{storage}[core.0.interrupt_stack]\n"
             );
@@ -1568,7 +1545,7 @@ mod geometry_tests {
         for harts in [3, 7] {
             let last = harts - 1;
             let mut source = String::from(
-                "schema=8\nmax_move_bytes=4096\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes=65536\nisr_stack_guard_bytes={",
+                "max_move_bytes=4096\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes=65536\nisr_stack_guard_bytes={",
             );
             source.push_str(
                 &(0..harts)
@@ -1654,7 +1631,7 @@ mod geometry_tests {
 mod launch_tests {
     use super::*;
 
-    const TEMPLATE: &str = "schema = 8\nmax_move_bytes = 4096\nmax_copy_bytes = 2048\nmax_interrupt_copy_bytes = 512\nmax_future_own_bytes = 512\n\
+    const TEMPLATE: &str = "max_move_bytes = 4096\nmax_copy_bytes = 2048\nmax_interrupt_copy_bytes = 512\nmax_future_own_bytes = 512\n\
         analysis_stack_bytes = 8192\n\
         isr_stack_guard_bytes = { 0 = 4096, 1 = 1024 }\n\
         [core.0.stack]\nroot = 'runtime_main'\n\

@@ -1,5 +1,3 @@
-schema = 3
-
 [type]
 name = "RADIO"
 description = "Synthetic radio block: every field class and register construct."

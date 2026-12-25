@@ -4,7 +4,6 @@
 # catalog image (`lab/peers/esp32c5-*`) that has no profile. The
 # second-stage bootloader and the partition table are the SDK's
 # (`soc/espressif/esp32c5/vendor/esp-idf/`).
-schema = 4
 # The bare-metal Rust target its firmware builds for; the bundle records it.
 rust-target = "riscv32imac-unknown-none-elf"
 espflash-chip = "esp32c5"

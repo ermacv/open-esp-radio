@@ -1,5 +1,4 @@
 # Reviewed register evidence: vendor net80211.
-schema = 1
 
 # SOURCE(esp32s31): libnet80211[ieee80211_ioctl.o]::wifi_get_tsf_time_process,
 # libnet80211[ieee80211_hostap.o]::ieee80211_hostap_send_beacon_process,

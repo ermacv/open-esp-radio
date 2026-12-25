@@ -1,5 +1,4 @@
 # Reviewed software accesses; physical event identities remain bounded below.
-schema = 1
 
 [[sources]]
 id = "BLOB_S31_BT_BANK1_0_2_SCOPE_20261027"

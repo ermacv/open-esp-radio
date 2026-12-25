@@ -1,6 +1,6 @@
 //! Resolution of the layer files: `extends`, overrides and their checks.
 //!
-//! A layer is a TOML table with `schema = 2`. `extends` names its parents
+//! A layer is a TOML table. `extends` names its parents
 //! (one path or a list, relative to the file), each resolved first; parents
 //! share no key. The layer then adds its own keys: a key a parent already
 //! sets is an override, and every override names its source in the layer's
@@ -16,7 +16,7 @@ use alloc::{
 
 use toml::{Table, Value};
 
-use crate::{Error, Result, SCHEMA};
+use crate::{Error, Result};
 
 /// Where the layer files are read from: paths are relative to the repository
 /// root, with `/` separators.
@@ -28,7 +28,7 @@ pub trait Source {
 }
 
 /// The resolved layers of one file: the merged table, without the layer
-/// keys (`schema`, `extends`, `override`), and every file read, parents
+/// keys (`extends`, `override`), and every file read, parents
 /// first, the resolved file last.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layers {
@@ -54,7 +54,7 @@ pub fn resolve(source: &mut dyn Source, path: &str) -> Result<Layers> {
 }
 
 /// The files the resolution of `path` reads, parents first, from their
-/// `extends` alone: no schema, key or override is checked.
+/// `extends` alone: no key or override is checked.
 pub fn chain(source: &mut dyn Source, path: &str) -> Result<Vec<String>> {
     fn walk(
         source: &mut dyn Source,
@@ -93,17 +93,6 @@ fn resolve_file(
 ) -> Result<Merged> {
     enter(path, stack, files)?;
     let mut table = parse(source, path)?;
-    match table.remove("schema") {
-        Some(Value::Integer(schema)) if schema == i64::from(SCHEMA) => {}
-        Some(Value::Integer(schema)) => {
-            return Err(format!(
-                "{path} has schema {schema}; the facts model reads schema {SCHEMA}"
-            )
-            .into());
-        }
-        Some(_) => return Err(format!("{path}: `schema` is not a number").into()),
-        None => return Err(format!("{path} names no schema").into()),
-    }
     let parents = extends(&mut table, path)?;
     let mut overrides = overrides(&mut table, path)?;
     stack.push(path.to_string());
@@ -365,17 +354,17 @@ mod tests {
             .to_string()
     }
 
-    const BASE: &str = "schema = 2\n[memory]\nsram = 1\nflash = 2\n";
+    const BASE: &str = "[memory]\nsram = 1\nflash = 2\n";
 
     #[test]
     fn a_layer_adds_to_its_parents_and_reads_them_first() {
         let layers = resolve_in(
             alloc::vec![
                 ("a/base.toml", BASE),
-                ("a/isa.toml", "schema = 2\nisa = 'rv32imac'\n"),
+                ("a/isa.toml", "isa = 'rv32imac'\n"),
                 (
                     "a/b/top.toml",
-                    "schema = 2\nextends = ['../isa.toml', '../base.toml']\n\
+                    "extends = ['../isa.toml', '../base.toml']\n\
                      [memory]\npsram = 3\n",
                 ),
             ],
@@ -388,14 +377,14 @@ mod tests {
         assert_eq!(memory["sram"].as_integer(), Some(1));
         assert_eq!(memory["psram"].as_integer(), Some(3));
         assert_eq!(layers.table["isa"].as_str(), Some("rv32imac"));
-        for key in ["schema", "extends", "override"] {
+        for key in ["extends", "override"] {
             assert!(!layers.table.contains_key(key), "{key}");
         }
     }
 
     #[test]
     fn an_override_takes_effect_only_with_its_source() {
-        let top = "schema = 2\nextends = 'base.toml'\n[memory]\nsram = 9\n\
+        let top = "extends = 'base.toml'\n[memory]\nsram = 9\n\
                    [override]\n'memory.sram' = 'SOURCE: datasheet v1.0, table 3'\n";
         let layers = resolve_in(
             alloc::vec![("base.toml", BASE), ("top.toml", top)],
@@ -405,7 +394,7 @@ mod tests {
         assert_eq!(layers.table["memory"]["sram"].as_integer(), Some(9));
         assert_eq!(layers.table["memory"]["flash"].as_integer(), Some(2));
 
-        let silent = "schema = 2\nextends = 'base.toml'\n[memory]\nsram = 9\n";
+        let silent = "extends = 'base.toml'\n[memory]\nsram = 9\n";
         let refused = error(
             alloc::vec![("base.toml", BASE), ("top.toml", silent)],
             "top.toml",
@@ -415,7 +404,7 @@ mod tests {
 
         for reason in ["''", "'datasheet'", "'SOURCE:'", "1"] {
             let unsourced = format!(
-                "schema = 2\nextends = 'base.toml'\n[memory]\nsram = 9\n\
+                "extends = 'base.toml'\n[memory]\nsram = 9\n\
                  [override]\n'memory.sram' = {reason}\n"
             );
             let unsourced: &'static str = alloc::boxed::Box::leak(unsourced.into_boxed_str());
@@ -432,7 +421,7 @@ mod tests {
 
     #[test]
     fn an_override_of_a_key_no_parent_sets_is_refused() {
-        let top = "schema = 2\nextends = 'base.toml'\n[memory]\npsram = 9\n\
+        let top = "extends = 'base.toml'\n[memory]\npsram = 9\n\
                    [override]\n'memory.psram' = 'SOURCE: datasheet'\n";
         let refused = error(
             alloc::vec![("base.toml", BASE), ("top.toml", top)],
@@ -444,7 +433,7 @@ mod tests {
 
     #[test]
     fn a_table_replaced_by_a_value_is_an_override() {
-        let top = "schema = 2\nextends = 'base.toml'\nmemory = 'none'\n";
+        let top = "extends = 'base.toml'\nmemory = 'none'\n";
         let refused = error(
             alloc::vec![("base.toml", BASE), ("top.toml", top)],
             "top.toml",
@@ -458,8 +447,8 @@ mod tests {
         let refused = error(
             alloc::vec![
                 ("a.toml", BASE),
-                ("b.toml", "schema = 2\n[memory]\nflash = 5\n"),
-                ("top.toml", "schema = 2\nextends = ['a.toml', 'b.toml']\n"),
+                ("b.toml", "[memory]\nflash = 5\n"),
+                ("top.toml", "extends = ['a.toml', 'b.toml']\n"),
             ],
             "top.toml",
         );
@@ -473,8 +462,8 @@ mod tests {
     fn a_cycle_is_refused_with_its_path() {
         let refused = error(
             alloc::vec![
-                ("a.toml", "schema = 2\nextends = 'b.toml'\n"),
-                ("b.toml", "schema = 2\nextends = 'a.toml'\n"),
+                ("a.toml", "extends = 'b.toml'\n"),
+                ("b.toml", "extends = 'a.toml'\n"),
             ],
             "a.toml",
         );
@@ -483,7 +472,7 @@ mod tests {
             "{refused}"
         );
         let refused = error(
-            alloc::vec![("self.toml", "schema = 2\nextends = 'self.toml'\n")],
+            alloc::vec![("self.toml", "extends = 'self.toml'\n")],
             "self.toml",
         );
         assert!(refused.contains("cycle"), "{refused}");
@@ -502,11 +491,8 @@ mod tests {
         let refused = error(
             alloc::vec![
                 ("base.toml", BASE),
-                ("a.toml", "schema = 2\nextends = 'base.toml'\n"),
-                (
-                    "top.toml",
-                    "schema = 2\nextends = ['a.toml', 'base.toml']\n"
-                ),
+                ("a.toml", "extends = 'base.toml'\n"),
+                ("top.toml", "extends = ['a.toml', 'base.toml']\n"),
             ],
             "top.toml",
         );
@@ -514,18 +500,14 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_layer_schema_or_root_escape_is_refused() {
+    fn a_missing_layer_or_root_escape_is_refused() {
         let missing = error(
-            alloc::vec![("top.toml", "schema = 2\nextends = 'gone.toml'\n")],
+            alloc::vec![("top.toml", "extends = 'gone.toml'\n")],
             "top.toml",
         );
         assert!(missing.contains("gone.toml"), "{missing}");
-        let unversioned = error(alloc::vec![("top.toml", "id = 'x'\n")], "top.toml");
-        assert!(unversioned.contains("names no schema"), "{unversioned}");
-        let old = error(alloc::vec![("top.toml", "schema = 1\n")], "top.toml");
-        assert!(old.contains("schema 1"), "{old}");
         let escape = error(
-            alloc::vec![("top.toml", "schema = 2\nextends = '../up.toml'\n")],
+            alloc::vec![("top.toml", "extends = '../up.toml'\n")],
             "top.toml",
         );
         assert!(escape.contains("leaves the root"), "{escape}");
@@ -535,7 +517,7 @@ mod tests {
     fn the_chain_follows_extends_without_checking_the_layers() {
         let files = chain(
             &mut Files(alloc::vec![
-                ("x/top.toml", "schema = 9\nextends = 'base.toml'\n"),
+                ("x/top.toml", "extends = 'base.toml'\n"),
                 ("x/base.toml", "anything = 1\n"),
             ]),
             "x/top.toml",

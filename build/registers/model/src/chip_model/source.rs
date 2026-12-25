@@ -5,16 +5,12 @@ use std::collections::BTreeMap;
 use oer_build_registers_shape::mmio::{Dim, Sourced};
 use serde::Deserialize;
 
-/// The schema of a chip root file.
-pub const ROOT_SCHEMA: u32 = 4;
-
 /// The chip root: includes, instances, interrupts, the analog-I2C space,
 /// the devices behind command ports, RAM regions and the placement of
 /// memory layouts.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RootFile {
-    pub schema: u32,
     pub chip: String,
     /// The chip's shared dictionaries and flag sets, relative to the root.
     #[serde(default)]
