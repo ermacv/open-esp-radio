@@ -88,6 +88,8 @@ oer_protocols_hil_protocol::messages! {
     topic Moved = "radio-pair/moved";
     endpoint ResetWords = "radio-pair/reset-words" => ResetWordsRead;
     topic ResetWordsRead = "radio-pair/reset-words-read";
+    endpoint Bench = "radio-pair/bench" => Benched;
+    topic Benched = "radio-pair/benched";
 }
 
 /// The most waits one [`LevelWait`] answers.
@@ -1554,6 +1556,94 @@ pub enum Moved {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct ResetWords;
 
+/// MEASURE: one store of the bench's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Store {
+    pub address: u32,
+    pub value: u32,
+    pub byte: bool,
+}
+
+/// MEASURE: a step of [`Bench::Steps`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum BenchStep {
+    Store(Store),
+    Read(u32),
+    Micros(u16),
+}
+
+/// MEASURE: what the receiver's bench does.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Bench {
+    Steps(heapless::Vec<BenchStep, 12>),
+    /// Raise, clear, and read the watched bits eight times behind it.
+    Fall {
+        raise: Store,
+        clear: Store,
+        watch: (u32, u32),
+        trials: u16,
+    },
+    /// Raise, wait `delay` turns, close; the handler clears.
+    Close {
+        raise: Store,
+        close: Store,
+        open: Store,
+        clear: Store,
+        delay: u16,
+        trials: u16,
+    },
+    /// Raise; the handler leaves the cause and its entry closes the line.
+    Stand {
+        raise: Store,
+        clear: Store,
+        open: Store,
+        micros: u16,
+    },
+    Returned {
+        level: u8,
+        interrupt: bool,
+    },
+    Entries,
+    Around,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Benched {
+    Read(heapless::Vec<u32, 12>),
+    /// The trials whose bits rose; by the read that first found them gone, the last for none of
+    /// eight; the cycles behind the clear at that read's end.
+    Fell {
+        raised: u16,
+        reads: [u16; 9],
+        least: u32,
+        most: u32,
+    },
+    /// Entries before the closing store, after it, none, and twice; the most instructions and
+    /// cycles behind it.
+    Closed {
+        before: u16,
+        after: u16,
+        none: u16,
+        again: u16,
+        deepest: u32,
+        latest: u32,
+    },
+    Stood([u32; 3]),
+    Level([u32; 2]),
+    Entries {
+        all: u32,
+        empty: u32,
+    },
+    Around {
+        first: [u32; 6],
+        running: [u32; 6],
+        reset: [u32; 6],
+        stops: u32,
+        changed: u32,
+    },
+    Refused(Refusal),
+}
+
 /// The answer to [`ResetWords`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum ResetWordsRead {
@@ -2450,6 +2540,7 @@ oer_protocols_hil_agent::service! {
         ResetWords(ResetWords) => command reset_words,
         Agreement(Agreement) => command agreement,
         Marks(Marks) => command marks,
+        Bench(Bench) => command bench,
     }
 }
 

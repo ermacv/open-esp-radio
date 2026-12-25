@@ -15,6 +15,8 @@
 #[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/apart.rs"]
 mod apart;
+#[cfg(target_arch = "riscv32")]
+mod bench;
 // The waits' book: the radio reads it on the chip; the host tests it.
 #[cfg(any(test, target_arch = "riscv32"))]
 mod book;

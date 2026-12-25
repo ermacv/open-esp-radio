@@ -276,6 +276,9 @@ impl oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents for Causes<'_
         use core::sync::atomic::Ordering::Relaxed;
         let status =
             oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents::status(&*self.events);
+        if status.bits() == 0 {
+            crate::bench::EMPTY.fetch_add(1, Relaxed);
+        }
         let seen = <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents>::seen(&status);
         // ORDERING: Relaxed: the probe's diagnostic counts, written by this
         // handler and taken by the radio task on its hart; nothing is
@@ -330,6 +333,10 @@ pub fn wifi_interrupt(
     here: oer_soc_espressif_family_interrupt_table::Here<'_, WifiIrq>,
 ) -> oer_soc_espressif_family_interrupt_table::Leaves {
     use core::sync::atomic::Ordering::Relaxed;
+    if let Some(leaves) = crate::bench::entered() {
+        return leaves;
+    }
+    crate::bench::ALL.fetch_add(1, Relaxed);
     let entered = oer_portable_machine_riscv::cycle64();
     let mut causes = Causes {
         events: &mut part.part,
@@ -1401,6 +1408,13 @@ pub(crate) enum Answer {
     ResetWords(service::ResetWordsRead),
     Agreed(service::Agreed),
     Marked(service::Marked),
+    Benched(service::Benched),
+}
+
+impl From<service::Benched> for Answer {
+    fn from(answer: service::Benched) -> Self {
+        Self::Benched(answer)
+    }
 }
 
 impl From<service::Agreed> for Answer {
@@ -1584,6 +1598,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::ResetWords(answer) => frame.write(answer),
             Self::Agreed(answer) => frame.write(answer),
             Self::Marked(answer) => frame.write(answer),
+            Self::Benched(answer) => frame.write(answer),
         }
     }
 }
@@ -1922,6 +1937,7 @@ pub(crate) fn refused(request: ReceiverCommand, refusal: Refusal) -> Answer {
         ReceiverCommand::LastPass(_) => service::LastPassed::Refused(refusal).into(),
         ReceiverCommand::SetPasses(_) => service::PassesSet::Refused(refusal).into(),
         ReceiverCommand::Marks(_) => service::Marked::Refused(refusal).into(),
+        ReceiverCommand::Bench(_) => service::Benched::Refused(refusal).into(),
         ReceiverCommand::Agreement(_) => service::Agreed::Refused(refusal).into(),
     }
 }
@@ -2091,7 +2107,10 @@ async fn begun<'e>(
         apart!(
             kept.questions
                 .start(&mut rest.parts.walker, &mut cold, kept.timer, |mac| {
-                    first.get_or_insert_with(|| taken_back(&mac.readings().taken_back_words()));
+                    first.get_or_insert_with(|| {
+                        crate::bench::first();
+                        taken_back(&mac.readings().taken_back_words())
+                    });
                 },)
         );
     let (prepared, waited) = match started {
@@ -2159,6 +2178,7 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
             },
     } = kept.receive.stop(running, kept.own.hart()).await;
     let words = taken_back(&run.readings().taken_back_words());
+    let around = crate::bench::around();
     let (mut ring, answerer) = ring.into_parts();
     // The ring as the run left it, before the reset: after an anomaly no service
     // tells it.
@@ -2171,6 +2191,7 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
         place,
         power,
     } = stop_after_edge(&mut kept.questions, run, &bank, ring, edge, kept.cycles).await;
+    crate::bench::stopped(around);
     kept.stop_words = Some((words, taken_back(&mac.readings().taken_back_words())));
     drop((bank, power));
     kept.questions.home.call(mac.into()).await;
@@ -2296,6 +2317,7 @@ async fn worker(
                     let ring = kept.last_ring.clone();
                     answer(id, || service::Counters::AtRest { ring })
                 }
+                ReceiverCommand::Bench(request) => answer(id, || crate::bench::run(&request)),
                 other => answer(id, || refused(other, Refusal::NotUp)),
             };
         };
@@ -2393,6 +2415,7 @@ async fn running<'x>(
                 id.answer(Outcome::Marks(Marks { taken, answering }))
             }
             ReceiverCommand::Marks(request) => answer(id, || kept.marks.page(request.page)),
+            ReceiverCommand::Bench(request) => answer(id, || crate::bench::run(&request)),
             ReceiverCommand::ResetWords(_) => {
                 answer(id, || match (kept.first_words, kept.stop_words) {
                     (Some(first), Some((running, reset))) => service::ResetWordsRead::Read {

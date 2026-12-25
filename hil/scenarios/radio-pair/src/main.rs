@@ -34,7 +34,39 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 26] = [
+    Case {
+        name: "n-raise",
+        run: nine::raise,
+    },
+    Case {
+        name: "n-fall",
+        run: nine::fall,
+    },
+    Case {
+        name: "n-close",
+        run: nine::close,
+    },
+    Case {
+        name: "n-stand",
+        run: nine::stand,
+    },
+    Case {
+        name: "n-level",
+        run: nine::level,
+    },
+    Case {
+        name: "n-around",
+        run: nine::around,
+    },
+    Case {
+        name: "n-empty",
+        run: nine::empty,
+    },
+    Case {
+        name: "n-gates",
+        run: nine::gates,
+    },
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -352,6 +384,7 @@ mod keyed;
 mod level_restart;
 mod level_wait;
 mod move_channel;
+mod nine;
 mod queues;
 mod restore_fields;
 mod ring_full;
