@@ -11,14 +11,14 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, Channel, ChannelWidth, KeyWritten, ManagementTxPlan, PortPools,
-    PortRate, Received, RegulatedChannel, RetryPlan, RxMetadata, Signal, SupportedChannel, TxPort,
+    PortRate, RegulatedChannel, RetryPlan, RxMetadata, Signal, SupportedChannel, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     CopyPermit, EmptyKeyRoom, EndWord, EngineOfStation, FragmentContext, FrameClass, FrameEnd,
-    FrameOf, FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer, Rates, ReceivePolicy, Rest,
-    Room, STATION_COMMANDS, StationCommand, StationEnd, StationTickets, StationWord, Told, Turn,
-    Unsent,
+    FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer, Rates, ReceivePolicy, Rest, Room,
+    STATION_COMMANDS, StationCommand, StationEnd, StationTickets, StationWord, Told, Turn, Unsent,
 };
+use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, UnitDesk, UnitTicket};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::{AggregateRates, BssData, PpduPlan, RateLesson};
@@ -109,20 +109,35 @@ impl<'id> Rates<'id, ModelCaps> for Nobody {
     }
 }
 
-impl<'id> Told<'id> for Nobody {
+/// One ticket is enough for who reads a unit as it comes.
+type Desk = UnitDesk<(), 1>;
+
+fn desk() -> Desk {
+    UnitDesk::new::<0, 2>([()], Shares::constant::<1, 1, 1>())
+}
+
+/// The controller reads nothing.
+struct Unread {
+    desk: Desk,
+}
+
+impl<'id, L: AsRef<[u8]>, M: RxMetadata, const PEERS: usize> Told<'id, L, M, PEERS> for Unread {
+    type Units = Desk;
+
+    fn units(&self) -> &Desk {
+        &self.desk
+    }
+    fn units_mut(&mut self) -> &mut Desk {
+        &mut self.desk
+    }
     fn gate_closed(&mut self) {}
-    fn key_ended<const PEERS: usize>(&mut self, _: Peer<PEERS>, _: KeyWritten) {}
-    fn key_room<const PEERS: usize>(&mut self, _: Peer<PEERS>, _: EmptyKeyRoom) {}
-    fn frame<M: RxMetadata, const PEERS: usize>(&mut self, _: FrameOf<PEERS>, _: &Received<'_, M>) {
+    fn key_ended(&mut self, _: Peer<PEERS>, _: KeyWritten) {}
+    fn key_room(&mut self, _: Peer<PEERS>, _: EmptyKeyRoom) {}
+    fn heard(&mut self, unit: Heard<L, M, UnitTicket<(), 1>, PEERS>) {
+        self.desk.back(unit.read());
     }
     fn stranger(&mut self, _: IndividualAddress) {}
-    fn tid_named<const PEERS: usize>(
-        &mut self,
-        _: Peer<PEERS>,
-        _: WmmUserPriority,
-        _: SequenceNumber,
-    ) {
-    }
+    fn tid_named(&mut self, _: Peer<PEERS>, _: WmmUserPriority, _: SequenceNumber) {}
 }
 
 impl BackoffSource for Nobody {
@@ -174,6 +189,7 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                     8,
                     ReceivePolicy {
                         late: Duration::from_millis(10),
+                        first: Duration::from_millis(60),
                         gap: Duration::from_millis(100),
                         reassembly: Duration::from_millis(500),
                     },
@@ -216,7 +232,7 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                     network: &mut Nobody,
                     rates: &mut Nobody,
                     events: &mut (),
-                    told: &mut Nobody,
+                    told: &mut Unread { desk: desk() },
                     draws: &mut Nobody,
                     now: Instant::from_micros(1),
                 };

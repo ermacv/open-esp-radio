@@ -29,7 +29,7 @@ pub(super) const B: Client<2> = Client::<2>::new(1).unwrap();
 
 /// What a command came to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum End {
+pub(super) enum End {
     /// The frame of this place, its number among [`BssTickets::frames`].
     Frame(usize, FrameEnd),
     /// Or why it did not.
@@ -45,7 +45,7 @@ enum End {
 }
 
 /// The access point with both clients linked, open and carrying, voice held on the air.
-fn on_clients(act: impl for<'e, 'id> FnOnce(&'e mut Two<'e, 'id>, Beside<'id>)) {
+pub(super) fn on_clients(act: impl for<'e, 'id> FnOnce(&'e mut Two<'e, 'id>, Beside<'id>)) {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 8);
@@ -141,7 +141,7 @@ pub(super) fn asks<'id>(
 }
 
 /// What the commands came to, in the order a pump reads their ends; each block goes home.
-fn ends<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) -> Vec<End> {
+pub(super) fn ends<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) -> Vec<End> {
     let mut ends = Vec::new();
     while engine.clients_follow(&mut around.turn()) == Rest::Round {
         let _ = engine.round(&mut around.turn());
@@ -230,7 +230,7 @@ fn protected(client: [u8; 6]) -> ClientRoom {
 
 /// Client A leaves its open link, comes back on a protected one, held, and gets its key before a
 /// Message 3: what a controller does of a handshake.
-fn a_handshake<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
+pub(super) fn a_handshake<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
     tell(engine, around, A, ClientWord::Unlink);
     assert_eq!(ends(engine, around), [End::Unlinked(0)]);
     tell(engine, around, A, ClientWord::Link(protected(CLIENT_A)));

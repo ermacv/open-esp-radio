@@ -41,6 +41,7 @@ pub use aggregate::AggregateRetry;
 pub mod cost;
 pub mod engine;
 pub mod events;
+pub mod heard;
 pub mod lent;
 pub mod names;
 pub mod network;

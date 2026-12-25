@@ -204,7 +204,7 @@ where
     N: Network<P::Room, P::Lent, PEERS, MSDU>,
     R: Rates<'id, P::Caps>,
     E: EventSink<DataEvent>,
-    C: Told<'id>,
+    C: Told<'id, P::Lent, P::Meta, PEERS>,
     D: BackoffSource,
 {
     let mut rest = Rest::Event;

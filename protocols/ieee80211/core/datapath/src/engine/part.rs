@@ -20,6 +20,7 @@ use super::{
     RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage, Sleep,
     Starting, Told, VifRole, WmmUserPriority, either, here, more_than, withdraw_queue,
 };
+use super::{NamedBss, Readers};
 use crate::names::{self, Client, Member, PeerOf, QueueOf, Whose};
 use crate::own::{
     self, BEACON_LINE, Came, Commanding, Fate, GivenLines, Going, LINES, Lane, Line, Lying, Manner,
@@ -86,6 +87,8 @@ pub struct Part<
     /// The interface's receive rule's place, which its controller sets
     /// ([`FlowingData::rule`](super::FlowingData::rule)).
     pub(super) rule: RulePlace<'id, I>,
+    /// The BSS that a station's rule names.
+    pub(super) names_bss: NamedBss,
     /// The place of its own TSF, when it has one.
     pub(super) clock: I::Clock<'id>,
     /// Whom the last frame that it wrote itself was for.
@@ -228,6 +231,7 @@ impl<
                 }),
                 agreements: RxBlockAckStorage::new(banks, agreements, gap, share),
                 rule: RulePlace::new(rule),
+                names_bss: NamedBss::None,
                 clock: I::Clock::from(tsf),
                 served: PeerOf::of_index(Index::residue(0)),
                 names: Names::NONE,
@@ -558,10 +562,13 @@ pub trait Parts<
 
     /// Tell each draining TID whose list in the port is empty its number
     /// ([`Told::tid_named`]).
-    fn tell_drained<C: Told<'id>>(&mut self, port: &P, told: &mut C);
+    fn tell_drained<C: Told<'id, P::Lent, P::Meta, PEERS>>(&mut self, port: &P, told: &mut C);
 
     /// A round read the ring: the receive agreements' waits ([`Links::tick`]).
-    fn tick<N, C: Told<'id>>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, PEERS>);
+    fn tick<N, C: Told<'id, P::Lent, P::Meta, PEERS>>(
+        &mut self,
+        section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
+    );
 
     /// Each interface looks at its two lines ([`Line::look`]), and writes what it owes a peer next,
     /// once what it wrote before left the port.
@@ -605,7 +612,7 @@ pub trait Parts<
 
     /// Take the staged unit of `handle`: the part it is for does ([`Receive::staged`]), or it
     /// is nobody's ([`Receive::foreign`]).
-    fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
+    fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id, P::Lent, P::Meta, PEERS>>(
         &mut self,
         receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
@@ -613,7 +620,7 @@ pub trait Parts<
     ) -> LastPlace;
 
     /// Deliver what the reorder released ([`Receive::ready`]).
-    fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
+    fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id, P::Lent, P::Meta, PEERS>>(
         &mut self,
         receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
@@ -1186,11 +1193,14 @@ where
         self.0.own = own;
     }
 
-    fn tell_drained<C: Told<'id>>(&mut self, port: &P, told: &mut C) {
+    fn tell_drained<C: Told<'id, P::Lent, P::Meta, 1>>(&mut self, port: &P, told: &mut C) {
         self.0.tell_drained(port, told);
     }
 
-    fn tick<N, C: Told<'id>>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, 1>) {
+    fn tick<N, C: Told<'id, P::Lent, P::Meta, 1>>(
+        &mut self,
+        section: &mut Section<'_, '_, 'id, P, N, C, 1>,
+    ) {
         self.0.tick(section);
     }
 
@@ -1202,7 +1212,7 @@ where
         OwnAddresses::One(VifRole::Station, self.0.own)
     }
 
-    fn staged<N: Receives<P::Lent, 1>, C: Told<'id>>(
+    fn staged<N: Receives<P::Lent, 1>, C: Told<'id, P::Lent, P::Meta, 1>>(
         &mut self,
         receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, 1>,
@@ -1211,8 +1221,8 @@ where
         let own = self.own();
         let part = &mut self.0;
         match own.whose(&section.view(&handle)) {
-            Some(_) if part.data == Data::Flowing => {
-                receive.staged(section, part.links(), Length::ZERO, handle)
+            Some(readers) if part.data == Data::Flowing => {
+                receive.staged(section, part.links(), Length::ZERO, (handle, readers))
             }
             Some(_) | None => {
                 receive.foreign(section, handle);
@@ -1221,7 +1231,7 @@ where
         }
     }
 
-    fn ready<N: Receives<P::Lent, 1>, C: Told<'id>>(
+    fn ready<N: Receives<P::Lent, 1>, C: Told<'id, P::Lent, P::Meta, 1>>(
         &mut self,
         receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, 1>,
@@ -1356,11 +1366,14 @@ where
         self.0.own = own;
     }
 
-    fn tell_drained<C: Told<'id>>(&mut self, port: &P, told: &mut C) {
+    fn tell_drained<C: Told<'id, P::Lent, P::Meta, PEERS>>(&mut self, port: &P, told: &mut C) {
         self.0.tell_drained(port, told);
     }
 
-    fn tick<N, C: Told<'id>>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, PEERS>) {
+    fn tick<N, C: Told<'id, P::Lent, P::Meta, PEERS>>(
+        &mut self,
+        section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
+    ) {
         self.0.tick(section);
     }
 
@@ -1372,7 +1385,7 @@ where
         OwnAddresses::One(VifRole::AccessPoint, self.0.own)
     }
 
-    fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
+    fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id, P::Lent, P::Meta, PEERS>>(
         &mut self,
         receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
@@ -1381,12 +1394,12 @@ where
         let own = self.own();
         let part = &mut self.0;
         match own.whose(&section.view(&handle)) {
-            Some(_) if part.data == Data::Flowing => {
+            Some(readers) if part.data == Data::Flowing => {
                 if self.2.looked_for(&section.view(&handle), part.own) == Looked::ForANetwork {
                     section.read(handle);
                     return LastPlace::Free;
                 }
-                receive.staged(section, part.links(), Length::ZERO, handle)
+                receive.staged(section, part.links(), Length::ZERO, (handle, readers))
             }
             Some(_) | None => {
                 receive.foreign(section, handle);
@@ -1395,7 +1408,7 @@ where
         }
     }
 
-    fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
+    fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id, P::Lent, P::Meta, PEERS>>(
         &mut self,
         receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
@@ -1598,13 +1611,16 @@ where
         access_point.own = addresses.access_point;
     }
 
-    fn tell_drained<C: Told<'id>>(&mut self, port: &P, told: &mut C) {
+    fn tell_drained<C: Told<'id, P::Lent, P::Meta, PEERS>>(&mut self, port: &P, told: &mut C) {
         let (station, access_point, ..) = self;
         station.tell_drained(port, told);
         access_point.tell_drained(port, told);
     }
 
-    fn tick<N, C: Told<'id>>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, PEERS>) {
+    fn tick<N, C: Told<'id, P::Lent, P::Meta, PEERS>>(
+        &mut self,
+        section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
+    ) {
         let (station, access_point, ..) = self;
         station.tick(section);
         access_point.tick(section);
@@ -1625,7 +1641,7 @@ where
         })
     }
 
-    fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
+    fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id, P::Lent, P::Meta, PEERS>>(
         &mut self,
         receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
@@ -1634,18 +1650,27 @@ where
         let own = self.own();
         let (station, access_point, _, _, lane) = self;
         match own.whose(&section.view(&handle)) {
-            Some(VifRole::Station) if station.data == Data::Flowing => {
+            Some(readers @ (Readers::One(VifRole::Station) | Readers::Both))
+                if station.data == Data::Flowing =>
+            {
+                let readers = match access_point.data {
+                    Data::Flowing => readers,
+                    Data::Stopped | Data::Rested => Readers::One(VifRole::Station),
+                };
                 let others = access_point.agreements.retained();
-                receive.staged(section, station.links(), others, handle)
+                receive.staged(section, station.links(), others, (handle, readers))
             }
-            Some(VifRole::AccessPoint) if access_point.data == Data::Flowing => {
+            Some(Readers::One(VifRole::AccessPoint) | Readers::Both)
+                if access_point.data == Data::Flowing =>
+            {
                 let view = section.view(&handle);
                 if lane.looked_for(&view, access_point.own) == Looked::ForANetwork {
                     section.read(handle);
                     return LastPlace::Free;
                 }
                 let others = station.agreements.retained();
-                receive.staged(section, access_point.links(), others, handle)
+                let readers = Readers::One(VifRole::AccessPoint);
+                receive.staged(section, access_point.links(), others, (handle, readers))
             }
             Some(_) | None => {
                 receive.foreign(section, handle);
@@ -1654,7 +1679,7 @@ where
         }
     }
 
-    fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
+    fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id, P::Lent, P::Meta, PEERS>>(
         &mut self,
         receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
@@ -1973,6 +1998,7 @@ impl<
             keys,
             groups,
             agreements,
+            names_bss,
             ..
         } = self;
         Links {
@@ -1980,6 +2006,7 @@ impl<
                 at: At {
                     own: *own,
                     data: *data,
+                    bss: *names_bss,
                 },
                 plane,
                 keys,
@@ -1994,6 +2021,7 @@ impl<
         At {
             own: self.own,
             data: self.data,
+            bss: self.names_bss,
         }
     }
 
@@ -2053,7 +2081,7 @@ impl<
     fn tick<N, C, const PEERS: usize>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, PEERS>)
     where
         P: DataPlanePort<'id>,
-        C: Told<'id>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
     {
         if self.data == Data::Flowing {
             self.links().tick(section);
@@ -2159,8 +2187,8 @@ impl<
     fn waits_since(&self, peer: PeerOf<I, COUNT>) -> Option<Instant> {
         let kept = &self.plane.linked(peer)?.kept;
         match (kept.carriage, kept.sleep) {
-            (Carriage::Held { since }, Sleep::Awake) => Some(since),
-            (Carriage::Held { since }, Sleep::Asleep { since: slept, .. }) => {
+            (Carriage::Held { since, .. }, Sleep::Awake) => Some(since),
+            (Carriage::Held { since, .. }, Sleep::Asleep { since: slept, .. }) => {
                 Some(since.min(slept))
             }
             (Carriage::Carrying, Sleep::Asleep { since, .. }) => Some(since),
@@ -3027,7 +3055,12 @@ impl<
 
     /// Tell each draining TID whose list in the port is empty its number
     /// ([`Told::tid_named`]).
-    fn tell_drained<C: Told<'id>, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    fn tell_drained<
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
+        const PEERS: usize,
+        const BYTES: usize,
+        const FRAMES: usize,
+    >(
         &mut self,
         port: &P,
         told: &mut C,

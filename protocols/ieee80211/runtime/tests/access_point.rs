@@ -18,16 +18,18 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, BackoffDraw, BackoffSource, Channel, ChannelWidth,
     EdcaParameterSet, GateNow, KeyWritten, ManagementTxPlan, PhyRate, PortPools, PortRate,
-    PortWake, RadioPort, ReceiveRule, Received, RegulatedChannel, RetryPlan, RxMeta, RxMetadata,
-    Signal, StartPoll, StopFrom, StopPoll, SupportedChannel, SupportedEdca, SupportedFilter,
-    TxPort,
+    PortWake, RadioPort, ReceiveRule, RegulatedChannel, RetryPlan, RxMeta, RxMetadata, Signal,
+    StartPoll, StopFrom, StopPoll, SupportedChannel, SupportedEdca, SupportedFilter, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     BSS_COMMANDS, BssCommand, BssEnd, BssEndWord, BssFacts, BssKeys, BssSays, BssTickets, BssWord,
     Client, ClientCommand, ClientEnd, ClientEndWord, ClientWord, CopyPermit, DataPlace, Done,
-    EmptyKeyRoom, EngineOfAccessPoint, FragmentContext, FrameClass, FrameEnd, FrameOf, FrameOrder,
-    FrameTo, GivenFrame, InterfacePolicy, LendPermit, Peer, PeerOf, QueryCommand, QueryEnd,
-    QueryWord, Rates, ReceivePolicy, Rest, Room, SaysHow, Starts, Told, Turn,
+    EmptyKeyRoom, EngineOfAccessPoint, FragmentContext, FrameClass, FrameEnd, FrameOrder, FrameTo,
+    GivenFrame, InterfacePolicy, LendPermit, Peer, PeerOf, QueryCommand, QueryEnd, QueryWord,
+    Rates, ReceivePolicy, Rest, Room, SaysHow, Starts, Told, Turn,
+};
+use oer_protocols_ieee80211_core_datapath::heard::{
+    Heard, Shares as UnitShares, UnitDesk, UnitTicket,
 };
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
@@ -168,28 +170,45 @@ impl<'id> Rates<'id, ModelCaps> for Nobody {
 }
 
 /// The frames that the engine told of, for the access point.
-#[derive(Default)]
-struct Heard(Vec<Vec<u8>>);
+/// One ticket is enough for who reads a unit as it comes.
+type Desk = UnitDesk<(), 1>;
 
-impl<'id> Told<'id> for Heard {
+fn desk() -> Desk {
+    UnitDesk::new::<0, 2>([()], UnitShares::constant::<1, 1, 1>())
+}
+
+struct Controller {
+    frames: Vec<Vec<u8>>,
+    desk: Desk,
+}
+
+impl Default for Controller {
+    fn default() -> Self {
+        Self {
+            frames: Vec::new(),
+            desk: desk(),
+        }
+    }
+}
+
+impl<'id, L: AsRef<[u8]>, M: RxMetadata, const PEERS: usize> Told<'id, L, M, PEERS> for Controller {
+    type Units = Desk;
+
+    fn units(&self) -> &Desk {
+        &self.desk
+    }
+    fn units_mut(&mut self) -> &mut Desk {
+        &mut self.desk
+    }
     fn gate_closed(&mut self) {}
-    fn key_ended<const PEERS: usize>(&mut self, _: Peer<PEERS>, _: KeyWritten) {}
-    fn key_room<const PEERS: usize>(&mut self, _: Peer<PEERS>, _: EmptyKeyRoom) {}
-    fn frame<M: RxMetadata, const PEERS: usize>(
-        &mut self,
-        _: FrameOf<PEERS>,
-        received: &Received<'_, M>,
-    ) {
-        self.0.push(received.bytes.to_vec());
+    fn key_ended(&mut self, _: Peer<PEERS>, _: KeyWritten) {}
+    fn key_room(&mut self, _: Peer<PEERS>, _: EmptyKeyRoom) {}
+    fn heard(&mut self, unit: Heard<L, M, UnitTicket<(), 1>, PEERS>) {
+        self.frames.push(unit.frame().bytes.to_vec());
+        self.desk.back(unit.read());
     }
     fn stranger(&mut self, _: IndividualAddress) {}
-    fn tid_named<const PEERS: usize>(
-        &mut self,
-        _: Peer<PEERS>,
-        _: WmmUserPriority,
-        _: SequenceNumber,
-    ) {
-    }
+    fn tid_named(&mut self, _: Peer<PEERS>, _: WmmUserPriority, _: SequenceNumber) {}
 }
 
 impl BackoffSource for Nobody {
@@ -211,7 +230,7 @@ type QueryLane = Circulation<OfClient<QueryWord, CLIENTS>, OfClient<FrameEnd, CL
 /// whether the access point is to be woken.
 macro_rules! pass {
     ($engine:expr, $radio:expr, $port:expr) => {
-        pass!($engine, $radio, $port, Heard::default())
+        pass!($engine, $radio, $port, Controller::default())
     };
     ($engine:expr, $radio:expr, $port:expr, $told:expr) => {{
         let mut cx = Context::from_waker(Waker::noop());
@@ -293,7 +312,7 @@ macro_rules! turn {
             network: &mut Nobody,
             rates: &mut Nobody,
             events: &mut (),
-            told: &mut Heard::default(),
+            told: &mut Controller::default(),
             draws: &mut Nobody,
             now: NOW,
         }
@@ -350,6 +369,7 @@ macro_rules! on_lanes {
                                 8,
                                 ReceivePolicy {
                                     late: Duration::from_millis(10),
+                                    first: Duration::from_millis(60),
                                     gap: Duration::from_millis(100),
                                     reassembly: Duration::from_millis(500),
                                 },
@@ -568,9 +588,9 @@ macro_rules! serve {
                     ApAction::Notify(notice) => told.push(notice),
                 }
             }
-            let mut heard = Heard::default();
+            let mut heard = Controller::default();
             let _: Signal = pass!(&mut $engine, &mut $radio, $port, heard);
-            for frame in heard.0 {
+            for frame in heard.frames {
                 idle = 0;
                 let lent = ApLent {
                     aes: &mut SoftwareAes128,

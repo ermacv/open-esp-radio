@@ -11,11 +11,14 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, KeyWritten, PortRate, Protection, Received as Heard, RetryPlan,
-    RetryStage, RxHead, RxMetadata, Signal, VifRole,
+    RetryStage, RxHead, Signal, VifRole,
 };
 use oer_protocols_ieee80211_core_datapath::{
-    engine::{CopyPermit, EmptyKeyRoom, FrameOf, LendPermit, Peer, Rates, Room, Told, Turn},
+    engine::{
+        CopyPermit, EmptyKeyRoom, FrameOf, LendPermit, Peer, Rates, Readers, Room, Told, Turn,
+    },
     events::DataEvent,
+    heard::{Heard as HeardUnit, Shares, UnitDesk, UnitTicket},
     lent::LentData,
     network::{Answer, Grant, More, Receives, Sends},
     plane::{AggregateRates, PpduPlan, RateLesson},
@@ -34,7 +37,7 @@ use oer_protocols_ieee80211_wire::{
 
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room as Lendable;
 
-use crate::memory::{BUFFERS, Caps, Lent as Home, PLACE, ProbePort, TxBuffer, Words};
+use crate::memory::{BUFFERS, Caps, Lent as Home, PLACE, ProbePort, STAGING, TxBuffer, Words};
 use crate::radio::Identity;
 use crate::role::{self, LENT, MSDU, PEERS};
 
@@ -80,6 +83,7 @@ impl<'id> Ends<'id> {
             },
             losses: Losses(0),
             told: Controller {
+                desk: desk(),
                 key: Crossing::Home(key),
                 probe_responses: 0,
                 beacons: service::Beacons::NONE,
@@ -659,27 +663,29 @@ fn ssid_of(octets: &[u8]) -> Option<&[u8]> {
 /// The controller's end: where the place in which a pairwise key crosses is, and what it is told.
 pub(crate) struct Controller {
     pub(crate) key: Crossing<EmptyKeyRoom>,
+    desk: Desk,
     /// The Probe Responses that the station's interface was given of the scenario's network.
     pub(crate) probe_responses: u16,
     /// Its beacons.
     pub(crate) beacons: service::Beacons,
 }
 
-impl<'id> Told<'id> for Controller {
-    fn gate_closed(&mut self) {}
-    fn key_ended<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, _end: KeyWritten) {}
-    fn key_room<const PEERS: usize>(&mut self, _peer: Peer<PEERS>, room: EmptyKeyRoom) {
-        self.key = Crossing::Home(room);
-    }
-    fn frame<M: RxMetadata, const PEERS: usize>(
-        &mut self,
-        of: FrameOf<PEERS>,
-        frame: &Heard<'_, M>,
-    ) {
+/// The tickets of what it is lent, the product's numbers. It stands on the engine's task and reads a
+/// unit as it comes.
+type Desk = UnitDesk<(), 4>;
+
+/// Every ticket home.
+fn desk() -> Desk {
+    UnitDesk::new::<{ role::WINDOW }, STAGING>([(); 4], Shares::constant::<2, 3, 4>())
+}
+
+impl Controller {
+    /// Count what the station's interface hears of the scenario's network.
+    fn hears<M>(&mut self, of: FrameOf<PEERS>, frame: &Heard<'_, M>) {
         let RxHead::Frame(header) = frame.head else {
             return;
         };
-        if !matches!(of, FrameOf::Stranger(VifRole::Station))
+        if !matches!(of, FrameOf::Stranger(Readers::One(VifRole::Station)))
             || !header.control.is_management_frame()
             || ssid_of(frame.bytes) != Some(service::SSID)
         {
@@ -697,12 +703,26 @@ impl<'id> Told<'id> for Controller {
             _ => {}
         }
     }
-    fn stranger(&mut self, _: IndividualAddress) {}
-    fn tid_named<const PEERS: usize>(
-        &mut self,
-        _peer: Peer<PEERS>,
-        _tid: WmmUserPriority,
-        _number: SequenceNumber,
-    ) {
+}
+
+impl<'id, L: AsRef<[u8]>, M> Told<'id, L, M, PEERS> for Controller {
+    type Units = Desk;
+
+    fn units(&self) -> &Desk {
+        &self.desk
     }
+    fn units_mut(&mut self) -> &mut Desk {
+        &mut self.desk
+    }
+    fn gate_closed(&mut self) {}
+    fn key_ended(&mut self, _peer: Peer<PEERS>, _end: KeyWritten) {}
+    fn key_room(&mut self, _peer: Peer<PEERS>, room: EmptyKeyRoom) {
+        self.key = Crossing::Home(room);
+    }
+    fn heard(&mut self, unit: HeardUnit<L, M, UnitTicket<(), 4>, PEERS>) {
+        self.hears(unit.of(), &unit.frame());
+        self.desk.back(unit.read());
+    }
+    fn stranger(&mut self, _: IndividualAddress) {}
+    fn tid_named(&mut self, _: Peer<PEERS>, _: WmmUserPriority, _: SequenceNumber) {}
 }

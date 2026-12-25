@@ -8,14 +8,15 @@ use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, GateNow, KeyWritten, PortPools, PortRate, PortRates, RadioPort,
-    Received, RetryPlan, RxMetadata, StartPoll, TxPort,
+    RetryPlan, RxMetadata, StartPoll, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     CopyPermit, DataPlace, EmptyKeyRoom, EmptyLinkRoom, EngineOfStation, FlowingData,
-    FragmentContext, FrameOf, InterfacePolicy, LendPermit, Part, Peer as At, PeerPlace, Rates,
+    FragmentContext, InterfacePolicy, LendPermit, Part, Peer as At, PeerPlace, Rates,
     ReceivePolicy, Rest, Room, RxRefusals, StationCommanded, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
+use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, UnitDesk, UnitTicket};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::{
@@ -193,33 +194,51 @@ impl<'m> Rates<'m, ModelCaps> for OneRate<'m> {
 }
 
 /// What the engine told, for the station.
-#[derive(Default)]
-struct Controller(VecDeque<EngineTold>);
+/// One ticket is enough for who reads a unit as it comes.
+type Desk = UnitDesk<(), 1>;
 
-impl<'m> Told<'m> for Controller {
+fn desk() -> Desk {
+    UnitDesk::new::<0, 2>([()], Shares::constant::<1, 1, 1>())
+}
+
+struct Controller {
+    told: VecDeque<EngineTold>,
+    desk: Desk,
+}
+
+impl Default for Controller {
+    fn default() -> Self {
+        Self {
+            told: VecDeque::new(),
+            desk: desk(),
+        }
+    }
+}
+
+impl<'id, L: AsRef<[u8]>, M: RxMetadata, const PEERS: usize> Told<'id, L, M, PEERS> for Controller {
+    type Units = Desk;
+
+    fn units(&self) -> &Desk {
+        &self.desk
+    }
+    fn units_mut(&mut self) -> &mut Desk {
+        &mut self.desk
+    }
     fn gate_closed(&mut self) {}
-    fn key_ended<const PEERS: usize>(&mut self, _peer: At<PEERS>, _end: KeyWritten) {}
-    fn key_room<const PEERS: usize>(&mut self, _peer: At<PEERS>, _room: EmptyKeyRoom) {
+    fn key_ended(&mut self, _: At<PEERS>, _: KeyWritten) {}
+    fn key_room(&mut self, _: At<PEERS>, _: EmptyKeyRoom) {
         panic!("a key comes with a frame alone");
     }
-    fn frame<M: RxMetadata, const PEERS: usize>(
-        &mut self,
-        _of: FrameOf<PEERS>,
-        frame: &Received<'_, M>,
-    ) {
-        self.0.push_back(EngineTold::Frame(
+    fn heard(&mut self, unit: Heard<L, M, UnitTicket<(), 1>, PEERS>) {
+        let frame = unit.frame();
+        self.told.push_back(EngineTold::Frame(
             frame.bytes.to_vec(),
             *frame.meta.common(),
         ));
+        self.desk.back(unit.read());
     }
     fn stranger(&mut self, _: IndividualAddress) {}
-    fn tid_named<const PEERS: usize>(
-        &mut self,
-        _peer: At<PEERS>,
-        _tid: WmmUserPriority,
-        _number: SequenceNumber,
-    ) {
-    }
+    fn tid_named(&mut self, _: At<PEERS>, _: WmmUserPriority, _: SequenceNumber) {}
 }
 
 struct LeastBackoff;
@@ -392,7 +411,7 @@ impl Meeting<'_, '_> {
                 | StationEnd::Stopped(_)
                 | StationEnd::He(..) => panic!("nobody asked for it"),
             };
-            self.told.0.push_back(EngineTold::Ended(end));
+            self.told.told.push_back(EngineTold::Ended(end));
         }
     }
 }
@@ -457,7 +476,7 @@ impl DataEngine for Meeting<'_, '_> {
     }
 
     fn told(&mut self) -> Option<EngineTold> {
-        self.told.0.pop_front()
+        self.told.told.pop_front()
     }
 }
 
@@ -481,6 +500,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
                 .expect("the model has the rate");
             let policy = ReceivePolicy {
                 late: Duration::from_millis(10),
+                first: Duration::from_millis(60),
                 gap: Duration::from_millis(100),
                 reassembly: Duration::from_millis(500),
             };

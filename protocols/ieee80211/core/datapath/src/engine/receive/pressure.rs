@@ -36,6 +36,8 @@
 //!   reaches the head; a stopping interface's line goes back
 //!   ([`Pressure::withdraw`]).
 
+use core::num::NonZeroU8;
+
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
 
@@ -60,6 +62,9 @@ pub(super) enum Need<T> {
 pub(super) enum Link<W> {
     /// It does, for the peer `W`, whose network takes this much now.
     Carrying(W, Room),
+    /// The controller holds it, and has the message of this peer that lets it go, since then: its
+    /// first data is kept.
+    First(u8, Instant),
     /// The controller holds it (or the frame is of no link of ours).
     Held,
 }
@@ -85,19 +90,49 @@ pub(super) trait Slotted<const N: usize> {
 /// No line is nought, so an empty slot is octets of nought: a table in which nothing waits is a
 /// clear of its place, and no copy of constant memory.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
-enum Line {
-    Station = 1,
-    AccessPoint = 2,
-}
+struct Line(NonZeroU8);
 
 impl Line {
+    const STATION: Self = Self(NonZeroU8::MIN);
+    const ACCESS_POINT: Self = Self(NonZeroU8::MIN.saturating_add(1));
+
     const fn of(role: VifRole) -> Self {
         match role {
-            VifRole::Station => Self::Station,
-            VifRole::AccessPoint => Self::AccessPoint,
+            VifRole::Station => Self::STATION,
+            VifRole::AccessPoint => Self::ACCESS_POINT,
         }
     }
+
+    /// The place of client `peer` of an access point, whose first data waits for its link and not
+    /// for the network: in no line, where it would stop the others.
+    const fn first(peer: u8) -> Self {
+        Self(Self::ACCESS_POINT.0.saturating_add(1).saturating_add(peer))
+    }
+
+    /// Whether it is such a place.
+    const fn is_first(self) -> bool {
+        self.0.get() > Self::ACCESS_POINT.0.get()
+    }
+
+    /// Whether what waits in it is of the interface of `role`.
+    fn is_of(self, role: VifRole) -> bool {
+        self == Self::of(role) || (self.is_first() && role == VifRole::AccessPoint)
+    }
+}
+
+/// How many units of one client's first data are kept, and of all clients'.
+const FIRST: usize = 2;
+const FIRST_OF_ALL: usize = 4;
+
+/// What is to be done with a unit of a client's first data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Stands {
+    /// Its link carries: it waits for the network now, before what came later.
+    Goes,
+    /// The controller has not said.
+    Waits,
+    /// Its link is gone.
+    Ends,
 }
 
 /// One that waits for its network.
@@ -140,12 +175,12 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
         self.wait = self.wait.saturating_add(1);
     }
 
-    /// Since when the one that waits longest does.
-    fn oldest(&self) -> Option<Instant> {
+    /// When the first of them is over, each by `bound`.
+    fn bound(&self, bound: impl Fn(&Waiting<H>) -> Option<Instant>) -> Option<Instant> {
         if self.wait == 0 {
             return None;
         }
-        self.iter().map(|waiting| waiting.since).min()
+        self.iter().filter_map(bound).min()
     }
 
     fn iter(&self) -> impl Iterator<Item = &Waiting<H>> {
@@ -167,7 +202,22 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
 
     /// The one of `line` whose turn is first, taken out; `None`: none waits.
     fn pop(&mut self, line: VifRole) -> Option<Waiting<H>> {
-        let slot = self.first(line)?.handle.slot().slot(&mut self.at);
+        let slot = self.first(line)?.handle.slot();
+        self.take(slot)
+    }
+
+    /// One that `is`, taken out; `None`: none is.
+    fn pop_where(&mut self, is: impl Fn(&Waiting<H>) -> bool) -> Option<Waiting<H>> {
+        if self.wait == 0 {
+            return None;
+        }
+        let slot = self.iter().find(|waiting| is(waiting))?.handle.slot();
+        self.take(slot)
+    }
+
+    /// The one in `slot`, taken out.
+    fn take(&mut self, slot: Index<N>) -> Option<Waiting<H>> {
+        let slot = slot.slot(&mut self.at);
         self.wait = self.wait.saturating_sub(1);
         match core::mem::replace(slot, Slot::Free) {
             Slot::Waits(waiting) => Some(waiting),
@@ -212,6 +262,8 @@ pub(super) struct Pressure<U, A, const UNITS: usize, const ASIDES: usize> {
     /// The next one's turn.
     turn: u64,
     late: Duration,
+    /// How long a client's first data waits for its link, from the message that lets it go.
+    first: Duration,
     lent: u8,
 }
 
@@ -224,16 +276,23 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
             asides: Slots::new(),
             turn: 0,
             late,
+            first: Duration::ZERO,
             lent: 0,
         }
     }
 
-    /// One waits so long at most, from now on.
-    pub(super) const fn waits_for(&mut self, late: Duration) {
+    /// A unit waits `late` for its network at the most, and a client's first data `first` for its
+    /// link.
+    pub(super) const fn waits_for(&mut self, late: Duration, first: Duration) {
         self.late = late;
+        self.first = first;
     }
 
     /// The network gave `reclaimed` units back.
+    pub(super) const fn lends(&mut self) {
+        self.lent = self.lent.saturating_add(1);
+    }
+
     pub(super) fn reclaimed(&mut self, reclaimed: usize) {
         self.lent = self
             .lent
@@ -300,25 +359,61 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
 
     /// The first bound of what waits: its moment and `late`.
     pub(super) fn bound(&self) -> Option<Instant> {
-        let (units, asides) = (self.units.oldest(), self.asides.oldest());
-        units
-            .into_iter()
-            .chain(asides)
-            .min()?
-            .checked_add(self.late)
+        let units = self.units.bound(|waiting| self.over(waiting));
+        let asides = self.asides.bound(|waiting| self.over(waiting));
+        units.into_iter().chain(asides).min()
+    }
+
+    /// When `waiting` is over.
+    fn over<H>(&self, waiting: &Waiting<H>) -> Option<Instant> {
+        let wait = if waiting.line.is_first() {
+            self.first
+        } else {
+            self.late
+        };
+        waiting.since.checked_add(wait)
+    }
+
+    /// Look at the clients' first data at `now`: what goes waits for the network from now on, in
+    /// its turn, and one that waited too long, or whose link is gone, is given back. `None`: none
+    /// is left to give back.
+    pub(super) fn first_data(&mut self, stands: impl Fn(&U) -> Stands, now: Instant) -> Option<U> {
+        let goes = |waiting: &Waiting<U>| {
+            waiting.line.is_first() && stands(&waiting.handle) == Stands::Goes
+        };
+        while let Some(waiting) = self.units.pop_where(goes) {
+            self.units.put(Waiting {
+                line: Line::ACCESS_POINT,
+                since: now,
+                ..waiting
+            });
+        }
+        let first = self.first;
+        let over = |waiting: &Waiting<U>| {
+            let until = waiting.since.checked_add(first);
+            waiting.line.is_first()
+                && (stands(&waiting.handle) == Stands::Ends
+                    || until.is_some_and(|until| until <= now))
+        };
+        self.units.pop_where(over).map(|waiting| waiting.handle)
+    }
+
+    /// The link of client `peer` ends, or its key goes: one of its first data; `None`: none is left.
+    pub(super) fn first_data_of(&mut self, peer: u8) -> Option<U> {
+        let line = Line::first(peer);
+        let ended = self.units.pop_where(|waiting| waiting.line == line)?;
+        Some(ended.handle)
     }
 
     /// One of what waits in `line`, its head first: an interface's go back as its data
     /// stops. `None` when none is left.
     pub(super) fn withdraw(&mut self, line: VifRole) -> Option<Kind<U, A>> {
-        let unit = self
-            .units
-            .pop(line)
-            .map(|waiting| Kind::Unit(waiting.handle));
-        unit.or_else(|| {
-            let aside = self.asides.pop(line)?;
-            Some(Kind::Aside(aside.handle))
-        })
+        let unit = self.units.pop_where(|waiting| waiting.line.is_of(line));
+        if let Some(unit) = unit {
+            return Some(Kind::Unit(unit.handle));
+        }
+        let aside = self.asides.pop_where(|waiting| waiting.line.is_of(line))?;
+        Some(Kind::Aside(aside.handle))
     }
 
     /// The head of `line`, decided with what `unit` or `aside` reads of it: a held link's
@@ -411,10 +506,12 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
             Need::Unread(reason) => return Decision::Refused(Kind::Unit(unit), reason),
             need @ Need::Data(..) => need,
         };
-        let Link::Carrying(to, mut room) = link else {
-            return Decision::Refused(Kind::Unit(unit), RxRefusal::LinkHeld);
-        };
         let place = self.place(places);
+        let (to, mut room) = match link {
+            Link::Carrying(to, room) => (to, room),
+            Link::First(peer, since) => return self.keeps_first(unit, (peer, since), place, now),
+            Link::Held => return Decision::Refused(Kind::Unit(unit), RxRefusal::LinkHeld),
+        };
         if self.none_waits(line)
             && let Some(answer) = room_for(need, place, &mut room)
         {
@@ -428,6 +525,35 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
             handle: unit,
             line: Line::of(line),
             since: now,
+            turn,
+        });
+        Decision::Kept
+    }
+
+    /// Keep `unit`, of the first data of a client whose message came at `since`, while its client
+    /// and all of them have fewer than their number, and a place stays free.
+    fn keeps_first<T, W>(
+        &mut self,
+        unit: U,
+        (peer, since): (u8, Instant),
+        place: Place,
+        now: Instant,
+    ) -> Decision<U, A, T, W> {
+        let line = Line::first(peer);
+        let of_all = self.units.iter().filter(|waiting| waiting.line.is_first());
+        let of_it = self.units.iter().filter(|waiting| waiting.line == line);
+        let over = since
+            .checked_add(self.first)
+            .is_none_or(|until| until <= now);
+        if over || of_all.count() >= FIRST_OF_ALL || of_it.count() >= FIRST || place == Place::Last
+        {
+            return Decision::Refused(Kind::Unit(unit), RxRefusal::LinkHeld);
+        }
+        let turn = self.next_turn();
+        self.units.put(Waiting {
+            handle: unit,
+            line,
+            since,
             turn,
         });
         Decision::Kept

@@ -7,11 +7,12 @@ use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     GroupPlace, Ieee80211Capabilities, InterfaceRole, KeyStays, KeyWritten, LinkCommands, Received,
-    RxHead, VifRole,
+    RxHead, RxHeader, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::RxAgreements;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpReplayFrontier, CcmpRxReplayState};
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RxDuplicateFilter;
+use oer_protocols_ieee80211_wire::action::ActionCategory;
 use oer_protocols_ieee80211_wire::ap::PsPoll;
 use oer_protocols_ieee80211_wire::block_ack::frame::parse_compressed_block_ack_request;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
@@ -22,7 +23,7 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 
 use super::keys::PeerKey;
 use super::part::BothAddresses;
-use super::{Carrying, Data, GroupKey, Kept, Retrieval, Sleep};
+use super::{Carriage, Carrying, Data, GroupKey, Kept, NamedBss, Readers, Retrieval, Sleep};
 use crate::names::PeerOf;
 use crate::plane::{AsksAgain, DataPlane, Linked, TxWindow, is_here};
 
@@ -48,6 +49,8 @@ pub(super) struct RxPeer<I, const COUNT: usize> {
     pub(super) management: FrameProtection,
     /// Whether its data goes, or the controller holds the link.
     pub(super) carrying: Carrying,
+    /// Of a client whose link is held, and whose EAPOL came, since when: its first data is kept.
+    pub(super) first_data_since: Option<Instant>,
     /// Whether its receive agreements are admitted: a QoS link's are.
     pub(super) agreements: RxAgreements,
 }
@@ -66,6 +69,7 @@ pub(super) struct Sender<'s, 'r, 'id, I, const COUNT: usize, const GROUPS: usize
     accepted: &'s mut RxDuplicateFilter,
     /// When a frame of it was last verified.
     pub(super) verified: &'s mut Instant,
+    carriage: &'s mut Carriage,
     /// The windows of our agreements with it.
     windows: &'s mut [Option<TxWindow>; 8],
     pairwise: &'s mut PeerKey<'id, I>,
@@ -125,6 +129,11 @@ impl<'id, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>
         }
     }
 
+    /// EAPOL of it came, for its controller.
+    pub(super) const fn eapol_came(&mut self, now: Instant) {
+        self.carriage.eapol_came(now);
+    }
+
     /// The frontier of its protected management frames; none without a key.
     pub(super) const fn management(&mut self) -> Option<&mut CcmpReplayFrontier> {
         self.pairwise.management()
@@ -180,8 +189,10 @@ impl OwnAddresses {
     /// - One to somebody else is the station's to overhear: who scans takes every Beacon and
     ///   Probe Response, whoever they are for (11.1.4.3.2, g) and j)). The station's receive
     ///   rule says whether the port gives one.
+    /// - A Public Action to a group without a BSS speaks to every receiver (9.3.3.1), so to both
+    ///   interfaces.
     /// - What says that it was sent by us was not.
-    pub(super) fn whose<M>(self, view: &Received<'_, M>) -> Option<VifRole> {
+    pub(super) fn whose<M>(self, view: &Received<'_, M>) -> Option<Readers> {
         let is = |role, address| self.of(role).is_some_and(|own| own.get() == address);
         let station = |address| is(VifRole::Station, address);
         let access_point = |address| is(VifRole::AccessPoint, address);
@@ -203,7 +214,9 @@ impl OwnAddresses {
                     parse_compressed_block_ack_request(view.bytes)
                         .map(|request| (request.receiver, request.transmitter))
                 })?;
-                return ours(receiver).filter(|_| ours(transmitter).is_none());
+                return ours(receiver)
+                    .filter(|_| ours(transmitter).is_none())
+                    .map(Readers::One);
             }
         };
         if ours(header.transmitter).is_some() {
@@ -230,11 +243,26 @@ impl OwnAddresses {
                 ManagementSubtype::ProbeRequest => return None,
                 ManagementSubtype::Beacon => VifRole::Station,
                 _ if of_ours => VifRole::AccessPoint,
+                ManagementSubtype::Action
+                    if header.address3 == Eui48::BROADCAST && is_public(header, view.bytes) =>
+                {
+                    return Some(match self {
+                        Self::One(role, _) => Readers::One(role),
+                        Self::Both(_) => Readers::Both,
+                    });
+                }
                 _ => VifRole::Station,
             }
         };
-        self.of(role).map(|_| role)
+        self.of(role).map(|_| Readers::One(role))
     }
+}
+
+/// Whether the Action frame of `header` in `octets` is a Public one, which goes in the open.
+fn is_public(header: &RxHeader, octets: &[u8]) -> bool {
+    octets
+        .get(usize::from(header.body))
+        .is_some_and(|category| ActionCategory::new(*category) == ActionCategory::PUBLIC)
 }
 
 /// An interface at its own address, as a round reads it: nothing is anyone's while its data
@@ -243,6 +271,8 @@ impl OwnAddresses {
 pub(super) struct At {
     pub(super) own: IndividualAddress,
     pub(super) data: Data,
+    /// The BSS that a station's receive rule names.
+    pub(super) bss: NamedBss,
 }
 
 impl At {
@@ -268,7 +298,7 @@ impl At {
 }
 
 /// Who `linked`, at `peer` of the interface at `own`, is.
-fn rx_peer<I, const COUNT: usize>(
+fn rx_peer<I: InterfaceRole, const COUNT: usize>(
     peer: PeerOf<I, COUNT>,
     linked: &Linked<Kept>,
     own: Eui48,
@@ -281,6 +311,10 @@ fn rx_peer<I, const COUNT: usize>(
         protection: link.header.protection(),
         management: link.management,
         carrying: linked.kept.carriage.is(),
+        // Without a key anybody could send it.
+        first_data_since: linked.kept.carriage.first_data().filter(|_| {
+            I::ROLE == VifRole::AccessPoint && link.header.protection() == LinkProtection::Ccmp
+        }),
         agreements: match link.header.peer_qos() {
             PeerQos::Qos => RxAgreements::Admitted,
             PeerQos::NonQos => RxAgreements::Declined,
@@ -310,6 +344,7 @@ where
             from: rx_peer(peer, linked, own)?,
             accepted: &mut linked.kept.accepted,
             verified: &mut linked.kept.verified,
+            carriage: &mut linked.kept.carriage,
             windows: &mut linked.link.windows,
             pairwise: &mut *peer.index().slot(self.keys),
             groups: self.groups,
