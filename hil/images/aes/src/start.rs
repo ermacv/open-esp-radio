@@ -3,7 +3,7 @@
 use core::{convert::Infallible, pin::pin};
 
 use oer::esp32s31::{
-    Chip, Controller, Entropy, First, InterruptTable, Interrupts, Root, StartFault,
+    Chip, Controller, Entropy, First, InterruptTable, Interrupts, Root, StartFault, Time, Waits,
     aes::{AesEngine, AesStop, CryptoSource, aes_engine},
     console,
 };
@@ -25,14 +25,15 @@ fn main(chip: Chip<Controller>) -> ! {
 
 fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     let last = chip.last();
-    let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
+    let (chip, irq, hart) = chip.adopt(InterruptTable)?;
     let Interrupts {
         alarm,
         console_usb,
         wake,
     } = irq;
-    let timer = chip.system_timer;
-    let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm1)?;
+    let time = Time::start(chip.system_timer)?;
+    let waits = Waits::new();
+    let own = hart.waits(&waits, time.clock, alarm, time.alarm1);
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
 
     // The blocks are polled: no entry of the table binds the AES interrupt.
@@ -74,7 +75,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     });
     let lines = chip.software_interrupts;
     hart.run(
-        &time,
+        own,
         chip.watchdogs.rtc,
         lines.line0,
         wake,

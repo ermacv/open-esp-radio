@@ -76,17 +76,27 @@ impl<T, G: Single> OnceValue<T, G> {
     /// Publish the value, for the right the cell names. There is one such right, so
     /// nothing refuses it.
     pub fn fill(&self, right: G, value: T) {
+        self.write(right, value);
+    }
+
+    /// [`fill`](Self::fill), and the value as every reader finds it.
+    #[must_use = "`fill` publishes a value for its readers alone"]
+    pub fn publish(&self, right: G, value: T) -> &T {
+        self.write(right, value)
+    }
+
+    fn write(&self, right: G, value: T) -> &T {
         drop(right);
         #[expect(unsafe_code, reason = "the one right writes the unpublished cell")]
         // SAFETY: a value of `G` comes to be once in the program's life (`Single`)
         // and is used up here, and nothing else writes a cell that names one; no
-        // reader reaches the place before READY.
-        unsafe {
-            (*self.value.get()).write(value)
-        };
+        // reader reaches the place before READY. Nothing writes it after, so the
+        // reference it leaves is shared from here on, as `get`'s.
+        let value: &T = unsafe { (*self.value.get()).write(value) };
         // ORDERING: Release: the value written above is seen by a reader whose
         // `Acquire` load finds READY.
         self.state.store(READY, Ordering::Release);
+        value
     }
 }
 

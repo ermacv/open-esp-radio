@@ -370,8 +370,13 @@ mod tests {
         assert_eq!(cell.take(), Err(Claim::Kept));
         let once = OnceValue::<u32, Right<Said>>::new();
         assert_eq!((once.is_requested(), once.get()), (false, None));
-        once.fill(said, 9);
-        assert_eq!((once.is_requested(), once.get()), (true, Some(&9)));
+        let said: &u32 = once.publish(said, 9);
+        assert_eq!(
+            (once.is_requested(), once.get()),
+            (true, Some(said)),
+            "what it gives is what every reader finds"
+        );
+        assert!(once.get().is_some_and(|read| core::ptr::eq(read, said)));
     }
 
     crate::own_series! { Shared; Written; Twice; }

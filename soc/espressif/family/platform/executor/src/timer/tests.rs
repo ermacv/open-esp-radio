@@ -1,10 +1,4 @@
-use std::{
-    cell::{Cell, RefCell},
-    pin::pin,
-    rc::Rc,
-    sync::Arc,
-    task::Wake,
-};
+use std::{cell::Cell, pin::pin, rc::Rc, sync::Arc, task::Wake};
 
 use super::*;
 use crate::{
@@ -13,41 +7,50 @@ use crate::{
         Current, poll_round,
         tests::{TestBinding, ready},
     },
-    timer_queue::WakeQueue,
 };
+use core::task::Waker;
 
 /// The executor the tests' roots run on.
-const EXECUTOR: u8 = 2;
+const EXECUTOR: u8 = 1;
+/// The counter's steps in a microsecond.
+const RATE: u64 = 16;
 
 std::thread_local! {
-    /// This test thread's counter, in microseconds, and its executor's queue.
+    /// This test thread's counter, in microseconds.
     static COUNTED: Cell<u64> = const { Cell::new(0) };
-    static QUEUE: RefCell<WakeQueue> = const { RefCell::new(WakeQueue::new()) };
 }
 
 fn mark(index: u8) {
     ready(EXECUTOR).expect("a test executor").mark(index);
 }
 
-impl Waits for TestBinding {
-    fn counted() -> Duration {
-        Duration::from_micros(COUNTED.get())
+/// The latch of this test thread's counter.
+pub struct Counter;
+static COUNTER: Counter = Counter;
+impl CounterLatch for Counter {
+    fn update(&self) {}
+    fn valid(&self) -> bool {
+        true
     }
-    fn register(at: Duration, task: TaskId) -> Registration {
-        assert_eq!(task.executor(), SoftwareInterrupt::constant::<EXECUTOR>());
-        QUEUE.with_borrow_mut(|queue| {
-            queue.schedule_wake(at.as_micros(), task.index(), || COUNTED.get(), mark)
-        });
-        Registration::Queued
+    fn high(&self) -> u32 {
+        u32::try_from((COUNTED.get() * RATE) >> 32).unwrap()
+    }
+    fn low(&self) -> u32 {
+        u32::try_from((COUNTED.get() * RATE) & u64::from(u32::MAX)).unwrap()
     }
 }
 
+impl Counts for TestBinding {
+    type Counter = Counter;
+    const RATE: NonZeroU64 = NonZeroU64::new(RATE).unwrap();
+}
+
 /// Run `rounds` rounds of `roots`, the counter `step` further before each.
-fn run(roots: &mut impl crate::Roots, rounds: u32, step: Duration) {
+fn run(waits: &Waits, roots: &mut impl crate::Roots, rounds: u32, step: Duration) {
     let current = Current::new();
     for _ in 0..rounds {
         COUNTED.set(COUNTED.get() + step.as_micros());
-        QUEUE.with_borrow_mut(|queue| queue.dispatch_expired(COUNTED.get(), mark));
+        waits.take_due(count(&COUNTER), mark);
         poll_round::<TestBinding, _>(
             SoftwareInterrupt::constant::<EXECUTOR>(),
             ready(EXECUTOR).expect("a test executor"),
@@ -57,8 +60,8 @@ fn run(roots: &mut impl crate::Roots, rounds: u32, step: Duration) {
     }
 }
 
-fn timer() -> Timer<'static, TestBinding> {
-    Timer::of(SystemClock::started())
+fn timer(waits: &Waits) -> Timer<'_, TestBinding, EXECUTOR> {
+    Timer::of(SystemClock::of(&COUNTER), waits)
 }
 
 fn after(micros: u64) -> Instant {
@@ -67,9 +70,10 @@ fn after(micros: u64) -> Instant {
 
 #[test]
 fn a_root_waits_by_its_timer_and_is_polled_only_when_it_is_due() {
+    let waits = Waits::new();
     let (polls, ended) = (Cell::new(0), Cell::new(None));
     let mut task = pin!(async {
-        let timer = timer();
+        let timer = timer(&waits);
         let mut wait = pin!(timer.wait_until(after(30)));
         core::future::poll_fn(|cx| {
             polls.set(polls.get() + 1);
@@ -80,7 +84,7 @@ fn a_root_waits_by_its_timer_and_is_polled_only_when_it_is_due() {
     });
     let mut roots = Root::new(task.as_mut());
     mark(0);
-    run(&mut roots, 6, Duration::from_micros(10));
+    run(&waits, &mut roots, 6, Duration::from_micros(10));
     assert_eq!(ended.get(), Some(30));
     assert_eq!(polls.get(), 2, "once to register, once when it is due");
 }
@@ -95,11 +99,12 @@ impl Wake for Child {
 
 #[test]
 fn a_wait_behind_a_waker_of_its_own_ends_when_due_and_the_other_roots_run_meanwhile() {
+    let waits = Waits::new();
     let ended = Cell::new(None);
     let beside = Rc::new(Cell::new(0));
     let mut parent = pin!(async {
         let child = Arc::new(Child(false.into()));
-        let timer = timer();
+        let timer = timer(&waits);
         let mut wait = pin!(timer.wait_until(after(30)));
         core::future::poll_fn(|cx| {
             let waker = Waker::from(Arc::clone(&child));
@@ -121,15 +126,16 @@ fn a_wait_behind_a_waker_of_its_own_ends_when_due_and_the_other_roots_run_meanwh
     let mut roots = (Root::new(parent.as_mut()), Root::new(other.as_mut()));
     mark(0);
     mark(1);
-    run(&mut roots, 4, Duration::from_micros(10));
+    run(&waits, &mut roots, 4, Duration::from_micros(10));
     assert_eq!(ended.get(), Some(30));
     assert_eq!(beside.get(), 4, "the other root is polled in each round");
 }
 
 #[test]
 fn a_deadline_that_passed_ends_at_once_and_one_past_the_axis_never() {
+    let waits = Waits::new();
     let polled = |deadline| {
-        let timer = timer();
+        let timer = timer(&waits);
         let mut wait = pin!(timer.wait_until(deadline));
         let polled = wait.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         polled.is_ready()
@@ -146,8 +152,31 @@ fn a_clock_goes_anywhere_and_reads_what_the_timer_reads() {
     fn copies<T: Copy + Send + 'static>(value: T) -> (T, T) {
         (value, value)
     }
-    let (clock, again) = copies(SystemClock::<TestBinding>::started());
+    let (clock, again) = copies(SystemClock::<TestBinding>::of(&COUNTER));
     COUNTED.set(7);
     assert_eq!(clock.now(), after(7));
-    assert_eq!(again.now(), timer().now());
+    assert_eq!(clock.count(), Count::new(7 * RATE));
+    assert_eq!(again.now(), timer(&Waits::new()).now());
+}
+
+/// Another executor's task has its deadline in another place, so it is woken at once: its
+/// index would name a task of this one.
+#[test]
+fn a_wait_polled_by_another_executor_s_task_is_woken_at_once_and_stands_nowhere() {
+    let waits = Waits::new();
+    let timer = timer(&waits);
+    let mut wait = pin!(timer.wait_until(after(30)));
+    let other = TaskId::from_index(0, 3).expect("a task of the other executor");
+    let polled = wait
+        .as_mut()
+        .poll(&mut Context::from_waker(&other.waker::<TestBinding>()));
+    assert!(polled.is_pending());
+    assert!(ready(0).expect("a test executor").any(4), "it asks again");
+    assert_eq!(waits.earliest(), None);
+    let own = TaskId::from_index(EXECUTOR, 3).expect("a task of this one");
+    let polled = wait
+        .as_mut()
+        .poll(&mut Context::from_waker(&own.waker::<TestBinding>()));
+    assert!(polled.is_pending());
+    assert_eq!(waits.earliest(), Some(Count::new(30 * RATE)));
 }

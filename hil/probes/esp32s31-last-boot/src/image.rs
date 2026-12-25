@@ -22,16 +22,15 @@ use oer_portable_time_contracts_clock::{Clock as _, Timer as _, counted_at};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::console::Binding;
 use oer_soc_espressif_esp32s31_composition::{
-    Esp32s31,
     platform::Entropy,
     start::{
-        Beside, Chip, Claim, Controller, First, Observe, StartFault, Stopped, Timer, TrapFrame,
-        Well, program_fault, restart_chip,
+        Alarm0, Beside, Chip, Claim, Controller, First, Observe, StartFault, Stopped, Time, Timer,
+        TrapFrame, Wake0, Well, program_fault, restart_chip,
     },
 };
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
-        software_interrupt::{FromCpu0Irq, FromCpu2, FromCpu2Irq},
+        software_interrupt::{FromCpu2, FromCpu2Irq},
         system_timer::SystimerAlarm0,
         usb_serial_jtag::ConsoleInterrupt,
     },
@@ -39,14 +38,14 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_family_contracts_layout::starts::{checked, read};
 use oer_soc_espressif_family_interrupt_table::Leaves;
-use oer_soc_espressif_family_platform_executor::Root;
+use oer_soc_espressif_family_platform_executor::{Root, Waits};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; }
-    wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
+    wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
-    alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Esp32s31, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
+    alarm: AppAlarm = Alarm0<SystimerAlarm0> => Alarm0::enter, line 42, context app, hart 0, Hardware;
     /// The interrupt whose handler traps.
     trap: TrapLine = FromCpu2Irq => trap_here, line 43, context app, hart 0, Hardware;
 }
@@ -124,7 +123,7 @@ fn main(chip: Chip<Twice>) -> ! {
 fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let last = chip.last();
     let causes = came(last.cause().code().to_u8());
-    let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
+    let (chip, irq, hart) = chip.adopt(InterruptTable)?;
     if asked_to_refuse() {
         const REASON: &str = REFUSED;
         return Err(name!(REASON; 32).into());
@@ -135,10 +134,11 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         alarm,
         trap,
     } = irq;
-    let timer = chip.system_timer;
-    let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
+    let time = Time::start(chip.system_timer)?;
+    let waits = Waits::new();
+    let own = hart.waits(&waits, time.clock, alarm, time.alarm0);
     let started = Started {
-        after_micros: counted_at(time.clock().now())
+        after_micros: counted_at(time.clock.now())
             .and_then(|counted| u32::try_from(counted.as_micros()).ok())
             .unwrap_or(u32::MAX),
         causes,
@@ -178,9 +178,10 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     hart.router()
         .bind(trap, lines.irq2)
         .open_for_good(&hart.on_hart());
-    let end = pin!(async { end(asked, time.timer(), chip.cores, lines.line2).await });
+    let timer = own.timer();
+    let end = pin!(async { end(asked, timer, chip.cores, lines.line2).await });
     hart.run(
-        &time,
+        own,
         chip.watchdogs.rtc,
         lines.line0,
         wake,

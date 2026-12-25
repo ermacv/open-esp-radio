@@ -1,10 +1,3 @@
-#![cfg_attr(
-    all(test, chip_geometry),
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
 #![no_std]
 #![forbid(unsafe_code)]
 //! The Espressif family's platform contracts. A chip HAL implements them on
@@ -24,11 +17,9 @@
 //! - [`EarlyText`]: the early console writer;
 //! - [`Platform`]: the fatal path's mask and proof, the stop of every other
 //!   hart and the chip's software reset;
-//! - [`ExecutorPlatform`]: the executor's source identities, its pending and
-//!   debugger reads and its owned blocks: the software interrupt lines
-//!   ([`SoftwareLine`]), the counter owner (the binding requires its family
-//!   driver's latch atoms), the comparators ([`Comparators`]) and their alarm
-//!   parts ([`AlarmPart`]);
+//! - [`ExecutorPlatform`]: what the executor has of the chip: each hart's own software
+//!   interrupt line ([`SoftwareLine`], [`HartLine`]) with its source, the counter's owner
+//!   (the binding requires its family driver's latch atoms) and the debugger's read;
 //! - [`LevelTaskLine`], [`LevelWait`] and [`LevelRun`]: what a driver that
 //!   owns a level task needs of its line, and what the task's future needs
 //!   of its level (the raise of the task below, the wait for its next
@@ -39,9 +30,10 @@
 //!   hand-over of its interrupt grant, which only the hart itself makes into
 //!   its controller.
 
-use oer_portable_machine_mmio::InterruptSource;
 #[cfg(chip_geometry)]
 use oer_portable_machine_mmio::SourceNumber;
+#[cfg(chip_geometry)]
+use oer_portable_memory_placement::Single;
 #[cfg(chip_geometry)]
 use oer_soc_espressif_family_interrupt_table::Unserved;
 
@@ -84,44 +76,12 @@ pub trait SoftwareLine {
     fn lower(&self);
 }
 
-/// A system timer comparator; every value names an existing target.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Comparator {
-    Zero,
-    One,
-    Two,
-}
-
-impl Comparator {
-    /// The comparator of index `index`.
-    pub const fn from_index(index: u8) -> Option<Self> {
-        match index {
-            0 => Some(Self::Zero),
-            1 => Some(Self::One),
-            2 => Some(Self::Two),
-            _ => None,
-        }
-    }
-}
-
-/// A comparator's alarm part: its handler acknowledges its own interrupt.
-pub trait AlarmPart: InterruptSource {
-    /// The comparator whose interrupt the part serves.
-    const COMPARATOR: Comparator;
-    /// Strobe the comparator's acknowledgement bit alone.
-    fn acknowledge(&mut self);
-}
-
-/// The system timer's comparators, which one writer owns.
-pub trait Comparators {
-    /// Bind `alarm`'s comparator in one-shot mode before its handler's
-    /// route is enabled: the comparator disabled, a stale interrupt
-    /// acknowledged, then its interrupt enabled.
-    fn bind<A: AlarmPart>(&mut self, alarm: &mut A);
-
-    /// Load `comparator`'s target `ticks` and enable it; `None` only
-    /// disables the comparator.
-    fn program(&mut self, comparator: Comparator, ticks: Option<u64>);
+/// A hart's own software interrupt line, with the one right to the cell in which its
+/// raisers find it: its executor is made of it.
+#[must_use = "without its line a hart is woken by nobody"]
+pub struct HartLine<L, R> {
+    pub line: L,
+    pub right: R,
 }
 
 /// A fatal path that could not prepare the chip's reset: its hart halts,
@@ -233,35 +193,32 @@ pub trait SecondaryStart: Platform {
     fn controller(interrupts: Self::Interrupts, hart: Self::OnHart) -> Self::Controller;
 }
 
-/// The executor's platform: the source identities of the software
-/// interrupt lines and the comparators, the pending and debugger reads of a
-/// checked hart and the blocks the executor owns. No vendor interrupt enum
-/// or singleton crosses this boundary.
+/// The executor's platform: each hart's own software interrupt line with its source, the
+/// counter, the debugger's read of a checked hart, and the rights by which what every
+/// context reads is given once. No vendor interrupt enum or singleton crosses this
+/// boundary.
 #[cfg(chip_geometry)]
 pub trait ExecutorPlatform {
-    /// Sources of the software interrupt lines 0 through 3, in line order.
-    const SOFTWARE_SOURCES: [SourceNumber; 4];
-    /// Sources of comparators 0 through 2, in comparator order.
-    const ALARM_SOURCES: [SourceNumber; 3];
     /// The counter's ticks per microsecond.
     const TICKS_PER_MICROSECOND: u64;
-    /// Software interrupt line 0's owner.
+    /// Software interrupt line 0, by which hart 0's executor is woken from any hart.
     type Line0: SoftwareLine + Sync + 'static;
-    /// Software interrupt line 1's owner.
+    /// Its source.
+    const SOURCE0: SourceNumber;
+    /// The one right to the cell in which its raisers find it.
+    type Line0Right: Single + 'static;
+    /// Software interrupt line 1, hart 1's.
     type Line1: SoftwareLine + Sync + 'static;
-    /// Software interrupt line 2's owner.
-    type Line2: SoftwareLine + Sync + 'static;
-    /// Software interrupt line 3's owner.
-    type Line3: SoftwareLine + Sync + 'static;
+    /// Its source.
+    const SOURCE1: SourceNumber;
+    /// The one right to its cell.
+    type Line1Right: Single + 'static;
     /// The counter's owner, shared by every context. The executor binding
     /// requires its family timer driver's latch port on this owner.
     type Counter: Sync + 'static;
-    /// The comparators' owner, which the time driver's writer holds.
-    type Comparators: Comparators;
+    /// The one right to the cell in which every clock finds the counter.
+    type CounterRight: Single + 'static;
     /// Whether a debugger is attached to `hart`: a wait for an interrupt
     /// would stall its access.
     fn debugger_connected(hart: Hart) -> bool;
 }
-
-#[cfg(test)]
-mod tests;

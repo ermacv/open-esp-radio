@@ -434,6 +434,9 @@ pub struct WordsRead {
     pub work: [bool; 3],
     /// `INT_ENA.TARGET0..2_INT_ENA`.
     pub interrupt: [bool; 3],
+    /// `CONF` as the timer's start found it, and as it is, but for the bits without a field.
+    pub conf_before: u32,
+    pub conf: u32,
 }
 
 oer_protocols_hil_agent::service! {

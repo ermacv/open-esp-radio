@@ -6,7 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "The Espressif system timer's verified counter read over a chip's typed latch, for every context and both harts"
+description = "The Espressif system timer over a chip's typed words: its counter's verified read, for every context and both harts, and an alarm's load"
+
+[dependencies]
+oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
 
 [dev-dependencies]
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }

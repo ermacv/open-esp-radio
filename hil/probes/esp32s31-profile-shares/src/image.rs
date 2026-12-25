@@ -12,11 +12,9 @@ use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
 use oer_soc_espressif_esp32s31_composition::console::{Binding, Console};
 use oer_soc_espressif_esp32s31_composition::sampler::{Storage, Timer0};
 use oer_soc_espressif_esp32s31_composition::{
-    Esp32s31,
     platform::Entropy,
-    start::{self, Chip, Last, StartFault},
+    start::{self, Alarm0, Chip, Last, StartFault, Time, Wake0},
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::peripherals::timg0_alarm::{
     Timg0AlarmInterrupt, Timg0AlarmParts,
@@ -24,16 +22,16 @@ use oer_soc_espressif_esp32s31_hal::peripherals::timg0_alarm::{
 use oer_soc_espressif_esp32s31_hal::peripherals::timg1_alarm::Timg1AlarmInterrupt;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_family_interrupt_table::Leaves;
-use oer_soc_espressif_family_platform_executor::Root;
+use oer_soc_espressif_family_platform_executor::{Root, Waits};
 
 use crate::spins::Spins;
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; spins: 2; sampler: 6; }
-    wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
+    wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
-    alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Esp32s31, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
+    alarm: AppAlarm = Alarm0<SystimerAlarm0> => Alarm0::enter, line 42, context app, hart 0, Hardware;
     spin: SpinToken = Timg0AlarmInterrupt => crate::spins::interrupt, line 43, context spins, hart 0, Hardware;
     sample: SampleToken = Timg1AlarmInterrupt => crate::image::sample, line 44, context sampler, hart 0, Hardware;
 }
@@ -73,7 +71,7 @@ const MICROSECOND: SettleLimit = SettleLimit::constant::<1>();
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
-    let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
+    let (chip, irq, hart) = chip.adopt(InterruptTable)?;
     let Interrupts {
         alarm,
         console_usb,
@@ -81,8 +79,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         spin,
         wake,
     } = irq;
-    let timer = chip.system_timer;
-    let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
+    let time = Time::start(chip.system_timer)?;
+    let waits = Waits::new();
+    let own = hart.waits(&waits, time.clock, alarm, time.alarm0);
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let Timg0AlarmParts { program, interrupt } = chip.timg0_alarm;
     hart.router()
@@ -102,13 +101,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         observing: (oer_hil_agent::profile::served(sampler), Observing),
         commanding: (
             NoCommand,
-            Spins::new(program, chip.cycles.cycles(MICROSECOND), time.timer()),
+            Spins::new(program, chip.cycles.cycles(MICROSECOND), own.timer()),
         ),
     };
     let host = pin!(serve(&mut host));
     let lines = chip.software_interrupts;
     hart.run(
-        &time,
+        own,
         chip.watchdogs.rtc,
         lines.line0,
         wake,

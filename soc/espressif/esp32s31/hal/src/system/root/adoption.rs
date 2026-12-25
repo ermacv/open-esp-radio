@@ -1,5 +1,5 @@
 //! Owned adapters of the family adoption driver. Startup order is not HAL policy.
-use super::rights::{Hart1Mail, Hart1Work};
+use super::rights::{ClockCounter, Cpu1Line, Hart1Mail, Hart1Work};
 use super::{
     CacheCounters, CoreControlRegisters, EfuseRegisters, EntropyRegisters, InterruptBlocks,
     MainWatchdog0, MainWatchdog1, RadioHardware, ResetCauseRegisters, SoftwareInterrupts,
@@ -16,6 +16,7 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
 use oer_soc_espressif_esp32s31_ip_lp_wdt_block::{ArmedRtcWatchdog, RtcWatchdog, SuperWatchdog};
 use oer_soc_espressif_esp32s31_pac::ownership::DebugPeripherals;
 use oer_soc_espressif_family_boot::adoption::Port;
+use oer_soc_espressif_family_contracts_platform::HartLine;
 use oer_soc_espressif_family_interrupt_table::TableRight;
 
 /// The HAL's adoption port over the root's unique parts.
@@ -65,7 +66,7 @@ pub struct RuntimeResources {
     pub(super) crypto_clocks: crate::peripherals::crypto_clocks::CryptoClocks,
     pub(super) reference_240: crate::peripherals::crypto_clocks::Reference240,
     pub(super) ecc: crate::peripherals::ecc::EccParts,
-    pub(super) system_timer: SystemTimer,
+    pub(super) system_timer: SystemTimerParts,
     pub(super) timg0_alarm: Timg0AlarmParts,
     pub(super) timg1_alarm: Timg1AlarmParts,
     pub(super) timg1_timer1: crate::peripherals::timg1_alarm::Timg1Timer1Parts,
@@ -106,6 +107,12 @@ pub struct PlatformParts {
     pub hart1: Hart1Parts,
 }
 
+/// The system timer, and the one right to the cell in which every clock finds its counter.
+pub struct SystemTimerParts {
+    pub timer: SystemTimer,
+    pub clock: Right<ClockCounter>,
+}
+
 /// What an image's start brings hart 1 up with.
 #[must_use = "without its parts hart 1 is not started before the next reset"]
 pub struct Hart1Parts {
@@ -114,7 +121,7 @@ pub struct Hart1Parts {
     /// wake-stub word.
     pub permit: crate::system::cores::LaunchPermit,
     /// The hart's own software line, which wakes it where it rests.
-    pub line: FromCpu1,
+    pub line: HartLine<FromCpu1, Right<Cpu1Line>>,
     /// That line's part for its handler.
     pub irq: FromCpu1Irq,
     /// The gate of the bus monitor, which the permit holds.
@@ -141,7 +148,7 @@ pub struct Hardware {
     /// The ECC accelerator (`ip/espressif/ecc`).
     pub ecc: crate::peripherals::ecc::EccParts,
     pub watchdogs: Watchdogs,
-    pub system_timer: SystemTimer,
+    pub system_timer: SystemTimerParts,
     pub timg0_alarm: Timg0AlarmParts,
     pub timg1_alarm: Timg1AlarmParts,
     /// TIMG1 T1: hart 1's PC sampler in a HIL image.

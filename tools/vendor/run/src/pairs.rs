@@ -27,7 +27,7 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::OnTheBus;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
 
-use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::{phy::devices::PhyDevices, regions};
 
 use crate::ours::Counting;
 
@@ -44,6 +44,7 @@ pub mod open_i2c;
 mod rates;
 mod rx_agreement_added;
 mod rx_agreement_moved;
+pub mod systimer_target;
 pub mod tsens;
 pub mod tsens_init;
 pub mod txdc_pwdet;
@@ -192,7 +193,9 @@ pub enum Start {
     /// A function of the MAC library, in an image of its own: the pinned
     /// `libpp.a` over the ROM. Nothing runs before it.
     Mac,
-    /// The same, the library's installer of its leaves into the ROM's table of
+    /// A function of the ROM, in that image. Nothing runs before it.
+    Rom,
+    /// As [`Self::Mac`], the library's installer of its leaves into the ROM's table of
     /// the MAC's functions ([`MAC_INSTALLER`]) run first.
     MacInstalled,
 }
@@ -203,7 +206,7 @@ impl Start {
     const fn installing(self) -> &'static [(Reg, u32)] {
         match self {
             Self::MacInstalled => &[(Reg::A0, 0)],
-            Self::RomInLibrary | Self::InLibrary | Self::Mac => &[],
+            Self::RomInLibrary | Self::InLibrary | Self::Mac | Self::Rom => &[],
         }
     }
 }
@@ -546,6 +549,7 @@ impl<C: Copy> Pair<C> {
     ) -> Result<Ran, String> {
         let mut ours_log = JournalLog::marked((self.models)(case));
         let memories = RadioMemories::new(&mut ours_log, self.fill);
+        ours_log.block(regions::systimer::REGION, self.fill);
         let ended = {
             let log = &ours_log;
             let counter = Counting::new(log);
@@ -566,6 +570,7 @@ impl<C: Copy> Pair<C> {
         let ours_end = ended.map(|_| ());
         let mut vendor_log = JournalLog::marked((self.models)(case));
         let _placed: RadioMemories = RadioMemories::new(&mut vendor_log, self.fill);
+        vendor_log.block(regions::systimer::REGION, self.fill);
         let answered = answers(self.answered, |name| image.function(name))?;
         let mut image = image.clone();
         for (pointer, pointee) in self.pointers {
@@ -693,11 +698,13 @@ pub enum Paired {
     RxAgreementMoved,
     /// `hal_crypto_clr_key_entry`, against our removal of an interface's last key.
     KeyEnd,
+    /// `systimer_hal_set_alarm_target`, a comparator's load, against ours.
+    SystimerTarget,
 }
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -713,6 +720,7 @@ impl Paired {
         Self::RxAgreementAdded,
         Self::RxAgreementMoved,
         Self::KeyEnd,
+        Self::SystimerTarget,
     ];
 
     /// The pair's name.
@@ -733,6 +741,7 @@ impl Paired {
             Self::RxAgreementAdded => rx_agreement_added::PAIR.name,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.name,
             Self::KeyEnd => key_end::PAIR.name,
+            Self::SystimerTarget => systimer_target::PAIR.name,
         }
     }
 
@@ -754,6 +763,7 @@ impl Paired {
             Self::RxAgreementAdded => rx_agreement_added::PAIR.vendor,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.vendor,
             Self::KeyEnd => key_end::PAIR.vendor,
+            Self::SystimerTarget => systimer_target::PAIR.vendor,
         }
     }
 
@@ -775,6 +785,7 @@ impl Paired {
             Self::RxAgreementAdded => rx_agreement_added::PAIR.standing(),
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.standing(),
             Self::KeyEnd => key_end::PAIR.standing(),
+            Self::SystimerTarget => systimer_target::PAIR.standing(),
         }
     }
 
@@ -796,6 +807,7 @@ impl Paired {
             Self::RxAgreementAdded => rx_agreement_added::PAIR.differences.len(),
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.differences.len(),
             Self::KeyEnd => key_end::PAIR.differences.len(),
+            Self::SystimerTarget => systimer_target::PAIR.differences.len(),
         }
     }
 
@@ -817,6 +829,7 @@ impl Paired {
             Self::RxAgreementAdded => rx_agreement_added::PAIR.start,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.start,
             Self::KeyEnd => key_end::PAIR.start,
+            Self::SystimerTarget => systimer_target::PAIR.start,
         }
     }
 
@@ -884,6 +897,11 @@ impl Paired {
             Self::KeyEnd => report(&key_end::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
+            Self::SystimerTarget => {
+                report(&systimer_target::PAIR, image, functions, hold, |case| {
+                    format!("{case:x?}")
+                })
+            }
         }
     }
 }

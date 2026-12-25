@@ -5,7 +5,7 @@ that ends when its second hart does not answer. The scenario is [`hart-1`](../..
 the service `oer-hil-services-hart-1`.
 
 Hart 0 runs the HIL console. Hart 1 is brought up by the image's start and lent its runs by
-the program: one that serves, with its own timer, a comparator hart 0's executor programs,
+the program: one that serves, with its own timer, by a comparator of its own,
 until an order ends it. Between them lie four exchanges
 (`oer_portable_memory_hand_over::exchange`) in SRAM, whose ends wake each other's tasks by
 their wakers:
@@ -15,7 +15,7 @@ their wakers:
 | `down` | hart 0 | hart 1, each question with its complement |
 | `up` | hart 1 | hart 0, the same |
 | `job` | hart 0: ask so many questions, open a line without a row, trap at an instant, or keep the hart for good | hart 1, how its questions went |
-| `beside` | hart 0: poll a word until it is zero, read the counter or walk a memory until hart 0 is through, or its part of the whole PSRAM | hart 1, how that went |
+| `beside` | hart 0: poll a word until it is zero, read the counter or walk a memory until hart 0 is through, its part of the whole PSRAM, or wait for so many instants | hart 1, how that went |
 
 - **`hart-1/cross`** has both harts ask each other so many questions at once, each after the
   answer of the one before. It answers with the wakes that found a waiting task, by the hart
@@ -27,7 +27,7 @@ their wakers:
   image's is back before hart 1 is told to end. An interrupt's handler on hart 0 is part of
   the read it falls into.
 - **`hart-1/clock`** has both harts read the system timer's counter by the driver's own read,
-  through a second claim of its latch, and compare each reading with the last of their own,
+  and compare each reading with the last of their own,
   with the other's, and with their cycles.
 - **`hart-1/walk`** has hart 0 walk the 128 KiB, alone or while hart 1 walks as many of its
   own. Hart 1 looks after each read whether hart 0 is through, at a word in the SRAM.
@@ -38,6 +38,9 @@ their wakers:
   and the program copied back and compared once the cache has let it go. A memory that was
   wrong in the first part is given no copy. A hart 1 that does not come to a meeting leaves
   hart 0 there, and the watchdog ends the program.
+- **`hart-1/wait`** has both harts wait for the same instants, drawn at random, each 20 us to
+  2 ms after the one before it, for one waiter or for eight, by each hart's own timer. It
+  answers how many ended early, how many 100 us late or more, and the latest.
 - **`hart-1/runs`** ends the run and begins the next so many times, each after questions
   both ways. Hart 1 reads its own words before the first run opens a line and compares them
   at the end of each, its lines closed.

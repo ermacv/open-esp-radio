@@ -7,10 +7,11 @@ use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
 
 use super::{CounterLatch, LATCH_SETTLE_POLLS, LatchStuck, READ_ROUNDS, Unverified, check, read};
+use crate::{Count, count};
 
 /// A read the test expects to verify.
 fn verified(latch: &impl CounterLatch) -> u64 {
-    read(latch).expect("the read verifies")
+    read(latch).expect("the read verifies").count()
 }
 
 struct Fake {
@@ -203,11 +204,12 @@ fn a_read_that_preemptions_exhaust_names_a_monotonic_floor() {
             let Err(Unverified { floor }) = read(&latch) else {
                 panic!("{start:#x}/{preemptions}: an exhausted read is unverified");
             };
+            let floor = floor.count();
             assert!(
                 start <= floor && floor <= latch.latched.get(),
                 "{start:#x}/{preemptions}: {floor:#x}"
             );
-            let next = read(&latch).unwrap_or_else(|unverified| unverified.floor);
+            let next = count(&latch).count();
             assert!(
                 floor <= next,
                 "{start:#x}/{preemptions}: {floor:#x} > {next:#x}"
@@ -251,7 +253,12 @@ fn a_latch_that_stays_invalid_never_certifies_its_old_count() {
     assert_eq!(check(&latch), Ok(()));
     // The count is the copy before this read's strobe: a floor, never a
     // verified reading.
-    assert_eq!(read(&latch), Err(Unverified { floor: 42 }));
+    assert_eq!(
+        read(&latch),
+        Err(Unverified {
+            floor: Count::new(42)
+        })
+    );
 }
 
 #[test]
@@ -260,7 +267,10 @@ fn verification_accepts_the_last_round_and_exhausts_after_exactly_the_bound() {
         latched: Cell::new(0),
         left: Cell::new(READ_ROUNDS - 1),
     };
-    assert_eq!(read(&last_round), Ok(u64::from(READ_ROUNDS - 1)));
+    assert_eq!(
+        read(&last_round),
+        Ok(Count::new(u64::from(READ_ROUNDS - 1)))
+    );
     assert_eq!(last_round.left.get(), 0);
 
     let exhausted = PreemptEveryHigh {
@@ -270,7 +280,7 @@ fn verification_accepts_the_last_round_and_exhausts_after_exactly_the_bound() {
     assert_eq!(
         read(&exhausted),
         Err(Unverified {
-            floor: u64::from(READ_ROUNDS - 1),
+            floor: Count::new(u64::from(READ_ROUNDS - 1)),
         })
     );
     assert_eq!(exhausted.left.get(), 1, "no seventeenth verification round");

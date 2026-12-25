@@ -1,12 +1,12 @@
 #![cfg(not(target_os = "none"))]
 
 #[test]
-fn alarm_startup_requires_the_initialized_time_driver_authority_and_grants_move_alone() {
+fn an_executor_waits_by_its_own_alarm_and_its_timers_stay_with_the_place_of_their_deadlines() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../..");
     let scratch = tempfile::Builder::new()
-        .prefix("time-driver-ready-")
+        .prefix("executor-waits-")
         .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
-        .expect("own startup authority build directory");
+        .expect("own build directory");
     oer_tools_test_ui_cases::run_chip(
         &root,
         scratch.path(),
@@ -21,7 +21,6 @@ fn alarm_startup_requires_the_initialized_time_driver_authority_and_grants_move_
         &[
             "soc/espressif/family/platform/executor/tests/chip-ui/time.rs",
             "soc/espressif/family/platform/executor/tests/chip-ui/time_lends_its_timer.rs",
-            "soc/espressif/family/platform/executor/tests/chip-ui/alarm_grant.rs",
         ],
     );
 }

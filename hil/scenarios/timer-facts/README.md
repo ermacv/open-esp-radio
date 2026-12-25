@@ -14,7 +14,7 @@ act and strobes the load at the act; offsets are counted from the strobe.
 | `f-hart-1-beside` | hart 1 loads comparator 2 in a loop while a and the sweep of d′ run on comparator 1 | a's counts exact, hart 1's alarms equal to its loads, none missed, no future target of d′ left without an alarm |
 | `g2-far-targets-around-the-half` | over a target still ahead, targets 2^51 − 16, 2^51, 2^51 + 16 and 2^51 + 2^40 ticks ahead | answered |
 | `h-the-short-timer` | over the reached reference and over a target still ahead, a target 10 ticks behind to 10 ahead of the counter at the strobe in quarter ticks, one read of the counter after the strobe, then the watch; 8 trials a distance | answered, and no trial without an alarm whose read still had the target ahead |
-| `enables-at-the-end` | the enables | comparators 1 and 2 enabled, comparator 1's interrupt enabled and comparator 2's clear |
+| `enables-at-the-end` | the enables, and `CONF` before the timer's start and at the end | every comparator enabled and every interrupt of theirs, as the start wrote them. `CONF` is a record |
 
 Every answer is a measure of the results file: the tallies (trials, alarms
 before and after the strobe, early ones, those at the expected cycle and

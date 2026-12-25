@@ -15,7 +15,7 @@ use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     level_alarm::Timg0LevelAlarm,
     platform::Entropy,
-    start::{Chip, First, StartFault},
+    start::{Alarm0, Chip, First, StartFault, Time, Wake0},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     self as driver, MacEvents, MacRaise, link::Link, mac_hand_over,
@@ -25,7 +25,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, Release}
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
         efuse::{FactoryIdentity, Interface},
-        software_interrupt::FromCpu0Irq,
         system_timer::SystimerAlarm1,
         timg0_alarm::Timg0AlarmInterrupt,
         usb_serial_jtag::ConsoleInterrupt,
@@ -38,7 +37,7 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_family_interrupt_table::{Here, Leaves, Pend, TaskPart, WithPend};
 use oer_soc_espressif_family_platform_executor::{
-    Given, LevelNotify, LevelTimer, OwnLevel, Root, level,
+    Given, LevelNotify, LevelTimer, OwnLevel, Root, Waits, level,
 };
 
 use crate::memory::Memory;
@@ -48,14 +47,14 @@ use crate::run::{self, Around};
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; radio_task: 2; radio_irq: 4; }
-    wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
+    wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     radio: RadioTask = TaskPart => RadioLevel, line 17, context radio_task, hart 0, Task;
     radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio_irq, hart 0, Hardware;
     // Four words, no state: the handler's ends of its two hand-overs and two pends of the port's
     // task, which serves the ring itself.
     wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio_irq, hart 0, Hardware, words 4;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::console::interrupt, line 41, context app, hart 0, Hardware;
-    alarm: AppAlarm = SystimerAlarm1 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Esp32s31, 1, SystimerAlarm1>, line 42, context app, hart 0, Hardware;
+    alarm: AppAlarm = Alarm0<SystimerAlarm1> => Alarm0::enter, line 42, context app, hart 0, Hardware;
 }
 
 /// The radio level's line.
@@ -245,7 +244,7 @@ fn main(chip: Chip) -> ! {
 
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
-    let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
+    let (chip, irq, hart) = chip.adopt(InterruptTable)?;
     let Interrupts {
         alarm,
         console_usb,
@@ -254,8 +253,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         radio_alarm: radio_alarm_token,
         wifi,
     } = irq;
-    let timer = chip.system_timer;
-    let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm1)?;
+    let time = Time::start(chip.system_timer)?;
+    let waits = Waits::new();
+    let own = hart.waits(&waits, time.clock, alarm, time.alarm1);
     let mut entropy = Entropy::new(chip.entropy, chip.cycles);
     let boot = oer_hil_agent::boot_identity(&mut entropy)?;
     let seed = entropy
@@ -349,14 +349,14 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             },
             alarm,
             memory,
-            clock: time.clock(),
+            clock: time.clock,
         },
         &on_hart,
     );
 
     // The pads stay held by this frame, which lives as long as the program.
     let (mut console, _pads) = crate::console::open(&hart, console_usb)?;
-    let app = time.timer();
+    let app = own.timer();
     let phy_timer = PhyTimer::new(&app, session.cycles);
     let mut phy = MaybeUninit::uninit();
     let phy = PhyPlace::place(
@@ -402,7 +402,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     });
     let lines = chip.software_interrupts;
     hart.run(
-        &time,
+        own,
         chip.watchdogs.rtc,
         lines.line0,
         wake,

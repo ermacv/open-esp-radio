@@ -17,8 +17,8 @@ pub use oer_soc_espressif_esp32s31_composition::{
 };
 /// The interrupt table and its tokens.
 pub use oer_soc_espressif_esp32s31_entry::{InterruptTable, Interrupts};
-/// One of the futures the executor runs.
-pub use oer_soc_espressif_family_platform_executor::Root;
+/// One of the futures the executor runs, and the place of its tasks' deadlines.
+pub use oer_soc_espressif_family_platform_executor::{Root, Waits};
 
 /// The USB Serial/JTAG console.
 #[cfg(feature = "console")]
@@ -33,9 +33,10 @@ pub mod console {
 pub mod secondary {
     pub use oer_soc_espressif_esp32s31_composition::{
         second,
-        secondary::{Hart1, Hart1Running, OnHart1},
+        secondary::{Hart1, Hart1Running, OnHart1, Timer},
     };
-    pub use oer_soc_espressif_esp32s31_entry::second_hart::{Alarm, alarm};
+    /// The alarm of the hart's executor, which the start lends a run ([`Hart1::alarm`]).
+    pub use oer_soc_espressif_esp32s31_entry::HartAlarm1;
     /// A place in the SRAM: where the words by which two harts hand something over lie.
     pub use oer_soc_espressif_family_platform_runtime::placed_static;
 }
