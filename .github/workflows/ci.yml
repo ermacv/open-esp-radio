@@ -69,6 +69,8 @@ jobs:
           cargo test --locked -p oer-protocols-ieee80211-core-roles-sta
           # The waker's cell over the schedules that loom makes.
           cargo test --locked --release -p oer-portable-memory-waker --features loom
+          # The orders of the hand-overs between two harts, the same.
+          cargo test --locked --release -p oer-portable-memory-hand-over --features loom --lib
           # The arena's handles at rest, the same.
           cargo test --locked --release -p oer-portable-memory-dma --features loom --lib at_rest
           # The data engine's sections at the three wider bounds, which the workspace run skips.

@@ -30,6 +30,9 @@ fn no_notification_is_lost(producers: usize) {
             published: AtomicUsize::new(0),
             waker: AtomicWaker::new(),
         });
+        // The cell's words are the first thread's (`cell.rs`).
+        channel.waker.register(core::task::Waker::noop());
+        channel.waker.wake();
         for _ in 0..producers {
             let channel = Arc::clone(&channel);
             thread::spawn(move || {

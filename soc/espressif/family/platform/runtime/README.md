@@ -47,7 +47,7 @@ one grant, so one controller and one router.
 `entry!` supplies that entry, the image's single panic handler and the common
 CPU-exception handler. The image
 passes the HAL reset root's unstarted runtime partition to `adoption::run`,
-with its composition binding, the chip's arming of its watchdogs, interrupt table, board mapping adapter and
+with its composition binding, the chip's arming of its watchdogs, its interrupt table and its
 previous-fault reporter. The runner calls `oer-soc-espressif-family-boot::adoption::initialize`
 for CPU-rate/clock adoption, console/core/debug installation, runtime watchdog
 arming and interrupt-owner publication. Isolated verifiers call that same driver

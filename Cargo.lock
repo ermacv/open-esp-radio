@@ -3015,6 +3015,7 @@ dependencies = [
 name = "oer-portable-memory-hand-over"
 version = "0.1.0"
 dependencies = [
+ "loom",
  "oer-portable-memory-waker",
  "oer-portable-values-bounded",
  "static_assertions",

@@ -299,8 +299,8 @@ nothing expires.
 `Service::with_producer` owns a `Produce` by value, and `bind_local` gives it a
 send-only socket: a datagram for its port is dropped before any block is taken,
 as `NetEvent::SendOnly`. `()` is the service without one, at no cost. The
-producer runs on the service's hart and task; independent and cross-hart clients
-keep the channel sockets.
+producer runs in the service's task; a client that is a task of its own has a
+socket with lanes, on the same executor.
 
 Each turn the service asks `offer` and makes each offer one `Core::declare`, the
 acceptance point: a place and no block, the offer's tag kept in it, the work's

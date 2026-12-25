@@ -1,0 +1,241 @@
+//! Model checks of the forms' orders between two threads that share nothing else, as two harts
+//! do: every schedule of at most [`PREEMPTIONS`], each load free to answer any value the
+//! orders let it.
+//!
+//! What a value stands for is a word beside the place that its sender writes in no order of its
+//! own: its receiver sees it only where the place orders the two. A slot of a queue is the
+//! checker's cell, which fails on two accesses that nothing orders.
+
+use core::{
+    future::poll_fn,
+    pin::pin,
+    sync::atomic::Ordering::Relaxed,
+    task::{Context, Waker},
+};
+use std::boxed::Box;
+
+use loom::{sync::Arc, sync::atomic::AtomicUsize, thread};
+
+use crate::{AffineSpscQueue, Latch, LatchSet, Question, WakingSpscQueue, exchange::Exchange};
+
+const PREEMPTIONS: usize = 3;
+
+fn check(run: impl Fn() + Send + Sync + 'static) {
+    let mut model = loom::model::Builder::new();
+    model.preemption_bound = Some(PREEMPTIONS);
+    model.check(run);
+}
+
+/// A place for the length of a schedule: the two threads outlive their spawner's borrow.
+fn placed<T>(place: T) -> &'static mut T {
+    Box::leak(Box::new(place))
+}
+
+/// `future` to its end. A lost wake leaves its thread asleep, which the checker reports.
+fn run<T>(future: impl Future<Output = T>) -> T {
+    let mut future = pin!(future);
+    loom::future::block_on(poll_fn(|cx| {
+        let polled = future.as_mut().poll(cx);
+        if polled.is_pending() {
+            // A registration in the middle of the other's wake wakes its own task: this
+            // thread lets that one go on, as a hart does by itself.
+            thread::yield_now();
+        }
+        polled
+    }))
+}
+
+/// Leave a waker of nobody's where `wait` registers. The checker counts its own wakers, and one
+/// that stays in a leaked place is a leak.
+fn leave_none(wait: impl Future) {
+    assert!(
+        pin!(wait)
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+}
+
+/// What both threads look at beside the place.
+fn beside() -> (Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    let word = Arc::new(AtomicUsize::new(0));
+    (Arc::clone(&word), word)
+}
+
+/// Every value comes once, in its order, with what its sender did before it, and a cell is
+/// written again only once it was read.
+#[test]
+fn a_ring_orders_its_cells_both_ways() {
+    check(|| {
+        let queue = placed(AffineSpscQueue::<usize, 2>::new());
+        let (sender, receiver) = queue.split();
+        for warm in 0..2 {
+            sender.try_send(warm).unwrap();
+            receiver.try_receive().unwrap();
+        }
+        let (written, read) = beside();
+        thread::spawn(move || {
+            for value in 1..=3 {
+                written.store(value, Relaxed);
+                while sender.try_send(value).is_err() {
+                    thread::yield_now();
+                }
+            }
+        });
+        for value in 1..=3 {
+            let received = loop {
+                match receiver.try_receive() {
+                    Ok(received) => break received,
+                    Err(_) => thread::yield_now(),
+                }
+            };
+            assert_eq!(received, value);
+            assert!(read.load(Relaxed) >= value);
+        }
+        assert!(receiver.is_empty());
+    });
+}
+
+/// Neither end sleeps on: the sender that found no cell and the receiver that found no value.
+#[test]
+fn no_wait_of_a_queue_is_forgotten() {
+    check(|| {
+        let queue = placed(WakingSpscQueue::<usize, 1>::new());
+        let (mut sender, mut receiver) = queue.split();
+        run(sender.ready()).send(0);
+        run(receiver.ready());
+        assert_eq!(receiver.try_receive(), Some(0));
+        let other = thread::spawn(move || {
+            // It says that it waits only for the second: its cell may come free before.
+            sender.try_send(1).unwrap();
+            run(sender.ready()).send(2);
+            sender
+        });
+        run(async {
+            for value in 1..=2 {
+                receiver.ready().await;
+                assert_eq!(receiver.try_receive(), Some(value));
+            }
+        });
+        let mut sender = other.join().unwrap();
+        leave_none(receiver.ready());
+        sender.try_send(3).unwrap();
+        leave_none(sender.ready());
+    });
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Bits(u32);
+
+impl LatchSet for Bits {
+    fn word(self) -> u32 {
+        self.0
+    }
+    fn of_word(word: u32) -> Self {
+        Self(word)
+    }
+}
+
+/// No raise is lost or taken twice, and each comes with what its raiser did before it.
+#[test]
+fn a_latch_gives_each_raise_once() {
+    check(|| {
+        let latch = placed(Latch::<Bits>::new());
+        let (raiser, mut taker) = latch.split();
+        assert_eq!(taker.take(), Bits(0));
+        let (written, read) = beside();
+        thread::spawn(move || {
+            for bit in [1, 2] {
+                written.store(bit, Relaxed);
+                raiser.raise(Bits(1 << bit));
+            }
+        });
+        let mut taken = 0;
+        while taken != 0b110 {
+            let Bits(now) = taker.take();
+            assert_eq!(taken & now, 0);
+            if now == 0 {
+                thread::yield_now();
+            } else {
+                assert!(read.load(Relaxed) >= now.ilog2() as usize);
+            }
+            taken |= now;
+        }
+    });
+}
+
+/// Each answer is its question's, whole, and the words of one are not written while the one
+/// before is read.
+#[test]
+fn a_question_has_its_own_answer() {
+    check(|| {
+        let place = placed(Question::<2>::new());
+        let (mut asker, mut answerer, ask) = place.split();
+        let asked = asker.ask(ask);
+        answerer.question().unwrap().answer([0, 0]);
+        let Ok((_, mut ask)) = asker.answer(asked) else {
+            panic!("it was answered");
+        };
+        let (written, read) = beside();
+        thread::spawn(move || {
+            for _ in 0..2 {
+                let permit = loop {
+                    match answerer.question() {
+                        Some(permit) => break permit,
+                        None => thread::yield_now(),
+                    }
+                };
+                let asked = u32::try_from(read.load(Relaxed)).unwrap();
+                permit.answer([asked, asked + 10]);
+            }
+        });
+        for question in 1..=2 {
+            written.store(question, Relaxed);
+            let mut asked = asker.ask(ask);
+            let (words, back) = loop {
+                match asker.answer(asked) {
+                    Ok(given) => break given,
+                    Err(out) => asked = out,
+                }
+                thread::yield_now();
+            };
+            let question = u32::try_from(question).unwrap();
+            assert_eq!(words, [question, question + 10]);
+            ask = back;
+        }
+    });
+}
+
+/// Neither end of an exchange sleeps on, and its two cells, written without a look, are never
+/// written while they are read.
+#[test]
+fn an_exchange_wakes_both_its_ends() {
+    check(|| {
+        let exchange = placed(Exchange::<usize, usize>::new());
+        let (mut asking, mut answering) = exchange.split();
+        {
+            let asked = asking.ask(0);
+            let (question, reply) = run(answering.next());
+            reply.answer(question);
+            (_, asking) = run(asked.answered());
+        }
+        let other = thread::spawn(move || {
+            run(async {
+                for _ in 0..2 {
+                    let (question, reply) = answering.next().await;
+                    reply.answer(question + 10);
+                }
+            });
+            answering
+        });
+        let asking = run(async {
+            for question in 1..=2 {
+                let (answer, back) = asking.ask(question).answered().await;
+                assert_eq!(answer, question + 10);
+                asking = back;
+            }
+            asking
+        });
+        leave_none(other.join().unwrap().next());
+        leave_none(asking.ask(3).answered());
+    });
+}

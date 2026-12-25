@@ -9,20 +9,17 @@ type Queue = AffineSpscQueue<u8, 3>;
 
 #[test]
 fn cursor_domain_wraps_without_changing_fifo_distance() {
-    assert_eq!(Queue::cursor_distance(0, 3), 3);
-    assert_eq!(Queue::advance(5), 0);
-    assert_eq!(Queue::cursor_distance(5, 1), 2);
+    assert_eq!(Cursor::<3>(0).to(Cursor(3)).get(), 3);
+    assert!(Cursor::<3>(5).next() == Cursor(0));
+    assert_eq!(Cursor::<3>(5).to(Cursor(1)).get(), 2);
 }
 
 #[test]
 fn cursor_distance_does_not_overflow_at_the_largest_capacity() {
     const DEPTH: usize = usize::MAX / 2;
-    type LargeQueue = AffineSpscQueue<(), DEPTH>;
-    assert_eq!(
-        LargeQueue::cursor_distance(DEPTH * 2 - 1, DEPTH / 2),
-        DEPTH / 2 + 1
-    );
-    assert_eq!(LargeQueue::advance(DEPTH * 2 - 1), 0);
+    let last = Cursor::<DEPTH>(DEPTH * 2 - 1);
+    assert_eq!(last.to(Cursor(DEPTH / 2)).get(), DEPTH / 2 + 1);
+    assert!(last.next() == Cursor(0));
 }
 
 #[test]

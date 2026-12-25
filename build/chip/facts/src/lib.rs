@@ -144,7 +144,7 @@ pub struct Facts {
     /// Derived from [`Facts::isa`]: the hart's pointer; its word is
     /// [`Widths::WORD_BYTES`].
     pub widths: Widths,
-    /// The harts' non-standard extensions beside [`Facts::isa`], by the
+    /// The non-standard extensions that every hart has beside [`Facts::isa`], by the
     /// names the vendor's toolchain gives them (`xesploop`): facts of the
     /// hart that no tool of ours decodes.
     pub vendor_extensions: Vec<String>,

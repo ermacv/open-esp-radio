@@ -54,8 +54,8 @@ secondary starters, routes and storage. The stage-two header carries the used
 harts; after it published the runtime's code the bootstrap opens a used
 secondary's instruction bus (`L1_ICACHE_SHUT_IBUS1`) by the ROM's
 `Cache_Suspend_L1_CORE1_ICache` and `Cache_Resume_L1_CORE1_ICache` steps,
-which never touch the data cache; the data bus (`SHUT_DBUS0`) serves every
-hart.
+which never touch the data cache. Each hart reaches that one cache by a data bus of its
+own (TRM, figure 5.3-3).
 
 `Root::into_runtime` mints one `LaunchPermit`: hart 1's interrupt grant (its
 interrupt-matrix route bank and its own CLIC's parts) and the ROM wake-stub word
