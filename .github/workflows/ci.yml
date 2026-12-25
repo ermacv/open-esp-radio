@@ -301,9 +301,14 @@ jobs:
             jq -r '.packages[]
               | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/"))
               | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
-              | "-p " + .name' <<<"$meta"
+              | select((.metadata."open-radio".harts != null) == $two_harts)
+              | "-p " + .name' --argjson two_harts "$1" <<<"$meta"
           }
-          cargo check --locked --target riscv32imafc-unknown-none-elf --features oer/esp32s31 $(firmware)
+          # An image of two harts turns a feature of `oer` on, which would hold
+          # for every package of its check: it is checked apart.
+          for two_harts in false true; do
+            cargo check --locked --target riscv32imafc-unknown-none-elf --features oer/esp32s31 $(firmware "$two_harts")
+          done
       - name: Image build
         # Every example, and every probe whose stacks are sized from their
         # proven bounds (its manifest declares no `stack`), built as an image
