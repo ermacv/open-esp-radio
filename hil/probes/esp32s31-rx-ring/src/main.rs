@@ -12,6 +12,9 @@
 //! radio domain the probe holds, case C's frames from the sender served by
 //! the product's ring. See the README.
 
+#[cfg(target_arch = "riscv32")]
+#[path = "../../esp32s31-case-c-sender/src/apart.rs"]
+mod apart;
 // The waits' book: the radio reads it on the chip; the host tests it.
 #[cfg(any(test, target_arch = "riscv32"))]
 mod book;
@@ -24,16 +27,21 @@ mod case_c;
 #[cfg(target_arch = "riscv32")]
 mod cells;
 #[cfg(target_arch = "riscv32")]
+#[path = "../../esp32s31-case-c-sender/src/channel.rs"]
+mod channel;
+#[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/diagnostic.rs"]
 mod diagnostic;
 #[cfg(target_arch = "riscv32")]
 mod image;
 #[cfg(target_arch = "riscv32")]
+#[path = "../../esp32s31-case-c-sender/src/own_run.rs"]
+mod own_run;
+#[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/pair.rs"]
 mod pair;
 #[cfg(target_arch = "riscv32")]
 mod phy;
-#[cfg(target_arch = "riscv32")]
 #[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/radio.rs"]
 #[expect(
@@ -41,6 +49,12 @@ mod phy;
     reason = "the two probes share the radio module, each reading its own part: the sender's stop is not this probe's"
 )]
 mod radio;
+#[cfg(target_arch = "riscv32")]
+#[path = "../../esp32s31-case-c-sender/src/restart.rs"]
+mod restart;
+/// The clock of the radio level's timer.
+#[cfg(target_arch = "riscv32")]
+pub(crate) type LevelClock = oer_portable_time_embassy::EmbassyClock;
 #[cfg(target_arch = "riscv32")]
 mod receive;
 #[cfg(target_arch = "riscv32")]

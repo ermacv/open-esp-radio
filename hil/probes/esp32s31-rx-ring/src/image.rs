@@ -14,11 +14,13 @@
 //!
 //! Every window counts the sender's units and the ring's anomalies by kind;
 //! the thresholds and the verdict are the host's.
+use crate::apart::apart;
 use crate::case_c::{CASES, Case, byte, word_padded};
+use crate::own_run::{Done, phase, stop_after_edge};
 use crate::pair;
 use crate::radio::{
     Cold, Failure, Identity, PortParts, Questions, RadioTimer, SessionParts, StartWaits, TaskTimer,
-    apart, begin, phase, split, stop_after_edge,
+    begin, split,
 };
 use crate::session::{Ask, Told};
 use crate::usb;
@@ -81,6 +83,9 @@ pub(crate) const RING: usize = 6;
 #[cfg(feature = "buffers-1664")]
 pub(crate) const RING: usize = 32;
 /// The arena's geometry, from the arena itself.
+/// The phase of a failure of the receive half's places.
+const RECEIVE_PHASE: u32 = 12;
+
 const SIZE: usize = <RingRx as oer_portable_memory_dma::arena::Brand>::SIZE;
 const FLOOR: usize = <RingRx as oer_portable_memory_dma::arena::Brand>::FLOOR;
 const BUFFERS: usize = <RingRx as oer_portable_memory_dma::arena::Brand>::COUNT;
@@ -114,6 +119,11 @@ oer_soc_espressif_esp32s31_hal::dma_static! {
 }
 pub(crate) type Ring = RxRing<RingRx, BYTES, RING, WifiRxDmaRegisters>;
 static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::StaticCell::new();
+/// The radio's domain, for the image's life: the program's first place.
+static RADIO_PLACE: oer_portable_memory_placement::Place<
+    oer_soc_espressif_esp32s31_composition::start::First,
+    MaybeUninit<crate::radio::Radio>,
+> = oer_portable_memory_placement::Place::new(MaybeUninit::uninit());
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
@@ -371,6 +381,7 @@ fn main(
             runtime_cycles,
             runtime_timg0,
             runtime_pend_lines,
+            runtime_rights,
         ),
         adopted,
     ) = match oer_soc_espressif_family_platform_runtime::adoption::run::<
@@ -413,6 +424,7 @@ fn main(
                 hardware.cycles,
                 hardware.timg0_alarm,
                 hardware.pend_lines,
+                hardware.rights,
             )
         },
     ) {
@@ -536,10 +548,15 @@ fn main(
     }
     let observing = Observing { cold };
     let identity = Identity { seed, station, ap };
-    let Some((session, parts)) = split(runtime_radio, mac_irq, power_irq, identity, runtime_cycles)
-    else {
-        fail(name!("radio-split"; 32));
-    };
+    let (radio_place, _rights) = runtime_rights.next();
+    let (session, parts) = split(
+        RADIO_PLACE.take(radio_place),
+        runtime_radio,
+        mac_irq,
+        power_irq,
+        identity,
+        runtime_cycles,
+    );
     let notify = || RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let (Some(link), Some(asks)) = (
         LINK.try_init(Link::new(notify)),
@@ -1054,7 +1071,7 @@ async fn window(
     let opened = timer.now();
     let end = opened
         .checked_add(Duration::from_millis(millis))
-        .ok_or((phase::RECEIVE, 0))?;
+        .ok_or((RECEIVE_PHASE, 0))?;
     let mut counts = Counts::default();
     let mut pace = Pace {
         opened,
@@ -1098,7 +1115,7 @@ async fn window(
                     let (header, frame) = place
                         .get(..len.get())
                         .and_then(<[u8]>::split_first_chunk::<FLOOR>)
-                        .ok_or((phase::RECEIVE, 3))?;
+                        .ok_or((RECEIVE_PHASE, 3))?;
                     let seen = check(frame, frame.len(), station, sender);
                     if let Seen::Foreign = seen {
                         name(&mut counts, frame, frame.len(), service::UnitKind::Joined);
@@ -1110,7 +1127,7 @@ async fn window(
                     tally(seen, &mut counts);
                     if receive.ends.places.try_send(place).is_err() {
                         // A slot for every place: not a case.
-                        return Err((phase::RECEIVE, 2));
+                        return Err((RECEIVE_PHASE, 2));
                     }
                 }
             }
@@ -1766,7 +1783,7 @@ impl oer_hil_agent::serve::Run<Owner> for ReceiverCommand {
                     return Err(Unanswered);
                 };
                 let pend = &owner.pend;
-                let restarted = crate::radio::restart(
+                let restarted = crate::restart::restart(
                     &mut owner.radio,
                     &owner.hart,
                     |hart| pend.from_task(hart),
@@ -2013,7 +2030,7 @@ fn taken_back(
 /// The permit of one command's result: the radio level's task names no
 /// part of the HIL agent, only the service's request and answer types as
 /// data.
-type Reply<'e> = crate::radio::Done<'e, ReceiverCommand, Outcome, RadioNotify>;
+type Reply<'e> = Done<'e, ReceiverCommand, Outcome, RadioNotify>;
 
 /// Gives a command's result, and the radio level's end back for the next one.
 ///
@@ -2293,7 +2310,7 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
     let told = crate::receive::words(ring.standing(), ring.descriptor_controls());
     let (standing, controls, seats) = crate::receive::ring_report(&told);
     kept.last_ring = pair::ring_state(standing, controls, seats);
-    let crate::radio::Stopped {
+    let crate::own_run::Stopped {
         mac,
         parts,
         place,
@@ -2692,7 +2709,7 @@ async fn moved(up: &mut RingUp<'_>, kept: &mut Kept<'_>) -> Result<service::Move
         .map_err(|busy| (MOVE, 0x10 | u32::from(busy.activity.number())))?;
     let quiet_cycles = kept.cycles.sample().since(asked).count();
     let began = kept.timer.now();
-    for (channel, index) in [(away, 2), (crate::radio::CHANNEL, 3)] {
+    for (channel, index) in [(away, 2), (crate::channel::CHANNEL, 3)] {
         kept.questions
             .channel
             .call(channel)

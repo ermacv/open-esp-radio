@@ -4,10 +4,12 @@
 //! (`hil/scenarios/radio-pair`) asks for over the HIL protocol: the
 //! receiver's address the host names (`target`), then case C's rounds
 //! (`amsdu`) or cell E's (`ccmp`).
+use crate::apart::apart;
+use crate::own_run::{Done, Stopped, phase, stop_after_edge};
 use crate::pair;
 use crate::radio::{
-    Cold, Failure, Identity, PortParts, Questions, RadioTimer, SessionParts, TaskTimer, apart,
-    begin, phase, split, stop_after_edge,
+    Cold, Failure, Identity, PortParts, Questions, RadioTimer, SessionParts, TaskTimer, begin,
+    split,
 };
 use crate::usb;
 use core::future::Future as _;
@@ -67,6 +69,11 @@ oer_soc_espressif_esp32s31_hal::dma_static! {
 }
 type Ring = RxRing<SenderRx, BYTES, RING, WifiRxDmaRegisters>;
 static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::StaticCell::new();
+/// The radio's domain, for the image's life: the program's first place.
+static RADIO_PLACE: oer_portable_memory_placement::Place<
+    oer_soc_espressif_esp32s31_composition::start::First,
+    MaybeUninit<crate::radio::Radio>,
+> = oer_portable_memory_placement::Place::new(MaybeUninit::uninit());
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
@@ -174,6 +181,7 @@ fn main(
             runtime_cycles,
             runtime_timg0,
             runtime_pend_lines,
+            runtime_rights,
         ),
         adopted,
     ) = match oer_soc_espressif_family_platform_runtime::adoption::run::<
@@ -216,6 +224,7 @@ fn main(
                 hardware.cycles,
                 hardware.timg0_alarm,
                 hardware.pend_lines,
+                hardware.rights,
             )
         },
     ) {
@@ -312,10 +321,15 @@ fn main(
     }
     let observing = Observing { cold };
     let identity = Identity { seed, station, ap };
-    let Some((session, parts)) = split(runtime_radio, mac_irq, power_irq, identity, runtime_cycles)
-    else {
-        fail(name!("radio-split"; 32));
-    };
+    let (radio_place, _rights) = runtime_rights.next();
+    let (session, parts) = split(
+        RADIO_PLACE.take(radio_place),
+        runtime_radio,
+        mac_irq,
+        power_irq,
+        identity,
+        runtime_cycles,
+    );
     let notify = || RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let (Some(link), Some(release)) = (
         LINK.try_init(Link::new(notify)),
@@ -602,7 +616,7 @@ impl oer_hil_agent::serve::Run<Owner> for SenderCommand {
                     return Err(Unanswered);
                 };
                 let pend = &owner.pend;
-                let restarted = crate::radio::restart(
+                let restarted = crate::restart::restart(
                     &mut owner.radio,
                     &owner.hart,
                     |hart| pend.from_task(hart),
@@ -793,7 +807,7 @@ fn first_of<T, const N: usize>(items: impl Iterator<Item = T>) -> Option<[T; N]>
 /// The permit of one command's result: the radio level's task names no
 /// part of the HIL agent, only the service's request and answer types as
 /// data.
-type Reply<'e> = crate::radio::Done<'e, SenderCommand, Outcome, RadioNotify>;
+type Reply<'e> = Done<'e, SenderCommand, Outcome, RadioNotify>;
 
 /// Gives a command's result, and the radio level's end back for the next one.
 ///
@@ -1389,12 +1403,18 @@ async fn serving<'e, 'id>(
     };
     let bank = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Masked::take(&mut mac_irq);
     let edge = ring.stop_walker(enabled);
-    let mut down = stop_after_edge(questions, run, &bank, ring, edge, cycles).await;
-    sender.retire(&mut down.mac, timer);
+    // The sender starts its ring once a boot: its parts go with this frame.
+    let Stopped {
+        mut mac,
+        parts: _parts,
+        place: _place,
+        power,
+    } = stop_after_edge(questions, run, &bank, ring, edge, cycles).await;
+    sender.retire(&mut mac, timer);
     // Both banks' guards end while the MAC's block is clocked: Wi-Fi goes off
     // once the MAC is home.
-    drop((bank, down.power));
-    questions.home.call(down.mac.into()).await;
+    drop((bank, power));
+    questions.home.call(mac.into()).await;
     let micros = EmbassyClock
         .now()
         .saturating_duration_since(began)

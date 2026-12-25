@@ -66,7 +66,7 @@ impl<'id> PortBase<'id> for ProbeRadio<'id> {
 
 impl<'id> PortRates<'id> for ProbeRadio<'id> {
     fn channel(&self) -> Channel {
-        crate::radio::CHANNEL.into()
+        crate::channel::CHANNEL.into()
     }
 }
 

@@ -70,7 +70,7 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
             })
         })
         .collect::<BTreeMap<_, _>>();
-    // The link (`link.rs`), the pair's hand-over (`radio.rs`) and the network image's
+    // The link (`link.rs`), the pair's hand-over (`radio.rs`, `own_run.rs`) and the network image's
     // channel say who tells whom; the other files name the type alone. Counting uses
     // also catches another raw field added to a previously reviewed file.
     let expected = [
@@ -80,7 +80,8 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         ("soc/espressif/esp32s31/composition/src/secondary.rs", 2),
         ("hil/probes/esp32s31-hart-1/src/image.rs", 2),
         ("hil/probes/esp32s31-last-boot/src/image.rs", 2),
-        ("hil/probes/esp32s31-case-c-sender/src/radio.rs", 6),
+        ("hil/probes/esp32s31-case-c-sender/src/own_run.rs", 1),
+        ("hil/probes/esp32s31-case-c-sender/src/radio.rs", 5),
         ("soc/espressif/esp32s31/drivers/radio/session/src/lib.rs", 2),
         (
             "soc/espressif/esp32s31/drivers/radio/ieee80211/src/link.rs",
