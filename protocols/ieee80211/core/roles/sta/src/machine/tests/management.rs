@@ -190,7 +190,7 @@ fn sa_query_deadline_overflow_disconnects_once_and_returns_every_key_and_credit(
             !world.frames.iter().any(|frame| frame[0] == 0xd0),
             "no unschedulable SA Query is sent"
         );
-        assert!(world.station.poll_deadline().is_none());
+        assert!(world.deadline().is_none());
         assert!(poll!(world, late).is_none());
     });
 }
@@ -345,7 +345,7 @@ fn a_forged_disconnect_starts_query_and_only_a_protected_matching_response_ends_
         world.receive_verified(at(51), &unprotected);
         assert!(world.station.poll_deadline().is_some());
         world.receive_verified(at(52), &answer);
-        assert!(world.station.poll_deadline().is_none());
+        assert!(world.deadline().is_none());
         world.run(at(1100));
         assert!(world.station.is_connected());
     });

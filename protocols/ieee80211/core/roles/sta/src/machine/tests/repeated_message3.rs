@@ -128,7 +128,7 @@ fn deferred_kinds_follow_the_shared_replay_order_without_dropping_either_frame()
                 world.switches.off(Switch::HoldTransmissions);
                 world.run(at(54));
                 assert!(world.station.is_connected());
-                assert!(world.station.poll_deadline().is_none());
+                assert!(world.deadline().is_none());
             });
         }
     }
@@ -288,8 +288,8 @@ fn connected_deferral_has_no_station_timeout_and_waits_for_the_port_terminal() {
             }
             let before = world.frames.len();
             world.take();
-            assert!(world.station.poll_deadline().is_none());
-            let late = Instant::from_micros(u64::MAX);
+            assert!(world.deadline().is_none());
+            let late = Instant::from_micros(u64::MAX - 1);
             world.input(late, StaInput::Tick);
             world.run(late);
             assert!(world.station.is_connected());

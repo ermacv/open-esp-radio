@@ -19,6 +19,7 @@ depend on it, and portable code never does.
 | `lmac` | The RTS threshold (2346 octets) and the lifetime of an aggregate's MSDU | `libpp.a[lmac.o]::{lmacInit, lmacMSDUAged}` |
 | `access_point` | The HT capabilities and the WMM set that an access point announces | the constants of the module, with their sources |
 | `block_ack` | How long a receive reorder window waits for a missing MPDU, 300 ms | `libnet80211.a[ieee80211_ht.o]::ieee80211_ampdu_reorder` |
+| `station_link` | How long a station waits for a silent access point: 6 s, then five probes 500 ms apart, the first three to it alone | `libnet80211.a[wl_cnx.o]::{cnx_beacon_timeout_process, send_ap_probe, mgd_probe_send_timeout_process}`, `libnet80211.a[ieee80211_sta.o]::sta_recv_mgmt` |
 
 The values were recovered from the ESP32-S31 libraries pinned in
 `soc/espressif/esp32s31/vendor/artifacts.toml`; each item's `SOURCE` comment names

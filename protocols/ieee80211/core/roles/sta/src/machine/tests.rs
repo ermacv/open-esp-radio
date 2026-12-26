@@ -704,6 +704,11 @@ impl<'id> World<'id> {
             listen_interval: StationListenInterval::new(10).unwrap(),
             tx_block_ack: None,
             frame_lifetime: LIFETIME,
+            // None is lost but where a test says so.
+            link: StaLinkPolicy {
+                silence: Duration::from_micros(u64::MAX),
+                ..crate::link_monitor::tests::POLICY
+            },
         };
         let resources = StationResources {
             places,
@@ -1487,6 +1492,13 @@ impl<'id, const G: usize> World<'id, G> {
         }
         let _ = self.deliver(now, frame, meta);
         self.run(now);
+    }
+
+    /// The deadline that the station has beside the end of all time, at which its access point would be
+    /// missed.
+    fn deadline(&self) -> Option<Instant> {
+        let deadline = self.station.poll_deadline();
+        deadline.filter(|deadline| deadline.as_micros() != u64::MAX)
     }
 
     fn receive_verified(&mut self, now: Instant, frame: &[u8]) {
@@ -3936,7 +3948,7 @@ fn every_encoder_waits_for_the_block_and_orders_its_frame() {
                         )
                         .ok(),
                     4 => context
-                        .encode_probe(channel(1), GOING.1, TxPurpose::Probe)
+                        .encode_probe((channel(1), Asks::Everybody), GOING.1, TxPurpose::Probe)
                         .ok(),
                     _ => context
                         .encode_management(
@@ -4975,6 +4987,7 @@ mod he_join;
 mod key_unwrap;
 mod lent;
 mod link;
+mod lost;
 mod management;
 mod profile;
 mod renewal;

@@ -137,7 +137,7 @@ fn the_new_key_is_installed_after_message_4_was_delivered_under_the_old_one() {
             ]
         );
         assert!(world.station.is_connected());
-        assert_eq!(world.station.poll_deadline(), None);
+        assert_eq!(world.deadline(), None);
 
         // The next group key comes under the new PTK, and one under the old is
         // a forgery.

@@ -115,7 +115,7 @@ use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::channel::ChannelWidth;
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::eapol::Nonce;
-use oer_protocols_ieee80211_wire::frame::FrameProtection;
+use oer_protocols_ieee80211_wire::frame::{FrameProtection, ManagementSubtype};
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::power::{Dbm, Decibels};
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
@@ -151,6 +151,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::RxEvidence;
 
 use crate::epoch::{LinkEpoch, LinkEpochs};
 use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure};
+use crate::link_monitor::{LinkDue, LinkWatch, ProbeGoes, ProbeTo, StaLinkPolicy};
 use oer_protocols_ieee80211_core_datapath::engine::{
     Agreed, FrameClass, FrameEnd, FrameGoes, FrameOrder, GroupWord, LinkFacts, NewKey, SaysHow,
     StationCommand, StationEnd, StationIs, Unsent,
@@ -472,6 +473,8 @@ pub enum StaDisconnectReason {
     NoRandom,
     /// The peer did not confirm its protected association within SA Query timeout.
     SaQueryTimeout,
+    /// Nothing was heard of the access point any more, and it answered no probe ([`StaLinkPolicy`]).
+    Lost,
 }
 
 impl StaDisconnectReason {
@@ -510,7 +513,8 @@ impl StaDisconnectReason {
             | Self::DeadlineOverflow
             | Self::NoAdmittedAccessCategory
             | Self::NoRandom
-            | Self::SaQueryTimeout => false,
+            | Self::SaQueryTimeout
+            | Self::Lost => false,
         }
     }
 }
@@ -636,6 +640,8 @@ pub struct StaConfig<K> {
     /// How long a frame with no deadline of its own may wait for the air: a farewell, and what a
     /// connected station sends.
     pub frame_lifetime: Duration,
+    /// How long a silent access point is waited for.
+    pub link: StaLinkPolicy,
 }
 
 /// The receive rules a station uses, which its port must offer: checked
@@ -1331,7 +1337,7 @@ enum Standing {
     Tells,
     /// The arbiter has yet to hear of it.
     Reports,
-    Stands,
+    Stands(LinkWatch),
 }
 
 impl<T: StaTypes, K> Connected<T, K> {
@@ -1339,7 +1345,7 @@ impl<T: StaTypes, K> Connected<T, K> {
     const fn stands(&self) -> bool {
         match self.standing {
             Standing::Confirms(_) => false,
-            Standing::Tells | Standing::Reports | Standing::Stands => true,
+            Standing::Tells | Standing::Reports | Standing::Stands(_) => true,
         }
     }
 }
@@ -1382,6 +1388,8 @@ enum LeaseEnd {
 enum Sending {
     /// A Probe Request of the background scan.
     Probe,
+    /// A Probe Request that asks for a silent access point.
+    LinkProbe,
     /// Group Message 2.
     GroupResponse,
     /// Message 4 answering the exact completed Message 3, or Message 2 of a
@@ -2896,8 +2904,22 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities> Station<'r, 'id, T, K> {
                     .as_ref()
                     .and_then(ConnectedRsn::renewal_deadline)
                     .map(RsnStaResponseDeadline::deadline);
+                let watch = match &connected.standing {
+                    Standing::Stands(watch) => {
+                        let goes = if connected.transmission == Transmission::Free
+                            && data_link_up(connected, &self.absence)
+                            && self.courier.has_block()
+                        {
+                            ProbeGoes::Now
+                        } else {
+                            ProbeGoes::Later
+                        };
+                        watch.deadline(goes, &self.config.link)
+                    }
+                    Standing::Confirms(_) | Standing::Tells | Standing::Reports => None,
+                };
                 crate::time::earliest(
-                    crate::time::earliest(background, management),
+                    crate::time::earliest(crate::time::earliest(background, watch), management),
                     crate::time::earliest(tx_block_ack, renewal),
                 )
             }
@@ -3634,7 +3656,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                         self.renewed(rsn, renewed)?;
                     }
                 }
-                Sending::Probe | Sending::SaQuery | Sending::Delba => {}
+                Sending::Probe | Sending::LinkProbe | Sending::SaQuery | Sending::Delba => {}
             }
             if let Some(background) = &connected.background
                 && background.step == BackgroundStep::NeedAbsence
@@ -4246,8 +4268,16 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                 return Change::Keep;
             }
         }
-        if let Ok(beacon) = parse_sta_beacon(frame, connected.bssid.get(), connected.association_id)
+        let beacon = parse_sta_beacon(frame, connected.bssid.get(), connected.association_id);
+        // A Probe Response of its own says as much of it as a beacon.
+        let answers = management.subtype() == ManagementSubtype::ProbeResponse
+            && management.is_of(connected.bssid);
+        if (beacon.is_ok() || answers)
+            && let Standing::Stands(watch) = &mut connected.standing
         {
+            watch.heard(now, &self.config.link);
+        }
+        if let Ok(beacon) = beacon {
             // Another set enters here as the association's does; a refused
             // one leaves the set in force.
             if let Some(edca) = beacon.observation.edca
@@ -4295,10 +4325,14 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
         events: &mut impl EventSink<StaEvent>,
     ) -> ActionStep<T, K> {
         match state {
-            State::Report(reason) => (
-                Change::Idle,
-                ActionProgress::Action(Owed::Notify(StaNotice::Disconnected(*reason))),
-            ),
+            State::Report(reason) => {
+                // Where the radio is the station's alone to find its lost access point, this one did not.
+                arbiter.upstream(now, UpstreamFact::NotFound);
+                (
+                    Change::Idle,
+                    ActionProgress::Action(Owed::Notify(StaNotice::Disconnected(*reason))),
+                )
+            }
             State::Scan(scan) => {
                 if matches!(
                     scan.step,
@@ -4345,7 +4379,11 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                         ))
                     }
                     ScanStep::NeedProbe { until } => {
-                        match self.encode_probe(scan.visit.channel, until, TxPurpose::Probe) {
+                        match self.encode_probe(
+                            (scan.visit.channel, Asks::Everybody),
+                            until,
+                            TxPurpose::Probe,
+                        ) {
                             Ok(transmit) => {
                                 scan.step = ScanStep::Listen { until };
                                 report(events, || StaEvent::ScanProbeBuilt { at: now });
@@ -4757,7 +4795,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
             return (Change::Keep, ActionProgress::Action(Owed::Notify(notice)));
         }
         if let Standing::Reports = connected.standing {
-            connected.standing = Standing::Stands;
+            connected.standing = Standing::Stands(LinkWatch::begin(now, &self.config.link));
             arbiter.upstream(now, UpstreamFact::Connected(connected.channel));
         }
         // Each source in its own place, in order: an empty one moves no
@@ -4772,8 +4810,23 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
         // The first handshake's last message goes until its answer is over.
         let until = match connected.standing {
             Standing::Confirms(deadline) => deadline.deadline(),
-            Standing::Tells | Standing::Reports | Standing::Stands => self.lasts(now),
+            Standing::Tells | Standing::Reports | Standing::Stands(_) => self.lasts(now),
         };
+        match self.owe_link_probe(connected, now) {
+            Watched::Lost => {
+                arbiter.upstream(now, UpstreamFact::Lost);
+                return (
+                    leave_connected(
+                        connected,
+                        StaDisconnectReason::Lost,
+                        Some(ReasonCode::INACTIVITY),
+                    ),
+                    ActionProgress::Transition,
+                );
+            }
+            Watched::Owes(action) => return owed(connected, action),
+            Watched::Nothing => {}
+        }
         if let Some(action) = self.owe_sa_query(connected, now) {
             return owed(connected, action);
         }
@@ -4806,6 +4859,45 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                 ActionProgress::Transition,
             ),
         }
+    }
+
+    /// What the watch over the link asks for: a probe, once one can go, or the end of the link.
+    fn owe_link_probe(&mut self, connected: &mut Connected<T, K>, now: Instant) -> Watched<T, K> {
+        let policy = self.config.link;
+        let Standing::Stands(watch) = &connected.standing else {
+            return Watched::Nothing;
+        };
+        let to = match watch.due(now, &policy) {
+            None => return Watched::Nothing,
+            Some(LinkDue::Lost) => return Watched::Lost,
+            Some(LinkDue::Probe(to)) => to,
+        };
+        if connected.transmission != Transmission::Free || !self.link_up(connected.power) {
+            return Watched::Nothing;
+        }
+        let asks = match to {
+            ProbeTo::AccessPoint => Asks::Bss(connected.bssid, connected.rate),
+            ProbeTo::Everybody => Asks::Everybody,
+        };
+        let until = now.saturating_add(policy.probe);
+        let purpose = TxPurpose::Connected(Sending::LinkProbe);
+        let probed = match self.encode_probe((connected.channel, asks), until, purpose) {
+            Ok(transmit) => {
+                connected.transmission = Transmission::Busy;
+                Watched::Owes(Ok(Owed::Command(transmit)))
+            }
+            // It is as one that nobody answered.
+            Err(NotGiven::NotMade) => Watched::Nothing,
+            Err(not) => {
+                return not
+                    .reason()
+                    .map_or(Watched::Nothing, |reason| Watched::Owes(Err(reason)));
+            }
+        };
+        if let Standing::Stands(watch) = &mut connected.standing {
+            watch.probed(now, &policy);
+        }
+        probed
     }
 
     fn owe_sa_query(
@@ -4949,7 +5041,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
             answer,
             match standing {
                 Standing::Confirms(_) => With::BeforeAndReleases(brings),
-                Standing::Tells | Standing::Reports | Standing::Stands => With::Before(brings),
+                Standing::Tells | Standing::Reports | Standing::Stands(_) => With::Before(brings),
             },
         ))
     }
@@ -5265,7 +5357,11 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
         channel: SupportedChannel<K>,
         until: Instant,
     ) -> Result<Probed<T, K>, StaDisconnectReason> {
-        match self.encode_probe(channel, until, TxPurpose::Connected(Sending::Probe)) {
+        match self.encode_probe(
+            (channel, Asks::Everybody),
+            until,
+            TxPurpose::Connected(Sending::Probe),
+        ) {
             Ok(transmit) => {
                 *transmission = Transmission::Busy;
                 Ok(Probed::Goes(Owed::Command(transmit)))
@@ -5755,14 +5851,13 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
         self.absence.is_home() && !power.asleep()
     }
 
-    /// A Probe Request on `channel`, whose answers are listened for until `until`.
+    /// A Probe Request on `channel` that asks `asks`, whose answers are listened for until `until`.
     fn encode_probe(
         &mut self,
-        channel: SupportedChannel<K>,
+        (channel, asks): (SupportedChannel<K>, Asks),
         until: Instant,
         purpose: TxPurpose,
     ) -> Result<Command<T, K>, NotGiven> {
-        let rate = before_link(channel).ok_or(NotGiven::NoRate)?;
         let mut rates = heapless::Vec::<u8, { <SupportedRate as Member>::ALL.len() }>::new();
         rates.extend(self.config.supported_rates.members().map(|rate| {
             let basic = self.config.basic_rates.contains(rate);
@@ -5771,18 +5866,28 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
         }));
         let address = self.config.address.get();
         let ssid = &self.profile.ssid;
-        let order = FrameOrder {
-            class: FrameClass::Probe,
-            sealed: FrameProtection::Unprotected,
-            plan: broadcast(rate),
-            until,
-            goes: FrameGoes::On(channel.channel()),
+        let (to, order) = match asks {
+            Asks::Everybody => {
+                let rate = before_link(channel).ok_or(NotGiven::NoRate)?;
+                let order = FrameOrder {
+                    class: FrameClass::Probe,
+                    sealed: FrameProtection::Unprotected,
+                    plan: broadcast(rate),
+                    until,
+                    goes: FrameGoes::On(channel.channel()),
+                };
+                (Eui48::BROADCAST, order)
+            }
+            Asks::Bss(bssid, rate) => {
+                let order = management_order((rate, until), FrameProtection::Unprotected);
+                (bssid.get(), order)
+            }
         };
         self.encode(purpose, order, |output| {
             ProbeRequest {
-                destination: Eui48::BROADCAST,
+                destination: to,
                 source: address,
-                bssid: Eui48::BROADCAST,
+                bssid: to,
                 sequence_number: UNNUMBERED,
                 ssid,
                 supported_rates: &rates,
@@ -6021,6 +6126,21 @@ fn leave_disabled<T: StaTypes, K>(_connected: &Connected<T, K>) -> Change<T, K> 
         step: LeaveStep::Disabled,
     }
 }
+/// Whom a Probe Request asks.
+#[derive(Clone, Copy)]
+enum Asks {
+    Everybody,
+    /// The access point of the station's link, at the rate of the station's frames to it.
+    Bss(Bssid, LegacyRate),
+}
+
+/// What the watch over a link came to.
+enum Watched<T: StaTypes, K: 'static> {
+    Nothing,
+    Owes(Result<Owed<T, K>, StaDisconnectReason>),
+    Lost,
+}
+
 /// A probe of the background scan.
 enum Probed<T: StaTypes, K: 'static> {
     Goes(Owed<T, K>),

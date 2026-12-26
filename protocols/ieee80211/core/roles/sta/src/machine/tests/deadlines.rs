@@ -22,7 +22,7 @@ fn assert_scan_overflow(world: &mut World<'_>, now: Instant) {
     assert!(world.station.absence.is_home());
     assert!(world.station.courier.may_receive());
     assert!(matches!(world.station.lease, LeaseRight::Stays(_)));
-    assert!(world.station.poll_deadline().is_none());
+    assert!(world.deadline().is_none());
     assert!(poll!(world, now).is_none());
     assert!(world.arbiter.poll_action(now).is_none());
     assert!(
@@ -60,7 +60,7 @@ fn background_overflow_before_configuration_has_no_effect_and_keeps_the_link() {
             world.completed.clear();
             world.frames.clear();
             world.take();
-            let late = Instant::from_micros(u64::MAX - 1);
+            let late = Instant::from_micros(u64::MAX - 2);
             world
                 .command(
                     if delayed_poll { at(50) } else { late },
@@ -92,7 +92,7 @@ fn delayed_widen_terminal_overflow_restores_receive_before_scan_terminal() {
             .unwrap();
         world.run(at(50));
         assert_eq!(world.take(), [Seen::Configure("bss+scan")]);
-        let late = Instant::from_micros(u64::MAX - 1);
+        let late = Instant::from_micros(u64::MAX - 2);
         assert!(world.switches.take(Switch::Configuring));
         world.input(late, configured());
         world.run(late);
@@ -101,7 +101,7 @@ fn delayed_widen_terminal_overflow_restores_receive_before_scan_terminal() {
             world.completed.is_empty(),
             "cleanup still owns the accepted request"
         );
-        assert!(world.station.poll_deadline().is_none());
+        assert!(world.deadline().is_none());
         assert!(world.switches.take(Switch::Configuring));
         world.input(late, configured());
         world.switches.off(Switch::HoldConfigured);
@@ -122,7 +122,7 @@ fn late_authentication_terminal_overflow_finishes_connect_once_with_all_credits(
         world.advance();
         // The fixture normally completes each frame in the same step; arrange
         // the delayed terminal using the real published context and owners.
-        let late = Instant::from_micros(u64::MAX - 1);
+        let late = Instant::from_micros(u64::MAX - 2);
         // Expire attempt 1, allowing attempt 2 to publish at this finite time.
         let deadline = world.station.poll_deadline().unwrap();
         world.input(deadline, StaInput::Tick);
@@ -151,7 +151,7 @@ fn late_authentication_terminal_overflow_finishes_connect_once_with_all_credits(
         assert!(world.frames.is_empty());
         assert!(matches!(world.station.lease, LeaseRight::Home(_)));
         assert!(poll!(world, late).is_none());
-        assert!(world.station.poll_deadline().is_none());
+        assert!(world.deadline().is_none());
     });
 }
 
@@ -166,7 +166,7 @@ fn handshake_deadline_overflow_finishes_connect_without_sending_eapol() {
             world.receive(at(13), &wpa2_beacon());
             world.advance();
             world.answer_authentication(at(30), 0);
-            let late = Instant::from_micros(u64::MAX - 1);
+            let late = Instant::from_micros(u64::MAX - 2);
             if message1 {
                 world.receive(at(31), &association_response(0));
                 let frame = RsnTxFrame::<512>::message1(
@@ -193,7 +193,7 @@ fn handshake_deadline_overflow_finishes_connect_without_sending_eapol() {
             assert!(matches!(world.station.state, State::Idle));
             assert!(matches!(world.station.lease, LeaseRight::Home(_)));
             assert!(world.no_keys());
-            assert!(world.station.poll_deadline().is_none());
+            assert!(world.deadline().is_none());
             assert!(poll!(world, late).is_none());
         });
     }
