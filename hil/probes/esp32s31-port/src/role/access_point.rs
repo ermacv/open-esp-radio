@@ -4,16 +4,19 @@ use core::mem::MaybeUninit;
 
 use oer_hil_services_wifi_port::{Key, Refusal};
 use oer_portable_memory_placement::Occupied;
-use oer_protocols_ieee80211_contracts_lower_mac::{AccessPoint, InterfaceRights, TransmitGate};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AccessPoint, InterfaceRights, Retired, RoomsHome, TransmitGate,
+};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    AccessPointLayout, EngineOfAccessPoint, FrameEnd, Rest, RoomOf,
+    AccessPointLayout, AccessPointRoom, EngineOfAccessPoint, FrameEnd, Rest, RoomOf,
 };
 
-use super::as_access_point::AGREEMENTS;
+use super::as_access_point::{AGREEMENTS, leaves};
 pub(crate) use super::as_access_point::{
     end_bss, join, numbered, opens, refusals, renew, start_bss, unlink,
 };
 use super::{BUDGET, CLIENTS, LENT, MSDU, On, RECEIVE, WINDOW, policy};
+use crate::ends::{Crossing, Ends};
 use crate::memory::{BUFFERS, MPDU, ProbePort, STAGING};
 use crate::radio::Identity;
 
@@ -74,4 +77,22 @@ pub(crate) const fn probe(
 /// None is under way.
 pub(crate) const fn probed(_on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
     (Rest::Event, None)
+}
+
+/// The engine goes with its installation, which is retired: every place that it was given is home.
+pub(crate) fn ends<'id>(on: On<'_, '_, '_, '_, 'id>, retired: Retired<'id>) -> RoomsHome<'id> {
+    let Ends { words, told, .. } = on.ends;
+    let mut bss = None;
+    let home = on.engine.ends(
+        retired,
+        |end| leaves(end, words),
+        |room| match room {
+            AccessPointRoom::Key(room) => told.key = Crossing::Home(room),
+            AccessPointRoom::Bss(room) => bss = Some(room),
+        },
+    );
+    if let Some(room) = bss {
+        words.bss = Crossing::Home(room);
+    }
+    home
 }

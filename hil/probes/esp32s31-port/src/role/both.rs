@@ -6,10 +6,11 @@ use core::mem::MaybeUninit;
 use oer_hil_services_wifi_port::{Join, Refusal, Renew};
 use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, InterfaceRights, LiveRunning, Station, TransmitGate,
+    AccessPoint, InterfaceRights, LiveRunning, Retired, RoomsHome, Station, TransmitGate,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    BothAddresses, BothLayout, EngineOfBoth, Peer, Rest, RoomOf, RxRefusals,
+    AccessPointRoom, BothAddresses, BothLayout, EitherEnd, EngineOfBoth, Peer, Rest, RoomOf,
+    RxRefusals,
 };
 
 use super::{
@@ -18,6 +19,7 @@ use super::{
     as_station::{self, AGREEMENTS as STATION_AGREEMENTS, GROUPS as STATION_GROUPS},
     policy,
 };
+use crate::ends::{Crossing, Ends};
 use crate::memory::{BUFFERS, MPDU, ProbePort, STAGING};
 use crate::radio::Identity;
 
@@ -117,4 +119,25 @@ pub(crate) fn unlink(on: On<'_, '_, '_, '_, '_>, at: u8) -> Result<Rest, Refusal
         None => as_station::unlink(on, at),
         Some(at) => as_access_point::unlink(on, at),
     }
+}
+
+/// The engine goes with its installation, which is retired: every place that it was given is home.
+pub(crate) fn ends<'id>(on: On<'_, '_, '_, '_, 'id>, retired: Retired<'id>) -> RoomsHome<'id> {
+    let Ends { words, told, .. } = on.ends;
+    let mut bss = None;
+    let home = on.engine.ends(
+        retired,
+        |end| match end {
+            EitherEnd::Station(end) => as_station::leaves(end, words),
+            EitherEnd::AccessPoint(end) => as_access_point::leaves(end, words),
+        },
+        |room| match room {
+            AccessPointRoom::Key(room) => told.key = Crossing::Home(room),
+            AccessPointRoom::Bss(room) => bss = Some(room),
+        },
+    );
+    if let Some(room) = bss {
+        words.bss = Crossing::Home(room);
+    }
+    home
 }

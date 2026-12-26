@@ -8,8 +8,8 @@
 //!   down ([`Down`]): the MAC was at its reset, or the session had none.
 
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    LiveRunning, PortKey, Released, Retired, RetuneFailed, Retuning, Running, Signal, Starting,
-    StopFrom, StopRight, Stopped, Stopping, UnitsHome,
+    LiveRunning, PortKey, Released, Retired, RetuneFailed, Retuning, RoomsHome, Running, Signal,
+    Starting, StopFrom, StopRight, Stopped, Stopping, UnitsHome,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
     client::ResetMac,
@@ -267,8 +267,8 @@ impl<'id> Rights<'id> {
     }
 
     /// The installation is released.
-    pub const fn release(&self, retired: Retired<'id>, right: StopRight<'id>) -> Released<'id> {
-        self.key.release(retired, right)
+    pub const fn release(&self, rooms: RoomsHome<'id>, right: StopRight<'id>) -> Released<'id> {
+        self.key.release(rooms, right)
     }
 }
 

@@ -7,8 +7,8 @@ use core::task::{Context, Waker};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Channel, ChannelWidth, PortPools, RegulatedChannel, Round, Stopped, SupportedChannel,
-    UnitHandle,
+    Channel, ChannelWidth, PortPools, RegulatedChannel, Retired, RoomsHome, Round, Stopped,
+    SupportedChannel, TransmitGate, UnitHandle,
 };
 use oer_protocols_ieee80211_core_datapath::engine::Rest as DataRest;
 use oer_protocols_ieee80211_core_installation::{
@@ -30,6 +30,7 @@ enum Heard {
     EndTokens,
     Held(Waited),
     Started,
+    EngineEnds,
     Released,
 }
 
@@ -48,6 +49,10 @@ impl<'id> Parties<'id, Port<'id>> for Party<'id> {
         self.owes
     }
     fn rest(&mut self, _stopped: &Stopped<'id>, _port: &mut Port<'id>) {}
+    fn rooms_home(&mut self, retired: Retired<'id>) -> RoomsHome<'id> {
+        self.heard.push(Heard::EngineEnds);
+        TransmitGate::forge().rooms_home(retired)
+    }
     fn tell(&mut self, tell: Tell<'id>) {
         match tell {
             Tell::EndTokens(order) => {
@@ -171,9 +176,9 @@ fn a_release_waits_for_the_units() {
         drop(unit);
         step(machine, Input::Turn, &mut port, &mut party);
         assert_eq!(
-            party.heard.last(),
-            Some(&Heard::Released),
-            "the units home: the port is released"
+            party.heard[party.heard.len() - 2..],
+            [Heard::EngineEnds, Heard::Released],
+            "the units home: the engine ends, and the port is released"
         );
     });
 }

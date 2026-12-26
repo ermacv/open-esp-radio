@@ -399,9 +399,14 @@ impl Line {
     }
 
     /// The frame that lies in the port is given up, or was withdrawn: nothing more is known of it.
+    /// One that was on the air as the radio stopped may have been received.
     pub(crate) fn rest(&mut self) {
         if let Holds::Lies(lying) = self.0 {
-            self.0 = Holds::Ended(lying.id, lying.link, Fate::withdrawn(lying.tries));
+            let fate = match lying.is {
+                Is::Out => Fate::Unanswered,
+                Is::Waiting | Is::Missed | Is::Over => Fate::withdrawn(lying.tries),
+            };
+            self.0 = Holds::Ended(lying.id, lying.link, fate);
         }
     }
 

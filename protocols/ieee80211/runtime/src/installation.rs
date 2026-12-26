@@ -17,12 +17,15 @@
 //! same step. The data's places stay with the data for the installation's
 //! life: at each stop's end they are lent the radio's `Stopped` and rest
 //! ([`Parties::rest`]). For both the data plane is lent the port, which it works
-//! through and which `drive` holds for the step.
+//! through and which `drive` holds for the step. Between the retirement and the release it ends
+//! ([`Parties::rooms_home`]): the port releases nothing without the right that comes of it.
 
 use core::task::{Context, Poll};
 
 use oer_portable_time_values::Instant;
-use oer_protocols_ieee80211_contracts_lower_mac::{RadioPort, StopFrom, Stopped};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    RadioPort, Retired, RoomsHome, StopFrom, Stopped,
+};
 use oer_protocols_ieee80211_core_datapath::engine::Rest as DataRest;
 use oer_protocols_ieee80211_core_installation::{
     Ended, Input, Machine, Rest, RetuneAsk, StartAsk, Step, StopAsk, Tell, Waited,
@@ -43,6 +46,10 @@ pub trait Parties<'id, P: RadioPort<'id>> {
     /// given up, with no stop of the data before it: data that never flowed rests already, and
     /// nothing is to be done for it.
     fn rest(&mut self, stopped: &Stopped<'id>, port: &mut P);
+    /// The data plane, behind the installation's retirement: it ends. It gives back every room that
+    /// crossed to it and the end of every command that was not asked for, and its gate makes the
+    /// release's right.
+    fn rooms_home(&mut self, retired: Retired<'id>) -> RoomsHome<'id>;
     /// A message to its party: the controller's tokens' end, the network's
     /// stop or the binding's end. None says that the radio runs: that is [`Self::ended`]'s, which
     /// brings the proof.
@@ -133,7 +140,8 @@ pub fn drive<'id, P: RadioPort<'id>>(
             },
             Step::Retire(stopped, units, resume) => resume.answer(port.retire(stopped, units)),
             Step::Release(retired, right, releasing) => {
-                releasing.answer(port.release(retired, right))
+                let rooms = parties.rooms_home(retired);
+                releasing.answer(port.release(rooms, right))
             }
             Step::Released(ended, rest) => {
                 parties.ended(ended);

@@ -31,7 +31,7 @@ use oer_protocols_ieee80211_wire::{
 };
 
 use super::{Engine, PlaceOf, WINDOW, new_link};
-use crate::ends::{Crossing, Lent};
+use crate::ends::{Crossing, Crossings, Lent};
 use crate::memory::{Caps, ProbePort, STAGING};
 
 pub(super) const GROUPS: usize = 1;
@@ -178,6 +178,16 @@ pub(crate) fn probed(on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
         on.ends.words.group = Crossing::Home(room);
     }
     (owed, Some(end))
+}
+
+/// The end of a command that nobody asked for, as the engine goes: the places that it brings.
+pub(crate) fn leaves(end: StationEnd<(), (), Caps>, words: &mut Crossings) {
+    // The scenario commands frames alone, and a frame of its brings no pairwise key.
+    if let StationEnd::Frame(_, _, (), rooms) = end
+        && let Some(room) = rooms.group
+    {
+        words.group = Crossing::Home(room);
+    }
 }
 
 super::commands!();

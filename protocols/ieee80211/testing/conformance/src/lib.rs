@@ -774,7 +774,7 @@ where
         stopped,
         right,
         data,
-        gate,
+        mut gate,
     } = rights;
     assert_eq!(
         gate.is(),
@@ -790,7 +790,8 @@ where
     let retired = harness
         .port()
         .retire(stopped.expect("the radio is stopped"), units);
-    harness.port().release(retired, right)
+    let rooms = gate.rooms_home(retired);
+    harness.port().release(rooms, right)
 }
 
 /// **The receive rule is a right**: the station's rule is set with its

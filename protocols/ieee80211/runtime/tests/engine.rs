@@ -20,8 +20,9 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow, InterfaceProtection, PhyRate,
-    PortPools, PortRate, PortRates, Protection, RegulatedChannel, RetryPlan, RetryStage,
-    RetuneCause, RxMeta, RxMetadata, Signal, Station, StationReceive, Stopped, SupportedChannel,
+    PortPools, PortRate, PortRates, Protection, RegulatedChannel, Retired, RetryPlan, RetryStage,
+    RetuneCause, RoomsHome, RxMeta, RxMetadata, Signal, Station, StationReceive, Stopped,
+    SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     Carrying, CopyPermit, EngineData, EngineGate, EngineOfStation, FragmentContext,
@@ -350,6 +351,9 @@ impl<'id> Parties<'id, Port<'id>> for Radio<'_, 'id> {
     }
     fn rest(&mut self, stopped: &Stopped<'id>, port: &mut Port<'id>) {
         data!(self, Stopped).rest(stopped, port, &mut self.events);
+    }
+    fn rooms_home(&mut self, retired: Retired<'id>) -> RoomsHome<'id> {
+        self.engine.ends(retired, |_| {}, |_| {})
     }
     fn tell(&mut self, tell: Tell<'id>) {
         match tell {

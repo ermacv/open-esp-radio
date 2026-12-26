@@ -291,8 +291,8 @@ async fn live<'id, 'w>(
                 Command::BringUp(_) => break reply,
                 Command::Reinstall(_) => {
                     let retired = radio.retires(stopped, timer).await;
-                    role::keys_home(&mut radio.on(timer.now()));
-                    return (radio.port.release(retired, right), reply);
+                    let rooms = role::ends(radio.on(timer.now()), retired);
+                    return (radio.port.release(rooms, right), reply);
                 }
                 other => commands = reply.answer(refused(&other, Refusal::NotUp)),
             }

@@ -10,8 +10,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
     engine::{
-        AccessPointCommanded as _, BSS_COMMANDS, BssCommand, BssEnd, BssFacts, BssKeys, BssSays,
-        BssTickets, Carrying, FlowingData, FreePeer, NotStarted, Starts,
+        AccessPointCommanded as _, AccessPointEnd, BSS_COMMANDS, BssCommand, BssEnd, BssFacts,
+        BssKeys, BssSays, BssTickets, Carrying, FlowingData, FreePeer, NotStarted, Starts,
     },
     names::Client,
     plane::BssData,
@@ -32,7 +32,7 @@ use oer_protocols_ieee80211_wire::{
 };
 
 use super::{CLIENTS, Engine, PlaceOf, WINDOW, new_link};
-use crate::ends::{Crossing, Lent};
+use crate::ends::{Crossing, Crossings, Lent};
 use crate::memory::{Caps, ProbePort, STAGING};
 
 pub(super) const AGREEMENTS: usize = 1;
@@ -184,6 +184,30 @@ pub(crate) fn end_bss(on: On<'_, '_, '_, '_, '_>) {
         .bss(BssCommand::Stop(stop), &mut on.ends.turn(on.port, on.now));
     if let Some(BssEnd::Stopped(_, Some(room))) = on.engine.bss_ended(on.port) {
         on.ends.words.bss = Crossing::Home(room);
+    }
+}
+
+/// The end of a command that nobody asked for, as the engine goes: the places that it brings.
+pub(crate) fn leaves(end: AccessPointEnd<(), Caps, CLIENTS>, words: &mut Crossings) {
+    // The scenario links its clients with no word, and gives no frame.
+    match end {
+        AccessPointEnd::Bss(BssEnd::Started(_, starts, key)) => {
+            if let Some(room) = key {
+                words.bss_key = Crossing::Home(room);
+            }
+            if let Starts::Refused(_, room) = starts {
+                words.bss = Crossing::Home(room);
+            }
+        }
+        AccessPointEnd::Bss(BssEnd::Stopped(_, Some(room))) => words.bss = Crossing::Home(room),
+        AccessPointEnd::Bss(
+            BssEnd::Stopped(_, None)
+            | BssEnd::Frame(..)
+            | BssEnd::Protected(..)
+            | BssEnd::Switches(..),
+        )
+        | AccessPointEnd::Client(_)
+        | AccessPointEnd::Query(_) => {}
     }
 }
 

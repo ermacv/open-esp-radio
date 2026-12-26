@@ -41,7 +41,8 @@ A stop lends the stop's right from the step (`Resume::right`); a pump has
 no other way to it (`tests/ui/stop_without_step.rs`, E0599). A retirement
 takes the network's receive units home (`UnitsHome`, asked by
 `Step::MemoryHome`);
-the release takes the stop's right with the retirement, and after it no
+the release takes the stop's right with the retirement, of which the engine's end makes the port's
+last right (`RoomsHome`) before the port is asked, and after it no
 stop can be written. A release's request tells this port's binding to end
 (`Tell::EndBinding`), after the network's stop when the release stops it
 (`Tell::StopNetwork`): the binding sends nothing down from then on and

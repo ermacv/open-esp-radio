@@ -68,8 +68,9 @@ or build dependency turns that on (`oer-tools-test-layers`,
 | `Running` | a confirmed start or retune | the machine | `retune`, `stop` |
 | `LiveRunning` | the same, beside `Running` | the radio's controller, with the request's end; the machine from a retune's request to its begin | `retune`; lent to `ShutGate::open` and to what makes the data flow |
 | `StopRight` | the install | the machine, lent to a stop | `release` |
-| `Retired` | `retire`, with `Stopped` and `UnitsHome` | the machine | `release` |
-| `Released` | `release`, with `Retired` and `StopRight` | the controller, with the release's end | the end of the installation's scope (`branded`) |
+| `Retired` | `retire`, with `Stopped` and `UnitsHome` | the machine | the engine's end, `TransmitGate::rooms_home` |
+| `RoomsHome` | the installation's one gate, which its engine holds, of `Retired` | who releases | `release` |
+| `Released` | `release`, with `RoomsHome` and `StopRight` | the controller, with the release's end | the end of the installation's scope (`branded`) |
 | `PairwiseSlot<'id, I>`, `GroupSlot<'id, I>`, `AgreementSlot<'id, I>`, `ReceiveOff<'id, I>` and their installed or set forms (an interface's) | the install (empty, off); the write that installs, adds, sets or removes them | their places (`KeyPlace`, `GroupPlace`, `AgreementPlace`, `RulePlace`) | the places' transitions |
 
 ## Interfaces
@@ -150,7 +151,7 @@ place at rest writes only its own state.
 `poll_start`, `retune(running, live, channel, now)` and
 `poll_retune`, `stop(&mut StopRight, from)` and `poll_stop`,
 `poll_units_home`, `retire(stopped, units)` and
-`release(retired, right)`. The two polls answer `Result`: a start that
+`release(rooms, right)`. The two polls answer `Result`: a start that
 fails is its error, `StartFailed` (the radio stopped and its
 `StartFailure`); a retune that fails is its error, `RetuneFailure` (the
 radio opened and untuned, `RetuneFailed`, and its `RetuneCause`), which only a stop
@@ -172,6 +173,11 @@ controller's, which opens the gate and lets the data flow. A retune takes both
 gate: so it begins with the gate shut, and nothing opens the gate before it
 ends. The controller's half of an interrupted run opens nothing: the data is
 stopped with it. There is no restart.
+
+Between the retirement and the release the engine ends: it gives back every room that crossed to it
+with a command (a key's, a link's, a BSS's), and its gate makes `RoomsHome` of `Retired`, which the
+release takes. The gate is the installation's one, so an installation that skips its engine's end has no
+release (`tests/ui/release_past_the_engine.rs`).
 
 An installation ends by its release and in no other way: its scope returns with `Released`
 (`PortPools`' `End`), and one that never returns needs none. What the port was made over beside the

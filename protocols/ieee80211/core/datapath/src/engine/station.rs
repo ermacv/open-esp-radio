@@ -532,6 +532,16 @@ pub(super) enum StopPlace<T> {
     Goes(T),
 }
 
+impl<T> StopPlace<T> {
+    /// The ticket, when one lies here.
+    pub(super) fn give(&mut self) -> Option<T> {
+        match core::mem::replace(self, Self::Free) {
+            Self::Waits(ticket) | Self::Goes(ticket) => Some(ticket),
+            Self::Free => None,
+        }
+    }
+}
+
 /// The frame that a controller gave, from its taking to the telling of its end.
 pub(super) enum FramePlace<T, B> {
     Free,
@@ -1295,6 +1305,68 @@ where
         return (Done::Done, peer.release(turn));
     }
     (Done::Stopped, Rest::Event)
+}
+
+/// The end of every command of the station that was not asked for, given to `end` behind the
+/// installation's retirement ([`Engine::ends`]).
+pub(super) fn station_ends<
+    'r,
+    'id: 'r,
+    P: ReceivePort<'id>,
+    T,
+    B,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const STAGING: usize,
+    const WINDOW: usize,
+>(
+    station: &mut Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>,
+    lane: &mut StationLane<T, B, P::Caps>,
+    end: &mut impl FnMut(StationEnd<T, (), P::Caps>),
+) {
+    const STOPPED: FrameEnd = FrameEnd::NotSent(Unsent::Stopped);
+    let sent = station.given.at(LINE.widen()).ended();
+    let asked = match station.asked {
+        Asked::Ended(fate) => fate.into(),
+        Asked::Nothing | Asked::Rests(..) | Asked::Written(..) => STOPPED,
+    };
+    let said = match station.says {
+        Says::Ended(fate) => fate.into(),
+        Says::Nothing | Says::Yet(..) | Says::Written => STOPPED,
+    };
+    let frame = core::mem::replace(&mut lane.frame, FramePlace::Free);
+    if let Some((ticket, came)) = frame.leaves(sent.map(|(_, _, fate)| fate), &mut lane.rooms) {
+        let rooms = core::mem::replace(&mut lane.rooms, EmptyRooms::NONE);
+        end(StationEnd::Frame(ticket, came, (), rooms));
+    }
+    if let Some((ticket, done, room)) = lane.link.give() {
+        end(StationEnd::Linked(ticket, done, room));
+    }
+    if let Some((ticket, done)) = lane.release.give() {
+        end(StationEnd::Released(ticket, done));
+    }
+    if let Some((ticket, done)) = lane.receive.give() {
+        end(StationEnd::Receives(ticket, done));
+    }
+    if let Some((ticket, done)) = lane.he.give() {
+        end(StationEnd::He(ticket, done));
+    }
+    if let Some(ticket) = lane.agreement.give() {
+        end(StationEnd::Agreed(ticket));
+    }
+    if let Some(ticket) = lane.unlink.give() {
+        end(StationEnd::Unlinked(ticket));
+    }
+    if let Some(ticket) = lane.ask.give() {
+        end(StationEnd::Asked(ticket, asked));
+    }
+    if let Some(ticket) = lane.is.give() {
+        end(StationEnd::Is(ticket, said));
+    }
+    // The last, as in a run.
+    if let Some(ticket) = lane.stop.give() {
+        end(StationEnd::Stopped(ticket));
+    }
 }
 
 /// The next command that ended.

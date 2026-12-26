@@ -28,8 +28,8 @@ use core::task::{Context, Poll};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     LiveRunning, RadioPort, Released, Retired, RetuneCause, RetuneFailure, RetunePoll, Retuning,
-    Running, StartFailed, StartFailure, StartPoll, Starting, StopFrom, StopPoll, StopRight,
-    Stopped, Stopping, SupportedChannel, UnitsHome,
+    RoomsHome, Running, StartFailed, StartFailure, StartPoll, Starting, StopFrom, StopPoll,
+    StopRight, Stopped, Stopping, SupportedChannel, UnitsHome,
 };
 use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, PreparedMac, ResetMac};
@@ -600,7 +600,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         self.rights.retire(stopped, units)
     }
 
-    fn release(&mut self, retired: Retired<'id>, right: StopRight<'id>) -> Released<'id> {
-        self.rights.release(retired, right)
+    fn release(&mut self, rooms: RoomsHome<'id>, right: StopRight<'id>) -> Released<'id> {
+        self.rights.release(rooms, right)
     }
 }

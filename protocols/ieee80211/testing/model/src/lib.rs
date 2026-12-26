@@ -66,12 +66,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     LowerMacCapabilities, NoBuffer, NotLaid, PairwiseAt, PairwiseSlot, PlaceSet, PortBase, PortKey,
     PortPools, PortRates, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout,
     RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel, Released, Rest,
-    Retired, RetuneCause, RetuneFailure, RetunePoll, Retuning, RingUnits, Running, RxHead, RxMeta,
-    Seal, Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu,
-    SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station,
-    StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck,
-    SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped, TxContender, TxOutcome, TxPort,
-    TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole, Waiting,
+    Retired, RetuneCause, RetuneFailure, RetunePoll, Retuning, RingUnits, RoomsHome, Running,
+    RxHead, RxMeta, Seal, Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy,
+    SinglePpdu, SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll,
+    Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping,
+    SupportedBlockAck, SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped, TxContender,
+    TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole, Waiting,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
@@ -1267,12 +1267,13 @@ pub async fn with_port<R>(
     let channel = RegulatedChannel::from(Channel::ghz2_4(1, ChannelWidth::Mhz40Above).ok()?);
     let channel = SupportedChannel::new(domain.permit(channel).ok()?)?;
     let answered = branded::<PortPools<StationModel>, _>(async |mint, _grant| {
-        let install = mint.into_pools();
+        let mut install = mint.into_pools();
         let mut port = ModelPort::new(install.key, channel);
         let answer = body(&port);
         let units = core::future::poll_fn(|cx| port.poll_units_home(cx)).await;
         let retired = port.retire(install.stopped, units);
-        (port.release(retired, install.right), answer)
+        let rooms = install.gate.rooms_home(retired);
+        (port.release(rooms, install.right), answer)
     });
     Some(answered.await)
 }
@@ -2363,9 +2364,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
         self.key.retire(stopped, units)
     }
 
-    fn release(&mut self, retired: Retired<'id>, right: StopRight<'id>) -> Released<'id> {
+    fn release(&mut self, rooms: RoomsHome<'id>, right: StopRight<'id>) -> Released<'id> {
         self.call();
-        self.key.release(retired, right)
+        self.key.release(rooms, right)
     }
 }
 
