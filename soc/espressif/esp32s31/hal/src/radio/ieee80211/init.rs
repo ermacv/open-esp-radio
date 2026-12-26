@@ -11,13 +11,10 @@ mod cold;
 
 use crate::radio::ieee80211::client::{PreparedMac, ReadyMac, ResetMac, StartingMac};
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRxDmaRegisters};
-use crate::types::{MacInterface, PhyLowRate};
+use crate::types::{MacInterface, PhyLowRate, SlowClockPeriod};
 use oer_ip_espressif_wifi_mac_block::{ColdStart, DelaySlot};
 
-pub use self::cold::{
-    coex::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, query_cold_priorities},
-    hal_tail::MacSlowClockCalibration,
-};
+pub use self::cold::coex::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, query_cold_priorities};
 
 /// Platform entropy used by the on-chip branch of `hal_he_set_mac_delay`.
 ///
@@ -28,29 +25,19 @@ pub trait MacDelayEntropy {
     fn mac_delay_random(&mut self) -> u32;
 }
 
-/// Platform slow-clock calibration used by `hal_timer_update_by_rtc`.
-///
-/// This is the Rust ownership boundary corresponding to the vendor
-/// `_slowclk_cal_get` callback. It keeps the open MAC independent of the
-/// vendor function table and of any future platform clock peripheral.
-pub trait MacSlowClockCalibrationSource {
-    fn mac_slow_clock_calibration(&mut self) -> MacSlowClockCalibration;
-}
-
 /// Inputs for the role-neutral Wi-Fi MAC cold transition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacColdStartConfig {
     pub station_address: [u8; 6],
     pub access_point_address: [u8; 6],
+    /// The slow clock's period, by its rate as this start measured it.
+    pub slow_clock: SlowClockPeriod,
 }
 
 /// What the platform answers a cold preparation.
-pub trait MacColdSources:
-    MacCoexPtiSource + MacDelayEntropy + MacSlowClockCalibrationSource
-{
-}
+pub trait MacColdSources: MacCoexPtiSource + MacDelayEntropy {}
 
-impl<S: MacCoexPtiSource + MacDelayEntropy + MacSlowClockCalibrationSource> MacColdSources for S {}
+impl<S: MacCoexPtiSource + MacDelayEntropy> MacColdSources for S {}
 
 /// What the MAC answered to one look at its ready edge.
 #[must_use = "a MAC that was asked to start goes on, or home by its block's reset"]
@@ -160,13 +147,10 @@ impl<M: MacPlacement> ReadyMac<M> {
         // traversals of the eight queue/vector-bank words.
         registers.mac.init_antenna();
 
-        // Complete direct hal_init tail before its first COEX operation. The OSI
-        // callback result retains whether the platform actually supplied a
-        // calibration.
-        let slow_clock_calibration = platform.mac_slow_clock_calibration();
+        // Complete direct hal_init tail before its first COEX operation.
         registers.mac.init_tail();
         walker.enable_hw_beacon_reload(&mut registers.mac);
-        registers.start_timer_update_by_slow_clock(slow_clock_calibration.register_value());
+        registers.start_timer_update_by_slow_clock(config.slow_clock);
 
         // Complete seventeen-edge COEX/PTI tail. Query values in the blob's exact
         // callback order before the finite program.

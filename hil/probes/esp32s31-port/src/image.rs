@@ -369,6 +369,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         seed,
         station: factory.address(Interface::Station),
         ap: factory.address(Interface::AccessPoint),
+        slow_clock: oer_soc_espressif_esp32s31_composition::slow_clock_period()?,
     };
 
     let started = {

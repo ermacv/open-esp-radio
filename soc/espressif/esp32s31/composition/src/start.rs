@@ -526,6 +526,12 @@ impl From<adoption::Error> for StartFault {
     }
 }
 
+impl From<oer_soc_espressif_family_boot::adoption::NoSlowClock> for StartFault {
+    fn from(refused: oer_soc_espressif_family_boot::adoption::NoSlowClock) -> Self {
+        adoption::Error::SlowClock(refused).into()
+    }
+}
+
 impl From<Fault> for StartFault {
     fn from(fault: Fault) -> Self {
         Self::Platform(fault)

@@ -18,14 +18,15 @@ use oer_analysis_riscv_execute::{Contents, Segment};
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable};
 use oer_portable_machine_model::{Access, Direction, JournalLog, Region, Width};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
+use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_hal::radio::coex::CoexPti;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
-    MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy,
-    MacSlowClockCalibration, MacSlowClockCalibrationSource, Started,
+    MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy, Started,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac_parts, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
 
 use super::{Devices, Made, Pair, Pointee, Start, Step, Structures};
 
@@ -43,6 +44,11 @@ const FILL: u32 = 0x5555_5555;
 const RANDOM: u8 = 14;
 /// The slow clock's calibration.
 const CALIBRATION: u8 = 21;
+/// The rate whose period in the vendor's scale is [`CALIBRATION`]: 21 steps of 1/4096 us.
+const SLOW_CLOCK: SlowClockPeriod = match SlowClockPeriod::of(Hertz::constant::<195_047_619>()) {
+    Some(period) => period,
+    None => panic!("the word holds its period"),
+};
 /// A rate's two powers: its number and these. The table's fields hold six bits,
 /// in which no two of the fifty-two are the same.
 const PRIMARY: u8 = 1;
@@ -236,11 +242,6 @@ impl MacDelayEntropy for Platform {
         RANDOM.into()
     }
 }
-impl MacSlowClockCalibrationSource for Platform {
-    fn mac_slow_clock_calibration(&mut self) -> MacSlowClockCalibration {
-        MacSlowClockCalibration::from_osi_value(CALIBRATION.into())
-    }
-}
 
 /// The powers that the pair's own [`Member::PhyGetMaxPwr`] gives the vendor.
 pub(super) fn powers() -> TxPowerTable {
@@ -263,6 +264,7 @@ fn run_ours<'c>(
         let config = MacColdStartConfig {
             station_address: STATION,
             access_point_address: ACCESS_POINT,
+            slow_clock: SLOW_CLOCK,
         };
         let starting = ResetMac::for_journal(parts.access).begin_cold_start(&mut parts.walker);
         let Started::Ready(ready) = starting.look() else {

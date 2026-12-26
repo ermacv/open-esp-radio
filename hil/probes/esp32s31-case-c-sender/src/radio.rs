@@ -19,10 +19,7 @@ use oer_soc_espressif_esp32s31_hal::{
     radio::domain::RadioDomain,
     radio::ieee80211::{
         client::WifiOff,
-        init::{
-            MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy,
-            MacSlowClockCalibration, MacSlowClockCalibrationSource,
-        },
+        init::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy},
         registers::WifiRxDmaRegisters,
     },
     system::owner::MacPowerInterruptRegisters,
@@ -145,12 +142,6 @@ impl MacDelayEntropy for Sources {
     }
 }
 
-impl MacSlowClockCalibrationSource for Sources {
-    fn mac_slow_clock_calibration(&mut self) -> MacSlowClockCalibration {
-        MacSlowClockCalibration::Unavailable
-    }
-}
-
 /// How long the MAC's ready edge may take; the vendor waits forever.
 pub(crate) const READY_WITHIN: oer_portable_time_values::Duration =
     oer_portable_time_values::Duration::from_millis(1);
@@ -175,6 +166,7 @@ pub(crate) fn cold(identity: Identity) -> (Sources, MacColdStartConfig) {
     let mac = MacColdStartConfig {
         station_address: identity.station,
         access_point_address: identity.ap,
+        slow_clock: identity.slow_clock,
     };
     (sources, mac)
 }
@@ -196,12 +188,13 @@ pub(crate) fn permitted(channel: Ghz2_4Channel) -> Option<Permitted<RegulatedCha
         .ok()
 }
 
-/// The addresses and the entropy of the session, its data for its life.
+/// The addresses, the entropy and the slow clock of the session, its data for its life.
 #[derive(Clone, Copy)]
 pub(crate) struct Identity {
     pub(crate) seed: u32,
     pub(crate) station: [u8; 6],
     pub(crate) ap: [u8; 6],
+    pub(crate) slow_clock: oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod,
 }
 
 /// The radio's private hand-over between its owner, a task of the
