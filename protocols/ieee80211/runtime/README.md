@@ -19,7 +19,8 @@ installation's scope returns with it; what the port was made over stays in its p
 each stop's end they are lent the radio's `Stopped` and rest (`Parties::rest`). For its stop
 and its rest the data plane is lent the port, and what its stop leaves to do comes back with
 the deadline of the machine's open request (`Carried`). A round that the machine asks for itself is made
-in the step: a retired installation goes on to its release.
+in the step: a retired installation goes on to its release. Between the two `drive` has the data plane
+end (`Parties::rooms_home`), whose answer the port's release takes.
 
 `data` is the pump's data half, a pass over the [data engine](../core/datapath/README.md):
 `wait` ends when the port or the network has something, when the engine owes a round, or at the

@@ -118,8 +118,7 @@ pub(crate) fn rests<'id>(on: On<'_, '_, '_, '_, 'id>, stopped: &Stopped<'id>) {
 }
 
 /// The place in which a key came is back, once the engine wrote that key, or erased it with the end
-/// of its link. There is one for both interfaces, so every peer of the radio is asked, the other's too;
-/// and it is asked for before the engine goes with its installation, which would keep it.
+/// of its link. There is one for both interfaces, so every peer of the radio is asked, the other's too.
 pub(crate) fn keys_home(on: &mut On<'_, '_, '_, '_, '_>) {
     for peer in Peer::<PEERS>::every() {
         if let Some(room) = on.engine.key_room(peer) {

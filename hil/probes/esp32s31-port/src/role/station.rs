@@ -4,12 +4,16 @@ use core::mem::MaybeUninit;
 
 use oer_hil_services_wifi_port::{Protection, Refusal};
 use oer_portable_memory_placement::Occupied;
-use oer_protocols_ieee80211_contracts_lower_mac::{InterfaceRights, Station, TransmitGate};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    InterfaceRights, Retired, RoomsHome, Station, TransmitGate,
+};
 use oer_protocols_ieee80211_core_datapath::engine::{EngineOfStation, Rest, RoomOf, StationLayout};
 
+use super::as_station::leaves;
 use super::as_station::{AGREEMENTS, GROUPS};
 pub(crate) use super::as_station::{join, numbered, opens, probe, probed, refusals, renew, unlink};
 use super::{BUDGET, LENT, MSDU, On, RECEIVE, WINDOW, policy};
+use crate::ends::{Crossing, Ends};
 use crate::memory::{BUFFERS, MPDU, ProbePort, STAGING};
 use crate::radio::Identity;
 
@@ -64,3 +68,13 @@ pub(crate) const fn start_bss(
 
 /// A station has no BSS of its own.
 pub(crate) const fn end_bss(_on: On<'_, '_, '_, '_, '_>) {}
+
+/// The engine goes with its installation, which is retired: every place that it was given is home.
+pub(crate) fn ends<'id>(on: On<'_, '_, '_, '_, 'id>, retired: Retired<'id>) -> RoomsHome<'id> {
+    let Ends { words, told, .. } = on.ends;
+    on.engine.ends(
+        retired,
+        |end| leaves(end, words),
+        |room| told.key = Crossing::Home(room),
+    )
+}

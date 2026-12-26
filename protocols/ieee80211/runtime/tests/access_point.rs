@@ -19,9 +19,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, BackoffDraw, BackoffSource, Channel, ChannelWidth,
     EdcaParameterSet, GateNow, LiveRunning, ManagementTxPlan, PhyRate, PortPools, PortRate,
-    PortWake, RadioPort, ReceiveRule, RegulatedChannel, RetryPlan, RxMeta, RxMetadata, Signal,
-    StartPoll, StopFrom, StopPoll, Stopped, SupportedChannel, SupportedEdca, SupportedFilter,
-    TxPort,
+    PortWake, RadioPort, ReceiveRule, RegulatedChannel, Retired, RetryPlan, RoomsHome, RxMeta,
+    RxMetadata, Signal, StartPoll, StopFrom, StopPoll, Stopped, SupportedChannel, SupportedEdca,
+    SupportedFilter, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     AccessPointCommanded as _, BSS_COMMANDS, BssCommand, BssEnd, BssEndWord, BssFacts, BssKeys,
@@ -958,6 +958,9 @@ impl<'id> Parties<'id, Port<'id>> for RunEnds<'id> {
     }
     fn rest(&mut self, _: &Stopped<'id>, _: &mut Port<'id>) {
         unreachable!("nothing stops the radio");
+    }
+    fn rooms_home(&mut self, _: Retired<'id>) -> RoomsHome<'id> {
+        unreachable!("nothing releases the installation");
     }
     fn tell(&mut self, _: Tell<'id>) {}
     fn ended(&mut self, ended: Ended<'id>) {

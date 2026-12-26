@@ -90,8 +90,15 @@ right!(
 );
 
 right!(
-    /// The installation is retired: what a release takes.
+    /// The installation is retired: what the engine's end takes.
     Retired
+);
+right!(
+    /// Every room that crossed to the engine is home, and the engine has ended: what a release takes.
+    /// The engine makes it of [`Retired`] by its gate, the installation's one
+    /// ([`TransmitGate::rooms_home`](crate::TransmitGate::rooms_home)), so nobody releases an
+    /// installation over an engine that keeps something of the next.
+    RoomsHome
 );
 right!(
     /// The installation is released: its radio is stopped, its memory home, and no right of it is
@@ -100,6 +107,14 @@ right!(
     /// made over serves the next.
     Released
 );
+
+impl<'id> Retired<'id> {
+    /// The engine gave every room back.
+    pub(crate) const fn rooms_home(self) -> RoomsHome<'id> {
+        let Self { brand } = self;
+        RoomsHome { brand }
+    }
+}
 
 /// Where a stop begins: a start in progress, or an opened radio (running,
 /// a retune in progress or failed).
@@ -193,10 +208,10 @@ impl<'id> PortKey<'id> {
         Retired { brand }
     }
 
-    /// The installation is released: the retirement's and the stop's
-    /// rights end here.
-    pub const fn release(&self, retired: Retired<'id>, right: StopRight<'id>) -> Released<'id> {
-        let Retired { brand } = retired;
+    /// The installation is released: the engine's last right and the stop's
+    /// end here.
+    pub const fn release(&self, rooms: RoomsHome<'id>, right: StopRight<'id>) -> Released<'id> {
+        let RoomsHome { brand } = rooms;
         let StopRight { brand: _ } = right;
         Released { brand }
     }
@@ -438,7 +453,7 @@ pub trait RadioPort<'id>: PortBase<'id> {
     fn retire(&mut self, stopped: Stopped<'id>, units: UnitsHome<'id>) -> Retired<'id>;
 
     /// Release the retired installation, with the stop's right.
-    fn release(&mut self, retired: Retired<'id>, right: StopRight<'id>) -> Released<'id>;
+    fn release(&mut self, rooms: RoomsHome<'id>, right: StopRight<'id>) -> Released<'id>;
 }
 
 /// The rates a port sends on the channel it runs on: what a rate policy and a controller

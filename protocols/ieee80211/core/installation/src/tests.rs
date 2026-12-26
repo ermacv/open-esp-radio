@@ -392,7 +392,8 @@ fn run(
             }
             Step::Release(retired, right, releasing) => {
                 let _answer = ask!("release", Some("retired"), project(releasing.machine));
-                releasing.answer(key.release(retired, right))
+                let rooms = TransmitGate::forge().rooms_home(retired);
+                releasing.answer(key.release(rooms, right))
             }
             Step::Released(ended, rest) => {
                 trace.push(Item::End(end_name(&ended), returned(&ended)));

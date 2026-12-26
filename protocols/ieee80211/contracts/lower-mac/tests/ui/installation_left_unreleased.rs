@@ -1,6 +1,6 @@
 #![no_std]
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    InterfaceLayout, PortPools, RadioLayout, RadioPort, Released, Retired, Station, StopRight,
+    InterfaceLayout, PortPools, RadioLayout, RadioPort, Released, RoomsHome, Station, StopRight,
 };
 use oer_protocols_radio_contracts_installation::branded;
 // An installation that returns was released.
@@ -22,8 +22,8 @@ pub async fn installed() {
 
 pub fn released<'id, P: RadioPort<'id>>(
     port: &mut P,
-    retired: Retired<'id>,
+    rooms: RoomsHome<'id>,
     right: StopRight<'id>,
 ) -> Released<'id> {
-    port.release(retired, right)
+    port.release(rooms, right)
 }

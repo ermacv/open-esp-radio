@@ -781,7 +781,7 @@ fn eapol_that_waits_ends_by_its_time_wherever_it_lies() {
 }
 
 /// The open link of a station, as its controller tells it.
-fn data_link() -> DataLink<ModelCaps> {
+pub(super) fn data_link() -> DataLink<ModelCaps> {
     let StationLink { bss, link } = station_link(1, HOUR);
     DataLink {
         bss,
@@ -905,7 +905,7 @@ fn a_stop_ends_behind_everything_and_leaves_the_interface_empty() {
 }
 
 /// Give `frame` of `tag` as `order` says, changed by `with`.
-fn given<'id>(
+pub(super) fn given<'id>(
     engine: &mut Station<'_, 'id>,
     around: &mut Beside<'id>,
     order: FrameOrder,
@@ -940,7 +940,7 @@ fn frame_end<'id>(
 }
 
 /// A pairwise and a group key of material `byte`.
-fn keys(byte: u8) -> FrameKeys {
+pub(super) fn keys(byte: u8) -> FrameKeys {
     let group = GroupWord::Key(
         GroupKeyId::new(1).unwrap(),
         oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[byte; 16]),

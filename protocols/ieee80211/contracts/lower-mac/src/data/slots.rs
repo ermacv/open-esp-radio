@@ -28,7 +28,7 @@ use super::{
     InstalledGroup, InstalledPairwise, InterfaceProtection, LinkCommands, PairwiseAt, PairwiseSlot,
     ReceiveOff, Receiving, Sealed, TsfRunning, TsfStopped,
 };
-use crate::life::{LiveRunning, Stopped};
+use crate::life::{LiveRunning, Retired, RoomsHome, Stopped};
 use crate::{InterfaceRole, SupportedBlockAck};
 
 /// What a pairwise key's place is, read.
@@ -820,6 +820,13 @@ impl<'id> TransmitGate<'id> {
     /// The radio stopped: the gate is shut. It cannot refuse.
     pub const fn rest(&mut self, _stopped: &Stopped<'id>) {
         self.is = GateIs::Shut;
+    }
+
+    /// The end of the installation's data, behind its retirement: whoever holds the gate, the
+    /// installation's one, gave back every room that it was given. It cannot refuse.
+    pub const fn rooms_home(&mut self, retired: Retired<'id>) -> RoomsHome<'id> {
+        self.is = GateIs::Shut;
+        retired.rooms_home()
     }
 }
 

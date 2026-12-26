@@ -1343,6 +1343,96 @@ ends! {
     }
 }
 
+/// The end of a command of any of an access point's lanes, at its engine's end.
+pub enum AccessPointEnd<T: AccessPointTickets, K: 'static, const CLIENTS: usize> {
+    Bss(BssEnd<T::Bss, (), K>),
+    Client(ClientEnd<T::Client, CLIENTS>),
+    Query(QueryEnd<T::Query, CLIENTS>),
+}
+
+/// The end of every command of the access point that was not asked for, given to `end` behind the
+/// installation's retirement ([`Engine::ends`]). The room of a BSS that ran and that no stop was
+/// asked for comes back.
+pub(super) fn bss_ends<
+    'r,
+    'id: 'r,
+    P: ReceivePort<'id>,
+    T: AccessPointTickets,
+    B,
+    const CLIENTS: usize,
+    const AGREEMENTS: usize,
+    const STAGING: usize,
+    const WINDOW: usize,
+>(
+    access_point: &Clients<'r, 'id, P, CLIENTS, AGREEMENTS, STAGING, WINDOW>,
+    lane: &mut AccessPointLane<'r, T, B, P::Caps, CLIENTS>,
+    end: &mut impl FnMut(AccessPointEnd<T, P::Caps, CLIENTS>),
+) -> Option<EmptyBssRoom<P::Caps>> {
+    for client in Client::<CLIENTS>::every() {
+        let cell = client.index().slot(&mut lane.clients);
+        let command = match core::mem::replace(&mut cell.command, ClientPlace::Free) {
+            ClientPlace::Free => None,
+            ClientPlace::Linked(ticket, done, room) => {
+                Some((ticket, ClientEndWord::Linked(done, room)))
+            }
+            ClientPlace::Released(ticket, done) => Some((ticket, ClientEndWord::Released(done))),
+            ClientPlace::Reads(ticket, reads) => Some((ticket, ClientEndWord::Reads(reads))),
+            ClientPlace::Unlinks(ticket) => Some((ticket, ClientEndWord::Unlinked)),
+        };
+        if let Some((ticket, word)) = command {
+            end(AccessPointEnd::Client(ClientEnd {
+                client,
+                ticket,
+                word,
+            }));
+        }
+        if let Some(ticket) = cell.query.give() {
+            let came = match access_point.query(client) {
+                Query::Ended(fate) => fate.into(),
+                Query::Nothing | Query::Waits(..) | Query::Written(..) => {
+                    FrameEnd::NotSent(Unsent::Stopped)
+                }
+            };
+            end(AccessPointEnd::Query(QueryEnd {
+                client,
+                ticket,
+                end: came,
+            }));
+        }
+    }
+    for at in Index::every() {
+        let sent = access_point.given.at(at.widen()).ended();
+        let cell = at.slot(&mut lane.frames);
+        let frame = core::mem::replace(&mut cell.place, FramePlace::Free);
+        if let Some((ticket, came)) = frame.leaves(sent.map(|(_, _, fate)| fate), &mut cell.rooms) {
+            let rooms = core::mem::replace(&mut cell.rooms, EmptyRooms::NONE);
+            let ticket = FrameTicket { at, ticket };
+            end(AccessPointEnd::Bss(BssEnd::Frame(ticket, came, (), rooms)));
+        }
+    }
+    if let Some((ticket, starts, key)) = lane.start.give() {
+        end(AccessPointEnd::Bss(BssEnd::Started(ticket, starts, key)));
+    }
+    if let Some((ticket, done)) = lane.protection.give() {
+        end(AccessPointEnd::Bss(BssEnd::Protected(ticket, done)));
+    }
+    if let Some((ticket, switches)) = lane.switch.give() {
+        end(AccessPointEnd::Bss(BssEnd::Switches(ticket, switches)));
+    }
+    let room = match core::mem::replace(&mut lane.bss, BssIs::Nothing) {
+        BssIs::Runs(bss) => Some(bss.facts.vacate().1),
+        BssIs::Nothing => None,
+    };
+    // The last, as in a run, and it brings the room of the BSS.
+    match lane.stop.give() {
+        Some(ticket) => {
+            end(AccessPointEnd::Bss(BssEnd::Stopped(ticket, room)));
+            None
+        }
+        None => room,
+    }
+}
+
 /// The engine of a radio that has an access point, as its controller commands it.
 pub trait AccessPointCommanded<
     'id,

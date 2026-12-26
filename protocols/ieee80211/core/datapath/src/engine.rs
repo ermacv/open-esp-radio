@@ -3827,6 +3827,7 @@ impl<
 
 mod access_point;
 mod beacons;
+mod end;
 mod given;
 mod group;
 mod keys;
@@ -3840,13 +3841,14 @@ mod station;
 pub use crate::own::GIVEN_FRAMES;
 use access_point::AccessPointLane;
 pub use access_point::{
-    AccessPointCommanded, AccessPointTickets, BSS_COMMANDS, BssCommand, BssEnd, BssEndWord,
-    BssFacts, BssKeyRoom, BssKeys, BssRoom, BssSwitch, BssTickets, BssWord, ClientCommand,
-    ClientEnd, ClientEndWord, ClientReading, ClientRoom, ClientWord, EmptyBssKeyRoom, EmptyBssRoom,
-    EmptyClientRoom, FrameTicket, FrameTo, NotStarted, QueryCommand, QueryEnd, QueryWord, Starts,
-    Switches, bss_kind,
+    AccessPointCommanded, AccessPointEnd, AccessPointTickets, BSS_COMMANDS, BssCommand, BssEnd,
+    BssEndWord, BssFacts, BssKeyRoom, BssKeys, BssRoom, BssSwitch, BssTickets, BssWord,
+    ClientCommand, ClientEnd, ClientEndWord, ClientReading, ClientRoom, ClientWord,
+    EmptyBssKeyRoom, EmptyBssRoom, EmptyClientRoom, FrameTicket, FrameTo, NotStarted, QueryCommand,
+    QueryEnd, QueryWord, Starts, Switches, bss_kind,
 };
 pub use beacons::BssSays;
+pub use end::{AccessPointRoom, EitherEnd, GivesBack};
 pub use group::{EmptyGroupTxKey, GroupPeer, GroupTxKeyPlace, InstalledGroupTxKey, NewGroupLink};
 use group::{GROUP_ADDRESS, GROUP_TID, Sleeper};
 pub use keys::{EmptyKeyRoom, KeyRoom, NewKey};
