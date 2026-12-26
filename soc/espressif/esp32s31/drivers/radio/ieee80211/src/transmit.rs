@@ -87,7 +87,7 @@ use program::Ampdu;
 
 mod bound;
 pub mod entries;
-mod program;
+pub(crate) mod program;
 
 #[cfg(test)]
 pub(crate) mod tests;

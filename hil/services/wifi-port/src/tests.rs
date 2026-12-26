@@ -32,6 +32,8 @@ fn the_longest_answer_fits_one_frame() {
             risen: u16::MAX,
             stamps: Some((u64::MAX, u64::MAX)),
             over_noise: Some((i8::MIN, i8::MAX)),
+            kbps: Some((u32::MAX, u32::MAX)),
+            untold: u16::MAX,
         },
         lent: u16::MAX,
         copied: u16::MAX,
@@ -47,9 +49,11 @@ fn the_longest_answer_fits_one_frame() {
 fn a_beacon_has_risen_when_its_timestamp_is_above_the_last_ones() {
     let heard = |stamps: &[u64]| {
         let mut beacons = Beacons::default();
-        let over = [40, 38, 43];
+        let over = [40_i8, 38, 43];
         for (stamp, over) in stamps.iter().zip(over) {
-            beacons.heard(*stamp, over);
+            // Of the second no rate is told.
+            let kbps = (over != 38).then_some(over.unsigned_abs().into());
+            beacons.heard(*stamp, over, kbps);
         }
         beacons
     };
@@ -60,6 +64,8 @@ fn a_beacon_has_risen_when_its_timestamp_is_above_the_last_ones() {
             risen: 2,
             stamps: Some((7, 12)),
             over_noise: Some((38, 43)),
+            kbps: Some((40, 43)),
+            untold: 1,
         }
     );
     // A TSF that stands still.

@@ -2,18 +2,26 @@
 //! port can vouch for it and how long it is ([`frame`]), and the port contract's
 //! evidence.
 
+use oer_ip_espressif_wifi_mac_block::MacLegacyRate;
 use oer_ip_espressif_wifi_mac_block::receive::FRAME_AT;
-use oer_portable_values_bounded::Length;
+use oer_portable_values_bounded::{Length, bits::U32};
 use oer_portable_values_counter::Reading;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Aggregation, LinkMetric, RxCryptoStatus, RxEvidence, RxMeta, RxMetadata, SignalMetadata,
 };
-use oer_protocols_ieee80211_wire::{channel::Channel, power::Dbm, signal::HtSig};
+use oer_protocols_ieee80211_wire::{
+    channel::Channel,
+    phy::PhyRate,
+    power::Dbm,
+    signal::{HeSuSigA1, HeSuSigA2, HtSig},
+};
 use oer_soc_espressif_esp32s31_hal::layouts::{
     WifiRxControlPrefix, WifiRxControlTail, wifi_rx_control_prefix::bb_format::BbFormat,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacTime;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::FrameBytes;
+
+use crate::transmit::program::of_legacy;
 
 /// The octets of a receive header without optional ones: the prefix, then the tail.
 pub const HEADER: usize = FRAME_AT;
@@ -158,9 +166,9 @@ impl Frame<'_> {
         Reading::new(WifiRxControlPrefix::new(self.prefix).timestamp().value())
     }
 
-    /// What its header says of its reception on `channel`, over a floor of `noise`: the RSSI, and how
-    /// it was carried. What of its key is the port's to add ([`UnitMeta::with_crypto`]); of its rate
-    /// it says nothing yet, and of its time to nobody but the port ([`Self::began`]).
+    /// What its header says of its reception on `channel`, over a floor of `noise`: the RSSI, the
+    /// rate, and how it was carried. What of its key is the port's to add ([`UnitMeta::with_crypto`]);
+    /// its time is the port's alone ([`Self::began`]).
     #[must_use]
     pub fn meta(&self, channel: Channel, noise: Dbm) -> UnitMeta {
         let rssi = WifiRxControlPrefix::new(self.prefix).rssi().value();
@@ -169,11 +177,52 @@ impl Frame<'_> {
             common: RxMeta {
                 rssi_dbm: RxEvidence::HardwareObserved(rssi),
                 noise_floor_dbm: RxEvidence::HardwareObserved(noise),
+                rate: rate(self.prefix),
                 aggregation: aggregation(self.prefix),
                 ..RxMeta::unavailable(channel)
             },
             metric: LinkMetric::new(rssi, noise),
         }
+    }
+}
+
+/// The rate of the PPDU that the frame behind `header` came in: a non-HT one's by its code, an HT and
+/// an HE SU one's by its own SIG fields, which the header has as they came. Of another format, and of
+/// fields that name no rate of ours, there is no evidence.
+///
+/// SOURCE: `WIFI_RX_CONTROL_PREFIX`, `HW_WIFIMAC_RX_RATE_CODES_20261225`.
+const fn rate(header: &[u8; WifiRxControlPrefix::SIZE]) -> RxEvidence<PhyRate> {
+    let prefix = WifiRxControlPrefix::new(header);
+    let (first, second) = (
+        prefix.he_siga1().value().to_le_bytes(),
+        prefix.he_siga2().value().to_le_bytes(),
+    );
+    let rate = match prefix.bb_format().bb_format_variant() {
+        Some(BbFormat::DsssCck | BbFormat::Ofdm) => {
+            let code = U32::<5>::field::<0>(prefix.rate().rate() as u32);
+            match MacLegacyRate::from_code(code) {
+                Some(rate) => Some(PhyRate::Legacy(of_legacy(rate))),
+                None => None,
+            }
+        }
+        Some(BbFormat::Ht) => match HtSig::from_bytes(first).rate() {
+            Some(rate) => Some(PhyRate::Ht(rate)),
+            None => None,
+        },
+        Some(BbFormat::HeSu) => {
+            match HeSuSigA1::from_bytes(first).rate(HeSuSigA2::from_bytes(second)) {
+                Some(rate) => Some(PhyRate::He(rate)),
+                None => None,
+            }
+        }
+        Some(
+            BbFormat::Vht | BbFormat::HeMu | BbFormat::HeErSu | BbFormat::HeTb | BbFormat::VhtMu,
+        )
+        | None => None,
+    };
+    match rate {
+        Some(rate) => RxEvidence::HardwareObserved(rate),
+        None => RxEvidence::Unavailable,
     }
 }
 

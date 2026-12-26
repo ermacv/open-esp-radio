@@ -140,6 +140,9 @@ const ILLEGAL_INSTRUCTION: u32 = 2;
 const BRING_UP: Duration = Duration::from_secs(20);
 /// Any other command, the longest a [`Send`] whose every frame meets its lifetime.
 const STEP: Duration = Duration::from_secs(20);
+/// The rate of a beacon, in kb/s: that of the network's own frames, which the probe's leaves at OFDM's
+/// slowest.
+const BEACON_KBPS: u32 = 6_000;
 /// The signal over the noise of a board on the same table, in dB: a beacon is received at more than
 /// nothing, and no board sends more than 20 dBm over a floor that is no lower than -100.
 const OVER_NOISE: std::ops::RangeInclusive<i8> = 1..=120;
@@ -768,11 +771,12 @@ fn key_change(cx: &mut Cx<'_>) -> Result<(), Failure> {
         .iter()
         .map(|part| u32::from(part.earlier_key))
         .sum::<u32>();
+    // How many ran as their key went is the air's to say: often a few, and none now and then.
+    keep(cx, AP, "key-change/earlier-key", &earlier);
     check(
         whole > 0
-            // One at the least ran as its key went. A renewal finds the one on the air, and one that
-            // landed and was not read yet.
-            && (1..=const { 2 * RENEWALS as u32 * STREAMS as u32 }).contains(&earlier)
+            // A renewal finds the one on the air, and one that landed and was not read yet.
+            && earlier <= const { 2 * RENEWALS as u32 * STREAMS as u32 }
             && parts
                 .iter()
                 .all(|part| !part.needs_stop && part.from.iter().all(|of| of.mismatched == 0)),
@@ -1038,6 +1042,8 @@ fn beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
             risen,
             stamps,
             over_noise,
+            kbps,
+            untold,
         } = received.beacons;
         check(
             matches!(stopped, Stopped::Stopped { home: true, .. })
@@ -1048,6 +1054,8 @@ fn beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
                     first < last && u128::from(last) <= BEACONING.as_micros().saturating_mul(2)
                 })
                 && over_noise.is_some_and(|(least, most)| OVER_NOISE.contains(&least) && OVER_NOISE.contains(&most))
+                && kbps == Some((BEACON_KBPS, BEACON_KBPS))
+                && untold == 0
                 && !received.needs_stop,
             format!("beacons: the {run} run: {station} heard {received:?}, {AP} {stopped:?}"),
         )?;

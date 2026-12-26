@@ -17,7 +17,8 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, BackoffDraw, BackoffSource, BlockAckSnr, LinkMetric, PhyRate, RateSupport,
-    Received as Heard, RetryPlan, RetryStage, RxHead, Signal, SignalMetadata, Snr, VifRole, Width,
+    Received as Heard, RetryPlan, RetryStage, RxEvidence, RxHead, Signal, SignalMetadata, Snr,
+    VifRole, Width,
 };
 use oer_protocols_ieee80211_core_datapath::{
     engine::{CopyPermit, EmptyKeyRoom, FrameOf, LendPermit, Peer, Readers, Room, Told, Turn},
@@ -829,7 +830,13 @@ impl Controller {
             }
             ManagementSubtype::Beacon => {
                 if let Some(micros) = timestamp_of(frame.bytes) {
-                    self.beacons.heard(micros, frame.meta.link_metric().db());
+                    let kbps = match frame.meta.common().rate {
+                        RxEvidence::HardwareObserved(rate)
+                        | RxEvidence::ProtocolValidated(rate) => Some(rate.nominal_kbps()),
+                        RxEvidence::Unavailable => None,
+                    };
+                    let over = frame.meta.link_metric().db();
+                    self.beacons.heard(micros, over, kbps);
                 }
             }
             _ => {}

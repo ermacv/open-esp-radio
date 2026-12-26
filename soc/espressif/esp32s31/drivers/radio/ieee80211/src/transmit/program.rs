@@ -281,7 +281,7 @@ const fn he_control(mcs: MacHeMcs) -> MacLegacyRate {
 }
 
 /// The MAC's rate of the air's.
-const fn legacy(rate: LegacyRate) -> MacLegacyRate {
+pub(crate) const fn legacy(rate: LegacyRate) -> MacLegacyRate {
     match rate {
         LegacyRate::Dsss1M => MacLegacyRate::Dsss1M,
         LegacyRate::Dsss2M(preamble) => MacLegacyRate::Dsss2M(dsss(preamble)),
@@ -295,6 +295,31 @@ const fn legacy(rate: LegacyRate) -> MacLegacyRate {
         LegacyRate::Ofdm36M => MacLegacyRate::Ofdm36M,
         LegacyRate::Ofdm48M => MacLegacyRate::Ofdm48M,
         LegacyRate::Ofdm54M => MacLegacyRate::Ofdm54M,
+    }
+}
+
+/// The air's rate of the MAC's: [`legacy`]'s inverse.
+pub(crate) const fn of_legacy(rate: MacLegacyRate) -> LegacyRate {
+    match rate {
+        MacLegacyRate::Dsss1M => LegacyRate::Dsss1M,
+        MacLegacyRate::Dsss2M(preamble) => LegacyRate::Dsss2M(of_dsss(preamble)),
+        MacLegacyRate::Cck5M5(preamble) => LegacyRate::Cck5M5(of_dsss(preamble)),
+        MacLegacyRate::Cck11M(preamble) => LegacyRate::Cck11M(of_dsss(preamble)),
+        MacLegacyRate::Ofdm6M => LegacyRate::Ofdm6M,
+        MacLegacyRate::Ofdm9M => LegacyRate::Ofdm9M,
+        MacLegacyRate::Ofdm12M => LegacyRate::Ofdm12M,
+        MacLegacyRate::Ofdm18M => LegacyRate::Ofdm18M,
+        MacLegacyRate::Ofdm24M => LegacyRate::Ofdm24M,
+        MacLegacyRate::Ofdm36M => LegacyRate::Ofdm36M,
+        MacLegacyRate::Ofdm48M => LegacyRate::Ofdm48M,
+        MacLegacyRate::Ofdm54M => LegacyRate::Ofdm54M,
+    }
+}
+
+const fn of_dsss(preamble: MacDsssPreamble) -> DsssPreamble {
+    match preamble {
+        MacDsssPreamble::Long => DsssPreamble::Long,
+        MacDsssPreamble::Short => DsssPreamble::Short,
     }
 }
 

@@ -1,4 +1,9 @@
-//! PHY signal fields carried by HT and HE PPDUs.
+//! PHY signal fields carried by HT and HE PPDUs, and the rates that they say.
+
+use crate::phy::{
+    Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, HtGuardInterval, HtMcs, HtRate, PpduBandwidth,
+    SpatialStreams,
+};
 
 oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 27.3.11 (HE-SIG-A field).
@@ -87,6 +92,71 @@ oer_portable_values_wire::bitfield! {
         pub short_gi, with_short_gi: bool = 31..32;
     }
 }
+
+impl HtSig {
+    /// The rate of the PPDU; `None` of an MCS past 31, which is no ordinary rate ([`HtMcs`]).
+    pub const fn rate(self) -> Option<HtRate> {
+        let bandwidth = if self.width40() {
+            PpduBandwidth::Mhz40
+        } else {
+            PpduBandwidth::Mhz20
+        };
+        let guard = if self.short_gi() {
+            HtGuardInterval::Short
+        } else {
+            HtGuardInterval::Normal
+        };
+        match HtMcs::new(self.mcs()) {
+            Some(mcs) => HtRate::new(mcs, bandwidth, guard),
+            None => None,
+        }
+    }
+}
+
+impl HeSuSigA1 {
+    /// The rate of the HE SU PPDU whose HE-SIG-A this begins and `second` ends
+    /// (IEEE Std 802.11-2024, Tables 27-19 and 27-20).
+    ///
+    /// `None` of what an [`HeRate`] does not name: a reserved MCS, a 4x HE-LTF with a guard interval
+    /// of 0.8 us, which DCM and STBC say together, and space-time streams that STBC does not make of
+    /// one spatial stream.
+    pub const fn rate(self, second: HeSuSigA2) -> Option<HeRate> {
+        let bandwidth = match self.bandwidth() {
+            0 => PpduBandwidth::Mhz20,
+            1 => PpduBandwidth::Mhz40,
+            2 => PpduBandwidth::Mhz80,
+            _ => PpduBandwidth::Mhz160,
+        };
+        let guard = match self.guard_interval_and_ltf() {
+            0 => HeGiLtf::Ltf1xGi800Ns,
+            1 => HeGiLtf::Ltf2xGi800Ns,
+            2 => HeGiLtf::Ltf2xGi1600Ns,
+            _ => HeGiLtf::Ltf4xGi3200Ns,
+        };
+        // With midambles the third bit is their period.
+        let less_one = if second.doppler() {
+            self.nsts_and_midamble_periodicity() & 0b11
+        } else {
+            self.nsts_and_midamble_periodicity()
+        };
+        let streams = match (second.stbc(), self.dcm(), less_one) {
+            (false, _, less_one) => SpatialStreams::new(less_one.saturating_add(1)),
+            (true, false, 1) => Some(SpatialStreams::ONE),
+            (true, _, _) => None,
+        };
+        let fec = if second.ldpc() {
+            FecCoding::Ldpc
+        } else {
+            FecCoding::Bcc
+        };
+        let dcm = if self.dcm() { Dcm::Used } else { Dcm::NotUsed };
+        match (HeMcs::new(self.mcs()), streams) {
+            (Some(mcs), Some(streams)) => HeRate::new(mcs, streams, bandwidth, guard, fec, dcm),
+            _ => None,
+        }
+    }
+}
+
 oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 27.3.11 (HE MU bandwidth code).
     pub struct HeMuBandwidthCode[1] (little) {
@@ -215,5 +285,76 @@ mod tests {
             .with_txop(77)
             .unwrap();
         assert_eq!(HeTriggerBasedSigA2::from_bytes(tail.to_bytes()).txop(), 77);
+    }
+
+    fn ht(mcs: u8, bandwidth: PpduBandwidth, guard: HtGuardInterval) -> Option<HtRate> {
+        HtRate::new(HtMcs::new(mcs).unwrap(), bandwidth, guard)
+    }
+
+    /// Words that the ESP32-S31 received, with the rates that its peer sent.
+    #[test]
+    fn an_ht_signal_says_its_rate() {
+        use HtGuardInterval::{Normal, Short};
+        use PpduBandwidth::{Mhz20, Mhz40};
+        for (word, sent) in [
+            (0x0f01_4400, ht(0, Mhz20, Normal)),
+            (0x0f07_9b87, ht(7, Mhz40, Normal)),
+            (0x8f01_5f87, ht(7, Mhz40, Short)),
+        ] {
+            assert_eq!(HtSig::from_bytes(u32::to_le_bytes(word)).rate(), sent);
+            assert!(sent.is_some());
+        }
+        let last = HtSig::from_bytes([0; 4]).with_mcs(31).unwrap();
+        assert_eq!(last.rate(), ht(31, Mhz20, Normal));
+        assert_eq!(last.with_mcs(32).unwrap().rate(), None);
+    }
+
+    fn he(mcs: u8, streams: u8, guard: HeGiLtf, fec: FecCoding, dcm: Dcm) -> Option<HeRate> {
+        let (mcs, streams) = (HeMcs::new(mcs)?, SpatialStreams::new(streams)?);
+        HeRate::new(mcs, streams, PpduBandwidth::Mhz20, guard, fec, dcm)
+    }
+
+    /// As above, of HE SU.
+    #[test]
+    fn an_he_su_signal_says_its_rate() {
+        for (first, second, mcs, guard) in [
+            (0x0020_4007, 0x597f, 0, HeGiLtf::Ltf2xGi800Ns),
+            (0x0020_401f, 0x417f, 3, HeGiLtf::Ltf2xGi800Ns),
+            (0x0040_4027, 0x417f, 4, HeGiLtf::Ltf2xGi1600Ns),
+            (0x0060_4027, 0x417f, 4, HeGiLtf::Ltf4xGi3200Ns),
+            (0x0020_404f, 0x517f, 9, HeGiLtf::Ltf2xGi800Ns),
+        ] {
+            let sent = he(mcs, 1, guard, FecCoding::Bcc, Dcm::NotUsed);
+            let first = HeSuSigA1::from_bytes(u32::to_le_bytes(first));
+            assert_eq!(
+                first.rate(HeSuSigA2::from_bytes(u16::to_le_bytes(second))),
+                sent
+            );
+            assert!(sent.is_some());
+        }
+    }
+
+    /// The subfields that change how another is read (IEEE Std 802.11-2024, Tables 27-19 and 27-20).
+    #[test]
+    fn an_he_su_signal_is_read_by_its_doppler_stbc_and_dcm() {
+        let first = |mcs, nsts| {
+            let first = HeSuSigA1::from_bytes([0; 4]).with_guard_interval_and_ltf(3);
+            let first = first.unwrap().with_mcs(mcs).unwrap();
+            first.with_nsts_and_midamble_periodicity(nsts).unwrap()
+        };
+        let plain = HeSuSigA2::from_bytes([0; 2]);
+        let of = |mcs, streams, fec, dcm| he(mcs, streams, HeGiLtf::Ltf4xGi3200Ns, fec, dcm);
+        use {Dcm::*, FecCoding::*};
+        assert_eq!(first(11, 7).rate(plain), of(11, 8, Bcc, NotUsed));
+        assert_eq!(first(12, 0).rate(plain), None, "a reserved MCS");
+        let moving = plain.with_doppler(true).with_ldpc(true);
+        assert_eq!(first(5, 0b101).rate(moving), of(5, 2, Ldpc, NotUsed));
+        let stbc = plain.with_stbc(true);
+        assert_eq!(first(5, 1).rate(stbc), of(5, 1, Bcc, NotUsed));
+        assert_eq!(first(5, 0).rate(stbc), None);
+        let dcm = first(4, 1).with_dcm(true);
+        assert_eq!(dcm.rate(plain), of(4, 2, Bcc, Used));
+        assert_eq!(dcm.rate(stbc), None, "4x HE-LTF and 0.8 us");
+        assert_eq!(first(5, 0).with_dcm(true).rate(plain), None);
     }
 }
