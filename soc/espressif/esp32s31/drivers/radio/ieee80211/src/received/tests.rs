@@ -2,6 +2,9 @@ use std::collections::BTreeSet;
 use std::vec::Vec;
 
 use oer_protocols_ieee80211_wire::channel::ChannelWidth;
+use oer_protocols_ieee80211_wire::phy::{
+    Dcm, DsssPreamble, FecCoding, HeGiLtf, HeMcs, HeRate, LegacyRate, PpduBandwidth, SpatialStreams,
+};
 
 use super::*;
 
@@ -268,4 +271,110 @@ fn a_frame_has_its_level_the_noise_and_the_one_over_the_other() {
         levels.insert(level);
     }
     assert_eq!(levels.len(), 256);
+}
+
+/// `header` of a unit that the port vouches for, of `format`, with the RATE octet `code` and the two
+/// words of its SIG-A.
+fn of(format: BbFormat, code: u8, (first, second): (u32, u16)) -> RxEvidence<PhyRate> {
+    let mut found = headers().find(|header| {
+        WifiRxControlPrefix::new(header)
+            .bb_format()
+            .bb_format_variant()
+            == Some(format)
+    });
+    let header = found.as_mut().unwrap();
+    // Where a value lies is the layout's to say: a place is found by what is read of it.
+    let mut set = |bytes: &[u8], reads: &dyn Fn(&WifiRxControlPrefix<'_>) -> bool| {
+        if reads(&WifiRxControlPrefix::new(header)) {
+            return;
+        }
+        let at = (0..=header.len() - bytes.len())
+            .find(|&at| {
+                let mut other = *header;
+                other[at..at + bytes.len()].copy_from_slice(bytes);
+                reads(&WifiRxControlPrefix::new(&other))
+            })
+            .unwrap();
+        header[at..at + bytes.len()].copy_from_slice(bytes);
+    };
+    set(&[code], &|prefix| prefix.rate().rate() == code);
+    set(&first.to_le_bytes(), &|prefix| {
+        prefix.he_siga1().value() == first
+    });
+    set(&second.to_le_bytes(), &|prefix| {
+        prefix.he_siga2().value() == second
+    });
+    rate(header)
+}
+
+/// The codes and words that the runs captured, each with the rate that was sent
+/// (`HW_WIFIMAC_RX_RATE_CODES_20261225`): an HT and an HE PPDU have the code of 6 Mb/s.
+#[test]
+fn each_captured_header_says_the_rate_that_was_sent() {
+    let legacy = |rate| RxEvidence::HardwareObserved(PhyRate::Legacy(rate));
+    for (code, sent) in [
+        (0, LegacyRate::Dsss1M),
+        (1, LegacyRate::Dsss2M(DsssPreamble::Long)),
+        (2, LegacyRate::Cck5M5(DsssPreamble::Long)),
+        (3, LegacyRate::Cck11M(DsssPreamble::Long)),
+    ] {
+        assert_eq!(of(BbFormat::DsssCck, code, (0, 0)), legacy(sent));
+    }
+    assert_eq!(of(BbFormat::Ofdm, 11, (0, 0)), legacy(LegacyRate::Ofdm6M));
+    let ht = HtSig::from_bytes(0x8f01_5f87_u32.to_le_bytes()).rate();
+    assert_eq!(
+        of(BbFormat::Ht, 11, (0x8f01_5f87, 0)),
+        RxEvidence::HardwareObserved(PhyRate::Ht(ht.unwrap()))
+    );
+    let he = (0x0040_4027, 0x417f);
+    let sent = HeRate::new(
+        HeMcs::new(4).unwrap(),
+        SpatialStreams::ONE,
+        PpduBandwidth::Mhz20,
+        HeGiLtf::Ltf2xGi1600Ns,
+        FecCoding::Bcc,
+        Dcm::NotUsed,
+    );
+    assert_eq!(
+        of(BbFormat::HeSu, 11, he),
+        RxEvidence::HardwareObserved(PhyRate::He(sent.unwrap()))
+    );
+}
+
+/// Nothing is said by the code of 6 Mb/s that such a PPDU has, nor by a code of no rate.
+#[test]
+fn a_header_that_names_no_rate_of_ours_gives_no_evidence() {
+    for format in [
+        BbFormat::Vht,
+        BbFormat::HeMu,
+        BbFormat::HeErSu,
+        BbFormat::HeTb,
+        BbFormat::VhtMu,
+    ] {
+        assert_eq!(
+            of(format, 11, (0x0020_4007, 0x597f)),
+            RxEvidence::Unavailable
+        );
+    }
+    // MCS 32, a reserved HE-MCS, and the code between the preambles.
+    assert_eq!(of(BbFormat::Ht, 11, (32, 0)), RxEvidence::Unavailable);
+    assert_eq!(
+        of(BbFormat::HeSu, 11, (12 << 3, 0)),
+        RxEvidence::Unavailable
+    );
+    assert_eq!(of(BbFormat::DsssCck, 4, (0, 0)), RxEvidence::Unavailable);
+}
+
+/// Every non-HT rate that the port sends comes back of its own code.
+#[test]
+fn a_code_is_the_same_rate_both_ways() {
+    let mut rates = Vec::new();
+    for code in 0..32 {
+        let code = U32::<5>::new(code).unwrap();
+        if let Some(rate) = MacLegacyRate::from_code(code) {
+            assert_eq!(crate::transmit::program::legacy(of_legacy(rate)), rate);
+            rates.push(of_legacy(rate));
+        }
+    }
+    assert_eq!(rates.len(), 15);
 }

@@ -509,6 +509,14 @@ pub struct FromPeer {
     pub behind: u16,
 }
 
+/// The least and the most of `seen` and `value`.
+fn widened<T: Copy + Ord>(seen: Option<(T, T)>, value: T) -> (T, T) {
+    match seen {
+        None => (value, value),
+        Some((least, most)) => (least.min(value), most.max(value)),
+    }
+}
+
 /// The beacons of one network, by their Timestamps.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Beacons {
@@ -520,6 +528,10 @@ pub struct Beacons {
     pub stamps: Option<(u64, u64)>,
     /// The least and the most signal over the noise that the port said of one, in dB.
     pub over_noise: Option<(i8, i8)>,
+    /// The least and the most rate that it said of one, in kb/s.
+    pub kbps: Option<(u32, u32)>,
+    /// Those of whose rate it said nothing.
+    pub untold: u16,
 }
 
 impl Beacons {
@@ -529,14 +541,17 @@ impl Beacons {
         risen: 0,
         stamps: None,
         over_noise: None,
+        kbps: None,
+        untold: 0,
     };
 
-    /// One came, stamped `micros`, `over` dB over the noise.
-    pub fn heard(&mut self, micros: u64, over: i8) {
-        self.over_noise = Some(match self.over_noise {
-            None => (over, over),
-            Some((least, most)) => (least.min(over), most.max(over)),
-        });
+    /// One came, stamped `micros`, `over` dB over the noise, at `kbps` as the port says.
+    pub fn heard(&mut self, micros: u64, over: i8, kbps: Option<u32>) {
+        self.over_noise = Some(widened(self.over_noise, over));
+        match kbps {
+            Some(kbps) => self.kbps = Some(widened(self.kbps, kbps)),
+            None => self.untold = self.untold.saturating_add(1),
+        }
         self.heard = self.heard.saturating_add(1);
         self.stamps = Some(match self.stamps {
             None => (micros, micros),

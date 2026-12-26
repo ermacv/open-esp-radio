@@ -1171,9 +1171,9 @@ fn name(counts: &mut Counts, frame: &[u8], len: usize, kind: service::UnitKind) 
 /// (`WIFI_RX_CONTROL_PREFIX.RATE`) and its RSSI in dBm, a signed byte
 /// (`WIFI_RX_CONTROL_PREFIX.RSSI`).
 fn rate(counts: &mut Counts, header: &[u8; FRAME_AT]) {
-    use oer_soc_espressif_esp32s31_hal::layouts::{
-        WifiRxControlPrefix, wifi_rx_control_prefix::rate::Rate,
-    };
+    use oer_ip_espressif_wifi_mac_block::MacLegacyRate;
+    use oer_portable_values_bounded::bits::U32;
+    use oer_soc_espressif_esp32s31_hal::layouts::WifiRxControlPrefix;
     let Some(prefix) = header.first_chunk::<{ WifiRxControlPrefix::SIZE }>() else {
         return;
     };
@@ -1181,9 +1181,10 @@ fn rate(counts: &mut Counts, header: &[u8; FRAME_AT]) {
     counts
         .signal
         .count(i8::from_le_bytes([prefix.rssi().value()]));
-    let at = match prefix.rate().rate_variant() {
-        Some(Rate::Ofdm6m) => &mut counts.rates.ofdm_6m,
-        Some(Rate::Ofdm54m) => &mut counts.rates.ofdm_54m,
+    let code = U32::field::<0>(u32::from(prefix.rate().rate()));
+    let at = match MacLegacyRate::from_code(code) {
+        Some(MacLegacyRate::Ofdm6M) => &mut counts.rates.ofdm_6m,
+        Some(MacLegacyRate::Ofdm54M) => &mut counts.rates.ofdm_54m,
         _ => &mut counts.rates.other,
     };
     *at = at.saturating_add(1);
