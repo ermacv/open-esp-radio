@@ -787,11 +787,7 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
                 category,
                 match sent {
                     Sent::Single {
-                        outcome:
-                            TxOutcome::Ended(SingleEnd::Delivered {
-                                response: SingleResponse::Ack(_),
-                                ..
-                            }),
+                        outcome: TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::Ack(_))),
                         ..
                     } => suite::Acknowledged::Yes,
                     Sent::Single {

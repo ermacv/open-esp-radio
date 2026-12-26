@@ -159,10 +159,7 @@ fn acknowledged<K, B, D>(sent: &Sent<K, B, D>) -> suite::Acknowledged {
     let yes = match sent {
         Sent::Single { outcome, .. } => matches!(
             outcome,
-            TxOutcome::Ended(SingleEnd::Delivered {
-                response: SingleResponse::Ack(_),
-                ..
-            })
+            TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::Ack(_)))
         ),
         Sent::Aggregate { outcome, .. } => matches!(
             outcome,

@@ -969,12 +969,8 @@ pub enum FrameEnd {
     CtsTimeout,
     /// Another queue took its slot, or its RTS failed.
     ContentionLimit,
-    /// It aged before it went.
-    Expired,
     /// The air did not take it before its lifetime ended.
     Withdrawn,
-    /// The hardware timed out without its completion.
-    HardwareTimeout,
     /// The hardware refused its key.
     KeyRefused,
     /// The radio's stop ended it on the air.

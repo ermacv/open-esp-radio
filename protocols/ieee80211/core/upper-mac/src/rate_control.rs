@@ -187,16 +187,15 @@ pub trait RateControl: Sized + 'static {
     /// What the settled `outcome` of an MPDU sent alone teaches. One that never went on
     /// the air, or whose end is not known or says nothing of the channel, teaches nothing.
     fn alone_settled<A: AckSnr, D>(&mut self, now: Instant, outcome: &SingleOutcome<A, D>) {
-        let (air, outcome, snr) = match outcome.rate_sample() {
-            Some(RateSample::Acked { air, ack }) => {
-                (air, MpduOutcome::Acknowledged, measured(ack.snr_sample()))
-            }
+        let (outcome, snr) = match outcome.rate_sample() {
+            Some(RateSample::Acked(ack)) => (MpduOutcome::Acknowledged, measured(ack.snr_sample())),
             // A frame that solicited no response went out, which is all it asked for.
-            Some(RateSample::Unsolicited(air)) => (air, MpduOutcome::Acknowledged, None),
-            Some(RateSample::Unanswered(air)) => (air, MpduOutcome::Unacknowledged, None),
+            Some(RateSample::Unsolicited) => (MpduOutcome::Acknowledged, None),
+            Some(RateSample::Unanswered) => (MpduOutcome::Unacknowledged, None),
             None => return,
         };
-        self.alone_ended(now, air.transmissions, outcome, snr);
+        // A port sends an MPDU once a publication.
+        self.alone_ended(now, NonZeroU16::MIN, outcome, snr);
     }
 
     /// What the settled `outcome` of an A-MPDU teaches, `tally` its MPDUs that went and
@@ -210,13 +209,8 @@ pub trait RateControl: Sized + 'static {
     ) {
         let snr = match outcome {
             TxOutcome::Ended(AggregateEnd::Delivered { ack, .. }) => measured(ack.snr_sample()),
-            TxOutcome::Ended(AggregateEnd::AckTimeout(_) | AggregateEnd::CtsTimeout(Some(_))) => {
-                None
-            }
-            TxOutcome::Ended(_)
-            | TxOutcome::Expired { .. }
-            | TxOutcome::Withdrawn
-            | TxOutcome::Indeterminate(_) => return,
+            TxOutcome::Ended(AggregateEnd::AckTimeout) => None,
+            TxOutcome::Ended(_) | TxOutcome::Withdrawn | TxOutcome::Indeterminate(_) => return,
         };
         self.aggregate_ended(now, tally, snr);
     }

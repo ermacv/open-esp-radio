@@ -204,10 +204,9 @@ pub(crate) fn came<A, D>(
         {
             Came::Stays(id, tries)
         }
-        TxOutcome::Ended(_)
-        | TxOutcome::Indeterminate(_)
-        | TxOutcome::Withdrawn
-        | TxOutcome::Expired { .. } => Came::Left(id, unheard),
+        TxOutcome::Ended(_) | TxOutcome::Indeterminate(_) | TxOutcome::Withdrawn => {
+            Came::Left(id, unheard)
+        }
     }
 }
 

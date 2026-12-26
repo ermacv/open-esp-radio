@@ -71,8 +71,6 @@ pub enum DataLoss {
     Expired,
     /// Its aggregates on the air missed it as often as the policy allows.
     RetryLimit,
-    /// Its contention budget ran out.
-    ContentionLimited,
     /// Its link ended, or its key was removed or replaced and it got no number of the next,
     /// before it reached the air: it was laid, or being written.
     LeftBehind,

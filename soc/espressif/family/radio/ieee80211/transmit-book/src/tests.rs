@@ -2,9 +2,8 @@
 //! through `TxPort`.
 
 use super::*;
-use core::num::NonZeroU16;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AggregateOutcome, Air, BlockAckReport, ByCategory, GroupAt, PhyRate, SingleEnd,
+    AggregateEnd, AggregateOutcome, BlockAckReport, ByCategory, GroupAt, PhyRate, SingleEnd,
     SingleResponse, Station, TxOutcome, TxQueue,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -210,12 +209,6 @@ const fn aborted<E>() -> TxOutcome<E> {
     )
 }
 
-/// The air of every end in the model.
-const AIR: Air = Air {
-    transmissions: NonZeroU16::MIN,
-    rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
-};
-
 /// What of a publication a chain keeps.
 type WentAs = Ppdu<SingleWent, AggregateWent>;
 
@@ -255,41 +248,31 @@ fn answered(ppdu: WentAs, Acked(report): Acked) -> Sent<(), (), ()> {
     match ppdu {
         Ppdu::Single(went) if went.response == TxResponse::None => Sent::Single {
             went,
-            outcome: TxOutcome::Ended(SingleEnd::Delivered {
-                air: AIR,
-                response: SingleResponse::Unsolicited,
-            }),
+            outcome: TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::Unsolicited)),
         },
         Ppdu::Single(went) if went.response == TxResponse::BlockAck && report.bitmap != 0 => {
             Sent::Single {
                 went,
-                outcome: TxOutcome::Ended(SingleEnd::Delivered {
-                    air: AIR,
-                    response: SingleResponse::BlockAck { report, ack: () },
-                }),
+                outcome: TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::BlockAck {
+                    report,
+                    ack: (),
+                })),
             }
         }
         Ppdu::Single(went) => Sent::Single {
             went,
             outcome: TxOutcome::Ended(if report.bitmap & 1 == 1 {
-                SingleEnd::Delivered {
-                    air: AIR,
-                    response: SingleResponse::Ack(()),
-                }
+                SingleEnd::Delivered(SingleResponse::Ack(()))
             } else {
-                SingleEnd::AckTimeout(AIR)
+                SingleEnd::AckTimeout
             }),
         },
         Ppdu::Aggregate(went) => Sent::Aggregate {
             went,
             outcome: TxOutcome::Ended(if report.bitmap == 0 {
-                AggregateEnd::AckTimeout(AIR)
+                AggregateEnd::AckTimeout
             } else {
-                AggregateEnd::Delivered {
-                    air: AIR,
-                    report,
-                    ack: (),
-                }
+                AggregateEnd::Delivered { report, ack: () }
             }),
         },
     }

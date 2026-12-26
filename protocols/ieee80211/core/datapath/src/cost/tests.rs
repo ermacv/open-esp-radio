@@ -1,10 +1,10 @@
 //! The cost model's figures, by hand from the standard's TXTIME.
 
 use super::*;
-use core::num::NonZeroU16;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    IndeterminateCause, Protection, SingleResponse, TxResponse, TxStage,
+    AggregateWent, IndeterminateCause, Protection, SingleResponse, TxResponse, TxStage,
 };
+use oer_protocols_ieee80211_wire::ampdu::SubframeDistance;
 
 /// TXTIME by hand, IEEE Std 802.11-2020 15.4.3 and 17.4.3: DSSS long
 /// preamble 192 us and 8 us an octet at 1 Mb/s; 6 Mb/s OFDM 20 us preamble,
@@ -22,13 +22,12 @@ const fn ppdu(bits_per_symbol: u64) -> u64 {
     20 + 4 * (16 + 8 * PSDU.get() as u64 + 6).div_ceil(bits_per_symbol) + 6
 }
 
-const fn air(transmissions: u16, rate: PhyRate) -> Air {
-    Air {
-        transmissions: match NonZeroU16::new(transmissions) {
-            Some(count) => count,
-            None => panic!("a transmission"),
-        },
+/// An aggregate as it went at `rate` behind `protection`.
+const fn aggregate(rate: PhyRate, protection: Protection) -> AggregateWent {
+    AggregateWent {
         rate,
+        minimum: SubframeDistance::ZERO,
+        protection,
     }
 }
 
@@ -60,10 +59,8 @@ fn a_publication_costs_its_own_ppdu_and_response_only() {
         protection: Protection::None,
         response: TxResponse::Ack,
     };
-    let outcome: SingleOutcome<(), ()> = TxOutcome::Ended(SingleEnd::Delivered {
-        air: air(1, rate),
-        response: SingleResponse::Ack(()),
-    });
+    let outcome: SingleOutcome<(), ()> =
+        TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::Ack(())));
     // 24 Mb/s: 96 bits a symbol; 16 + 8000 + 6 bits take 84 symbols.
     let ppdu = 20 + 4 * 84 + 6;
     assert_eq!(
@@ -82,35 +79,40 @@ fn a_publication_the_model_cannot_time_is_unknown() {
         protection: Protection::None,
         response: TxResponse::Ack,
     };
-    let outcome: SingleOutcome<(), ()> = TxOutcome::Ended(SingleEnd::AckTimeout(air(1, slow)));
+    let outcome: SingleOutcome<(), ()> = TxOutcome::Ended(SingleEnd::AckTimeout);
     assert_eq!(
         single_cost(&plan, PsduOctets::new(u32::MAX), &outcome),
         TxEstimate::Unknown
     );
-    let aggregate: AggregateOutcome<(), ()> =
-        TxOutcome::Ended(AggregateEnd::AckTimeout(air(1, slow)));
+    let outcome: AggregateOutcome<(), ()> = TxOutcome::Ended(AggregateEnd::AckTimeout);
     assert_eq!(
-        aggregate_cost(Protection::None, PsduOctets::new(u32::MAX), &aggregate),
+        aggregate_cost(
+            &aggregate(slow, Protection::None),
+            PsduOctets::new(u32::MAX),
+            &outcome
+        ),
         TxEstimate::Unknown
     );
 }
 
-/// A publication's cost is the transmissions its end reports at its
-/// stage's rate: one PPDU, SIFS and Ack.
+/// A publication whose MPDU never went costs nothing, whatever kept it.
 #[test]
-fn a_publication_that_never_reached_the_air_adds_no_cost_and_keeps_the_earlier() {
+fn a_publication_that_never_reached_the_air_costs_nothing() {
     let rate = legacy(LegacyRate::Ofdm24M);
     let plan = TxStage {
         rate,
         protection: Protection::None,
         response: TxResponse::Ack,
     };
-    let outcome: SingleOutcome<(), ()> =
-        TxOutcome::Ended(SingleEnd::ContentionLimit(Some(air(1, rate))));
-    assert_eq!(
-        single_cost(&plan, PSDU, &outcome),
-        TxEstimate::Estimated(Duration::from_micros(ppdu(96) + 10 + ACK_AT_6M))
-    );
+    for end in [SingleEnd::ContentionLimit, SingleEnd::AirDenied(())] {
+        let outcome: SingleOutcome<(), ()> = TxOutcome::Ended(end);
+        assert_eq!(single_cost(&plan, PSDU, &outcome), TxEstimate::NONE);
+    }
+    for end in [AggregateEnd::ContentionLimit, AggregateEnd::AirDenied(())] {
+        let outcome: AggregateOutcome<(), ()> = TxOutcome::Ended(end);
+        let went = aggregate(rate, Protection::None);
+        assert_eq!(aggregate_cost(&went, PSDU, &outcome), TxEstimate::NONE);
+    }
 }
 
 /// A transmission costs the exchange ahead of it too, and one that drew no CTS costs that
@@ -135,23 +137,18 @@ fn an_exchange_that_draws_no_cts_is_charged() {
         single_cost(&plan(protection), PSDU, &outcome)
     };
     let micros = |micros| TxEstimate::Estimated(Duration::from_micros(micros));
-    let once = Some(air(1, rate));
     let sent = EXCHANGE + ppdu(96) + 10 + ACK_AT_6M;
-    assert_eq!(single(rts, SingleEnd::CtsTimeout(None)), micros(EXCHANGE));
+    assert_eq!(single(rts, SingleEnd::CtsTimeout), micros(EXCHANGE));
+    assert_eq!(single(rts, SingleEnd::AckTimeout), micros(sent));
     assert_eq!(
-        single(rts, SingleEnd::CtsTimeout(once)),
-        micros(sent + EXCHANGE)
-    );
-    assert_eq!(
-        single(rts, SingleEnd::AckTimeout(air(1, rate))),
-        micros(sent)
-    );
-    assert_eq!(
-        single(Protection::None, SingleEnd::CtsTimeout(None)),
+        single(Protection::None, SingleEnd::CtsTimeout),
         TxEstimate::Unknown
     );
-    let aggregate: AggregateOutcome<(), ()> = TxOutcome::Ended(AggregateEnd::CtsTimeout(None));
-    assert_eq!(aggregate_cost(rts, PSDU, &aggregate), micros(EXCHANGE));
+    let outcome: AggregateOutcome<(), ()> = TxOutcome::Ended(AggregateEnd::CtsTimeout);
+    assert_eq!(
+        aggregate_cost(&aggregate(rate, rts), PSDU, &outcome),
+        micros(EXCHANGE)
+    );
 }
 
 /// An A-MPDU's PPDU has what its TXOP limit leaves of the exchange around
@@ -221,28 +218,26 @@ fn an_aborted_publication_makes_its_attempt_s_cost_unknown() {
         protection: Protection::None,
         response: TxResponse::Ack,
     };
-    let aborted: SingleOutcome<(), ()> =
-        TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout);
+    let aborted: SingleOutcome<(), ()> = TxOutcome::Indeterminate(IndeterminateCause::KeyRefused);
     assert_eq!(single_cost(&plan, PSDU, &aborted), TxEstimate::Unknown);
-    let aggregate: AggregateOutcome<(), ()> =
-        TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout);
+    let outcome: AggregateOutcome<(), ()> =
+        TxOutcome::Indeterminate(IndeterminateCause::KeyRefused);
     assert_eq!(
-        aggregate_cost(Protection::None, PSDU, &aggregate),
+        aggregate_cost(&aggregate(rate, Protection::None), PSDU, &outcome),
         TxEstimate::Unknown
     );
     let withdrawn: SingleOutcome<(), ()> = TxOutcome::Withdrawn;
     assert_eq!(single_cost(&plan, PSDU, &withdrawn), TxEstimate::NONE);
 }
 
-/// An aggregate's transmissions each cost its PPDU at the aggregate's rate,
+/// An aggregate's transmission costs its PPDU at the aggregate's rate,
 /// a SIFS and a BlockAck.
 #[test]
-fn an_aggregate_costs_each_transmission_with_its_block_ack() {
+fn an_aggregate_costs_its_transmission_with_its_block_ack() {
     let rate = legacy(LegacyRate::Ofdm24M);
-    let outcome: AggregateOutcome<(), ()> =
-        TxOutcome::Ended(AggregateEnd::AckTimeout(air(2, rate)));
+    let outcome: AggregateOutcome<(), ()> = TxOutcome::Ended(AggregateEnd::AckTimeout);
     assert_eq!(
-        aggregate_cost(Protection::None, PSDU, &outcome),
-        TxEstimate::Estimated(Duration::from_micros(2 * (ppdu(96) + 10 + BLOCK_ACK_AT_6M)))
+        aggregate_cost(&aggregate(rate, Protection::None), PSDU, &outcome),
+        TxEstimate::Estimated(Duration::from_micros(ppdu(96) + 10 + BLOCK_ACK_AT_6M))
     );
 }

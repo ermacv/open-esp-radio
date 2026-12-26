@@ -6,10 +6,10 @@ extern crate std;
 use std::vec::Vec;
 
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AckSnr, AggregateEnd, AggregateOutcome, Air, AmpduCapabilities, Band, BlockAckReport,
-    BlockAckSnr, FormatWidths, HeAssociation, Ieee80211Capabilities, IndeterminateCause,
-    LinkMetric, LowerMacCapabilities, MpduOctets, PhyFormat, RateSupport, ReceiveRule, RetryPlan,
-    SingleEnd, SingleOutcome, SingleResponse, Snr, SnrSample, Support, TxOutcome, Width,
+    AckSnr, AggregateEnd, AggregateOutcome, AmpduCapabilities, Band, BlockAckReport, BlockAckSnr,
+    FormatWidths, HeAssociation, Ieee80211Capabilities, IndeterminateCause, LinkMetric,
+    LowerMacCapabilities, MpduOctets, PhyFormat, RateSupport, ReceiveRule, RetryPlan, SingleEnd,
+    SingleOutcome, SingleResponse, Snr, SnrSample, Support, TxOutcome, Width,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::{HePeer, PeerFormat};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
@@ -19,8 +19,8 @@ use oer_protocols_ieee80211_wire::{
     channel::{Channel, ChannelWidth},
     ht::ht_peer_capabilities,
     phy::{
-        FecCoding, HeGiLtf, HeMcs, HtGuardInterval, HtMcs, HtRate, LegacyRate, PhyRate,
-        PpduBandwidth, SpatialStreams,
+        FecCoding, HeGiLtf, HeMcs, HtGuardInterval, HtMcs, HtRate, PhyRate, PpduBandwidth,
+        SpatialStreams,
     },
     power::Dbm,
 };
@@ -237,14 +237,14 @@ fn a_peer_of_he_mcs_0_to_7_is_sent_none_above_it() {
                 if aggregates {
                     control.aggregate_settled(at(now), tally(500, 0), &block_acked(clean));
                 }
-                control.alone_settled(at(now), &unanswered(8));
+                lost(&mut control, at(now), 8);
             }
             let (alone, aggregate) = highest_he(&control);
             assert!(alone < Some(7), "it fell");
             assert_eq!(aggregate < Some(7), aggregates);
             for turn in 0..20_000 {
                 now += 2_000;
-                control.alone_settled(at(now), &acked(1, clean));
+                control.alone_settled(at(now), &acked(clean));
                 if aggregates && turn % 100 == 0 {
                     control.aggregate_settled(at(now), tally(500, 500), &block_acked(clean));
                 }
@@ -291,27 +291,26 @@ impl BlockAckSnr for Evidence {
 
 type Outcome = SingleOutcome<Evidence, ()>;
 
-fn air(transmissions: u16) -> Air {
-    Air {
-        transmissions: NonZeroU16::new(transmissions).unwrap(),
-        rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
-    }
+fn acked(ack: Evidence) -> Outcome {
+    TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::Ack(ack)))
 }
 
-fn acked(transmissions: u16, ack: Evidence) -> Outcome {
-    TxOutcome::Ended(SingleEnd::Delivered {
-        air: air(transmissions),
-        response: SingleResponse::Ack(ack),
-    })
+/// `control` hears that an MPDU was given up after `transmissions`. A port's end says one alone.
+fn lost(
+    control: &mut impl RateControl,
+    now: oer_portable_time_values::Instant,
+    transmissions: u16,
+) {
+    let transmissions = NonZeroU16::new(transmissions).expect("it went");
+    control.alone_ended(now, transmissions, MpduOutcome::Unacknowledged, None);
 }
 
-fn unanswered(transmissions: u16) -> Outcome {
-    TxOutcome::Ended(SingleEnd::AckTimeout(air(transmissions)))
+const fn unanswered() -> Outcome {
+    TxOutcome::Ended(SingleEnd::AckTimeout)
 }
 
 fn block_acked(ack: Evidence) -> AggregateOutcome<Evidence, ()> {
     TxOutcome::Ended(AggregateEnd::Delivered {
-        air: air(1),
         report: BlockAckReport::new(
             oer_protocols_ieee80211_wire::sequence::SequenceNumber::ZERO,
             0b111,
@@ -404,12 +403,12 @@ fn asked_with_the_channels_width_it_names_only_rates_of_the_channel() {
                         tally(500, 0),
                         &block_acked(Evidence::Measured(signal)),
                     );
-                    control.alone_settled(at(now), &unanswered(8));
+                    lost(&mut control, at(now), 8);
                     names(&control);
                 }
                 for turn in 0..4_000 {
                     now += 10_000;
-                    control.alone_settled(at(now), &acked(1, Evidence::Measured(60)));
+                    control.alone_settled(at(now), &acked(Evidence::Measured(60)));
                     if turn % 20 == 0 {
                         control.aggregate_settled(
                             at(now),
@@ -497,11 +496,11 @@ fn a_40_mhz_link_whose_channel_becomes_20_keeps_its_mcs() {
         // Being asked moves nothing: the 40 MHz are back with the channel.
         assert_eq!(state(&control), asked);
         assert_eq!(rates(&control.alone(Width::Mhz40)), wide);
-        control.alone_settled(at(1), &unanswered(8));
+        lost(&mut control, at(1), 8);
         control.aggregate_settled(
             at(1),
             tally(500, 0),
-            &TxOutcome::<AggregateEnd<Evidence, ()>>::Ended(AggregateEnd::AckTimeout(air(1))),
+            &TxOutcome::<AggregateEnd<Evidence, ()>>::Ended(AggregateEnd::AckTimeout),
         );
     }
     let slowest = first(&control);
@@ -563,7 +562,7 @@ fn every_rate_belongs_to_the_negotiated_legacy_set() {
                             assert!(peer.format.ht().is_some(), "{peer:?}");
                         }
                     }
-                    control.alone_settled(at(1), &unanswered(32));
+                    lost(&mut control, at(1), 32);
                 }
             }
         }
@@ -695,32 +694,28 @@ fn retry_pressure_lowers_the_rate() {
 fn an_end_teaches_what_the_same_end_told_by_hand_does() {
     let peer = ht_peer_at_20_mhz(HtGuardInterval::Short);
     let (mut told, mut settled) = (control(&peer, metric(60)), control(&peer, metric(60)));
-    let count = |n| NonZeroU16::new(n).unwrap();
-    for (n, snr) in [(2, 30), (2, 18), (3, 25)] {
-        settled.alone_settled(at(1), &acked(n, Evidence::Measured(snr)));
+    for snr in [30, 18, 25] {
+        settled.alone_settled(at(1), &acked(Evidence::Measured(snr)));
         told.alone_ended(
             at(1),
-            count(n),
+            NonZeroU16::MIN,
             MpduOutcome::Acknowledged,
             Some(Snr::new(snr)),
         );
         assert_eq!(state(&settled), state(&told));
     }
     assert_eq!(settled.association().latest_ack_snr(), Some(Snr::new(25)));
-    settled.alone_settled(at(1), &acked(4, Evidence::StatusWithoutSample));
-    told.alone_ended(at(1), count(4), MpduOutcome::Acknowledged, None);
+    settled.alone_settled(at(1), &acked(Evidence::StatusWithoutSample));
+    told.alone_ended(at(1), NonZeroU16::MIN, MpduOutcome::Acknowledged, None);
     settled.alone_settled(
         at(1),
-        &Outcome::Ended(SingleEnd::Delivered {
-            air: air(1),
-            response: SingleResponse::Unsolicited,
-        }),
+        &Outcome::Ended(SingleEnd::Delivered(SingleResponse::Unsolicited)),
     );
-    told.alone_ended(at(1), count(1), MpduOutcome::Acknowledged, None);
+    told.alone_ended(at(1), NonZeroU16::MIN, MpduOutcome::Acknowledged, None);
     assert_eq!(state(&settled), state(&told));
     for _ in 0..64 {
-        settled.alone_settled(at(1), &unanswered(8));
-        told.alone_ended(at(1), count(8), MpduOutcome::Unacknowledged, None);
+        settled.alone_settled(at(1), &unanswered());
+        told.alone_ended(at(1), NonZeroU16::MIN, MpduOutcome::Unacknowledged, None);
     }
     assert_eq!(state(&settled), state(&told));
     assert_eq!(first(&settled), first(&told));
@@ -731,15 +726,11 @@ fn an_end_that_says_nothing_of_the_channel_teaches_nothing() {
     let mut control = control(&ht_peer_at_20_mhz(HtGuardInterval::Short), metric(60));
     let before = state(&control);
     for outcome in [
-        Outcome::Indeterminate(IndeterminateCause::HardwareTimeout),
+        Outcome::Indeterminate(IndeterminateCause::KeyRefused),
         Outcome::Withdrawn,
-        TxOutcome::Ended(SingleEnd::ContentionLimit(None)),
-        TxOutcome::Ended(SingleEnd::ContentionLimit(Some(air(3)))),
-        TxOutcome::Ended(SingleEnd::CtsTimeout(None)),
-        TxOutcome::Ended(SingleEnd::AirDenied {
-            denial: (),
-            air: Some(air(2)),
-        }),
+        TxOutcome::Ended(SingleEnd::ContentionLimit),
+        TxOutcome::Ended(SingleEnd::CtsTimeout),
+        TxOutcome::Ended(SingleEnd::AirDenied(())),
     ] {
         for _ in 0..64 {
             control.alone_settled(at(1), &outcome);
@@ -748,14 +739,14 @@ fn an_end_that_says_nothing_of_the_channel_teaches_nothing() {
     }
     for outcome in [
         AggregateOutcome::<Evidence, ()>::Withdrawn,
-        TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout),
-        TxOutcome::Ended(AggregateEnd::CtsTimeout(None)),
+        TxOutcome::Indeterminate(IndeterminateCause::KeyRefused),
+        TxOutcome::Ended(AggregateEnd::CtsTimeout),
     ] {
         control.aggregate_settled(at(1), tally(4, 0), &outcome);
         assert_eq!(state(&control), before, "{outcome:?}");
     }
     // One transmission on the air does.
-    control.alone_settled(at(1), &acked(1, Evidence::StatusWithoutSample));
+    control.alone_settled(at(1), &acked(Evidence::StatusWithoutSample));
     assert_ne!(state(&control), before);
 }
 
@@ -777,7 +768,7 @@ fn a_block_ack_without_a_sample_leaves_the_filter_and_still_counts_its_window() 
     control.aggregate_settled(
         at(1_000),
         tally(4, 0),
-        &TxOutcome::<AggregateEnd<Evidence, ()>>::Ended(AggregateEnd::AckTimeout(air(1))),
+        &TxOutcome::<AggregateEnd<Evidence, ()>>::Ended(AggregateEnd::AckTimeout),
     );
     assert_eq!(control.association().filtered_ack_snr(), filtered);
     assert_eq!(control.association().latest_ack_snr(), latest);
@@ -796,7 +787,7 @@ fn a_link_without_aggregates_has_their_walk_and_never_moves_it() {
     let walk = std::format!("{:?}", control.association().ampdu_runtime());
     assert_eq!(control.aggregate(Width::Mhz20), first(&control));
     for turn in 1..64 {
-        control.alone_settled(at(turn * 200_000), &unanswered(8));
+        lost(&mut control, at(turn * 200_000), 8);
     }
     assert_eq!(
         std::format!("{:?}", control.association().ampdu_runtime()),

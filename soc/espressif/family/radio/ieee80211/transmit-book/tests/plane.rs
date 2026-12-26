@@ -6,7 +6,7 @@
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
-use core::num::{NonZeroU8, NonZeroU16};
+use core::num::NonZeroU8;
 use core::task::{Context, Poll, Waker};
 
 use oer_portable_records_contracts_events::EventSink;
@@ -16,14 +16,14 @@ use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN};
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AggregatePpdu, AggregateWent, Air as AirOfEnd, AmpduRate, BackoffDraw,
-    BackoffSource, BlockAckReport, ByCategory, ByContender, ChainKey, Channel, ChannelWidth,
-    Contention, EdcaParameterSet, FrameRoom, FrontLength, GateNow, HardwareIs,
-    Ieee80211Capabilities, InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid, OnChannel,
-    OpenGate, PairwiseAt, PhyRate, PortBase, PortPools, PortRate, Ppdu, Protection, Publish,
-    Published, QueueNow, RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan, RetryStage,
-    Seal, Sent, SentOf, Settlement, SingleEnd, SinglePpdu, SingleResponse, SingleWent, StartPoll,
-    Station, SupportedChannel, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes, Waiting,
+    AggregateEnd, AggregatePpdu, AggregateWent, AmpduRate, BackoffDraw, BackoffSource,
+    BlockAckReport, ByCategory, ByContender, ChainKey, Channel, ChannelWidth, Contention,
+    EdcaParameterSet, FrameRoom, FrontLength, GateNow, HardwareIs, Ieee80211Capabilities,
+    InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid, OnChannel, OpenGate, PairwiseAt,
+    PhyRate, PortBase, PortPools, PortRate, Ppdu, Protection, Publish, Published, QueueNow,
+    RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan, RetryStage, Seal, Sent, SentOf,
+    Settlement, SingleEnd, SinglePpdu, SingleResponse, SingleWent, StartPoll, Station,
+    SupportedChannel, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -116,12 +116,6 @@ fn queue_of(category: WmmAccessCategory) -> Index<QUEUES> {
 #[derive(Clone, Copy, Debug)]
 struct Answered(u64);
 
-/// The air of every end in the model.
-const AIR: AirOfEnd = AirOfEnd {
-    transmissions: NonZeroU16::MIN,
-    rate: PhyRate::Legacy(LegacyRate::Ofdm24M),
-};
-
 /// What of a publication a chain keeps.
 type WentAs = Ppdu<SingleWent, AggregateWent>;
 
@@ -131,21 +125,17 @@ fn ended(ppdu: WentAs, Answered(acked): Answered) -> Sent<(), (), ()> {
         Ppdu::Single(went) => Sent::Single {
             went,
             outcome: TxOutcome::Ended(if acked & 1 == 1 {
-                SingleEnd::Delivered {
-                    air: AIR,
-                    response: SingleResponse::Ack(()),
-                }
+                SingleEnd::Delivered(SingleResponse::Ack(()))
             } else {
-                SingleEnd::AckTimeout(AIR)
+                SingleEnd::AckTimeout
             }),
         },
         Ppdu::Aggregate(went) => Sent::Aggregate {
             went,
             outcome: TxOutcome::Ended(if acked == 0 {
-                AggregateEnd::AckTimeout(AIR)
+                AggregateEnd::AckTimeout
             } else {
                 AggregateEnd::Delivered {
-                    air: AIR,
                     report: BlockAckReport::new(SequenceNumber::ZERO, acked),
                     ack: (),
                 }
