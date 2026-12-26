@@ -32,10 +32,9 @@ extern crate std;
 
 use core::future::{Future, poll_fn};
 use core::task::Poll;
-use oer_portable_memory_placement::pinned;
-
 use oer_portable_memory_hand_over::exchange::Reply;
 use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
+use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_values::Instant;

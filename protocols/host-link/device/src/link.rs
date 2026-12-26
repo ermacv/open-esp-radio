@@ -20,9 +20,8 @@
 //! no text, and writes one note, of what its carrier's early writer lost. A run ends by a trap a command asked for, or never.
 
 use core::{convert::Infallible, future::Future};
-use oer_portable_memory_placement::pinned;
-
 use embassy_futures::select::{Either, Either3, select, select3};
+use oer_portable_memory_placement::pinned;
 use oer_portable_records_diagnostics::{Console, MAX_NOTE_LINE, Note, Tally};
 use oer_portable_values_bounded::Length;
 use oer_protocols_host_link_wire::base::{

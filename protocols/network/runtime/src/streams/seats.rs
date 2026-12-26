@@ -3,9 +3,8 @@
 
 use core::mem::{MaybeUninit, replace};
 use core::task::{Context, Poll};
-use oer_portable_memory_placement::pinned;
-
 use heapless::Vec;
+use oer_portable_memory_placement::pinned;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
 use oer_protocols_network_contracts_ethernet::FramePort;

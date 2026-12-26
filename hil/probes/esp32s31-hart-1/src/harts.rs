@@ -6,8 +6,6 @@ use core::{
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
     task::{Context, Poll},
 };
-use oer_portable_memory_placement::pinned;
-
 use oer_hil_services_hart_1::{
     Arbitration, COPIED, COPY_READS, Clocked, Copied, Copy, Crossed, Harts, Lies, Miss, Missed,
     Other, ReadBy, Strayed, Wait, Waited, WaitsBy, Walk, WalkBy, Walked, Whole, Wrote,
@@ -17,6 +15,7 @@ use oer_portable_memory_hand_over::{
     AtomicWaker, QueueNotify,
     exchange::{Answering, Asked, Asking, Exchange, Given},
 };
+use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_counter::Ticks;

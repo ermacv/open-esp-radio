@@ -2,9 +2,8 @@
 
 use crate::{LocalId, PathIdentity};
 use core::marker::PhantomData;
-use oer_portable_memory_placement::pinned;
-
 use oer_portable_memory_hand_over::{Grant, generation};
+use oer_portable_memory_placement::pinned;
 
 use super::{Brand, Child, PoolPath, Root};
 

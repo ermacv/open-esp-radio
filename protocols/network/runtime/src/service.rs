@@ -1,13 +1,12 @@
 //! The task that owns the core.
 
+use crate::boundary::{Queue, Receiver};
 use core::future::poll_fn;
 use core::mem::MaybeUninit;
 use core::task::{Context, Poll};
-use oer_portable_memory_placement::pinned;
-
-use crate::boundary::{Queue, Receiver};
 use embassy_futures::select::select;
 use embassy_futures::yield_now;
+use oer_portable_memory_placement::pinned;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{Duration, Instant};

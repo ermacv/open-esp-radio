@@ -41,7 +41,6 @@
 use core::future::{pending, poll_fn};
 use core::task::{Context, Poll};
 use oer_portable_memory_placement::pinned;
-
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Instant;

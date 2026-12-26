@@ -12,9 +12,8 @@ use core::convert::Infallible;
 use core::future::Future;
 use core::task::{Context, Poll};
 
-use oer_portable_memory_placement::pinned;
-
 use oer_portable_memory_hand_over::{LatchRaise, LatchTake};
+use oer_portable_memory_placement::pinned;
 use oer_protocols_ieee80211_contracts_lower_mac::{Rest, Signal};
 use oer_soc_espressif_family_contracts_platform::LevelTaskLine;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Ends, Spares, Stop};
@@ -296,8 +295,11 @@ where
         cx: &mut Context<'_>,
     ) -> Poll<Ended<Self::Resting, R>> {
         // The end lies in the line's place until it is taken: a wait let go has taken nothing.
-        pinned!(ended = self.line.ended());
-        let Poll::Ready((ended, end)) = ended.poll(cx) else {
+        let came = {
+            pinned!(ended = self.line.ended());
+            ended.poll(cx)
+        };
+        let Poll::Ready((ended, end)) = came else {
             return Poll::Pending;
         };
         let resting = self.line.retire(ended, hart);

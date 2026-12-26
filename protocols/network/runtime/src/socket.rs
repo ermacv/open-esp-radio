@@ -2,14 +2,13 @@
 
 mod lent;
 
+use crate::boundary::{Bell, Queue, Receiver, Sender, put};
 use core::cell::Cell;
 use core::future::poll_fn;
 use core::mem::MaybeUninit;
 use core::task::Poll;
-use oer_portable_memory_placement::pinned;
-
-use crate::boundary::{Bell, Queue, Receiver, Sender, put};
 use embassy_futures::select::{select, select3};
+use oer_portable_memory_placement::pinned;
 use oer_portable_values_bounded::Index;
 use oer_protocols_network_core::{Arrival, Block, Outcome, Pool, Remote, SendRefusal};
 
