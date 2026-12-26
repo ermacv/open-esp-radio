@@ -9,8 +9,7 @@ use oer_ip_espressif_wifi_mac_block::{
 use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerIndex};
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16};
-use oer_protocols_ieee80211_contracts_lower_mac::PortRates;
-use oer_protocols_ieee80211_testing_model::{ModelCaps, with_port};
+use oer_protocols_ieee80211_testing_model::ModelCaps;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{
     Dcm, HeMcs, HtGuardInterval, HtMcs, PhyRate, SpatialStreams,
@@ -18,23 +17,7 @@ use oer_protocols_ieee80211_wire::phy::{
 use oer_soc_espressif_esp32s31_hal::types::MacInterface;
 
 use super::*;
-
-type Port<'id> = oer_protocols_ieee80211_testing_model::ModelPort<
-    'id,
-    oer_protocols_ieee80211_testing_model::StationModel,
-    { oer_protocols_ieee80211_testing_model::MODEL_PLACES },
-    (),
->;
-
-/// `run` over the port that checks the rates.
-fn port<R>(run: impl for<'id> FnOnce(&Port<'id>) -> R) -> R {
-    let asked = core::pin::pin!(with_port(run));
-    let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-    match core::future::Future::poll(asked, &mut cx) {
-        core::task::Poll::Ready(Some(answer)) => answer,
-        _ => panic!("the model's port answers at once"),
-    }
-}
+use crate::transmit::tests::minting;
 
 fn he(mcs: u8, gi_ltf: HeGiLtf, fec: Fec, dcm: Dcm) -> HeRate {
     HeRate::new(
@@ -95,9 +78,9 @@ fn exchange(protection: MacTxProtection, rate: MacLegacyRate, at: i8) -> MacTxCo
 /// The program of a protected single of 24 octets, 36 with its MIC and FCS,
 /// at `rate` in a BSS of color 37.
 fn single_at(rate: PhyRate, protection: Protection, response: TxResponse) -> MacTxProgram {
-    port(|port| {
+    minting::<ModelCaps, _>(|on| {
         let ppdu = SinglePpdu {
-            rate: port.rate(rate).unwrap().in_bss(BssColor::new(37).unwrap()),
+            rate: on.rate(rate).unwrap().in_bss(BssColor::new(37).unwrap()),
             protection,
             response,
         };
@@ -109,8 +92,8 @@ fn single_at(rate: PhyRate, protection: Protection, response: TxResponse) -> Mac
 /// The program of an aggregate of three frames and 1 000 octets at `rate`,
 /// its recipient's spacing 8 us.
 fn aggregate_at(rate: PhyRate, protection: Protection) -> MacTxProgram {
-    port(|port| {
-        let rate = port.ampdu_rate(port.rate(rate).unwrap()).unwrap();
+    minting::<ModelCaps, _>(|on| {
+        let rate = on.ampdu_rate(on.rate(rate).unwrap()).unwrap();
         let ppdu = AggregatePpdu {
             rate: rate.in_bss(BssColor::new(37).unwrap()),
             minimum: rate.minimum_subframe(MinimumMpduStartSpacing::Us8),
@@ -184,8 +167,8 @@ fn an_he_aggregate_holds_its_count_its_octets_and_its_minimum() {
             queue: SETTINGS,
         })
     };
-    let minimum = port(|port| {
-        let rate = port.ampdu_rate(port.rate(PhyRate::He(rate)).unwrap());
+    let minimum = minting::<ModelCaps, _>(|on| {
+        let rate = on.ampdu_rate(on.rate(PhyRate::He(rate)).unwrap());
         rate.unwrap()
             .minimum_subframe(MinimumMpduStartSpacing::Us8)
             .distance()
@@ -281,9 +264,9 @@ fn a_non_ht_and_an_ht_single_hold_their_psdu_and_response() {
 /// The entry names a container of its own for an HE single alone.
 #[test]
 fn an_he_single_alone_goes_in_the_s_mpdu_container() {
-    port(|port| {
+    minting::<ModelCaps, _>(|on| {
         let container = |rate| {
-            let rate = port.rate(rate).unwrap().in_bss(BssColor::ZERO);
+            let rate = on.rate(rate).unwrap().in_bss(BssColor::ZERO);
             super::container(rate.phy())
         };
         let he = he(0, HeGiLtf::Ltf1xGi800Ns, Fec::Bcc, Dcm::NotUsed);

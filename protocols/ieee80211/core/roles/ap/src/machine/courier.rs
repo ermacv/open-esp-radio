@@ -15,7 +15,6 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     Then, TicketOf, bss_kind,
 };
 use oer_protocols_ieee80211_core_datapath::plane::ClientLink;
-use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_wire::protection::ApBssProtection;
 use oer_protocols_ieee80211_wire::security::Spp;
 
@@ -320,7 +319,6 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
                 spp: Spp::NotNegotiated,
                 key_id,
                 key: Occupied::fill(has.bss_key.take(())?, key),
-                step: CcmpPacketNumberStep::ONE,
             },
         };
         let room = has.facts.take(())?;

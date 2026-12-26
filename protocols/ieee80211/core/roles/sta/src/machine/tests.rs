@@ -108,7 +108,7 @@ type EngineKey = oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpTxPacketNumbe
 
 /// The numbers the station's installation makes.
 fn engine_key() -> EngineKey {
-    EngineKey::of_new_key(oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep::ONE)
+    EngineKey::of_new_key()
 }
 
 /// The block that the world's port lends: as long as the test says.

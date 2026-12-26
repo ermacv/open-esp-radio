@@ -86,7 +86,7 @@ fn start_with<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, dtim: u8
             filter: SupportedFilter::new(Receives::BSS_MEMBER.union(Receives::ProbeRequests.set()))
                 .unwrap(),
         },
-        group_rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
+        group_rate: LegacyRate::Ofdm6M,
         window: super::group::window(frames),
         says: says(dtim),
     };

@@ -36,10 +36,10 @@ pub(crate) type SuiteBook<B, const PLACE: usize> =
     Book<Queue, Record, TxRoom<B, PLACE, BYTES>, TxLaid<BYTES>, FRAMES, TX_QUEUES, 4>;
 /// The suite's installation.
 pub(crate) type SuiteInstallation<B, const PLACE: usize> = TxInstallation<B, PLACE, FRAMES, BYTES>;
-type SuiteDevice<'a, 'm, 'id, M, B> =
-    TxDevice<'a, 'm, 'id, M, ModelCaps, Ticking, Raised, Chain<Queue>, B, PLACE, FRAMES, BYTES>;
-type SuitePort<'a, 'm, 'id, M, B> =
-    Port<'a, Queue, Record, SuiteDevice<'a, 'm, 'id, M, B>, FRAMES, TX_QUEUES, 4>;
+type SuiteDevice<'a, 'm, M, B> =
+    TxDevice<'a, 'm, M, ModelCaps, Ticking, Raised, Chain<Queue>, B, PLACE, FRAMES, BYTES>;
+type SuitePort<'a, 'm, M, B> =
+    Port<'a, Queue, Record, SuiteDevice<'a, 'm, M, B>, FRAMES, TX_QUEUES, 4>;
 
 /// The octets of the buffers of [`over_the_device`].
 const PLACE: usize = FRAMES * SIZE;
@@ -103,14 +103,12 @@ struct Carried {
 }
 
 /// What stands under the suite: a transmit side over this device.
-pub(crate) trait Seat<'id> {
+pub(crate) trait Seat {
     /// The transmit side.
-    type Port: TxPort<Queue, Record, Single<'id, Self::Caps>, Burst<'id, Self::Caps>, BYTES, FRAMES>;
-    /// The set that its publications are checked against, and who checks their rates.
+    type Port: TxPort<Queue, Record, Self::Caps, BYTES, FRAMES>;
+    /// The set that its publications are checked against.
     type Caps: Ieee80211Capabilities;
-    type Rates: PortRates<'id, Caps = Self::Caps>;
     fn port(&mut self) -> &mut Self::Port;
-    fn rates(&self) -> &Self::Rates;
     /// The [`chain`] at `head`.
     fn chain(&self, head: u32) -> Vec<Vec<u8>>;
     /// The radio's stop ends what is on the air.
@@ -118,23 +116,16 @@ pub(crate) trait Seat<'id> {
 }
 
 /// The book and the device alone.
-struct TheDevice<'a, 'm, 'id, M: MacPlacement, B: Brand<Window = DmaWindow>> {
-    port: SuitePort<'a, 'm, 'id, M, B>,
-    rates: &'a RatePort<'id>,
+struct TheDevice<'a, 'm, M: MacPlacement, B: Brand<Window = DmaWindow>> {
+    port: SuitePort<'a, 'm, M, B>,
     reset: &'a ResetMac<M>,
 }
 
-impl<'a, 'm, 'id, M: MacPlacement, B: Brand<Window = DmaWindow>> Seat<'id>
-    for TheDevice<'a, 'm, 'id, M, B>
-{
-    type Port = SuitePort<'a, 'm, 'id, M, B>;
+impl<'a, 'm, M: MacPlacement, B: Brand<Window = DmaWindow>> Seat for TheDevice<'a, 'm, M, B> {
+    type Port = SuitePort<'a, 'm, M, B>;
     type Caps = ModelCaps;
-    type Rates = RatePort<'id>;
     fn port(&mut self) -> &mut Self::Port {
         &mut self.port
-    }
-    fn rates(&self) -> &RatePort<'id> {
-        self.rates
     }
     fn chain(&self, head: u32) -> Vec<Vec<u8>> {
         chain(self.port.device.parts.installation, self.port.book, head)
@@ -146,10 +137,9 @@ impl<'a, 'm, 'id, M: MacPlacement, B: Brand<Window = DmaWindow>> Seat<'id>
 
 /// A transmit side under the suite. The air of a queue ends its chain as
 /// soon as the port is reached again.
-pub(crate) struct OverTheDevice<'a, 'id, S: Seat<'id>, A> {
+pub(crate) struct OverTheDevice<'a, S: Seat, A> {
     pub(crate) seat: S,
     queues: &'a MacTransmitQueues<A>,
-    brand: core::marker::PhantomData<fn(&'id ()) -> &'id ()>,
     airs: [AirDoes; TX_QUEUES],
     /// The frames that the next aggregate's BlockAck acknowledges, if the suite
     /// named them.
@@ -172,12 +162,11 @@ fn lifetime(time_units: u16) -> RemainingLifetime {
         .remaining(WmmAccessCategory::BestEffort, Duration::ZERO)
 }
 
-impl<'a, 'id, S: Seat<'id>, A> OverTheDevice<'a, 'id, S, A> {
+impl<'a, S: Seat, A> OverTheDevice<'a, S, A> {
     pub(crate) fn new(seat: S, queues: &'a MacTransmitQueues<A>) -> Self {
         Self {
             seat,
             queues,
-            brand: core::marker::PhantomData,
             airs: [AirDoes::Answers(EVERY); TX_QUEUES],
             next: None,
             carried: Default::default(),
@@ -248,39 +237,23 @@ impl<'a, 'id, S: Seat<'id>, A> OverTheDevice<'a, 'id, S, A> {
     }
 }
 
-impl<'id, S: Seat<'id>, A> TxHarness<BYTES, FRAMES> for OverTheDevice<'_, 'id, S, A> {
+impl<S: Seat, A> TxHarness<BYTES, FRAMES> for OverTheDevice<'_, S, A> {
     type Port = S::Port;
-    type Single = Single<'id, S::Caps>;
-    type Aggregate = Burst<'id, S::Caps>;
     type Caps = S::Caps;
 
     fn port(&mut self) -> &mut Self::Port {
         self.answered();
         self.seat.port()
     }
-    fn single(&self) -> Single<'id, S::Caps> {
-        single(self.seat.rates(), RATE, TxResponse::Ack, 1)
+    fn on_channel<R>(
+        &mut self,
+        call: impl for<'c> FnOnce(&mut Self::Port, &OnChannel<'c, S::Caps>) -> R,
+    ) -> R {
+        let port = self.port();
+        minting(|on| call(port, on))
     }
-    fn asking(&self) -> Single<'id, S::Caps> {
-        single(self.seat.rates(), RATE, TxResponse::BlockAck, 1)
-    }
-    fn unsolicited(&self) -> Single<'id, S::Caps> {
-        single(self.seat.rates(), RATE, TxResponse::None, 1)
-    }
-    fn aggregate(&self) -> Burst<'id, S::Caps> {
-        burst(
-            self.seat.rates(),
-            burst_rate(),
-            MinimumMpduStartSpacing::NoRestriction,
-            9,
-        )
-    }
-    type Told = Ppdu<Protection, Protection>;
-    fn told(ppdu: &Ppdu<Single<'id, S::Caps>, Burst<'id, S::Caps>>) -> Self::Told {
-        match ppdu {
-            Ppdu::Single(single) => Ppdu::Single(single.protection),
-            Ppdu::Aggregate(burst) => Ppdu::Aggregate(burst.protection),
-        }
+    fn aggregate_rate(&self) -> PhyRate {
+        burst_rate()
     }
     fn contention(&self) -> Contention<S::Caps> {
         a_contention()
@@ -340,28 +313,7 @@ impl<'id, S: Seat<'id>, A> TxHarness<BYTES, FRAMES> for OverTheDevice<'_, 'id, S
 /// queue.
 fn over_the_device<B: Brand<Window = DmaWindow>>(
     stock: Stock<B, PLACE>,
-    run: impl for<'a, 'm, 'id> FnOnce(
-        &mut OverTheDevice<'a, 'id, TheDevice<'a, 'm, 'id, Journal<'_>, B>, AsWritten>,
-    ),
-) {
-    let asked = core::pin::pin!(with_port(|rates| built(rates, stock, run)));
-    let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-    assert!(
-        matches!(
-            core::future::Future::poll(asked, &mut cx),
-            core::task::Poll::Ready(Some(()))
-        ),
-        "the model's port answers at once"
-    );
-}
-
-/// [`over_the_device`], its publications' rates `rates`'.
-fn built<'id, B: Brand<Window = DmaWindow>>(
-    rates: &RatePort<'id>,
-    stock: Stock<B, PLACE>,
-    run: impl for<'a, 'm> FnOnce(
-        &mut OverTheDevice<'a, 'id, TheDevice<'a, 'm, 'id, Journal<'_>, B>, AsWritten>,
-    ),
+    run: impl for<'a, 'm> FnOnce(&mut OverTheDevice<'a, TheDevice<'a, 'm, Journal<'_>, B>, AsWritten>),
 ) {
     let mut log = JournalLog::new(MacTransmitQueues::new(AsWritten));
     let memories = RadioMemories::new(&mut log, 0);
@@ -393,13 +345,13 @@ fn built<'id, B: Brand<Window = DmaWindow>>(
                 counter: &counter,
                 indication: &mut raised,
             },
+            sends: PhantomData,
         };
         let seat = TheDevice {
             port: Port {
                 book,
                 device: &mut device,
             },
-            rates,
             reset: &reset,
         };
         run(&mut OverTheDevice::new(seat, log.answers()));
@@ -415,14 +367,14 @@ fn the_device_passes_the_suite() {
 }
 
 /// A publication of the head alone.
-struct Alone<'id>(Single<'id>);
+struct Alone<'c>(Single<'c>);
 
-impl<'id> Publish<Record, Single<'id>, Burst<'id>, ModelCaps> for Alone<'id> {
+impl<'c> Publish<'c, Record, ModelCaps> for Alone<'c> {
     fn first(
         &mut self,
         _head: &Record,
         _next: Option<&Record>,
-    ) -> Option<Ppdu<Single<'id>, Burst<'id>>> {
+    ) -> Option<Ppdu<Single<'c>, Burst<'c>>> {
         Some(Ppdu::Single(self.0))
     }
     fn joins(&mut self, _next: &Record) -> Joins {
@@ -471,11 +423,11 @@ fn each_category_leaves_on_its_own_queue() {
                 })
             });
             assert_eq!(laid, Ok(()));
-            let mut alone = Alone(harness.single());
-            assert_eq!(
-                harness.port().publish(category, &mut alone),
-                Published::Sent
-            );
+            let published = harness.on_channel(|port, on| {
+                let mut alone = Alone(single(on, RATE, TxResponse::Ack, 1));
+                port.publish(category, &mut alone)
+            });
+            assert_eq!(published, Published::Sent);
             let on: Vec<_> = harness
                 .queues
                 .started()

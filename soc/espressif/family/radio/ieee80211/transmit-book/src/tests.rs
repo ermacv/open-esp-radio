@@ -7,10 +7,18 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, Air, BlockAckReport, ByCategory, GroupAt, PhyRate, SingleEnd,
     SingleResponse, Station, TxOutcome, TxQueue,
 };
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AggregateWent, Channel, ChannelWidth, OnChannel, Protection, SingleWent, TxResponse, TxStage,
+};
 use oer_protocols_ieee80211_testing_conformance::transmit::{
     Contended, SuiteCaps as Caps, a_contention, a_lifetime,
 };
-use oer_protocols_ieee80211_wire::phy::LegacyRate;
+use oer_protocols_ieee80211_wire::ampdu::SubframeDistance;
+use oer_protocols_ieee80211_wire::he::BssColor;
+use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
+use oer_protocols_ieee80211_wire::phy::{
+    HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth,
+};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use std::collections::VecDeque;
@@ -157,8 +165,8 @@ enum RetryRule {
 /// bytes) and Retry bit.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Went {
-    Single(u8, (u16, bool)),
-    Aggregate(u8, Vec<(u16, bool)>),
+    Single(SingleWent, (u16, bool)),
+    Aggregate(AggregateWent, Vec<(u16, bool)>),
 }
 
 /// A chain out: the value the device carries for its owner, which it
@@ -166,7 +174,7 @@ enum Went {
 struct Out<const N: usize, C, const B: usize> {
     carried: C,
     /// The publication it was linked with.
-    ppdu: Ppdu<u8, u8>,
+    ppdu: WentAs,
     frames: Vec<(Index<N>, Seen<B>)>,
 }
 
@@ -208,30 +216,61 @@ const AIR: Air = Air {
     rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
 };
 
-/// The plan of a single that solicits a BlockAck.
-const ASKING: u8 = 8;
-/// The plan of a single that solicits no response.
-const UNSOLICITED: u8 = 9;
+/// What of a publication a chain keeps.
+type WentAs = Ppdu<SingleWent, AggregateWent>;
+
+/// The tests' single as it goes: at 6 Mb/s, for an ACK.
+const SINGLE: SingleWent = TxStage {
+    rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
+    protection: Protection::None,
+    response: TxResponse::Ack,
+};
+
+/// The rate of the tests' aggregates.
+fn burst() -> PhyRate {
+    let rate = HtRate::new(
+        HtMcs::new(7).unwrap(),
+        PpduBandwidth::Mhz20,
+        HtGuardInterval::Normal,
+    );
+    PhyRate::Ht(rate.unwrap())
+}
+
+/// The tests' aggregate as it goes.
+fn aggregate() -> AggregateWent {
+    AggregateWent {
+        rate: burst(),
+        minimum: SubframeDistance::ZERO,
+        protection: Protection::None,
+    }
+}
+
+/// Run `act` with the mint of the model's channel.
+fn on_channel<T>(act: impl for<'c> FnOnce(&OnChannel<'c, Caps>) -> T) -> T {
+    OnChannel::model(Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap(), act)
+}
 
 /// How a chain of `ppdu` ended, the peer answering it as `acked` says.
-fn answered(ppdu: Ppdu<u8, u8>, Acked(report): Acked) -> Sent<u8, u8, (), (), ()> {
+fn answered(ppdu: WentAs, Acked(report): Acked) -> Sent<(), (), ()> {
     match ppdu {
-        Ppdu::Single(plan @ UNSOLICITED) => Sent::Single {
-            plan,
+        Ppdu::Single(went) if went.response == TxResponse::None => Sent::Single {
+            went,
             outcome: TxOutcome::Ended(SingleEnd::Delivered {
                 air: AIR,
                 response: SingleResponse::Unsolicited,
             }),
         },
-        Ppdu::Single(plan @ ASKING) if report.bitmap != 0 => Sent::Single {
-            plan,
-            outcome: TxOutcome::Ended(SingleEnd::Delivered {
-                air: AIR,
-                response: SingleResponse::BlockAck { report, ack: () },
-            }),
-        },
-        Ppdu::Single(plan) => Sent::Single {
-            plan,
+        Ppdu::Single(went) if went.response == TxResponse::BlockAck && report.bitmap != 0 => {
+            Sent::Single {
+                went,
+                outcome: TxOutcome::Ended(SingleEnd::Delivered {
+                    air: AIR,
+                    response: SingleResponse::BlockAck { report, ack: () },
+                }),
+            }
+        }
+        Ppdu::Single(went) => Sent::Single {
+            went,
             outcome: TxOutcome::Ended(if report.bitmap & 1 == 1 {
                 SingleEnd::Delivered {
                     air: AIR,
@@ -241,8 +280,8 @@ fn answered(ppdu: Ppdu<u8, u8>, Acked(report): Acked) -> Sent<u8, u8, (), (), ()
                 SingleEnd::AckTimeout(AIR)
             }),
         },
-        Ppdu::Aggregate(plan) => Sent::Aggregate {
-            plan,
+        Ppdu::Aggregate(went) => Sent::Aggregate {
+            went,
             outcome: TxOutcome::Ended(if report.bitmap == 0 {
                 AggregateEnd::AckTimeout(AIR)
             } else {
@@ -257,14 +296,14 @@ fn answered(ppdu: Ppdu<u8, u8>, Acked(report): Acked) -> Sent<u8, u8, (), (), ()
 }
 
 /// How a chain of `ppdu` the stop aborted ended.
-const fn cut(ppdu: Ppdu<u8, u8>) -> Sent<u8, u8, (), (), ()> {
+const fn cut(ppdu: WentAs) -> Sent<(), (), ()> {
     match ppdu {
-        Ppdu::Single(plan) => Sent::Single {
-            plan,
+        Ppdu::Single(went) => Sent::Single {
+            went,
             outcome: aborted(),
         },
-        Ppdu::Aggregate(plan) => Sent::Aggregate {
-            plan,
+        Ppdu::Aggregate(went) => Sent::Aggregate {
+            went,
             outcome: aborted(),
         },
     }
@@ -402,7 +441,7 @@ impl<const N: usize, const H: usize, C, const B: usize> DeviceTypes for Model<N,
     type Laid = Stamp;
 }
 
-impl<const N: usize, const H: usize, C: Copy, const B: usize> Device<N, B, H, C, u8, u8>
+impl<const N: usize, const H: usize, C: Copy, const B: usize> Device<N, B, H, C, Caps>
     for Model<N, H, C, B>
 {
     type Free<'d>
@@ -470,28 +509,37 @@ impl<const N: usize, const H: usize, C: Copy, const B: usize> Device<N, B, H, C,
     }
 }
 
-impl<'d, const N: usize, const H: usize, C, const B: usize> Free<N, C, u8, u8>
+impl<'d, const N: usize, const H: usize, C, const B: usize> Free<N, C, Caps>
     for FreeView<'d, N, H, C, B>
 {
-    type Linked = LinkedView<'d, N, H, C, B>;
-    type Linking = LinkingView<'d, N, H, C, B>;
+    type Linked<'c> = LinkedView<'d, N, H, C, B>;
+    type Linking<'c> = LinkingView<'d, N, H, C, B>;
     type Laid = Stamp;
     type Memory = Memory<B>;
 
-    fn link_single(self, frame: Given<'_, N, B>, plan: &u8) -> LinkedView<'d, N, H, C, B> {
+    fn link_single<'c>(
+        self,
+        frame: Given<'_, N, B>,
+        plan: &SinglePpdu<'c, Caps>,
+    ) -> LinkedView<'d, N, H, C, B> {
         let going = self.0.given(&frame);
-        LinkedView(self.0, self.1, Ppdu::Single(*plan), std::vec![going])
+        LinkedView(self.0, self.1, Ppdu::Single(plan.went()), std::vec![going])
     }
 
-    fn link_aggregate(
+    fn link_aggregate<'c>(
         self,
         first: Given<'_, N, B>,
         next: Option<Index<N>>,
-        plan: &u8,
+        plan: &AggregatePpdu<'c, Caps>,
     ) -> LinkingView<'d, N, H, C, B> {
         let going = self.0.given(&first);
         LinkingView {
-            chain: LinkedView(self.0, self.1, Ppdu::Aggregate(*plan), std::vec![going]),
+            chain: LinkedView(
+                self.0,
+                self.1,
+                Ppdu::Aggregate(plan.went()),
+                std::vec![going],
+            ),
             next,
         }
     }
@@ -531,7 +579,7 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Linking<N>
 struct LinkedView<'d, const N: usize, const H: usize, C, const B: usize>(
     &'d mut Model<N, H, C, B>,
     Index<H>,
-    Ppdu<u8, u8>,
+    WentAs,
     Vec<(Index<N>, Seen<B>)>,
 );
 
@@ -555,9 +603,9 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Linked<C>
         model.contended.push(Contended::of(contention, lifetime));
         let went: Vec<(u16, bool)> = frames.iter().map(|(_, b)| (msdu(b), retry(b))).collect();
         let went = match (ppdu, went.as_slice()) {
-            (Ppdu::Single(plan), [one]) => Went::Single(plan, *one),
+            (Ppdu::Single(as_it), [one]) => Went::Single(as_it, *one),
             (Ppdu::Single(_), _) => panic!("a single is one frame"),
-            (Ppdu::Aggregate(plan), _) => Went::Aggregate(plan, went),
+            (Ppdu::Aggregate(as_it), _) => Went::Aggregate(as_it, went),
         };
         model.went.push((hardware, went));
         model.sent.push(
@@ -575,7 +623,7 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Linked<C>
 }
 
 impl<'d, const N: usize, const H: usize, C, const B: usize> Ended<C> for EndedView<'d, N, H, C, B> {
-    type Sent = Sent<u8, u8, (), (), ()>;
+    type Sent = Sent<(), (), ()>;
 
     fn settle(self) -> Option<Settled<C, Self::Sent>> {
         let (chain, sent) = match core::mem::replace(self.1.slot(&mut self.0.airs), ModelAir::Free)
@@ -651,7 +699,7 @@ struct Engine {
 }
 
 impl Engine {
-    fn lay<const N: usize, P: TxPort<Queue, Rec, u8, u8, BYTES, N>>(
+    fn lay<const N: usize, P: TxPort<Queue, Rec, Caps, BYTES, N>>(
         &mut self,
         port: &mut P,
         queue: Queue,
@@ -664,11 +712,18 @@ impl Engine {
     }
 }
 
+/// The PPDU a publication is for.
+#[derive(Clone, Copy)]
+enum Goes {
+    Single,
+    Aggregate,
+}
+
 /// The engine's publication: a PPDU for the head, and as many frames
 /// joining an aggregate as `lets` says. It keeps the MSDUs it was asked of
 /// and the one the book showed after the head.
 struct Publication {
-    ppdu: Option<Ppdu<u8, u8>>,
+    ppdu: Option<Goes>,
     lets: usize,
     joined: usize,
     asked: Vec<u16>,
@@ -684,14 +739,14 @@ const KEY: ChainKey = ChainKey::Group(GroupAt::at(Index::<2>::constant::<1>()));
 
 impl Publication {
     fn single() -> Self {
-        Self::of(Some(Ppdu::Single(1)), 0)
+        Self::of(Some(Goes::Single), 0)
     }
 
     fn aggregate(lets: usize) -> Self {
-        Self::of(Some(Ppdu::Aggregate(2)), lets)
+        Self::of(Some(Goes::Aggregate), lets)
     }
 
-    fn of(ppdu: Option<Ppdu<u8, u8>>, lets: usize) -> Self {
+    fn of(ppdu: Option<Goes>, lets: usize) -> Self {
         Self {
             ppdu,
             lets,
@@ -704,9 +759,21 @@ impl Publication {
     }
 }
 
-impl Publish<Rec, u8, u8, Caps> for Publication {
+/// Publish the head of `queue` as `publication` says.
+fn publish<const N: usize, const H: usize>(
+    port: &mut Port<'_, Queue, Rec, M<N, H>, N, H, QUEUES>,
+    queue: Queue,
+    publication: &mut Publication,
+) -> Published<Rec> {
+    on_channel(|on| port.publish(queue, &mut Minting(publication, on)))
+}
+
+/// A publication in the call that mints its rates.
+struct Minting<'a, 'c>(&'a mut Publication, &'a OnChannel<'c, Caps>);
+
+impl<'c> Publish<'c, Rec, Caps> for Minting<'_, 'c> {
     fn contention(&mut self) -> Contention<Caps> {
-        self.contended += 1;
+        self.0.contended += 1;
         a_contention()
     }
 
@@ -718,16 +785,41 @@ impl Publish<Rec, u8, u8, Caps> for Publication {
         a_lifetime()
     }
 
-    fn first(&mut self, head: &Rec, next: Option<&Rec>) -> Option<Ppdu<u8, u8>> {
-        self.asked.push(head.msdu);
-        self.next.push(next.map(|record| record.msdu));
-        self.ppdu
+    fn first(
+        &mut self,
+        head: &Rec,
+        next: Option<&Rec>,
+    ) -> Option<Ppdu<SinglePpdu<'c, Caps>, AggregatePpdu<'c, Caps>>> {
+        self.0.asked.push(head.msdu);
+        self.0.next.push(next.map(|record| record.msdu));
+        Some(match self.0.ppdu? {
+            Goes::Single => {
+                let stage = TxStage {
+                    rate: self.1.legacy(LegacyRate::Ofdm6M),
+                    protection: SINGLE.protection,
+                    response: SINGLE.response,
+                };
+                Ppdu::Single(stage.in_bss(BssColor::ZERO))
+            }
+            Goes::Aggregate => {
+                let rate = self
+                    .1
+                    .rate(burst())
+                    .and_then(|rate| self.1.ampdu_rate(rate));
+                let rate = rate.expect("the model aggregates at MCS 7");
+                Ppdu::Aggregate(AggregatePpdu {
+                    rate: rate.in_bss(BssColor::ZERO),
+                    minimum: rate.minimum_subframe(MinimumMpduStartSpacing::NoRestriction),
+                    protection: Protection::None,
+                })
+            }
+        })
     }
 
     fn joins(&mut self, next: &Rec) -> Joins {
-        self.asked.push(next.msdu);
-        self.joined += 1;
-        if self.joined <= self.lets {
+        self.0.asked.push(next.msdu);
+        self.0.joined += 1;
+        if self.0.joined <= self.0.lets {
             Joins::Yes
         } else {
             Joins::No
@@ -735,7 +827,7 @@ impl Publish<Rec, u8, u8, Caps> for Publication {
     }
 
     fn key(&mut self, head: &Rec) -> ChainKey {
-        self.keyed.push(head.msdu);
+        self.0.keyed.push(head.msdu);
         KEY
     }
 }
@@ -791,7 +883,7 @@ fn settle_with<const N: usize, const H: usize>(
 ) -> Option<(Queue, Vec<u16>)> {
     port.device.acked = [Acked::positions(acked); H];
     let settled = port.settle(
-        |queue, sent: SentOf<Port<'_, Queue, Rec, M<N, H>, N, H, QUEUES>, u8, u8>| {
+        |queue, sent: SentOf<Port<'_, Queue, Rec, M<N, H>, N, H, QUEUES>>| {
             let acked = match sent {
                 Sent::Single { outcome, .. } => u64::from(outcome.is_delivered()),
                 Sent::Aggregate { outcome, .. } => reported(&outcome),
@@ -932,7 +1024,7 @@ fn a_publication_is_asked_of_the_head_and_of_each_next_frame_in_order() {
     };
     // An empty queue asks nothing.
     let mut nothing = Publication::aggregate(9);
-    assert_eq!(port.publish(A, &mut nothing), Published::Nothing);
+    assert_eq!(publish(&mut port, A, &mut nothing), Published::Nothing);
     assert!(nothing.asked.is_empty());
     for _ in 0..4 {
         assert!(engine.lay(&mut port, A).is_some());
@@ -940,26 +1032,29 @@ fn a_publication_is_asked_of_the_head_and_of_each_next_frame_in_order() {
     // The head's record chooses nothing: nothing goes, nothing else asked.
     // The book shows the record after the head beside it.
     let mut none = Publication::of(None, 9);
-    assert_eq!(port.publish(A, &mut none), Published::Nothing);
+    assert_eq!(publish(&mut port, A, &mut none), Published::Nothing);
     assert_eq!(none.asked, [0]);
     assert_eq!(none.next, [Some(1)]);
     // A single asks the head alone.
     let mut single = Publication::single();
-    assert_eq!(port.publish(A, &mut single), Published::Sent);
+    assert_eq!(publish(&mut port, A, &mut single), Published::Sent);
     assert_eq!(single.asked, [0]);
     assert_eq!(single.next, [Some(1)]);
     port.device.finish(ONE);
     assert_eq!(settle_with(&mut port, 0), Some((A, Vec::new())));
     // An aggregate asks each next one until one does not join.
     let mut two = Publication::aggregate(1);
-    assert_eq!(port.publish(A, &mut two), Published::Sent);
+    assert_eq!(publish(&mut port, A, &mut two), Published::Sent);
     assert_eq!(two.asked, [0, 1, 2]);
     assert_eq!(two.next, [Some(1)]);
     assert_eq!(
         model.went,
         [
-            (ONE, Went::Single(1, (0, false))),
-            (ONE, Went::Aggregate(2, std::vec![(0, true), (1, false)])),
+            (ONE, Went::Single(SINGLE, (0, false))),
+            (
+                ONE,
+                Went::Aggregate(aggregate(), std::vec![(0, true), (1, false)])
+            ),
         ]
     );
 }
@@ -981,20 +1076,20 @@ fn kept_frames_stay_in_front_in_the_order_they_went_with_their_retry_set() {
         assert!(engine.lay(&mut port, A).is_some());
     }
     assert_eq!(
-        port.publish(A, &mut Publication::aggregate(3)),
+        publish(&mut port, A, &mut Publication::aggregate(3)),
         Published::Sent
     );
     assert_eq!(engine.lay(&mut port, A), Some(5));
     port.device.finish(ONE);
     assert_eq!(settle_with(&mut port, 0b10), Some((A, std::vec![1])));
     assert_eq!(
-        port.publish(A, &mut Publication::aggregate(9)),
+        publish(&mut port, A, &mut Publication::aggregate(9)),
         Published::Sent
     );
     assert_eq!(
         model.went.last().map(|(_, s)| s.clone()),
         Some(Went::Aggregate(
-            2,
+            aggregate(),
             std::vec![(0, true), (2, true), (3, true), (4, false), (5, false)]
         ))
     );
@@ -1021,7 +1116,7 @@ fn two_neighbours_kept_and_the_next_leaving_keep_their_order() {
         assert!(engine.lay(&mut port, A).is_some());
     }
     assert_eq!(
-        port.publish(A, &mut Publication::aggregate(2)),
+        publish(&mut port, A, &mut Publication::aggregate(2)),
         Published::Sent
     );
     port.device.finish(ONE);
@@ -1029,13 +1124,13 @@ fn two_neighbours_kept_and_the_next_leaving_keep_their_order() {
     assert_eq!(settle_with(&mut port, 0b100), Some((A, std::vec![2])));
     assert_eq!(records(port.book, A), [0, 1, 3]);
     assert_eq!(
-        port.publish(A, &mut Publication::aggregate(9)),
+        publish(&mut port, A, &mut Publication::aggregate(9)),
         Published::Sent
     );
     assert_eq!(
         port.device.went.last().map(|(_, s)| s.clone()),
         Some(Went::Aggregate(
-            2,
+            aggregate(),
             std::vec![(0, true), (1, true), (3, false)]
         ))
     );
@@ -1071,7 +1166,7 @@ fn a_head_alone_in_its_queue_is_shown_with_no_next_record() {
     // Another category's frame is not the next of this queue's head.
     assert!(engine.lay(&mut port, B).is_some());
     let mut alone = Publication::single();
-    assert_eq!(port.publish(A, &mut alone), Published::Sent);
+    assert_eq!(publish(&mut port, A, &mut alone), Published::Sent);
     assert_eq!(alone.next, [None]);
 }
 
@@ -1095,7 +1190,7 @@ fn a_kept_frame_rests_with_what_its_settlements_wrote() {
     // the second frame of 0 and 1, then as the first of 1 and 2.
     for acked in [0b01, 0b10] {
         assert_eq!(
-            port.publish(A, &mut Publication::aggregate(9)),
+            publish(&mut port, A, &mut Publication::aggregate(9)),
             Published::Sent
         );
         port.device.finish(ONE);
@@ -1139,7 +1234,10 @@ fn holds_no_other(other: Queue) {
     // again.
     assert_eq!(engine.lay(&mut port, A), Some(0));
     assert_eq!(engine.lay(&mut port, A), Some(1));
-    assert_eq!(port.publish(A, &mut Publication::single()), Published::Sent);
+    assert_eq!(
+        publish(&mut port, A, &mut Publication::single()),
+        Published::Sent
+    );
     port.device.finish(ONE);
     assert_eq!(settle_with(&mut port, 0), Some((A, Vec::new())));
     // The other: every other buffer, laid, published and settled, more
@@ -1148,7 +1246,7 @@ fn holds_no_other(other: Queue) {
     for _ in 0..3 * N {
         while engine.lay(&mut port, other).is_some() {}
         assert_eq!(
-            port.publish(other, &mut Publication::aggregate(N)),
+            publish(&mut port, other, &mut Publication::aggregate(N)),
             Published::Sent
         );
         port.device.finish(ONE);
@@ -1180,16 +1278,22 @@ fn a_chain_out_refuses_a_send_and_settles_only_when_it_ended_and_let_go() {
     }
     assert_eq!(settle_with(&mut port, ALL), None, "no chain out");
     assert_eq!(
-        port.publish(A, &mut Publication::aggregate(9)),
+        publish(&mut port, A, &mut Publication::aggregate(9)),
         Published::Sent
     );
-    assert_eq!(port.publish(B, &mut Publication::single()), Published::Busy);
+    assert_eq!(
+        publish(&mut port, B, &mut Publication::single()),
+        Published::Busy
+    );
     assert_eq!(port.withdraw(A), None, "every frame of it is on the air");
     assert_eq!(settle_with(&mut port, ALL), None, "on the air");
     port.device.finish(ONE);
     port.device.detach = [Detach::Holds];
     assert_eq!(settle_with(&mut port, ALL), None, "held: nothing given");
-    assert_eq!(port.publish(A, &mut Publication::single()), Published::Busy);
+    assert_eq!(
+        publish(&mut port, A, &mut Publication::single()),
+        Published::Busy
+    );
     assert_eq!(settle_with(&mut port, ALL), None, "nothing until the stop");
     port.device.stop();
     assert_eq!(
@@ -1221,7 +1325,7 @@ fn a_held_chain_does_not_hide_another_that_ended() {
     for queue in [A, B] {
         assert!(engine.lay(&mut port, queue).is_some());
         assert_eq!(
-            port.publish(queue, &mut Publication::single()),
+            publish(&mut port, queue, &mut Publication::single()),
             Published::Sent
         );
     }
@@ -1253,8 +1357,11 @@ fn a_beacons_air_is_that_of_its_hardware_queue() {
             device: &mut model,
         };
         assert!(Engine::default().lay(&mut port, B).is_some());
-        assert_eq!(port.publish(B, &mut Publication::single()), Published::Sent);
-        let air = |contender| TxPort::<Queue, Rec, u8, u8, BYTES, 6>::air(&port, contender);
+        assert_eq!(
+            publish(&mut port, B, &mut Publication::single()),
+            Published::Sent
+        );
+        let air = |contender| TxPort::<Queue, Rec, Caps, BYTES, 6>::air(&port, contender);
         assert_eq!(air(TxContender::Beacon), told);
         assert_eq!(air(B.contender()), HardwareIs::Out);
     }
@@ -1277,7 +1384,7 @@ fn a_settlement_of_a_shared_hardware_queue_answers_the_chains_own_category() {
         assert!(engine.lay(&mut port, queue).is_some());
     }
     assert_eq!(
-        port.publish(B, &mut Publication::aggregate(9)),
+        publish(&mut port, B, &mut Publication::aggregate(9)),
         Published::Sent
     );
     port.device.finish(ONE);
@@ -1311,7 +1418,7 @@ fn a_withdrawal_takes_the_oldest_that_waits_whatever_is_on_the_air() {
     }
     assert!(engine.lay(&mut port, C).is_some());
     assert_eq!(
-        port.publish(A, &mut Publication::aggregate(1)),
+        publish(&mut port, A, &mut Publication::aggregate(1)),
         Published::Sent
     );
     // Another queue of the category, whose chain is not out.
@@ -1359,11 +1466,11 @@ fn two_categories_of_two_hardware_queues_have_chains_out_at_once_and_settle_in_a
         assert!(engine.lay(&mut port, queue).is_some());
     }
     assert_eq!(
-        port.publish(A, &mut Publication::aggregate(9)),
+        publish(&mut port, A, &mut Publication::aggregate(9)),
         Published::Sent
     );
     assert_eq!(
-        port.publish(B, &mut Publication::aggregate(1)),
+        publish(&mut port, B, &mut Publication::aggregate(1)),
         Published::Sent
     );
     // Both chains are out; a lay and a withdrawal go on while they are, a
@@ -1388,9 +1495,12 @@ fn two_categories_of_two_hardware_queues_have_chains_out_at_once_and_settle_in_a
         [
             (
                 one,
-                Went::Aggregate(2, std::vec![(0, false), (1, false), (2, false)])
+                Went::Aggregate(aggregate(), std::vec![(0, false), (1, false), (2, false)])
             ),
-            (three, Went::Aggregate(2, std::vec![(0, false), (1, false)])),
+            (
+                three,
+                Went::Aggregate(aggregate(), std::vec![(0, false), (1, false)])
+            ),
         ]
     );
     each_in_one_list(book);
@@ -1572,7 +1682,7 @@ impl<'b, const H: usize> World<'b, H> {
             Kind::Aggregate => (Publication::aggregate(2), 3),
             Kind::Single => (Publication::single(), 1),
         };
-        let published = self.port().publish(queue, &mut publication);
+        let published = publish(&mut self.port(), queue, &mut publication);
         let hardware = *self.hardware.at(queue.contender());
         let frames = self.expected.at(queue);
         match (published, hardware.read(&self.out)) {
@@ -1827,7 +1937,7 @@ fn a_frame_without_its_buffer_leaves_its_list_and_is_told() {
     // A rewrite.
     let mut rooms = std::vec![astray(port.book, A, 1)];
     let mut found = Vec::new();
-    TxPort::<Queue, Rec, u8, u8, BYTES, 6>::rewrite(&mut port, A, |record, waiting| {
+    TxPort::<Queue, Rec, Caps, BYTES, 6>::rewrite(&mut port, A, |record, waiting| {
         found.push((record.msdu, waiting != Waiting::Lost));
     });
     let whole = [
@@ -1844,20 +1954,23 @@ fn a_frame_without_its_buffer_leaves_its_list_and_is_told() {
     // A publication: the chain ends before it, and it is lost as the head.
     rooms.push(astray(port.book, A, 1));
     let mut chain = Publication::aggregate(9);
-    assert_eq!(port.publish(A, &mut chain), Published::Sent);
+    assert_eq!(publish(&mut port, A, &mut chain), Published::Sent);
     assert_eq!(chain.next, [None]);
     port.device.finish(ONE);
     assert_eq!(settle_with(&mut port, ALL), Some((A, std::vec![0])));
     let mut chain = Publication::aggregate(9);
-    assert_eq!(port.publish(A, &mut chain), Published::Lost(Rec::laid(2)));
+    assert_eq!(
+        publish(&mut port, A, &mut chain),
+        Published::Lost(Rec::laid(2))
+    );
     assert!(chain.asked.is_empty(), "nothing is asked of it");
     assert_eq!(records(port.book, A), [3, 4, 5]);
     // A settlement.
-    assert_eq!(port.publish(A, &mut chain), Published::Sent);
+    assert_eq!(publish(&mut port, A, &mut chain), Published::Sent);
     rooms.push(astray(port.book, A, 1));
     port.device.finish(ONE);
     let settled = port.settle(
-        |queue, _: SentOf<Port<'_, Queue, Rec, M<6, 1>, 6, 1, QUEUES>, u8, u8>| ByPosition {
+        |queue, _: SentOf<Port<'_, Queue, Rec, M<6, 1>, 6, 1, QUEUES>>| ByPosition {
             queue,
             acked: 0b100,
             position: 0,
@@ -1873,7 +1986,7 @@ fn a_frame_without_its_buffer_leaves_its_list_and_is_told() {
     let free = |port: &Port<'_, Queue, Rec, M<6, 1>, 6, 1, QUEUES>| port.book.free.length;
     assert_eq!(free(&port), 2, "of 0 and 5");
     for (back, room) in (3..).zip(rooms) {
-        TxPort::<Queue, Rec, u8, u8, BYTES, 6>::unused(&mut port, room);
+        TxPort::<Queue, Rec, Caps, BYTES, 6>::unused(&mut port, room);
         assert_eq!(free(&port), back);
     }
     each_in_one_list(port.book);
@@ -1896,7 +2009,7 @@ fn a_chain_is_of_one_seal_and_an_open_one_is_asked_for_no_key() {
         device: &mut model,
     };
     for (msdu, seal) in (0..).zip([Open, Open, Ccmp128, Ccmp128, Open, Ccmp128]) {
-        let room = TxPort::<Queue, Rec, u8, u8, BYTES, 6>::lend(&mut port, A, FRONT);
+        let room = TxPort::<Queue, Rec, Caps, BYTES, 6>::lend(&mut port, A, FRONT);
         let laid = port.lay::<Station, _>(room.expect("a buffer is free"), sealed(msdu, seal));
         assert_eq!(laid, Ok(()));
     }
@@ -1913,7 +2026,7 @@ fn a_chain_is_of_one_seal_and_an_open_one_is_asked_for_no_key() {
     for (asked, next, seal, acked) in chains {
         let keyed = if seal == Open { &[][..] } else { &asked[..1] };
         let mut chain = Publication::aggregate(9);
-        assert_eq!(port.publish(A, &mut chain), Published::Sent);
+        assert_eq!(publish(&mut port, A, &mut chain), Published::Sent);
         assert_eq!(chain.asked, asked);
         assert_eq!(chain.next, [next]);
         assert_eq!(chain.keyed, keyed);
@@ -1943,7 +2056,7 @@ fn a_free_buffer_that_is_out_is_not_lent() {
         book: &mut *book,
         device: &mut model,
     };
-    let mut lend = || TxPort::<Queue, Rec, u8, u8, BYTES, 2>::lend(&mut port, A, FRONT).is_ok();
+    let mut lend = || TxPort::<Queue, Rec, Caps, BYTES, 2>::lend(&mut port, A, FRONT).is_ok();
     assert_eq!([lend(), lend(), lend()], [false, true, false]);
 }
 
@@ -1985,20 +2098,20 @@ fn the_stop_ends_the_air_and_leaves_every_frame_in_its_list() {
         assert!(engine.lay(&mut port, queue).is_some());
     }
     assert_eq!(
-        port.publish(A, &mut Publication::aggregate(9)),
+        publish(&mut port, A, &mut Publication::aggregate(9)),
         Published::Sent
     );
     port.device.stop();
     let laid = |port: &Port<'_, Queue, Rec, M<N, 1>, N, 1, QUEUES>, queue| {
-        let now = TxPort::<Queue, Rec, u8, u8, BYTES, N>::queue(port, queue);
-        let air = TxPort::<Queue, Rec, u8, u8, BYTES, N>::air(port, queue.contender());
+        let now = TxPort::<Queue, Rec, Caps, BYTES, N>::queue(port, queue);
+        let air = TxPort::<Queue, Rec, Caps, BYTES, N>::air(port, queue.contender());
         (now.laid.get(), air)
     };
     assert_eq!(laid(&port, A), (3, HardwareIs::Out));
     assert_eq!(laid(&port, B), (2, HardwareIs::Out), "B shares the queue");
     let mut outcome = None;
     let settled = port.settle(
-        |queue, sent: SentOf<Port<'_, Queue, Rec, M<N, 1>, N, 1, QUEUES>, u8, u8>| {
+        |queue, sent: SentOf<Port<'_, Queue, Rec, M<N, 1>, N, 1, QUEUES>>| {
             if let Sent::Aggregate { outcome: ended, .. } = sent {
                 outcome = Some(ended);
             }
@@ -2079,8 +2192,6 @@ mod suite {
 
     impl<'a, const H: usize> TxHarness<SUITE_BYTES, SUITE_BUFFERS> for BookTx<'a, H> {
         type Port = Port<'a, WmmAccessCategory, Record, SuiteModel<H>, SUITE_BUFFERS, H, 4>;
-        type Single = u8;
-        type Aggregate = u8;
         type Caps = Caps;
 
         /// The port, after the air of each hardware queue that answers
@@ -2103,21 +2214,15 @@ mod suite {
             }
             &mut self.port
         }
-        fn single(&self) -> u8 {
-            1
+        fn on_channel<T>(
+            &mut self,
+            call: impl for<'c> FnOnce(&mut Self::Port, &OnChannel<'c, Caps>) -> T,
+        ) -> T {
+            let port = self.port();
+            super::on_channel(|on| call(port, on))
         }
-        fn asking(&self) -> u8 {
-            ASKING
-        }
-        fn unsolicited(&self) -> u8 {
-            UNSOLICITED
-        }
-        fn aggregate(&self) -> u8 {
-            2
-        }
-        type Told = Ppdu<u8, u8>;
-        fn told(ppdu: &Ppdu<u8, u8>) -> Ppdu<u8, u8> {
-            *ppdu
+        fn aggregate_rate(&self) -> PhyRate {
+            burst()
         }
         fn contention(&self) -> Contention<Caps> {
             a_contention()

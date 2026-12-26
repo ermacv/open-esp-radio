@@ -16,7 +16,7 @@
 
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AggregateOutcome, Air, PhyRate, Protection, SingleEnd, SingleOutcome, SinglePpdu,
+    AggregateEnd, AggregateOutcome, Air, PhyRate, Protection, SingleEnd, SingleOutcome, SingleWent,
     TxEstimate, TxOutcome, TxResponse,
 };
 use oer_protocols_ieee80211_wire::{
@@ -163,16 +163,16 @@ fn transmissions(
     estimate(once.and_then(|once| once.checked_mul(u64::from(air.transmissions.get()))))
 }
 
-/// What a single's publication of `psdu` cost, by its `stage` and
+/// What a single of `psdu` cost, by the `stage` it went at and
 /// its outcome: its transmissions at the stage's rate, each with the
 /// response the stage solicits.
-pub fn single_cost<K, A, D>(
-    stage: &SinglePpdu<'_, K>,
+pub fn single_cost<A, D>(
+    stage: &SingleWent,
     psdu: PsduOctets,
     outcome: &SingleOutcome<A, D>,
 ) -> TxEstimate {
     let went = |air| {
-        let sent = (stage.rate.get(), stage.protection);
+        let sent = (stage.rate, stage.protection);
         transmissions(air, sent, psdu, stage.response)
     };
     match outcome {

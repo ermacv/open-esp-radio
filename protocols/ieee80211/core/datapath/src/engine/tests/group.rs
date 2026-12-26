@@ -32,11 +32,10 @@ pub(super) fn link<'id>(
     around: &mut Beside<'id>,
     protection: LinkProtection,
 ) {
-    let rate = PhyRate::Legacy(LegacyRate::Ofdm6M);
     let link = NewGroupLink {
         access_point: access_point_address(),
         protection,
-        rate: around.port.rate(rate).unwrap(),
+        rate: LegacyRate::Ofdm6M,
     };
     group!(engine, Free, |free| {
         let _ = free.link(link, &mut around.turn());
@@ -412,11 +411,7 @@ pub(super) fn install<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, 
         let GroupTxKeyPlace::Empty(empty) = group.key() else {
             panic!("no key is installed");
         };
-        let rest = empty.install(
-            (key_id(id), &KEY),
-            CcmpPacketNumberStep::ONE,
-            &mut around.turn(),
-        );
+        let rest = empty.install((key_id(id), &KEY), &mut around.turn());
         assert_eq!(rest, Rest::Round);
     });
     let _ = engine.round(&mut around.turn());

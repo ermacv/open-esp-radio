@@ -4,39 +4,9 @@
 use oer_protocols_ieee80211_wire::ccmp::CCMP_PACKET_NUMBER_MAX;
 use oer_protocols_ieee80211_wire::qos::Tid;
 
-use core::num::NonZeroU8;
-
 use crate::packet_number::{PacketNumberCandidate, PacketNumberFrontier, advance};
 
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
-
-/// How far a key's transmit packet number advances per MPDU.
-///
-/// IEEE Std 802.11-2020 12.5.3.3.2 (PN processing) requires only that the PN of each MPDU
-/// under one key increases, and that the fragments of one MSDU take
-/// consecutive PNs; one is the ordinary step. A backend or vendor profile
-/// that must stay compatible with a peer implementation's numbering supplies
-/// its own step: the Espressif `net80211` stack advances by three
-/// (`oer-soc-espressif-family-radio-ieee80211-policy`).
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct CcmpPacketNumberStep(NonZeroU8);
-
-impl CcmpPacketNumberStep {
-    /// The ordinary step of one.
-    pub const ONE: Self = Self(NonZeroU8::MIN);
-
-    /// A step of `step`; `None` for zero, which would repeat a PN.
-    pub const fn new(step: u8) -> Option<Self> {
-        match NonZeroU8::new(step) {
-            Some(step) => Some(Self(step)),
-            None => None,
-        }
-    }
-
-    pub const fn get(self) -> u8 {
-        self.0.get()
-    }
-}
 
 /// A lane a TID.
 pub const CCMP_REPLAY_LANE_COUNT: usize = 16;
@@ -52,7 +22,8 @@ pub enum CcmpTxPacketNumberError {
 
 /// The unique allocator of one installed key's transmit packet numbers.
 ///
-/// A new key has emitted no PN; its first MPDU carries `step`. Each call
+/// A new key has emitted no PN; its first MPDU carries one, and each after it one more (IEEE Std
+/// 802.11-2020, 12.5.3.3.2). Each call
 /// hands out the next PN exactly once, so a retransmission of the same MPDU
 /// reuses the header it was first encoded with instead of allocating again.
 /// Once [`CCMP_PACKET_NUMBER_MAX`](oer_protocols_ieee80211_wire::ccmp::CCMP_PACKET_NUMBER_MAX) could be exceeded, every later call fails
@@ -60,26 +31,24 @@ pub enum CcmpTxPacketNumberError {
 #[derive(Debug, Eq, PartialEq)]
 pub struct CcmpTxPacketNumber {
     last: CcmpPacketNumber,
-    step: CcmpPacketNumberStep,
 }
 
 impl CcmpTxPacketNumber {
     /// The numbers of a key as it is installed, which protected nothing yet.
     /// They live with the installation: a key installed again under fresh
     /// numbers would repeat a nonce.
-    pub const fn of_new_key(step: CcmpPacketNumberStep) -> Self {
+    pub const fn of_new_key() -> Self {
         Self {
             last: CcmpPacketNumber::ZERO,
-            step,
         }
     }
 
     /// An allocator whose last handed-out PN is `last`: the next MPDU
-    /// carries `last + step`. A key whose counter lives on across an owner
+    /// carries the one after it. A key whose counter lives on across an owner
     /// change continues from its last PN this way.
     #[cfg(test)]
-    const fn continuing_after(step: CcmpPacketNumberStep, last: CcmpPacketNumber) -> Self {
-        Self { last, step }
+    const fn continuing_after(last: CcmpPacketNumber) -> Self {
+        Self { last }
     }
 
     /// Every number is spent, for the suite of a crate above that asks what a
@@ -99,15 +68,11 @@ impl CcmpTxPacketNumber {
         self.last
     }
 
-    pub const fn step(&self) -> CcmpPacketNumberStep {
-        self.step
-    }
-
     /// Whether [`Self::allocate`] hands out a PN now: read only, nothing is
     /// drawn, so a caller checks it before it changes anything else of the
     /// MPDU it numbers.
     pub fn available(&self) -> bool {
-        advance(self.last, u64::from(self.step.get())).is_ok()
+        advance(self.last, 1).is_ok()
     }
 
     /// Hand out the PN of the next MPDU this key protects: the one door that
@@ -117,8 +82,7 @@ impl CcmpTxPacketNumber {
     ///
     /// The key's numbers are spent; nothing was handed out.
     pub fn allocate(&mut self) -> Result<CcmpPacketNumber, CcmpTxPacketNumberError> {
-        let next = advance(self.last, u64::from(self.step.get()))
-            .map_err(|_| CcmpTxPacketNumberError::Exhausted)?;
+        let next = advance(self.last, 1).map_err(|_| CcmpTxPacketNumberError::Exhausted)?;
         self.last = next;
         Ok(next)
     }

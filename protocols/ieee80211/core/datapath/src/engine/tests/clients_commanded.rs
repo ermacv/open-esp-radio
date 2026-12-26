@@ -199,7 +199,7 @@ pub(super) fn facts() -> BssRoom<ModelCaps> {
         rule: AccessPointReceive {
             filter: SupportedFilter::new(Receives::OwnUnicast.set()).unwrap(),
         },
-        group_rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
+        group_rate: LegacyRate::Ofdm6M,
         window: super::group::window(GROUP_WINDOW),
         says: super::beacons::says(1),
     };
@@ -212,7 +212,6 @@ pub(super) fn keys() -> BssKeys {
         spp: Spp::NotNegotiated,
         key_id: GroupKeyId::new(1).unwrap(),
         key: Occupied::fill(leaked(), Ccmp128Key::new(&[3; 16])),
-        step: CcmpPacketNumberStep::ONE,
     }
 }
 

@@ -16,14 +16,14 @@ use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN};
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, Air as AirOfEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport,
-    ByCategory, ByContender, ChainKey, Channel, ChannelWidth, Contention, EdcaParameterSet,
-    FrameRoom, FrontLength, GateNow, HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying,
-    LayingBlock, NoBuffer, NotLaid, OpenGate, PairwiseAt, PhyRate, PortBase, PortPools, PortRate,
-    PortRates, Ppdu, Protection, Publish, Published, QueueNow, RadioPort, RegulatedChannel,
-    RemainingLifetime, RetryPlan, RetryStage, Seal, Sent, SentOf, Settlement, SingleEnd,
-    SingleResponse, StartPoll, Station, SupportedChannel, SupportedEdca, TxContender, TxOutcome,
-    TxPort, TxTypes, Waiting,
+    AggregateEnd, AggregatePpdu, AggregateWent, Air as AirOfEnd, AmpduRate, BackoffDraw,
+    BackoffSource, BlockAckReport, ByCategory, ByContender, ChainKey, Channel, ChannelWidth,
+    Contention, EdcaParameterSet, FrameRoom, FrontLength, GateNow, HardwareIs,
+    Ieee80211Capabilities, InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid, OnChannel,
+    OpenGate, PairwiseAt, PhyRate, PortBase, PortPools, PortRate, Ppdu, Protection, Publish,
+    Published, QueueNow, RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan, RetryStage,
+    Seal, Sent, SentOf, Settlement, SingleEnd, SinglePpdu, SingleResponse, SingleWent, StartPoll,
+    Station, SupportedChannel, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -33,7 +33,7 @@ use oer_protocols_ieee80211_core_datapath::plane::{
     PlaneRoom, PpduPlan, Publishing, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
-use oer_protocols_ieee80211_core_datapath::record::{AggregatePlan, Frame, SinglePlan};
+use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_testing_model::{MODEL_PLACES, ModelCaps, ModelPort, StationModel};
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
@@ -122,11 +122,14 @@ const AIR: AirOfEnd = AirOfEnd {
     rate: PhyRate::Legacy(LegacyRate::Ofdm24M),
 };
 
+/// What of a publication a chain keeps.
+type WentAs = Ppdu<SingleWent, AggregateWent>;
+
 /// How a chain of `ppdu` ended, the peer answering it as `answered` says.
-fn ended<S, A>(ppdu: Ppdu<S, A>, Answered(acked): Answered) -> Sent<S, A, (), (), ()> {
+fn ended(ppdu: WentAs, Answered(acked): Answered) -> Sent<(), (), ()> {
     match ppdu {
-        Ppdu::Single(plan) => Sent::Single {
-            plan,
+        Ppdu::Single(went) => Sent::Single {
+            went,
             outcome: TxOutcome::Ended(if acked & 1 == 1 {
                 SingleEnd::Delivered {
                     air: AIR,
@@ -136,8 +139,8 @@ fn ended<S, A>(ppdu: Ppdu<S, A>, Answered(acked): Answered) -> Sent<S, A, (), ()
                 SingleEnd::AckTimeout(AIR)
             }),
         },
-        Ppdu::Aggregate(plan) => Sent::Aggregate {
-            plan,
+        Ppdu::Aggregate(went) => Sent::Aggregate {
+            went,
             outcome: TxOutcome::Ended(if acked == 0 {
                 AggregateEnd::AckTimeout(AIR)
             } else {
@@ -154,24 +157,24 @@ fn ended<S, A>(ppdu: Ppdu<S, A>, Answered(acked): Answered) -> Sent<S, A, (), ()
 /// A hardware queue in the model: free, a chain on the air, or a chain
 /// ended with what the peer acknowledged. A chain holds the value the book
 /// gave it.
-enum Queue<C, S, A> {
+enum Queue<C> {
     Free,
-    OnAir(C, Ppdu<S, A>),
-    Ended(C, Ppdu<S, A>, Answered),
+    OnAir(C, WentAs),
+    Ended(C, WentAs, Answered),
 }
 
 /// The device's model: its buffers' bytes and lengths, its hardware
 /// queues, and each chain's frames as they went.
-struct Model<C, S, A> {
+struct Model<C> {
     buffers: [[u8; BYTES]; BUFFERS],
     lengths: [usize; BUFFERS],
-    queues: [Queue<C, S, A>; QUEUES],
+    queues: [Queue<C>; QUEUES],
     sent: Vec<Vec<Vec<u8>>>,
     /// Each chain's remaining lifetime as it started, in TU.
     lifetimes: Vec<u16>,
 }
 
-impl<C, S, A> Model<C, S, A> {
+impl<C> Model<C> {
     fn new() -> Self {
         Self {
             buffers: [[0; BYTES]; BUFFERS],
@@ -198,16 +201,11 @@ impl<C, S, A> Model<C, S, A> {
     }
 }
 
-struct FreeView<'d, C, S, A>(&'d mut Model<C, S, A>, Index<QUEUES>);
-struct LinkedView<'d, C, S, A>(
-    &'d mut Model<C, S, A>,
-    Index<QUEUES>,
-    Vec<Index<BUFFERS>>,
-    Ppdu<S, A>,
-);
-struct EndedView<'d, C, S, A>(&'d mut Model<C, S, A>, Index<QUEUES>);
+struct FreeView<'d, C>(&'d mut Model<C>, Index<QUEUES>);
+struct LinkedView<'d, C>(&'d mut Model<C>, Index<QUEUES>, Vec<Index<BUFFERS>>, WentAs);
+struct EndedView<'d, C>(&'d mut Model<C>, Index<QUEUES>);
 
-impl<C, S, A> DeviceTypes for Model<C, S, A> {
+impl<C> DeviceTypes for Model<C> {
     type Ack = ();
     type BlockAck = ();
     type Denial = ();
@@ -215,19 +213,15 @@ impl<C, S, A> DeviceTypes for Model<C, S, A> {
     type Laid = ();
 }
 
-impl<C: Copy, S: Copy, A: Copy> Device<BUFFERS, BYTES, QUEUES, C, S, A> for Model<C, S, A> {
+impl<C: Copy> Device<BUFFERS, BYTES, QUEUES, C, ModelCaps> for Model<C> {
     type Free<'d>
-        = FreeView<'d, C, S, A>
+        = FreeView<'d, C>
     where
-        C: 'd,
-        S: 'd,
-        A: 'd;
+        C: 'd;
     type Ended<'d>
-        = EndedView<'d, C, S, A>
+        = EndedView<'d, C>
     where
-        C: 'd,
-        S: 'd,
-        A: 'd;
+        C: 'd;
 
     fn air_is(&self, hardware: Index<QUEUES>) -> AirIs<C> {
         match hardware.entry(&self.queues) {
@@ -237,12 +231,12 @@ impl<C: Copy, S: Copy, A: Copy> Device<BUFFERS, BYTES, QUEUES, C, S, A> for Mode
         }
     }
 
-    fn free(&mut self, hardware: Index<QUEUES>) -> Option<FreeView<'_, C, S, A>> {
+    fn free(&mut self, hardware: Index<QUEUES>) -> Option<FreeView<'_, C>> {
         matches!(hardware.entry(&self.queues), Queue::Free).then(|| FreeView(self, hardware))
     }
 
     /// A chain on the air ends only by [`Model::end`].
-    fn ended(&mut self) -> Option<EndedView<'_, C, S, A>> {
+    fn ended(&mut self) -> Option<EndedView<'_, C>> {
         let hardware = Index::every()
             .find(|at: &Index<QUEUES>| matches!(at.entry(&self.queues), Queue::Ended(..)))?;
         Some(EndedView(self, hardware))
@@ -271,31 +265,31 @@ impl<C: Copy, S: Copy, A: Copy> Device<BUFFERS, BYTES, QUEUES, C, S, A> for Mode
     }
 }
 
-impl<'d, C, S: Copy, A: Copy> Free<BUFFERS, C, S, A> for FreeView<'d, C, S, A> {
-    type Linked = LinkedView<'d, C, S, A>;
-    type Linking = LinkedView<'d, C, S, A>;
+impl<'d, C> Free<BUFFERS, C, ModelCaps> for FreeView<'d, C> {
+    type Linked<'c> = LinkedView<'d, C>;
+    type Linking<'c> = LinkedView<'d, C>;
     type Laid = ();
     type Memory = Vec<u8>;
 
-    fn link_single(
+    fn link_single<'c>(
         self,
         frame: Laid<'_, Vec<u8>, (), BUFFERS>,
-        plan: &S,
-    ) -> LinkedView<'d, C, S, A> {
-        LinkedView(self.0, self.1, vec![frame.at], Ppdu::Single(*plan))
+        plan: &SinglePpdu<'c, ModelCaps>,
+    ) -> LinkedView<'d, C> {
+        LinkedView(self.0, self.1, vec![frame.at], Ppdu::Single(plan.went()))
     }
 
-    fn link_aggregate(
+    fn link_aggregate<'c>(
         self,
         first: Laid<'_, Vec<u8>, (), BUFFERS>,
         _next: Option<Index<BUFFERS>>,
-        plan: &A,
-    ) -> LinkedView<'d, C, S, A> {
-        LinkedView(self.0, self.1, vec![first.at], Ppdu::Aggregate(*plan))
+        plan: &AggregatePpdu<'c, ModelCaps>,
+    ) -> LinkedView<'d, C> {
+        LinkedView(self.0, self.1, vec![first.at], Ppdu::Aggregate(plan.went()))
     }
 }
 
-impl<C, S, A> Linking<BUFFERS> for LinkedView<'_, C, S, A> {
+impl<C> Linking<BUFFERS> for LinkedView<'_, C> {
     type Linked = Self;
     type Laid = ();
     type Memory = Vec<u8>;
@@ -309,7 +303,7 @@ impl<C, S, A> Linking<BUFFERS> for LinkedView<'_, C, S, A> {
     }
 }
 
-impl<'d, C, S, A> Linked<C> for LinkedView<'d, C, S, A> {
+impl<'d, C> Linked<C> for LinkedView<'d, C> {
     fn start<K: Ieee80211Capabilities>(
         self,
         chain: C,
@@ -325,8 +319,8 @@ impl<'d, C, S, A> Linked<C> for LinkedView<'d, C, S, A> {
     }
 }
 
-impl<'d, C, S, A> ChainEnded<C> for EndedView<'d, C, S, A> {
-    type Sent = Sent<S, A, (), (), ()>;
+impl<'d, C> ChainEnded<C> for EndedView<'d, C> {
+    type Sent = Sent<(), (), ()>;
 
     fn settle(self) -> Option<ChainSettled<C, Self::Sent>> {
         let Self(model, hardware) = self;
@@ -342,18 +336,14 @@ impl<'d, C, S, A> ChainEnded<C> for EndedView<'d, C, S, A> {
     }
 }
 
-/// The plans of the plane's chains on the model's capabilities.
-type Plans<'id> = (SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>);
-/// The device's model carrying the book's value of a chain of the plane's
-/// plans.
-type Chips<'id> =
-    Model<Chain<TxList<1>>, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>>;
+/// The device's model carrying the book's value of a chain.
+type Chips = Model<Chain<TxList<1>>>;
 
 /// The plane's transmit side: the book and the device lent together, with
 /// the capabilities and the layout of the model's installation.
 struct Transmit<'a, 'id> {
-    book: BookPort<'a, TxList<1>, Frame, Chips<'id>, BUFFERS, QUEUES, TIDS>,
-    brand: PhantomData<Plans<'id>>,
+    book: BookPort<'a, TxList<1>, Frame, Chips, BUFFERS, QUEUES, TIDS>,
+    brand: PhantomData<fn(&'id ()) -> &'id ()>,
 }
 
 impl<'id> PortBase<'id> for Transmit<'_, 'id> {
@@ -369,22 +359,9 @@ impl TxTypes for Transmit<'_, '_> {
     type Denial = ();
 }
 
-impl<'id>
-    TxPort<
-        TxList<1>,
-        Frame,
-        SinglePlan<'id, ModelCaps>,
-        AggregatePlan<'id, ModelCaps>,
-        BYTES,
-        BUFFERS,
-    > for Transmit<'_, 'id>
-{
+impl<'id> TxPort<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS> for Transmit<'_, 'id> {
     fn lend(&mut self, queue: TxList<1>, front: FrontLength) -> Result<Self::Room, NoBuffer> {
-        TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::lend(
-            &mut self.book,
-            queue,
-            front,
-        )
+        TxPort::<_, _, ModelCaps, BYTES, BUFFERS>::lend(&mut self.book, queue, front)
     }
 
     fn lay<I: InterfaceRole, T>(
@@ -392,29 +369,15 @@ impl<'id>
         room: Self::Room,
         write: impl FnOnce(TxList<1>, &mut [u8]) -> Result<Laying<Frame, BYTES>, T>,
     ) -> Result<(), NotLaid<T>> {
-        TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::lay::<I, T>(
-            &mut self.book,
-            room,
-            write,
-        )
+        TxPort::<_, _, ModelCaps, BYTES, BUFFERS>::lay::<I, T>(&mut self.book, room, write)
     }
 
     fn unused(&mut self, room: Self::Room) {
-        TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::unused(
-            &mut self.book,
-            room,
-        );
+        TxPort::<_, _, ModelCaps, BYTES, BUFFERS>::unused(&mut self.book, room);
     }
 
     fn lend_block(&mut self) -> Result<Self::Block, NoBuffer> {
-        TxPort::<
-            TxList<1>,
-            Frame,
-            SinglePlan<'id, ModelCaps>,
-            AggregatePlan<'id, ModelCaps>,
-            BYTES,
-            BUFFERS,
-        >::lend_block(&mut self.book)
+        TxPort::<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS>::lend_block(&mut self.book)
     }
 
     fn lay_block<I: InterfaceRole, T>(
@@ -424,7 +387,7 @@ impl<'id>
         length: Length<BYTES>,
         write: impl FnOnce(&mut [u8]) -> Result<LayingBlock<Frame>, T>,
     ) -> Result<(), T> {
-        TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::lay_block::<I, T>(
+        TxPort::<_, _, ModelCaps, BYTES, BUFFERS>::lay_block::<I, T>(
             &mut self.book,
             queue,
             block,
@@ -434,110 +397,77 @@ impl<'id>
     }
 
     fn block_unused(&mut self, block: Self::Block) {
-        TxPort::<
-            TxList<1>,
-            Frame,
-            SinglePlan<'id, ModelCaps>,
-            AggregatePlan<'id, ModelCaps>,
-            BYTES,
-            BUFFERS,
-        >::block_unused(&mut self.book, block);
+        TxPort::<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS>::block_unused(&mut self.book, block);
     }
 
     fn buffers_free(&self) -> Length<BUFFERS> {
-        TxPort::<
-            TxList<1>,
-            Frame,
-            SinglePlan<'id, ModelCaps>,
-            AggregatePlan<'id, ModelCaps>,
-            BYTES,
-            BUFFERS,
-        >::buffers_free(&self.book)
+        TxPort::<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS>::buffers_free(&self.book)
     }
 
     fn rooms_out(&self) -> Length<BUFFERS> {
-        TxPort::<
-            TxList<1>,
-            Frame,
-            SinglePlan<'id, ModelCaps>,
-            AggregatePlan<'id, ModelCaps>,
-            BYTES,
-            BUFFERS,
-        >::rooms_out(&self.book)
+        TxPort::<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS>::rooms_out(&self.book)
     }
 
     fn disown(&mut self, queue: TxList<1>) {
-        TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::disown(
-            &mut self.book,
-            queue,
-        );
+        TxPort::<_, _, ModelCaps, BYTES, BUFFERS>::disown(&mut self.book, queue);
     }
 
-    fn publish<K: Ieee80211Capabilities>(
+    fn publish<'c>(
         &mut self,
         queue: TxList<1>,
-        publication: &mut impl Publish<
-            Frame,
-            SinglePlan<'id, ModelCaps>,
-            AggregatePlan<'id, ModelCaps>,
-            K,
-        >,
+        publication: &mut impl Publish<'c, Frame, ModelCaps>,
     ) -> Published<Frame> {
         self.book.publish(queue, publication)
     }
 
     fn settle<T: Settlement<Frame>>(
         &mut self,
-        ended: impl FnOnce(
-            TxList<1>,
-            SentOf<Self, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>>,
-        ) -> T,
+        ended: impl FnOnce(TxList<1>, SentOf<Self>) -> T,
     ) -> Option<T> {
         self.book.settle(ended)
     }
 
     fn queue(&self, queue: TxList<1>) -> QueueNow<BUFFERS> {
-        TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::queue(
-            &self.book,
-            queue,
-        )
+        TxPort::<_, _, ModelCaps, BYTES, BUFFERS>::queue(&self.book, queue)
     }
 
     fn air(&self, contender: TxContender) -> HardwareIs {
-        TxPort::<
-            TxList<1>,
-            _,
-            SinglePlan<'id, ModelCaps>,
-            AggregatePlan<'id, ModelCaps>,
-            BYTES,
-            BUFFERS,
-        >::air(&self.book, contender)
+        TxPort::<TxList<1>, _, ModelCaps, BYTES, BUFFERS>::air(&self.book, contender)
     }
 
     fn withdraw(&mut self, queue: TxList<1>) -> Option<Frame> {
-        TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::withdraw(
-            &mut self.book,
-            queue,
-        )
+        TxPort::<_, _, ModelCaps, BYTES, BUFFERS>::withdraw(&mut self.book, queue)
     }
 
     fn rewrite(&mut self, queue: TxList<1>, write: impl FnMut(&mut Frame, Waiting<'_>)) {
-        TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::rewrite(
-            &mut self.book,
-            queue,
-            write,
-        )
+        TxPort::<_, _, ModelCaps, BYTES, BUFFERS>::rewrite(&mut self.book, queue, write)
     }
 }
 
 /// One rate a kind: the single's at 24 Mb/s, the aggregate's at HT MCS 7.
-struct Rates<'id> {
-    single: PortRate<'id, ModelCaps>,
-    aggregate: AmpduRate<'id, ModelCaps>,
+impl<'c> Rates<'c> {
+    fn of(on: &OnChannel<'c, ModelCaps>) -> Self {
+        let ht = HtRate::new(
+            HtMcs::new(7).unwrap(),
+            PpduBandwidth::Mhz20,
+            HtGuardInterval::Normal,
+        );
+        let ht = on.rate(PhyRate::Ht(ht.unwrap())).unwrap();
+        Self {
+            single: on.legacy(LegacyRate::Ofdm24M),
+            aggregate: on.ampdu_rate(ht).unwrap(),
+        }
+    }
 }
 
-impl<'id> PlanRates<'id, ModelCaps, 1> for Rates<'id> {
-    fn single(&mut self, _plan: PpduPlan<1>) -> RetryPlan<PortRate<'id, ModelCaps>> {
+/// The rates of one publication.
+struct Rates<'c> {
+    single: PortRate<'c, ModelCaps>,
+    aggregate: AmpduRate<'c, ModelCaps>,
+}
+
+impl<'c> PlanRates<'c, ModelCaps, 1> for Rates<'c> {
+    fn single(&mut self, _plan: PpduPlan<1>) -> RetryPlan<PortRate<'c, ModelCaps>> {
         RetryPlan::new(RetryStage {
             rate: self.single,
             transmissions: NonZeroU8::MIN,
@@ -545,7 +475,7 @@ impl<'id> PlanRates<'id, ModelCaps, 1> for Rates<'id> {
         })
     }
 
-    fn aggregate(&mut self, _plan: PpduPlan<1>) -> Option<AggregateRates<'id, ModelCaps>> {
+    fn aggregate(&mut self, _plan: PpduPlan<1>) -> Option<AggregateRates<'c, ModelCaps>> {
         Some(AggregateRates {
             rate: self.aggregate,
         })
@@ -576,7 +506,6 @@ impl EventSink<DataEvent> for Told {
 struct Bench<'b, 'g, 'id> {
     plane: DataPlane<'b, ModelCaps, (), Station, 1>,
     tx: Transmit<'b, 'id>,
-    rates: Rates<'id>,
     gate: OpenGate<'g, 'id>,
 }
 
@@ -606,18 +535,21 @@ impl Bench<'_, '_, '_> {
 
     /// The plane publishes at `now`: the frames of the chain that went.
     fn publish(&mut self, now: Instant) -> Vec<Vec<u8>> {
-        let went = self.plane.publish(
-            &mut self.tx,
-            &self.gate,
-            |_| Some(OPEN),
-            QueueSet::first,
-            Starting {
-                now,
-                rates: &mut self.rates,
-                draws: &mut NoBackoff,
-            },
-            &mut (),
-        );
+        let on = Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap();
+        let went = OnChannel::model(on, |on| {
+            self.plane.publish(
+                &mut self.tx,
+                &self.gate,
+                |_| Some(OPEN),
+                QueueSet::first,
+                Starting {
+                    now,
+                    rates: &mut Rates::of(on),
+                    draws: &mut NoBackoff,
+                },
+                &mut (),
+            )
+        });
         assert_eq!(went, Publishing::Went);
         assert_eq!(
             self.tx.air(TxContender::Category(BEST_EFFORT)),
@@ -631,9 +563,7 @@ impl Bench<'_, '_, '_> {
     fn settle(&mut self, acked: u64, now: Instant) -> Option<AggregateSettled> {
         self.tx.book.device.end(BEST_EFFORT, acked);
         let mut told = Told::default();
-        let ended = self
-            .plane
-            .completed(&mut self.tx, now, &mut self.rates, &mut told);
+        let ended = self.plane.completed(&mut self.tx, now, |_| 1, &mut told);
         assert_eq!(ended.map(|ended| ended.queue), Some(QueueId::of_tid(BE)));
         assert_eq!(
             self.tx.air(TxContender::Category(BEST_EFFORT)),
@@ -715,17 +645,6 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
             let GateNow::Open(gate) = gate.now() else {
                 panic!("the gate is open");
             };
-            let ht = HtRate::new(
-                HtMcs::new(7).unwrap(),
-                PpduBandwidth::Mhz20,
-                HtGuardInterval::Normal,
-            );
-            let rates = Rates {
-                single: port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap(),
-                aggregate: port
-                    .ampdu_rate(port.rate(PhyRate::Ht(ht.unwrap())).unwrap())
-                    .unwrap(),
-            };
             let mut place = MaybeUninit::uninit();
             let hardware = ByContender {
                 categories: ByCategory::from_fn(queue_of),
@@ -753,12 +672,7 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
                 OF_PEER,
                 TxWindow::new(SequenceNumber::ZERO, BlockAckWindow::constant::<8>()),
             );
-            body(Bench {
-                plane,
-                tx,
-                rates,
-                gate,
-            });
+            body(Bench { plane, tx, gate });
         }
     ));
     let mut cx = Context::from_waker(Waker::noop());

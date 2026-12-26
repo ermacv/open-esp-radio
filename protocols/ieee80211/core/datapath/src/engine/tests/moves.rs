@@ -210,6 +210,32 @@ fn the_rest_behind_a_switch_ends_with_its_bss() {
     });
 }
 
+/// A BSS that moves takes its group with it: what its clients are all sent waits over the move, and
+/// goes at the group's rate on the new channel.
+#[test]
+fn a_group_goes_at_its_rate_on_the_channel_that_its_bss_moved_to() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        start(engine, &mut around, 1);
+        settle(engine, &mut around);
+        let announced = announced(orders(engine, &mut around, 2 * INTERVAL));
+        pass_to(engine, &mut around, 2 * INTERVAL + 10);
+        let before = around.port.published().len();
+        around.net.offer(1, WmmUserPriority::UP0, [0xff; 6]);
+        let _ = engine.offered(&mut around.turn());
+        leaves(engine, &mut around, Leaves::Bss(announced)).unwrap();
+        tuned(&mut around, 11);
+        assert_eq!(around.port.published().len(), before, "it waits");
+        let _ = arrives(engine, &mut around, Arrival::There(Leaves::Bss(announced)));
+        let published = around.port.published();
+        let went = published[before..]
+            .iter()
+            .find(|went| went.frames[0][4..10] == [0xff; 6]);
+        let went = went.expect("the group's frame goes");
+        assert_eq!(went.rate, PhyRate::Legacy(LegacyRate::Ofdm6M));
+        assert_eq!(around.port.channel().number(), 11);
+    });
+}
+
 /// The controller gives a frame of this tag that `goes` so.
 fn gives<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, (goes, tag): (FrameGoes, u8)) {
     let order = FrameOrder {

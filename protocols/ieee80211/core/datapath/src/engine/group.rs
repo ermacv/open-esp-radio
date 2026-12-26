@@ -30,15 +30,15 @@ use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, ChainKey, GroupPlace, GroupSlot, KeyStays, KeyWritten, LinkCommands, NewGroup,
-    NotLaid, OpenGate, PortBase, PortRate, Protection, ReceivePort, RetryPlan, RetryStage, Stopped,
+    NotLaid, OpenGate, PortRate, Protection, ReceivePort, RetryPlan, RetryStage, Stopped,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::beacon::GroupTraffic;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, set_more_data};
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -60,18 +60,18 @@ use crate::record::{Attempt, Frame, Holds, LinkSerial, PacketNumberOf, withdraw_
 pub(super) const GROUP_TID: WmmUserPriority = WmmUserPriority::UP0;
 
 /// A link to an access point's group, as its controller makes it.
-pub struct NewGroupLink<'id, K> {
+pub struct NewGroupLink {
     /// The access point's own address.
     pub access_point: IndividualAddress,
     pub protection: LinkProtection,
     /// The rate each goes at, once: a basic rate, which every client receives (IEEE Std
     /// 802.11-2020, 10.6.5.3).
-    pub rate: PortRate<'id, K>,
+    pub rate: LegacyRate,
 }
 
 /// The group's peer: its link and its key.
-pub struct GroupPeer<'id, P: PortBase<'id>, const GROUPS: usize> {
-    link: GroupLink<'id, P>,
+pub struct GroupPeer<'id, const GROUPS: usize> {
+    link: GroupLink,
     /// The generation of the last link made.
     generation: LinkSerial,
     /// The access point's group key slots. The first holds the key its frames go under; the
@@ -81,12 +81,12 @@ pub struct GroupPeer<'id, P: PortBase<'id>, const GROUPS: usize> {
     last: KeySerial,
 }
 
-enum GroupLink<'id, P: PortBase<'id>> {
+enum GroupLink {
     Unlinked,
-    Linked(LinkedOn<'id, P>),
+    Linked(LinkedOn),
 }
 
-impl<'id, P: PortBase<'id>> GroupLink<'id, P> {
+impl GroupLink {
     /// The group's data goes from `now` on.
     const fn goes_from(&mut self, now: Instant) {
         if let Self::Linked(linked) = self {
@@ -95,12 +95,12 @@ impl<'id, P: PortBase<'id>> GroupLink<'id, P> {
     }
 }
 
-/// The linked group on the port `P`.
-type LinkedOn<'id, P> = Linked<Kept<'id, <P as PortBase<'id>>::Caps>>;
+/// The linked group.
+type LinkedOn = Linked<Kept>;
 
 /// What is kept of the linked group beside its link.
-struct Kept<'id, K> {
-    rate: PortRate<'id, K>,
+struct Kept {
+    rate: LegacyRate,
     window: Window,
 }
 
@@ -163,10 +163,10 @@ pub(super) enum GroupKeyIs {
 }
 
 /// The rate of the group's link, as a plan of one transmission.
-struct Once<'id, K>(PortRate<'id, K>);
+struct Once<'c, K>(PortRate<'c, K>);
 
-impl<'id, K, const PEERS: usize> PlanRates<'id, K, PEERS> for Once<'id, K> {
-    fn single(&mut self, _plan: PpduPlan<PEERS>) -> RetryPlan<PortRate<'id, K>> {
+impl<'c, K, const PEERS: usize> PlanRates<'c, K, PEERS> for Once<'c, K> {
+    fn single(&mut self, _plan: PpduPlan<PEERS>) -> RetryPlan<PortRate<'c, K>> {
         RetryPlan::new(RetryStage {
             rate: self.0,
             transmissions: core::num::NonZeroU8::MIN,
@@ -174,12 +174,12 @@ impl<'id, K, const PEERS: usize> PlanRates<'id, K, PEERS> for Once<'id, K> {
         })
     }
 
-    fn aggregate(&mut self, _plan: PpduPlan<PEERS>) -> Option<AggregateRates<'id, K>> {
+    fn aggregate(&mut self, _plan: PpduPlan<PEERS>) -> Option<AggregateRates<'c, K>> {
         None
     }
 }
 
-impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
+impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
     /// The group without a link, of the interface's key `slots`, in `place`.
     // Of its own, so that the frames of an engine's making do not add up in one.
     #[inline(never)]
@@ -198,14 +198,14 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
         )
     }
 
-    const fn linked(&self) -> Option<&LinkedOn<'id, P>> {
+    const fn linked(&self) -> Option<&LinkedOn> {
         match &self.link {
             GroupLink::Linked(linked) => Some(linked),
             GroupLink::Unlinked => None,
         }
     }
 
-    const fn linked_mut(&mut self) -> Option<&mut LinkedOn<'id, P>> {
+    const fn linked_mut(&mut self) -> Option<&mut LinkedOn> {
         match &mut self.link {
             GroupLink::Linked(linked) => Some(linked),
             GroupLink::Unlinked => None,
@@ -217,7 +217,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
     }
 
     /// Link the group as `link` says.
-    pub(super) fn link(&mut self, link: NewGroupLink<'id, P::Caps>) {
+    pub(super) fn link(&mut self, link: NewGroupLink) {
         let NewGroupLink {
             access_point,
             protection,
@@ -248,6 +248,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
     /// once its last frame is off the air.
     pub(super) fn unlink<
         E: EventSink<DataEvent>,
+        P,
         const PEERS: usize,
         const BYTES: usize,
         const FRAMES: usize,
@@ -307,7 +308,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
     /// A frame that was on its way already may have gone behind it too, and the port does not say
     /// which went first. If it says that no more follows, it is the window's one: whoever sleeps
     /// listens no longer than to it, and what waits goes behind the next beacon.
-    pub(super) fn open<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    pub(super) fn open<P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         queue: QueueId<PEERS>,
         port: &P,
@@ -338,7 +339,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
 
     /// The window ends once its last frame is off the air and no other may go or waits;
     /// `waits` says whether one does, in the port or at the network.
-    pub(super) fn end_window<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    pub(super) fn end_window<P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         queue: QueueId<PEERS>,
         port: &P,
@@ -370,7 +371,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
         self.link.goes_from(now);
     }
 
-    pub(super) fn may_lend<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    pub(super) fn may_lend<P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
         rivals: &QueueSet<PEERS>,
@@ -390,6 +391,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
     /// The frame is lost: the group has no link, or the frame is to one device, which the
     /// group's key would open to everybody.
     pub(super) fn lay<
+        P,
         const MSDU: usize,
         const PEERS: usize,
         const BYTES: usize,
@@ -426,7 +428,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
     /// here on ([`LinkedGroup::last_number`](super::LinkedGroup::last_number)). A frame that was
     /// published and is not on the air yet is at or below that number, so the client refuses
     /// this one frame, which nobody acknowledges anyway.
-    pub(super) fn attempt<E, D, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    pub(super) fn attempt<E, D, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         _gate: &OpenGate<'_, 'id>,
@@ -479,16 +481,18 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
         if rewritten == Rewritten::Lost {
             return Attempt::Dropped;
         }
-        let mut starting = Starting {
-            now: starting.now,
-            rates: &mut Once(linked.kept.rate),
-            draws: &mut *starting.draws,
-        };
         let order = Order {
             form: Form::Alone(more),
             key: drawn.map(|drawn| drawn.under),
         };
-        let did = linked.publish_head(port, air, queue, (order, None), &mut starting, events);
+        let did = port.on_channel(|port, on| {
+            let mut starting = Starting {
+                now: starting.now,
+                rates: &mut Once(on.legacy(linked.kept.rate)),
+                draws: &mut *starting.draws,
+            };
+            linked.publish_head(port, air, queue, (order, None), &mut starting, events)
+        });
         if let (Attempt::Went, Window::Open { left }) = (&did, &mut linked.kept.window) {
             *left = match more {
                 BufferedTraffic::Buffered => left.saturating_sub(1),
@@ -521,7 +525,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
     }
 
     /// The place of the key, by what it is.
-    pub(super) fn key_now(&mut self) -> GroupTxKeyPlace<'_, 'id, P> {
+    pub(super) fn key_now(&mut self) -> GroupTxKeyPlace<'_, 'id> {
         let place = Index::<GROUPS>::FIRST.slot(&mut self.keys);
         match place.live().map(|key| key.stay) {
             None => GroupTxKeyPlace::Empty(EmptyGroupTxKey {
@@ -542,7 +546,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
     }
 
     /// Remove the key that leaves, the group's air being quiet: whether one did.
-    pub(super) fn write_key(&mut self, port: &mut P) -> Option<KeyWritten>
+    pub(super) fn write_key<P>(&mut self, port: &mut P) -> Option<KeyWritten>
     where
         P: LinkCommands<'id>,
     {
@@ -575,29 +579,28 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
 }
 
 /// What the place of the group's key is now.
-pub enum GroupTxKeyPlace<'a, 'id, P: PortBase<'id>> {
+pub enum GroupTxKeyPlace<'a, 'id> {
     /// Empty: a key may be installed.
-    Empty(EmptyGroupTxKey<'a, 'id, P>),
+    Empty(EmptyGroupTxKey<'a, 'id>),
     Installed(InstalledGroupTxKey<'a, 'id>),
     /// The key leaves once the group's last frame is off the air.
     Leaving,
 }
 
 /// The handle of the group key's empty place, and of the group's link, whose data it lets go.
-pub struct EmptyGroupTxKey<'a, 'id, P: PortBase<'id>> {
+pub struct EmptyGroupTxKey<'a, 'id> {
     place: &'a mut GroupPlace<'id, AccessPoint, TxKey>,
     last: &'a mut KeySerial,
-    link: &'a mut GroupLink<'id, P>,
+    link: &'a mut GroupLink,
 }
 
-impl<'id, P: LinkCommands<'id> + ReceivePort<'id>> EmptyGroupTxKey<'_, 'id, P> {
-    /// Install `key` at once: its packet numbers begin anew, `step` apart. The group's data goes
+impl<'id> EmptyGroupTxKey<'_, 'id> {
+    /// Install `key` at once: its packet numbers begin anew. The group's data goes
     /// from now on, what was laid under the last key too, whose age counts from here; the round
     /// that sends it is owed.
-    pub fn install<X: Surrounding>(
+    pub fn install<P: LinkCommands<'id> + ReceivePort<'id>, X: Surrounding>(
         self,
         (key_id, key): (GroupKeyId, &Ccmp128Key),
-        step: CcmpPacketNumberStep,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         let Self { place, last, link } = self;
@@ -609,7 +612,7 @@ impl<'id, P: LinkCommands<'id> + ReceivePort<'id>> EmptyGroupTxKey<'_, 'id, P> {
                 key,
                 live: move || TxKey {
                     key_id,
-                    transmit: KeyNumbers::of_new_key(serial, step),
+                    transmit: KeyNumbers::of_new_key(serial),
                     stay: Stay::Stays,
                 },
             })

@@ -12,20 +12,34 @@ mod associated_peer {
 
     use super::super::{StaAssociatedPeer, StaAssociatedPeerError};
     use oer_protocols_ieee80211_contracts_lower_mac::{
+        Band, Ieee80211Capabilities, LowerMacCapabilities,
+    };
+    use oer_protocols_ieee80211_contracts_lower_mac::{
         Channel, ChannelWidth, RegulatedChannel, SupportedChannel,
     };
     use oer_protocols_ieee80211_core_upper_mac::phy_mode::{NegotiatedPhy, PeerFormat, PhyMode};
-    use oer_protocols_ieee80211_testing_model::ModelCaps;
+    use oer_protocols_ieee80211_testing_model::MODEL_CAPABILITIES;
+
+    /// The model's port with the 5 GHz band too.
+    #[derive(Debug, PartialEq)]
+    struct TwoBands;
+
+    impl Ieee80211Capabilities for TwoBands {
+        const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+            bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
+            ..MODEL_CAPABILITIES
+        };
+    }
 
     /// `channel`, as the port of two bands sends on it.
-    fn on(channel: Channel) -> SupportedChannel<ModelCaps> {
+    fn on(channel: Channel) -> SupportedChannel<TwoBands> {
         let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
             .permit(RegulatedChannel::from(channel))
             .unwrap();
         SupportedChannel::new(permitted).unwrap()
     }
 
-    fn channel_6() -> SupportedChannel<ModelCaps> {
+    fn channel_6() -> SupportedChannel<TwoBands> {
         on(Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap())
     }
 

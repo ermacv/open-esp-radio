@@ -2053,12 +2053,11 @@ const fn null_outcome(end: FrameEnd) -> NullOutcome {
     }
 }
 
-/// The pairwise key that the engine installs for `bssid`: this MAC numbers each MPDU by one.
+/// The pairwise key that the engine installs for `bssid`.
 fn new_key(bssid: Bssid, key: Ccmp128Key) -> NewKey {
     NewKey {
         peer: bssid.individual(),
         key,
-        step: oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep::ONE,
     }
 }
 

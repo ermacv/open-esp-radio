@@ -19,7 +19,6 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduRate, GateNow, PairwiseAt, PhyRate, PortRate, PortRates, Protection, RetryPlan,
     RetryStage, TransmitGate,
 };
-use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{NegotiatedLegacyRates, RatePeer};
@@ -143,17 +142,17 @@ fn once<R>(rate: R) -> RetryPlan<R> {
 
 /// The rates a test's plane publishes at: the single's plan and the
 /// aggregate's rates, each answering its own kind.
-struct Both<'id> {
-    single: RetryPlan<PortRate<'id, ModelCaps>>,
-    aggregate: Option<AmpduRate<'id, ModelCaps>>,
+struct Both<'c> {
+    single: RetryPlan<PortRate<'c, ModelCaps>>,
+    aggregate: Option<AmpduRate<'c, ModelCaps>>,
 }
 
-impl<'id> PlanRates<'id, ModelCaps, 1> for Both<'id> {
-    fn single(&mut self, _plan: PpduPlan<1>) -> RetryPlan<PortRate<'id, ModelCaps>> {
+impl<'c> PlanRates<'c, ModelCaps, 1> for Both<'c> {
+    fn single(&mut self, _plan: PpduPlan<1>) -> RetryPlan<PortRate<'c, ModelCaps>> {
         self.single
     }
 
-    fn aggregate(&mut self, _plan: PpduPlan<1>) -> Option<AggregateRates<'id, ModelCaps>> {
+    fn aggregate(&mut self, _plan: PpduPlan<1>) -> Option<AggregateRates<'c, ModelCaps>> {
         self.aggregate.map(|rate| AggregateRates { rate })
     }
 }
@@ -234,13 +233,13 @@ struct World<'id> {
     port: StationPort<'id>,
     gate: TransmitGate<'id>,
     plane: DataPlane<'static, ModelCaps, (), Station, 1>,
-    single: PortRate<'id, ModelCaps>,
+    single: PhyRate,
     /// The rate it answers for an aggregate; none while the selection
     /// sends none.
-    aggregate: Option<AmpduRate<'id, ModelCaps>>,
+    aggregate: Option<PhyRate>,
     /// The plan the rate selection answers for a single: once at
     /// [`Self::single`] unless a test sets another.
-    plan: RetryPlan<PortRate<'id, ModelCaps>>,
+    plan: RetryPlan<PhyRate>,
     /// The station's pairwise key and its packet numbers.
     key: Option<KeyNumbers>,
     /// The numbers that left the port's book and were not read yet.
@@ -265,14 +264,13 @@ impl<'id> World<'id> {
             link.bss,
         );
         plane.link(ACCESS_POINT_PEER, linking(link.peer, 0), ());
-        let single = port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap();
-        let aggregate = port.ampdu_rate(port.rate(rate).unwrap()).unwrap();
+        let single = PhyRate::Legacy(LegacyRate::Ofdm24M);
         Self {
             port,
             gate,
             plane,
             single,
-            aggregate: Some(aggregate),
+            aggregate: Some(rate),
             plan: once(single),
             key: None,
             left: Vec::new(),
@@ -355,14 +353,6 @@ impl<'id> World<'id> {
         assert_eq!(self.take(tag, tid), Intake::Taken(tid));
     }
 
-    /// The rate selection as the test set it.
-    fn how(&self) -> Both<'id> {
-        Both {
-            single: self.plan,
-            aggregate: self.aggregate,
-        }
-    }
-
     /// Publish what the book holds: what went last, and the MPDUs it sent.
     fn publish(&mut self) -> (Went, Vec<Vec<u8>>) {
         let (went, _) = self.publish_told();
@@ -377,25 +367,32 @@ impl<'id> World<'id> {
         // The chain stays on the air until the test answers it.
         self.port.set_air(BEST_EFFORT, Air::Hold);
         self.answered = false;
-        let mut how = self.how();
+        let (single, aggregate) = (self.plan, self.aggregate);
         let now = self.now();
         let mut told = Told::default();
         let order = Order {
             form: Form::Fits,
             key: self.key.as_ref().map(KeyNumbers::serial),
         };
-        let went = self.plane.publish(
-            &mut self.port,
-            &open_view(&mut self.gate),
-            |_| Some(order),
-            QueueSet::first,
-            Starting {
-                now,
-                rates: &mut how,
-                draws: &mut FixedDraws,
-            },
-            &mut told,
-        );
+        let went = self.port.on_channel(|port, on| {
+            let minted = |rate: PhyRate| on.rate(rate).unwrap();
+            let mut how = Both {
+                single: single.map(|rate| minted(*rate)),
+                aggregate: aggregate.map(|rate| on.ampdu_rate(minted(rate)).unwrap()),
+            };
+            self.plane.publish(
+                port,
+                &open_view(&mut self.gate),
+                |_| Some(order),
+                QueueSet::first,
+                Starting {
+                    now,
+                    rates: &mut how,
+                    draws: &mut FixedDraws,
+                },
+                &mut told,
+            )
+        });
         (went, told)
     }
 
@@ -435,10 +432,10 @@ impl<'id> World<'id> {
             self.answer(Air::Ack);
         }
         let mut told = Told::default();
-        let mut how = self.how();
+        let plan = self.plan;
         let ended = self
             .plane
-            .completed(&mut self.port, now, &mut how, &mut told)
+            .completed(&mut self.port, now, |_| plan.transmissions(), &mut told)
             .unwrap();
         let after = self.listed();
         self.left
@@ -815,10 +812,7 @@ fn two_then_one<R: Copy>(first: R, then: R) -> RetryPlan<R> {
 
 fn single_stages(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
-    let slow = world
-        .port
-        .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
-        .unwrap();
+    let slow = PhyRate::Legacy(LegacyRate::Ofdm6M);
     world.plan = two_then_one(world.single, slow);
     world.taken(0, BE);
     // Each publication is one transmission at the stage its transmissions
@@ -838,11 +832,8 @@ fn single_stages(model: Installed<'_>) {
             assert_eq!(settled.lost, [DataLoss::RetryLimit]);
         }
     }
-    let fast = world.single.get();
-    assert_eq!(
-        seen,
-        [(fast, 0, false), (fast, 0, true), (slow.get(), 0, true)]
-    );
+    let fast = world.single;
+    assert_eq!(seen, [(fast, 0, false), (fast, 0, true), (slow, 0, true)]);
     assert_eq!(world.returned_sequences(), [0]);
     assert!(world.listed().is_empty());
 }
@@ -856,7 +847,7 @@ fn single_unreached(model: Installed<'_>) {
         let (went, frames) = world.publish();
         assert_eq!(went, Went::Single);
         assert!(!retried(&frames[0]));
-        assert_eq!(world.went_at(), world.single.get(), "still the first stage");
+        assert_eq!(world.went_at(), world.single, "still the first stage");
         world.answer(Air::Deny);
         assert!(world.settle().lost.is_empty());
         assert_eq!(world.listed(), [0]);
@@ -911,10 +902,7 @@ fn single_expired(model: Installed<'_>) {
 
 fn member_alone(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
-    let slow = world
-        .port
-        .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
-        .unwrap();
+    let slow = PhyRate::Legacy(LegacyRate::Ofdm6M);
     world.plan = two_then_one(world.single, slow);
     world.agree(BE, 64);
     for tag in 0..2 {
@@ -934,11 +922,8 @@ fn member_alone(model: Installed<'_>) {
         world.answer(Air::NoAck);
         world.settle();
     }
-    let fast = world.single.get();
-    assert_eq!(
-        seen,
-        [(fast, 1, true), (fast, 1, true), (slow.get(), 1, true)]
-    );
+    let fast = world.single;
+    assert_eq!(seen, [(fast, 1, true), (fast, 1, true), (slow, 1, true)]);
     assert!(world.listed().is_empty(), "its plan ran out");
 }
 
@@ -975,7 +960,7 @@ fn cost_split(model: Installed<'_>) {
     assert_eq!((went, frames.len()), (Went::Single, 1));
     let settled = world.settle();
     assert_eq!(world.returned_sequences(), [1]);
-    let alone = transmission_air(world.single.get(), PSDU, TxResponse::Ack).unwrap();
+    let alone = transmission_air(world.single, PSDU, TxResponse::Ack).unwrap();
     assert_eq!(
         settled.cost,
         TxEstimate::Estimated(alone),
@@ -990,7 +975,7 @@ fn cost_single(model: Installed<'_>) {
     world.publish();
     world.settle();
     assert_eq!(world.returned_sequences(), [0]);
-    let once = transmission_air(world.single.get(), PSDU, TxResponse::Ack).unwrap();
+    let once = transmission_air(world.single, PSDU, TxResponse::Ack).unwrap();
     assert_eq!(world.costs, [TxEstimate::Estimated(once)]);
     // Withdrawn frames that never went leave with no attempt to charge.
     world.taken(1, BE);
@@ -1289,10 +1274,7 @@ fn other_tid(model: Installed<'_>) {
 fn key_and_link(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Ccmp));
     assert_eq!(world.take(0, BE), Intake::Refused(IntakeRefusal::NoKey));
-    world.key = Some(KeyNumbers::of_new_key(
-        KeySerial::BEFORE_ANY,
-        CcmpPacketNumberStep::ONE,
-    ));
+    world.key = Some(KeyNumbers::of_new_key(KeySerial::BEFORE_ANY));
     world.taken(1, BE);
     let (went, frames) = world.publish();
     assert_eq!(went, Went::Single);
@@ -1436,7 +1418,7 @@ fn shared_spaces(model: Installed<'_>) {
 
 fn spent_key(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Ccmp));
-    let mut spent = KeyNumbers::of_new_key(KeySerial::BEFORE_ANY, CcmpPacketNumberStep::ONE);
+    let mut spent = KeyNumbers::of_new_key(KeySerial::BEFORE_ANY);
     spent.exhaust();
     world.key = Some(spent);
     assert_eq!(
@@ -1666,6 +1648,28 @@ fn txop_limit_of_a_wide_rate(model: Installed<'_>) {
     };
     assert!(of(4) <= 47 * 32);
     assert!(of(5) > 47 * 32);
+}
+
+/// A chain is charged at the rate that it went at, whatever its peer's rates are as it ends: they
+/// are of 20 MHz once the radio is to move to such a channel.
+#[test]
+fn a_chain_is_charged_at_the_rate_that_it_went_at() {
+    let width = oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz40Above;
+    installed_on(width, |model| {
+        let at = |bandwidth| {
+            let normal = oer_protocols_ieee80211_wire::phy::HtGuardInterval::Normal;
+            PhyRate::Ht(HtRate::new(HtMcs::new(0).unwrap(), bandwidth, normal).unwrap())
+        };
+        let (wide, narrow) = (at(PpduBandwidth::Mhz40), at(PpduBandwidth::Mhz20));
+        let mut world = World::at(model, link(LinkProtection::Open), wide);
+        world.plan = once(wide);
+        world.taken(0, BE);
+        world.publish();
+        world.plan = once(narrow);
+        let air = |rate| transmission_air(rate, PSDU, TxResponse::Ack).unwrap();
+        assert_ne!(air(wide), air(narrow));
+        assert_eq!(world.settle().cost, TxEstimate::Estimated(air(wide)));
+    });
 }
 
 /// MCS 7 of 20 MHz at the short guard interval: 260 bits a 3.6 us symbol.
@@ -1977,7 +1981,7 @@ fn he_publication(link: DataLink<ModelCaps>, rate: PhyRate, frames: u8) -> Vec<P
         for tag in 0..frames {
             world.taken(tag, BE);
         }
-        let single = world.port.rate(rate).unwrap();
+        let single = rate;
         world.plan = once(single)
             .then(RetryStage {
                 rate: single,
@@ -2024,7 +2028,7 @@ fn an_he_ppdu_names_its_links_color() {
                 if frames > 1 {
                     world.agree(BE, 64);
                 }
-                let single = world.port.rate(rate).unwrap();
+                let single = rate;
                 world.plan = once(single)
                     .then(RetryStage {
                         rate: single,

@@ -26,6 +26,7 @@
 //! comes home and the session each pend it, and a level's task looks at its facts at every entry.
 //! So a poll registers no waker.
 
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use core::task::{Context, Poll};
@@ -40,14 +41,14 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregatePpdu, Agreement, AgreementSlot, ChainKey, ControlCommands, Facts, FrontLength,
-    GatePort, GroupSlot, HardwareIs, Ieee80211Capabilities, InstalledGroup, InstalledPairwise,
-    InterfaceProtection, InterfaceRole, Laying, LayingBlock, Layout, LinkCommands, NoBuffer,
-    NotLaid, PLACES, PairwiseSlot, PlaceSet, PortBase, PortRates, PortWake, Publish, Published,
-    QueueNow, ReceiveOff, ReceivePort, Receiving, Rest, RingUnits, RxCryptoStatus, RxHead,
-    RxHeader, RxMeta, SentOf, Settlement, Signal, SinglePpdu, Staged, StagedPlaces,
-    SupportedBlockAck, SupportedChannel, Taken, TsfRunning, TsfStopped, TxContender, TxPort,
-    TxQueuePlace, TxTypes, ValueCommand, Waiting, data::Sealed,
+    Agreement, AgreementSlot, ChainKey, ControlCommands, Facts, FrontLength, GatePort, GroupSlot,
+    HardwareIs, Ieee80211Capabilities, InstalledGroup, InstalledPairwise, InterfaceProtection,
+    InterfaceRole, Laying, LayingBlock, Layout, LinkCommands, NoBuffer, NotLaid, PLACES,
+    PairwiseSlot, PlaceSet, PortBase, PortRates, PortWake, Publish, Published, QueueNow,
+    ReceiveOff, ReceivePort, Receiving, Rest, RingUnits, RxCryptoStatus, RxHead, RxHeader, RxMeta,
+    SentOf, Settlement, Signal, Staged, StagedPlaces, SupportedBlockAck, SupportedChannel, Taken,
+    TsfRunning, TsfStopped, TxContender, TxPort, TxQueuePlace, TxTypes, ValueCommand, Waiting,
+    data::Sealed,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, channel::Channel};
@@ -86,8 +87,6 @@ use crate::{
 /// [`CONTENDER_QUEUES`](crate::transmit::CONTENDER_QUEUES)'.
 pub struct TxSide<
     'p,
-    'id,
-    Caps,
     Q,
     R,
     B: Brand<Window = DmaWindow>,
@@ -101,7 +100,7 @@ pub struct TxSide<
     /// The buffers' descriptors.
     pub installation: &'p mut TxInstallation<B, PLACE, N, BYTES>,
     /// What each queue carries.
-    pub air: Occupied<'p, TxAir<'id, Caps, Chain<Q>>>,
+    pub air: Occupied<'p, TxAir<Chain<Q>>>,
 }
 
 /// The receive side's parts: `STAGING` places over the arena of `H`'s brand, and the server of a
@@ -646,7 +645,6 @@ pub trait TransmitSide {
 }
 
 impl<
-    Caps,
     Q,
     R,
     B: Brand<Window = DmaWindow>,
@@ -654,7 +652,7 @@ impl<
     const N: usize,
     const BYTES: usize,
     const QUEUES: usize,
-> TransmitSide for TxSide<'_, '_, Caps, Q, R, B, PLACE, N, BYTES, QUEUES>
+> TransmitSide for TxSide<'_, Q, R, B, PLACE, N, BYTES, QUEUES>
 where
     Q: TxQueuePlace<QUEUES>,
     R: Copy + Default,
@@ -895,7 +893,6 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
 type Lent<
     'a,
     'm,
-    'id,
     C,
     Q,
     R,
@@ -904,24 +901,22 @@ type Lent<
     const N: usize,
     const BYTES: usize,
     const QUEUES: usize,
-> = BookPort<'a, Q, R, Device<'a, 'm, 'id, C, Q, B, PLACE, N, BYTES>, N, TX_QUEUES, QUEUES>;
+> = BookPort<'a, Q, R, Device<'a, 'm, C, Q, B, PLACE, N, BYTES>, N, TX_QUEUES, QUEUES>;
 
 /// The device of the port over `C`.
-type Device<'a, 'm, 'id, C, Q, B, const PLACE: usize, const N: usize, const BYTES: usize> =
-    TxDevice<
-        'a,
-        'm,
-        'id,
-        <C as PortTypes>::Mac,
-        <C as PortTypes>::Caps,
-        TxTime<'a, <C as PortTypes>::Counter, <C as PortTypes>::Clock>,
-        Needs,
-        Chain<Q>,
-        B,
-        PLACE,
-        N,
-        BYTES,
-    >;
+type Device<'a, 'm, C, Q, B, const PLACE: usize, const N: usize, const BYTES: usize> = TxDevice<
+    'a,
+    'm,
+    <C as PortTypes>::Mac,
+    <C as PortTypes>::Caps,
+    TxTime<'a, <C as PortTypes>::Counter, <C as PortTypes>::Clock>,
+    Needs,
+    Chain<Q>,
+    B,
+    PLACE,
+    N,
+    BYTES,
+>;
 
 impl<
     'id,
@@ -934,7 +929,7 @@ impl<
     const N: usize,
     const BYTES: usize,
     const QUEUES: usize,
-> Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
+> Port<'_, 'id, C, TxSide<'_, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
 {
     /// How often a chain of the run ended without a completion's word, each cause apart: a
     /// diagnostic.
@@ -946,7 +941,7 @@ impl<
     /// while it is stopped.
     fn transmit<A>(
         &mut self,
-        call: impl FnOnce(&mut Lent<'_, '_, 'id, C, Q, R, B, PLACE, N, BYTES, QUEUES>) -> A,
+        call: impl FnOnce(&mut Lent<'_, '_, C, Q, R, B, PLACE, N, BYTES, QUEUES>) -> A,
     ) -> A {
         let Self {
             tx:
@@ -985,6 +980,7 @@ impl<
                     counter: &time,
                     indication: needs,
                 },
+                sends: PhantomData,
             },
         })
     }
@@ -1001,7 +997,7 @@ impl<
     const N: usize,
     const BYTES: usize,
     const QUEUES: usize,
-> TxTypes for Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
+> TxTypes for Port<'_, 'id, C, TxSide<'_, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
 where
     W: ReceiveSide,
 {
@@ -1023,8 +1019,8 @@ impl<
     const N: usize,
     const BYTES: usize,
     const QUEUES: usize,
-> TxPort<Q, R, SinglePpdu<'id, C::Caps>, AggregatePpdu<'id, C::Caps>, BYTES, N>
-    for Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
+> TxPort<Q, R, C::Caps, BYTES, N>
+    for Port<'_, 'id, C, TxSide<'_, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
 where
     C: PortTypes,
     W: ReceiveSide,
@@ -1077,18 +1073,15 @@ where
         self.transmit(|port| port.block_unused(block));
     }
 
-    fn publish<K: Ieee80211Capabilities>(
+    fn publish<'c>(
         &mut self,
         queue: Q,
-        publication: &mut impl Publish<R, SinglePpdu<'id, C::Caps>, AggregatePpdu<'id, C::Caps>, K>,
+        publication: &mut impl Publish<'c, R, C::Caps>,
     ) -> Published<R> {
         self.transmit(|port| port.publish(queue, publication))
     }
 
-    fn settle<E: Settlement<R>>(
-        &mut self,
-        ended: impl FnOnce(Q, SentOf<Self, SinglePpdu<'id, C::Caps>, AggregatePpdu<'id, C::Caps>>) -> E,
-    ) -> Option<E> {
+    fn settle<E: Settlement<R>>(&mut self, ended: impl FnOnce(Q, SentOf<Self>) -> E) -> Option<E> {
         self.transmit(|port| port.settle(ended))
     }
 
@@ -1124,7 +1117,7 @@ impl<
     const N: usize,
     const BYTES: usize,
     const QUEUES: usize,
-> PortWake<'id> for Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
+> PortWake<'id> for Port<'_, 'id, C, TxSide<'_, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
 where
     C: PortTypes,
     W: ReceiveSide,

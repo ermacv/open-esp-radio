@@ -5,7 +5,7 @@ use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, AccessPointReceive, Ieee80211Capabilities, PhyRate, ReceiveFilter, SupportedFilter,
+    AccessPoint, AccessPointReceive, Ieee80211Capabilities, ReceiveFilter, SupportedFilter,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
@@ -18,7 +18,6 @@ use oer_protocols_ieee80211_core_datapath::{
     plane::BssData,
     plane::ClientLink,
 };
-use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_wire::{
     ap::profile::{Advertisement, ApChannel, LegacyRates, WmmParameters},
     beacon::DtimPeriod,
@@ -148,13 +147,12 @@ pub(crate) fn start_bss(on: On<'_, '_, '_, '_, '_>, group: Protection) -> Result
                 on.ends.words.bss_key.take()?,
                 Ccmp128Key::new(&super::key(octets)),
             ),
-            step: CcmpPacketNumberStep::ONE,
         },
     };
     let facts = BssFacts {
         bss: BssData::unknown(),
         rule: receives,
-        group_rate: PhyRate::Legacy(LegacyRate::Ofdm24M),
+        group_rate: LegacyRate::Ofdm24M,
         // One frame, and the one ahead of it.
         window: const { GroupWindow::new(core::num::NonZeroU8::new(2).unwrap()) },
         says,
@@ -176,7 +174,7 @@ pub(crate) fn start_bss(on: On<'_, '_, '_, '_, '_>, group: Protection) -> Result
                     on.ends.words.bss = Crossing::Home(room);
                     Err(match why {
                         NotStarted::Stopped => Refusal::NotUp,
-                        NotStarted::NoRate | NotStarted::Runs => Refusal::StepFailed,
+                        NotStarted::Runs => Refusal::StepFailed,
                     })
                 }
             }

@@ -302,8 +302,7 @@ pub enum Unsent {
     NoLink,
     /// It is to be sealed and there is no key, or no packet number left.
     NoKey,
-    /// Its time, or the stay on the channel that it was for, was over before the air took it; or the
-    /// channel does not carry its rate.
+    /// Its time, or the stay on the channel that it was for, was over before the air took it.
     Over,
 }
 

@@ -116,24 +116,24 @@ pub mod life;
 pub mod receive;
 
 pub use data::{
-    AggregatePpdu, Agreement, AgreementAt, AgreementData, AgreementDataMut, AgreementIs,
-    AgreementNext, AgreementPlace, AgreementSlot, AgreementWritten, CHAIN_FRAMES, ChainLength,
-    ClosingGate, ControlCommands, DataPlanePort, Facts, FrameSet, GateIs, GateNow, GatePort,
-    GroupAt, GroupIs, GroupPlace, GroupSlot, InstalledGroup, InstalledPairwise, InterfaceCounts,
-    InterfaceLayout, InterfaceProtection, InterfaceRights, Interfaces, KeyIs, KeyNow, KeyPlace,
-    KeyStays, KeyWritten, Layout, LayoutCounts, LayoutRights, LinkCommands, Member, NewGroup,
-    NewPairwise, OpenGate, PairwiseAt, PairwiseSlot, Port, PortWake, RadioLayout, ReceiveOff,
-    Receiving, RuleIs, RuleNow, RuleOff, RulePlace, RuleSet, ShutGate, Signal, SinglePpdu,
-    TransmitGate, TsfIs, TsfNow, TsfPlace, TsfRunning, TsfRuns, TsfStands, TsfStopped,
-    ValueCommand,
+    AggregatePpdu, AggregateWent, Agreement, AgreementAt, AgreementData, AgreementDataMut,
+    AgreementIs, AgreementNext, AgreementPlace, AgreementSlot, AgreementWritten, CHAIN_FRAMES,
+    ChainLength, ClosingGate, ControlCommands, DataPlanePort, Facts, FrameSet, GateIs, GateNow,
+    GatePort, GroupAt, GroupIs, GroupPlace, GroupSlot, InstalledGroup, InstalledPairwise,
+    InterfaceCounts, InterfaceLayout, InterfaceProtection, InterfaceRights, Interfaces, KeyIs,
+    KeyNow, KeyPlace, KeyStays, KeyWritten, Layout, LayoutCounts, LayoutRights, LinkCommands,
+    Member, NewGroup, NewPairwise, OpenGate, PairwiseAt, PairwiseSlot, Port, PortWake, RadioLayout,
+    ReceiveOff, Receiving, RuleIs, RuleNow, RuleOff, RulePlace, RuleSet, ShutGate, Signal,
+    SinglePpdu, SingleWent, TransmitGate, TsfIs, TsfNow, TsfPlace, TsfRunning, TsfRuns, TsfStands,
+    TsfStopped, ValueCommand,
 };
 pub mod transmit;
 pub use contention::{
     Backoff, BackoffDraw, BackoffSource, Contention, RemainingLifetime, WindowExponent,
 };
 pub use life::{
-    Install, MintSeal, PortBase, PortKey, PortPools, PortRates, RadioPort, Released, Retired,
-    RetuneCause, RetuneFailed, RetuneFailure, RetunePoll, Retuning, RoomsHome, Running,
+    Install, MintSeal, OnChannel, PortBase, PortKey, PortPools, PortRates, RadioPort, Released,
+    Retired, RetuneCause, RetuneFailed, RetuneFailure, RetunePoll, Retuning, RoomsHome, Running,
     StartFailed, StartFailure, StartPoll, Starting, StopFrom, StopPoll, StopRight, Stopped,
     Stopping, UnitsHome,
 };

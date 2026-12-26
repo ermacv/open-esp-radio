@@ -16,9 +16,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Stopped,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_core_upper_mac::ccmp::{
-    CcmpPacketNumberStep, CcmpReplayFrontier, CcmpRxReplayState,
-};
+use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpReplayFrontier, CcmpRxReplayState};
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 
 use crate::numbers::{KeyNumbers, KeySerial};
@@ -38,12 +36,10 @@ pub(super) fn erased(mut room: KeyRoom) -> EmptyKeyRoom {
     empty
 }
 
-/// A key the controller installs: the port's entry (its peer and the key) and how far its
-/// transmit packet numbers advance an MPDU.
+/// A key the controller installs: the port's entry, its peer and the key.
 pub struct NewKey {
     pub peer: IndividualAddress,
     pub key: Ccmp128Key,
-    pub step: CcmpPacketNumberStep,
 }
 
 /// What the engine keeps of an installed key, in the key's place: it begins
@@ -262,14 +258,14 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
         let written = place.write(
             port,
             |waits| {
-                let NewKey { peer, key, step } = waits.as_deref()?;
+                let NewKey { peer, key } = waits.as_deref()?;
                 *last = last.next();
-                let (serial, step) = (*last, *step);
+                let serial = *last;
                 Some(NewPairwise {
                     peer: *peer,
                     key,
                     live: move || Live {
-                        transmit: KeyNumbers::of_new_key(serial, step),
+                        transmit: KeyNumbers::of_new_key(serial),
                         // A new key was used for nothing yet: every lane
                         // begins at zero, the number no frame carries.
                         receive: CcmpRxReplayState::new(CcmpPacketNumber::ZERO),

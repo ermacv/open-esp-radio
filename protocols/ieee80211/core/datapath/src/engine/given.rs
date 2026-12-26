@@ -4,7 +4,7 @@
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    LayingBlock, ManagementTxPlan, PhyRate, ReceivePort, Seal, TxContender, TxResponse,
+    LayingBlock, ManagementTxPlan, ReceivePort, Seal, TxContender, TxResponse,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
@@ -106,10 +106,7 @@ where
             until,
             on,
         } = goes;
-        if until <= now
-            || self.radio.is_over(on)
-            || port.rate(PhyRate::Legacy(plan.rate())).is_none()
-        {
+        if until <= now || self.radio.is_over(on) {
             return Err((Unsent::Over, block));
         }
         let to = peer.and_then(|peer| Some((peer, self.plane.link_of(peer)?.header.peer_qos())));

@@ -24,6 +24,7 @@
 //! not make.
 
 use core::marker::PhantomData;
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
 
 use oer_protocols_radio_contracts_installation::{PoolBuilder, PoolPath, PoolSet};
 
@@ -450,22 +451,170 @@ pub trait PortRates<'id>: PortBase<'id> {
     /// The channel the port runs on.
     fn channel(&self) -> crate::Channel;
 
-    /// The rate, when the port's capabilities send it on its channel: a
-    /// check of the caller's value. Only this mints a [`PortRate`], which
-    /// holds for the installation.
-    fn rate(&self, rate: crate::PhyRate) -> Option<PortRate<'id, Self::Caps>> {
-        if <Self::Caps as crate::Ieee80211Capabilities>::CAPS.supports_rate(rate, self.channel()) {
-            Some(PortRate::checked(rate))
-        } else {
-            None
+    /// Run `call` with the mint of the channel. No rate that it mints leaves the call, and the
+    /// channel does not change inside it: a start and a retune, which change it, take a right
+    /// ([`Stopped`], [`Running`]) that `call` is not given.
+    fn on_channel<R>(
+        &mut self,
+        call: impl for<'c> FnOnce(&mut Self, &OnChannel<'c, Self::Caps>) -> R,
+    ) -> R
+    where
+        Self: Sized,
+    {
+        let on = OnChannel::of(self.channel());
+        call(self, &on)
+    }
+}
+
+/// The channel that a port runs on, for the one call `'c` ([`PortRates::on_channel`]): what mints
+/// a [`PortRate`], which is of that call and of no other.
+pub struct OnChannel<'c, K> {
+    channel: crate::Channel,
+    /// Of this call alone: neither a longer one nor a shorter.
+    call: core::marker::PhantomData<fn(&'c ()) -> &'c ()>,
+    capabilities: core::marker::PhantomData<fn(K) -> K>,
+}
+
+impl<'c, K: crate::Ieee80211Capabilities> OnChannel<'c, K> {
+    const fn of(channel: crate::Channel) -> Self {
+        Self {
+            channel,
+            call: core::marker::PhantomData,
+            capabilities: core::marker::PhantomData,
         }
     }
 
+    /// The mint of `channel` for the test `act`, of capabilities that no port stands behind.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn model<R>(
+        channel: crate::Channel,
+        act: impl for<'m> FnOnce(&OnChannel<'m, K>) -> R,
+    ) -> R {
+        act(&OnChannel::of(channel))
+    }
+
+    /// The channel.
+    pub const fn channel(&self) -> crate::Channel {
+        self.channel
+    }
+
+    /// The rate, when the port's capabilities send it on the channel: a check of the caller's
+    /// value.
+    pub fn rate(&self, rate: crate::PhyRate) -> Option<PortRate<'c, K>> {
+        K::CAPS
+            .supports_rate(rate, self.channel)
+            .then(|| PortRate::checked(rate))
+    }
+
+    /// The legacy `rate`: that of a control frame, of a management frame or of a group, which its
+    /// BSS says and no channel answers.
+    ///
+    /// Nothing is refused here, and no other rate goes in its place. A channel could refuse one
+    /// for DSSS or CCK outside 2.4 GHz alone, and it is a proof of the build that the port tunes
+    /// to 2.4 GHz alone and sends each of these rates there. A port with another band does not build
+    /// before it brings its own rule, by the basic rates of a BSS in that band (IEEE Std
+    /// 802.11-2024, 10.6.5.4).
+    ///
+    /// ```compile_fail,E0080
+    /// # use oer_protocols_ieee80211_contracts_lower_mac::*;
+    /// # use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, LegacyRate};
+    /// # struct TwoBands;
+    /// # impl Ieee80211Capabilities for TwoBands {
+    /// #     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+    /// #         bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
+    /// #         formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
+    /// #         rates: RateSupport {
+    /// #             dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+    /// #             ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+    /// #             ht_max_mcs: HtMcs::new(7),
+    /// #             he_max_mcs: HeMcs::new(9),
+    /// #            
+    /// #             he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+    /// #             he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+    /// #             spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE,
+    /// #         },
+    /// #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE,
+    /// #         max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
+    /// #         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
+    /// #         individual_no_ack: PhyFormat::NonHt.set(),
+    /// #         station_receive_filters: ReceiveRule::BSS_MEMBER,
+    /// #         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
+    /// #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
+    /// #         rx_block_ack_max_window: Some(oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>()),
+    /// #         rx_amsdu_in_ampdu: true,
+    /// #         edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
+    /// #         edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
+    /// #         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
+    /// #     };
+    /// # }
+    /// fn slowest(on: &OnChannel<'_, TwoBands>) -> PhyRate {
+    ///     on.legacy(LegacyRate::Dsss1M).get()
+    /// }
+    /// # core::hint::black_box(slowest as fn(&OnChannel<'_, TwoBands>) -> PhyRate);
+    /// ```
+    ///
+    /// The same port of 2.4 GHz alone builds:
+    ///
+    /// ```
+    /// # use oer_protocols_ieee80211_contracts_lower_mac::*;
+    /// # use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, LegacyRate};
+    /// # struct OneBand;
+    /// # impl Ieee80211Capabilities for OneBand {
+    /// #     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+    /// #         bands: Band::Ghz2_4.set(),
+    /// #         formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
+    /// #         rates: RateSupport {
+    /// #             dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+    /// #             ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+    /// #             ht_max_mcs: HtMcs::new(7),
+    /// #             he_max_mcs: HeMcs::new(9),
+    /// #            
+    /// #             he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+    /// #             he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+    /// #             spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE,
+    /// #         },
+    /// #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE,
+    /// #         max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
+    /// #         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
+    /// #         individual_no_ack: PhyFormat::NonHt.set(),
+    /// #         station_receive_filters: ReceiveRule::BSS_MEMBER,
+    /// #         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
+    /// #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
+    /// #         rx_block_ack_max_window: Some(oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>()),
+    /// #         rx_amsdu_in_ampdu: true,
+    /// #         edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
+    /// #         edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
+    /// #         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
+    /// #     };
+    /// # }
+    /// fn slowest(on: &OnChannel<'_, OneBand>) -> PhyRate {
+    ///     on.legacy(LegacyRate::Dsss1M).get()
+    /// }
+    /// # core::hint::black_box(slowest as fn(&OnChannel<'_, OneBand>) -> PhyRate);
+    /// ```
+    pub fn legacy(&self, rate: LegacyRate) -> PortRate<'c, K> {
+        const {
+            let capabilities = K::CAPS;
+            if !crate::Band::Ghz2_4.set().includes(capabilities.bands) {
+                panic!("a legacy rate has no rule for a band but 2.4 GHz");
+            }
+            let rates = capabilities.rates;
+            if !(rates.dsss_cck.is_supported() && rates.ofdm.is_supported()) {
+                panic!("the port sends every legacy rate");
+            }
+            if !capabilities
+                .formats
+                .non_ht
+                .includes(crate::Width::Mhz20.set())
+            {
+                panic!("the port sends a non-HT PPDU of 20 MHz");
+            }
+        }
+        PortRate::checked(crate::PhyRate::Legacy(rate))
+    }
+
     /// The rate, when the port aggregates at it.
-    fn ampdu_rate(&self, rate: PortRate<'id, Self::Caps>) -> Option<AmpduRate<'id, Self::Caps>> {
-        AmpduRate::checked(
-            rate,
-            &<Self::Caps as crate::Ieee80211Capabilities>::CAPS.ampdu,
-        )
+    pub fn ampdu_rate(&self, rate: PortRate<'c, K>) -> Option<AmpduRate<'c, K>> {
+        AmpduRate::checked(rate, &K::CAPS.ampdu)
     }
 }

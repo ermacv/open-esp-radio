@@ -402,8 +402,7 @@ where
         beat
     }
 
-    /// Write the beacon of `tbtt`. Without a block, or on a channel that does not carry its rate,
-    /// none goes: the next one says what it would have said.
+    /// Write the beacon of `tbtt`. Without a block none goes: the next one says what it would have said.
     fn beacon<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,

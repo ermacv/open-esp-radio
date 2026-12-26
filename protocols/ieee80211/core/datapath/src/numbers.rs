@@ -1,9 +1,7 @@
 //! Transmit numbers: a link's sequence spaces, and a key's packet numbers, which lie in the
 //! key's place.
 
-use oer_protocols_ieee80211_core_upper_mac::ccmp::{
-    CcmpPacketNumberStep, CcmpTxPacketNumber, CcmpTxPacketNumberError,
-};
+use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpTxPacketNumber, CcmpTxPacketNumberError};
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, CcmpPacketNumber};
 use oer_protocols_ieee80211_wire::data::PeerQos;
@@ -45,11 +43,11 @@ pub(crate) struct Drawn {
 }
 
 impl KeyNumbers {
-    /// The numbers of the key installed as `serial`, `step` apart: it protected nothing yet.
-    pub const fn of_new_key(serial: KeySerial, step: CcmpPacketNumberStep) -> Self {
+    /// The numbers of the key installed as `serial`: it protected nothing yet.
+    pub const fn of_new_key(serial: KeySerial) -> Self {
         Self {
             serial,
-            packets: CcmpTxPacketNumber::of_new_key(step),
+            packets: CcmpTxPacketNumber::of_new_key(),
         }
     }
 

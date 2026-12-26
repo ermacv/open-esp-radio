@@ -124,8 +124,8 @@ use crate::plane::{
     Withdrawn, rest_chains, withdraw_queue,
 };
 use crate::queues::{QueueId, QueueSet, TxList, TxQueues, rank};
-pub use crate::record::{AggregatePlan, EnginePort, EngineTx, Frame, SinglePlan};
 use crate::record::{Attempt, Settled, What, publish_chosen};
+pub use crate::record::{EnginePort, EngineTx, Frame};
 
 pub use crate::network::{Answer, Grant, More, Network, Priorities, Receives, Sends};
 
@@ -3389,11 +3389,11 @@ where
     /// The place of its group: whom it sends to at once, and no client.
     pub fn group<const GROUPS: usize>(
         &mut self,
-    ) -> GroupPlaceNow<'_, engine!(), GroupPeer<'id, P, GROUPS>, access_point!()>
+    ) -> GroupPlaceNow<'_, engine!(), GroupPeer<'id, GROUPS>, access_point!()>
     where
-        S: Has<GroupPeer<'id, P, GROUPS>>,
+        S: Has<GroupPeer<'id, GROUPS>>,
     {
-        let reach = Reach::<_, GroupPeer<'id, P, GROUPS>>(&mut *self.0.0, PhantomData);
+        let reach = Reach::<_, GroupPeer<'id, GROUPS>>(&mut *self.0.0, PhantomData);
         if reach.part().link_of().is_some() {
             GroupPlaceNow::Linked(LinkedGroup(reach, PhantomData))
         } else {
@@ -3407,7 +3407,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<GroupPeer<'id, P, GROUPS>>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<GroupPeer<'id, GROUPS>>,
     M,
     const PEERS: usize,
     const LENT: usize,
@@ -3416,7 +3416,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const STAGING: usize,
-> FreeGroup<'a, engine!(), GroupPeer<'id, P, GROUPS>, M>
+> FreeGroup<'a, engine!(), GroupPeer<'id, GROUPS>, M>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -3426,7 +3426,7 @@ where
     /// installed ([`LinkedGroup::key`]).
     pub fn link<X: Surrounds<'id, P, PEERS, MSDU>>(
         self,
-        link: NewGroupLink<'id, P::Caps>,
+        link: NewGroupLink,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         let Self(mut engine, _) = self;
@@ -3442,7 +3442,7 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<GroupPeer<'id, P, GROUPS>>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<GroupPeer<'id, GROUPS>>,
     M,
     const PEERS: usize,
     const LENT: usize,
@@ -3451,7 +3451,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const STAGING: usize,
-> LinkedGroup<'a, engine!(), GroupPeer<'id, P, GROUPS>, M>
+> LinkedGroup<'a, engine!(), GroupPeer<'id, GROUPS>, M>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -3466,7 +3466,7 @@ where
     }
 
     /// The place of the group's key.
-    pub fn key(&mut self) -> GroupTxKeyPlace<'_, 'id, P> {
+    pub fn key(&mut self) -> GroupTxKeyPlace<'_, 'id> {
         self.0.part_mut().key_now()
     }
 }

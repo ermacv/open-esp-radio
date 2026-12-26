@@ -134,10 +134,10 @@
 //! ```
 //!
 //! ```
-//! # use oer_protocols_ieee80211_contracts_lower_mac::{PhyRate, PortRate, PortRates};
+//! # use oer_protocols_ieee80211_contracts_lower_mac::{PhyRate, PortRates};
 //! # use oer_protocols_ieee80211_wire::phy::LegacyRate;
-//! fn rate<'id, P: PortRates<'id>>(port: &P) -> Option<PortRate<'id, P::Caps>> {
-//!     port.rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
+//! fn carries<'id, P: PortRates<'id>>(port: &mut P) -> bool {
+//!     port.on_channel(|_, on| on.rate(PhyRate::Legacy(LegacyRate::Ofdm6M)).is_some())
 //! }
 //! ```
 
@@ -643,16 +643,16 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     }
 }
 
-/// A rate the port's channel carries, for one borrow `'t` of the port:
-/// only [`PortRates::rate`](crate::PortRates::rate) checks it against the
-/// capabilities and the channel the port runs on.
+/// A rate that the port's channel carries, of one call `'t`: only
+/// [`OnChannel::rate`](crate::OnChannel::rate) checks it against the
+/// capabilities and the channel the port runs on, and [`OnChannel::legacy`](crate::OnChannel::legacy)
+/// takes one that every channel of the port carries.
 ///
 /// The port sends a PPDU at the width the rate names, or not at all: the caller holds an
 /// aggregate within its time at that width, and is not told of another.
 ///
-/// The capabilities and the port borrow remain in every derived rate,
-/// retry plan and frame, so a rate checked in one turn is not used after
-/// the port moved on (a start retunes it only under `&mut`).
+/// The capabilities and the call remain in every derived rate, plan and publication. So no rate that
+/// was checked on one channel goes on another, and nothing that waits keeps one.
 pub struct PortRate<'t, K> {
     rate: PhyRate,
     turn: PhantomData<fn(&'t ()) -> &'t ()>,
@@ -672,8 +672,8 @@ impl<K> core::fmt::Debug for PortRate<'_, K> {
 }
 
 impl<'t, K> PortRate<'t, K> {
-    /// A rate [`PortRates::rate`](crate::PortRates::rate) checked; nothing
-    /// else mints one.
+    /// A rate that [`OnChannel`](crate::OnChannel) minted; nothing
+    /// else does.
     pub(crate) const fn checked(rate: PhyRate) -> Self {
         Self {
             rate,

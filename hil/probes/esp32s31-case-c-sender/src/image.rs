@@ -867,7 +867,7 @@ async fn serving<'e, 'id>(
     timer: &RadioTimer<'_>,
     (dma, parts): (Rights<OfRx>, PortParts),
     questions: &mut Questions<RadioNotify>,
-    air: &mut MaybeUninit<transmit::Air<'id>>,
+    air: &mut MaybeUninit<transmit::Air>,
     installed: installed::Installed<'id>,
 ) -> Left<'e> {
     let PortParts {

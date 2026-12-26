@@ -13,11 +13,10 @@ oer-protocols-ieee802-wire = { path = "../../../ieee802/wire" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-mac" }
 oer-protocols-ieee80211-contracts-security = { path = "../../contracts/security" }
 oer-protocols-ieee80211-wire = { path = "../../wire" }
-oer-protocols-radio-contracts-installation = { path = "../../../radio/contracts/installation" }
-oer-protocols-radio-regulatory = { path = "../../../radio/regulatory" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 
 [dev-dependencies]
+oer-protocols-radio-contracts-installation = { path = "../../../radio/contracts/installation" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-mac", features = ["test-support"] }
 oer-protocols-ieee80211-testing-conformance = { path = "../conformance" }
 oer-protocols-radio-regulatory = { path = "../../../radio/regulatory", features = ["test-support"] }

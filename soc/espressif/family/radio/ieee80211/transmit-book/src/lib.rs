@@ -51,10 +51,11 @@ use core::mem::MaybeUninit;
 use oer_portable_memory_dma::arena::{Home, Keeps, Loan};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Contention, Delivery, Elsewhere, Exchange,
-    FrameRoom, FrontLength, HardwareIs, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
-    LayingBlock, NoBuffer, NotLaid, Ppdu, Publish, Published, QueueNow, RemainingLifetime, Seal,
-    Sent, SentOf, Settlement, TxContender, TxPort, TxQueuePlace, TxTypes, UnitOffset, Waiting,
+    AggregatePpdu, ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Contention, Delivery,
+    Elsewhere, Exchange, FrameRoom, FrontLength, HardwareIs, Ieee80211Capabilities, InterfaceRole,
+    Joins, Laying, LayingBlock, NoBuffer, NotLaid, Ppdu, Publish, Published, QueueNow,
+    RemainingLifetime, Seal, Sent, SentOf, Settlement, SinglePpdu, TxContender, TxPort,
+    TxQueuePlace, TxTypes, UnitOffset, Waiting,
 };
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 
@@ -85,26 +86,26 @@ pub struct Chain<Q> {
 pub struct Settled<C, W> {
     /// The chain's value, given back.
     pub chain: C,
-    /// The publication the chain was linked with, given back, and how it
+    /// What went of the publication the chain was linked with, and how it
     /// ended: of one kind, by type.
     pub sent: W,
 }
 
 /// The chip's atoms over `N` buffers of `BYTES` bytes and `H` hardware
 /// queues, a chain out carried as `C` and sent as the engine's
-/// publications, a single's `S` or an aggregate's `A`: plain data, which
-/// the device's state of a queue holds by its kind from the link to the
-/// settlement. Its stop ends each chain on the air: the chain has ended
+/// publications at rates of the capabilities `K`. A publication is of the call that links and starts
+/// its chain; what the device's state of a queue holds from there to the settlement is what went of
+/// it, as plain values. Its stop ends each chain on the air: the chain has ended
 /// aborted.
-pub trait Device<const N: usize, const BYTES: usize, const H: usize, C: Copy, S, A>:
+pub trait Device<const N: usize, const BYTES: usize, const H: usize, C: Copy, K>:
     DeviceTypes
 {
     /// A hardware queue's free view.
-    type Free<'d>: Free<N, C, S, A, Laid = Self::Laid, Memory = Self::Memory>
+    type Free<'d>: Free<N, C, K, Laid = Self::Laid, Memory = Self::Memory>
     where
         Self: 'd;
     /// An ended chain.
-    type Ended<'d>: Ended<C, Sent = SentBy<Self, S, A>>
+    type Ended<'d>: Ended<C, Sent = SentBy<Self>>
     where
         Self: 'd;
 
@@ -159,27 +160,31 @@ pub struct Laid<'m, M, L, const N: usize> {
 }
 
 /// A hardware queue's free view: it alone links a chain.
-pub trait Free<const N: usize, C, S, A>: Sized {
-    /// The chain linked and not yet started.
-    type Linked: Linked<C>;
+pub trait Free<const N: usize, C, K>: Sized {
+    /// The chain linked and not yet started, its publication of the call `'c`.
+    type Linked<'c>: Linked<C>;
     /// An aggregate whose frames are being linked.
-    type Linking: Linking<N, Laid = Self::Laid, Memory = Self::Memory, Linked = Self::Linked>;
+    type Linking<'c>: Linking<N, Laid = Self::Laid, Memory = Self::Memory, Linked = Self::Linked<'c>>;
     /// What a lay answered of its frame.
     type Laid;
     /// The memory of a buffer.
     type Memory;
 
     /// Link `frame` alone, as a single MPDU sent as `plan` says.
-    fn link_single(self, frame: Laid<'_, Self::Memory, Self::Laid, N>, plan: &S) -> Self::Linked;
+    fn link_single<'c>(
+        self,
+        frame: Laid<'_, Self::Memory, Self::Laid, N>,
+        plan: &SinglePpdu<'c, K>,
+    ) -> Self::Linked<'c>;
 
     /// Link the first frame of one aggregate sent as `plan` says; behind it comes the one at
     /// `next`, or none.
-    fn link_aggregate(
+    fn link_aggregate<'c>(
         self,
         first: Laid<'_, Self::Memory, Self::Laid, N>,
         next: Option<Index<N>>,
-        plan: &A,
-    ) -> Self::Linking;
+        plan: &AggregatePpdu<'c, K>,
+    ) -> Self::Linking<'c>;
 }
 
 /// An aggregate whose frames are being linked, in their order.
@@ -634,8 +639,8 @@ pub trait DeviceTypes {
 }
 
 /// An ended chain of the device `D`, as its settlement tells it.
-pub type SentBy<D, S, A> =
-    Sent<S, A, <D as DeviceTypes>::Ack, <D as DeviceTypes>::BlockAck, <D as DeviceTypes>::Denial>;
+pub type SentBy<D> =
+    Sent<<D as DeviceTypes>::Ack, <D as DeviceTypes>::BlockAck, <D as DeviceTypes>::Denial>;
 
 /// The port's transmit side: the book and the device, lent together.
 pub struct Port<'a, Q, R, D: DeviceTypes, const N: usize, const H: usize, const QUEUES: usize> {
@@ -655,14 +660,13 @@ impl<Q, R, D: DeviceTypes, const N: usize, const H: usize, const QUEUES: usize> 
     type Denial = D::Denial;
 }
 
-impl<Q, R, D, S, A, const N: usize, const BYTES: usize, const H: usize, const QUEUES: usize>
-    TxPort<Q, R, S, A, BYTES, N> for Port<'_, Q, R, D, N, H, QUEUES>
+impl<Q, R, D, K, const N: usize, const BYTES: usize, const H: usize, const QUEUES: usize>
+    TxPort<Q, R, K, BYTES, N> for Port<'_, Q, R, D, N, H, QUEUES>
 where
     Q: TxQueuePlace<QUEUES>,
     R: Copy + Default,
-    S: Copy,
-    A: Copy,
-    D: Device<N, BYTES, H, Chain<Q>, S, A>,
+    K: Ieee80211Capabilities,
+    D: Device<N, BYTES, H, Chain<Q>, K>,
 {
     fn lend(&mut self, queue: Q, front: FrontLength) -> Result<Self::Room, NoBuffer> {
         let (memory, at) = self.book.take(Buffer::Lent(queue)).ok_or(NoBuffer)?;
@@ -765,11 +769,7 @@ where
         }
     }
 
-    fn publish<K: Ieee80211Capabilities>(
-        &mut self,
-        queue: Q,
-        publication: &mut impl Publish<R, S, A, K>,
-    ) -> Published<R> {
+    fn publish<'c>(&mut self, queue: Q, publication: &mut impl Publish<'c, R, K>) -> Published<R> {
         let book = &mut *self.book;
         let place = queue.place();
         let Some(free) = self.device.free(*book.hardware.at(queue.contender())) else {
@@ -866,10 +866,7 @@ where
         Published::Sent
     }
 
-    fn settle<T: Settlement<R>>(
-        &mut self,
-        ended: impl FnOnce(Q, SentOf<Self, S, A>) -> T,
-    ) -> Option<T> {
+    fn settle<T: Settlement<R>>(&mut self, ended: impl FnOnce(Q, SentOf<Self>) -> T) -> Option<T> {
         let book = &mut *self.book;
         let Settled {
             chain: Chain { queue, count },
@@ -925,7 +922,7 @@ where
     }
 
     fn withdraw(&mut self, queue: Q) -> Option<R> {
-        let now = TxPort::<Q, R, S, A, BYTES, N>::queue(self, queue);
+        let now = TxPort::<Q, R, K, BYTES, N>::queue(self, queue);
         if now.waiting().get() == 0 {
             return None;
         }
@@ -948,7 +945,7 @@ where
     }
 
     fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&mut R, Waiting<'_>)) {
-        let now = TxPort::<Q, R, S, A, BYTES, N>::queue(self, queue);
+        let now = TxPort::<Q, R, K, BYTES, N>::queue(self, queue);
         let book = &mut *self.book;
         let Line { list, .. } = queue.place().slot(&mut book.queues);
         // The chain's frames, which the hardware reads, are the first: those
