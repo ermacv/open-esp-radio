@@ -4,7 +4,7 @@ use super::*;
 use crate::link_monitor::tests::POLICY as WATCH;
 
 /// A connected station that watches its access point, from 31 ms on or so.
-fn watching<'id>(mint: Mint<'id, TestPools>) -> World<'id> {
+pub(super) fn watching<'id>(mint: Mint<'id, TestPools>) -> World<'id> {
     let mut world = World::new(mint, 3);
     world.station.config.link = WATCH;
     let mut world = connect_open_world(world);
@@ -124,7 +124,7 @@ fn lost_beside_ours<'id>(mint: Mint<'id, TestPools>) -> World<'id> {
 }
 
 /// Our access point runs on channel 6, its next target time at `next`.
-fn ours(next: u32) -> AccessPointFact<Caps> {
+pub(super) fn ours(next: u32) -> AccessPointFact<Caps> {
     AccessPointFact::Running {
         channel: channel(6),
         next_tbtt: at(next),

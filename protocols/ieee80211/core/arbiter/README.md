@@ -91,9 +91,14 @@ ends without `UpstreamFact::Connected` resumes the search from the original loss
 policy's time.
 
 **Our access point stops for the search as the station asks, and by no clock.** The first visit behind
-`UpstreamLossPolicy::after` stops it, and the station has the port alone until its connect is over; where that
-found nothing (`UpstreamFact::NotFound`) the access point starts again. A station that asks for no channel leaves
-it running. A visit that waits, for that stop or for a start that comes to nothing, keeps all of its listening:
+`UpstreamLossPolicy::after` stops it, and the station has the port alone. A station that asks for no channel
+leaves it running.
+
+**An access point that gave way goes back.** Whatever it stopped for (the search, a join or a move of the
+upstream to a channel that it may not serve) it keeps the channel that it ran on. As the station says that it has
+no link and seeks none (`UpstreamFact::NoLink`), the port goes there and the access point starts.
+
+A visit that waits, for that stop or for a start that comes to nothing, keeps all of its listening:
 its end is counted from the start of its lease. One that waited while our access point came up is cancelled
 (`CancelReason::AccessPointRuns`), and asked for again it is an absence.
 

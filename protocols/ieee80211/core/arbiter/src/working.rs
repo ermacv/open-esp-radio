@@ -777,7 +777,7 @@ impl<K: Ieee80211Capabilities> Working<K> {
                 self.coordinator.upstream_lost(now);
                 return;
             }
-            UpstreamFact::NotFound => self.coordinator.upstream_rescan_failed(now),
+            UpstreamFact::NoLink => self.coordinator.station_without_link(now),
         };
         self.apply(actions, leases, owed);
     }

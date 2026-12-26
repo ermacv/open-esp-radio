@@ -504,7 +504,13 @@ fn each_beacon_says_its_own_erp_protection() {
         frame[32..34].copy_from_slice(&100_u16.to_le_bytes());
         frame.extend_from_slice(elements);
         let bssid = oer_protocols_ieee802_wire::Eui48::new(BSSID);
-        let beacon = parse_sta_beacon(&frame, bssid, AidField::from_bytes([1, 0xc0])).unwrap();
+        let beacon = parse_sta_beacon(
+            &frame,
+            bssid,
+            AidField::from_bytes([1, 0xc0]),
+            oer_protocols_ieee80211_wire::channel::Band::Ghz2_4,
+        )
+        .unwrap();
         super::erp_protection(beacon.erp)
     };
     let asks = |protection, barker| {

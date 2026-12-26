@@ -363,9 +363,15 @@ with the network's name, since a hidden one answers no other: the first `directe
 the rest to everybody. An answer ends that, and the next silence is `answered` long until a beacon comes. A
 probe that is due while the station is away or a frame of its own is out goes behind it. Unanswered, the link
 ends by `StaDisconnectReason::Lost`, with a Deauthentication for inactivity, and the arbiter hears
-`UpstreamFact::Lost`. Each connect that ends without a link tells it `UpstreamFact::NotFound`, which it needs
-where it stopped our access point for the search. The Espressif stack's values are in
+`UpstreamFact::Lost`. Each end of a connect or of a link tells it `UpstreamFact::NoLink`: an access point of ours
+that gave way to the station goes back. The Espressif stack's values are in
 [its policy](../../../../../soc/espressif/family/radio/ieee80211/policy/README.md).
+
+**The network's move to another channel is followed.** Each beacon until the switch counts down to it, and the
+first one is told to the arbiter (`UpstreamFact::SwitchAnnounced`), which moves the port with the network. A beacon
+that names another primary channel than the station's was sent there: it says that the network went, and not that
+it is here. The target is one of the configuration's channels, at 40 MHz one of its wide ones and else its primary
+at 20 MHz. Where the station may not go it stays and no beacon ends its link: the silence does.
 
 The interface configuration carries `OwnAddress`; an Open Authentication
 request takes it separately from the peer's `Bssid`. Both wrap the MAC
@@ -647,4 +653,7 @@ Module tests exercise stale handshake and rule ends and what is said of a group 
 - **No modem sleep.** Only `power_save.rs` is in the machine: the station
   tells its access point its power state, and never sleeps. No power save
   on hardware.
-- **The arbiter is not told of a switch that the access point announces** (`UpstreamFact::SwitchAnnounced`).
+- **The station is not silent around a move of its network.** An announcement may ask that nobody sends until the
+  switch (IEEE Std 802.11-2024, 9.4.2.17), and on the new channel nothing should go before the access point is
+  heard there (11.8.8.2). The station's data and its own frames go on in both.
+- **A switch is read from beacons alone**, not from the Action frames that announce it too.
