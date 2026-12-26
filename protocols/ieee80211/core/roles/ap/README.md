@@ -169,6 +169,7 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 | `sa_query` | 200 ms, 1 024 ms, 10 Requests | `libnet80211.a[ieee80211_hostap.o]::ap_try_sa_query_process` |
 | `answer` | none; how long a Probe Response waits for the air | |
 | `frame` | none; how long a frame without a deadline of its own waits for the air | |
+| `sleep` | not looked for; how long a client may sleep, `inactivity` at the most. One that asks for longer is refused with status 51 | |
 | `inactivity` | 300 s | `hostap_handle_timer_process` +0xd8..0x13c |
 
 ## Limits
@@ -188,7 +189,7 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 - Whether the access point's advertisement can be sent on a network's channel
   (`ApChannel`) is asked when the network is given: the advertisement is the
   image's and the channel the application's.
-- The Listen Interval bounds nothing, and a silent client is not polled before
+- A silent client is not polled before
   it leaves, as the vendor does not.
 - 40 MHz in 2.4 GHz is the profile's choice: the 20/40 coexistence rules are
   not checked here.

@@ -671,6 +671,7 @@ fn config() -> ApConfig<ModelCaps> {
             handshake_later: Duration::from_secs(1),
             handshake_repeats: Index::constant::<3>(),
             inactivity: Duration::from_secs(300),
+            sleep: Duration::from_secs(3),
             frame: Duration::from_millis(500),
             answer: Duration::from_millis(4),
             sae: SaePolicy {
