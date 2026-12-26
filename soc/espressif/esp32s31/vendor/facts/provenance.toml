@@ -4769,24 +4769,6 @@ code = "a12bb45ed4761f55e3194d1b01cd2520ab9fadd26291c086084ed1c66a96895a"
 
 [[function]]
 artifact = "libpp"
-member = "hal_mac_ctl.o"
-symbol = "he_data_bits_per_sym"
-code = "cd4b9905faa09d1feb1413e79f21a3cbe2e887af6071f966d85aa0198fa230e1"
-
-[[function]]
-artifact = "libpp"
-member = "hal_mac_ctl.o"
-symbol = "he_preamble_su"
-code = "38ef3785253eb9b407ca4bcfbeb33f7c8ee66050b27ee90df36d217d60c65fa9"
-
-[[function]]
-artifact = "libpp"
-member = "hal_mac_ctl.o"
-symbol = "he_time_per_sym"
-code = "16ea4c74feefccf51a111b8c145a75180c68138cad9dafd77e8ba20a6b0a895a"
-
-[[function]]
-artifact = "libpp"
 member = "hal_mac_rx.o"
 symbol = "hal_mac_rx_get_end_info"
 code = "8020e76f51d53b7e2e9ce8fb19ddc1bd6f7db41cf080cda7182dd31d6ac2808f"
@@ -5648,12 +5630,6 @@ artifact = "libpp"
 member = "if_hwctrl.o"
 symbol = "ic_set_bssid"
 code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
-
-[[function]]
-artifact = "libpp"
-member = "if_hwctrl.o"
-symbol = "ic_set_he_rts_threshold_bytes_tab"
-code = "274db8e6faf8b53f6e67be75ffd48d65b670e605b14b77d2493d54a4345d01b7"
 
 [[function]]
 artifact = "libpp"

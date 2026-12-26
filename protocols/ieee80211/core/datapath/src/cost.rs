@@ -87,21 +87,38 @@ pub const fn response_air(rate: PhyRate, solicited: TxResponse) -> Duration {
     }
 }
 
-/// How the exchange of a PPDU of `psdu` at `rate` and its response, the TXOP without what goes
-/// ahead, lasts against `threshold`. It is compared by length, with the longest PSDU whose
-/// exchange ends before the threshold does: where no PSDU's does, the shortest reaches it.
+/// The longest PSDU at `rate` whose exchange, the PPDU, a SIFS and what `solicited` names at
+/// `answered`, ends before `threshold`: the TXOP without what goes ahead of it. `None` where no
+/// PSDU's does.
+pub fn longest_below(
+    rate: PhyRate,
+    (solicited, answered): (TxResponse, LegacyRate),
+    threshold: Duration,
+) -> Option<PsduOctets> {
+    const STEP: Duration = Duration::from_micros(1);
+    let answer = match solicited {
+        TxResponse::None => Duration::ZERO,
+        TxResponse::Ack => answer_air(answered, ACK)?,
+        TxResponse::BlockAck => answer_air(answered, BLOCK_ACK)?,
+    };
+    let left = threshold.checked_sub(answer)?.checked_sub(STEP)?;
+    rate.max_psdu_within(left)
+}
+
+/// A SIFS and `psdu` behind it at `rate`.
+fn answer_air(rate: LegacyRate, psdu: PsduOctets) -> Option<Duration> {
+    ppdu_air(PhyRate::Legacy(rate), psdu)?.checked_add(SIFS)
+}
+
+/// How the exchange of a PPDU of `psdu` lasts against `threshold`: by its length, against
+/// [`longest_below`]. Where no PSDU's ends sooner, the shortest reaches it.
 pub(crate) fn txop(
     rate: PhyRate,
     psdu: PsduOctets,
-    solicited: TxResponse,
+    answer: (TxResponse, LegacyRate),
     threshold: Duration,
 ) -> Txop {
-    const STEP: Duration = Duration::from_micros(1);
-    let shorter = threshold
-        .checked_sub(response_air(rate, solicited))
-        .and_then(|left| left.checked_sub(STEP))
-        .and_then(|left| rate.max_psdu_within(left));
-    match shorter {
+    match longest_below(rate, answer, threshold) {
         Some(longest) if psdu <= longest => Txop::Shorter,
         Some(_) | None => Txop::Reaches,
     }

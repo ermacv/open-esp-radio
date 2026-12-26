@@ -42,6 +42,7 @@ const S0: Reg = Reg::constant::<8>();
 
 mod description;
 mod extensions;
+mod float;
 
 const fn imm(value: i32) -> Imm {
     Imm::new_i32(value)

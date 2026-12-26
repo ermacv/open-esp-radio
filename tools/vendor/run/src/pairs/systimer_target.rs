@@ -26,6 +26,7 @@ pub const PAIR: Pair<At> = Pair {
     vendor: "systimer_hal_set_alarm_target",
     ours: "oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerTarget0::load",
     start: Start::Rom,
+    first: None,
     arguments,
     structures: Some(Structures {
         given,

@@ -342,7 +342,7 @@ impl StaAssociatedPeer {
     ) -> Result<Self, StaAssociatedPeerError> {
         use oer_protocols_ieee80211_wire::{
             extensions::wmm::WmmParameterSet,
-            he::{HePacketPadding, parse_he_capabilities, parse_he_operation, parse_he_peer_state},
+            he::{parse_he_capabilities, parse_he_operation, parse_he_peer_state},
             ht::HtAmpduParameters,
             protection::HtProtectionMode,
         };
@@ -412,8 +412,6 @@ impl StaAssociatedPeer {
                 erp,
                 ht: HtProtectionMode::from_operation_ie(access_point.ht_operation_ie_bytes()),
                 he_txop_rts_threshold: he_peer_state.and_then(|state| state.rts_threshold()),
-                he_packet_padding: he_peer_state
-                    .map_or(HePacketPadding::None, |state| state.packet_padding),
                 basic_rates: BasicRates::from_rate_elements(
                     access_point.supported_rates_bytes(),
                     access_point.extended_supported_rates_bytes(),

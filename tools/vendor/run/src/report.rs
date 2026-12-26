@@ -803,6 +803,10 @@ const fn stopped_at(stop: Stop) -> Option<Address<Image>> {
         | Stop::Wfi
         | Stop::NoCsr { .. }
         | Stop::UnsetRegister { .. }
+        | Stop::UnsetFloat { .. }
+        | Stop::FloatOperation { .. }
+        | Stop::Rounding { .. }
+        | Stop::ReservedRounding { .. }
         | Stop::Budget => None,
     }
 }

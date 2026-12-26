@@ -8,8 +8,8 @@ use oer_analysis_riscv_decode::{Extension, Extensions};
 /// ```compile_fail
 /// use oer_analysis_riscv_decode::Extension;
 /// use oer_analysis_riscv_execute::Runs;
-/// // The F extension is decoded, but this machine does not run it.
-/// const RUNS: Runs = Runs::base().with(Extension::F);
+/// // The Zcmt extension is decoded, but this machine does not run it.
+/// const RUNS: Runs = Runs::base().with(Extension::Zcmt);
 /// ```
 pub trait Implemented: Copy + sealed::Sealed {
     /// The decoder's member of the extension.
@@ -21,6 +21,7 @@ mod sealed {
     impl Sealed for super::M {}
     impl Sealed for super::C {}
     impl Sealed for super::A {}
+    impl Sealed for super::F {}
     impl Sealed for super::Zba {}
     impl Sealed for super::Zbb {}
     impl Sealed for super::Zbs {}
@@ -54,6 +55,15 @@ pub struct A;
 
 impl Implemented for A {
     const EXTENSION: Extension = Extension::A;
+}
+
+/// The F extension in part: `flw`, `fsw`, `fcvt.s.w`, `fsub.s`, `fdiv.s` and `flt.s`, rounded to
+/// nearest, ties to even. Every other operation and rounding stops the run by its name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct F;
+
+impl Implemented for F {
+    const EXTENSION: Extension = Extension::F;
 }
 
 /// The Zba extension: address computations.

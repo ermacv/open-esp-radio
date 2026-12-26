@@ -63,7 +63,8 @@ pub const OUTSIDE: [(&str, ImageAddress<Space>); 3] = [
 const XTAL_MHZ: u32 = oer_soc_espressif_esp32s31_hal::system::boot::XTAL.get() / 1_000_000;
 
 /// The calls of [`OUTSIDE`] the run answers: `rtc_clk_xtal_freq_get`.
-const ANSWERED: [(ImageAddress<Space>, u32); 1] = [(OUTSIDE[2].1, XTAL_MHZ)];
+const ANSWERED: [(ImageAddress<Space>, run::Answered); 1] =
+    [(OUTSIDE[2].1, run::Answered::By(XTAL_MHZ))];
 
 /// The address given as `init_data`, where the table lies as constants.
 pub const INIT_DATA: ImageAddress<Space> = ImageAddress::new(0xfffc_0000);

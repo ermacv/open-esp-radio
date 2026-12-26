@@ -14,6 +14,7 @@
 
 mod atomic;
 mod base;
+mod float;
 mod memory;
 mod runs;
 mod stack;
@@ -21,14 +22,15 @@ mod stack;
 mod tests;
 
 pub use base::Registers;
+pub use float::FRM;
 pub use memory::{Contents, Layout, Memory, Segment};
-pub use oer_analysis_riscv_decode::Reg;
-pub use runs::{A, C, Implemented, M, Runs, Zba, Zbb, Zbs, Zcb, Zcmp, Zicsr, Zifencei};
+pub use oer_analysis_riscv_decode::{FReg, Reg, Register, Rounding};
+pub use runs::{A, C, F, Implemented, M, Runs, Zba, Zbb, Zbs, Zcb, Zcmp, Zicsr, Zifencei};
 
 use memory::Fault;
 use oer_analysis_riscv_decode::{
-    Access, AccessKind, Computation, Csr, CsrOp, Extend, Extension, Flow, Input, Instruction,
-    Length, LoadWidth, LongerThan32Bits, Memory as Accesses, Operand, Register, Target,
+    Access, AccessKind, Computation, Csr, CsrOp, Extend, Extension, Float, Flow, Input,
+    Instruction, Length, LoadWidth, LongerThan32Bits, Memory as Accesses, Operand, Target,
     Trap as DecodedTrap, TrapReturn, Width, decode, length,
 };
 use oer_portable_values_address_space::{Address, Image};
@@ -183,6 +185,14 @@ pub enum Stop {
     UnwrittenStack { address: Address<Image> },
     /// A read of a register the entry did not give and no instruction set.
     UnsetRegister { register: u8 },
+    /// A read of a float register the entry did not give and no instruction set.
+    UnsetFloat { register: u8 },
+    /// A float operation that this machine does not model.
+    FloatOperation { mnemonic: &'static str },
+    /// A float operation in a rounding mode that this machine does not model.
+    Rounding { rounding: Rounding },
+    /// A float operation whose mode `frm` holds none.
+    ReservedRounding { frm: u32 },
     /// The bus owns the address but refused the access's width.
     BusRefused {
         address: Address<Image>,
@@ -351,7 +361,7 @@ impl Machine {
         let next = pc.get().wrapping_add(length);
         // `Runs` holds no extension without semantics here, so the decoder
         // gives no other.
-        if let Some(Extension::F | Extension::Zcmt) = instruction.extension() {
+        if let Some(Extension::Zcmt) = instruction.extension() {
             return Err(Stop::Undecoded { parcel });
         }
         if let Instruction::Wfi = instruction {
@@ -359,7 +369,7 @@ impl Machine {
         }
         // An instruction reads its sources before it writes: they are
         // read from the registers as they stood at its start.
-        let registers = self.registers;
+        let registers = self.registers.integers();
         let r = |register| registers.read(register);
         // A returning stack form loads its list first.
         let mut returns = None;
@@ -428,10 +438,10 @@ impl Machine {
                 watch.touches(attempt, address, u32::from(octets));
                 match kind {
                     AccessKind::Load {
-                        into: Register::Integer(dest),
+                        into: into @ Register::Integer(dest),
                         width,
                     } => {
-                        let value = self.load(address, width.width(), dest, bus)?;
+                        let value = self.load(address, width.width(), into, bus)?;
                         let value = match width {
                             LoadWidth::Byte(Extend::Sign) => base::extend(value, Width::Byte),
                             LoadWidth::Half(Extend::Sign) => base::extend(value, Width::Half),
@@ -457,16 +467,31 @@ impl Machine {
                         let old = self.atomic(address, op, r(from)?)?;
                         self.registers.set(into, old);
                     }
-                    // The float file is not of the set.
-                    AccessKind::Load { .. } | AccessKind::Store { .. } => {
-                        return Err(Stop::Undecoded { parcel });
+                    AccessKind::Load {
+                        into: into @ Register::Float(dest),
+                        width,
+                    } => {
+                        let word = self.load(address, width.width(), into, bus)?;
+                        self.registers.set_float(dest, word);
                     }
+                    AccessKind::Store {
+                        from: Register::Float(src),
+                        width,
+                    } => self.store(address, width, self.registers.read_float(src)?, bus)?,
                 }
             }
             Accesses::Stack(access) => self.stack(access, bus, watch)?,
         }
         if let Instruction::Zicsr(access) = instruction {
             self.control(access, r, bus)?;
+        }
+        if let Instruction::F(Float::Operation {
+            mnemonic,
+            operands,
+            rounding,
+        }) = instruction
+        {
+            self.float(mnemonic, operands, rounding, bus)?;
         }
         // A fence has no computation: one hart, and its bus sees each
         // access in program order.

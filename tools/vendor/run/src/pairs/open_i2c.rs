@@ -42,6 +42,7 @@ pub const PAIR: Pair<OpenI2c> = Pair {
     vendor: "phy_open_i2c_xpd_new",
     ours: "oer_soc_espressif_esp32s31_drivers_radio_phy::{open_i2c_xpd, open_i2c_power}",
     start: Start::InLibrary,
+    first: None,
     arguments,
     structures: None,
     pointers: &[],

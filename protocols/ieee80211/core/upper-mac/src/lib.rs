@@ -36,7 +36,7 @@ pub mod qos;
 pub mod rate_control;
 pub mod sequence;
 
-pub use protection::{HeTxopRtsBudget, ProtectionPolicy, RtsThreshold};
+pub use protection::{ProtectionPolicy, RtsThreshold};
 
 pub mod block_ack;
 

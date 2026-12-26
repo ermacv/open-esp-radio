@@ -36,6 +36,7 @@ pub mod bt_tx_pwctrl;
 pub mod chain_taken_back;
 pub mod dis_hw_set_freq;
 pub mod he_ampdu_length;
+pub mod he_rts_threshold;
 pub mod key_end;
 mod key_installed;
 pub mod mac_quiet;
@@ -410,6 +411,14 @@ pub enum Expected<C> {
     },
 }
 
+/// A function of the vendor's that runs before a pair's own, and leaves it what it reads.
+pub struct First<C> {
+    /// Its symbol.
+    pub vendor: &'static str,
+    /// Its arguments for a case, in its registers.
+    pub arguments: fn(C) -> Vec<(Reg, u32)>,
+}
+
 /// A pair: the vendor's symbol, our procedure, the start, the cases, the
 /// models of a case, our side's run, the stated differences and the
 /// expectation computed from the vendor's steps.
@@ -421,6 +430,9 @@ pub struct Pair<C: Copy + 'static> {
     /// Ours, by its path.
     pub ours: &'static str,
     pub start: Start,
+    /// The vendor's function that fills what this one reads, run before it, in place of an
+    /// installer.
+    pub first: Option<First<C>>,
     /// The vendor's function's arguments for a case, in its registers.
     pub arguments: fn(C) -> Vec<(Reg, u32)>,
     /// The structures of memory the vendor's function works over; `None`
@@ -452,10 +464,11 @@ pub struct Pair<C: Copy + 'static> {
     /// failure, in words.
     pub run_ours: RunOurs<C>,
     /// The vendor's calls the run answers instead of running them, by
-    /// symbol, each with the value it gives in `a0`: a procedure between a
-    /// pair's edges that is not the pair's subject. Ours leaves the same
+    /// symbol, each with how: a procedure between a
+    /// pair's edges that is not the pair's subject, by the value it gives in `a0`, or a function
+    /// of its arguments alone, computed. Ours leaves the same
     /// out: its side is the edges alone.
-    pub answered: &'static [(&'static str, u32)],
+    pub answered: &'static [(&'static str, run::Answered)],
     /// Each stated difference's name; its reason and `SOURCE:` are the
     /// expectation's, in the pair's module.
     pub differences: &'static [&'static str],
@@ -508,9 +521,9 @@ impl Ran {
 /// A name the image does not have: the vendor's code no longer calls what
 /// the pair says it does.
 fn answers(
-    names: &[(&str, u32)],
+    names: &[(&str, run::Answered)],
     function: impl Fn(&str) -> Option<Address<Space>>,
-) -> Result<Vec<(Address<Space>, u32)>, String> {
+) -> Result<Vec<(Address<Space>, run::Answered)>, String> {
     names
         .iter()
         .map(|(name, value)| {
@@ -577,7 +590,14 @@ impl<C: Copy> Pair<C> {
         let mut vendor_log = JournalLog::marked((self.models)(case));
         let _placed: RadioMemories = RadioMemories::new(&mut vendor_log, self.fill);
         vendor_log.block(regions::systimer::REGION, self.fill);
-        let answered = answers(self.answered, |name| image.function(name))?;
+        // A name of another library is at the address that the link gave it.
+        let outside = |name: &str| {
+            let mut names = mac_start::OUTSIDE.iter();
+            names.find(|(given, _)| *given == name).map(|&(_, at)| at)
+        };
+        let answered = answers(self.answered, |name| {
+            image.function(name).or_else(|| outside(name))
+        })?;
         let mut image = image.clone();
         for (pointer, pointee) in self.pointers {
             let to = match pointee {
@@ -610,11 +630,20 @@ impl<C: Copy> Pair<C> {
             overridden: &[],
             weak: image.weak(),
         };
-        let (ran, begins, left) = match installer {
-            Some(installer) => {
+        let before = match &self.first {
+            Some(first) => {
+                let entry = image
+                    .function(first.vendor)
+                    .ok_or_else(|| format!("the image has no `{}`", first.vendor))?;
+                Some((entry, (first.arguments)(case)))
+            }
+            None => installer.map(|installer| (installer, self.start.installing().to_vec())),
+        };
+        let (ran, begins, left) = match before {
+            Some((installer, given)) => {
                 let (installed, read) = run::run_after(
                     &image,
-                    (installer, self.start.installing()),
+                    (installer, &given),
                     &[],
                     (entry, |_: &Memory| (self.arguments)(case)),
                     calls,
@@ -686,6 +715,9 @@ pub enum Paired {
     /// `rx11AXRate2AMPDULimit`'s longest HE aggregate of a rate against the
     /// longest ours makes.
     HeAmpduLength,
+    /// `ic_get_he_rts_threshold_bytes`, the longest PSDU without an RTS by a network's threshold
+    /// of time, against ours.
+    HeRtsThreshold,
     /// `hal_mac_deinit`, the MAC asked to stop around a move of the channel,
     /// against our quiet.
     MacQuiet,
@@ -722,7 +754,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -731,6 +763,7 @@ impl Paired {
         Self::BtTxPwctrl,
         Self::AmpduDelimiters,
         Self::HeAmpduLength,
+        Self::HeRtsThreshold,
         Self::MacQuiet,
         Self::ChainTakenBack,
         Self::ChainOnAir,
@@ -759,6 +792,7 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.name,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.name,
             Self::HeAmpduLength => he_ampdu_length::PAIR.name,
+            Self::HeRtsThreshold => he_rts_threshold::PAIR.name,
             Self::MacQuiet => mac_quiet::PAIR.name,
             Self::ChainTakenBack => chain_taken_back::WAITS.name,
             Self::ChainOnAir => chain_taken_back::ON_AIR.name,
@@ -788,6 +822,7 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.vendor,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.vendor,
             Self::HeAmpduLength => he_ampdu_length::PAIR.vendor,
+            Self::HeRtsThreshold => he_rts_threshold::PAIR.vendor,
             Self::MacQuiet => mac_quiet::PAIR.vendor,
             Self::ChainTakenBack => chain_taken_back::WAITS.vendor,
             Self::ChainOnAir => chain_taken_back::ON_AIR.vendor,
@@ -817,6 +852,7 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.standing(),
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.standing(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.standing(),
+            Self::HeRtsThreshold => he_rts_threshold::PAIR.standing(),
             Self::MacQuiet => mac_quiet::PAIR.standing(),
             Self::ChainTakenBack => chain_taken_back::WAITS.standing(),
             Self::ChainOnAir => chain_taken_back::ON_AIR.standing(),
@@ -846,6 +882,7 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.differences.len(),
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.differences.len(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.differences.len(),
+            Self::HeRtsThreshold => he_rts_threshold::PAIR.differences.len(),
             Self::MacQuiet => mac_quiet::PAIR.differences.len(),
             Self::ChainTakenBack => chain_taken_back::WAITS.differences.len(),
             Self::ChainOnAir => chain_taken_back::ON_AIR.differences.len(),
@@ -875,6 +912,7 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.start,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.start,
             Self::HeAmpduLength => he_ampdu_length::PAIR.start,
+            Self::HeRtsThreshold => he_rts_threshold::PAIR.start,
             Self::MacQuiet => mac_quiet::PAIR.start,
             Self::ChainTakenBack => chain_taken_back::WAITS.start,
             Self::ChainOnAir => chain_taken_back::ON_AIR.start,
@@ -932,6 +970,11 @@ impl Paired {
             Self::HeAmpduLength => report(&he_ampdu_length::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
+            Self::HeRtsThreshold => {
+                report(&he_rts_threshold::PAIR, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
             Self::MacQuiet => report(&mac_quiet::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),

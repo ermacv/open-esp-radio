@@ -4,6 +4,7 @@
 //! (`BluetoothTxPowerLevel`) set up and taken down around an empty body.
 
 use oer_analysis_journal_run::planes::Mark;
+use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::Reg;
 use oer_portable_machine_model::{AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
@@ -36,6 +37,7 @@ pub const PAIR: Pair<Cold> = Pair {
     vendor: "phy_bt_tx_pwctrl_init",
     ours: "oer_soc_espressif_esp32s31_drivers_radio_phy::{BluetoothTxPowerLevel, within}",
     start: Start::InLibrary,
+    first: None,
     arguments,
     structures: None,
     pointers: &[],
@@ -64,7 +66,10 @@ pub const PAIR: Pair<Cold> = Pair {
 /// `phy_pbus_force_test`, so that one is not answered. SOURCE: Blobray
 /// `function-records --function phy_bt_tx_pwctrl_init` over
 /// `pin:esp32s31/libphy` (its call relocations).
-const BODY: [(&str, u32); 2] = [("phy_bt_bb_to_index", 0), ("phy_tx_pwctrl_init_cal_new", 0)];
+const BODY: [(&str, Answered); 2] = [
+    ("phy_bt_bb_to_index", Answered::By(0)),
+    ("phy_tx_pwctrl_init_cal_new", Answered::By(0)),
+];
 
 /// The vendor's two arguments, which its caller computes
 /// (`phy_bt_tx_gain_init` +0x32): zero, the index the answered

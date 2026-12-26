@@ -47,6 +47,7 @@ pub const PAIR: Pair<Case> = Pair {
     vendor: "rcGet11AXHighestRateIdx",
     ours: "oer_soc_espressif_family_radio_ieee80211_policy::rate_control::StaRateControlAssociation::new",
     start: Start::Mac,
+    first: None,
     arguments: |case| vec![(Reg::A0, case.half_megabits)],
     structures: None,
     pointers: &[],

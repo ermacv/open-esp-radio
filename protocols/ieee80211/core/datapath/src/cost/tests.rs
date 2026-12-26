@@ -270,10 +270,17 @@ fn an_exchange_reaches_a_threshold_as_long_as_itself() {
     for rate in rates {
         for octets in [14, 100, 1_538, 6_000] {
             let psdu = PsduOctets::new(octets);
-            for response in [TxResponse::Ack, TxResponse::BlockAck] {
-                let lasts = transmission_air(rate, psdu, response).unwrap();
+            for (response, answered, answer) in [
+                (TxResponse::Ack, LegacyRate::Ofdm6M, ACK_AT_6M),
+                (TxResponse::Ack, LegacyRate::Dsss1M, ACK_AT_1M),
+                (TxResponse::BlockAck, LegacyRate::Ofdm6M, BLOCK_ACK_AT_6M),
+                // 278 bits in three symbols of 96.
+                (TxResponse::BlockAck, LegacyRate::Ofdm24M, 20 + 4 * 3 + 6),
+            ] {
+                let ppdu = rate.max_ppdu_duration(psdu).unwrap();
+                let lasts = ppdu.saturating_add(Duration::from_micros(10 + answer));
                 let step = Duration::from_micros(1);
-                let of = |threshold| txop(rate, psdu, response, threshold);
+                let of = |threshold| txop(rate, psdu, (response, answered), threshold);
                 assert_eq!(of(lasts), Txop::Reaches, "{rate:?} {octets}");
                 assert_eq!(of(lasts.saturating_sub(step)), Txop::Reaches);
                 assert_eq!(of(lasts.saturating_add(step)), Txop::Shorter);

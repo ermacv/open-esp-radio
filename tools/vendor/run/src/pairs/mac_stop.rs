@@ -28,6 +28,7 @@ pub const PAIR: Pair<Ran> = Pair {
     vendor: "hal_deinit",
     ours: "oer_ip_espressif_wifi_mac_block::Mac::close_interrupts",
     start: Start::Mac,
+    first: None,
     arguments: |_| Vec::new(),
     structures: None,
     pointers: &[],

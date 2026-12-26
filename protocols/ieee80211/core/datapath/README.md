@@ -1005,6 +1005,8 @@ interface's BSS and the interface's dot11RTSThreshold (`InterfacePolicy::rts`, t
 the data of a peer, a group's, and what the engine writes itself. It is settled as the port starts the
 chain (`Publish::protection`): where the network names a threshold of time, an RTS goes ahead of an
 exchange (the PPDU, a SIFS and the response) that lasts as long or longer (IEEE Std 802.11-2024,
-26.2.1), and how long an aggregate lasts is known once its last frame joined. The aggregate's bound in a
+26.2.1), and otherwise ahead of a PSDU longer than dot11RTSThreshold, an aggregate's too (10.3.5); how
+long an aggregate is and lasts is known once its last frame joined. The response is taken at the rate that
+the network's basic rates give it (10.6.6.5.2). The aggregate's bound in a
 TXOP keeps room for the longest exchange that may go ahead of it. Behind a control frame at a DSSS
 or CCK rate nothing goes wider than 20 MHz, so the rates are asked again at that width.

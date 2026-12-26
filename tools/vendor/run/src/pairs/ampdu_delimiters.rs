@@ -176,6 +176,7 @@ pub const PAIR: Pair<Case> = Pair {
     vendor: "ppProcTxSecFrame",
     ours: "oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::TxFree::link_aggregate",
     start: Start::RomInLibrary,
+    first: None,
     arguments: |_| vec![(Reg::A0, FRAME.get())],
     structures: Some(Structures { given, left }),
     pointers: &[],

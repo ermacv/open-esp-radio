@@ -686,6 +686,27 @@ impl PhyRate {
         }
     }
 
+    /// The non-HT reference rate, by which an answer's rate is chosen: of an HT or an HE rate that
+    /// of its modulation and coding (IEEE Std 802.11-2024, 10.6.11, Table 10-10), and a non-HT rate
+    /// is its own.
+    pub const fn non_ht_reference(self) -> LegacyRate {
+        // HT repeats its eight for each stream; HE's first eight are the same.
+        let mcs = match self {
+            Self::Legacy(rate) => return rate,
+            Self::Ht(rate) => rate.mcs.index() % 8,
+            Self::He(rate) => rate.mcs.index(),
+        };
+        match mcs {
+            0 => LegacyRate::Ofdm6M,
+            1 => LegacyRate::Ofdm12M,
+            2 => LegacyRate::Ofdm18M,
+            3 => LegacyRate::Ofdm24M,
+            4 => LegacyRate::Ofdm36M,
+            5 => LegacyRate::Ofdm48M,
+            _ => LegacyRate::Ofdm54M,
+        }
+    }
+
     /// The nominal data rate in kb/s.
     pub const fn nominal_kbps(self) -> u32 {
         match self {

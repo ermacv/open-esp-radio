@@ -85,6 +85,7 @@ pub const PAIR: Pair<Installed> = Pair {
     vendor: "wDev_Insert_KeyEntry",
     ours: "oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::LinkWrites::install_pairwise",
     start: Start::Mac,
+    first: None,
     arguments: |case| {
         vec![
             (Reg::A0, CCMP),

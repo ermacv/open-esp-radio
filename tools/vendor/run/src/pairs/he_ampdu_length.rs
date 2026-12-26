@@ -107,6 +107,7 @@ pub const PAIR: Pair<Case> = Pair {
     vendor: "rx11AXRate2AMPDULimit",
     ours: "oer_protocols_ieee80211_wire::phy::PhyRate::max_psdu_within of max_txtime",
     start: Start::RomInLibrary,
+    first: None,
     // The rate by the vendor's code, 26 and the MCS; the guard interval's
     // row; the access category.
     arguments: |case| {

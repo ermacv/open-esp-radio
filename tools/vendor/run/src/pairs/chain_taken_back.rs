@@ -53,6 +53,7 @@ const BASE: Pair<Of> = Pair {
     vendor: "lmacStopTransmit",
     ours: "oer_ip_espressif_wifi_mac_block::Mac::take_back_mac_tx",
     start: Start::Mac,
+    first: None,
     arguments: |Of(queue)| vec![(super::Reg::A0, queue as u32)],
     structures: None,
     pointers: &[],

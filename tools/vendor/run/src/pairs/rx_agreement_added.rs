@@ -50,6 +50,7 @@ pub const PAIR: Pair<Entry> = Pair {
     vendor: "hal_agreement_add_rx_ba",
     ours: "oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::add_agreement",
     start: Start::Mac,
+    first: None,
     arguments: |Entry(entry)| {
         vec![
             (Reg::A0, entry.into()),

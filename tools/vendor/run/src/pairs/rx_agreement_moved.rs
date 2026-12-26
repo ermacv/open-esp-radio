@@ -48,6 +48,7 @@ pub const PAIR: Pair<Moved> = Pair {
     vendor: "hal_agreement_clr_rx_ba",
     ours: "oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::add_agreement",
     start: Start::Mac,
+    first: None,
     arguments: |_| {
         vec![
             (Reg::A0, 0),

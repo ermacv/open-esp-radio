@@ -1,4 +1,7 @@
-use oer_protocols_ieee80211_wire::phy::{FecCoding, HeGiLtf, HeMcs, HtMcs, HtRate, SpatialStreams};
+use oer_protocols_ieee80211_wire::he::HeTxopDurationRtsThreshold;
+use oer_protocols_ieee80211_wire::phy::{
+    FecCoding, HeGiLtf, HeMcs, HeRate, HtMcs, HtRate, SpatialStreams,
+};
 
 use super::*;
 use oer_protocols_ieee80211_wire::protection::ErpProtection;
@@ -38,7 +41,7 @@ fn policy(erp: ErpProtection, ht: HtProtectionMode, basic_rates: BasicRates) -> 
 fn settled(policy: &ProtectionPolicy, ppdu: ProtectedPpdu) -> Protection {
     match policy.select(ppdu) {
         Ahead::Settled(protection) => protection,
-        by_time @ Ahead::ByTxop { .. } => panic!("{by_time:?} of {ppdu:?}"),
+        open @ (Ahead::ByTxop { .. } | Ahead::ByLength { .. }) => panic!("{open:?} of {ppdu:?}"),
     }
 }
 
@@ -254,7 +257,7 @@ fn every_basic_set_selects_the_required_control_rate() {
 }
 
 #[test]
-fn the_length_threshold_protects_only_long_individual_mpdus() {
+fn the_length_threshold_protects_a_long_psdu_to_one_receiver() {
     let policy = policy(
         ErpProtection::NONE,
         HtProtectionMode::None,
@@ -271,11 +274,22 @@ fn the_length_threshold_protects_only_long_individual_mpdus() {
     );
     assert_eq!(of(mpdu(rate, TxReceiver::Individual, 2347)), rts);
     assert_eq!(of(mpdu(rate, TxReceiver::Group, 4000)), Protection::None);
-    // An aggregate is protected only by the BSS rules.
-    assert_eq!(
-        of(ampdu(ht(7, PpduBandwidth::Mhz40), TxReceiver::Individual)),
-        Protection::None
+    // How long an aggregate is, is known as its last frame joined; how wide it may be, before.
+    let aggregate = |policy: &ProtectionPolicy| {
+        policy.select(ampdu(ht(7, PpduBandwidth::Mhz40), TxReceiver::Individual))
+    };
+    let ahead = aggregate(&policy);
+    let of_length =
+        |octets| ahead.protection(PsduOctets::new(octets), |_, _| panic!("no time is asked"));
+    assert_eq!(of_length(2346), Protection::None);
+    assert_eq!(of_length(2347), rts);
+    assert_eq!((ahead.longest(), ahead.behind()), (rts, Widest::Channel));
+    let cck = self::policy(
+        ErpProtection::NONE,
+        HtProtectionMode::None,
+        basic(DSSS_BASIC),
     );
+    assert_eq!(aggregate(&cck).behind(), Widest::Mhz20);
     let off = ProtectionPolicy::new(policy.bss, RtsThreshold::Off);
     assert_eq!(
         settled(&off, mpdu(rate, TxReceiver::Individual, 4000)),
@@ -313,14 +327,17 @@ fn a_txop_as_long_as_the_networks_threshold_begins_with_an_rts() {
     ] {
         let ahead = policy.select(ppdu);
         let mut asked = None;
-        let shorter = ahead.protection(|threshold| {
+        let shorter = ahead.protection(PsduOctets::ZERO, |threshold, _| {
             asked = Some(threshold);
             Txop::Shorter
         });
         assert_eq!(asked, Some(Duration::from_micros(2_048)));
         assert_eq!(shorter, Protection::None);
         let rts = Protection::RtsCts { rate };
-        assert_eq!(ahead.protection(|_| Txop::Reaches), rts);
+        assert_eq!(
+            ahead.protection(PsduOctets::ZERO, |_, _| Txop::Reaches),
+            rts
+        );
         assert_eq!(ahead.longest(), rts);
     }
     assert_eq!(
@@ -338,7 +355,7 @@ fn a_txop_as_long_as_the_networks_threshold_begins_with_an_rts() {
     );
     let ahead = erp.select(ampdu(PhyRate::He(he(7)), one));
     assert!(matches!(
-        ahead.protection(|_| Txop::Shorter),
+        ahead.protection(PsduOctets::ZERO, |_, _| Txop::Shorter),
         Protection::CtsToSelf { .. }
     ));
     let mixed = with_threshold(
@@ -367,7 +384,10 @@ fn a_threshold_that_names_no_time_leaves_the_rule_of_the_length() {
     for units in [0, 1023] {
         let policy = with_threshold(bss, units);
         let of = |ppdu| settled(&policy, ppdu);
-        assert_eq!(of(ampdu(rate, TxReceiver::Individual)), Protection::None);
+        assert!(matches!(
+            policy.select(ampdu(rate, TxReceiver::Individual)),
+            Ahead::ByLength { .. }
+        ));
         assert_eq!(
             of(mpdu(rate, TxReceiver::Individual, 2346)),
             Protection::None
@@ -408,6 +428,7 @@ fn nothing_wider_than_20_mhz_goes_behind_a_dsss_or_cck_frame() {
         ),
     ] {
         let policy = policy(erp, mode, basic(rates));
+        let policy = ProtectionPolicy::new(policy.bss, RtsThreshold::Off);
         assert_eq!(policy.select(ampdu(wide, one)).behind(), widest);
     }
 }
@@ -421,4 +442,31 @@ fn the_erp_mandatory_rates_are_the_seven_every_erp_station_supports() {
         .map(LegacyRate::kbps)
         .collect();
     assert_eq!(kbps, [1000, 2000, 5500, 11_000, 6000, 12_000, 24_000]);
+}
+
+/// The answer's rate is the highest basic one of the PPDU's class up to its non-HT reference rate,
+/// and the highest mandatory one where the network has none so slow (IEEE Std 802.11-2024,
+/// 10.6.6.5.2 and Table 10-10).
+#[test]
+fn a_ppdu_is_answered_at_a_basic_rate_up_to_its_reference() {
+    use LegacyRate::{Dsss1M, Ofdm6M, Ofdm12M, Ofdm24M};
+    let he = |mcs| PhyRate::He(he(mcs));
+    let own = [0x82, 0x84, 0x8b, 0x96, 0x8c, 0x12, 0x18, 0x24];
+    let six_alone = (own, [0x30, 0x48, 0x60, 0x6c]);
+    for (rates, rate, answered) in [
+        (OFDM_BASIC, he(0), Ofdm6M),
+        (OFDM_BASIC, he(1), Ofdm12M),
+        // Its reference is 18 Mb/s, though it sends 25.8.
+        (OFDM_BASIC, he(2), Ofdm12M),
+        (OFDM_BASIC, he(3), Ofdm24M),
+        (OFDM_BASIC, he(9), Ofdm24M),
+        (OFDM_BASIC, ht(7, PpduBandwidth::Mhz40), Ofdm24M),
+        (OFDM_BASIC, PhyRate::Legacy(Dsss1M), Dsss1M),
+        (six_alone, he(9), Ofdm6M),
+        (DSSS_BASIC, he(9), Ofdm24M),
+        (DSSS_BASIC, he(0), Ofdm6M),
+    ] {
+        let policy = policy(ErpProtection::NONE, HtProtectionMode::None, basic(rates));
+        assert_eq!(policy.answer_rate(rate), answered, "{rate:?}");
+    }
 }

@@ -47,7 +47,7 @@ const NOTHING: Calls<'static> = Calls {
 /// An answered function's address in these tests, and its answer.
 const ANSWERED: (u32, u32) = (0x4000_2000, 40);
 /// The answered function as the calls give it.
-const ANSWERS: &[(Address<Space>, u32)] = &[(at(ANSWERED.0), ANSWERED.1)];
+const ANSWERS: &[(Address<Space>, Answered)] = &[(at(ANSWERED.0), Answered::By(ANSWERED.1))];
 
 fn log() -> JournalLog<AsWritten, Mark> {
     let mut log = JournalLog::marked(AsWritten);

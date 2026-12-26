@@ -7,7 +7,7 @@
 //! | ERP Use_Protection | BSS ERP element | CTS-to-self at a DSSS/HR rate, any receiver |
 //! | HT Protection | BSS HT Operation element | RTS/CTS to an individual receiver, CTS-to-self to a group |
 //! | HE TXOP Duration RTS Threshold | BSS HE Operation element | RTS/CTS to an individual receiver, before a PPDU of any format |
-//! | dot11RTSThreshold | Local configuration | RTS/CTS before one long individual MPDU, never an A-MPDU, while the BSS names no TXOP threshold |
+//! | dot11RTSThreshold | Local configuration | RTS/CTS before a long PSDU to an individual receiver, an A-MPDU too, while the BSS names no TXOP threshold |
 //!
 //! An RTS/CTS exchange also sets the NAV of every station that hears the CTS,
 //! so it supersedes CTS-to-self when both are required. Group-addressed PPDUs
@@ -16,8 +16,8 @@
 //! [`ProtectionPolicy::select`] is total: every PPDU receives exactly one
 //! [`Ahead`]. The ERP and HT rows follow IEEE Std 802.11-2024, 10.27.2 and 10.27.3, and the
 //! Linux mac80211, mt76x02 and rt2800 implementations. The HE row hangs on how long the TXOP
-//! lasts, which is known once the last frame of an aggregate joined: where nothing else asks for
-//! an RTS, `Ahead` keeps the question and is answered then ([`Ahead::protection`]).
+//! lasts, and the length's on the whole PSDU, which are known once the last frame of an aggregate
+//! joined: where nothing else asks for an RTS, `Ahead` keeps the question and is answered then ([`Ahead::protection`]).
 //!
 //! A control frame at a DSSS or CCK rate is a 20 MHz frame, so nothing wider goes behind it
 //! ([`Ahead::behind`]).
@@ -26,52 +26,19 @@ use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_contracts_lower_mac::Protection;
 use oer_protocols_ieee80211_wire::{
     ampdu::PsduOctets,
-    he::{HePacketPadding, HeTxopDurationRtsThreshold},
-    phy::{DsssPreamble, HeRate, LegacyRate, PhyRate, PpduBandwidth},
+    phy::{DsssPreamble, LegacyRate, PhyRate, PpduBandwidth},
     protection::HtProtectionMode,
 };
-
-/// The largest HE SU APEP length whose TXOP stays below a TXOP duration
-/// threshold: a transmitter's own PPDU duration estimate.
-pub trait HeTxopRtsBudget {
-    fn max_unprotected_apep_bytes(
-        &self,
-        threshold: HeTxopDurationRtsThreshold,
-        padding: HePacketPadding,
-        rate: HeRate,
-    ) -> u16;
-}
-
-impl<B: HeTxopRtsBudget + ?Sized> HeTxopRtsBudget for &B {
-    fn max_unprotected_apep_bytes(
-        &self,
-        threshold: HeTxopDurationRtsThreshold,
-        padding: HePacketPadding,
-        rate: HeRate,
-    ) -> u16 {
-        (**self).max_unprotected_apep_bytes(threshold, padding, rate)
-    }
-}
 
 mod bss;
 pub use bss::{BasicRates, BssProtection, ProtectedPpdu, RtsLengthThreshold, TxPsdu, TxReceiver};
 
-/// The local dot11RTSThreshold: off, or the PSDU length above which an
-/// individually addressed MPDU is protected (IEEE Std 802.11-2024, 10.3.1).
+/// The local dot11RTSThreshold: off, or the PSDU length above which a PPDU to an individual
+/// receiver is protected (IEEE Std 802.11-2024, 10.3.5).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RtsThreshold {
     Off,
     At(RtsLengthThreshold),
-}
-
-impl RtsThreshold {
-    /// Whether `psdu` exceeds the threshold.
-    fn exceeded_by(self, psdu: PsduOctets) -> bool {
-        match self {
-            Self::Off => false,
-            Self::At(threshold) => psdu.get() > u32::from(threshold.bytes()),
-        }
-    }
 }
 
 /// How long the TXOP of one PPDU lasts against a threshold.
@@ -103,6 +70,17 @@ pub enum Ahead {
     ByTxop {
         /// The network's threshold.
         threshold: Duration,
+        /// The rate that the PPDU is answered at.
+        answered: LegacyRate,
+        /// The rate of the RTS and its CTS.
+        rate: LegacyRate,
+        /// What goes ahead of a shorter one.
+        shorter: Protection,
+    },
+    /// The same where the PSDU is longer than `threshold`.
+    ByLength {
+        /// The interface's dot11RTSThreshold.
+        threshold: RtsLengthThreshold,
         /// The rate of the RTS and its CTS.
         rate: LegacyRate,
         /// What goes ahead of a shorter one.
@@ -111,18 +89,35 @@ pub enum Ahead {
 }
 
 impl Ahead {
-    /// What goes ahead, `txop` telling how the TXOP lasts against the threshold it is given.
-    pub fn protection(self, txop: impl FnOnce(Duration) -> Txop) -> Protection {
+    /// What goes ahead of a PPDU of `psdu`, `txop` telling how its TXOP lasts against the threshold
+    /// it is given, answered at the rate it is given.
+    pub fn protection(
+        self,
+        psdu: PsduOctets,
+        txop: impl FnOnce(Duration, LegacyRate) -> Txop,
+    ) -> Protection {
         match self {
             Self::Settled(protection) => protection,
             Self::ByTxop {
                 threshold,
+                answered,
                 rate,
                 shorter,
-            } => match txop(threshold) {
+            } => match txop(threshold, answered) {
                 Txop::Shorter => shorter,
                 Txop::Reaches => Protection::RtsCts { rate },
             },
+            Self::ByLength {
+                threshold,
+                rate,
+                shorter,
+            } => {
+                if threshold.exceeded_by(psdu) {
+                    Protection::RtsCts { rate }
+                } else {
+                    shorter
+                }
+            }
         }
     }
 
@@ -130,7 +125,7 @@ impl Ahead {
     pub const fn longest(self) -> Protection {
         match self {
             Self::Settled(protection) => protection,
-            Self::ByTxop { rate, .. } => Protection::RtsCts { rate },
+            Self::ByTxop { rate, .. } | Self::ByLength { rate, .. } => Protection::RtsCts { rate },
         }
     }
 
@@ -165,13 +160,6 @@ impl ProtectionPolicy {
             PhyRate::Ht(rate) => (true, ht_protects(self.bss.ht, rate.bandwidth())),
             PhyRate::He(_) => (true, ht_protects(self.bss.ht, PpduBandwidth::Mhz20)),
         };
-        // The length threshold applies to one MPDU; an aggregate is protected
-        // only by the BSS rules above. The network's threshold of time stands in its place
-        // (IEEE Std 802.11-2024, 10.3.5).
-        let long = match ppdu.psdu {
-            TxPsdu::Mpdu(psdu) => self.rts_threshold.exceeded_by(psdu),
-            TxPsdu::Ampdu => false,
-        };
         let rate = self.control_rate(ppdu.rate);
         let without_rts = if ht_protected || (self.bss.erp.use_protection() && non_dsss) {
             Protection::CtsToSelf { rate }
@@ -183,14 +171,58 @@ impl ProtectionPolicy {
             (TxReceiver::Individual, _) if ht_protected => {
                 Ahead::Settled(Protection::RtsCts { rate })
             }
-            (TxReceiver::Individual, None) if long => Ahead::Settled(Protection::RtsCts { rate }),
-            (TxReceiver::Individual, None) => Ahead::Settled(without_rts),
+            // The network's threshold of time stands in the place of the length's (IEEE Std
+            // 802.11-2024, 10.3.5).
+            (TxReceiver::Individual, None) => match (self.rts_threshold, ppdu.psdu) {
+                (RtsThreshold::Off, _) => Ahead::Settled(without_rts),
+                (RtsThreshold::At(threshold), TxPsdu::Mpdu(psdu)) => {
+                    Ahead::Settled(if threshold.exceeded_by(psdu) {
+                        Protection::RtsCts { rate }
+                    } else {
+                        without_rts
+                    })
+                }
+                (RtsThreshold::At(threshold), TxPsdu::Ampdu) => Ahead::ByLength {
+                    threshold,
+                    rate,
+                    shorter: without_rts,
+                },
+            },
             (TxReceiver::Individual, Some(threshold)) => Ahead::ByTxop {
                 threshold: threshold.span(),
+                answered: self.answer_rate(ppdu.rate),
                 rate,
                 shorter: without_rts,
             },
         }
+    }
+
+    /// The rate of the answer to a PPDU at `data`: the highest basic rate of its class, OFDM or not,
+    /// that is no faster than its non-HT reference rate, else the highest mandatory one
+    /// (IEEE Std 802.11-2024, 10.6.6.5.2).
+    fn answer_rate(&self, data: PhyRate) -> LegacyRate {
+        let reference = data.non_ht_reference();
+        let fits = |rate: &LegacyRate| {
+            rate.is_ofdm() == reference.is_ofdm() && rate.kbps() <= reference.kbps()
+        };
+        let faster = |one: LegacyRate, other: LegacyRate| {
+            if other.kbps() > one.kbps() {
+                other
+            } else {
+                one
+            }
+        };
+        let basic = self.bss.basic_rates.rates().filter(fits).reduce(faster);
+        basic.unwrap_or_else(|| {
+            // The slowest of each class is mandatory, and no reference is slower.
+            let slowest = if reference.is_ofdm() {
+                LegacyRate::Ofdm6M
+            } else {
+                LegacyRate::Dsss1M
+            };
+            let mandatory = BasicRates::ERP_MANDATORY.rates().filter(fits);
+            mandatory.fold(slowest, faster)
+        })
     }
 
     /// Control-frame rate for one data rate.

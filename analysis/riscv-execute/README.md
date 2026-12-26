@@ -20,12 +20,18 @@ load, a store, a transfer taken).
 A machine is given its set as a `Runs`, a const item at its caller:
 `const RUNS: Runs = Runs::base().with(M).with(C);`. The set holds the RV32I
 base and only the extensions this machine implements, each a marker type of
-the sealed trait `Implemented`: M, A, C, Zba, Zbb, Zbs, Zcb, Zcmp, Zicsr and
-Zifencei. Asking for another, such as F, does not compile; a doctest holds it. The machine decodes with exactly this set.
+the sealed trait `Implemented`: M, A, C, F in part, Zba, Zbb, Zbs, Zcb, Zcmp, Zicsr and
+Zifencei. Asking for another, such as Zcmt, does not compile; a doctest holds it. The machine decodes with exactly this set.
 
 `base.rs` holds the integer registers and RV32I's control and accesses,
-`atomic.rs` the A extension on one hart, `stack.rs` Zcmp's lists. The others have
+`atomic.rs` the A extension on one hart, `float.rs` what is modelled of F, `stack.rs` Zcmp's lists. The others have
 no module: the decoder gives the operation that each form encodes and its value.
+
+**Of F six operations run**: `flw`, `fsw`, `fcvt.s.w`, `fsub.s`, `fdiv.s` and `flt.s`. Every other
+stops the run by its name (`Stop::FloatOperation`). A rounding is the instruction's own mode, or
+`frm`'s, asked of the bus, where it leaves it to that; to nearest with ties to even is the one modelled,
+and another stops the run by its name (`Stop::Rounding`), exact result or not. A NaN is the canonical
+one. The exception flags are not kept: `fflags` is the bus's to answer.
 
 **A control register is the bus's** (`Bus::read_csr`, `Bus::write_csr`): the
 machine makes the access's old and new value and knows no register by its
