@@ -29,7 +29,8 @@
 //!   after that. Found on the access point's channel, the station joins it
 //!   again; found elsewhere, it is joined as any network elsewhere is.
 //! - **The upstream stays lost.** An [`UpstreamLossPolicy`] bounds the
-//!   search: [`UpstreamLossPolicy::after`] the loss, the access point stops,
+//!   search: the first channel that the station asks for [`UpstreamLossPolicy::after`]
+//!   the loss stops the access point,
 //!   the station scans alone and joins the upstream, and the access point
 //!   starts on the upstream's channel. A scan that finds none starts the
 //!   access point again on its previous channel, and the next attempt
@@ -166,8 +167,9 @@ pub enum UpstreamLossAction {
 /// wait without end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UpstreamLossPolicy {
-    /// How long after the loss, or after a scan that found no upstream, the
-    /// action runs.
+    /// How long after the loss, or after a scan that found no upstream, a
+    /// channel that the station asks for runs the action. A station that asks
+    /// for none leaves the access point alone.
     pub after: Duration,
     pub action: UpstreamLossAction,
 }
@@ -797,11 +799,19 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
         }
     }
 
-    /// The [`UpstreamLossPolicy`]'s action is due: the access point stops,
-    /// and the station, alone on the port, scans for the upstream. Report
+    /// The station asks for a channel at `now`. Once the [`UpstreamLossPolicy`]'s
+    /// action is due the access point stops for it, and the station, alone
+    /// on the port, scans for the upstream. Report
     /// the outcome: [`Self::station_connected`] when it joined,
     /// [`Self::upstream_rescan_failed`] when it did not.
-    pub fn upstream_rescan(&mut self) -> CoordinatorActions<K> {
+    pub fn upstream_rescan(
+        &mut self,
+        now: Instant,
+        policy: UpstreamLossPolicy,
+    ) -> CoordinatorActions<K> {
+        if self.upstream_loss_due(policy).is_none_or(|due| now < due) {
+            return CoordinatorActions::none();
+        }
         let (Upstream::Searching { .. }, AccessPoint::Running(schedule)) =
             (self.upstream, self.access_point)
         else {

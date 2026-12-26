@@ -242,7 +242,7 @@ fn a_station_alone_has_the_port_where_it_scans() {
             started,
             ArbiterAction::Station(StationNotice::LeaseStarted)
         ));
-        assert_eq!((here.until(), here.back()), (at(13), None));
+        assert_eq!(here.back(), None);
         assert_eq!(arbiter.poll_deadline(), Some(at(13)));
         let ArbiterAction::Station(StationNotice::LeaseEnded(place)) = one(arbiter, at(13)) else {
             panic!("it is over");
@@ -304,10 +304,7 @@ fn beside_an_access_point_a_scan_is_an_absence_behind_its_beacon() {
         let (arbiter, place, _) = alone(mint);
         runs(arbiter, 1);
         let there = visits(arbiter, at(0), (6, 10), place);
-        assert_eq!(
-            (there.from(), there.back(), there.until()),
-            (at(52), Some(at(65)), at(68))
-        );
+        assert_eq!(there.back(), Some(at(65)));
         assert_eq!(there.access_point(), Some(channel(1)));
         assert_eq!(arbiter.poll_deadline(), Some(at(51)));
         assert!(actions(arbiter, at(50)).is_empty());
@@ -355,12 +352,14 @@ fn the_absences_step_over_the_interval_for_each_channel() {
                 for (number, heard) in (2..).zip(&mut heard) {
                     let there = visits(arbiter, now, (number, 10), place);
                     let phase = |at: Instant| (at.as_micros() - 50_000) % 102_400;
-                    let (from, back) = (phase(there.from()), phase(there.back().unwrap()));
-                    let home = phase(there.until());
+                    // It is ordered 1 ms ahead, and the way home takes 3 ms.
+                    let from = phase(arbiter.poll_deadline().unwrap()) + 1_000;
+                    let back = phase(there.back().unwrap());
+                    let home = back + 3_000;
                     assert!(from < back && back < home, "home before our next beacon");
                     // Behind the way there, 3 ms.
                     heard.push((from + 3_000, back));
-                    now = there.until();
+                    now = there.back().unwrap().saturating_add(ms(3));
                     arbiter.visited(there);
                     let ArbiterAction::Station(StationNotice::LeaseCancelled(_, back)) =
                         one(arbiter, now)
@@ -810,9 +809,9 @@ fn an_access_point_that_stops_cancels_the_absences_beside_it() {
     }
 }
 
-/// The search for a lost upstream: an absence a beacon while it is dense, then sparser, until the
-/// policy stops the access point. The station scans alone then, and where it finds nothing the port
-/// comes back and the access point starts again.
+/// The search for a lost upstream: an absence a beacon while it is dense, then sparser. Behind the
+/// policy's time the next channel that the station asks for stops our access point. The station scans
+/// alone then, and where it finds nothing the port comes back and the access point starts again.
 #[test]
 fn a_lost_upstream_is_searched_for_then_the_access_point_stops() {
     installed(|mint| {
@@ -834,7 +833,7 @@ fn a_lost_upstream_is_searched_for_then_the_access_point_stops() {
         for _ in 0..5 {
             let there = arbiter.visit(now, channel(6), ms(10), place).unwrap();
             // Which of our intervals it lies in.
-            spans.push((there.from().as_micros() - 50_000) / 102_400);
+            spans.push((there.back().unwrap().as_micros() - 50_000) / 102_400);
             now = arbiter.poll_deadline().unwrap();
             assert_eq!(actions(arbiter, now).len(), 2);
             arbiter.moved(MoveDone::Moved);
@@ -844,14 +843,17 @@ fn a_lost_upstream_is_searched_for_then_the_access_point_stops() {
             place = back;
         }
         assert_eq!(spans, [0, 1, 2, 3, 13]);
-        let due = arbiter.poll_deadline().unwrap();
-        assert_eq!(due, at(30_010));
+        // Nobody asks for a channel, and it runs on.
+        assert_eq!(arbiter.poll_deadline(), None);
+        let due = at(30_010);
+        assert!(actions(arbiter, due).is_empty());
+        let there = visits(arbiter, due, (6, 10), place);
+        assert_eq!((there.back(), there.access_point()), (None, None));
         assert!(matches!(
             one(arbiter, due),
             ArbiterAction::AccessPoint(AccessPointCommand::Stop)
         ));
         arbiter.access_point(AccessPointFact::Stopped);
-        let there = visits(arbiter, due, (6, 10), place);
         let _order = moves(arbiter, due);
         arbiter.moved(MoveDone::Moved);
         let _told = actions(arbiter, due);
@@ -873,28 +875,106 @@ fn a_lost_upstream_is_searched_for_then_the_access_point_stops() {
     });
 }
 
-/// A join waits for no loss, and one that failed resumes the search and its deadline: it gives no new
-/// one.
+/// A visit that waits for our access point is listened to in full, however long that takes to go.
 #[test]
-fn a_failed_upstream_join_resumes_the_original_loss_deadline() {
+fn a_visit_that_waits_loses_none_of_its_listening() {
+    // Stopped for it, or on its way up as it is asked for, and stopped then.
+    for starts in [false, true] {
+        installed(|mint| {
+            let (arbiter, home, _) = connected(mint);
+            arbiter.want_access_point();
+            let _start = one(arbiter, at(0));
+            if !starts {
+                runs(arbiter, 1);
+            }
+            arbiter.upstream(at(10), UpstreamFact::Lost);
+            arbiter.leave(home);
+            let place = gone(arbiter, at(10));
+            let there = visits(arbiter, at(31_000), (6, 10), place);
+            assert_eq!(there.back(), None);
+            let told = actions(arbiter, at(31_000));
+            assert_eq!(told.len(), usize::from(!starts), "{told:?}");
+            // Fifty times as long as it listens.
+            assert_eq!(arbiter.poll_deadline(), None);
+            assert!(actions(arbiter, at(31_500)).is_empty());
+            arbiter.access_point(AccessPointFact::Stopped);
+            assert!(matches!(moves(arbiter, at(31_500)), MoveOrder::Home { .. }));
+            arbiter.moved(MoveDone::Moved);
+            assert!(matches!(
+                one(arbiter, at(31_503)),
+                ArbiterAction::Station(StationNotice::LeaseStarted)
+            ));
+            // The dwell, and 3 ms to set the receive rule.
+            assert_eq!(arbiter.poll_deadline(), Some(at(31_516)));
+            assert!(actions(arbiter, at(31_515)).is_empty());
+            let _place = gone(arbiter, at(31_516));
+        });
+    }
+}
+
+/// Our access point comes up while a visit waits for it: the visit is off, and is none that was
+/// listened to. Asked for again it is an absence with all of its listening.
+#[test]
+fn a_visit_beside_an_access_point_that_came_up_is_asked_for_again() {
     installed(|mint| {
         let (arbiter, home, _) = connected(mint);
-        runs(arbiter, 1);
-        arbiter.upstream(at(10), UpstreamFact::Lost);
+        arbiter.want_access_point();
+        let _start = one(arbiter, at(0));
         arbiter.leave(home);
-        let place = gone(arbiter, at(10));
-        assert_eq!(arbiter.poll_deadline(), Some(at(30_010)));
-        let join = joins(arbiter, at(20), 1, place);
-        assert!(matches!(
-            one(arbiter, at(20)),
-            ArbiterAction::Station(StationNotice::LeaseStarted)
-        ));
-        assert_eq!(arbiter.poll_deadline(), None);
-        assert_eq!(actions(arbiter, at(40_000)).len(), 0);
-        arbiter.leave(join);
-        let _place = gone(arbiter, at(20_000));
-        assert_eq!(arbiter.poll_deadline(), Some(at(30_010)));
+        let place = gone(arbiter, at(1));
+        let _there = visits(arbiter, at(1), (6, 10), place);
+        assert!(actions(arbiter, at(40)).is_empty());
+        runs(arbiter, 1);
+        let ArbiterAction::Station(StationNotice::LeaseCancelled(
+            CancelReason::AccessPointRuns,
+            place,
+        )) = one(arbiter, at(40))
+        else {
+            panic!("it is off");
+        };
+        let there = visits(arbiter, at(40), (6, 10), place);
+        let MoveOrder::Absence { from, back, .. } = actions(arbiter, at(51))
+            .into_iter()
+            .find_map(|action| match action {
+                ArbiterAction::Move(order) => Some(order),
+                _ => None,
+            })
+            .expect("it is ordered")
+        else {
+            panic!("an absence");
+        };
+        assert_eq!(there.back(), Some(back));
+        assert_eq!(back, from.saturating_add(ms(3 + 10)));
     });
+}
+
+/// A join that failed resumes the search from the loss: the first channel that is asked for behind its
+/// time stops our access point, and not one before it.
+#[test]
+fn a_failed_upstream_join_resumes_the_original_loss_deadline() {
+    for (asks, stops) in [(30_009, false), (30_010, true)] {
+        installed(|mint| {
+            let (arbiter, home, _) = connected(mint);
+            runs(arbiter, 1);
+            arbiter.upstream(at(10), UpstreamFact::Lost);
+            arbiter.leave(home);
+            let place = gone(arbiter, at(10));
+            let join = joins(arbiter, at(20), 1, place);
+            assert!(matches!(
+                one(arbiter, at(20)),
+                ArbiterAction::Station(StationNotice::LeaseStarted)
+            ));
+            assert_eq!(arbiter.poll_deadline(), None);
+            arbiter.leave(join);
+            let place = gone(arbiter, at(20_000));
+            let _there = visits(arbiter, at(asks), (6, 10), place);
+            let stop = |action: &Action<'_>| {
+                matches!(action, ArbiterAction::AccessPoint(AccessPointCommand::Stop))
+            };
+            let told = actions(arbiter, at(asks));
+            assert_eq!(told.iter().any(stop), stops, "{told:?}");
+        });
+    }
 }
 
 /// The station's place comes back at `now`, and nothing else is owed.

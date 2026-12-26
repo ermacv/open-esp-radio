@@ -88,7 +88,16 @@ an independent poll loop or channel cursor. The station says that it lost the up
 from its leases: a visit is one of the search, a stay is a join of what it found, by the rules of any join
 (`joins_away` where our access point is on another channel, so its move is announced once), and a stay that
 ends without `UpstreamFact::Connected` resumes the search from the original loss instant, including its loss
-policy deadline. An access point that the policies stopped starts again once it said that it stopped, and once the port
+policy's time.
+
+**Our access point stops for the search as the station asks, and by no clock.** The first visit behind
+`UpstreamLossPolicy::after` stops it, and the station has the port alone until its connect is over; where that
+found nothing (`UpstreamFact::NotFound`) the access point starts again. A station that asks for no channel leaves
+it running. A visit that waits, for that stop or for a start that comes to nothing, keeps all of its listening:
+its end is counted from the start of its lease. One that waited while our access point came up is cancelled
+(`CancelReason::AccessPointRuns`), and asked for again it is an absence.
+
+An access point that the policies stopped starts again once it said that it stopped, and once the port
 is where the upstream is: the way back of a failed scan, or a switch that the port follows, comes first.
 The coordinator cannot be copied into another owner.
 

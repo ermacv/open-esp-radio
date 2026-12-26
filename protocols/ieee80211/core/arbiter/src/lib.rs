@@ -29,6 +29,7 @@
 //!   home starts as it is ordered,
 //!   since nothing comes back before it is over: what the station gives for its channel from then on
 //!   goes there.
+//! - **A visit's listening is counted from its start.** What it waited for takes nothing of it.
 //! - **What is out ends by its time**, and nothing calls it home before. A lease that is given back or
 //!   cancelled in the middle of one ends as the port is home.
 //! - **A move is ordered when it is due**, a lead of the policy's before it begins, and not when it is
@@ -36,7 +37,7 @@
 //! - **A lease that did not begin is cancelled as the port moves for both** ([`CancelReason::Switch`]),
 //!   and so is an absence that would reach into such a move.
 //! - **The upstream** (the access point the station is connected to) is the [`coordinator`]'s: the
-//!   station reports its switch announcements, its loss and where it found it again
+//!   station reports its switch announcements, its loss and that a connect found nothing
 //!   ([`UpstreamFact`]); the arbiter has the access point announce the switch, moves the port when the
 //!   access point says that it switches ([`AccessPointFact::Switches`]), stops and starts the access
 //!   point, and tells the station where the port went ([`StationNotice::Moved`]) or that it must leave.
@@ -132,23 +133,11 @@ pub struct Visit<
     Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
 > {
     id: LeaseId<'id, Path>,
-    from: Instant,
-    until: Instant,
     back: Option<Instant>,
     access_point: Option<SupportedChannel<K>>,
 }
 
 impl<K, Path: PoolPath> Visit<'_, K, Path> {
-    /// When it starts, at the earliest.
-    pub const fn from(&self) -> Instant {
-        self.from
-    }
-
-    /// When it ends.
-    pub const fn until(&self) -> Instant {
-        self.until
-    }
-
     /// When the port begins its way home, which is until when the station may listen there; `None`
     /// where the port remains.
     pub const fn back(&self) -> Option<Instant> {
@@ -450,7 +439,7 @@ pub struct ArbiterPolicy {
     pub follow: ApFollowPolicy,
     /// How the search for a lost upstream spaces its absences.
     pub search: ApSearchPolicy,
-    /// When the pair gives up waiting for a lost upstream.
+    /// Behind which time a visit stops our access point for the search of a lost upstream.
     pub loss: UpstreamLossPolicy,
 }
 
@@ -643,7 +632,9 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
 
     /// Lease `channel` to the station for `dwell`, from `now` on or as soon as it may be. While the
     /// upstream is lost and our access point runs, the visits are a search, spaced by
-    /// [`ArbiterPolicy::search`].
+    /// [`ArbiterPolicy::search`], and the first one behind [`ArbiterPolicy::loss`] stops our access point:
+    /// the port is the station's until its connect is over. Where the port remains, the dwell is counted
+    /// from the start of the lease, however long that is waited for.
     ///
     /// # Errors
     ///
@@ -659,7 +650,8 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
         let Run::On(run) = &mut self.run else {
             return Err((NoRun, place));
         };
-        let (at, visit) = run.visits(now, id, (channel, dwell), &self.policy);
+        let after = (&mut self.leases, &mut self.owed);
+        let (at, visit) = run.visits(now, id, (channel, dwell), &self.policy, after);
         self.leases.primary = working::Primary::Leased(id, channel, place, at);
         Ok(visit)
     }

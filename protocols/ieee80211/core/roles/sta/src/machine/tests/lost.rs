@@ -110,48 +110,76 @@ fn a_probe_waits_for_the_frame_before_it() {
     });
 }
 
-/// Beside an access point of ours the arbiter hears of the loss: behind its time it stops that access
-/// point, so that the station has the radio alone, and starts it again as a connect finds nothing.
+/// A station whose access point on channel 6 is lost at 9.5 s, beside one of ours there.
+fn lost_beside_ours<'id>(mint: Mint<'id, TestPools>) -> World<'id> {
+    let mut world = watching(mint);
+    world.arbiter.want_access_point();
+    world.arbiter.access_point(ours(100));
+    world.receive(at(1_000), &beacon());
+    while world.station.is_connected() {
+        world.advance();
+    }
+    world.take();
+    world
+}
+
+/// Our access point runs on channel 6, its next target time at `next`.
+fn ours(next: u32) -> AccessPointFact<Caps> {
+    AccessPointFact::Running {
+        channel: channel(6),
+        next_tbtt: at(next),
+        beacon_interval: oer_protocols_ieee80211_wire::tsf::BeaconInterval::new(
+            oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
+        )
+        .unwrap(),
+    }
+}
+
+const STOP: Seen = Seen::AccessPoint(AccessPointCommand::Stop);
+
+/// The application does not connect again: our access point runs on, and nothing is waited for.
 #[test]
-fn the_arbiter_hears_that_the_access_point_is_lost_and_not_found() {
+fn our_access_point_runs_on_beside_a_station_that_does_not_connect_again() {
     installed(|mint| {
-        let mut world = watching(mint);
-        let runs = |now| AccessPointFact::Running {
-            channel: channel(6),
-            next_tbtt: now,
-            beacon_interval: oer_protocols_ieee80211_wire::tsf::BeaconInterval::new(
-                oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
-            )
-            .unwrap(),
-        };
-        world.arbiter.want_access_point();
-        world.arbiter.access_point(runs(at(100)));
-        world.receive(at(1_000), &beacon());
-        while world.station.is_connected() {
-            world.advance();
+        let mut world = lost_beside_ours(mint);
+        assert_eq!(world.arbiter.poll_deadline(), None);
+        for now in [at(39_500), at(3_600_000)] {
+            world.run(now);
+            assert_eq!(world.take(), []);
         }
-        let lost = at(9_500);
-        world.take();
-        let due = world.arbiter.poll_deadline();
-        assert_eq!(due, Some(lost.saturating_add(Duration::from_secs(30))));
-        world.run(due.unwrap());
-        let stop = Seen::AccessPoint(AccessPointCommand::Stop);
-        assert!(world.take().contains(&stop));
+    });
+}
+
+/// A connect behind the policy's time stops our access point, whose stop takes a second here. Each
+/// channel is listened to all the same, and as nothing is found the access point starts again.
+#[test]
+fn a_connect_long_behind_the_loss_has_the_radio_alone() {
+    installed(|mint| {
+        let mut world = lost_beside_ours(mint);
+        let built = world.losses.built;
+        world.command(at(40_000), 2, StaCommand::Connect).unwrap();
+        world.run(at(40_000));
+        assert_eq!(world.take(), [STOP]);
+        let waits = (world.station.poll_deadline(), world.arbiter.poll_deadline());
+        assert_eq!(waits, (None, None), "its stop is waited for");
         world.arbiter.access_point(AccessPointFact::Stopped);
-        let from = at(40_000);
-        world.command(from, 2, StaCommand::Connect).unwrap();
-        world.run(from);
+        world.run(at(41_000));
         let mut seen = world.take();
-        for _ in 0..8 {
-            if !matches!(world.station.state, State::Idle) {
-                world.advance();
-                seen.extend(world.take());
-            }
+        let from = at(41_000);
+        let mut now = from;
+        while !matches!(world.station.state, State::Idle) {
+            now = world.advance();
+            seen.extend(world.take());
         }
+        world.run(now);
+        seen.extend(world.take());
+        // Both channels, 10 ms each, and a probe on each.
+        assert!(now >= from.saturating_add(Duration::from_millis(20)));
+        assert_eq!(world.losses.built, built + 2);
         let scan = ScanCoverage::Complete;
         let not_found = StaNotice::Disconnected(StaDisconnectReason::NotFound { scan });
         assert!(seen.contains(&Seen::Notify(not_found)), "{seen:?}");
-        let start = AccessPointCommand::Start(channel(6));
-        assert!(seen.contains(&Seen::AccessPoint(start)), "{seen:?}");
+        let start = Seen::AccessPoint(AccessPointCommand::Start(channel(6)));
+        assert!(seen.contains(&start), "{seen:?}");
     });
 }
