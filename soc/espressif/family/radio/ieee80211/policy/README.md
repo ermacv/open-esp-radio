@@ -117,4 +117,5 @@ Two things are otherwise than the vendor's, by decision. Ours is evaluated as an
 the vendor's as the next frame is picked, so behind a pause ours is later by that one frame: the
 pair `rate-evaluated` of [`cargo vendor-run`](../../../../../../tools/vendor/run/README.md) shows it.
 And each peer counts its evaluations, of which every fourth judges a settled record, where the
-vendor has one count for all peers. A time that never was is none, and not the zero of a boot.
+vendor has one count for all peers (the owner's word, 2026-12-26): one client's traffic does not
+decide when another's rate is judged. A time that never was is none, and not the zero of a boot.

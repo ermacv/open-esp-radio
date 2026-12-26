@@ -687,7 +687,8 @@ impl RateControlState {
     /// - It is asked at an exchange's end, and the vendor asks as he picks the
     ///   next frame's schedule (`rcGetSched+0x4a`). Behind a pause the vendor's
     ///   verdict has the pause in it, and ours was made before it.
-    /// - Each peer counts its own evaluations; the vendor has one count for all.
+    /// - Each peer counts its own evaluations; the vendor has one count for all
+    ///   (the owner's word, 2026-12-26).
     ///
     /// SOURCE(esp32s31): complete `libpp[trc.o]::rcUpdateRate`, but for the two rates of
     /// Espressif's Long Range and the flag `rc+135` that guards them, which no
