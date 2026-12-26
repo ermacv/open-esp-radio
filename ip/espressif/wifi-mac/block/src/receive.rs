@@ -39,7 +39,7 @@ use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, Uns
 
 #[cfg(any(test, feature = "test-support"))]
 use oer_portable_machine_mmio::Placement;
-use oer_portable_memory_dma::{DmaRef, DmaWindow};
+use oer_portable_memory_dma::{DmaRef, DmaWindow, DmaWindowAddress};
 
 use oer_ip_espressif_wifi_mac_receive_order::{
     Completed, Cursor, Exchangeable, Geometry, Left, Pointer, Port, Rearmable, ReceiveList, Rung,
@@ -59,6 +59,7 @@ mod words;
 use descriptor::{RxDescriptor, cursor_ring_index, rx_armed_word};
 pub use walker::{ReceiveWalker, Reload, Walker};
 use walker::{held::Operations, of};
+use words::Limits;
 pub use words::MacRxNextDescriptorObservation;
 
 #[cfg(test)]
@@ -127,6 +128,11 @@ impl<M: DmaWindow + 'static, const N: usize> RxTable<M, N> {
     pub fn new(table: SharedPlaced<RxDescriptors<M, N>>) -> Self {
         let (descriptors, at) = table.into_parts();
         Self { descriptors, at }
+    }
+
+    /// The addresses of the table's first octet and of its last descriptor.
+    fn reach(&self) -> [DmaWindowAddress<M>; 2] {
+        [Index::FIRST, Index::FIRST.retreat()].map(|at| self.at.element(at).address())
     }
 
     /// The ring's first address, which the walker's cursor reads against.
@@ -258,7 +264,7 @@ where
     };
 
     /// The cold publication, built in its place: the walker's buffer
-    /// configuration; every descriptor armed with one of the parts' buffers
+    /// configuration, held to this ring's own memory; every descriptor armed with one of the parts' buffers
     /// and linked to the next, the last one's link zero; the window selected
     /// and BASE = the ring's head (`HW_RX_BASE_HEAD_20261122`). It is made
     /// over the open MAC of the walker's instance, its runtime stop held. The
@@ -292,7 +298,7 @@ where
         } = parts;
         let walker = of(&mut held);
         let descriptors = &*table.descriptors;
-        walker.initialize_prefix();
+        walker.initialize_prefix(Limits::round(table.reach(), arena.reach()));
         // Every descriptor armed; all but the last linked to the next, the one
         // before the last the tail (its link zero), the last linked by none:
         // the order holds it.

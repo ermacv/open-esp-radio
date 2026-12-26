@@ -5,7 +5,10 @@ use std::{vec, vec::Vec};
 
 use oer_portable_machine_mmio::Host;
 
-use super::ReceiveWalker;
+use oer_portable_memory_dma::DmaWindowAddress;
+use oer_portable_values_bounded::bits::U32;
+
+use super::{Limits, ReceiveWalker};
 use crate::receive::tests::Memory;
 use crate::registers::{self, RxDma};
 
@@ -30,19 +33,40 @@ impl Words {
 /// A memory pattern with every opaque field set, so a kept bit shows.
 const FILL: u32 = 0xa5a5_a5a5;
 
+/// The limits round a table and buffers of these first and last addresses.
+fn round(table: [u32; 2], buffers: [u32; 2]) -> Limits {
+    let [table, buffers] = [table, buffers].map(|ends| ends.map(DmaWindowAddress::<Memory>::model));
+    Limits::round(table, buffers)
+}
+
+/// Whichever of the two lies first, both lie within, and not an octet beside them.
+#[test]
+fn the_limits_are_round_the_table_and_the_buffers_whichever_lies_first() {
+    let (low, high) = ([0x2f00_0010, 0x2f00_00c4], [0x2f07_0000, 0x2f07_ffff]);
+    let expected = Limits {
+        first: U32::constant::<0x10>(),
+        last: U32::constant::<0x7_ffff>(),
+    };
+    assert_eq!(round(low, high), expected);
+    assert_eq!(round(high, low), expected);
+}
+
 #[test]
 fn the_buffer_prefix_publishes_its_geometry_and_the_window_prefix_only() {
     let mut words = Words::filled(FILL);
     {
         let mut walker = words.walker();
-        walker.initialize_mac_rx_buffer_prefix::<Memory>();
+        walker.initialize_mac_rx_buffer_prefix::<Memory>(round(
+            [0x2f00_70d4, 0x2f00_7188],
+            [0x2f00_7194, 0x2f00_9193],
+        ));
         let dma = &walker.0;
         assert_eq!(
             dma.read_rx_descriptor_upper_limit().offset().get(),
-            0x0007_ffff,
-            "the last offset of the 512 KiB of SRAM"
+            0x9193,
+            "the buffers' last octet"
         );
-        assert_eq!(dma.read_rx_descriptor_lower_limit().offset().get(), 4);
+        assert_eq!(dma.read_rx_descriptor_lower_limit().offset().get(), 0x70d4);
         assert_eq!(dma.read_word_007c_opaque().rx_control_buffer_offset(), 0);
         assert_eq!(
             dma.read_word_007c_opaque().bit_28_opaque(),

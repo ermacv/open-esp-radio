@@ -3,9 +3,9 @@
 
 use oer_portable_machine_mmio::{Block, Fence, hook::Hooked};
 use oer_portable_machine_model::{Entry, Read, compare_runs, offset};
-use oer_portable_memory_dma::DmaRef;
+use oer_portable_memory_dma::{DmaRef, DmaWindowAddress};
 
-use super::{ReceiveWalker, held::Operations};
+use super::{Limits, ReceiveWalker, held::Operations};
 use crate::receive::tests::{Log, Memory, region};
 use crate::registers::layouts::WifiRxDmaDescriptor;
 use crate::registers::{RxDma, rx_last_descriptor, rx_next_descriptor};
@@ -25,6 +25,15 @@ fn of<'w>(walker: &'w mut Registers<'_>) -> &'w mut impl Operations<Memory> {
     walker
 }
 
+/// The limits of some ring.
+fn limits() -> Limits {
+    let ends = |first, last| [first, last].map(DmaWindowAddress::<Memory>::model);
+    Limits::round(
+        ends(0x2f00_0100, 0x2f00_0124),
+        ends(0x2f00_0200, 0x2f00_05ff),
+    )
+}
+
 /// Each operation makes its register operation's accesses, and makes some.
 #[test]
 fn each_operation_is_its_register_operation() {
@@ -32,8 +41,8 @@ fn each_operation_is_its_register_operation() {
     let pairs: [(&str, Run, Run); 6] = [
         (
             "prefix",
-            |walker| of(walker).initialize_prefix(),
-            |walker| walker.initialize_mac_rx_buffer_prefix::<Memory>(),
+            |walker| of(walker).initialize_prefix(limits()),
+            |walker| walker.initialize_mac_rx_buffer_prefix::<Memory>(limits()),
         ),
         (
             "base",

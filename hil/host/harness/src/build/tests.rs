@@ -79,6 +79,22 @@ fn a_case_named_for_another_build_is_refused_and_says_its_build() {
     assert!(select(&PAIR, &GROUPS, &plain, &["nothing".to_owned()]).is_err());
 }
 
+/// A case that judges by what another one kept is not run without it; a run of every case has it.
+#[test]
+fn a_case_named_without_the_one_it_stands_behind_is_refused_and_names_it() {
+    let groups = [Group::for_role("receiver", &[], SIXTEEN).behind(&[("ring-full", "case-c")])];
+    let plain = features(&[]).unwrap();
+    let chosen = |names: &[&str]| {
+        let names: Vec<_> = names.iter().map(|name| (*name).to_owned()).collect();
+        select(&PAIR, &groups, &plain, &names).map(|cases| cases.len())
+    };
+    let refused = chosen(&["ring-full"]).unwrap_err();
+    assert!(refused.contains("--case case-c"), "{refused}");
+    assert_eq!(chosen(&["ring-full", "case-c"]), Ok(2));
+    assert_eq!(chosen(&["case-c"]), Ok(1));
+    assert_eq!(chosen(&[]), Ok(2));
+}
+
 #[test]
 fn features_by_role_reach_only_their_role_s_build() {
     let built = features(&["receiver=small-ring", "sender=quiet", "receiver=trace"]).unwrap();

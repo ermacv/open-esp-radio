@@ -71,12 +71,8 @@ impl<'d, M: DmaWindow> RxDescriptor<'d, M> {
         self.0.control().write(word0);
     }
 
-    /// Model one hardware ownership-word update.
-    ///
-    /// Production target code cannot call this safe method: live descriptor
-    /// mutation belongs exclusively to the ring owner and the DMA actor. It
-    /// exists only for native models and the explicit raw-DMA validation
-    /// feature used by compiled vendor probes.
+    /// The control word as the hardware leaves it, for the tests, which are the
+    /// ring's hardware.
     #[cfg(test)]
     #[inline]
     pub(super) fn write_word0(self, word0: WifiRxDmaDescriptorControl) {

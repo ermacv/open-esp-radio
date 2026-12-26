@@ -83,7 +83,8 @@ pub const PAIR: Pair<Cold> = Pair {
         "the core is held through the configuration, where the vendor masks and clears the bank",
         "the bank opens behind the preparation, for the causes with a handler alone",
         "the second bank stays closed",
-        "the receive buffers' words are the ring's cold publication's",
+        "the receive buffers' words are the ring's cold publication's, the walker's two limits round \
+         the ring's memory among them",
         "the powers are written behind the preparation, before the core opens",
         "two words shared with the PHY are written by the block's reset",
         "reads whose value nothing takes are left out",
@@ -340,7 +341,12 @@ const ADDRESS_CHECK: u32 = 0x8000_0000;
 ///    owner's word, 2026-12-24; `HW_WIFIMAC_SECOND_BANK_RAISES_THE_FIRST_S_SOURCE_20261225`.
 /// 4. **The receive buffers' words** ([`word::RECEIVE_BUFFERS`]), all of
 ///    `mac_rxbuf_init`, are written by the ring's cold publication, whose BASE is a
-///    descriptor and not zero.
+///    descriptor and not zero. **The first two of them, the walker's limits, are ours**: the
+///    vendor's hold the whole of the chip's internal SRAM, from its fifth octet; ours the ring's own
+///    memory, from its first octet to its last. SOURCE: the owner's word, 2026-12-25;
+///    `HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225`, `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`.
+///    No step of this pair shows it, for it publishes no ring: the HAL's test of the whole start
+///    does (`the_start_makes_each_operation_once_in_its_order`).
 /// 5. **Two words shared with the PHY** ([`word::SHARED`]) are written by the
 ///    block's reset (`RadioDomain::reset_wifi_mac_block`), which clears them. SOURCE:
 ///    `HW_WIFIMAC_RESET_FOREIGN_WORDS_20261118`.

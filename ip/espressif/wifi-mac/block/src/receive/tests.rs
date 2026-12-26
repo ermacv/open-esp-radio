@@ -26,8 +26,8 @@ use oer_ip_espressif_wifi_mac_receive_order::{
 };
 
 use super::{
-    Atoms, Chain, FLOOR, FRAME_AT, LastBytes, Reload, RxDescriptors, RxRing, RxRingParts, RxTable,
-    Walker, WalkerEnabled, WalkerStart,
+    Atoms, Chain, FLOOR, FRAME_AT, LastBytes, Limits, Reload, RxDescriptors, RxRing, RxRingParts,
+    RxTable, Walker, WalkerEnabled, WalkerStart,
 };
 
 /// The walker's anomaly as the ring's order reports it.
@@ -80,7 +80,7 @@ use crate::registers::layouts::{WifiRxDmaDescriptor, WifiRxDmaDescriptorControl}
 use crate::{AtReset, Mac, Open};
 use oer_portable_machine_mmio::{Addresses, At, Instance, hook::Hooked};
 use oer_portable_machine_model::{JournalLog, Read, Region, Unmarked};
-use oer_portable_memory_dma::{DmaRef, DmaWindow};
+use oer_portable_memory_dma::{DmaRef, DmaWindow, DmaWindowAddress};
 use oer_portable_values_address_space::Address;
 
 /// The memory the tests' ring lies in.
@@ -107,7 +107,8 @@ pub(crate) fn region() -> Region {
 pub(crate) struct ModelWalker {
     links: Option<Links>,
     base: Option<u32>,
-    prefix: bool,
+    /// The limits of its prefix, once that is written.
+    limits: Option<Limits>,
     enabled: bool,
     rings: usize,
     cursors: VecDeque<(u32, u32)>,
@@ -140,8 +141,8 @@ impl Operations<Memory> for ModelWalker {
         }
         self.cursor
     }
-    fn initialize_prefix(&mut self) {
-        self.prefix = true;
+    fn initialize_prefix(&mut self, limits: Limits) {
+        self.limits = Some(limits);
     }
     fn write_base(&mut self, head: DmaRef<WifiRxDmaDescriptor<Memory>>) {
         self.base = Some(head.address().get());
@@ -527,7 +528,11 @@ fn the_cold_publication_arms_and_links_the_ring_and_publishes_its_head_as_base()
         Some(bench.descriptor_address(0)),
         "BASE = the ring's head: no descriptor outside the rotation"
     );
-    assert!(ring.walker.prefix);
+    // The arena lies below the table here: from its first octet to the table's last descriptor.
+    let buffers = [ARENA_BASE, ARENA_BASE + BYTES as u32 - 1];
+    let table = [0, RING - 1].map(|index| bench.descriptor_address(index));
+    let [table, buffers] = [table, buffers].map(|ends| ends.map(DmaWindowAddress::<Memory>::model));
+    assert_eq!(ring.walker.limits, Some(Limits::round(table, buffers)));
     assert!(!ring.walker.enabled, "the walker is started apart");
     assert_eq!(ring.walker.rings, 0);
 }
@@ -896,7 +901,10 @@ brand!(turn);
 #[test]
 fn a_stopped_ring_s_release_gives_every_buffer_back_and_publishes_again() {
     let mut bench = bench::<turn::Rx>();
-    assert!(bench.ring.walker.prefix, "the prefix before the first BASE");
+    assert!(
+        bench.ring.walker.limits.is_some(),
+        "the prefix before the first BASE"
+    );
     let enabled = bench.enable();
     assert!(bench.ring.walker.enabled);
     // One exchange: descriptor 0 now holds the last spare, buffer 7.

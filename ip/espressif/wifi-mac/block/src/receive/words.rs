@@ -5,7 +5,7 @@
 //! append/reload request is the generated doorbell with its pending read.
 
 use oer_portable_machine_mmio::{Fence, Placement, Reaches};
-use oer_portable_memory_dma::{DmaRef, DmaWindow};
+use oer_portable_memory_dma::{DmaRef, DmaWindow, DmaWindowAddress};
 use oer_portable_values_bounded::bits::U32;
 
 use super::walker::ReceiveWalker;
@@ -37,26 +37,46 @@ impl MacRxNextDescriptorObservation {
     }
 }
 
-/// The last offset the walker may load a descriptor from: the end of the
-/// chip's DMA window, its internal SRAM.
+/// The offsets that the walker takes a descriptor or a buffer at, by its start: the ring's own memory
+/// from its first octet to its last.
 ///
-/// The vendor wrote `0xfffff`, half a megabyte past the memory, until its
+/// **A departure from the vendor**, whose two words are the whole of the chip's internal SRAM, from
+/// its fifth octet. The owner's word, 2026-12-25; the pair `mac-start` names it. Past a limit the
+/// walker stands and says nothing: no event, its cursor where it was, no frame acknowledged. A
+/// buffer's end is not held, so a length that is right stays the ring's. The block's reset gives the
+/// two words the whole SRAM back.
+/// SOURCE(esp32s31): `HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225`,
+/// `HW_WIFIMAC_LIMITS_BEHIND_A_RESET_20261225`.
+///
+/// The vendor's upper one was `0xfffff`, half a megabyte past the memory, until its
 /// "workaround to fix cpu lockup caused by rx reload null". Our ring does bring
 /// the walker to a null: a tail's link is zero, and `NEXT` reads zero once the
 /// tail is written (`HW_RX_BASE_TAKEN_AT_NEXT_ZERO_20261127`); a doorbell
-/// follows the link that ends it. No run of ours has shown the lockup. How a
-/// null, which lies under [`FIRST_OFFSET`], comes to an address above the memory
-/// is not known.
-///
+/// follows the link that ends it. A null lies under the lower limit, for the script keeps every DMA
+/// output off its region's first address. No run of ours has shown the lockup. How a
+/// null comes to an address above the memory is not known.
 /// SOURCE(esp32s31): `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`.
-const fn last_offset<M: DmaWindow>() -> U32<20> {
-    U32::field::<0>(M::RANGE.end.saturating_sub(1))
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Limits {
+    first: U32<20>,
+    last: U32<20>,
 }
 
-/// The first offset the walker may load a descriptor from: none is at zero.
-///
-/// SOURCE(esp32s31): `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`.
-const FIRST_OFFSET: U32<20> = U32::constant::<4>();
+impl Limits {
+    /// Round the memory of a ring's table and of its buffers, each by the addresses of its first
+    /// octet and its last: whatever lies between the two lies within as well.
+    pub(super) fn round<M: DmaWindow>(
+        table: [DmaWindowAddress<M>; 2],
+        buffers: [DmaWindowAddress<M>; 2],
+    ) -> Self {
+        let [[table_first, table_last], [buffers_first, buffers_last]] =
+            [table, buffers].map(|ends| ends.map(DmaWindowAddress::get));
+        Self {
+            first: U32::field::<0>(table_first.min(buffers_first)),
+            last: U32::field::<0>(table_last.max(buffers_last)),
+        }
+    }
+}
 
 impl<P: Placement> ReceiveWalker<P> {
     /// Order descriptor memory and MMIO at a hardware ownership boundary.
@@ -69,16 +89,16 @@ impl<P: Placement> ReceiveWalker<P> {
     /// SOURCE(esp32s31): first four RMWs of complete pinned
     /// `libpp.a[hal_mac.o]::mac_rxbuf_init`. Its final descriptor-base store
     /// is deliberately excluded because the RX ring owner publishes it later.
-    /// The first word's value is the vendor's later one ([`last_offset`]).
-    pub(super) fn initialize_mac_rx_buffer_prefix<M: DmaWindow>(&mut self)
+    /// The first two words' values are ours ([`Limits`]).
+    pub(super) fn initialize_mac_rx_buffer_prefix<M: DmaWindow>(&mut self, limits: Limits)
     where
         P: Reaches<M>,
     {
         self.0.modify_rx_descriptor_upper_limit(|w| {
-            w.set_offset(const { last_offset::<M>() });
+            w.set_offset(limits.last);
         });
         self.0.modify_rx_descriptor_lower_limit(|w| {
-            w.set_offset(FIRST_OFFSET);
+            w.set_offset(limits.first);
         });
         // The window the descriptors lie in: the DMA window the link places
         // them in, the field's placement prefix.

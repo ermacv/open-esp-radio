@@ -42,7 +42,9 @@ const BYTES: usize = 8 * SIZE;
 /// The longest unit the ring is sized for: every descriptor but the tail and the one held.
 const LONGEST: usize = (RING - 2) * SIZE;
 /// The table's model address, apart from the arena's.
-const TABLE_BASE: u32 = oer_portable_memory_dma::placed::host_base::<DmaWindow>() + 0x1_0000;
+const TABLE_BASE: u32 = ARENA_BASE + 0x1_0000;
+/// Where the host model places the arena.
+const ARENA_BASE: u32 = oer_portable_memory_dma::placed::host_base::<DmaWindow>();
 
 type Answer = fn(&Read) -> u32;
 type Log = JournalLog<Answer, Unmarked>;
@@ -145,13 +147,14 @@ fn walker_enable<P: Placement>(walker: &mut RxDma<P>, enable: WalkerEnable) {
     });
 }
 
-/// `mac_rxbuf_init`: its four words, a fence, and the whole BASE, a fence behind it.
+/// `mac_rxbuf_init`: its four words, the first two the ring's own memory, a fence, and the whole BASE, a fence behind it.
 fn walker_published<P: Reaches<DmaWindow>>(walker: &mut RxDma<P>) {
     walker.modify_rx_descriptor_upper_limit(|w| {
-        w.set_offset(U32::constant::<0x7_ffff>());
+        // The table's last descriptor: the arena lies below it.
+        w.set_offset(U32::field::<0>(TABLE_BASE + 3 * 12));
     });
     walker.modify_rx_descriptor_lower_limit(|w| {
-        w.set_offset(U32::constant::<4>());
+        w.set_offset(U32::field::<0>(ARENA_BASE));
     });
     walker.modify_rx_descriptor_high_window::<DmaWindow>(|w| {
         w.set_address_high_prefix();

@@ -116,6 +116,11 @@ fn custody_moves_from_the_cpu_to_the_hardware_and_back_by_a_release() {
 #[test]
 fn a_brand_without_shared_bytes_gives_its_whole_buffer() {
     let (arena, fresh) = Arena::<Tx, { 3 * 16 }>::claim(Own::right());
+    // The place's reach: its first octet and its last.
+    assert_eq!(
+        arena.reach().map(DmaWindowAddress::get),
+        [BASE, BASE + 3 * 16 - 1]
+    );
     let mut handles: Vec<_> = fresh.collect();
     assert_eq!(handles.len(), 3);
     let mut last = handles.pop().expect("three");

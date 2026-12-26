@@ -4,6 +4,7 @@
 use oer_portable_machine_mmio::{Placement, Reaches};
 use oer_portable_memory_dma::{DmaRef, DmaWindow};
 
+use super::words::Limits;
 use crate::registers::{RxDma, layouts::WifiRxDmaDescriptor};
 
 /// The doorbell's state: still pending, or accepted by the walker.
@@ -89,7 +90,7 @@ pub trait Walker<M: DmaWindow>: held::Held<M> {
 }
 
 pub(super) mod held {
-    use super::{DmaRef, DmaWindow, Reload, WifiRxDmaDescriptor};
+    use super::{DmaRef, DmaWindow, Limits, Reload, WifiRxDmaDescriptor};
 
     /// What the ring's module alone makes, so that the bound of a held walker opens
     /// none of its operations elsewhere.
@@ -111,8 +112,8 @@ pub(super) mod held {
         /// one before, then a device fence: their low address bits.
         fn cursor(&mut self) -> (u32, u32);
         /// The walker's buffer configuration, the descriptors' address window
-        /// among it, before the first BASE.
-        fn initialize_prefix(&mut self);
+        /// and the `limits` it is held to among it, before the first BASE.
+        fn initialize_prefix(&mut self, limits: Limits);
         /// Publish `RX_DESCRIPTOR_BASE`.
         fn write_base(&mut self, head: DmaRef<WifiRxDmaDescriptor<M>>);
         /// Start the walker.
@@ -155,8 +156,8 @@ impl<M: DmaWindow, P: Reaches<M>> Operations<M> for ReceiveWalker<P> {
         (last, next)
     }
 
-    fn initialize_prefix(&mut self) {
-        self.initialize_mac_rx_buffer_prefix::<M>();
+    fn initialize_prefix(&mut self, limits: Limits) {
+        self.initialize_mac_rx_buffer_prefix::<M>(limits);
     }
 
     fn write_base(&mut self, head: DmaRef<WifiRxDmaDescriptor<M>>) {

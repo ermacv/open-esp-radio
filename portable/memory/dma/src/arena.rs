@@ -213,6 +213,15 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
         self.place.bytes_mut(handle)
     }
 
+    /// The addresses of the place's first octet and of its last: what hardware that writes in the
+    /// arena may be held to.
+    pub const fn reach(&self) -> [DmaWindowAddress<B::Window>; 2] {
+        // The place is no longer than the address width (`geometry_refusal`), and of one octet at
+        // the least.
+        let last = (BYTES as u32).wrapping_sub(1);
+        [self.at.address(), self.at.byte_within(last)]
+    }
+
     /// Hold a buffer whole: all of its bytes above the floor are its holder's.
     pub const fn whole(&self, handle: Handle<B>) -> Whole<B, BYTES> {
         Whole::of(self.place, handle)
