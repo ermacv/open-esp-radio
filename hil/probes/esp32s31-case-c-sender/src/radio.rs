@@ -20,7 +20,11 @@ use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{
     Lent, NeedsMac, NoRadio, PortLink, Reset, StopNeeded, TuneFailed, Tuned,
 };
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{Masked, run::PowerEvents};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
+    Masked,
+    run::PowerEvents,
+    start::{NotReady, prepare},
+};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyTxTargetPowerProfile,
     owner::{ChipPhy, PhyStateRight},
@@ -33,9 +37,8 @@ use oer_soc_espressif_esp32s31_hal::{
         client::{HaltedMac, MacAtRest, OpenMac, PreparedMac, ResetMac, WifiOff},
         dma::receive::{RxRing, RxRingParts, WalkerEnabled},
         init::{
-            MAC_COLD_HANDSHAKE_DEADLINE, MacCoexEvent, MacCoexPti, MacCoexPtiSource,
-            MacColdStartConfig, MacDelayEntropy, MacSlowClockCalibration,
-            MacSlowClockCalibrationSource, MacTxPowerSource,
+            MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy,
+            MacSlowClockCalibration, MacSlowClockCalibrationSource, MacTxPowerSource,
         },
         registers::{Chip, WifiRxDmaRegisters},
         tx_queue::TxQueues,
@@ -200,6 +203,10 @@ impl MacTxPowerSource for Sources {
     }
 }
 
+/// How long the MAC's ready edge may take; the vendor waits forever.
+const READY_WITHIN: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_millis(1);
+
 /// What each cold start of the MAC takes.
 pub(crate) struct Cold {
     pub(crate) sources: Sources,
@@ -249,7 +256,6 @@ impl Cold {
             delay_random: identity.seed,
         };
         let mac = MacColdStartConfig {
-            handshake_deadline: MAC_COLD_HANDSHAKE_DEADLINE,
             station_address: identity.station,
             access_point_address: identity.ap,
         };
@@ -329,8 +335,7 @@ impl<N: QueueNotify> Questions<N> {
 impl<N: QueueNotify, S> Questions<N, S> {
     /// The port's start up to its core's opening: the MAC asked for, `seen` as
     /// it was lent, its cold preparation (S5) with the walker's registers lent,
-    /// then the channel (S6). A failure gave the MAC back at rest: nothing of
-    /// it was started.
+    /// then the channel (S6). A failure sent the MAC home by its block's reset.
     pub(crate) async fn prepared(
         &mut self,
         walker: &mut WifiRxDmaRegisters,
@@ -350,23 +355,40 @@ impl<N: QueueNotify, S> Questions<N, S> {
             })?;
         let lent = micros_between(began, timer.now());
         seen(&mac);
-        let prepared = match mac
-            .prepare(walker, &mut cold.sources, timer, cold.mac)
-            .await
+        let prepared = match prepare(
+            mac,
+            walker,
+            &mut cold.sources,
+            cold.mac,
+            (timer, READY_WITHIN),
+        )
+        .await
         {
-            Ok((prepared, _outcome)) => prepared,
-            Err((mac, _error)) => {
-                self.home.call(mac).await;
-                return Err((phase::MAC_COLD, 0));
+            Ok(prepared) => prepared,
+            Err((mac, why)) => {
+                self.goes_home(mac).await;
+                return Err((
+                    phase::MAC_COLD,
+                    match why {
+                        NotReady::NoEdge => 0,
+                        NotReady::Clock => 1,
+                    },
+                ));
             }
         };
         let began = timer.now();
         if let Err(TuneFailed) = self.channel.call(crate::channel::CHANNEL).await {
-            self.home.call(prepared.into()).await;
+            self.goes_home(prepared.give_up()).await;
             return Err((phase::CHANNEL, 1));
         }
         let channel = micros_between(began, timer.now());
         Ok((prepared, StartWaits { lent, channel }))
+    }
+
+    /// A MAC that was asked to start and does not run: its block's reset, then home.
+    async fn goes_home(&mut self, mac: HaltedMac) {
+        let mac = self.reset.call(mac).await;
+        self.home.call(mac.into()).await;
     }
 }
 

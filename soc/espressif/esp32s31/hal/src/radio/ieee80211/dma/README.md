@@ -103,7 +103,10 @@ operation; none of them is copied, cloned or made by default:
 |---|---|---|
 | `WifiOff::on` | Wi-Fi off, the registered PHY | `UnresetMac`, one per clocking |
 | `WifiOn::first_reset` | `UnresetMac` | `ResetMac` |
-| `ResetMac::prepare` | itself, the walker's registers lent | `PreparedMac`, or the MAC at rest (`MacAtRest`) with the error |
+| `ResetMac::begin_cold_start` | itself, the walker's registers lent | `StartingMac` |
+| `StartingMac::look` | itself | `ReadyMac`, or itself again |
+| `ReadyMac::configure` | itself, the walker's registers lent | `PreparedMac` |
+| `StartingMac::give_up`, `PreparedMac::give_up` | itself | `HaltedMac` |
 | `PreparedMac::open` | itself | `OpenMac`, which holds the right to the four queues |
 | `RxRing::publish_cold` | `RxRingParts`, `&mut OpenMac` | the ring, `WalkerStart` |
 | `RxRing::enable_walker` | `WalkerStart` | `WalkerEnabled` |
@@ -118,7 +121,7 @@ So a pulse of `RST_WIFIMAC` follows a clocking or a stop request, and a
 reset under a running MAC cannot be written. A stop ends in the block's
 reset; the next start is cold, from the preparation, with the `ResetMac` the
 stop gave. The body of `WifiOff::on` gives the MAC back at rest (`MacAtRest`),
-which a MAC whose core is open becomes only through these steps.
+which a MAC that was asked to start becomes only through its block's reset.
 
 On the stand (`esp32s31-rx-ring`): 50 stops in this order each ended with
 every handle back and receive alive after the next cold start

@@ -162,8 +162,8 @@ impl Run {
 
     /// The next of the port's questions answered, or the next pass run.
     ///
-    /// Home is listened for through the whole run: a MAC whose core was never
-    /// opened, its first channel failed, comes home with no halt.
+    /// Home is listened for through the whole run: a MAC that the port asked for nothing, a
+    /// stop having come first, comes home with no reset.
     ///
     /// The one wait is for what comes next: a turn let go before it came took
     /// nothing, and from there the turn runs to its end. So its caller may wait

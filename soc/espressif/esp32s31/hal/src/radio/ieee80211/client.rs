@@ -16,10 +16,12 @@
 //! | Part | What its block is | What it offers |
 //! |---|---|---|
 //! | [`UnresetMac`] | clocked, not reset since | its first reset; to be given back |
-//! | [`ResetMac`] | at its reset | the release of what an ended run built over it; one cold preparation; to be given back |
-//! | [`PreparedMac`] | prepared, its walker off, its core held | the core's opening; to be given back |
+//! | [`ResetMac`] | at its reset | the release of what an ended run built over it; one cold start; to be given back |
+//! | [`StartingMac`] | asked to start | a look at its ready edge; to be given up |
+//! | [`ReadyMac`] | ready, not configured | its configuration |
+//! | [`PreparedMac`] | prepared, its walker off, its core held | the core's opening; to be given up |
 //! | [`OpenMac`] | its core open | the ring's publication, the queues, the port's operations; its halt |
-//! | [`HaltedMac`] | its interrupt banks closed, asked to stop | its reset, by [`WifiOn`] alone |
+//! | [`HaltedMac`] | halted, or given up before its core opened | its reset, by [`WifiOn`] alone |
 //!
 //! There is one value of the MAC, moved from state to state: no state is told
 //! by a token beside it. A reset ends every claim about the block and no right
@@ -28,9 +30,10 @@
 //! borrow of that value: its type names the instance, and its being alive the
 //! run, for the next preparation takes it.
 //!
-//! A MAC whose core is open comes back only through its halt and its block's
-//! reset, and a halt closes both its interrupt banks. So Wi-Fi's clocks close over
-//! no bank that is open: a MAC at rest was not opened, or it was reset.
+//! A MAC that was asked for anything comes back only through its block's reset: by its halt where
+//! its core was opened, which closes both its interrupt banks, and as it stands where it was not. So
+//! Wi-Fi's clocks close over no bank that is open and over no request that stands: a MAC at rest is as
+//! its reset left it, or as it was clocked.
 //!
 //! The runtime MAC HAL needs no radio domain, because the Wi-Fi hot path
 //! touches Wi-Fi registers only.
@@ -343,12 +346,56 @@ impl<M: MacPlacement> ResetMac<M> {
 ///     PreparedMac { access }
 /// }
 /// ```
-#[must_use = "Wi-Fi's body gives the MAC back at rest"]
+#[must_use = "a MAC that was asked to start goes on, or home by its block's reset"]
 pub struct PreparedMac<M: MacPlacement = Chip> {
     pub(super) access: RadioAccess<M>,
 }
 
+/// The MAC asked to start, its walker off and its core closed.
+///
+/// It does not go to rest as it is, for its request stands:
+///
+/// ```compile_fail,E0277
+/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{MacAtRest, StartingMac};
+/// fn rest(starting: StartingMac) -> MacAtRest {
+///     starting.into()
+/// }
+/// ```
+///
+/// nor does a prepared one:
+///
+/// ```compile_fail,E0277
+/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{MacAtRest, PreparedMac};
+/// fn rest(prepared: PreparedMac) -> MacAtRest {
+///     prepared.into()
+/// }
+/// ```
+#[must_use = "a MAC that was asked to start goes on, or home by its block's reset"]
+pub struct StartingMac<M: MacPlacement = Chip> {
+    pub(super) access: RadioAccess<M>,
+}
+
+/// The MAC ready to be configured, its walker off and its core closed.
+#[must_use = "a MAC that was asked to start goes on, or home by its block's reset"]
+pub struct ReadyMac<M: MacPlacement = Chip> {
+    pub(super) access: RadioAccess<M>,
+}
+
+impl<M: MacPlacement> StartingMac<M> {
+    /// Give it up: nothing is written, since nothing of it runs ([`HaltedMac`]).
+    pub fn give_up(self) -> HaltedMac<M> {
+        let Self { access } = self;
+        HaltedMac { access }
+    }
+}
+
 impl<M: MacPlacement> PreparedMac<M> {
+    /// Give it up: nothing is written, since nothing of it runs ([`HaltedMac`]).
+    pub fn give_up(self) -> HaltedMac<M> {
+        let Self { access } = self;
+        HaltedMac { access }
+    }
+
     /// Open the core: clocked, its runtime stop held, before the receive
     /// ring's cold publication writes BASE. From here the MAC is at rest again
     /// only through its halt and its block's reset.
@@ -443,7 +490,7 @@ impl<M: MacPlacement, Q> OpenMac<M, Q> {
     }
 }
 
-/// The MAC with its core not open: what Wi-Fi's body gives back. At its reset
+/// The MAC as its reset or its clocking left it: what Wi-Fi's body gives back. At its reset
 /// the walker's enable stands, and nothing of the block is asked again before
 /// its next first reset ([`WifiOn::first_reset`]), which is made with the
 /// clocks on.
@@ -465,7 +512,7 @@ impl<M: MacPlacement, Q> OpenMac<M, Q> {
 /// ```
 #[must_use = "Wi-Fi's body gives the MAC back at rest"]
 pub struct MacAtRest<M: MacPlacement = Chip> {
-    pub(super) access: RadioAccess<M>,
+    access: RadioAccess<M>,
 }
 
 impl<M: MacPlacement> MacAtRest<M> {
@@ -487,15 +534,15 @@ impl<M: MacPlacement> From<ResetMac<M>> for MacAtRest<M> {
     }
 }
 
-impl<M: MacPlacement> From<PreparedMac<M>> for MacAtRest<M> {
-    fn from(mac: PreparedMac<M>) -> Self {
-        Self { access: mac.access }
-    }
-}
-
-/// The MAC's part on its way to its block's reset: the registers of a MAC
-/// whose interrupt banks were closed and whose stop request was made after the walker's edge and held; the right to
-/// the queues ended with it. Only [`WifiOn::reset_halted`] takes it and gives
+/// The MAC's part on its way to its block's reset, nothing of it running. It is one of two:
+///
+/// - of a run, by [`Self::halt`]: its interrupt banks were closed and its stop request was made after
+///   the walker's edge and held; the right to the queues ended with it;
+/// - of a start that did not end in a run, by its giving up: since its last reset its core was never
+///   opened, its walker was switched off before it was asked anything, its banks were not opened and
+///   no ring was published. So there is nothing to stop, and the reset ends its request.
+///
+/// Only [`WifiOn::reset_halted`] takes it and gives
 /// the MAC back at its reset, so the ring and the queues' chains, whose release
 /// borrows that, are not released while the MAC is not given away.
 #[must_use = "Wi-Fi's level resets the halted MAC's block"]

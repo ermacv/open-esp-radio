@@ -52,7 +52,7 @@ BTBB membership and no Bluetooth low-power timer clock.
 Production files that wait, poll or run on deadlines are a per-file list
 with exact marker counts in `oer-tools-test-layers`
 ([layer tests](../../../../tools/test/layers/README.md)): the boot policy and waits in
-`system::boot`, the Wi-Fi cold start in `radio::ieee80211`, and the entropy read gap in
+`system::boot`, and the entropy read gap in
 `peripherals/entropy.rs`. The list only shrinks; no
 new file joins it. The scan does not find driver code without such a marker.
 
@@ -67,7 +67,7 @@ The reset of the Wi-Fi MAC's block is that level's to ask (`WifiOn::first_reset`
 `WifiOn::reset_halted` after every stop): the domain pulses `RST_WIFIMAC` in the
 shared reset word and writes back the PHY's and the shared radio's words inside
 the block. The MAC at its reset is the proof: it alone is prepared
-(`ResetMac::prepare`), and the ring's release borrows it.
+(`ResetMac::begin_cold_start`), and the ring's release borrows it.
 
 No owner of common power exists. Wi-Fi's power-up, written only while its
 module's clocks are held (`WifiClocked`), is its own two things:
