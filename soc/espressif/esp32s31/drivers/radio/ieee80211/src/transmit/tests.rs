@@ -1326,6 +1326,29 @@ fn an_aggregate_ends_as_its_queue_says() {
     });
 }
 
+/// An aggregate that loses its slot to another queue comes back unsent, its queue free for the
+/// next, and the winner keeps its chain.
+#[test]
+fn an_aggregate_that_lost_its_slot_to_another_queue_comes_back_unsent() {
+    bench!(|bench| {
+        let (winner, loser) = (QUEUE, Index::constant::<2>());
+        bench.send::<Station>(winner, FIRST, None, TxResponse::Ack, 1);
+        let frames = [(Index::constant::<1>(), 24), (Index::constant::<2>(), 24)];
+        bench.send_aggregate::<Station, 2>(loser, frames, None, SPACING, 2);
+        bench.queues.take_on_air(MODEL_QUEUE);
+        bench.queues.collide(MacTxQueueIndex::Two);
+        assert_eq!(
+            bench.end(),
+            Ending::Aggregate(2, TxOutcome::Ended(AggregateEnd::ContentionLimit(None)))
+        );
+        assert_eq!(bench.queues.is(MacTxQueueIndex::Two), QueueIs::Idle);
+        assert_eq!(bench.air_is(loser), AirIs::Free);
+        assert_eq!(bench.end(), Ending::Nothing, "given once");
+        assert_eq!(bench.air_is(winner), AirIs::Sending(1));
+        assert_eq!(bench.raised.0, 0, "no anomaly");
+    });
+}
+
 /// Every kind of end reads as an aggregate's; only a chain that went out and
 /// whose BlockAck came is delivered, with its window.
 #[test]
