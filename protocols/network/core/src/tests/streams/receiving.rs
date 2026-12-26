@@ -167,6 +167,23 @@ fn a_text_beside_blocks_is_shorter_and_does_not_wait() {
     });
 }
 
+/// A peer that asked for no blocks is told of none, so a text gives nothing up for them.
+#[test]
+fn a_text_to_a_peer_without_sack_is_whole_beside_a_gap() {
+    bench(|b| {
+        let id = b.open();
+        let first = b.next;
+        b.next = first.wrapping_add(100);
+        b.says(&text(100, 100));
+        b.one();
+        b.gives(&id, &text(0, 1000));
+        b.one();
+        b.gives(&id, &text(1000, SIZE));
+        let sent = b.one();
+        assert_eq!((sent.text.len(), sent.keeps(first)), (1460, std::vec![]));
+    });
+}
+
 /// Three acknowledgements of one number are what a sender without SACK goes
 /// on by (RFC 5681, 3.2): however many segments a turn reads past a gap, it
 /// has three, and one when the gap is filled.
