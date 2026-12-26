@@ -715,7 +715,9 @@ tuple_claims!(A, B, C, D, E, F, G, H);
 /// blocks of `C` or by a block of another claim that exists at the same time.
 /// A hart-local word (each hart reaches its own copy at one address) is
 /// listed once per hart, and the block listing hart `h`'s copy is accessed
-/// only on hart `h`.
+/// only on hart `h`. And what the type of each block's instance says of it is the
+/// chip's: its base ([`Instance`]), the memory that it reaches ([`Addresses`]), the line that
+/// holds it in its reset ([`Resets`]) and the sources of its interrupts.
 #[expect(unsafe_code, reason = "the caller promises exclusive registers")]
 pub unsafe fn assume_owned<C: Claim>() -> C {
     C::claimed(&sealed::Promise(()))

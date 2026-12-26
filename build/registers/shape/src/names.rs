@@ -138,6 +138,8 @@ pub fn valid(name: &str) -> bool {
             .all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
+/// Whether `name` names a method as it stands: lower case, digits and underscores, a
+/// letter first, and no keyword.
 pub fn method(name: &str) -> bool {
     name.bytes()
         .next()
