@@ -455,29 +455,11 @@ impl<'a> DeviceCx<'a> {
             return Err(CallError::Unconfirmed { request_id });
         }
         let posted = self.linked()?.post(&self.boot, request)?;
-        let result = self.answered(posted, timeout);
+        let result = self.linked()?.wait(&self.boot, posted, timeout);
         if let Err(CallError::Unconfirmed { request_id }) = result {
             self.unconfirmed = Some(request_id);
         }
         result
-    }
-
-    /// The response to `posted` within `timeout`; the case's profile, when it
-    /// has one, is taken between the waits.
-    fn answered<E: Whole>(
-        &mut self,
-        mut posted: Posted<E>,
-        timeout: Duration,
-    ) -> Result<E::Response<'static>, CallError> {
-        let mut left = timeout;
-        while left > profile::SLICE && self.dut.collect(&self.boot) == dut::Collected::Profiled {
-            match self.linked()?.poll(&self.boot, posted, profile::SLICE) {
-                Ok(result) => return result,
-                Err(waiting) => posted = waiting,
-            }
-            left = left.saturating_sub(profile::SLICE);
-        }
-        self.linked()?.wait(&self.boot, posted, left)
     }
 
     /// End the profile of the case so far, print it and give it, for a case
@@ -594,7 +576,8 @@ impl<'a> DeviceCx<'a> {
         posted: Posted<E>,
         timeout: Duration,
     ) -> Result<E::Response<'static>, Failure> {
-        let result = self.answered(posted, timeout);
+        let link = self.linked();
+        let result = link.and_then(|link| link.wait(&self.boot, posted, timeout));
         if !matches!(result, Err(CallError::Unconfirmed { .. })) {
             self.unconfirmed = None;
         }

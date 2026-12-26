@@ -11,7 +11,7 @@ its code, which each section names; [the index](README.md) has the topic pages.
   start (`oer::<chip>`); the rest of it takes what the start hands over, and the
   image pipeline selects the chip from the board.
 - **Radios.** Wi-Fi in every mode, Bluetooth LE (every controller capability the
-  hardware offers, multiple connections and the central role first), IEEE
+  hardware offers, multiple connections, the peripheral role first), IEEE
   802.15.4, with hardware coexistence between them. Bluetooth Classic later: ACL
   first, one Bluetooth driver with LE and BR/EDR phases, one air reservation for
   all of Bluetooth.
@@ -217,13 +217,15 @@ levels and timers are counted against every radio and both harts.
   cache they share, up to an access fault at a good address (esp-idf issues 19369 and
   19682). A hart waits by `wfi` and its line.
 - **Strict code lies in SRAM.** Handlers, the entry of an executor and of a level's task
-  up to its poll, and the terminal path run from SRAM or ROM; tasks may run from PSRAM,
-  and nothing runs from cached flash. A handler and the terminal path also touch no
-  cached data, which the image check refuses; what an entry reaches there before its
-  poll it reports. The check counts the panic sites each root reaches and bounds each
-  stack: a proven bound sizes it with the image's margin, and a stack without the proof
-  takes the size its image declares ([image linker](../build/image/linker/README.md#placement-and-stacks),
-  [image checks](../build/image/checks/README.md)).
+  up to its poll, and the terminal path run from SRAM or ROM; tasks may run from PSRAM.
+  No image of the ESP32-S31 runs code from cached flash today: where its sections lie is
+  the chip's layout and the image's choice, and no rule of the family. A handler and the
+  terminal path also touch no cached data, which the image check refuses; what an entry
+  reaches there before its poll it reports. The check counts the panic sites each root
+  reaches and bounds each stack: a proven bound sizes it with the image's margin, and a
+  stack without the proof takes the size its image declares ([image
+  linker](../build/image/linker/README.md#placement-and-stacks), [image
+  checks](../build/image/checks/README.md)).
 
 ## Ownership
 
@@ -327,6 +329,10 @@ A **bound** has one of two grounds. A hardware limit needs a hardware proof, a
 `SOURCE:`; a hardware transaction has one. A chosen deadline is the
 application's or the protocol's policy and needs none. Reaching either is a
 typed end: an outcome or a fault by the question above.
+
+**A failure is defined once**, by the crate that observes it, with its diagnostic path. The
+layers above carry it as it is, whole or as the variant that names the layer below it; none
+writes the lower layer's cases down again in a vocabulary of its own.
 
 A side effect of unknown result is not repeated automatically. A confirmed
 result never becomes unknown through a later accounting or cleanup failure.

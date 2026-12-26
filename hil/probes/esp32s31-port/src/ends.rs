@@ -685,7 +685,7 @@ impl RateControl for Steadily {
         }
         self.0.settles(|settled| match outcome {
             outcome if outcome.is_delivered() => &mut settled.acknowledged,
-            TxOutcome::Ended(SingleEnd::ContentionLimit(None)) => &mut settled.collided,
+            TxOutcome::Ended(SingleEnd::ContentionLimit) => &mut settled.collided,
             _ => &mut settled.unanswered,
         });
     }

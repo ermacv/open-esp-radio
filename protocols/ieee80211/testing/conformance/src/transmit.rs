@@ -526,7 +526,7 @@ impl Settle {
         move |category, sent| {
             let response = match &sent {
                 Sent::Single {
-                    outcome: TxOutcome::Ended(SingleEnd::Delivered { response, .. }),
+                    outcome: TxOutcome::Ended(SingleEnd::Delivered(response)),
                     ..
                 } => Some(match response {
                     SingleResponse::Unsolicited => Response::Unsolicited,
@@ -538,10 +538,10 @@ impl Settle {
                 Sent::Single { outcome, .. } => (
                     true,
                     match &outcome {
-                        TxOutcome::Ended(SingleEnd::Delivered {
-                            response: SingleResponse::BlockAck { report, .. },
+                        TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::BlockAck {
+                            report,
                             ..
-                        }) => Some(*report),
+                        })) => Some(*report),
                         _ => None,
                     },
                     match outcome {

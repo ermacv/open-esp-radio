@@ -1,5 +1,7 @@
 extern crate std;
 
+use core::cell::RefCell;
+use core::task::Waker;
 use std::{collections::VecDeque, vec::Vec};
 
 use oer_protocols_host_link_wire::MAX_PAYLOAD;
@@ -9,7 +11,7 @@ use super::*;
 /// A sampler whose ticks the test lays, and whose session ends when it says.
 #[derive(Default)]
 struct Fake {
-    ticks: VecDeque<u32>,
+    ticks: RefCell<VecDeque<u32>>,
     ended: Option<Account>,
     stops: u32,
 }
@@ -38,8 +40,20 @@ impl Sampler for Fake {
         self.ended.take().map(|account| (account, Idle)).ok_or(runs)
     }
 
-    fn tick(&mut self) -> Option<Tick> {
-        self.ticks.pop_front().map(tick)
+    fn waits(&self) -> usize {
+        self.ticks.borrow().len()
+    }
+
+    fn poll_ticks(&mut self, _: &Runs, _: &mut Context<'_>) -> Poll<()> {
+        if self.waits() >= MOST || self.ended.is_some() {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    }
+
+    fn tick(&self) -> Option<Tick> {
+        self.ticks.borrow_mut().pop_front().map(tick)
     }
 }
 
@@ -58,61 +72,84 @@ const ACCOUNT: Account = Account {
 };
 const START: Start = Start { period_micros: 250 };
 
-fn taken(served: &mut Served<Fake>) -> (Vec<u32>, Session) {
-    let Taken { ticks, session } = served.take(Take);
-    (ticks.iter().map(|tick| tick.pc).collect(), session)
+/// The next event as the host reads it, once the stream has one.
+fn told(served: &mut Served<Fake>) -> Option<(Vec<u32>, Session)> {
+    let mut cx = Context::from_waker(Waker::noop());
+    if served.poll_ticks(&mut cx).is_pending() {
+        return None;
+    }
+    let mut buffer = [0; MAX_PAYLOAD];
+    let event = postcard::to_slice(&served.next_ticks()?, &mut buffer).unwrap();
+    let Told { ticks, session } = postcard::from_bytes(event).unwrap();
+    Some((ticks.iter().map(|tick| tick.pc).collect(), session))
+}
+
+fn lay(served: &Served<Fake>, ticks: core::ops::Range<u32>) {
+    served.sampler.ticks.borrow_mut().extend(ticks);
 }
 
 #[test]
 fn a_session_s_ticks_are_all_told_before_its_account() {
     let mut served = Served::new(Fake::default(), Idle);
-    assert_eq!(taken(&mut served), (Vec::new(), Session::None));
-    assert_eq!(served.start(START), Started::Started);
-    assert_eq!(served.start(START), Started::Runs);
-    served.sampler.ticks.extend(0..3);
-    assert_eq!(taken(&mut served), ((0..3).collect(), Session::Runs));
+    assert_eq!(told(&mut served), None);
+    assert_eq!(served.start(START), Opened::Stream(Started::Started));
+    lay(&served, 0..31);
+    assert_eq!(told(&mut served), None, "no event of its own for a few");
+    lay(&served, 31..40);
+    assert_eq!(told(&mut served), Some(((0..32).collect(), Session::Runs)));
+    assert_eq!(told(&mut served), None);
     assert_eq!(served.stop(Stop), Stopping::Asked);
     assert_eq!(served.sampler.stops, 1);
-    // The end comes with more ticks than one answer holds.
-    served.sampler.ticks.extend(3..40);
+    // The end comes with more ticks than one event holds.
+    lay(&served, 40..70);
     served.sampler.ended = Some(ACCOUNT);
-    assert_eq!(taken(&mut served), ((3..35).collect(), Session::Runs));
-    assert_eq!(
-        served.start(START),
-        Started::Runs,
-        "its account was not taken yet"
-    );
-    assert_eq!(
-        taken(&mut served),
-        ((35..40).collect(), Session::Ended(ACCOUNT))
-    );
-    assert_eq!(taken(&mut served), (Vec::new(), Session::None));
-    assert_eq!(served.start(START), Started::Started);
+    assert_eq!(told(&mut served), Some(((32..64).collect(), Session::Runs)));
+    let last = (64..70).collect();
+    assert_eq!(told(&mut served), Some((last, Session::Ended(ACCOUNT))));
+    assert_eq!(told(&mut served), None);
+    assert_eq!(served.start(START), Opened::Stream(Started::Started));
 }
 
 #[test]
-fn a_full_last_answer_is_followed_by_the_account_alone() {
+fn a_last_event_that_is_full_has_the_account_too() {
     let mut served = Served::new(Fake::default(), Idle);
-    assert_eq!(served.start(START), Started::Started);
-    served.sampler.ticks.extend(0..32);
+    assert_eq!(served.start(START), Opened::Stream(Started::Started));
+    lay(&served, 0..32);
     served.sampler.ended = Some(ACCOUNT);
-    assert_eq!(taken(&mut served), ((0..32).collect(), Session::Runs));
-    assert_eq!(taken(&mut served), (Vec::new(), Session::Ended(ACCOUNT)));
+    let all = (0..32).collect();
+    assert_eq!(told(&mut served), Some((all, Session::Ended(ACCOUNT))));
+    assert_eq!(told(&mut served), None);
+}
+
+/// Who starts while a session of another runs hears that, and is told that session to its end:
+/// then the next start finds none.
+#[test]
+fn a_start_beside_a_session_opens_the_stream_of_that_one() {
+    let mut served = Served::new(Fake::default(), Idle);
+    assert_eq!(served.start(START), Opened::Stream(Started::Started));
+    assert_eq!(served.start(START), Opened::Stream(Started::Runs));
+    served.sampler.ended = Some(ACCOUNT);
+    assert_eq!(served.start(START), Opened::Stream(Started::Runs));
+    assert_eq!(
+        told(&mut served),
+        Some((Vec::new(), Session::Ended(ACCOUNT)))
+    );
+    assert_eq!(served.start(START), Opened::Stream(Started::Started));
 }
 
 #[test]
-fn a_refused_period_and_a_stop_of_nothing_change_nothing() {
+fn a_refused_period_opens_nothing_and_a_stop_of_nothing_changes_nothing() {
     let mut served = Served::new(Fake::default(), Idle);
     assert_eq!(served.stop(Stop), Stopping::NoSession);
     assert_eq!(
         served.start(Start { period_micros: 0 }),
-        Started::PeriodRefused
+        Opened::Nothing(Started::PeriodRefused)
     );
-    assert_eq!(served.start(START), Started::Started);
+    assert_eq!(served.start(START), Opened::Stream(Started::Started));
 }
 
 #[test]
-fn a_full_answer_fits_one_frame() {
+fn a_full_event_fits_one_frame() {
     let ticks = core::iter::repeat_n(
         Tick {
             pc: u32::MAX,
@@ -122,7 +159,7 @@ fn a_full_answer_fits_one_frame() {
         MOST,
     )
     .collect();
-    let taken = Taken {
+    let told = Told {
         ticks,
         session: Session::Ended(Account {
             ticks: u32::MAX,
@@ -131,7 +168,7 @@ fn a_full_answer_fits_one_frame() {
         }),
     };
     let mut buffer = [0; 2 * MAX_PAYLOAD];
-    let length = postcard::to_slice(&taken, &mut buffer)
+    let length = postcard::to_slice(&told, &mut buffer)
         .expect("twice the frame holds it")
         .len();
     assert!(length <= MAX_PAYLOAD, "{length}");

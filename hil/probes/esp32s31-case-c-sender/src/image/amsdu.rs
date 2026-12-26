@@ -2,6 +2,8 @@
 //! board to the receiving probe, in rounds, one frame of each of
 //! [`case_c`](crate::case_c)'s cases a round, each awaited, in the round's
 //! drawn order; counted per case and per the frame before it.
+use oer_portable_memory_placement::pinned;
+
 use super::transmit::Sender;
 use super::{Failure, OpenMac, Timer, service};
 #[cfg(not(feature = "ccmp"))]
@@ -46,11 +48,13 @@ pub(super) async fn series(
 ) -> Result<(), RoundStop> {
     #[cfg(feature = "ccmp")]
     {
-        super::ccmp::series(parts, access, timer, cases).await
+        pinned!(series = super::ccmp::series(parts, access, timer, cases));
+        series.await
     }
     #[cfg(not(feature = "ccmp"))]
     {
-        rounds(parts, access, timer, cases).await
+        pinned!(rounds = rounds(parts, access, timer, cases));
+        rounds.await
     }
 }
 

@@ -41,7 +41,6 @@
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
-use core::num::NonZeroU16;
 use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{RtsErrorDetail, TxErrorDetail};
 use oer_ip_espressif_wifi_mac_block::{
     MacAckSnr, MacAifsn, MacBackoff, MacHtLength, MacKeyEntryIndex, MacMinimumMpduLength,
@@ -60,11 +59,10 @@ use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AggregateOutcome, AggregatePpdu, AggregateWent, Air as AirTaken, BlockAckReport,
-    ByCategory, ByContender, CHAIN_FRAMES, ChainKey, Contention, Ieee80211Capabilities,
-    IndeterminateCause, InterfaceRole, PhyRate, Ppdu, RemainingLifetime, Seal, Sent, Signal,
-    SingleEnd, SingleOutcome, SinglePpdu, SingleResponse, SingleWent, TxOutcome, TxResponse,
-    VifRole,
+    AggregateEnd, AggregateOutcome, AggregatePpdu, AggregateWent, BlockAckReport, ByCategory,
+    ByContender, CHAIN_FRAMES, ChainKey, Contention, Ieee80211Capabilities, IndeterminateCause,
+    InterfaceRole, Ppdu, RemainingLifetime, Seal, Sent, Signal, SingleEnd, SingleOutcome,
+    SinglePpdu, SingleResponse, SingleWent, TxOutcome, TxResponse, VifRole,
 };
 use oer_protocols_ieee80211_wire::ampdu::{
     AmpduLength, EmptyDelimiters, PsduOctets, SubframeDistance,
@@ -154,22 +152,6 @@ pub struct TxAnomalyRecord {
     pub queue: Index<TX_QUEUES>,
     /// What the hardware did.
     pub observed: TxAnomaly,
-}
-
-/// The one transmission a start makes at `rate`: the MAC repeats no single
-/// on its own.
-///
-/// SOURCE: the radio pair's case `silent`, run
-/// `radio-pair-1797884814417827078` of 2026-12-21: over 200 singles to an
-/// address no board holds the receiver's MAC counted 223 unicast frames of
-/// other stations, 41 over an equal window with the sender quiet. One
-/// repeat of each would have made at least 400. An aggregate's start is
-/// told alike: the same queue and the same two words of its start.
-const fn once(rate: PhyRate) -> AirTaken {
-    AirTaken {
-        transmissions: NonZeroU16::MIN,
-        rate,
-    }
 }
 
 /// The signal-to-noise ratio of a response, as the MAC measured it: the evidence that a frame was
@@ -271,11 +253,11 @@ fn kept_by_contention(ppdu: OnQueue) -> TxSent {
     match ppdu {
         Ppdu::Single(went) => Sent::Single {
             went,
-            outcome: TxOutcome::Ended(SingleEnd::ContentionLimit(None)),
+            outcome: TxOutcome::Ended(SingleEnd::ContentionLimit),
         },
         Ppdu::Aggregate(went) => Sent::Aggregate {
             went,
-            outcome: TxOutcome::Ended(AggregateEnd::ContentionLimit(None)),
+            outcome: TxOutcome::Ended(AggregateEnd::ContentionLimit),
         },
     }
 }
@@ -1084,8 +1066,12 @@ fn settings<K: Ieee80211Capabilities>(
         // SOURCE: the earlier backend's direct-MPDU profile (scheduler
         // priority, packet priority and count 1), which every transmit run
         // on the stand used; the fields are those of
-        // `libpp[hal_coex.o]::hal_set_tx_pti`. The vendor's value a
-        // category is not read.
+        // `libpp[hal_coex.o]::hal_set_tx_pti`. The vendor's
+        // are of his coexistence table, by the frame's event: a beacon's
+        // 10 and Data's 1 to 3 by its category, and in the scheduler's
+        // field no more than 5 (`libpp[hal_mac.o]::mac_tx_set_pti`,
+        // `libnet80211[ieee80211_output.o]::ieee80211_set_tx_pti`). Ours are
+        // one for all while no other radio shares the air.
         scheduler_priority: Pti::from_bits(U32::constant::<1>()),
         packet_priority: Pti::from_bits(U32::constant::<1>()),
         priority_count: MacTxPtiCount::from_bits(U32::constant::<1>()),
@@ -1217,24 +1203,26 @@ fn read(tx: &MacTxCompletionObservation) -> Read {
     }
 }
 
-/// The outcome of a single that ended as `is` at `rate`, with the response
+/// The outcome of a single that ended as `is`, with the response
 /// it solicited, if one came.
-fn outcome(
-    is: EndIs,
-    response: Option<SingleResponse<ResponseSnr>>,
-    rate: PhyRate,
-) -> TxSingleOutcome {
+///
+/// Its start is one transmission: the MAC repeats no single on its own.
+///
+/// SOURCE: the radio pair's case `silent`, run
+/// `radio-pair-1797884814417827078` of 2026-12-21: over 200 singles to an
+/// address no board holds the receiver's MAC counted 223 unicast frames of
+/// other stations, 41 over an equal window with the sender quiet. One
+/// repeat of each would have made at least 400. An aggregate's start is
+/// the same queue's and the same two words'.
+fn outcome(is: EndIs, response: Option<SingleResponse<ResponseSnr>>) -> TxSingleOutcome {
     TxOutcome::Ended(match is {
         EndIs::Sent => match response {
-            Some(response) => SingleEnd::Delivered {
-                air: once(rate),
-                response,
-            },
-            None => SingleEnd::AckTimeout(once(rate)),
+            Some(response) => SingleEnd::Delivered(response),
+            None => SingleEnd::AckTimeout,
         },
-        EndIs::AckTimeout => SingleEnd::AckTimeout(once(rate)),
-        EndIs::CtsTimeout => SingleEnd::CtsTimeout(None),
-        EndIs::NotSent => SingleEnd::ContentionLimit(None),
+        EndIs::AckTimeout => SingleEnd::AckTimeout,
+        EndIs::CtsTimeout => SingleEnd::CtsTimeout,
+        EndIs::NotSent => SingleEnd::ContentionLimit,
         EndIs::KeyRefused => {
             return TxOutcome::Indeterminate(IndeterminateCause::KeyRefused);
         }
@@ -1242,25 +1230,20 @@ fn outcome(
     })
 }
 
-/// The outcome of an aggregate that ended as `is` at `rate`, with what the
+/// The outcome of an aggregate that ended as `is`, with what the
 /// MAC captured of its BlockAck.
-fn aggregate_outcome(
-    is: EndIs,
-    completion: &MacTxBlockAckCompletion,
-    rate: PhyRate,
-) -> TxAggregateOutcome {
+fn aggregate_outcome(is: EndIs, completion: &MacTxBlockAckCompletion) -> TxAggregateOutcome {
     TxOutcome::Ended(match is {
         EndIs::Sent => match completion.block_ack {
             Some(block_ack) => AggregateEnd::Delivered {
-                air: once(rate),
                 report: report(block_ack),
                 ack: ResponseSnr(completion.tx.ack_snr()),
             },
-            None => AggregateEnd::AckTimeout(once(rate)),
+            None => AggregateEnd::AckTimeout,
         },
-        EndIs::AckTimeout => AggregateEnd::AckTimeout(once(rate)),
-        EndIs::CtsTimeout => AggregateEnd::CtsTimeout(None),
-        EndIs::NotSent => AggregateEnd::ContentionLimit(None),
+        EndIs::AckTimeout => AggregateEnd::AckTimeout,
+        EndIs::CtsTimeout => AggregateEnd::CtsTimeout,
+        EndIs::NotSent => AggregateEnd::ContentionLimit,
         EndIs::KeyRefused => {
             return TxOutcome::Indeterminate(IndeterminateCause::KeyRefused);
         }
@@ -1306,7 +1289,7 @@ where
                         let sent = match read(&tx) {
                             Read::End(is) => Some(Sent::Single {
                                 went,
-                                outcome: outcome(is, response, went.rate),
+                                outcome: outcome(is, response),
                             }),
                             Read::Anomaly => None,
                         };
@@ -1318,7 +1301,7 @@ where
                         let sent = match read(&tx) {
                             Read::End(is) => Some(Sent::Aggregate {
                                 went,
-                                outcome: aggregate_outcome(is, &completion, went.rate),
+                                outcome: aggregate_outcome(is, &completion),
                             }),
                             Read::Anomaly => None,
                         };

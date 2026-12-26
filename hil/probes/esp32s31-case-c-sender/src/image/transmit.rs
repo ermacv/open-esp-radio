@@ -668,10 +668,9 @@ impl Settling {
             report: match &sent {
                 Sent::Single {
                     outcome:
-                        TxOutcome::Ended(SingleEnd::Delivered {
-                            response: SingleResponse::BlockAck { report, .. },
-                            ..
-                        }),
+                        TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::BlockAck {
+                            report, ..
+                        })),
                     ..
                 } => Some(*report),
                 Sent::Single { .. } | Sent::Aggregate { .. } => None,
@@ -706,21 +705,17 @@ impl Settlement<Record> for Settling {
 /// A single's outcome in the service's words.
 fn end<K>(outcome: SingleOutcome<K, NoDenial>) -> service::FrameEnd {
     match outcome {
-        TxOutcome::Ended(SingleEnd::Delivered { response, .. }) => match response {
+        TxOutcome::Ended(SingleEnd::Delivered(response)) => match response {
             SingleResponse::Unsolicited => service::FrameEnd::Sent,
             SingleResponse::Ack(_) | SingleResponse::BlockAck { .. } => {
                 service::FrameEnd::Acknowledged
             }
         },
-        TxOutcome::Ended(SingleEnd::AckTimeout(_)) => service::FrameEnd::AckTimeout,
-        TxOutcome::Ended(SingleEnd::CtsTimeout(_)) => service::FrameEnd::CtsTimeout,
-        TxOutcome::Ended(SingleEnd::ContentionLimit(_)) => service::FrameEnd::ContentionLimit,
-        TxOutcome::Ended(SingleEnd::AirDenied { denial, .. }) => match denial {},
-        TxOutcome::Expired { .. } => service::FrameEnd::Expired,
+        TxOutcome::Ended(SingleEnd::AckTimeout) => service::FrameEnd::AckTimeout,
+        TxOutcome::Ended(SingleEnd::CtsTimeout) => service::FrameEnd::CtsTimeout,
+        TxOutcome::Ended(SingleEnd::ContentionLimit) => service::FrameEnd::ContentionLimit,
+        TxOutcome::Ended(SingleEnd::AirDenied(denial)) => match denial {},
         TxOutcome::Withdrawn => service::FrameEnd::Withdrawn,
-        TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout) => {
-            service::FrameEnd::HardwareTimeout
-        }
         TxOutcome::Indeterminate(IndeterminateCause::KeyRefused) => service::FrameEnd::KeyRefused,
         TxOutcome::Indeterminate(IndeterminateCause::Aborted) => service::FrameEnd::Aborted,
     }

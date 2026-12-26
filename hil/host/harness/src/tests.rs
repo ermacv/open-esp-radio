@@ -1112,14 +1112,13 @@ impl oer_analysis_profile::Code for ByThousand {
     }
 }
 
-/// A device that serves the sampler beside its service: the ticks are taken
-/// before each of the case's two requests is waited for, and the session's
-/// last ones in two answers, the first without its end and the second with
-/// what the device says of the session at `last`.
+/// A device that serves the sampler beside its service: it tells ticks before the answer to each
+/// of the case's two requests, and the session's last ones in two events behind its stop, the
+/// second with what the device says of the session at `last`.
 fn serve_sampled(mut device: Device, started: sampler::Started, last: sampler::Session) {
-    use sampler::{Session, Start, Stop, Stopping, Take, Taken, Tick};
+    use sampler::{Session, Start, Stop, Stopping, Tick, Told as Ticks};
     device.hello(hello());
-    let taken = |pcs: &[u32], session| Taken {
+    let told = |pcs: &[u32], session| Ticks {
         ticks: pcs
             .iter()
             .map(|pc| Tick {
@@ -1130,12 +1129,8 @@ fn serve_sampled(mut device: Device, started: sampler::Started, last: sampler::S
             .collect(),
         session,
     };
-    let mut answers = vec![
-        taken(&[1], last),
-        taken(&[1001, 1002], Session::Runs),
-        taken(&[2001], Session::Runs),
-        taken(&[1, 2, 3], Session::Runs),
-    ];
+    let mut between = vec![&[2001][..], &[1, 2, 3]];
+    let mut opened = 0;
     while let Some(request) = device.request() {
         if let Some(GetImageKeys { first }) = request.decode() {
             let keys = SERVED.iter().copied().skip(usize::from(first)).take(1);
@@ -1147,13 +1142,21 @@ fn serve_sampled(mut device: Device, started: sampler::Started, last: sampler::S
             device.send(request.request_id, &page);
         } else if let Some(Start { period_micros }) = request.decode() {
             assert_eq!(period_micros, 250);
-            device.send(request.request_id, &started);
+            opened = request.request_id;
+            device.send(opened, &started);
         } else if let Some(Stop) = request.decode() {
             device.send(request.request_id, &Stopping::Asked);
-        } else if let Some(Take) = request.decode() {
-            let taken = answers.pop().expect("four answers are asked for");
-            device.send(request.request_id, &taken);
+            device.event(opened, &told(&[1001, 1002], Session::Runs));
+            // The frame that had the account did not come.
+            if last == Session::Runs {
+                device.sequence += 1;
+            }
+            device.event(opened, &told(&[1], last));
         } else if let Some(Ask(value)) = request.decode() {
+            if started == sampler::Started::Started {
+                let pcs = between.pop().expect("two requests are asked");
+                device.event(opened, &told(pcs, Session::Runs));
+            }
             device.send(request.request_id, &Told(value + 1));
         } else {
             device.unanswered();
@@ -1177,8 +1180,7 @@ fn run_profiled(
     let (device, link) = Device::new(60);
     let server = thread::spawn(move || serve_sampled(device, started, last));
     let board = crate::fakes::FakeBoard::new(Vec::new());
-    let profile =
-        crate::profile::Profile::new(Duration::from_micros(250), &ByThousand).pausing(|_| {});
+    let profile = crate::profile::Profile::new(Duration::from_micros(250), &ByThousand);
     let mut dut = [
         crate::dut::Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT)
             .with_profile(Some(profile)),
@@ -1205,10 +1207,10 @@ fn run_profiled(
 }
 
 #[test]
-fn a_profile_is_taken_with_the_case_s_requests_and_to_its_account() {
+fn a_profile_has_the_ticks_told_beside_the_case_s_requests_and_to_its_account() {
     let (verdicts, out) = run_profiled(sampler::Started::Started, ENDED);
     assert_eq!(verdicts, [(Some("asks"), 0)]);
-    // Seven samples in four answers: four of `f0`, two of `f1`, one of `f2`.
+    // Seven samples in four events: four of `f0`, two of `f1`, one of `f2`.
     for line in [
         "profile of asks, device:",
         "100 ticks, 1 missed, 7 samples",
@@ -1231,85 +1233,12 @@ fn a_sampler_that_does_not_start_is_said_and_decides_nothing() {
     );
 }
 
-/// A device that has no session where the case's own should end lost its
-/// account: that is no table of nothing.
+/// A session whose account is lost on the way gives no table of what came.
 #[test]
-fn a_session_that_is_gone_at_its_end_is_said_and_gives_no_table() {
-    let (verdicts, out) = run_profiled(sampler::Started::Started, sampler::Session::None);
+fn a_session_without_an_account_is_said_and_gives_no_table() {
+    let (verdicts, out) = run_profiled(sampler::Started::Started, sampler::Session::Runs);
     assert_eq!(verdicts, [(Some("asks"), 0)]);
-    assert!(out.contains("no table: the session did not end"), "{out}");
+    let gap = "no table: 1 frames did not come in the midst of a stream";
+    assert!(out.contains(gap), "{out}");
     assert!(!out.contains(" samples"), "{out}");
-}
-
-/// A device whose profile is taken: it counts how often, and tells its fake
-/// board.
-struct Counting<'a> {
-    link: &'a oer_board_host_link::Link,
-    built: oer_build_image_bundle::BuildChoice,
-    collected: &'a core::sync::atomic::AtomicU32,
-}
-
-impl crate::dut::Device for Counting<'_> {
-    fn link(&self) -> Option<&oer_board_host_link::Link> {
-        Some(self.link)
-    }
-    fn built(&self) -> &oer_build_image_bundle::BuildChoice {
-        &self.built
-    }
-    fn profile(&mut self, _: &oer_board_host_link::Boot) -> Option<crate::profile::Report> {
-        None
-    }
-    fn collect(&mut self, _: &oer_board_host_link::Boot) -> crate::dut::Collected {
-        self.collected
-            .fetch_add(1, core::sync::atomic::Ordering::SeqCst);
-        crate::dut::Collected::Profiled
-    }
-    fn reset(&mut self) -> Result<oer_board_host_link::Boot, String> {
-        Err("the test resets nothing".to_owned())
-    }
-    fn power_cycle(&mut self) -> Result<oer_board_host_link::Boot, String> {
-        Err("the test cuts no power".to_owned())
-    }
-    fn heard(&mut self) -> &[oer_board_host_link::LineShown] {
-        &[]
-    }
-    fn console_returned(&mut self, _: u64) -> Result<oer_board_host_link::Boot, String> {
-        Err("the test's console stays".to_owned())
-    }
-    fn follow_restart(&mut self, _: u64, _: Duration) -> Result<oer_board_host_link::Boot, String> {
-        Err("the test restarts nothing".to_owned())
-    }
-}
-
-#[test]
-fn a_wait_takes_the_profile_again_after_each_of_its_slices() {
-    use core::sync::atomic::{AtomicU32, Ordering};
-    let collected = AtomicU32::new(0);
-    let (mut device, link) = Device::new(61);
-    device.hello(hello());
-    let boot = link.boot(TIMEOUT).unwrap();
-    let answer = thread::scope(|scope| {
-        scope.spawn(|| {
-            let request = device.expect_request();
-            // One slice passes, and the wait takes the profile again; a wait
-            // that does not is answered all the same, after a bounded number
-            // of turns given away.
-            device.unanswered();
-            for _ in 0..1_000_000 {
-                if collected.load(Ordering::SeqCst) == 2 {
-                    break;
-                }
-                thread::yield_now();
-            }
-            device.send(request.request_id, &Told(10));
-        });
-        let mut dut = Counting {
-            link: &link,
-            built: defaults(),
-            collected: &collected,
-        };
-        crate::DeviceCx::new("dut", &mut dut, boot).request(Ask(9), TIMEOUT)
-    });
-    assert_eq!(answer, Ok(Told(10)));
-    assert_eq!(collected.load(Ordering::SeqCst), 2);
 }

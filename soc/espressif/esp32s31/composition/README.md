@@ -152,7 +152,10 @@ next tick; and the samples, `N` of 12 octets each, are taken by the task
 (`Sampler::sample`). A sample that finds its queue full is left out, and the
 session's `Account` (`Sampler::ended`) counts it as missed: it falls into the busiest
 stretches, so a reader with many missed gives no shares. A tick that finds a
-stop sends none, stops the timer and hands the session back. The right to
+stop sends none, stops the timer and hands the session back. The handler wakes the task by the
+storage's signal (`Signal`) as the 32nd sample waits (`BATCH`) and as it hands a session back, and at no
+other tick; the signal is the executor's of the hart that it samples (`SamplerTimer::Executor`), so the
+task runs there. The right to
 start is a value (`Idle`), which a start takes and the end gives back, so one
 session runs at a time. A start gives `Runs`, with which the session is
 stopped and its account asked for. A stop names its session: one that comes

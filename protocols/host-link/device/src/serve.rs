@@ -14,8 +14,8 @@ use core::future::Future;
 use core::task::{Context, Poll};
 
 use oer_protocols_host_link_wire::{
-    Credit, Full, Head, Hello, Message, PLACE, Refusal, RejectReason, Request, RequestNumber, Sent,
-    write_answer, write_event, write_sent,
+    Credit, Full, Head, Hello, Message, Opens, PLACE, Refusal, RejectReason, Request,
+    RequestNumber, Sent, write_answer, write_event, write_sent,
 };
 
 use crate::service::{Either, NoRequests};
@@ -233,11 +233,16 @@ impl Stream {
 
     /// Say the event that `next` gives, if one may go and there is one.
     #[doc(hidden)]
-    pub fn say<'f, M: Message>(
+    pub fn say<'f, E: Opens, M: Message>(
         &mut self,
         place: Place<'f>,
         next: impl FnOnce() -> Option<M>,
     ) -> Result<Written<'f>, Place<'f>> {
+        const {
+            if M::KEY.to_u64() != <E::Event<'static> as Message>::KEY.to_u64() {
+                panic!("a stream's event is the message that its opening names");
+            }
+        }
         let Self::Open {
             request,
             credit: credit @ 1..,

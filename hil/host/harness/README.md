@@ -76,8 +76,7 @@ A case talks to the device through `Cx`:
 **`--profile[=MICROS]`** prints, for each case and device, which functions its
 hart was in, by a tick every 250 us or as given. The image serves
 `profile/sampler` ([the service](../../services/profile/README.md)). The ticks
-are taken while the case waits for its responses, every 10 ms, and at its end;
-the functions are those of the image's two ELF files and of the pinned ROM. A
+are told by a stream while the case runs, and taken at its end; the functions are those of the image's two ELF files and of the pinned ROM. A
 profile decides no case, and one that did not come is said. A scenario whose
 cases judge it has it always (`Scenario::profiled`, `Cx::profile`).
 

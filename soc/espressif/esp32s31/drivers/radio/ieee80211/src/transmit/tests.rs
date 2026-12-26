@@ -17,6 +17,7 @@ use oer_portable_memory_placement::{OfOneTest, zeroed::ZeroedStatic};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_portable_time_values::{Duration, Instant};
+use oer_protocols_ieee80211_contracts_lower_mac::PhyRate;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, Channel, ChannelWidth, EdcaParameterSet, GroupAt, Ieee80211Capabilities,
     OnChannel, PairwiseAt, Protection, SupportedEdca,
@@ -467,21 +468,26 @@ impl<'m, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, M, B> {
 
     /// Settle a chain that ended: it tells what went of its own.
     fn end(&mut self) -> Ending {
+        self.end_and_rate().0
+    }
+
+    /// The same, with the rate that the chain is told to have gone at.
+    fn end_and_rate(&mut self) -> (Ending, Option<PhyRate>) {
         let mut device = self.device();
         let Some(ended) = device.ended() else {
-            return Ending::Nothing;
+            return (Ending::Nothing, None);
         };
         let Some(Settled { chain, sent, .. }) = ended.settle() else {
-            return Ending::Unsettled;
+            return (Ending::Unsettled, None);
         };
         match sent {
             Sent::Single { went, outcome } => {
                 assert_eq!(went.protection, protection(chain), "its own chain's");
-                Ending::Settled(chain, outcome)
+                (Ending::Settled(chain, outcome), Some(went.rate))
             }
             Sent::Aggregate { went, outcome } => {
                 assert_eq!(went.protection, protection(chain), "its own chain's");
-                Ending::Aggregate(chain, outcome)
+                (Ending::Aggregate(chain, outcome), Some(went.rate))
             }
         }
     }
@@ -559,14 +565,13 @@ fn an_acked_single_is_delivered_once_at_its_publications_rate_and_frees_its_queu
         assert_eq!(bench.end(), Ending::Nothing, "no completion, no edge");
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end(MODEL_QUEUE);
-        let Ending::Settled(7, outcome) = bench.end() else {
+        let (Ending::Settled(7, outcome), rate) = bench.end_and_rate() else {
             panic!("the chain settles")
         };
-        let TxOutcome::Ended(SingleEnd::Delivered { air, response }) = outcome else {
+        let TxOutcome::Ended(SingleEnd::Delivered(response)) = outcome else {
             panic!("delivered: {outcome:?}")
         };
-        assert_eq!(air.transmissions.get(), 1);
-        assert_eq!(air.rate, PhyRate::Legacy(LegacyRate::Ofdm6M));
+        assert_eq!(rate, Some(PhyRate::Legacy(LegacyRate::Ofdm6M)));
         assert!(matches!(response, SingleResponse::Ack(_)));
         assert_eq!(bench.queues.is(MODEL_QUEUE), QueueIs::Idle, "detached");
         assert_eq!(bench.air_is(QUEUE), AirIs::Free);
@@ -578,10 +583,7 @@ fn an_acked_single_is_delivered_once_at_its_publications_rate_and_frees_its_queu
 fn is_acked(outcome: TxSingleOutcome) -> bool {
     matches!(
         outcome,
-        TxOutcome::Ended(SingleEnd::Delivered {
-            response: SingleResponse::Ack(_),
-            ..
-        })
+        TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::Ack(_)))
     )
 }
 
@@ -645,7 +647,7 @@ fn a_chain_that_lost_its_slot_to_another_queue_comes_back_unsent() {
         bench.queues.collide(MacTxQueueIndex::Two);
         assert_eq!(
             bench.end(),
-            Ending::Settled(2, TxOutcome::Ended(SingleEnd::ContentionLimit(None)))
+            Ending::Settled(2, TxOutcome::Ended(SingleEnd::ContentionLimit))
         );
         assert_eq!(bench.queues.is(MacTxQueueIndex::Two), QueueIs::Idle);
         assert_eq!(bench.air_is(loser), AirIs::Free);
@@ -694,10 +696,7 @@ fn a_frame_soliciting_nothing_is_delivered_unsolicited() {
         };
         assert!(matches!(
             outcome,
-            TxOutcome::Ended(SingleEnd::Delivered {
-                response: SingleResponse::Unsolicited,
-                ..
-            })
+            TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::Unsolicited))
         ));
     });
 }
@@ -722,12 +721,9 @@ fn ended_with<B: Brand<Window = DmaWindow>>(
 
 #[test]
 fn each_completion_reads_as_its_dictionarys_end() {
-    let ack_timeout = TxOutcome::Ended(SingleEnd::AckTimeout(AirTaken {
-        transmissions: NonZeroU16::MIN,
-        rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
-    }));
-    let collision = TxOutcome::Ended(SingleEnd::ContentionLimit(None));
-    let cts = TxOutcome::Ended(SingleEnd::CtsTimeout(None));
+    let ack_timeout = TxOutcome::Ended(SingleEnd::AckTimeout);
+    let collision = TxOutcome::Ended(SingleEnd::ContentionLimit);
+    let cts = TxOutcome::Ended(SingleEnd::CtsTimeout);
     let key = TxOutcome::Indeterminate(IndeterminateCause::KeyRefused);
     let cut = TxOutcome::Indeterminate(IndeterminateCause::Aborted);
     let cases = [
@@ -843,17 +839,15 @@ fn a_single_sent_without_its_block_ack_is_not_answered() {
     let tx = MacTxCompletionObservation::new_model(MacTxCompletionStatus::Success)
         .with_ack_snr_model(snr);
     assert_eq!(read(&tx), Read::End(EndIs::Sent));
-    let rate = PhyRate::Legacy(LegacyRate::Ofdm6M);
     let end = |block_ack| {
         outcome(
             EndIs::Sent,
             answered(&MacTxBlockAckCompletion { tx, block_ack }),
-            rate,
         )
     };
     assert_eq!(
         end(None),
-        TxOutcome::Ended(SingleEnd::AckTimeout(once(rate))),
+        TxOutcome::Ended(SingleEnd::AckTimeout),
         "none came"
     );
     assert_eq!(
@@ -861,13 +855,10 @@ fn a_single_sent_without_its_block_ack_is_not_answered() {
             starting_sequence: U32::ZERO,
             bitmap: 0b1
         })),
-        TxOutcome::Ended(SingleEnd::Delivered {
-            air: once(rate),
-            response: SingleResponse::BlockAck {
-                report: BlockAckReport::new(SequenceNumber::ZERO, 0b1),
-                ack: ResponseSnr(snr),
-            },
-        }),
+        TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::BlockAck {
+            report: BlockAckReport::new(SequenceNumber::ZERO, 0b1),
+            ack: ResponseSnr(snr),
+        })),
         "the one that came"
     );
 }
@@ -1205,13 +1196,12 @@ fn a_singles_entry_names_its_formats_container() {
             assert_eq!(bench.frame(FIRST), (0, 0, s_mpdu, None), "{rate:?}");
             bench.queues.take_on_air(MODEL_QUEUE);
             bench.queues.end(MODEL_QUEUE);
-            let Ending::Settled(ended, outcome) = bench.end() else {
+            let (Ending::Settled(ended, outcome), at) = bench.end_and_rate() else {
                 panic!("the chain settles")
             };
             assert_eq!(ended, chain);
-            assert!(
-                matches!(outcome, TxOutcome::Ended(SingleEnd::Delivered { air, .. }) if air.rate == rate)
-            );
+            assert!(matches!(outcome, TxOutcome::Ended(SingleEnd::Delivered(_))));
+            assert_eq!(at, Some(rate));
         }
     });
 }
@@ -1431,10 +1421,7 @@ fn an_aggregate_ends_as_its_queue_says() {
         bench.queues.end(MODEL_QUEUE);
         assert_eq!(
             bench.end(),
-            Ending::Aggregate(
-                1,
-                TxOutcome::Ended(AggregateEnd::AckTimeout(once(burst_rate())))
-            )
+            Ending::Aggregate(1, TxOutcome::Ended(AggregateEnd::AckTimeout))
         );
         assert_eq!(bench.air_is(QUEUE), AirIs::Free);
 
@@ -1470,7 +1457,7 @@ fn an_aggregate_that_lost_its_slot_to_another_queue_comes_back_unsent() {
         bench.queues.collide(MacTxQueueIndex::Two);
         assert_eq!(
             bench.end(),
-            Ending::Aggregate(2, TxOutcome::Ended(AggregateEnd::ContentionLimit(None)))
+            Ending::Aggregate(2, TxOutcome::Ended(AggregateEnd::ContentionLimit))
         );
         assert_eq!(bench.queues.is(MacTxQueueIndex::Two), QueueIs::Idle);
         assert_eq!(bench.air_is(loser), AirIs::Free);
@@ -1491,13 +1478,11 @@ fn an_aggregate_is_delivered_by_its_block_ack_alone() {
         starting_sequence: U32::constant::<4_093>(),
         bitmap: 0b1011,
     });
-    let end =
-        |is, block_ack| aggregate_outcome(is, &MacTxBlockAckCompletion { tx, block_ack }, RATE);
-    let lost = TxOutcome::Ended(AggregateEnd::AckTimeout(once(RATE)));
+    let end = |is, block_ack| aggregate_outcome(is, &MacTxBlockAckCompletion { tx, block_ack });
+    let lost = TxOutcome::Ended(AggregateEnd::AckTimeout);
     assert_eq!(
         end(EndIs::Sent, came),
         TxOutcome::Ended(AggregateEnd::Delivered {
-            air: once(RATE),
             report: BlockAckReport::new(
                 SequenceNumber::new(4_093).expect("a sequence number"),
                 0b1011
@@ -1509,11 +1494,11 @@ fn an_aggregate_is_delivered_by_its_block_ack_alone() {
     assert_eq!(end(EndIs::AckTimeout, came), lost);
     assert_eq!(
         end(EndIs::CtsTimeout, came),
-        TxOutcome::Ended(AggregateEnd::CtsTimeout(None))
+        TxOutcome::Ended(AggregateEnd::CtsTimeout)
     );
     assert_eq!(
         end(EndIs::NotSent, came),
-        TxOutcome::Ended(AggregateEnd::ContentionLimit(None))
+        TxOutcome::Ended(AggregateEnd::ContentionLimit)
     );
     assert_eq!(
         end(EndIs::KeyRefused, came),

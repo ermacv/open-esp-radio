@@ -108,17 +108,17 @@ fn seen(seen: &mut Seen<'_>, sent: TxSent) -> TxSent {
         Sent::Single { went, outcome } => {
             add(&mut tally.singles);
             let outcome = match outcome {
-                TxOutcome::Ended(SingleEnd::Delivered { air, .. })
+                TxOutcome::Ended(SingleEnd::Delivered(_))
                     if *disturb == Disturb::WithdrawAndKeep =>
                 {
                     *disturb = Disturb::Nothing;
-                    TxOutcome::Ended(SingleEnd::AckTimeout(air))
+                    TxOutcome::Ended(SingleEnd::AckTimeout)
                 }
-                TxOutcome::Ended(SingleEnd::Delivered { .. }) => {
+                TxOutcome::Ended(SingleEnd::Delivered(_)) => {
                     add(&mut tally.acknowledged);
                     outcome
                 }
-                TxOutcome::Ended(SingleEnd::AckTimeout(_)) => {
+                TxOutcome::Ended(SingleEnd::AckTimeout) => {
                     add(&mut tally.unanswered);
                     outcome
                 }
@@ -132,7 +132,7 @@ fn seen(seen: &mut Seen<'_>, sent: TxSent) -> TxSent {
         Sent::Aggregate { went, outcome } => {
             add(&mut tally.aggregates);
             let outcome = match outcome {
-                TxOutcome::Ended(AggregateEnd::Delivered { air, report, ack }) => {
+                TxOutcome::Ended(AggregateEnd::Delivered { report, ack }) => {
                     *block_ack = Some(report);
                     let told = if *disturb == Disturb::WithdrawAndKeep && report.bitmap != 0 {
                         *disturb = Disturb::Nothing;
@@ -142,12 +142,11 @@ fn seen(seen: &mut Seen<'_>, sent: TxSent) -> TxSent {
                         report.bitmap
                     };
                     TxOutcome::Ended(AggregateEnd::Delivered {
-                        air,
                         report: BlockAckReport::new(report.start_sequence, told),
                         ack,
                     })
                 }
-                TxOutcome::Ended(AggregateEnd::AckTimeout(_)) => {
+                TxOutcome::Ended(AggregateEnd::AckTimeout) => {
                     add(&mut tally.unanswered);
                     outcome
                 }

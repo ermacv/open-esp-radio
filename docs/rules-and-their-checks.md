@@ -51,7 +51,7 @@ fails it, and so does a stale entry.
 | | The image's check `frames`, without which no image goes on a board: no recorded function's frame is above `max_move_bytes` (4096) but by a reviewed exception of the stack policy | build |
 | | The image's check `copies`, without which no image goes on a board: no copy of a constant size above `max_copy_bytes` (2048) in a function a root reaches, nor above `max_interrupt_copy_bytes` (512) in one a hart's interrupt stack reaches ([image checks](../build/image/checks/README.md)) | build |
 | | The image's check `futures`, without which no image goes on a board: no future holds more than `max_future_own_bytes` (512) of its own across a wait, the futures nested in it not counted | build |
-| | The image's copy report (`runtime-copies.txt`), futures report (`runtime-futures.txt`: every future, what it holds of its own across each wait, the large values copied in a poll) and frame reports (`runtime-frames.txt`, `bootstrap-frames.txt`) | report |
+| | The image's copy report (`runtime-copies.txt`: each copy by its line, a future among them that a bare `.await` moved into its place, where [`pinned!`](../portable/memory/placement/README.md) moves none), futures report (`runtime-futures.txt`: every future, what it holds of its own across each wait, the large values copied in a poll) and frame reports (`runtime-frames.txt`, `bootstrap-frames.txt`) | report |
 | One owner | `sync_impls.rs`: every `unsafe impl Sync`/`Send` is listed by its file and its type (`SHARED`); `wakes.rs`: the files that name an ordinary waker's cell, each with its mentions | build |
 | | `layers/` `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
 | | Lints: `await_holding_lock`, `await_holding_refcell_ref` | build |
@@ -95,7 +95,7 @@ fails it, and so does a stale entry.
 | | Lints: `exit`, `infinite_loop` | build |
 | | No quarantine: the lint `mem_forget` | build |
 | | No new quarantine: `layers/` `memory_kept_out_and_quarantines_are_listed_and_only_shrink` (`KEPT_OUT`) lists the names (`Poison`, `Quarantin`, `ResetRequired`, `Unfinished`) and doors (`ManuallyDrop`, `mem::forget`, `Box::leak`) left, by file, and fails on a new one | build |
-| | That no quarantine is left | nothing |
+| | That no quarantine is left | nothing (`KEPT_OUT` lists none by name) |
 | | A quarantine beyond those names and doors; that a proof states an impossible state, and that a recovery path exists | review |
 | Unsafe | `layers/` `every_crate_above_the_unsafe_boundary_forbids_unsafe_code` (the packages that hold it, `BELOW_THE_BOUNDARY`) and `the_page_on_unsafe_lists_the_packages_that_hold_it`; `sync_impls.rs`; `instructions.rs` (`asm!` only in `oer-portable-machine-riscv`, ABI assembly only in its listed files) | build |
 | | CI's `miri` job: the tests of the libraries that hold `unsafe` reach no undefined behaviour, but for the packages `OUTSIDE_MIRI` names and the modules without `unsafe` of those in `PARTLY_UNDER_MIRI` | build |

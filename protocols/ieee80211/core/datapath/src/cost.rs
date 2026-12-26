@@ -16,8 +16,8 @@
 
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AggregateOutcome, Air, PhyRate, Protection, SingleEnd, SingleOutcome, SingleWent,
-    TxEstimate, TxOutcome, TxResponse,
+    AggregateEnd, AggregateOutcome, AggregateWent, PhyRate, Protection, SingleEnd, SingleOutcome,
+    SingleWent, TxEstimate, TxOutcome, TxResponse,
 };
 use oer_protocols_ieee80211_wire::{
     ampdu::PsduOctets, extensions::wmm::TxopLimit, phy::LegacyRate,
@@ -147,75 +147,51 @@ fn unanswered(protection: Protection) -> TxEstimate {
     }
 }
 
-/// The transmissions of `air`, none without it, of `psdu` at `rate`, each behind `protection` and with its
-/// `response`.
-fn transmissions(
-    air: Option<Air>,
+/// One transmission of `psdu` at `rate` behind `protection`, with its `response`.
+fn transmission(
     (rate, protection): (PhyRate, Protection),
     psdu: PsduOctets,
     response: TxResponse,
 ) -> TxEstimate {
-    let Some(air) = air else {
-        return TxEstimate::NONE;
-    };
-    let once = protection_air(protection)
-        .and_then(|ahead| ahead.checked_add(transmission_air(rate, psdu, response)?));
-    estimate(once.and_then(|once| once.checked_mul(u64::from(air.transmissions.get()))))
+    estimate(
+        protection_air(protection)
+            .and_then(|ahead| ahead.checked_add(transmission_air(rate, psdu, response)?)),
+    )
 }
 
 /// What a single of `psdu` cost, by the `stage` it went at and
-/// its outcome: its transmissions at the stage's rate, each with the
+/// its outcome: its transmission at the stage's rate, with the
 /// response the stage solicits.
 pub fn single_cost<A, D>(
     stage: &SingleWent,
     psdu: PsduOctets,
     outcome: &SingleOutcome<A, D>,
 ) -> TxEstimate {
-    let went = |air| {
-        let sent = (stage.rate, stage.protection);
-        transmissions(air, sent, psdu, stage.response)
-    };
     match outcome {
-        TxOutcome::Ended(SingleEnd::Delivered { air, .. } | SingleEnd::AckTimeout(air)) => {
-            went(Some(*air))
+        TxOutcome::Ended(SingleEnd::Delivered(_) | SingleEnd::AckTimeout) => {
+            transmission((stage.rate, stage.protection), psdu, stage.response)
         }
-        TxOutcome::Ended(SingleEnd::ContentionLimit(air) | SingleEnd::AirDenied { air, .. }) => {
-            went(*air)
-        }
-        TxOutcome::Ended(SingleEnd::CtsTimeout(air)) => {
-            went(*air).add(unanswered(stage.protection))
-        }
-        TxOutcome::Expired { .. } | TxOutcome::Withdrawn => TxEstimate::NONE,
+        TxOutcome::Ended(SingleEnd::CtsTimeout) => unanswered(stage.protection),
+        TxOutcome::Ended(SingleEnd::ContentionLimit | SingleEnd::AirDenied(_))
+        | TxOutcome::Withdrawn => TxEstimate::NONE,
         TxOutcome::Indeterminate(_) => TxEstimate::Unknown,
     }
 }
 
-/// What an aggregate's attempt of `psdu` behind `protection` cost, by its outcome: its
-/// transmissions at its rate, each with its BlockAck.
+/// What an aggregate of `psdu` cost, as it `went` and by its outcome: its
+/// transmission at its rate, with its BlockAck.
 pub fn aggregate_cost<B, D>(
-    protection: Protection,
+    went: &AggregateWent,
     psdu: PsduOctets,
     outcome: &AggregateOutcome<B, D>,
 ) -> TxEstimate {
-    let went = |air: Option<Air>| {
-        air.map_or(TxEstimate::NONE, |air| {
-            transmissions(
-                Some(air),
-                (air.rate, protection),
-                psdu,
-                TxResponse::BlockAck,
-            )
-        })
-    };
     match outcome {
-        TxOutcome::Ended(AggregateEnd::Delivered { air, .. } | AggregateEnd::AckTimeout(air)) => {
-            went(Some(*air))
+        TxOutcome::Ended(AggregateEnd::Delivered { .. } | AggregateEnd::AckTimeout) => {
+            transmission((went.rate, went.protection), psdu, TxResponse::BlockAck)
         }
-        TxOutcome::Ended(
-            AggregateEnd::ContentionLimit(air) | AggregateEnd::AirDenied { air, .. },
-        ) => went(*air),
-        TxOutcome::Ended(AggregateEnd::CtsTimeout(air)) => went(*air).add(unanswered(protection)),
-        TxOutcome::Expired { .. } | TxOutcome::Withdrawn => TxEstimate::NONE,
+        TxOutcome::Ended(AggregateEnd::CtsTimeout) => unanswered(went.protection),
+        TxOutcome::Ended(AggregateEnd::ContentionLimit | AggregateEnd::AirDenied(_))
+        | TxOutcome::Withdrawn => TxEstimate::NONE,
         TxOutcome::Indeterminate(_) => TxEstimate::Unknown,
     }
 }

@@ -328,16 +328,6 @@ pub(crate) trait Device {
     fn built(&self) -> &oer_build_image_bundle::BuildChoice;
     /// End the case's profile, for a case that judges it.
     fn profile(&mut self, boot: &Boot) -> Option<crate::profile::Report>;
-    /// Take what the case's profile has, between two waits of the case.
-    fn collect(&mut self, boot: &Boot) -> Collected;
-}
-
-/// Whether the case that runs is profiled.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Collected {
-    Profiled,
-    /// No profile runs: a wait needs no slices.
-    Nothing,
 }
 
 impl Device for Dut<'_> {
@@ -351,16 +341,6 @@ impl Device for Dut<'_> {
 
     fn profile(&mut self, boot: &Boot) -> Option<crate::profile::Report> {
         self.end_profile(boot)
-    }
-
-    fn collect(&mut self, boot: &Boot) -> Collected {
-        match (&mut self.profile, &self.link) {
-            (Some(profile), Some(link)) => match profile.collect(link, boot) {
-                Some(_) => Collected::Profiled,
-                None => Collected::Nothing,
-            },
-            _ => Collected::Nothing,
-        }
     }
 
     fn reset(&mut self) -> Result<Boot, String> {

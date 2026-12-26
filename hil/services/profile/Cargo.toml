@@ -11,6 +11,7 @@ description = "The HIL profile service: what a hart does with its time, asked wh
 
 [dependencies]
 oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-protocols-host-link-device = { path = "../../../protocols/host-link/device" }
 oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 heapless = { version = "0.9.3", features = ["serde"] }

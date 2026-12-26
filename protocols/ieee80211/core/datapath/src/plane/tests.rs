@@ -993,7 +993,7 @@ fn cost_unknown(model: Installed<'_>) {
         world.taken(tag, BE);
     }
     world.publish();
-    world.answer(Air::Timeout);
+    world.answer(Air::RefusesKey);
     world.settle();
     // An attempt whose end is not known is charged unknown, never nothing;
     // its frames end with it.
@@ -1185,7 +1185,7 @@ fn attempt_limit(model: Installed<'_>) {
     };
     assert!(matches!(
         outcome,
-        TxOutcome::Ended(AggregateEnd::AckTimeout(_))
+        TxOutcome::Ended(AggregateEnd::AckTimeout)
     ));
     world.publish();
     world.answer(Air::NoAck);
@@ -1334,10 +1334,9 @@ fn single(model: Installed<'_>) {
     assert_eq!((settled.counts, settled.bar), (None, None));
     assert!(matches!(
         settled.lesson,
-        Some(RateLesson::Single(TxOutcome::Ended(SingleEnd::Delivered {
-            response: SingleResponse::Ack(_),
-            ..
-        })))
+        Some(RateLesson::Single(TxOutcome::Ended(SingleEnd::Delivered(
+            SingleResponse::Ack(_)
+        ))))
     ));
     assert_eq!(world.returned_sequences(), [0]);
     assert_eq!(world.plane.window(QueueOf::of_tid(BE)), None);
@@ -1350,9 +1349,7 @@ fn single(model: Installed<'_>) {
     assert_eq!(settled.lost, [DataLoss::RetryLimit]);
     assert!(matches!(
         settled.lesson,
-        Some(RateLesson::Single(TxOutcome::Ended(SingleEnd::AckTimeout(
-            _
-        ))))
+        Some(RateLesson::Single(TxOutcome::Ended(SingleEnd::AckTimeout)))
     ));
     assert_eq!(world.returned_sequences(), [1]);
     assert!(world.listed().is_empty());

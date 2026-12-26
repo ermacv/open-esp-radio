@@ -227,7 +227,7 @@ is gone both fail, so every list only shrinks:
   The packages outside the Wi-Fi path not yet clean, by the list
   `DEFERRED_BOOL_LINTS`, each with its two counts (a record) and what
   cleans it, expect the lints at their crate root with that step as the
-  reason; the list only shrinks, each package emptied by the step that
+  reason; the list only shrinks, each package emptied by the request that
   writes its code last, and a row whose root expects neither lint fails
   (`every_deferred_package_still_expects_a_bool_lint`).
   The PAC alone, whose generated value forms of a one-bit field

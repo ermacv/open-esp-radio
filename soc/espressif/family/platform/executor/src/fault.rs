@@ -27,7 +27,7 @@ impl Fault {
         }
     }
 
-    /// Mask execution, keep all interrupted/static owners quarantined, retain
+    /// Mask execution, so that no interrupted or static owner runs again, retain
     /// this reason and reset through platform `P`'s fatal path. The next
     /// staged boot reports the same words.
     #[cfg(feature = "chip")]

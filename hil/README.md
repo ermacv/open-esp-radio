@@ -9,6 +9,11 @@ product contract it uses.
 
 A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the host link and the agent.
 
+**Two builds are compared by turns**: A, B, A, B, A, never one after the other, on one board, which
+is the one whose power is cut before a cold start. Beside each figure of the air stands the foreign
+traffic that the run heard. Where the figure is of cycles, each side has two or three seeds of the
+layout, since the placement of the code alone moves it.
+
 | Directory | Contents |
 | --- | --- |
 | `images/` | Images on `oer`: the HIL agent and the handlers of the services the image mounts. Several scenarios share one image. |

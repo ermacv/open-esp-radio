@@ -213,7 +213,7 @@ pub fn retire_boot_address<R: LaunchRegisters>(registers: &mut R, hart: R::Secon
     registers.fence();
 }
 
-/// Invalid identities select no peer; their quarantined owner only clears ROM
+/// Invalid identities select no peer; their sealed owner only clears ROM
 /// entries before issuing the system reset.
 pub fn clear_boot_addresses<R: Registers>(registers: &mut R) {
     for &hart in R::SECONDARIES {

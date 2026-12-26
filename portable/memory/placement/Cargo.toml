@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
 description = "Where a value lies and who may enter it there: statics the boot zeroes, retained records, cells that lend or keep one value, places a handle holds"
 
 [dependencies]

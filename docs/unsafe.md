@@ -47,7 +47,7 @@ it:
   It also sets `suppress-restriction-lint-in-const = false`: a
   runtime-callable `const fn` is not a compile-time-only check.
 - A package with sites left expects a lint at its crate
-  root, naming the step that removes them, a host package that they are the
+  root, naming the request that removes them, a host package that they are the
   host line's (code built only for the
   chip, under `cfg_attr(target_arch = "riscv32", …)`). `disallowed_methods`
   is expected at a banned method's own home, with its reason, or at a site of

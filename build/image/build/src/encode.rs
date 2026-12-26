@@ -8,7 +8,8 @@
 //! therefore encoded with the second stage's application header and the
 //! bootloader separately in the ROM's mode, from the same `espflash`
 //! bootloader resources; a single encoding in QIO would also change the ROM
-//! image header and stop the board booting.
+//! image's header, and the ROM would write the flash chip's quad enable by it
+//! (`[rom.boot]` of the chip's facts).
 
 #![forbid(unsafe_code)]
 
