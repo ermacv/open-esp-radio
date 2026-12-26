@@ -394,7 +394,7 @@ impl oer_soc_espressif_family_contracts_platform::EarlyLog for Heard {
 }
 
 impl BootLog for Heard {
-    fn last(&mut self, _: &EarlyLine) -> oer_soc_espressif_family_contracts_platform::Written {
+    fn last(&mut self, _: &EarlyLine) -> crate::line::LastLine {
         panic!("no start ends here")
     }
     fn left(
