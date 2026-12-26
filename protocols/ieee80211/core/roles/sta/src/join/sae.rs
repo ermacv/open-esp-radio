@@ -175,8 +175,9 @@ enum ConfirmFrame {
 }
 
 enum Phase {
-    /// Our Commit is computed.
-    Committing(SaeCommitting),
+    /// Our Commit is computed, of the credential: a copy, for it is the exchange's as long as it needs
+    /// one, whatever becomes of the profile, and is erased with this phase.
+    Committing(SaeCommitting, SaeCredential),
     Committed(SaeCommitted, CommitFrame),
     /// The access point's Commit came: the keys of both are computed.
     Keying(SaeKeying, Early),
@@ -213,12 +214,10 @@ impl StaSaeAuthentication {
             local,
             bssid,
             pwe,
-            phase: Phase::Committing(SaeCommitting::new(
-                credential,
-                pwe,
-                local.get(),
-                bssid.get(),
-            )),
+            phase: Phase::Committing(
+                SaeCommitting::new(credential, pwe, local.get(), bssid.get()),
+                credential.duplicate(),
+            ),
         }
     }
 
@@ -227,7 +226,7 @@ impl StaSaeAuthentication {
         match &self.phase {
             Phase::Committed(_, CommitFrame::Awaited(until) | CommitFrame::Again(until, _))
             | Phase::Confirming(_, ConfirmFrame::Awaited(until)) => Some(*until),
-            Phase::Committing(_)
+            Phase::Committing(..)
             | Phase::Committed(_, CommitFrame::First)
             | Phase::Keying(..)
             | Phase::Confirming(_, ConfirmFrame::Owed(_) | ConfirmFrame::Answered(_))
@@ -239,7 +238,7 @@ impl StaSaeAuthentication {
     /// Where the exchange's operation stands, while it computes.
     pub fn computing(&self) -> Option<SaeComputing> {
         match &self.phase {
-            Phase::Committing(committing) => Some(committing.computing()),
+            Phase::Committing(committing, _) => Some(committing.computing()),
             Phase::Keying(keying, _) => Some(keying.computing()),
             Phase::Abandoned => Some(SaeComputing::Out),
             Phase::Committed(..) | Phase::Confirming(..) | Phase::Over => None,
@@ -248,12 +247,9 @@ impl StaSaeAuthentication {
 
     /// The next operation, handed out; `None` while one is out and while
     /// nothing is computed.
-    pub fn operation<'a>(
-        &'a mut self,
-        credential: &'a SaeCredential,
-    ) -> Option<Operation<'a, StationAsker>> {
+    pub fn operation(&mut self) -> Option<Operation<'_, StationAsker>> {
         match &mut self.phase {
-            Phase::Committing(committing) => committing.operation(credential),
+            Phase::Committing(committing, credential) => committing.operation(credential),
             Phase::Keying(keying, _) => keying.operation(),
             Phase::Committed(..) | Phase::Confirming(..) | Phase::Abandoned | Phase::Over => None,
         }
@@ -264,14 +260,13 @@ impl StaSaeAuthentication {
     pub fn completed<R: RandomSource>(
         &mut self,
         completion: Completion<StationAsker>,
-        credential: &SaeCredential,
         random: &mut R,
     ) -> StaSaeEvent {
         let next = match core::mem::replace(&mut self.phase, Phase::Over) {
-            Phase::Committing(committing) => committing
-                .completed(completion, credential, random)
+            Phase::Committing(committing, credential) => committing
+                .completed(completion, &credential, random)
                 .map(|progress| match progress {
-                    Progress::Next(committing) => Phase::Committing(committing),
+                    Progress::Next(committing) => Phase::Committing(committing, credential),
                     Progress::Done(committed) => Phase::Committed(committed, CommitFrame::First),
                 }),
             Phase::Keying(keying, early) => {
@@ -298,7 +293,7 @@ impl StaSaeAuthentication {
         match &self.phase {
             Phase::Committed(_, CommitFrame::First | CommitFrame::Again(..))
             | Phase::Confirming(_, ConfirmFrame::Owed(_)) => true,
-            Phase::Committing(_)
+            Phase::Committing(..)
             | Phase::Committed(_, CommitFrame::Awaited(_))
             | Phase::Keying(..)
             | Phase::Confirming(_, ConfirmFrame::Awaited(_) | ConfirmFrame::Answered(_))
@@ -352,7 +347,7 @@ impl StaSaeAuthentication {
                 *frame = ConfirmFrame::Answered(theirs);
                 encode_confirm(keys)
             }
-            Phase::Committing(_) | Phase::Keying(..) | Phase::Abandoned | Phase::Over => {
+            Phase::Committing(..) | Phase::Keying(..) | Phase::Abandoned | Phase::Over => {
                 return None;
             }
         };
@@ -370,7 +365,7 @@ impl StaSaeAuthentication {
         }
         if matches!(
             self.phase,
-            Phase::Committing(_)
+            Phase::Committing(..)
                 | Phase::Committed(_, CommitFrame::First)
                 | Phase::Abandoned
                 | Phase::Over
@@ -420,7 +415,7 @@ impl StaSaeAuthentication {
             Phase::Confirming(_, ConfirmFrame::Answered(theirs)) => {
                 self.receive_confirm(StatusCode::SUCCESS, &theirs)
             }
-            Phase::Committing(_)
+            Phase::Committing(..)
             | Phase::Committed(..)
             | Phase::Keying(..)
             | Phase::Confirming(..)
@@ -441,7 +436,7 @@ impl StaSaeAuthentication {
     fn receive_commit(&mut self, status: StatusCode, body: &[u8]) -> StaSaeEvent {
         let (committed, frame) = match core::mem::replace(&mut self.phase, Phase::Over) {
             Phase::Committed(committed, frame) => (committed, frame),
-            other @ (Phase::Committing(_)
+            other @ (Phase::Committing(..)
             | Phase::Keying(..)
             | Phase::Confirming(..)
             | Phase::Abandoned

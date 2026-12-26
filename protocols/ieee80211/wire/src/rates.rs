@@ -61,6 +61,12 @@ impl SupportedRate {
         }
     }
 
+    /// Its rate field, not marked as a basic rate.
+    pub const fn field(self) -> RateField {
+        // A code has the low seven bits alone.
+        RateField::from_bytes([self.units()])
+    }
+
     /// The rate a rate field's code names; `None` for a membership selector
     /// or an encoding of no rate of these clauses.
     pub const fn of_units(units: u8) -> Option<Self> {

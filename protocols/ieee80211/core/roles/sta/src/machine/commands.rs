@@ -187,8 +187,22 @@ pub struct StaCommandTerminal<
 
 enum CommandCell<'id, Path: PoolPath> {
     Vacant,
-    Pending(StaRequest<'id, Path>),
-    Terminal(StaCommandTerminal<'id, Path>),
+    Admitted(StaRequest<'id, Path>, End),
+}
+
+/// What an admitted request came to.
+enum End {
+    Awaited,
+    Is(StaCommandOutcome),
+}
+
+/// An admitted request whose end is awaited. Only what is awaited can end, and once.
+pub(super) struct Awaited<'c>(&'c mut End);
+
+impl Awaited<'_> {
+    pub(super) const fn ends(self, outcome: StaCommandOutcome) {
+        *self.0 = End::Is(outcome);
+    }
 }
 
 /// At most one operation of each command kind can be admitted. Its cell is
@@ -228,15 +242,32 @@ impl<'id, Path: PoolPath> Commands<'id, Path> {
         // Construction consumes the interface's unique resources and issues
         // one credit per kind. Only this cell's refusal/terminal returns it,
         // so a request carrying that credit proves the cell is vacant.
-        *cell = CommandCell::Pending(request);
+        *cell = CommandCell::Admitted(request, End::Awaited);
     }
 
-    pub(super) fn complete(&mut self, command: StaCommand, outcome: StaCommandOutcome) {
-        let cell = self.cell(command);
-        if matches!(cell, CommandCell::Pending(_))
-            && let CommandCell::Pending(request) = core::mem::replace(cell, CommandCell::Vacant)
-        {
-            *cell = CommandCell::Terminal(StaCommandTerminal { request, outcome });
+    /// The request for `command`, if one awaits its end.
+    pub(super) fn awaited(&mut self, command: StaCommand) -> Option<Awaited<'_>> {
+        match self.cell(command) {
+            CommandCell::Admitted(_, end @ End::Awaited) => Some(Awaited(end)),
+            CommandCell::Admitted(_, End::Is(_)) | CommandCell::Vacant => None,
+        }
+    }
+
+    /// The background scan is over, if one is awaited.
+    pub(super) fn scan_ends(&mut self, interrupted: Option<BackgroundScanEnd>) {
+        if let Some(scan) = self.awaited(StaCommand::BackgroundScan) {
+            scan.ends(StaCommandOutcome::BackgroundScan { interrupted });
+        }
+    }
+
+    /// The connection is over for `reason`, or came to nothing: so ends every request that is awaited.
+    pub(super) fn over(&mut self, reason: StaDisconnectReason) {
+        if let Some(connect) = self.awaited(StaCommand::Connect) {
+            connect.ends(StaCommandOutcome::ConnectFailed(reason));
+        }
+        self.scan_ends(Some(BackgroundScanEnd::LinkEnded(reason)));
+        if let Some(disconnect) = self.awaited(StaCommand::Disconnect) {
+            disconnect.ends(StaCommandOutcome::Disconnected(reason));
         }
     }
 
@@ -244,13 +275,16 @@ impl<'id, Path: PoolPath> Commands<'id, Path> {
         // A disconnect can cancel a connect and a scan. Return their reserved
         // terminals before the disconnect terminal; none shares a cell.
         for cell in [&mut self.connect, &mut self.scan, &mut self.disconnect] {
-            if matches!(cell, CommandCell::Terminal(_))
-                && let CommandCell::Terminal(terminal) =
+            if matches!(cell, CommandCell::Admitted(_, End::Is(_)))
+                && let CommandCell::Admitted(request, End::Is(outcome)) =
                     core::mem::replace(cell, CommandCell::Vacant)
             {
-                return Some(terminal);
+                return Some(StaCommandTerminal { request, outcome });
             }
         }
         None
     }
 }
+
+#[cfg(test)]
+mod tests;

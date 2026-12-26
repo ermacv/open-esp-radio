@@ -1,3 +1,5 @@
+use core::num::NonZeroU8;
+
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_wire::qos::Tid;
 
@@ -7,33 +9,13 @@ use {
     oer_protocols_ieee80211_wire::block_ack::BlockAckAction,
 };
 
-/// Three TIDs and a modulo-63 token sequence, as the Espressif station's.
-const POLICY: TxBlockAckOriginatorPolicy = TxBlockAckOriginatorPolicy {
-    tids: &[
-        WmmUserPriority::UP0,
-        WmmUserPriority::UP7,
-        WmmUserPriority::UP5,
-    ],
-    dialog_tokens: DialogTokenSequence {
-        first: DialogToken::new(1),
-        lowest: DialogToken::new(0),
-        highest: DialogToken::new(62),
-    },
-};
-
-fn originator(
-    window: u16,
-    amsdu_tids: &'static [WmmUserPriority],
-) -> TxBlockAckOriginator<TX_BLOCK_ACK_MAX_TIDS> {
-    TxBlockAckOriginator::new(
-        POLICY,
-        TxBlockAckOriginatorConfig {
-            window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(window)
-                .unwrap(),
-            negotiation_timeout: Duration::from_micros(100_000),
-            amsdu_tids,
-        },
-    )
+fn originator(window: u16, amsdu_tids: &'static [WmmUserPriority]) -> TxBlockAckOriginator {
+    TxBlockAckOriginator::new(TxBlockAckOriginatorConfig {
+        window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(window)
+            .unwrap(),
+        negotiation_timeout: Duration::from_micros(100_000),
+        amsdu_tids,
+    })
     .unwrap()
 }
 
@@ -57,7 +39,7 @@ fn response(dialog_token: u8, tid: u8, status: u16, window: u16) -> BlockAckActi
 }
 
 #[test]
-fn the_policy_s_tids_share_one_token_sequence_and_route_responses() {
+fn the_tids_share_one_token_sequence_and_route_responses() {
     let mut originator = originator(32, &[WmmUserPriority::UP0]);
     let at = Instant::from_micros(0);
     let tid0 = originator.begin(WmmUserPriority::UP0, at).unwrap();
@@ -140,24 +122,30 @@ fn the_earliest_deadline_follows_the_live_negotiations() {
 }
 
 #[test]
-fn an_unowned_tid_and_a_stale_token_change_nothing() {
+fn a_stale_token_changes_nothing() {
     let mut originator = originator(32, &[]);
+    let live = originator
+        .begin(WmmUserPriority::UP3, Instant::from_micros(0))
+        .unwrap();
     assert_eq!(
-        originator.begin(WmmUserPriority::UP3, Instant::from_micros(0)),
-        Err(TxBlockAckOriginatorError::UnsupportedTid(
-            WmmUserPriority::UP3
-        ))
+        originator.on_response_action(response(42, 3, 0, 32)),
+        TxBlockAckResponseDisposition::StaleDialogToken(DialogToken::new(42))
     );
-    assert_eq!(
-        originator.on_response(&[3, 1, 42, 0, 0, 0, 0, 0, 0]),
-        Ok(TxBlockAckResponseDisposition::StaleDialogToken(
-            DialogToken::new(42)
-        ))
-    );
-    assert_eq!(
-        originator.stop(WmmUserPriority::UP3),
-        TxBlockAckEnded::NotOwned
-    );
+    assert_eq!(originator.alarm(WmmUserPriority::UP3), Some(live.alarm));
+}
+
+/// The tokens go from 1 on, whichever TIDs ask, and skip zero.
+#[test]
+fn the_tokens_go_round_without_zero() {
+    let mut originator = originator(32, &[]);
+    for asked in 0..=255_u8 {
+        let tid = WmmUserPriority::ALL[usize::from(asked % 8)];
+        let request = originator.begin(tid, Instant::EPOCH).unwrap();
+        let token = if asked == 255 { 1 } else { asked + 1 };
+        assert_eq!(request.ask.dialog_token, DialogToken::new(token));
+        assert_eq!(request.ask.tid, tid);
+        originator.stop(tid);
+    }
 }
 
 #[test]
@@ -166,12 +154,12 @@ fn attempts_requeue_until_the_peer_answers_or_they_run_out() {
     let at = Instant::from_micros(0);
     assert!(!originator.has_pending());
     originator.queue_initial(TxBlockAckRetry {
-        attempts: 2,
+        attempts: NonZeroU8::new(2).unwrap(),
         interval: Duration::ZERO,
     });
-    assert_eq!(originator.take_pending(at), Some(WmmUserPriority::UP0));
-    assert_eq!(originator.take_pending(at), Some(WmmUserPriority::UP7));
-    assert_eq!(originator.take_pending(at), Some(WmmUserPriority::UP5));
+    for tid in WmmUserPriority::ALL {
+        assert_eq!(originator.take_pending(at), Some(tid));
+    }
     assert_eq!(originator.take_pending(at), None);
 
     // TID 0's request did not leave: its second attempt is queued.
@@ -212,41 +200,16 @@ fn attempts_requeue_until_the_peer_answers_or_they_run_out() {
 }
 
 #[test]
-fn a_policy_names_each_tid_once() {
-    const TWICE: TxBlockAckOriginatorPolicy = TxBlockAckOriginatorPolicy {
-        tids: &[WmmUserPriority::UP0, WmmUserPriority::UP0],
-        ..POLICY
-    };
-    assert!(matches!(
-        TxBlockAckOriginator::<TX_BLOCK_ACK_MAX_TIDS>::new(
-            TWICE,
-            TxBlockAckOriginatorConfig {
-                window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(
-                ),
-                negotiation_timeout: Duration::from_micros(1),
-                amsdu_tids: &[],
-            },
-        ),
-        Err(TxBlockAckOriginatorError::UnsupportedTid(
-            WmmUserPriority::UP0
-        ))
-    ));
-}
-
-#[test]
 fn a_failed_attempt_waits_the_interval_before_the_next_is_due() {
     let mut originator = originator(32, &[]);
     originator.queue_initial(TxBlockAckRetry {
-        attempts: 3,
+        attempts: NonZeroU8::new(3).unwrap(),
         interval: Duration::from_micros(1_000_000),
     });
     let at = Instant::from_micros(500);
     assert_eq!(originator.next_pending_deadline(), Some(Instant::EPOCH));
-    for tid in [0, 7, 5] {
-        assert_eq!(
-            originator.take_pending(at),
-            Some(WmmUserPriority::new(tid).unwrap())
-        );
+    for tid in WmmUserPriority::ALL {
+        assert_eq!(originator.take_pending(at), Some(tid));
     }
     originator.begin(WmmUserPriority::UP0, at).unwrap();
     // The response does not come: the next attempt is due one interval
@@ -270,40 +233,6 @@ fn a_failed_attempt_waits_the_interval_before_the_next_is_due() {
     originator.transmit_failed(WmmUserPriority::UP0, Instant::from_micros(2_100_500));
     assert!(!originator.has_pending());
     assert_eq!(originator.generation(WmmUserPriority::UP3), 0);
-}
-
-#[test]
-fn no_attempt_queues_nothing() {
-    let mut originator = originator(32, &[]);
-    originator.queue_initial(TxBlockAckRetry {
-        attempts: 0,
-        interval: Duration::ZERO,
-    });
-    assert!(!originator.has_pending());
-    assert_eq!(DialogToken::new(255).next_nonzero(), DialogToken::new(1));
-}
-
-#[test]
-fn an_originator_owns_at_most_its_tids() {
-    let config = TxBlockAckOriginatorConfig {
-        window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-        negotiation_timeout: Duration::from_micros(1),
-        amsdu_tids: &[],
-    };
-    assert!(matches!(
-        TxBlockAckOriginator::<2>::new(POLICY, config),
-        Err(TxBlockAckOriginatorError::TooManyTids)
-    ));
-    let one = TxBlockAckOriginatorPolicy {
-        tids: &[WmmUserPriority::UP0],
-        ..POLICY
-    };
-    let originator = TxBlockAckOriginator::<1>::new(one, config).unwrap();
-    let mut tids = originator.tids();
-    assert_eq!(
-        (tids.next(), tids.next()),
-        (Some(WmmUserPriority::UP0), None)
-    );
 }
 
 fn responses(count: usize) {
@@ -332,7 +261,11 @@ fn responses(count: usize) {
                 .begin(WmmUserPriority::new(tid).unwrap(), at)
                 .unwrap();
         }
-        if let Ok(TxBlockAckResponseDisposition::Matched(matched)) = originator.on_response(bytes) {
+        if let Some(action) =
+            oer_protocols_ieee80211_wire::block_ack::frame::parse_block_ack_action(bytes)
+            && let TxBlockAckResponseDisposition::Matched(matched) =
+                originator.on_response_action(action)
+        {
             let _ = originator.operational(matched.tid);
         }
     });
@@ -349,44 +282,8 @@ fn response_routing_never_panics_full() {
     responses(oer_protocols_ieee80211_wire::fuzz::FULL);
 }
 
-#[test]
-fn policy_tid_validation_rejects_duplicates() {
-    let config = TxBlockAckOriginatorConfig {
-        window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-        negotiation_timeout: Duration::from_micros(1),
-        amsdu_tids: &WmmUserPriority::ALL,
-    };
-    let policy = TxBlockAckOriginatorPolicy {
-        tids: &[
-            WmmUserPriority::UP7,
-            WmmUserPriority::UP0,
-            WmmUserPriority::UP7,
-        ],
-        ..POLICY
-    };
-    assert!(matches!(
-        TxBlockAckOriginator::<3>::new(policy, config),
-        Err(TxBlockAckOriginatorError::UnsupportedTid(observed))
-            if observed == WmmUserPriority::UP7
-    ));
-    let policy = TxBlockAckOriginatorPolicy {
-        tids: &[
-            WmmUserPriority::UP7,
-            WmmUserPriority::UP0,
-            WmmUserPriority::UP5,
-        ],
-        ..POLICY
-    };
-    let originator = TxBlockAckOriginator::<3>::new(policy, config).unwrap();
-    assert!(originator.tids().eq([
-        WmmUserPriority::UP7,
-        WmmUserPriority::UP0,
-        WmmUserPriority::UP5
-    ]));
-}
-
 const RETRY: TxBlockAckRetry = TxBlockAckRetry {
-    attempts: 2,
+    attempts: NonZeroU8::new(2).unwrap(),
     interval: Duration::from_micros(1_000),
 };
 
@@ -394,17 +291,8 @@ const RETRY: TxBlockAckRetry = TxBlockAckRetry {
 fn queue_offers_one_idle_tid_and_never_a_live_one() {
     let mut originator = originator(32, &[]);
     let at = Instant::from_micros(0);
-    let none = TxBlockAckRetry {
-        attempts: 0,
-        ..RETRY
-    };
-    for (tid, retry, answer) in [
-        (WmmUserPriority::UP3, RETRY, Err(TxNotQueued::NotOwned)),
-        (WmmUserPriority::UP7, none, Err(TxNotQueued::NoAttempts)),
-        (WmmUserPriority::UP7, RETRY, Ok(())),
-        (WmmUserPriority::UP7, RETRY, Err(TxNotQueued::Negotiating)),
-    ] {
-        assert_eq!(originator.queue(tid, retry), answer);
+    for answer in [Ok(()), Err(TxNotQueued::Negotiating)] {
+        assert_eq!(originator.queue(WmmUserPriority::UP7, RETRY), answer);
     }
     assert_eq!(originator.take_pending(at), Some(WmmUserPriority::UP7));
     assert_eq!(originator.take_pending(at), None, "only TID 7 was queued");
@@ -494,89 +382,14 @@ fn a_refusal_or_spent_attempts_close_the_tid_until_stop_all() {
     assert_eq!(originator.queue(WmmUserPriority::UP7, RETRY), Ok(()));
 }
 
-#[test]
-fn a_dialog_token_sequence_wraps_to_its_lowest_token() {
-    let modulo_63 = POLICY.dialog_tokens;
-    assert_eq!(modulo_63.next(DialogToken::new(1)), DialogToken::new(2));
-    assert_eq!(modulo_63.next(DialogToken::new(61)), DialogToken::new(62));
-    assert_eq!(modulo_63.next(DialogToken::new(62)), DialogToken::new(0));
-    assert_eq!(modulo_63.next(DialogToken::new(0)), DialogToken::new(1));
-    for current in 0..=u8::MAX {
-        assert_eq!(
-            DialogTokenSequence::NONZERO.next(DialogToken::new(current)),
-            DialogToken::new(current).next_nonzero()
-        );
-    }
-}
-
-#[test]
-fn the_requests_carry_the_sequence_in_turn() {
-    let mut originator = TxBlockAckOriginator::<TX_BLOCK_ACK_MAX_TIDS>::new(
-        TxBlockAckOriginatorPolicy {
-            dialog_tokens: DialogTokenSequence {
-                first: DialogToken::new(62),
-                lowest: DialogToken::new(0),
-                highest: DialogToken::new(62),
-            },
-            ..POLICY
-        },
-        TxBlockAckOriginatorConfig {
-            window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-            negotiation_timeout: Duration::from_micros(100_000),
-            amsdu_tids: &[],
-        },
-    )
-    .unwrap();
-    let tokens = [0_u8, 7, 5].map(|tid| {
-        originator
-            .begin(WmmUserPriority::new(tid).unwrap(), Instant::from_micros(0))
-            .unwrap()
-            .ask
-            .dialog_token
-    });
-    assert_eq!(tokens, [62, 0, 1].map(DialogToken::new));
-}
-
-#[test]
-fn a_first_dialog_token_outside_its_sequence_is_refused() {
-    let tokens = DialogTokenSequence {
-        first: DialogToken::new(63),
-        lowest: DialogToken::new(0),
-        highest: DialogToken::new(62),
-    };
-    assert_eq!(
-        TxBlockAckOriginator::<TX_BLOCK_ACK_MAX_TIDS>::new(
-            TxBlockAckOriginatorPolicy {
-                dialog_tokens: tokens,
-                ..POLICY
-            },
-            TxBlockAckOriginatorConfig {
-                window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-                negotiation_timeout: Duration::from_micros(1),
-                amsdu_tids: &[],
-            },
-        )
-        .err(),
-        Some(TxBlockAckOriginatorError::DialogTokens(tokens))
-    );
-}
-
 /// The negotiation's states as the originator answers them: open and
-/// queued, no attempt to queue, its alarm not before its deadline.
+/// queued, its alarm not before its deadline.
 #[test]
 fn a_negotiation_is_queued_awaited_and_expires_only_at_its_deadline() {
     let mut originator = originator(32, &[]);
     assert!(
         !originator.is_closed(WmmUserPriority::UP7),
         "a new TID is open"
-    );
-    let none = TxBlockAckRetry {
-        attempts: 0,
-        interval: Duration::ZERO,
-    };
-    assert_eq!(
-        originator.queue(WmmUserPriority::UP7, none),
-        Err(TxNotQueued::NoAttempts)
     );
     assert!(!originator.has_pending());
     assert_eq!(originator.queue(WmmUserPriority::UP7, RETRY), Ok(()));
@@ -600,7 +413,7 @@ fn a_negotiation_is_queued_awaited_and_expires_only_at_its_deadline() {
 fn queue_initial_keeps_a_negotiation_already_out() {
     let mut originator = originator(32, &[]);
     originator.queue_initial(TxBlockAckRetry {
-        attempts: 1,
+        attempts: NonZeroU8::MIN,
         interval: RETRY.interval,
     });
     let at = Instant::from_micros(1_000);
@@ -613,8 +426,10 @@ fn queue_initial_keeps_a_negotiation_already_out() {
         Some(alarm),
         "its alarm stays"
     );
-    assert_eq!(originator.take_pending(at), Some(WmmUserPriority::UP7));
-    assert_eq!(originator.take_pending(at), Some(WmmUserPriority::UP5));
+    let [_, others @ ..] = WmmUserPriority::ALL;
+    for tid in others {
+        assert_eq!(originator.take_pending(at), Some(tid));
+    }
     assert_eq!(originator.take_pending(at), None, "nothing due for TID 0");
     assert_eq!(
         originator.expire_next(alarm.deadline),

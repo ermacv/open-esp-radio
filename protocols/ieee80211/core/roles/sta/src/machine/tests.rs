@@ -683,8 +683,23 @@ impl<'id> World<'id> {
             wide_channels: heapless::Vec::new(),
             dwell: Duration::from_millis(10),
             skipped_absences,
-            access_point_margin_db: 6,
-            supported_rates: [0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24],
+            access_point_margin: Decibels::new(6),
+            supported_rates: Set::of_each([
+                SupportedRate::Dsss1M,
+                SupportedRate::Dsss2M,
+                SupportedRate::Cck5M5,
+                SupportedRate::Cck11M,
+                SupportedRate::Ofdm6M,
+                SupportedRate::Ofdm9M,
+                SupportedRate::Ofdm12M,
+                SupportedRate::Ofdm18M,
+            ]),
+            basic_rates: Set::of_each([
+                SupportedRate::Dsss1M,
+                SupportedRate::Dsss2M,
+                SupportedRate::Cck5M5,
+                SupportedRate::Cck11M,
+            ]),
             association: &CAPABILITIES,
             listen_interval: StationListenInterval::new(10).unwrap(),
             tx_block_ack: None,
@@ -1852,6 +1867,20 @@ fn a_probe_reports_what_it_came_to() {
             assert_eq!(world.losses.probes, [end]);
         });
     }
+}
+
+/// A probe names the configuration's rates, each once, the basic ones marked.
+#[test]
+fn a_probe_names_the_rates_that_the_station_is_given() {
+    installed(|mint| {
+        let mut world = World::new(mint, 3);
+        world.command(at(0), 1, StaCommand::Connect).unwrap();
+        world.run(at(0));
+        let rates = [1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24];
+        let probe = &world.frames[0];
+        assert_eq!(probe[0], 0x40);
+        assert!(probe.windows(rates.len()).any(|element| element == rates));
+    });
 }
 
 #[test]
@@ -3190,6 +3219,39 @@ fn a_message_3_whose_key_data_does_not_unwrap_deauthenticates() {
     });
 }
 
+/// The elements of Message 3 are not those of the beacon: the access point is told that, by its own code.
+#[test]
+fn a_first_message_3_with_other_elements_deauthenticates_by_its_code() {
+    installed(|mint| {
+        use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
+        use oer_protocols_ieee80211_wire::security::rsn::Akm;
+
+        let (mut world, ptk) = wpa2_associated::<2>(mint);
+        let mut plain = Vec::from(RSN);
+        plain[20] ^= 1;
+        plain.extend_from_slice(&[0xdd, 22, 0x00, 0x0f, 0xac, 0x01, 1, 0x00]);
+        plain.extend_from_slice(&[0x99; 16]);
+        plain.extend_from_slice(&[0xdd, 0]);
+        let wrapped = software_wrap(ptk.kek(), &plain).unwrap();
+        let message3 = RsnTxFrame::<512>::message3(
+            Akm::Psk,
+            Eui48::new(LOCAL),
+            oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(2),
+            ANONCE,
+            [0; 8],
+            wrapped.as_bytes(),
+        )
+        .unwrap()
+        .authenticate(&ptk, &mut SoftwareAes128)
+        .unwrap();
+        world.receive(at(33), &eapol_frame(message3.as_bytes()));
+        assert_eq!(
+            world.deauthentications,
+            [ReasonCode::HANDSHAKE_ELEMENT_MISMATCH]
+        );
+    });
+}
+
 #[test]
 fn the_access_points_deauthentication_is_not_answered_with_one() {
     installed(|mint| {
@@ -3873,7 +3935,9 @@ fn every_encoder_waits_for_the_block_and_orders_its_frame() {
                             &mut world.aes,
                         )
                         .ok(),
-                    4 => context.encode_probe(0, GOING.1, TxPurpose::Probe).ok(),
+                    4 => context
+                        .encode_probe(channel(1), GOING.1, TxPurpose::Probe)
+                        .ok(),
                     _ => context
                         .encode_management(
                             StaManagementSubtype::Deauthentication,
@@ -4615,6 +4679,34 @@ fn an_amsdu_with_a_malformed_tail_cannot_start_the_handshake() {
         frame.pop();
         world.receive(at(32), &frame);
         assert_eq!(world.eapol.len(), before);
+    });
+}
+
+/// What the station refuses in an A-MSDU is told, and what follows it there is taken all the same.
+#[test]
+fn an_eapol_packet_behind_a_refused_one_of_its_amsdu_is_taken() {
+    use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
+    use oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason;
+    use oer_protocols_ieee80211_wire::security::rsn::Akm;
+    installed(|mint| {
+        let (mut world, _) = wpa2_associated::<2>(mint);
+        let before = world.eapol.len();
+        let m1 = RsnTxFrame::<512>::message1(
+            Akm::Psk,
+            Eui48::new(LOCAL),
+            oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(1),
+            ANONCE,
+        )
+        .unwrap();
+        // Longer than any that the station keeps.
+        let long = [0; DEFAULT_EAPOL_FRAME_CAPACITY + 1];
+        let frame = downlink_amsdu(&[(LOCAL, 0x888e, &long), (LOCAL, 0x888e, m1.as_bytes())]);
+        assert_eq!(
+            world.deliver(at(32), &frame, meta()),
+            Err(RxDropReason::Payload.into())
+        );
+        world.run(at(32));
+        assert_eq!(world.eapol.len(), before + 1, "Message 2 went");
     });
 }
 

@@ -16,12 +16,11 @@ use oer_portable_time_values::{Duration, Instant};
 use super::block_ack::{BlockAckAdmission, SendRoom};
 use super::{Owing, Told};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
-    DialogTokenSequence, TX_BLOCK_ACK_MAX_TIDS, TxBlockAckConfig, TxBlockAckEnded,
-    TxBlockAckOriginator, TxBlockAckOriginatorConfig, TxBlockAckOriginatorError,
-    TxBlockAckOriginatorPolicy, TxBlockAckResponse, TxBlockAckResponseDisposition, TxBlockAckRetry,
+    TX_BLOCK_ACK_MAX_TIDS, TxBlockAckEnded, TxBlockAckError, TxBlockAckOriginator,
+    TxBlockAckOriginatorConfig, TxBlockAckResponse, TxBlockAckResponseDisposition, TxBlockAckRetry,
     TxNotQueued,
 };
-use oer_protocols_ieee80211_wire::block_ack::frame::{AmsduSupport, BlockAckAction};
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
 /// Every QoS TID, in the order their negotiations go out.
@@ -49,9 +48,7 @@ pub struct StaTxBlockAckPolicy {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StaTxBlockAckPolicyError {
     /// The window or negotiation timeout is outside the agreement's range.
-    Agreement(TxBlockAckOriginatorError),
-    /// A negotiation would make no request.
-    NoAttempts,
+    Agreement(TxBlockAckError),
     /// An idle agreement would end at once.
     ZeroInactivity,
     /// A missing aggregate member would never be retried.
@@ -69,7 +66,7 @@ pub(crate) enum TxBlockAckOwed {
 
 /// The station's transmit Block Ack originator and its per-association state.
 pub struct StaTxBlockAck {
-    originator: TxBlockAckOriginator<TX_BLOCK_ACK_MAX_TIDS>,
+    originator: TxBlockAckOriginator,
     retry: TxBlockAckRetry,
     inactivity: Duration,
     retry_members: oer_protocols_ieee80211_core_datapath::AggregateRetry,
@@ -98,44 +95,20 @@ impl StaTxBlockAck {
     ///
     /// # Errors
     ///
-    /// The policy's window or timeout is outside the agreement's range, it
-    /// allows no request, or its inactivity is zero.
+    /// The policy's window or timeout is outside the agreement's range, or its
+    /// inactivity is zero.
     pub fn new(policy: StaTxBlockAckPolicy) -> Result<Self, StaTxBlockAckPolicyError> {
-        if policy.retry.attempts == 0 {
-            return Err(StaTxBlockAckPolicyError::NoAttempts);
-        }
         if policy.inactivity.is_zero() {
             return Err(StaTxBlockAckPolicyError::ZeroInactivity);
         }
         if policy.retry_members.attempts == 0 {
             return Err(StaTxBlockAckPolicyError::NoMemberRetry);
         }
-        // Validate before building, so the error names the policy's field.
-        TxBlockAckConfig {
-            tid: WmmUserPriority::UP0,
+        let originator = TxBlockAckOriginator::new(TxBlockAckOriginatorConfig {
             window: policy.window,
-            timeout: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
             negotiation_timeout: policy.negotiation_timeout,
-            amsdu: AmsduSupport::NotSupported,
-        }
-        .validate()
-        .map_err(|error| {
-            StaTxBlockAckPolicyError::Agreement(TxBlockAckOriginatorError::Session {
-                tid: WmmUserPriority::UP0,
-                error,
-            })
-        })?;
-        let originator = TxBlockAckOriginator::new(
-            TxBlockAckOriginatorPolicy {
-                tids: &ALL_TIDS,
-                dialog_tokens: DialogTokenSequence::NONZERO,
-            },
-            TxBlockAckOriginatorConfig {
-                window: policy.window,
-                negotiation_timeout: policy.negotiation_timeout,
-                amsdu_tids: &[],
-            },
-        )
+            amsdu_tids: &[],
+        })
         .map_err(StaTxBlockAckPolicyError::Agreement)?;
         Ok(Self {
             originator,
@@ -205,13 +178,7 @@ impl StaTxBlockAck {
             }
             // Its normal state: data comes to a TID that has its agreement,
             // asks for one, or was refused.
-            Err(
-                TxNotQueued::NotOwned
-                | TxNotQueued::Negotiating
-                | TxNotQueued::Operational
-                | TxNotQueued::Closed
-                | TxNotQueued::NoAttempts,
-            ) => false,
+            Err(TxNotQueued::Negotiating | TxNotQueued::Operational | TxNotQueued::Closed) => false,
         }
     }
 
@@ -297,10 +264,8 @@ impl StaTxBlockAck {
         &mut self,
         tid: WmmUserPriority,
         now: Instant,
-    ) -> Result<
-        oer_protocols_ieee80211_core_upper_mac::block_ack::AddbaRequest,
-        TxBlockAckOriginatorError,
-    > {
+    ) -> Result<oer_protocols_ieee80211_core_upper_mac::block_ack::AddbaRequest, TxBlockAckError>
+    {
         let request = self.originator.begin(tid, now);
         self.retime();
         request

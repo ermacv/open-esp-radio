@@ -280,7 +280,10 @@ fn a_renewal_with_other_elements_ends_the_connection() {
             disconnected(&mut world),
             [StaDisconnectReason::HandshakeFailed]
         );
-        assert_eq!(world.frames.last().unwrap()[0], 0xc0);
+        assert_eq!(
+            world.deauthentications,
+            [ReasonCode::HANDSHAKE_ELEMENT_MISMATCH]
+        );
         assert!(world.no_keys());
     });
 }

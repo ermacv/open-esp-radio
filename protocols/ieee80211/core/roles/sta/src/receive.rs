@@ -43,6 +43,19 @@ impl<'frame> Management<'frame> {
         &self.0
     }
 
+    /// Whether it is a whole one of the access point at `bssid`: no fragment, no HT Control field, its To
+    /// DS and From DS bits clear, as those of a management frame are (IEEE Std 802.11-2024, 9.2.4.1.4).
+    pub(crate) fn is_of(&self, bssid: Bssid) -> bool {
+        let fields = self.0.control().fields();
+        !fields.to_ds_bit()
+            && !fields.from_ds_bit()
+            && !fields.more_fragments()
+            && self.0.sequence_control().fragment() == 0
+            && self.0.ht_control().is_none()
+            && self.0.transmitter() == bssid.get()
+            && self.0.address3() == bssid.get()
+    }
+
     /// The Frame Control subtype.
     pub const fn subtype(&self) -> oer_protocols_ieee80211_wire::frame::ManagementSubtype {
         self.0.control().management_subtype()

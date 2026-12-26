@@ -8,7 +8,7 @@ const POLICY: StaTxBlockAckPolicy = StaTxBlockAckPolicy {
     window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<32>(),
     negotiation_timeout: Duration::from_millis(100),
     retry: TxBlockAckRetry {
-        attempts: 2,
+        attempts: core::num::NonZeroU8::new(2).unwrap(),
         interval: Duration::from_millis(10),
     },
     inactivity: Duration::from_secs(5),
@@ -95,16 +95,6 @@ fn a_policy_that_cannot_negotiate_is_refused() {
         }),
         Some(StaTxBlockAckPolicyError::Agreement(_))
     ));
-    assert_eq!(
-        invalid(StaTxBlockAckPolicy {
-            retry: TxBlockAckRetry {
-                attempts: 0,
-                ..POLICY.retry
-            },
-            ..POLICY
-        }),
-        Some(StaTxBlockAckPolicyError::NoAttempts)
-    );
     assert_eq!(
         invalid(StaTxBlockAckPolicy {
             inactivity: Duration::ZERO,
