@@ -17,15 +17,16 @@ use oer_ip_espressif_wifi_mac_block::receive::FLOOR;
 use oer_portable_memory_dma::arena::{Arena, Beyond, Brand, Handle, HandleSet, Held, Home, Loan};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    PLACES, PlaceSet, Rest, RxCryptoStatus, RxEvidence, RxHead, RxHeader, RxMeta, Signal, Staged,
+    PLACES, PlaceSet, Rest, RxCryptoStatus, RxEvidence, RxHead, RxHeader, Signal, Staged,
     StagedPlaces, Taken,
 };
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
+use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, FrameBytes, Place};
 
 use crate::{
     PortEnds,
-    received::{self, HEADER, Mic, Unvouched},
+    received::{self, HEADER, Mic, UnitMeta, Unvouched},
 };
 
 /// Whether some interface's receive rule asks for a frame.
@@ -45,6 +46,8 @@ pub trait Reception {
     fn verified(&self, header: &RxHeader) -> RxCryptoStatus;
     /// The channel received on.
     fn channel(&self) -> Channel;
+    /// The noise floor received over.
+    fn noise(&self) -> Dbm;
 }
 
 /// The units that went back unread, by why: the port's diagnostic record.
@@ -123,7 +126,7 @@ enum Holds<B: Brand, const L: usize> {
 }
 
 /// What stands for the unit of a place that never had one: nobody reads it.
-const VACANT: Staged<RxMeta> = Staged::vacant(RxMeta::unavailable(
+const VACANT: Staged<UnitMeta> = Staged::vacant(UnitMeta::vacant(
     match Channel::ghz2_4(1, ChannelWidth::Mhz20) {
         Ok(channel) => channel,
         Err(_) => panic!("channel 1 is a channel"),
@@ -132,7 +135,7 @@ const VACANT: Staged<RxMeta> = Staged::vacant(RxMeta::unavailable(
 
 struct Stage<B: Brand, const L: usize> {
     /// What the unit is, the last one's where the place holds none.
-    unit: Staged<RxMeta>,
+    unit: Staged<UnitMeta>,
     holds: Holds<B, L>,
 }
 
@@ -334,7 +337,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     }
 
     /// What the unit at `place` is, and the evidence of it.
-    pub fn unit(&self, place: Index<PLACES>) -> &Staged<RxMeta> {
+    pub fn unit(&self, place: Index<PLACES>) -> &Staged<UnitMeta> {
         &Self::own(place).entry(&self.stages).unit
     }
 
@@ -428,15 +431,15 @@ fn read(
     written: FrameBytes,
     bytes: &[u8],
     reception: &impl Reception,
-) -> Result<(Length<{ u16::MAX as usize }>, RxHead, RxMeta), Why> {
-    let received::Frame { octets, mic } =
-        received::frame(header, written).map_err(Why::Unvouched)?;
+) -> Result<(Length<{ u16::MAX as usize }>, RxHead, UnitMeta), Why> {
+    let vouched = received::frame(header, written).map_err(Why::Unvouched)?;
+    let octets = vouched.octets;
     let frame = bytes.get(..octets.get()).ok_or(Why::LENGTH)?;
     let head = RxHead::of(frame).ok_or(Why::Unread)?;
     if reception.asks(&head) == Asked::ByNone {
         return Err(Why::Unasked);
     }
-    let crypto = match (&head, mic) {
+    let crypto = match (&head, vouched.mic) {
         (RxHead::Frame(header), Mic::Checked) if header.control.protected() => {
             RxEvidence::HardwareObserved(reception.verified(header))
         }
@@ -448,10 +451,9 @@ fn read(
         }
         (_, Mic::AsSent) => RxEvidence::HardwareObserved(RxCryptoStatus::Unprotected),
     };
-    let meta = RxMeta {
-        crypto,
-        ..received::evidence(header, reception.channel())
-    };
+    let meta = vouched
+        .meta(reception.channel(), reception.noise())
+        .with_crypto(crypto);
     Ok((octets, head, meta))
 }
 

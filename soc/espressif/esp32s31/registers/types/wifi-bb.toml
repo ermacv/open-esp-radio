@@ -232,7 +232,7 @@ sources = ["ROM_REV0_PHY_READ_NOISE_FLOOR", "HIL_OPEN_STA_RATE_CONTROL_2026_07_3
 provenance = "reviewed"
 
 [review.entity."NOISE_FLOOR_MEASUREMENT.SIGNED_SIXTEENTH_DB_CODE"]
-sources = ["ROM_REV0_PHY_READ_NOISE_FLOOR", "HIL_OPEN_STA_RATE_CONTROL_2026_07_30"]
+sources = ["ROM_REV0_PHY_READ_NOISE_FLOOR", "HIL_OPEN_STA_RATE_CONTROL_2026_07_30", "HW_WIFI_NOISE_FLOOR_SETTLES_20261226"]
 provenance = "reviewed"
 
 [review.entity."NOISE_FLOOR_MEASUREMENT.BITS_12_18_OPAQUE"]
@@ -1407,7 +1407,7 @@ description = "Complete phy_read_hw_noisefloor reads this word once, sign-extend
 name = "SIGNED_SIXTEENTH_DB_CODE"
 bits = "11:0"
 class = "read-only"
-description = "Signed twelve-bit noise-floor measurement in sixteenth-dB units. The complete ROM arithmetic shift produces quarter-dB and libpp[wdev.o]::wDev_GetNoiseFloor applies rounded division by four once more before retaining a signed byte; open rev0 HIL observed -92 dBm."
+description = "Signed twelve-bit noise-floor measurement in sixteenth-dB units. The complete ROM arithmetic shift produces quarter-dB and libpp[wdev.o]::wDev_GetNoiseFloor applies rounded division by four once more before retaining a signed byte; open rev0 HIL observed -92 dBm. In the first seconds of a boot the value is low: -96 dBm at the first read, 5 to 7 dB more some ten seconds later, and steady from then on (HW_WIFI_NOISE_FLOOR_SETTLES_20261226)."
 
 [[registers.fields]]
 name = "BITS_12_18_OPAQUE"

@@ -29,11 +29,12 @@ use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ChannelWidth, Contention, Delivery, Elsewhere, Exchange as _, FrameRoom as _,
-    Ieee80211Capabilities, Joins, LowerMacCapabilities, MpduOctets, PortKey, PortPools, Ppdu,
-    RadioPort, RegulatedChannel, RemainingLifetime, RetuneCause, RetuneFailure, RetunePoll,
-    Running, Seal, Sent, SingleEnd, SingleResponse, StartFailed, StartFailure, StartPoll, Starting,
-    StationReceive, StopFrom, StopPoll, StopRight, Stopped, SupportedChannel, TsfIs, TsfNow,
-    TsfPlace, TxOutcome, TxResponse, UnitOffset, life::left_as_it_stands,
+    Ieee80211Capabilities, InterfaceProtection, Joins, LowerMacCapabilities, MpduOctets, PortKey,
+    PortPools, Ppdu, RadioPort, RegulatedChannel, RemainingLifetime, RetuneCause, RetuneFailure,
+    RetunePoll, Round, RuleNow, RulePlace, Running, Seal, Sent, SignalMetadata, SingleEnd,
+    SingleResponse, StartFailed, StartFailure, StartPoll, Starting, StationReceive, StopFrom,
+    StopPoll, StopRight, Stopped, SupportedChannel, TsfIs, TsfNow, TsfPlace, TxOutcome, TxResponse,
+    UnitOffset, life::left_as_it_stands,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{AccessPointModel, StationModel};
@@ -387,7 +388,7 @@ impl<H: Dma> ReceiveSide for Told<H> {
     }
     fn service(
         &mut self,
-        served: Option<&mut Self::Serving>,
+        served: &mut Self::Serving,
         reception: &impl Reception,
         hart: &(),
     ) -> (StagedPlaces, Emptied) {
@@ -402,7 +403,7 @@ impl<H: Dma> ReceiveSide for Told<H> {
     fn take(&mut self, place: Index<PLACES>) -> Option<Taken<Held<H>>> {
         self.side.take(place)
     }
-    fn unit(&self, place: Index<PLACES>) -> &Staged<RxMeta> {
+    fn unit(&self, place: Index<PLACES>) -> &Staged<UnitMeta> {
         self.side.unit(place)
     }
     fn held<'s>(&'s self, held: &'s Held<H>) -> &'s [u8] {
@@ -1206,6 +1207,70 @@ cases! {
                 );
             }
         };
+}
+
+cases! {
+    // The word is read as it stands, by each round; a stopped radio's, which is not clocked, by none.
+    a_frame_is_heard_over_the_noise_of_its_round: StationModel, "wifi_test_noise",
+        |stand, rights| {
+            // SOURCE: ROM_REV0_PHY_READ_NOISE_FLOOR: sixteenths of a dB below zero, of twelve bits.
+            const CODE_OF_ZERO: u32 = 4_096;
+            let beacon = [
+                &[0x80, 0, 0, 0][..], &[0xff; 6], &[2, 0, 0, 0, 0, 9], &[2, 0, 0, 0, 0, 9], &[0; 14],
+            ]
+            .concat();
+            let mut rule = RulePlace::new(rights.data.expect("the rights are home").receive);
+            let mut right = rights.right;
+            let running = started(&mut stand.port, rights.stopped.expect("the radio is stopped"));
+            let RuleNow::Off(off) = rule.now() else {
+                panic!("the rule is off");
+            };
+            let rules = scan().unwrap();
+            let _set = off.set(&mut stand.port, address(), &rules, InterfaceProtection::Open);
+            for floor in [96, 91] {
+                set_noise_word(&stand.session, CODE_OF_ZERO - 16 * floor);
+                suite::Harness::land(&mut stand, &beacon);
+                let mut round = Round::open(&mut stand.port, Instant::EPOCH);
+                let unit = round.staged().expect("the beacon is handed");
+                let meta = *round.unit(&unit).meta;
+                assert_eq!(u32::from(meta.link_metric().db().unsigned_abs()), floor);
+                round.release(unit);
+                let _ = round.close();
+            }
+            let stopping = stand.port.stop(&mut right, StopFrom::Running(running));
+            let mut cx = Context::from_waker(Waker::noop());
+            let ended = stand.port.poll_stop(stopping, &mut cx, Instant::EPOCH);
+            assert!(matches!(ended, StopPoll::Stopped(_)));
+            let log = stand.session.log();
+            let before = log.accesses().len();
+            let mut round = Round::open(&mut stand.port, Instant::EPOCH);
+            assert!(round.staged().is_none());
+            let _ = round.close();
+            assert_eq!(log.accesses().len(), before, "nothing of a stopped radio is read");
+        };
+}
+
+/// `port` started to its run.
+fn started<'id, H: Dma>(
+    port: &mut TestPort<'_, 'id, H, StationModel>,
+    stopped: Stopped<'id>,
+) -> Running<'id> {
+    let starting = RadioPort::start(port, stopped, channel(), Instant::EPOCH);
+    let mut cx = Context::from_waker(Waker::noop());
+    match port.poll_start(starting, &mut cx, Instant::EPOCH) {
+        Ok(StartPoll::Running(running)) => running,
+        _ => panic!("the start runs the radio"),
+    }
+}
+
+/// The noise floor's word of `session`'s registers written as `value`, where the HAL reads it.
+fn set_noise_word(session: &Session, value: u32) {
+    let log = session.log();
+    let _ = session.access().wifi_mac_hal().noise_floor();
+    let read = *log.accesses().last().expect("the floor is a read");
+    let at = read.region.base().checked_add(read.offset).unwrap();
+    let (block, offset) = log.block_at(at).unwrap();
+    log.write_at(block, offset, read.width, value);
 }
 
 cases! {

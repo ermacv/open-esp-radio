@@ -45,13 +45,13 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     HardwareIs, Ieee80211Capabilities, InstalledGroup, InstalledPairwise, InterfaceProtection,
     InterfaceRole, Laying, LayingBlock, Layout, LinkCommands, NoBuffer, NotLaid, PLACES,
     PairwiseSlot, PlaceSet, PortBase, PortRates, PortWake, Publish, Published, QueueNow,
-    ReceiveOff, ReceivePort, Receiving, Rest, RingUnits, RxCryptoStatus, RxHead, RxHeader, RxMeta,
-    SentOf, Settlement, Signal, Staged, StagedPlaces, SupportedBlockAck, SupportedChannel, Taken,
+    ReceiveOff, ReceivePort, Receiving, Rest, RingUnits, RxCryptoStatus, RxHead, RxHeader, SentOf,
+    Settlement, Signal, Staged, StagedPlaces, SupportedBlockAck, SupportedChannel, Taken,
     TsfRunning, TsfStopped, TxContender, TxPort, TxQueuePlace, TxTypes, ValueCommand, Waiting,
     data::Sealed,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, channel::Channel};
+use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, channel::Channel, power::Dbm};
 use oer_protocols_radio_regulatory::PowerLimits;
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
@@ -74,6 +74,7 @@ use crate::{
     life::{LineIs, Needs, Rights},
     link::{PortLink, Questions, StopNeeded},
     powers::{ChannelPowers, PowerTargets},
+    received::UnitMeta,
     run::NothingOut,
     server::{Ended, Ending, RingServer},
     staged::{Asked, PlacesHome, Reception, Staging, Up},
@@ -237,7 +238,7 @@ impl<
     /// [`ReceiveSide::service`], the units down staged by `stage`.
     fn service_by(
         &mut self,
-        served: Option<&mut V::Serving>,
+        served: &mut V::Serving,
         hart: &V::Hart,
         stage: impl FnOnce(
             &Arena<H::Brand, BYTES>,
@@ -250,12 +251,9 @@ impl<
             staging,
             receive,
         } = self;
-        let mut served = served;
-        if let Some(served) = served.as_deref_mut() {
-            receive.serve(served);
-        }
+        receive.serve(served);
         let (staged, up) = stage(arena, staging, &receive.ends);
-        if let (Some(served), Up::Something) = (served, up) {
+        if up == Up::Something {
             // A server in the port's own task answers that it left units for want of what went up
             // now: the port's next look at its facts serves them.
             let _: Rest = receive.went_up(served, hart);
@@ -331,14 +329,14 @@ pub trait ReceiveSide {
     /// empty behind it.
     fn service(
         &mut self,
-        served: Option<&mut Self::Serving>,
+        served: &mut Self::Serving,
         reception: &impl Reception,
         hart: &Self::Hart,
     ) -> (StagedPlaces, Emptied);
     /// [`Staging::take`].
     fn take(&mut self, place: Index<PLACES>) -> Option<Taken<Self::Held>>;
     /// [`Staging::unit`].
-    fn unit(&self, place: Index<PLACES>) -> &Staged<RxMeta>;
+    fn unit(&self, place: Index<PLACES>) -> &Staged<UnitMeta>;
     /// [`Arena::held_bytes`].
     fn held<'s>(&'s self, held: &'s Self::Held) -> &'s [u8];
     /// [`Staging::joined`].
@@ -457,7 +455,7 @@ impl<
 
     fn service(
         &mut self,
-        served: Option<&mut V::Serving>,
+        served: &mut V::Serving,
         reception: &impl Reception,
         hart: &V::Hart,
     ) -> (StagedPlaces, Emptied) {
@@ -470,7 +468,7 @@ impl<
         self.staging.take(&self.arena, place)
     }
 
-    fn unit(&self, place: Index<PLACES>) -> &Staged<RxMeta> {
+    fn unit(&self, place: Index<PLACES>) -> &Staged<UnitMeta> {
         self.staging.unit(place)
     }
 
@@ -680,6 +678,7 @@ where
 struct Heard<'p> {
     writes: &'p LinkWrites,
     channel: Channel,
+    noise: Dbm,
 }
 
 impl Reception for Heard<'_> {
@@ -691,6 +690,9 @@ impl Reception for Heard<'_> {
     }
     fn channel(&self) -> Channel {
         self.channel
+    }
+    fn noise(&self) -> Dbm {
+        self.noise
     }
 }
 
@@ -837,7 +839,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ControlCommands<'id> for Port<'_, 'id
 }
 
 impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C, T, W> {
-    type Meta = RxMeta;
+    type Meta = UnitMeta;
     type Held = W::Held;
     type Lent = W::Lent;
     const STAGING: usize = W::STAGING;
@@ -850,11 +852,16 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
     }
 
     fn round_service(&mut self, _: &Sealed) -> StagedPlaces {
-        let served = self.parts.radio.runs().map(|runs| &mut runs.served);
+        // An installation has no round of a radio that does not run, which receives nothing.
+        let Some(runs) = self.parts.radio.runs() else {
+            return StagedPlaces::EMPTY;
+        };
         let heard = Heard {
             writes: &self.parts.writes,
             channel: self.parts.channel.channel(),
+            noise: Dbm::new(runs.mac.access().wifi_mac_hal().noise_floor().dbm()),
         };
+        let served = &mut runs.served;
         let (staged, emptied) = self.parts.rx.service(served, &heard, &self.parts.hart);
         if emptied == Emptied::Yes {
             self.parts.writes.round_emptied(self.parts.round);
@@ -866,7 +873,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         self.parts.rx.take(place)
     }
 
-    fn round_unit(&self, _: &Sealed, place: Index<PLACES>) -> &Staged<RxMeta> {
+    fn round_unit(&self, _: &Sealed, place: Index<PLACES>) -> &Staged<UnitMeta> {
         self.parts.rx.unit(place)
     }
 

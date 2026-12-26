@@ -4,7 +4,9 @@
 
 use oer_ip_espressif_wifi_mac_block::receive::FRAME_AT;
 use oer_portable_values_bounded::Length;
-use oer_protocols_ieee80211_contracts_lower_mac::{Aggregation, RxEvidence, RxMeta};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    Aggregation, LinkMetric, RxCryptoStatus, RxEvidence, RxMeta, RxMetadata, SignalMetadata,
+};
 use oer_protocols_ieee80211_wire::{channel::Channel, power::Dbm, signal::HtSig};
 use oer_soc_espressif_esp32s31_hal::layouts::{
     WifiRxControlPrefix, WifiRxControlTail, wifi_rx_control_prefix::bb_format::BbFormat,
@@ -39,13 +41,59 @@ pub enum Mic {
     AsSent,
 }
 
-/// A frame that the port vouches for.
+/// A frame that the port vouches for, and the header that says so.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Frame {
+pub struct Frame<'h> {
     /// Its octets in the buffer, exactly: without its FCS, and without a MIC that was checked.
     pub octets: Length<{ u16::MAX as usize }>,
     /// What became of its MIC.
     pub mic: Mic,
+    /// The header's prefix.
+    prefix: &'h [u8; WifiRxControlPrefix::SIZE],
+}
+
+/// The metadata of a unit: what its header says, and its signal over the noise. The MAC writes an
+/// RSSI for each frame that the port vouches for, and the noise floor stands in a word of the
+/// baseband, so every unit has both.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UnitMeta {
+    common: RxMeta,
+    metric: LinkMetric,
+}
+
+impl UnitMeta {
+    /// Of a place that never had a unit: nobody reads it.
+    pub(crate) const fn vacant(channel: Channel) -> Self {
+        let nothing = Dbm::new(0);
+        Self {
+            common: RxMeta::unavailable(channel),
+            metric: LinkMetric::new(nothing, nothing),
+        }
+    }
+
+    /// The same with what the port says of the frame's key.
+    #[must_use]
+    pub fn with_crypto(self, crypto: RxEvidence<RxCryptoStatus>) -> Self {
+        Self {
+            common: RxMeta {
+                crypto,
+                ..self.common
+            },
+            ..self
+        }
+    }
+}
+
+impl RxMetadata for UnitMeta {
+    fn common(&self) -> &RxMeta {
+        &self.common
+    }
+}
+
+impl SignalMetadata for UnitMeta {
+    fn link_metric(&self) -> LinkMetric {
+        self.metric
+    }
 }
 
 /// The frame behind `header`, of which the ring gave `written` octets: these are a whole number of
@@ -58,17 +106,14 @@ pub struct Frame {
 /// # Errors
 ///
 /// Why the port cannot vouch for it.
-pub fn frame(header: &[u8; HEADER], written: FrameBytes) -> Result<Frame, Unvouched> {
-    let (Some(prefix), Some(tail)) = (
+pub fn frame(header: &[u8; HEADER], written: FrameBytes) -> Result<Frame<'_>, Unvouched> {
+    let (Some(head), Some(tail)) = (
         header.first_chunk::<{ WifiRxControlPrefix::SIZE }>(),
         header.last_chunk::<{ WifiRxControlTail::SIZE }>(),
     ) else {
         return Err(Unvouched::Length);
     };
-    let (prefix, tail) = (
-        WifiRxControlPrefix::new(prefix),
-        WifiRxControlTail::new(tail),
-    );
+    let (prefix, tail) = (WifiRxControlPrefix::new(head), WifiRxControlTail::new(tail));
     // Before the tail is read: with optional octets it lies elsewhere.
     if prefix.channel_estimate().length() != 0 || prefix.he_sig_b().present() {
         return Err(Unvouched::Optional);
@@ -92,25 +137,32 @@ pub fn frame(header: &[u8; HEADER], written: FrameBytes) -> Result<Frame, Unvouc
         _ => return Err(Unvouched::Length),
     };
     match Length::new(octets) {
-        Ok(octets) => Ok(Frame { octets, mic }),
+        Ok(octets) => Ok(Frame {
+            octets,
+            mic,
+            prefix: head,
+        }),
         Err(_) => Err(Unvouched::Length),
     }
 }
 
-/// What the header says of its frame's reception, on `channel`: the RSSI, and how the frame was
-/// carried. What of its key is the port's to add; of its rate, its time and the noise it says
-/// nothing yet.
-#[must_use]
-pub fn evidence(header: &[u8; HEADER], channel: Channel) -> RxMeta {
-    let nothing = RxMeta::unavailable(channel);
-    let Some(prefix) = header.first_chunk::<{ WifiRxControlPrefix::SIZE }>() else {
-        return nothing;
-    };
-    let rssi = WifiRxControlPrefix::new(prefix).rssi().value();
-    RxMeta {
-        rssi_dbm: RxEvidence::HardwareObserved(Dbm::new(i8::from_le_bytes([rssi]))),
-        aggregation: aggregation(prefix),
-        ..nothing
+impl Frame<'_> {
+    /// What its header says of its reception on `channel`, over a floor of `noise`: the RSSI, and how
+    /// it was carried. What of its key is the port's to add ([`UnitMeta::with_crypto`]); of its rate
+    /// and its time it says nothing yet.
+    #[must_use]
+    pub fn meta(&self, channel: Channel, noise: Dbm) -> UnitMeta {
+        let rssi = WifiRxControlPrefix::new(self.prefix).rssi().value();
+        let rssi = Dbm::new(rssi.cast_signed());
+        UnitMeta {
+            common: RxMeta {
+                rssi_dbm: RxEvidence::HardwareObserved(rssi),
+                noise_floor_dbm: RxEvidence::HardwareObserved(noise),
+                aggregation: aggregation(self.prefix),
+                ..RxMeta::unavailable(channel)
+            },
+            metric: LinkMetric::new(rssi, noise),
+        }
     }
 }
 
