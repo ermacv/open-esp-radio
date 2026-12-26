@@ -632,57 +632,39 @@ const SHUTS_WITHIN: u32 = 1_000;
 /// own frames waiting: each gate shuts at once, and every frame goes behind the return.
 fn move_on_a_busy_channel(cx: &mut Cx<'_>) -> Result<(), Failure> {
     relayed(cx, Traffic::Plain)?;
-    let [b, c] = STATIONS;
-    let quiet = AskFloor {
-        reads: 1_000,
+    let few = AskFloor {
+        reads: 20,
         every: 1_000,
     };
-    let ask = |cx: &mut Cx<'_>, role: &str, name: &str, asked: AskFloor| {
-        let floor = cx.device(role)?.call(asked, STEP)?;
-        keep(cx, role, name, &floor);
-        Ok::<(), Failure>(())
-    };
-    for role in boards() {
-        ask(cx, role, "floor/quiet-13", quiet)?;
-    }
-    for round in 0..5 {
-        move_to(cx, b, AWAY, Stay::Home)?;
-        ask(cx, b, &format!("floor/quiet-9-{round}"), quiet)?;
-        move_to(cx, b, HOME, Stay::Home)?;
-        ask(cx, b, &format!("floor/back-13-{round}"), quiet)?;
-    }
-    for (rate, name) in [(Rate::Dsss1M, "1m"), (Rate::Ofdm24M, "24m")] {
-        for role in STATIONS {
-            let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
-            check(set == RateSet::Set, format!("floor: {role}: {set:?}"))?;
+    let began = std::time::Instant::now();
+    for step in 0..30 {
+        for role in boards() {
+            let floor = cx.device(role)?.call(few, STEP)?;
+            keep(
+                cx,
+                role,
+                &format!("floor/at-{}ms-{step}", began.elapsed().as_millis()),
+                &floor,
+            );
         }
-        let under = AskFloor {
-            reads: 200,
-            every: 200,
-        };
-        let sends = |first| Send {
-            to: 0,
-            first,
-            frames: FRAMES,
-            pace: Pace::AtOnce,
-        };
-        // Beside another's frames, and as their receiver.
-        for (at, role) in [b, AP].into_iter().enumerate() {
-            let posted = cx.device(c)?.post(sends(0))?;
-            ask(cx, role, &format!("floor/under-{name}-{at}"), under)?;
-            let sent = cx.device(c)?.wait(posted, STEP)?;
-            keep(cx, c, "floor/sent", &sent);
+        std::thread::sleep(Duration::from_secs(if step < 10 { 1 } else { 8 }));
+    }
+    // The same boot, the radio stopped and started: its word from the first moment on.
+    all_stop(cx)?;
+    std::thread::sleep(RF_CLOSED);
+    meet(cx, Protection::Open)?;
+    let began = std::time::Instant::now();
+    for step in 0..10 {
+        for role in boards() {
+            let floor = cx.device(role)?.call(few, STEP)?;
+            keep(
+                cx,
+                role,
+                &format!("floor/again-{}ms-{step}", began.elapsed().as_millis()),
+                &floor,
+            );
         }
-        // Behind its own frames: what its passes read.
-        ask(cx, b, "floor/none", AskFloor { reads: 0, every: 0 })?;
-        let sent = cx.device(b)?.call(sends(0), STEP)?;
-        keep(cx, b, "floor/sent", &sent);
-        ask(
-            cx,
-            b,
-            &format!("floor/own-{name}"),
-            AskFloor { reads: 0, every: 0 },
-        )?;
+        std::thread::sleep(Duration::from_secs(1));
     }
     all_stop(cx)
 }

@@ -375,7 +375,7 @@ pub(super) struct Sender<'p, 'id> {
     /// The installation's port, whose channel mints each publication's rate.
     pub(super) radio: ProbeRadio<'id>,
     installation: Occupied<'static, Installation>,
-    air: Occupied<'p, Air>,
+    pub(super) air: Occupied<'p, Air>,
     book: &'static mut TxBook,
     powers: &'static TxPowerTable,
     laid: &'static mut Laid,
