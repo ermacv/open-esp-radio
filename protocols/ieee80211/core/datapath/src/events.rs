@@ -12,6 +12,12 @@ pub enum DataEvent {
     AggregateSettled(AggregateSettled),
     /// The engine did not lay a frame the network had written: it is lost.
     MsduRefused(crate::plane::IntakeRefusal),
+    /// The BlockAck of an aggregate began past frames of it, so many, and tells nothing of them: they
+    /// go again (IEEE Std 802.11-2024, 10.25.6.8).
+    BlockAckStartsAhead {
+        tid: oer_protocols_ieee80211_wire::qos::WmmUserPriority,
+        frames: u8,
+    },
     /// A BlockAck of this TID said more than had been sent.
     BlockAckOverstated {
         tid: oer_protocols_ieee80211_wire::qos::WmmUserPriority,

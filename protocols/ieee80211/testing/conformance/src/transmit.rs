@@ -153,7 +153,7 @@ pub fn block_ack(frames: &[Vec<u8>], acknowledged: FrameSet) -> BlockAckReport {
         })
         .collect::<Vec<_>>();
     let start = *numbers.first().expect("a chain has a frame");
-    let bitmap = (0_u8..)
+    let bitmap = Index::every()
         .zip(&numbers)
         .filter(|(position, _)| acknowledged.contains(*position))
         .fold(0, |bitmap, (_, number)| {

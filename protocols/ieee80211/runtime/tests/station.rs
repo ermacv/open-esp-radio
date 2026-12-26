@@ -39,7 +39,6 @@ use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
-use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_protocols_radio_contracts_installation::Mint;
 
 type Port<'id> = ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>;
@@ -226,7 +225,8 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                         dialog_token: DialogToken::new(1),
                         window: BlockAckWindow::new(8).unwrap(),
                         amsdu: AmsduSupport::NotSupported,
-                        timeout: TimeUnits::new(0),
+                        timeout:
+                            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
                     },
                 ));
                 let mut turn = Section {

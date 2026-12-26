@@ -644,7 +644,9 @@ impl EventSink<DataEvent> for Losses {
             DataEvent::DataLost(_) | DataEvent::MsduRefused(_) => {
                 self.0 = self.0.saturating_add(1);
             }
-            DataEvent::AggregateSettled(_) | DataEvent::BlockAckOverstated { .. } => {}
+            DataEvent::AggregateSettled(_)
+            | DataEvent::BlockAckOverstated { .. }
+            | DataEvent::BlockAckStartsAhead { .. } => {}
         }
     }
 }

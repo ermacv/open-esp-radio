@@ -2,7 +2,10 @@ use super::*;
 use oer_portable_time_contracts_clock::Clock;
 type VirtualClock = oer_portable_time_model::VirtualClock<8>;
 
-fn request(tid: u8, timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits) -> RxAddbaRequest {
+fn request(
+    tid: u8,
+    timeout: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout,
+) -> RxAddbaRequest {
     RxAddbaRequest::from_action(BlockAckAction::AddbaRequest {
         dialog_token: DialogToken::new(17),
         parameters: oer_protocols_ieee80211_wire::block_ack::frame::AddbaParameters::new(
@@ -23,7 +26,9 @@ fn session(clock: &VirtualClock, timeout: u16) -> RxBlockAckSession<8, 8> {
     let negotiation = RxBlockAckNegotiation::<8>::request(
         request(
             0,
-            oer_protocols_ieee80211_wire::tsf::TimeUnits::new(timeout),
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::of(
+                oer_protocols_ieee80211_wire::tsf::TimeUnits::new(timeout),
+            ),
         ),
         AmsduInAmpdu::Delivered,
         clock.now(),
@@ -63,7 +68,10 @@ fn ingest(
 fn acceptance_is_bounded_by_the_frame_pool_and_preserves_dialog_and_amsdu() {
     let clock = VirtualClock::new();
     let negotiation = RxBlockAckNegotiation::<8>::request(
-        request(3, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0)),
+        request(
+            3,
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
+        ),
         AmsduInAmpdu::Delivered,
         clock.now(),
     )
@@ -96,16 +104,25 @@ fn acceptance_is_bounded_by_the_frame_pool_and_preserves_dialog_and_amsdu() {
 #[test]
 fn amsdus_are_granted_only_when_requested_and_the_backend_delivers_them() {
     let clock = VirtualClock::new();
-    let mut without = request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0));
+    let mut without = request(
+        0,
+        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
+    );
     without.amsdu = AmsduSupport::NotSupported;
     for (request, delivers, granted) in [
         (
-            request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0)),
+            request(
+                0,
+                oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
+            ),
             AmsduInAmpdu::Delivered,
             AmsduSupport::Supported,
         ),
         (
-            request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0)),
+            request(
+                0,
+                oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
+            ),
             AmsduInAmpdu::NotDelivered,
             AmsduSupport::NotSupported,
         ),
@@ -138,7 +155,10 @@ fn amsdus_are_granted_only_when_requested_and_the_backend_delivers_them() {
 #[test]
 fn a_zero_request_window_uses_the_ht_default_bounded_by_the_widest_granted() {
     let clock = VirtualClock::new();
-    let mut request = request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0));
+    let mut request = request(
+        0,
+        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
+    );
     request.window = oer_protocols_ieee80211_wire::block_ack::frame::BufferSize::Unnamed;
     let accepted =
         RxBlockAckNegotiation::<7>::request(request, AmsduInAmpdu::Delivered, clock.now()).unwrap();
@@ -153,7 +173,10 @@ fn a_zero_request_window_uses_the_ht_default_bounded_by_the_widest_granted() {
 #[test]
 fn unsupported_parameters_have_explicit_responses() {
     let clock = VirtualClock::new();
-    let mut delayed = request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0));
+    let mut delayed = request(
+        0,
+        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
+    );
     delayed.policy = BlockAckPolicy::Delayed;
     let response =
         RxBlockAckNegotiation::<8>::request(delayed, AmsduInAmpdu::Delivered, clock.now())
@@ -366,7 +389,12 @@ fn inactivity_refreshes_on_rx_and_expiry_releases_the_bank_and_frames() {
 fn overflowing_deadline_refuses_negotiation_without_creating_a_session() {
     let clock = VirtualClock::starting_at(Instant::from_micros(u64::MAX));
     let response = RxBlockAckNegotiation::<8>::request(
-        request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(1)),
+        request(
+            0,
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::of(
+                oer_protocols_ieee80211_wire::tsf::TimeUnits::new(1),
+            ),
+        ),
         AmsduInAmpdu::Delivered,
         clock.now(),
     )

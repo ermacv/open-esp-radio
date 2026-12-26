@@ -24,7 +24,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     PortRates, Sent, SentOf, Settlement, SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca,
     TxContender, TxEstimate, TxOutcome, TxPort, VifRole,
 };
-use oer_protocols_ieee80211_core_upper_mac::block_ack::Told;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{self, Told};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
 use oer_protocols_ieee80211_wire::ampdu::{AmpduLength, PsduOctets};
 use oer_protocols_ieee80211_wire::frame::{set_more_data, set_retry_bit};
@@ -286,14 +286,6 @@ impl Default for Frame {
     }
 }
 
-/// The set of the one position `position`.
-const fn only(position: u8) -> FrameSet {
-    FrameSet::from_bits(match 1_u64.checked_shl(position as u32) {
-        Some(bit) => bit,
-        None => 0,
-    })
-}
-
 /// What an aggregate's end says of the attempt of its frames.
 const fn aggregate_tried<B, D>(outcome: &AggregateOutcome<B, D>) -> Tried {
     match outcome {
@@ -392,10 +384,12 @@ const fn aggregate_rate<B, D>(outcome: &AggregateOutcome<B, D>) -> Option<PhyRat
 /// 10.23.2.12.1; the attribute is dot11EDCATableMSDULifetime at a station and
 /// dot11QAPEDCATableMSDULifetime at an access point).
 ///
-/// DEPARTURE: the standard's timer starts as the MSDU is passed to the MAC (the same clause). Ours
+/// DEPARTURE: IEEE Std 802.11-2024, 10.23.2.12.1, starts the timer as the MSDU is passed to the MAC. Ours
 /// counts from when the frame could go ([`Frame::could_go`]): it was laid, and its link's data was
-/// let go. What waited for a client that slept would else be old as the client asks for it, and how
-/// long the network keeps what it has not given is the network's.
+/// let go. What waited for a client that slept would else be old as the client asks for it, while
+/// 11.2.3.10 lets no aging discard a frame that is buffered for a client before the client's listen
+/// interval is over; and how long the network keeps what it has not given is the network's. The
+/// owner's word, 2026-12-26.
 pub(crate) fn expired(record: &Frame, let_go: Instant, now: Instant, lifetime: Duration) -> bool {
     now.checked_duration_since(record.could_go(let_go))
         .is_some_and(|age| age >= lifetime)
@@ -468,9 +462,11 @@ pub(crate) enum Miss {
     /// Neither: the client fell asleep under it, and says nothing of the rate or of the
     /// frames. The category's window moves as after any miss.
     ///
-    /// DEPARTURE: IEEE Std 802.11-2020, 10.23.2.12.1, counts every failed transmission of an MSDU.
+    /// DEPARTURE: IEEE Std 802.11-2024, 10.23.2.12.1, counts every failed transmission of an MSDU. We
+    /// do not count this one.
     /// What is buffered for a client that sleeps stays until it asks (11.2.3.6, a) and g)), and a
-    /// miss that its sleep made is no word of the frame. Every scan of a phone begins so.
+    /// miss that its sleep made is no word of the frame. Every scan of a phone begins so. The owner's
+    /// word, 2026-12-26.
     /// What this leaves open: a client that falls asleep under each chain keeps its frame
     /// each time, until the MSDU's lifetime ends it at a settlement.
     Excused,
@@ -532,6 +528,8 @@ struct Tally {
     /// What it comes to that nothing answered it.
     miss: Miss,
     says: Says,
+    /// The frames before the start of the BlockAck that answered.
+    not_told: u8,
     /// The PSDU its frames went in.
     psdu: Psdu,
     /// What became of a frame of the controller's, which goes alone.
@@ -690,7 +688,8 @@ where
     /// The chain's next frame, whose buffer is `buffer`: whether it leaves.
     fn settled(&mut self, record: &mut Frame, buffer: BufferIs) -> Delivery {
         let tally = &mut self.tally;
-        let position = tally.went;
+        // A chain has no more.
+        let position = Index::residue(usize::from(tally.went));
         tally.went = tally.went.saturating_add(1);
         tally.psdu = match (&self.sent, tally.psdu) {
             (Sent::Single { .. }, _) => Psdu::Single(record.psdu),
@@ -783,7 +782,11 @@ where
                     if let Told::Past(_) = told {
                         tally.says = Says::Nothing;
                     }
-                    told.delivered(record.sequence)
+                    let of_it = told.of_frame(record.sequence);
+                    if of_it == block_ack::Fate::NotTold {
+                        tally.not_told = tally.not_told.saturating_add(1);
+                    }
+                    of_it == block_ack::Fate::Delivered
                 }
                 _ => false,
             },
@@ -793,7 +796,7 @@ where
             tally.moves = tally.moves.left(record.sequence);
             return Delivery::Leaves;
         }
-        tally.missed = tally.missed.union(only(position));
+        tally.missed = tally.missed.union(FrameSet::only(position));
         let loss = match &self.sent {
             // Its agreement ended under it: it is not sent again, alone or under the next one.
             _ if link.under == Under::Ended => Some(DataLoss::LeftBehind),
@@ -960,6 +963,12 @@ where
                     rate: aggregate_rate(&outcome),
                 };
                 report(events, || DataEvent::AggregateSettled(settled));
+                if tally.not_told != 0 {
+                    report(events, || DataEvent::BlockAckStartsAhead {
+                        tid: queue.tid(),
+                        frames: tally.not_told,
+                    });
+                }
                 core::num::NonZeroU16::new(u16::from(tally.went))
                     .and_then(|went| BlockAckTally::new(went, u16::from(tally.delivered)).ok())
                     .map(|tally| RateLesson::Aggregate { tally, outcome })

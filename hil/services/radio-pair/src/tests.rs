@@ -216,6 +216,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             largest: u8::MAX,
             acknowledged: u16::MAX,
             kept: u16::MAX,
+            before_start: u16::MAX,
             lost: u16::MAX,
             unanswered: u16::MAX,
             other: u16::MAX,

@@ -23,7 +23,7 @@ fn response(dialog_token: u8, tid: u8, status: u16, window: u16) -> BlockAckActi
     BlockAckAction::AddbaResponse {
         dialog_token: DialogToken::new(dialog_token),
         status: oer_protocols_ieee80211_wire::status::StatusCode::new(status),
-        timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
+        timeout: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
         parameters: oer_protocols_ieee80211_wire::block_ack::frame::AddbaParameters::new(
             oer_protocols_ieee80211_wire::block_ack::frame::BlockAckPolicy::Immediate,
             oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport::NotSupported,
@@ -279,7 +279,9 @@ fn an_idle_agreement_ends_by_the_shorter_of_the_two_timeouts() {
         let BlockAckAction::AddbaResponse { timeout, .. } = &mut answer else {
             panic!("it is a response");
         };
-        *timeout = oer_protocols_ieee80211_wire::tsf::TimeUnits::new(units);
+        *timeout = oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::of(
+            oer_protocols_ieee80211_wire::tsf::TimeUnits::new(units),
+        );
         assert!(tx.on_action(answer, at(1)));
         assert_eq!(tx.deadline(SendRoom::Free), Some(at(ends)), "{units}");
         // A BlockAck moves the end by the same span, and data alone does not.
@@ -400,7 +402,7 @@ fn the_recipient_s_delba_ends_the_agreement_and_receive_actions_pass_by() {
     );
     let request = BlockAckAction::AddbaRequest {
         dialog_token: DialogToken::new(1),
-        timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
+        timeout: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
         starting_sequence: SequenceNumber::ZERO,
         parameters: oer_protocols_ieee80211_wire::block_ack::frame::AddbaParameters::new(
             oer_protocols_ieee80211_wire::block_ack::frame::BlockAckPolicy::Immediate,

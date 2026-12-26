@@ -11,25 +11,32 @@ fn sequence(value: u16) -> SequenceNumber {
 #[test]
 fn the_bitmap_acknowledges_across_the_sequence_wrap() {
     let told = Told::of(report(0x0ffe, 0b1101), sequence(2));
-    let delivered = [0x0ffe, 0x0fff, 0, 1, 2].map(|number| told.delivered(sequence(number)));
+    let delivered =
+        [0x0ffe, 0x0fff, 0, 1, 2].map(|number| told.of_frame(sequence(number)) == Fate::Delivered);
     assert_eq!(delivered, [true, false, true, true, false]);
 }
 
+/// A recipient's scoreboard may begin past frames that it did not receive: nothing is told of them.
 #[test]
-fn only_a_bounded_predecessor_of_an_advanced_start_is_delivered() {
+fn a_number_before_the_start_is_not_told() {
     let told = Told::of(report(105, 0b1), sequence(106));
-    let delivered = [105, 104, 41, 40, 106].map(|number| told.delivered(sequence(number)));
-    assert_eq!(delivered, [true, true, true, false, false]);
+    let fates = [105, 106, 104, 41, 40].map(|number| told.of_frame(sequence(number)));
+    let not = Fate::NotTold;
+    assert_eq!(fates, [Fate::Delivered, Fate::Missed, not, not, not]);
 }
 
 /// The number behind the newest that went is the last at which a recipient's window may begin.
 #[test]
 fn a_window_that_begins_past_what_was_sent_tells_nothing_of_it() {
     let next = Told::of(report(101, 0), sequence(100));
-    assert!(matches!(next, Told::OfThem(_)) && next.delivered(sequence(100)));
+    assert!(matches!(next, Told::OfThem(_)));
+    assert_eq!(next.of_frame(sequence(100)), Fate::NotTold);
     let past = Told::of(report(102, u64::MAX), sequence(100));
     assert_eq!(past, Told::Past(sequence(102)));
-    assert!(!past.delivered(sequence(100)) && !past.delivered(sequence(102)));
+    assert_eq!(
+        [100, 102].map(|number| past.of_frame(sequence(number))),
+        [Fate::Missed; 2]
+    );
     // Over the end of the numbers.
     let over = Told::of(report(1, 0), sequence(0x0fff));
     assert_eq!(over, Told::Past(sequence(1)));

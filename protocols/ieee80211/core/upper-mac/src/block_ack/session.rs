@@ -2,14 +2,13 @@
 
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_wire::block_ack::frame::{
-    ADDBA_ACTION_BODY_LEN, AmsduSupport, BlockAckAction, BlockAckWindow, BufferSize,
-    encode_addba_request, parse_block_ack_action,
+    ADDBA_ACTION_BODY_LEN, AmsduSupport, BlockAckAction, BlockAckTimeout, BlockAckWindow,
+    BufferSize, encode_addba_request, parse_block_ack_action,
 };
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::status::StatusCode;
-use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 
 /// The largest originator window: what one BlockAck's bitmap answers for.
 pub const MAX_TX_BLOCK_ACK_WINDOW: u16 = 64;
@@ -31,7 +30,7 @@ pub enum TxBlockAckError {
 pub struct TxBlockAckConfig {
     pub tid: WmmUserPriority,
     pub window: BlockAckWindow,
-    pub timeout: TimeUnits,
+    pub timeout: BlockAckTimeout,
     /// How long a negotiation waits for the peer's ADDBA response.
     pub negotiation_timeout: Duration,
     pub amsdu: AmsduSupport,
@@ -75,8 +74,8 @@ pub struct AgreementAsk {
     /// The window asked for.
     pub window: BlockAckWindow,
     pub amsdu: AmsduSupport,
-    /// After how long without a frame of it the agreement ends; zero for never.
-    pub timeout: TimeUnits,
+    /// After how long without a frame of it the agreement ends.
+    pub timeout: BlockAckTimeout,
 }
 
 impl AgreementAsk {
@@ -106,7 +105,7 @@ pub struct AddbaRequest {
 pub struct OperationalTxBlockAck {
     pub tid: WmmUserPriority,
     pub window: BlockAckWindow,
-    pub timeout: TimeUnits,
+    pub timeout: BlockAckTimeout,
     pub amsdu: AmsduSupport,
 }
 
@@ -117,10 +116,10 @@ impl OperationalTxBlockAck {
     /// SOURCE: IEEE Std 802.11-2024, 9.4.1.14 (Block Ack Timeout Value field: zero disables it) and
     /// 11.5.4 (each side of an agreement has its inactivity timer).
     pub fn idles(&self, own: Duration) -> Duration {
-        if self.timeout == TimeUnits::ZERO {
-            return own;
+        match self.timeout.after() {
+            Some(peers) => own.min(peers.span::<oer_portable_time_values::Monotonic>()),
+            None => own,
         }
-        own.min(self.timeout.span::<oer_portable_time_values::Monotonic>())
     }
 }
 

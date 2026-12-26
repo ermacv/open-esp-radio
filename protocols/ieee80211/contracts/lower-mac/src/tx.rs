@@ -10,6 +10,7 @@
 //! owner's memory or copies it into its own is the backend's choice, not
 //! the contract's.
 
+use crate::FrameSet;
 use core::num::NonZeroU16;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -390,13 +391,12 @@ impl<A, D> SingleEnd<A, D> {
 /// The next operation in the queue may proceed after every terminal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TxOutcome<E> {
-    /// MSDUs aged before publication or retry. Bit zero names a single
-    /// MPDU; for an aggregate, bit i names its i-th returned subframe.
+    /// MSDUs aged before publication or retry.
     /// All owners return, including live subframes for re-formation.
     /// No attempt owned by hardware is aborted and no rate sample is made.
     Expired {
         /// Positions of expired MSDUs in the returned payload.
-        msdus: u64,
+        msdus: FrameSet,
     },
     /// Lifecycle stopped the attempt before its plan ended; no transmission
     /// delivered it. ReturnedMpdu is Fresh if never published, otherwise Sent,

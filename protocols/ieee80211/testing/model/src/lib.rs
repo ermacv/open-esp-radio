@@ -2154,7 +2154,7 @@ fn block_ack<'f>(frames: impl Iterator<Item = &'f [u8]>, says: PeerSays) -> Bloc
     let bitmap = numbers
         .filter(|&(position, _)| {
             named.is_none_or(|frames| {
-                u8::try_from(position).is_ok_and(|position| frames.contains(position))
+                Index::new(position).is_ok_and(|position| frames.contains(position))
             })
         })
         .filter_map(|(_, number)| 1_u64.checked_shl(u32::from(start.forward_distance(number))))

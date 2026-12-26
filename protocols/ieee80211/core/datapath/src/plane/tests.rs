@@ -160,6 +160,8 @@ struct Outcome {
     holes: Option<FrameSet>,
     /// The losses it told.
     lost: Vec<DataLoss>,
+    /// The frames before its BlockAck's start.
+    ahead: Option<u8>,
 }
 
 /// The length of an Ethernet header: destination, source and EtherType.
@@ -181,6 +183,7 @@ const ACCESS_POINT_PEER: PeerOf<Station, 1> = PeerOf::ACCESS_POINT;
 struct Told {
     settled: Option<crate::events::AggregateSettled>,
     lost: Vec<DataLoss>,
+    ahead: Option<u8>,
 }
 
 impl EventSink<DataEvent> for Told {
@@ -189,6 +192,7 @@ impl EventSink<DataEvent> for Told {
         match event {
             DataEvent::DataLost(loss) => self.lost.push(loss),
             DataEvent::AggregateSettled(settled) => self.settled = Some(settled),
+            DataEvent::BlockAckStartsAhead { frames, .. } => self.ahead = Some(frames),
             DataEvent::MsduRefused(_) | DataEvent::BlockAckOverstated { .. } => {}
         }
     }
@@ -440,6 +444,7 @@ impl<'id> World<'id> {
                 .map(|settled| (settled.acknowledged, settled.dropped, settled.retried)),
             holes: told.settled.and_then(|settled| settled.holes),
             lost: told.lost,
+            ahead: told.ahead,
         }
     }
 
@@ -489,6 +494,7 @@ cases! {
     an_aggregate_the_policy_gives_no_rate_sends_its_head_alone => no_aggregate_rate,
     an_aggregate_is_bound_by_its_category_s_txop_limit_and_a_limit_of_zero_bounds_none => txop_limit,
     a_set_announced_between_two_publications_bounds_the_second => txop_limit_changed,
+    a_frame_before_a_block_acks_start_goes_again => before_the_start,
     a_number_whose_chain_was_denied_the_air_was_not_sent => bits_behind_denied,
     a_number_whose_chain_got_no_cts_was_not_sent => bits_behind_an_unanswered_rts,
     a_number_whose_chain_was_missed_was_sent => bits_behind_a_miss,
@@ -1723,6 +1729,28 @@ fn limited_best_effort() -> SupportedEdca<ModelCaps> {
         }),
     ))
     .unwrap()
+}
+
+/// The recipient lost the first of three, and its BlockAck begins behind it: the frame goes again,
+/// marked, and arrives. Nobody is told that it was delivered before.
+fn before_the_start(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.agree(BE, 64);
+    for tag in 0..3 {
+        world.taken(tag, BE);
+    }
+    assert_eq!(world.publish().1.len(), 3);
+    let second = SequenceNumber::new(1).unwrap();
+    let report = oer_protocols_ieee80211_contracts_lower_mac::BlockAckReport::new(second, 0b11);
+    world.port.report(report);
+    let settled = world.settle();
+    assert_eq!((settled.counts, settled.ahead), (Some((2, 0, 1)), Some(1)));
+    assert_eq!(world.returned_sequences(), [1, 2]);
+    let (went, frames) = world.publish();
+    assert!(went == Went::Single && retried(&frames[0]));
+    let settled = world.settle();
+    assert!(settled.lost.is_empty() && settled.ahead.is_none());
+    assert_eq!(world.returned_sequences(), [0]);
 }
 
 /// Eight frames are given to the port, whose chain ends as `air` says, and the next takes two of

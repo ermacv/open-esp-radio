@@ -30,27 +30,36 @@ impl Told {
         }
     }
 
-    /// Whether the frame `sequence`, which went, was delivered.
+    /// What of the frame `sequence`, which went, is told.
     ///
-    /// Recipients use two conventions of the start: some keep the oldest number possible and
-    /// describe it with the bitmap, others advance the start to the first number they did not
-    /// receive. In the latter form a frame before the start is delivered although it has no bit.
+    /// SOURCE: IEEE Std 802.11-2024, 10.25.6.8. A number before the start keeps its status: the start is
+    /// where the recipient's scoreboard begins, which may lie past frames that it did not receive, while
+    /// its reorder waits for them yet.
     ///
-    /// DEPARTURE: the standard changes nothing for a number before the start. Such a frame is not
-    /// sent again here: its recipient takes no number before its start any more, whatever became of
-    /// it, and a recipient of the second convention would have each of its frames sent until its
-    /// attempts ran out.
-    pub const fn delivered(self, sequence: SequenceNumber) -> bool {
+    /// SOURCE(esp32s31): the vendor sends such a frame again too, `libpp.a[pp.o]::ppResortTxAMPDU`.
+    pub const fn of_frame(self, sequence: SequenceNumber) -> Fate {
         let Self::OfThem(report) = self else {
-            return false;
+            return Fate::Missed;
         };
         let distance = report.start_sequence.forward_distance(sequence);
-        if distance < BlockAckReport::BITMAP_BITS {
-            report.bitmap & (1_u64 << distance) != 0
+        if distance >= BlockAckReport::BITMAP_BITS {
+            Fate::NotTold
+        } else if report.bitmap & (1_u64 << distance) != 0 {
+            Fate::Delivered
         } else {
-            sequence.forward_distance(report.start_sequence) <= BlockAckReport::BITMAP_BITS
+            Fate::Missed
         }
     }
+}
+
+/// What a BlockAck tells of one frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Fate {
+    Delivered,
+    /// Its bit is not set, or the BlockAck is of no frame of ours.
+    Missed,
+    /// Its number lies outside the bitmap, before its start: it goes again as one that was missed.
+    NotTold,
 }
 
 /// The numbers that a BlockAck acknowledged before a frame of them went: its recipient keeps bits of

@@ -358,6 +358,7 @@ impl BackoffSource for NoBackoff {
 struct Told {
     aggregate: Option<AggregateSettled>,
     lost: u16,
+    before_start: u8,
 }
 
 impl EventSink<DataEvent> for Told {
@@ -365,6 +366,7 @@ impl EventSink<DataEvent> for Told {
         match event {
             DataEvent::DataLost(_) => self.lost = self.lost.saturating_add(1),
             DataEvent::AggregateSettled(settled) => self.aggregate = Some(settled),
+            DataEvent::BlockAckStartsAhead { frames, .. } => self.before_start = frames,
             DataEvent::MsduRefused(_) | DataEvent::BlockAckOverstated { .. } => {}
         }
     }
@@ -715,6 +717,9 @@ impl<'id> Sender<'_, 'id> {
             };
             let tally = &mut *seen.tally;
             tally.lost = tally.lost.saturating_add(told.lost);
+            tally.before_start = tally
+                .before_start
+                .saturating_add(u16::from(told.before_start));
             let Some(settled) = told.aggregate else {
                 // A single: the window widens for one kept, and for no other.
                 tally.kept = tally

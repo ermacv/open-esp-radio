@@ -1330,6 +1330,8 @@ pub struct StreamTally {
     pub acknowledged: u16,
     /// The times a frame was kept for another publication.
     pub kept: u16,
+    /// The frames of A-MPDUs that lay before their BlockAck's start, which tells nothing of them.
+    pub before_start: u16,
     /// The frames the plane gave up.
     pub lost: u16,
     /// The chains no answer came for.
@@ -1350,6 +1352,7 @@ impl StreamTally {
         largest: 0,
         acknowledged: 0,
         kept: 0,
+        before_start: 0,
         lost: 0,
         unanswered: 0,
         other: 0,

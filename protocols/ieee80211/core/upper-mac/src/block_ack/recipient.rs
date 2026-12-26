@@ -15,12 +15,11 @@ use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{
     block_ack::frame::{
-        ADDBA_ACTION_BODY_LEN, BlockAckAction, BlockAckPolicy, BlockAckWindow, BufferSize,
-        WindowWithin, encode_addba_response,
+        ADDBA_ACTION_BODY_LEN, BlockAckAction, BlockAckPolicy, BlockAckTimeout, BlockAckWindow,
+        BufferSize, WindowWithin, encode_addba_response,
     },
     sequence::SequenceNumber,
     status::StatusCode,
-    tsf::TimeUnits,
 };
 
 /// The window a request of no Buffer Size gets (IEEE Std 802.11-2020,
@@ -65,7 +64,7 @@ pub struct RxAddbaRequest {
     policy: BlockAckPolicy,
     amsdu: AmsduSupport,
     window: BufferSize,
-    timeout: TimeUnits,
+    timeout: BlockAckTimeout,
     starting_sequence: SequenceNumber,
 }
 
@@ -120,7 +119,7 @@ pub struct AddbaResponse {
     pub status: AddbaStatus,
     pub tid: Tid,
     pub window: BufferSize,
-    pub timeout: TimeUnits,
+    pub timeout: BlockAckTimeout,
     pub amsdu: AmsduSupport,
 }
 
@@ -144,7 +143,7 @@ pub struct RxBlockAckNegotiation<const WINDOW: usize> {
     dialog_token: DialogToken,
     tid: Tid,
     window: WindowWithin<WINDOW>,
-    timeout: TimeUnits,
+    timeout: BlockAckTimeout,
     amsdu: AmsduSupport,
     starting_sequence: SequenceNumber,
     requested_window: BufferSize,
@@ -189,16 +188,17 @@ impl<const WINDOW: usize> RxBlockAckNegotiation<WINDOW> {
         if policy == BlockAckPolicy::Delayed {
             return Err(request.declined());
         }
-        let inactivity = if timeout == TimeUnits::ZERO {
-            Inactivity::Off
-        } else {
-            let Some(deadline) = now
-                .checked_add(inactivity_duration(timeout))
-                .and_then(|at| NonZeroU64::new(at.as_micros()))
-            else {
-                return Err(request.declined());
-            };
-            Inactivity::At(deadline)
+        let inactivity = match timeout.after() {
+            None => Inactivity::Off,
+            Some(after) => {
+                let Some(deadline) = now
+                    .checked_add(inactivity_duration(after))
+                    .and_then(|at| NonZeroU64::new(at.as_micros()))
+                else {
+                    return Err(request.declined());
+                };
+                Inactivity::At(deadline)
+            }
         };
         // Buffer Size zero asks for the HT default of 64 positions.
         // IEEE 802.11 ADDBA Parameter Set; Linux mac80211 agg-rx.c
@@ -454,7 +454,8 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     /// SOURCE: IEEE Std 802.11-2024, 11.5.4 (the inactivity timer at a recipient).
     pub fn heard(&mut self, now: Instant) {
         if let Inactivity::At(_) = self.inactivity
-            && let Some(at) = now.checked_add(inactivity_duration(self.negotiation.timeout))
+            && let Some(after) = self.negotiation.timeout.after()
+            && let Some(at) = now.checked_add(inactivity_duration(after))
             && let Some(at) = NonZeroU64::new(at.as_micros())
         {
             self.inactivity = Inactivity::At(at);
@@ -614,7 +615,7 @@ fn gap_deadline(now: Instant, timeout: Duration) -> Result<NonZeroU64, RxBlockAc
 
 /// The inactivity timeout on the station's own clock: the recipient counts
 /// it on the image's monotonic time (IEEE Std 802.11-2020 10.25.6.4).
-fn inactivity_duration(timeout: TimeUnits) -> Duration {
+fn inactivity_duration(timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits) -> Duration {
     timeout.span::<oer_portable_time_values::Monotonic>()
 }
 

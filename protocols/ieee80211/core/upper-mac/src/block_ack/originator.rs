@@ -215,7 +215,7 @@ impl<const TIDS: usize> TxBlockAckOriginator<TIDS> {
             let session = TxBlockAckSession::new(TxBlockAckConfig {
                 tid,
                 window: config.window,
-                timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
+                timeout: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
                 negotiation_timeout: config.negotiation_timeout,
                 amsdu: if config.amsdu_tids.contains(&tid) {
                     AmsduSupport::Supported

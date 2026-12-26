@@ -13,7 +13,6 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{AmsduSupport, BlockAckWindo
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::management::DialogToken;
-use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use std::vec;
 
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
@@ -418,7 +417,7 @@ pub(super) fn ask(tid: WmmUserPriority) -> AgreementAsk {
         dialog_token: DialogToken::new(7),
         window: BlockAckWindow::new(8).unwrap(),
         amsdu: AmsduSupport::NotSupported,
-        timeout: TimeUnits::new(0),
+        timeout: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
     }
 }
 
