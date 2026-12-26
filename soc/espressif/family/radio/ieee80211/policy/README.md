@@ -65,7 +65,10 @@ records directly, by the link's format; it has no out-of-table index or clamp to
 the last record.
 The HT metric comparison uses the unadjusted threshold before selecting its
 HE record two positions lower. Unknown peer rate encodings retain the
-vendor's record-zero result. HT fallback uses the MAC's checked
+vendor's record-zero result. **An HE peer that receives HE-MCS 0 to 7 is sent none above 7**, a
+departure from the vendor by the owner's word (2026-12-26; IEEE Std 802.11-2024, 26.15.4.1): his
+record for it is HE-MCS 8, ours the next, where the link begins and which neither walk rises past. The pair
+`rate-highest` of `cargo vendor-run` shows both. HT fallback uses the MAC's checked
 `HtMcs::SINGLE_STREAM_MAX` value; neither path can panic while processing a
 transmission.
 

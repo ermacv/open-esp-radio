@@ -171,13 +171,17 @@ fn ht_peer_at_40_mhz(gi40: HtGuardInterval) -> RatePeer {
 }
 
 fn he_link() -> RatePeer {
+    he_link_of(he_peer())
+}
+
+fn he_link_of(he: HePeer) -> RatePeer {
     RatePeer {
         format: PeerFormat::He {
             ht: *ht_peer_at_20_mhz(HtGuardInterval::Short)
                 .format
                 .ht()
                 .unwrap(),
-            he: he_peer(),
+            he,
         },
         legacy_rates: legacy_rates(),
     }
@@ -197,6 +201,59 @@ fn rates(plan: &RetryPlan<PhyRate>) -> Vec<PhyRate> {
 
 fn first(control: &Control) -> PhyRate {
     control.alone(Width::Mhz40).first().rate
+}
+
+/// The highest HE-MCS of what `control` would send: of a frame alone with all its
+/// retries, and of an aggregate.
+fn highest_he(control: &Control) -> (Option<u8>, Option<u8>) {
+    let he = |rate| match rate {
+        PhyRate::He(rate) => Some(rate.mcs().index()),
+        _ => None,
+    };
+    (
+        rates(&control.alone(Width::Mhz20))
+            .into_iter()
+            .filter_map(he)
+            .max(),
+        he(control.aggregate(Width::Mhz20)),
+    )
+}
+
+#[test]
+fn a_peer_of_he_mcs_0_to_7_is_sent_none_above_it() {
+    let peer = he_link_of(he_peer_of([0xfc, 0xff]));
+    let clean = Evidence::Measured(60);
+    // The rate of frames sent alone follows the aggregates' where there are any, and
+    // rises by itself where there are none.
+    for aggregates in [true, false] {
+        let mut control = control(&peer, metric(60));
+        // Where the link begins.
+        assert_eq!(highest_he(&control), (Some(7), Some(7)));
+        let mut now = 1_000_000;
+        // Down on a channel that loses all, and up again on a clean one, twice.
+        for _ in 0..2 {
+            for _ in 0..40 {
+                now += 150_000;
+                if aggregates {
+                    control.aggregate_settled(at(now), tally(500, 0), &block_acked(clean));
+                }
+                control.alone_settled(at(now), &unanswered(8));
+            }
+            let (alone, aggregate) = highest_he(&control);
+            assert!(alone < Some(7), "it fell");
+            assert_eq!(aggregate < Some(7), aggregates);
+            for turn in 0..20_000 {
+                now += 2_000;
+                control.alone_settled(at(now), &acked(1, clean));
+                if aggregates && turn % 100 == 0 {
+                    control.aggregate_settled(at(now), tally(500, 500), &block_acked(clean));
+                }
+                let (alone, aggregate) = highest_he(&control);
+                assert!(alone <= Some(7) && aggregate <= Some(7));
+            }
+            assert_eq!(highest_he(&control), (Some(7), Some(7)), "it rose");
+        }
+    }
 }
 
 /// The state of what a control knows, to say that nothing of it moved.
@@ -676,10 +733,16 @@ fn a_link_without_aggregates_has_their_walk_and_never_moves_it() {
 
 /// An HE peer of MCS 0 to 11 with LDPC, on an association of AID 1.
 fn he_peer() -> HePeer {
+    he_peer_of([0xfd, 0xff])
+}
+
+/// The same peer with `map` as its Rx and its Tx HE-MCS Map (IEEE Std 802.11ax-2021,
+/// 9.4.2.248.4).
+fn he_peer_of(map: [u8; 2]) -> HePeer {
     use oer_protocols_ieee80211_wire::he::{parse_he_capabilities, parse_he_peer_state};
     let capability = [
         255, 22, 35, 0x03, 0x18, 0x9c, 0xca, 0x10, 0x80, 0x00, 0x30, 0x8a, 0x1b, 0x0d, 0xc0, 0x1f,
-        0x00, 0x02, 0x82, 0x01, 0xfd, 0xff, 0xfd, 0xff,
+        0x00, 0x02, 0x82, 0x01, map[0], map[1], map[0], map[1],
     ];
     let state = parse_he_peer_state(&capability, &HE_OPERATION).unwrap();
     HePeer {

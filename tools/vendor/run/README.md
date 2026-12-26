@@ -259,6 +259,7 @@ where a pair is refused or the tool could not run.
 | `systimer-target` | the ROM's `systimer_hal_set_alarm_target`, its conversion of a time given as the identity | `SystimerTarget0`'s `AlarmTarget::load` | the comparator is not switched off around its load; the target's words are read, and their bits without a field kept |
 | `rate-evaluated` | `rcUpdateRate` over a controller laid as memory, an HE link's, in twenty-one states | the rate policy's `RateControlState::evaluate` | it is evaluated as an exchange ends, not as the next frame is picked; an SNR below zero gives nothing of the share back |
 | `rate-good` | `TRC_PER_IS_GOOD`, on both sides of each of its edges | the rate policy's `is_good` | an SNR below zero gives nothing of the share back |
+| `rate-highest` | `rcGet11AXHighestRateIdx`, each rate of its table | the record that the rate policy's `StaRateControlAssociation` begins an HE link at | a peer of HE-MCS 0 to 7 begins at the record of HE-MCS 7, not 8 |
 
 The MAC's nine run in an image of their own: the pinned `libpp.a` linked over
 the ROM, the names only other libraries define at address zero, which no

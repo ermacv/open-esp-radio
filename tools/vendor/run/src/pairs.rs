@@ -45,6 +45,7 @@ pub mod move_powers;
 pub mod open_i2c;
 pub mod rate_evaluated;
 pub mod rate_good;
+pub mod rate_highest;
 mod rates;
 mod rx_agreement_added;
 mod rx_agreement_moved;
@@ -713,11 +714,12 @@ pub enum Paired {
     RateEvaluated,
     /// `TRC_PER_IS_GOOD`, whether a share is good enough for a faster record, against ours.
     RateGood,
+    RateHighest,
 }
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -738,6 +740,7 @@ impl Paired {
         Self::SystimerTarget,
         Self::RateEvaluated,
         Self::RateGood,
+        Self::RateHighest,
     ];
 
     /// The pair's name.
@@ -763,6 +766,7 @@ impl Paired {
             Self::SystimerTarget => systimer_target::PAIR.name,
             Self::RateEvaluated => rate_evaluated::PAIR.name,
             Self::RateGood => rate_good::PAIR.name,
+            Self::RateHighest => rate_highest::PAIR.name,
         }
     }
 
@@ -789,6 +793,7 @@ impl Paired {
             Self::SystimerTarget => systimer_target::PAIR.vendor,
             Self::RateEvaluated => rate_evaluated::PAIR.vendor,
             Self::RateGood => rate_good::PAIR.vendor,
+            Self::RateHighest => rate_highest::PAIR.vendor,
         }
     }
 
@@ -815,6 +820,7 @@ impl Paired {
             Self::SystimerTarget => systimer_target::PAIR.standing(),
             Self::RateEvaluated => rate_evaluated::PAIR.standing(),
             Self::RateGood => rate_good::PAIR.standing(),
+            Self::RateHighest => rate_highest::PAIR.standing(),
         }
     }
 
@@ -841,6 +847,7 @@ impl Paired {
             Self::SystimerTarget => systimer_target::PAIR.differences.len(),
             Self::RateEvaluated => rate_evaluated::PAIR.differences.len(),
             Self::RateGood => rate_good::PAIR.differences.len(),
+            Self::RateHighest => rate_highest::PAIR.differences.len(),
         }
     }
 
@@ -867,6 +874,7 @@ impl Paired {
             Self::SystimerTarget => systimer_target::PAIR.start,
             Self::RateEvaluated => rate_evaluated::PAIR.start,
             Self::RateGood => rate_good::PAIR.start,
+            Self::RateHighest => rate_highest::PAIR.start,
         }
     }
 
@@ -949,6 +957,9 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::RateGood => report(&rate_good::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::RateHighest => report(&rate_highest::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
         }

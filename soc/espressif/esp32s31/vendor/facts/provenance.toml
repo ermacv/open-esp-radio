@@ -6342,6 +6342,12 @@ code = "71545bb7055d145923452cf762850fdfb84a3ef94e14f64a44f19d1c9d217c9e"
 [[function]]
 artifact = "libpp"
 member = "trc.o"
+symbol = "rcGet11AXHighestRateIdx"
+code = "5e9d20b9ed15f62e342f4d84751c302a6de112204a885762572ef42a21bb9868"
+
+[[function]]
+artifact = "libpp"
+member = "trc.o"
 symbol = "rcGetDCMMaxRate"
 code = "f23243943e3559e29720adadb04cc191eaa526dd6b0f6a09d3803c6948eeeedc"
 
