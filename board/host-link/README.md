@@ -11,6 +11,7 @@ that a call reads as its request's response type. It stores nothing.
 | `Link::start` | The worker thread that owns the serial line the stand opened, and the clock every wait of a caller is bounded by (`oer-os-clock`'s `HostClock` in production) |
 | `Link::boot`, `Link::running_boot_id` | The running boot: its own Hello, or the one it says when asked `HELLO_ASKS` times at `hello_ask_spacing` (the timeout in `HELLO_ASKS` + 1 steps), the asks a boot needed counted in its `BootStats::hello_asks`; the boot whose Hello came, without asking |
 | `Link::call`, `Link::call_told` | One request and its typed response or `Rejected`, in a slot reserved before the request leaves; `NotSent` when it did not leave the host, `Unconfirmed` without a response, `Rebooted` when a frame of another start arrives. `call_told` gives the octets of a response that borrows them |
+| `Link::open`, `Link::next` | A stream: the answer that opened it, then its events in their order. The host gives credit for a window and gives it again, by halves of the window, as events are taken, so no more are kept than the window has |
 | `Link::hello_again` | Whether a boot is there still, and who it is |
 | `Health` | What came over the line piece by piece (frames, text, torn and corrupt pieces), boots seen, the running boot's and the last ended boots' missing and unawaited messages, lost diagnostic lines |
 | `Console` | The one reader of what a device says, from its first octet: the ROM's text and the frames of both images, in their order. `cargo fw run`, `monitor` and `decode-console`, and the stand's link, all read by it |
@@ -22,7 +23,10 @@ at most `MAX_PENDING` requests wait for responses; either limit refuses a
 request before it leaves (`NotSent`), so sending it again is safe. A device
 message that is neither the boot's Hello nor the answer a pending request
 waits for (a late answer to a forgotten request, a message the device sent unasked) is counted as
-`unawaited` and dropped: the link keeps no message nobody waits for. A
+`unawaited` and dropped: the link keeps no message nobody waits for. So is an event before the
+answer that opens its stream: it is of an opening before, whose request may have had the same
+number. One of the frames that did not come may have been an event, so a gap ends each open stream
+behind the events before it (`CallError::Gap`). An event past the credit fails the link. A
 message the device's sequence skipped is counted as `missing`, and one that comes again is not
 taken. A frame of another start ends the boot before it at once; which boot runs then, its Hello
 says. A new boot

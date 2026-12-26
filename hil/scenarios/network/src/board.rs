@@ -155,7 +155,9 @@ fn datagrams(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 fn burst(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    on_the_board(cx, "burst", &Burst { datagrams: 17 })
+    // The credit comes back by halves of the window, so five answers at the least may be on their
+    // way, and nine more have a place on the device.
+    on_the_board(cx, "burst", &Burst { datagrams: 14 })
 }
 
 fn pings(cx: &mut Cx<'_>) -> Result<(), Failure> {

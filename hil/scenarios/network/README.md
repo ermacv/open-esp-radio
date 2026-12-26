@@ -9,7 +9,7 @@ with a DHCP server and one address to lease, and it talks to the echoes of
 | --- | --- |
 | `leases-an-address` | a device just reset takes the lease, and a datagram comes back from its address |
 | `echoes-datagrams` | twenty datagrams of each of 1, 64, 512, 1 024 and 1 472 octets come back as they were |
-| `keeps-a-burst` | seventeen datagrams given before any answer is taken come back in their order: eight answers are on their way for the credit there is, and the last of them has its place on the wire until the next look; three fill the rest of the wire, four wait as commands and two in their blocks |
+| `keeps-a-burst` | fourteen datagrams given before any answer is taken come back in their order: five to eight answers are on their way, for the credit there is, and the last of them has its place on the wire until the next look; three fill the rest of the wire, four wait as commands and two in their blocks |
 | `answers-pings` | echo requests with 0, 1, 56 and 1 472 octets are answered with the same (RFC 1122, 3.2.2.6) |
 | `echoes-a-stream` | 60 000 octets, more than both windows, come back in order over TCP, and both sides end the connection |
 
