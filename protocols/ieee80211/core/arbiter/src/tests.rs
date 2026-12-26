@@ -856,7 +856,7 @@ fn a_lost_upstream_is_searched_for_then_the_access_point_stops() {
         arbiter.moved(MoveDone::Moved);
         let _told = actions(arbiter, due);
         arbiter.visited(there);
-        arbiter.upstream(at(30_100), UpstreamFact::NotFound);
+        arbiter.upstream(at(30_100), UpstreamFact::NoLink);
         let all = actions(arbiter, at(30_100));
         assert!(all.iter().any(
             |action| matches!(action, ArbiterAction::Move(MoveOrder::Home { to, .. }) if *to == channel(1))
@@ -871,6 +871,56 @@ fn a_lost_upstream_is_searched_for_then_the_access_point_stops() {
             ArbiterAction::AccessPoint(AccessPointCommand::Start(on)) if *on == channel(1)
         )));
     });
+}
+
+/// Our access point gives way to a join on a channel that it may not serve, and to a move of the network
+/// there. As the station has no link in the end, the port goes back and the access point starts where
+/// it was; and a station that is still there keeps it down.
+#[test]
+fn an_access_point_that_gave_way_goes_back_as_the_station_has_no_link() {
+    let policy = ArbiterPolicy {
+        follow: crate::coordinator::ApFollowPolicy {
+            bands: oer_portable_values_bounded::Set::EMPTY,
+            ..crate::coordinator::ApFollowPolicy::DEFAULT
+        },
+        ..POLICY
+    };
+    let no_command = |all: &[Action<'_>]| {
+        !all.iter()
+            .any(|action| matches!(action, ArbiterAction::AccessPoint(_)))
+    };
+    for connects in [false, true] {
+        installed(|mint| {
+            let (arbiter, place, _) = with(mint, policy);
+            arbiter.want_access_point();
+            runs(arbiter, 1);
+            let join = joins(arbiter, at(20), 6, place);
+            assert!(matches!(
+                one(arbiter, at(20)),
+                ArbiterAction::AccessPoint(AccessPointCommand::Stop)
+            ));
+            arbiter.access_point(AccessPointFact::Stopped);
+            let _order = moves(arbiter, at(30));
+            arbiter.moved(MoveDone::Moved);
+            assert!(no_command(&actions(arbiter, at(30))));
+            if connects {
+                arbiter.upstream(at(40), UpstreamFact::Connected(channel(6)));
+                assert!(actions(arbiter, at(40)).is_empty());
+            }
+            arbiter.leave(join);
+            let _place = gone(arbiter, at(50));
+            arbiter.upstream(at(50), UpstreamFact::NoLink);
+            let MoveOrder::Home { to, .. } = moves(arbiter, at(50)) else {
+                panic!("it goes home");
+            };
+            assert_eq!(to, channel(1));
+            arbiter.moved(MoveDone::Moved);
+            assert!(matches!(
+                one(arbiter, at(60)),
+                ArbiterAction::AccessPoint(AccessPointCommand::Start(on)) if on == channel(1)
+            ));
+        });
+    }
 }
 
 /// A visit that waits for our access point is listened to in full, however long that takes to go.

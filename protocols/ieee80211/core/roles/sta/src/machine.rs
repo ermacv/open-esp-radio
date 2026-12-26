@@ -112,7 +112,8 @@ use oer_protocols_ieee80211_core_upper_mac::protection::Widest;
 use oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
-use oer_protocols_ieee80211_wire::channel::ChannelWidth;
+use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
+use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::eapol::Nonce;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, ManagementSubtype};
@@ -1053,6 +1054,7 @@ impl<T: StaTypes, K> State<T, K> {
             peer: new.peer,
             standing: new.standing,
             bss: bss_data(&new.peer, (new.edca, new.rate)),
+            moves: Moves::Stays,
             power: PowerSaveView::Awake,
             wake: Owing::Clear,
             transmission: Transmission::Free,
@@ -1313,6 +1315,8 @@ struct Connected<T: StaTypes, K> {
     /// The network's rules of the air: the association's, and what its beacons announced since.
     /// The engine is told each change ([`StationCommand::Link`]).
     bss: BssData<K>,
+    /// Whether the network goes to another channel.
+    moves: Moves<K>,
     /// What the access point knows of the station's power state.
     power: PowerSaveView,
     /// A Null with PM=0 the station owes its access point.
@@ -1325,6 +1329,33 @@ struct Connected<T: StaTypes, K> {
     tx_block_ack: TxAgreements,
     /// The supplicant of a protected link and its group key's handshake.
     rsn: Option<ConnectedRsn>,
+}
+
+/// Where the network of a link goes, as its beacons say.
+enum Moves<K> {
+    Stays,
+    /// It goes there, and the arbiter has yet to hear of it.
+    Announced {
+        target: SupportedChannel<K>,
+        mode: ChannelSwitchMode,
+        at: Instant,
+    },
+    /// The arbiter heard that it goes there: the port goes with it.
+    Told(SupportedChannel<K>),
+}
+
+impl<K> Moves<K> {
+    /// A beacon says that the network goes to `target`. Each beacon until the switch says so, and the
+    /// first one alone is news.
+    fn announced(&mut self, target: SupportedChannel<K>, mode: ChannelSwitchMode, at: Instant) {
+        let known = match self {
+            Self::Stays => false,
+            Self::Announced { target: known, .. } | Self::Told(known) => *known == target,
+        };
+        if !known {
+            *self = Self::Announced { target, mode, at };
+        }
+    }
 }
 
 /// How far a connection stands.
@@ -3059,6 +3090,19 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
             })
     }
 
+    /// `channel` as the station may stand on it: its primary alone where it may not at 40 MHz. `None`:
+    /// not at all.
+    fn tuned(&self, channel: Channel) -> Option<SupportedChannel<K>> {
+        let scanned = self.config.channels.iter().map(|scanned| scanned.channel);
+        let mut wide = self.config.wide_channels.iter().copied();
+        let stands = |other: &SupportedChannel<K>| {
+            let other = other.channel();
+            (other.band(), other.number()) == (channel.band(), channel.number())
+        };
+        wide.find(|wide| wide.channel() == channel)
+            .or_else(|| scanned.into_iter().find(stands))
+    }
+
     /// The channel that a scan visits behind `visit`.
     fn after(&self, visit: ScanPlace<K>) -> Option<ScanPlace<K>> {
         self.place(visit.index.get().saturating_add(1))
@@ -3278,7 +3322,10 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                 match &mut *state {
                     State::Join(join) => join.channel = channel,
                     State::Handshake(handshake) => handshake.channel = channel,
-                    State::Connected(connected) => connected.channel = channel,
+                    State::Connected(connected) => {
+                        connected.channel = channel;
+                        connected.moves = Moves::Stays;
+                    }
                     State::Idle
                     | State::Scan(_)
                     | State::Leave(_)
@@ -4253,7 +4300,25 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                 return Change::Keep;
             }
         }
-        let beacon = parse_sta_beacon(frame, connected.bssid.get(), connected.association_id);
+        let stands = connected.channel.channel();
+        let beacon = parse_sta_beacon(
+            frame,
+            connected.bssid.get(),
+            connected.association_id,
+            stands.band(),
+        );
+        // One that names another channel was sent there: the network went, and nobody is here to be
+        // heard. It is gone after as it had said so.
+        if let Ok(StaBeaconFrame { observation, .. }) = &beacon
+            && let Some(Ok(primary)) = observation.primary
+            && primary.number() != stands.number()
+        {
+            if let Some(target) = self.tuned(primary) {
+                let mode = ChannelSwitchMode::Continue;
+                connected.moves.announced(target, mode, now);
+            }
+            return Change::Keep;
+        }
         // A Probe Response of its own says as much of it as a beacon.
         let answers = management.subtype() == ManagementSubtype::ProbeResponse
             && management.is_of(connected.bssid);
@@ -4263,6 +4328,19 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
             watch.heard(now, &self.config.link);
         }
         if let Ok(beacon) = beacon {
+            // Where the station may not go it stays, and the silence there ends the link: an open beacon
+            // ends none by itself.
+            if let Some(Ok(switch)) = beacon.observation.channel_switch
+                && let Ok(target) = switch.target(stands.band())
+                && let Some(target) = self.tuned(target)
+            {
+                let interval = beacon
+                    .observation
+                    .interval
+                    .span::<oer_portable_time_values::Monotonic>();
+                let at = now.saturating_add(interval.saturating_mul(switch.count.into()));
+                connected.moves.announced(target, switch.mode, at);
+            }
             // Another set enters here as the association's does; a refused
             // one leaves the set in force.
             if let Some(edca) = beacon.observation.edca
@@ -4311,8 +4389,8 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
     ) -> ActionStep<T, K> {
         match state {
             State::Report(reason) => {
-                // Where the radio is the station's alone to find its lost access point, this one did not.
-                arbiter.upstream(now, UpstreamFact::NotFound);
+                // An access point of ours that gave way to the station goes back.
+                arbiter.upstream(now, UpstreamFact::NoLink);
                 (
                     Change::Idle,
                     ActionProgress::Action(Owed::Notify(StaNotice::Disconnected(*reason))),
@@ -4798,6 +4876,13 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
             Standing::Confirms(deadline) => deadline.deadline(),
             Standing::Tells | Standing::Reports | Standing::Stands(_) => self.lasts(now),
         };
+        if let (Standing::Stands(_), Moves::Announced { target, mode, at }) =
+            (&connected.standing, &connected.moves)
+        {
+            let (target, mode, at) = (*target, *mode, *at);
+            connected.moves = Moves::Told(target);
+            arbiter.upstream(now, UpstreamFact::SwitchAnnounced { target, mode, at });
+        }
         match self.owe_link_probe(connected, now) {
             Watched::Lost => {
                 arbiter.upstream(now, UpstreamFact::Lost);

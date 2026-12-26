@@ -299,7 +299,16 @@ fn a_rescan_that_finds_no_upstream_restarts_the_access_point_on_its_channel_and_
     );
     let failed = at(FIRST_TBTT + 31_000_000);
     assert_eq!(
-        actions(coordinator.upstream_rescan_failed(failed)),
+        actions(coordinator.station_without_link(failed)),
+        [CoordinatorAction::Retune {
+            channel: ghz2_4(6),
+            at: failed,
+        }]
+    );
+    // The way back waits for the access point to be gone.
+    assert!(actions(coordinator.port_moved(ghz2_4(6))).is_empty());
+    assert_eq!(
+        actions(coordinator.access_point_stopped()),
         [CoordinatorAction::Retune {
             channel: ghz2_4(6),
             at: failed,
@@ -346,7 +355,7 @@ fn a_rescan_that_joins_the_upstream_starts_the_access_point_on_its_new_channel()
     // No rescan-failure path is left to take.
     assert!(
         coordinator
-            .upstream_rescan_failed(at(FIRST_TBTT))
+            .station_without_link(at(FIRST_TBTT))
             .into_iter()
             .next()
             .is_none()

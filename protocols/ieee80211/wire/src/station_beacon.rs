@@ -14,7 +14,7 @@ use oer_protocols_ieee802_wire::Eui48;
 const BEACON_FRAME_CONTROL: FrameControlFields = FrameControlFields::from_bytes([0x80, 0x00]);
 const FIXED_BEACON_LENGTH: usize = 36;
 
-use crate::channel::ChannelWidth;
+use crate::channel::{Band, Channel, ChannelError, ChannelWidth};
 use crate::he::TxopRtsSaid;
 use crate::ht::HtOperationInfo;
 use crate::protection::{ErpElements, ErpElementsError, HtProtectionMode};
@@ -58,6 +58,10 @@ pub struct StaBeaconObservation {
     pub capability_information: crate::management::CapabilityInformation,
     pub tim: Option<StaTimObservation>,
     pub operation: StaBeaconOperation,
+    /// The primary channel that the beacon names, at 20 MHz: its HT Operation element's, else its DSSS
+    /// Parameter Set's (IEEE Std 802.11-2024, 9.4.2.55, 9.4.2.4). `None` without either
+    /// element; a number that the band has not is reported here.
+    pub primary: Option<Result<Channel, ChannelError>>,
     /// The EDCA parameters of the beacon's WMM Parameter element, if it
     /// carries one that parses.
     pub edca: Option<crate::extensions::wmm::WmmParameterSet>,
@@ -125,6 +129,7 @@ pub fn parse_sta_beacon(
     mpdu: &[u8],
     expected_bssid: Eui48,
     association_id: AidField,
+    band: Band,
 ) -> Result<StaBeaconFrame<'_>, StaBeaconError> {
     let mut reader = oer_portable_values_wire::Reader::new(mpdu);
     let header = reader
@@ -186,6 +191,7 @@ pub fn parse_sta_beacon(
 
     let mut tim = None;
     let mut operation = StaBeaconOperation::default();
+    let mut primary = None;
     let mut edca = None;
     let mut remaining = elements;
     while !remaining.is_empty() {
@@ -251,8 +257,12 @@ pub fn parse_sta_beacon(
             });
         }
         match (id, body) {
-            (ElementId::HT_OPERATION, [_, first, second, ..]) if body.len() == 22 => {
+            (ElementId::HT_OPERATION, [number, first, second, ..]) if body.len() == 22 => {
                 operation.ht = HtOperationSaid::of(*first, *second);
+                primary = Some(Channel::new(band, *number, ChannelWidth::Mhz20));
+            }
+            (ElementId::DSSS_PARAMETER_SET, [number]) if primary.is_none() => {
+                primary = Some(Channel::new(band, *number, ChannelWidth::Mhz20));
             }
             // HE Operation Parameters: TXOP Duration RTS Threshold in bits
             // 13:4 of its first two octets.
@@ -277,6 +287,7 @@ pub fn parse_sta_beacon(
             capability_information: crate::management::CapabilityInformation::from_bytes([c0, c1]),
             tim,
             operation,
+            primary,
             edca,
             channel_switch,
         },

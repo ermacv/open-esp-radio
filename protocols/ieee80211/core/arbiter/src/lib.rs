@@ -361,8 +361,9 @@ pub enum UpstreamFact<K> {
     },
     /// It lost its upstream without an announcement.
     Lost,
-    /// Its connect ended without a link: where our access point was stopped for it, it starts again.
-    NotFound,
+    /// It has no link and seeks none: its connect came to nothing, or its link is over. An access point
+    /// of ours that gave way to it goes back.
+    NoLink,
 }
 
 /// A move of the radio, one at a time: the next is ordered behind the end of the last.

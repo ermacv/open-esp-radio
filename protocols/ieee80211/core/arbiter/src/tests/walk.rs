@@ -458,7 +458,7 @@ impl<'id> World<'id> {
                         self.link = Link::Lost;
                         UpstreamFact::Lost
                     }
-                    Link::Lost => UpstreamFact::NotFound,
+                    Link::Lost => UpstreamFact::NoLink,
                 };
                 self.arbiter.upstream(now, fact);
             }
