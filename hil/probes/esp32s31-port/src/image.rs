@@ -117,8 +117,12 @@ impl MacEvents for Counted<'_> {
             return status;
         }
         let seen = <MacInterruptEventRegisters as MacEvents>::seen(&status);
-        if seen.contains(MacInterruptSeen::TxComplete) || seen.contains(MacInterruptSeen::TxTimeout)
-        {
+        let ends = [
+            MacInterruptSeen::TxComplete,
+            MacInterruptSeen::TxTimeout,
+            MacInterruptSeen::TxQueueCollision,
+        ];
+        if ends.into_iter().any(|end| seen.contains(end)) {
             // ORDERING: as at `ends`.
             ENDS.fetch_add(1, Ordering::Relaxed);
         }

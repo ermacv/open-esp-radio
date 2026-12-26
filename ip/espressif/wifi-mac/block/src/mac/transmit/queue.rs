@@ -68,16 +68,24 @@ pub(super) fn completed<P: Placement>(registers: &TxCommon<P>) -> Set<MacTxQueue
     ])
 }
 
-/// The queues whose timeout edge rose, all of one read.
+/// The queues that lost an internal collision, then those whose timeout edge rose, all of one read.
 #[inline(always)]
-pub(super) fn timed_out<P: Placement>(registers: &TxCommon<P>) -> Set<MacTxQueueIndex> {
+pub(super) fn not_sent<P: Placement>(registers: &TxCommon<P>) -> [Set<MacTxQueueIndex>; 2] {
     let state = registers.read_queue_state();
-    Set::of_present([
-        (state.timeout_queue_0(), MacTxQueueIndex::Zero),
-        (state.timeout_queue_1(), MacTxQueueIndex::One),
-        (state.timeout_queue_2(), MacTxQueueIndex::Two),
-        (state.timeout_queue_3(), MacTxQueueIndex::Three),
-    ])
+    [
+        Set::of_present([
+            (state.collision_queue_0(), MacTxQueueIndex::Zero),
+            (state.collision_queue_1(), MacTxQueueIndex::One),
+            (state.collision_queue_2(), MacTxQueueIndex::Two),
+            (state.collision_queue_3(), MacTxQueueIndex::Three),
+        ]),
+        Set::of_present([
+            (state.timeout_queue_0(), MacTxQueueIndex::Zero),
+            (state.timeout_queue_1(), MacTxQueueIndex::One),
+            (state.timeout_queue_2(), MacTxQueueIndex::Two),
+            (state.timeout_queue_3(), MacTxQueueIndex::Three),
+        ]),
+    ]
 }
 
 #[inline(always)]
@@ -159,6 +167,19 @@ pub(super) fn acknowledge_completion<P: Placement>(
     let consumed = completion_event(queue);
     let sampled = registers.sample_acknowledge_mac_tx_completion();
     registers.acknowledge_acknowledge_mac_tx_completion(sampled, Some(consumed));
+}
+
+#[inline(always)]
+pub(super) fn acknowledge_collision<P: Placement>(
+    registers: &mut TxCommon<P>,
+    queue: MacTxQueueIndex,
+) {
+    match queue {
+        MacTxQueueIndex::Zero => registers.trigger_queue_state_clear_collision_queue_0(),
+        MacTxQueueIndex::One => registers.trigger_queue_state_clear_collision_queue_1(),
+        MacTxQueueIndex::Two => registers.trigger_queue_state_clear_collision_queue_2(),
+        MacTxQueueIndex::Three => registers.trigger_queue_state_clear_collision_queue_3(),
+    }
 }
 
 #[inline(always)]

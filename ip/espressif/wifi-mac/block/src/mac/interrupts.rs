@@ -44,7 +44,7 @@ fn enable<P: Placement>(bank: &mut InterruptEnable<P>, causes: Causes) {
             .set_rx_associated_auxiliary_5(auxiliary_5)
             .clear_bit_6_opaque()
             .assign_tx_complete(served)
-            .clear_tx_queue_collision()
+            .assign_tx_queue_collision(served)
             .set_bits_9_10_opaque(U32::constant::<0>())
             .clear_watchdog()
             .clear_bit_12_opaque()
@@ -73,8 +73,7 @@ impl<P: Placement> Mac<P> {
     /// vendor's `hal_init` opens bits 6, 11, 23, 27 and 28 of the first bank besides
     /// (`BLOB_LIBPP_HAL_INIT_MASK_20261224`), and its `hal_he_init` the BSS color's collision in the
     /// second (`BLOB_LIBPP_HAL_HE_INIT_PREFIX`), which raises the first bank's source
-    /// (`HW_WIFIMAC_SECOND_BANK_RAISES_THE_FIRST_S_SOURCE_20261225`). The collision of two queues
-    /// is closed too (`POLICY_STATION_TX_COLLISION_MASK`).
+    /// (`HW_WIFIMAC_SECOND_BANK_RAISES_THE_FIRST_S_SOURCE_20261225`).
     pub fn open_interrupts(&mut self) {
         self.close_interrupts();
         enable(&mut self.interrupt_enable, Causes::Served);

@@ -850,11 +850,12 @@ impl MacTxQueueAborted<'_> {
 }
 
 /// One read of what ended on the ordinary queues: the completions of all
-/// four, then their timeout edges ([`Mac::mac_tx_ends`]).
+/// four, then their collisions and their timeout edges ([`Mac::mac_tx_ends`]).
 /// Reading acknowledges nothing.
 #[derive(Debug, Eq, PartialEq)]
 pub struct MacTxEnds {
     completed: Set<MacTxQueueIndex>,
+    collided: Set<MacTxQueueIndex>,
     timed_out: Set<MacTxQueueIndex>,
 }
 
@@ -863,6 +864,9 @@ pub struct MacTxEnds {
 pub enum MacTxEnd {
     /// Its completion rose.
     Completed(MacTxCompleted),
+    /// It came to the air in one slot with a queue of a lower number, which went, and has no
+    /// completion.
+    Collided(MacTxCollided),
     /// Its timeout edge rose and no completion.
     TimedOut(MacTxTimedOut),
 }
@@ -870,6 +874,13 @@ pub enum MacTxEnd {
 /// A queue whose completion was read risen.
 #[derive(Debug, Eq, PartialEq)]
 pub struct MacTxCompleted {
+    queue: MacTxQueueIndex,
+}
+
+/// A queue whose collision was read risen: it holds its chain and does not send it
+/// ([`Mac::take_collided_mac_tx`]).
+#[derive(Debug, Eq, PartialEq)]
+pub struct MacTxCollided {
     queue: MacTxQueueIndex,
 }
 
@@ -886,6 +897,9 @@ impl MacTxEnds {
         if self.completed.includes(of_queue) {
             self.completed = self.completed.without(of_queue);
             Some(MacTxEnd::Completed(MacTxCompleted { queue }))
+        } else if self.collided.includes(of_queue) {
+            self.collided = self.collided.without(of_queue);
+            Some(MacTxEnd::Collided(MacTxCollided { queue }))
         } else if self.timed_out.includes(of_queue) {
             self.timed_out = self.timed_out.without(of_queue);
             Some(MacTxEnd::TimedOut(MacTxTimedOut { queue }))
@@ -1427,9 +1441,12 @@ impl<P: Placement> Mac<P> {
     /// `QUEUE_STATE` once.
     pub fn mac_tx_ends(&self) -> MacTxEnds {
         let common = &self.tx_common;
+        let completed = queue::completed(common);
+        let [collided, timed_out] = queue::not_sent(common);
         MacTxEnds {
-            completed: queue::completed(common),
-            timed_out: queue::timed_out(common),
+            completed,
+            collided,
+            timed_out,
         }
     }
 
@@ -1525,6 +1542,28 @@ impl<P: Placement> Mac<P> {
         let block_ack = self.captured_block_ack(completed.queue);
         let tx = self.take_mac_tx_completion(completed);
         MacTxBlockAckCompletion { tx, block_ack }
+    }
+
+    /// Take the queue read `collided` off the air's contention: disabled, then its collision
+    /// acknowledged. Its chain is not on the air, and is the software's again.
+    ///
+    /// While the bit stands the queue sends nothing and its timeout does not rise, 520 of 520, so
+    /// nothing is held off and nothing waited for before the disable. The bit cleared alone sends
+    /// the chain with the window that it had, 520 of 520: the disable goes first.
+    ///
+    /// SOURCE(esp32s31): `HW_WIFIMAC_TX_TIE_OF_TWO_QUEUES_20261225`,
+    /// `HW_WIFIMAC_TX_COLLISION_CAUSE_IS_AN_EVENT_20261226`; the pinned `libpp.a`,
+    /// `lmacProcessCollisions_task`: `hal_mac_txq_disable` (+0x44), then `hal_mac_clr_txq_state`
+    /// of the collisions (+0x74).
+    pub fn take_collided_mac_tx<M: DmaWindow>(&mut self, collided: MacTxCollided)
+    where
+        P: Reaches<M>,
+    {
+        let MacTxCollided { queue } = collided;
+        queue::disable_queue::<M, P>(&mut self.tx_queue_control, queue);
+        self.tx_queue_control.order(Fence::All);
+        queue::acknowledge_collision(&mut self.tx_common, queue);
+        self.tx_common.order(Fence::All);
     }
 
     /// Abort the queue read `timed_out` by the vendor's sequence, in one step: force CCA to

@@ -430,17 +430,18 @@ fn a_completion_s_flow_is_its_queue_s_bit() {
     }
 }
 
-/// One read answers for each queue: its completion first, its timeout edge
-/// without one, each given once; it writes nothing.
+/// One read answers for each queue: its completion first, then its collision and its timeout
+/// edge, each given once; it writes nothing.
 #[test]
 fn what_ended_is_read_of_the_four_queues_at_once() {
     let two = MacTxQueueIndex::Two;
     for (word, expected) in [
-        (0, [None, None]),
+        (0, [None, None, None]),
         (
             u32::MAX,
             [
                 Some(MacTxEnd::Completed(MacTxCompleted { queue: two })),
+                Some(MacTxEnd::Collided(MacTxCollided { queue: two })),
                 Some(MacTxEnd::TimedOut(MacTxTimedOut { queue: two })),
             ],
         ),
@@ -460,6 +461,31 @@ fn what_ended_is_read_of_the_four_queues_at_once() {
             mac.tx_common.read_queue_state();
         },
     );
+}
+
+/// A collided queue is disabled before its bit goes, and no other queue is written.
+///
+/// SOURCE(esp32s31): `HW_WIFIMAC_TX_TIE_OF_TWO_QUEUES_20261225`: the bit gone from an enabled queue
+/// sends its chain.
+#[test]
+fn a_collided_queue_is_disabled_before_its_bit_goes() {
+    for queue in MacTxQueueIndex::ALL {
+        same(
+            |mac| mac.take_collided_mac_tx::<Memory>(MacTxCollided { queue }),
+            |mac| {
+                queue::disable_queue::<Memory, _>(&mut mac.tx_queue_control, queue);
+                mac.tx_queue_control.order(Fence::All);
+                let clears = &mut mac.tx_common;
+                match queue {
+                    MacTxQueueIndex::Zero => clears.trigger_queue_state_clear_collision_queue_0(),
+                    MacTxQueueIndex::One => clears.trigger_queue_state_clear_collision_queue_1(),
+                    MacTxQueueIndex::Two => clears.trigger_queue_state_clear_collision_queue_2(),
+                    MacTxQueueIndex::Three => clears.trigger_queue_state_clear_collision_queue_3(),
+                }
+                clears.order(Fence::All);
+            },
+        );
+    }
 }
 
 /// Each queue's end is its own bit's of each word: with one bit up, that queue
@@ -495,7 +521,7 @@ fn one_bit_up_ends_its_own_queue_alone() {
         ),
         (
             each!(queue_state: COLLISION_QUEUE_0_MASK, COLLISION_QUEUE_1_MASK, COLLISION_QUEUE_2_MASK, COLLISION_QUEUE_3_MASK),
-            |_| None,
+            |queue| Some(MacTxEnd::Collided(MacTxCollided { queue })),
             [false, false, true],
         ),
     ];

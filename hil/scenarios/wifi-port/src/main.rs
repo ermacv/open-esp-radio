@@ -9,9 +9,9 @@ use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
     AskLines, AskStart, Beacons, BringUp, BroughtUp, BssStarted, End, EndRelay, Ending, FromPeer,
     GroupHeard, GroupSent, HearGroup, Join, Joined, Key, Leave, Left, Lines, LinesTaken, Move,
-    Moved, Pace, Probe, Probed, Protection, Rate, RateSet, Received, Refusal, Reinstall,
+    Moved, Pace, Probe, Probed, Protection, Queues, Rate, RateSet, Received, Refusal, Reinstall,
     Reinstalled, Relay, Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent, SetRate,
-    Settled, StartBss, Started, Stay, Stop, Stopped, Take, Taken, Way as Ends,
+    Settled, StartBss, Started, Stay, Stop, Stopped, Take, Taken, Traffic, Way as Ends,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -27,7 +27,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 13] = [
+const CASES: [Case; 14] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -63,6 +63,10 @@ const CASES: [Case; 13] = [
     Case {
         name: "move-under-a-stream",
         run: move_under_a_stream,
+    },
+    Case {
+        name: "two-queues",
+        run: two_queues,
     },
     Case {
         name: "lines",
@@ -232,6 +236,7 @@ fn meet_as(cx: &mut Cx<'_>, ap: Protection, stations: Protection) -> Result<Addr
                 at,
                 peer,
                 protection: ap,
+                traffic: Traffic::Plain,
             },
         )?;
         join(
@@ -241,6 +246,7 @@ fn meet_as(cx: &mut Cx<'_>, ap: Protection, stations: Protection) -> Result<Addr
                 at: 0,
                 peer: access_point,
                 protection: stations,
+                traffic: Traffic::Plain,
             },
         )?;
     }
@@ -352,16 +358,16 @@ fn one_way(
 /// The two stations send to each other at once through the access point, each under its own key, at
 /// either rate. The access point sends a frame on out of the buffer it came in, and copies none.
 fn relay(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    relayed(cx)?;
+    relayed(cx, Traffic::Plain)?;
     for (rate, name) in [(Rate::Ofdm24M, "ofdm-24m"), (Rate::HtMcs7, "ht-mcs7")] {
-        relay_at(cx, rate, name, Visits::None)?;
+        relay_at(cx, rate, name, Beside::Nothing)?;
     }
     // Each side has as many buffers as it had, whichever they are.
     all_stop(cx)
 }
 
 /// The boards for a relay: each station under a key of its own.
-fn relayed(cx: &mut Cx<'_>) -> Result<(), Failure> {
+fn relayed(cx: &mut Cx<'_>, traffic: Traffic) -> Result<(), Failure> {
     boot(cx)?;
     let access_point = start(cx, AP)?.access_point;
     for ((at, station), key) in numbered().zip([Key::First, Key::Second]) {
@@ -374,6 +380,7 @@ fn relayed(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 at,
                 peer,
                 protection,
+                traffic,
             },
         )?;
         let peer = access_point;
@@ -384,28 +391,35 @@ fn relayed(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 at: 0,
                 peer,
                 protection,
+                traffic,
             },
         )?;
     }
     Ok(())
 }
 
-/// What the access point's radio does under the frames of a round.
+/// What is beside the frames of a relay.
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Visits {
-    None,
-    /// It goes to another channel and comes back.
-    Another,
+enum Beside {
+    Nothing,
+    /// In each round the access point's radio goes to another channel and comes back.
+    Moves,
+    /// The two ways go by two queues of the access point's.
+    TwoQueues,
 }
 
 /// [`relay`] at one rate.
-fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, visits: Visits) -> Result<(), Failure> {
+fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(), Failure> {
     for role in boards() {
         let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
         check(set == RateSet::Set, format!("relay: {role}: {set:?}"))?;
         take(cx, role)?;
     }
-    let relays = cx.device(AP)?.call(Relay {}, STEP)?;
+    let over = match beside {
+        Beside::TwoQueues => Queues::Two,
+        Beside::Nothing | Beside::Moves => Queues::One,
+    };
+    let relays = cx.device(AP)?.call(Relay { over }, STEP)?;
     check(relays == Relays::Relays, format!("relay: {AP}: {relays:?}"))?;
     let mut acknowledged = [0_u16; 2];
     for round in 0..RELAYS {
@@ -419,7 +433,7 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, visits: Visits) -> Result<(
             };
             posted.push(cx.device(station)?.post(send)?);
         }
-        if visits == Visits::Another {
+        if beside == Beside::Moves {
             // In the middle of the round's 0.4 s.
             std::thread::sleep(Duration::from_millis(100));
             move_to(cx, AP, AWAY, Stay::Away)?;
@@ -431,7 +445,7 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, visits: Visits) -> Result<(
             let sent = cx.device(station)?.wait(posted, STEP)?;
             let settled = settled(station, sent)?;
             *acknowledged = acknowledged.saturating_add(settled.acknowledged);
-            if visits == Visits::Another {
+            if beside == Beside::Moves {
                 keep(
                     cx,
                     station,
@@ -451,9 +465,17 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, visits: Visits) -> Result<(
     let exchanged = of
         .iter()
         .fold(0_u16, |sum, way| sum.saturating_add(way.exchanged));
-    check(
+    let chains = settled.by_interrupt.saturating_add(settled.otherwise);
+    let ended = match beside {
         // Each went once, and its chain ended.
-        settled.by_interrupt.saturating_add(settled.otherwise) == exchanged && !received.needs_stop,
+        Beside::Nothing | Beside::Moves => chains == exchanged && settled.collided == 0,
+        // Each has a last chain, and each other of its chains was unanswered or lost its slot.
+        Beside::TwoQueues => {
+            settled.collided > 0 && settled.acknowledged.saturating_add(settled.lost) == exchanged
+        }
+    };
+    check(
+        ended && !received.needs_stop,
         format!("relay: {name}: {AP} sent {settled:?} of {of:?}, received {received:?}"),
     )?;
     let mut whole = 0_u16;
@@ -580,8 +602,16 @@ const APART: u16 = 20;
 /// The access point leaves its channel for a moment while it relays: what it was acknowledged goes
 /// on behind its return, and the stations lose what they sent meanwhile.
 fn move_under_a_stream(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    relayed(cx)?;
-    relay_at(cx, Rate::Ofdm24M, "moved", Visits::Another)?;
+    relayed(cx, Traffic::Plain)?;
+    relay_at(cx, Rate::Ofdm24M, "moved", Beside::Moves)?;
+    all_stop(cx)
+}
+
+/// The access point sends to one station by voice's queue and to the other by video's, at once: a
+/// chain that loses its slot to the other queue's has its end, goes again, and its queue goes on.
+fn two_queues(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    relayed(cx, Traffic::Qos)?;
+    relay_at(cx, Rate::Ofdm24M, "two-queues", Beside::TwoQueues)?;
     all_stop(cx)
 }
 
@@ -764,6 +794,7 @@ fn open_behind_sealed(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 at: 0,
                 peer: addresses.ap,
                 protection: Protection::Open,
+                traffic: Traffic::Plain,
             },
         )?;
     }
@@ -782,6 +813,7 @@ fn open_behind_sealed(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 at,
                 peer,
                 protection: Protection::Open,
+                traffic: Traffic::Plain,
             },
         )?;
     }
@@ -804,6 +836,7 @@ fn link(
                 at,
                 peer,
                 protection,
+                traffic: Traffic::Plain,
             },
         )?;
     }
@@ -1176,6 +1209,7 @@ fn meet_again(cx: &mut Cx<'_>, stations: &[[u8; 6]]) -> Result<(), Failure> {
                 at,
                 peer,
                 protection: Protection::Open,
+                traffic: Traffic::Plain,
             },
         )?;
     }

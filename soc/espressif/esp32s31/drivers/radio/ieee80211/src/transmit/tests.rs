@@ -622,6 +622,39 @@ fn an_anomaly_does_not_hide_the_other_queues_ends() {
     });
 }
 
+/// Two queues in one slot: the one whose chain went keeps it, the other gives its chain back as
+/// one that contention kept, its queue free for the next, and nothing of the first is touched.
+#[test]
+fn a_chain_that_lost_its_slot_to_another_queue_comes_back_unsent() {
+    bench!(|bench| {
+        let (winner, loser) = (QUEUE, Index::constant::<2>());
+        bench.send::<Station>(winner, FIRST, None, TxResponse::Ack, 1);
+        let second = loser.read(&Index::<COUNT>::array());
+        bench.send::<Station>(loser, second, None, TxResponse::Ack, 2);
+        bench.queues.take_on_air(MODEL_QUEUE);
+        bench.queues.collide(MacTxQueueIndex::Two);
+        assert_eq!(
+            bench.end(),
+            Ending::Settled(2, TxOutcome::Ended(SingleEnd::ContentionLimit(None)))
+        );
+        assert_eq!(bench.queues.is(MacTxQueueIndex::Two), QueueIs::Idle);
+        assert_eq!(bench.air_is(loser), AirIs::Free);
+        assert_eq!(bench.end(), Ending::Nothing, "given once");
+        assert_eq!(bench.air_is(winner), AirIs::Sending(1));
+        assert_eq!(bench.queues.is(MODEL_QUEUE), QueueIs::OnAir);
+        assert_eq!(bench.raised.0, 0, "no anomaly");
+        // The queue takes the next chain, which goes.
+        bench.send::<Station>(loser, second, None, TxResponse::Ack, 3);
+        bench.queues.take_on_air(MacTxQueueIndex::Two);
+        bench.queues.end(MacTxQueueIndex::Two);
+        let Ending::Settled(3, outcome) = bench.end() else {
+            panic!("the next chain of the queue ends")
+        };
+        assert!(is_acked(outcome));
+        assert_eq!(bench.air_is(winner), AirIs::Sending(1));
+    });
+}
+
 /// A view of an end let go loses no completion: the MAC holds the end
 /// until its settlement takes it.
 #[test]

@@ -26,7 +26,7 @@ pub(crate) use both::*;
 #[cfg(not(any(feature = "access-point", feature = "both")))]
 pub(crate) use station::*;
 
-use oer_hil_services_wifi_port::{Key, Protection};
+use oer_hil_services_wifi_port::{Key, Protection, Traffic};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -41,7 +41,9 @@ use oer_protocols_ieee80211_core_datapath::{
 };
 use oer_protocols_ieee80211_core_upper_mac::{block_ack::BankShare, ccmp::CcmpPacketNumberStep};
 use oer_protocols_ieee80211_wire::{
-    data::DataHeaderTemplate, frame::FrameProtection, security::LinkProtection,
+    data::{DataHeaderTemplate, PeerQos},
+    frame::FrameProtection,
+    security::LinkProtection,
     sequence::SequenceNumber,
 };
 
@@ -174,5 +176,13 @@ const fn protection(asked: Protection) -> LinkProtection {
     match asked {
         Protection::Open => LinkProtection::Open,
         Protection::Sealed(_) => LinkProtection::Ccmp,
+    }
+}
+
+/// Whether the link's data has the QoS Control field.
+const fn qos(asked: Traffic) -> PeerQos {
+    match asked {
+        Traffic::Plain => PeerQos::NonQos,
+        Traffic::Qos => PeerQos::Qos,
     }
 }

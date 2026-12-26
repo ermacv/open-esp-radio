@@ -3,7 +3,7 @@
 
 use core::{mem::MaybeUninit, num::NonZeroU8, task::Context};
 
-use oer_hil_services_wifi_port::{self as service, Forwarded, Received, Settled};
+use oer_hil_services_wifi_port::{self as service, Forwarded, Queues, Received, Settled};
 use oer_portable_memory_dma::arena::Loan;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::{Duration, Instant};
@@ -11,7 +11,7 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, PortRate, Protection, Received as Heard, RetryPlan, RetryStage,
-    RxHead, Signal, VifRole,
+    RxHead, Signal, SingleEnd, TxOutcome, VifRole,
 };
 use oer_protocols_ieee80211_core_datapath::{
     engine::{
@@ -101,6 +101,7 @@ impl<'id> Ends<'id> {
             rates: Steady {
                 rates,
                 at: service::Rate::default(),
+                attempts: NonZeroU8::MIN,
                 ends_before: 0,
                 chains: 0,
                 seen: 0,
@@ -177,6 +178,8 @@ pub(crate) struct Net {
     raised: QueueSet<PEERS>,
     answers: heapless::Deque<Answer<Buffer, PEERS, MSDU>, LENT>,
     forwarding: Forwarding,
+    /// The queues by which frames go.
+    over: Queues,
     pub(crate) received: Received,
 }
 
@@ -276,6 +279,7 @@ impl Net {
             raised: QueueSet::EMPTY,
             answers: heapless::Deque::new(),
             forwarding: Forwarding::Off,
+            over: Queues::One,
             received: Received {
                 from: [service::FromPeer {
                     whole: 0,
@@ -307,7 +311,7 @@ impl Net {
         {
             *waiting = frames;
             *next = first;
-            self.raised.insert(QueueId::new(peer, PRIORITY));
+            self.raised.insert(QueueId::new(peer, self.priority(peer)));
         }
     }
 
@@ -324,8 +328,18 @@ impl Net {
         Peer::new(u8::try_from(at).ok()?)
     }
 
-    /// Frames of the first two peers go on to each other from now on.
-    pub(crate) fn relay(&mut self) {
+    /// The priority of a frame to `peer`.
+    pub(crate) fn priority(&self, peer: Peer<PEERS>) -> WmmUserPriority {
+        match (self.over, peer.to_u8()) {
+            (Queues::Two, 0) => WmmUserPriority::UP6,
+            (Queues::Two, _) => WmmUserPriority::UP5,
+            (Queues::One, _) => PRIORITY,
+        }
+    }
+
+    /// Frames of the first two peers go on to each other from now on, by the queues of `over`.
+    pub(crate) fn relay(&mut self, over: Queues) {
+        self.over = over;
         self.forwarding = Forwarding::On([const { OneWay::new() }; 2]);
     }
 
@@ -339,6 +353,7 @@ impl Net {
         }
         let counts = ways.each_ref().map(|way| way.counts);
         self.forwarding = Forwarding::Off;
+        self.over = Queues::One;
         Some(counts)
     }
 
@@ -365,6 +380,7 @@ impl Net {
         }
         // The units that waited go home.
         self.forwarding = Forwarding::Off;
+        self.over = Queues::One;
     }
 
     /// A frame of `peer` came.
@@ -440,7 +456,7 @@ impl Receives<Loan<Home, PLACE>, PEERS> for Net {
             match way.waiting.push_back(data) {
                 Ok(()) => {
                     if let Ok(to) = role::numbered(u8::try_from(to).unwrap_or(u8::MAX)) {
-                        self.raised.insert(QueueId::new(to, PRIORITY));
+                        self.raised.insert(QueueId::new(to, self.priority(to)));
                     }
                 }
                 Err(_) => way.counts.dropped = way.counts.dropped.saturating_add(1),
@@ -533,12 +549,13 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
     }
 }
 
-/// One rate, one transmission a frame, and the chains counted.
+/// One rate, the attempts of a frame, and the chains counted.
 pub(crate) struct Steady<'id> {
     /// The rates of [`service::Rate`], in its order.
     rates: [PortRate<'id, Caps>; 2],
     /// The one that the frames go at.
     pub(crate) at: service::Rate,
+    pub(crate) attempts: NonZeroU8,
     /// The handler's count of ends as the run began.
     ends_before: u32,
     /// The chains that settled in the run.
@@ -581,7 +598,7 @@ impl<'id> Rates<'id, Caps> for Steady<'id> {
         };
         RetryPlan::new(RetryStage {
             rate,
-            transmissions: NonZeroU8::MIN,
+            transmissions: self.attempts,
             protection: Protection::None,
         })
     }
@@ -600,8 +617,9 @@ impl<'id> Rates<'id, Caps> for Steady<'id> {
         _now: Instant,
     ) {
         self.chains = self.chains.wrapping_add(1);
-        // The run's chains go one behind another from one hardware queue, and each has one end:
-        // this one's was counted when as many ends were as there are chains.
+        // The chains of one hardware queue go one behind another, and each has one end: this one's
+        // was counted when as many ends were as there are chains. Of two queues two ends may be in
+        // one sample of the handler's, so there the count says less.
         let settled = &mut self.settled;
         let way = if self.seen.wrapping_sub(self.ends_before) >= self.chains {
             &mut settled.by_interrupt
@@ -611,6 +629,9 @@ impl<'id> Rates<'id, Caps> for Steady<'id> {
         *way = way.saturating_add(1);
         let end = match lesson {
             RateLesson::Single(outcome) if outcome.is_delivered() => &mut settled.acknowledged,
+            RateLesson::Single(TxOutcome::Ended(SingleEnd::ContentionLimit(None))) => {
+                &mut settled.collided
+            }
             RateLesson::Single(_) | RateLesson::Aggregate { .. } => &mut settled.unanswered,
         };
         *end = end.saturating_add(1);

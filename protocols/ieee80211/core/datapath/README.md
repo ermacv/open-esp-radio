@@ -827,10 +827,10 @@ with the same numbers, until their MSDU's lifetime runs out, or their
 aggregates the agreement's attempts (`AggregateRetry::attempts`), or
 their single transmissions the plan's (`RetryPlan::transmissions`), then
 dropped. The two counts are a frame's own: a member that leaves the aggregates starts its single
-plan at the first stage. They count each failed attempt, one whose RTS nobody answered too (IEEE Std
-802.11-2024, 10.23.2.12.1), and none that the air was denied to. Apart from them a frame says whether it
+plan at the first stage. They count each failed attempt, one whose RTS nobody answered and one that lost its slot to another
+queue of ours too (IEEE Std 802.11-2024, 10.23.2.12.1), and none that the air was denied to. Apart from them a frame says whether it
 may have reached a receiver (`Tries`): that alone marks it Retry, so a CTS timeout before its MPDU
-leaves it as it was. A drop under an agreement moves its
+and a lost slot leave it as it was. A drop under an agreement moves its
 window and owes a BlockAckReq. The debt lies in the window (`TxWindow`), marked by the one
 function that moves a window past a
 dropped frame, which a settlement, a withdrawal at publication and a key

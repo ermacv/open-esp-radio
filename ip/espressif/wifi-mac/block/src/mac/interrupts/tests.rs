@@ -64,7 +64,7 @@ fn a_close_masks_both_banks_and_clears_what_stands() {
     same_answered(standing, |mac| mac.close_interrupts(), close);
 }
 
-/// An opening closes both banks first; then the six causes with a handler, and no other.
+/// An opening closes both banks first; then the seven causes with a handler, and no other.
 #[test]
 fn an_opening_opens_the_served_causes_alone() {
     let served = |mac: &mut Registers<'_>| {
@@ -73,6 +73,7 @@ fn an_opening_opens_the_served_causes_alone() {
             clear_all(w);
             w.set_rx_associated_auxiliary_5(enable::RxAssociatedAuxiliary5::Enabled)
                 .set_tx_complete()
+                .set_tx_queue_collision()
                 .set_rx_success(enable::RxSuccess::Enabled)
                 .set_tx_timeout()
                 .set_fatal_assertion()
@@ -90,7 +91,7 @@ fn an_opening_opens_the_served_causes_alone() {
                 stored.get(3),
                 stored.last().map(|w| w.count_ones())
             ),
-            (Some(&0), Some(&color), Some(6)),
+            (Some(&0), Some(&color), Some(7)),
             "over {fill:#x}"
         );
     }

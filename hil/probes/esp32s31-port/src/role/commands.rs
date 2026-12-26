@@ -54,8 +54,8 @@ macro_rules! commands {
                 return Err(Refusal::Linked);
             };
             let mut turn = on.ends.turn(on.port, on.now);
-            let owed = link(free, (own, other), protection(join.protection), &mut turn)
-                .ok_or(Refusal::Address)?;
+            let header = (protection(join.protection), super::qos(join.traffic));
+            let owed = link(free, (own, other), header, &mut turn).ok_or(Refusal::Address)?;
             let Protection::Sealed(octets) = join.protection else {
                 return Ok(owed);
             };
