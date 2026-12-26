@@ -131,7 +131,9 @@ type OfFatal = Next<OfSeen>;
 type OfSession = Next<OfFatal>;
 type OfPort = Next<OfSession>;
 type OfRest = Next<OfPort>;
-type OfRx = Next<OfRest>;
+type OfKeeperStart = Next<OfRest>;
+type OfKeeperEnd = Next<OfKeeperStart>;
+type OfRx = Next<OfKeeperEnd>;
 type OfRxTable = Next<OfRx>;
 pub(crate) type Ring = RxRing<RingRx, BYTES, RING, WifiRxDmaRegisters>;
 static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::StaticCell::new();
@@ -397,7 +399,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (fatal, rights) = rights.next();
     let (session_place, rights) = rights.next();
     let (port, rights) = rights.next();
-    let (rest, dma) = rights.next();
+    let (rest, rights) = rights.next();
+    let (keeper_start, rights) = rights.next();
+    let (keeper_end, dma) = rights.next();
     // The radio's level task has a timer of its own (TIMG0 T0).
     let time = Time::start(chip.system_timer)?;
     let waits = Waits::new();
@@ -463,6 +467,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             &radio_bound,
             pend_lines.line::<17>(),
         ),
+        crate::receive::KeeperPlaces {
+            start: KEEPER_START.take(keeper_start),
+            end: KEEPER_END.take(keeper_end),
+        },
     );
     let (_clocks, shares) = chip.clocks.running();
     let mut console = CONSOLE.device(
@@ -1909,6 +1917,11 @@ static SESSION: Place<OfSession, crate::session::SessionPlace> =
     Place::new(crate::session::SessionPlace::new());
 /// What the port keeps for the host's questions.
 static PORT: Place<OfPort, MaybeUninit<PortStored>> = Place::new(MaybeUninit::uninit());
+/// The keeper's start and its end, each there while it crosses the keeper's level.
+static KEEPER_START: Place<OfKeeperStart, MaybeUninit<crate::receive::KeeperStart>> =
+    Place::new(MaybeUninit::uninit());
+static KEEPER_END: Place<OfKeeperEnd, MaybeUninit<crate::receive::KeeperEnd>> =
+    Place::new(MaybeUninit::uninit());
 /// The ring at rest, there whenever no run has it.
 static REST: Place<OfRest, MaybeUninit<RingRest>> = Place::new(MaybeUninit::uninit());
 
@@ -2087,7 +2100,7 @@ pub struct RingParts {
 }
 
 /// What the receive port's claim takes: the keeper's line, the proof of its
-/// rest and the pend of the radio task it raises.
+/// rest, the pend of the radio task it raises, and where its start and its end lie.
 type KeeperClaim = (
     oer_soc_espressif_family_platform_executor::LevelLine<
         crate::receive::KeeperLevel,
@@ -2095,6 +2108,7 @@ type KeeperClaim = (
     >,
     oer_soc_espressif_family_platform_executor::Resting<crate::receive::KeeperLevel>,
     crate::receive::RadioFromKeeper,
+    crate::receive::KeeperPlaces,
 );
 
 impl RingParts {
@@ -2111,9 +2125,9 @@ impl RingParts {
         let table = RxTable::new(RX_TABLE.share(rx_table));
         let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim(rx);
         let handles: [Handle<RingRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
-        let (line, resting, pend) = keeper;
+        let (line, resting, pend, places) = keeper;
         // Every spare put to rest, once an image.
-        let (receive, keeper, question) = crate::receive::claim(line, resting, pend, fresh)
+        let (receive, keeper, question) = crate::receive::claim(line, resting, pend, places, fresh)
             .map_err(|crate::receive::Unclaimed(index)| (phase::RING, 8 + index))?;
         let place = RING_PLACE
             .try_init(MaybeUninit::uninit())

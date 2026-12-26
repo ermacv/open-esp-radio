@@ -46,16 +46,14 @@ extern crate std;
 #[cfg(test)]
 mod tests;
 
-use core::mem::MaybeUninit;
-
 use oer_portable_memory_dma::arena::{Home, Keeps, Loan};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregatePpdu, ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Contention, Delivery,
-    Elsewhere, Exchange, FrameRoom, FrontLength, HardwareIs, Ieee80211Capabilities, InterfaceRole,
-    Joins, Laying, LayingBlock, NoBuffer, NotLaid, Ppdu, Protection, Publish, Published, QueueNow,
-    RemainingLifetime, Seal, Sent, SentOf, Settlement, SinglePpdu, TxContender, TxPort,
-    TxQueuePlace, TxTypes, UnitOffset, Waiting,
+    AggregatePpdu, ByCategory, ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Contention,
+    Delivery, Elsewhere, Exchange, FrameRoom, FrontLength, HardwareIs, Ieee80211Capabilities,
+    InterfaceRole, Joins, Laying, LayingBlock, NoBuffer, NotLaid, Ppdu, Protection, Publish,
+    Published, QueueNow, RemainingLifetime, Seal, Sent, SentOf, Settlement, SinglePpdu,
+    TxContender, TxPort, TxQueuePlace, TxTypes, UnitOffset, Waiting,
 };
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 
@@ -309,13 +307,15 @@ impl<const N: usize> List<N> {
 /// and enters one as it comes back) and from no type: a list holds indices. So a walk
 /// that needs the memory asks for it ([`Self::here`]), and a frame whose buffer is out
 /// leaves its list and is told as lost: it never goes with what another writes in it.
+// Its own tag and no gap in `M`'s values: the first variant is zero whatever `M` is.
+#[repr(u8)]
 enum Buffer<Q, M> {
+    /// Out, for nobody: free as it comes back. The first, so that a new book is zeros.
+    Disowned,
     /// Free, laid or in a chain, as its list says.
     Here(M),
     /// Out, for this queue's next frame.
     Lent(Q),
-    /// Out, for nobody: free as it comes back.
-    Disowned,
     /// Out, for a frame that somebody encodes whole, of no queue yet.
     Block,
 }
@@ -443,30 +443,54 @@ pub struct Book<Q, R, M, L, const N: usize, const H: usize, const QUEUES: usize>
     free: List<N>,
 }
 
-impl<
-    Q,
-    R: Copy + Default,
-    M,
-    L: Copy + Default,
-    const N: usize,
-    const H: usize,
-    const QUEUES: usize,
-> Book<Q, R, M, L, N, H, QUEUES>
+/// A new book where it will live: a constant, so that its static holds it from the start and
+/// nothing makes it in a frame. It is zeros where its record and its lay's answer are, and its
+/// static lies in the zeroed memory then.
+pub struct BookPlace<Q, R, M, L, const N: usize, const H: usize, const QUEUES: usize>(
+    Book<Q, R, M, L, N, H, QUEUES>,
+);
+
+impl<Q, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEUES: usize>
+    BookPlace<Q, R, M, L, N, H, QUEUES>
 {
-    /// The book placed in `place`, every buffer out, for nobody, until its memory is
-    /// given ([`Self::give`]); each
-    /// contender sends through its hardware queue of `hardware`.
-    pub fn place(place: &mut MaybeUninit<Self>, hardware: ByContender<Index<H>>) -> &mut Self {
-        place.write(Self {
+    /// The book of a buffer's `record` and lay's answer `laid` that stand in a buffer no lay
+    /// wrote, every buffer out, for nobody.
+    pub const fn new(record: R, laid: L) -> Self {
+        let first = Index::FIRST;
+        Self(Book {
             buffers: [const { Buffer::Disowned }; N],
-            records: [R::default(); N],
-            laid: [L::default(); N],
+            records: [record; N],
+            laid: [laid; N],
             seals: [Seal::Open; N],
             links: [Place::FIRST; N],
             queues: [Line::EMPTY; QUEUES],
-            hardware,
+            hardware: ByContender {
+                categories: ByCategory {
+                    background: first,
+                    best_effort: first,
+                    video: first,
+                    voice: first,
+                },
+                beacon: first,
+            },
             free: List::EMPTY,
         })
+    }
+}
+
+impl<Q, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEUES: usize>
+    Book<Q, R, M, L, N, H, QUEUES>
+{
+    /// The book in its `place`, every buffer out, for nobody, until its memory is
+    /// given ([`Self::give`]); each
+    /// contender sends through its hardware queue of `hardware`.
+    pub fn place(
+        place: &mut BookPlace<Q, R, M, L, N, H, QUEUES>,
+        hardware: ByContender<Index<H>>,
+    ) -> &mut Self {
+        let BookPlace(book) = place;
+        book.hardware = hardware;
+        book
     }
 
     /// The buffer at `at` has its `memory` and is free: given once a buffer, by the
@@ -636,7 +660,7 @@ pub trait DeviceTypes {
     /// out once, to the book ([`Book::give`]), and has it back for a lay and a rewrite.
     type Memory: AsMut<[u8]>;
     /// What a lay answers of its frame, for each chain the frame goes in.
-    type Laid: Copy + Default;
+    type Laid: Copy;
 }
 
 /// An ended chain of the device `D`, as its settlement tells it.
@@ -665,7 +689,7 @@ impl<Q, R, D, K, const N: usize, const BYTES: usize, const H: usize, const QUEUE
     TxPort<Q, R, K, BYTES, N> for Port<'_, Q, R, D, N, H, QUEUES>
 where
     Q: TxQueuePlace<QUEUES>,
-    R: Copy + Default,
+    R: Copy,
     K: Ieee80211Capabilities,
     D: Device<N, BYTES, H, Chain<Q>, K>,
 {

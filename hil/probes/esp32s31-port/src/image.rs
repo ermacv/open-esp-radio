@@ -8,12 +8,13 @@ use core::{
 };
 
 use oer_hil_agent::lanes::{LanePlace, Lanes, Logs};
+use oer_hil_agent::lent;
 use oer_hil_services_wifi_port::{self as service, Command, Request};
 use oer_portable_memory_hand_over::{
     AffineSpscQueue, AtomicWaker, Latch, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
     exchange::Exchange,
 };
-use oer_portable_memory_placement::{Next, Place, pinned};
+use oer_portable_memory_placement::{Next, Occupied, Place, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::Duration;
 use oer_protocols_host_link_line::text;
@@ -52,7 +53,7 @@ use oer_soc_espressif_family_platform_executor::{
 
 use crate::lines::{LINES, Lines};
 use crate::memory::Memory;
-use crate::radio::{self, Commands, Handover, Identity, PortParts, Radio};
+use crate::radio::{self, Identity, PortParts, Radio};
 use crate::run::{self, Around};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
@@ -160,16 +161,16 @@ pub(crate) type RadioRun<'a> = impl core::future::Future<Output = Infallible>;
 
 oer_soc_espressif_family_platform_executor::level_task! {
     pub(crate) RadioLevel: RadioTask, Esp32s31 {
-        start: RadioStart, future<'a>: RadioRun<'a>, output: Infallible,
+        start: Occupied<'static, RadioStart>, future<'a>: RadioRun<'a>, output: Infallible,
     } = radio_run;
 }
 
 /// The radio level's one task: the port, under its timer's driver.
 #[define_opaque(RadioRun)]
-fn radio_run<'a>(start: Given<'a, RadioStart>, own: OwnLevel) -> RadioRun<'a> {
+fn radio_run<'a>(start: Given<'a, Occupied<'static, RadioStart>>, own: OwnLevel) -> RadioRun<'a> {
     async move {
         // Kept whole where it lies between the waits.
-        let mut start = start.take();
+        let (mut start, _place) = start.take().vacate();
         let timer = LevelTimer::new(start.clock);
         pinned!(
             body = async {
@@ -247,23 +248,23 @@ type Told = AtomicWaker;
 /// The console's end of the port, one command at a time, and its word to the future that ends the
 /// program.
 struct Owner {
-    commands: Commands<Command, Answer, RadioNotify>,
+    commands: lent::Line<'static, 'static, Command, Answer, RadioNotify>,
     ends: WakingSpscSender<'static, service::Way, 1, Told, Told>,
 }
 
 impl oer_hil_agent::serve::Run<Owner> for Command {
     type Answer<'c>
-        = Answer
+        = &'c Answer
     where
         Owner: 'c;
     type Trap = Infallible;
-    async fn run(self, owner: &mut Owner) -> oer_hil_agent::serve::Ran<Answer, Infallible> {
+    async fn run(self, owner: &mut Owner) -> oer_hil_agent::serve::Ran<&Answer, Infallible> {
         let ends = match &self {
             Self::End(asked) => Some(asked.way),
             _ => None,
         };
         let answer = owner.commands.call(self).await;
-        if let (Some(way), Answer::Ending(service::Ending::Ends)) = (ends, &answer) {
+        if let (Some(way), Answer::Ending(service::Ending::Ends)) = (ends, answer) {
             owner.ends.ready().await.send(way);
         }
         Ok((answer, oer_hil_agent::serve::After::Nothing))
@@ -321,9 +322,15 @@ static RADIO: Place<OfRadio, MaybeUninit<Radio>> = Place::new(MaybeUninit::unini
 type OfLink = Next<OfRadio>;
 static LINK: Place<OfLink, MaybeUninit<Link<RadioNotify>>> = Place::new(MaybeUninit::uninit());
 type OfCommands = Next<OfLink>;
-static COMMANDS: Place<OfCommands, MaybeUninit<Handover<Command, Answer, RadioNotify>>> =
+static COMMANDS: Place<OfCommands, MaybeUninit<lent::Lent<'static, Command, Answer, RadioNotify>>> =
     Place::new(MaybeUninit::uninit());
-type OfSeen = Next<OfCommands>;
+type OfAnswer = Next<OfCommands>;
+/// The place of every answer. What lies there first is nobody's.
+static ANSWER: Place<OfAnswer, Answer> = Place::new(Answer::Ending(service::Ending::Ends));
+type OfStart = Next<OfAnswer>;
+/// The level's start, until the task takes it out.
+static START: Place<OfStart, MaybeUninit<RadioStart>> = Place::new(MaybeUninit::uninit());
+type OfSeen = Next<OfStart>;
 static SEEN: Place<OfSeen, Latch<MacInterruptSeenSet>> = Place::new(Latch::new());
 type OfFatal = Next<OfSeen>;
 static FATAL: Place<OfFatal, AffineSpscQueue<u32, 1>> = Place::new(AffineSpscQueue::new());
@@ -386,6 +393,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (radio_place, rights) = rights.next();
     let (link, rights) = rights.next();
     let (commands, rights) = rights.next();
+    let (answer, rights) = rights.next();
+    let (level_start, rights) = rights.next();
     let (seen, rights) = rights.next();
     let (fatal, rights) = rights.next();
     let (release, rights) = rights.next();
@@ -438,27 +447,30 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         .split();
     let (asks, work) = COMMANDS
         .take(commands)
-        .write(radio::handover(RadioNotify::new(pend())))
+        .write(lent::exchange(RadioNotify::new(pend())))
         .split();
     let memory = Memory::take(rights, walker, seen, link, cycles)?;
     let (lane, said) = LANE.take(lane).split(text!("radio"), time.clock);
     let mut lanes = Lanes::new([said]);
     radio_line.start(
         resting,
-        RadioStart {
-            around: Around {
-                wifi_line,
-                power_irq,
-                identity,
-                cycles,
+        Occupied::fill(
+            START.take(level_start),
+            RadioStart {
+                around: Around {
+                    wifi_line,
+                    power_irq,
+                    identity,
+                    cycles,
+                    clock: time.clock,
+                    work,
+                },
+                lines: Lines::new(lane, time.clock, chip.cycles),
+                alarm,
+                memory,
                 clock: time.clock,
-                work,
             },
-            lines: Lines::new(lane, time.clock, chip.cycles),
-            alarm,
-            memory,
-            clock: time.clock,
-        },
+        ),
         &on_hart,
     );
     let (_clocks, shares) = chip.clocks.running();
@@ -499,7 +511,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     );
     let (ends, asked) = ENDINGS.take(endings).split();
     let mut owner = Owner {
-        commands: Commands::new(asks),
+        commands: lent::Line::new(asks, lent::Blank::new(ANSWER.take(answer))),
         ends,
     };
     let ends_timer = own.timer();

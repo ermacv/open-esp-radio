@@ -329,15 +329,13 @@ pub struct TxLaid<const BYTES: usize> {
     psdu: TxPsdu<BYTES>,
 }
 
-impl<const BYTES: usize> Default for TxLaid<BYTES> {
+impl<const BYTES: usize> TxLaid<BYTES> {
     /// What stands in the book for a buffer no lay wrote: no chain starts
     /// from it.
-    fn default() -> Self {
-        Self {
-            role: VifRole::Station,
-            psdu: TxPsdu::of(Length::ZERO, TxMic::None),
-        }
-    }
+    pub const NONE: Self = Self {
+        role: VifRole::Station,
+        psdu: TxPsdu::of(Length::ZERO, TxMic::None),
+    };
 }
 
 /// The device's place for the MAC's opening: each queue's air and the

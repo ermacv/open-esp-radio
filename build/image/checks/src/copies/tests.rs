@@ -99,10 +99,10 @@ fn constant_and_variable_copies_are_reported_by_size_and_caller() {
         .unwrap()
         .render();
     assert!(
-        report.contains("constant >= 512 B\t1 (1240 B in all)"),
+        report.contains("constant >= 128 B\t1 (1240 B in all)"),
         "{report}"
     );
-    assert!(report.contains("constant < 512 B\t1"), "{report}");
+    assert!(report.contains("constant < 128 B\t1"), "{report}");
     assert!(report.contains("\nvariable\t1"), "{report}");
     assert!(report.contains("\nroots: not analysed"), "{report}");
     assert!(

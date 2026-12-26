@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Constant copies of at least this many bytes are listed one by one.
-pub const REPORT_BYTES: u32 = 512;
+pub const REPORT_BYTES: u32 = 128;
 
 /// Sites of a constant size of at least this many bytes, and variable ones,
 /// are listed one by one when they repeat or lie in hot code.

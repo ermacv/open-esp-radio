@@ -228,7 +228,7 @@ Beside the panic report, the runtime ELF's copy report
 `runtime-copies.txt` lists every direct call or tail jump into `memcpy` or
 `memmove` (and their `compiler_builtins` names) from the final machine
 code: constant sizes from the value analysis' `a2` at the call, sites of at
-least 512 bytes one by one with their caller and DWARF inline chain,
+least 128 bytes one by one with their caller and DWARF inline chain,
 smaller ones counted and variable ones per caller. Each listed site and
 caller names the panic check's roots whose bound reaches its caller, and
 each root has its totals (sites, constant sites and bytes, variable sites);
@@ -269,15 +269,15 @@ code of all its instances together and their number, the largest first. What the
 compiler inlined is in its caller's.
 
 **One thing of it is a check, `copies` (`copies::held`).** A copy of a constant
-size above the stack policy's `max_copy_bytes` (2048), in any function a root
+size above the stack policy's `max_copy_bytes` (1024), in any function a root
 reaches, is refused with its size, its function, its source innermost first and
 its roots. So is one above `max_interrupt_copy_bytes` (512) in a function that a
 hart's interrupt stack reaches, a level's task, a handler or the exception: its
 temporary lies in SRAM for good. The
 machine code is where every move of a state shows, in a generic function of a
 library as in the image's own, and those LLVM adds. The limit tells a state from
-data by size: the largest datum an image copies is a frame with its descriptor,
-1 544 bytes. The mending is always the same, the state built where it stays and
+data by size: a frame, the largest datum an image copies, has a length that is known
+as it runs. The mending is always the same, the state built where it stays and
 lent from there, so there is no list of exceptions.
 
 What the check does not see:

@@ -5,7 +5,6 @@
 //! alone; the frames go through the book.
 
 use core::marker::PhantomData;
-use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use core::task::{Context, Poll, Waker};
 use oer_protocols_ieee80211_core_upper_mac::protection::{RtsThreshold, Widest};
@@ -52,8 +51,8 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_radio_contracts_installation::Mint;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
-    AirIs, Block, Book, Chain, Device, DeviceTypes, Ended as ChainEnded, Free, Laid, Linked,
-    Linking, Port as BookPort, Room, Settled as ChainSettled,
+    AirIs, Block, Book, BookPlace, Chain, Device, DeviceTypes, Ended as ChainEnded, Free, Laid,
+    Linked, Linking, Port as BookPort, Room, Settled as ChainSettled,
 };
 
 const STATION: Eui48 = Eui48::new([2, 0, 0, 0, 0, 1]);
@@ -660,7 +659,7 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
             let GateNow::Open(gate) = gate.now() else {
                 panic!("the gate is open");
             };
-            let mut place = MaybeUninit::uninit();
+            let mut place = BookPlace::new(Frame::NONE, ());
             let hardware = ByContender {
                 categories: ByCategory::from_fn(queue_of),
                 beacon: queue_of(WmmAccessCategory::Voice),

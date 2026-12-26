@@ -719,8 +719,8 @@ fn sig_a1(rate: HeAir, color: u8) -> Option<u32> {
 const AHEAD: u16 = 1_000;
 
 /// Aggregates whose numbers lie behind their agreement's window, HT and HE:
-/// whether a BlockAck names any; then the agreement added again from the
-/// stream's first number, and the same stream.
+/// a BlockAck names none of them, and says where they begin, so they go again from there; then
+/// the agreement added again from the stream's first number, and the same stream.
 pub(crate) fn behind(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let sender = fresh_sender(cx, None)?;
     let station = fresh_receiver(cx, sender)?;
@@ -739,7 +739,7 @@ pub(crate) fn behind(cx: &mut Cx<'_>) -> Result<(), Failure> {
             largest: MOST,
         };
         let (sent, received) = run_under(cx, &row.stream, AHEAD, 0)?;
-        let reasons = unnamed(&sent);
+        let reasons = numbered_again(&row, &sent);
         told(
             cx,
             &format!("stream-behind/{name}-behind"),
@@ -771,19 +771,18 @@ pub(crate) fn behind(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
 }
 
-/// Frames behind the window are named by no BlockAck and acknowledged by
-/// nothing else; `None` when it is so.
-fn unnamed(sent: &Streamed) -> Option<String> {
-    let named: u32 = sent
-        .block_acks
-        .iter()
-        .map(|answer| answer.bitmap.count_ones())
-        .sum();
-    (named != 0 || sent.tally.acknowledged != 0).then(|| {
+/// What a stream behind the window comes to, `None` when it is so: its first BlockAck names no
+/// frame and says where the window begins; the frames take their numbers from there on, go again,
+/// and each of them is acknowledged.
+fn numbered_again(row: &Row, sent: &Streamed) -> Option<String> {
+    let mut answers = sent.block_acks.iter();
+    let first = answers.next().map(|first| (first.start, first.bitmap));
+    let renumbered = answers.all(|answer| answer.head >= AHEAD && answer.bitmap != 0);
+    let frames = row.stream.frames;
+    (first != Some((AHEAD, 0)) || !renumbered || sent.tally.acknowledged != frames).then(|| {
         format!(
-            "{named} named by {} BlockAcks, {} acknowledged",
-            sent.block_acks.len(),
-            sent.tally.acknowledged
+            "{} of {frames} acknowledged by {:?}",
+            sent.tally.acknowledged, sent.block_acks
         )
     })
 }
@@ -1280,6 +1279,39 @@ mod tests {
     fn one(failed: &[String], reason: &str) {
         assert_eq!(failed.len(), 1, "{failed:?}");
         assert!(failed[0].contains(reason), "{failed:?}");
+    }
+
+    /// Two aggregates of eight that began behind the window, as the pair shows them.
+    #[test]
+    fn a_stream_behind_the_window_is_numbered_again_and_acknowledged_whole() {
+        let row = Row {
+            stream: Stream {
+                frames: 16,
+                ..ROW.stream
+            },
+            ..ROW
+        };
+        let answer = |head, newest, bitmap| BlockAckSeen {
+            head,
+            newest,
+            members: 8,
+            start: AHEAD,
+            bitmap,
+        };
+        let sent = |first: BlockAckSeen, acknowledged| Streamed {
+            tally: StreamTally {
+                acknowledged,
+                ..StreamTally::NONE
+            },
+            block_acks: [first, answer(1_000, 7, 0xFF), answer(1_008, 15, 0xFFFF)]
+                .into_iter()
+                .collect(),
+            ..Streamed::of(StreamEnded::Sent)
+        };
+        assert_eq!(numbered_again(&row, &sent(answer(0, 7, 0), 16)), None);
+        for wrong in [sent(answer(0, 7, 1), 16), sent(answer(0, 7, 0), 15)] {
+            assert!(numbered_again(&row, &wrong).is_some());
+        }
     }
 
     #[test]

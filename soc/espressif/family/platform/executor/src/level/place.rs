@@ -41,6 +41,9 @@ use crate::task::Wakes;
 use oer_portable_memory_hand_over::{WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
 use oer_portable_memory_placement::ClaimCell;
 
+/// The most of a start or of an output that crosses a level: two machine words.
+const CROSSES: usize = 2 * size_of::<usize>();
+
 /// What a level task's place holds now. `Started`: the start's slot holds a
 /// start. `Running`: the storage holds the future, made around the handle of
 /// that start and dropped there. An ended task's output is in the end's
@@ -121,6 +124,12 @@ impl<H: LevelHost> LevelPlace<H> {
         const {
             if align_of::<MaybeUninit<PendOf<H>>>() < 2 {
                 panic!("a pend's slot is aligned to two: a level waker's word is even")
+            }
+            if size_of::<H::Start>() > CROSSES || size_of::<H::Output>() > CROSSES {
+                panic!(
+                    "a level task's start and its output are two words at most: a larger one stays in \
+                     its place and crosses as the place's handle (`placement::Occupied`)"
+                )
             }
         };
         Self {

@@ -305,6 +305,12 @@ impl Answer for Infallible {
     }
 }
 
+impl<A: Answer> Answer for &A {
+    fn write<'f>(&self, frame: Frame<'f>) -> Written<'f> {
+        A::write(self, frame)
+    }
+}
+
 impl<A: Answer, B: Answer> Answer for Either<A, B> {
     fn write<'f>(&self, frame: Frame<'f>) -> Written<'f> {
         match self {

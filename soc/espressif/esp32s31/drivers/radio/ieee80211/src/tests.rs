@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::vec::Vec;
 
 use core::future::Future;
+use core::mem::MaybeUninit;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
@@ -119,7 +120,7 @@ type End = KeeperEnd<Script, Raises, L, L, 4, 2>;
 
 /// A keeper's start over `services`, and the port's ends of its latches.
 struct Fixture {
-    start: Start,
+    start: Occupied<'static, Start>,
     orders: LatchRaise<Orders>,
     indication: LatchTake<Indication>,
     raises: Raises,
@@ -134,21 +135,25 @@ fn fixture(services: Vec<Service<u32>>) -> Fixture {
     let asked = Rc::new(RefCell::new(Vec::new()));
     let raises = Raises::default();
     Fixture {
-        start: KeeperStart {
-            ring: Script {
-                services: services.into(),
-                asked: asked.clone(),
+        start: Occupied::fill(
+            Box::leak(Box::new(MaybeUninit::uninit())),
+            KeeperStart {
+                ring: Script {
+                    services: services.into(),
+                    asked: asked.clone(),
+                },
+                walker: Enabled,
+                ends: Ends {
+                    down: down.split().0,
+                    spares: Box::leak(Box::default()),
+                    places: places.split().1,
+                },
+                orders: orders_taken,
+                indication: indicated,
+                pend: raises.clone(),
+                end: Box::leak(Box::new(MaybeUninit::uninit())),
             },
-            walker: Enabled,
-            ends: Ends {
-                down: down.split().0,
-                spares: Box::leak(Box::default()),
-                places: places.split().1,
-            },
-            orders: orders_taken,
-            indication: indicated,
-            pend: raises.clone(),
-        },
+        ),
         orders,
         indication,
         raises,
@@ -157,7 +162,9 @@ fn fixture(services: Vec<Service<u32>>) -> Fixture {
 }
 
 /// One entry of the keeper's line: one poll of its future.
-fn enter(keeper: &mut Pin<&mut impl Future<Output = End>>) -> Option<End> {
+fn enter(
+    keeper: &mut Pin<&mut impl Future<Output = Occupied<'static, End>>>,
+) -> Option<Occupied<'static, End>> {
     let mut cx = Context::from_waker(core::task::Waker::noop());
     match keeper.as_mut().poll(&mut cx) {
         Poll::Ready(end) => Some(end),

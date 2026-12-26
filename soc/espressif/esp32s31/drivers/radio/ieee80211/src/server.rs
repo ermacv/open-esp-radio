@@ -10,14 +10,15 @@
 
 use core::convert::Infallible;
 use core::future::Future;
+use core::mem::MaybeUninit;
 use core::task::{Context, Poll};
 
 use oer_ip_espressif_wifi_mac_receive_order::Anomaly;
 use oer_portable_memory_hand_over::{LatchRaise, LatchTake};
-use oer_portable_memory_placement::pinned;
+use oer_portable_memory_placement::{Occupied, pinned};
 use oer_protocols_ieee80211_contracts_lower_mac::{Rest, Signal};
 use oer_soc_espressif_family_contracts_platform::LevelTaskLine;
-use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Ends, Spares, Stop};
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Ends, Stop};
 
 use crate::{
     Indicated, Indication, KeeperEnd, KeeperOutcome, KeeperRecord, KeeperRing, KeeperStart, Order,
@@ -130,15 +131,15 @@ pub(crate) enum Sent {
 
 /// What the keeper's start takes beside the ring, while it is at rest.
 pub struct KeeperParts<
-    S: Spares + 'static,
-    P,
+    R: KeeperRing<Spares: 'static> + 'static,
+    P: 'static,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
     const PLACES: usize,
 > {
     /// Where the spares rest, and the keeper's ends of the two queues.
-    pub ends: Ends<'static, 'static, S, L, LONGEST, DOWN, PLACES>,
+    pub ends: Ends<'static, 'static, R::Spares, L, LONGEST, DOWN, PLACES>,
     /// What the port orders.
     pub orders: LatchTake<Orders>,
     /// The keeper's indication.
@@ -146,35 +147,53 @@ pub struct KeeperParts<
     /// The pend of the port's task, which the keeper's future makes its
     /// raise of from its own level.
     pub pend: P,
+    /// Where its start and its end lie as they cross the level.
+    pub places: KeeperPlaces<R, P, L, LONGEST, DOWN, PLACES>,
+}
+
+/// The places of what the keeper is started with and of what its end gives back, both empty
+/// while it is at rest.
+pub struct KeeperPlaces<
+    R: KeeperRing<Spares: 'static> + 'static,
+    P: 'static,
+    const L: usize,
+    const LONGEST: usize,
+    const DOWN: usize,
+    const PLACES: usize,
+> {
+    /// The start's.
+    pub start: &'static mut MaybeUninit<KeeperStart<R, P, L, LONGEST, DOWN, PLACES>>,
+    /// The end's.
+    pub end: &'static mut MaybeUninit<KeeperEnd<R, P, L, LONGEST, DOWN, PLACES>>,
 }
 
 /// The keeper at rest: the proof of its rest and what its start takes beside
 /// the ring.
 pub struct AtRest<
     K: LevelTaskLine,
-    S: Spares + 'static,
-    P,
+    R: KeeperRing<Spares: 'static> + 'static,
+    P: 'static,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
     const PLACES: usize,
 > {
     resting: K::Resting,
-    keeper: KeeperParts<S, P, L, LONGEST, DOWN, PLACES>,
+    keeper: KeeperParts<R, P, L, LONGEST, DOWN, PLACES>,
 }
 
 impl<
     K: LevelTaskLine,
-    S: Spares + 'static,
-    P,
+    R: KeeperRing<Spares: 'static> + 'static,
+    P: 'static,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
     const PLACES: usize,
-> AtRest<K, S, P, L, LONGEST, DOWN, PLACES>
+> AtRest<K, R, P, L, LONGEST, DOWN, PLACES>
 {
     /// The keeper at rest, as the composition's claim makes it once.
-    pub fn new(resting: K::Resting, keeper: KeeperParts<S, P, L, LONGEST, DOWN, PLACES>) -> Self {
+    pub fn new(resting: K::Resting, keeper: KeeperParts<R, P, L, LONGEST, DOWN, PLACES>) -> Self {
         Self { resting, keeper }
     }
 }
@@ -212,15 +231,16 @@ pub struct KeeperServes {
 impl<K, R, P, const L: usize, const LONGEST: usize, const DOWN: usize, const PLACES: usize>
     RingServer<L, DOWN, PLACES> for LevelServer<K>
 where
-    R: KeeperRing<Spares: 'static>,
+    R: KeeperRing<Spares: 'static> + 'static,
+    P: 'static,
     K: LevelTaskLine<
-            Start = KeeperStart<R, P, L, LONGEST, DOWN, PLACES>,
-            Output = KeeperEnd<R, P, L, LONGEST, DOWN, PLACES>,
+            Start = Occupied<'static, KeeperStart<R, P, L, LONGEST, DOWN, PLACES>>,
+            Output = Occupied<'static, KeeperEnd<R, P, L, LONGEST, DOWN, PLACES>>,
         >,
 {
     type Ring = R;
     type Hart = K::Hart;
-    type Resting = AtRest<K, R::Spares, P, L, LONGEST, DOWN, PLACES>;
+    type Resting = AtRest<K, R, P, L, LONGEST, DOWN, PLACES>;
     type Serving = KeeperServes;
     type Stops = KeeperStops;
 
@@ -239,18 +259,23 @@ where
                     orders,
                     indication,
                     pend,
+                    places: KeeperPlaces { start, end },
                 },
         } = at;
         self.line.start(
             resting,
-            KeeperStart {
-                ring,
-                walker,
-                ends,
-                orders,
-                indication,
-                pend,
-            },
+            Occupied::fill(
+                start,
+                KeeperStart {
+                    ring,
+                    walker,
+                    ends,
+                    orders,
+                    indication,
+                    pend,
+                    end,
+                },
+            ),
             hart,
         );
         KeeperServes {
@@ -304,16 +329,20 @@ where
         };
         let resting = self.line.retire(ended, hart);
         self.indication.take();
-        let KeeperEnd {
-            ring,
-            edge,
-            ends,
-            orders,
-            indication,
-            pend,
-            record,
-            outcome,
-        } = end;
+        let (
+            KeeperEnd {
+                ring,
+                edge,
+                ends,
+                orders,
+                indication,
+                pend,
+                record,
+                outcome,
+                start,
+            },
+            end,
+        ) = end.vacate();
         Poll::Ready(Ended {
             at: AtRest {
                 resting,
@@ -322,6 +351,7 @@ where
                     orders,
                     indication,
                     pend,
+                    places: KeeperPlaces { start, end },
                 },
             },
             ring,

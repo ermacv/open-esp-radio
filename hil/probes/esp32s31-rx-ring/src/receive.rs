@@ -9,7 +9,7 @@ use oer_portable_memory_dma::arena::{Handle, HandleSet};
 use oer_portable_memory_hand_over::{
     AffineSpscQueue, AffineSpscTrySendError, Answerer, Ask, Asked, Asker, Latch, Question,
 };
-use oer_portable_memory_placement::pinned;
+use oer_portable_memory_placement::{Occupied, pinned};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::Rest as PortRest;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
@@ -51,11 +51,17 @@ pub(crate) type KeeperStart =
 /// What the keeper's end gives back.
 pub(crate) type KeeperEnd = port::KeeperEnd<KeeperRing, RadioFromKeeper, COPY, COPY, RING, LONG>;
 
-pub(crate) type KeeperRun<'a> = impl core::future::Future<Output = KeeperEnd>;
+/// Where the two lie as they cross the level.
+pub(crate) type KeeperPlaces =
+    port::server::KeeperPlaces<KeeperRing, RadioFromKeeper, COPY, COPY, RING, LONG>;
+
+pub(crate) type KeeperRun<'a> = impl core::future::Future<Output = Occupied<'static, KeeperEnd>>;
 
 oer_soc_espressif_family_platform_executor::level_task! {
     pub(crate) KeeperLevel: KeeperTask, Esp32s31 {
-        start: KeeperStart, future<'a>: KeeperRun<'a>, output: KeeperEnd,
+        start: Occupied<'static, KeeperStart>,
+        future<'a>: KeeperRun<'a>,
+        output: Occupied<'static, KeeperEnd>,
     } = keeper_future;
 }
 
@@ -63,7 +69,7 @@ oer_soc_espressif_family_platform_executor::level_task! {
 /// where it is made; each poll of it stamped by the probe.
 #[define_opaque(KeeperRun)]
 fn keeper_future<'a>(
-    start: oer_soc_espressif_family_platform_executor::Given<'a, KeeperStart>,
+    start: oer_soc_espressif_family_platform_executor::Given<'a, Occupied<'static, KeeperStart>>,
     own: OwnLevel,
 ) -> KeeperRun<'a> {
     async move {
@@ -375,7 +381,7 @@ type Server = LevelServer<Line>;
 pub(crate) type Receive = port::Receive<Server, COPY, RING, LONG>;
 /// Its keeper at rest.
 pub(crate) type AtRest =
-    port::server::AtRest<Line, HandleSet<RingRx>, RadioFromKeeper, COPY, COPY, RING, LONG>;
+    port::server::AtRest<Line, KeeperRing, RadioFromKeeper, COPY, COPY, RING, LONG>;
 /// Its keeper running.
 pub(crate) type Running = port::server::KeeperServes;
 
@@ -407,6 +413,7 @@ pub(crate) fn claim(
     line: LevelLine<KeeperLevel, TaskControl<0>>,
     resting: Resting<KeeperLevel>,
     pend: RadioFromKeeper,
+    lies: KeeperPlaces,
     spares: impl Iterator<Item = Handle<RingRx>>,
 ) -> Result<(Receive, AtRest, StateQuestion), Unclaimed> {
     let (Some(down), Some(place), Some(places), Some(orders), Some(indication), Some(question)) = (
@@ -452,6 +459,7 @@ pub(crate) fn claim(
                 orders: orders_taken,
                 indication: indicated,
                 pend,
+                places: lies,
             },
         ),
         StateQuestion {

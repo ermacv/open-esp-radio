@@ -18,7 +18,7 @@ use oer_protocols_ieee80211_wire::ccmp::CCMP_MIC_LEN;
 use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::tx_model::{Captured, Started};
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain, Port};
+use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain, Port};
 
 use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
 
@@ -34,6 +34,8 @@ pub(crate) type Queue = WmmAccessCategory;
 /// The suite's book.
 pub(crate) type SuiteBook<B, const PLACE: usize> =
     Book<Queue, Record, TxRoom<B, PLACE, BYTES>, TxLaid<BYTES>, FRAMES, TX_QUEUES, 4>;
+pub(crate) type SuiteBookPlace<B, const PLACE: usize> =
+    BookPlace<Queue, Record, TxRoom<B, PLACE, BYTES>, TxLaid<BYTES>, FRAMES, TX_QUEUES, 4>;
 /// The suite's installation.
 pub(crate) type SuiteInstallation<B, const PLACE: usize> = TxInstallation<B, PLACE, FRAMES, BYTES>;
 type SuiteDevice<'a, 'm, M, B> =
@@ -48,7 +50,7 @@ const PLACE: usize = FRAMES * SIZE;
 pub(crate) fn transmit_side<B: Brand<Window = DmaWindow>, const PLACE: usize>(
     arena: Arena<B, PLACE>,
     rooms: impl Iterator<Item = TxRoom<B, PLACE, BYTES>>,
-    book: &mut MaybeUninit<SuiteBook<B, PLACE>>,
+    book: &mut SuiteBookPlace<B, PLACE>,
 ) -> (
     &mut SuiteBook<B, PLACE>,
     Occupied<'static, SuiteInstallation<B, PLACE>>,
@@ -324,7 +326,7 @@ fn over_the_device<B: Brand<Window = DmaWindow>>(
             ResetMac::for_journal(access)
         })
         .expect("the first lending took the same memories");
-        let mut book = MaybeUninit::uninit();
+        let mut book = BookPlace::new(Record::default(), TxLaid::NONE);
         let (book, mut installation) =
             transmit_side(stock.arena, stock.rooms.into_iter(), &mut book);
         let mut air = MaybeUninit::uninit();

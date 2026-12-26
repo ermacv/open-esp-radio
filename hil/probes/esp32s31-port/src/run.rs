@@ -9,6 +9,7 @@ use core::{
     task::{Context, Poll, Waker},
 };
 
+use oer_hil_agent::lent;
 use oer_hil_services_wifi_port::{
     self as service, Agreed, BroughtUp, BssStarted, Command, Ending, GroupHeard, GroupSent, Join,
     Joined, Leave, Left, Level, LinesTaken, Moved, MovedUnder, Pace, Probed, Queues, RateSet,
@@ -16,7 +17,6 @@ use oer_hil_services_wifi_port::{
     Taken, TakenBack,
 };
 use oer_portable_machine_riscv::OnHart;
-use oer_portable_memory_hand_over::exchange::Reply;
 use oer_portable_memory_placement::{Ground, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{Duration, Instant};
@@ -49,7 +49,7 @@ use crate::ends::{Beside, Ends, Granted, Net, PRIORITY};
 use crate::image::{Answer, RadioNotify, ends};
 use crate::lines::Lines;
 use crate::memory::{Air, Caps, ENGINE_OCTETS, Memory, PORT_OCTETS, ProbeParts, ProbePort};
-use crate::radio::{self, Identity, RadioTimer, TaskTimer, Work};
+use crate::radio::{self, Identity, RadioTimer, TaskTimer};
 use crate::role::{self, Engine, Layout, On};
 
 /// The bound of one [`service::Send`], far above the time of its frames.
@@ -66,7 +66,7 @@ pub(crate) struct Around {
     pub(crate) cycles: CycleCounter,
     /// The clock of the timer that `serve` waits on, by which the port says when a TSF was zero.
     pub(crate) clock: crate::LevelClock,
-    pub(crate) work: Work<Command, Answer, RadioNotify>,
+    pub(crate) work: Work,
 }
 
 /// Serve the host's commands for good: the port's parts and the engine's memory in their places, and
@@ -191,8 +191,9 @@ struct Over<'a> {
 }
 
 /// The host's word for the next installation, to be answered once this one is released.
-type Asked<'w> =
-    Reply<'w, 'static, Command, Answer, RadioNotify, oer_portable_memory_hand_over::AtomicWaker>;
+type Asked<'w> = lent::Owes<'w, 'static, 'static, Command, Answer, RadioNotify>;
+/// The radio level's end of the console's questions.
+type Work = lent::Asks<'static, 'static, Command, Answer, RadioNotify>;
 
 /// `channel` as the domain permits it, and as the port runs on it.
 pub(crate) fn channel(channel: Ghz2_4Channel) -> Option<SupportedChannel<Caps>> {
@@ -210,7 +211,7 @@ async fn engine_over<'id, 'w>(
         StopRight<'id>,
     ),
     (ground, beside): (&mut Ground<ENGINE_OCTETS>, Beside),
-    work: &'w mut Work<Command, Answer, RadioNotify>,
+    work: &'w mut Work,
     over: &mut Over<'_>,
 ) -> (Released<'id>, (Asked<'w>, Beside)) {
     let Over {
@@ -259,7 +260,7 @@ struct Radio<'a, 'r, 'e, 'p, 'id> {
 async fn live<'id, 'w>(
     radio: &mut Radio<'_, '_, '_, '_, 'id>,
     (mut stopped, mut right): (RadioStopped<'id>, StopRight<'id>),
-    mut commands: &'w mut Work<Command, Answer, RadioNotify>,
+    mut commands: &'w mut Work,
     channel: SupportedChannel<Caps>,
     timer: &RadioTimer<'_>,
 ) -> (Released<'id>, Asked<'w>) {
@@ -267,7 +268,7 @@ async fn live<'id, 'w>(
     loop {
         // At rest: a start is awaited.
         let reply = loop {
-            let (command, reply) = commands.next().await;
+            let (command, reply) = lent::next(commands).await;
             match command {
                 Command::BringUp(_) => break reply,
                 Command::Reinstall(_) => {
@@ -308,7 +309,7 @@ async fn live<'id, 'w>(
         let mut run = OnAir::Runs(running);
         let reply = loop {
             if let Passed::Command = radio.pass(timer, commands.arrived()).await {
-                let (command, reply) = commands.next().await;
+                let (command, reply) = lent::next(commands).await;
                 let answer = match command {
                     Command::Stop(_) => break reply,
                     Command::BringUp(_) | Command::Reinstall(_) => {
@@ -1120,9 +1121,9 @@ fn count(size: usize) -> u32 {
 }
 
 /// The radio's start failed at a step: every command is refused until the next boot.
-async fn failed(mut commands: &mut Work<Command, Answer, RadioNotify>) -> ! {
+async fn failed(mut commands: &mut Work) -> ! {
     loop {
-        let (command, reply) = commands.next().await;
+        let (command, reply) = lent::next(commands).await;
         commands = reply.answer(refused(&command, Refusal::StepFailed));
     }
 }
