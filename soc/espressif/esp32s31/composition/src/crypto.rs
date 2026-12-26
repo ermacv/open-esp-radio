@@ -4,15 +4,13 @@
 //! station or the library's user makes in its own place
 //! and lends to each synchronous operation. Each block waits synchronously on the
 //! accelerator's `STATE` flag.
+use oer_ip_espressif_ecc_driver::Waits;
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Instant;
-use oer_soc_espressif_esp32s31_drivers_ecc::{Places, Waits};
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesPolled, AesRegisters};
-use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{AesClock, CryptoClocksPlacement};
-use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
-    Done, EccMemoriesPlacement, EccPlacement, Right,
-};
+use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::AesClock;
+use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{Done, EccPlacement, EccSupply, Right};
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::signal::{ForeignContext, IrqSignal, SignalExecutor};
 use oer_soc_espressif_family_interrupt_table::{Entry, Holds, Line, LineByte, Open};
@@ -39,9 +37,9 @@ pub const fn aes_engine<'a>(
 /// The curve's engine: the ECC accelerator, on, whose handler is entry `I`'s of
 /// hart `H`. An operation on it is one of
 /// `oer_portable_crypto_contracts_engine::curve`'s.
-pub type EccEngine<'h, I, const H: u8, E, T> = oer_soc_espressif_esp32s31_drivers_ecc::EccCurve<
+pub type EccEngine<'h, I, const H: u8, E, T> = oer_ip_espressif_ecc_driver::EccCurve<
     'h,
-    OnChip,
+    EccSupply<'h>,
     EccRight<I, H>,
     EccWaits<E, T>,
     CycleCounter,
@@ -49,16 +47,7 @@ pub type EccEngine<'h, I, const H: u8, E, T> = oer_soc_espressif_esp32s31_driver
 
 /// What stopped the engine last, its driver's record ([`EccEngine`]'s
 /// `last_stop`).
-pub use oer_soc_espressif_esp32s31_drivers_ecc::{EccStop, RawStatus};
-
-/// The chip's own words.
-pub struct OnChip;
-
-impl Places for OnChip {
-    type Ecc = EccPlacement;
-    type Clocks = CryptoClocksPlacement;
-    type Power = EccMemoriesPlacement;
-}
+pub use oer_ip_espressif_ecc_driver::{EccStop, RawStatus};
 
 /// The right to the accelerator's handler: the line of entry `I`, whose part
 /// is the block's [`Done`], and the proof that its holder runs on its hart.

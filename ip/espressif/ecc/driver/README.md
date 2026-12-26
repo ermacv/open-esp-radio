@@ -1,10 +1,11 @@
-# The S31's curve engine
+# Espressif's curve engine
 
-`oer-soc-espressif-esp32s31-drivers-ecc` runs the operations of
-`oer_portable_crypto_contracts_engine::curve` on the ECC accelerator (`ip/espressif/ecc`).
+`oer-ip-espressif-ecc-driver` runs the operations of
+`oer_portable_crypto_contracts_engine::curve` on the ECC accelerator (`../block`). It names no
+chip.
 
 ```text
-EccCurve::new(accelerator, clock, memories, waits, counter)   on; its destructor: off
+EccCurve::new(accelerator, supply, waits, counter)   on; its destructor: off
     .start(operation) -> Running      the acceptance point: refuses nothing
         .ended().await -> Completion  or its destructor: stopped and erased
 ```
@@ -15,9 +16,11 @@ EccCurve::new(accelerator, clock, memories, waits, counter)   on; its destructor
 | a check, a sum | one calculation | the interrupt |
 | a map, a decompression | the contract's procedures: 286 and 268 multiplications modulo p in 37 and 35 turns | each multiplication's by its raw status, in a settle of 20 us |
 
-- **What it is lent.** The accelerator, its memories' power, and ECC's view of
-  the crypto clocks, which say their source. So the clocks do not change while
-  the engine is on, and off and on again is as the first time.
+- **What it is given.** The accelerator, lent, and its `Supply`: the interface
+  by which the block asks its chip for the memories' power, the gate, the reset's
+  line and the clock's rate. On the S31 it is the HAL's `EccSupply`, over ECC's view of the
+  crypto clocks and the power of its memories, so the clocks do not change while the
+  engine is on, and off and on again is as the first time.
 - **The accelerator holds the right to its handler** (`Ecc<P, L: Right>`), the
   composition's `EccRight` over the line the image's table gave: one without it
   makes no engine. The line is open as long as a calculation that raises runs.
@@ -26,8 +29,10 @@ EccCurve::new(accelerator, clock, memories, waits, counter)   on; its destructor
   tasks after each turn of a procedure. The composition's `EccWaits` is
   the form for an executor, on an `IrqSignal`. A level between the handlers
   and the application would need its own; none has this engine.
-- **The limit** of a calculation that raises the interrupt is 15 ms from the
-  240 MHz reference and 90 ms from the crystal, twice a product.
+- **The limit** of a calculation that raises the interrupt is 3.6 million steps
+  of the block's clock, twice a product: 15 ms from 240 MHz and 90 ms from 40 MHz. The settle of
+  a multiplication modulo p was measured from 40 MHz up, and a chip that says it runs
+  the block slower does not build.
 - **A stop** ends the one operation. Its asker sees `EngineStopped`; what the
   block showed is the driver's record (`EccCurve::last_stop`), and the next
   operation begins as the first did.
@@ -38,7 +43,7 @@ EccCurve::new(accelerator, clock, memories, waits, counter)   on; its destructor
 
 ## Times
 
-On `s31-c` at 320 MHz, 64 of each, from before the start to after the end on
+On the board `s31-c`, an ESP32-S31 at 320 MHz, 64 of each, from before the start to after the end on
 the awaiting task, in microseconds (`cargo hil run ecc-facts --case driver`,
 2026-12-25):
 
@@ -58,7 +63,7 @@ loads and conversions and the field's arithmetic on octets.
 ## Tests
 
 The driver runs over a journal of register accesses, answered by the unit's
-model behind its clock's word and its memories' power: every answer beside
+model behind a plain supply: every answer beside
 the software engine's (`portable/crypto/software/curve`), from both sources; an
 operation let go at several places; a block that never ends; an interrupt that
 does not run; and the engine off and on again. The handler of the tests runs

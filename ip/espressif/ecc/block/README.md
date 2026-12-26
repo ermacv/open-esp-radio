@@ -11,6 +11,7 @@ from its own facts.
 | `../facts/sources.toml` | what they cite |
 | `build.rs` | renders `registers` from them by `oer-build-registers-shape` |
 | `src/lib.rs` | `Accelerator`: the atoms of a calculation; `Raising` and `Polled`, the two ways to run one; `Done`, the interrupt handler's |
+| `../driver/` | the block as an engine of the curve (`oer-ip-espressif-ecc-driver`) |
 | `../model/` | the block's host model over the journal of register accesses (`oer-ip-espressif-ecc-model`) |
 
 ## What a chip adds
@@ -20,7 +21,8 @@ from its own facts.
   of the interrupt.
 - **The gate and the reset**, bound by role in the chip's register model. What
   else holds or feeds the block there, a parent's reset, a common gate, a
-  source of the clock, its memories' power, is the chip's.
+  source of the clock, its memories' power, is the chip's: it gives them all as one `Supply`,
+  by which the driver switches the block on and off.
 - **The owners.** `Engine` is the driver's. `Status` is `shared`: the driver
   and the interrupt's handler reach it, and `split` gives each its half over
   the one place the chip's composition puts it in.

@@ -910,7 +910,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         "protocols/ieee80211/core/roles/ap",
         "protocols/ieee80211/core/roles/sta",
         "protocols/ieee80211/wire",
-        "soc/espressif/esp32s31/drivers/ecc",
+        "ip/espressif/ecc/driver",
         "ip/espressif/ecc/block",
         "hil/probes/esp32s31-timer-facts",
         "portable/crypto/contracts/engine",

@@ -13,6 +13,7 @@
 //!   answers and the erasure. Their order, the wait and what to do when a
 //!   calculation does not end are a driver's.
 //! - [`Done`] is the interrupt handler's.
+//! - [`Supply`] is what the block asks of its chip; the driver over both is `../driver`.
 //!
 //! # Whose the end of a calculation is
 //!
@@ -80,6 +81,7 @@ extern crate std;
 
 use oer_portable_machine_mmio::{At, InterruptSource, Placement, ResetBy, ResetLine, SourceNumber};
 use oer_portable_values_bounded::Index;
+use oer_portable_values_counter::Hertz;
 
 pub use registers::conf::{ModBase, SecurityMode, VerificationResult, WorkMode};
 use registers::{
@@ -167,6 +169,30 @@ pub trait Right {
 /// No right to a handler: the end of a calculation is polled.
 #[derive(Debug)]
 pub struct Polled;
+
+/// What an instance runs on, which its chip gives: the power of its memories, its gate, its reset
+/// and its clock lie in words of other blocks. The driver takes it and switches the accelerator on
+/// and off by it; the clock does not change as long as it is held.
+pub trait Supply {
+    /// Where the instance lies.
+    type Place: Placement + ResetBy<resets::Block, Self::Reset>;
+    /// The line that holds it in its reset.
+    type Reset: ResetLine<resets::Block>;
+    /// The slowest clock the chip runs it on.
+    const SLOWEST: Hertz;
+
+    /// Its clock's rate.
+    fn rate(&self) -> Hertz;
+
+    /// The line that holds it in its reset.
+    fn reset_line(&self) -> &Self::Reset;
+
+    /// Its memories' power, then its gate, then its reset, set and released.
+    fn switch_on(&mut self);
+
+    /// Its gate closed, then its memories' power off.
+    fn switch_off(&mut self);
+}
 
 /// The accelerator, with the right `G` to its interrupt's handler, or without
 /// one ([`Polled`]).

@@ -12,6 +12,7 @@ readme = "README.md"
 [dependencies]
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
+oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 
 [build-dependencies]
 oer-build-registers-shape = { path = "../../../../build/registers/shape" }
