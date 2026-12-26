@@ -12,14 +12,14 @@ use heapless::Vec;
 use heapless::deque::DequeView;
 use oer_portable_values_bounded::Length;
 use oer_protocols_network_wire::checksum::Checksum;
-use oer_protocols_network_wire::tcp::{SequenceNumber, Span, Way};
+use oer_protocols_network_wire::tcp::{SACK_BLOCKS, SequenceNumber, Span, Way};
 
 use crate::block::{Block, Group, Pool};
 use crate::tcp::{earlier, later, span};
 
 /// How many islands a store keeps: as many as a header tells a peer of
 /// (RFC 2018, 3), so none is held that the peer cannot be told of.
-pub const ISLANDS: usize = 4;
+pub const ISLANDS: usize = SACK_BLOCKS;
 
 /// Octets held past a gap: from `from` to before `to`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -180,6 +180,12 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     #[must_use]
     pub fn islands(&self) -> &[Island] {
         &self.islands
+    }
+
+    /// How many of them there are.
+    pub(crate) fn held(&self) -> Length<ISLANDS> {
+        // The list has room for no more.
+        Length::clamped(self.islands.len())
     }
 
     /// The same, the one that grew last first (RFC 2018, 4), and the rest in

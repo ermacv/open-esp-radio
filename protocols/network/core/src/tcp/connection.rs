@@ -930,7 +930,10 @@ impl Open {
         &self,
         store: &ReceiveStore<'_, '_, B, SIZE>,
     ) -> u16 {
-        self.keeps(store).length()
+        match self.finds {
+            Finds::Selective(_) => SackBlocks::length_of(store.held()),
+            Finds::Copies(_) => 0,
+        }
     }
 
     /// RCV.NXT, the peer's FIN with it.
@@ -1178,9 +1181,9 @@ impl Open {
         };
         let fields = &arrival.segment.fields;
         let given = fields.window.window(self.peer_scale);
-        let blocks = match fields.control {
-            Control::Stream { sacks, .. } => sacks,
-            Control::Synchronize(_) | Control::Reset => SackBlocks::NONE,
+        let blocks = match &fields.control {
+            Control::Stream { sacks, .. } => sacks.as_slice(),
+            Control::Synchronize(_) | Control::Reset => &[],
         };
         // RFC 5681, 2: no text, no FIN, the last number and the same window.
         let bare = arrival
@@ -1197,7 +1200,7 @@ impl Open {
         let heard = Acknowledgement {
             now: arrival.now,
             number,
-            blocks: blocks.as_slice(),
+            blocks,
             repeat,
         };
         let done = sending.acknowledged(&heard, end, &mut self.finds, flight);
