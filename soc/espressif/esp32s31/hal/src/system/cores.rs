@@ -461,7 +461,7 @@ pub fn software_reset(fatal: Fatal<'_>) -> AwaitWatchdog {
             // An invalid identity grants no keyed hart authority. Seal free owners
             // permanently; a lent/held owner is never taken over.
             let _clock = UART0_CLOCK.seal(|clock| clock.restore_uart0_clock());
-            reset_quarantined_with(&CORE_CONTROL, raw)
+            reset_sealed_with(&CORE_CONTROL, raw)
         }
     };
     match reset {
@@ -512,14 +512,7 @@ fn reset_with<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placeme
 }
 
 /// Seal a free owner without manufacturing a valid hart's election key.
-fn reset_quarantined_with<
-    P: Placement,
-    Q: Placement,
-    R: Placement,
-    S: Placement,
-    T: Placement,
-    G,
->(
+fn reset_sealed_with<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement, G>(
     cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>, G>,
     raw: u32,
 ) -> Result<(), StopError> {

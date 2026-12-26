@@ -251,7 +251,7 @@ keeps containment → APM filters → TRNG and its single initial deadline check
 The chip profile supplies TRNG noise selectors and health-test settings.
 `drivers::cores` also owns runtime status, park/run/stall confirmation and
 fatal peer-stop/reset preparation. HAL `cores` retains the affine owner,
-CAS election, `ClaimCell` quarantine, masked fatal proof and final system-reset
+CAS election, the seal of a `ClaimCell`, masked fatal proof and final system-reset
 trigger. Its containment port only clears ROM entries; the launch port
 (`drivers::cores::release`, boot word last, and `retire_boot_address`) is
 reached only through `Cores::start_secondary`, which consumes the runtime

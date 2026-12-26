@@ -252,7 +252,7 @@ reset = { value = 0x0 }
 name = "T_LOAD"
 bits = "31:0"
 class = "write-trigger"
-description = "Write any value to trigger a timer 0 time-base counter reload. SOURCE: HW23_S31_TIMG0_RELOAD_20261027 confirms stopped LOADHI/LO programming alone retains high3/low12345; the LOAD strobe then loads zero into both counter halves. The HAL stop/mask/load-zero/strobe/start/unmask sequence produces the tested 10/100/1000-tick expiries, and preserves old RAW until a separate CLR."
+description = "Write any value to trigger a timer 0 time-base counter reload. SOURCE: HW23_S31_TIMG0_RELOAD_20261027 confirms stopped LOADHI/LO programming alone retains high3/low12345; the LOAD strobe then loads zero into both counter halves. The HAL stop/mask/load-zero/strobe/start/unmask sequence produces the tested 10/100/1000-tick expiries, and preserves old RAW until a separate CLR. The load crosses into the timer's clock, and nothing says when it is done: a value written into LOADHI/LO right behind the strobe may be the one that is loaded. A capture (T0UPDATE, which clears itself) that has ended stands behind the load. SOURCE: ESP-IDF f8a6d272 (2026-12-11, issue 19579), components/esp_hal_timg/timer_hal.c."
 
 [[registers]]
 name = "T1CONFIG"
@@ -403,7 +403,7 @@ reset = { value = 0x0 }
 name = "T_LOAD"
 bits = "31:0"
 class = "write-trigger"
-description = "Write any value to trigger a timer 1 time-base counter reload."
+description = "Write any value to trigger a timer 1 time-base counter reload. Nothing says when the load is done, as T0LOAD.T_LOAD tells."
 
 [[registers]]
 name = "WDTCONFIG0"

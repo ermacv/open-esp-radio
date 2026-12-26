@@ -383,8 +383,8 @@ fn invalid_hart_reset_seals_without_a_false_key_or_a_peer_stall() {
     let mut memory = Memory::new(u32::MAX);
     let before = memory.0.clone();
     let cell = memory.cell();
-    assert_eq!(super::reset_quarantined_with(&cell, u32::MAX), Ok(()));
-    assert!(cell.lend(|_| ()).is_err(), "the owner remains quarantined");
+    assert_eq!(super::reset_sealed_with(&cell, u32::MAX), Ok(()));
+    assert!(cell.lend(|_| ()).is_err(), "the owner stays sealed");
     drop(cell);
     assert_eq!(
         memory.0[0], before[0],
@@ -415,7 +415,7 @@ fn invalid_hart_reset_never_takes_over_a_borrowed_owner() {
     let before = memory.0.clone();
     let cell = memory.cell();
     assert_eq!(
-        cell.lend(|_| super::reset_quarantined_with(&cell, u32::MAX)),
+        cell.lend(|_| super::reset_sealed_with(&cell, u32::MAX)),
         Ok(Err(StopError::InvalidHart { raw: u32::MAX }))
     );
     drop(cell);

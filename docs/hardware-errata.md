@@ -107,3 +107,20 @@ words, which outlived it; none was made with the radio up.
 attach.
 
 **Limits.** One board of the revision.
+
+## ESP32-S31 rev 0.0: two CSRs of the CLIC write another register
+
+**Chip:** ESP32-S31 revision v0.0.
+
+**Symptom.** `mscratchcsw` (0x348) and `mscratchcswl` (0x349) read 0, and a write
+to them, when their condition holds, lands in `mscratch`.
+
+**Condition.** Any use of the two registers.
+
+**How it was established.** By the vendor's word: ESP-IDF `d9848ac8` (2026-11-21)
+saves them no more. Not run here.
+
+**Workaround.** None is needed: the entry swaps its stack by `mscratch` alone. A
+shorter entry over the two is not to be written.
+
+**Limits.** Other revisions are not known.
