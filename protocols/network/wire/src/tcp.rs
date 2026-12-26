@@ -222,8 +222,15 @@ impl SackBlocks {
     /// The octets their option takes in a header, its padding with it.
     #[must_use]
     pub const fn length(&self) -> u16 {
+        Self::length_of(self.count)
+    }
+
+    /// The octets that the option of `count` blocks takes: who only makes room for them needs
+    /// no blocks.
+    #[must_use]
+    pub const fn length_of(count: Length<SACK_BLOCKS>) -> u16 {
         // Forty octets of options at most.
-        match self.count.to_u8() {
+        match count.to_u8() {
             0 => 0,
             blocks => (blocks as u16).saturating_mul(8).saturating_add(4),
         }
