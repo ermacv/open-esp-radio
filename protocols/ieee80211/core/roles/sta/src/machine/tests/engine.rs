@@ -6,6 +6,7 @@ use super::*;
 use core::cell::RefCell;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::Length;
+use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, GateNow, PortPools, PortRate, PortRates, RadioPort, RetryPlan,
     RxMetadata, StartPoll, TxPort,
@@ -480,8 +481,8 @@ impl DataEngine for Meeting<'_, '_> {
 /// flowing with no link.
 fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
     let body = RefCell::new(Some(body));
-    let future = core::pin::pin!(branded(
-        async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
+    let future = core::pin::pin!(left_as_it_stands(
+        async |mint: Mint<'_, PortPools<StationModel>>| {
             let install = mint.into_pools();
             let mut port = Port::new(install.key, channel::<ModelCaps>(1));
             let mut cx = core::task::Context::from_waker(core::task::Waker::noop());

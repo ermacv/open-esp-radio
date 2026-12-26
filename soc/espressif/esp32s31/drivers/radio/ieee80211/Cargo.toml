@@ -32,6 +32,7 @@ oer-protocols-ieee80211-contracts-security = { path = "../../../../../../protoco
 oer-protocols-ieee802-wire = { path = "../../../../../../protocols/ieee802/wire" }
 
 [dev-dependencies]
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../../../protocols/ieee80211/contracts/lower-mac", features = ["test-support"] }
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }
 oer-portable-values-counter = { path = "../../../../../../portable/values/counter" }
 oer-protocols-ieee80211-core-datapath = { path = "../../../../../../protocols/ieee80211/core/datapath" }

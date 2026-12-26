@@ -9,6 +9,7 @@ use core::task::{Context, Waker};
 use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, generation};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, Channel, ChannelWidth, ManagementTxPlan, PortPools, PortRate,
     RegulatedChannel, RetryPlan, RxMetadata, Signal, SupportedChannel, TxPort,
@@ -39,7 +40,7 @@ use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
-use oer_protocols_radio_contracts_installation::{Mint, branded};
+use oer_protocols_radio_contracts_installation::Mint;
 
 type Port<'id> = ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>;
 const MSDU: usize = MODEL_TX_BYTES - DataHeaderTemplate::MAX_PREFIX_LEN;
@@ -162,8 +163,8 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
         STATION_COMMANDS,
     >::new();
     let lane = &mut circulation;
-    let test = pin!(branded(
-        async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
+    let test = pin!(left_as_it_stands(
+        async |mint: Mint<'_, PortPools<StationModel>>| {
             let install = mint.into_pools();
             let mut port = Port::new(install.key, on);
             generation(async |grant| {

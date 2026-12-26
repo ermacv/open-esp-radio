@@ -17,6 +17,7 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_bridges_ieee80211_ethernet as bridge;
 use oer_protocols_bridges_ieee80211_ethernet::{Interface, Lanes, Marks};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow, InterfaceProtection, PhyRate,
     PortPools, PortRate, PortRates, Protection, RadioPort, RegulatedChannel, RetryPlan, RetryStage,
@@ -57,7 +58,7 @@ use oer_protocols_network_runtime::{MemoryPolicy, Sent, Service, SocketLanes, St
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::checksum::Checksum;
 use oer_protocols_network_wire::ip::{Dscp, IpProtocol, Ipv4Fields, Ipv4Header};
-use oer_protocols_radio_contracts_installation::{Mint, branded};
+use oer_protocols_radio_contracts_installation::Mint;
 
 type Model<'id> = ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>;
 const MSDU: usize = MODEL_TX_BYTES - DataHeaderTemplate::MAX_PREFIX_LEN;
@@ -415,8 +416,8 @@ macro_rules! on_radio {
             .permit(RegulatedChannel::from(channel()))
             .unwrap();
         let on = SupportedChannel::<ModelCaps>::new(permitted).unwrap();
-        let test = pin!(branded(
-            async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
+        let test = pin!(left_as_it_stands(
+            async |mint: Mint<'_, PortPools<StationModel>>| {
                 let install = mint.into_pools();
                 let mut $model = Model::new(install.key, on);
                 let mut cx = Context::from_waker(Waker::noop());

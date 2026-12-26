@@ -20,6 +20,7 @@ oer-protocols-ieee80211-wire = { path = "../../wire" }
 oer-protocols-ieee802-wire = { path = "../../../ieee802/wire" }
 
 [dev-dependencies]
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-mac", features = ["test-support"] }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
 oer-protocols-ieee80211-testing-model = { path = "../../testing/model" }
 oer-protocols-radio-contracts-installation = { path = "../../../radio/contracts/installation" }

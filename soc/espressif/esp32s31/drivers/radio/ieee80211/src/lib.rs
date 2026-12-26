@@ -258,6 +258,9 @@ pub struct KeeperEnd<
 /// waits for its stop. No timer and no wait but the next entry. Its raise of
 /// the port is made by `raise` from the pend its start carries, and given back
 /// as that pend with its end.
+///
+/// Its future lies in the place of its level's task, which alone drops it, once it
+/// has returned: it is awaited to its end, which the port's stop asks.
 pub async fn keep<
     R: KeeperRing,
     P,

@@ -34,7 +34,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{LiveRunning, Stopped};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
     engine::{
-        EmptyKeyRoom, EngineData, InterfacePolicy, KeyRoom, NewKey, PeerPlace, ReceivePolicy, Rest,
+        EmptyKeyRoom, EngineData, InterfacePolicy, KeyRoom, NewKey, Peer, PeerPlace, ReceivePolicy,
+        Rest,
     },
     plane::{BssData, NewLink, PeerLink},
 };
@@ -113,6 +114,17 @@ pub(crate) fn stops(on: On<'_, '_, '_, '_, '_>) -> Option<Rest> {
 pub(crate) fn rests<'id>(on: On<'_, '_, '_, '_, 'id>, stopped: &Stopped<'id>) {
     if let EngineData::Stopped(data) = on.engine.data() {
         data.rest(stopped, on.port, &mut on.ends.losses);
+    }
+}
+
+/// The place in which a key came is back, once the engine wrote that key, or erased it with the end
+/// of its link. There is one for both interfaces, so every peer of the radio is asked, the other's too;
+/// and it is asked for before the engine goes with its installation, which would keep it.
+pub(crate) fn keys_home(on: &mut On<'_, '_, '_, '_, '_>) {
+    for peer in Peer::<PEERS>::every() {
+        if let Some(room) = on.engine.key_room(peer) {
+            on.ends.told.key = crate::ends::Crossing::Home(room);
+        }
     }
 }
 

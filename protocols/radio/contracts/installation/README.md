@@ -5,7 +5,7 @@ issued once, and the radio clock.
 
 | Value | Meaning |
 | --- | --- |
-| `Mint`, `branded`, `PoolSet`, `PoolBuilder`, `Pools` | The one issuance of an installation's parts: `branded` runs an installation with a fresh brand, one `Mint` of its layout, which issues the whole set once, and the brand's one `Grant` (`oer-portable-memory-hand-over`), which its circulation of memory consumes |
+| `Mint`, `branded`, `PoolSet`, `PoolBuilder`, `Pools` | The one issuance of an installation's parts: `branded` runs an installation with a fresh brand, one `Mint` of its layout, which issues the whole set once, and the brand's one `Grant` (`oer-portable-memory-hand-over`), which its circulation of memory consumes. An installation that returns gives the proof of its end, its layout's `End`; one that never returns gives none |
 | `PoolPath`, `Root<Id>`, `Child<Parent, INDEX>`, `PathIdentity`, `LocalId` | Sealed component paths of a layout and the identity at their root. A type alone grants nothing |
 | `RadioStamp<D>` | an instant of a port's radio clock with the generation of its relation to monotonic time: the `Stamp` of `oer-portable-time-values` ([time](../../../../docs/time.md)) |
 

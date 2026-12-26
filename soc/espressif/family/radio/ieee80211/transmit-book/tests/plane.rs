@@ -14,6 +14,7 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN};
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, Air as AirOfEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport,
     ByCategory, ByContender, ChainKey, Channel, ChannelWidth, Contention, EdcaParameterSet,
@@ -48,7 +49,7 @@ use oer_protocols_ieee80211_wire::phy::{
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_protocols_radio_contracts_installation::{Mint, branded};
+use oer_protocols_radio_contracts_installation::Mint;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
     AirIs, Block, Book, Chain, Device, DeviceTypes, Ended as ChainEnded, Free, Laid, Linked,
     Linking, Port as BookPort, Room, Settled as ChainSettled,
@@ -693,8 +694,8 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
             .unwrap(),
     )
     .unwrap();
-    let future = core::pin::pin!(branded(
-        async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
+    let future = core::pin::pin!(left_as_it_stands(
+        async |mint: Mint<'_, PortPools<StationModel>>| {
             let install = mint.into_pools();
             let mut port = ModelPort::<'_, StationModel, MODEL_PLACES, Frame, TxList<1>>::new(
                 install.key,

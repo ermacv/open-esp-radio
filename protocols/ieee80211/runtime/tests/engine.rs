@@ -17,6 +17,7 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::ethernet::HEADER_LEN as ETHERNET;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow, InterfaceProtection, PhyRate,
     PortPools, PortRate, PortRates, Protection, RegulatedChannel, RetryPlan, RetryStage,
@@ -59,7 +60,7 @@ use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_protocols_radio_contracts_installation::{Mint, branded};
+use oer_protocols_radio_contracts_installation::Mint;
 
 type Port<'id> = ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>;
 const WINDOW: usize = MODEL_PLACES - 1;
@@ -373,7 +374,7 @@ impl<'id> Parties<'id, Port<'id>> for Radio<'_, 'id> {
                     Err(unreached) => panic!("the request ends as asked: {unreached:?}"),
                 });
             }
-            Ended::Released => self.heard.push(Heard::Released),
+            Ended::Released(_) => self.heard.push(Heard::Released),
         }
     }
     fn interrupted(&mut self) {
@@ -528,8 +529,8 @@ fn running_on(
         .permit(RegulatedChannel::from(channel()))
         .unwrap();
     let on = SupportedChannel::<ModelCaps>::new(permitted).unwrap();
-    let future = pin!(branded(
-        async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
+    let future = pin!(left_as_it_stands(
+        async |mint: Mint<'_, PortPools<StationModel>>| {
             let install = mint.into_pools();
             let mut port = Port::new(install.key, on);
             for category in WmmAccessCategory::ALL {

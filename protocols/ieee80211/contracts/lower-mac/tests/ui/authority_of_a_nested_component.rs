@@ -6,6 +6,7 @@ pub struct Wrapped;
 
 impl PoolSet for Wrapped {
     type Pools<'id, Path: PoolPath> = Pools<'id, (ArbiterPool, (ArbiterPool,)), Path>;
+    type End<'id> = ();
     fn build<'id, Path: PoolPath>(builder: PoolBuilder<'id, Path>) -> Self::Pools<'id, Path> {
         builder.into_pools::<(ArbiterPool, (ArbiterPool,))>()
     }

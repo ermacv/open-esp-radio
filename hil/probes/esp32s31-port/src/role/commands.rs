@@ -11,22 +11,12 @@ macro_rules! commands {
         };
         use oer_protocols_ieee80211_wire::security::Spp;
 
-        use super::{On, PEERS, individual, new_key, protection};
+        use super::{On, PEERS, individual, keys_home, new_key, protection};
 
         fn flowing<'a, 'r, 'e, 'p, 'id>(
             engine: &'a mut Engine<'r, 'e, 'p, 'id>,
         ) -> Option<Flowing<'a, 'r, 'e, 'p, 'id>> {
             engine.interface::<Part<'r, 'e, 'p, 'id>>()
-        }
-
-        /// The place in which a key came is back, once the engine wrote that key. There is one for
-        /// both interfaces, so every peer of the radio is asked, the other's too.
-        fn keys_home(on: &mut On<'_, '_, '_, '_, '_>) {
-            for peer in Peer::<PEERS>::every() {
-                if let Some(room) = on.engine.key_room(peer) {
-                    on.ends.told.key = crate::ends::Crossing::Home(room);
-                }
-            }
         }
 
         /// The peer of number `at` of the interface's.

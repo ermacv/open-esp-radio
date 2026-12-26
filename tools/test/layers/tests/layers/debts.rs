@@ -595,11 +595,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "correct: the lane has a cell for each link, unit, copy and buffer, the way home one for each place, and an engine that lends more buffers does not build",
     ),
     (
-        "protocols/ieee80211/runtime/src/installation.rs::_released",
-        1,
-        "764/4",
-    ),
-    (
         "protocols/network/runtime/src/service.rs::_first",
         1,
         "correct: which of the two waits ended first: what waits is read after it",

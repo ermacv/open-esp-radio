@@ -52,9 +52,9 @@ use core::mem::{self, MaybeUninit};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::ShutGate;
 use oer_protocols_ieee80211_contracts_lower_mac::life::{
-    LiveRunning, Retired, RetuneCause, RetuneFailed, RetuneFailure, RetunePoll, Retuning, Running,
-    StartFailed, StartFailure, StartPoll, Starting, StopPoll, StopRight, Stopped, Stopping,
-    UnitsHome,
+    LiveRunning, Released, Retired, RetuneCause, RetuneFailed, RetuneFailure, RetunePoll, Retuning,
+    Running, StartFailed, StartFailure, StartPoll, Starting, StopPoll, StopRight, Stopped,
+    Stopping, UnitsHome,
 };
 
 /// The brand of one port's installations, invariant in `'id`.
@@ -255,8 +255,9 @@ pub enum Ended<'id> {
     /// The request ended, and the permit it returns.
     Request(Result<End, Unreached>, Permit<'id>),
     /// The port is released: the end of the port, and of the stop's right.
-    /// It returns no permit.
-    Released,
+    /// It returns no permit, and brings the right with which the
+    /// installation's scope ends.
+    Released(Released<'id>),
 }
 
 /// A message to another party; it has no answer.
@@ -1179,11 +1180,11 @@ impl<'m, 'id, C: Copy> Resume<'m, 'id, C, AskRetire> {
 
 impl<'m, 'id, C: Copy> Releasing<'m, 'id, C> {
     /// The port released: the end of the port, and of the stop's right.
-    pub fn answer(self) -> Step<'m, 'id, C> {
+    pub fn answer(self, released: Released<'id>) -> Step<'m, 'id, C> {
         let Self { machine } = self;
         machine.life = Life::Released;
         machine.goal = Goal::None;
-        Step::Released(Ended::Released, Rest::Wake(None))
+        Step::Released(Ended::Released(released), Rest::Wake(None))
     }
 }
 
