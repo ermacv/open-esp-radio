@@ -42,3 +42,20 @@ fn field_geometry_is_checked_even_for_ordinary_runtime_calls() {
         }
     }
 }
+
+/// A new number takes the field's place and leaves the rest; too short a frame has no such field.
+#[test]
+fn a_sequence_number_is_written_over_another() {
+    use oer_protocols_ieee80211_wire::frame::set_sequence_number;
+    use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+    let number = SequenceNumber::new(0x123).unwrap();
+    let mut mpdu = [0xff; 26];
+    set_sequence_number(&mut mpdu, number);
+    let mut expected = [0xff; 26];
+    expected[22] = 0x30;
+    expected[23] = 0x12;
+    assert_eq!(mpdu, expected);
+    let mut short = [0xff; 23];
+    set_sequence_number(&mut short, number);
+    assert_eq!(short, [0xff; 23]);
+}

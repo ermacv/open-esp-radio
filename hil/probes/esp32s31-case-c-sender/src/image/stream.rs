@@ -365,7 +365,7 @@ impl EventSink<DataEvent> for Told {
         match event {
             DataEvent::DataLost(_) => self.lost = self.lost.saturating_add(1),
             DataEvent::AggregateSettled(settled) => self.aggregate = Some(settled),
-            DataEvent::MsduRefused(_) => {}
+            DataEvent::MsduRefused(_) | DataEvent::BlockAckOverstated { .. } => {}
         }
     }
 }

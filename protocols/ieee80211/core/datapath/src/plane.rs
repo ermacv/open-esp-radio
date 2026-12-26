@@ -53,15 +53,15 @@ use super::AggregateRetry;
 use crate::aggregate::PpduLimit;
 use crate::cost::aggregate_air;
 use crate::engine::Peer;
-use crate::events::{DataEvent, DataLoss};
+use crate::events::{DataEvent, DataLoss, Overstated};
 use crate::names::{PeerOf, PeerSet, QueueOf};
 use crate::numbers::{Drawn, KeyNumbers, KeySerial, LinkNumbers};
 use crate::own::{self, Came, Fate, Going, OwnId};
 use crate::queues::{QueueId, QueueSet, TxList};
 use crate::record::{
-    AggregatePlan, Attempt, Ended, EngineTx, Frame, Holds, LinkSerial, Miss, NextWindow, OwnReads,
-    PacketNumberOf, Settled, Settling, SinglePlan, Tries, Under, What, engaged, expired,
-    publish_chosen, settle_one, withdraw_sent, withdraw_waiting,
+    AggregatePlan, Attempt, Believes, Ended, EngineTx, Frame, Holds, LinkSerial, Miss, NextWindow,
+    OwnReads, PacketNumberOf, Settled, Settling, SinglePlan, Tries, Under, WasOnAir, What, engaged,
+    expired, publish_chosen, settle_one, withdraw_sent, withdraw_waiting,
 };
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -78,6 +78,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RemainingLifetime, RetryPlan, RxMetadata, Seal, SingleEnd, SingleOutcome, SingleResponse,
     Station, SupportedEdca, TxOutcome, TxResponse, VifRole, Waiting, WindowExponent,
 };
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{EarlyBits, Told};
 use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
 use oer_protocols_ieee80211_core_upper_mac::sequence::{SequenceCounter, SequenceSpace};
 use oer_protocols_ieee80211_core_upper_mac::{
@@ -88,7 +89,7 @@ use oer_protocols_ieee80211_core_upper_mac::{
 };
 use oer_protocols_ieee80211_wire::ampdu::{AmpduLength, PsduOctets, SubframeDistance};
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
-use oer_protocols_ieee80211_wire::frame::set_more_data;
+use oer_protocols_ieee80211_wire::frame::{set_more_data, set_sequence_number};
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
@@ -118,14 +119,25 @@ pub struct HtLimits {
 }
 
 /// A TID's operational transmit Block Ack window: the oldest sequence
-/// number it has not settled, its size, and whether its
-/// recipient is owed a BlockAckReq to its head.
+/// number it has not settled, its size, the newest that was on the air, from which on its BlockAcks are believed,
+/// and whether its recipient is owed a BlockAckReq to its head.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TxWindow {
     /// The window's head.
     pub head: SequenceNumber,
     /// The window's size.
     pub size: BlockAckWindow,
+    /// The newest number that was on the air, or may have been; the one before the first, before any
+    /// was. A number that was drawn, or given to the port and not sent, is none.
+    newest: SequenceNumber,
+    /// The first number that a BlockAck is believed of. A frame before it goes alone and has an Ack
+    /// of its own: its recipient has bits of long ago up to there ([`EarlyBits`]).
+    ///
+    /// SOURCE(esp32s31): the vendor does the same since 2026-11-09 for a station's HT aggregates
+    /// (esp32-wifi-lib 1a2463d1c, `libpp.a[pp.o]::ppTxqInBaAckHole`), up to the first number without
+    /// such a bit. Here it is up to the last bit, whatever the format and the role: one behind a hole
+    /// tells the same.
+    believed: SequenceNumber,
     /// Whether the recipient's window lags this one.
     request: BlockAckReq,
 }
@@ -155,7 +167,42 @@ impl TxWindow {
         Self {
             head,
             size,
+            newest: head.wrapping_sub(1),
+            believed: head,
             request: BlockAckReq::Settled,
+        }
+    }
+
+    /// The newest number that was on the air where a chain was whose last is `last`.
+    fn newest_with(self, last: SequenceNumber) -> SequenceNumber {
+        if self.newest.precedes(last) {
+            last
+        } else {
+            self.newest
+        }
+    }
+
+    /// Whether a BlockAck would not be believed of `sequence`: it goes alone.
+    fn doubts(self, sequence: SequenceNumber) -> bool {
+        sequence.precedes(self.believed)
+    }
+
+    /// The window begins at `head` now, never back.
+    fn moves_to(&mut self, head: SequenceNumber) {
+        if self.head.precedes(head) {
+            self.head = head;
+        }
+        // The numbers go round: what is believed goes with the window.
+        if self.believed.precedes(self.head) {
+            self.believed = self.head;
+        }
+    }
+
+    /// The bits `early` of a BlockAck were set before their frames went.
+    fn told_early(&mut self, early: EarlyBits) {
+        let next = early.last.wrapping_add(1);
+        if self.believed.precedes(next) {
+            self.believed = next;
         }
     }
 
@@ -402,6 +449,9 @@ pub(crate) struct Linked<X> {
     generation: LinkSerial,
     /// Of each TID, what its chain on the air went under.
     under: [Under; 8],
+    /// Of each category, the last number of the chain that the port was given last: it is on the air
+    /// or it is not, as the chain's end tells. A category has one chain at a time.
+    given: ByCategory<SequenceNumber>,
     /// When its data was let go last, after it waited: no frame's lifetime counts from
     /// before ([`Frame::could_go`]).
     let_go: Instant,
@@ -417,6 +467,7 @@ impl<X> Linked<X> {
             kept,
             generation,
             under: [Under::Runs; 8],
+            given: ByCategory::from_fn(|_| first.wrapping_sub(1)),
             // Nothing of it is laid: each frame's own time is later.
             let_go: Instant::EPOCH,
         }
@@ -428,6 +479,13 @@ impl<X> Linked<X> {
             retry: self.link.retry,
             let_go: self.let_go,
             miss: Miss::Counts,
+            believes: match tid.select(&self.link.windows) {
+                // The answer is to the chain that was given last, so that was on the air.
+                Some(window) => {
+                    Believes::UpTo(window.newest_with(*self.given.at(tid.access_category())))
+                }
+                None => Believes::All,
+            },
             under: *tid.select(&self.under),
             manner: None,
         })
@@ -637,7 +695,10 @@ impl<X> Linked<X> {
         };
         match published {
             Published::Sent => {
-                if let Head::Given(id) = head {
+                if let Some(last) = head.last() {
+                    *self.given.at_mut(category) = last;
+                }
+                if let Head::Given(id, _) = head {
                     tell(Came::Went(id));
                 }
                 return Attempt::Went;
@@ -659,7 +720,9 @@ impl<X> Linked<X> {
             Head::Expired(sequence) => (DataLoss::Expired, sequence),
             Head::RetryLimit(sequence) => (DataLoss::RetryLimit, sequence),
             Head::OfAnotherKey(sequence) => (DataLoss::LeftBehind, sequence),
-            Head::Asked | Head::Joining(_) | Head::Given(_) => return Attempt::Waits,
+            Head::Asked | Head::Alone(_) | Head::Joining(_) | Head::Given(..) => {
+                return Attempt::Waits;
+            }
         };
         // No chain of the category is out, so the head is the oldest that
         // waits, and every number of the TID before it left the port settled:
@@ -742,9 +805,7 @@ impl<X> Linked<X> {
     /// Move `tid`'s window to `head`, never back, when `tid` has a window.
     fn advance(&mut self, tid: WmmUserPriority, head: SequenceNumber) -> Option<&mut TxWindow> {
         let window = tid.select_mut(&mut self.link.windows).as_mut()?;
-        if window.head.precedes(head) {
-            window.head = head;
-        }
+        window.moves_to(head);
         Some(window)
     }
 
@@ -1638,33 +1699,93 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         self.linked(queue.peer())?.current(queue.tid(), record)
     }
 
-    /// A chain of `queue` ended so: the category's window and the TID's move.
-    pub(crate) fn settled<A, B, D, const PEERS: usize>(
+    /// A chain of `queue` ended so: the category's window and the TID's move, and what its BlockAck
+    /// said of numbers that never went is told.
+    ///
+    /// A recipient whose window went past all that was sent takes none of the TID's numbers before
+    /// its start: what waits in the port, the chain's own frames with it, goes on from that number.
+    pub(crate) fn settled<
+        'id,
+        P,
+        A,
+        B,
+        D,
+        E,
+        const PEERS: usize,
+        const BYTES: usize,
+        const FRAMES: usize,
+    >(
         &mut self,
         queue: QueueOf<I, COUNT>,
         ended: &Ended<A, B, D, PEERS>,
-    ) {
+        port: &mut P,
+        events: &mut E,
+    ) where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+        E: EventSink<DataEvent>,
+    {
         // The category's window moves at its chain's end, from the set the
         // link holds now.
         self.contended(queue.category(), ended.window);
-        if let Some(linked) = self.linked_mut(queue.peer()) {
-            // The last chain of an agreement that ended is over.
-            *queue.tid().select_mut(&mut linked.under) = Under::Runs;
-        }
-        if let Some(head) = ended.window_to
-            && let Some(linked) = self.linked_mut(queue.peer())
+        let tid = queue.tid();
+        let Self { peers, own, .. } = self;
+        let Linkage::Linked(linked) = queue.peer().index().slot(peers) else {
+            return;
+        };
+        if ended.was == WasOnAir::Maybe
+            && let Some(window) = tid.select_mut(&mut linked.link.windows)
         {
-            let tid = queue.tid();
-            if ended.dropped == 0 {
-                linked.advance(tid, head);
-            } else {
-                linked.passed(tid, head);
+            window.newest = window.newest_with(*linked.given.at(queue.category()));
+        }
+        // The last chain of an agreement that ended is over.
+        *tid.select_mut(&mut linked.under) = Under::Runs;
+        let Some(head) = ended.window_to else {
+            return;
+        };
+        if ended.dropped == 0 {
+            linked.advance(tid, head);
+        } else {
+            linked.passed(tid, head);
+        }
+        if ended.delivered != 0 {
+            linked.answers();
+        }
+        let Some(window) = tid.select_mut(&mut linked.link.windows) else {
+            return;
+        };
+        let Some(report) = ended.report else {
+            return;
+        };
+        match Told::of(report, window.newest) {
+            Told::OfThem(report) => {
+                if let Some(early) = EarlyBits::of(report, window.newest) {
+                    window.told_early(early);
+                    report_overstated(events, tid, Overstated::Bits(early.count));
+                }
             }
-            if ended.delivered != 0 {
-                linked.answers();
+            Told::Past(start) => {
+                let by = window.newest.forward_distance(start);
+                report_overstated(events, tid, Overstated::Window(by));
+                let mut next = SequenceCounter::new(start);
+                let _: Rewritten = linked.rewrite(queue.id(), port, events, |_, record, mpdu| {
+                    record.sequence = next.take();
+                    set_sequence_number(mpdu, record.sequence);
+                });
+                linked.advance(tid, start);
+                // Never back: none of the numbers from the start on went.
+                *linked.numbers.counter(tid, own) = next;
             }
         }
     }
+}
+
+/// Tell `events` that a BlockAck of `tid` said more than was sent.
+fn report_overstated(
+    events: &mut impl EventSink<DataEvent>,
+    tid: WmmUserPriority,
+    what: Overstated,
+) {
+    report(events, || DataEvent::BlockAckOverstated { tid, what });
 }
 
 /// The plane of a station that is its radio's only interface: an engine asks the port itself.
@@ -1744,7 +1865,7 @@ impl<K: Ieee80211Capabilities, X> DataPlane<'_, K, X, Station, 1> {
         let Settled::Data(ended) = ended else {
             return None;
         };
-        self.settled(QueueOf::alone(ended.queue), &ended);
+        self.settled(QueueOf::alone(ended.queue), &ended, port, events);
         Some(ended)
     }
 }
@@ -1799,7 +1920,7 @@ pub(crate) struct Given<'id, K> {
 /// What a publication's head turned out to be.
 #[derive(Clone, Copy, Debug)]
 enum Head {
-    /// The port has not asked yet, or the head goes alone.
+    /// The port has not asked yet.
     Asked,
     /// The MSDU of the head, of this number, outlived its lifetime: nothing
     /// goes, and it is withdrawn.
@@ -1811,9 +1932,22 @@ enum Head {
     /// nothing goes, and it is withdrawn.
     OfAnotherKey(SequenceNumber),
     /// The head is the controller's, and goes alone.
-    Given(OwnId),
+    Given(OwnId, SequenceNumber),
+    /// The head goes alone.
+    Alone(SequenceNumber),
     /// The head began an aggregate, whose frames join it.
     Joining(Joining),
+}
+
+impl Head {
+    /// The last number of the chain; none where the head does not go.
+    const fn last(&self) -> Option<SequenceNumber> {
+        match self {
+            Self::Given(_, sequence) | Self::Alone(sequence) => Some(*sequence),
+            Self::Joining(joining) => Some(joining.last),
+            Self::Asked | Self::Expired(_) | Self::RetryLimit(_) | Self::OfAnotherKey(_) => None,
+        }
+    }
 }
 
 /// The publication of one TID, asked by the port of its list's records
@@ -1897,6 +2031,8 @@ struct Joining {
     /// The least octets between two subframes' starts.
     minimum: SubframeDistance,
     count: usize,
+    /// The number of the last that joined.
+    last: SequenceNumber,
     length: AmpduLength,
 }
 
@@ -1908,6 +2044,7 @@ impl Joining {
         if !matches!(record.what, What::Msdu(_))
             || record.number != self.number
             || self.window.ahead(record.sequence)
+            || self.window.doubts(record.sequence)
             || self.count >= self.limit.subframes()
         {
             return None;
@@ -1923,6 +2060,7 @@ impl Joining {
             return Joins::No;
         };
         self.count = self.count.saturating_add(1);
+        self.last = record.sequence;
         self.length = length;
         Joins::Yes
     }
@@ -1986,7 +2124,7 @@ where
                 .filter(|going| going.id == id)
                 .and_then(|going| going.stage(tries.singles(), self.now));
             self.head = match &stage {
-                Some(_) => Head::Given(id),
+                Some(_) => Head::Given(id, head.sequence),
                 None => Head::Expired(head.sequence),
             };
             return stage.map(|stage| Ppdu::Single(stage.in_bss(bss.color)));
@@ -2019,6 +2157,7 @@ where
         // contends by now, so that neither is ever an earlier one's.
         if let (Some(window), Some(ht), Some(next)) = (*tid.select(&link.windows), link.ht, next)
             && !window.ahead(next.sequence)
+            && !window.doubts(head.sequence)
             && let Some(AggregateRates { rate }) = self.rates.aggregate(PpduPlan {
                 queue,
                 kind: PpduKind::Aggregate,
@@ -2044,6 +2183,7 @@ where
                 ),
                 minimum: minimum.distance(),
                 count: 1,
+                last: head.sequence,
                 length: AmpduLength::of_head(head.psdu),
             };
             if joining.with(next).is_some() {
@@ -2077,6 +2217,7 @@ where
             self.head = Head::RetryLimit(head.sequence);
             return None;
         };
+        self.head = Head::Alone(head.sequence);
         Some(Ppdu::Single(SinglePlan {
             protection: match response {
                 TxResponse::None => Protection::None,
@@ -2090,10 +2231,11 @@ where
         match &mut self.head {
             Head::Joining(joining) => joining.join(next),
             Head::Asked
+            | Head::Alone(_)
             | Head::Expired(_)
             | Head::RetryLimit(_)
             | Head::OfAnotherKey(_)
-            | Head::Given(_) => Joins::No,
+            | Head::Given(..) => Joins::No,
         }
     }
 

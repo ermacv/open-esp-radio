@@ -19,12 +19,12 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AggregateOutcome, AggregatePpdu, ChainKey, DataPlanePort, Delivery, FrameSet,
-    HardwareIs, Ieee80211Capabilities, PairwiseAt, PhyRate, PortBase, PortRates, Sent, SentOf,
-    Settlement, SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca, TxContender, TxEstimate,
-    TxOutcome, TxPort, VifRole,
+    AggregateEnd, AggregateOutcome, AggregatePpdu, BlockAckReport, ChainKey, DataPlanePort,
+    Delivery, FrameSet, HardwareIs, Ieee80211Capabilities, PairwiseAt, PhyRate, PortBase,
+    PortRates, Sent, SentOf, Settlement, SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca,
+    TxContender, TxEstimate, TxOutcome, TxPort, VifRole,
 };
-use oer_protocols_ieee80211_core_upper_mac::block_ack::acknowledges;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::Told;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
 use oer_protocols_ieee80211_wire::ampdu::{AmpduLength, PsduOctets};
 use oer_protocols_ieee80211_wire::frame::{set_more_data, set_retry_bit};
@@ -423,10 +423,29 @@ pub(crate) struct Holds {
     /// Since when its data goes.
     pub(crate) let_go: Instant,
     pub(crate) miss: Miss,
+    pub(crate) believes: Believes,
     /// Whether the agreement that the chain went under still runs.
     pub(crate) under: Under,
     /// How a frame of the controller's goes, while it is not given up.
     pub(crate) manner: Option<Manner>,
+}
+
+/// Of which numbers a BlockAck of the TID is believed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Believes {
+    /// Of those up to the newest that was on the air under the agreement that runs.
+    UpTo(SequenceNumber),
+    /// Of all: no agreement runs, so nothing is sent again.
+    All,
+}
+
+/// Whether a chain was on the air.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WasOnAir {
+    /// No frame of it: the air was denied, its RTS found no answer, or it was withdrawn before.
+    No,
+    /// It was, or nobody knows.
+    Maybe,
 }
 
 /// What a chain that is on the air went under.
@@ -512,10 +531,20 @@ struct Tally {
     transmission: Transmission,
     /// What it comes to that nothing answered it.
     miss: Miss,
+    says: Says,
     /// The PSDU its frames went in.
     psdu: Psdu,
     /// What became of a frame of the controller's, which goes alone.
     given: Came,
+}
+
+/// Whether the answer to a chain says anything of its frames.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Says {
+    #[default]
+    OfThem,
+    /// Its recipient's window is past them ([`Told::Past`]): no lesson for the rates either.
+    Nothing,
 }
 
 /// The PSDU a chain went in, as its frames are asked in their order.
@@ -747,7 +776,14 @@ where
                 // frame kept from an earlier chain leaves a gap before
                 // the younger ones it goes with.
                 TxOutcome::Ended(AggregateEnd::Delivered { report, .. }) => {
-                    acknowledges(*report, record.sequence)
+                    let told = match link.believes {
+                        Believes::UpTo(newest) => Told::of(*report, newest),
+                        Believes::All => Told::OfThem(*report),
+                    };
+                    if let Told::Past(_) = told {
+                        tally.says = Says::Nothing;
+                    }
+                    told.delivered(record.sequence)
                 }
                 _ => false,
             },
@@ -850,6 +886,10 @@ pub struct Ended<K, B, D, const PEERS: usize> {
     /// The number its TID's window moves to: the oldest kept, else the one
     /// after the last that left; `None` when it was not current.
     pub window_to: Option<SequenceNumber>,
+    /// Whether its frames were on the air.
+    pub was: WasOnAir,
+    /// The BlockAck that answered it, when it was an aggregate.
+    pub report: Option<BlockAckReport>,
     /// What became of a frame of the controller's; nothing of a chain of data.
     pub(crate) given: Came,
 }
@@ -888,6 +928,21 @@ where
         let current =
             matches!(settling, Settling::Running { .. }) && tally.chain_link == ChainLink::Current;
         let miss = tally.miss;
+        let tried = match &sent {
+            Sent::Single { outcome, .. } => single_tried(outcome),
+            Sent::Aggregate { outcome, .. } => aggregate_tried(outcome),
+        };
+        let was = match tried {
+            Tried::Sent => WasOnAir::Maybe,
+            Tried::Not | Tried::AsRts => WasOnAir::No,
+        };
+        let report_of = match &sent {
+            Sent::Aggregate {
+                outcome: TxOutcome::Ended(AggregateEnd::Delivered { report, .. }),
+                ..
+            } => Some(*report),
+            Sent::Aggregate { .. } | Sent::Single { .. } => None,
+        };
         let lesson = match sent {
             _ if !current => None,
             Sent::Single { outcome, .. } => Some(RateLesson::Single(outcome)),
@@ -912,7 +967,11 @@ where
         }
         // It is told as any end; the lesson alone is withheld.
         // A frame of the controller's goes at a rate that nothing teaches.
-        .filter(|_| miss == Miss::Counts && matches!(tally.given, Came::Nothing));
+        .filter(|_| {
+            miss == Miss::Counts
+                && tally.says == Says::OfThem
+                && matches!(tally.given, Came::Nothing)
+        });
         Ended {
             queue,
             window,
@@ -922,6 +981,8 @@ where
             dropped: tally.dropped,
             kept: tally.kept,
             window_to: tally.moves.window_to().filter(|_| current),
+            was,
+            report: report_of,
             given: tally.given,
         }
     }

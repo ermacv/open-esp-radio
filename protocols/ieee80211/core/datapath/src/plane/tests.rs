@@ -189,7 +189,7 @@ impl EventSink<DataEvent> for Told {
         match event {
             DataEvent::DataLost(loss) => self.lost.push(loss),
             DataEvent::AggregateSettled(settled) => self.settled = Some(settled),
-            DataEvent::MsduRefused(_) => {}
+            DataEvent::MsduRefused(_) | DataEvent::BlockAckOverstated { .. } => {}
         }
     }
 }
@@ -489,6 +489,9 @@ cases! {
     an_aggregate_the_policy_gives_no_rate_sends_its_head_alone => no_aggregate_rate,
     an_aggregate_is_bound_by_its_category_s_txop_limit_and_a_limit_of_zero_bounds_none => txop_limit,
     a_set_announced_between_two_publications_bounds_the_second => txop_limit_changed,
+    a_number_whose_chain_was_denied_the_air_was_not_sent => bits_behind_denied,
+    a_number_whose_chain_got_no_cts_was_not_sent => bits_behind_an_unanswered_rts,
+    a_number_whose_chain_was_missed_was_sent => bits_behind_a_miss,
     short_frames_are_spaced_by_the_octets_a_fast_rate_sends_in_the_recipient_s_time => short_frames_fast,
     a_slow_rate_spaces_no_frame_apart_for_the_same_recipient => short_frames_slow,
     an_aggregate_that_reached_no_receiver_spends_no_attempt_of_its_frames => unreached,
@@ -1692,18 +1695,11 @@ fn short_frames_slow(model: Installed<'_>) {
     short_frames(model, ht_mcs0(), 5, 5 * 76);
 }
 
-/// The access point announces a limit for best effort between two
-/// publications: the second is bound by it.
-fn txop_limit_changed(model: Installed<'_>) {
+/// The set of a BSS that limits a best effort TXOP to 1.504 ms.
+fn limited_best_effort() -> SupportedEdca<ModelCaps> {
     use oer_protocols_ieee80211_wire::extensions::wmm::{
         TxopLimit, WmmAcParameters, WmmParameterSet,
     };
-    let mut world = World::at(model, link(LinkProtection::Open), ht_mcs0());
-    world.agree(BE, 64);
-    for tag in 0..8 {
-        assert_eq!(world.offer(&ethernet(tag, 500), BE), Intake::Taken(BE));
-    }
-    assert_eq!(world.publish().1.len(), 8);
     let standard = WmmParameterSet::WMM_DEFAULT;
     let limited = |category| {
         let of = standard.access_category(category);
@@ -1716,19 +1712,66 @@ fn txop_limit_changed(model: Installed<'_>) {
             of
         }
     };
-    world.plane.edca(
-        SupportedEdca::new(EdcaParameterSet::new(
-            WmmParameterSet::new(
-                standard.parameter_set_count,
-                standard.uapsd,
-                WmmAccessCategory::ALL.map(limited),
-            ),
-            oer_protocols_ieee80211_contracts_lower_mac::ByCategory::from_fn(|_| {
-                EdcaParameterSet::DEFAULT_MSDU_LIFETIME
-            }),
-        ))
-        .unwrap(),
-    );
+    SupportedEdca::new(EdcaParameterSet::new(
+        WmmParameterSet::new(
+            standard.parameter_set_count,
+            standard.uapsd,
+            WmmAccessCategory::ALL.map(limited),
+        ),
+        oer_protocols_ieee80211_contracts_lower_mac::ByCategory::from_fn(|_| {
+            EdcaParameterSet::DEFAULT_MSDU_LIFETIME
+        }),
+    ))
+    .unwrap()
+}
+
+/// Eight frames are given to the port, whose chain ends as `air` says, and the next takes two of
+/// them. Its BlockAck has the bits of the two behind them as well: the recipient may have them only
+/// where the eight were on the air. `next` is how many go in each chain after it.
+fn bits_behind(model: Installed<'_>, air: Air, next: [usize; 3]) {
+    let mut world = World::at(model, link(LinkProtection::Open), ht_mcs0());
+    world.agree(BE, 64);
+    for tag in 0..8 {
+        assert_eq!(world.offer(&ethernet(tag, 500), BE), Intake::Taken(BE));
+    }
+    assert_eq!(world.publish().1.len(), 8);
+    world.plane.edca(limited_best_effort());
+    world.answer(air);
+    world.settle();
+    assert_eq!(world.publish().1.len(), 2);
+    let start = SequenceNumber::ZERO;
+    world
+        .port
+        .report(oer_protocols_ieee80211_contracts_lower_mac::BlockAckReport::new(start, 0b1111));
+    assert_eq!(world.settle().counts, Some((2, 0, 0)));
+    for count in next {
+        assert_eq!(world.publish().1.len(), count);
+        world.settle();
+    }
+}
+
+fn bits_behind_denied(model: Installed<'_>) {
+    bits_behind(model, Air::Deny, [1, 1, 2]);
+}
+
+fn bits_behind_an_unanswered_rts(model: Installed<'_>) {
+    bits_behind(model, Air::NoCts, [1, 1, 2]);
+}
+
+fn bits_behind_a_miss(model: Installed<'_>) {
+    bits_behind(model, Air::NoAck, [2, 2, 2]);
+}
+
+/// The access point announces a limit for best effort between two
+/// publications: the second is bound by it.
+fn txop_limit_changed(model: Installed<'_>) {
+    let mut world = World::at(model, link(LinkProtection::Open), ht_mcs0());
+    world.agree(BE, 64);
+    for tag in 0..8 {
+        assert_eq!(world.offer(&ethernet(tag, 500), BE), Intake::Taken(BE));
+    }
+    assert_eq!(world.publish().1.len(), 8);
+    world.plane.edca(limited_best_effort());
     world.answer(Air::NoAck);
     world.settle();
     assert_eq!(world.publish().1.len(), 2);

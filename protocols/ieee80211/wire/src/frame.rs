@@ -1099,6 +1099,18 @@ pub fn set_retry_bit(field: &mut [u8; 2]) {
         .to_bytes();
 }
 
+/// Give an encoded MPDU that has a Sequence Control field, whole and unfragmented, the number
+/// `sequence` (IEEE Std 802.11-2020, 9.2.3 and 9.2.4.4). A shorter one stays as it is.
+pub fn set_sequence_number(mpdu: &mut [u8], sequence: crate::sequence::SequenceNumber) {
+    /// Frame Control, Duration and three addresses.
+    const BEFORE: usize = 2 + 2 + 3 * 6;
+    if let Some((_, rest)) = mpdu.split_first_chunk_mut::<BEFORE>()
+        && let Some(field) = rest.first_chunk_mut::<2>()
+    {
+        *field = sequence.sequence_control().to_bytes();
+    }
+}
+
 /// Say in an MPDU's encoded Frame Control `field` whether more waits for its receiver,
 /// preserving its other bits (IEEE Std 802.11-2020, 9.2.4.1.8).
 pub fn set_more_data(field: &mut [u8; 2], more: BufferedTraffic) {

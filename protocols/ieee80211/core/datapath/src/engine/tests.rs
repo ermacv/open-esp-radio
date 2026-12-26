@@ -61,6 +61,7 @@ mod receive;
 mod renewal;
 mod search;
 mod search_beacons;
+mod search_bits;
 mod search_both;
 mod search_clients;
 mod search_commanded;
@@ -584,6 +585,7 @@ pub(super) enum Event {
     Lost(DataLoss),
     Settled(crate::events::AggregateSettled),
     Refused(IntakeRefusal),
+    Overstated(crate::events::Overstated),
 }
 
 /// The events the engine reported.
@@ -596,6 +598,7 @@ impl EventSink<DataEvent> for Seen {
             DataEvent::DataLost(loss) => Event::Lost(loss),
             DataEvent::AggregateSettled(settled) => Event::Settled(settled),
             DataEvent::MsduRefused(reason) => Event::Refused(reason),
+            DataEvent::BlockAckOverstated { what, .. } => Event::Overstated(what),
         });
     }
 }
