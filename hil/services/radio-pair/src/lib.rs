@@ -967,11 +967,11 @@ pub enum FrameEnd {
     AckTimeout,
     /// Its protection drew no CTS.
     CtsTimeout,
-    /// The air did not take it before its lifetime ended.
+    /// Another queue took its slot, or its RTS failed.
     ContentionLimit,
     /// It aged before it went.
     Expired,
-    /// It was withdrawn before it went.
+    /// The air did not take it before its lifetime ended.
     Withdrawn,
     /// The hardware timed out without its completion.
     HardwareTimeout,
