@@ -369,7 +369,12 @@ there it is an assumption. A frame of dynamic size has no record, and its
 `sp` is no entry-relative value: the function is `Reason::Unframed`.
 
 The psABI's preserved-register contract (`sp` and the saved registers
-restored across a call) is assumed only across a call that links `ra`. A
+restored across a call) is assumed only across a call that links `ra`. The
+values take with it that a call leaves the words of the caller's frame below
+every address made in that frame (`CallAbi` in
+[`riscv-model`](../../../analysis/riscv-model) holds both premises): so the
+address of a device that the compiler keeps on the stack is known where a loop
+polls it. No depth of a stack rests on this. A
 call that links `t0` (x5), as millicode does (`jal t0, __riscv_save_N`
 returns with `sp` lowered by its frame), is a `Reason::UnpreservedCall` site
 unless its callee's own complete graph never moves `sp` (the machine

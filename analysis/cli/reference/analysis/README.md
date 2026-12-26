@@ -267,7 +267,11 @@ through `s0` after a call has no address and is missing from
 `field-accesses`. `--abi riscv-integer` on `function-records`,
 `field-accesses`, `callers` and `register-accesses` assumes the RISC-V integer
 calling convention instead: such a call keeps `sp`, `gp`, `tp` and `s0`-`s11`,
-and `a0`/`a1` become the call's result. It is an explicit assumption, never
+and `a0`/`a1` become the call's result. A word of the function's frame below
+every address that the function makes in it lives through the call too, as
+through a store at an unknown address: the compiler takes no address below its
+object's start, and does not read a call's stack arguments back as its own
+(`CallAbi` in `riscv-model` holds the premise whole). It is an explicit assumption, never
 inferred from ELF flags, and every JSON document records it as `abi`
 (`"riscv-integer"` or `null`). On a captured library archive it turns
 8000-odd accesses at unknown addresses into known ones.

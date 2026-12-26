@@ -371,6 +371,27 @@ pub struct SemanticSummary {
 }
 
 /// Explicit assumption about integer calling conventions; not inferred from ELF flags.
+///
+/// Two things are assumed with it, and neither is read from the machine code:
+///
+/// 1. **A callee leaves the registers it has to preserve** as it found them
+///    ([`Self::callee_saved`], [`Self::unallocatable`]), and gives its result
+///    in [`Self::results`].
+/// 2. **What a function's frame keeps to itself, nobody else changes**: a word
+///    of the frame below the lowest address in it that the function makes lives
+///    through a call and through a store whose address is not known. This rests
+///    on the compiler in two ways:
+///    - an address made of an object is never taken below that object's start,
+///      by the function, by its callee or by whoever else holds it;
+///    - at the bottom of the frame lie the arguments a call passes on the
+///      stack, which the psABI lets the callee change. The compiler does not
+///      read them back as its own: a word it asks again after the call is none
+///      of them.
+///
+///    A function whose own instructions do not show both ends of this has no
+///    such word: one that moves `sp` behind its first call or by what is no
+///    constant, stores `sp`, or makes an address of it by more than adding a
+///    constant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CallAbi {
