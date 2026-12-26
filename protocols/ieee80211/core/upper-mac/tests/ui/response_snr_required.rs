@@ -3,9 +3,9 @@
 //! no controller.
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AckSnr, AggregateOutcome, BlockAckSnr, SingleOutcome, Snr, SnrSample,
+    AckSnr, AggregateOutcome, BlockAckSnr, Snr, SnrSample,
 };
-use oer_protocols_ieee80211_core_upper_mac::rate_control::{BlockAckTally, RateControl};
+use oer_protocols_ieee80211_core_upper_mac::rate_control::{AloneLeft, BlockAckTally, RateControl};
 
 /// Evidence that splits into an SNR sample or none.
 pub struct Measured(Snr);
@@ -33,9 +33,9 @@ type Evidence = Opaque;
 pub fn alone<C: RateControl>(
     control: &mut C,
     now: Instant,
-    outcome: &SingleOutcome<Evidence, ()>,
+    left: &AloneLeft<Evidence>,
 ) {
-    control.alone_settled(now, outcome); // ui-error: E0277
+    control.alone_left(now, core::num::NonZeroU16::MIN, left); // ui-error: E0277
 }
 
 pub fn aggregate<C: RateControl>(

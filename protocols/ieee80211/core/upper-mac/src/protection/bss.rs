@@ -1,8 +1,8 @@
 //! Protection inputs and decisions shared by upper-MAC and the family policy.
 use oer_portable_values_bounded::Set;
-use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
-use oer_protocols_ieee80211_contracts_lower_mac::Protection;
+use oer_protocols_ieee80211_contracts_lower_mac::TxResponse;
 use oer_protocols_ieee80211_wire::{
+    ampdu::PsduOctets,
     he::{HePacketPadding, HeTxopDurationRtsThreshold},
     phy::{LegacyRate, PhyRate},
     protection::{ErpProtection, HtProtectionMode},
@@ -109,7 +109,7 @@ impl RtsLengthThreshold {
     }
 }
 
-/// Receiver class taken from the MPDU Address 1 field.
+/// Who a PPDU is for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TxReceiver {
     /// Unicast receiver.
@@ -119,12 +119,12 @@ pub enum TxReceiver {
 }
 
 impl TxReceiver {
-    /// Classify the receiver address (RA). The Ethernet destination of a
-    /// To-DS frame is Address 3 and does not select the exchange.
-    pub const fn from_address1(address1: Eui48) -> Self {
-        match address1.kind() {
-            Eui48Kind::Group(_) => Self::Group,
-            Eui48Kind::Individual(_) => Self::Individual,
+    /// Who a PPDU that solicits `response` is for: a group answers neither a frame nor an RTS
+    /// (IEEE Std 802.11-2024, 10.3.6).
+    pub const fn of(response: TxResponse) -> Self {
+        match response {
+            TxResponse::None => Self::Group,
+            TxResponse::Ack | TxResponse::BlockAck => Self::Individual,
         }
     }
 }
@@ -132,67 +132,19 @@ impl TxReceiver {
 /// The PSDU carried by one PPDU.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TxPsdu {
-    /// One MPDU; `length` includes MIC and FCS.
-    Mpdu {
-        #[doc = "Complete PSDU length in octets, including MIC and FCS."]
-        length: u32,
-    },
-    /// One A-MPDU; `length` is the complete aggregate, the HE APEP length.
-    Ampdu {
-        #[doc = "Complete PSDU length in octets, including MIC and FCS."]
-        length: u32,
-    },
-}
-
-impl TxPsdu {
-    /// Complete PSDU length in octets, including MIC and FCS.
-    pub const fn length(self) -> u32 {
-        match self {
-            Self::Mpdu { length } | Self::Ampdu { length } => length,
-        }
-    }
+    /// One MPDU, of the PSDU's length with its MIC and FCS.
+    Mpdu(PsduOctets),
+    /// One A-MPDU.
+    Ampdu,
 }
 
 /// One PPDU presented for protection selection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProtectedPpdu {
-    /// PHY rate of the PPDU or preceding control frame.
+    /// PHY rate of the PPDU.
     pub rate: PhyRate,
-    /// Receiver class of Address 1.
+    /// Who it is for.
     pub receiver: TxReceiver,
-    /// Payload form and complete PSDU length.
+    /// Payload form.
     pub psdu: TxPsdu,
-}
-
-oer_portable_values_bounded::members! {
-    /// Why one PPDU is protected; several sources can apply at once, a set
-    /// of them.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub enum TxProtectionReason {
-        /// ERP protection applies.
-        Erp,
-        /// HT protection applies.
-        Ht,
-        /// HE duration exceeds the advertised threshold.
-        HeTxopDuration,
-        /// PSDU length exceeds the local RTS threshold.
-        Length,
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-/// Selected exchange together with every applicable requirement.
-pub struct TxProtectionDecision {
-    /// Control exchange selected by the profile.
-    pub protection: Protection,
-    /// Requirements that selected this exchange.
-    pub reasons: Set<TxProtectionReason>,
-}
-
-impl TxProtectionDecision {
-    /// No preceding control exchange or applicable reason.
-    pub const UNPROTECTED: Self = Self {
-        protection: Protection::None,
-        reasons: Set::EMPTY,
-    };
 }

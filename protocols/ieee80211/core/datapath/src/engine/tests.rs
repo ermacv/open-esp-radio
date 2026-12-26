@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::AggregateRetry;
+use crate::events::AloneEnd;
 use crate::heard::{Class, Heard, Shares, UnitDesk, UnitTicket};
 use crate::lent::{LentData, Msdus};
 use crate::model::{Clients, FixedDraws, Queues, Running, running};
@@ -25,6 +26,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{HardwareIs, TxPort, VifRole};
 use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RateSupport, Snr, Width};
 use oer_protocols_ieee80211_contracts_lower_mac::{ReceivePort, RetryPlan, TxTypes};
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
+use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
     BlockAckTally, MpduOutcome, NegotiatedLegacyRates, RatePeer, SoundingReport,
 };
@@ -111,6 +113,7 @@ pub(super) const POLICY: ReceivePolicy = ReceivePolicy {
 pub(super) fn interface(bss: BssData<ModelCaps>) -> InterfacePolicy<ModelCaps, ()> {
     InterfacePolicy {
         bss,
+        rts: RtsThreshold::Off,
         agreements: BankShare::new(MODEL_AGREEMENTS as u8),
         rates: (),
     }
@@ -545,7 +548,6 @@ pub(super) fn once<R>(rate: R) -> RetryPlan<R> {
     RetryPlan::new(RetryStage {
         rate,
         transmissions: NonZeroU8::MIN,
-        protection: Protection::None,
     })
 }
 
@@ -583,6 +585,8 @@ pub(super) struct Fixed {
     pub aggregate: PhyRate,
     pub heeds: Heeds,
     pub lessons: usize,
+    /// What the frames alone taught: their attempts and how they left.
+    pub alone: Vec<(u16, MpduOutcome)>,
     /// What it was made with.
     pub made: (RatePeer, LinkMetric),
 }
@@ -596,6 +600,7 @@ impl RateControl for Fixed {
             aggregate: ht(),
             heeds: Heeds::Width,
             lessons: 0,
+            alone: Vec::new(),
             made: (*peer, metric),
         }
     }
@@ -612,7 +617,14 @@ impl RateControl for Fixed {
         SoundingReport::Ofdm6M
     }
 
-    fn alone_ended(&mut self, _: Instant, _: NonZeroU16, _: MpduOutcome, _: Option<Snr>) {
+    fn alone_ended(
+        &mut self,
+        _: Instant,
+        attempts: NonZeroU16,
+        outcome: MpduOutcome,
+        _: Option<Snr>,
+    ) {
+        self.alone.push((attempts.get(), outcome));
         self.lessons += 1;
     }
 
@@ -708,13 +720,17 @@ pub(super) enum Event {
     StartsAhead(u8),
 }
 
-/// The events the engine reported.
+/// The events the engine reported, and apart from them how each chain of one frame ended.
 #[derive(Default)]
-pub(super) struct Seen(pub Vec<Event>);
+pub(super) struct Seen(pub Vec<Event>, pub Vec<AloneEnd>);
 
 impl EventSink<DataEvent> for Seen {
     fn event(&mut self, event: DataEvent) {
         self.0.push(match event {
+            DataEvent::AloneSettled { end, .. } => {
+                self.1.push(end);
+                return;
+            }
             DataEvent::DataLost(loss) => Event::Lost(loss),
             DataEvent::AggregateSettled(settled) => Event::Settled(settled),
             DataEvent::MsduRefused(reason) => Event::Refused(reason),
@@ -3069,7 +3085,6 @@ fn an_access_points_head_whose_plan_shrank_is_withdrawn_at_its_retry_limit() {
             RetryPlan::new(RetryStage {
                 rate,
                 transmissions: NonZeroU8::new(3).unwrap(),
-                protection: Protection::None,
             }),
         );
         around.port.set_air(BEST_EFFORT, Air::Hold);
@@ -3108,7 +3123,6 @@ fn an_access_points_second_transmission_takes_its_plan_s_second_stage() {
                 .then(RetryStage {
                     rate: slow,
                     transmissions: NonZeroU8::MIN,
-                    protection: Protection::None,
                 })
                 .ok()
                 .unwrap(),
@@ -3149,7 +3163,6 @@ fn an_attempt_off_the_air_counts_and_keeps_the_stage() {
             let second = RetryStage {
                 rate: slow,
                 transmissions: NonZeroU8::new(2).unwrap(),
-                protection: Protection::None,
             };
             plans(engine, once(fast).then(second).ok().unwrap());
             around.port.set_air(BEST_EFFORT, Air::Hold);
@@ -3181,7 +3194,6 @@ fn an_access_points_expired_head_is_withdrawn_at_its_publication() {
             RetryPlan::new(RetryStage {
                 rate,
                 transmissions: NonZeroU8::new(3).unwrap(),
-                protection: Protection::None,
             }),
         );
         around.port.set_air(BEST_EFFORT, Air::Hold);

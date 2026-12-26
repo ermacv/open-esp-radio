@@ -19,6 +19,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, AggregateWent, PhyRate, Protection, SingleEnd, SingleOutcome,
     SingleWent, TxEstimate, TxOutcome, TxResponse,
 };
+use oer_protocols_ieee80211_core_upper_mac::protection::Txop;
 use oer_protocols_ieee80211_wire::{
     ampdu::PsduOctets, extensions::wmm::TxopLimit, phy::LegacyRate,
 };
@@ -52,26 +53,58 @@ const CTS: PsduOctets = PsduOctets::new(14);
 /// BA Control, Starting Sequence Control, an 8-octet bitmap, FCS).
 const BLOCK_ACK: PsduOctets = PsduOctets::new(32);
 
+/// A SIFS and the frame `$psdu` behind it at `$rate`, counted at the build.
+macro_rules! response {
+    ($rate:expr, $psdu:expr) => {
+        const {
+            match PhyRate::Legacy($rate).max_ppdu_duration($psdu) {
+                Some(air) => air.saturating_add(SIFS),
+                None => panic!("a response's time is counted"),
+            }
+        }
+    };
+}
+
 /// The response's SIFS and frame, at the lowest mandatory rate of the
 /// eliciting PPDU's modulation class: 1 Mb/s DSSS long preamble after
 /// DSSS/CCK, 6 Mb/s OFDM non-HT after OFDM, HT and HE. The access point's
-/// real response rate is at least that, so the model errs long. `None`
-/// for a rate the model cannot time.
+/// real response rate is at least that, so the model errs long.
 ///
 /// SOURCE: IEEE Std 802.11-2020 10.6.6.5.2 (a control response goes at a
 /// basic rate of the eliciting frame's modulation class), 15.4.3 and 17.4.3
 /// (TXTIME).
-pub fn response_air(rate: PhyRate, response: TxResponse) -> Option<Duration> {
-    let psdu = match response {
-        TxResponse::None => return Some(Duration::ZERO),
-        TxResponse::Ack => ACK,
-        TxResponse::BlockAck => BLOCK_ACK,
-    };
-    let basic = match rate {
-        PhyRate::Legacy(rate) if !rate.is_ofdm() => LegacyRate::Dsss1M,
-        PhyRate::Legacy(_) | PhyRate::Ht(_) | PhyRate::He(_) => LegacyRate::Ofdm6M,
-    };
-    ppdu_air(PhyRate::Legacy(basic), psdu)?.checked_add(SIFS)
+pub const fn response_air(rate: PhyRate, solicited: TxResponse) -> Duration {
+    const DSSS: LegacyRate = LegacyRate::Dsss1M;
+    const OFDM: LegacyRate = LegacyRate::Ofdm6M;
+    match (rate, solicited) {
+        (_, TxResponse::None) => Duration::ZERO,
+        (PhyRate::Legacy(rate), TxResponse::Ack) if !rate.is_ofdm() => response!(DSSS, ACK),
+        (PhyRate::Legacy(rate), TxResponse::BlockAck) if !rate.is_ofdm() => {
+            response!(DSSS, BLOCK_ACK)
+        }
+        (_, TxResponse::Ack) => response!(OFDM, ACK),
+        (_, TxResponse::BlockAck) => response!(OFDM, BLOCK_ACK),
+    }
+}
+
+/// How the exchange of a PPDU of `psdu` at `rate` and its response, the TXOP without what goes
+/// ahead, lasts against `threshold`. It is compared by length, with the longest PSDU whose
+/// exchange ends before the threshold does: where no PSDU's does, the shortest reaches it.
+pub(crate) fn txop(
+    rate: PhyRate,
+    psdu: PsduOctets,
+    solicited: TxResponse,
+    threshold: Duration,
+) -> Txop {
+    const STEP: Duration = Duration::from_micros(1);
+    let shorter = threshold
+        .checked_sub(response_air(rate, solicited))
+        .and_then(|left| left.checked_sub(STEP))
+        .and_then(|left| rate.max_psdu_within(left));
+    match shorter {
+        Some(longest) if psdu <= longest => Txop::Shorter,
+        Some(_) | None => Txop::Reaches,
+    }
 }
 
 /// The PPDU that carries `psdu` at `rate`, the wire's own bound of it.
@@ -113,9 +146,7 @@ pub(crate) fn aggregate_air(
         // What the model cannot time, or what the exchange alone fills,
         // leaves no time for the PPDU.
         protection_air(protection)
-            .and_then(|protection| {
-                protection.checked_add(response_air(rate, TxResponse::BlockAck)?)
-            })
+            .and_then(|protection| protection.checked_add(response_air(rate, TxResponse::BlockAck)))
             .and_then(|around| limit.span().checked_sub(around))
             .unwrap_or(Duration::ZERO)
     });
@@ -127,7 +158,7 @@ pub(crate) fn aggregate_air(
 
 /// One transmission of `psdu` at `rate` and its response.
 pub fn transmission_air(rate: PhyRate, psdu: PsduOctets, response: TxResponse) -> Option<Duration> {
-    ppdu_air(rate, psdu)?.checked_add(response_air(rate, response)?)
+    ppdu_air(rate, psdu)?.checked_add(response_air(rate, response))
 }
 
 /// `air` as an estimate: unknown when the model could not time it.

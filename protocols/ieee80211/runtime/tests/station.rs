@@ -6,6 +6,7 @@ use core::num::NonZeroU8;
 use core::pin::pin;
 use core::task::{Context, Waker};
 use oer_protocols_ieee80211_contracts_lower_mac::PhyRate;
+use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 
@@ -177,6 +178,7 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                         IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1])).unwrap(),
                         InterfacePolicy {
                             bss: BssData::unknown(),
+                            rts: RtsThreshold::Off,
                             agreements: BankShare::new(MODEL_AGREEMENTS as u8),
                             rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
                         },

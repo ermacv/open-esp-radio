@@ -22,8 +22,7 @@ use crate::rate_schedule::{schedule_attempts, schedule_state};
 use crate::retry_ladder::ordinary_retry_rate;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Band, Ieee80211Capabilities, LinkMetric, Protection, RateSupport, RetryPlan, RetryStage, Snr,
-    Width,
+    Band, Ieee80211Capabilities, LinkMetric, RateSupport, RetryPlan, RetryStage, Snr, Width,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
@@ -1750,7 +1749,6 @@ impl<K: Ieee80211Capabilities + 'static> RateControl for EspressifRateControl<K>
             rate: ordinary_retry_rate(initial, failures)
                 .map_or(initial, |rate| self.decode.negotiated(rate)),
             transmissions,
-            protection: Protection::None,
         };
         let behind_second = first.saturating_add(second.get());
         let behind_third = behind_second.saturating_add(third.get());
@@ -1758,7 +1756,6 @@ impl<K: Ieee80211Capabilities + 'static> RateControl for EspressifRateControl<K>
             RetryStage {
                 rate: initial,
                 transmissions: first,
-                protection: Protection::None,
             },
             [
                 Some(after(first.get(), second)),

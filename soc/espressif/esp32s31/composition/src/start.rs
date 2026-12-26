@@ -252,6 +252,17 @@ fn count(causes: ResetCauses) -> u32 {
     starts::count(supply)
 }
 
+/// Say how the last start ended: in a frame of its own, or each line's octets would lie in the
+/// frame of the program's start for good.
+#[inline(never)]
+fn say_the_last(mut early: early::Booting<'_>, causes: ResetCauses, stood: &[Stood; HARTS]) {
+    reset_causes::say(causes, &mut early);
+    stood::say(stood, |line| early.line(line).is_whole());
+    if let Some(record) = panic::peek_previous() {
+        diagnostics::say_previous_panic(&mut early, &record);
+    }
+}
+
 impl<O> Chip<O> {
     /// Below the program: the entry makes it once, from the boot's one hand-over.
     #[doc(hidden)]
@@ -322,14 +333,7 @@ impl<O> Chip<O> {
             self.root.into_runtime(early::speaks()),
             |parts| crate::arm_watchdogs(parts, hang),
             table,
-            |(hardware, ..)| {
-                let mut early = early::Booting::of(hardware);
-                reset_causes::say(self.causes, &mut early);
-                stood::say(&stood, |line| early.line(line).is_whole());
-                if let Some(record) = panic::peek_previous() {
-                    diagnostics::say_previous_panic(&mut early, &record);
-                }
-            },
+            |(hardware, ..)| say_the_last(early::Booting::of(hardware), self.causes, &stood),
         )?
         .into_parts();
         // From here on a hart that locks stands there, and the watchdog ends it: its own reset

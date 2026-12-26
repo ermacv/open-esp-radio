@@ -5,7 +5,7 @@
 //! ([`FlowingData`](super::FlowingData) and what it lends) reaches the part itself.
 
 use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Width};
-use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::{AloneLeft, RateControl};
 
 use super::access_point::{AccessPointLane, AccessPointTickets, BssIs, Looked};
 use super::beacons::Beat;
@@ -37,8 +37,8 @@ use crate::plane::{
 };
 use crate::queues::{CONTENDERS, QueueSet, TxList, TxQueues};
 use crate::record::{
-    Attempt, Ended, Frame, Holds, LinkSerial, Miss, OwnReads, PacketNumberOf, Settled, Settling,
-    What, settle_one,
+    Attempt, Ended, Frame, GivenUp, Holds, LinkSerial, Miss, OwnReads, PacketNumberOf, Settled,
+    Settling, What, settle_one,
 };
 use core::mem::MaybeUninit;
 use oer_portable_memory_placement::Occupied;
@@ -217,6 +217,7 @@ impl<
     ) -> Occupied<'r, Self> {
         let InterfacePolicy {
             bss,
+            rts,
             agreements: share,
             rates,
         } = interface;
@@ -239,7 +240,7 @@ impl<
             Self {
                 own,
                 rates,
-                plane: DataPlane::new(peers, bss),
+                plane: DataPlane::new(peers, bss, rts),
                 keys: PairwiseSlot::onto(pairwise, keys.each_mut(), |place, slot| {
                     Occupied::fill(place, PeerKey::new(slot))
                 }),
@@ -954,12 +955,9 @@ macro_rules! of_one_part {
                     let order = Order { form, key };
                     let (did, came) = port.on_channel(|port, on| {
                         let mut given = part.goes_behind(on, queue);
-                        let Some(mut rates) = part.minted(own, on) else {
-                            return (Attempt::Waits, Came::Nothing);
-                        };
                         let mut starting = Starting {
                             now: starting.now,
-                            rates: &mut rates,
+                            rates: &mut Minted::new(on),
                             draws: &mut *starting.draws,
                         };
                         let order = (order, given.as_mut());
@@ -969,13 +967,18 @@ macro_rules! of_one_part {
                         (did, given.map_or(Came::Nothing, |given| given.came))
                     });
                     part.own_came(came);
+                    if let Attempt::Dropped(GivenUp::After(attempts)) = did {
+                        let left = AloneLeft::GivenUp;
+                        let lesson = RateLesson::Single { attempts, left };
+                        part.learns::<P::Ack, P::BlockAck, P::Denial>(own, lesson, starting.now);
+                    }
                     match (form, &did) {
                         (Form::Alone(_), Attempt::Went) => {
                             part.poll_is(own, Retrieval::Sent(queue.tid()));
                         }
                         // What answered the poll is given up; of one not answered yet the next
                         // frame does.
-                        (Form::Alone(_), Attempt::Dropped) => part.answered(own, queue.tid()),
+                        (Form::Alone(_), Attempt::Dropped(_)) => part.answered(own, queue.tid()),
                         (Form::Alone(_), Attempt::Busy | Attempt::Waits)
                         | (Form::Fits | Form::Given, _) => {}
                     }
@@ -2289,17 +2292,6 @@ impl<
     const WINDOW: usize,
 > Part<'r, 'id, P, I, Pace, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
 {
-    /// The rates of `peer`'s next publication, of the call of `on`; `None` without a link.
-    fn minted<'c>(
-        &self,
-        peer: PeerOf<I, COUNT>,
-        on: &OnChannel<'c, P::Caps>,
-    ) -> Option<Minted<'c, P::Caps>> {
-        let kept = &self.plane.linked(peer)?.kept;
-        let width = width_on(on.channel());
-        Some(Minted::of(on, width, &kept.rates, kept.slowest))
-    }
-
     /// How often a frame of `peer`'s goes alone, by its controller's plan `width` wide.
     fn transmissions(&self, peer: PeerOf<I, COUNT>, width: Width) -> u16 {
         self.plane
@@ -2319,7 +2311,7 @@ impl<
         };
         let rates = &mut linked.kept.rates;
         match lesson {
-            RateLesson::Single(outcome) => rates.alone_settled(now, &outcome),
+            RateLesson::Single { attempts, left } => rates.alone_left(now, attempts, &left),
             RateLesson::Aggregate { tally, outcome } => {
                 rates.aggregate_settled(now, tally, &outcome);
             }

@@ -24,6 +24,7 @@ use oer_protocols_ieee80211_core_datapath::plane::{BssData, DataLink};
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
+use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_testing_model::{
     MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps,
@@ -222,7 +223,10 @@ struct Losses(Vec<DataEvent>);
 
 impl EventSink<DataEvent> for Losses {
     fn event(&mut self, event: DataEvent) {
-        self.0.push(event);
+        // How a chain ended is no loss.
+        if !matches!(event, DataEvent::AloneSettled { .. }) {
+            self.0.push(event);
+        }
     }
 }
 
@@ -490,6 +494,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
                     oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
                     InterfacePolicy {
                         bss: BssData::unknown(),
+                        rts: RtsThreshold::Off,
                         agreements: BankShare::new(MODEL_AGREEMENTS as u8),
                         rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
                     },

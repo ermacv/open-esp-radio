@@ -279,7 +279,16 @@ pub trait Publish<'c, R, K> {
     ) -> Option<Ppdu<SinglePpdu<'c, K>, AggregatePpdu<'c, K>>>;
     /// Whether the frame of `next`, after those that joined, joins the
     /// aggregate.
+    ///
+    /// **A frame to which the answer is yes is in the chain that starts.** The port asks this of
+    /// no frame that it would then leave out, and starts no chain without one that joined: the
+    /// publication counts the chain's length by its own answers, and [`Self::protection`] goes
+    /// by that length.
     fn joins(&mut self, next: &R) -> Joins;
+    /// The control exchange that goes ahead of the chain. The port asks it once, as it starts the
+    /// chain, after the last frame joined, and never when nothing goes: how long the PPDU lasts
+    /// is known by then, and what goes ahead of it may hang on that.
+    fn protection(&mut self) -> crate::Protection;
     /// The key that seals the chain, of the record of its `head`: the one that the frame's
     /// packet number was drawn of, whatever key its peer or group has now. The port asks it once,
     /// as it starts a chain whose head is sealed, and never of an open one.

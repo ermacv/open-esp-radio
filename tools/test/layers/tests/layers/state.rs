@@ -852,7 +852,7 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "protocols/network/core/src/owner.rs::Transmitted.ended",
-        "724/6",
+        "correct: the declared work that ended with this frame, absent when none did",
     ),
     (
         "protocols/network/contracts/ethernet/src/slot.rs::Slot.held",
@@ -931,15 +931,15 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         RECORD,
     ),
     (
-        "hil/probes/esp32s31-rx-ring/src/image.rs::Kept.first_words",
+        "hil/probes/esp32s31-rx-ring/src/image.rs::PortStored.first_words",
         RECORD,
     ),
     (
-        "hil/probes/esp32s31-rx-ring/src/image.rs::Kept.sender",
+        "hil/probes/esp32s31-rx-ring/src/image.rs::PortStored.sender",
         RECORD,
     ),
     (
-        "hil/probes/esp32s31-rx-ring/src/image.rs::Kept.stop_words",
+        "hil/probes/esp32s31-rx-ring/src/image.rs::PortStored.stop_words",
         RECORD,
     ),
     (
@@ -963,27 +963,27 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         RECORD,
     ),
     (
-        "hil/probes/esp32s31-rx-ring/src/session.rs::Kept.between",
+        "hil/probes/esp32s31-rx-ring/src/session.rs::Stored.between",
         RECORD,
     ),
     (
-        "hil/probes/esp32s31-rx-ring/src/session.rs::Kept.brought",
+        "hil/probes/esp32s31-rx-ring/src/session.rs::Stored.brought",
         RECORD,
     ),
     (
-        "hil/probes/esp32s31-rx-ring/src/session.rs::Kept.last_pass",
+        "hil/probes/esp32s31-rx-ring/src/session.rs::Stored.last_pass",
         RECORD,
     ),
     (
-        "hil/probes/esp32s31-rx-ring/src/session.rs::Kept.powered",
+        "hil/probes/esp32s31-rx-ring/src/session.rs::Stored.powered",
         RECORD,
     ),
     (
-        "hil/probes/esp32s31-rx-ring/src/session.rs::Kept.taken_down",
+        "hil/probes/esp32s31-rx-ring/src/session.rs::Stored.taken_down",
         RECORD,
     ),
     (
-        "hil/probes/esp32s31-rx-ring/src/session.rs::Kept.turned",
+        "hil/probes/esp32s31-rx-ring/src/session.rs::Stored.turned",
         RECORD,
     ),
     (

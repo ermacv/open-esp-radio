@@ -761,9 +761,8 @@ engine's choice is that of its queues, the least air used
 dropped, or `Nothing`): the head's record names it, an A-MPDU under the TID's
 agreement when its peer's rate controller gives it a rate and the record after the
 head joins within what that rate sends in the aggregate's time
-(`Ppdu::Aggregate`, with the peer's spacing and the protection the
-BSS asks), else a single MPDU (`Ppdu::Single`, one transmission at one
-stage: a rate and a protection), so the frames of a TID whose agreement ended and that were never
+(`Ppdu::Aggregate`, with the peer's spacing), else a single MPDU (`Ppdu::Single`, one transmission at one
+stage: a rate and the response it solicits), so the frames of a TID whose agreement ended and that were never
 sent drain one MPDU at a time (**An agreement's end**, below); each next record joins while it is inside the window and within
 the bound: a list is of one TID, and a link's end took its frames out of it.
 A head whose MSDU outlived its access category's
@@ -772,7 +771,7 @@ head whose single plan is shorter now than its single transmissions is
 withdrawn at its retry limit. Only a head is read so: a frame behind it waits for its turn at the head or for
 its settlement. The rate selection answers the kind the plane asks in its
 own type (`PlanRates::single`, a retry plan; `PlanRates::aggregate`, an
-aggregate's rate), so no answer is of a kind the plane did not ask. An
+aggregate's rate) and for the width it names, so no answer is of a kind the plane did not ask. An
 aggregate's rate may be asked and not used, so a policy changes nothing by
 being asked; `None` for an aggregate sends the head as a single.
 
@@ -847,9 +846,11 @@ window and owes a BlockAckReq. The debt lies in the window (`TxWindow`), marked 
 function that moves a window past a
 dropped frame, which a settlement, a withdrawal at publication and a key
 change (`DataPlane::rehead`) call; the engine writes it. The
-end's `RateLesson` is what the peer's rate controller learns from (`RateControl::alone_settled`,
-`RateControl::aggregate_settled`), and `Ended::cost` is what the attempt
-cost.
+end's `RateLesson` is what the peer's rate controller learns from (`RateControl::alone_left`,
+`RateControl::aggregate_settled`): an aggregate's at each of its ends, a frame's that goes alone once,
+as it leaves, with all its attempts that were on the air. One given up by its plan or its time as its turn
+came again teaches there (`Attempt::Dropped`). `DataEvent::AloneSettled` tells each end of a frame alone, and `Ended::cost`
+is what the attempt cost.
 **What the engine writes itself** is owed by a state of its own, a reply by the receive
 agreements and a BlockAckReq by the plane's window, and no controller hears of it; an ADDBA
 Request by its controller's `Ask`, and a Null by its `Is`, whose ends they are. An interface
@@ -999,8 +1000,11 @@ The plane over the product's book of buffers is tested with the book
 (`tests/plane.rs` of `oer-soc-espressif-family-radio-ieee80211-transmit-book`),
 which knows both.
 
-The data plane's publications and their retry stages follow the BSS's HE
-TXOP Duration RTS Threshold: while the access point advertises one, every
-individually addressed HE PPDU, an A-MPDU included, goes behind RTS/CTS
-(`ProtectionPolicy::every_he_txop_protection`, no duration estimate); the
-ERP, HT and length rules are not applied to data.
+**What goes ahead of a chain** the upper MAC's `ProtectionPolicy` selects by the protection of the
+interface's BSS and the interface's dot11RTSThreshold (`InterfacePolicy::rts`, the image's value), for
+the data of a peer, a group's, and what the engine writes itself. It is settled as the port starts the
+chain (`Publish::protection`): where the network names a threshold of time, an RTS goes ahead of an
+exchange (the PPDU, a SIFS and the response) that lasts as long or longer (IEEE Std 802.11-2024,
+26.2.1), and how long an aggregate lasts is known once its last frame joined. The aggregate's bound in a
+TXOP keeps room for the longest exchange that may go ahead of it. Behind a control frame at a DSSS
+or CCK rate nothing goes wider than 20 MHz, so the rates are asked again at that width.

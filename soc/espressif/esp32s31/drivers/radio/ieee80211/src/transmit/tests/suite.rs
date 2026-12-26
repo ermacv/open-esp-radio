@@ -380,6 +380,9 @@ impl<'c> Publish<'c, Record, ModelCaps> for Alone<'c> {
     fn joins(&mut self, _next: &Record) -> Joins {
         Joins::No
     }
+    fn protection(&mut self) -> Protection {
+        Protection::None
+    }
     fn key(&mut self, _head: &Record) -> ChainKey {
         KEY
     }
@@ -424,7 +427,7 @@ fn each_category_leaves_on_its_own_queue() {
             });
             assert_eq!(laid, Ok(()));
             let published = harness.on_channel(|port, on| {
-                let mut alone = Alone(single(on, RATE, TxResponse::Ack, 1));
+                let mut alone = Alone(single(on, RATE, TxResponse::Ack));
                 port.publish(category, &mut alone)
             });
             assert_eq!(published, Published::Sent);

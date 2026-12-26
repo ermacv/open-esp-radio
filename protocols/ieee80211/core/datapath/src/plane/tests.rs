@@ -12,14 +12,17 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, ChainLength, EdcaParameterSet, FrameSet, SingleEnd, SingleResponse, Station,
-    SupportedEdca, TxEstimate, TxOutcome, TxPort, TxResponse,
+    AggregateEnd, ChainLength, EdcaParameterSet, FrameSet, SingleResponse, Station, SupportedEdca,
+    TxEstimate, TxOutcome, TxPort, TxResponse,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AmpduRate, GateNow, PairwiseAt, PhyRate, PortRate, PortRates, Protection, RetryPlan,
+    GateNow, OnChannel, PairwiseAt, PhyRate, PortRate, PortRates, Protection, RetryPlan,
     RetryStage, TransmitGate,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
+use oer_protocols_ieee80211_core_upper_mac::protection::{
+    BasicRates, BssProtection, RtsLengthThreshold, RtsThreshold, Widest,
+};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{NegotiatedLegacyRates, RatePeer};
 use oer_protocols_ieee80211_testing_model::ModelResponse;
@@ -31,6 +34,7 @@ use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId}
 use oer_protocols_ieee80211_wire::data::{IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN};
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::power::Dbm;
+use oer_protocols_ieee80211_wire::protection::{ErpProtection, HtProtectionMode};
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
     frame::{FrameControlFields, sequence_control},
@@ -50,15 +54,13 @@ const BEST_EFFORT: WmmAccessCategory = WmmAccessCategory::BestEffort;
 const OPEN_FRONT: usize = IEEE80211_QOS_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN;
 
 /// HT MCS 7 on 20 MHz.
+fn ht_of(mcs: HtMcs, bandwidth: PpduBandwidth) -> PhyRate {
+    let guard = oer_protocols_ieee80211_wire::phy::HtGuardInterval::Normal;
+    PhyRate::Ht(HtRate::new(mcs, bandwidth, guard).unwrap())
+}
+
 fn ht() -> PhyRate {
-    PhyRate::Ht(
-        HtRate::new(
-            HtMcs::new(7).unwrap(),
-            PpduBandwidth::Mhz20,
-            oer_protocols_ieee80211_wire::phy::HtGuardInterval::Normal,
-        )
-        .unwrap(),
-    )
+    ht_of(HtMcs::new(7).unwrap(), PpduBandwidth::Mhz20)
 }
 
 /// The standard's contention with best effort's MSDUs living `lifetime`,
@@ -136,24 +138,46 @@ fn once<R>(rate: R) -> RetryPlan<R> {
     RetryPlan::new(RetryStage {
         rate,
         transmissions: NonZeroU8::MIN,
-        protection: Protection::None,
     })
 }
 
 /// The rates a test's plane publishes at: the single's plan and the
-/// aggregate's rates, each answering its own kind.
-struct Both<'c> {
-    single: RetryPlan<PortRate<'c, ModelCaps>>,
-    aggregate: Option<AmpduRate<'c, ModelCaps>>,
+/// aggregate's rate, each answering its own kind, and each at its MCS where 20 MHz is asked.
+struct Both<'a, 'c> {
+    on: &'a OnChannel<'c, ModelCaps>,
+    single: RetryPlan<PhyRate>,
+    aggregate: Option<PhyRate>,
 }
 
-impl<'c> PlanRates<'c, ModelCaps, 1> for Both<'c> {
-    fn single(&mut self, _plan: PpduPlan<1>) -> RetryPlan<PortRate<'c, ModelCaps>> {
-        self.single
+impl<'c> Both<'_, 'c> {
+    fn minted(&self, rate: PhyRate, widest: Widest) -> PortRate<'c, ModelCaps> {
+        let rate = match (rate, widest) {
+            (PhyRate::Ht(rate), Widest::Mhz20) => ht_of(rate.mcs(), PpduBandwidth::Mhz20),
+            (rate, Widest::Mhz20 | Widest::Channel) => rate,
+        };
+        self.on.rate(rate).unwrap()
+    }
+}
+
+impl<'c> PlanRates<'c, ModelCaps, (), 1> for Both<'_, 'c> {
+    fn single(
+        &mut self,
+        _kept: &(),
+        _plan: PpduPlan<1>,
+        widest: Widest,
+    ) -> RetryPlan<PortRate<'c, ModelCaps>> {
+        self.single.map(|rate| self.minted(*rate, widest))
     }
 
-    fn aggregate(&mut self, _plan: PpduPlan<1>) -> Option<AggregateRates<'c, ModelCaps>> {
-        self.aggregate.map(|rate| AggregateRates { rate })
+    fn aggregate(
+        &mut self,
+        _kept: &(),
+        _plan: PpduPlan<1>,
+        widest: Widest,
+    ) -> Option<AggregateRates<'c, ModelCaps>> {
+        let rate = self.minted(self.aggregate?, widest);
+        let rate = self.on.ampdu_rate(rate).unwrap();
+        Some(AggregateRates { rate })
     }
 }
 
@@ -203,7 +227,9 @@ impl EventSink<DataEvent> for Told {
             DataEvent::DataLost(loss) => self.lost.push(loss),
             DataEvent::AggregateSettled(settled) => self.settled = Some(settled),
             DataEvent::BlockAckStartsAhead { frames, .. } => self.ahead = Some(frames),
-            DataEvent::MsduRefused(_) | DataEvent::BlockAckOverstated { .. } => {}
+            DataEvent::MsduRefused(_)
+            | DataEvent::BlockAckOverstated { .. }
+            | DataEvent::AloneSettled { .. } => {}
         }
     }
 }
@@ -258,10 +284,21 @@ impl<'id> World<'id> {
 
     /// The plane of the model port, which go at `rate`, its singles at 24 Mb/s.
     fn at(model: Installed<'id>, link: DataLink<ModelCaps>, rate: PhyRate) -> Self {
+        Self::under(model, link, rate, RtsThreshold::Off)
+    }
+
+    /// The same, its interface's dot11RTSThreshold `rts`.
+    fn under(
+        model: Installed<'id>,
+        link: DataLink<ModelCaps>,
+        rate: PhyRate,
+        rts: RtsThreshold,
+    ) -> Self {
         let Installed { port, gate } = model;
         let mut plane = DataPlane::new(
             std::boxed::Box::leak(std::boxed::Box::new(PlaneRoom::EMPTY)),
             link.bss,
+            rts,
         );
         plane.link(ACCESS_POINT_PEER, linking(link.peer, 0), ());
         let single = PhyRate::Legacy(LegacyRate::Ofdm24M);
@@ -375,10 +412,10 @@ impl<'id> World<'id> {
             key: self.key.as_ref().map(KeyNumbers::serial),
         };
         let went = self.port.on_channel(|port, on| {
-            let minted = |rate: PhyRate| on.rate(rate).unwrap();
             let mut how = Both {
-                single: single.map(|rate| minted(*rate)),
-                aggregate: aggregate.map(|rate| on.ampdu_rate(minted(rate)).unwrap()),
+                on,
+                single,
+                aggregate,
             };
             self.plane.publish(
                 port,
@@ -763,7 +800,6 @@ fn times<R>(rate: R, transmissions: u8) -> RetryPlan<R> {
     RetryPlan::new(RetryStage {
         rate,
         transmissions: NonZeroU8::new(transmissions).unwrap(),
-        protection: Protection::None,
     })
 }
 
@@ -799,12 +835,10 @@ fn two_then_one<R: Copy>(first: R, then: R) -> RetryPlan<R> {
     RetryPlan::new(RetryStage {
         rate: first,
         transmissions: NonZeroU8::new(2).unwrap(),
-        protection: Protection::None,
     })
     .then(RetryStage {
         rate: then,
         transmissions: NonZeroU8::MIN,
-        protection: Protection::None,
     })
     .ok()
     .unwrap()
@@ -1334,9 +1368,10 @@ fn single(model: Installed<'_>) {
     assert_eq!((settled.counts, settled.bar), (None, None));
     assert!(matches!(
         settled.lesson,
-        Some(RateLesson::Single(TxOutcome::Ended(SingleEnd::Delivered(
-            SingleResponse::Ack(_)
-        ))))
+        Some(RateLesson::Single {
+            left: AloneLeft::Delivered(SingleResponse::Ack(_)),
+            ..
+        })
     ));
     assert_eq!(world.returned_sequences(), [0]);
     assert_eq!(world.plane.window(QueueOf::of_tid(BE)), None);
@@ -1349,7 +1384,10 @@ fn single(model: Installed<'_>) {
     assert_eq!(settled.lost, [DataLoss::RetryLimit]);
     assert!(matches!(
         settled.lesson,
-        Some(RateLesson::Single(TxOutcome::Ended(SingleEnd::AckTimeout)))
+        Some(RateLesson::Single {
+            left: AloneLeft::GivenUp,
+            ..
+        })
     ));
     assert_eq!(world.returned_sequences(), [1]);
     assert!(world.listed().is_empty());
@@ -1949,7 +1987,6 @@ fn he() -> PhyRate {
 /// The link of an access point whose HE Operation names the HE TXOP
 /// Duration RTS Threshold `threshold` (64 is 2 ms), or none.
 fn he_link(threshold: Option<u16>) -> DataLink<ModelCaps> {
-    use oer_protocols_ieee80211_core_upper_mac::protection::{BasicRates, BssProtection};
     use oer_protocols_ieee80211_wire::he::HeTxopDurationRtsThreshold;
     let open = link(LinkProtection::Open);
     DataLink {
@@ -1966,12 +2003,17 @@ fn he_link(threshold: Option<u16>) -> DataLink<ModelCaps> {
 }
 
 /// The protection of each publication of `frames` MSDUs of the link
-/// `link`, its singles and aggregates at `rate`: an aggregate's, or each
-/// stage's of a single's plan of two stages, the second after the first
+/// `link`, its singles and aggregates at `rate`: an aggregate's, or that of each
+/// transmission of a single's plan of two stages, the second after the first
 /// drew no ACK.
-fn he_publication(link: DataLink<ModelCaps>, rate: PhyRate, frames: u8) -> Vec<Protection> {
+fn publication(
+    link: DataLink<ModelCaps>,
+    rate: PhyRate,
+    frames: u8,
+    rts: RtsThreshold,
+) -> Vec<Protection> {
     installed(|model| {
-        let mut world = World::at(model, link, rate);
+        let mut world = World::under(model, link, rate, rts);
         if frames > 1 {
             world.agree(BE, 64);
         }
@@ -1983,7 +2025,6 @@ fn he_publication(link: DataLink<ModelCaps>, rate: PhyRate, frames: u8) -> Vec<P
             .then(RetryStage {
                 rate: single,
                 transmissions: NonZeroU8::MIN,
-                protection: Protection::None,
             })
             .ok()
             .unwrap();
@@ -1996,13 +2037,14 @@ fn he_publication(link: DataLink<ModelCaps>, rate: PhyRate, frames: u8) -> Vec<P
                 Went::Single
             }
         );
-        let mut protections = world.port.published().last().unwrap().protection.clone();
+        let last = |world: &World<'_>| world.port.published().last().unwrap().protection;
+        let mut protections = std::vec![last(&world)];
         if frames == 1 {
             world.answer(Air::NoAck);
             world.settle();
             let (went, _) = world.publish();
             assert_eq!(went, Went::Single);
-            protections.extend(world.port.published().last().unwrap().protection.clone());
+            protections.push(last(&world));
         }
         protections
     })
@@ -2030,7 +2072,6 @@ fn an_he_ppdu_names_its_links_color() {
                     .then(RetryStage {
                         rate: single,
                         transmissions: NonZeroU8::MIN,
-                        protection: Protection::None,
                     })
                     .ok()
                     .unwrap();
@@ -2051,31 +2092,122 @@ fn an_he_ppdu_names_its_links_color() {
     }
 }
 
+/// At the fastest basic rate of [`he_link`].
+const RTS: Protection = Protection::RtsCts {
+    rate: LegacyRate::Ofdm12M,
+};
+
+/// An RTS goes ahead of an exchange that lasts the network's threshold or longer, and of no shorter
+/// one: of a single, of its retry and of an aggregate of as many frames as joined it.
 #[test]
-fn a_finite_he_txop_threshold_protects_every_he_ppdu_and_its_retries() {
-    let rts = |rate| {
-        let mut policy = oer_protocols_ieee80211_core_upper_mac::ProtectionPolicy::new(
-            oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold::Off,
-        );
-        policy.install_bss(he_link(Some(64)).bss.protection);
-        policy.every_he_txop_protection(rate)
-    };
-    assert!(matches!(rts(he()), Protection::RtsCts { .. }));
-    // A single MPDU: each stage of its plan.
-    assert_eq!(
-        he_publication(he_link(Some(64)), he(), 1),
-        [rts(he()), rts(he())]
-    );
-    // An A-MPDU.
-    assert_eq!(he_publication(he_link(Some(64)), he(), 3), [rts(he())]);
+fn an_rts_goes_ahead_of_an_exchange_as_long_as_the_threshold() {
+    let mut seen = [0; 2];
+    for units in 1..=8 {
+        for frames in 1..=8_u8 {
+            let (psdu, response) = match frames {
+                1 => (PSDU, TxResponse::Ack),
+                more => (aggregate_octets(more.into()), TxResponse::BlockAck),
+            };
+            let lasts = transmission_air(he(), psdu, response).unwrap();
+            let reaches = lasts >= Duration::from_micros(u64::from(units) * 32);
+            seen[usize::from(reaches)] += 1;
+            let expected = if reaches { RTS } else { Protection::None };
+            let went = publication(he_link(Some(units)), he(), frames, RtsThreshold::Off);
+            assert_eq!(went.len(), if frames == 1 { 2 } else { 1 });
+            assert!(
+                went.iter().all(|one| *one == expected),
+                "{frames} frames of {lasts:?} at {units} units: {went:?}"
+            );
+        }
+    }
+    assert!(seen.iter().all(|cases| *cases > 8), "both sides: {seen:?}");
 }
 
+/// A network that names no threshold, or one of the two codes that are no time, asks no RTS.
 #[test]
-fn without_a_threshold_or_at_an_ht_rate_nothing_is_protected() {
-    for (link, rate) in [(he_link(None), he()), (he_link(Some(64)), ht())] {
+fn without_a_threshold_of_time_nothing_goes_ahead() {
+    for threshold in [None, Some(0), Some(1023)] {
+        for (rate, frames) in [(he(), 1), (he(), 8), (ht(), 1), (ht(), 8)] {
+            let went = publication(he_link(threshold), rate, frames, RtsThreshold::Off);
+            assert!(went.iter().all(|one| *one == Protection::None));
+        }
+    }
+}
+
+/// The interface's dot11RTSThreshold is what its image gives: an MPDU alone that is longer goes
+/// behind an RTS, an aggregate does not, and the network's threshold of time stands in its place.
+#[test]
+fn an_mpdu_longer_than_the_interfaces_threshold_goes_behind_an_rts() {
+    let octets = u16::try_from(PSDU.get()).unwrap();
+    let at = |octets| RtsThreshold::At(RtsLengthThreshold::new(octets));
+    let longest = Some(1022);
+    for (threshold, rts, frames, expected) in [
+        (None, at(octets), 1, Protection::None),
+        (None, at(octets - 1), 1, RTS),
+        (None, at(octets - 1), 3, Protection::None),
+        (longest, at(octets - 1), 1, Protection::None),
+    ] {
+        let went = publication(he_link(threshold), he(), frames, rts);
+        assert!(went.iter().all(|one| *one == expected), "{went:?}");
+    }
+}
+
+/// Behind a control frame at a CCK rate, an RTS or a CTS-to-self, the PPDU goes at 20 MHz, alone
+/// and as an aggregate; behind an OFDM one it stays as wide as the channel is. Where the network
+/// asks for protection of 40 MHz alone, a PPDU that had to go at 20 needs none.
+#[test]
+fn a_ppdu_behind_a_cck_frame_goes_at_20_mhz() {
+    let mcs = HtMcs::new(7).unwrap();
+    let (wide, narrow) = (ht_of(mcs, PpduBandwidth::Mhz40), ht());
+    let cck = LegacyRate::Cck11M(oer_protocols_ieee80211_wire::phy::DsssPreamble::Long);
+    let cck_basic = BasicRates::from_rate_elements(&[0x82, 0x84, 0x8b, 0x96], &[]);
+    let ofdm_basic = he_link(None).bss.protection.basic_rates;
+    let erp = ErpProtection::from_information(Some(0x03));
+    let none = ErpProtection::NONE;
+    use HtProtectionMode as Mode;
+    for (erp, ht, basic_rates, rate, protection) in [
+        (none, Mode::None, cck_basic, wide, Protection::None),
+        (none, Mode::NonHtMixed, ofdm_basic, wide, RTS),
+        (none, Mode::TwentyMhz, ofdm_basic, wide, RTS),
+        (
+            none,
+            Mode::NonHtMixed,
+            cck_basic,
+            narrow,
+            Protection::RtsCts { rate: cck },
+        ),
+        (none, Mode::TwentyMhz, cck_basic, narrow, Protection::None),
+        (
+            erp,
+            Mode::None,
+            ofdm_basic,
+            narrow,
+            Protection::CtsToSelf { rate: cck },
+        ),
+    ] {
         for frames in [1, 3] {
-            let protection = he_publication(link, rate, frames);
-            assert!(protection.iter().all(|stage| *stage == Protection::None));
+            let width = oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz40Above;
+            installed_on(width, |model| {
+                let mut link = he_link(None);
+                link.bss.protection = BssProtection {
+                    erp,
+                    ht,
+                    basic_rates,
+                    ..BssProtection::UNPROTECTED
+                };
+                let mut world = World::at(model, link, wide);
+                world.plan = once(wide);
+                if frames > 1 {
+                    world.agree(BE, 64);
+                }
+                for tag in 0..frames {
+                    world.taken(tag, BE);
+                }
+                world.publish();
+                let went = world.port.published().last().unwrap();
+                assert_eq!(went.frames.len(), usize::from(frames));
+                assert_eq!((went.rate, went.protection), (rate, protection));
+            });
         }
     }
 }
@@ -2135,7 +2267,7 @@ fn a_links_number_is_no_other_linked_peers() {
         (),
         oer_protocols_ieee80211_contracts_lower_mac::AccessPoint,
         3,
-    >::new(&mut peers, BssData::unknown());
+    >::new(&mut peers, BssData::unknown(), RtsThreshold::Off);
     let new = || NewLink {
         data: link(LinkProtection::Open).peer,
         first: SequenceNumber::ZERO,

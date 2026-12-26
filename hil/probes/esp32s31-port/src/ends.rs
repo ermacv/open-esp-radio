@@ -16,13 +16,12 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AckSnr, AggregateOutcome, BackoffDraw, BackoffSource, BlockAckSnr, LinkMetric, PhyRate,
-    Protection, RateSupport, Received as Heard, RetryPlan, RetryStage, RxHead, Signal, SingleEnd,
-    SingleOutcome, Snr, TxOutcome, VifRole, Width,
+    AggregateOutcome, BackoffDraw, BackoffSource, BlockAckSnr, LinkMetric, PhyRate, RateSupport,
+    Received as Heard, RetryPlan, RetryStage, RxHead, Signal, Snr, VifRole, Width,
 };
 use oer_protocols_ieee80211_core_datapath::{
     engine::{CopyPermit, EmptyKeyRoom, FrameOf, LendPermit, Peer, Readers, Room, Told, Turn},
-    events::DataEvent,
+    events::{AloneEnd, DataEvent},
     heard::{Heard as HeardUnit, Shares, UnitDesk, UnitTicket},
     lent::LentData,
     network::{Answer, Grant, More, Receives, Sends},
@@ -118,7 +117,10 @@ impl Ends {
         Self {
             net,
             rates,
-            losses: Losses(0),
+            losses: Losses {
+                lost: 0,
+                steady: rates,
+            },
             told: Controller {
                 desk: desk(),
                 key,
@@ -620,6 +622,24 @@ impl Steady {
         self.seen.set(ends);
     }
 
+    /// A chain of one frame ended so.
+    fn ended(&self, end: AloneEnd) {
+        if end == AloneEnd::Withdrawn {
+            // No end of the handler's is its own.
+            let mut settled = self.settled.get();
+            settled.withdrawn = settled.withdrawn.saturating_add(1);
+            self.settled.set(settled);
+            return;
+        }
+        self.settles(|settled| match end {
+            AloneEnd::Acknowledged => &mut settled.acknowledged,
+            AloneEnd::Collided => &mut settled.collided,
+            AloneEnd::Unanswered | AloneEnd::NoAir | AloneEnd::Withdrawn | AloneEnd::Unknown => {
+                &mut settled.unanswered
+            }
+        });
+    }
+
     /// A chain settled, its end of the kind that `of` names.
     fn settles(&self, of: impl FnOnce(&mut Settled) -> &mut u16) {
         self.chains.set(self.chains.get().wrapping_add(1));
@@ -657,7 +677,6 @@ impl RateControl for Steadily {
                 service::Rate::Dsss1M => PhyRate::Legacy(LegacyRate::Dsss1M),
             },
             transmissions: self.0.attempts.get(),
-            protection: Protection::None,
         })
     }
 
@@ -673,22 +692,6 @@ impl RateControl for Steadily {
     fn alone_ended(&mut self, _: Instant, _: NonZeroU16, _: MpduOutcome, _: Option<Snr>) {}
 
     fn aggregate_ended(&mut self, _: Instant, _: BlockAckTally, _: Option<Snr>) {}
-
-    /// Every end counts here, that of a frame that was not on the air too.
-    fn alone_settled<A: AckSnr, D>(&mut self, _: Instant, outcome: &SingleOutcome<A, D>) {
-        if let TxOutcome::Withdrawn = outcome {
-            // No end of the handler's is its own.
-            let mut settled = self.0.settled.get();
-            settled.withdrawn = settled.withdrawn.saturating_add(1);
-            self.0.settled.set(settled);
-            return;
-        }
-        self.0.settles(|settled| match outcome {
-            outcome if outcome.is_delivered() => &mut settled.acknowledged,
-            TxOutcome::Ended(SingleEnd::ContentionLimit) => &mut settled.collided,
-            _ => &mut settled.unanswered,
-        });
-    }
 
     fn aggregate_settled<B: BlockAckSnr, D>(
         &mut self,
@@ -726,15 +729,19 @@ impl BackoffSource for Draws {
     }
 }
 
-/// The frames that the engine told as lost.
-pub(crate) struct Losses(pub(crate) u16);
+/// The frames that the engine told as lost, and how each chain of one frame ended.
+pub(crate) struct Losses {
+    pub(crate) lost: u16,
+    steady: &'static Steady,
+}
 
 impl EventSink<DataEvent> for Losses {
     fn event(&mut self, event: DataEvent) {
         match event {
             DataEvent::DataLost(_) | DataEvent::MsduRefused(_) => {
-                self.0 = self.0.saturating_add(1);
+                self.lost = self.lost.saturating_add(1);
             }
+            DataEvent::AloneSettled { end, .. } => self.steady.ended(end),
             DataEvent::AggregateSettled(_)
             | DataEvent::BlockAckOverstated { .. }
             | DataEvent::BlockAckStartsAhead { .. } => {}

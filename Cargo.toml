@@ -647,7 +647,7 @@ disallowed_types = "allow"
 # pass of their own that reads no test target
 # (`cargo clippy --no-deps -p <packages> -- -D clippy::<lint> …`), and no test
 # says that they are not its own. A package with sites left expects a lint at
-# its crate root, naming the step that removes them; a host tool, that they
+# its crate root, naming the request that removes them; a host tool, that they
 # are the host line's.
 [workspace.metadata.open-radio.code-lints.clippy]
 # Runtime code has no panic (CLAUDE.md, "Panic lints").
@@ -681,7 +681,7 @@ cast_possible_wrap = "deny"
 # The rules of an image's code alone, without its tests: `cargo lint` gives
 # them, with the list above, to the packages an image is built of, and CI's
 # chip step does for the chip's target. A package with sites left expects a
-# lint at its crate root, naming the step that removes them.
+# lint at its crate root, naming the request that removes them.
 [workspace.metadata.open-radio.image-lints.clippy]
 # `clippy.toml` lists the assertion macros, the methods that panic or read
 # past a bound and those only their home calls, and the types an image's

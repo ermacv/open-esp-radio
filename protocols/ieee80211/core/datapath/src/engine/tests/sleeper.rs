@@ -3,6 +3,8 @@
 
 use super::both::{BothEngine, Layout, OWN, both, ends, flowing, linked, went};
 use super::*;
+use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
+use oer_protocols_ieee80211_wire::he::HeTxopDurationRtsThreshold;
 
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
 
@@ -176,11 +178,13 @@ fn a_peer_that_answers_no_rts_does_not_keep_the_others_out() {
             RetryPlan::new(RetryStage {
                 rate: SINGLE,
                 transmissions: NonZeroU8::new(40).unwrap(),
-                protection: Protection::RtsCts {
-                    rate: LegacyRate::Ofdm6M,
-                },
             }),
         );
+        // Every exchange lasts longer than 32 us, so each begins with an RTS.
+        engine.parts.0.plane.protects(BssProtection {
+            he_txop_rts_threshold: HeTxopDurationRtsThreshold::new(1),
+            ..BssProtection::UNPROTECTED
+        });
         offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..3);
         offer(engine, &mut around, CLIENT_A, 100..110);
         for _ in 0..30 {
@@ -191,6 +195,10 @@ fn a_peer_that_answers_no_rts_does_not_keep_the_others_out() {
         let went = went(&around);
         let of_client = went.iter().filter(|id| **id >= 100).count();
         assert_eq!(of_client, 10, "all of them went: {went:?}");
+        let published = around.port.published().iter();
+        for one in published.filter(|one| one.frames[0][4..10] == ACCESS_POINT_ADDRESS) {
+            assert!(matches!(one.protection, Protection::RtsCts { .. }));
+        }
     });
 }
 

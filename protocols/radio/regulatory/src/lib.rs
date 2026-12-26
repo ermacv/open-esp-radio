@@ -1,4 +1,4 @@
-#![expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")]
+#![expect(clippy::cast_possible_truncation, reason = "761/6")]
 #![no_std]
 #![forbid(unsafe_code)]
 

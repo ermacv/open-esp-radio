@@ -10,17 +10,18 @@ decisions leave as values, and nothing waits.
 | Module | Decides | Inputs |
 | --- | --- | --- |
 | `rate_control` | The rates of a peer's data: the whole retry plan of an MPDU sent alone, the rate of an A-MPDU and the profile of the peer's sounding reports, one controller per peer (a station's access point, each station of an access point), learning from each exchange, starting from the `LinkMetric` (signal over the noise floor, required) of the frame that made the link | `RatePeer`, the width that may go now, `SingleOutcome`, `AggregateOutcome` |
-| `protection` | RTS/CTS or CTS-to-self and the control-frame rate for each PPDU, as the port's `Protection`, with the BSS facts it reads (`BssProtection`, `BasicRates`) | `BssProtection`, dot11RTSThreshold, an `HeTxopRtsBudget` |
+| `protection` | What goes ahead of each PPDU (`Ahead`): RTS/CTS or CTS-to-self and the control-frame rate, as the port's `Protection`, at once or by the TXOP's time, and how wide the PPDU behind it may be, with the BSS facts it reads (`BssProtection`, `BasicRates`) | `BssProtection`, dot11RTSThreshold, how the TXOP lasts against the network's threshold (`Txop`) |
 | `block_ack` | What a `BlockAckReport` tells of the frames sent (`Told`), nothing of those before its start, and its bits of numbers that did not go (`EarlyBits`); agreement negotiation, the receive agreements of an interface's peers and their reordering | `BlockAckReport`, received ADDBA, DELBA and BlockAckReq frames |
 | `management` | The attempt budget of a management frame: seven for unicast (dot11ShortRetryLimit), one for broadcast; and its rate (`management_rate`) | a legacy rate; the band and the BSS's `BasicRates` |
 | `phy_mode` | The PHY of one association, its format and width (`PhyMode`), and the decision a join takes before its request (`NegotiatedPhy`), whose elements it carries | `AssociationCapabilities` |
 
 `RateControl` is told a `NonZeroU16` transmission count with `MpduOutcome`
 for an ordinary MPDU, or a checked `BlockAckTally` for an aggregate. A tally
-cannot contain zero attempts or more acknowledgements than attempts. What of a
-settled outcome is such a lesson is read in one place, the contract's own
-`alone_settled` and `aggregate_settled`: an attempt that never went on the air, and an
-end that says nothing of the channel, teach nothing. Every controller
+cannot contain zero attempts or more acknowledgements than attempts. What is such
+a lesson is read in one place, the contract's own `alone_left` and `aggregate_settled`: an MPDU
+sent alone teaches once, as it leaves its queue, delivered (`AloneLeft::Delivered`) or given up by its
+plan or its time (`AloneLeft::GivenUp`), with all its transmissions that were on the air; an aggregate
+teaches at each of its ends that says something of the channel. Every controller
 takes both; a link without aggregates never has their lesson.
 
 A controller lies in the data engine's link of its peer: it is made with the link (`RateControl::new`)

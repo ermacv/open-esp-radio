@@ -658,6 +658,9 @@ impl<'c> Publish<'c, Record, Caps> for One<'c> {
     fn joins(&mut self, _: &Record) -> Joins {
         Joins::No
     }
+    fn protection(&mut self) -> Protection {
+        Protection::None
+    }
     fn key(&mut self, _: &Record) -> ChainKey {
         KEY
     }
@@ -777,7 +780,6 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
         let published = self.port.on_channel(|port, on| {
             let stage = TxStage {
                 rate: on.rate(RATE).expect("the port sends it"),
-                protection: Protection::None,
                 response: TxResponse::Ack,
             };
             port.publish(category, &mut One(stage.in_bss(BssColor::ZERO)))

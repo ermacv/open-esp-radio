@@ -212,8 +212,16 @@ const fn aborted<E>() -> TxOutcome<E> {
 /// What of a publication a chain keeps.
 type WentAs = Ppdu<SingleWent, AggregateWent>;
 
+/// `ppdu`, linked, as it goes behind `protection`.
+fn behind(ppdu: WentAs, protection: Protection) -> WentAs {
+    match ppdu {
+        Ppdu::Single(went) => Ppdu::Single(SingleWent { protection, ..went }),
+        Ppdu::Aggregate(went) => Ppdu::Aggregate(AggregateWent { protection, ..went }),
+    }
+}
+
 /// The tests' single as it goes: at 6 Mb/s, for an ACK.
-const SINGLE: SingleWent = TxStage {
+const SINGLE: SingleWent = SingleWent {
     rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
     protection: Protection::None,
     response: TxResponse::Ack,
@@ -506,7 +514,12 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Free<N, C, Caps>
         plan: &SinglePpdu<'c, Caps>,
     ) -> LinkedView<'d, N, H, C, B> {
         let going = self.0.given(&frame);
-        LinkedView(self.0, self.1, Ppdu::Single(plan.went()), std::vec![going])
+        LinkedView(
+            self.0,
+            self.1,
+            Ppdu::Single(plan.went(Protection::None)),
+            std::vec![going],
+        )
     }
 
     fn link_aggregate<'c>(
@@ -520,7 +533,7 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Free<N, C, Caps>
             chain: LinkedView(
                 self.0,
                 self.1,
-                Ppdu::Aggregate(plan.went()),
+                Ppdu::Aggregate(plan.went(Protection::None)),
                 std::vec![going],
             ),
             next,
@@ -572,11 +585,13 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Linked<C>
     fn start<K: Ieee80211Capabilities>(
         self,
         chain: C,
+        protection: Protection,
         key: Option<ChainKey>,
         contention: Contention<K>,
         lifetime: RemainingLifetime,
     ) {
         let Self(model, hardware, ppdu, frames) = self;
+        let ppdu = behind(ppdu, protection);
         let seal = key.map_or(Seal::Open, |_| Seal::Ccmp128);
         assert!(
             frames.iter().all(|(_, frame)| frame.seal == seal),
@@ -713,6 +728,10 @@ struct Publication {
     next: Vec<Option<u16>>,
     /// How many times the book asked the contention.
     contended: usize,
+    /// How many had joined as the book asked the protection, each time.
+    protected: Vec<usize>,
+    /// What it is answered.
+    protection: Protection,
     /// The MSDUs the book asked the key of.
     keyed: Vec<u16>,
 }
@@ -737,6 +756,8 @@ impl Publication {
             asked: Vec::new(),
             next: Vec::new(),
             contended: 0,
+            protected: Vec::new(),
+            protection: Protection::None,
             keyed: Vec::new(),
         }
     }
@@ -779,7 +800,6 @@ impl<'c> Publish<'c, Rec, Caps> for Minting<'_, 'c> {
             Goes::Single => {
                 let stage = TxStage {
                     rate: self.1.legacy(LegacyRate::Ofdm6M),
-                    protection: SINGLE.protection,
                     response: SINGLE.response,
                 };
                 Ppdu::Single(stage.in_bss(BssColor::ZERO))
@@ -793,7 +813,6 @@ impl<'c> Publish<'c, Rec, Caps> for Minting<'_, 'c> {
                 Ppdu::Aggregate(AggregatePpdu {
                     rate: rate.in_bss(BssColor::ZERO),
                     minimum: rate.minimum_subframe(MinimumMpduStartSpacing::NoRestriction),
-                    protection: Protection::None,
                 })
             }
         })
@@ -807,6 +826,11 @@ impl<'c> Publish<'c, Rec, Caps> for Minting<'_, 'c> {
         } else {
             Joins::No
         }
+    }
+
+    fn protection(&mut self) -> Protection {
+        self.0.protected.push(self.0.joined.min(self.0.lets));
+        self.0.protection
     }
 
     fn key(&mut self, head: &Rec) -> ChainKey {
@@ -1895,6 +1919,57 @@ fn astray<const N: usize, const H: usize>(
         memory,
         at: Place::of(at),
         front: 3,
+    }
+}
+
+/// Every frame that the publication let join is in the chain that starts, and the protection is
+/// asked once, behind the last of them: the publication goes by the length that it counted.
+/// Whatever ends the chain (the publication's own no, a frame of another seal, a buffer that is
+/// out, the end of the queue, the longest chain) is met before a frame is asked about.
+#[test]
+fn a_chain_holds_every_frame_that_joined_as_its_protection_is_asked() {
+    const LAID: u16 = 66;
+    let rts = Protection::RtsCts {
+        rate: LegacyRate::Ofdm24M,
+    };
+    // How many the publication lets join, where another seal begins, whose buffer is out, and how
+    // many go.
+    for (lets, seal_ends, out, goes) in [
+        (0, None, None, 1),
+        (1, None, None, 2),
+        (99, Some(3), None, 3),
+        (99, None, Some(2), 2),
+        (99, Some(4), Some(2), 2),
+        (99, None, None, CHAIN_FRAMES),
+    ] {
+        let mut place = MaybeUninit::uninit();
+        let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 66, 1, QUEUES>::place(
+            &mut place,
+            all_on(ONE),
+        ));
+        let mut model = M::<66, 1>::new();
+        let mut port = Port {
+            book: &mut *book,
+            device: &mut model,
+        };
+        for msdu in 0..LAID {
+            let seal = match seal_ends {
+                Some(at) if usize::from(msdu) >= at => Seal::Ccmp128,
+                _ => Seal::Open,
+            };
+            let room = port.lend(A, FRONT).unwrap();
+            assert_eq!(port.lay::<Station, _>(room, sealed(msdu, seal)), Ok(()));
+        }
+        let _room = out.map(|at| astray(port.book, A, at));
+        let mut chain = Publication::aggregate(lets);
+        chain.protection = rts;
+        assert_eq!(publish(&mut port, A, &mut chain), Published::Sent);
+        assert_eq!(chain.protected, [goes - 1], "asked once, behind the last");
+        let Some((_, Went::Aggregate(went, frames))) = port.device.went.last() else {
+            panic!("an aggregate went");
+        };
+        assert_eq!(frames.len(), goes);
+        assert_eq!(went.protection, rts, "it goes behind what was answered");
     }
 }
 

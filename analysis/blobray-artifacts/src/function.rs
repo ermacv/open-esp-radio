@@ -27,7 +27,7 @@ fn malformed(message: &str) -> Error {
     Error::new(ErrorCode::Integrity, message)
 }
 /// The tool's own contract between two of its modules broke; each caller
-/// names the step that removes it.
+/// names the request that removes it.
 fn invariant(message: &str) -> Error {
     Error::new(ErrorCode::Invariant, message)
 }

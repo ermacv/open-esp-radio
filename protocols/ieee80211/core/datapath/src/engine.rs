@@ -100,6 +100,7 @@ use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RxDuplicateFilter;
 pub use oer_protocols_ieee80211_core_upper_mac::fragmentation::FragmentContext;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::Fragments;
+use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
@@ -667,6 +668,9 @@ pub struct InterfacePolicy<K, R> {
     /// What its chains contend, and its MSDUs live, by: an access
     /// point's own, a station's until it joins one ([`BssData::unknown`]).
     pub bss: BssData<K>,
+    /// The length from which an MPDU to one device goes behind an RTS and its CTS
+    /// (dot11RTSThreshold), while the network names no threshold of time.
+    pub rts: RtsThreshold,
     /// How many receive agreements one of its peers may have at once: its banks are
     /// all its peers'.
     pub agreements: BankShare,

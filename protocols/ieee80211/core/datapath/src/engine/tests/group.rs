@@ -44,7 +44,7 @@ pub(super) fn link<'id>(
 
 /// The access point with both clients and an open group linked, voice held on the air as best
 /// effort is.
-fn on_group(act: impl for<'e, 'id> FnOnce(&'e mut Two<'e, 'id>, Beside<'id>)) {
+pub(super) fn on_group(act: impl for<'e, 'id> FnOnce(&'e mut Two<'e, 'id>, Beside<'id>)) {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 16);
@@ -126,7 +126,7 @@ fn a_frame_to_the_group_goes_once_at_its_own_rate() {
             assert_eq!(went(&around), [(1, false)]);
             let publication = &around.port.published()[0];
             assert_eq!(publication.rate, PhyRate::Legacy(LegacyRate::Ofdm6M));
-            assert_eq!(publication.protection, [Protection::None]);
+            assert_eq!(publication.protection, Protection::None);
             let frame = &publication.frames[0];
             assert_eq!(frame[..2], [0x08, 0x02], "data from the DS, without QoS");
             assert_eq!(frame[4..10], MANY);

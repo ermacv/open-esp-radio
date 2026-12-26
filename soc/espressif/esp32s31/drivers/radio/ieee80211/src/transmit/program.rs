@@ -38,11 +38,12 @@ use oer_protocols_ieee80211_wire::phy::{
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxContainer;
 
-/// The program of the single `ppdu` whose frame is `psdu`, with the queue's
-/// `settings`.
+/// The program of the single `ppdu` whose frame is `psdu`, behind `protection`, with the
+/// queue's `settings`.
 pub(super) fn single<K: Ieee80211Capabilities, const BYTES: usize>(
-    ppdu: &SinglePpdu<'_, K>,
+    ppdu: SinglePpdu<'_, K>,
     psdu: TxPsdu<BYTES>,
+    protection: Protection,
     settings: MacTxQueueSettings,
     powers: &TxPowerTable,
 ) -> MacTxProgram {
@@ -50,7 +51,7 @@ pub(super) fn single<K: Ieee80211Capabilities, const BYTES: usize>(
         SinglePhy::Legacy(rate) => {
             let rate = legacy(rate);
             MacTxProgram::Legacy(MacLegacyTxProgram::new(MacLegacyTxParameters {
-                control: control(ppdu.protection, legacy_control(rate), powers),
+                control: control(protection, legacy_control(rate), powers),
                 rate,
                 length: MacLegacyLength::of_psdu(psdu),
                 data_power: powers.at(rate.power_entry()).primary,
@@ -67,7 +68,7 @@ pub(super) fn single<K: Ieee80211Capabilities, const BYTES: usize>(
             MacHtTxFormat::SingleMpdu,
             MacHtLength::of_psdu(psdu),
             NO_NEXT,
-            ppdu.protection,
+            protection,
             settings,
             powers,
         ),
@@ -76,7 +77,7 @@ pub(super) fn single<K: Ieee80211Capabilities, const BYTES: usize>(
             MacHeTxFormat::Smpdu,
             MacHeApepLength::of_smpdu(psdu),
             NO_NEXT,
-            ppdu.protection,
+            protection,
             settings,
             powers,
         ),
@@ -114,11 +115,12 @@ pub(super) fn minimum<K: Ieee80211Capabilities>(
     MacMinimumMpduLength::octets(ppdu.minimum.field::<{ MacMinimumMpduLength::WIDTH }>())
 }
 
-/// The program of the aggregate `ppdu` linked as `ampdu`, with the queue's
+/// The program of the aggregate `ppdu` linked as `ampdu`, behind `protection`, with the queue's
 /// `settings`.
 pub(super) fn aggregate<K: Ieee80211Capabilities>(
     ppdu: &AggregatePpdu<'_, K>,
     ampdu: Ampdu,
+    protection: Protection,
     settings: MacTxQueueSettings,
     powers: &TxPowerTable,
 ) -> MacTxProgram {
@@ -129,7 +131,7 @@ pub(super) fn aggregate<K: Ieee80211Capabilities>(
             MacHtTxFormat::Ampdu(count),
             MacHtLength::of_ampdu(octets.get()),
             minimum(ppdu),
-            ppdu.protection,
+            protection,
             settings,
             powers,
         ),
@@ -138,7 +140,7 @@ pub(super) fn aggregate<K: Ieee80211Capabilities>(
             MacHeTxFormat::Ampdu(count),
             MacHeApepLength::of_ampdu(octets.get()),
             minimum(ppdu),
-            ppdu.protection,
+            protection,
             settings,
             powers,
         ),

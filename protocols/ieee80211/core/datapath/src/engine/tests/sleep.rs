@@ -366,9 +366,13 @@ fn a_miss_as_a_client_falls_asleep_is_no_lesson_and_no_attempt() {
         let _ = engine.round(&mut around.turn());
         assert_eq!(around.port.published()[1].backoff.get(), 31);
         ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
-        assert_eq!(lessons(engine), 1, "it listens: this one counts");
+        assert_eq!(lessons(engine), 0, "it stays");
         assert!(around.seen.0.is_empty(), "one of two");
         ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
+        let mut taught = Vec::new();
+        engine.each(&mut |_, rates| taught.append(&mut rates.alone));
+        let given_up = MpduOutcome::Unacknowledged;
+        assert_eq!(taught, [(2, given_up)], "those that it listened to");
         assert_eq!(around.seen.0, [Event::Lost(DataLoss::RetryLimit)]);
         let again = |retry| (std::vec![1], false, retry);
         assert_eq!(sent(&around), [again(false), again(true), again(true)]);
@@ -399,6 +403,7 @@ fn an_aggregate_a_sleeper_answered_counts_and_one_it_missed_does_not() {
 #[test]
 fn a_miss_of_a_polls_msdu_counts() {
     on_clients(|engine, mut around| {
+        super::lists::transmissions(engine, 1);
         sleeps(engine, &mut around, CLIENT_A);
         offer(engine, &mut around, (CLIENT_A, UP0), 1..2);
         polls(engine, &mut around);
@@ -515,6 +520,38 @@ fn a_poll_that_finds_nothing_brings_a_null() {
         // The poll is over, and the next asks anew.
         polls(engine, &mut around);
         assert_eq!(nulls(&around).len(), 3);
+    });
+}
+
+/// What the access point writes itself, a Null to a client, and what it sends to the group go
+/// behind a CTS to itself at a CCK rate where the network has stations without OFDM: they go at an
+/// OFDM rate (IEEE Std 802.11-2024, 10.27.2).
+#[test]
+fn an_own_frame_and_a_groups_go_behind_the_protection_that_the_network_asks() {
+    use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
+    use oer_protocols_ieee80211_wire::phy::DsssPreamble;
+    use oer_protocols_ieee80211_wire::protection::ErpProtection;
+    let ahead = Protection::CtsToSelf {
+        rate: LegacyRate::Cck5M5(DsssPreamble::Long),
+    };
+    super::group::on_group(|engine, mut around| {
+        engine.parts.0.plane.protects(BssProtection {
+            erp: ErpProtection::from_information(Some(0x03)),
+            ..BssProtection::UNPROTECTED
+        });
+        super::group::offer(engine, &mut around, (super::group::MANY, UP6), 1..2);
+        ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        around.port.set_air(VOICE, Air::Hold);
+        sleeps(engine, &mut around, CLIENT_A);
+        polls(engine, &mut around);
+        let went: Vec<_> = around
+            .port
+            .published()
+            .iter()
+            .map(|went| (went.rate, went.protection))
+            .collect();
+        let ofdm = PhyRate::Legacy(LegacyRate::Ofdm6M);
+        assert_eq!(went, [(ofdm, ahead), (ofdm, ahead)]);
     });
 }
 

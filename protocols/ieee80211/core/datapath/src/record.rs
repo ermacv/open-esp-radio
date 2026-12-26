@@ -10,22 +10,23 @@
 //! says ([`TxList`]); a frame that is no data of the network's says so in its record.
 
 use crate::AggregateRetry;
-use crate::events::{AggregateSettled, DataEvent, DataLoss};
+use crate::events::{AggregateSettled, AloneEnd, DataEvent, DataLoss};
 use crate::numbers::{Drawn, KeySerial};
 use crate::own::{Came, Fate, Manner, OwnEnd, OwnEnded, OwnId, came};
 use crate::plane::{PpduPlan, Publishing, RateLesson};
 use crate::queues::{QueueId, QueueSet, TxList};
+use core::num::NonZeroU16;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
-use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, TxTypes};
+use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, TxResponse, TxTypes};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, BlockAckReport, ChainKey, DataPlanePort, Delivery, FrameSet,
     HardwareIs, Ieee80211Capabilities, PairwiseAt, PortBase, PortRates, Sent, SentOf, Settlement,
     SingleEnd, SingleOutcome, SupportedEdca, TxContender, TxEstimate, TxOutcome, TxPort, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{self, Told};
-use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::{AloneLeft, BlockAckTally};
 use oer_protocols_ieee80211_wire::ampdu::{AmpduLength, PsduOctets};
 use oer_protocols_ieee80211_wire::frame::{set_more_data, set_retry_bit};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
@@ -471,6 +472,10 @@ struct Tally {
     not_told: u8,
     /// The PSDU its frames went in.
     psdu: Psdu,
+    /// What the data frame that went alone was given up after, if it was.
+    given_up: GivenUp,
+    /// Its attempts on the air alone.
+    sent: u8,
     /// What became of a frame of the controller's, which goes alone.
     given: Came,
 }
@@ -702,6 +707,7 @@ where
             Sent::Aggregate { .. } => record.tries().aggregate(tried, counts),
         };
         record.what = What::Msdu(tries);
+        tally.sent = tries.sent();
         let delivered = match &self.sent {
             Sent::Single { .. } => answered,
             Sent::Aggregate { outcome, .. } => match outcome {
@@ -767,6 +773,7 @@ where
         match loss {
             Some(loss) => {
                 report(self.events, || DataEvent::DataLost(loss));
+                tally.given_up = GivenUp::of(loss, tries);
                 tally.dropped = tally.dropped.saturating_add(1);
                 tally.moves = tally.moves.left(record.sequence);
                 Delivery::Leaves
@@ -804,7 +811,8 @@ pub struct Ended<K, B, D, const PEERS: usize> {
     /// What one attempt cost on the air.
     pub cost: TxEstimate,
     /// What the end teaches the rate selection; `None` for a chain of an
-    /// ended link, at the radio's stop, or that a client missed as it fell asleep.
+    /// ended link, at the radio's stop, for an aggregate that a client missed as it fell asleep, and
+    /// for a frame alone that did not leave with it.
     pub lesson: Option<RateLesson<K, B, D>>,
     /// Frames delivered.
     pub delivered: u8,
@@ -872,7 +880,16 @@ where
         };
         let lesson = match sent {
             _ if !current => None,
-            Sent::Single { outcome, .. } => Some(RateLesson::Single(outcome)),
+            // A frame of the controller's goes at a rate that nothing teaches.
+            Sent::Single { .. } if !matches!(tally.given, Came::Nothing) => None,
+            Sent::Single { went, outcome } => {
+                // A group's says nothing of a peer.
+                if went.response != TxResponse::None {
+                    let (tid, end) = (queue.tid(), alone_end(&outcome));
+                    report(events, || DataEvent::AloneSettled { tid, end });
+                }
+                alone_lesson(&tally, outcome)
+            }
             Sent::Aggregate { went, outcome } => {
                 let answered = matches!(outcome, TxOutcome::Ended(AggregateEnd::Delivered { .. }));
                 let settled = AggregateSettled {
@@ -897,18 +914,13 @@ where
                         frames: tally.not_told,
                     });
                 }
-                core::num::NonZeroU16::new(u16::from(tally.went))
+                // It is told as any end; the lesson alone is withheld.
+                NonZeroU16::new(u16::from(tally.went))
+                    .filter(|_| miss == Miss::Counts && tally.says == Says::OfThem)
                     .and_then(|went| BlockAckTally::new(went, u16::from(tally.delivered)).ok())
                     .map(|tally| RateLesson::Aggregate { tally, outcome })
             }
-        }
-        // It is told as any end; the lesson alone is withheld.
-        // A frame of the controller's goes at a rate that nothing teaches.
-        .filter(|_| {
-            miss == Miss::Counts
-                && tally.says == Says::OfThem
-                && matches!(tally.given, Came::Nothing)
-        });
+        };
         Ended {
             queue,
             window,
@@ -922,6 +934,37 @@ where
             report: report_of,
             given: tally.given,
         }
+    }
+}
+
+/// What a data frame that went alone teaches, when it left as its chain ended with `outcome`.
+fn alone_lesson<K, B, D>(
+    tally: &Tally,
+    outcome: SingleOutcome<K, D>,
+) -> Option<RateLesson<K, B, D>> {
+    if let TxOutcome::Ended(SingleEnd::Delivered(response)) = outcome {
+        let left = AloneLeft::Delivered(response);
+        return NonZeroU16::new(tally.sent.into())
+            .map(|attempts| RateLesson::Single { attempts, left });
+    }
+    match tally.given_up {
+        GivenUp::Unheard => None,
+        GivenUp::After(attempts) => Some(RateLesson::Single {
+            attempts,
+            left: AloneLeft::GivenUp,
+        }),
+    }
+}
+
+/// How a chain of one data frame ended, as it is told.
+const fn alone_end<A, D>(outcome: &SingleOutcome<A, D>) -> AloneEnd {
+    match outcome {
+        TxOutcome::Ended(SingleEnd::Delivered(_)) => AloneEnd::Acknowledged,
+        TxOutcome::Ended(SingleEnd::AckTimeout) => AloneEnd::Unanswered,
+        TxOutcome::Ended(SingleEnd::CtsTimeout | SingleEnd::AirDenied(_)) => AloneEnd::NoAir,
+        TxOutcome::Ended(SingleEnd::ContentionLimit) => AloneEnd::Collided,
+        TxOutcome::Withdrawn => AloneEnd::Withdrawn,
+        TxOutcome::Indeterminate(_) => AloneEnd::Unknown,
     }
 }
 
@@ -1125,6 +1168,26 @@ where
     now.waiting().get() != 0 || now.lent.get() != 0
 }
 
+/// What a frame that left without its delivery says to its peer's rate controller.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum GivenUp {
+    /// Nothing: it was never on the air alone, or left for a reason of the engine's.
+    #[default]
+    Unheard,
+    /// Its plan or its time ran out, and it was so often on the air alone.
+    After(NonZeroU16),
+}
+
+impl GivenUp {
+    /// Of an MSDU that `loss` took after `tries`.
+    pub(crate) fn of(loss: DataLoss, tries: Tries) -> Self {
+        match (loss, NonZeroU16::new(tries.sent().into())) {
+            (DataLoss::Expired | DataLoss::RetryLimit, Some(attempts)) => Self::After(attempts),
+            _ => Self::Unheard,
+        }
+    }
+}
+
 /// What came of publishing one queue's head.
 pub enum Attempt {
     /// A chain went.
@@ -1132,7 +1195,7 @@ pub enum Attempt {
     /// Its hardware queue has a chain out.
     Busy,
     /// The head is not to go any more, and was withdrawn: the next is asked.
-    Dropped,
+    Dropped(GivenUp),
     /// Nothing of the queue goes now.
     Waits,
 }
@@ -1166,7 +1229,7 @@ where
                 }
                 Attempt::Busy => break,
                 Attempt::Waits => among.remove(queue),
-                Attempt::Dropped => {
+                Attempt::Dropped(_) => {
                     if went == Publishing::Nothing {
                         went = Publishing::Dropped;
                     }

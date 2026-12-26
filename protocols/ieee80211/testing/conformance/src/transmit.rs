@@ -371,6 +371,10 @@ struct Choice<K> {
     contended: usize,
     /// The frames the port asked the lifetime of, each time, in order.
     lived: Vec<Vec<u8>>,
+    /// The head and the frames that joined it, in order.
+    joined: Vec<u8>,
+    /// Those that had joined as the port asked the protection, each time.
+    protected: Vec<Vec<u8>>,
     /// The frames the port asked the key of, in order.
     keyed: Vec<u8>,
 }
@@ -385,6 +389,8 @@ impl<K> Choice<K> {
             contention,
             contended: 0,
             lived: Vec::new(),
+            joined: Vec::new(),
+            protected: Vec::new(),
             keyed: Vec::new(),
         }
     }
@@ -397,21 +403,39 @@ struct Minting<'a, 'c, K> {
     aggregate: PhyRate,
 }
 
-/// Publish the head of `queue` as `choice` says.
+/// Publish the head of `queue` as `choice` says. The port asks the protection of a chain that goes
+/// once, when every frame of it joined.
 fn publish<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     harness: &mut H,
     queue: WmmAccessCategory,
     choice: &mut Choice<H::Caps>,
 ) -> Published<Record> {
     let aggregate = harness.aggregate_rate();
-    harness.on_channel(|port, on| {
+    choice.protected.clear();
+    let published = harness.on_channel(|port, on| {
         let mut minting = Minting {
             choice,
             on,
             aggregate,
         };
         port.publish(queue, &mut minting)
-    })
+    });
+    match published {
+        Published::Sent => {
+            assert_eq!(
+                choice.protected,
+                [choice.joined.as_slice()],
+                "a start asks its protection once, of all that joined"
+            );
+        }
+        Published::Nothing | Published::Busy | Published::Lost(_) => {
+            assert!(
+                choice.protected.is_empty(),
+                "what does not go asks no protection"
+            );
+        }
+    }
+    published
 }
 
 impl<'c, K: Ieee80211Capabilities> Publish<'c, Record, K> for Minting<'_, 'c, K> {
@@ -440,6 +464,7 @@ impl<'c, K: Ieee80211Capabilities> Publish<'c, Record, K> for Minting<'_, 'c, K>
         next: Option<&Record>,
     ) -> Option<Ppdu<SinglePpdu<'c, K>, AggregatePpdu<'c, K>>> {
         self.choice.asked.push(head.tag);
+        self.choice.joined = std::vec![head.tag];
         self.choice.next.push(next.map(|record| record.tag));
         let rate = |rate| {
             self.on
@@ -449,7 +474,6 @@ impl<'c, K: Ieee80211Capabilities> Publish<'c, Record, K> for Minting<'_, 'c, K>
         let single = |response| {
             let stage = TxStage {
                 rate: rate(SINGLE),
-                protection: Protection::None,
                 response,
             };
             Ppdu::Single(stage.in_bss(BssColor::ZERO))
@@ -460,7 +484,6 @@ impl<'c, K: Ieee80211Capabilities> Publish<'c, Record, K> for Minting<'_, 'c, K>
             Ppdu::Aggregate(AggregatePpdu {
                 rate: rate.in_bss(BssColor::ZERO),
                 minimum: rate.minimum_subframe(MinimumMpduStartSpacing::Us16),
-                protection: Protection::None,
             })
         };
         Some(match self.choice.ppdu? {
@@ -474,10 +497,16 @@ impl<'c, K: Ieee80211Capabilities> Publish<'c, Record, K> for Minting<'_, 'c, K>
     fn joins(&mut self, next: &Record) -> Joins {
         self.choice.asked.push(next.tag);
         if self.choice.joins.contains(&next.tag) {
+            self.choice.joined.push(next.tag);
             Joins::Yes
         } else {
             Joins::No
         }
+    }
+
+    fn protection(&mut self) -> Protection {
+        self.choice.protected.push(self.choice.joined.clone());
+        Protection::None
     }
 
     fn key(&mut self, head: &Record) -> ChainKey {
@@ -897,6 +926,11 @@ pub fn a_publication_asks_the_head_then_each_next<
         choice.lived,
         [[1, 2, 3]],
         "the lifetime is asked once, of the frames that joined and no other"
+    );
+    assert_eq!(
+        choice.protected,
+        [[1, 2, 3]],
+        "the protection is asked once, behind the last that joined"
     );
     assert_eq!(
         harness.went(),

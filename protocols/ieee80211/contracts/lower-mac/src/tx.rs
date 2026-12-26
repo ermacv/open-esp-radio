@@ -245,31 +245,6 @@ pub enum AggregateEnd<B, D> {
     AirDenied(D),
 }
 
-/// One rate observation of an ended single MPDU.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RateSample<'a, A> {
-    /// An ACK or a BlockAck answered the frame: the backend's evidence of the response.
-    Acked(&'a A),
-    /// The frame solicited no response and went out.
-    Unsolicited,
-    /// It went, and no response came.
-    Unanswered,
-}
-
-impl<A, D> SingleEnd<A, D> {
-    /// The end's radio-rate observation: none where the MPDU did not go.
-    pub const fn rate_sample(&self) -> Option<RateSample<'_, A>> {
-        match self {
-            Self::Delivered(SingleResponse::Unsolicited) => Some(RateSample::Unsolicited),
-            Self::Delivered(SingleResponse::Ack(ack) | SingleResponse::BlockAck { ack, .. }) => {
-                Some(RateSample::Acked(ack))
-            }
-            Self::AckTimeout => Some(RateSample::Unanswered),
-            Self::CtsTimeout | Self::ContentionLimit | Self::AirDenied(_) => None,
-        }
-    }
-}
-
 /// The sole terminal of an admitted operation, beside its owned resources;
 /// `E` is a single MPDU's [`SingleEnd`] or an aggregate's [`AggregateEnd`].
 ///
@@ -293,14 +268,6 @@ pub type SingleOutcome<A, D> = TxOutcome<SingleEnd<A, D>>;
 pub type AggregateOutcome<B, D> = TxOutcome<AggregateEnd<B, D>>;
 
 impl<A, D> SingleOutcome<A, D> {
-    /// The outcome's radio-rate observation, when it ended with one.
-    pub const fn rate_sample(&self) -> Option<RateSample<'_, A>> {
-        match self {
-            Self::Ended(end) => end.rate_sample(),
-            Self::Withdrawn | Self::Indeterminate(_) => None,
-        }
-    }
-
     /// Whether the frame was delivered.
     pub const fn is_delivered(&self) -> bool {
         matches!(self, Self::Ended(SingleEnd::Delivered(_)))
@@ -310,16 +277,15 @@ impl<A, D> SingleOutcome<A, D> {
 /// The stages a retry plan holds at most.
 pub const RETRY_STAGES: usize = 4;
 
-/// One transmission's rate and protection: what a single MPDU's publication
-/// is sent at. The port sends it once; a count of transmissions and the
+/// One transmission's rate and what it solicits: what a single MPDU's publication
+/// is sent at. The port sends it once, behind the exchange it asks for as the chain starts
+/// ([`Publish::protection`](crate::Publish::protection)); a count of transmissions and the
 /// stages after it are the engine's plan's ([`RetryPlan`]) and do not cross
 /// the port.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TxStage<R> {
     /// The transmission's rate.
     pub rate: R,
-    /// The control exchange that protects it.
-    pub protection: Protection,
     /// The response the transmission solicits, as the engine knows it from
     /// the frame's receiver: the port reads no header.
     pub response: TxResponse,
@@ -333,34 +299,30 @@ impl<'t, K> TxStage<crate::PortRate<'t, K>> {
     ) -> crate::SinglePpdu<'t, K> {
         TxStage {
             rate: self.rate.in_bss(color),
-            protection: self.protection,
             response: self.response,
         }
     }
 }
 
 impl<K> crate::SinglePpdu<'_, K> {
-    /// The single as it went, which the port keeps with its chain and tells at its end. It is no
+    /// The single as it went behind `protection`, which the port keeps with its chain and tells at its end. It is no
     /// publication, and nothing makes one of it.
-    pub const fn went(&self) -> crate::SingleWent {
-        TxStage {
+    pub const fn went(&self, protection: Protection) -> crate::SingleWent {
+        crate::SingleWent {
             rate: self.rate.get(),
-            protection: self.protection,
+            protection,
             response: self.response,
         }
     }
 }
 
-/// One stage of a retry plan: a rate, the transmissions at it and their
-/// protection.
+/// One stage of a retry plan: a rate and the transmissions at it.
 #[derive(Debug)]
 pub struct RetryStage<R> {
     /// The rate of the stage's transmissions.
     pub rate: R,
     /// The transmissions at the rate.
     pub transmissions: core::num::NonZeroU8,
-    /// The control exchange that protects each of them.
-    pub protection: Protection,
 }
 
 /// The retry plan of an individual frame: its stages in order, as the
@@ -433,16 +395,15 @@ impl<R> RetryPlan<R> {
     }
 
     /// The stage of the transmission after `sent` transmissions, soliciting
-    /// `response`: the stage whose run holds it, its rate and protection;
+    /// `response`: the stage whose run holds it;
     /// `None` when the plan's transmissions ran out.
     ///
     /// ```
     /// # use core::num::NonZeroU8;
-    /// # use oer_protocols_ieee80211_contracts_lower_mac::{Protection, RetryPlan, RetryStage, TxResponse};
+    /// # use oer_protocols_ieee80211_contracts_lower_mac::{RetryPlan, RetryStage, TxResponse};
     /// let stage = |rate, transmissions| RetryStage {
     ///     rate,
     ///     transmissions: NonZeroU8::new(transmissions).unwrap(),
-    ///     protection: Protection::None,
     /// };
     /// let plan = RetryPlan::new(stage('a', 2)).then(stage('b', 1)).ok().unwrap();
     /// let rates: Vec<_> = (0..4).map(|sent| plan.stage_at(sent, TxResponse::Ack).map(|s| s.rate)).collect();
@@ -458,7 +419,6 @@ impl<R> RetryPlan<R> {
             if left < run {
                 return Some(TxStage {
                     rate: stage.rate,
-                    protection: stage.protection,
                     response,
                 });
             }
@@ -504,11 +464,10 @@ impl<R> RetryPlan<R> {
     ///
     /// ```
     /// # use core::num::NonZeroU8;
-    /// # use oer_protocols_ieee80211_contracts_lower_mac::{Protection, RetryPlan, RetryStage, TxResponse};
+    /// # use oer_protocols_ieee80211_contracts_lower_mac::{RetryPlan, RetryStage, TxResponse};
     /// let stage = |rate, transmissions| RetryStage {
     ///     rate,
     ///     transmissions: NonZeroU8::new(transmissions).unwrap(),
-    ///     protection: Protection::None,
     /// };
     /// let plan = RetryPlan::new(stage('a', 2)).then(stage('b', 3)).ok().unwrap();
     /// let plan = plan.then(stage('c', 25)).ok().unwrap();
@@ -550,7 +509,6 @@ impl<R> RetryPlan<R> {
         let mut stage = |stage: &RetryStage<R>| RetryStage {
             rate: rate(&stage.rate),
             transmissions: stage.transmissions,
-            protection: stage.protection,
         };
         RetryPlan {
             first: stage(&self.first),
@@ -561,21 +519,8 @@ impl<R> RetryPlan<R> {
         }
     }
 
-    /// The plan with each stage protected by the exchange `protection`
-    /// names for its rate; rates, counts and order unchanged.
-    pub fn with_protection(self, mut protection: impl FnMut(&R) -> Protection) -> Self {
-        let mut stage = |stage: RetryStage<R>| RetryStage {
-            protection: protection(&stage.rate),
-            ..stage
-        };
-        Self {
-            first: stage(self.first),
-            rest: self.rest.map(|cell| cell.map(&mut stage)),
-        }
-    }
-
     /// Keep the stages whose rates `rate` accepts, in their original order.
-    /// Each retained stage keeps its exact transmission count and protection;
+    /// Each retained stage keeps its exact transmission count;
     /// `None` means every stage was refused.
     pub fn filter_map<S>(self, mut rate: impl FnMut(R) -> Option<S>) -> Option<RetryPlan<S>> {
         let mut accepted = core::iter::once(self.first)
@@ -584,7 +529,6 @@ impl<R> RetryPlan<R> {
                 Some(RetryStage {
                     rate: rate(stage.rate)?,
                     transmissions: stage.transmissions,
-                    protection: stage.protection,
                 })
             });
         let first = accepted.next()?;
@@ -608,7 +552,6 @@ impl<R> RetryPlan<R> {
             Ok(RetryStage {
                 rate: rate(stage.rate)?,
                 transmissions: stage.transmissions,
-                protection: stage.protection,
             })
         };
         let first = turn(self.first)?;

@@ -15,6 +15,7 @@
 use super::installed::ProbeRadio;
 use super::rates::{Caps, air};
 use super::{Duration, Failure, Timer, service, wait_micros};
+use crate::laid::look;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
@@ -178,6 +179,9 @@ impl<'c> Publish<'c, Record, Caps> for Publication<'c> {
         Joins::No
     }
 
+    fn protection(&mut self) -> Protection {
+        Protection::None
+    }
     fn key(&mut self, _head: &Record) -> ChainKey {
         KEY
     }
@@ -270,43 +274,26 @@ struct Changes {
 }
 
 impl Laid {
-    /// Copy every buffer's bytes as they lie. The book has each buffer's room: the
-    /// probe lends none past one call.
+    /// Remember every buffer's bytes as they lie: the look of [`Self::compare`], whose finds are
+    /// nobody's.
     fn take(&mut self, book: &TxBook) {
+        self.compare(book, 0, Keep::Never, &mut Changes::default());
+    }
+
+    /// Compare every buffer's bytes with the copy, which takes what changed: a
+    /// change is counted once. A frame `kept` was rewritten by the probe:
+    /// its Retry bit (Frame Control's second octet, IEEE 802.11-2020
+    /// 9.2.4.1.6) is no change. The book has each buffer's room: the
+    /// probe lends none past one call.
+    fn compare(&mut self, book: &TxBook, frame: u16, kept: Keep, into: &mut Changes) {
         for (at, copy) in Index::<BUFFERS>::every().zip(&mut self.0) {
             let Some(room) = book.memory(at) else {
                 continue;
             };
-            // Both are as long as their copies: a room is a whole buffer.
-            let _all = oer_portable_values_bounded::copy(&mut copy.entry, room.entry());
-            let _all = oer_portable_values_bounded::copy(&mut copy.octets, room.octets());
-        }
-    }
-
-    /// Compare every buffer's bytes with the copy, then copy them anew: a
-    /// change is counted once. A frame `kept` was rewritten by the probe:
-    /// its Retry bit (Frame Control's second octet, IEEE 802.11-2020
-    /// 9.2.4.1.6) is no change.
-    fn compare(&mut self, book: &TxBook, frame: u16, kept: Keep, into: &mut Changes) {
-        for (at, copy) in Index::<BUFFERS>::every().zip(&self.0) {
-            let Some(room) = book.memory(at) else {
-                continue;
-            };
-            let (entry, octets) = (room.entry(), room.octets());
-            // The whole buffer compared at once first: a walk byte by byte
-            // is for a buffer that changed.
-            if entry == copy.entry && octets == copy.octets {
-                continue;
-            }
-            let found = entry.iter().chain(octets);
-            let laid = copy.entry.iter().chain(&copy.octets);
-            for (offset, (&found, &laid)) in found.zip(laid).enumerate() {
-                if found == laid {
-                    continue;
-                }
+            let mut differs = |offset, laid, found| {
                 if kept == Keep::Once && offset == TX_ENTRY_BYTES + 1 && found == laid | 0x08 {
                     into.retries = into.retries.saturating_add(1);
-                    continue;
+                    return;
                 }
                 into.bytes = into.bytes.saturating_add(1);
                 if into.first.is_none() {
@@ -318,9 +305,15 @@ impl Laid {
                         found,
                     });
                 }
-            }
+            };
+            look(room.entry(), &mut copy.entry, 0, &mut differs);
+            look(
+                room.octets(),
+                &mut copy.octets,
+                TX_ENTRY_BYTES,
+                &mut differs,
+            );
         }
-        self.take(book);
     }
 }
 
@@ -508,7 +501,6 @@ impl<'id> Sender<'_, 'id> {
         } = frame;
         let stage = TxStage {
             rate: air(plan.rate),
-            protection: Protection::None,
             response: plan.response,
         };
         let length = Length::<BYTES>::new(length).map_err(|_| (tx_phase::FRAME, 0))?;
@@ -568,7 +560,6 @@ impl<'id> Sender<'_, 'id> {
         match self.with_port(access.transmit(), timer, |port, on| {
             let stage = TxStage {
                 rate: on.legacy(stage.rate),
-                protection: stage.protection,
                 response: stage.response,
             };
             // No frame of the probe's own is HE's.

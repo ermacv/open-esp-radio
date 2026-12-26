@@ -8,12 +8,12 @@ use std::vec::Vec;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AckSnr, AggregateEnd, AggregateOutcome, AmpduCapabilities, Band, BlockAckReport, BlockAckSnr,
     FormatWidths, HeAssociation, Ieee80211Capabilities, IndeterminateCause, LinkMetric,
-    LowerMacCapabilities, MpduOctets, PhyFormat, RateSupport, ReceiveRule, RetryPlan, SingleEnd,
-    SingleOutcome, SingleResponse, Snr, SnrSample, Support, TxOutcome, Width,
+    LowerMacCapabilities, MpduOctets, PhyFormat, RateSupport, ReceiveRule, RetryPlan,
+    SingleResponse, Snr, SnrSample, Support, TxOutcome, Width,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::{HePeer, PeerFormat};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
-    MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer, SoundingReport,
+    AloneLeft, MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer, SoundingReport,
 };
 use oer_protocols_ieee80211_wire::{
     channel::{Channel, ChannelWidth},
@@ -244,7 +244,7 @@ fn a_peer_of_he_mcs_0_to_7_is_sent_none_above_it() {
             assert_eq!(aggregate < Some(7), aggregates);
             for turn in 0..20_000 {
                 now += 2_000;
-                control.alone_settled(at(now), &acked(clean));
+                control.alone_left(at(now), NonZeroU16::MIN, &acked(clean));
                 if aggregates && turn % 100 == 0 {
                     control.aggregate_settled(at(now), tally(500, 500), &block_acked(clean));
                 }
@@ -289,13 +289,11 @@ impl BlockAckSnr for Evidence {
     }
 }
 
-type Outcome = SingleOutcome<Evidence, ()>;
-
-fn acked(ack: Evidence) -> Outcome {
-    TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::Ack(ack)))
+fn acked(ack: Evidence) -> AloneLeft<Evidence> {
+    AloneLeft::Delivered(SingleResponse::Ack(ack))
 }
 
-/// `control` hears that an MPDU was given up after `transmissions`. A port's end says one alone.
+/// `control` hears that an MPDU was given up after `transmissions`.
 fn lost(
     control: &mut impl RateControl,
     now: oer_portable_time_values::Instant,
@@ -303,10 +301,6 @@ fn lost(
 ) {
     let transmissions = NonZeroU16::new(transmissions).expect("it went");
     control.alone_ended(now, transmissions, MpduOutcome::Unacknowledged, None);
-}
-
-const fn unanswered() -> Outcome {
-    TxOutcome::Ended(SingleEnd::AckTimeout)
 }
 
 fn block_acked(ack: Evidence) -> AggregateOutcome<Evidence, ()> {
@@ -408,7 +402,7 @@ fn asked_with_the_channels_width_it_names_only_rates_of_the_channel() {
                 }
                 for turn in 0..4_000 {
                     now += 10_000;
-                    control.alone_settled(at(now), &acked(Evidence::Measured(60)));
+                    control.alone_left(at(now), NonZeroU16::MIN, &acked(Evidence::Measured(60)));
                     if turn % 20 == 0 {
                         control.aggregate_settled(
                             at(now),
@@ -695,7 +689,7 @@ fn an_end_teaches_what_the_same_end_told_by_hand_does() {
     let peer = ht_peer_at_20_mhz(HtGuardInterval::Short);
     let (mut told, mut settled) = (control(&peer, metric(60)), control(&peer, metric(60)));
     for snr in [30, 18, 25] {
-        settled.alone_settled(at(1), &acked(Evidence::Measured(snr)));
+        settled.alone_left(at(1), NonZeroU16::MIN, &acked(Evidence::Measured(snr)));
         told.alone_ended(
             at(1),
             NonZeroU16::MIN,
@@ -705,38 +699,32 @@ fn an_end_teaches_what_the_same_end_told_by_hand_does() {
         assert_eq!(state(&settled), state(&told));
     }
     assert_eq!(settled.association().latest_ack_snr(), Some(Snr::new(25)));
-    settled.alone_settled(at(1), &acked(Evidence::StatusWithoutSample));
-    told.alone_ended(at(1), NonZeroU16::MIN, MpduOutcome::Acknowledged, None);
-    settled.alone_settled(
+    settled.alone_left(
         at(1),
-        &Outcome::Ended(SingleEnd::Delivered(SingleResponse::Unsolicited)),
+        NonZeroU16::MIN,
+        &acked(Evidence::StatusWithoutSample),
+    );
+    told.alone_ended(at(1), NonZeroU16::MIN, MpduOutcome::Acknowledged, None);
+    settled.alone_left(
+        at(1),
+        NonZeroU16::MIN,
+        &AloneLeft::<Evidence>::Delivered(SingleResponse::Unsolicited),
     );
     told.alone_ended(at(1), NonZeroU16::MIN, MpduOutcome::Acknowledged, None);
     assert_eq!(state(&settled), state(&told));
+    let attempts = NonZeroU16::new(8).unwrap();
     for _ in 0..64 {
-        settled.alone_settled(at(1), &unanswered());
-        told.alone_ended(at(1), NonZeroU16::MIN, MpduOutcome::Unacknowledged, None);
+        settled.alone_left(at(1), attempts, &AloneLeft::<Evidence>::GivenUp);
+        lost(&mut told, at(1), 8);
     }
     assert_eq!(state(&settled), state(&told));
     assert_eq!(first(&settled), first(&told));
 }
 
 #[test]
-fn an_end_that_says_nothing_of_the_channel_teaches_nothing() {
+fn an_aggregates_end_that_says_nothing_of_the_channel_teaches_nothing() {
     let mut control = control(&ht_peer_at_20_mhz(HtGuardInterval::Short), metric(60));
     let before = state(&control);
-    for outcome in [
-        Outcome::Indeterminate(IndeterminateCause::KeyRefused),
-        Outcome::Withdrawn,
-        TxOutcome::Ended(SingleEnd::ContentionLimit),
-        TxOutcome::Ended(SingleEnd::CtsTimeout),
-        TxOutcome::Ended(SingleEnd::AirDenied(())),
-    ] {
-        for _ in 0..64 {
-            control.alone_settled(at(1), &outcome);
-        }
-        assert_eq!(state(&control), before, "{outcome:?}");
-    }
     for outcome in [
         AggregateOutcome::<Evidence, ()>::Withdrawn,
         TxOutcome::Indeterminate(IndeterminateCause::KeyRefused),
@@ -746,7 +734,11 @@ fn an_end_that_says_nothing_of_the_channel_teaches_nothing() {
         assert_eq!(state(&control), before, "{outcome:?}");
     }
     // One transmission on the air does.
-    control.alone_settled(at(1), &acked(Evidence::StatusWithoutSample));
+    control.alone_left(
+        at(1),
+        NonZeroU16::MIN,
+        &acked(Evidence::StatusWithoutSample),
+    );
     assert_ne!(state(&control), before);
 }
 

@@ -5,13 +5,13 @@
 //! of the publication they are for, so no rate that was checked on one channel goes on another.
 
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AmpduRate, Channel, Ieee80211Capabilities, OnChannel, PortRate, Protection, RetryPlan,
-    RetryStage, Width,
+    Channel, Ieee80211Capabilities, OnChannel, PortRate, RetryPlan, RetryStage, Width,
 };
+use oer_protocols_ieee80211_core_upper_mac::protection::Widest;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 use oer_protocols_ieee80211_wire::channel::ChannelWidth;
-use oer_protocols_ieee80211_wire::phy::LegacyRate;
 
+use super::Kept;
 use crate::plane::{AggregateRates, PlanRates, PpduPlan};
 
 /// How wide a PPDU may go on `channel`: as wide as it is. How wide the peer receives is its
@@ -23,47 +23,54 @@ pub(super) const fn width_on(channel: Channel) -> Width {
     }
 }
 
-/// Both answers of one peer's controller, minted in the call `'c` of its publication.
-pub(super) struct Minted<'c, K> {
-    single: RetryPlan<PortRate<'c, K>>,
-    aggregate: Option<AmpduRate<'c, K>>,
-}
+/// The rates of one publication, minted in its call `'c`: asked of the controller that the
+/// peer's link keeps.
+pub(super) struct Minted<'a, 'c, K>(&'a OnChannel<'c, K>);
 
-impl<'c, K: Ieee80211Capabilities> Minted<'c, K> {
-    /// What `control` answers for `width`, on the channel of `on`. Where the channel carries no stage of its plan the
-    /// `slowest` rate that both sides have goes; no plan that was asked with the right width comes to
-    /// that.
-    pub(super) fn of(
-        on: &OnChannel<'c, K>,
-        width: Width,
-        control: &impl RateControl,
-        slowest: LegacyRate,
-    ) -> Self {
-        let single = control
-            .alone(width)
-            .filter_map(|rate| on.rate(rate))
-            .unwrap_or_else(|| {
-                RetryPlan::new(RetryStage {
-                    rate: on.legacy(slowest),
-                    transmissions: core::num::NonZeroU8::MIN,
-                    protection: Protection::None,
-                })
-            });
-        Self {
-            single,
-            aggregate: on
-                .rate(control.aggregate(width))
-                .and_then(|rate| on.ampdu_rate(rate)),
+impl<'a, 'c, K: Ieee80211Capabilities> Minted<'a, 'c, K> {
+    /// On the channel of `on`.
+    pub(super) const fn new(on: &'a OnChannel<'c, K>) -> Self {
+        Self(on)
+    }
+
+    fn width(&self, widest: Widest) -> Width {
+        match widest {
+            Widest::Channel => width_on(self.0.channel()),
+            Widest::Mhz20 => Width::Mhz20,
         }
     }
 }
 
-impl<'c, K, const PEERS: usize> PlanRates<'c, K, PEERS> for Minted<'c, K> {
-    fn single(&mut self, _plan: PpduPlan<PEERS>) -> RetryPlan<PortRate<'c, K>> {
-        self.single
+impl<'c, K: Ieee80211Capabilities, Pace: RateControl, const PEERS: usize>
+    PlanRates<'c, K, Kept<Pace>, PEERS> for Minted<'_, 'c, K>
+{
+    /// Where the channel carries no stage of the controller's plan the slowest rate that both
+    /// sides have goes; no plan that was asked with the right width comes to that.
+    fn single(
+        &mut self,
+        kept: &Kept<Pace>,
+        _plan: PpduPlan<PEERS>,
+        widest: Widest,
+    ) -> RetryPlan<PortRate<'c, K>> {
+        kept.rates
+            .alone(self.width(widest))
+            .filter_map(|rate| self.0.rate(rate))
+            .unwrap_or_else(|| {
+                RetryPlan::new(RetryStage {
+                    rate: self.0.legacy(kept.slowest),
+                    transmissions: core::num::NonZeroU8::MIN,
+                })
+            })
     }
 
-    fn aggregate(&mut self, _plan: PpduPlan<PEERS>) -> Option<AggregateRates<'c, K>> {
-        self.aggregate.map(|rate| AggregateRates { rate })
+    fn aggregate(
+        &mut self,
+        kept: &Kept<Pace>,
+        _plan: PpduPlan<PEERS>,
+        widest: Widest,
+    ) -> Option<AggregateRates<'c, K>> {
+        let rate = self.0.rate(kept.rates.aggregate(self.width(widest)))?;
+        let rate = self.0.ampdu_rate(rate)?;
+        Some(AggregateRates { rate })
     }
 }

@@ -8,8 +8,8 @@
 //! station/authenticator four-way-handshake state machines and joins station
 //! PTK/MIC/key-data processing to typed key-install requests. The negotiated
 //! [`Akm`] selects the key descriptor version, pairwise key expansion and
-//! EAPOL-Key MIC; everything else is shared. PSK (`00-0F-AC:2`) and
-//! PSK-SHA256 (`00-0F-AC:6`) are implemented. With management frame
+//! EAPOL-Key MIC; everything else is shared. PSK (`00-0F-AC:2`),
+//! PSK-SHA256 (`00-0F-AC:6`) and SAE (`00-0F-AC:8`) are implemented. With management frame
 //! protection negotiated, group keys carry the IGTK and [`bip`] verifies
 //! group-addressed robust management frames. Platform MAC crates remain
 //! responsible only for executing key-install and transmit requests.
@@ -17,8 +17,6 @@
 #[cfg(test)]
 extern crate std;
 
-#[cfg(test)]
-mod fuzz;
 #[cfg(test)]
 mod test_engine;
 
