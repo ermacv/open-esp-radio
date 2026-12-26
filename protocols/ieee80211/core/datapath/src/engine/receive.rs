@@ -1630,7 +1630,8 @@ fn numbered<M>(view: &Received<'_, M>, header: &RxHeader) -> Result<Option<Numbe
 /// that nothing else does: one of a frame that was taken under the key before this one, whose new
 /// packet number is no repeat, and one of the last frame before an agreement began or after it
 /// ended, which its window does not know. A frame of the agreement that is no repeat never meets it:
-/// the filter knows the last number taken alone, and that of a retry.
+/// the filter knows the last number taken alone, and that of a retry. Linux's mac80211 filters them
+/// so too. The owner's word, 2026-12-26.
 fn look<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
     header: &RxHeader,

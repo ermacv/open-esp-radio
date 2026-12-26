@@ -21,7 +21,9 @@ const _: () = {
 /// The Protocol Version of an access point's frames: the vendor's.
 ///
 /// DEPARTURE: IEEE Std 802.1X-2020, 11.3.1, has a sender write 3. Both roles write
-/// what the vendor's do. A receiver of any version reads both (11.5).
+/// what the vendor's do, which are hostapd's and wpa_supplicant's defaults too: they
+/// know of peers that drop a frame of a newer version. A receiver of any version
+/// reads both (11.5). The owner's word, 2026-12-26.
 /// SOURCE: ESP-IDF v6.1, components/wpa_supplicant,
 /// src/common/eapol_common.h:28 (`EAPOL_VERSION`), written by
 /// src/ap/wpa_auth.c:1247 from esp_supplicant/src/esp_hostap.c:164.
