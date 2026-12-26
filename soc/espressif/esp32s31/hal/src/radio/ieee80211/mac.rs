@@ -28,6 +28,7 @@ use oer_portable_values_bounded::bits::U32;
 
 use oer_ip_espressif_wifi_mac_block::MAC_STOP_HOLD;
 
+pub use crate::radio::ieee80211::registers::phy_rate::NoiseFloor;
 use crate::radio::ieee80211::registers::{Chip, MacPlacement, StaTbttSchedule, WifiRadioRegisters};
 
 /// Complete identity of one hardware MAC interface.
@@ -184,11 +185,9 @@ impl<M: MacPlacement> WifiMacHal<'_, M> {
         self.pac_mut().mac.close_promiscuous_receive();
     }
 
-    /// Read the calibrated baseband noise-floor observation used by link
-    /// policy. This exposes the measured value, not the underlying register
-    /// owner or encoding.
-    pub fn read_noise_floor_dbm(&self) -> i8 {
-        self.pac().read_noise_floor_dbm()
+    /// The noise floor as it stands.
+    pub fn noise_floor(&self) -> NoiseFloor {
+        self.pac().noise_floor()
     }
 
     /// Apply the complete three-RMW ROM low-rate gate transaction.

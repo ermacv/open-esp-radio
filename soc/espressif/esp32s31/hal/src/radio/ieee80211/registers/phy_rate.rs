@@ -15,12 +15,34 @@ pub(crate) const fn decode_noise_floor_quarter_db(raw_low_twelve: u16) -> i32 {
     signed_sixteenth_db >> 2
 }
 
-/// The signed-byte dBm noise floor of a quarter-dB result.
+/// The power of the noise at the receiver, as the baseband estimates it.
 ///
-/// SOURCE: complete `libpp[wdev.o]::wDev_GetNoiseFloor` consumes the
-/// quarter-dB ROM result, adds two, shifts by two and stores a byte.
-pub(crate) const fn quarter_db_to_dbm(quarter_db: i32) -> i8 {
-    ((quarter_db + 2) >> 2) as i8
+/// It is low in the first seconds of a boot: -96 dBm at the first read, 5 to 7 dB
+/// more some ten seconds later, and steady from then on, through a move, frames and
+/// a new start of the radio. SOURCE: HW_WIFI_NOISE_FLOOR_SETTLES_20261226.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NoiseFloor(i8);
+
+impl NoiseFloor {
+    /// The floor of a quarter-dB result, to the nearest whole dBm. A result under
+    /// what a signed octet holds, which no receiver has, is its least.
+    ///
+    /// SOURCE: complete `libpp[wdev.o]::wDev_GetNoiseFloor` consumes the
+    /// quarter-dB ROM result, adds two, shifts by two and stores a byte.
+    pub(crate) const fn of_quarter_db(quarter_db: i32) -> Self {
+        let dbm = quarter_db.saturating_add(2) >> 2;
+        Self(if dbm < i8::MIN as i32 {
+            i8::MIN
+        } else {
+            dbm.to_le_bytes()[0].cast_signed()
+        })
+    }
+
+    /// In dBm.
+    #[must_use]
+    pub const fn dbm(self) -> i8 {
+        self.0
+    }
 }
 
 impl<M: MacPlacement, S> WifiRadioRegisters<M, S> {
@@ -47,16 +69,15 @@ impl<M: MacPlacement, S> WifiRadioRegisters<M, S> {
         });
     }
 
-    /// Read the current hardware noise floor as the signed byte used by MAC
-    /// rate control.
+    /// The noise floor as it stands: a read that changes nothing, and waits for
+    /// nothing.
     ///
     /// SOURCE: complete rev0 ROM `phy_read_hw_noisefloor` at
     /// `0x2f82_7d72`, size `0x1a`, reads `0x2010_708c[11:0]` and performs the
-    /// first arithmetic divide by four. Complete
-    /// `libpp[wdev.o]::wDev_GetNoiseFloor`, size `0x36`, applies
-    /// `(quarter_db + 2) >> 2` and retains the result as a signed byte.
-    pub fn read_noise_floor_dbm(&self) -> i8 {
-        quarter_db_to_dbm(self.read_noise_floor_quarter_db())
+    /// first arithmetic divide by four; the vendor's rate control
+    /// (`libpp[rc.o]::rcUpSched`, `rcLowerSched`) reads it so as it decides.
+    pub fn noise_floor(&self) -> NoiseFloor {
+        NoiseFloor::of_quarter_db(self.read_noise_floor_quarter_db())
     }
 
     /// Read the exact signed quarter-dB result returned by complete rev0 ROM

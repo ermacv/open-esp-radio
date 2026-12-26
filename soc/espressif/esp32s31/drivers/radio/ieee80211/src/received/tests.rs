@@ -1,4 +1,7 @@
+use std::collections::BTreeSet;
 use std::vec::Vec;
+
+use oer_protocols_ieee80211_wire::channel::ChannelWidth;
 
 use super::*;
 
@@ -162,12 +165,11 @@ fn each_frame_that_was_captured_has_its_exact_length_and_its_mic_s_end() {
         (46, 42, 36, 34, Mic::Checked),
         (84, 80, 72, 72, Mic::Checked),
     ] {
+        let header = header(signal, dump, 0);
+        let told = frame(&header, FrameBytes::new(written)).unwrap();
         assert_eq!(
-            frame(&header(signal, dump, 0), FrameBytes::new(written)),
-            Ok(Frame {
-                octets: Length::new(octets).unwrap(),
-                mic
-            }),
+            (told.octets.get(), told.mic),
+            (octets, mic),
             "{signal} {dump}"
         );
     }
@@ -182,7 +184,7 @@ fn lengths_that_do_not_agree_are_refused() {
     for signal in 0..200 {
         for dump in 0..200 {
             match frame(&header(signal, dump, 0), written) {
-                Ok(Frame { octets, mic }) => {
+                Ok(Frame { octets, mic, .. }) => {
                     let octets = octets.get();
                     assert_eq!(usize::from(dump), octets + 8);
                     let cut = if mic == Mic::Checked { 8 } else { 0 };
@@ -227,9 +229,43 @@ fn a_failed_reception_and_optional_octets_are_refused() {
             told[1] += 1;
             Err(Unvouched::State(state))
         } else {
-            frame(&good, written)
+            Ok((28, Mic::AsSent))
         };
-        assert_eq!(frame(&header, written), expected, "{at} {value}");
+        let told = frame(&header, written).map(|told| (told.octets.get(), told.mic));
+        assert_eq!(told, expected, "{at} {value}");
     }
     assert!(told.iter().all(|&count| count != 0), "{told:?}");
+}
+
+/// Of each header that the port vouches for: the level it says, the floor it came over, and the one
+/// less the other, for every level there is.
+#[test]
+fn a_frame_has_its_level_the_noise_and_the_one_over_the_other() {
+    let channel = Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap();
+    let mut levels = BTreeSet::new();
+    for prefix in headers() {
+        let mut header = header(32, 36, 0);
+        *header.first_chunk_mut().unwrap() = prefix;
+        let Ok(told) = frame(&header, FrameBytes::new(28)) else {
+            continue;
+        };
+        let level = WifiRxControlPrefix::new(&prefix)
+            .rssi()
+            .value()
+            .cast_signed();
+        for noise in [-96, -89] {
+            let meta = told.meta(channel, Dbm::new(noise));
+            assert_eq!(
+                meta.common().rssi_dbm,
+                RxEvidence::HardwareObserved(Dbm::new(level))
+            );
+            assert_eq!(
+                meta.common().noise_floor_dbm,
+                RxEvidence::HardwareObserved(Dbm::new(noise))
+            );
+            assert_eq!(meta.link_metric().db(), level.wrapping_sub(noise));
+        }
+        levels.insert(level);
+    }
+    assert_eq!(levels.len(), 256);
 }

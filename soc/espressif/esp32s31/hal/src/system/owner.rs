@@ -12,6 +12,7 @@ use crate::{
 
 use oer_ip_espressif_wifi_mac_block::Open;
 
+use crate::radio::ieee80211::mac::NoiseFloor;
 use crate::radio::ieee80211::registers::{Chip, MacPlacement, WifiRadioRegisters};
 use crate::radio::phy::registers::{RadioPhyParts, RadioPlacement};
 use crate::radio::phy::{baseband::ops as bb_ops, route::PhyRouteState};
@@ -572,10 +573,9 @@ impl RadioAccess {
         self.wifi_mac_hal().set_station_tsf(value);
     }
 
-    /// Read the calibrated baseband observation without exposing the PAC
-    /// owner or its register encoding.
-    pub fn read_noise_floor_dbm(&self) -> i8 {
-        self.registers.read_noise_floor_dbm()
+    /// The noise floor as it stands.
+    pub fn noise_floor(&self) -> NoiseFloor {
+        self.registers.noise_floor()
     }
 
     pub fn receive_statistics_snapshot(

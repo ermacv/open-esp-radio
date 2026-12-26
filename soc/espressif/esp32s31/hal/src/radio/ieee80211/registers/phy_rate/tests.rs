@@ -1,6 +1,6 @@
 //! The Wi-Fi-owned PHY words over host memory.
 
-use super::{decode_noise_floor_quarter_db, quarter_db_to_dbm};
+use super::{NoiseFloor, decode_noise_floor_quarter_db};
 use crate::radio::ieee80211::registers::HostWords;
 
 #[test]
@@ -8,9 +8,13 @@ fn noise_floor_decodes_like_the_rom_and_the_blob() {
     // Code 0x000 is -0x1000 sixteenths of a dB.
     assert_eq!(decode_noise_floor_quarter_db(0), -0x400);
     assert_eq!(decode_noise_floor_quarter_db(0xfff), -1);
-    // The stored byte wraps: -256 dBm is byte zero.
-    assert_eq!(quarter_db_to_dbm(-0x400), 0);
-    assert_eq!(quarter_db_to_dbm(-370), -92);
+    let dbm = |quarter_db| NoiseFloor::of_quarter_db(quarter_db).dbm();
+    assert_eq!(dbm(-370), -92);
+    assert_eq!(dbm(-384), -96);
+    // To the nearest: a half goes up.
+    assert_eq!((dbm(-363), dbm(-362)), (-91, -90));
+    // The field's least is under what an octet holds, and never a high floor.
+    assert_eq!((dbm(-512), dbm(-0x400)), (i8::MIN, i8::MIN));
 }
 
 #[test]
@@ -52,5 +56,5 @@ fn noise_floor_snapshot_reads_the_measurement_code() {
     let mut memory = memory;
     let owners = memory.owners();
     assert_eq!(owners.registers.noise_floor_snapshot(), (0xfff, -1));
-    assert_eq!(owners.registers.read_noise_floor_dbm(), 0);
+    assert_eq!(owners.registers.noise_floor().dbm(), 0);
 }

@@ -12,7 +12,7 @@ use oer_portable_memory_placement::OfOneTest;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Lendable, PortBase, ReceivePort, RingUnits, Round, UnitHandle, data::Sealed,
+    Lendable, PortBase, ReceivePort, RingUnits, Round, RxMetadata, UnitHandle, data::Sealed,
 };
 use oer_protocols_ieee80211_testing_model::{ModelCaps, StationModel};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::UnitBytes;
@@ -28,6 +28,8 @@ const BYTES: usize = COUNT * SIZE;
 /// A long place: its header and a frame of 128 octets.
 const LONG: usize = HEADER + 128;
 const DOWN: usize = 4;
+/// The noise that a bench is received over.
+const NOISE: Dbm = Dbm::new(-91);
 
 const OURS: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const PEER: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -82,6 +84,9 @@ impl Reception for Rules {
     fn channel(&self) -> Channel {
         Channel::ghz2_4(13, ChannelWidth::Mhz20).unwrap()
     }
+    fn noise(&self) -> Dbm {
+        NOISE
+    }
 }
 
 /// A port of the receive side alone.
@@ -104,7 +109,7 @@ impl<H: Home> PortBase<'_> for Bench<H> {
 }
 
 impl<H: Home> ReceivePort<'_> for Bench<H> {
-    type Meta = RxMeta;
+    type Meta = UnitMeta;
     type Held = Held<H>;
     type Lent = Loan<H, BYTES>;
     const STAGING: usize = STAGING;
@@ -131,7 +136,7 @@ impl<H: Home> ReceivePort<'_> for Bench<H> {
     fn round_take(&mut self, _: &Sealed, place: Index<PLACES>) -> Option<Taken<Held<H>>> {
         self.staging.take(&self.arena, place)
     }
-    fn round_unit(&self, _: &Sealed, place: Index<PLACES>) -> &Staged<RxMeta> {
+    fn round_unit(&self, _: &Sealed, place: Index<PLACES>) -> &Staged<UnitMeta> {
         self.staging.unit(place)
     }
     fn round_held<'s>(&'s self, _: &Sealed, held: &'s Held<H>) -> &'s [u8] {
@@ -258,12 +263,13 @@ fn a_unit_has_its_exact_bytes_and_a_loan_of_it_frees_a_place_as_it_comes_home() 
     let first = round.staged().unwrap();
     let read = round.unit(&first);
     assert_eq!(read.bytes, frame);
-    let common = *read.meta;
+    let common = *read.meta.common();
     assert_eq!(
         common.crypto,
         RxEvidence::HardwareObserved(RxCryptoStatus::Unprotected)
     );
     assert_eq!(common.channel.number(), 13);
+    assert_eq!(common.noise_floor_dbm, RxEvidence::HardwareObserved(NOISE));
     let mut lent = round.lend(lendable(first));
     let second = round.staged().unwrap();
     assert_eq!(round.unit(&second).bytes[NUMBER], 2);
@@ -368,7 +374,7 @@ fn a_joined_unit_is_read_in_its_place_and_is_no_loan() {
     let read = round.unit(&unit);
     assert_eq!(read.bytes, frame);
     assert_eq!(
-        read.meta.crypto,
+        read.meta.common().crypto,
         RxEvidence::HardwareObserved(RxCryptoStatus::VerifiedUnderAnEarlierKey)
     );
     round.release(unit);
@@ -384,7 +390,10 @@ fn a_joined_unit_is_read_in_its_place_and_is_no_loan() {
     );
     let mut round = bench.open();
     let unit = round.staged().unwrap();
-    assert_eq!(round.unit(&unit).meta.crypto, RxEvidence::Unavailable);
+    assert_eq!(
+        round.unit(&unit).meta.common().crypto,
+        RxEvidence::Unavailable
+    );
     round.release(unit);
     let _ = round.close();
 }
