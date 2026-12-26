@@ -41,18 +41,24 @@ stood = { origin = 0x2f07fff8, length = 8 }
 
 # The ROM as the first-stage loader: where it reads the first image, in
 # which read mode, the header it parses and how the chip leaves its download
-# mode after a write. Its values are the SDK's statements about the ROM; the
-# ROM's ELF is not read for them.
+# mode after a write.
+#
+# SOURCE: pinned rev0 ROM (Blobray, `cargo blobray` over `pin:esp32s31/rom`),
+# at the addresses that each row names.
 [rom.boot]
-# SOURCE: ESP-IDF 9a97f6c5 `components/esp_rom/esp32s31/esp_rom_caps.h:32`
-# (`ESP_ROM_BOOTLOADER_OFFSET_FLASH (0x2000)`, "determined by the ROM
-# bootloader").
+# `main` names the place 0x2000 (0x2f804ac2). Where that image is refused, it
+# tries the recovery's place of the eFuse once (0x2f804ba2).
 first-image = 0x2000
-# The read mode the ROM reads the first image in: the first image's header
-# names it, and the ROM reads in DIO; a QIO header stops the board booting.
+# The read mode that our first image's header names. The ROM takes any mode up
+# to 10 (0x2f8071b2), sets both its flash controllers to it and reads the
+# segments so (0x2f806f88, 0x2f80ed6e). For QIO (0) it first writes the flash
+# chip's status register, to set its quad enable, bit 9 (0x2f80edc8,
+# 0x2f80e900): a write that outlives the power. DIO asks the chip for nothing,
+# and the stages after it begin from it.
 first-image-mode = "dio"
-# The header it parses: an ESP image (magic 0xe9, the chip id of its
-# extended header).
+# The header it parses, an ESP image: the magic 0xe9 (0x2f8071a6), 16 segments
+# at the most (0x2f807230), a frequency of 0, 1, 2 or 15 (0x2f8071c2) and the
+# chip id 32 of its extended header (0x2f807258).
 header = "esp-image"
 # How a written image starts: the writer's hard reset.
 start-after-write = "reset"
