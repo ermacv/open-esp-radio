@@ -506,13 +506,25 @@ fn timg0_keeps_its_bus_timer_watchdog_gates_and_group_reset() {
             .collect::<Vec<_>>(),
         [(0, "XTAL"), (1, "RC_FAST"), (2, "REF_F80M")]
     );
-    // The LL's XTAL assertion never writes a selector encoding, and its
-    // default-clock comment names P4. Neither establishes an S31 input.
-    for instance in ["TIMG0", "TIMG1"] {
-        assert!(!model.controls().iter().any(|link| {
-            link.instance == instance && link.kind == ControlKind::Mux && link.role == "wdt"
-        }));
-    }
+    // The vendor's watchdog runs on XTAL from the select's reset value, which it never
+    // writes: that is code 0 of the group whose select our start stores, and no other
+    // code. Of timer group 0's select nothing is stated.
+    let watchdog = |instance: &str| {
+        model
+            .controls()
+            .iter()
+            .find(|link| {
+                link.instance == instance && link.kind == ControlKind::Mux && link.role == "wdt"
+            })
+            .map(|link| {
+                link.inputs
+                    .iter()
+                    .map(|(code, name)| (*code, name.as_str()))
+                    .collect::<Vec<_>>()
+            })
+    };
+    assert_eq!(watchdog("TIMG1"), Some(vec![(0, "XTAL")]));
+    assert_eq!(watchdog("TIMG0"), None);
 }
 
 #[test]

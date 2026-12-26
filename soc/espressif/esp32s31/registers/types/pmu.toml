@@ -7,6 +7,16 @@ name = "PMU"
 description = "The power management unit: power states of the HP and LP domains, the modem power domain and the cores' stall requests."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD", "S31_ESP_PACS_SVD", "S31_PMU_HEADERS", "ESP_HAL_63E97BE_S31_MODEM_CLOCK_MAP", "BLOB_LIBPHY_PHY_OPEN_I2C_XPD_NEW", "ROM_REV0_PHY_OPEN_FE_BB_CLK", "ESP_IDF_4D59230D_S31_CORE_CONTROL", "BLOB_ROM_S31_PMU_ACTIVE_CK_LOW4", "ESP_IDF_4D59230D_S31_PMU_ACTIVE_ICG", "HW31_S31_CK_POWER_READBACK_20261027"]
 
+[[interrupt-outputs]]
+name = "REG_0"
+description = "The first of the unit's two interrupts; which causes it carries is not established."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L160"]
+
+[[interrupt-outputs]]
+name = "REG_1"
+description = "The second of the unit's two interrupts; which causes it carries is not established."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L161"]
+
 [review]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 provenance = "imported"

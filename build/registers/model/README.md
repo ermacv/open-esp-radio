@@ -519,7 +519,8 @@ is required: its sourced `count` declares the complete source range
 `0..count` (at most 65536 sources). Each number occurs exactly once in
 `[[interrupts]]` or `[[unbound-interrupts]]`; names are unique across both
 lists. A bound source names an existing instance and, when its type names
-outputs, one of them; several sources may lead to one output. An unbound
+outputs, one of them; several sources may lead to one output. The type of an instance
+that raises several names its outputs. An unbound
 entry has `source`, `name`, a nonblank `reason`, and `sources`. Missing,
 out-of-range, repeated or simultaneously bound/unbound sources fail loading.
 The root example is an excerpt: the other S31 sources must also be listed.
@@ -605,6 +606,14 @@ fields, with `fields` and `sources`. It has no consumers or ordering;
 group membership does not count as another instance using a field. A group
 may include a linked clock gate or a gate without instance links, but never
 a field linked as a reset or mux.
+
+**A row that is wrong or missing fails.** What a field is, its own type says by its
+dictionary: `CLOCK_GATE` or `RESET`. A clock's row does not name a reset, nor a reset's
+row a gate; and a linked `plain` gate or reset names its values. Every
+one-bit field of the two dictionaries is linked to an instance, lies in a group, or stands in
+`[[unbound-controls]]` with its `field`, a nonblank `reason` and `sources`, in one of the
+three alone. What this does not see is two rows of one kind exchanged: that takes a
+second source, as `cargo vendor-check check interrupts` is for the interrupts' numbers.
 `[[clock-sources]]` has a unique `name`, `sources`, optional positive
 `frequency-hz`, and optional `parent` naming another clock source. Parent
 cycles and unknown parents are errors; unknown frequencies stay absent.

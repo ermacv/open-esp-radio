@@ -241,6 +241,12 @@ source = "phy-tracking-reference"
 path = "target/vendor-firmware/esp32s31/phy-tracking-reference/build/esp-idf/hal/libhal.a"
 
 [[artifact]]
+id = "esp-idf/components/soc/esp32s31/include/soc/interrupts.h"
+source = "esp-idf"
+path = "components/soc/esp32s31/include/soc/interrupts.h"
+sha256 = "1a4f155b87090376b1a40ac62e19de344c7f10dc53d9b4451b66d545e9e4717d"
+
+[[artifact]]
 id = "esp-idf/components/esp_coex/include/esp_coex_i154.h"
 source = "esp-idf"
 path = "components/esp_coex/include/esp_coex_i154.h"

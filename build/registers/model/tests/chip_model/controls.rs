@@ -23,10 +23,12 @@ dim = { count = 2, stride = 4 }
 name = "GATE"
 bits = "0"
 class = "plain"
+values = [{ name = "OFF", value = 0 }, { name = "ON", value = 1 }]
 [[registers.fields]]
 name = "RESET"
 bits = "1"
 class = "plain"
+values = [{ name = "OFF", value = 0 }, { name = "ON", value = 1 }]
 [[registers.fields]]
 name = "SELECT"
 bits = "3:2"
@@ -52,6 +54,7 @@ offset = 0
 name = "GATE"
 bits = "0"
 class = "plain"
+values = [{ name = "OFF", value = 0 }, { name = "ON", value = 1 }]
 "#;
 
 const RELATIONS: &str = r#"
@@ -1099,5 +1102,109 @@ fn clock_parent_chains_share_checked_ancestors_and_reject_disconnected_cycles() 
     let error = fixture.rejection()?;
     assert!(matches!(error.kind, ErrorKind::ClockSource(_)), "{error}");
     assert_eq!(error.entity, "CYCLE");
+    Ok(())
+}
+
+/// The fixture whose type says by its dictionaries which fields are gates and which are
+/// resets, every one that no instance and no group has named as unbound.
+fn marked() -> TestResult<Fixture> {
+    let fixture = fixture()?;
+    let values = "values = [{ name = \"OFF\", value = 0 }, { name = \"ON\", value = 1 }]\n";
+    let dictionaries = ["CLOCK_GATE", "RESET"]
+        .map(|name| {
+            format!(
+                "[[dictionaries]]\nname = \"{name}\"\ndescription = \"A line.\"\nvalues = [{{ name = \"OFF\", value = 0 }}, {{ name = \"ON\", value = 1 }}]\nsources = [\"SRC_HEADER\"]\n"
+            )
+        })
+        .concat();
+    let text = fixture
+        .read("types/clock.toml")?
+        .replace(
+            &format!("name = \"GATE\"\nbits = \"0\"\nclass = \"plain\"\n{values}"),
+            "name = \"GATE\"\nbits = \"0\"\nclass = \"plain\"\nvalues = { dictionary = \"CLOCK_GATE\" }\n",
+        )
+        .replace(
+            &format!("name = \"RESET\"\nbits = \"1\"\nclass = \"plain\"\n{values}"),
+            "name = \"RESET\"\nbits = \"1\"\nclass = \"plain\"\nvalues = { dictionary = \"RESET\" }\n",
+        )
+        .replacen("[[registers]]", &format!("{dictionaries}\n[[registers]]"), 1);
+    fixture.write("types/clock.toml", &text)?;
+    let unbound = ["CR.CONTROL_0.GATE", "CR.CONTROL_0.RESET", "CR.BANK0.CONFIG.GATE"]
+        .map(|field| {
+            format!(
+                "[[unbound-controls]]\nfield = \"{field}\"\nreason = \"Nobody has it.\"\nsources = [\"SRC_HEADER\"]\n"
+            )
+        })
+        .concat();
+    let root = fixture.read("root.toml")?;
+    fixture.write("root.toml", &format!("{root}{unbound}"))?;
+    Ok(fixture)
+}
+
+/// `edits` of the root of [`marked`], and what the refusal says.
+fn refused_marked(edits: &[(&str, &str)], says: &str) -> TestResult {
+    let fixture = marked()?;
+    for (from, to) in edits {
+        fixture.edit("root.toml", from, to)?;
+    }
+    let error = fixture.rejection()?;
+    assert!(matches!(error.kind, ErrorKind::Control(_)), "{error}");
+    assert!(error.to_string().contains(says), "{error}");
+    Ok(())
+}
+
+#[test]
+fn every_marked_gate_and_reset_is_bound_or_named_as_unbound() -> TestResult {
+    marked()?.load()?;
+    let row = "[[unbound-controls]]\nfield = \"CR.CONTROL_0.RESET\"\nreason = \"Nobody has it.\"\nsources = [\"SRC_HEADER\"]\n";
+    refused_marked(&[(row, "")], "no instance and no group binds")?;
+    refused_marked(
+        &[(row, &row.replace("Nobody has it.", " "))],
+        "a nonblank reason",
+    )?;
+    refused_marked(&[(row, &row.repeat(2))], "listed twice")?;
+    refused_marked(
+        &[(
+            row,
+            &(row.to_owned() + &row.replace("CONTROL_0.RESET", "CONTROL_1.RESET")),
+        )],
+        "an instance or a group has it",
+    )?;
+    refused_marked(
+        &[(
+            row,
+            &(row.to_owned() + &row.replace("CONTROL_0.RESET", "CONTROL_0.SELECT")),
+        )],
+        "does not say that it is a gate or a reset",
+    )
+}
+
+#[test]
+fn a_row_of_one_kind_does_not_name_a_field_of_the_other() -> TestResult {
+    let links = "clocks = [{ role = \"bus\", field = \"CR.CONTROL_1.GATE\"";
+    refused_marked(
+        &[(links, &links.replace("CONTROL_1.GATE", "CONTROL_0.RESET"))],
+        "its type says RESET",
+    )?;
+    let links = "resets = [{ role = \"group\", field = \"CR.CONTROL_1.RESET\"";
+    refused_marked(
+        &[(links, &links.replace("CONTROL_1.RESET", "CONTROL_0.GATE"))],
+        "its type says CLOCK_GATE",
+    )
+}
+
+#[test]
+fn a_linked_plain_field_without_named_values_is_refused() -> TestResult {
+    let fixture = fixture()?;
+    let field = "name = \"RESET\"\nbits = \"1\"\nclass = \"plain\"\n";
+    fixture.edit(
+        "types/clock.toml",
+        &format!(
+            "{field}values = [{{ name = \"OFF\", value = 0 }}, {{ name = \"ON\", value = 1 }}]\n"
+        ),
+        field,
+    )?;
+    let error = fixture.rejection()?;
+    assert!(error.to_string().contains("names no value"), "{error}");
     Ok(())
 }

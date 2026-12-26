@@ -34,6 +34,8 @@ pub struct RootFile {
     #[serde(default)]
     pub gate_groups: Vec<GateGroup>,
     #[serde(default)]
+    pub unbound_controls: Vec<UnboundControl>,
+    #[serde(default)]
     pub clock_sources: Vec<ClockSource>,
     #[serde(default)]
     pub analog_i2c: AnalogSpace,
@@ -104,6 +106,15 @@ pub struct SharedControl {
 pub struct GateGroup {
     pub name: String,
     pub fields: Vec<String>,
+    pub sources: Vec<String>,
+}
+
+/// A gate or a reset that no instance binds, with the reason.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct UnboundControl {
+    pub field: String,
+    pub reason: String,
     pub sources: Vec<String>,
 }
 

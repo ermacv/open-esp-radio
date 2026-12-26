@@ -374,7 +374,8 @@ fn a_link_into_an_unheld_word_has_no_control() {
             "types/counter.toml",
             "name = \"STEP\"\nbits = \"3:0\"\nclass = \"plain\"\n",
             "name = \"STEP\"\nbits = \"3:0\"\nclass = \"plain\"\n\n\
-             [[registers.fields]]\nname = \"RADIO_CLK_EN\"\nbits = \"4\"\nclass = \"plain\"\n",
+             [[registers.fields]]\nname = \"RADIO_CLK_EN\"\nbits = \"4\"\nclass = \"plain\"\n\
+             values = [{ name = \"CLOSED\", value = 0 }, { name = \"OPEN\", value = 1 }]\n",
         ),
         (
             "chip.toml",
@@ -423,12 +424,6 @@ fn edits<'a>(owned: &'a [(&'static str, String, String)]) -> Vec<(&'static str, 
         .iter()
         .map(|(path, from, to)| (*path, from.as_str(), to.as_str()))
         .collect()
-}
-
-#[test]
-fn a_linked_one_bit_field_without_named_values_is_refused() {
-    let error = rejection(&edits(&linked_clock("")));
-    assert!(error.reason.contains("carries named values"), "{error}");
 }
 
 #[test]
