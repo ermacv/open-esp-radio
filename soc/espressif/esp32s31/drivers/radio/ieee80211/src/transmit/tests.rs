@@ -698,16 +698,20 @@ fn status(status: u32, detail: u32) -> (U32<4>, U32<8>) {
     (U32::field::<0>(status), U32::field::<0>(detail))
 }
 
-/// The outcome of a single whose completion carries `status` and `detail`.
+/// The outcome of a single whose completion carries `status` and `detail`, the indications raised and
+/// the RTS errors counted that no dictionary names.
 fn ended_with<B: Brand<Window = DmaWindow>>(
     stock: &mut Stock<B, PLACE>,
     code: (U32<4>, U32<8>),
-) -> (Ending, usize) {
+) -> (Ending, usize, u32) {
     bench(stock, |bench| {
+        let before = bench.air.counts().rts_unnamed;
         bench.send::<Station>(QUEUE, FIRST, Some(KEY), ACKED, 3);
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end_with(MODEL_QUEUE, code.0, code.1);
-        (bench.end(), bench.raised.0)
+        let ending = bench.end();
+        let unnamed = bench.air.counts().rts_unnamed.wrapping_sub(before);
+        (ending, bench.raised.0, unnamed)
     })
 }
 
@@ -739,12 +743,17 @@ fn each_completion_reads_as_its_dictionarys_end() {
     ];
     let mut stock = stock!(4);
     for (name, code, expected) in cases {
-        let (ending, raised) = ended_with(&mut stock, code);
+        let (ending, raised, unnamed) = ended_with(&mut stock, code);
         let Ending::Settled(3, outcome) = ending else {
             panic!("{name}: settles, found {ending:?}")
         };
         assert_eq!(outcome, expected, "{name}");
         assert_eq!(raised, 0, "{name}: no indication");
+        let counted = u32::from(code == status(1, 0x40));
+        assert_eq!(
+            unnamed, counted,
+            "{name}: an unnamed RTS error alone is counted"
+        );
     }
 }
 
