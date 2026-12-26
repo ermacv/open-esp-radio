@@ -25,6 +25,8 @@ ht40 = []
 restore-fields = []
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
+oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 heapless = "0.9.3"
@@ -86,7 +88,3 @@ instrumentation = ["cpu-load"]
 # report with a target of 0, never a build gate.
 runtime = {}
 bootstrap = {}
-
-[dependencies]
-oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
-oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }

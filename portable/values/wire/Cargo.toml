@@ -8,7 +8,7 @@ repository.workspace = true
 description = "Checked fixed-width wire fields and bounded byte cursors"
 
 [dependencies]
-bytemuck = { version = "1.25.2", default-features = false }
+bytemuck = { version = "1.25.2", default-features = false, features = ["must_cast"] }
 oer-portable-values-bounded = { path = "../bounded" }
 
 [lints]

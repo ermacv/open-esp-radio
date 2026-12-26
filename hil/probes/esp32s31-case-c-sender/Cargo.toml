@@ -10,6 +10,8 @@ description = "Case C's sender: A-MSDU and provenance frames (or cell E's protec
 build = "build.rs"
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
+oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-hil-agent = { path = "../../agent" }
 oer-hil-services-radio-pair = { path = "../../services/radio-pair" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
@@ -53,6 +55,7 @@ oer-protocols-ieee80211-contracts-security = { path = "../../../protocols/ieee80
 oer-protocols-radio-regulatory = { path = "../../../protocols/radio/regulatory" }
 
 [dev-dependencies]
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-hil-services-radio-pair = { path = "../../services/radio-pair" }
 
 [build-dependencies]
@@ -80,7 +83,3 @@ console = "hil"
 # report with a target of 0, never a build gate.
 runtime = {}
 bootstrap = {}
-
-[dependencies]
-oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
-oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }

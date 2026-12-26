@@ -11,6 +11,7 @@ pub type StationEngine<'r, 'id> =
     EngineOfStation<'r, 'id, ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>, 8, MODEL_GROUPS, MODEL_AGREEMENTS, 1500, MODEL_TX_BYTES, MODEL_TX_BUFFERS, MODEL_PLACES, 7>;
 
 // The proof is this installation's run: another one's radio may run while this one is stopped.
+// ui-error@+1: one or more lifetime errors were found in this item
 pub fn flows<'a, 'b>(
     engine: &mut StationEngine<'_, 'a>,
     own: &LiveRunning<'a>,

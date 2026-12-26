@@ -248,44 +248,6 @@ impl Layout {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn range_containment_rejects_inverted_and_overhanging_ranges() {
-        const REGION: Region = Region::new(0x100, 0x100).expect("region fits");
-        let region = REGION;
-        assert!(region.contains_range(0x100, 0x100));
-        assert!(region.contains_range(0x100, 0x200));
-        assert!(!region.contains_range(0x180, 0x170));
-        assert!(!region.contains_range(0x180, 0x201));
-        assert!(!region.contains_range(0xff, 0x100));
-    }
-
-    #[test]
-    fn checked_geometry_preserves_bounds_and_admits_empty_edges() {
-        const REGION: Region = Region::new(u32::MAX - 16, 16).expect("region fits");
-        const FIRST: Region = REGION.first(8).expect("prefix fits");
-        const AFTER: Region = REGION.after(8).expect("suffix fits");
-        assert_eq!(
-            (REGION.origin(), REGION.length(), REGION.end()),
-            (u32::MAX - 16, 16, u32::MAX)
-        );
-        assert_eq!(FIRST.end(), AFTER.origin());
-        assert!(REGION.contains(FIRST) && REGION.contains(AFTER));
-        assert_eq!(REGION.first(17), None);
-        assert_eq!(REGION.after(17), None);
-        assert_eq!(Region::new(u32::MAX, 1), None);
-        assert_eq!(Region::new(1, u32::MAX), None);
-        assert_eq!(
-            REGION.first(0).expect("empty prefix").end(),
-            REGION.origin()
-        );
-        assert_eq!(REGION.after(16), Region::new(u32::MAX, 0));
-    }
-}
-
 /// A part of the layout's contract a [`Layout`] breaks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LayoutFault {
@@ -340,5 +302,43 @@ impl LayoutFault {
             Self::AnalysisIsrStack => "the interrupt-stack placeholder is not 16-byte sized",
             Self::AnalysisMainStack => "the stack placeholder is not 16-byte sized",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn range_containment_rejects_inverted_and_overhanging_ranges() {
+        const REGION: Region = Region::new(0x100, 0x100).expect("region fits");
+        let region = REGION;
+        assert!(region.contains_range(0x100, 0x100));
+        assert!(region.contains_range(0x100, 0x200));
+        assert!(!region.contains_range(0x180, 0x170));
+        assert!(!region.contains_range(0x180, 0x201));
+        assert!(!region.contains_range(0xff, 0x100));
+    }
+
+    #[test]
+    fn checked_geometry_preserves_bounds_and_admits_empty_edges() {
+        const REGION: Region = Region::new(u32::MAX - 16, 16).expect("region fits");
+        const FIRST: Region = REGION.first(8).expect("prefix fits");
+        const AFTER: Region = REGION.after(8).expect("suffix fits");
+        assert_eq!(
+            (REGION.origin(), REGION.length(), REGION.end()),
+            (u32::MAX - 16, 16, u32::MAX)
+        );
+        assert_eq!(FIRST.end(), AFTER.origin());
+        assert!(REGION.contains(FIRST) && REGION.contains(AFTER));
+        assert_eq!(REGION.first(17), None);
+        assert_eq!(REGION.after(17), None);
+        assert_eq!(Region::new(u32::MAX, 1), None);
+        assert_eq!(Region::new(1, u32::MAX), None);
+        assert_eq!(
+            REGION.first(0).expect("empty prefix").end(),
+            REGION.origin()
+        );
+        assert_eq!(REGION.after(16), Region::new(u32::MAX, 0));
     }
 }

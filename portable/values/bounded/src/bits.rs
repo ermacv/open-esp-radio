@@ -120,25 +120,30 @@ macro_rules! number {
 
 number!(
     /// A number of exactly `WIDTH` bits, stored in a byte.
-    U8, u8
+    U8,
+    u8
 );
 number!(
     /// A number of exactly `WIDTH` bits, stored in a halfword.
-    U16, u16
+    U16,
+    u16
 );
 number!(
     /// A number of exactly `WIDTH` bits, stored in a word: a register's
     /// field.
-    U32, u32
+    U32,
+    u32
 );
 number!(
     /// A number of exactly `WIDTH` bits, stored in a doubleword.
-    U64, u64
+    U64,
+    u64
 );
 number!(
     /// A number of exactly `WIDTH` bits, stored in a machine word: a field
     /// of an architectural register as wide as the machine (XLEN).
-    Usize, usize
+    Usize,
+    usize
 );
 
 impl<const WIDTH: u32> U64<WIDTH> {

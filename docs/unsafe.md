@@ -85,7 +85,7 @@ Every `unsafe` block and `unsafe impl` below the boundary needs a
 `// SAFETY:` comment on the lines immediately before it, stating why its
 prerequisites hold. A forwarding call inside an `unsafe fn` names the
 `# Safety` contract it relies on. Put the comment below any
-`#[expect(unsafe_code, ...)]` attribute: Clippy 1.97 does not accept a comment
+`#[expect(unsafe_code, ...)]` attribute: Clippy 1.101 does not accept a comment
 above an attribute that spans several lines. Each block holds one unsafe
 operation (`multiple_unsafe_ops_per_block`), so each comment proves one
 operation's prerequisites. An unsafe trait states its contract in its

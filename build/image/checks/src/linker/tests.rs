@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 
-use oer_os_files::{FileSystem as _, Memory};
+use oer_os_files::Memory;
 
 use object::{
     Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,

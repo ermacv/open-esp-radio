@@ -3255,7 +3255,6 @@ dependencies = [
 name = "oer-protocols-ieee80211-core-datapath"
 version = "0.1.0"
 dependencies = [
- "heapless",
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
  "oer-portable-time-values",
@@ -3927,7 +3926,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-lp-wdt-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
- "oer-soc-espressif-family-boot",
 ]
 
 [[package]]

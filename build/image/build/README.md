@@ -96,9 +96,7 @@ and flash lies beyond ±1 MiB and stays an `auipc`+`jalr` pair.
   of a function as tails, as it reads the pair (the stack sweep, the
   recursion proof, the bootstrap's hand-off), and `R_RISCV_RVC_JUMP` is a
   jump as `R_RISCV_JAL` is.
-- The pinned compiler warns that `relax` is an "unstable feature", once
-  for each crate it compiles; the warning stops nothing
-  (`tests/toolchain.rs` holds the marked calls and the warning).
+- `tests/toolchain.rs` holds the marked calls.
 
 ## Contract
 

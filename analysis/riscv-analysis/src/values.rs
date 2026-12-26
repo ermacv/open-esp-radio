@@ -160,8 +160,8 @@ fn join(old: &mut State, new: &State, sets: &mut Sets, control: &mut Work) -> Re
         changed |= *a != joined;
         *a = joined;
     }
-    for i in 0..SLOTS {
-        let Some((at, value)) = old.slots[i] else {
+    for slot in &mut old.slots {
+        let Some((at, value)) = *slot else {
             continue;
         };
         let joined = new
@@ -169,8 +169,8 @@ fn join(old: &mut State, new: &State, sets: &mut Sets, control: &mut Work) -> Re
             .filter(|other| *other == value)
             .unwrap_or(Value::Unknown);
         let next = (exact(joined) || matches!(joined, Value::Expr(_))).then_some((at, joined));
-        changed |= old.slots[i] != next;
-        old.slots[i] = next;
+        changed |= *slot != next;
+        *slot = next;
     }
     old.canonical();
     Ok(changed)

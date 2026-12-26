@@ -335,7 +335,7 @@ pub(crate) mod stamps {
     }
 
     fn add(word: &AtomicU32, value: u32) {
-        let _added = word.fetch_update(Relaxed, Relaxed, |was| Some(was.saturating_add(value)));
+        let _added = word.try_update(Relaxed, Relaxed, |was| Some(was.saturating_add(value)));
     }
 
     /// The record since the last take, the record emptied.

@@ -114,7 +114,7 @@ pub(crate) fn settle(state: &mut State, elapsed: Duration, now: SystemTime) {
     }
     normalize(state, now);
     for balance in state.balances.values_mut() {
-        balance.standing.clamp_to(CAP);
+        balance.standing.hold_to(CAP);
     }
 }
 

@@ -98,12 +98,17 @@ impl Cache for View {
     fn entries(&self, directory: &Path) -> Result<Vec<PathBuf>> {
         let files = self.files.borrow();
         let directories = self.directories.borrow();
-        Ok(files
+        let held: BTreeSet<PathBuf> = files
             .keys()
             .chain(directories.iter())
+            .flat_map(|path| path.ancestors())
             .filter(|path| path.parent() == Some(directory))
-            .cloned()
-            .collect())
+            .map(Path::to_owned)
+            .collect();
+        if held.is_empty() && !directories.contains(directory) {
+            return Err(format!("{}: not found", directory.display()).into());
+        }
+        Ok(held.into_iter().collect())
     }
 
     fn canonical(&self, path: &Path) -> Result<PathBuf> {
@@ -166,34 +171,45 @@ fn sidecar(name: &str, crate_hash: &str) -> Vec<u8> {
     .unwrap()
 }
 
-/// The taken sidecar of the unit `hash` of `name` in `deps`, naming the
-/// crate hash `name` (as a link's list does), written at `second`.
-fn taken(view: &View, deps: &Path, name: &str, hash: &str, second: u64) {
+/// The directory of the outputs of the unit `hash` of `package`, as Cargo
+/// lays a unit out below `intermediates`.
+fn out(intermediates: &Path, package: &str, hash: &str) -> PathBuf {
+    unit(intermediates, package, hash).join("out")
+}
+
+/// The directory of the unit `hash` of `package` below `intermediates`.
+fn unit(intermediates: &Path, package: &str, hash: &str) -> PathBuf {
+    intermediates.join("build").join(package).join(hash)
+}
+
+/// The taken sidecar of the unit whose output's stem is `stem`, of the crate
+/// `name`, whose crate hash is its name.
+fn taken(view: &View, stem: &Path, name: &str, second: u64) {
     view.file(
-        &deps.join(format!("{name}-{hash}.taken.json")),
+        &oer_build_image_taken::sidecar_path(stem),
         &sidecar(name, name),
         second,
     );
 }
 
-/// The list of the link of the binary `binary` in `deps`: its own sidecar
-/// and the sidecar of each `(name, hash)` of `crates`, whose crate hash is
-/// its name.
-fn link_list(view: &View, deps: &Path, binary: &str, crates: &[(&str, &str)]) {
+/// The list of the link of the binary whose output's stem is `binary`: its
+/// own sidecar and that of each `(name, stem)` of `crates`, whose crate hash
+/// is its name.
+fn link_list(view: &View, binary: &Path, crates: &[(&str, &Path)]) {
     use oer_build_image_taken::{Linked, List, Source};
     let mut listed = Vec::from([Linked {
-        name: binary.split('-').next().unwrap_or(binary).into(),
+        name: binary.file_name().unwrap().to_str().unwrap().into(),
         hash: None,
         source: Source::Sidecar {
-            path: deps.join(format!("{binary}.taken.json")),
+            path: oer_build_image_taken::sidecar_path(binary),
         },
     }]);
-    for (name, hash) in crates {
+    for (name, stem) in crates {
         listed.push(Linked {
             name: (*name).into(),
             hash: Some((*name).into()),
             source: Source::Sidecar {
-                path: deps.join(format!("{name}-{hash}.taken.json")),
+                path: oer_build_image_taken::sidecar_path(stem),
             },
         });
     }
@@ -202,7 +218,7 @@ fn link_list(view: &View, deps: &Path, binary: &str, crates: &[(&str, &str)]) {
         crates: listed,
     };
     view.file(
-        &deps.join(format!("{binary}.taken-link.json")),
+        &oer_build_image_stack::taken::list_path(binary),
         &serde_json::to_vec(&list).unwrap(),
         0,
     );
@@ -212,14 +228,15 @@ fn link_list(view: &View, deps: &Path, binary: &str, crates: &[(&str, &str)]) {
 fn only_the_missing_package_is_invalidated() {
     let view = View::default();
     let release = Path::new("/cache/firmware");
-    let fingerprints = release.join(".fingerprint");
-    for name in [
-        "fixture-0123456789abcdef",
-        "fixture-1111111111111111",
-        "fixture-other-0123456789abcdef",
-        "external-0123456789abcdef",
-    ] {
-        view.directory(&fingerprints.join(name));
+    let units = [
+        ("fixture", "0123456789abcdef"),
+        ("fixture", "1111111111111111"),
+        ("fixture-other", "0123456789abcdef"),
+        ("external", "0123456789abcdef"),
+    ]
+    .map(|(package, hash)| unit(release, package, hash).join("fingerprint"));
+    for fingerprint in &units {
+        view.directory(fingerprint);
     }
     let collector = collector(&release.join("Cargo.toml"), release, release);
     collector
@@ -228,10 +245,9 @@ fn only_the_missing_package_is_invalidated() {
             &[("fixture".into(), "0123456789abcdef".into())].into(),
         )
         .expect("invalidate one package");
-    assert!(!view.holds_directory(&fingerprints.join("fixture-0123456789abcdef")));
-    assert!(view.holds_directory(&fingerprints.join("fixture-other-0123456789abcdef")));
-    assert!(view.holds_directory(&fingerprints.join("external-0123456789abcdef")));
-    assert!(view.holds_directory(&fingerprints.join("fixture-1111111111111111")));
+    let [missing, others @ ..] = &units;
+    assert!(!view.holds_directory(missing));
+    assert!(others.iter().all(|other| view.holds_directory(other)));
     // A unit of no workspace package, or with no hash, is refused.
     assert!(
         collector
@@ -252,25 +268,22 @@ fn bin_reports_follow_the_elf_when_cargo_uplifts_a_cached_feature_variant() {
     view.file(manifest, b"fixture", 0);
     let release = Path::new("/root/firmware");
     let binary = release.join("fixture");
-    let collector = Collector {
-        packages: BTreeMap::new(),
-        ..collector(manifest, release, release)
-    };
+    let collector = collector(manifest, release, release);
     for hash in ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"] {
-        let hashed = release.join(format!("deps/fixture-{hash}"));
+        let hashed = out(release, "fixture", hash).join("fixture");
         view.file(&hashed, b"same-data", 1);
         let digest = view.digest(&hashed).unwrap();
         let facts = facts(manifest, hash, Some(digest), serde_json::json!([]));
         view.file(
-            &release.join(format!("deps/fixture-{hash}.large-values.json")),
+            &out(release, "fixture", hash).join("fixture.large-values.json"),
             facts.to_string().as_bytes(),
             2,
         );
     }
-    let artifact: Artifact = serde_json::from_value(serde_json::json!({"reason":"compiler-artifact", "target":{"name":"fixture","kind":["bin"]},"executable":binary})).expect("artifact");
+    let artifact: Artifact = serde_json::from_value(serde_json::json!({"reason":"compiler-artifact", "package_id":"fixture", "target":{"name":"fixture","kind":["bin"]},"executable":binary})).expect("artifact");
     // Byte-identical variants: the uplift's file identity names its unit.
     for hash in ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"] {
-        view.link(&binary, &release.join(format!("deps/fixture-{hash}")));
+        view.link(&binary, &out(release, "fixture", hash).join("fixture"));
         assert_eq!(
             collector
                 .facts(&view, &artifact, manifest)
@@ -284,7 +297,7 @@ fn bin_reports_follow_the_elf_when_cargo_uplifts_a_cached_feature_variant() {
 fn a_primary_rlib_and_staticlib_uplift_needs_no_separate_rmeta() {
     let view = View::default();
     let release = Path::new("/release");
-    let deps = release.join("deps");
+    let deps = out(release, "fixture", "0123456789abcdef");
     let manifest = release.join("Cargo.toml");
     view.file(&manifest, b"fixture", 0);
     for extension in ["rlib", "a"] {
@@ -298,12 +311,9 @@ fn a_primary_rlib_and_staticlib_uplift_needs_no_separate_rmeta() {
         facts.to_string().as_bytes(),
         2,
     );
-    let artifact:Artifact = serde_json::from_value(serde_json::json!({"reason":"compiler-artifact",
+    let artifact:Artifact = serde_json::from_value(serde_json::json!({"reason":"compiler-artifact", "package_id":"fixture",
         "target":{"name":"fixture","kind":["rlib","staticlib"]},"filenames":[release.join("libfixture.rlib"),release.join("libfixture.a")]})).expect("artifact");
-    let collector = Collector {
-        packages: BTreeMap::new(),
-        ..collector(&manifest, release, release)
-    };
+    let collector = collector(&manifest, release, release);
     assert_eq!(
         collector
             .facts(&view, &artifact, &manifest)
@@ -319,7 +329,7 @@ fn copied_uplifts_in_a_separate_build_directory_require_unique_matching_outputs(
     view.file(manifest, b"fixture", 0);
     let release = Path::new("/root/outputs/firmware");
     let intermediates = Path::new("/root/intermediates/firmware");
-    let deps = intermediates.join("deps");
+    let deps = out(intermediates, "fixture", "0123456789abcdef");
     let collector = collector(manifest, release, intermediates);
     for (name, kind, binary) in [
         ("fixture", "bin", true),
@@ -327,7 +337,7 @@ fn copied_uplifts_in_a_separate_build_directory_require_unique_matching_outputs(
         ("libfixture.a", "staticlib", false),
     ] {
         let hashed_name = if binary {
-            "fixture-0123456789abcdef".into()
+            "fixture".into()
         } else {
             format!(
                 "libfixture-0123456789abcdef.{}",
@@ -336,7 +346,13 @@ fn copied_uplifts_in_a_separate_build_directory_require_unique_matching_outputs(
         };
         let hashed = deps.join(hashed_name);
         view.file(&hashed, b"selected unit", 10);
-        let sidecar = deps.join("fixture-0123456789abcdef.large-values.json");
+        // The output's stem: a library's carries the hash, a binary's not.
+        let stem = if binary {
+            "fixture"
+        } else {
+            "fixture-0123456789abcdef"
+        };
+        let sidecar = deps.join(format!("{stem}{SUFFIX}"));
         let facts = facts(
             manifest,
             "0123456789abcdef",
@@ -344,9 +360,9 @@ fn copied_uplifts_in_a_separate_build_directory_require_unique_matching_outputs(
             serde_json::json!([]),
         );
         view.file(&sidecar, facts.to_string().as_bytes(), 11);
-        taken(&view, &deps, "fixture", "0123456789abcdef", 11);
+        taken(&view, &deps.join(stem), "fixture", 11);
         if binary {
-            link_list(&view, &deps, "fixture-0123456789abcdef", &[]);
+            link_list(&view, &deps.join(stem), &[]);
         }
         // Cargo copies the unit across file systems after the facts.
         let uplift = release.join(name);
@@ -385,14 +401,16 @@ fn copied_uplifts_in_a_separate_build_directory_require_unique_matching_outputs(
             missing,
             [("fixture".into(), "0123456789abcdef".into())].into()
         );
-        let fingerprint = intermediates.join(".fingerprint/fixture-0123456789abcdef");
+        let fingerprint = unit(intermediates, "fixture", "0123456789abcdef").join("fingerprint");
         view.directory(&fingerprint);
         collector
             .invalidate(&view, &missing)
             .expect("invalidate in build-dir");
         assert!(!view.holds_directory(&fingerprint));
 
-        let duplicate = deps.join(
+        let other = out(intermediates, "fixture", "1111111111111111");
+        let other_stem = other.join(stem.replace("0123456789abcdef", "1111111111111111"));
+        let duplicate = other.join(
             hashed
                 .file_name()
                 .expect("name")
@@ -410,7 +428,7 @@ fn copied_uplifts_in_a_separate_build_directory_require_unique_matching_outputs(
             hashed
         );
         // Two of this driver's stay ambiguous.
-        taken(&view, &deps, "fixture", "1111111111111111", 11);
+        taken(&view, &other_stem, "fixture", 11);
         assert!(
             collector
                 .artifact(&view, &artifact)
@@ -419,16 +437,20 @@ fn copied_uplifts_in_a_separate_build_directory_require_unique_matching_outputs(
                 .contains("ambiguous copied Cargo artifact")
         );
         view.remove(&duplicate);
-        view.remove(&deps.join("fixture-1111111111111111.taken.json"));
+        view.remove(&oer_build_image_taken::sidecar_path(&other_stem));
     }
 }
+
+/// The id of a package outside the workspace.
+const EXTERNAL: &str = "registry+https://example.org/index#external@1.0.0";
 
 /// A Cargo build's message for the library unit `hash` of `package`,
 /// written below `directory`, and the `kind` of its target.
 fn library(package: &str, manifest: &Path, directory: &Path, kind: &str, hash: &str) -> String {
+    let name = package_name(package).unwrap_or(package);
     serde_json::json!({"reason":"compiler-artifact", "package_id":package,
-        "manifest_path":manifest,"target":{"name":package,"kind":[kind]},
-        "filenames":[directory.join(format!("deps/lib{package}-{hash}.rlib"))]})
+        "manifest_path":manifest,"target":{"name":name,"kind":[kind]},
+        "filenames":[out(directory, name, hash).join(format!("lib{name}-{hash}.rlib"))]})
     .to_string()
 }
 
@@ -440,29 +462,38 @@ fn only_the_workspace_s_target_units_are_checked_and_the_rest_are_named() {
     let release = Path::new("/root/cache/firmware");
     let host = Path::new("/root/cache/release");
     let collector = collector(manifest, release, release);
-    let unit = release.join("deps/libfixture-0123456789abcdef.rlib");
-    view.file(&unit, b"library", 1);
+    let deps = out(release, "fixture", "0123456789abcdef");
+    view.file(
+        &deps.join("libfixture-0123456789abcdef.rlib"),
+        b"library",
+        1,
+    );
     let records = serde_json::json!([{"bytes":8192,"instance":"external::generic::<[u8; 8192]>"}]);
     view.file(
-        &release.join("deps/fixture-0123456789abcdef.large-values.json"),
+        &deps.join("fixture-0123456789abcdef.large-values.json"),
         facts(manifest, "0123456789abcdef", None, records.clone())
             .to_string()
             .as_bytes(),
         2,
     );
-    let deps = release.join("deps");
-    taken(&view, &deps, "fixture", "0123456789abcdef", 2);
+    taken(&view, &deps.join("fixture-0123456789abcdef"), "fixture", 2);
+    let external = out(release, "external", "2222222222222222");
     // A dependency has its taken facts, and no large values.
     view.file(
-        &deps.join("libexternal-2222222222222222.rlib"),
+        &external.join("libexternal-2222222222222222.rlib"),
         b"dependency",
         1,
     );
-    taken(&view, &deps, "external", "2222222222222222", 2);
+    taken(
+        &view,
+        &external.join("external-2222222222222222"),
+        "external",
+        2,
+    );
     let messages = [
         library("fixture", manifest, release, "lib", "0123456789abcdef"),
         // A dependency outside the workspace, though built for the target.
-        library("external", manifest, release, "lib", "2222222222222222"),
+        library(EXTERNAL, manifest, release, "lib", "2222222222222222"),
         // A build script and a procedural macro of the workspace run on the
         // host, and a unit built for the host lies outside the target's
         // directories.
@@ -496,11 +527,11 @@ fn only_the_workspace_s_target_units_are_checked_and_the_rest_are_named() {
     assert_eq!(
         statuses,
         [
-            ("external", "outside workspace"),
             ("fixture", "checked"),
             ("fixture", "host (ordinary rustc)"),
             ("fixture", "host (ordinary rustc)"),
             ("fixture", "host (ordinary rustc)"),
+            (EXTERNAL, "outside workspace"),
         ]
     );
     let checked = report
@@ -530,9 +561,10 @@ fn a_unit_with_stale_facts_is_rebuilt_once_and_then_checked() {
     let release = Path::new("/root/cache/firmware");
     let intermediates = Path::new("/root/intermediates/firmware");
     let collector = collector(manifest, release, intermediates);
-    let unit = intermediates.join("deps/libfixture-0123456789abcdef.rlib");
-    let sidecar = intermediates.join("deps/fixture-0123456789abcdef.large-values.json");
-    let fingerprint = intermediates.join(".fingerprint/fixture-0123456789abcdef");
+    let deps = out(intermediates, "fixture", "0123456789abcdef");
+    let unit_file = deps.join("libfixture-0123456789abcdef.rlib");
+    let sidecar = deps.join("fixture-0123456789abcdef.large-values.json");
+    let fingerprint = unit(intermediates, "fixture", "0123456789abcdef").join("fingerprint");
     let current = facts(manifest, "0123456789abcdef", None, serde_json::json!([]));
     // An ordinary rustc rebuild after a source change kept the unit's hash
     // and left the facts of the older source behind it.
@@ -543,7 +575,7 @@ fn a_unit_with_stale_facts_is_rebuilt_once_and_then_checked() {
         serde_json::json!([{"bytes":8192}]),
     );
     view.file(&sidecar, stale.to_string().as_bytes(), 1);
-    view.file(&unit, b"rebuilt", 2);
+    view.file(&unit_file, b"rebuilt", 2);
     view.directory(&fingerprint);
     let messages = library(
         "fixture",
@@ -559,15 +591,9 @@ fn a_unit_with_stale_facts_is_rebuilt_once_and_then_checked() {
             if runs == 2 {
                 // Cargo rebuilds the invalidated unit with the reporter.
                 assert!(!view.holds_directory(&fingerprint));
-                view.file(&unit, b"rebuilt", 3);
+                view.file(&unit_file, b"rebuilt", 3);
                 view.file(&sidecar, current.to_string().as_bytes(), 4);
-                taken(
-                    &view,
-                    &intermediates.join("deps"),
-                    "fixture",
-                    "0123456789abcdef",
-                    4,
-                );
+                taken(&view, &deps.join("fixture-0123456789abcdef"), "fixture", 4);
             }
             Ok(messages.clone().into_bytes())
         })
@@ -613,29 +639,33 @@ fn a_fresh_build_renders_the_report_of_its_first_build() {
         "instance":"external::generic::<[u8; 8192]>","ty":"[u8; 8192]","span":"src/lib.rs:1"}]);
     for hash in ["0123456789abcdef", "1111111111111111"] {
         view.file(
-            &release.join(format!("deps/libfixture-{hash}.rlib")),
+            &out(release, "fixture", hash).join(format!("libfixture-{hash}.rlib")),
             hash.as_bytes(),
             1,
         );
         view.file(
-            &release.join(format!("deps/fixture-{hash}.large-values.json")),
+            &out(release, "fixture", hash).join(format!("fixture-{hash}.large-values.json")),
             facts(manifest, hash, None, records.clone())
                 .to_string()
                 .as_bytes(),
             2,
         );
-        taken(&view, &release.join("deps"), "fixture", hash, 2);
+        taken(
+            &view,
+            &out(release, "fixture", hash).join(format!("fixture-{hash}")),
+            "fixture",
+            2,
+        );
     }
     view.file(
-        &release.join("deps/libexternal-2222222222222222.rlib"),
+        &out(release, "external", "2222222222222222").join("libexternal-2222222222222222.rlib"),
         b"dependency",
         1,
     );
     taken(
         &view,
-        &release.join("deps"),
+        &out(release, "external", "2222222222222222").join("external-2222222222222222"),
         "external",
-        "2222222222222222",
         2,
     );
     // Two feature variants of the workspace's package, and a dependency.
@@ -659,7 +689,7 @@ fn a_fresh_build_renders_the_report_of_its_first_build() {
     );
     let first = [
         library("fixture", manifest, release, "lib", "0123456789abcdef"),
-        library("external", manifest, release, "lib", "2222222222222222"),
+        library(EXTERNAL, manifest, release, "lib", "2222222222222222"),
         variant.to_string(),
         host.clone(),
     ];
@@ -729,24 +759,20 @@ fn a_links_unit_without_its_taken_facts_is_invalidated_by_its_package_name() {
         packages: BTreeMap::new(),
         ..collector(manifest, release, release)
     };
-    let deps = release.join("deps");
-    let unit = deps.join("libserde_core-2222222222222222.rlib");
-    view.file(&unit, b"dependency", 1);
-    let binary = deps.join("fixture-0123456789abcdef");
+    let deps = out(release, "serde_core", "2222222222222222");
+    let library = deps.join("libserde_core-2222222222222222.rlib");
+    let library_stem = deps.join("serde_core-2222222222222222");
+    view.file(&library, b"dependency", 1);
+    let binary = out(release, "fixture", "0123456789abcdef").join("fixture");
     view.file(&binary, b"elf", 2);
     view.link(&release.join("fixture"), &binary);
-    taken(&view, &deps, "fixture", "0123456789abcdef", 2);
-    link_list(
-        &view,
-        &deps,
-        "fixture-0123456789abcdef",
-        &[("serde_core", "2222222222222222")],
-    );
+    taken(&view, &binary, "fixture", 2);
+    link_list(&view, &binary, &[("serde_core", &library_stem)]);
     let messages = [
         serde_json::json!({"reason":"compiler-artifact",
             "package_id":"registry+https://github.com/rust-lang/crates.io-index#serde_core@1.0.228",
             "manifest_path":"/registry/serde_core/Cargo.toml",
-            "target":{"name":"serde_core","kind":["lib"]},"filenames":[unit]}),
+            "target":{"name":"serde_core","kind":["lib"]},"filenames":[library]}),
         serde_json::json!({"reason":"compiler-artifact","package_id":"path+file:///root#fixture@0.1.0",
             "manifest_path":manifest,"target":{"name":"fixture","kind":["bin"]},
             "filenames":[release.join("fixture")],"executable":release.join("fixture")}),
@@ -780,18 +806,18 @@ fn a_links_unit_without_its_taken_facts_is_invalidated_by_its_package_name() {
     let (_, missing) = collect();
     assert_eq!(missing.len(), 1);
     // Its own: checked, the link whole.
-    taken(&view, &deps, "serde_core", "2222222222222222", 0);
+    taken(&view, &library_stem, "serde_core", 0);
     let (report, missing) = collect();
     assert!(missing.is_empty());
     assert_eq!(report.taken[0].fact.missing().count(), 0);
     // A binary without its list is its own unit to rebuild.
-    view.remove(&deps.join("fixture-0123456789abcdef.taken-link.json"));
+    view.remove(&oer_build_image_stack::taken::list_path(&binary));
     let (_, missing) = collect();
     assert_eq!(
         missing,
         [("fixture".into(), "0123456789abcdef".into())].into()
     );
-    let fingerprint = release.join(".fingerprint/fixture-0123456789abcdef");
+    let fingerprint = unit(release, "fixture", "0123456789abcdef").join("fingerprint");
     view.directory(&fingerprint);
     collector.invalidate(&view, &missing).expect("invalidate");
     assert!(!view.holds_directory(&fingerprint));
@@ -817,13 +843,12 @@ fn of_equal_copied_units_the_one_this_driver_compiled_is_this_builds() {
     view.file(manifest, b"fixture", 0);
     let release = Path::new("/root/outputs/firmware");
     let intermediates = Path::new("/root/intermediates/firmware");
-    let deps = intermediates.join("deps");
     let collector = collector(manifest, release, intermediates);
     // The unit an earlier driver compiled stays beside this build's, with
     // its own hash and the same bytes: the driver's flag changes the hash
     // alone.
-    let earlier = deps.join("fixture-1111111111111111");
-    let current = deps.join("fixture-0123456789abcdef");
+    let earlier = out(intermediates, "fixture", "1111111111111111").join("fixture");
+    let current = out(intermediates, "fixture", "0123456789abcdef").join("fixture");
     for path in [&earlier, &current] {
         view.file(path, b"the same unit", 10);
     }
@@ -835,7 +860,7 @@ fn of_equal_copied_units_the_one_this_driver_compiled_is_this_builds() {
         &serde_json::to_vec(&stale).unwrap(),
         11,
     );
-    taken(&view, &deps, "fixture", "0123456789abcdef", 11);
+    taken(&view, &current, "fixture", 11);
     let uplift = release.join("fixture");
     view.copy(&uplift, &current, 12);
     let artifact: Artifact = serde_json::from_value(serde_json::json!({
@@ -850,7 +875,7 @@ fn of_equal_copied_units_the_one_this_driver_compiled_is_this_builds() {
     );
     // Two equal units of this driver stay ambiguous: content cannot tell
     // them apart and neither is older.
-    taken(&view, &deps, "fixture", "1111111111111111", 11);
+    taken(&view, &earlier, "fixture", 11);
     assert!(
         collector
             .artifact(&view, &artifact)

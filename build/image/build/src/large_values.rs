@@ -415,8 +415,31 @@ impl Collector {
         Ok(report)
     }
 
+    /// Where Cargo keeps the units of the package of `artifact`: a directory
+    /// a unit, named by its hash, whose outputs lie in its `out`.
+    fn units(&self, artifact: &Artifact) -> Result<PathBuf> {
+        let name = self
+            .name(&artifact.package_id)
+            .ok_or("a Cargo package id without a name")?;
+        Ok(self.unit_directories(name))
+    }
+
+    /// The units' directory of the package `name`.
+    fn unit_directories(&self, name: &str) -> PathBuf {
+        self.intermediates.join("build").join(name)
+    }
+
+    /// The name of the package `id`: a workspace package's by the
+    /// workspace's metadata, a dependency's by its id.
+    fn name<'a>(&'a self, id: &'a str) -> Option<&'a str> {
+        self.packages
+            .get(id)
+            .map(|package| package.name.as_str())
+            .or_else(|| package_name(id))
+    }
+
     fn artifact(&self, cache: &impl Cache, artifact: &Artifact) -> Result<PathBuf> {
-        let deps = self.intermediates.join("deps");
+        let units = self.units(artifact)?;
         let selected = if let Some(binary) = &artifact.executable {
             binary
         } else {
@@ -430,28 +453,36 @@ impl Collector {
                 })
                 .ok_or("no library artifact")?
         };
-        if selected.parent() == Some(deps.as_path()) {
+        if selected.starts_with(&units) {
             return Ok(selected.clone());
         }
         // Cargo uplifts both executables and primary rlib/staticlib outputs
-        // without a hash. File identity selects their exact hashed unit,
-        // including feature variants with identical contents.
+        // without a hash. File identity selects their exact unit, including
+        // feature variants with identical contents.
         let selected_identity = cache.identity(selected)?;
         let name = artifact.target.name.replace('-', "_");
-        let prefix = if artifact.executable.is_some() {
-            format!("{name}-")
-        } else {
-            format!("lib{name}-")
-        };
         let mut copies = Vec::new();
         let selected_digest = cache.digest(selected)?;
-        for path in cache.entries(&deps)? {
-            let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+        for unit in cache.entries(&units)? {
+            let Some(hash) = unit
+                .file_name()
+                .and_then(|hash| hash.to_str())
+                .filter(|hash| valid_hash(hash))
+            else {
                 continue;
             };
-            if path.extension() == selected.extension()
-                && stem.strip_prefix(&prefix).is_some_and(valid_hash)
-            {
+            // A library's file carries its unit's hash, a binary's does not.
+            let wanted = if artifact.executable.is_some() {
+                name.clone()
+            } else {
+                format!("lib{name}-{hash}")
+            };
+            for path in cache.entries(&unit.join("out"))? {
+                if path.extension() != selected.extension()
+                    || path.file_stem().is_none_or(|stem| stem != wanted.as_str())
+                {
+                    continue;
+                }
                 if cache.identity(&path)? == selected_identity {
                     return Ok(path);
                 }
@@ -469,13 +500,13 @@ impl Collector {
         }
         match copies.as_slice() {
             [path] => Ok(path.clone()),
-            [] => Err(format!("no hashed Cargo artifact for {}", selected.display()).into()),
+            [] => Err(format!("no Cargo unit made {}", selected.display()).into()),
             _ => Err(format!("ambiguous copied Cargo artifact for {}", selected.display()).into()),
         }
     }
 
-    /// Whether this build's driver wrote the taken sidecar of the hashed
-    /// unit `path` of `artifact`.
+    /// Whether this build's driver wrote the taken sidecar of the unit
+    /// output `path` of `artifact`.
     fn compiled_by_this_driver(
         &self,
         cache: &impl Cache,
@@ -518,7 +549,7 @@ impl Collector {
         // changing its metadata hash. Its older facts must not survive.
         let written = cache.modified(&sidecar)?;
         // An uplift copy is newer than its facts by construction. Freshness
-        // belongs to compiler outputs in deps, not Cargo's later copies.
+        // belongs to the unit's own outputs, not Cargo's later copies.
         for file in artifact
             .filenames
             .iter()
@@ -538,7 +569,7 @@ impl Collector {
         Ok(report)
     }
 
-    /// The taken sidecar `artifact`'s unit has beside its hashed output.
+    /// The taken sidecar `artifact`'s unit has beside its output.
     fn taken_sidecar(&self, cache: &impl Cache, artifact: &Artifact) -> Result<PathBuf> {
         let path = self.artifact(cache, artifact)?;
         let stem = path
@@ -556,14 +587,15 @@ impl Collector {
         ))
     }
 
-    /// The Cargo unit hash of `artifact`'s hashed output.
+    /// The hash of the Cargo unit that made `artifact`: the name of the
+    /// unit's directory, above the `out` its outputs lie in.
     fn unit_hash(&self, cache: &impl Cache, artifact: &Artifact) -> Result<String> {
         let path = self.artifact(cache, artifact)?;
         Ok(path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .and_then(|stem| stem.rsplit_once('-'))
-            .map(|(_, hash)| hash)
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
+            .and_then(|hash| hash.to_str())
             .filter(|hash| valid_hash(hash))
             .ok_or("invalid Cargo unit hash")?
             .to_owned())
@@ -649,13 +681,8 @@ impl Collector {
             // A unit of the build is rebuilt; a toolchain's archive is not.
             for unit in fact.missing() {
                 if let Some((package_id, hash)) = units.get(&unit.file) {
-                    // A workspace package by the workspace's metadata, a
-                    // dependency by its package id.
                     let name = self
-                        .packages
-                        .get(package_id)
-                        .map(|package| package.name.as_str())
-                        .or_else(|| package_name(package_id))
+                        .name(package_id)
                         .ok_or("a Cargo package id without a name")?;
                     missing.insert((name.to_owned(), hash.clone()));
                 }
@@ -677,12 +704,7 @@ impl Collector {
                 return Err("invalid Cargo unit hash".into());
             }
             eprintln!("compiler facts: rebuilding {name} for missing compiler facts");
-            cache.remove_directory(
-                &self
-                    .intermediates
-                    .join(".fingerprint")
-                    .join(format!("{name}-{hash}")),
-            )?;
+            cache.remove_directory(&self.unit_directories(name).join(hash).join("fingerprint"))?;
         }
         Ok(())
     }

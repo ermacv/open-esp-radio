@@ -332,7 +332,7 @@ octets than their future.
 
 What the check does not see: of two members of one wait with one name the compiler's
 debug information gives the first twice, its type and its place with it (rustc
-1.97.1). An argument that a local hides is seen, since it is read from `Unresumed`. The
+1.101.0). An argument that a local hides is seen, since it is read from `Unresumed`. The
 second of two locals of one name is in no figure, and a future it holds reads as held by
 nobody: the text says of such a wait how many members it did not see.
 

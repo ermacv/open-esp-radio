@@ -62,7 +62,7 @@ impl Sum {
     }
 
     pub(crate) fn with(&self, span: Cycles) {
-        let _added = self.0.fetch_update(Relaxed, Relaxed, |was| {
+        let _added = self.0.try_update(Relaxed, Relaxed, |was| {
             Some(Cycles::new(was).saturating_add(span).count())
         });
     }

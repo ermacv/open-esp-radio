@@ -9,11 +9,9 @@ publish.workspace = true
 description = "SYSTIMER facts on the stand: targets loaded into comparators 1 and 2 whose enables were written once, while the executor's alarm keeps comparator 0; hart 1 loads comparator 2 for the concurrent case"
 build = "build.rs"
 
-[dependencies]
-oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
-oer-hil-services-timer-facts = { path = "../../services/timer-facts" }
-
 [target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-hil-services-timer-facts = { path = "../../services/timer-facts" }
+oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 bytemuck = { version = "1.25.2", default-features = false }
 heapless = "0.9.3"
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
@@ -33,6 +31,7 @@ oer-hil-agent = { path = "../../agent" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 
 [target.'cfg(not(target_arch = "riscv32"))'.dev-dependencies]
+oer-hil-services-timer-facts = { path = "../../services/timer-facts" }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }

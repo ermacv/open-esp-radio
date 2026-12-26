@@ -9,13 +9,13 @@ description = "Host model of one shared medium with several peers, for the netwo
 readme = "README.md"
 
 [dependencies]
-oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-protocols-ieee802-wire = { path = "../../../ieee802/wire" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-protocols-network-contracts-ethernet = { path = "../../contracts/ethernet" }
 oer-protocols-network-wire = { path = "../../wire" }
 
 [dev-dependencies]
+oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 embassy-futures = "0.1.2"
 oer-portable-records-contracts-events = { path = "../../../../portable/records/contracts/events" }
 oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }

@@ -148,7 +148,7 @@ jobs:
       # Miri comes with a nightly alone: this job's own, by its date. No other
       # job and no build of ours takes it. It is not older than the pinned
       # toolchain, so the two move together.
-      MIRI_TOOLCHAIN: nightly-2026-07-12
+      MIRI_TOOLCHAIN: nightly-2026-12-24
     steps:
       - uses: actions/checkout@v4
       - name: Toolchain from rust-toolchain.toml

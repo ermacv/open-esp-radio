@@ -133,7 +133,9 @@ pub fn dynamic_symbols(mut bytes: Vec<u8>, only: bool) -> Vec<u8> {
     let locals = word(&dynamic, 28);
     let mut symbols = bytes[offset..offset + locals * 16].to_vec();
     for symbol in bytes[offset + locals * 16..offset + size]
-        .chunks_exact(16)
+        .as_chunks::<16>()
+        .0
+        .iter()
         .rev()
     {
         symbols.extend_from_slice(symbol);

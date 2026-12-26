@@ -12,7 +12,6 @@ oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-portable-records-contracts-events = { path = "../../../../portable/records/contracts/events" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-mac" }
-heapless = "0.9.3"
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-protocols-ieee80211-core-upper-mac = { path = "../upper-mac" }
 oer-protocols-ieee80211-contracts-security = { path = "../../contracts/security" }

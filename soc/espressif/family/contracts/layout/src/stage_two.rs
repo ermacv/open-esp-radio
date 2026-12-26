@@ -229,7 +229,7 @@ mod tests {
         let hex = fixture("unpacked").as_bytes();
         let mut unpacked = [0_u8; 64];
         assert_eq!(hex.len(), unpacked.len() * 2);
-        for (byte, pair) in unpacked.iter_mut().zip(hex.chunks_exact(2)) {
+        for (byte, pair) in unpacked.iter_mut().zip(hex.as_chunks::<2>().0) {
             let digit = |c: u8| u8::try_from((c as char).to_digit(16).unwrap()).unwrap();
             *byte = digit(pair[0]) << 4 | digit(pair[1]);
         }

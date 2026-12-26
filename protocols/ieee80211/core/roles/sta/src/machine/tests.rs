@@ -1272,7 +1272,7 @@ impl<'id, const G: usize> World<'id, G> {
     }
 
     fn end_transmissions(&mut self, now: Instant) {
-        for frame in self.submitted.drain(..).collect::<Vec<_>>() {
+        for frame in core::mem::take(&mut self.submitted) {
             let end = self.outcomes.pop_front().unwrap_or(FrameEnd::Delivered);
             self.end_transmission(now, frame, end);
         }
@@ -4384,7 +4384,7 @@ fn restarted<'id, const G: usize>(mut world: World<'id, G>) -> World<'id, G> {
     use oer_protocols_ieee80211_core_arbiter::{ArbiterEnd, ArbiterNotice, RetiredArbiter};
     world.port_stopped();
     // What the engine has yet ends with the port, and the permits are whole.
-    for frame in world.submitted.drain(..).collect::<Vec<_>>() {
+    for frame in core::mem::take(&mut world.submitted) {
         world.end_transmission(at(50), frame, FrameEnd::NotAcknowledged);
     }
     let mut arbiter = world.arbiter.finish(ArbiterEnd::Stopped);

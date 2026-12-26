@@ -9,10 +9,8 @@ publish.workspace = true
 description = "A program that ends as the host asks, each way a start is told of, so that the next start says what it reads"
 build = "build.rs"
 
-[dependencies]
-oer-hil-services-last-boot = { path = "../../services/last-boot" }
-
 [target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-hil-services-last-boot = { path = "../../services/last-boot" }
 embassy-futures = "0.1.2"
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }

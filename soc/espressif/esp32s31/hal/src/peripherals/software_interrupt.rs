@@ -100,23 +100,51 @@ macro_rules! software_interrupt {
 
 software_interrupt!(
     /// Software interrupt line 0.
-    FromCpu0, FromCpu0Irq, FromCpu0, SoftwareInterrupt0Peripherals, from_cpu0,
-    read_hp_cpu_int_from_cpu_0, store_set_hp_cpu_int_from_cpu_0, store_clear_hp_cpu_int_from_cpu_0, hp_cpu_int_from_cpu_0
+    FromCpu0,
+    FromCpu0Irq,
+    FromCpu0,
+    SoftwareInterrupt0Peripherals,
+    from_cpu0,
+    read_hp_cpu_int_from_cpu_0,
+    store_set_hp_cpu_int_from_cpu_0,
+    store_clear_hp_cpu_int_from_cpu_0,
+    hp_cpu_int_from_cpu_0
 );
 software_interrupt!(
     /// Software interrupt line 1.
-    FromCpu1, FromCpu1Irq, FromCpu1, SoftwareInterrupt1Peripherals, from_cpu1,
-    read_hp_cpu_int_from_cpu_1, store_set_hp_cpu_int_from_cpu_1, store_clear_hp_cpu_int_from_cpu_1, hp_cpu_int_from_cpu_1
+    FromCpu1,
+    FromCpu1Irq,
+    FromCpu1,
+    SoftwareInterrupt1Peripherals,
+    from_cpu1,
+    read_hp_cpu_int_from_cpu_1,
+    store_set_hp_cpu_int_from_cpu_1,
+    store_clear_hp_cpu_int_from_cpu_1,
+    hp_cpu_int_from_cpu_1
 );
 software_interrupt!(
     /// Software interrupt line 2.
-    FromCpu2, FromCpu2Irq, FromCpu2, SoftwareInterrupt2Peripherals, from_cpu2,
-    read_hp_cpu_int_from_cpu_2, store_set_hp_cpu_int_from_cpu_2, store_clear_hp_cpu_int_from_cpu_2, hp_cpu_int_from_cpu_2
+    FromCpu2,
+    FromCpu2Irq,
+    FromCpu2,
+    SoftwareInterrupt2Peripherals,
+    from_cpu2,
+    read_hp_cpu_int_from_cpu_2,
+    store_set_hp_cpu_int_from_cpu_2,
+    store_clear_hp_cpu_int_from_cpu_2,
+    hp_cpu_int_from_cpu_2
 );
 software_interrupt!(
     /// Software interrupt line 3.
-    FromCpu3, FromCpu3Irq, FromCpu3, SoftwareInterrupt3Peripherals, from_cpu3,
-    read_hp_cpu_int_from_cpu_3, store_set_hp_cpu_int_from_cpu_3, store_clear_hp_cpu_int_from_cpu_3, hp_cpu_int_from_cpu_3
+    FromCpu3,
+    FromCpu3Irq,
+    FromCpu3,
+    SoftwareInterrupt3Peripherals,
+    from_cpu3,
+    read_hp_cpu_int_from_cpu_3,
+    store_set_hp_cpu_int_from_cpu_3,
+    store_clear_hp_cpu_int_from_cpu_3,
+    hp_cpu_int_from_cpu_3
 );
 
 /// The lines a program is given and their interrupt parts, split from the root: hart 1's own

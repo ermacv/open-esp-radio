@@ -504,8 +504,7 @@ fn run_script<const CAPACITY: usize, const SLOT_CAPACITY: usize>(bytes: &[u8]) {
         assert!(release.iter().count() <= CAPACITY);
         assert!(reorder.occupied().get() <= window);
     };
-    for operation in operations.chunks_exact(4) {
-        let [kind, low, high, slot]: [u8; 4] = operation.try_into().unwrap();
+    for &[kind, low, high, slot] in operations.as_chunks::<4>().0 {
         let sequence = SequenceNumber::ZERO.wrapping_add(u16::from_le_bytes([low, high]));
         let frame = RxReorderMpdu { sequence, slot };
         match kind % 7 {
