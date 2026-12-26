@@ -438,6 +438,7 @@ impl Receives<Loan<Home, PLACE>, PEERS> for Net {
 }
 
 impl Sends<Buffer, PEERS, MSDU> for Net {
+    const BUFFERS: usize = LENT;
     const GROUP_FRAMES: u8 = 1;
 
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48) {

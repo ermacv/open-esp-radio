@@ -113,7 +113,7 @@ use crate::events::{DataEvent, DataLoss};
 use crate::heard::{Heard, Units};
 use crate::names;
 pub use crate::names::{Client, Member, PeerOf, Whose};
-use crate::network::Said;
+use crate::network::{Holds, Said};
 use crate::own::{Commanding, Fate, own_blocks};
 pub use crate::plane::NewLink;
 use crate::plane::{
@@ -249,7 +249,7 @@ impl<const PEERS: usize> Peer<PEERS> {
     }
 
     /// Its index in a table of the peers.
-    pub(crate) const fn index(self) -> Index<PEERS> {
+    pub const fn index(self) -> Index<PEERS> {
         self.0
     }
 
@@ -1653,6 +1653,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
         budget: &mut u8,
     ) -> Granting {
+        const { Holds::<N, P::Room, PEERS, MSDU, LENT>::PROVEN }
         // The gate's closing stops the intake.
         if self.gate.is() == GateIs::Closing {
             return Granting::Nothing;

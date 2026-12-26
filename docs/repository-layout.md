@@ -254,8 +254,9 @@ A package under a protocol's
 `contracts/lower-mac`, whose role is the port's; `testing/conformance` is a
 backend conformance suite and `testing/model` a reference model, and no
 product package depends on either; and
-`protocols/bridges/*` are bridges, which stand only on the codecs they
-join. Each `protocols/network/*` package has an explicit layer in
+`protocols/bridges/*` are bridges: each lies above the two sides it joins, on their codecs, the
+traits of their border and `portable/memory/hand-over`, and names neither side's machine, core or
+runtime; neither side names it. Each `protocols/network/*` package has an explicit layer in
 `oer-tools-test-layers`: the network codec stands on the values and the time of
 `portable/` and the IEEE 802 wire (`protocols/ieee802/wire`), and the network
 contract on the two codecs. The IEEE 802 wire holds the addresses and the EtherTypes both the IEEE 802.11 and the

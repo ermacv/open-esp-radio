@@ -99,7 +99,7 @@ on it.
 
 **A format belongs to its codec.** IEEE 802.11 codecs carry an MSDU as its fields
 and know no VLAN, IP or port; the network's wire knows those; a bridge joins the
-two and depends on nothing else. What a transform authenticates (an AAD, a nonce, a
+two. What a transform authenticates (an AAD, a nonce, a
 MIC's input) it takes from the codec, so it holds no header offsets.
 
 **Where the details are**

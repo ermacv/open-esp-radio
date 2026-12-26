@@ -208,6 +208,46 @@ pub trait FrameSource: PortWakes {
     fn link(&self) -> LinkSnapshot;
 }
 
+/// A port stays where it was made, and its network has the reference.
+impl<P: FramePort> FramePort for &mut P {
+    fn priority(dscp: Dscp) -> Priority {
+        P::priority(dscp)
+    }
+
+    fn raise(&mut self, destination: Eui48, priority: Priority) -> Way {
+        P::raise(self, destination, priority)
+    }
+
+    fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
+        P::lend(self, write)
+    }
+
+    fn flush(&mut self) {
+        P::flush(self);
+    }
+}
+
+impl<P: PortWakes> PortWakes for &mut P {
+    fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        P::register(self, cx)
+    }
+}
+
+impl<P: FrameSource> FrameSource for &mut P {
+    type Held = P::Held;
+
+    fn take_frame(
+        &mut self,
+        read: impl FnOnce(EthernetFrameView<'_>, Holding) -> Keep,
+    ) -> Taken<Self::Held> {
+        P::take_frame(self, read)
+    }
+
+    fn link(&self) -> LinkSnapshot {
+        P::link(self)
+    }
+}
+
 /// The buffer of a port that lends none: it cannot be.
 #[derive(Debug)]
 pub enum NeverHeld {}

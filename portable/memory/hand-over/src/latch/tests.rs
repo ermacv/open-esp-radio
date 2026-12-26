@@ -38,6 +38,16 @@ fn a_take_holds_every_raise_since_the_last_take_and_empties_the_latch() {
 }
 
 #[test]
+fn each_latch_of_a_table_has_its_own_ends() {
+    let latches = Box::leak(Box::new([Latch::new(), Latch::new()]));
+    let ([first, second], [mut of_first, mut of_second]) = Latch::split_each(latches);
+    first.raise(Facts(0b001));
+    second.raise(Facts(0b010));
+    assert_eq!(of_first.take(), Facts(0b001));
+    assert_eq!(of_second.take(), Facts(0b010));
+}
+
+#[test]
 fn a_raiser_on_another_thread_loses_no_fact_to_the_reader() {
     let (raise, mut take) = latch();
     let raiser = std::thread::spawn(move || {

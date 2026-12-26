@@ -641,3 +641,27 @@ fn a_spent_publishing_budget_turns_again_unwoken() {
         );
     });
 }
+
+/// However many frames come, and with nothing to send, the service looks for a buffer behind so
+/// many of them.
+#[test]
+fn a_service_looks_for_a_buffer_behind_a_bounded_intake() {
+    with_local_network(|right| {
+        let (mut service, _socket, wire, _stop) = flow(right);
+        let frames = 5 * crate::FRAMES_BETWEEN_LOOKS + 1;
+        for _ in 0..frames {
+            let frame = udp_frame(5000, &[7; 64]);
+            wire.0.borrow_mut().incoming.push_back(frame);
+        }
+        let clock: &'static VirtualClock = Box::leak(Box::new(VirtualClock::new()));
+        let mut events = ();
+        let mut run = std::pin::pin!(service.run(clock, &mut events));
+        let mut cx = Context::from_waker(Waker::noop());
+        for _ in 0..frames {
+            assert!(run.as_mut().poll(&mut cx).is_pending());
+        }
+        let wire = wire.0.borrow();
+        assert!(wire.incoming.is_empty());
+        assert_eq!(wire.most_since_look, crate::FRAMES_BETWEEN_LOOKS);
+    });
+}

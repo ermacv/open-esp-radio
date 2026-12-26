@@ -141,6 +141,8 @@ impl Receives<ModelLent, PEERS> for Nobody {
 }
 
 impl Sends<ModelRoom, PEERS, MSDU> for Nobody {
+    /// It raises nothing, so it is granted none.
+    const BUFFERS: usize = usize::MAX;
     const GROUP_FRAMES: u8 = 0;
 
     fn linked(&mut self, _: Peer<PEERS>, _: Eui48) {}

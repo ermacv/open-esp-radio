@@ -220,9 +220,8 @@ const CONTRACTS_THAT_WAKE: [&str; 3] = [
 ];
 
 /// Whether the protocol package at `path` must never wait: every package
-/// under `protocols/` but a runtime, a model, an agent, the device's half of the
-/// host link, a package under
-/// `testing/` and [`CONTRACTS_THAT_WAKE`]. They take inputs and return
+/// under `protocols/` but a bridge, whose ends tell each other, a runtime, a model, an agent, the
+/// device's half of the host link, a package under `testing/` and [`CONTRACTS_THAT_WAKE`]. They take inputs and return
 /// actions as values; the set is computed, so a new core is covered the day
 /// it appears.
 fn must_not_wait(path: &str) -> bool {
@@ -231,6 +230,7 @@ fn must_not_wait(path: &str) -> bool {
     };
     let leaf = below.rsplit('/').next().unwrap_or(below);
     !["runtime", "model", "agent", "device"].contains(&leaf)
+        && !below.starts_with("bridges/")
         && !below.split('/').any(|part| part == "testing")
         && !CONTRACTS_THAT_WAKE.contains(&path)
 }
@@ -274,7 +274,6 @@ fn every_protocol_package_but_runtimes_models_tests_and_three_contracts_must_not
         "protocols/ieee80211/core/upper-mac",
         "protocols/ieee80211/wire",
         "protocols/network/core",
-        "protocols/bridges/ieee80211-ethernet",
         "protocols/radio/contracts/coex",
         "protocols/hil/protocol",
         "protocols/ieee80211/contracts/security",
@@ -285,6 +284,7 @@ fn every_protocol_package_but_runtimes_models_tests_and_three_contracts_must_not
     }
     for other in [
         "protocols/ieee80211/runtime",
+        "protocols/bridges/ieee80211-ethernet",
         "protocols/network/contracts/ethernet",
         "protocols/example/model",
         "protocols/hil/agent",
