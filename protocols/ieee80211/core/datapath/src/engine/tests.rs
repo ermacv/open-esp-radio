@@ -587,6 +587,7 @@ pub(super) enum Event {
     Settled(crate::events::AggregateSettled),
     Refused(IntakeRefusal),
     Overstated(crate::events::Overstated),
+    StartsAhead(u8),
 }
 
 /// The events the engine reported.
@@ -600,6 +601,7 @@ impl EventSink<DataEvent> for Seen {
             DataEvent::AggregateSettled(settled) => Event::Settled(settled),
             DataEvent::MsduRefused(reason) => Event::Refused(reason),
             DataEvent::BlockAckOverstated { what, .. } => Event::Overstated(what),
+            DataEvent::BlockAckStartsAhead { frames, .. } => Event::StartsAhead(frames),
         });
     }
 }

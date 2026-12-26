@@ -159,14 +159,21 @@ fn an_attempt_is_charged_to_its_queue_and_its_peer_and_an_unknown_one_the_deares
     let mut queues = Access::new();
     queues.charge(of(1, BE), estimated(100));
     queues.charge(of(1, BE), estimated(40));
-    assert_eq!(queues.air(of(1, BE)), 140);
+    assert_eq!(queues.air(of(1, BE)).0, 140);
     queues.charge(of(1, VO), TxEstimate::Unknown);
-    assert_eq!(queues.air(of(1, VO)), 100, "the dearest known");
-    assert_eq!(queues.peer_served[1], [140, 0, 0, 100], "each category's");
-    assert_eq!([queues.peer_served[0], queues.peer_served[2]], [[0; 4]; 2]);
+    assert_eq!(queues.air(of(1, VO)).0, 100, "the dearest known");
+    assert_eq!(
+        queues.peer_served[1].map(|air| air.0),
+        [140, 0, 0, 100],
+        "each category's"
+    );
+    assert_eq!(
+        [queues.peer_served[0], queues.peer_served[2]],
+        [[AirTime::NONE; 4]; 2]
+    );
     let mut fresh = Access::new();
     fresh.charge(of(0, BE), TxEstimate::Unknown);
-    assert_eq!(fresh.air(of(0, BE)), 1, "never nothing");
+    assert_eq!(fresh.air(of(0, BE)).0, 1, "never nothing");
 }
 
 /// Who comes among those that ask begins level with the least served of those that stayed,
@@ -221,7 +228,7 @@ fn each_category_is_levelled_by_itself() {
 
 /// The best effort accounts of the peers.
 fn accounts(queues: &Access) -> [u32; 3] {
-    queues.peer_served.map(|[best_effort, ..]| best_effort)
+    queues.peer_served.map(|[best_effort, ..]| best_effort.0)
 }
 
 /// Within a category, the least served peer goes first, then its least
@@ -248,12 +255,12 @@ fn an_estimate_past_a_u32_is_charged_as_an_unknown_one() {
     let mut queues = Access::new();
     queues.charge(of(1, BE), estimated(100));
     queues.charge(of(1, VO), TxEstimate::Estimated(past));
-    assert_eq!(queues.air(of(1, VO)), 100, "the dearest known");
+    assert_eq!(queues.air(of(1, VO)).0, 100, "the dearest known");
 
     let mut known = Access::new();
     known.charge(of(0, BE), TxEstimate::Estimated(largest));
     known.charge(of(2, BE), TxEstimate::Unknown);
-    assert_eq!(known.air(of(2, BE)), u32::MAX, "the dearest known");
+    assert_eq!(known.air(of(2, BE)).0, u32::MAX, "the dearest known");
 }
 
 /// An account is its place's: the next link in a place begins with what is left of the last
@@ -284,8 +291,8 @@ fn a_new_link_pays_what_is_left_of_its_places_debt_once() {
 /// The accounts as their rule says them, every one written at every levelling.
 struct Plain {
     asked: QueueSet<3>,
-    served: [[u32; TIDS]; 3],
-    peer_served: [[u32; 4]; 3],
+    served: [[AirTime; TIDS]; 3],
+    peer_served: [[AirTime; 4]; 3],
 }
 
 impl Plain {
@@ -316,9 +323,9 @@ impl Plain {
     }
 
     fn charge(&mut self, queue: QueueId<3>, micros: u32) {
-        *queue.slot(&mut self.served) += micros;
+        queue.slot(&mut self.served).add(AirTime(micros));
         let peer = queue.peer().slot(&mut self.peer_served);
-        *queue.category().select_mut(peer) += micros;
+        queue.category().select_mut(peer).add(AirTime(micros));
     }
 }
 
@@ -328,8 +335,8 @@ fn the_accounts_are_as_if_each_were_written_at_every_levelling() {
     let mut queues = Access::new();
     let mut plain = Plain {
         asked: QueueSet::EMPTY,
-        served: [[0; TIDS]; 3],
-        peer_served: [[0; 4]; 3],
+        served: [[AirTime::NONE; TIDS]; 3],
+        peer_served: [[AirTime::NONE; 4]; 3],
     };
     let mut drawn = 0x2545_f491_u32;
     let mut draw = || {

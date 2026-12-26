@@ -103,7 +103,7 @@ its own: every instant and every arena is its caller's. It holds today:
   nothing, and its gate makes the right that the release takes (`RoomsHome`);
 - `events`: what the plane reports (`DataEvent`: a lost MSDU or MPDU with
   its reason, `DataLost`, how an aggregate settled, `AggregateSettled`, and a BlockAck that said
-  more than was sent, `BlockAckOverstated`)
+  more than was sent, `BlockAckOverstated`, or nothing of some of it, `BlockAckStartsAhead`)
   to the `&mut impl EventSink<DataEvent>` its caller lends `completed`,
   `stop` and `withdraw_unpublished`;
 - `cost`: what one attempt of the network's data costs on the air
@@ -800,6 +800,9 @@ withdrawn sent none; one whose end nobody knows may have.
 - *A window that begins past the next number*: somebody moved it with a BlockAckReq in our name, which
   nothing protects. The answer says nothing of the chain, for its frames or for the rates; what waits of
   the TID, the chain's frames among it, takes numbers from that start on.
+- *A window that begins past frames of the chain* says nothing of them (10.25.6.8): the recipient's
+  scoreboard may begin behind what it did not receive, while its reorder waits for it. They go again, and
+  it is told, `BlockAckStartsAhead`.
 - Not told apart: an old bit of a number that no BlockAck showed before it went, and a window that a
   stranger moved inside what was sent.
 

@@ -10,6 +10,7 @@
 //! than one. Each attempt that ended is charged once, whole, to
 //! its queue and its peer. A transmission of one queue is the quantum.
 
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     TxContender, TxEstimate, TxQueue, TxQueuePlace, VifRole,
@@ -297,21 +298,21 @@ pub struct TxQueues<const PEERS: usize> {
     asked: QueueSet<PEERS>,
     /// Per queue: the air its attempts
     /// took against the other queues of its peer and access category.
-    served: [[u32; TIDS]; PEERS],
+    served: [[AirTime; TIDS]; PEERS],
     /// Per peer: the air its attempts took in each category, against the other peers.
     ///
     /// The account is its place's: a new link in the place of one that left begins with what
     /// is left of that one's debt. It is paid once, and is never more than a queue may owe
     /// at all, a few chains. An account that began anew with each link would pay whoever
     /// comes again and again.
-    peer_served: [[u32; 4]; PEERS],
+    peer_served: [[AirTime; 4]; PEERS],
     /// The queues whose own account is above nought, and of each category the peers whose account of
     /// it is: [`Self::level`] goes over them alone.
     owing: QueueSet<PEERS>,
     peers_owing: [PeerSet<PEERS>; 4],
     /// The dearest known attempt: what an attempt of unknown cost is
     /// charged.
-    dearest: u32,
+    dearest: AirTime,
 }
 
 impl<const PEERS: usize> Default for TxQueues<PEERS> {
@@ -326,11 +327,11 @@ impl<const PEERS: usize> TxQueues<PEERS> {
         Self {
             waits: QueueSet::EMPTY,
             asked: QueueSet::EMPTY,
-            served: [[0; TIDS]; PEERS],
-            peer_served: [[0; 4]; PEERS],
+            served: [[AirTime::NONE; TIDS]; PEERS],
+            peer_served: [[AirTime::NONE; 4]; PEERS],
             owing: QueueSet::EMPTY,
             peers_owing: [PeerSet::EMPTY; 4],
-            dearest: 0,
+            dearest: AirTime::NONE,
         }
     }
 
@@ -338,7 +339,7 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     #[cfg(test)]
     pub(crate) fn key(&self) -> std::string::String {
         std::format!(
-            "{:?}|{:?}|{:?}|{:?}|{}",
+            "{:?}|{:?}|{:?}|{:?}|{:?}",
             self.waits,
             self.asked,
             self.served,
@@ -408,7 +409,7 @@ impl<const PEERS: usize> TxQueues<PEERS> {
 
     /// The air `queue` took: its peer's in its category, then its own among its peer's. Who
     /// took less goes first.
-    fn taken(&self, queue: QueueId<PEERS>) -> (u32, u32) {
+    fn taken(&self, queue: QueueId<PEERS>) -> (AirTime, AirTime) {
         let peer = queue.peer().read(&self.peer_served);
         (*queue.category().select(&peer), self.air(queue))
     }
@@ -436,44 +437,64 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     /// take it once. An attempt of unknown cost takes the dearest known
     /// one, never nothing.
     pub fn charge(&mut self, queue: QueueId<PEERS>, cost: TxEstimate) {
-        // The counters hold microseconds in a `u32`: an estimate past it
-        // is charged as an unknown one.
         let known = match cost {
-            TxEstimate::Estimated(airtime) => u32::try_from(airtime.as_micros()).ok(),
+            TxEstimate::Estimated(airtime) => AirTime::of(airtime),
             TxEstimate::Unknown => None,
         };
-        let micros = match known {
-            Some(micros) => {
-                self.dearest = self.dearest.max(micros);
-                micros
+        let took = match known {
+            Some(took) => {
+                self.dearest = self.dearest.max(took);
+                took
             }
-            None => self.dearest.max(1),
+            None => self.dearest.max(AirTime::LEAST),
         };
-        // An account is a difference of a few attempts: none comes near a `u32`'s end.
-        let served = queue.slot(&mut self.served);
-        *served = served.saturating_add(micros);
+        queue.slot(&mut self.served).add(took);
         let peer = queue.peer().slot(&mut self.peer_served);
-        let served = queue.category().select_mut(peer);
-        *served = served.saturating_add(micros);
-        if micros != 0 {
+        queue.category().select_mut(peer).add(took);
+        if took != AirTime::NONE {
             self.owing.insert(queue);
             let owing = queue.category().select_mut(&mut self.peers_owing);
             owing.insert(queue.peer().index());
         }
     }
 
-    pub fn air(&self, queue: QueueId<PEERS>) -> u32 {
+    pub fn air(&self, queue: QueueId<PEERS>) -> AirTime {
         queue.read(&self.served)
     }
 }
 
 /// `account` counts from `least`, what the least served of those that stayed had, and what is
 /// below that is level with it; anew when nobody stayed. What it owes then.
-fn since(account: &mut u32, least: Option<u32>) -> Owes {
-    *account = least.map_or(0, |least| account.saturating_sub(least));
+fn since(account: &mut AirTime, least: Option<AirTime>) -> Owes {
+    *account = least.map_or(AirTime::NONE, |least| account.above(least));
     match *account {
-        0 => Owes::Nothing,
-        _ => Owes::Air,
+        AirTime::NONE => Owes::Nothing,
+        AirTime(_) => Owes::Air,
+    }
+}
+
+/// The air that attempts took, in microseconds: an account of a few attempts, which comes near no end
+/// of its 32 bits and stays there if it should.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct AirTime(u32);
+
+impl AirTime {
+    const NONE: Self = Self(0);
+    /// What an attempt takes at the least.
+    const LEAST: Self = Self(1);
+
+    /// What an attempt of `airtime` took; `None` past the account's bits, which says nothing of it.
+    fn of(airtime: Duration) -> Option<Self> {
+        u32::try_from(airtime.as_micros()).ok().map(Self)
+    }
+
+    const fn add(&mut self, took: Self) {
+        self.0 = self.0.saturating_add(took.0);
+    }
+
+    /// What of it is above `least`.
+    const fn above(self, least: Self) -> Self {
+        Self(self.0.saturating_sub(least.0))
     }
 }
 

@@ -109,9 +109,14 @@ impl FrameSet {
         self.0
     }
 
+    /// The one frame at `position`.
+    pub const fn only(position: Index<CHAIN_FRAMES>) -> Self {
+        Self(1 << position.get())
+    }
+
     /// Whether the frame at `position` is in the set.
-    pub const fn contains(self, position: u8) -> bool {
-        position < 64 && self.0 & (1 << position) != 0
+    pub const fn contains(self, position: Index<CHAIN_FRAMES>) -> bool {
+        self.0 & Self::only(position).0 != 0
     }
 
     /// The frames of the set.
@@ -571,10 +576,12 @@ mod tests {
             u64::MAX
         );
         let set = FrameSet::from_bits(0b1010);
-        assert!(set.contains(1) && set.contains(3));
-        assert!(!set.contains(0) && !set.contains(2));
+        assert!(set.contains(Index::constant::<1>()) && set.contains(Index::constant::<3>()));
+        assert!(!set.contains(Index::constant::<0>()) && !set.contains(Index::constant::<2>()));
         // A position past the width is in no set.
-        assert!(!FrameSet::prefix(ChainLength::constant::<64>()).contains(64));
+        let last = Index::constant::<63>();
+        assert!(FrameSet::prefix(ChainLength::constant::<64>()).contains(last));
+        assert_eq!(FrameSet::only(last).bits(), 1 << 63);
         assert_eq!(set.len(), 2);
         assert!(!set.is_empty() && FrameSet::EMPTY.is_empty());
         let other = FrameSet::from_bits(0b0110);

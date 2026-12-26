@@ -21,7 +21,7 @@ fn a_request_for_a_receive_agreement_is_not_the_stations_to_answer() {
             DialogToken::new(17),
             Tid::constant::<0>(),
             oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<16>(),
-            oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
             oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport::Supported,
             SequenceNumber::ZERO,
         );

@@ -830,7 +830,7 @@ fn addba_under(dialog: u8, starting: u16) -> Vec<u8> {
         DialogToken::new(dialog),
         Tid::constant::<0>(),
         oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-        oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
+        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
         AmsduSupport::NotSupported,
         SequenceNumber::new(starting).unwrap(),
     ));
@@ -1844,7 +1844,7 @@ fn an_action_of_a_transmit_agreement_is_the_controllers() {
         status: AddbaStatus::Success,
         tid: Tid::constant::<0>(),
         window: BufferSize::Window(BlockAckWindow::constant::<8>()),
-        timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
+        timeout: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
         amsdu: AmsduSupport::NotSupported,
     }
     .encode();

@@ -192,7 +192,9 @@ fn seq(number: u16) -> SequenceNumber {
 fn asks(dialog: u8, tid: u8, window: u16, timeout: u16) -> BlockAckAction {
     BlockAckAction::AddbaRequest {
         dialog_token: DialogToken::new(dialog),
-        timeout: TimeUnits::new(timeout),
+        timeout: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::of(
+            TimeUnits::new(timeout),
+        ),
         starting_sequence: seq(100),
         parameters: AddbaParameters::new(
             BlockAckPolicy::Immediate,

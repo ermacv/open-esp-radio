@@ -140,14 +140,14 @@ pub fn encode_addba_request(
     dialog_token: DialogToken,
     tid: Tid,
     window: BlockAckWindow,
-    timeout: crate::tsf::TimeUnits,
+    timeout: BlockAckTimeout,
     amsdu: AmsduSupport,
     starting_sequence: SequenceNumber,
 ) -> [u8; ADDBA_ACTION_BODY_LEN] {
     // A request names the buffer it asks for.
     let parameters = AddbaParameters::immediate(amsdu, tid, BufferSize::Window(window));
     let [p0, p1] = parameters.to_bytes();
-    let [t0, t1] = BlockAckTimeout::of(timeout).to_bytes();
+    let [t0, t1] = timeout.to_bytes();
     let [s0, s1] = starting_sequence.sequence_control().to_bytes();
     // SOURCE: IEEE Std 802.11-2020, 9.6.4.2 (ADDBA Request frame format):
     // Category, Block Ack Action, Dialog Token, Block Ack Parameter Set,
@@ -170,14 +170,14 @@ pub enum BlockAckAction {
     AddbaRequest {
         dialog_token: DialogToken,
         parameters: AddbaParameters,
-        timeout: crate::tsf::TimeUnits,
+        timeout: BlockAckTimeout,
         starting_sequence: SequenceNumber,
     },
     AddbaResponse {
         dialog_token: DialogToken,
         status: StatusCode,
         parameters: AddbaParameters,
-        timeout: crate::tsf::TimeUnits,
+        timeout: BlockAckTimeout,
     },
     Delba {
         tid: Tid,
@@ -204,7 +204,7 @@ pub fn parse_block_ack_action(body: &[u8]) -> Option<BlockAckAction> {
         BlockAckActionCode::ADDBA_REQUEST => Some(BlockAckAction::AddbaRequest {
             dialog_token: DialogToken::new(reader.u8().ok()?),
             parameters: AddbaParameters::from_bytes(reader.read().ok()?),
-            timeout: BlockAckTimeout::from_bytes(reader.read().ok()?).timeout(),
+            timeout: BlockAckTimeout::from_bytes(reader.read().ok()?),
             starting_sequence: SequenceNumber::from_sequence_control(SequenceControl::from_bytes(
                 reader.read().ok()?,
             )),
@@ -215,7 +215,7 @@ pub fn parse_block_ack_action(body: &[u8]) -> Option<BlockAckAction> {
             dialog_token: DialogToken::new(reader.u8().ok()?),
             status: crate::management::StatusCodeField::from_bytes(reader.read().ok()?).code(),
             parameters: AddbaParameters::from_bytes(reader.read().ok()?),
-            timeout: BlockAckTimeout::from_bytes(reader.read().ok()?).timeout(),
+            timeout: BlockAckTimeout::from_bytes(reader.read().ok()?),
         }),
         // SOURCE: IEEE Std 802.11-2020, 9.6.4.4 (DELBA frame format).
         BlockAckActionCode::DELBA => {
@@ -299,7 +299,7 @@ pub fn write_successful_addba_response(
         StatusCode::SUCCESS,
         tid,
         BufferSize::Window(window),
-        crate::tsf::TimeUnits::new(0),
+        BlockAckTimeout::NEVER,
         AmsduSupport::NotSupported,
     );
     Ok(())
@@ -325,7 +325,7 @@ pub fn write_declined_addba_response(
         StatusCode::REQUEST_DECLINED,
         tid,
         requested,
-        crate::tsf::TimeUnits::new(0),
+        BlockAckTimeout::NEVER,
         AmsduSupport::NotSupported,
     );
     Ok(())
@@ -342,12 +342,12 @@ pub const fn encode_addba_response(
     status: StatusCode,
     tid: Tid,
     buffer: BufferSize,
-    timeout: crate::tsf::TimeUnits,
+    timeout: BlockAckTimeout,
     amsdu: AmsduSupport,
 ) -> [u8; ADDBA_ACTION_BODY_LEN] {
     let [p0, p1] = AddbaParameters::immediate(amsdu, tid, buffer).to_bytes();
     let [s0, s1] = crate::management::StatusCodeField::of(status).to_bytes();
-    let [t0, t1] = BlockAckTimeout::of(timeout).to_bytes();
+    let [t0, t1] = timeout.to_bytes();
     [
         ActionCategory::BLOCK_ACK.value(),
         BlockAckActionCode::ADDBA_RESPONSE.value(),
@@ -505,16 +505,23 @@ oer_portable_values_wire::bitfield! {
 }
 
 impl BlockAckTimeout {
-    /// The field holding `timeout`.
+    /// The agreement ends by no timeout.
+    pub const NEVER: Self = Self::from_bytes([0; 2]);
+
+    /// The field holding `timeout`; zero is [`Self::NEVER`].
     pub const fn of(timeout: crate::tsf::TimeUnits) -> Self {
         Self::from_bytes([0; 2]).with_time_units(timeout.get())
     }
 
-    /// The timeout the field names; zero disables it.
-    pub const fn timeout(self) -> crate::tsf::TimeUnits {
-        crate::tsf::TimeUnits::new(self.time_units())
+    /// After how long without a frame exchange of it the agreement ends; `None`: never.
+    pub const fn after(self) -> Option<crate::tsf::TimeUnits> {
+        match self.time_units() {
+            0 => None,
+            units => Some(crate::tsf::TimeUnits::new(units)),
+        }
     }
 }
+
 oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.1.16 (DELBA Parameter Set
     /// field).

@@ -4,7 +4,7 @@ use crate::seq;
 const CONFIG: TxBlockAckConfig = TxBlockAckConfig {
     tid: WmmUserPriority::UP7,
     window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<32>(),
-    timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
+    timeout: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
     negotiation_timeout: Duration::from_micros(100_000),
     amsdu: AmsduSupport::Supported,
 };
@@ -62,7 +62,7 @@ fn matching_response_commits_only_the_static_window() {
     let agreement = OperationalTxBlockAck {
         tid: WmmUserPriority::UP7,
         window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<32>(),
-        timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
+        timeout: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
         amsdu: AmsduSupport::Supported,
     };
     assert_eq!(

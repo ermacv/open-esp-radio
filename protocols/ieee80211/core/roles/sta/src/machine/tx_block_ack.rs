@@ -114,7 +114,7 @@ impl StaTxBlockAck {
         TxBlockAckConfig {
             tid: WmmUserPriority::UP0,
             window: policy.window,
-            timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
+            timeout: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
             negotiation_timeout: policy.negotiation_timeout,
             amsdu: AmsduSupport::NotSupported,
         }
