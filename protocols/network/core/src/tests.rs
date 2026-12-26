@@ -142,6 +142,17 @@ impl oer_protocols_network_contracts_ethernet::PortWakes for Port {
 
 impl oer_protocols_network_contracts_ethernet::FrameSource for Port {
     type Held = Held;
+    type CopyPlace = oer_protocols_network_contracts_ethernet::NoPlace;
+
+    fn take_places(&mut self, _: impl FnMut() -> Option<Self::CopyPlace>) {}
+
+    fn poll_home(
+        &mut self,
+        _: &mut core::task::Context<'_>,
+        _: impl FnMut(Self::CopyPlace),
+    ) -> core::task::Poll<()> {
+        core::task::Poll::Ready(())
+    }
 
     fn take_frame(
         &mut self,
@@ -2009,6 +2020,7 @@ fn a_new_datagram_after_a_rejected_request_asks_anew() {
 
 mod ages;
 mod blocks;
+mod copied;
 mod counted;
 mod demands;
 mod dhcp;

@@ -1,10 +1,12 @@
 //! Blocks of stack memory, moved by value, and the brand of one core.
 
 use crate::brand::{Brand, NetworkClaim};
+use crate::interface::Mtu;
 use crate::loans::Loans;
 use crate::serial::Serials;
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of, replace};
+use oer_protocols_network_contracts_ethernet::{CopyPlace, NoPlace};
 
 use oer_portable_values_bounded::{Length, copy};
 use oer_protocols_ieee802_wire::ethernet;
@@ -119,8 +121,10 @@ pub struct Placed<'m, const SIZE: usize> {
     /// when it is taken, and read by the block that was.
     length: Length<SIZE>,
     group: GroupIndex,
-    /// What puts the octets where they begin.
-    _before: u8,
+    /// How far on the octets that the block holds begin: behind the headers of a packet that was
+    /// copied in whole, at the first otherwise. It also puts the octets where they lie in their
+    /// word.
+    begins: u8,
     bytes: [u8; SIZE],
 }
 
@@ -191,6 +195,7 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
 
     /// The whole block, to fill.
     pub fn space(&mut self) -> &mut [u8; SIZE] {
+        self.place.begins = 0;
         &mut self.place.bytes
     }
 
@@ -210,7 +215,17 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
 
     /// The octets the block holds.
     pub fn octets(&self) -> &[u8] {
-        self.place.length.prefix(&self.place.bytes)
+        let Placed {
+            begins,
+            length,
+            bytes,
+            ..
+        } = &*self.place;
+        // `narrow` made the two, inside of the block.
+        bytes
+            .get(usize::from(*begins)..)
+            .and_then(|held| held.get(..length.get()))
+            .map_or(&[], |held| held)
     }
 
     /// Fill the block from `octets`.
@@ -221,7 +236,78 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
         let length = Length::new(octets.len()).map_err(|_| BlockTooShort)?;
         copy(length.prefix_mut(&mut self.place.bytes), octets);
         self.place.length = length;
+        self.place.begins = 0;
         Ok(())
+    }
+
+    /// The block holds `length` octets from its `begins`th on.
+    ///
+    /// # Errors
+    /// They pass the block; what it held stays.
+    pub(crate) fn narrow(&mut self, begins: usize, length: usize) -> Result<(), BlockTooShort> {
+        let end = begins.checked_add(length).filter(|end| *end <= SIZE);
+        let (Some(_), Ok(begins), Ok(length)) = (end, u8::try_from(begins), Length::new(length))
+        else {
+            return Err(BlockTooShort);
+        };
+        self.place.begins = begins;
+        self.place.length = length;
+        Ok(())
+    }
+}
+
+/// A port may copy a received packet into a block of the network's.
+impl<B, const SIZE: usize> CopyPlace for Block<'_, B, SIZE> {
+    const OCTETS: usize = SIZE;
+
+    fn octets(&mut self) -> &mut [u8] {
+        self.space()
+    }
+}
+
+/// What a port copies into, of a network with blocks of `SIZE`: one of them, or nothing.
+pub trait PlaceOfBlocks<'m, B, const SIZE: usize>: CopyPlace + Sized {
+    /// The place that `next`'s block is; none is asked for where there is no such place.
+    fn of(next: impl FnOnce() -> Option<Block<'m, B, SIZE>>) -> Option<Self>;
+
+    /// The block that it is.
+    fn into_block(self) -> Block<'m, B, SIZE>;
+}
+
+impl<'m, B, const SIZE: usize> PlaceOfBlocks<'m, B, SIZE> for Block<'m, B, SIZE> {
+    fn of(next: impl FnOnce() -> Option<Self>) -> Option<Self> {
+        next()
+    }
+
+    fn into_block(self) -> Self {
+        self
+    }
+}
+
+impl<'m, B, const SIZE: usize> PlaceOfBlocks<'m, B, SIZE> for NoPlace {
+    fn of(_: impl FnOnce() -> Option<Block<'m, B, SIZE>>) -> Option<Self> {
+        None
+    }
+
+    fn into_block(self) -> Block<'m, B, SIZE> {
+        match self {}
+    }
+}
+
+/// The right to give a port blocks of `SIZE` to copy packets into: each holds a whole one of the
+/// interface's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CopyPlaces<const SIZE: usize>(());
+
+impl<const SIZE: usize> CopyPlaces<SIZE> {
+    /// For packets of `mtu`, or `None` if one is longer than a block.
+    #[must_use]
+    pub const fn new(mtu: Mtu) -> Option<Self> {
+        if mtu.octets() as usize > SIZE {
+            None
+        } else {
+            Some(Self(()))
+        }
     }
 }
 
@@ -345,7 +431,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
                 link: Link::Off,
                 length: Length::ZERO,
                 group: GroupIndex::SHARED,
-                _before: 0,
+                begins: 0,
                 bytes: [0; SIZE],
             }));
         }
@@ -438,6 +524,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         }
         let place = self.free.pop().ok_or(BlockRefused::NoneFree)?;
         place.length = Length::ZERO;
+        place.begins = 0;
         place.group = group.index;
         if let Some(account) = self.groups.get_mut(group.index.slot()) {
             account.held = account.held.saturating_add(1);
@@ -446,6 +533,28 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
             place,
             brand: PhantomData,
         })
+    }
+
+    /// `block` counts toward `group` from here on.
+    ///
+    /// # Errors
+    /// The group is at its limit: `block` counts as it did.
+    pub(crate) fn regroup(
+        &mut self,
+        block: &mut Block<'m, B, SIZE>,
+        group: Group<B>,
+    ) -> Result<(), BlockRefused> {
+        if self.below_limit(group) == 0 {
+            return Err(BlockRefused::GroupLimit);
+        }
+        if let Some(account) = self.groups.get_mut(block.place.group.slot()) {
+            account.held = account.held.saturating_sub(1);
+        }
+        if let Some(account) = self.groups.get_mut(group.index.slot()) {
+            account.held = account.held.saturating_add(1);
+        }
+        block.place.group = group.index;
+        Ok(())
     }
 
     /// Take a block back: only now does it stop counting toward its group.

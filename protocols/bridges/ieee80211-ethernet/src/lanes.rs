@@ -4,12 +4,15 @@
 //! lends and the units that it received. So a buffer is answered behind every unit that was given
 //! before it, and a link is known before a buffer for it comes. The units lie in a lane of their own,
 //! `UNITS` of them, and the first has a word for each. It has a cell for every word that can be in
-//! it: `LANE` is the sum of the three.
+//! it: `LANE` is the sum of the three, of the copies, and of one for the word that the
+//! radio copies no more.
 //!
 //! - *Buffers*: no more are out than the engine lends at once, and one that lends more than
 //!   `BUFFERS` does not build with it.
 //! - *Links*: a peer has one change in the lane. A newer one waits at the radio's end until the
 //!   network's has read it, and only the newest of those does.
+//! - *Copies*: the network gives `COPIES` places to copy into at the most, and each comes back
+//!   before it is given again.
 //! - *Units*: [`Radio`] gives the engine room for those alone that have a cell in their lane.
 //!
 //! **Up go** the answers, a lane with a cell a buffer, and [`Marks`]: what waits for a peer, and
@@ -29,6 +32,7 @@ use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant};
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_network_contracts_ethernet::{CopiedFrame, CopyPlace};
 
 use crate::{Port, Radio};
 
@@ -59,6 +63,10 @@ pub(crate) enum Down<B, const PEERS: usize, const MSDU: usize> {
     Grant(Grant<B, PEERS, MSDU>),
     /// A received unit: the next of its lane.
     Unit,
+    /// A frame that was copied: the next of its lane.
+    Copy,
+    /// The radio copies no more. Said once.
+    Gone,
 }
 
 /// The notify of an end that nobody waits at: what is said there is found behind another word, or
@@ -132,18 +140,45 @@ pub(crate) const fn at(priority: WmmUserPriority) -> Index<PRIORITIES> {
 pub struct Marks {
     waits: [Latch<Peers>; PRIORITIES],
     read: Latch<Peers>,
+    /// The network gives no more places to copy into.
+    closed: Latch<Said>,
+}
+
+/// Whether a mark that one side makes once was made.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Said {
+    Nothing,
+    It,
+}
+
+impl LatchSet for Said {
+    fn word(self) -> u32 {
+        match self {
+            Self::Nothing => 0,
+            Self::It => 1,
+        }
+    }
+
+    fn of_word(word: u32) -> Self {
+        match word {
+            0 => Self::Nothing,
+            _ => Self::It,
+        }
+    }
 }
 
 /// The radio's ends of them.
 pub(crate) struct Marked {
     pub(crate) waits: [LatchTake<Peers>; PRIORITIES],
     pub(crate) read: LatchTake<Peers>,
+    pub(crate) closed: LatchTake<Said>,
 }
 
 /// The network's.
 pub(crate) struct Marking {
     pub(crate) waits: [LatchRaise<Peers>; PRIORITIES],
     pub(crate) read: LatchRaise<Peers>,
+    pub(crate) closed: LatchRaise<Said>,
 }
 
 impl Marks {
@@ -153,17 +188,24 @@ impl Marks {
         Self {
             waits: [const { Latch::new() }; PRIORITIES],
             read: Latch::new(),
+            closed: Latch::new(),
         }
     }
 
     fn split(&'static mut self) -> (Marked, Marking) {
         let (raise_waits, waits) = Latch::split_each(&mut self.waits);
         let (raise_read, read) = self.read.split();
+        let (raise_closed, closed) = self.closed.split();
         (
-            Marked { waits, read },
+            Marked {
+                waits,
+                read,
+                closed,
+            },
             Marking {
                 waits: raise_waits,
                 read: raise_read,
+                closed: raise_closed,
             },
         )
     }
@@ -183,10 +225,12 @@ impl Default for Marks {
 pub struct Lanes<
     B,
     L,
+    C,
     const PEERS: usize,
     const MSDU: usize,
     const BUFFERS: usize,
     const UNITS: usize,
+    const COPIES: usize,
     const LANE: usize,
     N,
     M,
@@ -194,6 +238,11 @@ pub struct Lanes<
     down: WakingSpscQueue<Down<B, PEERS, MSDU>, LANE, M, Unheard>,
     answers: WakingSpscQueue<Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
     units: WakingSpscQueue<LentData<L, PEERS>, UNITS, Unheard, N>,
+    /// Places for the radio to copy into, and what comes back: a frame in each, or nothing. There
+    /// are `COPIES` of them in all, so each lane has a cell for whichever comes.
+    places: WakingSpscQueue<C, COPIES, N, Unheard>,
+    written: WakingSpscQueue<CopiedFrame<C>, COPIES, Unheard, Unheard>,
+    empty: WakingSpscQueue<C, COPIES, M, Unheard>,
     /// Tells the radio of the marks.
     marked: N,
 }
@@ -203,17 +252,19 @@ pub type Places<
     'p,
     B,
     L,
+    C,
     const PEERS: usize,
     const MSDU: usize,
     const BUFFERS: usize,
     const UNITS: usize,
+    const COPIES: usize,
     const LANE: usize,
     N,
     M,
     const GROUP: u8,
 > = (
-    &'p mut MaybeUninit<Radio<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP>>,
-    &'p mut MaybeUninit<Port<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M>>,
+    &'p mut MaybeUninit<Radio<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, GROUP>>,
+    &'p mut MaybeUninit<Port<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>>,
 );
 
 /// The two ends, each in its place.
@@ -221,41 +272,54 @@ pub type Ends<
     'p,
     B,
     L,
+    C,
     const PEERS: usize,
     const MSDU: usize,
     const BUFFERS: usize,
     const UNITS: usize,
+    const COPIES: usize,
     const LANE: usize,
     N,
     M,
     const GROUP: u8,
 > = (
-    &'p mut Radio<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP>,
-    &'p mut Port<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M>,
+    &'p mut Radio<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, GROUP>,
+    &'p mut Port<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>,
 );
 
 impl<
     B,
     L,
+    C: CopyPlace,
     const PEERS: usize,
     const MSDU: usize,
     const BUFFERS: usize,
     const UNITS: usize,
+    const COPIES: usize,
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
-> Lanes<B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M>
+> Lanes<B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
 {
-    /// Empty lanes. `network` tells the network of what goes down; the others tell the radio of
-    /// `answers`, of `room` for a unit, and that something was `marked`.
+    /// Empty lanes. The first two tell the network: of what goes down, and of a place that comes
+    /// home empty. The others tell the radio: of answers, of room for a unit, of places to copy
+    /// into, and of a mark.
     #[must_use]
-    pub const fn new(network: M, answers: N, room: N, marked: N) -> Self {
+    pub const fn new(network: M, home: M, answers: N, room: N, places: N, marked: N) -> Self {
         const {
             if PEERS > 32 {
                 panic!("a peer is a bit of one word");
             }
-            if LANE != BUFFERS.saturating_add(PEERS).saturating_add(UNITS) {
-                panic!("the lane has a cell a buffer, one a peer and one a unit");
+            let words = BUFFERS.saturating_add(PEERS).saturating_add(UNITS);
+            if LANE != words.saturating_add(COPIES).saturating_add(1) {
+                panic!(
+                    "the lane has a cell a buffer, a peer, a unit and a copy, and one for the end"
+                );
+            }
+            if COPIES == 0 || COPIES > u8::MAX as usize {
+                panic!(
+                    "the engine reads the room for copies as an octet, and loses what cannot be lent without"
+                );
             }
             if UNITS == 0 || UNITS > u8::MAX as usize {
                 panic!("the engine reads the room for units as an octet, and brings none without");
@@ -265,27 +329,44 @@ impl<
             down: WakingSpscQueue::with_notifies(network, Unheard),
             answers: WakingSpscQueue::with_notifies(answers, Unheard),
             units: WakingSpscQueue::with_notifies(Unheard, room),
+            places: WakingSpscQueue::with_notifies(places, Unheard),
+            written: WakingSpscQueue::with_notifies(Unheard, Unheard),
+            empty: WakingSpscQueue::with_notifies(home, Unheard),
             marked,
         }
     }
 
-    /// The two ends, for `interface`, whose network keeps `GROUP` frames to a group at the most
-    /// (none of a station's). Each is made in its place, where it stays: what crosses to its task
+    /// The two ends, for `interface`, of whose group a window takes `GROUP` frames (none of a
+    /// station's). Each is made in its place, where it stays: what crosses to its task
     /// is the reference.
     pub fn split<'p, const GROUP: u8>(
         &'p mut self,
         marks: &'static mut Marks,
-        (radio, port): Places<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP>,
+        (radio, port): Places<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, GROUP>,
         interface: Interface,
-    ) -> Ends<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP> {
+    ) -> Ends<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, GROUP> {
         let (send, receive) = self.down.split();
         let (answer, answers) = self.answers.split();
         let (give, units) = self.units.split();
+        let (give_places, places) = self.places.split();
+        let (write, written) = self.written.split();
+        let (give_empty, empty) = self.empty.split();
         let (marked, marking) = marks.split();
         let tells = &self.marked;
         (
-            Radio::place(radio, (send, give), answers, (marked, tells)),
-            Port::place(port, (receive, units), answer, (marking, tells), interface),
+            Radio::place(
+                radio,
+                (send, give, write, give_empty),
+                (answers, places),
+                (marked, tells),
+            ),
+            Port::place(
+                port,
+                (receive, units, written, empty),
+                (answer, give_places),
+                (marking, tells),
+                interface,
+            ),
         )
     }
 }

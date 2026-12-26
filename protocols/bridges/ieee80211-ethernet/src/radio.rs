@@ -3,6 +3,8 @@
 use core::cell::Cell;
 use core::mem::MaybeUninit;
 use core::task::{Context, Poll};
+use oer_portable_values_bounded::copy;
+use oer_protocols_network_contracts_ethernet::{CopiedFrame, CopyPlace};
 
 use oer_portable_memory_hand_over::{QueueNotify, WakingSpscReceiver, WakingSpscSender};
 use oer_portable_time_values::Duration;
@@ -14,22 +16,42 @@ use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
-use crate::lanes::{Down, Marked, PRIORITIES, Peers, Station, Unheard, at};
+use crate::lanes::{Down, Marked, PRIORITIES, Peers, Said, Station, Unheard, at};
 
-/// The writing ends of the two lanes that go down: the words in their order, and the units.
-type Downward<
+/// The writing ends of what goes to the network: the words in their order, the units, the frames
+/// that were copied, and the places that come home empty.
+type ToNetwork<
     'p,
     B,
     L,
+    C,
     const PEERS: usize,
     const MSDU: usize,
     const UNITS: usize,
+    const COPIES: usize,
     const LANE: usize,
     N,
     M,
 > = (
     WakingSpscSender<'p, Down<B, PEERS, MSDU>, LANE, M, Unheard>,
     WakingSpscSender<'p, LentData<L, PEERS>, UNITS, Unheard, N>,
+    WakingSpscSender<'p, CopiedFrame<C>, COPIES, Unheard, Unheard>,
+    WakingSpscSender<'p, C, COPIES, M, Unheard>,
+);
+
+/// The reading ends of what comes from it: the answers, and places to copy into.
+type FromNetwork<
+    'p,
+    B,
+    C,
+    const PEERS: usize,
+    const MSDU: usize,
+    const BUFFERS: usize,
+    const COPIES: usize,
+    N,
+> = (
+    WakingSpscReceiver<'p, Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
+    WakingSpscReceiver<'p, C, COPIES, N, Unheard>,
 );
 
 /// What the network's end knows of a peer's link.
@@ -43,11 +65,40 @@ enum Told {
     Behind(Option<Station>),
 }
 
-/// Whether the engine asked for room and was given none, with nothing given since.
+/// Which room the engine found none of as it asked, with nothing given since.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Asked {
+enum Lacked {
     Nothing,
-    InVain,
+    /// A cell for a unit.
+    Cell,
+    /// A place to copy into.
+    Place,
+    Both,
+}
+
+/// Whether the network gives places to copy into.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Network {
+    Gives,
+    /// It said that it gives none any more: what comes back empty goes home at once.
+    Closed,
+}
+
+/// Whether the radio still copies.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Copying {
+    Goes,
+    /// It said that it does not.
+    Ended,
+}
+
+/// What became of the frames that could not be lent, since [`Radio::counted`] was asked last.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Counted {
+    /// Copied into a place of the network's.
+    pub copied: u32,
+    /// Longer than such a place, and dropped: longer than the network's own packets may be.
+    pub too_long: u32,
 }
 
 /// The radio's end of an interface's [`Lanes`](crate::Lanes): it stays with the task that has the
@@ -58,10 +109,12 @@ pub struct Radio<
     'p,
     B,
     L,
+    C,
     const PEERS: usize,
     const MSDU: usize,
     const BUFFERS: usize,
     const UNITS: usize,
+    const COPIES: usize,
     const LANE: usize,
     N,
     M,
@@ -70,45 +123,75 @@ pub struct Radio<
     lane: WakingSpscSender<'p, Down<B, PEERS, MSDU>, LANE, M, Unheard>,
     answers: WakingSpscReceiver<'p, Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
     units: WakingSpscSender<'p, LentData<L, PEERS>, UNITS, Unheard, N>,
+    /// Where a frame is copied and what came of it: the places at hand, those on their way here, and
+    /// the two ways back.
+    held: heapless::Vec<C, COPIES>,
+    places: WakingSpscReceiver<'p, C, COPIES, N, Unheard>,
+    written: WakingSpscSender<'p, CopiedFrame<C>, COPIES, Unheard, Unheard>,
+    empty: WakingSpscSender<'p, C, COPIES, M, Unheard>,
+    network: Network,
+    copying: Copying,
+    counted: Counted,
     marks: Marked,
     marked: &'p N,
     /// What waits by priority, taken from the marks and not yet by the engine: never dropped, but
     /// held while a change of the peer's link is not read.
     waits: [Peers; PRIORITIES],
     links: [Told; PEERS],
-    asked: Cell<Asked>,
+    lacked: Cell<Lacked>,
 }
 
 impl<
     'p,
     B,
     L,
+    C: CopyPlace,
     const PEERS: usize,
     const MSDU: usize,
     const BUFFERS: usize,
     const UNITS: usize,
+    const COPIES: usize,
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
     const GROUP: u8,
-> Radio<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP>
+> Radio<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, GROUP>
 {
     /// The end, made in `place`, where it stays.
     pub(crate) fn place(
         place: &'p mut MaybeUninit<Self>,
-        (lane, units): Downward<'p, B, L, PEERS, MSDU, UNITS, LANE, N, M>,
-        answers: WakingSpscReceiver<'p, Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
+        (lane, units, written, empty): ToNetwork<
+            'p,
+            B,
+            L,
+            C,
+            PEERS,
+            MSDU,
+            UNITS,
+            COPIES,
+            LANE,
+            N,
+            M,
+        >,
+        (answers, places): FromNetwork<'p, B, C, PEERS, MSDU, BUFFERS, COPIES, N>,
         (marks, marked): (Marked, &'p N),
     ) -> &'p mut Self {
         place.write(Self {
             lane,
             answers,
             units,
+            held: heapless::Vec::new(),
+            places,
+            written,
+            empty,
+            network: Network::Gives,
+            copying: Copying::Goes,
+            counted: Counted::default(),
             marks,
             marked,
             waits: [Peers::NONE; PRIORITIES],
             links: [Told::All; PEERS],
-            asked: Cell::new(Asked::Nothing),
+            lacked: Cell::new(Lacked::Nothing),
         })
     }
 
@@ -129,10 +212,48 @@ impl<
     /// Ready if there is room for a received unit again, since the engine asked in vain; if not,
     /// `cx` hears of it. It stands until the engine's next receive round.
     pub fn poll_receives(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        if self.asked.get() == Asked::Nothing {
-            return Poll::Pending;
+        let (cell, place) = match self.lacked.get() {
+            Lacked::Nothing => return Poll::Pending,
+            Lacked::Cell => (true, false),
+            Lacked::Place => (false, true),
+            Lacked::Both => (true, true),
+        };
+        let room = cell && self.units.poll_room(cx).is_ready();
+        let copies = place && self.places.poll_ready(cx).is_ready();
+        if room || copies {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
         }
-        self.units.poll_room(cx)
+    }
+
+    /// What became of the frames that could not be lent, since this was asked last. Those that found
+    /// no place are the engine's to count: it copies them at once or refuses them.
+    pub const fn counted(&mut self) -> Counted {
+        core::mem::replace(
+            &mut self.counted,
+            Counted {
+                copied: 0,
+                too_long: 0,
+            },
+        )
+    }
+
+    /// The radio is taken down for good: bring home every place that it could still copy into.
+    /// Ready once none is here and none can come; `cx` hears of it.
+    ///
+    /// The network answers it in its next turn, so it runs yet, or was recalled before.
+    pub fn poll_end_copies(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        if self.copying == Copying::Goes {
+            self.copying = Copying::Ended;
+            self.send(Down::Gone);
+        }
+        self.marked.register(cx);
+        self.look();
+        match self.network {
+            Network::Gives => Poll::Pending,
+            Network::Closed => Poll::Ready(()),
+        }
     }
 
     /// Look at the marks.
@@ -143,6 +264,14 @@ impl<
     fn look(&mut self) {
         for (waits, marks) in self.waits.iter_mut().zip(&mut self.marks.waits) {
             *waits = waits.and(marks.take());
+        }
+        // What it gave before it said so is in the lane.
+        if self.marks.closed.take() == Said::It {
+            self.network = Network::Closed;
+            self.hold_places();
+            while let Some(place) = self.held.pop() {
+                self.send_home(place);
+            }
         }
         for peer in self.marks.read.take().each() {
             match peer.index().read(&self.links) {
@@ -167,6 +296,20 @@ impl<
         }
     }
 
+    /// Take the places that came. There are `COPIES` of them in all.
+    fn hold_places(&mut self) {
+        while let Some(place) = self.places.try_receive() {
+            if let Err(place) = self.held.push(place) {
+                self.send_home(place);
+            }
+        }
+    }
+
+    /// Give back a place that holds no frame: there is a cell for each.
+    fn send_home(&self, place: C) {
+        let _sent = self.empty.try_send(place);
+    }
+
     /// Put the change in the lane, where `peer` has none.
     fn tell(&mut self, peer: Peer<PEERS>, station: Option<Station>) {
         *peer.index().slot(&mut self.links) = Told::InLane;
@@ -182,53 +325,96 @@ impl<
 impl<
     B,
     L,
+    C: CopyPlace,
     const PEERS: usize,
     const MSDU: usize,
     const BUFFERS: usize,
     const UNITS: usize,
+    const COPIES: usize,
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
     const GROUP: u8,
-> Receives<L, PEERS> for Radio<'_, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP>
+> Receives<L, PEERS>
+    for Radio<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, GROUP>
 {
+    /// The places to copy into are taken here alone: a round copies no more frames than there are at
+    /// its beginning, whatever the network gives meanwhile on another hart.
     fn round_begins(&mut self) {
-        self.asked.set(Asked::Nothing);
+        self.lacked.set(Lacked::Nothing);
+        self.hold_places();
     }
 
     fn room(&self, _: Peer<PEERS>) -> Room {
-        let units = self.units.free_capacity();
-        // A unit has one cell whatever is in it: who is told of one waits for no more.
-        if units == 0 {
-            self.asked.set(Asked::InVain);
-        }
-        Room::new(u8::try_from(units).unwrap_or(u8::MAX), 0)
+        let (cells, places) = (self.units.free_capacity(), self.held.len());
+        // A unit has one cell whatever is in it, and is copied whole or not at all.
+        self.lacked.set(match (cells, places) {
+            (0, 0) => Lacked::Both,
+            (0, _) => Lacked::Cell,
+            (_, 0) => Lacked::Place,
+            (_, _) => Lacked::Nothing,
+        });
+        let octet = |count| u8::try_from(count).unwrap_or(u8::MAX);
+        Room::new(octet(cells), octet(places))
     }
 
     fn lent(&mut self, _: LendPermit, data: LentData<L, PEERS>) {
-        self.asked.set(Asked::Nothing);
+        self.lacked.set(Lacked::Nothing);
         // Given for a cell: without one it would go home here.
         if self.units.try_send_held(data).is_ok() {
             self.send(Down::Unit);
         }
     }
 
-    /// Never called: [`Self::room`] has none for a copy.
-    fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, _: MsduParts<'_>) {}
+    /// Longest run: a copy of a packet of the network's, `COPIES` times a round. Of 1 500 octets into
+    /// the PSRAM it is some 15 us with nobody beside, and 47 us beside a DMA that writes there and
+    /// the other hart. **That is calculated** from the cache's and the bus's figures
+    /// (`HW_S31_L1_CACHE_COUNTERS_20261226`, `HW_S31_HARTS_BESIDE_THE_DMA_20261225`) and measured by
+    /// nobody. It is to be held against the time between two frames at 40 MHz of HT, 80 us for so
+    /// many octets at 150 Mbit/s.
+    fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, msdu: MsduParts<'_>) {
+        self.lacked.set(Lacked::Nothing);
+        let length = msdu.payload.len();
+        let Some(place) = self.held.last_mut() else {
+            return;
+        };
+        let Some(to) = place.octets().get_mut(..length) else {
+            self.counted.too_long = self.counted.too_long.saturating_add(1);
+            return;
+        };
+        copy(to, msdu.payload);
+        let Some(place) = self.held.pop() else {
+            return;
+        };
+        self.counted.copied = self.counted.copied.saturating_add(1);
+        let frame = CopiedFrame {
+            destination: msdu.destination,
+            source: msdu.source,
+            ether_type: msdu.ether_type,
+            length,
+            place,
+        };
+        if self.written.try_send_held(frame).is_ok() {
+            self.send(Down::Copy);
+        }
+    }
 }
 
 impl<
     B,
     L,
+    C: CopyPlace,
     const PEERS: usize,
     const MSDU: usize,
     const BUFFERS: usize,
     const UNITS: usize,
+    const COPIES: usize,
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
     const GROUP: u8,
-> Sends<B, PEERS, MSDU> for Radio<'_, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP>
+> Sends<B, PEERS, MSDU>
+    for Radio<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, GROUP>
 {
     const BUFFERS: usize = BUFFERS;
     const GROUP_FRAMES: u8 = GROUP;

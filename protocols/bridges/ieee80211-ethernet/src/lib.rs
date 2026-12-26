@@ -18,7 +18,7 @@ mod radio;
 
 pub use lanes::{Ends, Interface, Lanes, Marks, Places};
 pub use port::{Kept, Port};
-pub use radio::Radio;
+pub use radio::{Counted, Radio};
 
 #[cfg(all(test, feature = "loom"))]
 mod tests;

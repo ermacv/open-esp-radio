@@ -8,7 +8,7 @@ use oer::network::core::{
     BlockPlace, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, Connections,
     Group, Interface, Mtu, NetworkClaim, NoServer, Secret, TcpTerms, claim_with_tcp,
 };
-use oer::network::ethernet::{FramePort, FrameSource};
+use oer::network::ethernet::{FramePort, FrameSource, NoPlace};
 use oer::network::runtime::{
     Counters, Counting, Counts, CountsReader, Kept, Listen, MemoryPolicy, Opening, Plan,
     ReadingClock, SeatStorage, Seats, Server, Service, Share, Socket, SocketLanes, StopLane,
@@ -115,7 +115,11 @@ pub type Tcp<B> = Server<'static, 'static, B, SIZE, UP, DOWN, READ>;
 /// it, and nothing is moved in.
 #[derive(Zeroable)]
 #[zeroable(bound = "")]
-pub struct Places<B: Brand + 'static, P: FramePort + FrameSource + 'static, C: 'static> {
+pub struct Places<
+    B: Brand + 'static,
+    P: FramePort + FrameSource<CopyPlace = NoPlace> + 'static,
+    C: 'static,
+> {
     blocks: [BlockPlace<'static, SIZE>; POOL],
     table: MaybeUninit<Storage<B>>,
     seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1, UP, DOWN, READ>>,
@@ -133,7 +137,7 @@ pub struct Ends<B: 'static> {
 }
 
 /// The network, made.
-pub struct Made<B: 'static, P: FramePort + FrameSource + 'static, C: 'static> {
+pub struct Made<B: 'static, P: FramePort + FrameSource<CopyPlace = NoPlace> + 'static, C: 'static> {
     /// For its task, once.
     pub service: &'static mut Net<B, P, C>,
     pub ends: Ends<B>,
@@ -174,7 +178,7 @@ pub const SEED: u64 = 0x0724_0862;
 ///
 /// # Errors
 /// [`NotPlaced`].
-pub fn network<B: Brand, P: FramePort + FrameSource, C: ReadingClock>(
+pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace = NoPlace>, C: ReadingClock>(
     right: NetworkClaim<B>,
     places: &'static mut Places<B, P, C>,
     port: P,

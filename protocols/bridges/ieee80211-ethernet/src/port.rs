@@ -15,29 +15,49 @@ use oer_protocols_ieee80211_core_datapath::lent::{LentData, NextMsdu};
 use oer_protocols_ieee80211_core_datapath::network;
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_network_contracts_ethernet::{
-    Answer, Asked, CopyReason, EthernetFrame, EthernetFrameView, FrameLengthError, FramePort,
-    FrameSource, Holding, Keep, Lent, LinkSnapshot, LinkState, More, PortWakes, Priorities,
-    Priority, Reaches, Slot, Taken, Way,
+    Answer, Asked, CopiedFrame, CopyPlace, CopyReason, EthernetFrame, EthernetFrameView,
+    FrameLengthError, FramePort, FrameSource, Holding, Keep, Lent, LinkSnapshot, LinkState, More,
+    PortWakes, Priorities, Priority, Reaches, Slot, Taken, Way,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
-use crate::lanes::{Down, Interface, Marking, PRIORITIES, Peers, Station, Unheard, at};
+use crate::lanes::{Down, Interface, Marking, PRIORITIES, Peers, Said, Station, Unheard, at};
 use crate::qos;
 
-/// The reading ends of the two lanes that go down: the words in their order, and the units.
-type Downward<
+/// The reading ends of what comes from the radio: the words in their order, the units, the frames
+/// that were copied, and the places that come home empty.
+type FromRadio<
     'p,
     B,
     L,
+    C,
     const PEERS: usize,
     const MSDU: usize,
     const UNITS: usize,
+    const COPIES: usize,
     const LANE: usize,
     N,
     M,
 > = (
     WakingSpscReceiver<'p, Down<B, PEERS, MSDU>, LANE, M, Unheard>,
     WakingSpscReceiver<'p, LentData<L, PEERS>, UNITS, Unheard, N>,
+    WakingSpscReceiver<'p, CopiedFrame<C>, COPIES, Unheard, Unheard>,
+    WakingSpscReceiver<'p, C, COPIES, M, Unheard>,
+);
+
+/// The writing ends of what goes to it: the answers, and places to copy into.
+type ToRadio<
+    'p,
+    B,
+    C,
+    const PEERS: usize,
+    const MSDU: usize,
+    const BUFFERS: usize,
+    const COPIES: usize,
+    N,
+> = (
+    WakingSpscSender<'p, network::Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
+    WakingSpscSender<'p, C, COPIES, N, Unheard>,
 );
 
 /// A peer's link.
@@ -55,7 +75,7 @@ struct Came<B, const PEERS: usize, const MSDU: usize> {
 }
 
 /// What is read next.
-enum Front<L, const PEERS: usize> {
+enum Front<L, C, const PEERS: usize> {
     /// What the lane has.
     Lane,
     /// The MSDU of this unit at `next`. What came behind the unit is in the lane still.
@@ -63,9 +83,19 @@ enum Front<L, const PEERS: usize> {
         data: LentData<L, PEERS>,
         next: NextMsdu,
     },
+    /// This frame, which was copied.
+    Copied(CopiedFrame<C>),
 }
 
-impl<L, const PEERS: usize> Front<L, PEERS> {
+/// Whether the radio gets places to copy into.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Giving {
+    Goes,
+    /// It was told that it gets none any more.
+    Closed,
+}
+
+impl<L, C, const PEERS: usize> Front<L, C, PEERS> {
     const fn is_lane(&self) -> bool {
         matches!(self, Self::Lane)
     }
@@ -83,15 +113,17 @@ enum Links {
 /// **What is out of the lane.** A buffer that a frame is written in is answered in the call that
 /// lends it. One that lay before a received frame is kept here, a part of the lane, until
 /// [`FramePort::lend`] comes to it; so a future of the network's that is dropped at a wait has
-/// none. A network that stops for good leaves its port to [`Self::poll_unused`].
+/// none. A network that stops for good asks [`FrameSource::poll_home`].
 pub struct Port<
     'p,
     B,
     L,
+    C,
     const PEERS: usize,
     const MSDU: usize,
     const BUFFERS: usize,
     const UNITS: usize,
+    const COPIES: usize,
     const LANE: usize,
     N,
     M,
@@ -99,6 +131,12 @@ pub struct Port<
     lane: WakingSpscReceiver<'p, Down<B, PEERS, MSDU>, LANE, M, Unheard>,
     answers: WakingSpscSender<'p, network::Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
     units: WakingSpscReceiver<'p, LentData<L, PEERS>, UNITS, Unheard, N>,
+    written: WakingSpscReceiver<'p, CopiedFrame<C>, COPIES, Unheard, Unheard>,
+    empty: WakingSpscReceiver<'p, C, COPIES, M, Unheard>,
+    places: WakingSpscSender<'p, C, COPIES, N, Unheard>,
+    giving: Giving,
+    /// The places that were given and did not come home.
+    out: usize,
     marks: Marking,
     marked: &'p N,
     interface: Interface,
@@ -110,27 +148,41 @@ pub struct Port<
     raised: [Peers; PRIORITIES],
     /// The buffers that lay in the lane before [`Self::front`], and are not lent on yet.
     came: heapless::Deque<Came<B, PEERS, MSDU>, BUFFERS>,
-    front: Front<L, PEERS>,
+    front: Front<L, C, PEERS>,
 }
 
 impl<
     'p,
     B,
     L,
+    C,
     const PEERS: usize,
     const MSDU: usize,
     const BUFFERS: usize,
     const UNITS: usize,
+    const COPIES: usize,
     const LANE: usize,
     N,
     M,
-> Port<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M>
+> Port<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
 {
     /// The end, made in `place`, where it stays.
     pub(crate) fn place(
         place: &'p mut MaybeUninit<Self>,
-        (lane, units): Downward<'p, B, L, PEERS, MSDU, UNITS, LANE, N, M>,
-        answers: WakingSpscSender<'p, network::Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
+        (lane, units, written, empty): FromRadio<
+            'p,
+            B,
+            L,
+            C,
+            PEERS,
+            MSDU,
+            UNITS,
+            COPIES,
+            LANE,
+            N,
+            M,
+        >,
+        (answers, places): ToRadio<'p, B, C, PEERS, MSDU, BUFFERS, COPIES, N>,
         (marks, marked): (Marking, &'p N),
         interface: Interface,
     ) -> &'p mut Self {
@@ -138,6 +190,11 @@ impl<
             lane,
             answers,
             units,
+            written,
+            empty,
+            places,
+            giving: Giving::Goes,
+            out: 0,
             marks,
             marked,
             interface,
@@ -173,14 +230,16 @@ impl<
 impl<
     B: FrameRoom,
     L: AsRef<[u8]>,
+    C: CopyPlace,
     const PEERS: usize,
     const MSDU: usize,
     const BUFFERS: usize,
     const UNITS: usize,
+    const COPIES: usize,
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
-> Port<'_, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M>
+> Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
 {
     /// Take from the lane up to the next unit, which is read next.
     fn pull(&mut self) {
@@ -202,6 +261,12 @@ impl<
                         next: NextMsdu::FIRST,
                     };
                 }
+                Some(Down::Copy) => {
+                    if let Some(frame) = self.written.try_receive() {
+                        self.front = Front::Copied(frame);
+                    }
+                }
+                Some(Down::Gone) => self.close(),
             }
         }
     }
@@ -239,33 +304,36 @@ impl<
         let _sent = self.answers.try_send_held(answer);
     }
 
-    /// For a composition whose network has stopped while its radio runs: let go of all that came,
-    /// and hear of what comes. A buffer that nobody gives back holds the radio's retirement.
-    pub fn poll_unused(&mut self, cx: &mut Context<'_>) -> Poll<core::convert::Infallible> {
-        loop {
-            while let Some(came) = self.came.pop_front() {
-                self.unused(came.grant);
-            }
-            self.front = Front::Lane;
-            if self.lane.poll_ready(cx).is_pending() {
-                return Poll::Pending;
-            }
-            self.pull();
+    /// Tell the radio that it gets no more places to copy into, once.
+    fn close(&mut self) {
+        if self.giving == Giving::Goes {
+            self.giving = Giving::Closed;
+            self.marks.closed.raise(Said::It);
+            self.marked.notify();
         }
+    }
+
+    /// The next place that came home empty.
+    fn returned(&mut self) -> Option<C> {
+        let place = self.empty.try_receive()?;
+        self.out = self.out.saturating_sub(1);
+        Some(place)
     }
 }
 
 impl<
     B: FrameRoom,
     L: AsRef<[u8]>,
+    C: CopyPlace,
     const PEERS: usize,
     const MSDU: usize,
     const BUFFERS: usize,
     const UNITS: usize,
+    const COPIES: usize,
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
-> FramePort for Port<'_, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M>
+> FramePort for Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
 {
     fn priority(dscp: Dscp) -> Priority {
         qos::priority(qos::station_user_priority(dscp))
@@ -360,22 +428,25 @@ impl<
 impl<
     B: FrameRoom,
     L: AsRef<[u8]>,
+    C: CopyPlace,
     const PEERS: usize,
     const MSDU: usize,
     const BUFFERS: usize,
     const UNITS: usize,
+    const COPIES: usize,
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
-> PortWakes for Port<'_, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M>
+> PortWakes for Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
 {
     fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         if self.lane.poll_ready(cx).is_ready() {
             // The links that came are those that the next turn asks for.
             self.pull();
         }
+        let returned = self.empty.poll_ready(cx).is_ready();
         let links = core::mem::replace(&mut self.seen, Links::AsSeen);
-        if links == Links::Changed || !self.front.is_lane() || !self.came.is_empty() {
+        if returned || links == Links::Changed || !self.front.is_lane() || !self.came.is_empty() {
             Poll::Ready(())
         } else {
             Poll::Pending
@@ -386,26 +457,79 @@ impl<
 impl<
     B: FrameRoom,
     L: AsRef<[u8]>,
+    C: CopyPlace,
     const PEERS: usize,
     const MSDU: usize,
     const BUFFERS: usize,
     const UNITS: usize,
+    const COPIES: usize,
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
-> FrameSource for Port<'_, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M>
+> FrameSource for Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
 {
     type Held = Kept<L, PEERS>;
+    type CopyPlace = C;
+
+    fn take_places(&mut self, mut next: impl FnMut() -> Option<C>) {
+        while self.giving == Giving::Goes && self.out < COPIES {
+            let Some(cell) = self.places.try_reserve() else {
+                return;
+            };
+            let Some(place) = next() else { return };
+            cell.send(place);
+            self.out = self.out.saturating_add(1);
+        }
+    }
+
+    /// The buffers that came are given back too, so a composition whose network has stopped while its
+    /// radio runs goes on asking this: a buffer that nobody gives back holds the radio's
+    /// retirement.
+    fn poll_home(&mut self, cx: &mut Context<'_>, mut home: impl FnMut(C)) -> Poll<()> {
+        self.close();
+        loop {
+            while let Some(came) = self.came.pop_front() {
+                self.unused(came.grant);
+            }
+            if let Front::Copied(frame) = core::mem::replace(&mut self.front, Front::Lane) {
+                self.out = self.out.saturating_sub(1);
+                home(frame.place);
+            }
+            while let Some(place) = self.returned() {
+                home(place);
+            }
+            // Each registers, so both are asked.
+            let returned = self.empty.poll_ready(cx).is_ready();
+            let came = self.lane.poll_ready(cx).is_ready();
+            if came {
+                self.pull();
+            }
+            if !came && !returned {
+                return if self.out == 0 {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                };
+            }
+        }
+    }
 
     fn take_frame(
         &mut self,
         read: impl FnOnce(EthernetFrameView<'_>, Holding) -> Keep,
-    ) -> Taken<Self::Held> {
+    ) -> Taken<Self::Held, C> {
+        if let Some(place) = self.returned() {
+            return Taken::Returned(place);
+        }
         loop {
             self.pull();
-            let Front::Unit { data, next } = core::mem::replace(&mut self.front, Front::Lane)
-            else {
-                return Taken::Empty;
+            let (data, next) = match core::mem::replace(&mut self.front, Front::Lane) {
+                Front::Lane => return Taken::Empty,
+                Front::Copied(frame) => {
+                    self.out = self.out.saturating_sub(1);
+                    return Taken::Copied(frame);
+                }
+                Front::Unit { data, next } => (data, next),
             };
             let Some((msdu, behind)) = data.msdu(next) else {
                 continue;
