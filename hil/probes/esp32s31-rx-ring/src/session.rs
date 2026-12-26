@@ -623,7 +623,7 @@ async fn run<'t, N: QueueNotify>(
                 let (ask, reply) = inbox.next().await;
                 kept.told(ask, reply, Refusal::AlreadyUp);
             }
-            Came::First(Turned::Channel(Ok(()))) => {
+            Came::First(Turned::Channel(Ok(_cap))) => {
                 let phy = on.over();
                 kept.record = *phy.state().record();
                 let temperature_dac = kept.observer.dac.get();

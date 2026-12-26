@@ -63,8 +63,8 @@ const fn control(protection: MacTxProtection, rate: MacLegacyRate) -> MacTxContr
     MacTxControlFrame {
         protection,
         rate,
-        power_primary: MacTxPowerCode::new(0x21),
-        power_alternate: MacTxPowerCode::new(0x22),
+        power_primary: TxPowerIndex::of_code(0x21),
+        power_alternate: TxPowerIndex::of_code(0x22),
     }
 }
 
@@ -203,7 +203,7 @@ fn a_non_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
             Length::<2304>::constant::<287>(),
             TxMic::None,
         )),
-        data_power: MacTxPowerCode::new(0x33),
+        data_power: TxPowerIndex::of_code(0x33),
         response: MacLegacyTxResponse::Ack,
         queue: settings(Interface::Station),
     });
@@ -271,8 +271,8 @@ fn an_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
             Length::<31>::constant::<3>(),
         )),
         length: MacHtLength::octets(NonZeroU16::new(0x1234).expect("not zero")),
-        data_power_primary: MacTxPowerCode::new(0x31),
-        data_power_alternate: MacTxPowerCode::new(0x32),
+        data_power_primary: TxPowerIndex::of_code(0x31),
+        data_power_alternate: TxPowerIndex::of_code(0x32),
         minimum_mpdu_length: MacMinimumMpduLength::octets(U32::constant::<300>()),
         txop: pti::Txop::Held,
         queue: settings(Interface::AccessPoint),
@@ -391,8 +391,8 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
         bss_color: MacHeBssColor::from_bits(U32::constant::<0x15>()),
         spatial_reuse: MacHeSpatialReuse::code(U32::constant::<0xa>()),
         software_he_control: Some(0x1234_5678),
-        data_power_primary: MacTxPowerCode::new(0x31),
-        data_power_alternate: MacTxPowerCode::new(0x32),
+        data_power_primary: TxPowerIndex::of_code(0x31),
+        data_power_alternate: TxPowerIndex::of_code(0x32),
         minimum_mpdu_length: MacMinimumMpduLength::octets(U32::constant::<13>()),
         queue: settings(Interface::Station),
     });

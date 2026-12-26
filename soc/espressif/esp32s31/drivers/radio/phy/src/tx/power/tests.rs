@@ -1,5 +1,8 @@
 use super::*;
 
+/// A ceiling above every target.
+const UNCAPPED: QuarterDbm = QuarterDbm::new(i8::MAX);
+
 fn target_profile(
     maximum: i8,
     targets: [i8; PHY_TX_TARGET_POWER_COUNT],
@@ -19,45 +22,45 @@ fn target_profile_matches_every_recovered_rate_mapping_class() {
         core::array::from_fn(|index| 8 + i8::try_from(index).unwrap() * 4),
     );
     assert_eq!(
-        profile.pair(entry::<0>(), PhyChannelPowerCap::None),
-        PhyTxTargetPowerPair {
-            primary: 2,
-            alternate: 2,
+        profile.pair(entry::<0>(), UNCAPPED),
+        TxPowerPair {
+            primary: TxPowerIndex::new(2),
+            alternate: TxPowerIndex::new(2),
         }
     );
     assert_eq!(
-        profile.pair(entry::<2>(), PhyChannelPowerCap::None),
-        PhyTxTargetPowerPair {
-            primary: 3,
-            alternate: 3,
+        profile.pair(entry::<2>(), UNCAPPED),
+        TxPowerPair {
+            primary: TxPowerIndex::new(3),
+            alternate: TxPowerIndex::new(3),
         }
     );
     assert_eq!(
-        profile.pair(entry::<8>(), PhyChannelPowerCap::None),
-        PhyTxTargetPowerPair {
-            primary: 7,
-            alternate: 7,
+        profile.pair(entry::<8>(), UNCAPPED),
+        TxPowerPair {
+            primary: TxPowerIndex::new(7),
+            alternate: TxPowerIndex::new(7),
         }
     );
     assert_eq!(
-        profile.pair(entry::<16>(), PhyChannelPowerCap::None),
-        PhyTxTargetPowerPair {
-            primary: 8,
-            alternate: 16,
+        profile.pair(entry::<16>(), UNCAPPED),
+        TxPowerPair {
+            primary: TxPowerIndex::new(8),
+            alternate: TxPowerIndex::new(16),
         }
     );
     assert_eq!(
-        profile.pair(entry::<22>(), PhyChannelPowerCap::None),
-        PhyTxTargetPowerPair {
-            primary: 11,
-            alternate: 19,
+        profile.pair(entry::<22>(), UNCAPPED),
+        TxPowerPair {
+            primary: TxPowerIndex::new(11),
+            alternate: TxPowerIndex::new(19),
         }
     );
     assert_eq!(
-        profile.pair(entry::<24>(), PhyChannelPowerCap::None),
-        PhyTxTargetPowerPair {
-            primary: 12,
-            alternate: 12,
+        profile.pair(entry::<24>(), UNCAPPED),
+        TxPowerPair {
+            primary: TxPowerIndex::new(12),
+            alternate: TxPowerIndex::new(12),
         }
     );
 }
@@ -68,26 +71,26 @@ fn target_profile_is_bounded_by_the_calibrated_maximum_and_the_ceiling() {
     targets[0] = 120;
     assert_eq!(
         target_profile(100, targets)
-            .pair(entry::<0>(), PhyChannelPowerCap::None)
-            .primary,
+            .pair(entry::<0>(), UNCAPPED)
+            .primary
+            .get(),
         25
     );
     assert_eq!(
         target_profile(80, targets)
-            .pair(entry::<0>(), PhyChannelPowerCap::None)
-            .primary,
+            .pair(entry::<0>(), UNCAPPED)
+            .primary
+            .get(),
         20
     );
-    let ceiled = target_profile(100, targets).with_maximum_quarter_dbm(60);
-    assert_eq!(
-        ceiled.pair(entry::<0>(), PhyChannelPowerCap::None).primary,
-        15
-    );
+    let ceiled = target_profile(100, targets).with_maximum(QuarterDbm::new(60));
+    assert_eq!(ceiled.pair(entry::<0>(), UNCAPPED).primary.get(), 15);
     targets[0] = -12;
     assert_eq!(
         target_profile(100, targets)
-            .pair(entry::<0>(), PhyChannelPowerCap::None)
-            .primary,
+            .pair(entry::<0>(), UNCAPPED)
+            .primary
+            .get(),
         -3
     );
 }
@@ -95,12 +98,12 @@ fn target_profile_is_bounded_by_the_calibrated_maximum_and_the_ceiling() {
 #[test]
 fn runtime_quarter_dbm_limit_matches_vendor_mac_power_code() {
     let targets = [80_i8; PHY_TX_TARGET_POWER_COUNT];
-    let profile = target_profile(84, targets).with_maximum_quarter_dbm(20);
+    let profile = target_profile(84, targets).with_maximum(QuarterDbm::new(20));
     assert_eq!(
-        profile.pair(entry::<0>(), PhyChannelPowerCap::None),
-        PhyTxTargetPowerPair {
-            primary: 5,
-            alternate: 5,
+        profile.pair(entry::<0>(), UNCAPPED),
+        TxPowerPair {
+            primary: TxPowerIndex::new(5),
+            alternate: TxPowerIndex::new(5),
         }
     );
 }
@@ -111,10 +114,10 @@ fn a_profile_pairs_its_target_below_its_maximum() {
     targets[0] = 44;
     let profile = PhyTxTargetPowerProfile::new(80, targets);
     assert_eq!(
-        profile.pair(entry::<0>(), PhyChannelPowerCap::None),
-        PhyTxTargetPowerPair {
-            primary: 11,
-            alternate: 11,
+        profile.pair(entry::<0>(), UNCAPPED),
+        TxPowerPair {
+            primary: TxPowerIndex::new(11),
+            alternate: TxPowerIndex::new(11),
         }
     );
 }
@@ -183,8 +186,11 @@ fn every_entry_reads_the_targets_its_class_names() {
     assert_eq!(expected.len(), TX_POWER_ENTRY_COUNT);
     for (entry, (primary, alternate)) in TxPowerEntry::every().into_iter().zip(expected) {
         assert_eq!(
-            profile.pair(entry, PhyChannelPowerCap::None),
-            PhyTxTargetPowerPair { primary, alternate },
+            profile.pair(entry, UNCAPPED),
+            TxPowerPair {
+                primary: TxPowerIndex::new(primary),
+                alternate: TxPowerIndex::new(alternate)
+            },
             "{entry:?}"
         );
     }
@@ -198,20 +204,16 @@ fn the_channel_s_cap_bounds_every_target_under_the_maximum() {
     let targets = [0x50; PHY_TX_TARGET_POWER_COUNT];
     let profile = target_profile(0x54, targets);
     assert_eq!(
-        profile.pair(entry::<0>(), PhyChannelPowerCap::None).primary,
+        profile.pair(entry::<0>(), UNCAPPED).primary.get(),
         0x50 >> 2
     );
     assert_eq!(
-        profile
-            .pair(entry::<0>(), PhyChannelPowerCap::Channel14Mic)
-            .primary,
+        profile.pair(entry::<0>(), CHANNEL_14_CAP).primary.get(),
         0x30 >> 2
     );
     let lower = target_profile(0x20, targets);
     assert_eq!(
-        lower
-            .pair(entry::<0>(), PhyChannelPowerCap::Channel14Mic)
-            .primary,
+        lower.pair(entry::<0>(), CHANNEL_14_CAP).primary.get(),
         0x20 >> 2
     );
 }

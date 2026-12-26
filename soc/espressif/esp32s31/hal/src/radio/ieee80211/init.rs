@@ -17,7 +17,6 @@ use oer_ip_espressif_wifi_mac_block::{ColdStart, DelaySlot};
 pub use self::cold::{
     coex::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, query_cold_priorities},
     hal_tail::MacSlowClockCalibration,
-    he::{MacTxPowerSource, query_tx_power_table},
 };
 
 /// Platform entropy used by the on-chip branch of `hal_he_set_mac_delay`.
@@ -45,16 +44,13 @@ pub struct MacColdStartConfig {
     pub access_point_address: [u8; 6],
 }
 
-/// What the platform and the PHY answer a cold preparation.
+/// What the platform answers a cold preparation.
 pub trait MacColdSources:
-    MacCoexPtiSource + MacDelayEntropy + MacSlowClockCalibrationSource + MacTxPowerSource
+    MacCoexPtiSource + MacDelayEntropy + MacSlowClockCalibrationSource
 {
 }
 
-impl<S: MacCoexPtiSource + MacDelayEntropy + MacSlowClockCalibrationSource + MacTxPowerSource>
-    MacColdSources for S
-{
-}
+impl<S: MacCoexPtiSource + MacDelayEntropy + MacSlowClockCalibrationSource> MacColdSources for S {}
 
 /// What the MAC answered to one look at its ready edge.
 #[must_use = "a MAC that was asked to start goes on, or home by its block's reset"]
@@ -103,7 +99,7 @@ impl<M: MacPlacement> StartingMac<M> {
 
 impl<M: MacPlacement> ReadyMac<M> {
     /// The last part: the role-neutral configuration of the MAC, one stretch without a wait.
-    /// `platform` answers what the platform and the PHY give, `walker` is the receive walker's
+    /// `platform` answers what the platform gives, `walker` is the receive walker's
     /// registers, lent for its enable and its `RX_CONTROL` edges.
     ///
     /// The ordered MAC writes come from the complete pinned `libpp.a` bodies
@@ -138,16 +134,12 @@ impl<M: MacPlacement> ReadyMac<M> {
         // before its one BASE (`RxRing::publish_cold`).
 
         registers.mac.init_he_prefix();
-        // Complete hal_init_tx_pwr queries its calibrated PHY pairs before its
-        // first MAC table write. The fixed Rust value owns that snapshot, of the
-        // entries that are read (`TxPowerEntry`); no MAC code retains a pointer
-        // into PHY or vendor global state.
-        let tx_power = query_tx_power_table(platform);
-        registers.mac.init_transmit_power(&tx_power);
-        // The vendor's dbg_read_tx_power follows here
-        // (`BLOB_LIBPP_DBG_READ_TX_POWER`): 25 more queries of the PHY, their
-        // answers dropped. Its ROM reasserts fields of the PHY's that our PHY's
-        // initialization owns; ours would compute and drop, so it is not made.
+        // The vendor's `hal_init_tx_pwr` stands here, and again behind its tuned channel. The powers
+        // are a channel's, so ours are written once, behind the first one and before the core opens
+        // ([`PreparedMac::open`]); until then nothing of the MAC answers. The vendor's
+        // dbg_read_tx_power follows (`BLOB_LIBPP_DBG_READ_TX_POWER`): 25 more queries of the PHY,
+        // their answers dropped. Its ROM reasserts fields of the PHY's that our PHY's initialization
+        // owns; ours would compute and drop, so it is not made.
         registers.mac.init_he_suffix();
 
         // Complete `mac_last_rxbuf_init`, including its three separate enable RMWs.

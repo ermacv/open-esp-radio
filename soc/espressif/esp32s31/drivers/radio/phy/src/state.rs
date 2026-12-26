@@ -6,6 +6,8 @@
 //! vendor-comparison code, never to the live radio owner.
 
 use crate::rx::gain_calibration::FINE_CODES;
+use oer_protocols_radio_regulatory::QuarterDbm;
+
 use crate::{
     analog::dcode::PhyDcodeOutcome,
     analog::i2c::PhyRfInitParameterSnapshot,
@@ -32,7 +34,7 @@ pub enum Channel14Mic {
     /// The switch's channel-14 branch runs: at every switch it writes
     /// channel 14's field and publishes the TX gain again, and the tuned
     /// channel 14 caps every rate's target
-    /// ([`crate::PhyChannelPowerCap`]).
+    /// ([`PhyState::channel_power_cap`]).
     On,
 }
 
@@ -624,12 +626,12 @@ impl PhyState {
     /// The cap the tuned `channel` puts on every rate's target: channel
     /// 14's with its option on, none otherwise. Computed from the channel
     /// and the registration's option; nothing keeps it.
-    pub fn channel_power_cap(&self, channel: ChannelRequest) -> crate::PhyChannelPowerCap {
+    pub fn channel_power_cap(&self, channel: ChannelRequest) -> Option<QuarterDbm> {
         match self.config.channel_14_mic {
             Channel14Mic::On if channel.frequency == crate::channel::CHANNEL_14 => {
-                crate::PhyChannelPowerCap::Channel14Mic
+                Some(crate::tx::power::CHANNEL_14_CAP)
             }
-            Channel14Mic::On | Channel14Mic::Off => crate::PhyChannelPowerCap::None,
+            Channel14Mic::On | Channel14Mic::Off => None,
         }
     }
 

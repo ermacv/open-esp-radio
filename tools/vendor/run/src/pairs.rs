@@ -41,6 +41,7 @@ pub mod mac_quiet;
 pub mod mac_start;
 pub mod mac_stop;
 pub mod mac_tx_program;
+pub mod move_powers;
 pub mod open_i2c;
 mod rates;
 mod rx_agreement_added;
@@ -686,6 +687,9 @@ pub enum Paired {
     MacQuiet,
     /// `hal_init`, the MAC's cold start in one call, against our preparation.
     MacStart,
+    /// `hal_init_tx_pwr`, the powers of the channel the MAC was moved to, against ours, which its
+    /// release follows.
+    MovePowers,
     /// `hal_deinit`, the words the vendor's stop takes back in the MAC's
     /// block, against what our stop writes of them.
     MacStop,
@@ -707,7 +711,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -718,6 +722,7 @@ impl Paired {
         Self::HeAmpduLength,
         Self::MacQuiet,
         Self::MacStart,
+        Self::MovePowers,
         Self::MacStop,
         Self::MacTxProgram,
         Self::RxAgreementAdded,
@@ -740,6 +745,7 @@ impl Paired {
             Self::HeAmpduLength => he_ampdu_length::PAIR.name,
             Self::MacQuiet => mac_quiet::PAIR.name,
             Self::MacStart => mac_start::PAIR.name,
+            Self::MovePowers => move_powers::PAIR.name,
             Self::MacStop => mac_stop::PAIR.name,
             Self::MacTxProgram => mac_tx_program::PAIR.name,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.name,
@@ -763,6 +769,7 @@ impl Paired {
             Self::HeAmpduLength => he_ampdu_length::PAIR.vendor,
             Self::MacQuiet => mac_quiet::PAIR.vendor,
             Self::MacStart => mac_start::PAIR.vendor,
+            Self::MovePowers => move_powers::PAIR.vendor,
             Self::MacStop => mac_stop::PAIR.vendor,
             Self::MacTxProgram => mac_tx_program::PAIR.vendor,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.vendor,
@@ -786,6 +793,7 @@ impl Paired {
             Self::HeAmpduLength => he_ampdu_length::PAIR.standing(),
             Self::MacQuiet => mac_quiet::PAIR.standing(),
             Self::MacStart => mac_start::PAIR.standing(),
+            Self::MovePowers => move_powers::PAIR.standing(),
             Self::MacStop => mac_stop::PAIR.standing(),
             Self::MacTxProgram => mac_tx_program::PAIR.standing(),
             Self::RxAgreementAdded => rx_agreement_added::PAIR.standing(),
@@ -809,6 +817,7 @@ impl Paired {
             Self::HeAmpduLength => he_ampdu_length::PAIR.differences.len(),
             Self::MacQuiet => mac_quiet::PAIR.differences.len(),
             Self::MacStart => mac_start::PAIR.differences.len(),
+            Self::MovePowers => move_powers::PAIR.differences.len(),
             Self::MacStop => mac_stop::PAIR.differences.len(),
             Self::MacTxProgram => mac_tx_program::PAIR.differences.len(),
             Self::RxAgreementAdded => rx_agreement_added::PAIR.differences.len(),
@@ -832,6 +841,7 @@ impl Paired {
             Self::HeAmpduLength => he_ampdu_length::PAIR.start,
             Self::MacQuiet => mac_quiet::PAIR.start,
             Self::MacStart => mac_start::PAIR.start,
+            Self::MovePowers => move_powers::PAIR.start,
             Self::MacStop => mac_stop::PAIR.start,
             Self::MacTxProgram => mac_tx_program::PAIR.start,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.start,
@@ -885,6 +895,9 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::MacStart => report(&mac_start::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::MovePowers => report(&move_powers::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::MacStop => report(&mac_stop::PAIR, image, functions, hold, |case| {

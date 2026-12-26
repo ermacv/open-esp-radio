@@ -2,31 +2,40 @@
 //! immediate responses, and the table a queue's powers come from.
 
 use oer_portable_machine_mmio::Placement;
-use oer_portable_values_bounded::{Index, bits::U32};
+use oer_portable_values_bounded::Index;
 
 use super::Mac;
-use crate::registers::{
-    immediate_response::{RateIndex, SigMode},
-    tb_ru_power_tail::POWER_INDEX_WIDTH,
-};
+use crate::registers::immediate_response::{RateIndex, SigMode};
 
 /// The entries of the power table: the sixteen non-HT rate codes and the ten
 /// MCSs ([`TxPowerEntry`]).
 pub const TX_POWER_ENTRY_COUNT: usize = 26;
 
-/// An index of the PHY's gain table, six bits. It is not a power in dBm.
+/// An index of the PHY's transmit gain table, as the vendor's power table holds it: a signed byte.
+/// It is not a power in dBm. A queue's `POWER%s` fields hold its two's complement bits, the words of
+/// the MAC's own answers the low six of them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TxPowerIndex(U32<POWER_INDEX_WIDTH>);
+pub struct TxPowerIndex(i8);
 
 impl TxPowerIndex {
     /// The index `index`.
-    pub const fn new(index: U32<POWER_INDEX_WIDTH>) -> Self {
+    pub const fn new(index: i8) -> Self {
         Self(index)
     }
 
+    /// The index of a queue's power `code`.
+    pub const fn of_code(code: u8) -> Self {
+        Self(code.cast_signed())
+    }
+
     /// The index.
-    pub const fn get(self) -> U32<POWER_INDEX_WIDTH> {
+    pub const fn get(self) -> i8 {
         self.0
+    }
+
+    /// Its code in a queue's power fields.
+    pub const fn code(self) -> u8 {
+        self.0.cast_unsigned()
     }
 }
 
@@ -78,12 +87,11 @@ impl PartialRu {
     }
 }
 
-/// The PHY's gain-table indices of one rate, signed: the ROM's targets in
-/// quarters, divided by four. They are not dBm.
+/// The PHY's gain-table indices of one rate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TxPowerPair {
-    pub primary: i8,
-    pub alternate: i8,
+    pub primary: TxPowerIndex,
+    pub alternate: TxPowerIndex,
 }
 
 /// A rate's entry in the power table: a non-HT rate's at its rate code, an
@@ -151,7 +159,7 @@ impl TxPowerTable {
         Index::<TX_POWER_ENTRY_COUNT>::constant::<ENTRY>()
             .read(&self.entries)
             .primary
-            .cast_unsigned()
+            .code()
     }
 }
 
@@ -168,7 +176,7 @@ impl<P: Placement> Mac<P> {
     /// fresh-read edge of the six-bit field.
     pub fn set_partial_ru_power(&mut self, ru: PartialRu, power: TxPowerIndex) {
         let words = &mut self.tx_power_init;
-        let power = power.get();
+        let power = power.code();
         // The packed words hold the 26-, the 52- and the 106-tone RUs in the
         // order of their encodings, five to a word.
         let place: Index<15> = match ru {
@@ -177,18 +185,18 @@ impl<P: Placement> Mac<P> {
             PartialRu::Tones106(at) => at.widen().advance(13),
             PartialRu::Tones242 => {
                 words.modify_tb_ru_power_tail(|w| {
-                    w.set_power_index(power);
+                    w.set_tail_power_index_low_bits(power);
                 });
                 return;
             }
         };
         words.modify_tb_ru_power(place.coarse(), |w| {
             match Index::<5>::residue(place.get()).get() {
-                0 => w.set_power_0(power),
-                1 => w.set_power_1(power),
-                2 => w.set_power_2(power),
-                3 => w.set_power_3(power),
-                _ => w.set_power_4(power),
+                0 => w.set_tb_ru_power_0_low_bits(power),
+                1 => w.set_tb_ru_power_1_low_bits(power),
+                2 => w.set_tb_ru_power_2_low_bits(power),
+                3 => w.set_tb_ru_power_3_low_bits(power),
+                _ => w.set_tb_ru_power_4_low_bits(power),
             };
         });
     }

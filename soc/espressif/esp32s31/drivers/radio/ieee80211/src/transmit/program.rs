@@ -20,8 +20,8 @@ use oer_ip_espressif_wifi_mac_block::{
     MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters, MacHeTxProgram, MacHtLength, MacHtMcs,
     MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacLegacyLength, MacLegacyRate,
     MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacMinimumMpduLength,
-    MacTxControlFrame, MacTxDescriptorCount, MacTxPowerCode, MacTxProgram, MacTxProtection,
-    MacTxQueueSettings, TxPsdu,
+    MacTxControlFrame, MacTxDescriptorCount, MacTxProgram, MacTxProtection, MacTxQueueSettings,
+    TxPsdu,
 };
 
 use oer_ip_espressif_wifi_mac_block::registers::{he_su_signal_a1::GiLtf, pti::Txop};
@@ -53,7 +53,7 @@ pub(super) fn single<K: Ieee80211Capabilities, const BYTES: usize>(
                 control: control(ppdu.protection, legacy_control(rate), powers),
                 rate,
                 length: MacLegacyLength::of_psdu(psdu),
-                data_power: MacTxPowerCode::of_index(powers.at(rate.power_entry()).primary),
+                data_power: powers.at(rate.power_entry()).primary,
                 response: match ppdu.response {
                     TxResponse::None => MacLegacyTxResponse::None,
                     TxResponse::Ack => MacLegacyTxResponse::Ack,
@@ -161,8 +161,8 @@ fn ht(
         rate,
         format,
         length,
-        data_power_primary: MacTxPowerCode::of_index(primary),
-        data_power_alternate: MacTxPowerCode::of_index(alternate),
+        data_power_primary: primary,
+        data_power_alternate: alternate,
         minimum_mpdu_length,
         txop: Txop::None,
         queue,
@@ -201,8 +201,8 @@ fn he(
         bss_color: MacHeBssColor::from_bits(U32::field::<0>(u32::from(color.get()))),
         spatial_reuse: SPATIAL_REUSE,
         software_he_control: HE_CONTROL,
-        data_power_primary: MacTxPowerCode::of_index(primary),
-        data_power_alternate: MacTxPowerCode::of_index(alternate),
+        data_power_primary: primary,
+        data_power_alternate: alternate,
         minimum_mpdu_length,
         queue,
     }))
@@ -225,8 +225,8 @@ fn control(
     MacTxControlFrame {
         protection,
         rate,
-        power_primary: MacTxPowerCode::of_index(primary),
-        power_alternate: MacTxPowerCode::of_index(alternate),
+        power_primary: primary,
+        power_alternate: alternate,
     }
 }
 

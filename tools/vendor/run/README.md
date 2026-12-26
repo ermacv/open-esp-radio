@@ -248,7 +248,8 @@ where a pair is refused or the tool could not run.
 | `he-ampdu-length` | the ROM's `rx11AXRate2AMPDULimit`, its table for a TXOP of zero, the thirty entries | `PhyRate::max_psdu_within` of the rate's `max_txtime` | the PPDU lasts up to the PHY's 5.484 ms, not 3.5 ms |
 | `bt-tx-pwctrl` | `phy_bt_tx_pwctrl_init`, the TX power's search and its index answered | `BluetoothTxPowerLevel` within, its paths and DC codes between | the control's two bytes not read at the entry; the exit writes the registration's byte in place of the read ones |
 | `mac-quiet` | libpp's `hal_mac_deinit`, no target wake time running (answered) | `WifiMacHal::quiet` | the activity is not read before the request; the poll of the activity has a bound |
-| `mac-start` | libpp's `hal_init`, the operating system's table given | `ResetMac::begin_cold_start`, `StartingMac::look`, `ReadyMac::configure` | the walker is off first; the core is held; the first bank opens last and for the causes with a handler alone, the second stays closed; the receive buffers' words and two shared words are their owners'; reads nothing takes are left out; the interface addresses follow and both contexts are closed |
+| `mac-start` | libpp's `hal_init`, the operating system's table given | `ResetMac::begin_cold_start`, `StartingMac::look`, `ReadyMac::configure`, `PreparedMac::open` | the walker is off first; the core is held; the first bank opens last and for the causes with a handler alone, the second stays closed; the receive buffers' words and two shared words are their owners'; the powers are written behind the preparation, before the core opens; reads nothing takes are left out; the interface addresses follow and both contexts are closed |
+| `move-powers` | libpp's `hal_init_tx_pwr`, the PHY's power of a rate given | `OpenMac::set_powers`, then `OpenMac::resume` | the MAC is let go behind its powers, where the vendor lets it go before them |
 | `mac-stop` | libpp's `hal_deinit` | the halt's close of the MAC's two banks and the key table's erasure | four words are left to the block's reset, which ends every stop of ours; the bank's part is not cleared before the whole; the causes are cleared behind the mask, by a sample; the second bank is closed; the key table is erased |
 | `mac-tx-program` | libpp's `hal_mac_tx_set_ppdu`, a frame's structures given: a non-HT PPDU answered by an ACK, by a BlockAck and by nothing; an HT and an HE A-MPDU, HE's with the stack's unwritten octets zeros and ones; an HT MPDU alone, with an RTS asked for and without; an HE one alone under software's HE Control, and without it for a traffic identifier that the vendor arms for a Trigger and for one that it does not | the unit's `Mac::program_ppdu` | the BSS color is the program's, not read back; nothing is armed for a Trigger; an RTS is asked for after the contention's words |
 | `rx-agreement-added` | libpp's `hal_agreement_add_rx_ba`, a station's agreement in each of the eight entries | `writes::add_agreement` | every store follows a read of its word; nothing is read back for a log |
@@ -257,12 +258,12 @@ where a pair is refused or the tool could not run.
 | `key-end` | libpp's `hal_crypto_clr_key_entry` | `LinkWrites::remove_key` of an interface's last key, its reception off | the interface's cipher word is the cold start's again |
 | `systimer-target` | the ROM's `systimer_hal_set_alarm_target`, its conversion of a time given as the identity | `SystimerTarget0`'s `AlarmTarget::load` | the comparator is not switched off around its load; the target's words are read, and their bits without a field kept |
 
-The MAC's eight run in an image of their own: the pinned `libpp.a` linked over
+The MAC's nine run in an image of their own: the pinned `libpp.a` linked over
 the ROM, the names only other libraries define at address zero, which no
 segment holds, so that a run that reached one would stop there. `systimer-target`, a function
 of the ROM alone, runs in that image too. `mac-start` runs
 the library's `wdev_funcs_init` first, which fills the ROM's table of the MAC's
-functions, and so does `mac-tx-program`; nothing runs before the others.
+functions, and so do `mac-tx-program` and `move-powers`; nothing runs before the others.
 
 **In a whole run** the vendor's run marks each call of a pair's function
 (`Mark::PairedBegan`, `Mark::PairedEnded`), and the pair's expectation stands

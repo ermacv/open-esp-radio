@@ -384,6 +384,7 @@ fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), S
                 pairs::mac_quiet::PAIR.vendor,
                 pairs::mac_start::PAIR.vendor,
                 pairs::mac_tx_program::PAIR.vendor,
+                pairs::move_powers::PAIR.vendor,
                 pairs::MAC_INSTALLER,
             ][..],
             "target/vendor-run/mac",

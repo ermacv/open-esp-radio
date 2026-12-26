@@ -15,7 +15,7 @@ pub fn render(domains: &Domains) -> Result<String, String> {
         |text: std::fmt::Arguments<'_>| out.write_fmt(text).map_err(|error| error.to_string());
     write(format_args!(
         "// Rendered from `facts/domains.toml`: wireless-regdb `db.txt` at {}.\n\n\
-         use crate::{{Country, FrequencySpan, RegulatoryDomain, Rule, RuleFlag}};\n\
+         use crate::{{Country, FrequencySpan, Mbm, RegulatoryDomain, Rule, RuleFlag}};\n\
          use oer_portable_values_bounded::Set;\n\n",
         domains.revision
     ))?;
@@ -23,7 +23,7 @@ pub fn render(domains: &Domains) -> Result<String, String> {
         "{}",
         r#"const fn rule<const LOW: u32, const HIGH: u32>(
     max_bandwidth_khz: u32,
-    max_eirp_mbm: i32,
+    max_eirp: Mbm,
     flags: Set<RuleFlag>,
 ) -> Rule {
     const {
@@ -34,7 +34,7 @@ pub fn render(domains: &Domains) -> Result<String, String> {
     Rule::new(
         FrequencySpan { low_khz: LOW, high_khz: HIGH },
         max_bandwidth_khz,
-        max_eirp_mbm,
+        max_eirp,
         flags,
     )
 }
@@ -45,7 +45,7 @@ pub fn render(domains: &Domains) -> Result<String, String> {
         write(format_args!("const {}: &[Rule] = &[\n", country.code))?;
         for rule in &country.rules {
             write(format_args!(
-                "    rule::<{}, {}>({}, {}, {}),\n",
+                "    rule::<{}, {}>({}, Mbm::new({}), {}),\n",
                 group(rule.low_khz),
                 group(rule.high_khz),
                 group(rule.max_bandwidth_khz),
@@ -136,7 +136,7 @@ mod tests {
         })
         .unwrap();
         assert!(source.contains(
-            "rule::<5_250_000, 5_350_000>(80_000, 2000, RuleFlag::Dfs.set().union(RuleFlag::NoOutdoor.set()))"
+            "rule::<5_250_000, 5_350_000>(80_000, Mbm::new(2000), RuleFlag::Dfs.set().union(RuleFlag::NoOutdoor.set()))"
         ));
         assert!(source.contains("RegulatoryDomain { country, rules: DE }"));
         assert!(source.contains("at abc"));

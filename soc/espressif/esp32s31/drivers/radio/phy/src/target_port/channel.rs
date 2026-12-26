@@ -305,7 +305,7 @@ fn publish_wifi_gain<K, R>(
 /// `phy_wifi_set_tx_gain_new(phy_param[0x11c], 0)`. The cap that store
 /// makes is not kept here: the tuned channel answers it
 /// ([`PhyState::channel_power_cap`]), and the per-rate table is built by
-/// its owner ([`crate::PhyChannelPowerCap`] says what departs).
+/// its owner (`tx::power` says what departs).
 fn channel_14_branch<K, R>(
     counter: &K,
     registers: &mut R,

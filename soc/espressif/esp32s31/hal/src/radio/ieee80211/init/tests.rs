@@ -2,7 +2,6 @@
 
 extern crate std;
 
-use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerPair};
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
 use oer_portable_values_address_space::Offset;
 use static_assertions::assert_not_impl_any;
@@ -45,14 +44,6 @@ impl MacDelayEntropy for Sources {
 impl MacSlowClockCalibrationSource for Sources {
     fn mac_slow_clock_calibration(&mut self) -> MacSlowClockCalibration {
         MacSlowClockCalibration::Unavailable
-    }
-}
-impl MacTxPowerSource for Sources {
-    fn mac_tx_power_pair(&mut self, _entry: TxPowerEntry) -> TxPowerPair {
-        TxPowerPair {
-            primary: 40,
-            alternate: 40,
-        }
     }
 }
 

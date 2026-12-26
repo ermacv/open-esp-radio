@@ -52,5 +52,6 @@ Every place is taken by a right of the program, the DMA memory among them, all b
 radio's level starts. The engine lies in a `Ground`, since its type names an
 installation, and so does what each queue carries; the port's parts name none, and outlive each. The
 host asks for the next installation of a stopped radio (`Reinstall`): the last is retired and
-released, and the next is made over the same memory. The receive ring is the product's: 32 descriptors and 24 buffers
+released, and the next is made over the same memory. It moves a running radio to another channel
+(`Move`) by the engine's own gate and the port's retune. The receive ring is the product's: 32 descriptors and 24 buffers
 beside them, 1 664 octets each.

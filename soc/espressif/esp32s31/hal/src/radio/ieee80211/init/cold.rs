@@ -2,4 +2,3 @@
 
 pub(super) mod coex;
 pub(super) mod hal_tail;
-pub(super) mod he;

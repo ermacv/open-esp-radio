@@ -5,10 +5,11 @@
 //! receiver's address the host names (`target`), then case C's rounds
 //! (`amsdu`) or cell E's (`ccmp`).
 use crate::apart::apart;
+use crate::own_run::{Cold, Failure};
 use crate::own_run::{Done, Stopped, phase, stop_after_edge};
 use crate::own_run::{Questions, begin};
 use crate::pair;
-use crate::radio::{Cold, Failure, Identity, PortParts, RadioTimer, TaskTimer, split};
+use crate::radio::{Identity, PortParts, RadioTimer, TaskTimer, split};
 use core::convert::Infallible;
 use core::future::Future as _;
 use core::mem::MaybeUninit;
@@ -830,7 +831,10 @@ struct Claims {
 }
 
 impl Claims {
-    fn claim(dma: Rights<OfRx>, sources: &mut crate::radio::Sources) -> Result<Self, Failure> {
+    fn claim(
+        dma: Rights<OfRx>,
+        powers: &oer_ip_espressif_wifi_mac_block::TxPowerTable,
+    ) -> Result<Self, Failure> {
         let (rx, dma) = dma.next();
         let (rx_table, dma) = dma.next();
         let (tx, dma) = dma.next();
@@ -848,7 +852,7 @@ impl Claims {
             arena,
             ring,
             place,
-            transmit: transmit::claim((tx, tx_table), sources)?,
+            transmit: transmit::claim((tx, tx_table), powers)?,
             msdu: stream::msdu()?,
             frames: queues::Frames::claim((queues, queues_table))?,
         })
@@ -879,8 +883,8 @@ async fn serving<'e, 'id>(
     // broadcasts, so that each frame is told apart.
     let mut sequence: u16 = 0;
     // What can fail of the sender's own is claimed before the MAC is asked for.
-    let claimed = Cold::of(identity).and_then(|mut cold| {
-        let claims = Claims::claim(dma, &mut cold.sources)?;
+    let claimed = Cold::of(identity).and_then(|cold| {
+        let claims = Claims::claim(dma, cold.powers.table())?;
         Ok((cold, claims))
     });
     let (mut cold, claims) = match claimed {
@@ -911,8 +915,12 @@ async fn serving<'e, 'id>(
     };
     // Nobody of this image opens the power bank.
     power_irq.mask_all_power_interrupts();
-    let (mut run, mut ring, enabled) =
-        begin::<_, BYTES, RING, SERVED, _>(prepared, |open| open, place, parts);
+    let (mut run, mut ring, enabled) = begin::<_, BYTES, RING, SERVED, _>(
+        (prepared, cold.powers.table()),
+        |open| open,
+        place,
+        parts,
+    );
     let mut sender = transmit::begin(claimed, port, air);
     let mut inbox = answer(bring, || service::BroughtUp::Up {
         station,
