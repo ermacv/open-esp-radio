@@ -53,6 +53,7 @@ fn begins<'id>(engine: &mut BothEngine<'_, 'id>, around: &mut Around<'id, Layout
             let facts = LinkFacts::Made(DataLink {
                 bss: link.bss,
                 peer: link.link.data,
+                rates: link.rates,
             });
             for command in [
                 StationCommand::Receive(tickets().receive, rule, sealed),
@@ -83,7 +84,7 @@ fn begins<'id>(engine: &mut BothEngine<'_, 'id>, around: &mut Around<'id, Layout
             };
             let mut link = protected(CLIENT_A);
             // An ADDBA in the open is taken.
-            link.management = clients_commanded::OPEN;
+            link.link.management = clients_commanded::OPEN;
             let link = tell(ClientWord::Link(link));
             let _ = engine.client(link, &mut around.turn());
             linked!(engine, 0, |mut peer| {

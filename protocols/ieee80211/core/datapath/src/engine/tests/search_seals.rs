@@ -236,7 +236,7 @@ fn replay(path: &[Move]) -> Visit<Move, Fact> {
         let mut slot = MaybeUninit::uninit();
         let (engine, mut around) = station(run, &mut slot, 2, 8, HOUR);
         super::receive::protect(engine, &mut around);
-        super::lists::transmissions(&mut around, 8);
+        super::lists::transmissions(engine, 8);
         for (category, _) in QUEUES {
             around.port.set_air(category, Air::Hold);
         }

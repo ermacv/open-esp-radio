@@ -29,8 +29,8 @@ macro_rules! linked {
 fn on_clients(act: impl for<'e, 'id> FnOnce(&'e mut Two<'e, 'id>, Beside<'id>)) {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
-        let (engine, mut around) = access_point(run, &mut slot, 8);
-        super::lists::transmissions(&mut around, 8);
+        let (engine, around) = access_point(run, &mut slot, 8);
+        super::lists::transmissions(engine, 8);
         act(engine, around);
     });
 }
@@ -234,7 +234,7 @@ fn a_poll_asks_for_nothing_while_its_msdu_is_on_its_way() {
 #[test]
 fn a_poll_ends_with_its_msdu_given_up() {
     on_clients(|engine, mut around| {
-        super::lists::transmissions(&mut around, 2);
+        super::lists::transmissions(engine, 2);
         sleeps(engine, &mut around, CLIENT_A);
         offer(engine, &mut around, (CLIENT_A, UP0), 1..3);
         polls(engine, &mut around);
@@ -262,7 +262,7 @@ fn a_poll_whose_msdu_is_given_up_unsent_brings_no_other() {
         // Kept, it waits behind a chain of the other client.
         ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
         assert_eq!(went(&around), [11, 1, 12]);
-        super::lists::transmissions(&mut around, 1);
+        super::lists::transmissions(engine, 1);
         for _ in 0..3 {
             ends(engine, &mut around, BEST_EFFORT, Air::Ack);
         }
@@ -357,16 +357,16 @@ fn a_client_that_sleeps_is_heard() {
 #[test]
 fn a_miss_as_a_client_falls_asleep_is_no_lesson_and_no_attempt() {
     on_clients(|engine, mut around| {
-        super::lists::transmissions(&mut around, 2);
+        super::lists::transmissions(engine, 2);
         offer(engine, &mut around, (CLIENT_A, UP0), 1..2);
         sleeps(engine, &mut around, CLIENT_A);
         ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
-        assert_eq!(around.rates.lessons, 0);
+        assert_eq!(lessons(engine), 0);
         let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
         let _ = engine.round(&mut around.turn());
         assert_eq!(around.port.published()[1].backoff.get(), 31);
         ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
-        assert_eq!(around.rates.lessons, 1, "it listens: this one counts");
+        assert_eq!(lessons(engine), 1, "it listens: this one counts");
         assert!(around.seen.0.is_empty(), "one of two");
         ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
         assert_eq!(around.seen.0, [Event::Lost(DataLoss::RetryLimit)]);
@@ -379,18 +379,18 @@ fn a_miss_as_a_client_falls_asleep_is_no_lesson_and_no_attempt() {
 /// an attempt of what it missed, though the client says that it sleeps meanwhile: it listened.
 #[test]
 fn an_aggregate_a_sleeper_answered_counts_and_one_it_missed_does_not() {
-    for (air, lessons) in [(Air::NoAck, 0), (Air::Ack, 1)] {
+    for (air, learned) in [(Air::NoAck, 0), (Air::Ack, 1)] {
         on_clients(|engine, mut around| {
             agree(engine, &mut around, 8);
             offer(engine, &mut around, (CLIENT_B, UP0), 11..12);
             offer(engine, &mut around, (CLIENT_A, UP0), 1..4);
             ends(engine, &mut around, BEST_EFFORT, Air::Ack);
             assert_eq!(went(&around), [11, 1, 2, 3]);
-            let before = around.rates.lessons;
+            let before = lessons(engine);
             first_only(&mut around);
             sleeps(engine, &mut around, CLIENT_A);
             ends(engine, &mut around, BEST_EFFORT, air);
-            assert_eq!(around.rates.lessons - before, lessons);
+            assert_eq!(lessons(engine) - before, learned);
         });
     }
 }
@@ -403,7 +403,7 @@ fn a_miss_of_a_polls_msdu_counts() {
         offer(engine, &mut around, (CLIENT_A, UP0), 1..2);
         polls(engine, &mut around);
         ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
-        assert_eq!(around.rates.lessons, 1);
+        assert_eq!(lessons(engine), 1);
     });
 }
 
@@ -447,14 +447,14 @@ fn an_excused_miss_of_an_aggregate_is_told_and_is_no_attempt() {
 #[test]
 fn a_miss_from_before_the_sleep_is_excused_while_a_poll_is_owed() {
     on_clients(|engine, mut around| {
-        super::lists::transmissions(&mut around, 2);
+        super::lists::transmissions(engine, 2);
         offer(engine, &mut around, (CLIENT_A, UP0), 1..2);
         sleeps(engine, &mut around, CLIENT_A);
         polls(engine, &mut around);
         offer(engine, &mut around, (CLIENT_A, UP0), 2..3);
         polls(engine, &mut around);
         ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
-        assert_eq!(around.rates.lessons, 0);
+        assert_eq!(lessons(engine), 0);
         assert_eq!(went(&around), [1, 1], "it answers the poll");
         ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
         assert!(around.seen.0.is_empty(), "one attempt of two");

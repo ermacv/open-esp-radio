@@ -7,8 +7,8 @@
 //!   replay counter for all of them (IEEE Std 802.11-2020, 12.5.3.4.4, b)), so of two queues
 //!   the one that overtakes would have the other's frames refused.
 //! - **Nobody acknowledges it.** A frame goes on the air once, at the rate of the group's link.
-//!   One that the port ended before the air goes again. The rate policy is not asked and learns
-//!   nothing.
+//!   One that the port ended before the air goes again. The group has no rate
+//!   controller.
 //! - **It waits while any client sleeps** ([`Goes::Ahead`]), but for one frame, which is laid
 //!   ahead: no way to the network lies between the beacon and it. Its buffer is not given up for
 //!   another's data.
@@ -45,13 +45,13 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
 use super::{
-    BackoffSource, DataEvent, DataLoss, EnginePort, EngineTx, FrontLength, Goes, Rest, Starting,
-    Surrounding, Turn,
+    BackoffSource, DataEvent, DataLoss, EnginePort, EngineTx, FrontLength, Goes, Rest, Surrounding,
+    Turn, Turns,
 };
 use crate::numbers::{Drawn, KeyNumbers, KeySerial};
 use crate::plane::{
     AggregateRates, Air, Form, IntakeRefusal, Linked, NewLink, Order, PeerLink, PlanRates,
-    PpduPlan, Rewritten,
+    PpduPlan, Rewritten, Starting,
 };
 use crate::queues::{QueueId, QueueSet};
 use crate::record::{Attempt, Frame, Holds, LinkSerial, PacketNumberOf, withdraw_waiting};
@@ -426,13 +426,13 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
     /// here on ([`LinkedGroup::last_number`](super::LinkedGroup::last_number)). A frame that was
     /// published and is not on the air yet is at or below that number, so the client refuses
     /// this one frame, which nobody acknowledges anyway.
-    pub(super) fn attempt<E, D, R, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    pub(super) fn attempt<E, D, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         _gate: &OpenGate<'_, 'id>,
         air: Air<'_, P::Caps>,
         (queue, more): (QueueId<PEERS>, BufferedTraffic),
-        starting: &mut Starting<'_, R, D>,
+        starting: &mut Turns<'_, D>,
         events: &mut E,
     ) -> Attempt
     where

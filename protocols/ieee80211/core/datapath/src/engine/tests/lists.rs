@@ -59,15 +59,15 @@ fn offer_each<'id, const CLIENTS: usize, const PEERS: usize>(
 }
 
 /// Each single goes `count` times at most.
-pub(super) fn transmissions<'id, L: Queues, const P: usize>(
-    around: &mut Around<'id, L, P>,
-    count: u8,
-) {
-    around.rates.plan = RetryPlan::new(RetryStage {
-        rate: around.rates.plan.first().rate,
-        transmissions: NonZeroU8::new(count).unwrap(),
-        protection: Protection::None,
-    });
+pub(super) fn transmissions(engine: &mut impl Controllers, count: u8) {
+    plans(
+        engine,
+        RetryPlan::new(RetryStage {
+            rate: SINGLE,
+            transmissions: NonZeroU8::new(count).unwrap(),
+            protection: Protection::None,
+        }),
+    );
 }
 
 /// The names of the MSDUs that went on the air, in their order.
@@ -248,7 +248,7 @@ fn the_next_links_frames_wait_behind_the_ended_links_chain_and_go() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
-        transmissions(&mut around, 3);
+        transmissions(engine, 3);
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
         around.net.offer(2, WmmUserPriority::UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
@@ -428,7 +428,7 @@ fn a_kept_frame_goes_after_a_client_of_less_air() {
         running::<AccessPointModel<2>, _>(|run| {
             let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
             let (engine, mut around) = access_point(run, &mut slot, 4);
-            transmissions(&mut around, 3);
+            transmissions(engine, 3);
             around.net.offer(1, WmmUserPriority::UP0, first);
             let _ = engine.offered(&mut around.turn());
             around.net.offer(2, WmmUserPriority::UP0, second);
@@ -448,7 +448,7 @@ fn a_kept_frame_goes_after_a_tid_of_less_air() {
         running::<StationModel, _>(|run| {
             let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
             let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
-            transmissions(&mut around, 3);
+            transmissions(engine, 3);
             around.net.offer(1, first, DESTINATION);
             let _ = engine.offered(&mut around.turn());
             around.net.offer(2, second, DESTINATION);
@@ -500,7 +500,7 @@ fn a_queue_that_cannot_go_gives_its_turn_to_the_next() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
-        transmissions(&mut around, 3);
+        transmissions(engine, 3);
         for (id, tid) in [(1, WmmUserPriority::UP0), (2, WmmUserPriority::UP3)] {
             around.net.offer(id, tid, DESTINATION);
             let _ = engine.offered(&mut around.turn());

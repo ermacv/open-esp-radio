@@ -149,6 +149,29 @@ fn permits<'id>() -> StationPermits<Types<'id>, Caps> {
     }
 }
 
+/// The metadata of a port that measures every frame's signal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Measured(RxMeta);
+
+impl oer_protocols_ieee80211_contracts_lower_mac::RxMetadata for Measured {
+    fn common(&self) -> &RxMeta {
+        &self.0
+    }
+}
+
+impl oer_protocols_ieee80211_contracts_lower_mac::SignalMetadata for Measured {
+    fn link_metric(&self) -> oer_protocols_ieee80211_contracts_lower_mac::LinkMetric {
+        METRIC
+    }
+}
+
+/// The signal of every frame over the noise floor.
+const METRIC: oer_protocols_ieee80211_contracts_lower_mac::LinkMetric =
+    oer_protocols_ieee80211_contracts_lower_mac::LinkMetric::new(
+        oer_protocols_ieee80211_wire::power::Dbm::new(-40),
+        oer_protocols_ieee80211_wire::power::Dbm::new(-95),
+    );
+
 /// The test's types: its arbiter's and command credits' paths.
 struct Types<'id>(core::marker::PhantomData<fn(&'id ()) -> &'id ()>);
 
@@ -157,7 +180,7 @@ impl<'id> StaTypes for Types<'id> {
     type ConfigurationPath = TestConfigurationPath<'id>;
     type Ticket = ();
     type Block = Block;
-    type RxMeta = RxMeta;
+    type RxMeta = Measured;
 }
 
 const SNONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
@@ -485,7 +508,7 @@ struct World<'id, const G: usize = 2> {
     /// Every frame the station sent, in its buffer.
     frames: Vec<Vec<u8>>,
     /// The frames sent before the station said it associated, and its peer.
-    associated: Option<(usize, Peer<RxMeta>)>,
+    associated: Option<(usize, Peer<Measured>)>,
     /// The signal of the frames the world delivers.
     rssi: i8,
     /// The station's link while the world holds it.
@@ -1344,7 +1367,8 @@ impl<'id, const G: usize> World<'id, G> {
         frame: &[u8],
         meta: RxMeta,
     ) -> Result<(), StaRxError<oer_portable_crypto_contracts_engine::block::EngineStopped>> {
-        self.station.receive(now, frame, meta, &mut self.losses)
+        self.station
+            .receive(now, frame, Measured(meta), &mut self.losses)
     }
 
     fn end_transmissions(&mut self, now: Instant) {
@@ -1683,7 +1707,7 @@ fn a_station_alone_scans_joins_an_open_network_and_leaves_it() {
             peer.associated.format.mode(),
             oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::NON_HT
         );
-        assert_eq!(peer.response, meta);
+        assert_eq!(peer.response, Measured(meta));
 
         // The application leaves: Deauthentication, receive off, the lease
         // back, then the report.
@@ -3127,7 +3151,7 @@ fn the_station_says_it_associated_before_the_handshakes_first_message() {
         let subtype = |frame: &Vec<u8>| u16::from_le_bytes([frame[0], frame[1]]) & 0x00fc;
         assert_eq!(subtype(&world.frames[sent - 1]), 0x0000);
         assert_eq!(subtype(&world.frames[sent]), 0x0008);
-        assert_eq!(peer.response, meta());
+        assert_eq!(peer.response, Measured(meta()));
     });
 }
 

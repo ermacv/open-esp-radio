@@ -1205,9 +1205,10 @@ cases! {
 fn an_engine_runs_on_the_port() {
     use oer_protocols_ieee80211_contracts_lower_mac::{InterfaceRights, Station, TransmitGate};
     use oer_protocols_ieee80211_core_datapath::{
-        engine::{EngineOfStation, Frame, InterfacePolicy, ReceivePolicy, RoomOf},
+        engine::{EngineOfStation, Frame, PolicyOf, ReceivePolicy, RoomOf},
         queues::TxList,
     };
+    use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
     use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_GROUPS};
     const PEERS: usize = 1;
     const QUEUES: usize = TxList::<PEERS>::COUNT;
@@ -1234,6 +1235,7 @@ fn an_engine_runs_on_the_port() {
         'r,
         'id,
         On<'p, 'id, H>,
+        OneRate,
         4,
         MODEL_GROUPS,
         MODEL_AGREEMENTS,
@@ -1247,7 +1249,7 @@ fn an_engine_runs_on_the_port() {
     fn placed<'r, 'p, 'id: 'p, H: Dma>(
         room: &'r mut MaybeUninit<RoomOf<Engine<'r, 'p, 'id, H>>>,
         policy: ReceivePolicy,
-        of: (IndividualAddress, InterfacePolicy<ModelCaps>),
+        of: (IndividualAddress, PolicyOf<ModelCaps, OneRate>),
         rights: InterfaceRights<'id, Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS>,
         gate: TransmitGate<'id>,
     ) -> Occupied<'r, Engine<'r, 'p, 'id, H>> {

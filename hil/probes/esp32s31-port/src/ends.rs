@@ -1,7 +1,13 @@
 //! What the engine is lent at each section beside the port: a network that sends what the host asked
-//! for and reads what came, a policy of one rate, which counts the chains, and what is told.
+//! for and reads what came, and what is told; and the rate controller of its links, of one rate, which
+//! counts the chains.
 
-use core::{mem::MaybeUninit, num::NonZeroU8, task::Context};
+use core::{
+    cell::Cell,
+    mem::MaybeUninit,
+    num::{NonZeroU8, NonZeroU16},
+    task::Context,
+};
 
 use oer_hil_services_wifi_port::{self as service, Forwarded, Queues, Received, Settled};
 use oer_portable_memory_dma::arena::Loan;
@@ -10,19 +16,20 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, BackoffSource, PortRate, Protection, Received as Heard, RetryPlan, RetryStage,
-    RxHead, Signal, SingleEnd, TxOutcome, VifRole,
+    AckSnr, AggregateOutcome, BackoffDraw, BackoffSource, BlockAckSnr, LinkMetric, PhyRate,
+    Protection, RateSupport, Received as Heard, RetryPlan, RetryStage, RxHead, Signal, SingleEnd,
+    SingleOutcome, Snr, TxOutcome, VifRole, Width,
 };
 use oer_protocols_ieee80211_core_datapath::{
-    engine::{
-        CopyPermit, EmptyKeyRoom, FrameOf, LendPermit, Peer, Rates, Readers, Room, Told, Turn,
-    },
+    engine::{CopyPermit, EmptyKeyRoom, FrameOf, LendPermit, Peer, Readers, Room, Told, Turn},
     events::DataEvent,
     heard::{Heard as HeardUnit, Shares, UnitDesk, UnitTicket},
     lent::LentData,
     network::{Answer, Grant, More, Receives, Sends},
-    plane::{AggregateRates, PpduPlan, RateLesson},
     queues::{QueueId, QueueSet},
+};
+use oer_protocols_ieee80211_core_upper_mac::rate_control::{
+    BlockAckTally, MpduOutcome, RateControl, RatePeer, SoundingReport,
 };
 use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_wire::{
@@ -30,13 +37,14 @@ use oer_protocols_ieee80211_wire::{
     element::{Element, ElementId},
     frame::ManagementSubtype,
     management::MANAGEMENT_HEADER_LEN,
+    phy::{HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth},
     qos::WmmUserPriority,
     tsf::TimestampField,
 };
 
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room as Lendable;
 
-use crate::memory::{BUFFERS, Caps, Lent as Home, PLACE, ProbePort, STAGING, TxBuffer, Words};
+use crate::memory::{BUFFERS, Lent as Home, PLACE, ProbePort, STAGING, TxBuffer, Words};
 use crate::radio::Identity;
 use crate::role::{self, LENT, MSDU, PEERS};
 
@@ -51,13 +59,13 @@ const ETHERNET: usize = 14;
 
 /// What a section is lent.
 pub(crate) type Lent<'t, 'e, 'p, 'id> =
-    Turn<'t, ProbePort<'e, 'p, 'id>, (Net, Steady<'id>, Losses, Controller, Draws)>;
+    Turn<'t, ProbePort<'e, 'p, 'id>, (Net, Losses, Controller, Draws)>;
 
 /// Everybody beside the port and the engine.
-pub(crate) struct Ends<'id> {
+pub(crate) struct Ends {
     /// In a place of its own: the task's future would keep it across every wait.
     pub(crate) net: &'static mut Net,
-    pub(crate) rates: Steady<'id>,
+    pub(crate) rates: &'static Steady,
     pub(crate) losses: Losses,
     pub(crate) told: Controller,
     pub(crate) words: Crossings,
@@ -68,6 +76,8 @@ pub(crate) struct Ends<'id> {
 /// engine.
 pub(crate) struct Beside {
     net: &'static mut Net,
+    /// What every link's controller goes by.
+    pub(crate) rates: &'static Steady,
     key: Crossing<EmptyKeyRoom>,
     words: Crossings,
 }
@@ -75,11 +85,13 @@ pub(crate) struct Beside {
 impl Beside {
     pub(crate) fn new(
         own: Identity,
-        (net, key): (&'static mut MaybeUninit<Net>, EmptyKeyRoom),
+        (room, key): (&'static mut MaybeUninit<(Net, Steady)>, EmptyKeyRoom),
         words: Words,
     ) -> Self {
+        let (net, rates) = room.write((Net::new(own), Steady::new()));
         Self {
-            net: net.write(Net::new(own)),
+            net,
+            rates,
             key: Crossing::Home(key),
             words: Crossings {
                 #[cfg(any(feature = "access-point", feature = "both"))]
@@ -93,20 +105,19 @@ impl Beside {
     }
 }
 
-impl<'id> Ends<'id> {
-    pub(crate) fn new(own: Identity, rates: [PortRate<'id, Caps>; 2], beside: Beside) -> Self {
-        let Beside { net, key, words } = beside;
+impl Ends {
+    pub(crate) fn new(own: Identity, beside: Beside) -> Self {
+        let Beside {
+            net,
+            rates,
+            key,
+            words,
+        } = beside;
+        // Its installation begins with no count of the last one's.
+        rates.anew();
         Self {
             net,
-            rates: Steady {
-                rates,
-                at: service::Rate::default(),
-                attempts: NonZeroU8::MIN,
-                ends_before: 0,
-                chains: 0,
-                seen: 0,
-                settled: Settled::default(),
-            },
+            rates,
             losses: Losses(0),
             told: Controller {
                 desk: desk(),
@@ -130,17 +141,22 @@ impl<'id> Ends<'id> {
     /// The installation is over: what outlives it.
     pub(crate) fn left(self) -> Beside {
         let Self {
-            net, told, words, ..
+            net,
+            rates,
+            told,
+            words,
+            ..
         } = self;
         Beside {
             net,
+            rates,
             key: told.key,
             words,
         }
     }
 
     /// A section's turn over `port`.
-    pub(crate) const fn turn<'t, 'e, 'p>(
+    pub(crate) const fn turn<'t, 'e, 'p, 'id>(
         &'t mut self,
         port: &'t mut ProbePort<'e, 'p, 'id>,
         now: Instant,
@@ -148,7 +164,6 @@ impl<'id> Ends<'id> {
         Turn {
             port,
             network: self.net,
-            rates: &mut self.rates,
             events: &mut self.losses,
             told: &mut self.told,
             draws: &mut self.draws,
@@ -549,94 +564,142 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
     }
 }
 
-/// One rate, the attempts of a frame, and the chains counted.
-pub(crate) struct Steady<'id> {
-    /// The rates of [`service::Rate`], in its order.
-    rates: [PortRate<'id, Caps>; 2],
-    /// The one that the frames go at.
-    pub(crate) at: service::Rate,
-    pub(crate) attempts: NonZeroU8,
+/// One rate, the attempts of a frame, and the chains counted: of every link's controller together.
+///
+/// It is shared by what lies on one task, the engine's links and this probe's run.
+pub(crate) struct Steady {
+    /// The rate that the frames go at.
+    pub(crate) at: Cell<service::Rate>,
+    pub(crate) attempts: Cell<NonZeroU8>,
     /// The handler's count of ends as the run began.
-    ends_before: u32,
+    ends_before: Cell<u32>,
     /// The chains that settled in the run.
-    chains: u32,
+    chains: Cell<u32>,
     /// The handler's count of ends before the section that runs.
-    seen: u32,
+    seen: Cell<u32>,
     /// What settled since it was asked last.
-    pub(crate) settled: Settled,
+    pub(crate) settled: Cell<Settled>,
 }
 
-impl Steady<'_> {
+impl Steady {
+    fn new() -> Self {
+        Self {
+            at: Cell::new(service::Rate::default()),
+            attempts: Cell::new(NonZeroU8::MIN),
+            ends_before: Cell::new(0),
+            chains: Cell::new(0),
+            seen: Cell::new(0),
+            settled: Cell::new(Settled::default()),
+        }
+    }
+
+    /// All as it is at first.
+    fn anew(&self) {
+        self.at.set(service::Rate::default());
+        self.attempts.set(NonZeroU8::MIN);
+        self.begins(0);
+        self.settled.set(Settled::default());
+    }
+
     /// A run begins, the handler having counted `ends`.
-    pub(crate) const fn begins(&mut self, ends: u32) {
-        self.ends_before = ends;
-        self.chains = 0;
-        self.seen = ends;
+    pub(crate) fn begins(&self, ends: u32) {
+        self.ends_before.set(ends);
+        self.chains.set(0);
+        self.seen.set(ends);
     }
 
     /// `ends` of those that the handler counted are of chains that nobody learns of: the group's, and
     /// a controller's frames.
-    pub(crate) const fn apart(&mut self, ends: u32) {
-        self.ends_before = self.ends_before.wrapping_add(ends);
+    pub(crate) fn apart(&self, ends: u32) {
+        self.ends_before
+            .set(self.ends_before.get().wrapping_add(ends));
     }
 
     /// A section begins, the handler having counted `ends`.
-    pub(crate) const fn section(&mut self, ends: u32) {
-        self.seen = ends;
-    }
-}
-
-impl<'id> Rates<'id, Caps> for Steady<'id> {
-    fn single<const PEERS: usize>(
-        &mut self,
-        _plan: PpduPlan<PEERS>,
-    ) -> RetryPlan<PortRate<'id, Caps>> {
-        let [ofdm, ht] = self.rates;
-        let rate = match self.at {
-            service::Rate::Ofdm24M => ofdm,
-            service::Rate::HtMcs7 => ht,
-        };
-        RetryPlan::new(RetryStage {
-            rate,
-            transmissions: self.attempts,
-            protection: Protection::None,
-        })
+    pub(crate) fn section(&self, ends: u32) {
+        self.seen.set(ends);
     }
 
-    fn aggregate<const PEERS: usize>(
-        &mut self,
-        _plan: PpduPlan<PEERS>,
-    ) -> Option<AggregateRates<'id, Caps>> {
-        None
-    }
-
-    fn learn<A: Copy, B: Copy, D: Copy, const PEERS: usize>(
-        &mut self,
-        _peer: Peer<PEERS>,
-        lesson: RateLesson<A, B, D>,
-        _now: Instant,
-    ) {
-        self.chains = self.chains.wrapping_add(1);
+    /// A chain settled, its end of the kind that `of` names.
+    fn settles(&self, of: impl FnOnce(&mut Settled) -> &mut u16) {
+        self.chains.set(self.chains.get().wrapping_add(1));
         // The chains of one hardware queue go one behind another, and each has one end: this one's
         // was counted when as many ends were as there are chains. Of two queues two ends may be in
         // one sample of the handler's, so there the count says less.
-        let settled = &mut self.settled;
-        let way = if self.seen.wrapping_sub(self.ends_before) >= self.chains {
+        let mut settled = self.settled.get();
+        let way = if self.seen.get().wrapping_sub(self.ends_before.get()) >= self.chains.get() {
             &mut settled.by_interrupt
         } else {
             &mut settled.otherwise
         };
         *way = way.saturating_add(1);
-        let end = match lesson {
-            RateLesson::Single(outcome) if outcome.is_delivered() => &mut settled.acknowledged,
-            RateLesson::Single(TxOutcome::Ended(SingleEnd::ContentionLimit(None))) => {
-                &mut settled.collided
-            }
-            RateLesson::Single(_) | RateLesson::Aggregate { .. } => &mut settled.unanswered,
-        };
+        let end = of(&mut settled);
         *end = end.saturating_add(1);
+        self.settled.set(settled);
     }
 }
+
+/// A link's controller: the probe's one, whoever the peer is.
+pub(crate) struct Steadily(&'static Steady);
+
+impl RateControl for Steadily {
+    type Config = &'static Steady;
+
+    fn new(steady: &'static Steady, _: &RatePeer, _: &RateSupport, _: LinkMetric) -> Self {
+        Self(steady)
+    }
+
+    fn alone(&self, _: Width) -> RetryPlan<PhyRate> {
+        RetryPlan::new(RetryStage {
+            rate: match self.0.at.get() {
+                service::Rate::Ofdm24M => PhyRate::Legacy(LegacyRate::Ofdm24M),
+                service::Rate::HtMcs7 => PhyRate::Ht(HT),
+            },
+            transmissions: self.0.attempts.get(),
+            protection: Protection::None,
+        })
+    }
+
+    /// No link of the probe has aggregates.
+    fn aggregate(&self, _: Width) -> PhyRate {
+        PhyRate::Ht(HT)
+    }
+
+    fn report(&self) -> SoundingReport {
+        SoundingReport::Ofdm6M
+    }
+
+    fn alone_ended(&mut self, _: Instant, _: NonZeroU16, _: MpduOutcome, _: Option<Snr>) {}
+
+    fn aggregate_ended(&mut self, _: Instant, _: BlockAckTally, _: Option<Snr>) {}
+
+    /// Every end counts here, that of a frame that was not on the air too.
+    fn alone_settled<A: AckSnr, D>(&mut self, _: Instant, outcome: &SingleOutcome<A, D>) {
+        self.0.settles(|settled| match outcome {
+            outcome if outcome.is_delivered() => &mut settled.acknowledged,
+            TxOutcome::Ended(SingleEnd::ContentionLimit(None)) => &mut settled.collided,
+            _ => &mut settled.unanswered,
+        });
+    }
+
+    fn aggregate_settled<B: BlockAckSnr, D>(
+        &mut self,
+        _: Instant,
+        _: BlockAckTally,
+        _: &AggregateOutcome<B, D>,
+    ) {
+        self.0.settles(|settled| &mut settled.unanswered);
+    }
+}
+
+/// MCS 7 at 20 MHz.
+const HT: HtRate = match HtMcs::new(7) {
+    Some(mcs) => match HtRate::new(mcs, PpduBandwidth::Mhz20, HtGuardInterval::Normal) {
+        Some(rate) => rate,
+        None => panic!("HT has 20 MHz"),
+    },
+    None => panic!("HT has MCS 7"),
+};
 
 /// The backoff of a station is drawn, so that two that send at once do not meet at each frame. An
 /// access point's is none: it sends as often as all its stations together where it forwards.
@@ -692,7 +755,8 @@ impl<T> Crossing<T> {
 /// The places of the words that go through the lanes.
 pub(crate) struct Crossings {
     #[cfg(any(feature = "access-point", feature = "both"))]
-    pub(crate) bss: Crossing<oer_protocols_ieee80211_core_datapath::engine::EmptyBssRoom<Caps>>,
+    pub(crate) bss:
+        Crossing<oer_protocols_ieee80211_core_datapath::engine::EmptyBssRoom<crate::memory::Caps>>,
     #[cfg(any(feature = "access-point", feature = "both"))]
     pub(crate) bss_key: Crossing<oer_protocols_ieee80211_core_datapath::engine::EmptyBssKeyRoom>,
     #[cfg(not(feature = "access-point"))]

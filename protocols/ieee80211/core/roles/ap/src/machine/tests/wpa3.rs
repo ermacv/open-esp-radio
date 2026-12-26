@@ -303,7 +303,10 @@ fn a_handshake_carries_the_network_s_elements_and_both_group_keys_of_its_run() {
         bench.ended(Delivered);
         assert_eq!(bench.hear(&client.message2()), "0: m3 #2 behind its key");
         // The engine seals and opens this client's management frames.
-        assert_eq!(bench.link.unwrap().management, FrameProtection::Protected);
+        assert_eq!(
+            bench.link.unwrap().link.management,
+            FrameProtection::Protected
+        );
         let frame = message(&bench.frame);
         let mut wrapped = frame.key_frame().unwrap().key_data().to_vec();
         let plain = oer_portable_crypto_modes::rfc3394::unwrap(

@@ -40,6 +40,7 @@ use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
 use oer_protocols_ieee80211_contracts_lower_mac::RemainingLifetime;
 use oer_protocols_ieee80211_contracts_lower_mac::Width;
+use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, SnrSample};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ReceiveFilter, ReceiveRule, Receives, StationReceive,
 };
@@ -840,7 +841,7 @@ impl<Q: TxQueue, R> Lists<Q, R> {
 #[derive(Clone, Copy)]
 enum ChainIs<S, A> {
     OnAir(Ppdu<S, A>),
-    Ended(Sent<S, A, (), (), ()>),
+    Ended(Sent<S, A, ModelResponse, ModelResponse, ()>),
 }
 
 /// A chain on one of the model's hardware queues: the first `count`
@@ -2085,6 +2086,22 @@ fn on_air_at(ppdu: &Ppdu<ModelSingle<'_>, ModelAggregate<'_>>) -> OnAirAir {
     }
 }
 
+/// The model's evidence of a response: it came, and nothing of its signal was measured.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ModelResponse;
+
+impl AckSnr for ModelResponse {
+    fn snr_sample(&self) -> SnrSample {
+        SnrSample::Unmeasured
+    }
+}
+
+impl BlockAckSnr for ModelResponse {
+    fn snr_sample(&self) -> SnrSample {
+        SnrSample::Unmeasured
+    }
+}
+
 /// One MPDU's end at `air`, which solicits `response`: one that solicits none went, whoever
 /// received it. A BlockAckReq is answered by the BlockAck of `report`, and a frame that solicits
 /// one and is none by nobody.
@@ -2093,12 +2110,15 @@ fn single_end(
     response: TxResponse,
     air: Air,
     report: Option<BlockAckReport>,
-) -> SingleOutcome<(), ()> {
+) -> SingleOutcome<ModelResponse, ()> {
     match air {
         Air::Ack if response == TxResponse::BlockAck => TxOutcome::Ended(match report {
             Some(report) => SingleEnd::Delivered {
                 air: on_air,
-                response: SingleResponse::BlockAck { report, ack: () },
+                response: SingleResponse::BlockAck {
+                    report,
+                    ack: ModelResponse,
+                },
             },
             None => SingleEnd::AckTimeout(on_air),
         }),
@@ -2111,7 +2131,7 @@ fn single_end(
         Air::Timeout => TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout),
         Air::Ack => TxOutcome::Ended(SingleEnd::Delivered {
             air: on_air,
-            response: SingleResponse::Ack(()),
+            response: SingleResponse::Ack(ModelResponse),
         }),
         Air::NoAck => TxOutcome::Ended(SingleEnd::AckTimeout(on_air)),
         Air::NoCts => TxOutcome::Ended(SingleEnd::CtsTimeout(None)),
@@ -2167,13 +2187,17 @@ fn block_ack<'f>(frames: impl Iterator<Item = &'f [u8]>, says: PeerSays) -> Bloc
 
 /// An aggregate's end at `air`, answered with `report` where the air
 /// answers.
-fn aggregate_end(on_air: OnAirAir, air: Air, report: BlockAckReport) -> AggregateOutcome<(), ()> {
+fn aggregate_end(
+    on_air: OnAirAir,
+    air: Air,
+    report: BlockAckReport,
+) -> AggregateOutcome<ModelResponse, ()> {
     match air {
         Air::Timeout => TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout),
         Air::Ack => TxOutcome::Ended(AggregateEnd::Delivered {
             air: on_air,
             report,
-            ack: (),
+            ack: ModelResponse,
         }),
         Air::NoAck => TxOutcome::Ended(AggregateEnd::AckTimeout(on_air)),
         Air::NoCts => TxOutcome::Ended(AggregateEnd::CtsTimeout(None)),
@@ -2463,8 +2487,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> TxTypes
 {
     type Room = ModelRoom;
     type Block = ModelBlock;
-    type Ack = ();
-    type BlockAck = ();
+    type Ack = ModelResponse;
+    type BlockAck = ModelResponse;
     type Denial = ();
 }
 

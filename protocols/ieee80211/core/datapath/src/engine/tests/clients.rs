@@ -102,28 +102,6 @@ fn a_client_under_an_agreement_is_sent_an_aggregate_and_another_singles() {
     });
 }
 
-/// The rate policy is asked of the client and the TID whose frames go.
-#[test]
-fn a_clients_rates_are_asked_of_that_client() {
-    running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
-        let (engine, mut around) = access_point(run, &mut slot, 8);
-        agree(engine, &mut around, 1, 8);
-        offer_together(engine, &mut around, (1, CLIENT_B), 1..=2);
-        assert!(!around.rates.asked.is_empty());
-        assert!(around.rates.asked.iter().all(|asked| *asked == (1, UP0)));
-        around.rates.asked.clear();
-        ends(engine, &mut around, Air::Ack);
-        around.net.offer(3, WmmUserPriority::UP5, CLIENT_A);
-        let _ = engine.offered(&mut around.turn());
-        assert_eq!(around.rates.asked, [(0, WmmUserPriority::UP5)]);
-        around.rates.asked.clear();
-        around.net.offer(4, WmmUserPriority::UP6, CLIENT_B);
-        let _ = engine.offered(&mut around.turn());
-        assert_eq!(around.rates.asked, [(1, WmmUserPriority::UP6)]);
-    });
-}
-
 /// What a BlockAck of one client missed is retried by that client's rule;
 /// given up, it owes that client a BlockAckReq to its window's new head, and
 /// the other client's window stays where it is.
@@ -168,11 +146,11 @@ fn a_client_that_leaves_takes_nothing_of_the_others_agreement() {
         let _ = linked!(engine, 0).unlink(&mut around.turn());
         first_only(&mut around);
         ends(engine, &mut around, Air::Ack);
-        assert_eq!(around.rates.lessons, 0, "an ended link teaches nothing");
+        assert_eq!(lessons(engine), 0, "an ended link teaches nothing");
         assert_eq!(publication(&around, 1), [11, 12, 13]);
         first_only(&mut around);
         ends(engine, &mut around, Air::Ack);
-        assert_eq!(around.rates.lessons, 1);
+        assert_eq!(lessons(engine), 1);
         assert_eq!(publication(&around, 2), [12, 13], "client B's go again");
     });
 }
@@ -205,7 +183,7 @@ fn a_protected_clients_data_waits_while_it_has_no_key() {
         let (engine, mut around) = access_point(run, &mut slot, 8);
         let _ = linked!(engine, 0).unlink(&mut around.turn());
         let mut protected = client_link(CLIENT_A);
-        protected.data.header = DataHeaderTemplate::to_client(
+        protected.link.header = DataHeaderTemplate::to_client(
             IndividualAddress::new(Eui48::new(CLIENT_A)).unwrap(),
             access_point_address(),
             PeerQos::Qos,
@@ -239,7 +217,7 @@ fn clients_without_qos_and_the_group_share_one_row_of_numbers() {
                 panic!("the client left");
             };
             let mut link = client_link(client);
-            link.data.header = DataHeaderTemplate::to_client(
+            link.link.header = DataHeaderTemplate::to_client(
                 IndividualAddress::new(Eui48::new(client)).unwrap(),
                 access_point_address(),
                 PeerQos::NonQos,

@@ -59,7 +59,7 @@
 //!   stands until the write ([`LinkedPeer::key`]).
 //!
 //! The pump calls the sections, functions of what woke it, each lent the
-//! port, the network's end, the rate policy, the events' sink and the
+//! port, the network's end, the events' sink and the
 //! controller's end ([`Turn`]): [`Engine::offered`] (the intake: answers, raises,
 //! grants, publish, again while it moved something, within one budget; a
 //! budget that ran out with more to grant owes a round), [`Engine::round`]
@@ -89,10 +89,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint as AccessPointRole, BackoffSource, ChainLength, ClosingGate, ControlCommands,
     DataPlanePort, FrontLength, GateIs, GateNow, GroupPlace, GroupSlot, HardwareIs,
     Ieee80211Capabilities, InterfaceLayout, InterfaceProtection, InterfaceRights, InterfaceRole,
-    KeyStays, KeyWritten, NoBuffer, NotLaid, OpenGate, PLACES, PortRate, RadioLayout,
-    Receives as ReceivesOf, RetryPlan, RingUnits, RuleNow, RuleOff, RulePlace, RuleSet, Running,
-    ShutGate, Station as StationRole, StationReceive, Stopped, TransmitGate, TxContender,
-    UnitHandle, VifRole,
+    KeyStays, KeyWritten, NoBuffer, NotLaid, OpenGate, PLACES, RadioLayout, Receives as ReceivesOf,
+    RingUnits, RuleNow, RuleOff, RulePlace, RuleSet, Running, ShutGate, Station as StationRole,
+    StationReceive, Stopped, TransmitGate, TxContender, UnitHandle, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     BankShare, RX_BLOCK_ACK_WINDOW, RxBlockAckRoom, RxBlockAckStorage, RxBlockAckTypes,
@@ -101,9 +100,11 @@ use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RxDuplicateFilter;
 pub use oer_protocols_ieee80211_core_upper_mac::fragmentation::FragmentContext;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::Fragments;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
 #[cfg(test)]
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
@@ -119,58 +120,14 @@ use crate::network::{Holds, Said};
 use crate::own::{Commanding, Fate, own_blocks};
 pub use crate::plane::NewLink;
 use crate::plane::{
-    AggregateRates, BssData, DataPlane, Form, Linked, NotRenumbered, PlanRates, PpduPlan,
-    Publishing, RateLesson, Starting, TxWindow, Withdrawn, rest_chains, withdraw_queue,
+    BssData, ClientLink, DataPlane, Form, LinkRates, Linked, NotRenumbered, Publishing, TxWindow,
+    Withdrawn, rest_chains, withdraw_queue,
 };
 use crate::queues::{QueueId, QueueSet, TxList, TxQueues, rank};
 pub use crate::record::{AggregatePlan, EnginePort, EngineTx, Frame, SinglePlan};
 use crate::record::{Attempt, Settled, What, publish_chosen};
 
 pub use crate::network::{Answer, Grant, More, Network, Priorities, Receives, Sends};
-
-/// The rate policy the engine asks a publication's rates of and teaches
-/// each end. A generic parameter of its sections, so its set is closed.
-pub trait Rates<'id, K> {
-    /// The plan of a single MPDU of a publication's `plan`, asked at each
-    /// publication (its stage) and settlement (its transmissions).
-    ///
-    /// There is always one. A linked peer has a rate that both sides have and the channel
-    /// carries: an association without one is refused as it is made. So a policy whose own
-    /// rates the channel carries none of ends with the slowest that it does. A queue that
-    /// could not go would hold its category: it has the least air, and its frame that waits
-    /// bars the others.
-    fn single<const PEERS: usize>(&mut self, plan: PpduPlan<PEERS>) -> RetryPlan<PortRate<'id, K>>;
-
-    /// The rates of an aggregate of a publication's `plan`; `None` when the
-    /// policy sends no aggregate now, and the list's head goes as a single
-    /// MPDU. The answer may stay unused, and being asked changes nothing in
-    /// the policy ([`PlanRates::aggregate`]).
-    fn aggregate<const PEERS: usize>(
-        &mut self,
-        plan: PpduPlan<PEERS>,
-    ) -> Option<AggregateRates<'id, K>>;
-
-    /// What an end of `peer`'s data teaches.
-    fn learn<A: Copy, B: Copy, D: Copy, const PEERS: usize>(
-        &mut self,
-        peer: Peer<PEERS>,
-        lesson: RateLesson<A, B, D>,
-        now: Instant,
-    );
-}
-
-/// The policy's rates, as the plane asks them.
-struct Planned<'a, R>(&'a mut R);
-
-impl<'id, K, R: Rates<'id, K>, const PEERS: usize> PlanRates<'id, K, PEERS> for Planned<'_, R> {
-    fn single(&mut self, plan: PpduPlan<PEERS>) -> RetryPlan<PortRate<'id, K>> {
-        self.0.single(plan)
-    }
-
-    fn aggregate(&mut self, plan: PpduPlan<PEERS>) -> Option<AggregateRates<'id, K>> {
-        self.0.aggregate(plan)
-    }
-}
 
 /// What the engine tells the interface's controller in a section, handed
 /// over at once: the pump's end of the controller.
@@ -216,31 +173,28 @@ pub enum Readers {
     Both,
 }
 
-/// Who stands about the engine beside the port: the network's end, the rate policy, the events'
-/// sink, the controller's end and the source of the backoff draws. The five go together
+/// Who stands about the engine beside the port: the network's end, the events'
+/// sink, the controller's end and the source of the backoff draws. The four go together
 /// everywhere, so they are one parameter.
 pub trait Surrounding {
     type Network;
-    type Rates;
     type Events;
     type Told;
     type Draws;
 }
 
-impl<N, R, E, C, D> Surrounding for (N, R, E, C, D) {
+impl<N, E, C, D> Surrounding for (N, E, C, D) {
     type Network = N;
-    type Rates = R;
     type Events = E;
     type Told = C;
     type Draws = D;
 }
 
 /// A [`Surrounding`] of an engine of `PEERS` peers on the port `P`, whose frames have at most
-/// `MSDU` octets: what each of the five does.
+/// `MSDU` octets: what each of the four does.
 pub trait Surrounds<'id, P: DataPlanePort<'id>, const PEERS: usize, const MSDU: usize>:
     Surrounding<
         Network: Network<P::Room, P::Lent, PEERS, MSDU>,
-        Rates: Rates<'id, P::Caps>,
         Events: EventSink<DataEvent>,
         Told: Told<'id, P::Lent, P::Meta, PEERS>,
         Draws: BackoffSource,
@@ -253,7 +207,6 @@ impl<'id, P: DataPlanePort<'id>, X, const PEERS: usize, const MSDU: usize>
 where
     X: Surrounding<
             Network: Network<P::Room, P::Lent, PEERS, MSDU>,
-            Rates: Rates<'id, P::Caps>,
             Events: EventSink<DataEvent>,
             Told: Told<'id, P::Lent, P::Meta, PEERS>,
             Draws: BackoffSource,
@@ -265,7 +218,6 @@ where
 pub struct Turn<'t, P, X: Surrounding> {
     pub port: &'t mut P,
     pub network: &'t mut X::Network,
-    pub rates: &'t mut X::Rates,
     pub events: &'t mut X::Events,
     pub told: &'t mut X::Told,
     /// The source each chain's start draws its backoff of
@@ -363,6 +315,7 @@ pub type AccessPointLayout<const PEERS: usize, const GROUPS: usize, const AGREEM
 pub struct StationLink<K> {
     pub bss: BssData<K>,
     pub link: NewLink,
+    pub rates: LinkRates,
 }
 
 /// Whether a client listens, as the last exchange that it began says (IEEE Std 802.11-2020,
@@ -591,7 +544,7 @@ pub struct LastHeard {
 }
 
 /// What the engine keeps of a linked peer beside its link.
-struct Kept {
+struct Kept<Pace> {
     carriage: Carriage,
     hold: Hold,
     /// The last frame accepted from the peer in each of its sequence
@@ -603,6 +556,10 @@ struct Kept {
     verified: Instant,
     sleep: Sleep,
     query: Query,
+    /// The rates of its data. The controller is the link's: a new one knows nothing of the last.
+    rates: Pace,
+    /// The slowest rate that both sides have.
+    slowest: LegacyRate,
 }
 
 /// Where the SA Query Request to a client stands, which its controller asked for. It is kept for a
@@ -706,14 +663,23 @@ pub struct ReceivePolicy {
 }
 
 /// An interface's policy values, the composition's.
-pub struct InterfacePolicy<K> {
+pub struct InterfacePolicy<K, R> {
     /// What its chains contend, and its MSDUs live, by: an access
     /// point's own, a station's until it joins one ([`BssData::unknown`]).
     pub bss: BssData<K>,
     /// How many receive agreements one of its peers may have at once: its banks are
     /// all its peers'.
     pub agreements: BankShare,
+    /// What the rate controller of each of its peers is made with ([`RateControl::Config`]).
+    pub rates: R,
 }
+
+/// The policy of an interface whose peers' rates `Pace` controls.
+pub type PolicyOf<K, Pace> = InterfacePolicy<K, <Pace as RateControl>::Config>;
+
+/// The addresses and the policies of a radio of both interfaces: the station's, then the access
+/// point's.
+pub type BothPolicies<K, Pace> = (BothAddresses, PolicyOf<K, Pace>, PolicyOf<K, Pace>);
 
 /// The units of one moment that may still lie in the port's ring, one at
 /// least: a bound, since the ring says no more than whether it is empty.
@@ -789,6 +755,7 @@ pub type EngineOfStation<
     'r,
     'id,
     P,
+    Pace,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -802,7 +769,7 @@ pub type EngineOfStation<
     'r,
     'id,
     P,
-    StationParts<'r, 'id, P, GROUPS, AGREEMENTS, STAGING, WINDOW, T>,
+    StationParts<'r, 'id, P, Pace, GROUPS, AGREEMENTS, STAGING, WINDOW, T>,
     1,
     LENT,
     MSDU,
@@ -817,6 +784,7 @@ pub type EngineOfAccessPoint<
     'r,
     'id,
     P,
+    Pace,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -832,7 +800,7 @@ pub type EngineOfAccessPoint<
     'r,
     'id,
     P,
-    AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>,
+    AccessPointParts<'r, 'id, P, Pace, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>,
     PEERS,
     LENT,
     MSDU,
@@ -848,6 +816,7 @@ pub type EngineOfBoth<
     'r,
     'id,
     P,
+    Pace,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -870,6 +839,7 @@ pub type EngineOfBoth<
         'r,
         'id,
         P,
+        Pace,
         CLIENTS,
         STATION_GROUPS,
         STATION_AGREEMENTS,
@@ -925,21 +895,21 @@ macro_rules! engine {
 /// The part a handle's methods act on.
 macro_rules! part {
     () => {
-        Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
+        Part<'r, 'id, P, I, Pace, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
     };
 }
 
 /// A station's part.
 macro_rules! station {
     () => {
-        Part<'r, 'id, P, StationRole, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>
+        Part<'r, 'id, P, StationRole, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>
     };
 }
 
 /// An access point's part, whose group key slots are its group's.
 macro_rules! access_point {
     () => {
-        Part<'r, 'id, P, AccessPointRole, COUNT, 0, AGREEMENTS, STAGING, WINDOW>
+        Part<'r, 'id, P, AccessPointRole, Pace, COUNT, 0, AGREEMENTS, STAGING, WINDOW>
     };
 }
 
@@ -981,6 +951,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, 1, BYTES, FRAMES>,
     T,
+    Pace: RateControl,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -989,7 +960,22 @@ impl<
     const FRAMES: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> EngineOfStation<'r, 'id, P, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, STAGING, WINDOW, T>
+>
+    EngineOfStation<
+        'r,
+        'id,
+        P,
+        Pace,
+        LENT,
+        GROUPS,
+        AGREEMENTS,
+        MSDU,
+        BYTES,
+        FRAMES,
+        STAGING,
+        WINDOW,
+        T,
+    >
 {
     /// The engine's relations, checked where it is built: a port stages
     /// into at most the contract's places; the receive window is 1 to the
@@ -1015,6 +1001,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T: AccessPointTickets,
+    Pace: RateControl,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -1030,6 +1017,7 @@ impl<
         'r,
         'id,
         P,
+        Pace,
         PEERS,
         CLIENTS,
         LENT,
@@ -1676,9 +1664,8 @@ where
             return Publishing::Nothing;
         };
         let (queues, parts) = (&self.queues, &mut self.parts);
-        let mut starting = Starting {
+        let mut starting = Turns {
             now: turn.now,
-            rates: &mut Planned(&mut *turn.rates),
             draws: &mut *turn.draws,
         };
         let events = &mut *turn.events;
@@ -1724,16 +1711,10 @@ where
     fn settled<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) {
         // A chain a hardware queue at most.
         for _ in WmmAccessCategory::ALL {
-            let mut rates = Planned(&mut *turn.rates);
-            let ended = self
-                .parts
-                .completed(turn.port, turn.now, &mut rates, turn.events);
+            let ended = self.parts.completed(turn.port, turn.now, turn.events);
             match ended {
                 None => break,
                 Some(Settled::Data(ended)) => {
-                    if let Some(lesson) = ended.lesson {
-                        turn.rates.learn(ended.queue.peer(), lesson, turn.now);
-                    }
                     self.queues.charge(ended.queue, ended.cost);
                 }
                 // It goes at a rate that nothing teaches, and is no data of the peer's: no account
@@ -1751,6 +1732,7 @@ impl<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: Commanding,
+    Pace: RateControl,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -1791,10 +1773,16 @@ where
     fn link<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         peer: PeerOf<I, COUNT>,
-        link: NewLink,
+        (link, rates): (NewLink, LinkRates),
         carrying: Carrying,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
+        let LinkRates {
+            peer: rates,
+            metric,
+        } = rates;
+        // COPY: the controller is made here and moved into its link with the rest of it, 240 octets of
+        // the Espressif one, once an association: it is a part of a variant that is not there before.
         let kept = Kept {
             carriage: Carriage::new(carrying, turn.now),
             hold: Hold::Nothing,
@@ -1803,6 +1791,8 @@ where
             verified: turn.now,
             sleep: Sleep::Awake,
             query: Query::Nothing,
+            rates: Pace::new(self.part().rates, &rates, &P::Caps::CAPS.rates, metric),
+            slowest: rates.legacy_rates.slowest(),
         };
         let (station, sleeps) = (link.data.header.receiver(), link.data.sleeps);
         self.part_mut().plane.link(peer, link, kept);
@@ -1848,7 +1838,7 @@ where
         let part = parts.part_mut();
         let others = all.less(part.agreements.retained());
         part.agreements.give_up_holes(peer.index(), &mut ());
-        receive.deliver_released::<_, _, _, _, _, PEERS, _, _, _, _>(
+        receive.deliver_released::<_, _, _, _, _, _, PEERS, _, _, _, _>(
             turn.port,
             part.links(),
             others,
@@ -1931,7 +1921,7 @@ where
     /// a split the methods do not admit. A free peer here is a contract
     /// between this module's views and the table, not a refusal: its callers
     /// do nothing.
-    fn kept_mut(&mut self, peer: PeerOf<I, COUNT>) -> Option<&mut Kept> {
+    fn kept_mut(&mut self, peer: PeerOf<I, COUNT>) -> Option<&mut Kept<Pace>> {
         Some(&mut self.part_mut().plane.linked_mut(peer)?.kept)
     }
 }
@@ -2238,6 +2228,7 @@ impl<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: Commanding,
+    Pace: RateControl,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2314,6 +2305,7 @@ impl<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: Commanding,
+    Pace: RateControl,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2352,7 +2344,7 @@ where
     fn change<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
-        change: impl FnOnce(&mut Linked<Kept>),
+        change: impl FnOnce(&mut Linked<Kept<Pace>>),
     ) -> Rest {
         let sleeper = self.engine.0.parts.sleeper();
         if let Some(linked) = self.engine.part_mut().plane.linked_mut(self.peer) {
@@ -2381,7 +2373,7 @@ where
         self.change(turn, |linked| linked.carries(now))
     }
 
-    /// The peer's name over the radio: the network's, the queues' and the rate policy's.
+    /// The peer's name over the radio: the network's and the queues'.
     pub fn peer(&self) -> Peer<PEERS> {
         self.peer.peer()
     }
@@ -2450,6 +2442,7 @@ impl<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: Commanding,
+    Pace: RateControl,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2492,6 +2485,7 @@ impl<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: Commanding,
+    Pace: RateControl,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2526,6 +2520,7 @@ impl<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: Commanding,
+    Pace: RateControl,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2712,6 +2707,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<station!()>,
+    Pace: RateControl,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -2737,9 +2733,9 @@ where
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         let Self { mut engine, peer } = self;
-        let StationLink { bss, link } = link;
+        let StationLink { bss, link, rates } = link;
         engine.part_mut().plane.join(bss);
-        engine.link(peer, link, carrying, turn)
+        engine.link(peer, (link, rates), carrying, turn)
     }
 }
 
@@ -2749,6 +2745,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<access_point!()>,
+    Pace: RateControl,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2768,12 +2765,18 @@ where
     /// `carrying` says.
     pub fn link<X: Surrounds<'id, P, PEERS, MSDU>>(
         self,
-        link: NewLink,
+        link: ClientLink,
         carrying: Carrying,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         let Self { mut engine, peer } = self;
-        engine.link(peer, link, carrying, turn)
+        let ClientLink { link, rates } = link;
+        // A link's numbers begin with it: its receiver knows none of them before.
+        let link = NewLink {
+            data: link,
+            first: SequenceNumber::ZERO,
+        };
+        engine.link(peer, (link, rates), carrying, turn)
     }
 }
 
@@ -2784,6 +2787,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<station!()>,
+    Pace: RateControl,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -2812,6 +2816,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<access_point!()>,
+    Pace: RateControl,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2840,6 +2845,7 @@ impl<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: Commanding,
+    Pace: RateControl,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2888,6 +2894,7 @@ impl<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
     I: Commanding,
+    Pace: RateControl,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -2973,6 +2980,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
     T,
+    Pace: RateControl,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -2981,7 +2989,22 @@ impl<
     const FRAMES: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> EngineOfStation<'r, 'id, P, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, STAGING, WINDOW, T>
+>
+    EngineOfStation<
+        'r,
+        'id,
+        P,
+        Pace,
+        LENT,
+        GROUPS,
+        AGREEMENTS,
+        MSDU,
+        BYTES,
+        FRAMES,
+        STAGING,
+        WINDOW,
+        T,
+    >
 {
     /// The engine of stopped data, made in `room`, where it stays, once of its
     /// interface's `rights` and the installation's `gate`, which it holds for
@@ -2994,7 +3017,7 @@ impl<
         room: &'r mut MaybeUninit<RoomOf<Self>>,
         budget: u8,
         policy: ReceivePolicy,
-        (own, interface): (IndividualAddress, InterfacePolicy<P::Caps>),
+        (own, interface): (IndividualAddress, PolicyOf<P::Caps, Pace>),
         rights: InterfaceRights<'id, StationRole, 1, GROUPS, AGREEMENTS>,
         gate: TransmitGate<'id>,
         fragments: &'r mut [FragmentContext; CONTEXTS],
@@ -3023,6 +3046,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES, Layout = AccessPointLayout<CLIENTS, GROUPS, AGREEMENTS>>,
     T: AccessPointTickets,
+    Pace: RateControl,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -3038,6 +3062,7 @@ impl<
         'r,
         'id,
         P,
+        Pace,
         PEERS,
         CLIENTS,
         LENT,
@@ -3062,7 +3087,7 @@ impl<
         room: &'r mut MaybeUninit<RoomOf<Self>>,
         budget: u8,
         policy: ReceivePolicy,
-        (own, interface): (IndividualAddress, InterfacePolicy<P::Caps>),
+        (own, interface): (IndividualAddress, PolicyOf<P::Caps, Pace>),
         rights: InterfaceRights<'id, AccessPointRole, CLIENTS, GROUPS, AGREEMENTS>,
         gate: TransmitGate<'id>,
         fragments: &'r mut [FragmentContext; CONTEXTS],
@@ -3094,7 +3119,7 @@ impl<
         FlowingData<
             '_,
             Self,
-            Part<'r, 'id, P, AccessPointRole, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+            Part<'r, 'id, P, AccessPointRole, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
         >,
     > {
         self.interface()
@@ -3137,6 +3162,7 @@ impl<
         >,
     T,
     A: AccessPointTickets,
+    Pace: RateControl,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -3154,6 +3180,7 @@ impl<
         'r,
         'id,
         P,
+        Pace,
         PEERS,
         CLIENTS,
         LENT,
@@ -3200,11 +3227,7 @@ impl<
         room: &'r mut MaybeUninit<RoomOf<Self>>,
         budget: u8,
         policy: ReceivePolicy,
-        (own, station, access_point): (
-            BothAddresses,
-            InterfacePolicy<P::Caps>,
-            InterfacePolicy<P::Caps>,
-        ),
+        (own, station, access_point): BothPolicies<P::Caps, Pace>,
         (station_rights, access_point_rights): (
             InterfaceRights<'id, StationRole, 1, STATION_GROUPS, STATION_AGREEMENTS>,
             InterfaceRights<'id, AccessPointRole, CLIENTS, GROUPS, AGREEMENTS>,
@@ -3253,7 +3276,18 @@ impl<
         FlowingData<
             '_,
             Self,
-            Part<'r, 'id, P, StationRole, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW>,
+            Part<
+                'r,
+                'id,
+                P,
+                StationRole,
+                Pace,
+                1,
+                STATION_GROUPS,
+                STATION_AGREEMENTS,
+                STAGING,
+                WINDOW,
+            >,
         >,
     > {
         self.interface()
@@ -3266,7 +3300,7 @@ impl<
         FlowingData<
             '_,
             Self,
-            Part<'r, 'id, P, AccessPointRole, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+            Part<'r, 'id, P, AccessPointRole, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
         >,
     > {
         self.interface()
@@ -3336,6 +3370,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<access_point!()>,
+    Pace: RateControl,
     const PEERS: usize,
     const COUNT: usize,
     const LENT: usize,
@@ -3603,7 +3638,7 @@ fn taken_lanes(receive: &CcmpRxReplayState) -> std::string::String {
 }
 
 #[cfg(test)]
-impl Kept {
+impl<Pace> Kept<Pace> {
     /// What is kept of a peer, named.
     fn key(&self) -> std::string::String {
         std::format!(
@@ -3623,7 +3658,7 @@ impl Kept {
     }
 }
 
-impl Linked<Kept> {
+impl<Pace> Linked<Kept<Pace>> {
     /// Its client polled at `now`: one frame is owed it, of what is kept for it or of the highest
     /// access category that has data, which says whether more waits, and again after a miss, within
     /// its plan. A poll asks for nothing while the answer of an earlier one is on its way, of a
@@ -3662,6 +3697,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, 1, BYTES, FRAMES>,
     T,
+    Pace: RateControl,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -3670,7 +3706,22 @@ impl<
     const FRAMES: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> EngineOfStation<'r, 'id, P, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, STAGING, WINDOW, T>
+>
+    EngineOfStation<
+        'r,
+        'id,
+        P,
+        Pace,
+        LENT,
+        GROUPS,
+        AGREEMENTS,
+        MSDU,
+        BYTES,
+        FRAMES,
+        STAGING,
+        WINDOW,
+        T,
+    >
 {
     /// The engine's whole state, read from its private fields, for the
     /// search that merges equal states.
@@ -3704,6 +3755,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T: AccessPointTickets,
+    Pace: RateControl,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -3719,6 +3771,7 @@ impl<
         'r,
         'id,
         P,
+        Pace,
         PEERS,
         CLIENTS,
         LENT,
@@ -3766,6 +3819,7 @@ impl<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T,
     A: AccessPointTickets,
+    Pace: RateControl,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -3783,6 +3837,7 @@ impl<
         'r,
         'id,
         P,
+        Pace,
         PEERS,
         CLIENTS,
         LENT,
@@ -3828,6 +3883,7 @@ mod keys;
 mod part;
 mod permit;
 mod radio;
+mod rates;
 mod receive;
 mod room;
 mod senders;
@@ -3850,7 +3906,7 @@ use group::{GROUP_ADDRESS, GROUP_TID, Sleeper};
 pub use keys::{EmptyKeyRoom, KeyRoom, NewKey};
 use keys::{KeyIs, Keyed};
 use part::{AccessPointParts, Both, Data, Has, Interface, StationParts, disown};
-pub use part::{BothAddresses, Part, Parts, SaysHow};
+pub use part::{BothAddresses, Part, Parts, SaysHow, Turns};
 pub use permit::Permit;
 pub(crate) use radio::LiesFor;
 use radio::Stay;

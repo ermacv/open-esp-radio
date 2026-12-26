@@ -17,6 +17,7 @@
 //! No order holds between two lanes. A controller that needs one waits for the end of the first.
 
 use core::mem::MaybeUninit;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Instant;
@@ -36,7 +37,6 @@ use oer_protocols_ieee80211_wire::frame::ManagementSubtype;
 use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
 use oer_protocols_ieee80211_wire::protection::ApBssProtection;
 use oer_protocols_ieee80211_wire::security::{LinkProtection, Spp};
-use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use super::beacons::{Bss, BssSays};
 use super::group::{GroupKeyIs, GroupPeer, GroupTxKeyPlace, NewGroupLink};
@@ -54,7 +54,7 @@ use super::{
 };
 use crate::names::{Client, PeerOf, group};
 use crate::own::{GIVEN_FRAMES, GivenLines};
-use crate::plane::{BssData, NewLink, PeerLink};
+use crate::plane::{BssData, ClientLink};
 
 /// How a BSS protects its links.
 pub enum BssKeys {
@@ -112,9 +112,9 @@ pub type BssRoom<K> = Occupied<'static, BssFacts<K>>;
 pub type EmptyBssRoom<K> = &'static mut MaybeUninit<BssFacts<K>>;
 
 /// The place of a client's link, filled: a static of the composition.
-pub type ClientRoom = Occupied<'static, PeerLink>;
+pub type ClientRoom = Occupied<'static, ClientLink>;
 /// The same, empty.
-pub type EmptyClientRoom = &'static mut MaybeUninit<PeerLink>;
+pub type EmptyClientRoom = &'static mut MaybeUninit<ClientLink>;
 
 /// What became of a BSS that was to start.
 pub enum Starts<K: 'static> {
@@ -594,12 +594,13 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
     pub(super) fn deadline<
         'id,
         P: ReceivePort<'id>,
+        Pace: RateControl,
         const AGREEMENTS: usize,
         const STAGING: usize,
         const WINDOW: usize,
     >(
         &self,
-        part: &Part<'_, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+        part: &Part<'_, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
     ) -> Option<Instant> {
         match (&self.bss, &self.stop, part.radio.air) {
             (_, StopPlace::Goes(_), _) | (BssIs::Nothing, _, _) => None,
@@ -724,11 +725,12 @@ type Clients<
     'r,
     'id,
     P,
+    Pace,
     const CLIENTS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> = Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>;
+> = Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>;
 
 /// A step over the engine of a radio that has an access point.
 macro_rules! step {
@@ -744,6 +746,7 @@ macro_rules! step {
             S,
             T: AccessPointTickets + 'r,
             X: Surrounds<'id, P, PEERS, MSDU>,
+            Pace: RateControl,
             const PEERS: usize,
             const CLIENTS: usize,
             const LENT: usize,
@@ -761,7 +764,7 @@ macro_rules! step {
         ) -> $Back
         where
             S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
-                + Has<Clients<'r, 'id, P, CLIENTS, AGREEMENTS, STAGING, WINDOW>>
+                + Has<Clients<'r, 'id, P, Pace, CLIENTS, AGREEMENTS, STAGING, WINDOW>>
                 + Has<GroupPeer<'id, P, GROUPS>>
                 + HasClientLane<'r, T, P::Block, P::Caps, CLIENTS>,
             P::Ack: Copy,
@@ -774,7 +777,7 @@ macro_rules! step {
 /// The part of the access point among those of `$engine`.
 macro_rules! clients {
     ($engine:expr) => {
-        <S as Has<Clients<'r, 'id, P, CLIENTS, AGREEMENTS, STAGING, WINDOW>>>::part_mut(
+        <S as Has<Clients<'r, 'id, P, Pace, CLIENTS, AGREEMENTS, STAGING, WINDOW>>>::part_mut(
             &mut $engine.parts,
         )
     };
@@ -783,7 +786,7 @@ macro_rules! clients {
 /// Its data.
 macro_rules! data {
     ($engine:expr) => {
-        $engine.interface::<Clients<'r, 'id, P, CLIENTS, AGREEMENTS, STAGING, WINDOW>>()
+        $engine.interface::<Clients<'r, 'id, P, Pace, CLIENTS, AGREEMENTS, STAGING, WINDOW>>()
     };
 }
 
@@ -791,7 +794,7 @@ macro_rules! data {
 macro_rules! ends_of {
     ($name:ident($engine:expr $(, $arg:expr)*)) => {
         $name::<
-            P, S, T, PEERS, CLIENTS, LENT, GROUPS, AGREEMENTS, MSDU, STAGING, WINDOW, BYTES, FRAMES,
+            P, S, T, Pace, PEERS, CLIENTS, LENT, GROUPS, AGREEMENTS, MSDU, STAGING, WINDOW, BYTES, FRAMES,
         >($engine $(, $arg)*)
     };
 }
@@ -800,7 +803,7 @@ macro_rules! ends_of {
 macro_rules! steps {
     ($name:ident($engine:expr, $turn:expr $(, $arg:expr)*)) => {
         $name::<
-            P, S, T, X, PEERS, CLIENTS, LENT, GROUPS, AGREEMENTS, MSDU, STAGING,
+            P, S, T, X, Pace, PEERS, CLIENTS, LENT, GROUPS, AGREEMENTS, MSDU, STAGING,
             WINDOW, BYTES, FRAMES,
         >($engine, $turn $(, $arg)*)
     };
@@ -949,12 +952,7 @@ step! {
             (ClientWord::Link(room), Some(mut data)) if !stops => {
                 let done = match data.client(client) {
                     PeerPlace::Free(free) => {
-                        // A link's numbers begin with it: its receiver knows none of them before.
-                        let link = NewLink {
-                            data: *room,
-                            first: SequenceNumber::ZERO,
-                        };
-                        rest = free.link(link, Carrying::Held, turn);
+                        rest = free.link(*room, Carrying::Held, turn);
                         Done::Done
                     }
                     // The controller waited for the end of the last link.
@@ -1195,6 +1193,7 @@ macro_rules! ends {
             P: EnginePort<'id, PEERS, BYTES, FRAMES>,
             S,
             T: AccessPointTickets + 'r,
+            Pace: RateControl,
             const PEERS: usize,
             const CLIENTS: usize,
             const LENT: usize,
@@ -1210,7 +1209,7 @@ macro_rules! ends {
             $($arg: $Arg,)*
         ) -> $Back
         where
-            S: Has<Clients<'r, 'id, P, CLIENTS, AGREEMENTS, STAGING, WINDOW>>
+            S: Has<Clients<'r, 'id, P, Pace, CLIENTS, AGREEMENTS, STAGING, WINDOW>>
                 + Has<GroupPeer<'id, P, GROUPS>>
                 + HasClientLane<'r, T, P::Block, P::Caps, CLIENTS>,
         $body
@@ -1361,12 +1360,13 @@ pub(super) fn bss_ends<
     P: ReceivePort<'id>,
     T: AccessPointTickets,
     B,
+    Pace: RateControl,
     const CLIENTS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
 >(
-    access_point: &Clients<'r, 'id, P, CLIENTS, AGREEMENTS, STAGING, WINDOW>,
+    access_point: &Clients<'r, 'id, P, Pace, CLIENTS, AGREEMENTS, STAGING, WINDOW>,
     lane: &mut AccessPointLane<'r, T, B, P::Caps, CLIENTS>,
     end: &mut impl FnMut(AccessPointEnd<T, P::Caps, CLIENTS>),
 ) -> Option<EmptyBssRoom<P::Caps>> {
@@ -1500,6 +1500,7 @@ macro_rules! commanded {
                 _,
                 $T,
                 X,
+                _,
                 PEERS,
                 CLIENTS,
                 LENT,
@@ -1523,6 +1524,7 @@ macro_rules! commanded {
                 _,
                 $T,
                 X,
+                _,
                 PEERS,
                 CLIENTS,
                 LENT,
@@ -1546,6 +1548,7 @@ macro_rules! commanded {
                 _,
                 $T,
                 X,
+                _,
                 PEERS,
                 CLIENTS,
                 LENT,
@@ -1568,6 +1571,7 @@ macro_rules! commanded {
                 _,
                 $T,
                 X,
+                _,
                 PEERS,
                 CLIENTS,
                 LENT,
@@ -1588,6 +1592,7 @@ macro_rules! commanded {
                 P,
                 _,
                 $T,
+                _,
                 PEERS,
                 CLIENTS,
                 LENT,
@@ -1606,6 +1611,7 @@ macro_rules! commanded {
                 P,
                 _,
                 $T,
+                _,
                 PEERS,
                 CLIENTS,
                 LENT,
@@ -1627,6 +1633,7 @@ macro_rules! commanded {
                 P,
                 _,
                 $T,
+                _,
                 PEERS,
                 CLIENTS,
                 LENT,
@@ -1647,6 +1654,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T: AccessPointTickets,
+    Pace: RateControl,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -1662,7 +1670,7 @@ impl<
         'r,
         'id,
         P,
-        AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>,
+        AccessPointParts<'r, 'id, P, Pace, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>,
         PEERS,
         LENT,
         MSDU,
@@ -1684,6 +1692,7 @@ impl<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T,
     A: AccessPointTickets,
+    Pace: RateControl,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -1701,6 +1710,7 @@ impl<
         'r,
         'id,
         P,
+        Pace,
         PEERS,
         CLIENTS,
         LENT,

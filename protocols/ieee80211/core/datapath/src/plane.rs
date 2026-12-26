@@ -71,6 +71,7 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN as ETHERNET_HEADER_LEN};
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, AggregatePpdu, AmpduRate, BackoffSource, ByCategory, ChainKey, Contention,
     EdcaParameterSet, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
@@ -80,6 +81,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{EarlyBits, Told};
 use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::RatePeer;
 use oer_protocols_ieee80211_core_upper_mac::sequence::{SequenceCounter, SequenceSpace};
 use oer_protocols_ieee80211_core_upper_mac::{
     management, qos::AcAdmission, rate_control::BlockAckTally,
@@ -394,6 +396,7 @@ pub struct PeerLink {
 pub struct DataLink<K> {
     pub bss: BssData<K>,
     pub peer: PeerLink,
+    pub rates: LinkRates,
 }
 
 impl<K> Clone for DataLink<K> {
@@ -404,7 +407,7 @@ impl<K> Clone for DataLink<K> {
 impl<K> Copy for DataLink<K> {}
 impl<K> PartialEq for DataLink<K> {
     fn eq(&self, other: &Self) -> bool {
-        self.bss == other.bss && self.peer == other.peer
+        self.bss == other.bss && self.peer == other.peer && self.rates == other.rates
     }
 }
 impl<K> Eq for DataLink<K> {}
@@ -413,6 +416,7 @@ impl<K> core::fmt::Debug for DataLink<K> {
         f.debug_struct("DataLink")
             .field("bss", &self.bss)
             .field("peer", &self.peer)
+            .field("rates", &self.rates)
             .finish()
     }
 }
@@ -423,6 +427,21 @@ pub struct NewLink {
     pub data: PeerLink,
     /// The first Sequence Number of each of its TIDs, of a peer with QoS.
     pub first: SequenceNumber,
+}
+
+/// What the rate controller of a link is made of: what the peer receives, and its signal over the
+/// noise floor in the frame that made the link.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LinkRates {
+    pub peer: RatePeer,
+    pub metric: LinkMetric,
+}
+
+/// A client's link, as its controller makes it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ClientLink {
+    pub link: PeerLink,
+    pub rates: LinkRates,
 }
 
 /// Whether a peer of the plane has a link.

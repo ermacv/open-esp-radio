@@ -16,6 +16,7 @@ use oer_protocols_ieee80211_core_datapath::{
     },
     names::Client,
     plane::BssData,
+    plane::ClientLink,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_wire::{
@@ -32,8 +33,8 @@ use oer_protocols_ieee80211_wire::{
     tsf::{BeaconInterval, TimeUnits},
 };
 
-use super::{CLIENTS, Engine, PlaceOf, WINDOW, new_link};
-use crate::ends::{Crossing, Crossings, Lent};
+use super::{CLIENTS, Engine, PlaceOf, WINDOW, link_rates, new_link};
+use crate::ends::{Crossing, Crossings, Lent, Steadily};
 use crate::memory::{Caps, ProbePort, STAGING};
 
 pub(super) const AGREEMENTS: usize = 1;
@@ -45,6 +46,7 @@ pub(crate) type Part<'r, 'e, 'p, 'id> = oer_protocols_ieee80211_core_datapath::e
     'id,
     ProbePort<'e, 'p, 'id>,
     AccessPoint,
+    Steadily,
     CLIENTS,
     0,
     AGREEMENTS,
@@ -76,7 +78,14 @@ fn link<'r, 'e, 'p, 'id>(
     turn: &mut Lent<'_, 'e, 'p, 'id>,
 ) -> Option<oer_protocols_ieee80211_core_datapath::engine::Rest> {
     let header = DataHeaderTemplate::to_client(peer, own, qos, protection);
-    Some(free.link(new_link(header), Carrying::Carrying, turn))
+    Some(free.link(
+        ClientLink {
+            link: new_link(header),
+            rates: link_rates()?,
+        },
+        Carrying::Carrying,
+        turn,
+    ))
 }
 
 /// What the network advertises. Nobody joins by it: the host tells each board its peers.

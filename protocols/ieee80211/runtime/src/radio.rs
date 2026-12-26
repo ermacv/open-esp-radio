@@ -137,7 +137,6 @@ impl Served<'_> {
 struct Inside<'s, 'id, E, X: Surrounding, O> {
     engine: &'s mut E,
     network: &'s mut X::Network,
-    rates: &'s mut X::Rates,
     events: &'s mut X::Events,
     told: &'s mut X::Told,
     draws: &'s mut X::Draws,
@@ -194,7 +193,6 @@ where
             EngineData::Flowing(data) => data.stop(&mut Turn::<P, X> {
                 port,
                 network: self.network,
-                rates: self.rates,
                 events: self.events,
                 told: self.told,
                 draws: self.draws,
@@ -381,7 +379,6 @@ where
                     let mut inside = Inside::<_, X, _> {
                         engine: &mut *engine,
                         network: turn.network,
-                        rates: turn.rates,
                         events: turn.events,
                         told: turn.told,
                         draws: turn.draws,

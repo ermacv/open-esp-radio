@@ -37,6 +37,7 @@ oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../../../protoc
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }
 oer-portable-values-counter = { path = "../../../../../../portable/values/counter" }
 oer-protocols-ieee80211-core-datapath = { path = "../../../../../../protocols/ieee80211/core/datapath" }
+oer-protocols-ieee80211-core-upper-mac = { path = "../../../../../../protocols/ieee80211/core/upper-mac", features = ["test-support"] }
 oer-protocols-ieee80211-testing-conformance = { path = "../../../../../../protocols/ieee80211/testing/conformance" }
 oer-protocols-ieee80211-testing-model = { path = "../../../../../../protocols/ieee80211/testing/model" }
 oer-protocols-radio-contracts-installation = { path = "../../../../../../protocols/radio/contracts/installation" }

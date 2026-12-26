@@ -10,12 +10,12 @@ its own: every instant and every arena is its caller's. It holds today:
   is beside its part (`GroupPeer`; **An access point's group**, below). The radio's are the queues of all peers with the accounts of the air,
   the gate, the receive round with what waits for the network, the turn's budget and the
   buffers that are out. A part has all that has its role: its peers and
-  their links, its BSS, keys, groups, agreements and rule. The radio asks a part by one list
+  their links with a rate controller in each, its BSS, keys, groups, agreements and rule. The radio asks a part by one list
   of questions (`engine/part.rs`), and nothing else crosses. It runs over the port, the network's end
-  (`Network`), the rate policy (`Rates`) and the controller's end
+  (`Network`) and the controller's end
   (`Told`): its transmit half and its receive half (below). These, with the events' sink and
   the source of the backoff draws, are its surrounding, one parameter of every section
-  (`Surrounds`): a tuple of the five is one, and a composition names it once, in its alias of
+  (`Surrounds`): a tuple of the four is one, and a composition names it once, in its alias of
   `Turn`. It is made
   once where it stays (`Engine::place`, of its interface's
   rights and the installation's gate; **Where it lies**, below) and holds every place for the installation's life: the
@@ -73,8 +73,8 @@ its own: every instant and every arena is its caller's. It holds today:
   before that (`Own`) and removes none: they go with the next frame of another's.
   A key told again with a higher packet number is raised to it. An access
   point's group slots are its group's, whose key it sends under;
-- `names`: a peer's two names, the radio's (`Peer`, by which the queues, the network and the
-  rate policy know it) and its interface's (`PeerOf`; an access point's is a `Client`). The
+- `names`: a peer's two names, the radio's (`Peer`, by which the queues and the
+  network know it) and its interface's (`PeerOf`; an access point's is a `Client`). The
   group has the first alone;
 - `plane`: an interface's data transmission over the port's transmit book,
   a station's to its access point and an access point's to its clients by the
@@ -409,7 +409,7 @@ installs its key.
   (11.2.3.6, f)). What comes behind it waits for the next DTIM beacon: the window is a share of the
   air, and the figures stand at that type.
 - **A frame goes on the air once**, at the rate of the group's link. Nobody acknowledges it: the
-  rate policy is not asked and learns nothing. One that the port ended before the air goes again,
+  group has no rate controller. One that the port ended before the air goes again,
   in the window yet, which nobody has heard the end of.
 - **Its packet number is drawn as it goes**, with More Data (`TxPort::rewrite`). So nothing goes
   under the last number drawn again, which Message 3 tells a client that joins
@@ -664,8 +664,7 @@ among the chain's frames, of its category in the set
 
 An aggregate is of one queue, so of one peer and TID, by that peer's agreement,
 limits and retry; a frame given up moves that peer's window alone and owes the
-BlockAckReq to it. The rate policy is asked with the queue
-(`PpduPlan::queue`).
+BlockAckReq to it.
 
 **What waits to be sent lies in the network's storage alone** (`network`). The
 network raises a bit for a peer and the user priority it asks for
@@ -760,7 +759,7 @@ engine's choice is that of its queues, the least air used
 (`TxQueues::least_air`). The PPDU is as the caller's rate plan gives it
 (`Publishing::Went`, or `Dropped` when none went and a frame that waited was
 dropped, or `Nothing`): the head's record names it, an A-MPDU under the TID's
-agreement when the rate policy gives it a rate and the record after the
+agreement when its peer's rate controller gives it a rate and the record after the
 head joins within what that rate sends in the aggregate's time
 (`Ppdu::Aggregate`, with the peer's spacing and the protection the
 BSS asks), else a single MPDU (`Ppdu::Single`, one transmission at one
@@ -775,8 +774,17 @@ its settlement. The rate selection answers the kind the plane asks in its
 own type (`PlanRates::single`, a retry plan; `PlanRates::aggregate`, an
 aggregate's rate), so no answer is of a kind the plane did not ask. An
 aggregate's rate may be asked and not used, so a policy changes nothing by
-being asked; `None` for an aggregate sends the head as a single. **A single always has a
-plan** (`Rates::single`): a linked peer has a rate that both sides have and the channel
+being asked; `None` for an aggregate sends the head as a single.
+
+**A link has its rate controller** (`RateControl` of the upper MAC, a type of the engine's): it is
+made with the link, of what the link was told with it (`LinkRates`: the peer's rates and format, and
+its signal in the frame that made the link), and ends with it, so a new link knows nothing of the last
+one. An end of a peer's data teaches the controller of its own link; one of a link that ended teaches
+nobody. It answers plain rates for a width, and the engine asks with that of the channel that the port
+stands on and has the port mint the answer before each publication (`engine/rates.rs`): so a link of
+40 MHz whose channel becomes 20 goes at the same MCS on it. A stage of a plan that the channel does
+not carry falls out. **A single always has a plan**: where no stage is left it goes at the slowest
+legacy rate that both sides have, and a linked peer has one that the channel
 carries, or its association was refused, by the station
 (`StaAssociatedPeerError::NoCommonRate`) as by the access point (Status Code
 `DENIED_RATES`). A queue that could not go would hold its category, as the one with the least

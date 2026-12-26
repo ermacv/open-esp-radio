@@ -17,6 +17,7 @@ use oer_protocols_ieee80211_core_upper_mac::rate_control::{
     MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer, SoundingReport,
 };
 use oer_protocols_ieee80211_wire::{
+    channel::{Channel, ChannelWidth},
     ht::ht_peer_capabilities,
     phy::{
         FecCoding, HeGiLtf, HeMcs, HtGuardInterval, HtMcs, HtRate, LegacyRate, PhyRate,
@@ -25,7 +26,7 @@ use oer_protocols_ieee80211_wire::{
     power::Dbm,
 };
 
-use super::{MaybeUninit, NonZeroU16, at, tally};
+use super::{NonZeroU16, at, tally};
 
 use super::super::{
     EspressifRateControl, RateScheduleKind, RateScheduleState, Standing, schedule_state,
@@ -101,12 +102,12 @@ impl Ieee80211Capabilities for NoHe {
 
 type Control = EspressifRateControl<Caps>;
 
-/// The controller of `peer` on the port `K`, which [`RateControl::place`] writes.
-fn control_on<K: Ieee80211Capabilities>(
+/// The controller of `peer` on the port `K`.
+fn control_on<K: Ieee80211Capabilities + 'static>(
     peer: &RatePeer,
     metric: LinkMetric,
 ) -> EspressifRateControl<K> {
-    EspressifRateControl::new(peer, &K::CAPS.rates, metric)
+    RateControl::new((), peer, &K::CAPS.rates, metric)
 }
 
 fn control(peer: &RatePeer, metric: LinkMetric) -> Control {
@@ -338,17 +339,91 @@ fn walked(control: &Control, schedule: RateScheduleRef, width: Width) -> Vec<Phy
         .collect()
 }
 
+/// A port of both widths of HT.
+struct Wide;
+
+impl Ieee80211Capabilities for Wide {
+    const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+        formats: FormatWidths {
+            ht: Width::Mhz20.set().union(Width::Mhz40.set()),
+            ..Caps::CAPS.formats
+        },
+        ..Caps::CAPS
+    };
+}
+
+/// Asked with the width of the channel, the controller names no rate that the channel does not
+/// carry, whatever it has learned: so the engine never comes to the slowest rate, which it sends at
+/// in place of a plan that has none.
 #[test]
-fn a_controller_is_made_in_its_place() {
-    let (peer, metric) = (ht_peer_at_20_mhz(HtGuardInterval::Short), metric(20));
-    let mut slot = MaybeUninit::uninit();
-    let placed: &mut Control = RateControl::place(&mut slot, (), &peer, &Caps::CAPS.rates, metric);
-    let made = control(&peer, metric);
-    assert_eq!(state(placed), state(&made));
-    assert_eq!(
-        rates(&placed.alone(Width::Mhz20)),
-        rates(&made.alone(Width::Mhz20))
-    );
+fn asked_with_the_channels_width_it_names_only_rates_of_the_channel() {
+    let dsss = RatePeer {
+        legacy_rates: NegotiatedLegacyRates::from_rate_elements(&[2, 4, 11, 22], &[]).unwrap(),
+        ..legacy_peer()
+    };
+    let (short, normal) = (HtGuardInterval::Short, HtGuardInterval::Normal);
+    for peer in [
+        dsss,
+        legacy_peer(),
+        ht_peer_at_20_mhz(short),
+        ht_peer_at_20_mhz(normal),
+        ht_peer_at_40_mhz(short),
+        ht_peer_at_40_mhz(normal),
+        he_link(),
+        he_link_of(he_peer_of([0xfc, 0xff])),
+    ] {
+        for (width, channel) in [
+            (Width::Mhz20, ChannelWidth::Mhz20),
+            (Width::Mhz40, ChannelWidth::Mhz40Above),
+            (Width::Mhz40, ChannelWidth::Mhz40Below),
+        ] {
+            let channel = Channel::ghz2_4(6, channel).unwrap();
+            for signal in [5, 25, 60] {
+                let mut control = control_on::<Wide>(&peer, metric(signal));
+                let mut seen = Vec::new();
+                let mut names = |control: &EspressifRateControl<Wide>| {
+                    let mut named = rates(&control.alone(width));
+                    named.push(control.aggregate(width));
+                    for rate in named {
+                        assert!(
+                            Wide::CAPS.supports_rate(rate, channel),
+                            "{rate:?} on {channel:?} of {:?}",
+                            peer.format
+                        );
+                        if !seen.contains(&rate) {
+                            seen.push(rate);
+                        }
+                    }
+                };
+                names(&control);
+                let mut now = 1_000_000;
+                // Down on a channel that loses all, and up again on a clean one.
+                for _ in 0..40 {
+                    now += 150_000;
+                    control.aggregate_settled(
+                        at(now),
+                        tally(500, 0),
+                        &block_acked(Evidence::Measured(signal)),
+                    );
+                    control.alone_settled(at(now), &unanswered(8));
+                    names(&control);
+                }
+                for turn in 0..4_000 {
+                    now += 10_000;
+                    control.alone_settled(at(now), &acked(1, Evidence::Measured(60)));
+                    if turn % 20 == 0 {
+                        control.aggregate_settled(
+                            at(now),
+                            tally(500, 500),
+                            &block_acked(Evidence::Measured(60)),
+                        );
+                    }
+                    names(&control);
+                }
+                assert!(seen.len() > 3, "it went through its rates: {seen:?}");
+            }
+        }
+    }
 }
 
 #[test]

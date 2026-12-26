@@ -30,7 +30,7 @@ use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use core::task::{Context, Poll};
 
-use oer_ip_espressif_wifi_mac_block::MacAckSnr;
+use crate::transmit::ResponseSnr;
 use oer_portable_memory_dma::arena::{Arena, Brand, HandleSet, Held, Home, Loan};
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::Occupied;
@@ -988,8 +988,8 @@ where
 {
     type Room = Room<TxRoom<B, PLACE, BYTES>, N>;
     type Block = Block<TxRoom<B, PLACE, BYTES>, N>;
-    type Ack = MacAckSnr;
-    type BlockAck = MacAckSnr;
+    type Ack = ResponseSnr;
+    type BlockAck = ResponseSnr;
     type Denial = NoDenial;
 }
 

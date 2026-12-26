@@ -1,4 +1,5 @@
 #![no_std]
+use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_core_datapath::queues::{TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_datapath::engine::{EngineOfStation, EngineAgreements};
@@ -8,6 +9,7 @@ use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODE
 pub type StationEngine<const WINDOW: usize> = EngineOfStation<
     'static, 'static,
     ModelPort<'static, StationModel, MODEL_PLACES, Frame, TxList<1>>,
+    OneRate,
     8,
     MODEL_GROUPS,
     MODEL_AGREEMENTS,

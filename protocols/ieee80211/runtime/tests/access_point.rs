@@ -7,6 +7,10 @@ use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
+use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
+use oer_protocols_ieee80211_core_datapath::plane::{ClientLink, LinkRates};
+use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
+use oer_protocols_ieee80211_wire::power::Dbm;
 
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_crypto_software_aes::SoftwareAes128;
@@ -18,16 +22,16 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, BackoffDraw, BackoffSource, Channel, ChannelWidth,
-    EdcaParameterSet, GateNow, ManagementTxPlan, PhyRate, PortPools, PortRate, PortRates, PortWake,
-    RadioPort, ReceiveRule, RegulatedChannel, RetryPlan, RxMeta, RxMetadata, Signal, StartPoll,
-    StopFrom, StopPoll, SupportedChannel, SupportedEdca, SupportedFilter, TxPort,
+    EdcaParameterSet, GateNow, ManagementTxPlan, PhyRate, PortPools, PortRates, PortWake,
+    RadioPort, ReceiveRule, RegulatedChannel, RxMeta, RxMetadata, Signal, StartPoll, StopFrom,
+    StopPoll, SupportedChannel, SupportedEdca, SupportedFilter, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     AccessPointCommanded as _, BSS_COMMANDS, BssCommand, BssEnd, BssEndWord, BssFacts, BssKeys,
     BssSays, BssSwitch, BssTickets, BssWord, Client, ClientCommand, ClientEnd, ClientEndWord,
     ClientWord, CopyPermit, Done, EngineData, EngineOfAccessPoint, FragmentContext, FrameClass,
     FrameEnd, FrameGoes, FrameOrder, FrameTo, GivenFrame, InterfacePolicy, LendPermit, Peer,
-    PeerOf, QueryCommand, QueryEnd, QueryWord, Rates, ReceivePolicy, Rest, Room, SaysHow, Starts,
+    PeerOf, QueryCommand, QueryEnd, QueryWord, ReceivePolicy, Rest, Room, SaysHow, Starts,
     Switches, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{
@@ -35,9 +39,7 @@ use oer_protocols_ieee80211_core_datapath::heard::{
 };
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
-use oer_protocols_ieee80211_core_datapath::plane::{
-    AggregateRates, BssData, PeerLink, PpduPlan, RateLesson,
-};
+use oer_protocols_ieee80211_core_datapath::plane::{BssData, PeerLink};
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_installation::Waited;
@@ -101,6 +103,7 @@ type ApEngine<'r, 'id, 'bss, 'client, 'query> = EngineOfAccessPoint<
     'r,
     'id,
     Port<'id>,
+    OneRate,
     PEERS,
     CLIENTS,
     8,
@@ -156,31 +159,12 @@ impl Sends<ModelRoom, PEERS, MSDU> for Nobody {
     }
 }
 
-impl<'id> Rates<'id, ModelCaps> for Nobody {
-    fn single<const PEERS: usize>(
-        &mut self,
-        _: PpduPlan<PEERS>,
-    ) -> RetryPlan<PortRate<'id, ModelCaps>> {
-        panic!("no data goes");
-    }
-    fn aggregate<const PEERS: usize>(
-        &mut self,
-        _: PpduPlan<PEERS>,
-    ) -> Option<AggregateRates<'id, ModelCaps>> {
-        None
-    }
-    fn learn<A: Copy, B: Copy, D: Copy, const PEERS: usize>(
-        &mut self,
-        _: Peer<PEERS>,
-        _: RateLesson<A, B, D>,
-        _: Instant,
-    ) {
-    }
-}
-
 /// The frames that the engine told of, for the access point.
 /// One ticket is enough for who reads a unit as it comes.
 type Desk = UnitDesk<(), 1>;
+
+/// The signal of every frame over the noise floor.
+const METRIC: LinkMetric = LinkMetric::new(Dbm::new(-40), Dbm::new(-95));
 
 fn desk() -> Desk {
     UnitDesk::new::<0, 2>([()], UnitShares::constant::<1, 1, 1>())
@@ -223,7 +207,7 @@ impl BackoffSource for Nobody {
 }
 
 /// What a section is lent beside the port: nobody but a controller.
-type Section<'t, 'id> = Turn<'t, Port<'id>, (Nobody, Nobody, (), Controller, Nobody)>;
+type Section<'t, 'id> = Turn<'t, Port<'id>, (Nobody, (), Controller, Nobody)>;
 
 type BssLane = Circulation<
     BssWord<ModelBlock, ModelCaps, CLIENTS>,
@@ -249,7 +233,6 @@ macro_rules! pass {
         let mut turn = Section {
             port: &mut $port,
             network: &mut Nobody,
-            rates: &mut Nobody,
             events: &mut (),
             told: &mut $told,
             draws: &mut Nobody,
@@ -319,7 +302,6 @@ macro_rules! turn {
         Section {
             port: &mut $port,
             network: &mut Nobody,
-            rates: &mut Nobody,
             events: &mut (),
             told: &mut Controller::default(),
             draws: &mut Nobody,
@@ -386,6 +368,7 @@ macro_rules! on_lanes {
                                     InterfacePolicy {
                                         bss: BssData::unknown(),
                                         agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                                        rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
                                     },
                                 ),
                                 data_rights,
@@ -481,7 +464,13 @@ fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
         access_point.send_client(ClientCommand {
             client,
             ticket: of_first,
-            word: ClientWord::Link(placed(link)),
+            word: ClientWord::Link(placed(ClientLink {
+                link,
+                rates: LinkRates {
+                    peer: OneRate::peer().unwrap(),
+                    metric: METRIC,
+                },
+            })),
         });
         let _: Signal = pass!(&mut engine, &mut radio, port);
         let Some(ClientEnd {
@@ -614,7 +603,7 @@ macro_rules! serve {
                     aes: &mut SoftwareAes128,
                     random: $random,
                 };
-                $ap.receive(NOW, &frame, Integrity::Unverified, lent);
+                $ap.receive(NOW, &frame, (Integrity::Unverified, METRIC), lent);
             }
             while let Some(end) = $end.take_client() {
                 idle = 0;

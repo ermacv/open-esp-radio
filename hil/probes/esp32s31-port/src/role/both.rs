@@ -19,7 +19,7 @@ use super::{
     as_station::{self, AGREEMENTS as STATION_AGREEMENTS, GROUPS as STATION_GROUPS},
     policy,
 };
-use crate::ends::{Crossing, Ends};
+use crate::ends::{Crossing, Ends, Steadily, Steady};
 use crate::memory::{BUFFERS, MPDU, ProbePort, STAGING};
 use crate::radio::Identity;
 
@@ -36,6 +36,7 @@ pub(crate) type Engine<'r, 'e, 'p, 'id> = EngineOfBoth<
     'r,
     'id,
     ProbePort<'e, 'p, 'id>,
+    Steadily,
     PEERS,
     CLIENTS,
     LENT,
@@ -64,7 +65,7 @@ pub(crate) use as_station::{probe, probed};
 /// The engine in its room.
 pub(crate) fn place<'r, 'e, 'p, 'id>(
     room: &'r mut MaybeUninit<RoomOf<Engine<'r, 'e, 'p, 'id>>>,
-    identity: &Identity,
+    (identity, steady): (&Identity, &'static Steady),
     rights: Rights<'id>,
     gate: TransmitGate<'id>,
 ) -> Option<Occupied<'r, Engine<'r, 'e, 'p, 'id>>> {
@@ -76,7 +77,7 @@ pub(crate) fn place<'r, 'e, 'p, 'id>(
         room,
         BUDGET,
         RECEIVE,
-        (own, policy(), policy()),
+        (own, policy(steady), policy(steady)),
         rights,
         gate,
         &mut [],

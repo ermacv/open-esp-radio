@@ -171,13 +171,16 @@ fn a_sleeping_client_loses_a_frame_an_msdu() {
 #[test]
 fn a_peer_that_answers_no_rts_does_not_keep_the_others_out() {
     on_both(|engine, mut around| {
-        around.rates.plan = RetryPlan::new(RetryStage {
-            rate: around.rates.plan.first().rate,
-            transmissions: NonZeroU8::new(40).unwrap(),
-            protection: Protection::RtsCts {
-                rate: LegacyRate::Ofdm6M,
-            },
-        });
+        plans(
+            engine,
+            RetryPlan::new(RetryStage {
+                rate: SINGLE,
+                transmissions: NonZeroU8::new(40).unwrap(),
+                protection: Protection::RtsCts {
+                    rate: LegacyRate::Ofdm6M,
+                },
+            }),
+        );
         offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..3);
         offer(engine, &mut around, CLIENT_A, 100..110);
         for _ in 0..30 {
@@ -197,7 +200,7 @@ fn a_run_begins_with_the_least_contention_window() {
     running::<Layout, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
         let (engine, mut around, mut right) = both(run, &mut slot);
-        super::lists::transmissions(&mut around, 8);
+        super::lists::transmissions(engine, 8);
         offer(engine, &mut around, CLIENT_A, 100..101);
         for _ in 0..3 {
             ends(engine, &mut around, Air::NoAck);
@@ -280,7 +283,7 @@ fn a_poll_whose_answer_needs_a_buffer_shuts_nobody_out() {
 #[test]
 fn the_stations_own_frame_waits_for_the_groups_window() {
     on_both(|engine, mut around| {
-        super::lists::transmissions(&mut around, 1);
+        super::lists::transmissions(engine, 1);
         linked!(engine, up, |mut peer| agrees!(peer, 8, around));
         offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..2);
         super::both::group_before_a_sleeper(engine, &mut around);

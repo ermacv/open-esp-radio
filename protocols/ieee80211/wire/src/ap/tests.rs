@@ -236,25 +236,21 @@ fn a_5_ghz_association_response_carries_no_erp_element() {
 /// The rates of a Supported Rates element that are no legacy rate, or not
 /// the access point's, are not shared.
 #[test]
-fn the_shared_rate_is_the_highest_legacy_rate_both_have() {
-    use DsssPreamble::{Long, Short};
-    for (elements, preamble, expected) in [
-        (&[][..], Long, None),
-        (&[1, 2, 0x7f, 0x03], Long, None),
-        (&[1, 1, 0x82], Short, Some(LegacyRate::Dsss1M)),
-        (&[1, 2, 0x84, 0x82], Short, Some(LegacyRate::Dsss2M(Short))),
-        (&[1, 1, 11], Long, Some(LegacyRate::Cck5M5(Long))),
-        // 6 Mbit/s is above 5.5, 9 above 6, 12 above 11.
-        (&[1, 2, 12, 11], Long, Some(LegacyRate::Ofdm6M)),
-        (&[1, 2, 18, 12], Long, Some(LegacyRate::Ofdm9M)),
-        (&[1, 2, 22, 24], Long, Some(LegacyRate::Ofdm12M)),
-        // The second element's rate is the higher one.
-        (&[1, 1, 0x82, 50, 1, 108], Long, Some(LegacyRate::Ofdm54M)),
-        (&[1, 1, 108, 50, 1, 0x82], Long, Some(LegacyRate::Ofdm54M)),
+fn the_shared_rates_are_those_that_both_have() {
+    use SharedRate::{Cck5M5, Cck11M, Dsss1M, Dsss2M, Ofdm6M, Ofdm9M, Ofdm54M};
+    for (elements, expected) in [
+        (&[][..], &[][..]),
+        (&[1, 2, 0x7f, 0x03], &[]),
+        (&[1, 1, 0x82], &[Dsss1M]),
+        (&[1, 3, 0x84, 0x82, 0x84], &[Dsss1M, Dsss2M]),
+        (&[1, 4, 11, 22, 12, 18], &[Cck5M5, Cck11M, Ofdm6M, Ofdm9M]),
+        // Both elements', in either order.
+        (&[1, 1, 0x82, 50, 1, 108], &[Dsss1M, Ofdm54M]),
+        (&[50, 1, 108, 1, 1, 0x82], &[Dsss1M, Ofdm54M]),
     ] {
         assert_eq!(
-            shared_legacy_rate(&TEST_ADVERTISEMENT, elements, preamble),
-            expected,
+            shared_legacy_rates(&TEST_ADVERTISEMENT, elements),
+            oer_portable_values_bounded::Set::of_each(expected.iter().copied()),
             "{elements:?}"
         );
     }
@@ -493,8 +489,13 @@ fn parses_only_requests_for_the_owned_bssid() {
     );
 }
 
+/// The set of the rate fields `octets`.
+fn rates(octets: &[u8]) -> oer_portable_values_bounded::Set<SharedRate> {
+    of_rate_elements(octets, &[], RateSelection::All)
+}
+
 #[test]
-fn association_retains_the_highest_common_advertised_legacy_rate() {
+fn association_retains_the_common_advertised_legacy_rates() {
     let access_point = [2, 0, 0, 0, 0, 1];
     let peer = [2, 0, 0, 0, 0, 2];
     let mut association = [0_u8; 42];
@@ -526,7 +527,7 @@ fn association_retains_the_highest_common_advertised_legacy_rate() {
                 legacy_wpa: crate::scan::ElementPresence::Absent,
                 information_elements: crate::scan::ElementList::Complete,
             },
-            legacy_rate: Some(LegacyRate::Ofdm54M),
+            legacy_rates: rates(&[0x02, 0x04, 0x0c, 0x30, 0x48, 0x6c]),
             ht_capabilities: None,
             preamble: crate::phy::DsssPreamble::Long,
         })
@@ -576,7 +577,7 @@ fn association_retains_the_peers_complete_ht40_receive_facts() {
     association[34..].copy_from_slice(&crate::ht::ht_capability_ie(TEST_HT_CAPABILITIES, channel));
 
     let Some(ApManagementRequest::Association {
-        legacy_rate,
+        legacy_rates,
         ht_capabilities: Some(ht),
         asked,
         ..
@@ -584,7 +585,7 @@ fn association_retains_the_peers_complete_ht40_receive_facts() {
     else {
         panic!("complete HT40 association request must parse");
     };
-    assert_eq!(legacy_rate, Some(LegacyRate::Ofdm54M));
+    assert_eq!(legacy_rates, rates(&[0x02, 0x04, 0x0c, 0x6c]));
     assert!(ht.supports_40_mhz());
     assert!(ht.supports_short_guard_interval(crate::channel::ChannelWidth::Mhz40Above));
     // HT without WMM's element: no QoS client (WMM 1.2.0, 3.1.1).
@@ -887,11 +888,13 @@ fn a_reassociation_request_is_an_association_after_its_current_access_point() {
         Eui48::new(access_point),
     ) {
         Some(ApManagementRequest::Association {
-            asked, legacy_rate, ..
-        }) => Some((asked.kind, legacy_rate)),
+            asked,
+            legacy_rates,
+            ..
+        }) => Some((asked.kind, legacy_rates)),
         _ => None,
     };
-    let cck = Some(LegacyRate::Cck11M(DsssPreamble::Short));
+    let cck = rates(&[0x02, 0x04, 0x0b, 0x16]);
     let first = parse(&request(0, &[]));
     let again = parse(&request(2, &[2, 0, 0, 0, 0, 9]));
     assert_eq!(first, Some((ApAssociationKind::Association, cck)));
