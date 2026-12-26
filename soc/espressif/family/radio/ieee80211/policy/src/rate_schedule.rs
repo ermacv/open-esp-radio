@@ -24,7 +24,9 @@ const RATE_SCHEDULE_KINDS: [RateScheduleKind; 9] = [
 ];
 
 use crate::rate_record::RateScheduleKind;
-use crate::rate_record::{RATE_SCHEDULE_RECORD_SIZE, RateScheduleRecordState, RateScheduleRef};
+use crate::rate_record::{
+    RATE_SCHEDULE_RECORD_SIZE, RateCode, RateScheduleRecordState, RateScheduleRef, RecordIndex,
+};
 
 #[repr(C, align(4))]
 struct ScheduleArena<const RECORDS: usize>([[u8; RATE_SCHEDULE_RECORD_SIZE]; RECORDS]);
@@ -294,26 +296,33 @@ pub const fn record_count(kind: RateScheduleKind) -> usize {
     }
 }
 
-/// Validate the arena position once, retaining the exact record array.
-pub const fn rate_schedule(kind: RateScheduleKind, index: u8) -> Option<RateScheduleRef> {
+/// The record at `index` of its arena; none past the arena's last.
+pub const fn rate_schedule(kind: RateScheduleKind, index: RecordIndex) -> Option<RateScheduleRef> {
     let mut records = arena_records(kind);
-    let mut at = 0_u8;
+    let mut before = index.get();
     while let Some((record, rest)) = records.split_first() {
-        if at == index {
-            return Some(RateScheduleRef::from_record(kind, record));
+        match before.checked_sub(1) {
+            None => return Some(RateScheduleRef::from_record(kind, record)),
+            Some(fewer) => before = fewer,
         }
         records = rest;
-        // The largest private arena has 16 records, so at never wraps.
-        at = at.wrapping_add(1);
     }
     None
+}
+
+/// The record at `index` of `kind`'s arena, for a test that counts them.
+#[cfg(test)]
+pub(crate) fn record(kind: RateScheduleKind, index: u8) -> RateScheduleRef {
+    RecordIndex::try_from_byte(index)
+        .and_then(|index| rate_schedule(kind, index))
+        .expect("the arena has the record")
 }
 
 /// The record after `current` in the arena of `floor`, no later than `floor`;
 /// `floor` where there is none.
 pub(crate) fn lowered_toward(current: RateScheduleRef, floor: RateScheduleRef) -> RateScheduleRef {
-    let reached = usize::from(floor.index()).saturating_add(1);
-    let next = usize::from(current.index()).saturating_add(1);
+    let reached = floor.index().get().saturating_add(1);
+    let next = current.index().get().saturating_add(1);
     arena_records(floor.kind())
         .iter()
         .take(reached)
@@ -323,8 +332,17 @@ pub(crate) fn lowered_toward(current: RateScheduleRef, floor: RateScheduleRef) -
         })
 }
 
-pub const fn offset_schedule(schedule: RateScheduleRef, records: u8) -> Option<RateScheduleRef> {
-    match schedule.index().checked_add(records) {
+/// The next slower record of the same arena; none behind its last.
+pub const fn slower(schedule: RateScheduleRef) -> Option<RateScheduleRef> {
+    match schedule.index().next() {
+        Some(index) => rate_schedule(schedule.kind(), index),
+        None => None,
+    }
+}
+
+/// The next faster record of the same arena; none before its first.
+pub const fn faster(schedule: RateScheduleRef) -> Option<RateScheduleRef> {
+    match schedule.index().previous() {
         Some(index) => rate_schedule(schedule.kind(), index),
         None => None,
     }
@@ -349,12 +367,11 @@ fn schedule_bytes(schedule: RateScheduleRef) -> &'static [u8; RATE_SCHEDULE_RECO
 }
 
 pub fn schedule_state(schedule: RateScheduleRef) -> RateScheduleRecordState {
-    let [rate, retry_limit, _, _, _, _, _, _, _, _, index, adaptive] = *schedule_bytes(schedule);
+    let [rate, retry_limit, ..] = *schedule_bytes(schedule);
     RateScheduleRecordState {
-        rate,
+        rate: RateCode::new(rate),
         retry_limit,
-        index,
-        adaptive,
+        index: schedule.index(),
     }
 }
 
@@ -405,7 +422,10 @@ pub const MAX_SCHEDULE_PUBLICATION_LIMIT: u8 = {
 /// `libnet80211[ieee80211_he.o]::ieee80211_encap_esfbuf_htc`). No record this driver selects through the
 /// loop holds such a code together with that flag, so the rewrite never
 /// applies here.
-pub fn schedule_rate_after_failures(schedule: RateScheduleRef, failed_attempts: u8) -> Option<u8> {
+pub fn schedule_rate_after_failures(
+    schedule: RateScheduleRef,
+    failed_attempts: u8,
+) -> Option<RateCode> {
     let record = schedule_bytes(schedule);
     // Four byte-sized counts fit in u16 even for the largest record values.
     let mut cumulative = 0_u16;
@@ -413,7 +433,7 @@ pub fn schedule_rate_after_failures(schedule: RateScheduleRef, failed_attempts: 
     for (rate, count) in [(r0, c0), (r1, c1), (r2, c2), (r3, c3)] {
         cumulative = cumulative.wrapping_add(u16::from(count));
         if u16::from(failed_attempts) < cumulative {
-            return Some(rate);
+            return Some(RateCode::new(rate));
         }
     }
     None
@@ -439,16 +459,20 @@ pub enum RateIndexMap {
 /// Callers must handle absence before using an arena index.
 ///
 /// ```compile_fail,E0308
-/// use oer_soc_espressif_family_radio_ieee80211_policy::rate_schedule::{RateIndexMap,rate_to_schedule_index};
-/// let index: u8 = rate_to_schedule_index(RateIndexMap::Dot11N, u8::MAX);
+/// use oer_soc_espressif_family_radio_ieee80211_policy::rate_record::{RateCode, RecordIndex};
+/// use oer_soc_espressif_family_radio_ieee80211_policy::rate_schedule::{RateIndexMap, rate_to_schedule_index};
+/// let index: RecordIndex = rate_to_schedule_index(RateIndexMap::Dot11N, RateCode::new(u8::MAX));
 /// ```
 ///
 /// ```
-/// use oer_soc_espressif_family_radio_ieee80211_policy::rate_schedule::{RateIndexMap,rate_to_schedule_index};
-/// assert_eq!(rate_to_schedule_index(RateIndexMap::Dot11N, u8::MAX), None);
-/// assert_eq!(rate_to_schedule_index(RateIndexMap::Dot11N, 0x21), Some(0));
+/// use oer_soc_espressif_family_radio_ieee80211_policy::rate_record::{RateCode, RecordIndex};
+/// use oer_soc_espressif_family_radio_ieee80211_policy::rate_schedule::{RateIndexMap, rate_to_schedule_index};
+/// let index = |code| rate_to_schedule_index(RateIndexMap::Dot11N, RateCode::new(code));
+/// assert_eq!(index(u8::MAX), None);
+/// assert_eq!(index(0x21), Some(RecordIndex::constant::<0>()));
 /// ```
-pub const fn rate_to_schedule_index(map: RateIndexMap, rate: u8) -> Option<u8> {
+pub const fn rate_to_schedule_index(map: RateIndexMap, rate: RateCode) -> Option<RecordIndex> {
+    let rate = rate.get();
     let index = match map {
         RateIndexMap::Dot11B => match rate {
             0 => Some(3),
@@ -519,7 +543,7 @@ pub const fn rate_to_schedule_index(map: RateIndexMap, rate: u8) -> Option<u8> {
         RateIndexMap::Lora => RateScheduleKind::Lora,
     };
     match index {
-        Some(index) if (index as usize) < record_count(kind) => Some(index),
+        Some(index) if (index as usize) < record_count(kind) => RecordIndex::try_from_byte(index),
         _ => None,
     }
 }
@@ -529,7 +553,7 @@ pub const fn rate_to_schedule_index(map: RateIndexMap, rate: u8) -> Option<u8> {
 /// SOURCE(esp32s31): `libpp.a[trc.o]` callback table used by `rcUpdatePhyMode`, the
 /// [`RateIndexMap::Dot11G`] branch of [`rate_to_schedule_index`]; the
 /// pointed-to record bytes come from the arenas above.
-pub const fn dot11g_schedule_for_legacy_rate(rate: u8) -> Option<RateScheduleRef> {
+pub const fn dot11g_schedule_for_legacy_rate(rate: RateCode) -> Option<RateScheduleRef> {
     match rate_to_schedule_index(RateIndexMap::Dot11G, rate) {
         Some(index) => rate_schedule(RateScheduleKind::Dot11G, index),
         None => None,

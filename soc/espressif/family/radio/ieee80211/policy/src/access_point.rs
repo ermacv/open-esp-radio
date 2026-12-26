@@ -16,7 +16,7 @@
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee80211_wire::{
     ap::profile::{Advertisement, LegacyRates, WmmParameters},
-    extensions::wmm::WmmAcParameters,
+    extensions::wmm::{TxopLimit, WmmAcParameters},
     ht::HtLocalCapabilities,
 };
 
@@ -29,13 +29,18 @@ pub const HT_CAPABILITIES: HtLocalCapabilities = HtLocalCapabilities::new(
 );
 
 /// One access category's parameters.
-const fn ac(aifsn: U8<4>, ecw_min: U8<4>, ecw_max: U8<4>, txop: u16) -> WmmAcParameters {
+const fn ac(
+    aifsn: U8<4>,
+    ecw_min: U8<4>,
+    ecw_max: U8<4>,
+    txop_limit: TxopLimit,
+) -> WmmAcParameters {
     WmmAcParameters {
         admission_control_mandatory: false,
         aifsn,
         ecw_min,
         ecw_max,
-        txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(txop),
+        txop_limit,
     }
 }
 
@@ -49,25 +54,25 @@ pub const ADVERTISEMENT: Advertisement = {
                 U8::constant::<3>(),
                 U8::constant::<4>(),
                 U8::constant::<10>(),
-                0,
+                TxopLimit::new(0),
             ),
             ac(
                 U8::constant::<7>(),
                 U8::constant::<4>(),
                 U8::constant::<10>(),
-                0,
+                TxopLimit::new(0),
             ),
             ac(
                 U8::constant::<2>(),
                 U8::constant::<3>(),
                 U8::constant::<4>(),
-                94,
+                TxopLimit::new(94),
             ),
             ac(
                 U8::constant::<2>(),
                 U8::constant::<2>(),
                 U8::constant::<3>(),
-                47,
+                TxopLimit::new(47),
             ),
         ],
     ) else {

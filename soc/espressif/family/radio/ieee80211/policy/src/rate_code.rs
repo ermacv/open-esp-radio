@@ -15,11 +15,11 @@ use oer_protocols_ieee80211_wire::phy::{
     PpduBandwidth, SpatialStreams,
 };
 
-use crate::rate_record::RateScheduleKind;
+use crate::rate_record::{RateCode, RateScheduleKind};
 
 /// The non-HT rate of a code.
-pub const fn legacy_rate(code: u8) -> Option<LegacyRate> {
-    Some(match code {
+pub const fn legacy_rate(code: RateCode) -> Option<LegacyRate> {
+    Some(match code.get() {
         0x00 => LegacyRate::Dsss1M,
         0x01 => LegacyRate::Dsss2M(DsssPreamble::Long),
         0x02 => LegacyRate::Cck5M5(DsssPreamble::Long),
@@ -40,8 +40,8 @@ pub const fn legacy_rate(code: u8) -> Option<LegacyRate> {
 }
 
 /// The code of a non-HT rate.
-pub const fn legacy_code(rate: LegacyRate) -> u8 {
-    match rate {
+pub const fn legacy_code(rate: LegacyRate) -> RateCode {
+    RateCode::new(match rate {
         LegacyRate::Dsss1M => 0x00,
         LegacyRate::Dsss2M(DsssPreamble::Long) => 0x01,
         LegacyRate::Cck5M5(DsssPreamble::Long) => 0x02,
@@ -57,7 +57,7 @@ pub const fn legacy_code(rate: LegacyRate) -> u8 {
         LegacyRate::Ofdm36M => 0x0d,
         LegacyRate::Ofdm18M => 0x0e,
         LegacyRate::Ofdm9M => 0x0f,
-    }
+    })
 }
 
 /// The portable rate of a code of `kind`'s schedule.
@@ -70,13 +70,14 @@ pub const fn legacy_code(rate: LegacyRate) -> u8 {
 /// BCC without DCM, which the code does not carry.
 pub const fn phy_rate(
     kind: RateScheduleKind,
-    code: u8,
+    code: RateCode,
     ht_bandwidth: PpduBandwidth,
     he_800ns_gi_ltf: HeGiLtf,
 ) -> Option<PhyRate> {
     if let Some(rate) = legacy_rate(code) {
         return Some(PhyRate::Legacy(rate));
     }
+    let code = code.get();
     if matches!(kind, RateScheduleKind::Dot11Ax) {
         // Each guarded range starts at the subtracted base and has ten
         // values. Both differences are exactly 0..=9, without wrap or clamp.
@@ -139,19 +140,19 @@ mod tests {
 
     #[test]
     fn legacy_codes_round_trip() {
-        for code in 0..=0x0f {
+        for code in (0..=0x0f).map(RateCode::new) {
             if let Some(rate) = legacy_rate(code) {
                 assert_eq!(legacy_code(rate), code);
             }
         }
-        assert_eq!(legacy_rate(0x04), None);
+        assert_eq!(legacy_rate(RateCode::new(0x04)), None);
     }
 
     #[test]
     fn overlapping_mcs_codes_decode_by_their_schedule() {
         let ht = phy_rate(
             RateScheduleKind::Dot11N,
-            0x17,
+            RateCode::new(0x17),
             PpduBandwidth::Mhz40,
             HeGiLtf::Ltf2xGi800Ns,
         );
@@ -168,7 +169,7 @@ mod tests {
         );
         let he = phy_rate(
             RateScheduleKind::Dot11Ax,
-            0x19,
+            RateCode::new(0x19),
             PpduBandwidth::Mhz20,
             HeGiLtf::Ltf2xGi800Ns,
         );
@@ -178,7 +179,7 @@ mod tests {
         assert_eq!(
             phy_rate(
                 RateScheduleKind::Dot11Ax,
-                0x23,
+                RateCode::new(0x23),
                 PpduBandwidth::Mhz20,
                 HeGiLtf::Ltf4xGi3200Ns
             ),
@@ -188,7 +189,7 @@ mod tests {
         assert_eq!(
             phy_rate(
                 RateScheduleKind::Dot11G,
-                0x29,
+                RateCode::new(0x29),
                 PpduBandwidth::Mhz20,
                 HeGiLtf::Ltf2xGi800Ns
             ),
@@ -206,7 +207,7 @@ mod tests {
                 HeGiLtf::Ltf4xGi3200Ns,
             ] {
                 for code in 0x10..=u8::MAX {
-                    let rate = phy_rate(kind, code, PpduBandwidth::Mhz40, gi);
+                    let rate = phy_rate(kind, RateCode::new(code), PpduBandwidth::Mhz40, gi);
                     // Signed, wider arithmetic independently detects either
                     // an underflowed base subtraction or a clamped index.
                     let long_index = i16::from(code) - 0x10;

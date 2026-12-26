@@ -6,6 +6,8 @@
 //! instantiates with them.
 
 use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::bits::U8;
+use oer_protocols_ieee80211_core_upper_mac::protection::RtsLengthThreshold;
 use oer_protocols_ieee80211_core_upper_mac::{AckFailureAccounting, AmpduRetryPolicy, RetryLimits};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
@@ -16,7 +18,7 @@ pub const LONG_RETRY_LIMIT: u8 = 0x20;
 /// dot11RTSThreshold in PSDU octets: `lmacInit` stores 0x092a at
 /// `lmacConfMib+0x16`, and `lmacIsLongFrame` requests RTS for a longer
 /// individual PSDU.
-pub const RTS_THRESHOLD_BYTES: u16 = 0x092a;
+pub const RTS_THRESHOLD: RtsLengthThreshold = RtsLengthThreshold::new(0x092a);
 
 /// The LMAC's retry counting.
 ///
@@ -32,7 +34,7 @@ pub const RETRY_LIMITS: RetryLimits = RetryLimits {
     ack_failure: AckFailureAccounting::Short,
 };
 
-/// Lifetime of an A-MPDU member MSDU, in microseconds: 1536 lifetime units
+/// Lifetime of an A-MPDU member MSDU: 1536 lifetime units
 /// of 1024 µs.
 ///
 /// SOURCE(esp32s31): `libpp[lmac.o]::lmacMSDUAged` compares the time since the
@@ -40,13 +42,13 @@ pub const RETRY_LIMITS: RetryLimits = RetryLimits {
 /// installs, 1536 units for an aggregate member (descriptor bit 22) and 1024
 /// for an ordinary MPDU, each unit `<< 10` microseconds; executed in an
 /// A-MPDU-resort comparison with the vendor library.
-pub const AMPDU_MSDU_LIFETIME_MICROS: u32 = 1536 << 10;
+pub const AMPDU_MSDU_LIFETIME: Duration = Duration::from_micros(1536 << 10);
 
 /// An MSDU with less than one lifetime unit left is aged.
 ///
 /// SOURCE(esp32s31): `libpp[lmac.o]::lmacMSDUAged`, as for
-/// [`AMPDU_MSDU_LIFETIME_MICROS`].
-pub const MSDU_AGED_MARGIN_MICROS: u32 = 1 << 10;
+/// [`AMPDU_MSDU_LIFETIME`].
+pub const MSDU_AGED_MARGIN: Duration = Duration::from_micros(1 << 10);
 
 /// The A-MPDU retry policy of the LMAC with a caller-chosen lifetime.
 ///
@@ -74,7 +76,7 @@ pub const fn ampdu_retry_policy(lifetime: Duration, single: SingleMpdu) -> Ampdu
     let retain_single_mpdu = matches!(single, SingleMpdu::Retain);
     AmpduRetryPolicy {
         lifetime,
-        aged_margin: Duration::from_micros(MSDU_AGED_MARGIN_MICROS as u64),
+        aged_margin: MSDU_AGED_MARGIN,
         retry_limit: SHORT_RETRY_LIMIT,
         retain_single_mpdu,
     }
@@ -84,11 +86,11 @@ pub const fn ampdu_retry_policy(lifetime: Duration, single: SingleMpdu) -> Ampdu
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DefaultContention {
     /// AIFS in slot units after SIFS.
-    pub aifsn: u8,
+    pub aifsn: U8<4>,
     /// Minimum contention exponent.
-    pub ecw_min: u8,
+    pub ecw_min: U8<4>,
     /// Maximum contention exponent.
-    pub ecw_max: u8,
+    pub ecw_max: U8<4>,
 }
 /// The contention an access category starts with before a BSS advertises
 /// EDCA parameters.
@@ -99,24 +101,24 @@ pub struct DefaultContention {
 pub const fn default_contention(access_category: WmmAccessCategory) -> DefaultContention {
     match access_category {
         WmmAccessCategory::Voice => DefaultContention {
-            aifsn: 2,
-            ecw_min: 2,
-            ecw_max: 3,
+            aifsn: U8::constant::<2>(),
+            ecw_min: U8::constant::<2>(),
+            ecw_max: U8::constant::<3>(),
         },
         WmmAccessCategory::Video => DefaultContention {
-            aifsn: 2,
-            ecw_min: 3,
-            ecw_max: 4,
+            aifsn: U8::constant::<2>(),
+            ecw_min: U8::constant::<3>(),
+            ecw_max: U8::constant::<4>(),
         },
         WmmAccessCategory::BestEffort => DefaultContention {
-            aifsn: 3,
-            ecw_min: 4,
-            ecw_max: 10,
+            aifsn: U8::constant::<3>(),
+            ecw_min: U8::constant::<4>(),
+            ecw_max: U8::constant::<10>(),
         },
         WmmAccessCategory::Background => DefaultContention {
-            aifsn: 7,
-            ecw_min: 4,
-            ecw_max: 10,
+            aifsn: U8::constant::<7>(),
+            ecw_min: U8::constant::<4>(),
+            ecw_max: U8::constant::<10>(),
         },
     }
 }
@@ -130,15 +132,12 @@ mod tests {
         assert_eq!(
             default_contention(WmmAccessCategory::Background),
             DefaultContention {
-                aifsn: 7,
-                ecw_min: 4,
-                ecw_max: 10
+                aifsn: U8::constant::<7>(),
+                ecw_min: U8::constant::<4>(),
+                ecw_max: U8::constant::<10>()
             }
         );
-        let policy = ampdu_retry_policy(
-            Duration::from_micros(u64::from(AMPDU_MSDU_LIFETIME_MICROS)),
-            SingleMpdu::Unaggregate,
-        );
+        let policy = ampdu_retry_policy(AMPDU_MSDU_LIFETIME, SingleMpdu::Unaggregate);
         assert_eq!(policy.retry_limit, 32);
         assert_eq!(policy.aged_margin, Duration::from_micros(1024));
     }

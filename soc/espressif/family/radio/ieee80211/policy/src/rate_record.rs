@@ -1,5 +1,7 @@
-//! Opaque rate-schedule records and the hardware inputs the family's
-//! association rate control selects.
+//! Opaque rate-schedule records, the codes and places in them, and the
+//! report profile the family's association rate control selects.
+
+use oer_portable_values_bounded::{Index, bits::U32};
 
 /// Octets in an opaque rate record supplied by the family policy.
 pub const RATE_SCHEDULE_RECORD_SIZE: usize = 12;
@@ -38,9 +40,31 @@ pub struct RateScheduleRef {
     record: &'static [u8; RATE_SCHEDULE_RECORD_SIZE],
 }
 
+/// A record's place in its arena, the fastest at zero: the largest arena has
+/// sixteen.
+pub type RecordIndex = Index<16>;
+
+/// A rate as the vendor's schedules name it (`wifi_phy_rate_t`). Its MCS codes
+/// mean another rate in another kind of schedule ([`crate::rate_code`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(transparent)]
+pub struct RateCode(u8);
+
+impl RateCode {
+    /// The code a record's octet holds.
+    pub const fn new(code: u8) -> Self {
+        Self(code)
+    }
+
+    /// Its octet.
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
 impl RateScheduleRef {
-    /// Bind an immutable record from the family rate policy to its format family.
-    pub const fn from_record(
+    /// Bind an immutable record of an arena to its format family.
+    pub(crate) const fn from_record(
         kind: RateScheduleKind,
         record: &'static [u8; RATE_SCHEDULE_RECORD_SIZE],
     ) -> Self {
@@ -54,10 +78,10 @@ impl RateScheduleRef {
     pub const fn kind(self) -> RateScheduleKind {
         self.kind
     }
-    /// The record index carried in its source format.
-    pub const fn index(self) -> u8 {
+    /// The record's place, which its arena wrote into it: none is past 15.
+    pub const fn index(self) -> RecordIndex {
         let [_, _, _, _, _, _, _, _, _, _, index, _] = self.record;
-        *index
+        RecordIndex::of_number(U32::<4>::field::<0>(*index as u32))
     }
 }
 
@@ -65,59 +89,25 @@ impl RateScheduleRef {
 /// Decoded record values supplied by the family rate policy.
 pub struct RateScheduleRecordState {
     /// Initial rate code in the family's domain.
-    pub rate: u8,
+    pub rate: RateCode,
     /// Publication budget carried by the record.
     pub retry_limit: u8,
-    /// Record index used by adaptive rate control.
-    pub index: u8,
-    /// Selector used by the family's adaptive rate control.
-    pub adaptive: u8,
+    /// The record's place in its arena.
+    pub index: RecordIndex,
 }
 
-/// Hardware inputs selected by the family's association rate-control policy.
+/// The profile a station's beamforming reports go at: the three that the
+/// recovered policy chooses among. Each says the signal mode, the rate, and
+/// DCM, ER SU and the matching ER SU acknowledgement together.
+///
+/// SOURCE(esp32s31): complete `libpp[trc.o]::trc_set_bf_report_rate`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BeamformingReportRate {
-    mode: u8,
-    rate: u16,
-    coding: ReportCoding,
-}
-
-/// How a beamforming report goes: the recovered policy sets DCM, ER SU and
-/// the matching ER SU ACK together, or none of them.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ReportCoding {
-    Plain,
+pub enum BeamformingReportRate {
+    /// A good link: mode one, code 16, the lowest index.
+    LowestIndex,
+    /// A bad link to a peer that takes both: mode two, code 16, with DCM in the
+    /// extended-range format.
     DcmExtendedRange,
-}
-
-impl BeamformingReportRate {
-    /// Construct the complete report-rate and matching ACK request.
-    pub const fn new(mode: u8, rate: u16, coding: ReportCoding) -> Self {
-        Self { mode, rate, coding }
-    }
-
-    /// PHY signal mode.
-    pub const fn signal_mode(self) -> u8 {
-        self.mode
-    }
-
-    /// Hardware rate code.
-    pub const fn rate_code(self) -> u16 {
-        self.rate
-    }
-
-    /// DCM selector.
-    pub const fn dcm(self) -> bool {
-        matches!(self.coding, ReportCoding::DcmExtendedRange)
-    }
-
-    /// ER SU selector.
-    pub const fn extended_range_single_user(self) -> bool {
-        matches!(self.coding, ReportCoding::DcmExtendedRange)
-    }
-
-    /// Matching ER SU ACK selector.
-    pub const fn extended_range_ack(self) -> bool {
-        matches!(self.coding, ReportCoding::DcmExtendedRange)
-    }
+    /// A bad link otherwise: mode zero, code 11, OFDM at 6 Mb/s.
+    Ofdm6M,
 }

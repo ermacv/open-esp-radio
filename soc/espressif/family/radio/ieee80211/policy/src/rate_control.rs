@@ -13,8 +13,9 @@
 
 use core::num::{NonZeroU16, NonZeroU32};
 
-use crate::rate_record::RateScheduleKind;
-use crate::rate_record::RateScheduleRef;
+use crate::rate_record::{
+    BeamformingReportRate, RateCode, RateScheduleKind, RateScheduleRef, RecordIndex,
+};
 use crate::rate_schedule::schedule_state;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{BlockAckSnr, LinkMetric, SnrSample};
@@ -41,14 +42,81 @@ use {
 pub struct RateScheduleState {
     pub reference: RateScheduleRef,
     pub retry_limit: u8,
-    pub adaptive: u8,
+    pub standing: Standing,
+}
+
+/// How the current record was come to: bit 0 of the record's octet 11, which no
+/// record of an arena has set.
+///
+/// SOURCE(esp32s31): `libpp[trc.o]::rcUpSched+0x26..+0x2e` sets it in the faster
+/// record that it goes to; `rcClearCurSched` and `rcUpdateRate+0x21e` clear it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Standing {
+    Settled,
+    /// A faster record that is tried.
+    Trial,
+}
+
+/// The signal of a response over the noise, in dB.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(transparent)]
+pub struct Snr(i8);
+
+impl Snr {
+    /// `db` dB.
+    pub const fn new(db: i8) -> Self {
+        Self(db)
+    }
+
+    /// The dB.
+    pub const fn db(self) -> i8 {
+        self.0
+    }
+
+    /// The octet as the vendor compares it with a rate's need: without its
+    /// sign, so that an SNR below zero reads as a great one.
+    ///
+    /// SOURCE(esp32s31): the vendor stores a signed octet
+    /// (`libpp[trc.o]::rcUpdateTxDone+0x4a..+0x4c`, before `rcUpdateAckSnr`) and
+    /// loads it without its sign (`TRC_PER_IS_GOOD+0xa`,
+    /// `rcUpdateRate+0x144`, both `lbu`); `rssi_margin` compares unsigned.
+    const fn vendor_octet(self) -> u8 {
+        self.0.cast_unsigned()
+    }
+}
+
+/// A share of what was sent, in 128 parts: the vendor's Q7.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[repr(transparent)]
+pub struct SuccessShare(u8);
+
+impl SuccessShare {
+    /// Nothing; the vendor's word for a share that was never evaluated too.
+    pub const NONE: Self = Self(0);
+    /// All of it.
+    pub const ALL: Self = Self(128);
+
+    /// `parts` of 128.
+    pub const fn of_parts(parts: u8) -> Self {
+        Self(parts)
+    }
+
+    /// Its parts of 128.
+    pub const fn parts(self) -> u8 {
+        self.0
+    }
+
+    /// This share less `margin`, and nothing below nothing.
+    const fn less(self, margin: Self) -> Self {
+        Self(self.0.saturating_sub(margin.0))
+    }
 }
 
 /// Rust-owned two-sample ACK-SNR filter used by transmit rate control.
 ///
-/// Both bytes begin at the vendor sentinel `0x7f`. A sentinel input is not a
-/// measurement and leaves the state unchanged. Keeping the bytes typed as
-/// signed values makes the two different rounding rules explicit:
+/// The vendor's sentinel `0x7f` is no measurement: both of its bytes begin at it,
+/// which is none here, and a sample of it leaves the state unchanged. The two
+/// rounding rules differ:
 ///
 /// - the midpoint uses an arithmetic right shift, and therefore rounds a
 ///   negative odd sum toward negative infinity;
@@ -58,65 +126,68 @@ pub struct RateScheduleState {
 /// SOURCE(esp32s31): complete `libpp[trc.o]::rcUpdateAckSnr` (`0x42`
 /// bytes). The body has no MMIO, callback or global-state access.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AckSnrFilter {
-    latest: i8,
-    filtered: i8,
+pub enum AckSnrFilter {
+    /// No sample came yet.
+    Empty,
+    /// The latest sample, and the filtered value, which every sample moves.
+    Fed { latest: Snr, filtered: Snr },
 }
 
 impl AckSnrFilter {
-    pub const UNINITIALIZED: i8 = 0x7f;
+    /// The vendor's sentinel.
+    pub const UNMEASURED: Snr = Snr::new(0x7f);
 
     pub const fn new() -> Self {
-        Self {
-            latest: Self::UNINITIALIZED,
-            filtered: Self::UNINITIALIZED,
-        }
+        Self::Empty
     }
 
     /// Consume one already decoded signed ACK-SNR sample.
-    pub fn update(&mut self, sample: i8) {
-        if sample == Self::UNINITIALIZED {
+    pub fn update(&mut self, sample: Snr) {
+        if sample == Self::UNMEASURED {
             return;
         }
-
-        let midpoint = if self.latest == Self::UNINITIALIZED {
-            0
-        } else {
-            // The floor of the mean (`rcUpdateAckSnr`, `srai a4, a5, 1`),
-            // which lies between the two.
-            (self.latest >> 1)
-                .wrapping_add(sample >> 1)
-                .wrapping_add(self.latest & sample & 1)
-        };
-        self.latest = sample;
-        self.filtered = if self.filtered == Self::UNINITIALIZED {
-            midpoint
-        } else {
-            // A weighted mean of two octets is one: the vendor's byte store
-            // (`rcUpdateAckSnr`, `sb a5, 1(a0)`) loses nothing.
-            let mean = i32::from(self.filtered)
-                .saturating_mul(3)
-                .saturating_add(i32::from(midpoint))
-                / 4;
-            oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(mean.cast_unsigned())
+        let filtered = match *self {
+            // The vendor's midpoint without a sample before.
+            Self::Empty => Snr(0),
+            Self::Fed {
+                latest: Snr(latest),
+                filtered: Snr(filtered),
+            } => {
+                // The floor of the mean (`rcUpdateAckSnr`, `srai a4, a5, 1`),
+                // which lies between the two.
+                let midpoint = (latest >> 1)
+                    .wrapping_add(sample.0 >> 1)
+                    .wrapping_add(latest & sample.0 & 1);
+                // A weighted mean of two octets is one: the vendor's byte store
+                // (`rcUpdateAckSnr`, `sb a5, 1(a0)`) loses nothing.
+                let mean = i32::from(filtered)
+                    .saturating_mul(3)
+                    .saturating_add(i32::from(midpoint))
+                    / 4;
+                Snr(oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
+                    mean.cast_unsigned(),
+                )
                 .get()
-                .cast_signed()
+                .cast_signed())
+            }
+        };
+        *self = Self::Fed {
+            latest: sample,
+            filtered,
         };
     }
 
-    pub const fn latest(self) -> Option<i8> {
-        if self.latest == Self::UNINITIALIZED {
-            None
-        } else {
-            Some(self.latest)
+    pub const fn latest(self) -> Option<Snr> {
+        match self {
+            Self::Empty => None,
+            Self::Fed { latest, .. } => Some(latest),
         }
     }
 
-    pub const fn filtered(self) -> Option<i8> {
-        if self.filtered == Self::UNINITIALIZED {
-            None
-        } else {
-            Some(self.filtered)
+    pub const fn filtered(self) -> Option<Snr> {
+        match self {
+            Self::Empty => None,
+            Self::Fed { filtered, .. } => Some(filtered),
         }
     }
 }
@@ -161,22 +232,22 @@ pub enum AmpduRateDecision {
     Accumulating,
     /// One complete window was evaluated without changing its rate.
     Retain {
-        raw_success_ratio: u8,
-        filtered_success_ratio: u8,
+        raw_success_ratio: SuccessShare,
+        filtered_success_ratio: SuccessShare,
     },
     /// Select the preceding (faster) record in the same schedule arena.
     Promote {
         from: RateScheduleRef,
         to: RateScheduleRef,
-        raw_success_ratio: u8,
-        filtered_success_ratio: u8,
+        raw_success_ratio: SuccessShare,
+        filtered_success_ratio: SuccessShare,
     },
     /// Select the following (slower) record in the same schedule arena.
     Lower {
         from: RateScheduleRef,
         to: RateScheduleRef,
-        raw_success_ratio: u8,
-        filtered_success_ratio: u8,
+        raw_success_ratio: SuccessShare,
+        filtered_success_ratio: SuccessShare,
     },
 }
 
@@ -190,15 +261,16 @@ pub enum AmpduRateDecision {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AmpduRateControlState {
     current_schedule: RateScheduleRef,
-    highest_schedule_index: u8,
+    /// The fastest record the peer takes.
+    fastest: RecordIndex,
     attempted_mpdu: u32,
     acknowledged_mpdu: u32,
     last_evaluation_us: u32,
     last_lower_us: u32,
     last_promote_us: u32,
     promote_cooldown_us: u32,
-    raw_success_ratio: u8,
-    filtered_success_ratio: u8,
+    raw_success_ratio: SuccessShare,
+    filtered_success_ratio: SuccessShare,
     evaluation_count: u32,
     promotion_probe: bool,
 }
@@ -210,20 +282,20 @@ impl AmpduRateControlState {
     const LOWER_HOLDOFF_US: u32 = 100_000;
     const INITIAL_PROMOTE_COOLDOWN_US: u32 = 500_000;
     const MAX_PROMOTE_COOLDOWN_US: u32 = 4_000_000;
-    const VENDOR_AMPDU_FLOOR_INDEX: u8 = 8;
+    const VENDOR_AMPDU_FLOOR_INDEX: RecordIndex = RecordIndex::constant::<8>();
 
-    const fn new(initial: RateScheduleRef, highest_schedule_index: u8) -> Self {
+    const fn new(initial: RateScheduleRef, fastest: RecordIndex) -> Self {
         Self {
             current_schedule: initial,
-            highest_schedule_index,
+            fastest,
             attempted_mpdu: 0,
             acknowledged_mpdu: 0,
             last_evaluation_us: 0,
             last_lower_us: 0,
             last_promote_us: 0,
             promote_cooldown_us: Self::INITIAL_PROMOTE_COOLDOWN_US,
-            raw_success_ratio: 0,
-            filtered_success_ratio: 0,
+            raw_success_ratio: SuccessShare::NONE,
+            filtered_success_ratio: SuccessShare::NONE,
             evaluation_count: 0,
             promotion_probe: false,
         }
@@ -233,7 +305,7 @@ impl AmpduRateControlState {
         self.current_schedule
     }
 
-    pub const fn raw_success_ratio(&self) -> Option<u8> {
+    pub const fn raw_success_ratio(&self) -> Option<SuccessShare> {
         if self.evaluation_count == 0 {
             None
         } else {
@@ -241,7 +313,7 @@ impl AmpduRateControlState {
         }
     }
 
-    pub const fn filtered_success_ratio(&self) -> Option<u8> {
+    pub const fn filtered_success_ratio(&self) -> Option<SuccessShare> {
         if self.evaluation_count == 0 {
             None
         } else {
@@ -264,7 +336,7 @@ impl AmpduRateControlState {
         &mut self,
         now_us: u32,
         tally: BlockAckTally,
-        filtered_ack_snr: Option<i8>,
+        filtered_ack_snr: Option<Snr>,
     ) -> AmpduRateDecision {
         let positive = NonZeroU32::from(tally.attempted());
         let acknowledged_mpdu = u32::from(tally.acknowledged());
@@ -286,43 +358,42 @@ impl AmpduRateControlState {
         }
 
         // `rcUpdateTxDoneAmpdu2+0x1b2`, `andi a3, a5, 255`.
-        let raw_success_ratio = oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
+        let raw = oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
             (self.acknowledged_mpdu << 7) / accumulated,
         )
         .get();
         let rate = schedule_state(self.current_schedule).rate;
-        let ack_snr = filtered_ack_snr
-            .unwrap_or(AckSnrFilter::UNINITIALIZED)
-            .cast_unsigned();
-        let down_threshold = ampdu_down_threshold(rate, ack_snr);
+        let down_threshold = ampdu_down_threshold(rate, filtered_ack_snr);
         let previous_filtered = self.filtered_success_ratio;
-        let filtered_success_ratio = if previous_filtered == 0 {
+        let filtered = if previous_filtered == SuccessShare::NONE {
             // `rcUpdateTxDoneAmpdu2+0x1fe`, `andi a4, a0, 255`.
             let initial = oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
-                u32::from(down_threshold)
+                u32::from(down_threshold.parts())
                     .saturating_mul(3)
                     .saturating_add(128)
                     >> 2,
             )
             .get();
-            if initial >= raw_success_ratio {
+            if initial >= raw {
                 initial
             } else {
                 // A mean of two octets (`+0x210`, `srai a0, a0, 1`).
-                initial.midpoint(raw_success_ratio)
+                initial.midpoint(raw)
             }
         } else {
             // A weighted mean of two octets is one: the vendor's byte store
             // (`+0x1cc`, `sb s1, 32(s0)`) loses nothing.
             oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
-                u32::from(previous_filtered)
+                u32::from(previous_filtered.parts())
                     .saturating_mul(3)
-                    .saturating_add(u32::from(raw_success_ratio))
+                    .saturating_add(u32::from(raw))
                     >> 2,
             )
             .get()
         };
 
+        let raw_success_ratio = SuccessShare(raw);
+        let filtered_success_ratio = SuccessShare(filtered);
         self.last_evaluation_us = now_us;
         self.raw_success_ratio = raw_success_ratio;
         self.filtered_success_ratio = filtered_success_ratio;
@@ -341,7 +412,7 @@ impl AmpduRateControlState {
                 && self.current_schedule.index() < Self::VENDOR_AMPDU_FLOOR_INDEX
             {
                 let from = self.current_schedule;
-                if let Some(to) = crate::rate_schedule::offset_schedule(from, 1) {
+                if let Some(to) = crate::rate_schedule::slower(from) {
                     self.current_schedule = to;
                     self.last_lower_us = now_us;
                     self.clear_after_schedule_change();
@@ -368,16 +439,14 @@ impl AmpduRateControlState {
             };
         }
 
-        let up_threshold = ampdu_up_threshold(rate, ack_snr);
-        if self.highest_schedule_index < self.current_schedule.index()
+        let up_threshold = ampdu_up_threshold(rate, filtered_ack_snr);
+        if self.fastest < self.current_schedule.index()
             && up_threshold < filtered_success_ratio
             && up_threshold < previous_filtered
             && vendor_duration(now_us, self.last_promote_us) > self.promote_cooldown_us
         {
             let from = self.current_schedule;
-            if let Some(to) =
-                crate::rate_schedule::rate_schedule(from.kind(), from.index().wrapping_sub(1))
-            {
+            if let Some(to) = crate::rate_schedule::faster(from) {
                 self.current_schedule = to;
                 self.last_promote_us = now_us;
                 self.promotion_probe = true;
@@ -401,8 +470,8 @@ impl AmpduRateControlState {
         self.promote_cooldown_us = Self::INITIAL_PROMOTE_COOLDOWN_US;
         self.attempted_mpdu = 0;
         self.acknowledged_mpdu = 0;
-        self.raw_success_ratio = 0;
-        self.filtered_success_ratio = 0;
+        self.raw_success_ratio = SuccessShare::NONE;
+        self.filtered_success_ratio = SuccessShare::NONE;
         self.evaluation_count = 0;
     }
 }
@@ -416,13 +485,15 @@ const fn vendor_duration(now: u32, previous: u32) -> u32 {
     }
 }
 
-const fn ampdu_rssi_margin(rate: u8, filtered_ack_snr: u8) -> u8 {
-    let mcs = match rate {
-        0x10..=0x19 => rate.saturating_sub(0x10),
-        0x1a..=0x23 => rate.saturating_sub(0x1a),
-        _ => return 0,
+/// What the ACK's SNR has above the need of the rate, as the part of the share
+/// that a threshold gives back for it; nothing without a sample.
+const fn ampdu_rssi_margin(rate: RateCode, filtered_ack_snr: Option<Snr>) -> SuccessShare {
+    let mcs = match rate.get() {
+        code @ 0x10..=0x19 => code.saturating_sub(0x10),
+        code @ 0x1a..=0x23 => code.saturating_sub(0x1a),
+        _ => return SuccessShare::NONE,
     };
-    let reference = match mcs {
+    let need = match mcs {
         0 => 8,
         1 => 11,
         2 => 13,
@@ -434,37 +505,36 @@ const fn ampdu_rssi_margin(rate: u8, filtered_ack_snr: u8) -> u8 {
         8 => 36,
         _ => 41,
     };
-    if filtered_ack_snr == AckSnrFilter::UNINITIALIZED.cast_unsigned()
-        || filtered_ack_snr <= reference
-    {
-        return 0;
-    }
+    let over = match filtered_ack_snr {
+        Some(snr) => snr.vendor_octet().saturating_sub(need),
+        None => 0,
+    };
     // `rssi_margin+0x38..+0x44`: the product's low octet (`andi a5, a5, 255`).
-    let scaled = (filtered_ack_snr.saturating_sub(reference) >> 1).wrapping_mul(3);
-    if scaled > 32 { 32 } else { scaled }
+    let scaled = (over >> 1).wrapping_mul(3);
+    SuccessShare(if scaled > 32 { 32 } else { scaled })
 }
 
-const fn ampdu_up_threshold(rate: u8, filtered_ack_snr: u8) -> u8 {
+const fn ampdu_up_threshold(rate: RateCode, filtered_ack_snr: Option<Snr>) -> SuccessShare {
     let margin = ampdu_rssi_margin(rate, filtered_ack_snr);
-    match rate {
-        0x10..=0x12 => 111_u8.saturating_sub(margin),
-        0x13 => 116_u8.saturating_sub(margin),
-        0x14..=0x19 | 0x21..=0x23 => 121_u8.saturating_sub(margin),
-        _ => 121,
+    match rate.get() {
+        0x10..=0x12 => SuccessShare(111).less(margin),
+        0x13 => SuccessShare(116).less(margin),
+        0x14..=0x19 | 0x21..=0x23 => SuccessShare(121).less(margin),
+        _ => SuccessShare(121),
     }
 }
 
-const fn ampdu_down_threshold(rate: u8, filtered_ack_snr: u8) -> u8 {
+const fn ampdu_down_threshold(rate: RateCode, filtered_ack_snr: Option<Snr>) -> SuccessShare {
     let margin = ampdu_rssi_margin(rate, filtered_ack_snr);
-    match rate {
-        0x10 => 105_u8.saturating_sub(margin),
-        0x11 => 106_u8.saturating_sub(margin),
-        0x12 => 107_u8.saturating_sub(margin),
-        0x13 => 108_u8.saturating_sub(margin),
-        0x14 => 109_u8.saturating_sub(margin),
-        0x15 | 0x17 => 115_u8.saturating_sub(margin),
-        0x16 | 0x18..=0x19 | 0x21..=0x23 => 114_u8.saturating_sub(margin),
-        _ => 114,
+    match rate.get() {
+        0x10 => SuccessShare(105).less(margin),
+        0x11 => SuccessShare(106).less(margin),
+        0x12 => SuccessShare(107).less(margin),
+        0x13 => SuccessShare(108).less(margin),
+        0x14 => SuccessShare(109).less(margin),
+        0x15 | 0x17 => SuccessShare(115).less(margin),
+        0x16 | 0x18..=0x19 | 0x21..=0x23 => SuccessShare(114).less(margin),
+        _ => SuccessShare(114),
     }
 }
 
@@ -507,7 +577,7 @@ impl RateControlState {
         }
 
         // Exact scalar part of `rcClearCurSched`.
-        self.current_schedule.adaptive = 0;
+        self.current_schedule.standing = Standing::Settled;
         self.reevaluate_after_us = Self::REEVALUATE_AFTER_US;
         self.transmissions = 0;
         self.weighted_retries = 0;
@@ -526,12 +596,6 @@ impl RateControlState {
         TxPerUpdate { schedule }
     }
 }
-
-/// Hardware report-rate selection produced by the recovered link policy.
-///
-/// Fields are private so callers cannot construct a combination that the
-/// complete blob policy never emits. Use [`beamforming_report_rate`] or
-use crate::rate_record::{BeamformingReportRate, ReportCoding};
 
 /// Recovered PHY-family discriminator stored in a rate-control record, and
 /// its rate-code callbacks: the Espressif family's policy data.
@@ -653,12 +717,12 @@ impl StaRateControlPeerHighestRate {
 
 /// Value-only association input to the recovered per-peer rate policy.
 ///
-/// [`StaLinkMetric`] keeps RSSI and noise floor from being confused with the
-/// signed difference consumed by the schedule thresholds.
+/// The [`LinkMetric`] is the signed octet the vendor makes: the RSSI less the
+/// noise floor, narrowed (`libpp[if_hwctrl.o]::ic_set_trc+0xca..+0xce`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaRateControlAssociationInput {
     pub phy: StaRateControlPhy,
-    pub link_metric: StaLinkMetric,
+    pub link_metric: LinkMetric,
     pub p2p: Peering,
     pub peer_highest_rate: Option<StaRateControlPeerHighestRate>,
     /// Whether the peer's vendor LR rate list contains at least one local rate.
@@ -669,29 +733,6 @@ pub struct StaRateControlAssociationInput {
     /// capability or a generic request for more schedules.
     pub long_range_rates: LongRangeRates,
     pub he_low_metric_report: HeLowMetricReportFeatures,
-}
-
-/// Signed `RSSI - noise floor` value consumed by the blob rate policy.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StaLinkMetric(i8);
-
-impl StaLinkMetric {
-    /// Reproduce the narrowing subtraction performed by complete
-    /// `libpp[if_hwctrl.o]::ic_set_trc` at instructions
-    /// 0xca..0xce. The complete `wl_cnx.o::ic_set_sta` log string names the
-    /// two source bytes `rssi` and `nf`.
-    pub const fn from_rssi_and_noise_floor(rssi_dbm: i8, noise_floor_dbm: i8) -> Self {
-        Self(rssi_dbm.wrapping_sub(noise_floor_dbm))
-    }
-
-    /// Admit a metric already produced by an owned running link estimator.
-    pub const fn from_estimator(value: i8) -> Self {
-        Self(value)
-    }
-
-    pub const fn value(self) -> i8 {
-        self.0
-    }
 }
 
 /// Rust-owned result of the vendor post-association rate-control transition.
@@ -718,33 +759,19 @@ pub struct StaRateControlAssociation {
 
 impl StaRateControlAssociation {
     pub fn new(input: StaRateControlAssociationInput) -> Self {
-        let (phy_type, he_type) = match input.phy {
-            StaRateControlPhy::Dot11B => (0, 0),
-            StaRateControlPhy::Dot11G => (1, 0),
-            StaRateControlPhy::Ht => (2, 0),
-            StaRateControlPhy::He => (2, 7),
-            StaRateControlPhy::Lora => (6, 0),
-        };
-        let peer_highest_rate = input
-            .peer_highest_rate
-            .map_or(0, StaRateControlPeerHighestRate::vendor_half_mbps);
         let selection = select_phy_mode(PhyModeSelectionInput {
-            phy_type,
-            he_type,
-            metric: i32::from(input.link_metric.value()),
+            phy: input.phy,
+            metric: input.link_metric,
             p2p: input.p2p,
-            supplied_highest_rate: peer_highest_rate,
-            use_supplied_highest_rate: input.peer_highest_rate.is_some(),
+            peer_highest_rate: input.peer_highest_rate,
             long_range_rates: input.long_range_rates,
         });
-        let beamforming_report = beamforming_report_rate_for_metric(
-            i32::from(input.link_metric.value()),
-            input.he_low_metric_report,
-        );
+        let beamforming_report =
+            beamforming_report_rate_for_metric(input.link_metric, input.he_low_metric_report);
         let current = schedule_state(selection.current);
         let ampdu_runtime = selection
             .ampdu
-            .map(|initial| AmpduRateControlState::new(initial, selection.highest_index));
+            .map(|initial| AmpduRateControlState::new(initial, selection.fastest));
         Self {
             fallback: selection.fallback,
             schedule_count: selection.schedule_count,
@@ -762,7 +789,7 @@ impl StaRateControlAssociation {
                 current_schedule: RateScheduleState {
                     reference: selection.current,
                     retry_limit: current.retry_limit,
-                    adaptive: current.adaptive,
+                    standing: Standing::Settled,
                 },
                 floor_schedule: selection.floor,
             },
@@ -784,7 +811,7 @@ impl StaRateControlAssociation {
         self.fallback
     }
 
-    pub const fn maximum_schedule_index(&self) -> u8 {
+    pub const fn maximum_schedule_index(&self) -> RecordIndex {
         self.runtime.floor_schedule.index()
     }
 
@@ -807,15 +834,15 @@ impl StaRateControlAssociation {
     ///
     /// The caller owns completion classification: failures have no valid ACK
     /// sample and must not call this method.
-    pub fn update_ack_snr(&mut self, sample: i8) {
+    pub fn update_ack_snr(&mut self, sample: Snr) {
         self.ack_snr.update(sample);
     }
 
-    pub const fn latest_ack_snr(&self) -> Option<i8> {
+    pub const fn latest_ack_snr(&self) -> Option<Snr> {
         self.ack_snr.latest()
     }
 
-    pub const fn filtered_ack_snr(&self) -> Option<i8> {
+    pub const fn filtered_ack_snr(&self) -> Option<Snr> {
         self.ack_snr.filtered()
     }
 
@@ -830,7 +857,7 @@ impl StaRateControlAssociation {
             self.runtime.current_schedule = RateScheduleState {
                 reference,
                 retry_limit: selected.retry_limit,
-                adaptive: selected.adaptive,
+                standing: Standing::Settled,
             };
         }
         update
@@ -868,7 +895,7 @@ impl StaRateControlAssociation {
             return Err(AmpduUnavailable);
         };
         match ack.snr_sample() {
-            SnrSample::Measured(sample) => self.ack_snr.update(sample),
+            SnrSample::Measured(sample) => self.ack_snr.update(Snr::new(sample)),
             SnrSample::Unmeasured => {}
         }
         let decision = runtime.observe_block_ack(now_us, tally, self.ack_snr.filtered());
@@ -877,7 +904,7 @@ impl StaRateControlAssociation {
             AmpduRateDecision::Promote { .. } | AmpduRateDecision::Lower { .. }
         ) {
             // Exact scalar side effect of `rcClearCurAMPDUSched`.
-            self.runtime.current_schedule.adaptive = 0;
+            self.runtime.current_schedule.standing = Standing::Settled;
         }
         Ok(decision)
     }
@@ -894,12 +921,10 @@ impl StaRateControlAssociation {
 /// Value-only input to the recovered `rcUpdatePhyMode` policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct PhyModeSelectionInput {
-    pub phy_type: u8,
-    pub he_type: u8,
-    pub metric: i32,
+    pub phy: StaRateControlPhy,
+    pub metric: LinkMetric,
     pub p2p: Peering,
-    pub supplied_highest_rate: u32,
-    pub use_supplied_highest_rate: bool,
+    pub peer_highest_rate: Option<StaRateControlPeerHighestRate>,
     pub long_range_rates: LongRangeRates,
 }
 
@@ -911,7 +936,8 @@ pub(crate) struct PhyModeSelection {
     pub fallback: RateScheduleRef,
     /// The legacy table's record at the greatest index the walk reaches.
     pub floor: RateScheduleRef,
-    pub highest_index: u8,
+    /// The fastest record the peer takes.
+    pub fastest: RecordIndex,
     pub schedule_count: u8,
     pub index_map: RateIndexMap,
     /// The initial A-MPDU record of HT and HE, whose rate derives the initial
@@ -924,9 +950,8 @@ pub(crate) struct PhyModeSelection {
 macro_rules! literal_schedule {
     ($kind:expr, $index:expr) => {{
         const KIND: RateScheduleKind = $kind;
-        const INDEX: u8 = $index;
-        const _: [(); 1] =
-            [(); ((INDEX as usize) < crate::rate_schedule::record_count(KIND)) as usize];
+        const INDEX: RecordIndex = RecordIndex::constant::<{ $index }>();
+        const _: [(); 1] = [(); (INDEX.get() < crate::rate_schedule::record_count(KIND)) as usize];
         const SCHEDULE: RateScheduleRef = match crate::rate_schedule::rate_schedule(KIND, INDEX) {
             Some(schedule) => schedule,
             None => panic!("a literal schedule is outside its arena"),
@@ -999,8 +1024,8 @@ macro_rules! ht_schedule {
     };
 }
 
-const fn highest_dot11b(rate: u32) -> RateScheduleRef {
-    match rate {
+const fn highest_dot11b(rate: StaRateControlPeerHighestRate) -> RateScheduleRef {
+    match rate.vendor_half_mbps() {
         2 => literal_schedule!(RateScheduleKind::Dot11B, 3),
         4 => literal_schedule!(RateScheduleKind::Dot11B, 2),
         11 => literal_schedule!(RateScheduleKind::Dot11B, 1),
@@ -1008,8 +1033,8 @@ const fn highest_dot11b(rate: u32) -> RateScheduleRef {
     }
 }
 
-const fn highest_dot11g(rate: u32, p2p: Peering) -> RateScheduleRef {
-    match rate {
+const fn highest_dot11g(rate: StaRateControlPeerHighestRate, p2p: Peering) -> RateScheduleRef {
+    match rate.vendor_half_mbps() {
         12 => g_schedule!(p2p, 7),
         18 => g_schedule!(p2p, 6),
         24 => g_schedule!(p2p, 5),
@@ -1021,8 +1046,8 @@ const fn highest_dot11g(rate: u32, p2p: Peering) -> RateScheduleRef {
     }
 }
 
-const fn highest_dot11n(rate: u32) -> RateScheduleRef {
-    match rate {
+const fn highest_dot11n(rate: StaRateControlPeerHighestRate) -> RateScheduleRef {
+    match rate.vendor_half_mbps() {
         13 => literal_schedule!(RateScheduleKind::Dot11N, 8),
         26 => literal_schedule!(RateScheduleKind::Dot11N, 7),
         39 => literal_schedule!(RateScheduleKind::Dot11N, 6),
@@ -1035,8 +1060,8 @@ const fn highest_dot11n(rate: u32) -> RateScheduleRef {
     }
 }
 
-const fn highest_dot11ax(rate: u32) -> RateScheduleRef {
-    match rate {
+const fn highest_dot11ax(rate: StaRateControlPeerHighestRate) -> RateScheduleRef {
+    match rate.vendor_half_mbps() {
         17 => literal_schedule!(RateScheduleKind::Dot11Ax, 9),
         34 => literal_schedule!(RateScheduleKind::Dot11Ax, 8),
         51 => literal_schedule!(RateScheduleKind::Dot11Ax, 7),
@@ -1054,36 +1079,30 @@ const fn highest_dot11ax(rate: u32) -> RateScheduleRef {
 /// Unknown wire rate encodings deliberately select the vendor's record zero;
 /// the resulting reference is already valid for its selected arena.
 const fn highest_rate_schedule(input: PhyModeSelectionInput) -> RateScheduleRef {
-    if !input.use_supplied_highest_rate {
-        return match input.phy_type {
-            1 => g_schedule!(input.p2p, 0),
-            2 | 4 => ht_schedule!(input.he_type == 7, 1),
-            3 | 5 => ht_schedule!(input.he_type == 7, 0),
-            6 => LORA_0,
-            _ => DOT11B_0,
-        };
-    }
-    match input.phy_type {
-        0 => highest_dot11b(input.supplied_highest_rate),
-        1 => highest_dot11g(input.supplied_highest_rate, input.p2p),
-        2..=5 if input.he_type == 7 => highest_dot11ax(input.supplied_highest_rate),
-        2..=5 => highest_dot11n(input.supplied_highest_rate),
-        6 => LORA_0,
-        _ => DOT11B_0,
+    match (input.phy, input.peer_highest_rate) {
+        (StaRateControlPhy::Dot11B, None) => DOT11B_0,
+        (StaRateControlPhy::Dot11B, Some(rate)) => highest_dot11b(rate),
+        (StaRateControlPhy::Dot11G, None) => g_schedule!(input.p2p, 0),
+        (StaRateControlPhy::Dot11G, Some(rate)) => highest_dot11g(rate, input.p2p),
+        (StaRateControlPhy::Ht, None) => literal_schedule!(RateScheduleKind::Dot11N, 1),
+        (StaRateControlPhy::Ht, Some(rate)) => highest_dot11n(rate),
+        (StaRateControlPhy::He, None) => literal_schedule!(RateScheduleKind::Dot11Ax, 1),
+        (StaRateControlPhy::He, Some(rate)) => highest_dot11ax(rate),
+        (StaRateControlPhy::Lora, _) => LORA_0,
     }
 }
 
 /// Compare the unadjusted HT threshold with the peer's highest record,
 /// then select the checked HT record or its HE record two places lower.
 const fn ht_metric_schedule(
-    metric: i32,
+    metric: LinkMetric,
     family: HtFamily,
     highest: RateScheduleRef,
 ) -> RateScheduleRef {
     let he = matches!(family, HtFamily::He);
     macro_rules! threshold {
         ($index:expr) => {
-            if $index <= highest.index() {
+            if $index <= highest.index().get() {
                 highest
             } else if he {
                 literal_schedule!(RateScheduleKind::Dot11Ax, $index + 2)
@@ -1092,7 +1111,7 @@ const fn ht_metric_schedule(
             }
         };
     }
-    match metric {
+    match metric.db() {
         ..=8 => threshold!(11),
         9..=11 => threshold!(8),
         12..=13 => threshold!(7),
@@ -1115,9 +1134,10 @@ pub(crate) fn select_phy_mode(input: PhyModeSelectionInput) -> PhyModeSelection 
     let highest = highest_rate_schedule(input);
     let lora_fallback = LORA_1;
 
-    let (current, secondary, floor, schedule_count, index_map, ampdu) = match input.phy_type {
-        0 => {
-            let current = if input.use_supplied_highest_rate {
+    let metric = input.metric.db();
+    let (current, secondary, floor, schedule_count, index_map, ampdu) = match input.phy {
+        StaRateControlPhy::Dot11B => {
+            let current = if input.peer_highest_rate.is_some() {
                 highest
             } else {
                 DOT11B_3
@@ -1135,20 +1155,20 @@ pub(crate) fn select_phy_mode(input: PhyModeSelectionInput) -> PhyModeSelection 
                 None,
             )
         }
-        1 => {
-            let current = if input.use_supplied_highest_rate {
+        StaRateControlPhy::Dot11G => {
+            let current = if input.peer_highest_rate.is_some() {
                 highest
-            } else if input.metric <= 11 {
+            } else if metric <= 11 {
                 if input.p2p.is_p2p() {
                     P2P_DOT11G_7
                 } else {
                     literal_schedule!(RateScheduleKind::Dot11G, 10)
                 }
-            } else if input.metric <= 16 {
+            } else if metric <= 16 {
                 g_schedule!(input.p2p, 5)
-            } else if input.metric <= 21 {
+            } else if metric <= 21 {
                 g_schedule!(input.p2p, 3)
-            } else if input.metric < 30 {
+            } else if metric < 30 {
                 g_schedule!(input.p2p, 2)
             } else {
                 g_schedule!(input.p2p, 0)
@@ -1172,21 +1192,21 @@ pub(crate) fn select_phy_mode(input: PhyModeSelectionInput) -> PhyModeSelection 
                 None,
             )
         }
-        2..=5 => {
-            let he = input.he_type == 7;
+        StaRateControlPhy::Ht | StaRateControlPhy::He => {
+            let he = matches!(input.phy, StaRateControlPhy::He);
             let metric_schedule = ht_metric_schedule(
                 input.metric,
                 if he { HtFamily::He } else { HtFamily::Ht },
                 highest,
             );
-            let current = if input.use_supplied_highest_rate {
+            let current = if input.peer_highest_rate.is_some() {
                 highest
-            } else if input.p2p.is_p2p() && metric_schedule.index() > 7 {
+            } else if input.p2p.is_p2p() && metric_schedule.index().get() > 7 {
                 ht_schedule!(he, 7)
             } else {
                 metric_schedule
             };
-            let limit_schedule = if current.index() > 8 {
+            let limit_schedule = if current.index().get() > 8 {
                 ht_schedule!(he, 8)
             } else {
                 current
@@ -1213,19 +1233,7 @@ pub(crate) fn select_phy_mode(input: PhyModeSelectionInput) -> PhyModeSelection 
                 Some(limit_schedule),
             )
         }
-        6 => (LORA_0, LORA_0, LORA_1, 2, RateIndexMap::Lora, None),
-        _ => (
-            DOT11B_3,
-            DOT11B_3,
-            if input.long_range_rates.present() {
-                literal_schedule!(RateScheduleKind::Dot11B, 5)
-            } else {
-                DOT11B_3
-            },
-            6,
-            RateIndexMap::Dot11B,
-            None,
-        ),
+        StaRateControlPhy::Lora => (LORA_0, LORA_0, LORA_1, 2, RateIndexMap::Lora, None),
     };
 
     PhyModeSelection {
@@ -1237,51 +1245,32 @@ pub(crate) fn select_phy_mode(input: PhyModeSelectionInput) -> PhyModeSelection 
             secondary
         },
         floor,
-        highest_index: highest.index(),
+        fastest: highest.index(),
         schedule_count,
         index_map,
         ampdu,
     }
 }
 
-/// Safe policy recovered from complete `trc_set_bf_report_rate`.
+/// The report's profile at a link's metric.
 ///
-/// The byte subtraction and signed narrowing intentionally match the RISC-V
-/// instructions used by the blob.
-pub const fn beamforming_report_rate(
-    filtered_ack_snr: u8,
-    quarter_noise_floor: i32,
-    features: HeLowMetricReportFeatures,
-) -> BeamformingReportRate {
-    // `rcLowerSched+0x50..+0x52`, `slli a1, a1, 24; srai a1, a1, 24`.
-    let metric = filtered_ack_snr
-        .wrapping_sub(
-            oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
-                quarter_noise_floor.cast_unsigned(),
-            )
-            .get(),
-        )
-        .cast_signed();
-    beamforming_report_rate_for_metric(metric as i32, features)
-}
-
-/// Direct form used by `rcLowerSched`, `rcUpSched` and the recovered
-/// `rcUpdatePhyMode` branch, whose callers already supply the signed link
-/// metric rather than ACK SNR and noise-floor components.
+/// SOURCE(esp32s31): complete `libpp[trc.o]::trc_set_bf_report_rate`, as
+/// `rcLowerSched`, `rcUpSched` and `rcUpdatePhyMode` call it with the signed
+/// metric.
 pub const fn beamforming_report_rate_for_metric(
-    metric: i32,
+    metric: LinkMetric,
     features: HeLowMetricReportFeatures,
 ) -> BeamformingReportRate {
     // Record offsets 0x8f and 0x90: the DCM receive and the ER SU
     // permission.
-    if metric > 13 {
-        BeamformingReportRate::new(1, 16, ReportCoding::Plain)
+    if metric.db() > 13 {
+        BeamformingReportRate::LowestIndex
     } else if matches!(features.dcm_receive, DcmReceive::Supported)
         && features.extended_range_single_user_permitted
     {
-        BeamformingReportRate::new(2, 16, ReportCoding::DcmExtendedRange)
+        BeamformingReportRate::DcmExtendedRange
     } else {
-        BeamformingReportRate::new(0, 11, ReportCoding::Plain)
+        BeamformingReportRate::Ofdm6M
     }
 }
 
@@ -1393,7 +1382,7 @@ impl RateControl for EspressifRateControl {
             .map(StaRateControlPeerHighestRate::he20_one_spatial_stream);
         let association = StaRateControlAssociation::new(StaRateControlAssociationInput {
             phy,
-            link_metric: StaLinkMetric::from_estimator(link_metric.db()),
+            link_metric,
             p2p: Peering::Infrastructure,
             peer_highest_rate,
             long_range_rates: LongRangeRates::Absent,
@@ -1455,7 +1444,7 @@ impl RateControl for EspressifRateControl {
         if outcome == MpduOutcome::Acknowledged
             && let Some(sample) = ack_snr_db
         {
-            self.association.update_ack_snr(sample);
+            self.association.update_ack_snr(Snr::new(sample));
         }
         let retries = attempts.get() - 1;
         self.association.update_tx_per(u32::from(retries));
