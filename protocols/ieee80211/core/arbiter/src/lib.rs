@@ -212,15 +212,6 @@ impl<Path: PoolPath> Absence<'_, Path> {
     }
 }
 
-/// What a visit listens for.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Purpose {
-    /// Access points of the network.
-    Scan,
-    /// The lost upstream.
-    Search,
-}
-
 /// The radio does not run: the station was not told yet that the run ended, or none began. If one ended,
 /// its notices follow; else the next run is waited for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -381,12 +372,7 @@ pub enum UpstreamFact<K> {
     },
     /// It lost its upstream without an announcement.
     Lost,
-    /// It heard its lost upstream on the channel.
-    Found(SupportedChannel<K>),
-    /// Joining the rediscovered upstream failed. Resume the original
-    /// search and loss deadline; the join did not start a new loss period.
-    JoinFailed,
-    /// Its scan, alone on the port, found no upstream.
+    /// Its connect ended without a link: where our access point was stopped for it, it starts again.
     NotFound,
 }
 
@@ -655,7 +641,9 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
         id
     }
 
-    /// Lease `channel` to the station for `dwell`, from `now` on or as soon as it may be.
+    /// Lease `channel` to the station for `dwell`, from `now` on or as soon as it may be. While the
+    /// upstream is lost and our access point runs, the visits are a search, spaced by
+    /// [`ArbiterPolicy::search`].
     ///
     /// # Errors
     ///
@@ -664,7 +652,6 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
         &mut self,
         now: Instant,
         channel: SupportedChannel<K>,
-        purpose: Purpose,
         dwell: Duration,
         place: LeasePlace<'id, Path>,
     ) -> Result<Visit<'id, K, Path>, (NoRun, LeasePlace<'id, Path>)> {
@@ -672,7 +659,7 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
         let Run::On(run) = &mut self.run else {
             return Err((NoRun, place));
         };
-        let (at, visit) = run.visits(now, id, (channel, purpose, dwell), &self.policy);
+        let (at, visit) = run.visits(now, id, (channel, dwell), &self.policy);
         self.leases.primary = working::Primary::Leased(id, channel, place, at);
         Ok(visit)
     }

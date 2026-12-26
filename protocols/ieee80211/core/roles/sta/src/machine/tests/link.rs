@@ -152,3 +152,65 @@ fn a_background_scan_holds_the_links_data_while_the_station_is_away() {
         assert_eq!(world.link.as_ref().unwrap().carrying, Carrying::Carrying);
     });
 }
+
+/// The repeats of Message 4 ended without an acknowledgement, and the access point has it: its first
+/// frame under the key opens the link, and the station is connected. Nothing of the kind comes, and
+/// the handshake ends by its time.
+#[test]
+fn an_access_point_that_shows_that_it_has_message_4_has_a_station() {
+    for shows in [true, false] {
+        installed(|mint| {
+            let (mut world, ptk) = wpa2_associated::<2>(mint);
+            world.outcomes.push_back(FrameEnd::NotAcknowledged);
+            world.receive(at(50), &retry_message3(&ptk, 2, 0x99));
+            assert!(!world.station.is_connected());
+            assert!(world.awaits_opening.is_some());
+            if shows {
+                world.shows(at(60));
+                assert!(world.station.is_connected());
+                assert!(world.awaits_opening.is_none());
+                return;
+            }
+            while !matches!(world.station.state, State::Idle) {
+                world.advance();
+            }
+            let failed = StaNotice::Disconnected(StaDisconnectReason::HandshakeFailed);
+            assert!(world.take().contains(&Seen::Notify(failed)));
+        });
+    }
+}
+
+/// Message 3 comes again behind a Message 4 that was not acknowledged: it is answered as before, and
+/// the link is opened once, whether the answer is delivered or the access point shows meanwhile that
+/// it has one. The end of the answer frees the station's place for its next frame.
+#[test]
+fn a_repeated_message_3_is_answered_beside_the_wait() {
+    for shows in [true, false] {
+        installed(|mint| {
+            let (mut world, ptk) = wpa2_associated::<2>(mint);
+            world.outcomes.push_back(FrameEnd::NotAcknowledged);
+            world.receive(at(50), &retry_message3(&ptk, 2, 0x99));
+            world.switches.on(Switch::HoldTransmissions);
+            let before = world.frames.len();
+            world.receive(at(60), &retry_message3(&ptk, 3, 0x99));
+            assert_eq!(world.frames.len(), before + 1);
+            world.take();
+            if shows {
+                world.shows(at(61));
+                assert!(world.station.is_connected());
+                world.outcomes.push_back(FrameEnd::NotAcknowledged);
+            }
+            world.end_transmissions(at(62));
+            world.run(at(62));
+            assert!(world.station.is_connected());
+            assert!(world.awaits_opening.is_none());
+            let State::Connected(connected) = &world.station.state else {
+                panic!("it is connected");
+            };
+            assert_eq!(connected.transmission, Transmission::Free);
+            let connected =
+                |seen: &&Seen| matches!(seen, Seen::Notify(StaNotice::Connected { .. }));
+            assert!(world.take().iter().filter(connected).count() <= 1);
+        });
+    }
+}
