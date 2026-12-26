@@ -1,9 +1,17 @@
 # oer-tools-vendor-cli
 
 `cargo vendor-check`: the vendor checks on a chip's pinned artifacts. Its
-commands are `diff`, `copies`, `lineage`, `provenance`, `check provenance`
-and `phy-archive` ([PHY archive audit](PHY_ARCHIVE.md)). The pins come from
+commands are `diff`, `copies`, `lineage`, `provenance`, `check provenance`,
+`check interrupts` and `phy-archive` ([PHY archive audit](PHY_ARCHIVE.md)). The pins come from
 [`oer-build-pins-artifacts`](../../../build/pins/artifacts/README.md).
+
+## Interrupt sources
+
+`cargo vendor-check check interrupts --chip <chip>` compares the number and the name of every
+interrupt source in the chip's rows, bound or not
+(`soc/<vendor>/<soc>/registers/chip.toml`), with the enumeration of the pinned
+`soc/interrupts.h`. It names each source that differs or that one side alone has. Two rows with
+their numbers exchanged load and build, and nothing else sees them.
 
 ## Copies
 

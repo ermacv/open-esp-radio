@@ -1113,7 +1113,7 @@ fn marked() -> TestResult<Fixture> {
     let dictionaries = ["CLOCK_GATE", "RESET"]
         .map(|name| {
             format!(
-                "[[dictionaries]]\nname = \"{name}\"\ndescription = \"A line.\"\nvalues = [{{ name = \"OFF\", value = 0 }}, {{ name = \"ON\", value = 1 }}]\nsources = [\"SRC_HEADER\"]\n"
+                "[[dictionaries]]\nname = \"{name}\"\ndescription = \"A line.\"\nwidth = 1\nvalues = [{{ name = \"OFF\", value = 0, sources = [\"SRC_HEADER\"] }}, {{ name = \"ON\", value = 1, sources = [\"SRC_HEADER\"] }}]\nsources = [\"SRC_HEADER\"]\n"
             )
         })
         .concat();
