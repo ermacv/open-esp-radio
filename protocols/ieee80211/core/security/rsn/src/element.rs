@@ -85,10 +85,6 @@ impl ValidatedRsnElement {
             ManagementProtection::Disabled
         }
     }
-
-    pub fn into_owned(self) -> OwnedRsnIe {
-        self.owned
-    }
 }
 
 /// Validate the CCMP subset implemented by the handshake state machines and

@@ -441,11 +441,6 @@ impl<R> RetryPlan<R> {
         })
     }
 
-    /// The first stage, by value: a frame of one rate takes it.
-    pub fn into_first(self) -> RetryStage<R> {
-        self.first
-    }
-
     /// The stages in order.
     pub fn stages(&self) -> impl Iterator<Item = &RetryStage<R>> {
         core::iter::once(&self.first).chain(self.rest.iter().flatten())
