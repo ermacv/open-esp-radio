@@ -7,9 +7,10 @@
 //! nothing the step does (the registers of `writes`, the program counter,
 //! the bus's accesses).
 
+use super::extensions::IMAGE;
 use super::{
-    Bus, CODE, Called, Contents, End, Loaded, Machine, Memory, RUNS, Reg, Registers, Repeat,
-    SENTINEL, Segment, Stop, Stored, Width,
+    Bus, CODE, Called, Contents, End, Loaded, Machine, Memory, Reg, Registers, Repeat, SENTINEL,
+    Segment, Stop, Stored, Width,
 };
 use oer_analysis_riscv_decode::{Register, decode};
 use oer_portable_values_address_space::{Address, Image};
@@ -69,7 +70,7 @@ fn step(
         Contents::Code(bytes.to_vec()),
     )])
     .expect("one segment");
-    let mut machine = Machine::new(memory, Address::new(CODE), Address::new(SENTINEL), RUNS)
+    let mut machine = Machine::new(memory, Address::new(CODE), Address::new(SENTINEL), IMAGE)
         .expect("the sentinel apart");
     for (n, &value) in registers.iter().enumerate().skip(1) {
         machine.registers_mut().set(Reg::every()[n], value);
@@ -100,7 +101,7 @@ const STATES: u32 = 3;
 /// Check one encoding; how many steps it took, none where the machine does
 /// not run it.
 fn check(bytes: &[u8]) -> Option<u32> {
-    let decoded = decode(bytes, RUNS.extensions()).ok()?;
+    let decoded = decode(bytes, IMAGE.extensions()).ok()?;
     let instruction = decoded.instruction();
     let (reads, writes) = (instruction.reads(), instruction.writes());
     let mut steps = 0;
@@ -184,7 +185,7 @@ fn a_step_changes_what_writes_names_and_depends_on_what_reads_names() {
             }
         }
     }
-    // Both lengths run: the C forms and the base's and M's.
+    // Both lengths run: the 16-bit forms and the others.
     assert!(
         compressed > 0 && encodings > compressed,
         "{compressed} {encodings}"

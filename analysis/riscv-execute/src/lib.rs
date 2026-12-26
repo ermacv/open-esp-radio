@@ -12,22 +12,24 @@
 //! The ISA: <https://docs.riscv.org/reference/isa/unpriv/>.
 #![forbid(unsafe_code)]
 
+mod atomic;
 mod base;
 mod memory;
 mod runs;
+mod stack;
 #[cfg(test)]
 mod tests;
 
 pub use base::Registers;
 pub use memory::{Contents, Layout, Memory, Segment};
 pub use oer_analysis_riscv_decode::Reg;
-pub use runs::{C, Implemented, M, Runs};
+pub use runs::{A, C, Implemented, M, Runs, Zba, Zbb, Zbs, Zcb, Zcmp, Zicsr, Zifencei};
 
 use memory::Fault;
 use oer_analysis_riscv_decode::{
-    Access, AccessKind, Computation, Extend, Extension, Flow, Input, Instruction, Length,
-    LoadWidth, LongerThan32Bits, Memory as Accesses, Register, Target, Trap as DecodedTrap,
-    TrapReturn, Width, decode, length,
+    Access, AccessKind, Computation, Csr, CsrOp, Extend, Extension, Flow, Input, Instruction,
+    Length, LoadWidth, LongerThan32Bits, Memory as Accesses, Operand, Register, Target,
+    Trap as DecodedTrap, TrapReturn, Width, decode, length,
 };
 use oer_portable_values_address_space::{Address, Image};
 use oer_portable_values_bounded::bits::U8;
@@ -119,6 +121,33 @@ pub trait Bus {
     /// A jump or a call to `target`, its link already written: the bus
     /// takes it or leaves it to the code.
     fn call(&mut self, target: Address<Image>, registers: &mut Registers) -> Called;
+    /// The control register `csr`, before the access of the instruction at
+    /// `pc`; none where the bus has no such register.
+    fn read_csr(&mut self, csr: u16, pc: Address<Image>) -> Option<u32> {
+        let _ = (csr, pc);
+        None
+    }
+    /// Give the control register `csr`, which was read just before, `value`.
+    fn write_csr(&mut self, csr: u16, value: u32) {
+        let _ = (csr, value);
+    }
+}
+
+/// What a run tells of itself, for its counts: nothing of it changes the run.
+pub trait Watch {
+    /// The instruction at `pc`, of `length` octets, is about to run.
+    fn runs(&mut self, pc: Address<Image>, length: u32);
+    /// `octets` at `address` are read or written, the machine's memory and the
+    /// bus's alike.
+    fn touches(&mut self, attempt: Attempt, address: Address<Image>, octets: u32);
+}
+
+/// Nobody watches.
+impl Watch for () {
+    #[inline(always)]
+    fn runs(&mut self, _: Address<Image>, _: u32) {}
+    #[inline(always)]
+    fn touches(&mut self, _: Attempt, _: Address<Image>, _: u32) {}
 }
 
 /// Why a run stopped before its return.
@@ -159,6 +188,10 @@ pub enum Stop {
         address: Address<Image>,
         width: Width,
     },
+    /// An atomic access at an address of the bus.
+    AtomicOnBus { address: Address<Image> },
+    /// The bus has no such control register.
+    NoCsr { csr: u16 },
     /// The step budget ran out.
     Budget,
 }
@@ -208,6 +241,8 @@ pub struct Machine {
     /// Each bus load's last arrival since the last store or call: its
     /// address and the registers but its destination.
     arrivals: BTreeMap<Address<Image>, (Address<Image>, Registers)>,
+    /// The word that `lr.w` reserved.
+    reserved: Option<Address<Image>>,
 }
 
 impl Machine {
@@ -236,7 +271,26 @@ impl Machine {
             sentinel,
             runs,
             arrivals: BTreeMap::new(),
+            reserved: None,
         })
+    }
+
+    /// Where it stands: the instruction that runs next, or the one that
+    /// stopped it.
+    pub const fn pc(&self) -> Address<Image> {
+        self.pc
+    }
+
+    /// Go on at `pc`: what an owner of the privileged state does for a trap,
+    /// a return from one and a wait that ended.
+    pub fn go_on_at(&mut self, pc: Address<Image>) {
+        self.arrivals.clear();
+        self.pc = pc;
+    }
+
+    /// The memory, for an owner that writes into it beside the run.
+    pub const fn memory_mut(&mut self) -> &mut Memory {
+        &mut self.memory
     }
 
     /// The registers, for the entry's arguments.
@@ -251,6 +305,11 @@ impl Machine {
 
     /// Run until the sentinel, a stop or `budget` instructions.
     pub fn run(&mut self, bus: &mut impl Bus, budget: u64) -> End {
+        self.run_watched(bus, &mut (), budget)
+    }
+
+    /// As [`Self::run`], told to `watch`.
+    pub fn run_watched(&mut self, bus: &mut impl Bus, watch: &mut impl Watch, budget: u64) -> End {
         let mut steps = 0_u64;
         loop {
             if self.pc == self.sentinel {
@@ -266,7 +325,7 @@ impl Machine {
                     steps,
                 };
             }
-            match self.step(bus) {
+            match self.step(bus, watch) {
                 Ok(()) => steps = steps.saturating_add(1),
                 Err(stop) => {
                     return End::Stopped {
@@ -283,18 +342,17 @@ impl Machine {
     /// its access and its computations, each computed by the one
     /// arithmetic of the integer operations. The program counter moves
     /// only when it completes.
-    fn step(&mut self, bus: &mut impl Bus) -> Result<(), Stop> {
+    fn step(&mut self, bus: &mut impl Bus, watch: &mut impl Watch) -> Result<(), Stop> {
         let (instruction, length, parcel) = self.fetch()?;
         let pc = self.pc;
+        watch.runs(pc, length);
         // The next instruction's address is the machine's word, wrapping
         // at 2^32 as RV32's program counter does.
         let next = pc.get().wrapping_add(length);
-        // The base and M: `Runs` holds no other extension with semantics,
-        // so the decoder gives no other but the base's `unimp` and a trap
-        // return, which end below.
-        match instruction.extension() {
-            None | Some(Extension::M) => {}
-            Some(_) => return Err(Stop::Undecoded { parcel }),
+        // `Runs` holds no extension without semantics here, so the decoder
+        // gives no other.
+        if let Some(Extension::F | Extension::Zcmt) = instruction.extension() {
+            return Err(Stop::Undecoded { parcel });
         }
         if let Instruction::Wfi = instruction {
             return Err(Stop::Wfi);
@@ -303,6 +361,8 @@ impl Machine {
         // read from the registers as they stood at its start.
         let registers = self.registers;
         let r = |register| registers.read(register);
+        // A returning stack form loads its list first.
+        let mut returns = None;
         match instruction.flow() {
             // `unimp` is the encoding defined illegal: it ends as every
             // parcel outside the set ends.
@@ -327,7 +387,10 @@ impl Machine {
                 );
             }
             Flow::Return { through } => {
-                return self.transfer(Address::new(r(through)? & !1), Reg::ZERO, next, bus);
+                if instruction.memory() == Accesses::None {
+                    return self.transfer(Address::new(r(through)? & !1), Reg::ZERO, next, bus);
+                }
+                returns = Some(through);
             }
             Flow::Branch {
                 comparison,
@@ -354,6 +417,15 @@ impl Machine {
                 // The base register's word and the displacement, wrapping:
                 // the access's address.
                 let address = Address::new(r(base)?.wrapping_add(displacement.cast_unsigned()));
+                let (attempt, octets) = match kind {
+                    AccessKind::Load { width, .. } => (Attempt::Load, width.width().bytes()),
+                    AccessKind::LoadReserved { .. } => (Attempt::Load, 4),
+                    AccessKind::Store { width, .. } => (Attempt::Store, width.bytes()),
+                    AccessKind::StoreConditional { .. } | AccessKind::Atomic { .. } => {
+                        (Attempt::Store, 4)
+                    }
+                };
+                watch.touches(attempt, address, u32::from(octets));
                 match kind {
                     AccessKind::Load {
                         into: Register::Integer(dest),
@@ -373,17 +445,28 @@ impl Machine {
                         from: Register::Integer(src),
                         width,
                     } => self.store(address, width, r(src)?, bus)?,
-                    // The float file and the A extension's accesses are
-                    // not of the set.
-                    AccessKind::Load { .. }
-                    | AccessKind::Store { .. }
-                    | AccessKind::LoadReserved { .. }
-                    | AccessKind::StoreConditional { .. }
-                    | AccessKind::Atomic { .. } => return Err(Stop::Undecoded { parcel }),
+                    AccessKind::LoadReserved { into } => {
+                        let value = self.load_reserved(address)?;
+                        self.registers.set(into, value);
+                    }
+                    AccessKind::StoreConditional { from, result } => {
+                        let failed = self.store_conditional(address, r(from)?)?;
+                        self.registers.set(result, u32::from(failed));
+                    }
+                    AccessKind::Atomic { op, from, into } => {
+                        let old = self.atomic(address, op, r(from)?)?;
+                        self.registers.set(into, old);
+                    }
+                    // The float file is not of the set.
+                    AccessKind::Load { .. } | AccessKind::Store { .. } => {
+                        return Err(Stop::Undecoded { parcel });
+                    }
                 }
             }
-            // Zcmp is not of the set.
-            Accesses::Stack(_) => return Err(Stop::Undecoded { parcel }),
+            Accesses::Stack(access) => self.stack(access, bus, watch)?,
+        }
+        if let Instruction::Zicsr(access) = instruction {
+            self.control(access, r, bus)?;
         }
         // A fence has no computation: one hart, and its bus sees each
         // access in program order.
@@ -402,7 +485,48 @@ impl Machine {
             let (left, right) = (input(left)?, input(right)?);
             self.registers.set(dest, op.evaluate(left, right));
         }
+        if let Some(through) = returns {
+            let target = self.registers.read(through)? & !1;
+            return self.transfer(Address::new(target), Reg::ZERO, next, bus);
+        }
         self.pc = Address::new(next);
+        Ok(())
+    }
+
+    /// An access of a control register, which the bus has.
+    fn control(
+        &mut self,
+        Csr {
+            op,
+            dest,
+            source,
+            csr,
+        }: Csr,
+        r: impl Fn(Reg) -> Result<u32, Stop>,
+        bus: &mut impl Bus,
+    ) -> Result<(), Stop> {
+        let given = match source {
+            Operand::Register(register) => r(register)?,
+            Operand::Immediate(value) => value,
+        };
+        let old = bus.read_csr(csr, self.pc).ok_or(Stop::NoCsr { csr })?;
+        let access = Csr {
+            op,
+            dest,
+            source,
+            csr,
+        };
+        if access.writes_csr() {
+            bus.write_csr(
+                csr,
+                match op {
+                    CsrOp::Write => given,
+                    CsrOp::Set => old | given,
+                    CsrOp::Clear => old & !given,
+                },
+            );
+        }
+        self.registers.set(dest, old);
         Ok(())
     }
 

@@ -14,6 +14,8 @@ pub enum Contents {
     ReadOnly(Vec<u8>),
     /// Data: read and written, never fetched.
     Data(Vec<u8>),
+    /// An image's own memory, as the chip has it: fetched, read and written.
+    Image(Vec<u8>),
     /// A stack: each byte is written before it is read, or reading it
     /// stops the run.
     Stack(Vec<Option<u8>>),
@@ -22,7 +24,9 @@ pub enum Contents {
 impl Contents {
     fn len(&self) -> usize {
         match self {
-            Self::Code(bytes) | Self::ReadOnly(bytes) | Self::Data(bytes) => bytes.len(),
+            Self::Code(bytes) | Self::ReadOnly(bytes) | Self::Data(bytes) | Self::Image(bytes) => {
+                bytes.len()
+            }
             Self::Stack(bytes) => bytes.len(),
         }
     }
@@ -162,9 +166,10 @@ impl Memory {
                 let address = address.checked_add(Offset::new(index))?;
                 let (segment, offset) = self.segment(address)?;
                 match &segment.contents {
-                    Contents::Code(bytes) | Contents::ReadOnly(bytes) | Contents::Data(bytes) => {
-                        bytes.get(offset).copied()
-                    }
+                    Contents::Code(bytes)
+                    | Contents::ReadOnly(bytes)
+                    | Contents::Data(bytes)
+                    | Contents::Image(bytes) => bytes.get(offset).copied(),
                     Contents::Stack(bytes) => bytes.get(offset).copied().flatten(),
                 }
             })
@@ -197,7 +202,7 @@ impl Memory {
     ) -> Option<Result<u32, Fault>> {
         let (segment, offset) = self.segment(address)?;
         Some(match &segment.contents {
-            Contents::Code(bytes) => gather(bytes, offset, width)
+            Contents::Code(bytes) | Contents::Image(bytes) => gather(bytes, offset, width)
                 .ok_or_else(|| Fault::Unmapped(first_past(segment, address))),
             Contents::ReadOnly(_) | Contents::Data(_) | Contents::Stack(_) => Err(Fault::NotCode),
         })
@@ -208,10 +213,11 @@ impl Memory {
     pub(crate) fn load(&self, address: Address<Image>, width: Width) -> Option<Result<u32, Fault>> {
         let (segment, offset) = self.segment(address)?;
         Some(match &segment.contents {
-            Contents::Code(bytes) | Contents::ReadOnly(bytes) | Contents::Data(bytes) => {
-                gather(bytes, offset, width)
-                    .ok_or_else(|| Fault::Unmapped(first_past(segment, address)))
-            }
+            Contents::Code(bytes)
+            | Contents::ReadOnly(bytes)
+            | Contents::Data(bytes)
+            | Contents::Image(bytes) => gather(bytes, offset, width)
+                .ok_or_else(|| Fault::Unmapped(first_past(segment, address))),
             Contents::Stack(bytes) => {
                 let mut value = 0_u32;
                 for index in 0..u32::from(width.bytes()) {
@@ -267,7 +273,7 @@ impl Memory {
         };
         Some(match &mut segment.contents {
             Contents::Code(_) | Contents::ReadOnly(_) => Err(Fault::ReadOnly),
-            Contents::Data(memory) => {
+            Contents::Data(memory) | Contents::Image(memory) => {
                 for (place, byte) in memory.iter_mut().skip(offset).zip(written) {
                     *place = *byte;
                 }

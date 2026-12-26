@@ -8,8 +8,8 @@ use oer_analysis_riscv_decode::{Extension, Extensions};
 /// ```compile_fail
 /// use oer_analysis_riscv_decode::Extension;
 /// use oer_analysis_riscv_execute::Runs;
-/// // The A extension is decoded, but this machine does not run it.
-/// const RUNS: Runs = Runs::base().with(Extension::A);
+/// // The F extension is decoded, but this machine does not run it.
+/// const RUNS: Runs = Runs::base().with(Extension::F);
 /// ```
 pub trait Implemented: Copy + sealed::Sealed {
     /// The decoder's member of the extension.
@@ -20,6 +20,14 @@ mod sealed {
     pub trait Sealed {}
     impl Sealed for super::M {}
     impl Sealed for super::C {}
+    impl Sealed for super::A {}
+    impl Sealed for super::Zba {}
+    impl Sealed for super::Zbb {}
+    impl Sealed for super::Zbs {}
+    impl Sealed for super::Zcb {}
+    impl Sealed for super::Zcmp {}
+    impl Sealed for super::Zicsr {}
+    impl Sealed for super::Zifencei {}
 }
 
 /// The M extension: integer multiplication and division (`m.rs`).
@@ -38,6 +46,70 @@ pub struct C;
 
 impl Implemented for C {
     const EXTENSION: Extension = Extension::C;
+}
+
+/// The A extension: atomics: a reservation of one word, held by one hart, and the read-modify-writes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct A;
+
+impl Implemented for A {
+    const EXTENSION: Extension = Extension::A;
+}
+
+/// The Zba extension: address computations.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Zba;
+
+impl Implemented for Zba {
+    const EXTENSION: Extension = Extension::Zba;
+}
+
+/// The Zbb extension: basic bit manipulation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Zbb;
+
+impl Implemented for Zbb {
+    const EXTENSION: Extension = Extension::Zbb;
+}
+
+/// The Zbs extension: single-bit operations.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Zbs;
+
+impl Implemented for Zbs {
+    const EXTENSION: Extension = Extension::Zbs;
+}
+
+/// The Zcb extension: 16-bit forms of other extensions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Zcb;
+
+impl Implemented for Zcb {
+    const EXTENSION: Extension = Extension::Zcb;
+}
+
+/// The Zcmp extension: stack forms: a list of registers stored or loaded, and `sp` moved.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Zcmp;
+
+impl Implemented for Zcmp {
+    const EXTENSION: Extension = Extension::Zcmp;
+}
+
+/// The Zicsr extension: accesses of the control registers, which are the bus's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Zicsr;
+
+impl Implemented for Zicsr {
+    const EXTENSION: Extension = Extension::Zicsr;
+}
+
+/// The Zifencei extension: `fence.i`, which changes nothing: a fetch sees every store.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Zifencei;
+
+impl Implemented for Zifencei {
+    const EXTENSION: Extension = Extension::Zifencei;
 }
 
 /// The set a machine runs: the RV32I base and the implemented extensions

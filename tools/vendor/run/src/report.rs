@@ -795,11 +795,13 @@ const fn stopped_at(stop: Stop) -> Option<Address<Image>> {
         | Stop::ReadOnly { address }
         | Stop::NotCode { address }
         | Stop::UnwrittenStack { address }
+        | Stop::AtomicOnBus { address }
         | Stop::BusRefused { address, .. } => Some(address),
         Stop::Undecoded { .. }
         | Stop::Trap(_)
         | Stop::TrapReturn(_)
         | Stop::Wfi
+        | Stop::NoCsr { .. }
         | Stop::UnsetRegister { .. }
         | Stop::Budget => None,
     }
