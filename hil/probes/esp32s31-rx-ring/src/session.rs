@@ -15,6 +15,7 @@ use crate::phy::{
 use crate::radio::{POLICY, SessionParts};
 use crate::restore::Restore as _;
 use core::cell::Cell;
+use core::convert::Infallible;
 use core::future::Future;
 use core::mem::MaybeUninit;
 use core::task::Poll;
@@ -127,30 +128,51 @@ struct Between {
     close_micros: Option<u32>,
 }
 
-/// What the session keeps for its owner's questions.
-struct Kept<'b> {
-    book: &'b WaitBook,
-    observer: Passing,
+/// The place of what the session keeps and counts, for the image's life: its task lends it, and
+/// its future holds none of it.
+pub(crate) struct SessionPlace {
+    book: MaybeUninit<WaitBook>,
+    stored: MaybeUninit<Stored>,
+}
+
+impl SessionPlace {
+    pub(crate) const fn new() -> Self {
+        Self {
+            book: MaybeUninit::uninit(),
+            stored: MaybeUninit::uninit(),
+        }
+    }
+}
+
+/// The readings that the session keeps for its owner's questions.
+struct Stored {
     fields: crate::restore::Observer,
-    reset: u32,
-    policy: Policy,
-    tally: service::PassTally,
-    last_pass: Option<service::TrackingPass>,
-    /// The registration's own part of what a bring-up reads.
-    registered: (u32, u32),
     /// The PHY's record after the last channel, and its searches.
     record: PhyRecord,
-    brought: Option<service::BroughtUpPhy>,
-    /// When Wi-Fi's level went down before the run in work, and RF's close
-    /// since; absent for a registration's first run.
-    between: Option<Between>,
-    turned: Option<TurnRead>,
     /// The snapshot after the bring-up.
     up: pair::Readings,
     /// The power and clock words just after Wi-Fi's first power-up.
     powered: Option<PowerReadings>,
     words: PowerRecord,
     taken_down: Option<PowerReadings>,
+    policy: Policy,
+    tally: service::PassTally,
+    last_pass: Option<service::TrackingPass>,
+    /// The registration's own part of what a bring-up reads.
+    registered: (u32, u32),
+    brought: Option<service::BroughtUpPhy>,
+    /// When Wi-Fi's level went down before the run in work, and RF's close
+    /// since; absent for a registration's first run.
+    between: Option<Between>,
+    turned: Option<TurnRead>,
+}
+
+/// What the session keeps for its owner's questions.
+struct Kept<'b> {
+    book: &'b WaitBook,
+    stored: &'b mut Stored,
+    observer: Passing,
+    reset: u32,
 }
 
 impl Kept<'_> {
@@ -158,8 +180,11 @@ impl Kept<'_> {
     fn told(&mut self, ask: Ask, reply: Reply<'_>, when: Refusal) {
         let answer = match ask {
             Ask::Host(command) => Told::Answer(self.host(command, when)),
-            Ask::BroughtUp => self.brought.map_or(Told::Refused(when), Told::BroughtUp),
-            Ask::Turned => self.turned.map_or(Told::Refused(when), Told::Turned),
+            Ask::BroughtUp => self
+                .stored
+                .brought
+                .map_or(Told::Refused(when), Told::BroughtUp),
+            Ask::Turned => self.stored.turned.map_or(Told::Refused(when), Told::Turned),
             Ask::TakeDown(_) | Ask::Release => Told::Refused(when),
         };
         reply.answer(answer);
@@ -168,9 +193,9 @@ impl Kept<'_> {
     fn host(&mut self, command: ReceiverCommand, when: Refusal) -> Answer {
         match command {
             ReceiverCommand::RegistrationWaits(_) => self.book.registration().into(),
-            ReceiverCommand::RestoreFields(_) => self.fields.table().into(),
+            ReceiverCommand::RestoreFields(_) => self.stored.fields.table().into(),
             ReceiverCommand::SetPasses(request) => {
-                self.policy = match request.passes {
+                self.stored.policy = match request.passes {
                     service::Passes::Vendor => POLICY,
                     service::Passes::Every { millis, threshold } => {
                         let mut policy = POLICY;
@@ -182,19 +207,19 @@ impl Kept<'_> {
                         policy
                     }
                 };
-                let mut tally = core::mem::take(&mut self.tally);
+                let mut tally = core::mem::take(&mut self.stored.tally);
                 tally.conversions = self.observer.conversions.take();
                 service::PassesSet::Set(tally).into()
             }
-            ReceiverCommand::LastPass(_) => match self.last_pass {
+            ReceiverCommand::LastPass(_) => match self.stored.last_pass {
                 Some(pass) => service::LastPassed::Passed(pass),
                 None => service::LastPassed::NoPass,
             }
             .into(),
             ReceiverCommand::PowerWords(request) => {
                 let words = match request.which {
-                    service::PowerPoint::TakenDown => self.taken_down.as_ref(),
-                    which => self.words.at(self.powered.as_ref(), which),
+                    service::PowerPoint::TakenDown => self.stored.taken_down.as_ref(),
+                    which => self.stored.words.at(self.stored.powered.as_ref(), which),
                 };
                 match words {
                     Some(words) => pair::page(words, request.page),
@@ -202,12 +227,12 @@ impl Kept<'_> {
                 }
                 .into()
             }
-            ReceiverCommand::SnapshotUp(request) if self.brought.is_some() => {
-                pair::page(&self.up, request.page).into()
+            ReceiverCommand::SnapshotUp(request) if self.stored.brought.is_some() => {
+                pair::page(&self.stored.up, request.page).into()
             }
             ReceiverCommand::SnapshotUp(_) => service::SnapshotPage::Refused(when).into(),
-            ReceiverCommand::PhySearches(_) if self.brought.is_some() => {
-                phy::searches_of(&self.record).into()
+            ReceiverCommand::PhySearches(_) if self.stored.brought.is_some() => {
+                phy::searches_of(&self.stored.record).into()
             }
             ReceiverCommand::PhySearches(_) => service::Searches::Refused(when).into(),
             // The port's: the owner asks it.
@@ -243,23 +268,23 @@ impl Kept<'_> {
             calibration_common: branch(outcome.calibration.common),
             calibration_transmit: branch(outcome.calibration.transmit),
         };
-        self.tally.passes = self.tally.passes.saturating_add(1);
+        self.stored.tally.passes = self.stored.tally.passes.saturating_add(1);
         let longest = match (outcome.calibration.common, outcome.calibration.transmit) {
-            (Commit::NotRun, Commit::NotRun) => &mut self.tally.longest_light_micros,
+            (Commit::NotRun, Commit::NotRun) => &mut self.stored.tally.longest_light_micros,
             _ => {
-                self.tally.recalibrated = self.tally.recalibrated.saturating_add(1);
-                &mut self.tally.longest_heavy_micros
+                self.stored.tally.recalibrated = self.stored.tally.recalibrated.saturating_add(1);
+                &mut self.stored.tally.longest_heavy_micros
             }
         };
         *longest = (*longest).max(micros);
-        self.last_pass = Some(pass);
+        self.stored.last_pass = Some(pass);
     }
 
     /// The registration's end: what the next is asked of begins anew.
     fn forget(&mut self) {
-        self.brought = None;
-        self.between = None;
-        self.turned = None;
+        self.stored.brought = None;
+        self.stored.between = None;
+        self.stored.turned = None;
     }
 }
 
@@ -312,13 +337,16 @@ enum Down<'e> {
 }
 
 /// The session's life.
-pub(crate) async fn life<N: QueueNotify>(
+///
+/// No `async fn`: one keeps what it is given twice, as it came and as it is used.
+pub(crate) fn life<'a, N: QueueNotify>(
     parts: SessionParts,
-    link: &mut SessionLink<N>,
-    inbox: &mut Inbox,
+    SessionPlace { book, stored }: &'a mut SessionPlace,
+    link: &'a mut SessionLink<N>,
+    inbox: &'a mut Inbox,
     reset: u32,
-    (app, clock): (&AppTimer<'_>, SystemClock),
-) -> ! {
+    (app, clock): (&'a AppTimer<'a>, SystemClock),
+) -> impl Future<Output = Infallible> + 'a {
     let SessionParts {
         mut radio,
         mut right,
@@ -328,216 +356,225 @@ pub(crate) async fn life<N: QueueNotify>(
         mut wifi,
         cycles,
     } = parts;
-    let book = WaitBook::default();
-    let timer = SessionTimer::counted(app, cycles, &book);
+    let book: &'a WaitBook = book.write(WaitBook::default());
+    let timer = SessionTimer::counted(app, cycles, book);
     let mut kept = Kept {
-        book: &book,
+        book,
+        stored: stored.write(Stored {
+            fields: crate::restore::Observer::default(),
+            record: PhyRecord::CLEAN,
+            up: pair::Readings::new(),
+            powered: None,
+            words: PowerRecord::default(),
+            taken_down: None,
+            policy: POLICY,
+            tally: service::PassTally::default(),
+            last_pass: None,
+            registered: (0, 0),
+            brought: None,
+            between: None,
+            turned: None,
+        }),
         observer: Passing {
             clock,
             dac: FirstDac::default(),
             read: Cell::new(None),
             conversions: Cell::default(),
         },
-        fields: crate::restore::Observer::default(),
         reset,
-        policy: POLICY,
-        tally: service::PassTally::default(),
-        last_pass: None,
-        registered: (0, 0),
-        record: PhyRecord::CLEAN,
-        brought: None,
-        between: None,
-        turned: None,
-        up: pair::Readings::new(),
-        powered: None,
-        words: PowerRecord::default(),
-        taken_down: None,
     };
-    kept.fields.boot(&mut radio, &mut right, &mut bus);
-    let mut sensor = TemperatureSensor::take(&mut sensor, &mut sar);
-    let mut slot = MaybeUninit::uninit();
-    let place = Place::place(&mut slot, &mut radio, &mut right, &mut bus, &timer);
-    loop {
-        // Nothing is registered.
-        while let Came::Other(()) = either(link.mac.arrived(), inbox.arrived()).await {
-            let (ask, reply) = inbox.next().await;
-            match ask {
-                Ask::Release => {
-                    reply.answer(Told::Released);
+    async move {
+        kept.stored.fields.boot(&mut radio, &mut right, &mut bus);
+        let mut sensor = TemperatureSensor::take(&mut sensor, &mut sar);
+        let mut slot = MaybeUninit::uninit();
+        let place = Place::place(&mut slot, &mut radio, &mut right, &mut bus, &timer);
+        loop {
+            // Nothing is registered.
+            while let Came::Other(()) = either(link.mac.arrived(), inbox.arrived()).await {
+                let (ask, reply) = inbox.next().await;
+                match ask {
+                    Ask::Release => {
+                        reply.answer(Told::Released);
+                    }
+                    ask => kept.told(ask, reply, Refusal::NotUp),
                 }
-                ask => kept.told(ask, reply, Refusal::NotUp),
             }
-        }
-        let (_needs, asked) = link.mac.next().await;
-        // The PHY registered: its guard and the powered sensor end with the
-        // block, the sensor after the PHY.
-        let taken = {
-            // Off after the PHY's guard, on every way out.
-            let mut powered = sensor.power_on_for_registration(|| settle(&timer), &timer);
-            kept.fields.before_registration(place);
-            let _before = book.take();
-            let began = timer.now();
-            let settled = powered.settled(&timer).await;
-            let (registered, polls) = {
-                pinned!(register = register(&mut *place, settled, NoopPhyObserver));
-                counted(register).await
-            };
-            kept.registered = (micros_between(began, timer.now()), polls);
-            // The registration's waits are kept whether it completed or failed.
-            book.registered();
-            let Ok(mut phy) = registered else {
-                asked.answer(Err(NoRadio::Registration));
-                continue;
-            };
-            kept.fields.open(service::RestoreAt::Registered, &mut phy);
-            let mut asked = asked;
-            let mut powered = powered;
-            let down = loop {
-                // Pinned where it is made: a life's future is never moved.
-                let (off, after) = apart!(wifi.on(&mut phy, async |on, mac| {
-                    apart!(run(
-                        on,
-                        mac,
-                        asked,
-                        Ends {
-                            link: &mut link.run,
-                            inbox: &mut *inbox
-                        },
-                        &mut kept,
-                        &mut powered,
-                        &timer
-                    ))
-                }));
-                wifi = off;
-                power_words_into(
-                    &mut kept.words.last_down,
-                    phy.radio(),
-                    powered.observe_power_word(),
-                );
-                let went_down = timer.now();
-                kept.turned = None;
-                match after {
-                    After::Stays => {}
-                    After::Ends => break (Down::Failed, powered),
-                }
-                // Nobody needs RF. It stays open for the policy's time.
-                let mut sensor = Sensor::On(powered);
-                let mut close_micros = None;
+            let (_needs, asked) = link.mac.next().await;
+            // The PHY registered: its guard and the powered sensor end with the
+            // block, the sensor after the PHY.
+            let taken = {
+                // Off after the PHY's guard, on every way out.
+                let mut powered = sensor.power_on_for_registration(|| settle(&timer), &timer);
+                kept.stored.fields.before_registration(place);
+                let _before = book.take();
+                let began = timer.now();
+                let settled = powered.settled(&timer).await;
+                let (registered, polls) = {
+                    pinned!(register = register(&mut *place, settled, NoopPhyObserver));
+                    counted(register).await
+                };
+                kept.stored.registered = (micros_between(began, timer.now()), polls);
+                // The registration's waits are kept whether it completed or failed.
+                book.registered();
+                let Ok(mut phy) = registered else {
+                    asked.answer(Err(NoRadio::Registration));
+                    continue;
+                };
+                kept.stored
+                    .fields
+                    .open(service::RestoreAt::Registered, &mut phy);
+                let mut asked = asked;
+                let mut powered = powered;
                 let down = loop {
-                    let idle = async {
-                        match &sensor {
-                            Sensor::On(_) => match went_down.checked_add(kept.policy.rf_idle) {
-                                Some(at) => timer.wait_until(at).await,
-                                None => core::future::pending().await,
+                    // Pinned where it is made: a life's future is never moved.
+                    let (off, after) = apart!(wifi.on(&mut phy, async |on, mac| {
+                        apart!(run(
+                            on,
+                            mac,
+                            asked,
+                            Ends {
+                                link: &mut link.run,
+                                inbox: &mut *inbox
                             },
-                            Sensor::Off(_) => core::future::pending().await,
+                            &mut kept,
+                            &mut powered,
+                            &timer
+                        ))
+                    }));
+                    wifi = off;
+                    power_words_into(
+                        &mut kept.stored.words.last_down,
+                        phy.radio(),
+                        powered.observe_power_word(),
+                    );
+                    let went_down = timer.now();
+                    kept.stored.turned = None;
+                    match after {
+                        After::Stays => {}
+                        After::Ends => break (Down::Failed, powered),
+                    }
+                    // Nobody needs RF. It stays open for the policy's time.
+                    let mut sensor = Sensor::On(powered);
+                    let mut close_micros = None;
+                    let down = loop {
+                        let idle = async {
+                            match &sensor {
+                                Sensor::On(_) => {
+                                    match went_down.checked_add(kept.stored.policy.rf_idle) {
+                                        Some(at) => timer.wait_until(at).await,
+                                        None => core::future::pending().await,
+                                    }
+                                }
+                                Sensor::Off(_) => core::future::pending().await,
+                            }
+                        };
+                        match either(either(link.mac.arrived(), inbox.arrived()), idle).await {
+                            Came::First(Came::First(())) => break None,
+                            Came::First(Came::Other(())) => {
+                                let (ask, reply) = inbox.next().await;
+                                match ask {
+                                    Ask::TakeDown(kind) => break Some(Down::Asked(kind, reply)),
+                                    Ask::Release => break Some(Down::Released(reply)),
+                                    ask => kept.told(ask, reply, Refusal::NotUp),
+                                }
+                            }
+                            Came::Other(()) => {
+                                let Sensor::On(mut on) = sensor else {
+                                    continue;
+                                };
+                                let began = timer.now();
+                                let closed = match phy.rf() {
+                                    Rf::Open(open) => open.close(on.settled(&timer).await).is_ok(),
+                                    Rf::Closed(_) | Rf::Out => false,
+                                };
+                                if !closed {
+                                    sensor = Sensor::On(on);
+                                    break Some(Down::Failed);
+                                }
+                                close_micros = Some(micros_between(began, timer.now()));
+                                sensor = Sensor::Off(on.switch_off());
+                            }
                         }
                     };
-                    match either(either(link.mac.arrived(), inbox.arrived()), idle).await {
-                        Came::First(Came::First(())) => break None,
-                        Came::First(Came::Other(())) => {
-                            let (ask, reply) = inbox.next().await;
-                            match ask {
-                                Ask::TakeDown(kind) => break Some(Down::Asked(kind, reply)),
-                                Ask::Release => break Some(Down::Released(reply)),
-                                ask => kept.told(ask, reply, Refusal::NotUp),
-                            }
-                        }
-                        Came::Other(()) => {
-                            let Sensor::On(mut on) = sensor else {
-                                continue;
-                            };
-                            let began = timer.now();
-                            let closed = match phy.rf() {
-                                Rf::Open(open) => open.close(on.settled(&timer).await).is_ok(),
-                                Rf::Closed(_) | Rf::Out => false,
-                            };
-                            if !closed {
-                                sensor = Sensor::On(on);
-                                break Some(Down::Failed);
-                            }
-                            close_micros = Some(micros_between(began, timer.now()));
-                            sensor = Sensor::Off(on.switch_off());
-                        }
+                    // The override's acquire at `phy_wakeup_init`, before the wake.
+                    powered = sensor.on(&timer);
+                    if let Some(down) = down {
+                        break (down, powered);
                     }
+                    asked = link.mac.next().await.1;
+                    kept.stored.between = Some(Between {
+                        went_down,
+                        close_micros,
+                    });
                 };
-                // The override's acquire at `phy_wakeup_init`, before the wake.
-                powered = sensor.on(&timer);
-                if let Some(down) = down {
-                    break (down, powered);
+                let (down, powered) = down;
+                kept.forget();
+                match down {
+                    Down::Failed => {
+                        drop(phy);
+                        drop(powered);
+                        None
+                    }
+                    Down::Released(reply) => {
+                        drop(phy);
+                        drop(powered);
+                        Some((None, reply))
+                    }
+                    Down::Asked(kind, reply) => {
+                        let taken = take_down(phy, powered, kind, cycles, &timer).await;
+                        Some((Some(taken), reply))
+                    }
                 }
-                asked = link.mac.next().await.1;
-                kept.between = Some(Between {
-                    went_down,
-                    close_micros,
-                });
             };
-            let (down, powered) = down;
-            kept.forget();
-            match down {
-                Down::Failed => {
-                    drop(phy);
-                    drop(powered);
-                    None
+            let taken = match taken {
+                // A registration let go is made here, the guard gone.
+                Some((Some(Taken::Registration { polls }), reply)) => {
+                    let (ended, taken, began) = {
+                        // Powered for the registration as a bring-up's, switched off
+                        // at this scope's end, after the registration's future.
+                        let mut powered =
+                            sensor.power_on_for_registration(|| settle(&timer), &timer);
+                        let settled = powered.settled(&timer).await;
+                        pinned!(register = register(&mut *place, settled, NoopPhyObserver));
+                        let (ended, taken) = polled_at_most(register, polls).await;
+                        (ended.is_some(), taken, cycles.sample())
+                        // The registration's future is let go here, at its scope's
+                        // end, with what it holds.
+                    };
+                    let dropped = cycles.sample().since(began);
+                    Some((Some((dropped, taken, ended)), reply))
                 }
-                Down::Released(reply) => {
-                    drop(phy);
-                    drop(powered);
-                    Some((None, reply))
+                Some((
+                    Some(Taken::Done {
+                        cycles,
+                        polls,
+                        finished,
+                    }),
+                    reply,
+                )) => Some((Some((cycles, polls, finished)), reply)),
+                Some((None, reply)) => Some((None, reply)),
+                None => None,
+            };
+            taken_down_words_into(
+                &mut kept.stored.taken_down,
+                place.radio(),
+                sensor.observe_power_word(),
+            );
+            kept.stored.fields.taken_down(place);
+            match taken {
+                Some((Some((cycles, polls, finished)), reply)) => {
+                    reply.answer(Told::TakenDown(TakenDown {
+                        record: place.radio().last_phy_take_down().map(phy::record_of),
+                        cycles,
+                        polls,
+                        finished,
+                    }));
                 }
-                Down::Asked(kind, reply) => {
-                    let taken = take_down(phy, powered, kind, cycles, &timer).await;
-                    Some((Some(taken), reply))
+                Some((None, reply)) => {
+                    reply.answer(Told::Released);
                 }
+                None => {}
             }
-        };
-        let taken = match taken {
-            // A registration let go is made here, the guard gone.
-            Some((Some(Taken::Registration { polls }), reply)) => {
-                let (ended, taken, began) = {
-                    // Powered for the registration as a bring-up's, switched off
-                    // at this scope's end, after the registration's future.
-                    let mut powered = sensor.power_on_for_registration(|| settle(&timer), &timer);
-                    let settled = powered.settled(&timer).await;
-                    pinned!(register = register(&mut *place, settled, NoopPhyObserver));
-                    let (ended, taken) = polled_at_most(register, polls).await;
-                    (ended.is_some(), taken, cycles.sample())
-                    // The registration's future is let go here, at its scope's
-                    // end, with what it holds.
-                };
-                let dropped = cycles.sample().since(began);
-                Some((Some((dropped, taken, ended)), reply))
-            }
-            Some((
-                Some(Taken::Done {
-                    cycles,
-                    polls,
-                    finished,
-                }),
-                reply,
-            )) => Some((Some((cycles, polls, finished)), reply)),
-            Some((None, reply)) => Some((None, reply)),
-            None => None,
-        };
-        taken_down_words_into(
-            &mut kept.taken_down,
-            place.radio(),
-            sensor.observe_power_word(),
-        );
-        kept.fields.taken_down(place);
-        match taken {
-            Some((Some((cycles, polls, finished)), reply)) => {
-                reply.answer(Told::TakenDown(TakenDown {
-                    record: place.radio().last_phy_take_down().map(phy::record_of),
-                    cycles,
-                    polls,
-                    finished,
-                }));
-            }
-            Some((None, reply)) => {
-                reply.answer(Told::Released);
-            }
-            None => {}
         }
     }
 }
@@ -561,12 +598,12 @@ async fn run<'t, N: QueueNotify>(
     timer: &SessionTimer<'t>,
 ) -> (MacAtRest, After) {
     let Ends { link, inbox } = ends;
-    let first = kept.brought.is_none();
-    let between = kept.between.take();
+    let first = kept.stored.brought.is_none();
+    let between = kept.stored.between.take();
     let words = if first {
-        &mut kept.powered
+        &mut kept.stored.powered
     } else {
-        &mut kept.words.last_up
+        &mut kept.stored.words.last_up
     };
     power_words_into(words, on.over().radio(), sensor.observe_power_word());
     let power_micros = between.map_or(0, |between| micros_between(between.went_down, timer.now()));
@@ -577,7 +614,7 @@ async fn run<'t, N: QueueNotify>(
         let mut with = With {
             sensor: &mut *sensor,
             timer,
-            policy: &kept.policy,
+            policy: &kept.stored.policy,
             observer: &kept.observer,
         };
         apart!(Run::begin(on, mac, asked, &mut with))
@@ -589,7 +626,7 @@ async fn run<'t, N: QueueNotify>(
     let begin_micros = micros_between(began, timer.now());
     if closed {
         power_words_into(
-            &mut kept.words.woken,
+            &mut kept.stored.words.woken,
             on.over().radio(),
             sensor.observe_power_word(),
         );
@@ -608,7 +645,7 @@ async fn run<'t, N: QueueNotify>(
     loop {
         kept.observer.read.set(None);
         // Taken for each turn: the owner may set another between two.
-        let policy = kept.policy;
+        let policy = kept.stored.policy;
         let came = {
             let mut with = With {
                 sensor: &mut *sensor,
@@ -625,15 +662,15 @@ async fn run<'t, N: QueueNotify>(
             }
             Came::First(Turned::Channel(Ok(_cap))) => {
                 let phy = on.over();
-                kept.record = *phy.state().record();
+                kept.stored.record = *phy.state().record();
                 let temperature_dac = kept.observer.dac.get();
-                let record = phy::phy_record_of(&kept.record);
-                if kept.brought.is_none() {
-                    kept.fields.open(service::RestoreAt::Tuned, phy);
+                let record = phy::phy_record_of(&kept.stored.record);
+                if kept.stored.brought.is_none() {
+                    kept.stored.fields.open(service::RestoreAt::Tuned, phy);
                     let code = sensor.settled(timer).await.reader().code();
                     pair_up(kept, phy, sensor, code);
-                    let (register_micros, register_polls) = kept.registered;
-                    kept.brought = Some(service::BroughtUpPhy {
+                    let (register_micros, register_polls) = kept.stored.registered;
+                    kept.stored.brought = Some(service::BroughtUpPhy {
                         register_micros,
                         register_polls,
                         temperature_dac,
@@ -641,7 +678,7 @@ async fn run<'t, N: QueueNotify>(
                     });
                 }
                 if let Some(rf) = turning.take() {
-                    kept.turned = Some(TurnRead {
+                    kept.stored.turned = Some(TurnRead {
                         rf,
                         temperature_dac,
                         record,
@@ -651,9 +688,9 @@ async fn run<'t, N: QueueNotify>(
             Came::First(Turned::Tracked(Ok(outcome))) => {
                 let phy = on.over();
                 kept.tracked(&outcome, phy);
-                if !pointed && kept.brought.is_some() {
+                if !pointed && kept.stored.brought.is_some() {
                     pointed = true;
-                    kept.fields.open(
+                    kept.stored.fields.open(
                         service::RestoreAt::Tracked {
                             common: matches!(outcome.calibration.common, Commit::Committed),
                         },
@@ -670,7 +707,7 @@ async fn run<'t, N: QueueNotify>(
 /// The registers after a bring-up, in a frame of its own.
 #[inline(never)]
 fn pair_up(kept: &mut Kept<'_>, phy: &mut Phy<'_, '_, '_>, sensor: &Powered<'_>, code: Code) {
-    phy::up(&mut kept.up, kept.reset, phy, sensor, code);
+    phy::up(&mut kept.stored.up, kept.reset, phy, sensor, code);
 }
 
 /// What a take-down did, or the registration to make after it, with the
