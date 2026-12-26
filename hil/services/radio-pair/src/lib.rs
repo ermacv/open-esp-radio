@@ -734,14 +734,13 @@ pub enum Counters {
     Refused(Refusal),
 }
 
-/// The MAC's ordinary receive counters (`PrimaryStatistics`).
+/// The MAC's ordinary receive counters (`PrimaryStatistics`), sixteen-bit counters.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct MacCounters {
     pub mpdu: u16,
     pub fcs_error: u16,
     pub abort: u16,
     pub abort_fcs_pass: u16,
-    pub power_drop_error: u16,
     pub signal_field: u16,
     pub end: u16,
     pub data_success: u16,
@@ -768,6 +767,7 @@ pub struct DecodeCounters {
     pub nrx_service: u16,
     pub nrx_tx_over: u16,
     pub nrx_unsupported: u16,
+    pub nrx_power_drop: u16,
 }
 
 /// The MAC's and the baseband's hang counters (`HangStatistics`).

@@ -40,8 +40,65 @@ pub enum Word {
     /// Completed, with the walker's `LENGTH`.
     Done {
         /// The bytes the walker wrote in this descriptor's buffer.
-        length: u16,
+        length: BufferBytes,
     },
+}
+
+/// The octets of one descriptor's buffer that the walker says it wrote: its `LENGTH`, not yet held
+/// against what it may write.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BufferBytes(u16);
+
+impl BufferBytes {
+    /// `octets` of them.
+    #[must_use]
+    pub const fn new(octets: u16) -> Self {
+        Self(octets)
+    }
+
+    /// Their number.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        // Lossless: a 16-bit number.
+        self.0 as usize
+    }
+}
+
+/// The octets of a frame behind its header, as the hardware wrote them: a word more than the frame
+/// itself at most.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FrameBytes(usize);
+
+impl FrameBytes {
+    /// `octets` of them.
+    #[must_use]
+    pub const fn new(octets: usize) -> Self {
+        Self(octets)
+    }
+
+    /// Their number.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+/// The octets of a unit from its first: its header, then its frame's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UnitBytes(usize);
+
+impl UnitBytes {
+    /// `octets` of them.
+    #[must_use]
+    pub const fn new(octets: usize) -> Self {
+        Self(octets)
+    }
+
+    /// Their number.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
 }
 
 /// Where one of the walker's two cursor words, `LAST` and `NEXT`, points in a
@@ -113,7 +170,7 @@ pub enum CopyRefused {
     /// The place is shorter than the unit's bytes.
     Short {
         /// The unit's bytes.
-        needed: usize,
+        needed: UnitBytes,
     },
     /// The unit may not be re-armed in place now.
     Blocked(RebindBlocked),
@@ -252,21 +309,21 @@ pub trait Port<const N: usize> {
     fn control(&self, at: Index<N>) -> Self::Control;
     /// A single unit's frame from its `LENGTH`, or `None` when the walker
     /// must not write that length.
-    fn single(&self, length: u16) -> Option<Self::Single>;
+    fn single(&self, length: BufferBytes) -> Option<Self::Single>;
     /// A single unit's frame's bytes.
-    fn single_len(&self, frame: Self::Single) -> usize;
+    fn single_len(&self, frame: Self::Single) -> FrameBytes;
     /// A chain's last buffer's bytes from its `LENGTH`, or `None` when the
     /// walker must not write that length.
-    fn chain_last(&self, length: u16) -> Option<Self::Last>;
+    fn chain_last(&self, length: BufferBytes) -> Option<Self::Last>;
     /// A chain's unit's bytes from its first octet, its header's included: its
     /// `count` descriptors, `last` its last's.
-    fn chain_len(&self, count: usize, last: Self::Last) -> usize;
+    fn chain_len(&self, count: usize, last: Self::Last) -> UnitBytes;
     /// The unit's buffer out, `spare` armed in its descriptor with a zero
     /// link: the unit's buffer, CPU-held, its span the frame.
     fn rebind(&mut self, unit: Exchangeable<N, Self::Single>, spare: Self::Buffer) -> Self::Buffer;
     /// A chain's unit copied into `into` from its first octet, its header's
     /// included, in order: the count copied.
-    fn copy_chain(&self, unit: &Completed<N>, last: Self::Last, into: &mut [u8]) -> usize;
+    fn copy_chain(&self, unit: &Completed<N>, last: Self::Last, into: &mut [u8]) -> UnitBytes;
     /// The unit's descriptors re-armed with their own buffers; its last
     /// descriptor's link zero and, for a chain, the one before it zero too
     /// (it becomes the tail); the links between the others the walker's own
@@ -607,7 +664,7 @@ impl<const N: usize, P: Port<N>, const L: usize> ChainFit<'_, '_, N, P, L> {
     /// Its unit joined into `place` from its first octet by one copy, then its
     /// buffers re-armed in place and linked behind the tail: the unit's bytes,
     /// its header's included.
-    pub fn join(self, place: &mut [u8; L]) -> usize {
+    pub fn join(self, place: &mut [u8; L]) -> UnitBytes {
         let copied = self.walk.port.copy_chain(&self.unit, self.last, place);
         self.walk.port.rearm(Rearmable { unit: self.unit });
         self.walk.linked(self.unit);
@@ -826,14 +883,14 @@ enum Offer<S, L> {
 impl<'v, 'w, const N: usize, P: Port<N>> SingleUnit<'v, 'w, N, P> {
     /// The frame's bytes above the floor.
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub fn len(&self) -> FrameBytes {
         self.walk.port.single_len(self.frame)
     }
 
     /// Whether the frame has no byte above the floor.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.len().get() == 0
     }
 
     /// Whether its buffer may leave for a spare: the proof of the rebind, or
@@ -877,14 +934,14 @@ impl<'v, 'w, const N: usize, P: Port<N>> ChainUnit<'v, 'w, N, P> {
     /// The unit's bytes from its first octet: what the walker wrote, its
     /// header's included.
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub fn len(&self) -> UnitBytes {
         self.walk.port.chain_len(self.unit.count, self.last)
     }
 
     /// Whether the unit has no byte.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.len().get() == 0
     }
 
     /// The control word of each of its descriptors but the last, in order,
@@ -905,7 +962,7 @@ impl<'v, 'w, const N: usize, P: Port<N>> ChainUnit<'v, 'w, N, P> {
     /// shorter than the unit, or the unit may not be re-armed in place now.
     pub fn fit<const L: usize>(self) -> Result<ChainFit<'v, 'w, N, P, L>, (CopyRefused, Self)> {
         let needed = self.len();
-        if L < needed {
+        if L < needed.get() {
             return Err((CopyRefused::Short { needed }, self));
         }
         if let Some(blocked) = self.walk.cursor.blocks(self.unit.last) {

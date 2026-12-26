@@ -19,7 +19,7 @@ use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::receive::WalkerEdge;
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerIndex, TxPowerPair};
-use oer_ip_espressif_wifi_mac_receive_order::Anomaly;
+use oer_ip_espressif_wifi_mac_receive_order::{Anomaly, FrameBytes};
 use oer_portable_machine_model::Direction;
 use oer_portable_memory_dma::arena::{ArenaPlace, Handle};
 use oer_portable_memory_hand_over::{AffineSpscQueue, AtomicWaker, Latch, LatchRaise};
@@ -51,7 +51,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
     MacInterruptSeen, MacInterruptSeenSet, WifiRxDmaRegisters,
 };
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
-    Down, Ends, FrameBytes, Served as KeptServed, Stop,
+    Down, Ends, Served as KeptServed, Stop,
 };
 
 use super::*;

@@ -598,7 +598,7 @@ pub(crate) fn words(
     let head = [
         pointer(standing.cursor.last),
         pointer(standing.cursor.next),
-        index(standing.tail),
+        index(standing.tail.get()),
         u32::from(standing.tail_done),
         pointer(standing.again.last),
         pointer(standing.again.next),
@@ -645,7 +645,9 @@ pub(crate) fn ring_report(
             last: pointer(word(0)),
             next: pointer(word(1)),
         },
-        tail: index(word(2)).unwrap_or(0),
+        tail: index(word(2))
+            .and_then(|at| Index::new(at).ok())
+            .unwrap_or(Index::FIRST),
         tail_done: word(3) != 0,
         again: Cursor {
             last: pointer(word(4)),
