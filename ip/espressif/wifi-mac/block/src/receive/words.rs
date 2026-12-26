@@ -48,14 +48,14 @@ impl MacRxNextDescriptorObservation {
 /// null, which lies under [`FIRST_OFFSET`], comes to an address above the memory
 /// is not known.
 ///
-/// SOURCE: `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`.
+/// SOURCE(esp32s31): `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`.
 const fn last_offset<M: DmaWindow>() -> U32<20> {
     U32::field::<0>(M::RANGE.end.saturating_sub(1))
 }
 
 /// The first offset the walker may load a descriptor from: none is at zero.
 ///
-/// SOURCE: `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`.
+/// SOURCE(esp32s31): `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`.
 const FIRST_OFFSET: U32<20> = U32::constant::<4>();
 
 impl<P: Placement> ReceiveWalker<P> {
@@ -66,7 +66,7 @@ impl<P: Placement> ReceiveWalker<P> {
 
     /// Initialize the RX walker configuration without publishing a descriptor.
     ///
-    /// SOURCE: first four RMWs of complete pinned
+    /// SOURCE(esp32s31): first four RMWs of complete pinned
     /// `libpp.a[hal_mac.o]::mac_rxbuf_init`. Its final descriptor-base store
     /// is deliberately excluded because the RX ring owner publishes it later.
     /// The first word's value is the vendor's later one ([`last_offset`]).
@@ -138,7 +138,7 @@ impl<P: Placement> ReceiveWalker<P> {
     /// Enable the hardware-beacon selection for RX-buffer reload, the edge
     /// complete `hal_init` takes on the walker's control word.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_mac.o]::hal_init`, offsets
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_init`, offsets
     /// `0xcc..0x12a`.
     pub fn enable_hw_beacon_reload(&mut self, _mac: &mut Prepared<P>) {
         self.0.modify_rx_control(|w| {
@@ -150,7 +150,7 @@ impl<P: Placement> ReceiveWalker<P> {
     /// last direct edge of
     /// `mac_txrx_init`.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_mac.o]::mac_txrx_init`, offsets
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::mac_txrx_init`, offsets
     /// `0xee..0x16e`.
     pub fn clear_enable(&mut self, _mac: &mut Prepared<P>) {
         self.clear_mac_rx_walker_enable();

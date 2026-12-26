@@ -1,6 +1,7 @@
 //! The order in every order of events, against the walker that follows links
 //! (`oer-ip-espressif-wifi-mac-model`).
 
+use oer_portable_values_bounded::Index;
 use static_assertions::assert_not_impl_any;
 use std::vec::Vec;
 
@@ -270,7 +271,7 @@ fn a_length_the_walker_must_not_write_stops_the_walk_as_an_anomaly() {
     model.air(100, Air::Addressed);
     model.air(100, Air::Addressed);
     // A single unit's LENGTH below the floor.
-    model.corrupt_length(1, 10);
+    model.corrupt_length(Index::constant::<1>(), 10);
     let (served, ended) = serve(&mut list, &mut model, Keep::Spares(4), &mut spare);
     assert_eq!(served.rebound, [1]);
     assert_eq!(
@@ -825,7 +826,11 @@ fn a_unit_longer_than_the_walker_s_list_is_a_length_anomaly() {
     assert_eq!(list.tail().get(), N - 1);
     // The walker writes on into the appended descriptor as if the chain went
     // on: one unit of N descriptors from `start`, ending at the tail.
-    model.extend_past_its_list(N - 2, N - 1, 40);
+    model.extend_past_its_list(
+        Index::constant::<{ N - 2 }>(),
+        Index::constant::<{ N - 1 }>(),
+        40,
+    );
     let mut walk = list.walk(&mut model);
     assert!(walk.next_unit().is_none());
     assert_eq!(
@@ -957,7 +962,7 @@ fn the_first_anomaly_of_a_walk_is_the_one_its_end_answers() {
     model.air(100, Air::Addressed);
     // The second unit's length is wrong; the doorbell for the first, after it,
     // is not taken.
-    model.corrupt_length(1, 10);
+    model.corrupt_length(Index::constant::<1>(), 10);
     model.doorbell = Doorbell::Stuck;
     let (served, ended) = serve(&mut list, &mut model, Keep::Spares(4), &mut spare);
     assert_eq!(served.rebound, [1]);

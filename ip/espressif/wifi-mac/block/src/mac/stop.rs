@@ -10,7 +10,7 @@ use crate::registers::control::{PowerSaveTxBlock, TxBlockStopRequestHigh};
 /// How long the MAC's stop request is held before the block's reset, or
 /// before its activity is read.
 ///
-/// SOURCE: complete pinned `libpp.a[hal_mac.o]::hal_mac_deinit`, its wait
+/// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_mac_deinit`, its wait
 /// after the stop request; run 230/3a (the vendor's order: the walker's
 /// edge, the stop request and 20 µs, then `RST_WIFIMAC`).
 pub const MAC_STOP_HOLD: SettleLimit = SettleLimit::constant::<20>();

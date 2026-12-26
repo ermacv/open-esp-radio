@@ -2,8 +2,7 @@
 
 This HAL module owns stable descriptors and packet backing. MAC owners select queues,
 prepare transmission parameters and interpret completion; the runtime drives
-their interrupt and deadline transitions. Ordinary TX uses internal DMA SRAM.
-The diagnostic PSRAM and aggregate paths have separate admission contracts.
+their interrupt and deadline transitions. Transmission uses internal DMA SRAM.
 
 ## Ordinary TX handoff and reuse
 
