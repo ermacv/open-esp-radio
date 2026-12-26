@@ -65,7 +65,7 @@ use oer_protocols_ieee80211_core_security_rsn::{
 };
 use oer_protocols_ieee80211_core_upper_mac::management::management_rate;
 use oer_protocols_ieee80211_core_upper_mac::management::unicast;
-use oer_protocols_ieee80211_core_upper_mac::protection::{BasicRates, BssProtection};
+use oer_protocols_ieee80211_core_upper_mac::protection::{BasicRates, BssProtection, Widest};
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::ap::profile::ApChannelError;
 use oer_protocols_ieee80211_wire::ap::{
@@ -1483,6 +1483,7 @@ impl<const CLIENTS: usize> Network<CLIENTS> {
                 edca: config.edca,
                 // Its members are none yet, and the engine knows the BSS's own part.
                 protection: BssProtection::UNPROTECTED,
+                widest: Widest::Channel,
                 color: BssColor::ZERO,
                 own: unicast(self.rate),
             },

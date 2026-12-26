@@ -417,6 +417,7 @@ impl DataEngine for Meeting<'_, '_> {
                     bss: BssData {
                         edca: SupportedEdca::new(link.bss.edca.get()).unwrap(),
                         protection: link.bss.protection,
+                        widest: link.bss.widest,
                         color: link.bss.color,
                         own: link.bss.own,
                     },

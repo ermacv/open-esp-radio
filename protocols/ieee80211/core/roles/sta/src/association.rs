@@ -6,7 +6,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Ieee80211Capabilities, PhyFormat, SupportedChannel, Width,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::{HePeer, NegotiatedPhy, PeerFormat};
-use oer_protocols_ieee80211_core_upper_mac::protection::{BasicRates, BssProtection};
+use oer_protocols_ieee80211_core_upper_mac::protection::{
+    BasicRates, BssProtection, TxopRtsThreshold,
+};
 use oer_protocols_ieee80211_wire::phy::PhyRate;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
@@ -250,7 +252,7 @@ pub fn erp_protection(
 pub struct StaAssociatedPeer {
     pub format: PeerFormat,
     pub legacy_rates: oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates,
-    /// The protection facts of the BSS the transmitter's planner applies.
+    /// The protection facts of the BSS as the association found them; its beacons change them.
     pub protection: oer_protocols_ieee80211_core_upper_mac::protection::BssProtection,
     /// The EDCA parameters the station's interface contends with: those
     /// of the Association Response's WMM Parameter element, else those the
@@ -411,7 +413,9 @@ impl StaAssociatedPeer {
             protection: BssProtection {
                 erp,
                 ht: HtProtectionMode::from_operation_ie(access_point.ht_operation_ie_bytes()),
-                he_txop_rts_threshold: he_peer_state.and_then(|state| state.rts_threshold()),
+                he_txop_rts_threshold: he_peer_state.map_or(TxopRtsThreshold::Off, |state| {
+                    TxopRtsThreshold::Off.after(state.rts_threshold())
+                }),
                 basic_rates: BasicRates::from_rate_elements(
                     access_point.supported_rates_bytes(),
                     access_point.extended_supported_rates_bytes(),

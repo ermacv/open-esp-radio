@@ -642,7 +642,7 @@ The plane keeps two things apart:
 
 | | What it holds | Whose |
 |---|---|---|
-| `BssData` | the supported EDCA set the chains contend by (its access categories close admission and name each MSDU's lifetime), the BSS's protection facts, its color; beside it each category's contention window | the interface's, once: a station's from its association (`DataPlane::join`), and until then the standard's default set; an access point's from its engine's making |
+| `BssData` | the supported EDCA set the chains contend by (its access categories close admission and name each MSDU's lifetime), the BSS's protection facts, how wide its PPDUs may be, its color; beside it each category's contention window | the interface's, once: a station's from its association (`DataPlane::join`) and from what the beacons change (`DataPlane::follow`), and until then the standard's default set; an access point's from its engine's making |
 | `PeerLink` | the header template, the aggregate retry, the HT limits, whether management frames are protected, each TID's `TxWindow` | each linked peer's |
 
 `DataPlane::link` takes a peer's `PeerLink` into its place, a new generation
@@ -888,7 +888,7 @@ from then on it has one end, which brings the ticket back.
 | `Frame` | sends an MPDU that the controller encoded in a block of the port, in the clear and without its numbers | `Delivered`, `NotAcknowledged` or `NotSent` with why, and a block for the next |
 | `Ask` | the TID rests: it is lent no buffer. As the port holds nothing of it the engine writes the ADDBA Request, which names the TID's next number | the Request's |
 | `Agreement` | the TID rests no more, with a window from that number or with none. It is said at every end of a negotiation | at once |
-| `Link` | makes the link, held, or gives a made one another EDCA set | at once |
+| `Link` | makes the link, held, or gives a made one the network's other rules of the air (`BssData`) | at once |
 | `Release` | the link's data goes | at once |
 | `Unlink` | ends the link | once none of its keys is installed or being written |
 | `Receive` | sets the interface's receive rule, and what is done with its protected frames | at once |

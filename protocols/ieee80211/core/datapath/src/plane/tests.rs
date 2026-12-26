@@ -317,6 +317,15 @@ impl<'id> World<'id> {
         }
     }
 
+    /// The access point announces the EDCA set `edca`.
+    fn contends(&mut self, edca: SupportedEdca<ModelCaps>) {
+        let bss = BssData {
+            edca,
+            ..*self.plane.bss()
+        };
+        self.plane.follow(bss);
+    }
+
     fn now(&self) -> Instant {
         Instant::from_micros(self.micros)
     }
@@ -709,7 +718,7 @@ fn edca_while_on_air(model: Installed<'_>) {
     // The access point announces AC_BE with AIFSN 7, ECWmin 2 and ECWmax 3
     // while the retry is on the air: the chain keeps what it started with,
     // and the window is held inside the new bounds.
-    world.plane.edca(best_effort_set(7, 2, 3));
+    world.contends(best_effort_set(7, 2, 3));
     assert_eq!(
         world.port.published().last().unwrap().aifsn.get(),
         3,
@@ -777,7 +786,7 @@ fn edca_holds_the_window(model: Installed<'_>) {
     world.settle();
     // The window is 5 now, above the new set's ECWmax 3: the retry's start,
     // with no failure between, contends in the window held at ECWmax.
-    world.plane.edca(best_effort_set(7, 2, 3));
+    world.contends(best_effort_set(7, 2, 3));
     world.publish();
     let next = world.port.published().last().unwrap();
     assert_eq!(
@@ -789,7 +798,7 @@ fn edca_holds_the_window(model: Installed<'_>) {
     world.settle();
     // The window is 2 now, below the next set's ECWmin 6: the next start
     // contends in the window raised to ECWmin.
-    world.plane.edca(best_effort_set(3, 6, 8));
+    world.contends(best_effort_set(3, 6, 8));
     world.taken(1, BE);
     world.publish();
     assert_eq!(last_backoff(&world), 63, "raised to the new ECWmin");
@@ -1813,7 +1822,7 @@ fn bits_behind(model: Installed<'_>, air: Air, next: [usize; 3]) {
         assert_eq!(world.offer(&ethernet(tag, 500), BE), Intake::Taken(BE));
     }
     assert_eq!(world.publish().1.len(), 8);
-    world.plane.edca(limited_best_effort());
+    world.contends(limited_best_effort());
     world.answer(air);
     world.settle();
     assert_eq!(world.publish().1.len(), 2);
@@ -1849,7 +1858,7 @@ fn txop_limit_changed(model: Installed<'_>) {
         assert_eq!(world.offer(&ethernet(tag, 500), BE), Intake::Taken(BE));
     }
     assert_eq!(world.publish().1.len(), 8);
-    world.plane.edca(limited_best_effort());
+    world.contends(limited_best_effort());
     world.answer(Air::NoAck);
     world.settle();
     assert_eq!(world.publish().1.len(), 2);
@@ -1987,12 +1996,15 @@ fn he() -> PhyRate {
 /// The link of an access point whose HE Operation names the HE TXOP
 /// Duration RTS Threshold `threshold` (64 is 2 ms), or none.
 fn he_link(threshold: Option<u16>) -> DataLink<ModelCaps> {
-    use oer_protocols_ieee80211_wire::he::HeTxopDurationRtsThreshold;
+    use oer_protocols_ieee80211_core_upper_mac::protection::TxopRtsThreshold;
+    use oer_protocols_ieee80211_wire::he::TxopRtsSaid;
     let open = link(LinkProtection::Open);
     DataLink {
         bss: BssData {
             protection: BssProtection {
-                he_txop_rts_threshold: threshold.and_then(HeTxopDurationRtsThreshold::new),
+                he_txop_rts_threshold: threshold.map_or(TxopRtsThreshold::Off, |field| {
+                    TxopRtsThreshold::Off.after(TxopRtsSaid::from_field(field))
+                }),
                 basic_rates: BasicRates::from_rate_elements(&[0x8c, 0x12, 0x98, 0x24], &[]),
                 ..BssProtection::UNPROTECTED
             },
@@ -2220,6 +2232,49 @@ fn a_ppdu_behind_a_cck_frame_goes_at_20_mhz() {
                 assert_eq!((went.rate, went.protection), (rate, protection));
             });
         }
+    }
+}
+
+/// The network says that it is 20 MHz wide for now, and that it is wide again: the chains go so on
+/// the same channel, alone and as an aggregate, and no protection of 40 MHz is asked at 20.
+#[test]
+fn a_ppdu_is_as_wide_as_the_network_says() {
+    let mcs = HtMcs::new(7).unwrap();
+    let (wide, narrow) = (ht_of(mcs, PpduBandwidth::Mhz40), ht());
+    let width = oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz40Above;
+    for agreed in [false, true] {
+        installed_on(width, |model| {
+            let mut link = he_link(None);
+            link.bss.protection.ht = HtProtectionMode::TwentyMhz;
+            let mut world = World::at(model, link, wide);
+            world.plan = once(wide);
+            if agreed {
+                world.agree(BE, 64);
+            }
+            for (tag, (widest, went)) in [
+                (Widest::Channel, (wide, RTS)),
+                (Widest::Mhz20, (narrow, Protection::None)),
+                (Widest::Channel, (wide, RTS)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let bss = BssData {
+                    widest,
+                    ..*world.plane.bss()
+                };
+                world.plane.follow(bss);
+                world.taken(tag as u8 * 2, BE);
+                if agreed {
+                    world.taken(tag as u8 * 2 + 1, BE);
+                }
+                world.publish();
+                let last = world.port.published().last().unwrap();
+                assert_eq!((last.rate, last.protection), went);
+                assert_eq!(last.frames.len(), if agreed { 2 } else { 1 });
+                world.settle();
+            }
+        });
     }
 }
 

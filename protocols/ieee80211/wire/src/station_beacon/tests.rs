@@ -42,7 +42,7 @@ fn decodes_dtim_group_and_partial_virtual_bitmap_for_local_aid() {
                 unicast: BufferedTraffic::Buffered,
                 group: BufferedTraffic::Buffered,
             }),
-            protection: StaBeaconProtection::UNPROTECTED,
+            operation: StaBeaconOperation::SILENT,
             edca: None,
             channel_switch: None,
         })
@@ -115,29 +115,70 @@ fn decodes_erp_ht_and_he_protection_fields() {
     let frame = beacon(&elements);
     let parsed = parse_sta_beacon(&frame, Eui48::new(BSSID), aid(1)).unwrap();
     assert_eq!(
-        parsed.observation.protection,
-        StaBeaconProtection {
-            ht: HtProtectionMode::Nonmember,
-            he_txop_rts_threshold: crate::he::HeTxopDurationRtsThreshold::new(64),
+        parsed.observation.operation,
+        StaBeaconOperation {
+            ht: HtOperationSaid::Operates {
+                width: ChannelWidth::Mhz20,
+                protection: HtProtectionMode::Nonmember,
+            },
+            he_txop_rts: TxopRtsSaid::At(crate::he::HeTxopDurationRtsThreshold::new(64).unwrap()),
         }
     );
     assert!(parsed.erp.unwrap().information().eq([0x07]));
 
-    let disabled = [
-        ElementId::EXTENSION.value(),
-        7,
-        ElementIdExtension::HE_OPERATION.value(),
-        0xf0,
-        0x3f,
-        0,
-        5,
-        0xfd,
-        0xff,
-    ];
-    let observation = parse_sta_beacon(&beacon(&disabled), Eui48::new(BSSID), aid(1))
-        .unwrap()
-        .observation;
-    assert_eq!(observation.protection, StaBeaconProtection::UNPROTECTED);
+    // The codes that name no time: 1023 ends the rule, and 0 says nothing.
+    for (field, said) in [(1023_u16, TxopRtsSaid::Off), (0, TxopRtsSaid::Unchanged)] {
+        let [low, high] = (field << 4).to_le_bytes();
+        let element = [
+            ElementId::EXTENSION.value(),
+            7,
+            ElementIdExtension::HE_OPERATION.value(),
+            low,
+            high,
+            0,
+            5,
+            0xfd,
+            0xff,
+        ];
+        let observation = parse_sta_beacon(&beacon(&element), Eui48::new(BSSID), aid(1))
+            .unwrap()
+            .observation;
+        assert_eq!(
+            observation.operation,
+            StaBeaconOperation {
+                he_txop_rts: said,
+                ..StaBeaconOperation::SILENT
+            }
+        );
+    }
+}
+
+/// The BSS is 40 MHz wide where it names its second channel and lets its stations send on both
+/// (IEEE Std 802.11-2024, 9.4.2.54 and 11.15.4.2).
+#[test]
+fn a_beacons_width_is_of_its_second_channel_and_its_width_bit() {
+    for (information, width) in [
+        (0b000, ChannelWidth::Mhz20),
+        (0b001, ChannelWidth::Mhz20),
+        (0b100, ChannelWidth::Mhz20),
+        (0b101, ChannelWidth::Mhz40Above),
+        (0b111, ChannelWidth::Mhz40Below),
+        // 2 is reserved.
+        (0b110, ChannelWidth::Mhz20),
+    ] {
+        let mut element = [0_u8; 24];
+        element[..4].copy_from_slice(&[ElementId::HT_OPERATION.value(), 22, 6, information]);
+        let observation = parse_sta_beacon(&beacon(&element), Eui48::new(BSSID), aid(1))
+            .unwrap()
+            .observation;
+        assert_eq!(
+            observation.operation.ht,
+            HtOperationSaid::Operates {
+                width,
+                protection: HtProtectionMode::None,
+            }
+        );
+    }
 }
 
 #[test]
@@ -310,6 +351,6 @@ fn protection_comes_from_the_elements_that_carry_it() {
         let observation = parse_sta_beacon(&beacon(elements), Eui48::new(BSSID), aid(1))
             .unwrap()
             .observation;
-        assert_eq!(observation.protection, StaBeaconProtection::UNPROTECTED);
+        assert_eq!(observation.operation, StaBeaconOperation::SILENT);
     }
 }

@@ -35,11 +35,13 @@ use oer_protocols_ieee80211_core_datapath::plane::{
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::NextWindow;
 use oer_protocols_ieee80211_core_upper_mac::management::unicast;
-use oer_protocols_ieee80211_core_upper_mac::protection::{BssProtection, RtsThreshold, Widest};
+use oer_protocols_ieee80211_core_upper_mac::protection::{
+    BssProtection, RtsThreshold, TxopRtsThreshold, Widest,
+};
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
-use oer_protocols_ieee80211_wire::he::{BssColor, HeTxopDurationRtsThreshold};
+use oer_protocols_ieee80211_wire::he::{BssColor, TxopRtsSaid};
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
@@ -471,12 +473,15 @@ fn linked(to: &Addresses, request: &service::Stream) -> Result<Linked, service::
                 edca: EDCA,
                 protection: BssProtection {
                     he_txop_rts_threshold: match request.bss.threshold {
-                        service::RtsThreshold::Off => None,
+                        service::RtsThreshold::Off => TxopRtsThreshold::Off,
                         // One unit, 32 us: every HE PPDU and its response last longer.
-                        service::RtsThreshold::Every => HeTxopDurationRtsThreshold::new(1),
+                        service::RtsThreshold::Every => {
+                            TxopRtsThreshold::Off.after(TxopRtsSaid::from_field(1))
+                        }
                     },
                     ..BssProtection::UNPROTECTED
                 },
+                widest: Widest::Channel,
                 color,
                 // The probe writes nothing of the engine's own.
                 own: unicast(LegacyRate::Ofdm6M),

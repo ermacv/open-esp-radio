@@ -21,8 +21,8 @@ use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     FrameRoom, GroupIs, InterfaceProtection, InterfaceRole, KeyStays, KeyWritten, LinkCommands,
-    ManagementTxPlan, NewGroup, ReceivePort, Station, StationHe, StationReceive, SupportedEdca,
-    TxContender, TxResponse, ValueCommand,
+    ManagementTxPlan, NewGroup, ReceivePort, Station, StationHe, StationReceive, TxContender,
+    TxResponse, ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
@@ -45,7 +45,7 @@ use super::{
 };
 use crate::names::PeerOf;
 use crate::own::{Fate, GIVEN_FRAMES, GivenLines, Lane, PeerAt};
-use crate::plane::{DataLink, NewLink};
+use crate::plane::{BssData, DataLink, NewLink};
 
 /// What a frame of a controller's is. Its access category, its answer and where its numbers come
 /// from follow.
@@ -284,8 +284,8 @@ pub enum Agreed {
 pub enum LinkFacts<K> {
     /// The link to the access point, which the station associated with.
     Made(DataLink<K>),
-    /// The access point announced another EDCA set: what goes from now on contends by it.
-    Contends(SupportedEdca<K>),
+    /// The access point announced other rules of the air: what goes from now on goes by them.
+    Follows(BssData<K>),
 }
 
 /// The place of a station's [`LinkFacts`], filled.
@@ -990,8 +990,8 @@ where
         }
         // The controller waited for the end of its last link.
         (LinkFacts::Made(_), PeerPlace::Linked(_)) => (Done::Stopped, Rest::Event),
-        (LinkFacts::Contends(edca), _) => {
-            part(&mut engine.parts).plane.edca(*edca);
+        (LinkFacts::Follows(bss), _) => {
+            part(&mut engine.parts).plane.follow(*bss);
             (Done::Done, Rest::Event)
         }
     }

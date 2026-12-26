@@ -169,7 +169,7 @@ fn a_stations_engine_gives_every_room_back() {
                         let _ = engine.follows(&mut around.turn());
                         let _ = engine.round(&mut around.turn());
                         assert!(transmit_key(engine), "the key is written");
-                        let facts = LinkFacts::Contends(BssData::<ModelCaps>::unknown().edca);
+                        let facts = LinkFacts::Follows(BssData::<ModelCaps>::unknown());
                         let facts = Occupied::fill(leaked(), facts);
                         rooms.gave(&*facts);
                         let word = StationCommand::Link(commanded::tickets().link, facts);
@@ -309,7 +309,7 @@ fn an_engine_of_both_gives_back_what_each_was_given() {
         rooms.gave(&*facts);
         let start = BssCommand::Start(clients::tickets().start, facts, BssKeys::Open);
         let _ = engine.bss(start, &mut around.turn());
-        let facts = LinkFacts::Contends(BssData::<ModelCaps>::unknown().edca);
+        let facts = LinkFacts::Follows(BssData::<ModelCaps>::unknown());
         let facts = Occupied::fill(leaked(), facts);
         rooms.gave(&*facts);
         let word = StationCommand::Link(commanded::tickets().link, facts);

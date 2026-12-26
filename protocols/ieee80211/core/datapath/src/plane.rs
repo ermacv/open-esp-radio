@@ -318,6 +318,9 @@ pub struct BssData<K> {
     /// The protection that the BSS asks: what goes ahead of a chain hangs on it
     /// ([`ProtectionPolicy::select`]).
     pub protection: BssProtection,
+    /// How wide its PPDUs may be: as the channel is while the BSS operates so, else 20 MHz
+    /// (IEEE Std 802.11-2024, 11.15.4.2).
+    pub widest: Widest,
     /// The color its HE PPDUs carry: the BSS's while it uses one, else
     /// [`BssColor::ZERO`].
     pub color: BssColor,
@@ -339,6 +342,7 @@ impl<K: Ieee80211Capabilities> BssData<K> {
                 }
             },
             protection: Default::default(),
+            widest: Widest::Channel,
             color: BssColor::ZERO,
             // A rate that both bands' stations receive (IEEE Std 802.11-2024, 17.1.1 and 18.1.2).
             own: management::unicast(LegacyRate::Ofdm6M),
@@ -352,22 +356,40 @@ impl<K> Clone for BssData<K> {
     }
 }
 impl<K> Copy for BssData<K> {}
+// By hand, since `K` is a set's name and no value. Each names every field, so a new one does not
+// build until it is compared.
 impl<K> PartialEq for BssData<K> {
     fn eq(&self, other: &Self) -> bool {
-        self.edca == other.edca
-            && self.protection == other.protection
-            && self.color == other.color
-            && self.own == other.own
+        let Self {
+            edca,
+            protection,
+            widest,
+            color,
+            own,
+        } = self;
+        *edca == other.edca
+            && *protection == other.protection
+            && *widest == other.widest
+            && *color == other.color
+            && *own == other.own
     }
 }
 impl<K> Eq for BssData<K> {}
 impl<K> core::fmt::Debug for BssData<K> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let Self {
+            edca,
+            protection,
+            widest,
+            color,
+            own,
+        } = self;
         f.debug_struct("BssData")
-            .field("edca", &self.edca)
-            .field("protection", &self.protection)
-            .field("color", &self.color)
-            .field("own", &self.own)
+            .field("edca", edca)
+            .field("protection", protection)
+            .field("widest", widest)
+            .field("color", color)
+            .field("own", own)
             .finish()
     }
 }
@@ -1328,12 +1350,13 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         self.links.insert(peer.index());
     }
 
-    /// The BSS's EDCA set is `edca` from now on: an access point's beacons
-    /// announced it. Each access category's window is held inside its new
+    /// The interface's chains go by `bss` from now on, its rules of the air as an access point's
+    /// beacons announced them. Each access category's window is held inside its new
     /// bounds; a chain on the air keeps the contention it started with, and
     /// the next start contends by the new set.
-    pub fn edca(&mut self, edca: SupportedEdca<K>) {
-        self.bss.edca = edca;
+    pub fn follow(&mut self, bss: BssData<K>) {
+        let edca = bss.edca;
+        self.bss = bss;
         for (category, window) in self.windows.each_mut() {
             *window = edca.within(category, *window);
         }
@@ -2016,16 +2039,17 @@ pub(crate) fn alone<K>(
     (ahead, protection)
 }
 
-/// What `ask` answers of a PPDU as wide as the channel, or of one of 20 MHz where nothing wider may
+/// What `ask` answers of a PPDU as wide as `widest`, or of one of 20 MHz where nothing wider may
 /// go behind what goes ahead of it. The second is asked anew: at 20 MHz the network may ask for
 /// less.
 fn no_wider_than_behind<T>(
+    widest: Widest,
     mut ask: impl FnMut(Widest) -> Option<(T, Ahead)>,
 ) -> Option<(T, Ahead)> {
-    let (what, ahead) = ask(Widest::Channel)?;
-    match ahead.behind() {
-        Widest::Channel => Some((what, ahead)),
-        Widest::Mhz20 => ask(Widest::Mhz20),
+    let (what, ahead) = ask(widest)?;
+    match (widest, ahead.behind()) {
+        (Widest::Mhz20, _) | (_, Widest::Channel) => Some((what, ahead)),
+        (Widest::Channel, Widest::Mhz20) => ask(Widest::Mhz20),
     }
 }
 
@@ -2175,18 +2199,19 @@ where
         if let (Some(window), Some(ht), Some(next)) = (*tid.select(&link.windows), link.ht, next)
             && !window.ahead(next.sequence)
             && !window.doubts(head.sequence)
-            && let Some((AggregateRates { rate }, ahead)) = no_wider_than_behind(|widest| {
-                let kind = PpduKind::Aggregate;
-                let rates = self
-                    .rates
-                    .aggregate(kept, PpduPlan { queue, kind }, widest)?;
-                let ahead = policy.select(ProtectedPpdu {
-                    rate: rates.rate.rate().get(),
-                    receiver: TxReceiver::Individual,
-                    psdu: TxPsdu::Ampdu,
-                });
-                Some((rates, ahead))
-            })
+            && let Some((AggregateRates { rate }, ahead)) =
+                no_wider_than_behind(bss.widest, |widest| {
+                    let kind = PpduKind::Aggregate;
+                    let rates = self
+                        .rates
+                        .aggregate(kept, PpduPlan { queue, kind }, widest)?;
+                    let ahead = policy.select(ProtectedPpdu {
+                        rate: rates.rate.rate().get(),
+                        receiver: TxReceiver::Individual,
+                        psdu: TxPsdu::Ampdu,
+                    });
+                    Some((rates, ahead))
+                })
         {
             let phy = rate.rate().get();
             let minimum = rate.minimum_subframe(ht.spacing);
@@ -2235,7 +2260,7 @@ where
         // frame was on the air: an RTS that found no answer, or a slot that another queue took,
         // says nothing of the rate.
         let tries = head.tries();
-        let stage = no_wider_than_behind(|widest| {
+        let stage = no_wider_than_behind(bss.widest, |widest| {
             let plan = self.rates.single(kept, PpduPlan::data(queue), widest);
             let left = u16::from(tries.singles()) < plan.transmissions();
             let stage = plan.stage_at(tries.sent(), response).filter(|_| left)?;
