@@ -18,8 +18,9 @@
 //! [`ResetMac`]: crate::radio::ieee80211::client::ResetMac
 
 use oer_ip_espressif_wifi_mac_block::{
-    MacTxAbortOutcome, MacTxBlockAckCompletion, MacTxCompleted, MacTxCompletionObservation,
-    MacTxDetachStuck, MacTxEnds, MacTxProgram, MacTxQueueAborted, MacTxQueueIndex, MacTxTimedOut,
+    MacTxAbortOutcome, MacTxBlockAckCompletion, MacTxCollided, MacTxCompleted,
+    MacTxCompletionObservation, MacTxDetachStuck, MacTxEnds, MacTxProgram, MacTxQueueAborted,
+    MacTxQueueIndex, MacTxTimedOut,
 };
 use oer_portable_values_bounded::Index;
 
@@ -126,6 +127,14 @@ impl<'m, M: MacPlacement> MacTransmit<'m, M> {
         self.registers
             .mac
             .detach_completed_mac_tx::<DmaWindow>(queue)
+    }
+
+    /// Take a queue read collided off the contention, its chain the software's again.
+    /// [`Mac::take_collided_mac_tx`](oer_ip_espressif_wifi_mac_block::Mac::take_collided_mac_tx).
+    pub fn take_collided_tx(&mut self, collided: MacTxCollided) {
+        self.registers
+            .mac
+            .take_collided_mac_tx::<DmaWindow>(collided);
     }
 
     /// [`Mac::abort_mac_tx`](oer_ip_espressif_wifi_mac_block::Mac::abort_mac_tx).

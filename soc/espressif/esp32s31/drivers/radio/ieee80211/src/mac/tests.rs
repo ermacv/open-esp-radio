@@ -194,26 +194,24 @@ fn each_kind_of_sample_is_latched_acknowledged_and_pends_whom_it_names() {
     );
     assert_eq!(seen.take(), auxiliary);
 
-    // A chain's end, completed or timed out: latched, and the port pended alone.
-    for end in [MacInterruptSeen::TxComplete, MacInterruptSeen::TxTimeout] {
+    // A chain's end, completed, timed out or lost to another queue: latched, and the port pended
+    // alone.
+    for end in [
+        MacInterruptSeen::TxComplete,
+        MacInterruptSeen::TxTimeout,
+        MacInterruptSeen::TxQueueCollision,
+    ] {
         let end = end.set();
         assert_eq!(enter(&[end]), (std::vec![Acknowledged(end)], [0, 1]));
         assert_eq!(seen.take(), end);
     }
 
-    // A chain's end with a receive pends both; an unhandled cause nobody, and neither does a
-    // collision of queues, which is no end of a chain here.
+    // A chain's end with a receive pends both; an unhandled cause nobody.
     let both = rx.union(MacInterruptSeen::TxComplete.set());
     assert_eq!(enter(&[both]).1, [1, 1]);
-    let others = [
-        MacInterruptSeen::Unhandled,
-        MacInterruptSeen::TxQueueCollision,
-    ];
-    for other in others {
-        assert_eq!(enter(&[other.set()]).1, [0, 0]);
-    }
-    let [unhandled, collision] = others.map(MacInterruptSeen::set);
-    assert_eq!(seen.take(), both.union(unhandled).union(collision));
+    let unhandled = MacInterruptSeen::Unhandled.set();
+    assert_eq!(enter(&[unhandled]).1, [0, 0]);
+    assert_eq!(seen.take(), both.union(unhandled));
 
     // Another cause behind the clear is left for an entry of its own.
     assert_eq!(

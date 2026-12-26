@@ -40,7 +40,7 @@ pub use mac::{
     MacKeyEntryIndex, MacLegacyLength, MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram,
     MacLegacyTxResponse, MacMaxCoHostedBssidIndicator, MacMinimumMpduLength,
     MacMinimumMpduStartSpacing, MacOrdinaryTxQueueSnapshot, MacRxAgreement, MacRxAgreementIndex,
-    MacRxAgreementWindow, MacTxAbortOutcome, MacTxBlockAck, MacTxBlockAckCompletion,
+    MacRxAgreementWindow, MacTxAbortOutcome, MacTxBlockAck, MacTxBlockAckCompletion, MacTxCollided,
     MacTxCompleted, MacTxCompletionObservation, MacTxCompletionStatus, MacTxControlFrame,
     MacTxDescriptorCount, MacTxDetachStuck, MacTxDetail, MacTxEnd, MacTxEnds, MacTxFlow, MacTxKey,
     MacTxPowerCodes, MacTxProgram, MacTxProtection, MacTxPtiCount, MacTxPtiProgram,
