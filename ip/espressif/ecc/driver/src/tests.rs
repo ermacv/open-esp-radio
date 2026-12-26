@@ -38,6 +38,8 @@ enum Fed {
 struct Chip {
     ecc: Model,
     fed: Cell<Fed>,
+    /// How often it was reset.
+    resets: Cell<usize>,
     /// The accelerator was reached while it was off or stood in reset.
     dark: Cell<bool>,
     /// Whether the ECDSA block may take the accelerator, as its reset leaves
@@ -78,6 +80,7 @@ impl ResetLine<resets::Block> for Reset<'_> {
             "a reset with no clock"
         );
         chip.ecc.reset(now(self.0));
+        chip.resets.set(chip.resets.get() + 1);
         chip.free.set(true);
     }
 
@@ -281,6 +284,7 @@ fn with(
     let mut log = JournalLog::new(Chip {
         ecc: Model::new(region(), pace),
         fed: Cell::new(Fed::Off),
+        resets: Cell::new(0),
         dark: Cell::new(false),
         free: Cell::new(true),
         loose: Cell::new(false),
@@ -611,8 +615,10 @@ fn the_engine_goes_off_with_its_value_and_comes_on_again_as_the_first_time() {
             engine(&mut |curve| {
                 assert!(chip.fed.get() == Fed::On && is_erased(executor));
                 answers(executor, curve);
+                chip.resets.set(0);
             });
             assert!(chip.fed.get() == Fed::Off && is_erased(executor));
+            assert_eq!(chip.resets.get(), 1, "it goes off from a reset");
         }
     });
 }
