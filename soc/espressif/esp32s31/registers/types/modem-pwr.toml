@@ -2313,14 +2313,14 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "SLOW_CLOCK_CALIBRATION"
 offset = 0x878
-description = "Enabled hal_timer_update_by_rtc replaces bits 17:0 with the low eighteen bits returned by g_wifi_osi_funcs._slowclk_cal_get."
+description = "Enabled hal_timer_update_by_rtc replaces bits 17:0 with the low eighteen bits returned by g_wifi_osi_funcs._slowclk_cal_get: the slow clock's period, in microseconds with twelve fractional bits. With the MAC's clock on it moves neither TSF. Not verified: what it does with the MAC's clock off, where the vendor's power save keeps the TSF by the slow clock. SOURCE: ESP_IDF_4D59230D_S31_COEX_SLOWCLK_CAL, HW_S31_MAC_SLOW_CLOCK_PERIOD_20261226."
 
 [[registers.fields]]
 name = "VALUE"
 bits = "17:0"
 class = "plain"
 description = "Any eighteen-bit value returned by the OS-adapter calibration callback is published without interpretation."
-value-range = { min = 0x0, max = 0x3ffff, sources = ["BLOB_LIBPP_HAL_INIT_TAIL"] }
+value-range = { min = 0x0, max = 0x3ffff, sources = ["BLOB_LIBPP_HAL_INIT_TAIL", "ESP_IDF_4D59230D_S31_COEX_SLOWCLK_CAL", "HW_S31_MAC_SLOW_CLOCK_PERIOD_20261226"] }
 
 [[registers.fields]]
 name = "BITS_18_31_OPAQUE"

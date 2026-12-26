@@ -99,6 +99,21 @@ impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
     }
 }
 
+/// The slow clock's period for the MAC's cold start, by its rate as the bootstrap of this start
+/// measured it.
+///
+/// # Errors
+/// The bootstrap left no rate, or one whose period the MAC's word does not hold.
+#[cfg(target_arch = "riscv32")]
+pub fn slow_clock_period() -> Result<
+    oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod,
+    oer_soc_espressif_family_boot::adoption::NoSlowClock,
+> {
+    oer_soc_espressif_family_platform_runtime::starts::slow_clock()
+        .and_then(oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod::of)
+        .ok_or(oer_soc_espressif_family_boot::adoption::NoSlowClock)
+}
+
 /// The runtime's arming by the watchdogs' driver, in the adoption's order:
 /// the groups' clocks, both stops, then the RTC watchdog armed, in the
 /// stages of `hang`, counted on the slow clock as the bootstrap measured it.

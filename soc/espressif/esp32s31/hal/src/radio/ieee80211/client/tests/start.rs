@@ -29,12 +29,13 @@ use crate::layouts::DmaWindow;
 use crate::radio::coex::CoexPti;
 use crate::radio::ieee80211::client::ResetMac;
 use crate::radio::ieee80211::init::{
-    MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy,
-    MacSlowClockCalibration, MacSlowClockCalibrationSource, Started,
+    MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy, Started,
 };
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts, words};
 use crate::radio::phy::registers::journal::RadioMemories;
-use crate::types::{MacInterface, MacRtcCalibration, PhyLowRate};
+use oer_portable_values_counter::Hertz;
+
+use crate::types::{MacInterface, PhyLowRate, SlowClockPeriod};
 
 const SIZE: usize = 128;
 const RING: usize = 4;
@@ -76,10 +77,9 @@ impl MacDelayEntropy for Sources {
         14
     }
 }
-impl MacSlowClockCalibrationSource for Sources {
-    fn mac_slow_clock_calibration(&mut self) -> MacSlowClockCalibration {
-        MacSlowClockCalibration::from_osi_value(0x1_2345)
-    }
+
+fn slow_clock() -> SlowClockPeriod {
+    SlowClockPeriod::of(Hertz::constant::<150_380>()).expect("a period")
 }
 
 /// The power of entry `entry`: another pair for each.
@@ -114,6 +114,7 @@ fn product<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfO
     let config = MacColdStartConfig {
         station_address: STATION,
         access_point_address: ACCESS_POINT,
+        slow_clock: slow_clock(),
     };
     let starting = ResetMac::for_journal(access).begin_cold_start(&mut walker);
     let Started::Ready(ready) = starting.look() else {
@@ -200,7 +201,7 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     walker.modify_rx_control(|w| {
         w.set_rxbuf_reload_use_hw_beacon_enable();
     });
-    registers.start_timer_update_by_slow_clock(MacRtcCalibration::from_osi_value(0x1_2345));
+    registers.start_timer_update_by_slow_clock(slow_clock());
     let [one, two, three, four] = [
         Pti::from_bits(U32::constant::<1>()),
         Pti::from_bits(U32::constant::<2>()),

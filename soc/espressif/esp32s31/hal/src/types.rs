@@ -10,7 +10,7 @@
 pub use crate::radio::ieee80211::registers::{
     ClearedMacInterrupts, MacInterface, MacInterruptCause, MacInterruptEvents,
     MacInterruptObservation, MacInterruptSideEvent, MacInterruptSnapshot, MacPowerInterruptCause,
-    MacPowerInterruptObservation, MacPowerInterruptSnapshot, MacRtcCalibration, StaTbttSchedule,
+    MacPowerInterruptObservation, MacPowerInterruptSnapshot, SlowClockPeriod, StaTbttSchedule,
 };
 
 /// The entries of the Wi-Fi MAC's power table, which the PHY gives a power

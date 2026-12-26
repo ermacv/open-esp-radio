@@ -8,10 +8,7 @@ use oer_portable_time_model::SkipClock;
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::radio::{
     ieee80211::{
-        init::{
-            MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacDelayEntropy, MacSlowClockCalibration,
-            MacSlowClockCalibrationSource,
-        },
+        init::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacDelayEntropy},
         registers::journal::{MacParts, with_mac_parts, words},
     },
     phy::registers::journal::RadioMemories,
@@ -44,6 +41,15 @@ impl Answers for Edge {
 
 struct Sources;
 
+/// The rate that the bootstrap measures on one of the boards, by its period.
+const SLOW_CLOCK: oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod =
+    match oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod::of(
+        oer_portable_values_counter::Hertz::constant::<150_380>(),
+    ) {
+        Some(period) => period,
+        None => panic!("the word holds its period"),
+    };
+
 impl MacCoexPtiSource for Sources {
     fn mac_coex_pti(&mut self, event: MacCoexEvent) -> MacCoexPti {
         let table = oer_soc_espressif_esp32s31_hal::radio::coex::CoexPtiTable::VENDOR;
@@ -53,11 +59,6 @@ impl MacCoexPtiSource for Sources {
 impl MacDelayEntropy for Sources {
     fn mac_delay_random(&mut self) -> u32 {
         3
-    }
-}
-impl MacSlowClockCalibrationSource for Sources {
-    fn mac_slow_clock_calibration(&mut self) -> MacSlowClockCalibration {
-        MacSlowClockCalibration::Unavailable
     }
 }
 
@@ -81,6 +82,7 @@ fn preparing(
         let config = MacColdStartConfig {
             station_address: [2, 0, 0, 0, 0, 1],
             access_point_address: [2, 0, 0, 0, 0, 2],
+            slow_clock: SLOW_CLOCK,
         };
         let mut sources = Sources;
         let preparing = pin!(prepare(

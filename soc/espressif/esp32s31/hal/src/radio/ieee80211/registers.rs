@@ -510,6 +510,6 @@ pub use interrupt::{
     MacInterruptSeenSet, MacInterruptSideEvent, MacInterruptSnapshot, MacPowerInterruptCause,
     MacPowerInterruptObservation, MacPowerInterruptRegisters, MacPowerInterruptSnapshot,
 };
-pub use slow_clock::MacRtcCalibration;
+pub use slow_clock::SlowClockPeriod;
 pub use tsf::StaTbttSchedule;
 use tsf::Timers;

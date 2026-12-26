@@ -252,7 +252,12 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         );
     }
     let mut observing = Observing { cold };
-    let identity = Identity { seed, station, ap };
+    let identity = Identity {
+        seed,
+        station,
+        ap,
+        slow_clock: oer_soc_espressif_esp32s31_composition::slow_clock_period()?,
+    };
     let (mut session, parts) = split(
         RADIO.take(radio_place),
         chip.radio,

@@ -41,11 +41,6 @@ impl MacDelayEntropy for Sources {
         3
     }
 }
-impl MacSlowClockCalibrationSource for Sources {
-    fn mac_slow_clock_calibration(&mut self) -> MacSlowClockCalibration {
-        MacSlowClockCalibration::Unavailable
-    }
-}
 
 type Log = JournalLog<AsWritten, Unmarked>;
 
@@ -72,6 +67,10 @@ fn prepared(fill: u32) -> (Came, std::vec::Vec<(Offset, u32)>) {
             let config = MacColdStartConfig {
                 station_address: [2, 0, 0, 0, 0, 1],
                 access_point_address: [2, 0, 0, 0, 0, 2],
+                slow_clock: SlowClockPeriod::of(oer_portable_values_counter::Hertz::constant::<
+                    150_380,
+                >())
+                .expect("a period"),
             };
             let starting = ResetMac::for_journal(access).begin_cold_start(&mut walker);
             match starting.look() {
