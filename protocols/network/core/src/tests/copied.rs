@@ -75,6 +75,24 @@ fn a_copied_datagram_is_its_sockets_in_the_block_it_lies_in() {
     });
 }
 
+/// A block that counts toward the socket's own group already takes no more of it: at the group's
+/// limit the datagram is the socket's still.
+#[test]
+fn a_block_of_the_sockets_own_group_is_no_second_one() {
+    with_local_network(|right| {
+        let (mut pool, brand) = claimed(right);
+        let mut core: crate::Core<'static, _, SIZE, 2, 2, 2, 2> =
+            crate::Core::new(brand, interface(OUR_IP, 24, None));
+        let group = pool.group(1).unwrap();
+        let socket = core.open_in(5000, best_effort(), group).unwrap();
+        let place = pool.take_as(group).unwrap();
+        let frame = copy(place, &udp_frame(7, 5000, b"in place"));
+        core.input_block(at(1), frame, &mut pool, &mut ());
+        assert_eq!(pool.held(group), 1);
+        assert!(core.receive(&socket).unwrap().is_some());
+    });
+}
+
 /// What is no datagram of a socket is read where it lies, and its block goes home at once.
 #[test]
 fn a_block_of_no_sockets_goes_home() {

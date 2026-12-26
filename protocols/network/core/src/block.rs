@@ -544,6 +544,9 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         block: &mut Block<'m, B, SIZE>,
         group: Group<B>,
     ) -> Result<(), BlockRefused> {
+        if block.place.group == group.index {
+            return Ok(());
+        }
         if self.below_limit(group) == 0 {
             return Err(BlockRefused::GroupLimit);
         }
