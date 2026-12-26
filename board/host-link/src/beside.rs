@@ -38,6 +38,9 @@ pub(crate) enum Beside {
 /// What the octets since the last zero are.
 #[derive(Debug)]
 enum Piece {
+    /// The console was opened here, maybe in the middle of a frame: its first line is text only
+    /// where every octet of it is.
+    Opened,
     /// None of a frame: every line is text.
     Text,
     /// The zero, and at the most one octet behind it.
@@ -56,7 +59,7 @@ pub(crate) struct Lines {
 impl Default for Lines {
     fn default() -> Self {
         Self {
-            piece: Piece::Text,
+            piece: Piece::Opened,
             line: Vec::new(),
             records: Stream::unanchored(),
         }
@@ -81,7 +84,7 @@ impl Lines {
                         Piece::Text
                     };
                 }
-                Piece::Text | Piece::Maybe(_) => {}
+                Piece::Opened | Piece::Text | Piece::Maybe(_) => {}
             }
             let ends = matches!(octet, b'\r' | b'\n');
             if !ends {
@@ -91,6 +94,12 @@ impl Lines {
                 let line = std::mem::take(&mut self.line);
                 match &mut self.piece {
                     Piece::Maybe(waiting) => waiting.push(line),
+                    Piece::Opened => {
+                        self.piece = Piece::Text;
+                        if std::str::from_utf8(&line).is_ok() {
+                            self.line(&line, 1, out);
+                        }
+                    }
                     Piece::Text | Piece::Began(_) => self.line(&line, 1, out),
                 }
             }
@@ -155,6 +164,7 @@ impl Lines {
             Beside::Reset(line)
         } else if REOPENED.trim_ascii_end().strip_prefix(b"\0") == Some(text) {
             self.unanchor();
+            self.piece = Piece::Opened;
             Beside::Reopened(line)
         } else {
             Beside::Text(line)
