@@ -905,6 +905,7 @@ fn an_interfaces_peers_share_its_own_banks() {
             interface(bss),
             InterfacePolicy {
                 bss,
+                rts: RtsThreshold::Off,
                 agreements: BankShare::new(1),
                 rates: (),
             },

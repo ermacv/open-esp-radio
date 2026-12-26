@@ -9,6 +9,7 @@ use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
 use oer_protocols_ieee80211_core_datapath::plane::{ClientLink, LinkRates};
+use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_wire::power::Dbm;
 
@@ -367,6 +368,7 @@ macro_rules! on_lanes {
                                     address(OWN),
                                     InterfacePolicy {
                                         bss: BssData::unknown(),
+                                        rts: RtsThreshold::Off,
                                         agreements: BankShare::new(MODEL_AGREEMENTS as u8),
                                         rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
                                     },

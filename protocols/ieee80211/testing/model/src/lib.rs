@@ -249,9 +249,8 @@ pub struct Publication {
     pub rate: PhyRate,
     /// The BSS color an HE PPDU carries; `None` for another format.
     pub color: Option<BssColor>,
-    /// The protection it went behind: an aggregate's, or each stage's of a
-    /// single's plan.
-    pub protection: Vec<Protection>,
+    /// The protection it went behind.
+    pub protection: Protection,
     /// The key a sealed chain named as it started; none of an open one.
     pub sealed: Option<SealedUnder>,
     /// The MPDUs' fronts as they went, the Retry bit set on a frame that
@@ -2066,14 +2065,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
 }
 /// The rate a publication goes at and the protection it goes behind: an
 /// aggregate's, or a single's stage.
-fn going(ppdu: &WentAs) -> (Went, PhyRate, Vec<Protection>) {
+fn going(ppdu: &WentAs) -> (Went, PhyRate, Protection) {
     match ppdu {
-        Ppdu::Single(stage) => (Went::Single, stage.rate, std::vec![stage.protection]),
-        Ppdu::Aggregate(aggregate) => (
-            Went::Aggregate,
-            aggregate.rate,
-            std::vec![aggregate.protection],
-        ),
+        Ppdu::Single(stage) => (Went::Single, stage.rate, stage.protection),
+        Ppdu::Aggregate(aggregate) => (Went::Aggregate, aggregate.rate, aggregate.protection),
     }
 }
 
@@ -2612,11 +2607,12 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
                 count
             }
         };
+        let protection = publication.protection();
         let went = match &ppdu {
-            Ppdu::Single(plan) => Ppdu::Single(plan.went()),
-            Ppdu::Aggregate(plan) => Ppdu::Aggregate(plan.went()),
+            Ppdu::Single(plan) => Ppdu::Single(plan.went(protection)),
+            Ppdu::Aggregate(plan) => Ppdu::Aggregate(plan.went(protection)),
         };
-        let (single, rate, protection) = going(&went);
+        let (single, rate, _) = going(&went);
         let color = match ppdu {
             Ppdu::Single(stage) => match stage.rate.phy() {
                 SinglePhy::He(HeSu { color, .. }) => Some(color),

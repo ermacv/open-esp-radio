@@ -53,7 +53,7 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregatePpdu, ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Contention, Delivery,
     Elsewhere, Exchange, FrameRoom, FrontLength, HardwareIs, Ieee80211Capabilities, InterfaceRole,
-    Joins, Laying, LayingBlock, NoBuffer, NotLaid, Ppdu, Publish, Published, QueueNow,
+    Joins, Laying, LayingBlock, NoBuffer, NotLaid, Ppdu, Protection, Publish, Published, QueueNow,
     RemainingLifetime, Seal, Sent, SentOf, Settlement, SinglePpdu, TxContender, TxPort,
     TxQueuePlace, TxTypes, UnitOffset, Waiting,
 };
@@ -206,14 +206,15 @@ pub trait Linking<const N: usize>: Sized {
 
 /// A linked chain: it alone starts, with the book's value of it.
 pub trait Linked<C>: Sized {
-    /// Start the chain, sealed by `key`, or open when there is none, with `contention`, its
-    /// category's AIFSN and the backoff drawn for this
+    /// Start the chain behind the exchange `protection`, sealed by `key`, or open when there is
+    /// none, with `contention`, its category's AIFSN and the backoff drawn for this
     /// start, and `lifetime`, the time its frames have left to live,
-    /// carrying `chain` to its settlement. The device writes the four with
-    /// the start and keeps none.
+    /// carrying `chain` to its settlement. The device writes them with
+    /// the start and keeps `protection` alone, in what it says went.
     fn start<K: Ieee80211Capabilities>(
         self,
         chain: C,
+        protection: Protection,
         key: Option<ChainKey>,
         contention: Contention<K>,
         lifetime: RemainingLifetime,
@@ -849,6 +850,8 @@ where
         };
         let book = &*book;
         let head = first.entry(&book.records);
+        // Every frame that joined is linked: it was seen to be here before it was asked about.
+        let protection = publication.protection();
         // The contention and the lifetime are asked once, here, as the chain
         // starts: one draw a start; the lifetime of the frames it linked.
         let contention = publication.contention();
@@ -862,7 +865,13 @@ where
             Seal::Open => None,
             Seal::Ccmp128 => Some(publication.key(head)),
         };
-        linked.start(Chain { queue, count }, key, contention, lifetime);
+        linked.start(
+            Chain { queue, count },
+            protection,
+            key,
+            contention,
+            lifetime,
+        );
         Published::Sent
     }
 

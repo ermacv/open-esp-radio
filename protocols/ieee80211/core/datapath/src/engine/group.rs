@@ -30,9 +30,10 @@ use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, ChainKey, GroupPlace, GroupSlot, KeyStays, KeyWritten, LinkCommands, NewGroup,
-    NotLaid, OpenGate, PortRate, Protection, ReceivePort, RetryPlan, RetryStage, Stopped,
+    NotLaid, OpenGate, PortRate, ReceivePort, RetryPlan, RetryStage, Stopped,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_core_upper_mac::protection::Widest;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::beacon::GroupTraffic;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
@@ -165,16 +166,25 @@ pub(super) enum GroupKeyIs {
 /// The rate of the group's link, as a plan of one transmission.
 struct Once<'c, K>(PortRate<'c, K>);
 
-impl<'c, K, const PEERS: usize> PlanRates<'c, K, PEERS> for Once<'c, K> {
-    fn single(&mut self, _plan: PpduPlan<PEERS>) -> RetryPlan<PortRate<'c, K>> {
+impl<'c, K, const PEERS: usize> PlanRates<'c, K, Kept, PEERS> for Once<'c, K> {
+    fn single(
+        &mut self,
+        _kept: &Kept,
+        _plan: PpduPlan<PEERS>,
+        _widest: Widest,
+    ) -> RetryPlan<PortRate<'c, K>> {
         RetryPlan::new(RetryStage {
             rate: self.0,
             transmissions: core::num::NonZeroU8::MIN,
-            protection: Protection::None,
         })
     }
 
-    fn aggregate(&mut self, _plan: PpduPlan<PEERS>) -> Option<AggregateRates<'c, K>> {
+    fn aggregate(
+        &mut self,
+        _kept: &Kept,
+        _plan: PpduPlan<PEERS>,
+        _widest: Widest,
+    ) -> Option<AggregateRates<'c, K>> {
         None
     }
 }

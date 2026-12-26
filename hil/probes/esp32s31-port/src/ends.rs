@@ -17,7 +17,7 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AckSnr, AggregateOutcome, BackoffDraw, BackoffSource, BlockAckSnr, LinkMetric, PhyRate,
-    Protection, RateSupport, Received as Heard, RetryPlan, RetryStage, RxHead, Signal, SingleEnd,
+    RateSupport, Received as Heard, RetryPlan, RetryStage, RxHead, Signal, SingleEnd,
     SingleOutcome, Snr, TxOutcome, VifRole, Width,
 };
 use oer_protocols_ieee80211_core_datapath::{
@@ -657,7 +657,6 @@ impl RateControl for Steadily {
                 service::Rate::Dsss1M => PhyRate::Legacy(LegacyRate::Dsss1M),
             },
             transmissions: self.0.attempts.get(),
-            protection: Protection::None,
         })
     }
 

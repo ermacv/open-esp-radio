@@ -6,15 +6,6 @@ fn stage(rate: u8) -> RetryStage<u8> {
     RetryStage {
         rate,
         transmissions: NonZeroU8::new(rate + 1).unwrap(),
-        protection: if rate.is_multiple_of(2) {
-            Protection::RtsCts {
-                rate: oer_protocols_ieee80211_wire::phy::LegacyRate::Ofdm12M,
-            }
-        } else {
-            Protection::CtsToSelf {
-                rate: oer_protocols_ieee80211_wire::phy::LegacyRate::Ofdm6M,
-            }
-        },
     }
 }
 
@@ -25,14 +16,14 @@ fn plan() -> RetryPlan<u8> {
 }
 
 #[test]
-fn filtering_every_stage_subset_keeps_order_budget_and_protection() {
+fn filtering_every_stage_subset_keeps_order_and_budget() {
     for mask in 0..16_u8 {
         let filtered = plan().filter_map(|rate| (mask & (1 << rate) != 0).then_some(rate));
         let expected: Vec<_> = (0..4)
             .filter(|rate| mask & (1 << rate) != 0)
             .map(|rate| {
                 let stage = stage(rate);
-                (rate, stage.transmissions, stage.protection)
+                (rate, stage.transmissions)
             })
             .collect();
         match filtered {
@@ -40,14 +31,14 @@ fn filtering_every_stage_subset_keeps_order_budget_and_protection() {
             Some(plan) => {
                 let actual: Vec<_> = plan
                     .stages()
-                    .map(|stage| (stage.rate, stage.transmissions, stage.protection))
+                    .map(|stage| (stage.rate, stage.transmissions))
                     .collect();
                 assert_eq!(actual, expected);
                 assert_eq!(
                     plan.transmissions(),
                     expected
                         .iter()
-                        .map(|(_, count, _)| u16::from(count.get()))
+                        .map(|(_, count)| u16::from(count.get()))
                         .sum::<u16>()
                 );
             }
@@ -106,7 +97,6 @@ fn a_full_plan_returns_every_owner_with_the_refused_fifth_stage() {
     let stage = || RetryStage {
         rate: Rate(&dropped),
         transmissions: NonZeroU8::MAX,
-        protection: Protection::None,
     };
     let plan = (1..RETRY_STAGES).fold(RetryPlan::new(stage()), |plan, _| {
         plan.then(stage()).unwrap()
@@ -125,21 +115,9 @@ fn mapping_keeps_all_stages_and_stops_at_the_first_rate_error() {
     let mapped = plan().map(|rate| rate + 10);
     assert!(mapped.stages().map(|stage| stage.rate).eq(10..14));
     assert_eq!(mapped.transmissions(), plan().transmissions());
-    assert!(
-        mapped
-            .stages()
-            .zip(plan().stages())
-            .all(|(mapped, original)| mapped.protection == original.protection)
-    );
     let mapped = plan().try_map(|rate| Ok::<_, ()>(rate + 20)).unwrap();
     assert!(mapped.stages().map(|stage| stage.rate).eq(20..24));
     assert_eq!(mapped.transmissions(), plan().transmissions());
-    assert!(
-        mapped
-            .stages()
-            .zip(plan().stages())
-            .all(|(mapped, original)| mapped.protection == original.protection)
-    );
 
     let mut visited = Vec::new();
     let failure = plan().try_map(|rate| {
@@ -155,7 +133,6 @@ fn a_plan_past_its_first_stage_keeps_the_rest_in_order_and_ends() {
     let stage = |rate: u8| RetryStage {
         rate,
         transmissions: core::num::NonZeroU8::MIN,
-        protection: Protection::None,
     };
     let plan = RetryPlan::new(stage(1)).then(stage(2)).expect("room");
     let plan = plan.then(stage(3)).expect("room");
@@ -169,29 +146,6 @@ fn a_plan_past_its_first_stage_keeps_the_rest_in_order_and_ends() {
     }
     assert_eq!(rates, [1, 2, 3, 4]);
     assert!(rest.is_none(), "the last stage ends the plan");
-}
-
-#[test]
-fn a_plan_s_protection_follows_each_stage_s_rate_and_keeps_the_rest() {
-    let rts = Protection::RtsCts {
-        rate: oer_protocols_ieee80211_wire::phy::LegacyRate::Ofdm24M,
-    };
-    let protected = plan().with_protection(|rate| if *rate >= 2 { rts } else { Protection::None });
-    let stages: Vec<_> = protected
-        .stages()
-        .map(|stage| (stage.rate, stage.transmissions, stage.protection))
-        .collect();
-    let expected: Vec<_> = (0..4)
-        .map(|rate| {
-            (
-                rate,
-                stage(rate).transmissions,
-                if rate >= 2 { rts } else { Protection::None },
-            )
-        })
-        .collect();
-    assert_eq!(stages, expected);
-    assert_eq!(protected.transmissions(), plan().transmissions());
 }
 
 #[test]

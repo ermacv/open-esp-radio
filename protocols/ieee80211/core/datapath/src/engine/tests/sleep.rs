@@ -518,6 +518,38 @@ fn a_poll_that_finds_nothing_brings_a_null() {
     });
 }
 
+/// What the access point writes itself, a Null to a client, and what it sends to the group go
+/// behind a CTS to itself at a CCK rate where the network has stations without OFDM: they go at an
+/// OFDM rate (IEEE Std 802.11-2024, 10.27.2).
+#[test]
+fn an_own_frame_and_a_groups_go_behind_the_protection_that_the_network_asks() {
+    use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
+    use oer_protocols_ieee80211_wire::phy::DsssPreamble;
+    use oer_protocols_ieee80211_wire::protection::ErpProtection;
+    let ahead = Protection::CtsToSelf {
+        rate: LegacyRate::Cck5M5(DsssPreamble::Long),
+    };
+    super::group::on_group(|engine, mut around| {
+        engine.parts.0.plane.protects(BssProtection {
+            erp: ErpProtection::from_information(Some(0x03)),
+            ..BssProtection::UNPROTECTED
+        });
+        super::group::offer(engine, &mut around, (super::group::MANY, UP6), 1..2);
+        ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        around.port.set_air(VOICE, Air::Hold);
+        sleeps(engine, &mut around, CLIENT_A);
+        polls(engine, &mut around);
+        let went: Vec<_> = around
+            .port
+            .published()
+            .iter()
+            .map(|went| (went.rate, went.protection))
+            .collect();
+        let ofdm = PhyRate::Legacy(LegacyRate::Ofdm6M);
+        assert_eq!(went, [(ofdm, ahead), (ofdm, ahead)]);
+    });
+}
+
 /// More Data, and whether the frame goes again.
 const fn sent_bits(frame: &[u8]) -> (bool, bool) {
     (frame[1] & 0x20 != 0, frame[1] & 0x08 != 0)

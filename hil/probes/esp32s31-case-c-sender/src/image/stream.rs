@@ -20,8 +20,8 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, BackoffDraw, BackoffSource, BlockAckReport, FrameRoom, FrontLength, HardwareIs,
     InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid, OnChannel, OpenGate, PhyRate, PortBase,
-    PortRate, PortRates, Protection, Publish, Published, QueueNow, RetryPlan, RetryStage, Sent,
-    SentOf, Settlement, SingleEnd, Station, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes,
+    PortRate, PortRates, Publish, Published, QueueNow, RetryPlan, RetryStage, Sent, SentOf,
+    Settlement, SingleEnd, Station, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes,
     Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
@@ -35,7 +35,7 @@ use oer_protocols_ieee80211_core_datapath::plane::{
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::NextWindow;
 use oer_protocols_ieee80211_core_upper_mac::management::unicast;
-use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
+use oer_protocols_ieee80211_core_upper_mac::protection::{BssProtection, RtsThreshold, Widest};
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
@@ -356,16 +356,25 @@ struct Minted<'a, 'c> {
     on: &'a OnChannel<'c, Caps>,
 }
 
-impl<'c> PlanRates<'c, Caps, 1> for Minted<'_, 'c> {
-    fn single(&mut self, _plan: PpduPlan<1>) -> RetryPlan<PortRate<'c, Caps>> {
+impl<'c> PlanRates<'c, Caps, (), 1> for Minted<'_, 'c> {
+    fn single(
+        &mut self,
+        _kept: &(),
+        _plan: PpduPlan<1>,
+        _widest: Widest,
+    ) -> RetryPlan<PortRate<'c, Caps>> {
         RetryPlan::new(RetryStage {
             rate: self.single,
             transmissions: ATTEMPTS,
-            protection: Protection::None,
         })
     }
 
-    fn aggregate(&mut self, _plan: PpduPlan<1>) -> Option<AggregateRates<'c, Caps>> {
+    fn aggregate(
+        &mut self,
+        _kept: &(),
+        _plan: PpduPlan<1>,
+        _widest: Widest,
+    ) -> Option<AggregateRates<'c, Caps>> {
         let rate = self.on.rate(self.of.aggregate?)?;
         let rate = self.on.ampdu_rate(rate)?;
         Some(AggregateRates { rate })
@@ -461,8 +470,7 @@ fn linked(to: &Addresses, request: &service::Stream) -> Result<Linked, service::
                 protection: BssProtection {
                     he_txop_rts_threshold: match request.bss.threshold {
                         service::RtsThreshold::Off => None,
-                        // One unit: the plane estimates no duration, and
-                        // any threshold protects every HE PPDU.
+                        // One unit, 32 us: every HE PPDU and its response last longer.
                         service::RtsThreshold::Every => HeTxopDurationRtsThreshold::new(1),
                     },
                     ..BssProtection::UNPROTECTED
@@ -647,7 +655,7 @@ impl<'id> Sender<'_, 'id> {
         };
         let mut peers = PlaneRoom::EMPTY;
         let mut laying = Source {
-            plane: DataPlane::new(&mut peers, bss),
+            plane: DataPlane::new(&mut peers, bss, RtsThreshold::Off),
             frame,
             queue,
             key,

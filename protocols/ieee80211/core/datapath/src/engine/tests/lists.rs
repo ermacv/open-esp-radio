@@ -65,7 +65,6 @@ pub(super) fn transmissions(engine: &mut impl Controllers, count: u8) {
         RetryPlan::new(RetryStage {
             rate: SINGLE,
             transmissions: NonZeroU8::new(count).unwrap(),
-            protection: Protection::None,
         }),
     );
 }

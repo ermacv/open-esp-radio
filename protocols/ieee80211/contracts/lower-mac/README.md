@@ -217,7 +217,10 @@ starts contends as its publication says, asked once before the start
 after a start that delivered nothing and kept a frame, up to ECWmax, and
 goes back to ECWmin after a delivery (IEEE Std 802.11-2020, 10.23.2.2);
 the draw is asked at each start of the source the engine's turn lends
-(`BackoffSource`). With it the chain's lifetime is asked once
+(`BackoffSource`). Before it the port asks once what goes ahead of the chain
+(`Publish::protection`), when the last frame has joined: every frame to which `Publish::joins`
+answered yes is in the chain that starts, so the publication knows how long the chain is. With the
+contention the chain's lifetime is asked once
 (`Publish::lifetime`, shown the chain's frames): the largest remaining
 MSDU lifetime among them, in whole TU, at least one, at most the 500 TU a
 `SupportedEdca` admits (`RemainingLifetime`). A device whose hardware
@@ -377,8 +380,8 @@ The PHY and channel values come from
 own, its chip's narrowed, and `LowerMacCapabilities::beyond` names what of them the chip
 does not have. A value outside them has no checked type (`SupportedChannel`, `MpduLength`,
 `SupportedBlockAck`, `SupportedEdca`). A publication is a `Ppdu`, one
-transmission of a single at one stage (`TxStage`: a rate and a
-protection; the retry plan is the engine's) or an aggregate's
+transmission of a single at one stage (`TxStage`: a rate and the
+response it solicits; the retry plan is the engine's) or an aggregate's
 (`AggregatePpdu`); outcomes are
 `SingleOutcome` and `AggregateOutcome`.
 `RxEvidence` and `RxCryptoStatus` describe receive provenance. A monitor's receive metadata are in `contract`
