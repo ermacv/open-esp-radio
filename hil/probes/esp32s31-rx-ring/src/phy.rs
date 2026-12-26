@@ -585,9 +585,20 @@ impl PowerRecord {
     }
 }
 
-/// The radio's power and clock words as they are, written into `slot`.
-pub(crate) fn power_words_into(slot: &mut Option<PowerReadings>, radio: &Radio, sar: u32) {
+/// The radio's power and clock words as they are, written into `slot`: the readings where they
+/// lie there.
+pub(crate) fn power_words_into<'s>(
+    slot: &'s mut Option<PowerReadings>,
+    radio: &Radio,
+    sar: u32,
+) -> &'s mut PowerReadings {
     let readings = slot.insert(PowerReadings::new());
+    read_words_into(readings, radio, sar);
+    readings
+}
+
+/// The same, written behind what `readings` holds.
+fn read_words_into(readings: &mut PowerReadings, radio: &Radio, sar: u32) {
     let observed = radio.observe_power();
     let platform = radio.observe_platform_clocks(&observed.1);
     words_into(readings, observed, sar, platform);
@@ -604,10 +615,7 @@ pub(crate) fn power_words_into(slot: &mut Option<PowerReadings>, radio: &Radio, 
 /// own frame.
 #[inline(never)]
 pub(crate) fn taken_down_words_into(slot: &mut Option<PowerReadings>, radio: &Radio, sar: u32) {
-    power_words_into(slot, radio, sar);
-    let Some(words) = slot.as_mut() else {
-        return;
-    };
+    let words = power_words_into(slot, radio, sar);
     if words
         .iter()
         .all(|reading| reading.value != service::Value::Unreadable)
@@ -620,11 +628,8 @@ pub(crate) fn taken_down_words_into(slot: &mut Option<PowerReadings>, radio: &Ra
             oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn::Enabled,
         );
     });
-    let mut opened = Some(PowerReadings::new());
-    power_words_into(&mut opened, radio, sar);
-    let Some(opened) = opened else {
-        return;
-    };
+    let mut opened = PowerReadings::new();
+    read_words_into(&mut opened, radio, sar);
     bus.modify_modem_ctrl0(|w| {
         w.set_reg_modem_clk_en(
             oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn::Disabled,

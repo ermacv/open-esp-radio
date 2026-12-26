@@ -51,7 +51,7 @@ fails it, and so does a stale entry.
 | | The image's check `frames`, without which no image goes on a board: no recorded function's frame is above `max_move_bytes` (4096) but by a reviewed exception of the stack policy | build |
 | | The image's check `copies`, without which no image goes on a board: no copy of a constant size above `max_copy_bytes` (2048) in a function a root reaches, nor above `max_interrupt_copy_bytes` (512) in one a hart's interrupt stack reaches ([image checks](../build/image/checks/README.md)) | build |
 | | The image's check `futures`, without which no image goes on a board: no future holds more than `max_future_own_bytes` (512) of its own across a wait, the futures nested in it not counted | build |
-| | The image's copy report (`runtime-copies.txt`), futures report (`runtime-futures.txt`: every future, what it holds of its own across each wait, the large values copied in a poll) and frame reports (`runtime-frames.txt`, `bootstrap-frames.txt`) | report |
+| | The image's copy report (`runtime-copies.txt`: each copy by its line, a future among them that a bare `.await` moved into its place, where [`pinned!`](../portable/memory/placement/README.md) moves none), futures report (`runtime-futures.txt`: every future, what it holds of its own across each wait, the large values copied in a poll) and frame reports (`runtime-frames.txt`, `bootstrap-frames.txt`) | report |
 | One owner | `sync_impls.rs`: every `unsafe impl Sync`/`Send` is listed by its file and its type (`SHARED`); `wakes.rs`: the files that name an ordinary waker's cell, each with its mentions | build |
 | | `layers/` `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
 | | Lints: `await_holding_lock`, `await_holding_refcell_ref` | build |
