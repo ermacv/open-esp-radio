@@ -5,7 +5,6 @@
 use core::{
     convert::Infallible,
     mem::MaybeUninit,
-    pin::pin,
     sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
 };
 
@@ -19,7 +18,7 @@ use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
     AtomicWaker, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
 };
-use oer_portable_memory_placement::{Next, Place};
+use oer_portable_memory_placement::{Next, Place, pinned};
 use oer_portable_records_diagnostics::{Name, name};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{Duration, Instant};
@@ -288,24 +287,26 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     let console_timer = own.timer();
     // The future is pinned where it is made; the root holds a pointer to it,
     // and ends in `()` by its type, though `serve` never ends.
-    let host = pin!(async {
-        let mut console = console.on(&on_hart, &console_timer).await;
-        oer_hil_agent::serve::<Request, _, _, _, _>(
-            console.stream(),
-            boot,
-            &last,
-            IMAGE,
-            Mount {
-                writer: WRITER.take(writer),
-                observer: &mut observer,
-                commander: &mut ordering,
-                lanes: &mut oer_hil_agent::lanes::Lanes::none(),
-            },
-        )
-        .await;
-    });
+    pinned!(
+        host = async {
+            let mut console = console.on(&on_hart, &console_timer).await;
+            oer_hil_agent::serve::<Request, _, _, _, _>(
+                console.stream(),
+                boot,
+                &last,
+                IMAGE,
+                Mount {
+                    writer: WRITER.take(writer),
+                    observer: &mut observer,
+                    commander: &mut ordering,
+                    lanes: &mut oer_hil_agent::lanes::Lanes::none(),
+                },
+            )
+            .await;
+        }
+    );
     let mut up = up;
-    let answers = pin!(harts::answer(&mut up));
+    pinned!(answers = harts::answer(&mut up));
     let mut bench = Bench {
         ordered,
         crossed,
@@ -326,10 +327,12 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         timer: own.timer(),
         clock: time.clock,
     };
-    let asks = pin!(async {
-        let reason = bench.run(serving).await;
-        program_fault(chip.cores, reason)
-    });
+    pinned!(
+        asks = async {
+            let reason = bench.run(serving).await;
+            program_fault(chip.cores, reason)
+        }
+    );
     hart.run(
         own,
         chip.watchdogs.rtc,
@@ -364,14 +367,9 @@ fn second(hart: &mut OnHart1<'_, Second>, lent: Lent) -> Lent {
     let own = alarm.waits(&waits);
     let alarm = {
         let ends = &mut parts.ends;
-        let answers = pin!(harts::answer(&mut ends.down));
-        let works = pin!(harts::work(&mut ends.job, &mut ends.up, own.timer(), &on,));
-        let polls = pin!(harts::beside(
-            &mut ends.beside,
-            &AT_ONCE,
-            own.timer(),
-            clock
-        ));
+        pinned!(answers = harts::answer(&mut ends.down));
+        pinned!(works = harts::work(&mut ends.job, &mut ends.up, own.timer(), &on,));
+        pinned!(polls = harts::beside(&mut ends.beside, &AT_ONCE, own.timer(), clock));
         hart.run(
             own,
             (Root::new(answers), (Root::new(works), Root::new(polls))),

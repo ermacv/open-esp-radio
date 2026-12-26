@@ -2,7 +2,7 @@
 //! they stay, started and stopped as the host asks, the port by the pair's stand-in, and driven by
 //! the runtime's pump in between.
 
-use core::{future::poll_fn, mem::MaybeUninit, pin::pin, task::Poll};
+use core::{future::poll_fn, mem::MaybeUninit, task::Poll};
 
 use oer_hil_services_wifi_port::{
     self as service, BroughtUp, BssStarted, Command, Ending, GroupHeard, GroupSent, Join, Joined,
@@ -11,7 +11,7 @@ use oer_hil_services_wifi_port::{
 };
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_machine_riscv::OnHart;
-use oer_portable_memory_placement::{Ground, Occupied};
+use oer_portable_memory_placement::{Ground, Occupied, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::TxPort as _;
@@ -104,22 +104,24 @@ pub(crate) async fn serve<'id>(
         installation,
         air: Air::build(&mut air),
     };
-    pin!(over(
-        mint,
-        (tx, rx),
-        (seen, session),
-        (around, lines, hart),
-        Start {
-            rest,
-            powers,
-            ground,
-            net,
-            key,
-            words,
-        },
-        waits
-    ))
-    .await
+    pinned!(
+        run = over(
+            mint,
+            (tx, rx),
+            (seen, session),
+            (around, lines, hart),
+            Start {
+                rest,
+                powers,
+                ground,
+                net,
+                key,
+                words,
+            },
+            waits
+        )
+    );
+    run.await
 }
 
 /// The memory of a start, and the engine's.
@@ -165,15 +167,17 @@ async fn over<'id>(
         (around.cycles, around.clock, ()),
         crate::channel::CHANNEL.into(),
     );
-    pin!(engine_over(
-        &mut port,
-        (data, gate, stopped),
-        (ground, (net, key_room), words),
-        (around, lines, hart),
-        (rest, powers),
-        waits
-    ))
-    .await
+    pinned!(
+        run = engine_over(
+            &mut port,
+            (data, gate, stopped),
+            (ground, (net, key_room), words),
+            (around, lines, hart),
+            (rest, powers),
+            waits
+        )
+    );
+    run.await
 }
 
 /// The engine in its room over the `port` that stays in its place.
@@ -211,7 +215,8 @@ async fn engine_over<'e, 'id>(
         refusals: RxRefusals::default(),
         lines,
     };
-    pin!(live(&mut radio, stopped, (around, hart), start, waits)).await
+    pinned!(run = live(&mut radio, stopped, (around, hart), start, waits));
+    run.await
 }
 
 /// The port and the engine, each in its place, and what is lent to a section.
@@ -456,8 +461,8 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     async fn pass(&mut self, timer: &RadioTimer<'_>, asked: impl Future<Output = ()>) -> Passed {
         let came = {
             let net = &mut *self.ends.net;
-            let mut came = pin!(data::wait(self.engine, self.port, net, self.owed, timer));
-            let mut asked = pin!(asked);
+            pinned!(mut came = data::wait(self.engine, self.port, net, self.owed, timer));
+            pinned!(mut asked = asked);
             poll_fn(|cx| {
                 if asked.as_mut().poll(cx).is_ready() {
                     return Poll::Ready(None);

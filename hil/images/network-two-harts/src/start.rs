@@ -1,6 +1,6 @@
 //! The image's start on the ESP32-S31, and the one module that names the chip.
 
-use core::{convert::Infallible, future::poll_fn, mem::MaybeUninit, pin::pin};
+use core::{convert::Infallible, future::poll_fn, mem::MaybeUninit};
 
 use embassy_futures::select::select;
 use oer::esp32s31::{
@@ -20,7 +20,7 @@ use oer_hil_images_network::{
 };
 use oer_hil_services_ethernet::{Carrier, Request, Work, Worked};
 use oer_portable_memory_hand_over::one_context::Bell;
-use oer_portable_memory_placement::{Next, Place, Right, zeroed::zeroed};
+use oer_portable_memory_placement::{Next, Place, Right, pinned, zeroed::zeroed};
 use oer_portable_records_diagnostics::Name;
 
 /// The console's state: only the console's future touches it.
@@ -104,31 +104,35 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     let mut asks = services::Asks(asks.here());
 
     let running = hart1.run(errand);
-    let network = pin!(async {
-        // The image has nothing to do without its network, so that is its own end.
-        if let (_hart1, Errand::Ended(reason)) = running.ended().await {
-            program_fault(chip.cores, *reason)
+    pinned!(
+        network = async {
+            // The image has nothing to do without its network, so that is its own end.
+            if let (_hart1, Errand::Ended(reason)) = running.ended().await {
+                program_fault(chip.cores, *reason)
+            }
         }
-    });
+    );
     let console_timer = own.timer();
     // The future is pinned where it is made; the root holds a pointer to it,
     // and ends in `()` by its type, though `serve` never ends.
-    let host = pin!(async {
-        let mut console = console.on(&on_hart, &console_timer).await;
-        oer_hil_agent::serve::<Request, _, _, _, _>(
-            console.stream(),
-            boot,
-            &last,
-            services::IMAGE,
-            Mount {
-                writer: WRITER.take(writer),
-                observer: &mut carrier,
-                commander: &mut asks,
-                lanes: &mut oer_hil_agent::lanes::Lanes::none(),
-            },
-        )
-        .await;
-    });
+    pinned!(
+        host = async {
+            let mut console = console.on(&on_hart, &console_timer).await;
+            oer_hil_agent::serve::<Request, _, _, _, _>(
+                console.stream(),
+                boot,
+                &last,
+                services::IMAGE,
+                Mount {
+                    writer: WRITER.take(writer),
+                    observer: &mut carrier,
+                    commander: &mut asks,
+                    lanes: &mut oer_hil_agent::lanes::Lanes::none(),
+                },
+            )
+            .await;
+        }
+    );
     let lines = chip.software_interrupts;
     hart.run(
         own,
@@ -176,19 +180,23 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> Name<32> {
     let timer = own.timer();
     let ended = Bell::new();
     {
-        let network = pin!(async {
-            service.run(&timer, &mut ()).await;
-            ended.ring();
-        });
-        let users = pin!(async {
-            let Ends { udp, tcp, counts } = ends;
-            let datagrams = pin!(echo::datagrams(udp));
-            let streams = pin!(echo::streams(tcp));
-            let work = pin!(echo::work(asked.here(), counts));
-            let users = echo::until_the_network_ends(datagrams, streams, work);
-            // The sockets do not end with a service that nobody retires.
-            select(pin!(users), poll_fn(|cx| ended.poll(cx))).await;
-        });
+        pinned!(
+            network = async {
+                service.run(&timer, &mut ()).await;
+                ended.ring();
+            }
+        );
+        pinned!(
+            users = async {
+                let Ends { udp, tcp, counts } = ends;
+                pinned!(datagrams = echo::datagrams(udp));
+                pinned!(streams = echo::streams(tcp));
+                pinned!(work = echo::work(asked.here(), counts));
+                pinned!(users = echo::until_the_network_ends(datagrams, streams, work));
+                // The sockets do not end with a service that nobody retires.
+                select(users, poll_fn(|cx| ended.poll(cx))).await;
+            }
+        );
         let _alarm = hart.run(own, (Root::new(network), Root::new(users)));
     }
     place::ended()

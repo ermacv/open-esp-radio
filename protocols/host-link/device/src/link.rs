@@ -19,7 +19,8 @@
 //! ([`Lanes`]): each behind what the host asks, and none in the middle of a frame. The link formats
 //! no text, and writes one note, of what its carrier's early writer lost. A run ends by a trap a command asked for, or never.
 
-use core::{convert::Infallible, future::Future, pin::pin};
+use core::{convert::Infallible, future::Future};
+use oer_portable_memory_placement::pinned;
 
 use embassy_futures::select::{Either, Either3, select, select3};
 use oer_portable_records_diagnostics::{Console, MAX_NOTE_LINE, Note, Tally};
@@ -447,7 +448,7 @@ where
         // observations are answered beside it. It ends with this
         // block, and its answer in it: what is sent below is the frame.
         let made = {
-            let mut work = pin!(command.run(commander));
+            pinned!(mut work = command.run(commander));
             loop {
                 feed_busy::<R, O, E, N, L>(
                     writer, observer, endpoint, identity, program, lanes, unfed,

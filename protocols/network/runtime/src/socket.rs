@@ -6,6 +6,7 @@ use core::cell::Cell;
 use core::future::poll_fn;
 use core::mem::MaybeUninit;
 use core::task::Poll;
+use oer_portable_memory_placement::pinned;
 
 use crate::boundary::{Bell, Queue, Receiver, Sender, put};
 use embassy_futures::select::{select, select3};
@@ -537,7 +538,11 @@ impl<'m, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize>
     pub(crate) fn poll(&mut self, cx: &mut core::task::Context<'_>) -> Poll<()> {
         let mut ready = false;
         if !self.dropped {
-            ready |= core::pin::pin!(self.abandon.ready()).poll(cx).is_ready();
+            ready |= {
+                pinned!(abandon = self.abandon.ready());
+                abandon.poll(cx)
+            }
+            .is_ready();
         }
         if let Some(loans) = &self.loans {
             ready |= loans.poll(cx).is_ready();

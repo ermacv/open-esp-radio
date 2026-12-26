@@ -2,8 +2,8 @@
 
 use core::future::poll_fn;
 use core::mem::MaybeUninit;
-use core::pin::pin;
 use core::task::{Context, Poll};
+use oer_portable_memory_placement::pinned;
 
 use crate::boundary::{Queue, Receiver};
 use embassy_futures::select::select;
@@ -1684,7 +1684,11 @@ impl<
             ..
         } = self;
         let ready = poll_fn(|cx| {
-            let mut ready = pin!(stop.ready()).poll(cx).is_ready();
+            let mut ready = {
+                pinned!(stopped = stop.ready());
+                stopped.poll(cx)
+            }
+            .is_ready();
             ready |= owner.port_wakes().register(cx).is_ready();
             ready |= local.register(cx, events).is_ready();
             ready |= seats.poll(cx).is_ready();
@@ -1715,7 +1719,7 @@ impl<
                 Poll::Pending
             }
         });
-        let mut wait = pin!(async {
+        pinned!(mut wait = async {
             match deadline {
                 Some(deadline) => {
                     let _first = select(ready, clock.wait_until(deadline)).await;
@@ -1951,12 +1955,24 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
 
     /// Ready if a lane has something for the turn; `cx` hears the next.
     fn poll_lanes(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        let mut ready = pin!(self.end.requests.ready()).poll(cx).is_ready();
+        let mut ready = {
+            pinned!(requests = self.end.requests.ready());
+            requests.poll(cx)
+        }
+        .is_ready();
         if self.delivery != Delivery::Abandoned {
-            ready |= pin!(self.end.abandon.ready()).poll(cx).is_ready();
+            ready |= {
+                pinned!(abandon = self.end.abandon.ready());
+                abandon.poll(cx)
+            }
+            .is_ready();
         }
         if self.delivery == Delivery::Blocked {
-            ready |= pin!(self.end.arrivals.ready()).poll(cx).is_ready();
+            ready |= {
+                pinned!(arrivals = self.end.arrivals.ready());
+                arrivals.poll(cx)
+            }
+            .is_ready();
         }
         if ready {
             Poll::Ready(())

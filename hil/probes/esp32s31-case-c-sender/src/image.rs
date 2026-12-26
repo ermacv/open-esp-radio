@@ -13,12 +13,11 @@ use crate::radio::{
 use core::convert::Infallible;
 use core::future::Future as _;
 use core::mem::MaybeUninit;
-use core::pin::pin;
 use core::task::Poll;
 use oer_hil_services_radio_pair::{self as service, Refusal, SenderCommand, SenderRequest};
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::{Arena, Handle};
-use oer_portable_memory_placement::{Next, Place, Rights};
+use oer_portable_memory_placement::{Next, Place, Rights, pinned};
 use oer_portable_records_diagnostics::name;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Duration;
@@ -295,8 +294,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         &phy_timer,
     );
     // The radio's session, the product's whole: a root of its own that never ends.
-    let session = pin!(async {
-        match oer_soc_espressif_esp32s31_drivers_radio_session::session(
+    pinned!(
+        session = async {
+            match oer_soc_espressif_esp32s31_drivers_radio_session::session(
             oer_soc_espressif_esp32s31_drivers_radio_session::Radio {
                 place: phy,
                 sensor:
@@ -313,27 +313,30 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             oer_soc_espressif_esp32s31_drivers_radio_phy::NoopPhyObserver,
         )
         .await {}
-    });
+        }
+    );
     // The console, which hands each request to the radio level's worker through the mailbox and
     // writes the worker's answers. Its future is pinned where it is made; the root holds a
     // pointer to it, and ends in `()` by its type, though `serve` never ends.
     let console_timer = own.timer();
-    let host = pin!(async {
-        let mut console = console.on(&console_hart, &console_timer).await;
-        oer_hil_agent::serve::<SenderRequest, _, _, _, _>(
-            console.stream(),
-            boot,
-            &last,
-            IMAGE,
-            oer_hil_agent::Mount {
-                writer,
-                observer: &mut observing,
-                commander: &mut owner,
-                lanes: &mut oer_hil_agent::lanes::Lanes::none(),
-            },
-        )
-        .await;
-    });
+    pinned!(
+        host = async {
+            let mut console = console.on(&console_hart, &console_timer).await;
+            oer_hil_agent::serve::<SenderRequest, _, _, _, _>(
+                console.stream(),
+                boot,
+                &last,
+                IMAGE,
+                oer_hil_agent::Mount {
+                    writer,
+                    observer: &mut observing,
+                    commander: &mut owner,
+                    lanes: &mut oer_hil_agent::lanes::Lanes::none(),
+                },
+            )
+            .await;
+        }
+    );
     hart.run(
         own,
         chip.watchdogs.rtc,
@@ -629,26 +632,27 @@ fn session_future<'a>(
         let worked = {
             // The transmit side's installation is the worker's life: its
             // brand names the rates and the gate of this run alone.
-            let body = core::pin::pin!(oer_protocols_radio_contracts_installation::branded(
-                async |mint, _grant| {
+            pinned!(
+                body = oer_protocols_radio_contracts_installation::branded(async |mint, _grant| {
                     let installed = installed::Installed::new(mint);
-                    core::pin::pin!(worker(
-                        start.dma,
-                        start.parts,
-                        start.link,
-                        start.work,
-                        &timer,
-                        installed
-                    ))
-                    .await
-                }
+                    pinned!(
+                        worked = worker(
+                            start.dma,
+                            start.parts,
+                            start.link,
+                            start.work,
+                            &timer,
+                            installed
+                        )
+                    );
+                    worked.await
+                })
+            );
+            pinned!(mut driven = oer_soc_espressif_family_platform_executor::level::drive(
+                &timer,
+                &mut start.alarm,
+                body,
             ));
-            let mut driven =
-                core::pin::pin!(oer_soc_espressif_family_platform_executor::level::drive(
-                    &timer,
-                    &mut start.alarm,
-                    body,
-                ));
             core::future::poll_fn(|cx| {
                 POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 driven.as_mut().poll(cx)
@@ -788,14 +792,16 @@ async fn worker(
     let timer = RadioTimer::new(waits, parts.cycles);
     let mut air = MaybeUninit::uninit();
     let mut questions = Questions::new(link);
-    let ended = core::pin::pin!(serving(
-        bring,
-        &timer,
-        (dma, parts),
-        &mut questions,
-        &mut air,
-        installed
-    ));
+    pinned!(
+        ended = serving(
+            bring,
+            &timer,
+            (dma, parts),
+            &mut questions,
+            &mut air,
+            installed
+        )
+    );
     let inbox = match ended.await {
         Left::Failed(bring, (phase, index)) => answer(bring, || {
             service::BroughtUp::Failed(service::Failure { phase, index })
@@ -933,8 +939,8 @@ async fn serving<'e, 'id>(
     let mut steps = Steps::Open;
     let (stopped, began) = loop {
         let came = {
-            let mut asked = core::pin::pin!(inbox.arrived());
-            let mut needed = core::pin::pin!(questions.stop_needed());
+            pinned!(mut asked = inbox.arrived());
+            pinned!(mut needed = questions.stop_needed());
             core::future::poll_fn(|cx| {
                 if needed.as_mut().poll(cx).is_ready() {
                     return Poll::Ready(Came::StopNeeded);

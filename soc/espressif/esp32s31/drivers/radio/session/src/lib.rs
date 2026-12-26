@@ -30,10 +30,9 @@
 #[cfg(test)]
 extern crate std;
 
-use core::convert::Infallible;
 use core::future::{Future, poll_fn};
-use core::pin::pin;
 use core::task::Poll;
+use oer_portable_memory_placement::pinned;
 
 use oer_portable_memory_hand_over::exchange::Reply;
 use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
@@ -200,10 +199,10 @@ impl Run {
         // range that the last operation wrote.
         let settled = with.sensor.settled(with.timer).await;
         let came = {
-            let mut home = pin!(link.home.next());
-            let mut halted = pin!(link.reset.next());
-            let mut channel = pin!(link.channel.next());
-            let mut due = pin!(async {
+            pinned!(mut home = link.home.next());
+            pinned!(mut halted = link.reset.next());
+            pinned!(mut channel = link.channel.next());
+            pinned!(mut due = async {
                 match pass {
                     Some(at) => with.timer.wait_until(at).await,
                     None => core::future::pending().await,
@@ -291,7 +290,11 @@ where
     N: QueueNotify,
     O: PhyObserver + Copy,
 {
-    let mut run = match pin!(Run::begin(on, mac, asked, with)).await {
+    let begun = {
+        pinned!(begun = Run::begin(on, mac, asked, with));
+        begun.await
+    };
+    let mut run = match begun {
         Ok(run) => run,
         Err(mac) => return (mac, After::Ends),
     };
@@ -315,10 +318,16 @@ where
 {
     match phy.rf() {
         Rf::Open(_) => {}
-        Rf::Closed(closed) => match pin!(closed.wake()).await {
-            Ok(_open) => {}
-            Err(PhyFault) => return Err(NoRadio::Wake),
-        },
+        Rf::Closed(closed) => {
+            let woken = {
+                pinned!(woken = closed.wake());
+                woken.await
+            };
+            match woken {
+                Ok(_open) => {}
+                Err(PhyFault) => return Err(NoRadio::Wake),
+            }
+        }
         Rf::Out => return Err(NoRadio::Registration),
     }
     match tracking_due(phy.state(), with.timer.now(), with.policy.tracking_period) {
@@ -408,7 +417,8 @@ async fn either<A, B>(
     first: impl Future<Output = A>,
     other: impl Future<Output = B>,
 ) -> Came<A, B> {
-    let (mut first, mut other) = (pin!(first), pin!(other));
+    pinned!(mut first = first);
+    pinned!(mut other = other);
     poll_fn(|cx| match first.as_mut().poll(cx) {
         Poll::Ready(first) => Poll::Ready(Came::First(first)),
         Poll::Pending => other.as_mut().poll(cx).map(Came::Other),
@@ -444,7 +454,7 @@ pub async fn session<T, P, M, N, R, O>(
     release: &mut Answers<Release, (), R>,
     policy: &Policy,
     observer: O,
-) -> Infallible
+) -> !
 where
     T: Timer + SettleCounter + WaitTally,
     P: RadioPlacement,
@@ -473,7 +483,11 @@ where
         // every way out.
         let mut powered = sensor.power_on_for_registration(settle, timer);
         let settled = powered.settled(timer).await;
-        let mut phy = match pin!(register(&mut *place, settled, observer)).await {
+        let registered = {
+            pinned!(registered = register(&mut *place, settled, observer));
+            registered.await
+        };
+        let mut phy = match registered {
             Ok(phy) => phy,
             Err(PhyFault) => {
                 asked.answer(Err(NoRadio::Registration));
@@ -487,10 +501,15 @@ where
                 policy,
                 observer,
             };
-            let (off, after) = pin!(wifi.on(&mut phy, async |on, mac| {
-                pin!(serve(on, mac, asked, &mut link.run, &mut with)).await
-            }))
-            .await;
+            let (off, after) = {
+                pinned!(
+                    up = wifi.on(&mut phy, async |on, mac| {
+                        pinned!(served = serve(on, mac, asked, &mut link.run, &mut with));
+                        served.await
+                    })
+                );
+                up.await
+            };
             wifi = off;
             match after {
                 After::Stays => {}

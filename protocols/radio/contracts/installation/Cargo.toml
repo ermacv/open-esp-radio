@@ -9,6 +9,7 @@ description = "What the contracts of every radio share: an installation's parts,
 readme = "README.md"
 
 [dependencies]
+oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 

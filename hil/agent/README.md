@@ -9,7 +9,7 @@ hands it what it has: its console, its boot's identity and how the last start en
 
 ```rust
 let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
-let host = pin!(async {
+pinned!(host = async {
     oer_hil_agent::serve::<Request, _, _>(
         &mut console,
         boot,

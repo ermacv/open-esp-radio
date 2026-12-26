@@ -9,6 +9,7 @@ description = "The network core's task and its sockets over messages"
 readme = "README.md"
 
 [dependencies]
+oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 heapless = "0.9.3"

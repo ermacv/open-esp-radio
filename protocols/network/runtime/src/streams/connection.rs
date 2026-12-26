@@ -1,10 +1,9 @@
 //! A connection in an application's hands: its two halves, the rooms it
 //! writes in and the texts it reads.
 
-use core::pin::pin;
-
 use crate::boundary::{Receiver, Sender, put};
 use embassy_futures::select::{Either, select};
+use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Duration;
 use oer_protocols_network_core::{Block, BlockTooShort, Delivery, End, ReceivedText, Remote};
@@ -118,7 +117,7 @@ impl<'s, 'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const
         let (mut writer, mut reader) = self.halves();
         writer.finish();
         {
-            let mut patience = pin!(clock.wait_until(until));
+            pinned!(mut patience = clock.wait_until(until));
             loop {
                 match select(reader.received(), &mut patience).await {
                     Either::First(Said::Ended(end)) => return Ok(end),
