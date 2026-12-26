@@ -4476,15 +4476,15 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-memory-dma",
  "oer-portable-memory-hand-over",
+ "oer-portable-values-bounded",
+ "oer-soc-espressif-family-radio-ieee80211-receive-list",
 ]
 
 [[package]]
 name = "oer-soc-espressif-family-radio-ieee80211-receive-list"
 version = "0.1.0"
 dependencies = [
- "oer-portable-memory-hand-over",
  "oer-portable-values-bounded",
- "oer-soc-espressif-family-radio-ieee80211-receive-keeper",
  "static_assertions",
 ]
 

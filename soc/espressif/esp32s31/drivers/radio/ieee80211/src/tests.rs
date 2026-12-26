@@ -104,7 +104,7 @@ fn next_entry() -> impl core::future::Future<Output = ()> {
     })
 }
 
-fn served(rebound: u32, joined: u32, stop: Stop<RebindBlocked>) -> Served<RebindBlocked> {
+fn served(rebound: u32, joined: u32, stop: Stop) -> Served {
     Served {
         rebound,
         joined,

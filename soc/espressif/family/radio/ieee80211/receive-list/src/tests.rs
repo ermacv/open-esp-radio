@@ -3,8 +3,6 @@
 
 use oer_portable_values_bounded::Index;
 use static_assertions::assert_not_impl_any;
-use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::vec::Vec;
 
 use crate::model::{Air, Buffer, Doorbell, FLOOR, Fate, Model, SIZE};
@@ -40,22 +38,6 @@ const PLACE: usize = 4096;
 
 /// The unit of a frame of 600 bytes, from its header's first octet.
 const UNIT: usize = FLOOR + 600;
-
-/// The keeper's spares at rest, in the order in which they were given.
-#[derive(Default)]
-struct Pool(RefCell<VecDeque<Buffer>>);
-
-impl oer_soc_espressif_family_radio_ieee80211_receive_keeper::Spares for Pool {
-    type Buffer = Buffer;
-
-    fn put(&self, buffer: Buffer) {
-        self.0.borrow_mut().push_back(buffer);
-    }
-
-    fn pick(&self) -> Option<Buffer> {
-        self.0.borrow_mut().pop_front()
-    }
-}
 
 /// A spare buffer.
 const fn spare(id: u32) -> Buffer {
@@ -628,113 +610,6 @@ fn a_doorbell_not_taken_in_a_walk_let_go_is_answered_by_the_next_walk_s_end() {
     );
 }
 
-#[test]
-fn the_keeper_over_the_order_sends_every_frame_down_in_order_and_stops_without_a_spare() {
-    use oer_portable_memory_hand_over::AffineSpscQueue;
-    use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place, Stop};
-
-    let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
-    let mut store = [[0_u8; PLACE]; 2];
-    let mut down = AffineSpscQueue::<Down<'_, Buffer, PLACE>, N>::new();
-    let spares = Pool::default();
-    let mut places = AffineSpscQueue::<Place<'_, PLACE>, 2>::new();
-    let (down_tx, down_rx) = down.split();
-    let (places_tx, places_rx) = places.split();
-    for place in &mut store {
-        places_tx.try_send(place).unwrap();
-    }
-    spares.0.borrow_mut().push_back(spare(1000));
-    let mut ends = Ends::<'_, '_, Pool, PLACE, PLACE, N, 2> {
-        down: down_tx,
-        spares: &spares,
-        places: places_rx,
-    };
-    let (a, _) = model.air(100, Air::Addressed);
-    let (b, _) = model.air(600, Air::Addressed);
-    let (c, _) = model.air(100, Air::Addressed);
-    let (d, _) = model.air(100, Air::Addressed);
-    // One spare: a rebound, b joined, c rebound needs a second spare.
-    let mut walk = list.walk(&mut model);
-    let served = ends.serve(&mut walk);
-    assert_eq!(walk.end(), Ok(()));
-    assert_eq!(
-        (served.rebound, served.joined, served.stop),
-        (1, 1, Stop::NoSpare)
-    );
-    let mut given = Vec::new();
-    let drain = |given: &mut Vec<u32>| {
-        while let Ok(down) = down_rx.try_receive() {
-            match down {
-                Down::Rebound { buffer, len } => {
-                    assert_eq!(len.get(), 100);
-                    given.push(serial(&buffer));
-                    spares.0.borrow_mut().push_back(buffer);
-                }
-                Down::Joined { place, len } => {
-                    assert_eq!(len.get(), UNIT);
-                    given.push(u32::from(place[0]));
-                    places_tx.try_send(place).unwrap();
-                }
-            }
-        }
-    };
-    drain(&mut given);
-    // The spare returned: the walk goes on from c.
-    let mut walk = list.walk(&mut model);
-    let served = ends.serve(&mut walk);
-    assert_eq!(walk.end(), Ok(()));
-    assert_eq!(served.stop, Stop::NoSpare);
-    drain(&mut given);
-    let mut walk = list.walk(&mut model);
-    let served = ends.serve(&mut walk);
-    assert_eq!(walk.end(), Ok(()));
-    assert_eq!((served.rebound, served.stop), (1, Stop::Walked));
-    drain(&mut given);
-    assert_eq!(given, [a, u32::from(b as u8), c, d]);
-    assert_eq!(model.armed(), N);
-    assert!(fenced(&model, &list));
-}
-
-#[test]
-fn the_keeper_over_the_order_discards_a_chain_longer_than_its_places() {
-    use oer_portable_memory_hand_over::AffineSpscQueue;
-    use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place, Stop};
-
-    const SHORT: usize = 300;
-    let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
-    let mut store = [[0_u8; SHORT]; 1];
-    let mut down = AffineSpscQueue::<Down<'_, Buffer, SHORT>, N>::new();
-    let spares = Pool::default();
-    let mut places = AffineSpscQueue::<Place<'_, SHORT>, 1>::new();
-    let (down_tx, down_rx) = down.split();
-    let (places_tx, places_rx) = places.split();
-    places_tx.try_send(&mut store[0]).unwrap();
-    spares.0.borrow_mut().push_back(spare(1000));
-    let mut ends = Ends::<'_, '_, Pool, SHORT, SHORT, N, 1> {
-        down: down_tx,
-        spares: &spares,
-        places: places_rx,
-    };
-    model.air(600, Air::Addressed);
-    let (after, _) = model.air(100, Air::Addressed);
-    let mut walk = list.walk(&mut model);
-    let served = ends.serve(&mut walk);
-    assert_eq!(walk.end(), Ok(()));
-    assert_eq!(
-        (served.longer, served.rebound, served.stop),
-        (1, 1, Stop::Walked)
-    );
-    // The chain's descriptors re-armed unread; the single after it given.
-    let Ok(Down::Rebound { buffer, .. }) = down_rx.try_receive() else {
-        panic!("the single");
-    };
-    assert_eq!(serial(&buffer), after);
-    assert_eq!(model.armed(), N);
-    assert!(fenced(&model, &list));
-}
-
 /// A frame nobody acknowledges whose descriptors span the walker's whole
 /// list of `N − 1`: `(64 + bytes).div_ceil(256) == N − 1`.
 const WHOLE: usize = 1_650;
@@ -837,44 +712,6 @@ fn a_chain_ending_in_the_tail_is_given_once_the_walker_leaves_it() {
     assert_eq!(served.joined, [(u32::from(chain as u8), 4)]);
     assert!(fenced(&model, &list));
     assert!(model.can_store());
-}
-
-#[test]
-fn the_keeper_over_the_order_counts_the_whole_list_chain_and_goes_on() {
-    use oer_portable_memory_hand_over::AffineSpscQueue;
-    use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place, Stop};
-
-    const SHORT: usize = 300;
-    let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
-    let mut store = [[0_u8; SHORT]; 1];
-    let mut down = AffineSpscQueue::<Down<'_, Buffer, SHORT>, N>::new();
-    let spares = Pool::default();
-    let mut places = AffineSpscQueue::<Place<'_, SHORT>, 1>::new();
-    let (down_tx, down_rx) = down.split();
-    let (places_tx, places_rx) = places.split();
-    places_tx.try_send(&mut store[0]).unwrap();
-    spares.0.borrow_mut().push_back(spare(1000));
-    let mut ends = Ends::<'_, '_, Pool, SHORT, SHORT, N, 1> {
-        down: down_tx,
-        spares: &spares,
-        places: places_rx,
-    };
-    model.air(WHOLE, Air::Unacknowledged);
-    let mut walk = list.walk(&mut model);
-    let served = ends.serve(&mut walk);
-    assert_eq!(walk.end(), Ok(()));
-    assert_eq!((served.longer, served.stop), (1, Stop::Walked));
-    let (after, fate) = model.air(100, Air::Addressed);
-    assert_eq!(fate, Fate::Stored);
-    let mut walk = list.walk(&mut model);
-    let served = ends.serve(&mut walk);
-    assert_eq!(walk.end(), Ok(()));
-    assert_eq!(served.rebound, 1);
-    let Ok(Down::Rebound { buffer, .. }) = down_rx.try_receive() else {
-        panic!("the frame after the state");
-    };
-    assert_eq!(serial(&buffer), after);
 }
 
 /// One event of an exhaustive sequence.

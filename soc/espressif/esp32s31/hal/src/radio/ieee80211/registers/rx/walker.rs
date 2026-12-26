@@ -67,10 +67,9 @@ pub(in crate::radio::ieee80211) mod held {
         /// `RX_LAST_DESCRIPTOR` then `RX_NEXT_DESCRIPTOR`, each read after the
         /// one before, then a device fence: their low address bits.
         fn cursor(&mut self) -> (u32, u32);
-        /// The walker's buffer configuration, before the first BASE.
+        /// The walker's buffer configuration, the descriptors' address window
+        /// among it, before the first BASE.
         fn initialize_prefix(&mut self);
-        /// Select the descriptors' address window.
-        fn configure_window(&mut self);
         /// Publish `RX_DESCRIPTOR_BASE`.
         fn write_base(&mut self, head: DmaRef<WifiRxDmaDescriptor>);
         /// Start the walker.
@@ -117,10 +116,6 @@ impl<M: MacPlacement> Operations for WifiRxDmaRegisters<M> {
         self.initialize_mac_rx_buffer_prefix();
     }
 
-    fn configure_window(&mut self) {
-        self.configure_mac_rx_descriptor_window();
-    }
-
     fn write_base(&mut self, head: DmaRef<WifiRxDmaDescriptor>) {
         self.write_mac_rx_descriptor_base(head);
     }
@@ -149,3 +144,6 @@ impl<M: MacPlacement> Operations for WifiRxDmaRegisters<M> {
         self.order_device_accesses();
     }
 }
+
+#[cfg(test)]
+mod tests;

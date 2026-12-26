@@ -11,11 +11,13 @@ readme = "README.md"
 
 [dependencies]
 oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
-oer-soc-espressif-family-radio-ieee80211-receive-keeper = { workspace = true }
+
+[features]
+# The walker that the tests of the order, and of who stands above it, run over.
+test-support = []
 
 [dev-dependencies]
 static_assertions.workspace = true
-oer-portable-memory-hand-over = { path = "../../../../../../portable/memory/hand-over" }
 
 [lints]
 workspace = true

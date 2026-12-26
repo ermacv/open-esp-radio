@@ -12,6 +12,11 @@ readme = "README.md"
 [dependencies]
 oer-portable-memory-dma = { path = "../../../../../../portable/memory/dma" }
 oer-portable-memory-hand-over = { path = "../../../../../../portable/memory/hand-over" }
+oer-soc-espressif-family-radio-ieee80211-receive-list = { workspace = true }
+
+[dev-dependencies]
+oer-soc-espressif-family-radio-ieee80211-receive-list = { workspace = true, features = ["test-support"] }
+oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
 
 [lints]
 workspace = true

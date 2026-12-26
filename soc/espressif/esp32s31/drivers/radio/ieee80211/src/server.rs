@@ -17,7 +17,7 @@ use oer_portable_memory_placement::pinned;
 use oer_protocols_ieee80211_contracts_lower_mac::{Rest, Signal};
 use oer_soc_espressif_family_contracts_platform::LevelTaskLine;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Ends, Spares, Stop};
-use oer_soc_espressif_family_radio_ieee80211_receive_list::{Anomaly, RebindBlocked};
+use oer_soc_espressif_family_radio_ieee80211_receive_list::Anomaly;
 
 use crate::{
     Indicated, Indication, KeeperEnd, KeeperOutcome, KeeperRecord, KeeperRing, KeeperStart, Order,
@@ -110,7 +110,7 @@ pub(crate) fn service<
     ring: &mut R,
     ends: &mut Ends<'static, 'static, R::Spares, L, LONGEST, DOWN, PLACES>,
     record: &mut KeeperRecord,
-) -> Result<(Stop<RebindBlocked>, Sent), Anomaly<R::Control>> {
+) -> Result<(Stop, Sent), Anomaly<R::Control>> {
     let Service { served, end } = ring.serve(ends);
     record.count(&served);
     end?;
@@ -367,7 +367,7 @@ pub struct TaskServes<
 /// How the last service ended.
 enum Last<C> {
     /// By this: before the first, as one that found nothing.
-    Stopped(Stop<RebindBlocked>),
+    Stopped(Stop),
     /// With an anomaly: nothing is served after it.
     Anomaly(Anomaly<C>),
 }

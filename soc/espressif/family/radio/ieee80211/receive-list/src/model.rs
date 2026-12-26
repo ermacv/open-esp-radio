@@ -27,7 +27,7 @@
 //! drops, a frame under the No Ack policy.
 
 use oer_portable_values_bounded::Index;
-use std::vec::Vec;
+use std::{cell::RefCell, collections::BTreeSet, vec::Vec};
 
 use crate::{
     Completed, Cursor, Exchangeable, Geometry, Left, Pointer, Port, Rearmable, Rung, Word,
@@ -35,21 +35,25 @@ use crate::{
 
 /// A buffer's identity: the frame it last held, if any.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Buffer {
-    pub(crate) id: u32,
-    pub(crate) frame: Option<Frame>,
+pub struct Buffer {
+    /// Its number.
+    pub id: u32,
+    /// The frame it last held.
+    pub frame: Option<Frame>,
 }
 
 /// A frame the walker stored.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Frame {
-    pub(crate) serial: u32,
-    pub(crate) bytes: usize,
+pub struct Frame {
+    /// Its number on the air, from one.
+    pub serial: u32,
+    /// Its bytes after the header.
+    pub bytes: usize,
 }
 
 /// What a frame on the air needs of the receiver.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Air {
+pub enum Air {
     /// Addressed to the receiver, which acknowledges it.
     Addressed,
     /// A group or management frame: nobody acknowledges it.
@@ -58,7 +62,7 @@ pub(crate) enum Air {
 
 /// What became of a frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Fate {
+pub enum Fate {
     /// Stored, and acknowledged when addressed.
     Stored,
     /// Not stored, not acknowledged.
@@ -75,12 +79,14 @@ struct Descriptor {
     link: Option<usize>,
 }
 
-pub(crate) const SIZE: usize = 256;
-pub(crate) const FLOOR: usize = 64;
+/// The bytes of a buffer, its floor included.
+pub const SIZE: usize = 256;
+/// The bytes the hardware writes before a frame.
+pub const FLOOR: usize = 64;
 
 /// How the modelled walker answers its doorbell.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Doorbell {
+pub enum Doorbell {
     /// Taken; standing at `LAST` with something linked behind, it goes on.
     Taken,
     /// Never taken.
@@ -93,29 +99,35 @@ pub(crate) enum Doorbell {
 
 /// The modelled walker and its list.
 #[derive(Clone)]
-pub(crate) struct Model<const N: usize> {
+pub struct Model<const N: usize> {
     descriptors: [Descriptor; N],
     last: Option<usize>,
     /// What `LAST` reads as in place of where the walker stands: a cursor
     /// lost, what it must not do.
-    pub(crate) reads_last: Option<Pointer<N>>,
+    pub reads_last: Option<Pointer<N>>,
     /// The same of `NEXT`.
-    pub(crate) reads_next: Option<Pointer<N>>,
+    pub reads_next: Option<Pointer<N>>,
     /// A frame that arrives between the next cursor's two reads.
-    pub(crate) between: Option<(usize, Air)>,
+    pub between: Option<(usize, Air)>,
+    /// The descriptors whose control words the order read, since
+    /// [`Self::take_asked`]: which units it asked about.
+    asked: RefCell<BTreeSet<usize>>,
     /// `None`: `NEXT` zero.
     next: Option<usize>,
     serial: u32,
-    pub(crate) doorbell: Doorbell,
-    pub(crate) rings: usize,
-    pub(crate) fates: Vec<(u32, Fate)>,
+    /// How it answers its doorbell.
+    pub doorbell: Doorbell,
+    /// How often the doorbell was rung.
+    pub rings: usize,
+    /// Every frame of the air, by its serial, and what became of it.
+    pub fates: Vec<(u32, Fate)>,
 }
 
 impl<const N: usize> Model<N> {
     /// A list as its cold publication leaves it: every descriptor armed with
     /// buffer `i`; all but the last linked to the next, the one before the
     /// last the tail, its link zero; the last linked by none.
-    pub(crate) fn published() -> Self {
+    pub fn published() -> Self {
         let descriptors = core::array::from_fn(|index| Descriptor {
             buffer: Buffer {
                 id: index as u32,
@@ -131,6 +143,7 @@ impl<const N: usize> Model<N> {
             reads_last: None,
             reads_next: None,
             between: None,
+            asked: RefCell::default(),
             next: Some(0),
             serial: 0,
             doorbell: Doorbell::Taken,
@@ -140,7 +153,7 @@ impl<const N: usize> Model<N> {
     }
 
     /// A frame of `bytes` after the header arrives: its serial and fate.
-    pub(crate) fn air(&mut self, bytes: usize, air: Air) -> (u32, Fate) {
+    pub fn air(&mut self, bytes: usize, air: Air) -> (u32, Fate) {
         self.serial += 1;
         let serial = self.serial;
         let fate = self.store(serial, bytes, air);
@@ -187,7 +200,7 @@ impl<const N: usize> Model<N> {
 
     /// The armed descriptors off the walker's way on: none, or the one the
     /// order holds.
-    pub(crate) fn armed_off_the_way(&self) -> Vec<usize> {
+    pub fn armed_off_the_way(&self) -> Vec<usize> {
         let mut reached = [false; N];
         let mut at = self
             .next
@@ -207,14 +220,14 @@ impl<const N: usize> Model<N> {
     }
 
     /// The walker can store a frame: `NEXT` names an armed descriptor.
-    pub(crate) fn can_store(&self) -> bool {
+    pub fn can_store(&self) -> bool {
         self.next.is_some_and(|next| self.descriptors[next].armed)
     }
 
     /// The unit completed at `from` extended to `to`, which is written and
     /// completed with `length` whether a link gave it or not: a walker that
     /// writes past its list, what it must not do.
-    pub(crate) fn extend_past_its_list(&mut self, from: usize, to: usize, length: u16) {
+    pub fn extend_past_its_list(&mut self, from: usize, to: usize, length: u16) {
         self.descriptors[from].done = None;
         let descriptor = &mut self.descriptors[to];
         descriptor.armed = false;
@@ -225,11 +238,17 @@ impl<const N: usize> Model<N> {
 
     /// The completed descriptor `at`'s `LENGTH` replaced: what the walker must
     /// not write.
-    pub(crate) fn corrupt_length(&mut self, at: usize, length: u16) {
+    pub fn corrupt_length(&mut self, at: usize, length: u16) {
         self.descriptors[at].done = Some(length);
     }
 
-    pub(crate) fn armed(&self) -> usize {
+    /// The descriptors asked about since the last taking, in their order.
+    pub fn take_asked(&self) -> Vec<usize> {
+        self.asked.take().into_iter().collect()
+    }
+
+    /// How many descriptors are armed.
+    pub fn armed(&self) -> usize {
         self.descriptors.iter().filter(|d| d.armed).count()
     }
 }
@@ -258,6 +277,7 @@ impl<const N: usize> Port<N> for Model<N> {
     }
 
     fn word(&self, at: Index<N>) -> Word {
+        self.asked.borrow_mut().insert(at.get());
         match at.read(&self.descriptors).done {
             Some(length) => Word::Done { length },
             None => Word::Armed,

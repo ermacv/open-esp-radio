@@ -111,4 +111,12 @@ fn the_next_descriptor_observation_keeps_the_complete_word_zero_predicate() {
     assert!(!next.is_zero() && next.has_unknown_upper_state());
     assert_eq!(next.address_low(), 0x000f_ffff);
     assert_eq!(owners.rx_dma.mac_rx_last_descriptor_low(), 0x000f_ffff);
+
+    // Either part alone is not zero.
+    for (word, upper) in [(0x000f_ffff, false), (0xfff0_0000, true)] {
+        let mut words = HostWords::filled(word);
+        let next = words.owners().rx_dma.mac_rx_next_descriptor();
+        assert!(!next.is_zero(), "{word:#x}");
+        assert_eq!(next.has_unknown_upper_state(), upper, "{word:#x}");
+    }
 }
