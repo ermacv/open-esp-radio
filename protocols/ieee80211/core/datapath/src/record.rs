@@ -119,7 +119,9 @@ pub struct Frame {
 }
 
 /// What a frame is, with what went of it on the air.
+// Its own tag, so that [`Frame::NONE`] is zeros and a book's static lies in the zeroed memory.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
 pub(crate) enum What {
     /// The network's MSDU.
     Msdu(Tries),
@@ -270,20 +272,18 @@ impl Frame {
     }
 }
 
-impl Default for Frame {
+impl Frame {
     /// The record of a buffer that holds no frame, which the book keeps in
     /// its free slots and never hands out: a lay writes every field.
-    fn default() -> Self {
-        Self {
-            sequence: SequenceNumber::ZERO,
-            link: LinkSerial::BEFORE_ANY,
-            key: const { ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST)) },
-            number: PacketNumberOf::Nobody,
-            psdu: PsduOctets::ZERO,
-            admitted: Instant::EPOCH,
-            what: What::Msdu(Tries::NONE),
-        }
-    }
+    pub const NONE: Self = Self {
+        sequence: SequenceNumber::ZERO,
+        link: LinkSerial::BEFORE_ANY,
+        key: ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST)),
+        number: PacketNumberOf::Nobody,
+        psdu: PsduOctets::ZERO,
+        admitted: Instant::EPOCH,
+        what: What::Msdu(Tries::NONE),
+    };
 }
 
 /// What an aggregate's end says of the attempt of its frames.

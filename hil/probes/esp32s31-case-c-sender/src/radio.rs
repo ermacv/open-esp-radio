@@ -203,38 +203,3 @@ pub(crate) struct Identity {
     pub(crate) station: [u8; 6],
     pub(crate) ap: [u8; 6],
 }
-
-/// The radio's private hand-over between its owner, a task of the
-/// application's level, and the radio level's task: `portable/memory/hand-over`'s
-/// exchange, one command in work at a time and its one result. The radio's
-/// end is notified by a pend of its level task's line (`N`, the image's
-/// `LevelNotify`), the owner's end by ordinary wakers. The composition
-/// splits it once: the owner holds [`Commands`], the radio level's task
-/// [`Work`], and nothing else names them.
-pub(crate) type Handover<Q, A, N> = oer_portable_memory_hand_over::exchange::Exchange<
-    Q,
-    A,
-    N,
-    oer_portable_memory_hand_over::AtomicWaker,
->;
-/// The owner's end of the hand-over: the console lends it to each command.
-pub(crate) type Commands<Q, A, N> =
-    oer_hil_agent::line::Line<'static, Q, A, N, oer_portable_memory_hand_over::AtomicWaker>;
-/// The radio level's end of the hand-over.
-pub(crate) type Work<Q, A, N> = oer_portable_memory_hand_over::exchange::Answering<
-    'static,
-    Q,
-    A,
-    N,
-    oer_portable_memory_hand_over::AtomicWaker,
->;
-/// The hand-over whose radio level's end is notified by `asked`, its line's
-/// pend.
-pub(crate) const fn handover<Q, A, N: oer_portable_memory_hand_over::QueueNotify>(
-    asked: N,
-) -> Handover<Q, A, N> {
-    oer_portable_memory_hand_over::exchange::Exchange::with_notifies(
-        asked,
-        oer_portable_memory_hand_over::AtomicWaker::new(),
-    )
-}

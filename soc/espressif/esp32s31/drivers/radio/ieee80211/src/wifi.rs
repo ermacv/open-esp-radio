@@ -650,7 +650,7 @@ impl<
 > TransmitSide for TxSide<'_, Q, R, B, PLACE, N, BYTES, QUEUES>
 where
     Q: TxQueuePlace<QUEUES>,
-    R: Copy + Default,
+    R: Copy,
 {
     fn ended_by_reset<M: MacPlacement>(&mut self, mac: &ResetMac<M>) {
         self.air.ended_by_reset(mac);
@@ -931,7 +931,7 @@ impl<
     C: PortTypes,
     W: ReceiveSide,
     Q: TxQueuePlace<QUEUES>,
-    R: Copy + Default,
+    R: Copy,
     B: Brand<Window = DmaWindow>,
     const PLACE: usize,
     const N: usize,
@@ -1033,7 +1033,7 @@ where
     C: PortTypes,
     W: ReceiveSide,
     Q: TxQueuePlace<QUEUES>,
-    R: Copy + Default,
+    R: Copy,
 {
     fn lend(&mut self, queue: Q, front: FrontLength) -> Result<Self::Room, NoBuffer> {
         self.transmit(|port| port.lend(queue, front))
@@ -1130,7 +1130,7 @@ where
     C: PortTypes,
     W: ReceiveSide,
     Q: TxQueuePlace<QUEUES>,
-    R: Copy + Default,
+    R: Copy,
 {
     /// The facts. What rises pends the task's line, so nothing of `cx` is registered.
     fn poll_facts(&mut self, _: &mut Context<'_>, _: Instant) -> Facts {

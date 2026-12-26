@@ -5,11 +5,10 @@
 max_move_bytes = 4096
 
 # The largest copy of a constant size in the runtime's machine code, in any
-# function a root reaches: a larger one refuses `cargo fw build`. It lies above
-# every datum an image copies, whose largest is a frame with its descriptor
-# (1 544 bytes), and below a state worth a place of its own: what is larger is a
-# state moved, and is built where it stays.
-max_copy_bytes = 2048
+# function a root reaches: a larger one refuses `cargo fw build`. What is
+# larger is a state moved, and is built where it stays; the largest datum that an
+# image copies, a frame whose length is known as it runs, has no constant size.
+max_copy_bytes = 1024
 # The same in a function that a hart's interrupt stack reaches, a level's task, a
 # handler or the exception: the temporary lies in SRAM for good.
 max_interrupt_copy_bytes = 512

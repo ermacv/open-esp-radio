@@ -7,11 +7,13 @@ use std::rc::Rc;
 use std::vec::Vec;
 
 use core::future::Future;
+use core::mem::MaybeUninit;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
 use oer_ip_espressif_wifi_mac_receive_order::{Anomaly, FrameBytes};
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
+use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{Rest, Signal};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
     Down, Ends, Place, Served, Spares, Stop,
@@ -20,7 +22,10 @@ use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
 use crate::{
     Indication, KeeperEnd, KeeperOutcome, KeeperRing, KeeperStart, Orders, PortEnds, Receive,
     Service,
-    server::{AtRest, Ended as ServerEnded, KeeperParts, LevelServer, RingServer, TaskServer},
+    server::{
+        AtRest, Ended as ServerEnded, KeeperParts, KeeperPlaces, LevelServer, RingServer,
+        TaskServer,
+    },
 };
 /// What happened, in order, across the keeper's line and the ring.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -155,14 +160,16 @@ fn next_entry() -> impl core::future::Future<Output = ()> {
 type Start = KeeperStart<Units, Raises, L, L, N, 1>;
 type End = KeeperEnd<Units, Raises, L, L, N, 1>;
 
+type Keeper = dyn Future<Output = Occupied<'static, End>>;
+
 struct Asleep;
 struct Ended;
 
 /// A line of the tests: its keeper is the real one, polled at its start
 /// and at each pend.
 struct Line {
-    keeper: RefCell<Option<Pin<Box<dyn Future<Output = End>>>>>,
-    output: RefCell<Option<End>>,
+    keeper: RefCell<Option<Pin<Box<Keeper>>>>,
+    output: RefCell<Option<Occupied<'static, End>>>,
     log: Log,
 }
 
@@ -183,10 +190,10 @@ impl oer_soc_espressif_family_contracts_platform::LevelTaskLine for Line {
     type Hart = ();
     type Resting = Asleep;
     type Ended = Ended;
-    type Start = Start;
-    type Output = End;
+    type Start = Occupied<'static, Start>;
+    type Output = Occupied<'static, End>;
 
-    fn start(&mut self, Asleep: Asleep, start: Start, (): &()) {
+    fn start(&mut self, Asleep: Asleep, start: Occupied<'static, Start>, (): &()) {
         self.log.borrow_mut().push(Event::Started);
         *self.keeper.borrow_mut() = Some(Box::pin(crate::keep(start, |pend| pend)));
         self.enter();
@@ -197,7 +204,7 @@ impl oer_soc_espressif_family_contracts_platform::LevelTaskLine for Line {
         self.enter();
     }
 
-    fn ended(&mut self) -> impl Future<Output = (Ended, End)> {
+    fn ended(&mut self) -> impl Future<Output = (Ended, Occupied<'static, End>)> {
         core::future::poll_fn(|_| match self.output.borrow_mut().take() {
             Some(end) => Poll::Ready((Ended, end)),
             None => Poll::Pending,
@@ -211,7 +218,7 @@ impl oer_soc_espressif_family_contracts_platform::LevelTaskLine for Line {
 }
 
 type Port = Receive<LevelServer<Line>, L, N, 1>;
-type Rested = AtRest<Line, Pool, Raises, L, L, N, 1>;
+type Rested = AtRest<Line, Units, Raises, L, L, N, 1>;
 
 struct Fixture {
     port: Port,
@@ -261,6 +268,10 @@ fn fixture() -> Fixture {
             orders,
             indication: indicated,
             pend: raises.clone(),
+            places: KeeperPlaces {
+                start: Box::leak(Box::new(MaybeUninit::uninit())),
+                end: Box::leak(Box::new(MaybeUninit::uninit())),
+            },
         },
     );
     Fixture {

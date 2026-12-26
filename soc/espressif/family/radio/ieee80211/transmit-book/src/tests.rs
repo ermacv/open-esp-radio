@@ -96,7 +96,7 @@ fn with_memory<Q, R, const N: usize, const H: usize, const QUEUES: usize, const 
     book: &mut Book<Q, R, Memory<B>, Stamp, N, H, QUEUES>,
 ) -> &mut Book<Q, R, Memory<B>, Stamp, N, H, QUEUES>
 where
-    R: Copy + Default,
+    R: Copy,
 {
     for at in Index::<N>::every() {
         book.give(at, [0xee; B]);
@@ -962,7 +962,7 @@ const ALL: u64 = u64::MAX;
 
 #[test]
 fn a_lay_takes_a_free_buffer_and_answers_no_buffer_when_none_is_free() {
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 3, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -986,7 +986,7 @@ fn a_lay_takes_a_free_buffer_and_answers_no_buffer_when_none_is_free() {
 /// is home as it comes back, laid or unused.
 #[test]
 fn every_buffer_that_is_out_is_counted() {
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 4, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1016,7 +1016,7 @@ fn every_buffer_that_is_out_is_counted() {
 
 #[test]
 fn a_publication_is_asked_of_the_head_and_of_each_next_frame_in_order() {
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1066,7 +1066,7 @@ fn a_publication_is_asked_of_the_head_and_of_each_next_frame_in_order() {
 
 #[test]
 fn kept_frames_stay_in_front_in_the_order_they_went_with_their_retry_set() {
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1106,7 +1106,7 @@ fn kept_frames_stay_in_front_in_the_order_they_went_with_their_retry_set() {
 /// The next publication reads that order, and a withdrawal takes the oldest.
 #[test]
 fn two_neighbours_kept_and_the_next_leaving_keep_their_order() {
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1156,7 +1156,7 @@ fn two_neighbours_kept_and_the_next_leaving_keep_their_order() {
 
 #[test]
 fn a_head_alone_in_its_queue_is_shown_with_no_next_record() {
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1177,7 +1177,7 @@ fn a_head_alone_in_its_queue_is_shown_with_no_next_record() {
 
 #[test]
 fn a_kept_frame_rests_with_what_its_settlements_wrote() {
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1224,7 +1224,7 @@ fn a_queue_that_cannot_go_holds_no_other() {
 
 fn holds_no_other(other: Queue) {
     const N: usize = 6;
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, N, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1267,7 +1267,7 @@ fn holds_no_other(other: Queue) {
 
 #[test]
 fn a_chain_out_refuses_a_send_and_settles_only_when_it_ended_and_let_go() {
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1317,7 +1317,7 @@ fn a_held_chain_does_not_hide_another_that_ended() {
     let second: Index<H> = Index::constant::<1>();
     let mut hardware = all_on(Index::FIRST);
     *hardware.at_mut(TxContender::Category(B.category)) = second;
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, H, QUEUES>::place(
         &mut place, hardware,
     ));
@@ -1352,7 +1352,7 @@ fn a_beacons_air_is_that_of_its_hardware_queue() {
             beacon,
             ..all_on(Index::FIRST)
         };
-        let mut place = MaybeUninit::uninit();
+        let mut place = BookPlace::new(Rec::default(), Stamp::default());
         let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, H, QUEUES>::place(
             &mut place, hardware,
         ));
@@ -1374,7 +1374,7 @@ fn a_beacons_air_is_that_of_its_hardware_queue() {
 
 #[test]
 fn a_settlement_of_a_shared_hardware_queue_answers_the_chains_own_category() {
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1406,7 +1406,7 @@ fn a_settlement_of_a_shared_hardware_queue_answers_the_chains_own_category() {
 /// as they went, and it settles as it was.
 #[test]
 fn a_withdrawal_takes_the_oldest_that_waits_whatever_is_on_the_air() {
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1457,7 +1457,7 @@ fn two_categories_of_two_hardware_queues_have_chains_out_at_once_and_settle_in_a
     let mut hardware = all_on(Index::FIRST);
     *hardware.at_mut(TxContender::Category(A.category)) = one;
     *hardware.at_mut(TxContender::Category(B.category)) = three;
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 8, H, QUEUES>::place(
         &mut place, hardware,
     ));
@@ -1658,7 +1658,7 @@ struct World<'b, const H: usize> {
 
 impl<'b, const H: usize> World<'b, H> {
     fn new(
-        place: &'b mut MaybeUninit<Book<Queue, Rec, Memory, Stamp, E, H, QUEUES>>,
+        place: &'b mut BookPlace<Queue, Rec, Memory, Stamp, E, H, QUEUES>,
         hardware: ByContender<Index<H>>,
     ) -> Self {
         Self {
@@ -1858,7 +1858,7 @@ impl<'b, const H: usize> World<'b, H> {
 fn every_order<const H: usize>(hardware: ByContender<Index<H>>, steps: &[Step], depth: u32) -> u64 {
     let mut orders = 0_u64;
     for number in 0..steps.len().pow(depth) {
-        let mut place = MaybeUninit::uninit();
+        let mut place = BookPlace::new(Rec::default(), Stamp::default());
         let mut world = World::new(&mut place, hardware);
         let mut rest = number;
         for _ in 0..depth {
@@ -1940,7 +1940,7 @@ fn a_chain_holds_every_frame_that_joined_as_its_protection_is_asked() {
         (99, Some(4), Some(2), 2),
         (99, None, None, CHAIN_FRAMES),
     ] {
-        let mut place = MaybeUninit::uninit();
+        let mut place = BookPlace::new(Rec::default(), Stamp::default());
         let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 66, 1, QUEUES>::place(
             &mut place,
             all_on(ONE),
@@ -1976,7 +1976,7 @@ fn a_chain_holds_every_frame_that_joined_as_its_protection_is_asked() {
 /// buffer is free once it comes back, and not before.
 #[test]
 fn a_frame_without_its_buffer_leaves_its_list_and_is_told() {
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -2054,7 +2054,7 @@ fn a_frame_without_its_buffer_leaves_its_list_and_is_told() {
 #[test]
 fn a_chain_is_of_one_seal_and_an_open_one_is_asked_for_no_key() {
     use Seal::{Ccmp128, Open};
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -2100,7 +2100,7 @@ fn a_chain_is_of_one_seal_and_an_open_one_is_asked_for_no_key() {
 /// A free list that holds a buffer which is out lends nothing by it, and lends the next.
 #[test]
 fn a_free_buffer_that_is_out_is_not_lent() {
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 2, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -2139,7 +2139,7 @@ fn a_queue_costs_four_octets_and_a_room_two_words() {
 #[test]
 fn the_stop_ends_the_air_and_leaves_every_frame_in_its_list() {
     const N: usize = 5;
-    let mut place = MaybeUninit::uninit();
+    let mut place = BookPlace::new(Rec::default(), Stamp::default());
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, N, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -2332,7 +2332,7 @@ mod suite {
 
     /// Every transmit case of the suite over the book of `hardware`.
     fn every_case<const H: usize>(hardware: ByContender<Index<H>>) {
-        let mut place = MaybeUninit::uninit();
+        let mut place = BookPlace::new(Record::default(), Stamp::default());
         let book = with_memory(Book::<
             WmmAccessCategory,
             Record,

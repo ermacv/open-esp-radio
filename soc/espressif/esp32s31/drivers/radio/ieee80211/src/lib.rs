@@ -40,8 +40,10 @@
 #[cfg(test)]
 extern crate std;
 
+use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_receive_order::Anomaly;
 use oer_portable_memory_hand_over::{AffineSpscReceiver, AffineSpscSender, LatchRaise, LatchTake};
+use oer_portable_memory_placement::Occupied;
 use oer_soc_espressif_family_contracts_platform::LevelRun;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
     Down, Ends, Place, Served, Spares, Stop,
@@ -200,8 +202,8 @@ impl KeeperRecord {
 /// walker's start, its ends of the queues and latches, and the pend of the
 /// port's task, a datum its future makes its raise of.
 pub struct KeeperStart<
-    R: KeeperRing,
-    P,
+    R: KeeperRing + 'static,
+    P: 'static,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
@@ -221,13 +223,15 @@ pub struct KeeperStart<
     pub indication: LatchRaise<Indication>,
     /// The pend of the port's task.
     pub pend: P,
+    /// Where its end goes.
+    pub end: &'static mut MaybeUninit<KeeperEnd<R, P, L, LONGEST, DOWN, PLACES>>,
 }
 
 /// What a keeper's end gives back: everything its start took, the walker's
 /// edge for its start, what it counted and its outcome.
 pub struct KeeperEnd<
-    R: KeeperRing,
-    P,
+    R: KeeperRing + 'static,
+    P: 'static,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
@@ -251,6 +255,8 @@ pub struct KeeperEnd<
     pub record: KeeperRecord,
     /// How its run ended.
     pub outcome: KeeperOutcome<R::Control>,
+    /// Where its start lay.
+    pub start: &'static mut MaybeUninit<KeeperStart<R, P, L, LONGEST, DOWN, PLACES>>,
 }
 
 /// The keeper: one service at each entry, until the port's stop, which makes
@@ -262,30 +268,35 @@ pub struct KeeperEnd<
 /// as that pend with its end.
 ///
 /// Its future lies in the place of its level's task, which alone drops it, once it
-/// has returned: it is awaited to its end, which the port's stop asks.
+/// has returned: it is awaited to its end, which the port's stop asks. Its start and its end cross
+/// the level as the handles of their places.
 pub async fn keep<
-    R: KeeperRing,
-    P,
+    R: KeeperRing + 'static,
+    P: 'static,
     U: LevelRun + Into<P>,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
     const PLACES: usize,
 >(
-    start: KeeperStart<R, P, L, LONGEST, DOWN, PLACES>,
+    start: Occupied<'static, KeeperStart<R, P, L, LONGEST, DOWN, PLACES>>,
     raise: impl FnOnce(P) -> U,
-) -> KeeperEnd<R, P, L, LONGEST, DOWN, PLACES>
+) -> Occupied<'static, KeeperEnd<R, P, L, LONGEST, DOWN, PLACES>>
 where
     R::Spares: 'static,
 {
-    let KeeperStart {
-        mut ring,
-        walker,
-        mut ends,
-        mut orders,
-        indication,
-        pend,
-    } = start;
+    let (
+        KeeperStart {
+            mut ring,
+            walker,
+            mut ends,
+            mut orders,
+            indication,
+            pend,
+            end,
+        },
+        start,
+    ) = start.vacate();
     // The raise of the port's task, made in this future from its own level.
     let raise = raise(pend);
     let enabled = walker;
@@ -312,16 +323,20 @@ where
         raise.next_entry().await;
     };
     let edge = ring.stop(enabled);
-    KeeperEnd {
-        ring,
-        edge,
-        ends,
-        orders,
-        indication,
-        pend: raise.into(),
-        record,
-        outcome,
-    }
+    Occupied::fill(
+        end,
+        KeeperEnd {
+            ring,
+            edge,
+            ends,
+            orders,
+            indication,
+            pend: raise.into(),
+            record,
+            outcome,
+            start,
+        },
+    )
 }
 
 /// One entry's service: the ring served and counted, the port raised for

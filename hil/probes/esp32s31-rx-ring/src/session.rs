@@ -133,6 +133,8 @@ struct Between {
 pub(crate) struct SessionPlace {
     book: MaybeUninit<WaitBook>,
     stored: MaybeUninit<Stored>,
+    /// The snapshot after the bring-up: a constant, too long to be made in a frame.
+    up: pair::Readings,
 }
 
 impl SessionPlace {
@@ -140,6 +142,7 @@ impl SessionPlace {
         Self {
             book: MaybeUninit::uninit(),
             stored: MaybeUninit::uninit(),
+            up: pair::Readings::new(),
         }
     }
 }
@@ -149,8 +152,6 @@ struct Stored {
     fields: crate::restore::Observer,
     /// The PHY's record after the last channel, and its searches.
     record: PhyRecord,
-    /// The snapshot after the bring-up.
-    up: pair::Readings,
     /// The power and clock words just after Wi-Fi's first power-up.
     powered: Option<PowerReadings>,
     words: PowerRecord,
@@ -171,6 +172,8 @@ struct Stored {
 struct Kept<'b> {
     book: &'b WaitBook,
     stored: &'b mut Stored,
+    /// The snapshot after the bring-up.
+    up: &'b mut pair::Readings,
     observer: Passing,
     reset: u32,
 }
@@ -228,7 +231,7 @@ impl Kept<'_> {
                 .into()
             }
             ReceiverCommand::SnapshotUp(request) if self.stored.brought.is_some() => {
-                pair::page(&self.stored.up, request.page).into()
+                pair::page(self.up, request.page).into()
             }
             ReceiverCommand::SnapshotUp(_) => service::SnapshotPage::Refused(when).into(),
             ReceiverCommand::PhySearches(_) if self.stored.brought.is_some() => {
@@ -341,7 +344,7 @@ enum Down<'e> {
 /// No `async fn`: one keeps what it is given twice, as it came and as it is used.
 pub(crate) fn life<'a, N: QueueNotify>(
     parts: SessionParts,
-    SessionPlace { book, stored }: &'a mut SessionPlace,
+    SessionPlace { book, stored, up }: &'a mut SessionPlace,
     link: &'a mut SessionLink<N>,
     inbox: &'a mut Inbox,
     reset: u32,
@@ -363,7 +366,6 @@ pub(crate) fn life<'a, N: QueueNotify>(
         stored: stored.write(Stored {
             fields: crate::restore::Observer::default(),
             record: PhyRecord::CLEAN,
-            up: pair::Readings::new(),
             powered: None,
             words: PowerRecord::default(),
             taken_down: None,
@@ -375,6 +377,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
             between: None,
             turned: None,
         }),
+        up,
         observer: Passing {
             clock,
             dac: FirstDac::default(),
@@ -707,7 +710,7 @@ async fn run<'t, N: QueueNotify>(
 /// The registers after a bring-up, in a frame of its own.
 #[inline(never)]
 fn pair_up(kept: &mut Kept<'_>, phy: &mut Phy<'_, '_, '_>, sensor: &Powered<'_>, code: Code) {
-    phy::up(&mut kept.stored.up, kept.reset, phy, sensor, code);
+    phy::up(kept.up, kept.reset, phy, sensor, code);
 }
 
 /// What a take-down did, or the registration to make after it, with the

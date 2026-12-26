@@ -56,7 +56,7 @@ use oer_soc_espressif_esp32s31_hal::{
 use oer_soc_espressif_family_interrupt_table::Closed;
 use oer_soc_espressif_family_platform_runtime::{Name, name};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place as LongPlace};
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain};
+use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain};
 
 use crate::ends::{Net, Steady};
 use crate::image::OfPort;
@@ -143,6 +143,7 @@ pub(crate) type Air = TxAir<Chain<Queue>>;
 /// A frame's room.
 pub(crate) type TxBuffer = TxRoom<PortBuffers, PLACE, MPDU>;
 pub(crate) type TxBook = Book<Queue, Frame, TxBuffer, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;
+type TxBookPlace = BookPlace<Queue, Frame, TxBuffer, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;
 /// The port's parts, which every installation's port borrows.
 pub(crate) type ProbeParts<'e> = PortParts<Types<'e>, RxParts>;
 pub(crate) type ProbePort<'e, 'p, 'id> = Port<'p, 'id, Types<'e>, TxParts<'p>, RxParts>;
@@ -199,7 +200,7 @@ type OfPlaces = Next<OfLong>;
 static LONG_PLACES: Place<OfPlaces, [[u8; LONG_OCTETS]; LONG]> =
     Place::new([[0; LONG_OCTETS]; LONG]);
 type OfBook = Next<OfPlaces>;
-static BOOK: Place<OfBook, MaybeUninit<TxBook>> = Place::new(MaybeUninit::uninit());
+static BOOK: Place<OfBook, TxBookPlace> = Place::new(BookPlace::new(Frame::NONE, TxLaid::NONE));
 type OfRest = Next<OfBook>;
 static REST: Place<OfRest, MaybeUninit<RingParts>> = Place::new(MaybeUninit::uninit());
 

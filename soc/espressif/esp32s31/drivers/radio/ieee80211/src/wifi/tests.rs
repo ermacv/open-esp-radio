@@ -53,6 +53,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
     Down, Ends, Served as KeptServed, Stop,
 };
+use oer_soc_espressif_family_radio_ieee80211_transmit_book::BookPlace;
 
 use super::*;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiRxControlPrefix;
@@ -504,7 +505,7 @@ where
             .take(STAGING + 1)
             .for_each(|handle| spares.put(handle));
         let rooms = fresh.map(|handle| TxRoom::of(arena.whole(handle)));
-        let book = Box::leak(Box::new(MaybeUninit::uninit()));
+        let book = Box::leak(Box::new(BookPlace::new(Default::default(), TxLaid::NONE)));
         let (book, installation) = device::transmit_side(arena, rooms, book);
         let (down_tx, down) = Box::leak(Box::new(AffineSpscQueue::new())).split();
         let (places, places_rx) = Box::leak(Box::new(AffineSpscQueue::new())).split();

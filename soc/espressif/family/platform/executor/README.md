@@ -89,6 +89,11 @@ the output.
 
 ## A start in its place
 
+A start and an output are two machine words at most, and a larger one does not compile
+(`LevelPlace::new`): it lies in a static place of its composition and crosses as
+`placement::Occupied`, which its other side empties and fills again at its end. So a restart
+carries a word each way.
+
 A level's task's start stays in the slot its owner wrote
 it to. The future is made around `Given`, a one-word handle to that slot, and its
 body takes the start itself:

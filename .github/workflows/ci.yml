@@ -319,18 +319,8 @@ jobs:
         # both levels: the product's size and speed (level 3), each of which
         # must link with its proofs. Every image is built whatever became of the
         # one before it, and the step's exit is the last failure's.
-        # The two radio probes hold more in a future, or on an interrupt stack, than
-        # the policy's limits (tasks/754, request D): they are built with
-        # `--diagnostic`, their checks reported.
         run: |
           status=0
-          build() {
-            case "$1" in
-              esp32s31-case-c-sender | esp32s31-rx-ring)
-                cargo fw build "$@" --diagnostic || status=$? ;;
-              *) cargo fw build "$@" || status=$? ;;
-            esac
-          }
           meta=$(cargo metadata --format-version 1 --no-deps --locked)
           images=$(jq -r '.packages[]
             | select((.manifest_path | contains("/examples/"))
@@ -339,8 +329,8 @@ jobs:
             | .manifest_path | split("/") | .[-2]' <<<"$meta")
           while read -r image; do
             [ -n "$image" ] || continue
-            build "$image"
-            build "$image" --level speed
+            cargo fw build "$image" || status=$?
+            cargo fw build "$image" --level speed || status=$?
           done <<<"$images"
           exit "$status"
       - name: HIL image builds

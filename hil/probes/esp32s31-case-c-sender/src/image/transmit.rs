@@ -61,7 +61,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::{
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain, Port};
+use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain, Port};
 use service::Rate;
 
 /// Case C's longest frame: the provenance series' 1 500.
@@ -211,6 +211,7 @@ const TX_LISTS: usize = Queue::COUNT;
 /// The queue every frame waits in, but a stream's.
 const LIST: Queue = QueueId::of_tid(PRIORITY).list();
 type TxBook = Book<Queue, Record, TxBuffer, TxLaid<BYTES>, BUFFERS, TX_QUEUES, TX_LISTS>;
+type TxBookPlace = BookPlace<Queue, Record, TxBuffer, TxLaid<BYTES>, BUFFERS, TX_QUEUES, TX_LISTS>;
 type Device<'a, 'm, K> =
     TxDevice<'a, 'm, Chip, Caps, K, Raised, Chain<Queue>, SenderTx, PLACE, BUFFERS, BYTES>;
 /// The book and the device, lent together for a call.
@@ -236,7 +237,8 @@ oer_soc_espressif_esp32s31_hal::dma_static! {
 }
 static INSTALLATION_PLACE: static_cell::StaticCell<MaybeUninit<Installation>> =
     static_cell::StaticCell::new();
-static BOOK_PLACE: static_cell::StaticCell<MaybeUninit<TxBook>> = static_cell::StaticCell::new();
+static BOOK_PLACE: static_cell::ConstStaticCell<TxBookPlace> =
+    static_cell::ConstStaticCell::new(BookPlace::new(Record::NONE, TxLaid::NONE));
 static POWERS: static_cell::StaticCell<TxPowerTable> = static_cell::StaticCell::new();
 static LAID: static_cell::ConstStaticCell<Laid> = static_cell::ConstStaticCell::new(Laid(
     [const {
@@ -395,9 +397,7 @@ pub(super) fn claim(
     let into = INSTALLATION_PLACE
         .try_init(MaybeUninit::uninit())
         .ok_or((tx_phase::PLACE, 2))?;
-    let book = BOOK_PLACE
-        .try_init(MaybeUninit::uninit())
-        .ok_or((tx_phase::PLACE, 5))?;
+    let book = BOOK_PLACE.try_take().ok_or((tx_phase::PLACE, 5))?;
     let queue = Index::FIRST;
     let book = Book::place(
         book,
@@ -512,7 +512,7 @@ impl<'id> Sender<'_, 'id> {
                         Cipher::Ccmp128 => Seal::Ccmp128,
                     },
                     // The probe's own frames read no record.
-                    record: Record::default(),
+                    record: Record::NONE,
                     length,
                 })
             })

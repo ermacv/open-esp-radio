@@ -79,11 +79,13 @@ pub trait LevelHost: Sized + 'static {
     type Entry: TaskEntry;
     /// The chip binding whose one vtable the task's waker is.
     type Binding: Wakes;
-    /// What a start hands the task: it crosses from the owner to the entry.
+    /// What a start hands the task: it crosses from the owner to the entry, two machine words at
+    /// most. A larger one stays in its place and crosses as an
+    /// [`Occupied`](oer_portable_memory_placement::Occupied).
     type Start: Send + 'static;
     /// The task's future, around the handle of its start.
     type Future<'a>: Future<Output = Self::Output>;
-    /// What the task returns: it crosses from the entry to the owner.
+    /// What the task returns: it crosses from the entry to the owner, as a start does.
     type Output: Send + 'static;
     /// The task's place, of a type no other host has.
     fn place() -> &'static LevelPlace<Self>;
