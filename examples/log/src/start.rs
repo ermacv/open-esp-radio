@@ -62,7 +62,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 commander: &mut (),
                 lanes: &mut lanes,
             };
-            match serve::<NoRequests, _, _, _, _>(console.stream(), boot, IMAGE, mount).await {}
+            match serve::<NoRequests, _, _>(console.stream(), boot, IMAGE, mount).await {}
         }
     );
     let timer = own.timer();

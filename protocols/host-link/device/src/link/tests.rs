@@ -18,7 +18,7 @@ use oer_protocols_host_link_wire::{
 };
 
 use super::*;
-use crate::lanes::{LanePlace, Logs, Said};
+use crate::lanes::{LanePlace, Lanes, Logs, Said};
 use crate::serve::{Answer, Trap};
 use crate::service::NoRequests;
 use crate::test_messages::{
@@ -277,16 +277,16 @@ where
     R: Serve<O>,
     R::Command: Run<C>,
 {
-    run_with::<R, O, C, 0, 1>(before, observer, commander, host, &mut Lanes::none(), done)
+    run_with::<R, O, C>(before, observer, commander, host, &mut Lanes::none(), done)
 }
 
 /// As [`run_after`], for a program with `lanes`.
-fn run_with<R, O, C, const N: usize, const L: usize>(
+fn run_with<R, O, C>(
     before: Before,
     observer: &mut O,
     commander: &mut C,
     host: &Host,
-    lanes: &mut Lanes<'_, N, L>,
+    lanes: &mut impl LogLanes,
     done: impl Fn(&Host) -> bool,
 ) -> (Option<<R::Command as Run<C>>::Trap>, u32)
 where
@@ -296,7 +296,7 @@ where
     let mut writer = Writer::new();
     let mut stream = Stream(host.clone(), before);
     let (identity, told) = (identity(), Told::default());
-    let run = run::<R, O, C, _, N, L>(
+    let run = run::<R, O, C>(
         &mut writer,
         observer,
         commander,
@@ -761,7 +761,7 @@ fn a_request_is_answered_only_once_the_frame_and_its_trailer_are_written() {
         let mut observer = ();
         let mut rest = request.as_slice();
         let mut lanes = Lanes::none();
-        let fed = pin!(feed::<NoRequests, (), _, 0, 1>(
+        let fed = pin!(feed::<NoRequests, ()>(
             &mut writer,
             &mut observer,
             &mut output,
@@ -789,7 +789,7 @@ fn the_lines_of_a_lane_come_behind_what_the_host_asked() {
     for number in 0..4_u8 {
         lane.say(Level::Info, || line!(Info, "{}", number));
     }
-    run_with::<NoRequests, _, _, _, _>(Before::NONE, &mut (), &mut (), &host, &mut lanes, |host| {
+    run_with::<NoRequests, _, _>(Before::NONE, &mut (), &mut (), &host, &mut lanes, |host| {
         host.frames().len() == 5
     });
     let frames = host.frames();
@@ -827,7 +827,7 @@ fn a_lane_speaks_once_the_host_asks_it() {
         gate: &gate,
         started: &started,
     };
-    run_with::<Probes, _, _, _, _>(
+    run_with::<Probes, _, _>(
         Before::NONE,
         &mut Observing::default(),
         &mut commanding,

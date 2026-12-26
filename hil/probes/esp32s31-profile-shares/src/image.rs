@@ -168,7 +168,7 @@ struct Host<'t> {
 /// The application level's task: the HIL console, which runs each command.
 async fn serve(host: &mut Host<'_>) {
     let mut console = host.console.on(&host.hart, &host.timer).await;
-    oer_hil_agent::serve::<Requests, _, _, _, _>(
+    oer_hil_agent::serve::<Requests, _, _>(
         console.stream(),
         host.boot,
         &host.last,

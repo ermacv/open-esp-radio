@@ -548,7 +548,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     pinned!(
         host = async {
             let mut console = console.on(&console_hart, &console_timer).await;
-            oer_hil_agent::serve::<ReceiverRequest, _, _, _, _>(
+            oer_hil_agent::serve::<ReceiverRequest, _, _>(
                 console.stream(),
                 boot,
                 &last,

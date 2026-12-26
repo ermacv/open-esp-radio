@@ -265,12 +265,12 @@ fn a_lossy_queue_tells_each_value_or_its_loss() {
         // Each word once from this thread.
         leave_none(receiver.ready());
         for value in 0..2 {
-            let _ = sender.send(value);
+            let _ = sender.send(|| value);
         }
         while receiver.take().is_some() {}
         let other = thread::spawn(move || {
             for value in 0..3 {
-                let _ = sender.send(value);
+                let _ = sender.send(|| value);
             }
             sender
         });
@@ -292,6 +292,6 @@ fn a_lossy_queue_tells_each_value_or_its_loss() {
         let mut sender = other.join().unwrap();
         assert!(receiver.take().is_none());
         leave_none(receiver.ready());
-        let _ = sender.send(3);
+        let _ = sender.send(|| 3);
     });
 }

@@ -2,11 +2,10 @@
 //! link's task that reads them all.
 //!
 //! A line that its lane does not let through costs one read and is not made. One that finds no
-//! room is lost and counted, and the host is told how many are missing and where. So a writer
-//! waits for nothing, whether a host is there or not.
+//! room is not made either: it is lost and counted, and the host is told how many are missing and
+//! where. So a writer waits for nothing, whether a host is there or not.
 
-use core::future::poll_fn;
-use core::task::Poll;
+use core::task::{Context, Poll};
 
 use oer_portable_memory_hand_over::{Came, LossyQueue, LossyReceiver, LossySender, Sent, Wish};
 use oer_portable_time_contracts_clock::{Clock, counted_at};
@@ -101,15 +100,18 @@ pub struct Lane<'a, C, const LINES: usize> {
 }
 
 impl<C: Clock, const LINES: usize> Lane<'_, C, LINES> {
-    /// Says the line that `make` makes, of the level `level`. A loss is the lane's to count, so
-    /// the answer may be left.
+    /// Says the line that `make` makes, of the level `level`; it is made only where the lane has
+    /// room for it. A loss is the lane's to count, so the answer may be left.
     #[inline]
     pub fn say(&mut self, level: Level, make: impl FnOnce() -> Line) -> Said {
         if !self.sender.wish().lets(level) {
             return Said::NotAsked;
         }
-        let at = stamp(&self.clock);
-        match self.sender.send(Entry { line: make(), at }) {
+        let Self { sender, clock } = self;
+        match sender.send(|| Entry {
+            at: stamp(clock),
+            line: make(),
+        }) {
             Sent::Queued => Said::Queued,
             Sent::Lost => Said::Lost,
         }
@@ -117,7 +119,7 @@ impl<C: Clock, const LINES: usize> Lane<'_, C, LINES> {
 }
 
 /// Says a line on a lane: `log!(lane, Info, "ipv4 {}/{}", Ipv4(address), prefix)`. The line is made,
-/// and its values are read, only if the lane lets its level through; the text stays in the ELF
+/// and its values are read, only if the lane lets its level through and has room for it; the text stays in the ELF
 /// ([`line!`](oer_protocols_host_link_line::line)). It answers what came of it ([`Said`]).
 ///
 /// ```
@@ -171,11 +173,11 @@ impl Lanes<'static, 0, 1> {
 }
 
 /// What the link has to say of a lane.
-pub(crate) struct Due {
-    pub(crate) lane: Number,
+pub struct Due {
+    pub lane: Number,
     /// The lines lost before the line, or behind the last.
-    pub(crate) lost: u32,
-    pub(crate) line: Option<(Stamp, Line)>,
+    pub lost: u32,
+    pub line: Option<(Stamp, Line)>,
 }
 
 /// The number of the lane that stands at `at`: the early writer has zero.
@@ -194,18 +196,44 @@ impl<'a, const LANES: usize, const LINES: usize> Lanes<'a, LANES, LINES> {
         }
         Self { ends, turn: 0 }
     }
+}
 
-    /// What the Hello says of them.
-    pub(crate) fn said(&self) -> LaneNames {
+/// The lanes of a program, as its link and what hands them to it know them: how many there are
+/// and how deep one is their type says, and nobody else. [`Lanes`] alone are such.
+pub trait LogLanes: ends::Ends {}
+
+impl<const LANES: usize, const LINES: usize> LogLanes for Lanes<'_, LANES, LINES> {}
+
+pub(crate) mod ends {
+    use core::task::{Context, Poll};
+
+    use oer_protocols_host_link_wire::{LaneNames, Level};
+
+    use super::Due;
+
+    /// What the link asks of its ends of the lanes.
+    pub trait Ends {
+        /// What the Hello says of them.
+        fn said(&self) -> LaneNames;
+        /// Let each lane whose bit is in `lanes`, the first's the lowest, through down to
+        /// `least`. The bits of those that there are.
+        fn set(&mut self, lanes: u16, least: Option<Level>) -> u16;
+        /// Ready once [`Self::next`] gives something.
+        fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<()>;
+        /// What is to be said next, of one lane after the other.
+        fn next(&mut self) -> Option<Due>;
+    }
+}
+
+impl<const LANES: usize, const LINES: usize> ends::Ends for Lanes<'_, LANES, LINES> {
+    fn said(&self) -> LaneNames {
         LaneNames::of(self.ends.iter().map(|end| LaneSaid {
             name: end.name,
             least: end.receiver.wish().0,
         }))
     }
 
-    /// Let each lane whose bit is in `lanes`, the first's the lowest, through down to `least`.
-    /// The bits of those that there are.
-    pub(crate) fn set(&mut self, lanes: u16, least: Option<Level>) -> u16 {
+    fn set(&mut self, lanes: u16, least: Option<Level>) -> u16 {
         let mut set = 0;
         let mut bit = 1_u16;
         for end in &mut self.ends {
@@ -218,23 +246,18 @@ impl<'a, const LANES: usize, const LINES: usize> Lanes<'a, LANES, LINES> {
         set
     }
 
-    /// Ready once [`Self::next`] gives something.
-    pub(crate) async fn ready(&mut self) {
-        poll_fn(|cx| {
-            let mut ready = Poll::Pending;
-            // Each is polled: each has a registration of its own.
-            for end in &mut self.ends {
-                if end.receiver.poll_ready(cx).is_ready() {
-                    ready = Poll::Ready(());
-                }
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        let mut ready = Poll::Pending;
+        // Each is polled: each has a registration of its own.
+        for end in &mut self.ends {
+            if end.receiver.poll_ready(cx).is_ready() {
+                ready = Poll::Ready(());
             }
-            ready
-        })
-        .await;
+        }
+        ready
     }
 
-    /// What is to be said next, of one lane after the other.
-    pub(crate) fn next(&mut self) -> Option<Due> {
+    fn next(&mut self) -> Option<Due> {
         let turn = self.turn;
         let (at, came) = [true, false].into_iter().find_map(|behind| {
             self.ends

@@ -30,10 +30,10 @@ fn value(lost: u32, value: u8) -> Option<Came<u8>> {
 fn a_loss_is_told_where_the_values_are_missing() {
     let mut queue = Queue::new(From(0));
     let (mut sender, mut receiver) = queue.split();
-    let sent: [Sent; 4] = core::array::from_fn(|at| sender.send([1, 2, 3, 4][at]));
+    let sent: [Sent; 4] = core::array::from_fn(|at| sender.send(|| [1, 2, 3, 4][at]));
     assert_eq!(sent, [Sent::Queued, Sent::Queued, Sent::Lost, Sent::Lost]);
     assert_eq!(receiver.take(), value(0, 1));
-    assert_eq!(sender.send(5), Sent::Queued);
+    assert_eq!(sender.send(|| 5), Sent::Queued);
     assert_eq!(receiver.take(), value(0, 2));
     assert_eq!(receiver.take(), value(2, 5));
     assert_eq!(receiver.take(), None);
@@ -44,7 +44,7 @@ fn a_loss_behind_the_last_value_is_told_once() {
     let mut queue = Queue::new(From(0));
     let (mut sender, mut receiver) = queue.split();
     for value in 0..5 {
-        let _ = sender.send(value);
+        let _ = sender.send(|| value);
     }
     assert_eq!(receiver.take(), value(0, 0));
     assert_eq!(receiver.take(), value(0, 1));
@@ -78,12 +78,12 @@ fn a_receiver_is_woken_once_for_what_it_waits_for() {
     let waker = Waker::from(Arc::clone(&woken));
     let mut cx = Context::from_waker(&waker);
     assert_eq!(pin!(receiver.ready()).poll(&mut cx), Poll::Pending);
-    assert_eq!(sender.send(1), Sent::Queued);
-    assert_eq!(sender.send(2), Sent::Queued);
+    assert_eq!(sender.send(|| 1), Sent::Queued);
+    assert_eq!(sender.send(|| 2), Sent::Queued);
     assert_eq!(woken.0.load(Ordering::SeqCst), 1);
     assert_eq!(pin!(receiver.ready()).poll(&mut cx), Poll::Ready(()));
     // It is ready while something is there, a loss too.
-    assert_eq!(sender.send(3), Sent::Lost);
+    assert_eq!(sender.send(|| 3), Sent::Lost);
     assert_eq!(receiver.take(), value(0, 1));
     assert_eq!(receiver.take(), value(0, 2));
     assert_eq!(pin!(receiver.ready()).poll(&mut cx), Poll::Ready(()));

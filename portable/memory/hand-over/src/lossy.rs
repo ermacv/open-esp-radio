@@ -149,12 +149,18 @@ impl<T, S: Wish, const DEPTH: usize, N: QueueNotify> LossySender<'_, T, S, DEPTH
         S::of_word(self.shared.wish.load(Ordering::Relaxed))
     }
 
-    /// Send `value`, or lose it where there is no room.
-    pub fn send(&mut self, value: T) -> Sent {
+    /// Send the value that `make` makes, or lose it where there is no room: it is not made then.
+    pub fn send(&mut self, make: impl FnOnce() -> T) -> Sent {
         // ORDERING: Relaxed: this end alone writes the count.
         let lost = self.shared.lost.load(Ordering::Relaxed);
-        let sent = match self.sender.try_send(Numbered { value, lost }) {
-            Ok(()) => Sent::Queued,
+        let sent = match self.sender.try_reserve() {
+            Ok(cell) => {
+                cell.send(Numbered {
+                    value: make(),
+                    lost,
+                });
+                Sent::Queued
+            }
             Err(_) => {
                 // ORDERING: Release: the receiver that sees the loss sees the values that were
                 // sent before it, so it finds the queue empty only behind them.

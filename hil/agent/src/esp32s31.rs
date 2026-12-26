@@ -12,7 +12,10 @@ use oer_protocols_hil_protocol::{
     BootEvidence, End, ExceptionFault, GetBootStatus, LockupException, PlatformPanic, ResetReason,
     Stood, TrapObservation, TrapState,
 };
-use oer_protocols_host_link_device::serve::{Run, Serve};
+use oer_protocols_host_link_device::{
+    lanes::LogLanes,
+    serve::{Run, Serve},
+};
 use oer_soc_espressif_esp32s31_composition::{
     console::Console,
     exception, host_link,
@@ -26,12 +29,12 @@ use oer_soc_espressif_esp32s31_composition::{
 /// whose answer asks for a trap ends it on an illegal instruction, once the answer is written
 /// whole: the runtime's exception path records the exception and resets, and the next boot tells
 /// it as the last end.
-pub async fn serve<R, O, D, const LANES: usize, const LINES: usize>(
+pub async fn serve<R, O, D>(
     console: &mut Console<'_>,
     boot: u64,
     last: &Last,
     image: Image,
-    mount: Mount<'_, '_, O, D, LANES, LINES>,
+    mount: Mount<'_, O, D, impl LogLanes>,
 ) -> !
 where
     R: Serve<O>,
@@ -43,7 +46,7 @@ where
         commander,
         lanes,
     } = mount;
-    let _trap = host_link::serve::<Beside<R>, _, D, LANES, LINES>(
+    let _trap = host_link::serve::<Beside<R>, _, D>(
         console,
         boot,
         image,

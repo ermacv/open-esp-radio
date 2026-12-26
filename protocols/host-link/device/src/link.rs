@@ -16,11 +16,14 @@
 //! write: a trap ends the run.
 //!
 //! The device says nothing unasked but its Hello and the lines that its lanes let through
-//! ([`Lanes`]): each behind what the host asks, and none in the middle of a frame. The link formats
+//! ([`Lanes`](crate::lanes::Lanes)): each behind what the host asks, and none in the middle of a frame. The link formats
 //! no text. It goes on in the sequence of its carrier's early writer, and tells what that one
 //! lost. A run ends by a trap a command asked for, or never.
 
-use core::{convert::Infallible, future::Future};
+use core::{
+    convert::Infallible,
+    future::{Future, poll_fn},
+};
 use embassy_futures::select::{Either, Either3, select, select3};
 use oer_portable_memory_placement::pinned;
 use oer_protocols_host_link_wire::base::{
@@ -31,7 +34,7 @@ use oer_protocols_host_link_wire::{
     Request, RequestNumber, Sent, Table, Undecoded, read,
 };
 
-use crate::lanes::{Due, Lanes};
+use crate::lanes::{Due, LogLanes};
 use crate::serve::{After, Frame, Frames, Ran, Run, Serve, Served, Unanswered, Written};
 
 /// The link's octets both ways, as its carrier brings them, in order. Neither call refuses: a
@@ -65,7 +68,7 @@ pub struct Identity<'a> {
 }
 
 impl Identity<'_> {
-    fn hello<const N: usize, const L: usize>(&self, lanes: &Lanes<'_, N, L>) -> Hello {
+    fn hello(&self, lanes: &impl LogLanes) -> Hello {
         Hello {
             boot: self.boot,
             image: self.image,
@@ -189,10 +192,10 @@ enum Then {
 
 /// What the link answers by itself, in `frame`; the frame again where another serves the
 /// request.
-fn base<'f, const N: usize, const L: usize>(
+fn base<'f>(
     asked: &Request<'_>,
     identity: &Identity<'_>,
-    lanes: &mut Lanes<'_, N, L>,
+    lanes: &mut impl LogLanes,
     counts: &LinkHealth,
     frame: Frame<'f>,
 ) -> Served<'f, Infallible> {
@@ -229,11 +232,11 @@ fn base<'f, const N: usize, const L: usize>(
 
 /// Takes `rest`'s octets until they end a request that is to be answered or a command. No wait:
 /// a request ends here, and only its answer's frame is left of it for the wait that sends it.
-fn take<'f, R: Serve<O>, O, const N: usize, const L: usize>(
+fn take<'f, R: Serve<O>, O>(
     writer: &'f mut Writer,
     observer: &mut O,
     identity: &Identity<'_>,
-    lanes: &mut Lanes<'_, N, L>,
+    lanes: &mut impl LogLanes,
     rest: &mut &[u8],
 ) -> Taken<'f, R::Command> {
     let Writer {
@@ -292,17 +295,17 @@ fn take<'f, R: Serve<O>, O, const N: usize, const L: usize>(
 
 /// Feeds `rest`, answering what the link and the observing value answer as it is heard; the
 /// first command ends it, and `rest` is what follows it.
-async fn feed<R: Serve<O>, O, E: Transport, const N: usize, const L: usize>(
+async fn feed<R: Serve<O>, O>(
     writer: &mut Writer,
     observer: &mut O,
-    tx: &mut E,
+    tx: &mut impl Transport,
     identity: &Identity<'_>,
     program: &impl Program,
-    lanes: &mut Lanes<'_, N, L>,
+    lanes: &mut impl LogLanes,
     rest: &mut &[u8],
 ) -> Option<(RequestNumber, R::Command)> {
     loop {
-        let (delivery, then) = match take::<R, O, N, L>(writer, observer, identity, lanes, rest) {
+        let (delivery, then) = match take::<R, O>(writer, observer, identity, lanes, rest) {
             Taken::All => return None,
             Taken::Command(request, command) => return Some((request, command)),
             Taken::Answered(written, then) => {
@@ -324,33 +327,27 @@ async fn feed<R: Serve<O>, O, E: Transport, const N: usize, const L: usize>(
 }
 
 /// Feeds `rest` whole while a command is in work: another is refused busy.
-async fn feed_busy<R: Serve<O>, O, E: Transport, const N: usize, const L: usize>(
+async fn feed_busy<R: Serve<O>, O>(
     writer: &mut Writer,
     observer: &mut O,
-    tx: &mut E,
+    tx: &mut impl Transport,
     identity: &Identity<'_>,
     program: &impl Program,
-    lanes: &mut Lanes<'_, N, L>,
+    lanes: &mut impl LogLanes,
     mut rest: &[u8],
 ) {
     loop {
         // Of a command that is refused its number is enough.
-        let refused =
-            feed::<R, O, E, N, L>(writer, observer, tx, identity, program, lanes, &mut rest)
-                .await
-                .map(|(request, _)| request);
+        let refused = feed::<R, O>(writer, observer, tx, identity, program, lanes, &mut rest)
+            .await
+            .map(|(request, _)| request);
         let Some(request) = refused else { return };
         refuse(writer, tx, identity.start, request, RejectReason::Busy).await;
     }
 }
 
 /// Says what one lane has: the lines that it lost, and the line behind them.
-async fn tell<const N: usize, const L: usize>(
-    writer: &mut Writer,
-    tx: &mut impl Transport,
-    start: u8,
-    lanes: &mut Lanes<'_, N, L>,
-) {
+async fn tell(writer: &mut Writer, tx: &mut impl Transport, start: u8, lanes: &mut impl LogLanes) {
     let Some(Due { lane, lost, line }) = lanes.next() else {
         return;
     };
@@ -390,14 +387,14 @@ fn made<'f, A: crate::serve::Answer, T>(
 /// it, answers what every program is asked and the program's observations (on `observer`) as
 /// they are heard, runs its commands (on `commander`) one at a time and writes their answers.
 /// Ends with the trap a command's answer asked for, once it is written, and for nothing else.
-pub async fn run<R, O, C, E: Transport, const N: usize, const L: usize>(
+pub async fn run<R, O, C>(
     writer: &mut Writer,
     observer: &mut O,
     commander: &mut C,
-    endpoint: &mut E,
+    endpoint: &mut impl Transport,
     identity: &Identity<'_>,
     program: &impl Program,
-    lanes: &mut Lanes<'_, N, L>,
+    lanes: &mut impl LogLanes,
 ) -> <R::Command as Run<C>>::Trap
 where
     R: Serve<O>,
@@ -431,13 +428,18 @@ where
             if unfed.is_empty() {
                 unfed = loop {
                     // The host's octets first: no answer waits behind more than one line.
-                    match select(endpoint.receive(&mut chunk), lanes.ready()).await {
+                    match select(
+                        endpoint.receive(&mut chunk),
+                        poll_fn(|cx| lanes.poll_ready(cx)),
+                    )
+                    .await
+                    {
                         Either::First(bytes) => break bytes,
                         Either::Second(()) => tell(writer, endpoint, start, lanes).await,
                     }
                 };
             }
-            if let Some(command) = feed::<R, O, E, N, L>(
+            if let Some(command) = feed::<R, O>(
                 writer, observer, endpoint, identity, program, lanes, &mut unfed,
             )
             .await
@@ -451,12 +453,16 @@ where
         let made = {
             pinned!(mut work = command.run(commander));
             loop {
-                feed_busy::<R, O, E, N, L>(
-                    writer, observer, endpoint, identity, program, lanes, unfed,
-                )
-                .await;
+                feed_busy::<R, O>(writer, observer, endpoint, identity, program, lanes, unfed)
+                    .await;
                 unfed = &[];
-                match select3(work.as_mut(), endpoint.receive(&mut chunk), lanes.ready()).await {
+                match select3(
+                    work.as_mut(),
+                    endpoint.receive(&mut chunk),
+                    poll_fn(|cx| lanes.poll_ready(cx)),
+                )
+                .await
+                {
                     Either3::First(ran) => break made(ran, &mut writer.frames, start, request),
                     Either3::Second(bytes) => unfed = bytes,
                     Either3::Third(()) => tell(writer, endpoint, start, lanes).await,

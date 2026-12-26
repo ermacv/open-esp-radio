@@ -117,7 +117,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     pinned!(
         host = async {
             let mut console = console.on(&on_hart, &console_timer).await;
-            oer_hil_agent::serve::<Request, _, _, _, _>(
+            oer_hil_agent::serve::<Request, _, _>(
                 console.stream(),
                 boot,
                 &last,
