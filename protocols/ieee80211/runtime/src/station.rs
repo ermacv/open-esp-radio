@@ -14,14 +14,11 @@
 use oer_portable_memory_hand_over::{
     CirculationRaise, CirculationReceive, CirculationSend, CirculationTake, Ticket,
 };
-use oer_portable_records_contracts_events::EventSink;
-use oer_protocols_ieee80211_contracts_lower_mac::{BackoffSource, PortBase, Signal, TxTypes};
+use oer_protocols_ieee80211_contracts_lower_mac::{PortBase, Signal, TxTypes};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    EndWord, Engine, Parts, Rates, Rest, STATION_COMMANDS, StationCommand, StationCommanded,
-    StationEnd, StationWord, Told, Turn,
+    EndWord, Engine, Parts, Rest, STATION_COMMANDS, StationCommand, StationCommanded, StationEnd,
+    StationWord, Surrounds, Turn,
 };
-use oer_protocols_ieee80211_core_datapath::events::DataEvent;
-use oer_protocols_ieee80211_core_datapath::network::Network;
 use oer_protocols_ieee80211_core_datapath::record::EnginePort;
 
 /// The ticket of a station's command.
@@ -68,11 +65,7 @@ pub fn take_commands<
     'lane,
     P,
     S,
-    N,
-    R,
-    E,
-    C,
-    D,
+    X,
     const PEERS: usize,
     const LENT: usize,
     const MSDU: usize,
@@ -83,7 +76,7 @@ pub fn take_commands<
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     lane: &mut RadioEnd<'_, 'lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
     owed: Rest,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
+    turn: &mut Turn<'_, P, X>,
 ) -> Rest
 where
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
@@ -93,11 +86,7 @@ where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
     Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>:
         StationCommanded<'id, P, StationTicket<'lane>, PEERS, MSDU, BYTES, FRAMES>,
-    N: Network<P::Room, P::Lent, PEERS, MSDU>,
-    R: Rates<'id, P::Caps>,
-    E: EventSink<DataEvent>,
-    C: Told<'id, P::Lent, P::Meta, PEERS>,
-    D: BackoffSource,
+    X: Surrounds<'id, P, PEERS, MSDU>,
 {
     let mut rest = owed;
     while let Some(parted) = lane.commands.receive() {
@@ -127,11 +116,7 @@ pub fn give_ends<
     'lane,
     P,
     S,
-    N,
-    R,
-    E,
-    C,
-    D,
+    X,
     const PEERS: usize,
     const LENT: usize,
     const MSDU: usize,
@@ -142,7 +127,7 @@ pub fn give_ends<
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     lane: &mut RadioEnd<'_, 'lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
     owed: Rest,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
+    turn: &mut Turn<'_, P, X>,
 ) -> Given
 where
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
@@ -152,11 +137,7 @@ where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
     Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>:
         StationCommanded<'id, P, StationTicket<'lane>, PEERS, MSDU, BYTES, FRAMES>,
-    N: Network<P::Room, P::Lent, PEERS, MSDU>,
-    R: Rates<'id, P::Caps>,
-    E: EventSink<DataEvent>,
-    C: Told<'id, P::Lent, P::Meta, PEERS>,
-    D: BackoffSource,
+    X: Surrounds<'id, P, PEERS, MSDU>,
 {
     let data = owed.and(engine.follows(turn));
     let mut station = Signal::Quiet;

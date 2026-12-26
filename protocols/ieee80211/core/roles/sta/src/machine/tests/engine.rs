@@ -272,9 +272,12 @@ struct Meeting<'e, 'm> {
     room: Option<EmptyLinkRoom<Caps>>,
 }
 
+/// What a section is lent here.
+type Section<'t, 'm> = Turn<'t, Port<'m>, (Net, OneRate<'m>, Losses, Controller, LeastBackoff)>;
+
 macro_rules! turn {
     ($meeting:expr, $now:expr) => {
-        Turn {
+        Section {
             port: &mut $meeting.port,
             network: &mut $meeting.net,
             rates: &mut $meeting.rates,

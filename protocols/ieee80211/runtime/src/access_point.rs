@@ -15,15 +15,12 @@ use core::marker::PhantomData;
 use oer_portable_memory_hand_over::{
     CirculationRaise, CirculationReceive, CirculationSend, CirculationTake, Ticket,
 };
-use oer_portable_records_contracts_events::EventSink;
-use oer_protocols_ieee80211_contracts_lower_mac::{BackoffSource, PortBase, Signal, TxTypes};
+use oer_protocols_ieee80211_contracts_lower_mac::{PortBase, Signal, TxTypes};
 use oer_protocols_ieee80211_core_datapath::engine::{
     AccessPointCommanded, AccessPointTickets, BSS_COMMANDS, BssCommand, BssEnd, BssEndWord,
     BssWord, Client, ClientCommand, ClientEnd, ClientEndWord, ClientWord, Engine, FrameEnd, Parts,
-    QueryCommand, QueryEnd, QueryWord, Rates, Rest, Told, Turn,
+    QueryCommand, QueryEnd, QueryWord, Rest, Surrounds, Turn,
 };
-use oer_protocols_ieee80211_core_datapath::events::DataEvent;
-use oer_protocols_ieee80211_core_datapath::network::Network;
 use oer_protocols_ieee80211_core_datapath::record::EnginePort;
 
 /// The tickets of the three lanes `'bss`, `'client` and `'query` of an access point of `CLIENTS`
@@ -159,11 +156,7 @@ pub fn take_commands<
     'query,
     P,
     S,
-    N,
-    R,
-    E,
-    C,
-    D,
+    X,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -183,7 +176,7 @@ pub fn take_commands<
         CLIENTS,
     >,
     owed: Rest,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
+    turn: &mut Turn<'_, P, X>,
 ) -> Rest
 where
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
@@ -201,11 +194,7 @@ where
             BYTES,
             FRAMES,
         >,
-    N: Network<P::Room, P::Lent, PEERS, MSDU>,
-    R: Rates<'id, P::Caps>,
-    E: EventSink<DataEvent>,
-    C: Told<'id, P::Lent, P::Meta, PEERS>,
-    D: BackoffSource,
+    X: Surrounds<'id, P, PEERS, MSDU>,
 {
     let mut rest = owed;
     while let Some(parted) = lanes.bss.commands.receive() {
@@ -252,11 +241,7 @@ pub fn give_ends<
     'query,
     P,
     S,
-    N,
-    R,
-    E,
-    C,
-    D,
+    X,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -276,7 +261,7 @@ pub fn give_ends<
         CLIENTS,
     >,
     owed: Rest,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
+    turn: &mut Turn<'_, P, X>,
 ) -> Given
 where
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
@@ -294,11 +279,7 @@ where
             BYTES,
             FRAMES,
         >,
-    N: Network<P::Room, P::Lent, PEERS, MSDU>,
-    R: Rates<'id, P::Caps>,
-    E: EventSink<DataEvent>,
-    C: Told<'id, P::Lent, P::Meta, PEERS>,
-    D: BackoffSource,
+    X: Surrounds<'id, P, PEERS, MSDU>,
 {
     let data = owed.and(engine.clients_follow(turn));
     let mut access_point = Signal::Quiet;
