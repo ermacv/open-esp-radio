@@ -10,8 +10,11 @@ description = "Staged-boot layout contract of the Espressif chips: address map t
 
 [dependencies]
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive"] }
-oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
+
+# The chip alone reads the word of an image's texts.
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 
 [build-dependencies]
 oer-build-chip-facts = { path = "../../../../../build/chip/facts" }
