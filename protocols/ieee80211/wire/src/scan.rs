@@ -7,6 +7,7 @@
 //! Received bytes reach this module; nothing here panics on them.
 
 use crate::address::Bssid;
+use crate::channel::{Channel, ChannelWidth};
 use crate::element::{ElementId, ElementIdExtension};
 use crate::ht::{
     HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN, HtPeerCapabilities, ht_peer_capabilities,
@@ -20,12 +21,6 @@ pub const EXTENDED_RATES_CAPACITY: usize = 16;
 pub const HE_CAPABILITY_IE_CAPACITY: usize = 64;
 pub const HE_OPERATION_IE_CAPACITY: usize = 32;
 pub const WMM_IE_CAPACITY: usize = 26;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HtSecondaryChannel {
-    Above,
-    Below,
-}
 
 /// Recover the Default PE Duration advertised in an HE Operation IE.
 ///
@@ -252,35 +247,29 @@ impl ScanRecord {
         })
     }
 
-    /// Return the AP's usable 40-MHz secondary-channel geometry.
+    /// The channel of 40 MHz that the BSS operates on, `primary` its primary channel, on which the
+    /// receiver decided that the BSS is. `None` for a BSS of 20 MHz.
     ///
-    /// The HT Capabilities Supported Channel Width bit must be present, the
-    /// HT Operation primary channel must be `primary_channel`, the channel the
-    /// receiver decided the BSS is on, and the operation
-    /// must permit any channel width. The secondary offset uses IEEE 802.11
-    /// values one (above) and three (below).
+    /// Its HT Capabilities have to name the width, its HT Operation to name `primary` and a second
+    /// channel on which its stations may send, and the band to have that pair.
     ///
     /// SOURCE(esp32s31): the complete IEs copied by this module from Beacon/Probe
     /// Response frames; the ESP32-S31 mapping from above/below to CBW 2/3 is
     /// independently recovered in
     /// `oer-soc-espressif-esp32s31-pac/src/phy/frequency.rs::bss_tx_offset` from the
     /// complete rev0 ROM `phy_bb_bss_cbw40`.
-    pub fn secondary_channel(&self, primary_channel: u8) -> Option<HtSecondaryChannel> {
+    pub fn wide_channel(&self, primary: Channel) -> Option<Channel> {
         let capability = self.ht_capability_ie_bytes()?;
         let operation = self.ht_operation_ie_bytes()?;
         let capability_info =
             crate::ht::HtCapabilityInfo::from_bytes([capability[2], capability[3]]);
-        if !capability_info.width40()
-            || operation[2] != primary_channel
-            || !crate::ht::HtOperationInfo::from_bytes([operation[3]]).width40()
-        {
+        if !capability_info.width40() || operation[2] != primary.number() {
             return None;
         }
-        match crate::ht::HtOperationInfo::from_bytes([operation[3]]).secondary() {
-            1 if primary_channel <= 9 => Some(HtSecondaryChannel::Above),
-            3 if primary_channel >= 5 => Some(HtSecondaryChannel::Below),
-            _ => None,
-        }
+        let width = crate::ht::HtOperationInfo::from_bytes([operation[3]]).width();
+        Channel::new(primary.band(), primary.number(), width)
+            .ok()
+            .filter(|_| width != ChannelWidth::Mhz20)
     }
 
     pub fn he_capability_ie_bytes(&self) -> &[u8] {
@@ -614,26 +603,43 @@ mod record_tests {
     }
 
     /// A 40 MHz BSS needs both the HT capability's 40 MHz bit and the HT
-    /// operation's, on its own primary channel; its secondary is the
-    /// operation's offset.
+    /// operation's, on its own primary channel, and a pair of channels that its band has: 5 GHz has
+    /// others than 2.4.
     #[test]
-    fn a_secondary_channel_needs_40_mhz_on_both_elements() {
-        let with = |capability_info: u8, primary: u8, operation_info: u8| {
+    fn a_wide_channel_needs_40_mhz_on_both_elements_and_a_pair_of_its_band() {
+        use ChannelWidth::{Mhz20, Mhz40Above, Mhz40Below};
+        let with = |primary: Channel, capability_info: u8, number: u8, operation_info: u8| {
             let mut record = record();
             let mut capability = [0_u8; HT_CAPABILITY_IE_LEN];
             capability[..4].copy_from_slice(&[45, 26, capability_info, 0]);
             let mut operation = [0_u8; HT_OPERATION_IE_LEN];
-            operation[..4].copy_from_slice(&[61, 22, primary, operation_info]);
+            operation[..4].copy_from_slice(&[61, 22, number, operation_info]);
             record.ht_capability_ie = Some(capability);
             record.ht_operation_ie = Some(operation);
-            record.secondary_channel(6)
+            record.wide_channel(primary)
         };
+        let low = |number| Channel::ghz2_4(number, Mhz20).unwrap();
+        let high = |number| Channel::ghz5(number, Mhz20).unwrap();
         // Operation info: secondary offset in bits 0-1, width in bit 2.
-        assert_eq!(with(0x02, 6, 0x05), Some(HtSecondaryChannel::Above));
-        assert_eq!(with(0x02, 6, 0x07), Some(HtSecondaryChannel::Below));
-        assert_eq!(with(0x00, 6, 0x05), None, "no 40 MHz capability");
-        assert_eq!(with(0x02, 6, 0x01), None, "no 40 MHz operation");
-        assert_eq!(with(0x02, 7, 0x05), None, "another primary channel");
+        let (above, below) = (0x05, 0x07);
+        let on = |channel: Channel, info| with(channel, 0x02, channel.number(), info);
+        assert_eq!(on(low(6), above), Channel::ghz2_4(6, Mhz40Above).ok());
+        assert_eq!(on(low(6), below), Channel::ghz2_4(6, Mhz40Below).ok());
+        assert_eq!(on(low(10), above), None, "14 is no second channel");
+        assert_eq!(on(low(4), below), None, "nor is 0");
+        for (number, info, width) in [(36, above, Mhz40Above), (40, below, Mhz40Below)] {
+            let wide = Channel::ghz5(number, width).unwrap();
+            assert_eq!(on(high(number), info), Some(wide));
+        }
+        assert_eq!(on(high(36), below), None, "36 is the lower one of its pair");
+        assert_eq!(on(high(40), above), None);
+        assert_eq!(with(low(6), 0x00, 6, above), None, "no 40 MHz capability");
+        assert_eq!(on(low(6), 0x01), None, "no 40 MHz operation");
+        assert_eq!(
+            with(low(6), 0x02, 7, above),
+            None,
+            "another primary channel"
+        );
     }
 
     #[test]

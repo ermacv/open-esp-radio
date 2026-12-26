@@ -295,6 +295,18 @@ oer_portable_values_wire::bitfield! {
         pub width40, with_width40: bool = 2..3;
     }
 }
+
+impl HtOperationInfo {
+    /// How wide the BSS is: 40 MHz where it names its second channel and lets its stations send on
+    /// both (IEEE Std 802.11-2024, 11.15.4.2).
+    pub const fn width(self) -> ChannelWidth {
+        match (self.width40(), self.secondary()) {
+            (true, 1) => ChannelWidth::Mhz40Above,
+            (true, 3) => ChannelWidth::Mhz40Below,
+            _ => ChannelWidth::Mhz20,
+        }
+    }
+}
 oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.55.4 (Supported MCS Set field).
     pub struct HtTxMcs[1] (little) {

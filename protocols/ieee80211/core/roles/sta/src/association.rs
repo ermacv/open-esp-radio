@@ -164,7 +164,6 @@ pub fn negotiate<K: Ieee80211Capabilities>(
     wide: &[SupportedChannel<K>],
     scanned: SupportedChannel<K>,
 ) -> Result<(SupportedChannel<K>, NegotiatedPhy), NotNegotiated> {
-    use oer_protocols_ieee80211_wire::{channel::ChannelWidth, scan::HtSecondaryChannel};
     let formats = request.formats();
     let peer = access_point.ht_peer_capabilities();
     if formats.contains(PhyFormat::He) && he_offered(access_point) {
@@ -182,19 +181,11 @@ pub fn negotiate<K: Ieee80211Capabilities>(
     {
         let primary = scanned.channel();
         let wide = (request.widest == Width::Mhz40 && K::CAPS.formats.ht.contains(Width::Mhz40))
-            .then(|| access_point.secondary_channel(primary.number()))
+            .then(|| access_point.wide_channel(primary))
             .flatten()
-            .and_then(|secondary| {
-                let width = match secondary {
-                    HtSecondaryChannel::Above => ChannelWidth::Mhz40Above,
-                    HtSecondaryChannel::Below => ChannelWidth::Mhz40Below,
-                };
-                wide.iter().copied().find(|channel| {
-                    let channel = channel.channel();
-                    channel.band() == primary.band()
-                        && channel.number() == primary.number()
-                        && channel.width() == width
-                })
+            .and_then(|operates| {
+                let mut wide = wide.iter().copied();
+                wide.find(|channel| channel.channel() == operates)
             });
         return Ok(match wide {
             Some(channel) => (

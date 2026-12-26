@@ -21,7 +21,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
 use oer_protocols_ieee80211_core_upper_mac::protection::{
-    BasicRates, BssProtection, RtsLengthThreshold, RtsThreshold, Widest,
+    BasicRates, BssProtection, RtsThreshold, Widest,
 };
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{NegotiatedLegacyRates, RatePeer};
@@ -2157,9 +2157,9 @@ fn without_a_threshold_of_time_nothing_goes_ahead() {
 /// of time stands in its place.
 #[test]
 fn a_psdu_longer_than_the_interfaces_threshold_goes_behind_an_rts() {
-    let octets = u16::try_from(PSDU.get()).unwrap();
-    let three = u16::try_from(aggregate_octets(3).get()).unwrap();
-    let at = |octets| RtsThreshold::At(RtsLengthThreshold::new(octets));
+    let octets = PSDU.get();
+    let three = aggregate_octets(3).get();
+    let at = |octets| RtsThreshold::At(PsduOctets::new(octets));
     let longest = Some(1022);
     for (threshold, rts, frames, expected) in [
         (None, at(octets), 1, Protection::None),

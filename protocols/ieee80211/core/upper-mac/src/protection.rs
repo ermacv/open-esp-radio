@@ -31,17 +31,14 @@ use oer_protocols_ieee80211_wire::{
 };
 
 mod bss;
-pub use bss::{
-    BasicRates, BssProtection, ProtectedPpdu, RtsLengthThreshold, TxPsdu, TxReceiver,
-    TxopRtsThreshold,
-};
+pub use bss::{BasicRates, BssProtection, ProtectedPpdu, TxPsdu, TxReceiver, TxopRtsThreshold};
 
 /// The local dot11RTSThreshold: off, or the PSDU length above which a PPDU to an individual
 /// receiver is protected (IEEE Std 802.11-2024, 10.3.5).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RtsThreshold {
     Off,
-    At(RtsLengthThreshold),
+    At(PsduOctets),
 }
 
 /// How long the TXOP of one PPDU lasts against a threshold.
@@ -83,7 +80,7 @@ pub enum Ahead {
     /// The same where the PSDU is longer than `threshold`.
     ByLength {
         /// The interface's dot11RTSThreshold.
-        threshold: RtsLengthThreshold,
+        threshold: PsduOctets,
         /// The rate of the RTS and its CTS.
         rate: LegacyRate,
         /// What goes ahead of a shorter one.
@@ -115,7 +112,7 @@ impl Ahead {
                 rate,
                 shorter,
             } => {
-                if threshold.exceeded_by(psdu) {
+                if psdu > threshold {
                     Protection::RtsCts { rate }
                 } else {
                     shorter
@@ -180,7 +177,7 @@ impl ProtectionPolicy {
                 match (self.rts_threshold, ppdu.psdu) {
                     (RtsThreshold::Off, _) => Ahead::Settled(without_rts),
                     (RtsThreshold::At(threshold), TxPsdu::Mpdu(psdu)) => {
-                        Ahead::Settled(if threshold.exceeded_by(psdu) {
+                        Ahead::Settled(if psdu > threshold {
                             Protection::RtsCts { rate }
                         } else {
                             without_rts
@@ -243,13 +240,12 @@ impl ProtectionPolicy {
         let dsss_only = self.bss.erp.use_protection();
         let eligible = |rate: &LegacyRate| !dsss_only || !rate.is_ofdm();
         let mut advertised = self.bss.basic_rates.rates().filter(eligible);
-        let data_kbps = data.nominal_kbps();
         let rate = match advertised.next() {
-            Some(first) => select_control_rate(first, advertised, data_kbps),
+            Some(first) => select_control_rate(first, advertised, data),
             None => select_control_rate(
                 BasicRates::ERP_MANDATORY_HEAD,
                 BasicRates::ERP_MANDATORY.rates().filter(eligible).skip(1),
-                data_kbps,
+                data,
             ),
         };
         let short = self.bss.short_preamble && !self.bss.erp.long_preamble_required();
@@ -268,8 +264,9 @@ impl ProtectionPolicy {
 fn select_control_rate(
     first: LegacyRate,
     rest: impl Iterator<Item = LegacyRate>,
-    data_kbps: u32,
+    data: PhyRate,
 ) -> LegacyRate {
+    let data_kbps = data.nominal_kbps();
     rest.fold(first, |selected, candidate| {
         let selected_kbps = selected.kbps();
         let candidate_kbps = candidate.kbps();

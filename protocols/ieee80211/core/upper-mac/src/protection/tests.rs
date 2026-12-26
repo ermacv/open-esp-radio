@@ -22,7 +22,7 @@ fn basic(rates: ([u8; 8], [u8; 4])) -> BasicRates {
     BasicRates::from_rate_elements(&rates.0, &rates.1)
 }
 
-const LONG: RtsThreshold = RtsThreshold::At(RtsLengthThreshold::new(2346));
+const LONG: RtsThreshold = RtsThreshold::At(PsduOctets::new(2346));
 
 fn policy(erp: ErpProtection, ht: HtProtectionMode, basic_rates: BasicRates) -> ProtectionPolicy {
     ProtectionPolicy::new(

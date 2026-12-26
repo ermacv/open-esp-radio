@@ -866,7 +866,8 @@ impl TxopRtsSaid {
 /// Finite HE TXOP Duration RTS Threshold in the element's native 32-µs
 /// units (IEEE Std 802.11ax-2021, 9.4.2.249, HE Operation Parameters).
 ///
-/// Encodings zero and 1023 disable the rule and do not construct this type.
+/// Two codes are no time and do not construct this type: 0, which changes nothing, and 1023, which
+/// switches the rule off ([`TxopRtsSaid`]).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct HeTxopDurationRtsThreshold(core::num::NonZeroU16);
 
