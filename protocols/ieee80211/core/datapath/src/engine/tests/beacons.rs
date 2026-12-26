@@ -447,6 +447,35 @@ fn a_stop_ends_the_beacons() {
     });
 }
 
+/// The stop waits for a client's chain on the air, and the TSF runs until then. The next target time
+/// passes meanwhile: no beacon is written for it.
+#[test]
+fn an_access_point_that_stops_beacons_no_more() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        start(engine, &mut around, 1);
+        settle(engine, &mut around);
+        around.port.set_air(BEST_EFFORT, Air::Hold);
+        around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
+        let _ = engine.offered(&mut around.turn());
+        let _ = engine.bss(BssCommand::Stop(tickets().stop), &mut around.turn());
+        around.pass(INTERVAL + 10);
+        let _ = engine.due(&mut around.turn());
+        settle(engine, &mut around);
+        assert!(engine.bss_ended(&mut around.port).is_none());
+        assert!(around.port.state().access_point.tsf.is_some());
+        let beacons = went(&around, 0)
+            .iter()
+            .filter(|kind| **kind == 0x80)
+            .count();
+        assert_eq!((beacons, around.port.published().len()), (1, 2));
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        settle(engine, &mut around);
+        let _ = engine.clients_follow(&mut around.turn());
+        assert_eq!(around.port.state().access_point.tsf, None);
+        assert!(engine.bss_ended(&mut around.port).is_some());
+    });
+}
+
 /// Order the switch at the first target time not before `at`: what became of it.
 pub(super) fn orders<'id>(
     engine: &mut Two<'_, 'id>,
