@@ -13,7 +13,7 @@ with a head, and no neighbor entry owing a request (a look at each of the
 table's entries); `false` says only that work may be ready. A `Grant` chooses one piece, named by a serial that never returns and
 by the station address it was chosen for, so an old grant sends neither later
 work nor work to another address. `NetworkOwner` alone holds the core, the pool
-and the port, and its `transmit` writes the frame in the buffer that the port lends and commits
+and the port, and its `publish` writes the frame in the buffer that the port lends and commits
 it in one call. No frame leaves unknown to the
 core, and the core has no state for work at the port. A datagram's outcome means
 accepted by the port, not delivered: until then its block stays with the core,
@@ -21,14 +21,22 @@ and a port without a buffer moves nothing. The port lends its buffer for the cal
 owner answers it there, so nothing of a buffer is the network's behind it. A frame that its buffer
 does not hold ends its datagram `Outcome::Rejected`, and a producer's declined work ends
 `Outcome::Declined`; the buffer goes back unused either way. With each frame that is written the port
-is told whether more waits. Every end at
+is told whether more waits that the same buffer could have held.
+
+**The port chooses who goes next, and the core what goes.** `raise` tells the port of every work that
+may go, by the station it goes to and the priority that the port gives its DSCP, and hears whether
+there is a way: a work for a station that no link reaches ends at once (`Outcome::Unreachable`), and
+one whose interface has its one link down waits. A buffer comes with whom it is for (`Asked`: one
+station, the groups or everyone, and some priorities), and gets the first of `demands` that belongs
+there, or goes back unused. The table of the links is the port's, so the core has no size for it.
+ Every end at
 publication, a frame written or one that fits no buffer, passes the turn to the next
 socket.
 
 ## Materialising the chosen work
 
 A frame is built only for the work chosen, in the port's slot, in one call
-(`NetworkOwner::transmit`). The grant carries what its demand already
+(`NetworkOwner::publish`). The grant carries what its demand already
 checked, with the conditions under which it holds, so the frame does not
 check it again while they hold:
 
@@ -52,7 +60,7 @@ slot stays the port's.
 
 ## Counting the core's steps
 
-`demands`, `next_end`, `transmit` and `take_frame` take a `Count`, which
+`demands`, `next_end`, `publish` and `take_frame` take a `Count`, which
 hears the running places a readiness walk visits, each end told, each frame
 built whole in the port's slot and each lending refusal for want of credit
 with the loans then out: the core's part of the service's switchable
@@ -78,7 +86,7 @@ without walking every place:
 | Transition | Chain change |
 | --- | --- |
 | `send` or `declare` accepts work | free (or a never-used place) → running, at its tail |
-| commit of a declared work whose frame was written | running → free: its outcome, `Accepted`, and its tag come back from `transmit` |
+| commit of a declared work whose frame was written | running → free: its outcome, `Accepted`, and its tag come back from `publish` |
 | commit, reject, decline, withdraw, eviction, close, `Unreachable`, `Readdressed` | running → ended, at its tail; an unobserved work frees instead |
 | `next_end` tells an end | ended → none: the result stays in the place |
 | `next_declared_end` tells a declared work's end | ended → free: its outcome and tag come back once; another work's end on the way is told and stays |
@@ -104,7 +112,7 @@ A local producer's work is declared, not sent: `declare` takes a command place
 with `send`'s refusals and no block, keeps the producer's tag in it and returns
 the work's `WorkId`, and `open_local` gives the producer a send-only socket, whose port's datagrams are dropped before any block
 (`NetEvent::SendOnly`). Its frame's headers go into the port's slot first, then
-`transmit`'s `produce` fills the data there, given the tag from the place, and
+`publish`'s `produce` fills the data there, given the tag from the place, and
 the UDP checksum, summed over that data in the slot, goes last. A frame the port
 took with its data written ends its declared work `Accepted` in that call:
 `Transmitted::ended` gives the work and its tag, the place is free, and no end

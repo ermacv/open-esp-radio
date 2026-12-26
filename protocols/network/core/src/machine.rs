@@ -135,11 +135,17 @@ impl<B> Demand<B> {
         &self.ready
     }
 
+    /// The station that its frame goes to, and the DSCP that its header has.
+    pub(crate) const fn goes_to(&self) -> (Eui48, Dscp) {
+        (self.ready.peer, self.ready.dscp)
+    }
+
     /// Choose this work.
     pub const fn grant(self) -> Grant<B> {
         Grant {
             work: self.work,
             peer: self.ready.peer,
+            dscp: self.ready.dscp,
             brand: self.brand,
         }
     }
@@ -151,7 +157,15 @@ pub struct Grant<B> {
     work: Work,
     /// The station address it was chosen for: another is other work.
     peer: Eui48,
+    dscp: Dscp,
     brand: Tag<B>,
+}
+
+impl<B> Grant<B> {
+    /// The station that its frame goes to, and the DSCP that its header has.
+    pub(crate) const fn goes_to(&self) -> (Eui48, Dscp) {
+        (self.peer, self.dscp)
+    }
 }
 
 /// A frame ready to write, as values.
@@ -618,7 +632,7 @@ impl<B> CommandId<B> {
 pub enum Outcome {
     /// The port accepted the datagram. This says nothing of delivery.
     Accepted,
-    /// No neighbor answered for the datagram's next hop.
+    /// No neighbor answered for the datagram's next hop, or no link of the port reaches it.
     Unreachable,
     /// The socket closed before the port accepted it.
     Closed,
@@ -3350,13 +3364,14 @@ impl<
         )
     }
 
-    /// `grant`'s frame was refused for good, by the port or by its own fill:
-    /// its work ends, and nothing offers it again. As a commit, this end moves
+    /// `grant`'s frame cannot go, since it fits no buffer or no link reaches its station:
+    /// its work ends, a datagram as `outcome`, and nothing offers it again. As a commit, this end moves
     /// the next socket's turn past a datagram's socket.
     pub(crate) fn reject<const BLOCKS: usize>(
         &mut self,
         now: Instant,
         grant: &Grant<B>,
+        outcome: Outcome,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
     ) {
         match grant.work {
@@ -3367,7 +3382,7 @@ impl<
             // nothing was accepted to wait for.
             Work::Request { neighbor, serial } => {
                 if let Some(address) = self.neighbors.request_refused(neighbor, serial) {
-                    end_waiting(&mut self.sockets, address, Outcome::Rejected, pool);
+                    end_waiting(&mut self.sockets, address, outcome, pool);
                     self.echoes
                         .take_through(address, |owed| pool.give(owed.block));
                     self.tcp.unreachable(address, pool);
@@ -3380,7 +3395,7 @@ impl<
                     self.neighbors_moved();
                 }
             }
-            Work::Datagram { .. } => self.end_published(grant, Outcome::Rejected, pool),
+            Work::Datagram { .. } => self.end_published(grant, outcome, pool),
             Work::Dhcp { serial, .. } => {
                 if let Some(client) = self.address.client_mut() {
                     client.refused(now, serial);

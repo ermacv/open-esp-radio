@@ -13,9 +13,10 @@ use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource, PortWakes};
 use oer_protocols_network_core::{
-    CommandId, CommandState, Connects, CoreBrand, Count, Demand, Ends, Evicted, Eviction, Group,
-    GroupsFull, Intake, Interface, LentDatagram, LoansRefused, NetEvent, NetworkOwner, NoServer,
-    NoTcp, OpenRefused, Outcome, Payload, Pool, Retired, Serves, SocketId, Streams, Unsent,
+    CommandId, CommandState, Connects, CoreBrand, Count, Demand, Ends, Evicted, Eviction, Grant,
+    Group, GroupsFull, Intake, Interface, LentDatagram, LoansRefused, NetEvent, NetworkOwner,
+    NoServer, NoTcp, OpenRefused, Outcome, Payload, Pool, Retired, Serves, SocketId, Streams,
+    Unsent,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -49,6 +50,11 @@ enum Turned {
     /// out after a declining fill. The next turn may take only the frames
     /// ([`Turn::Packets`]).
     Packets,
+}
+
+/// Whether a work may go: after a declining fill, the producer's `flow` sits out the turn.
+fn sits_in<B>(flow: Option<u8>) -> impl Fn(&Demand<B>) -> bool {
+    move |demand| flow.is_none_or(|flow| demand.ready().flow != Some(flow))
 }
 
 /// Whether a service still serves.
@@ -1560,12 +1566,14 @@ impl<
         }
     }
 
-    /// Publish the ready work, the first the core lists each time, until the
-    /// port has no buffer or the turn's budget of frames is spent: control
-    /// first, then the sockets in turn from the one whose turn it is. The air
-    /// is the port's to choose. No await falls between a buffer and
-    /// its answer, so no cancellation can leave one unanswered. With nothing left to go, a buffer
-    /// that the port lends for what was raised before goes back unused.
+    /// Raise the ready work at the port, then fill each buffer that it lends, with the first the
+    /// core lists of those that the buffer is for, until it lends none or the turn's budget of
+    /// frames is spent. Which link and which priority goes next is the port's to choose, and among
+    /// what one buffer is for control goes
+    /// first, then the sockets in turn from the one whose turn it is. No await falls between a
+    /// buffer and
+    /// its answer, so no cancellation can leave one unanswered. A buffer for what no longer waits
+    /// goes back unused.
     #[inline(never)]
     fn publish(
         &mut self,
@@ -1575,27 +1583,26 @@ impl<
     ) -> PublishEnd {
         let mut moved = false;
         let mut frames = 0_usize;
-        let mut next = self.first(now, tally);
+        let mut next = self.raise(now, tally);
         let end = loop {
-            let Some(demand) = next else {
-                self.owner.nothing_waits();
-                break PublishEnd::Chose;
-            };
             if frames == TURN_FRAMES {
-                break PublishEnd::Budget;
+                break if next.is_some() {
+                    PublishEnd::Budget
+                } else {
+                    PublishEnd::Chose
+                };
             }
-            frames = frames.saturating_add(1);
+            let waits = next.is_some();
             let filtered = self.local.filtered();
             let local = &mut self.local;
             let fill = |work, tag, data: &mut Payload<'_>| local.fill(now, work, tag, data);
-            let goes =
-                |demand: &Demand<B>| filtered.is_none_or(|flow| demand.ready().flow != Some(flow));
             next = match self
                 .owner
-                .transmit(now, demand.grant(), fill, goes, tally.steps())
+                .publish(now, next, fill, sits_in(filtered), tally.steps())
             {
                 Ok(transmitted) => {
                     moved = true;
+                    frames = frames.saturating_add(1);
                     report(events, || ServiceEvent::Accepted);
                     // The datagram's one outcome is its producer's now.
                     if let Some((work, tag)) = transmitted.ended {
@@ -1603,14 +1610,24 @@ impl<
                     }
                     transmitted.goes_next
                 }
-                Err(Unsent::NoBuffer) => break PublishEnd::NoBuffer,
-                Err(Unsent::Stale | Unsent::SlotTooShort) => self.first(now, tally),
+                Err(Unsent::NoBuffer) if waits => break PublishEnd::NoBuffer,
+                Err(Unsent::NoBuffer) => break PublishEnd::Chose,
+                // The buffer that was lent for it cleared the port's bit: the next may be behind
+                // another one.
+                Err(Unsent::NothingWaits) => None,
+                // Its work ended, or is another now, and the buffer went back: what waits behind it
+                // is raised anew.
+                Err(Unsent::Stale | Unsent::SlotTooShort | Unsent::Nowhere) => {
+                    frames = frames.saturating_add(1);
+                    self.raise(now, tally)
+                }
                 // One declining fill a turn: the producer's flow is out of the
                 // rest of it, so its declines never stop another's work.
                 Err(Unsent::Declined) => {
+                    frames = frames.saturating_add(1);
                     report(events, || ServiceEvent::Local(LocalEvent::Declined));
                     self.local.declined();
-                    self.first(now, tally)
+                    self.raise(now, tally)
                 }
             };
         };
@@ -1621,12 +1638,10 @@ impl<
         end
     }
 
-    /// The first work that may go: after a declining fill, the producer's flow sits out the turn.
-    fn first(&self, now: Instant, tally: &mut Tally<D>) -> Option<Demand<B>> {
-        let filtered = self.local.filtered();
-        let goes =
-            |demand: &Demand<B>| filtered.is_none_or(|flow| demand.ready().flow != Some(flow));
-        self.owner.first(now, goes, tally.steps())
+    /// Tell the port of all that may go, and the first of it.
+    fn raise(&mut self, now: Instant, tally: &mut Tally<D>) -> Option<Grant<B>> {
+        let goes = sits_in(self.local.filtered());
+        self.owner.raise(now, goes, tally.steps())
     }
 
     /// Wait for anything to do: the port, a lane, the producer, a stop or a

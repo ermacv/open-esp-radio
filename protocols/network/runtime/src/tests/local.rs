@@ -26,8 +26,8 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_contracts_ethernet::{
-    Answer, EthernetFrameView, FramePort, FrameSource, Lent, LinkSnapshot, LinkState, More,
-    PortWakes, Slot,
+    Answer, Asked, EthernetFrameView, FramePort, FrameSource, Lent, LinkSnapshot, LinkState, More,
+    PortWakes, Priority, Slot, Way,
 };
 use oer_protocols_network_core::{
     Block, BlockPlace, Brand, Declined, Group, Interface, Ipv4, Mtu, NetEvent, NetworkClaim,
@@ -370,11 +370,16 @@ impl LocalPort {
 }
 
 impl FramePort for LocalPort {
-    fn raise(&mut self) {
-        self.0.borrow_mut().switches.on(LineSwitch::Raised);
+    fn priority(_: Dscp) -> Priority {
+        Priority::BEST_EFFORT
     }
 
-    fn lend(&mut self, write: impl FnOnce(&mut Slot<'_>) -> Answer) -> Lent {
+    fn raise(&mut self, _: Eui48, _: Priority) -> Way {
+        self.0.borrow_mut().switches.on(LineSwitch::Raised);
+        Way::Raised(Asked::ANY)
+    }
+
+    fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
         let mut line = self.0.borrow_mut();
         if !line.switches.has(LineSwitch::Raised) {
             return Lent::None;
@@ -396,7 +401,9 @@ impl FramePort for LocalPort {
         }
         line.switches.off(LineSwitch::Raised);
         let mut buffer = vec![0; 1514];
-        if let Answer::Written { frame, more } = write(&mut Slot::new(&mut buffer, None)) {
+        if let Answer::Written { frame, more } =
+            write(Asked::ANY, &mut Slot::new(&mut buffer, None))
+        {
             buffer.truncate(frame.octets());
             line.sent.push(buffer);
             if more == More::Yes {

@@ -11,11 +11,12 @@ use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_contracts_ethernet::{
-    Answer, EthernetFrameView, FramePort, FrameSource, Lent, More, PortWakes, Slot,
+    Answer, Asked, EthernetFrameView, FramePort, FrameSource, Lent, More, PortWakes, Priority,
+    Slot, Way,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
-use oer_protocols_network_wire::ip::Ipv4Header;
+use oer_protocols_network_wire::ip::{Dscp, Ipv4Header};
 use oer_protocols_network_wire::transport::UdpHeader;
 
 /// One peer's rate and addresses.
@@ -388,11 +389,16 @@ enum Raised {
 const BUFFER: usize = 1514;
 
 impl FramePort for Medium {
-    fn raise(&mut self) {
-        self.0.borrow_mut().raised = Raised::Something;
+    fn priority(_: Dscp) -> Priority {
+        Priority::BEST_EFFORT
     }
 
-    fn lend(&mut self, write: impl FnOnce(&mut Slot<'_>) -> Answer) -> Lent {
+    fn raise(&mut self, _: Eui48, _: Priority) -> Way {
+        self.0.borrow_mut().raised = Raised::Something;
+        Way::Raised(Asked::ANY)
+    }
+
+    fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
         let mut state = self.0.borrow_mut();
         if state.raised == Raised::Nothing {
             return Lent::None;
@@ -406,7 +412,9 @@ impl FramePort for Medium {
         };
         state.raised = Raised::Nothing;
         let mut buffer = vec![0; BUFFER];
-        if let Answer::Written { frame, more } = write(&mut Slot::new(&mut buffer, None)) {
+        if let Answer::Written { frame, more } =
+            write(Asked::ANY, &mut Slot::new(&mut buffer, None))
+        {
             buffer.truncate(frame.octets());
             state.fly(place, &buffer);
             if more == More::Yes {
