@@ -3072,6 +3072,12 @@ code = "16ce01c6e53a85905286a9909604fbdb8ddb3ae78714dda697f96ac95d745e5e"
 [[function]]
 artifact = "libnet80211"
 member = "wl_cnx.o"
+symbol = "cnx_beacon_timeout_process"
+code = "388086afdea225cee37949322eed0fafa1acc69839fd61bb85361175f9e72159"
+
+[[function]]
+artifact = "libnet80211"
+member = "wl_cnx.o"
 symbol = "cnx_connect_op"
 code = "e917278300cd0517cb410c352337c548895b45402116285ad3e1b7dd90754af4"
 
@@ -3092,6 +3098,18 @@ artifact = "libnet80211"
 member = "wl_cnx.o"
 symbol = "ic_set_sta"
 code = "43e7b55aad67cdc8a3961ffb43584dab3968a2cc8f5dc220d52aeba1ce139c30"
+
+[[function]]
+artifact = "libnet80211"
+member = "wl_cnx.o"
+symbol = "mgd_probe_send_timeout_process"
+code = "92f7a98e1ee9052ba803e9626429fd09d6a02f42a402a623a07b7b8b2dee9a4a"
+
+[[function]]
+artifact = "libnet80211"
+member = "wl_cnx.o"
+symbol = "send_ap_probe"
+code = "0f34c89d04d60f42378d749e92218c0a4c6ef437e1902cd28b24b4134e295cb9"
 
 [[function]]
 artifact = "libphy"

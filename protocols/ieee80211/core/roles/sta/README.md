@@ -280,7 +280,7 @@ Module map:
   the TIM's decision;
 - `station`: the application's vocabulary (lifecycle stages, fault reasons,
   reconnect policy);
-- `link_monitor`: beacon-loss decisions;
+- `link_monitor`: how long a silent access point is waited for (`StaLinkPolicy`);
 - the station's SAE PMKSA cache, `oer_protocols_ieee80211_core_security_rsn::pmksa::PmksaCache` keyed
   by BSSID and SSID, owned by the station across connections;
 - `ftm`, `twt`: bounded requester state and deadlines; their presence does not
@@ -356,6 +356,16 @@ in beacon intervals. Association advertises that exact value; the composition
 chooses it together with its power-save policy, without a hidden station default.
 `StaConfig::access_point_margin`: owner policy 6 dB, supplied by the
 composition.
+
+**A silent access point is asked for, and then lost** (`StaConfig::link`). Its beacons and its Probe Responses
+say that it is there. Behind `silence` the station sends up to `probes` Probe Requests, one every `probe`, each
+with the network's name, since a hidden one answers no other: the first `directed` to the access point alone and
+the rest to everybody. An answer ends that, and the next silence is `answered` long until a beacon comes. A
+probe that is due while the station is away or a frame of its own is out goes behind it. Unanswered, the link
+ends by `StaDisconnectReason::Lost`, with a Deauthentication for inactivity, and the arbiter hears
+`UpstreamFact::Lost`. Each connect that ends without a link tells it `UpstreamFact::NotFound`, which it needs
+where it stopped our access point for the search. The Espressif stack's values are in
+[its policy](../../../../../soc/espressif/family/radio/ieee80211/policy/README.md).
 
 The interface configuration carries `OwnAddress`; an Open Authentication
 request takes it separately from the peer's `Bssid`. Both wrap the MAC
@@ -634,15 +644,12 @@ Module tests exercise stale handshake and rule ends and what is said of a group 
 
 **Behaviour**
 
-- **No link-loss detection.** `link_monitor.rs::StaLinkMonitor` exists but
-  nothing uses it; `StaConfig` has no beacon-loss values and there is no
-  `BeaconLoss` reason. A lost AP is never noticed.
 - **A Message 4 whose repeats ended before the access point's first frame under the key** is as one that
   was lost: the engine opens the link by that frame, and the station is not told, so the handshake's
   deadline ends the link.
 - **No modem sleep.** Only `power_save.rs` is in the machine: the station
   tells its access point its power state, and never sleeps. No power save
   on hardware.
-- **Only `UpstreamFact::Connected` reaches the arbiter**; `SwitchAnnounced`,
-  `Lost`, `Found`, `JoinFailed`, `NotFound` and `Purpose::Search` are never
-  used, so the arbiter cannot follow a switch or a loss.
+- **The arbiter is not told of a switch that the access point announces, and not that a lost one was found**:
+  `SwitchAnnounced`, `Found`, `JoinFailed` and `Purpose::Search` are not used. A connect behind a loss
+  visits its channels as any other does, without the arbiter's spacing of a search.

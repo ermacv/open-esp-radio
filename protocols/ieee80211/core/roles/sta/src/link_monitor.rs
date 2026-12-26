@@ -1,297 +1,129 @@
-//! Executor- and chip-independent connected-station beacon-loss policy.
+//! When a connected station's access point is lost.
 //!
-//! This owner performs no MMIO and does not put the modem to sleep. RX supplies
-//! typed beacon observations, while the runtime supplies monotonic time and
-//! owns the resulting disconnect edge. Power-save policy can consume the same
-//! TIM observation without importing vendor PM contexts or RTOS timers.
+//! The access point is heard by its beacons and by what it answers to a probe. Behind a silence the
+//! station asks for it with a few probes, and where none is answered the link is over. Whoever holds
+//! the watch gives it the time and sends the probe.
+
+use core::num::NonZeroU8;
 
 use oer_portable_time_values::{Duration, Instant};
-use oer_protocols_ieee80211_wire::station_beacon::{
-    StaBeaconFrame, StaBeaconObservation, StaTimObservation,
-};
-use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 
+/// How long a silent access point is waited for: a value of the composition's.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StaBeaconLossConfigError {
-    ZeroInterval,
-    ZeroMissLimit,
-    ZeroTimeout,
-    DeadlineOverflow,
-}
-
-/// Association-derived beacon-loss policy.
-///
-/// The connected station declares the link unreachable, and starts probing
-/// the access point, when no beacon has arrived for `timeout`, as the
-/// vendor's station beacon timeout does. `miss_limit` is the separate
-/// consecutive-miss count the MAC's hardware beacon monitor uses while the
-/// modem sleeps.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StaBeaconLossConfig {
-    interval: TimeUnits,
-    miss_limit: u8,
-    window: Duration,
-}
-
-impl StaBeaconLossConfig {
-    pub const fn new(
-        interval: TimeUnits,
-        miss_limit: u8,
-        timeout: Duration,
-    ) -> Result<Self, StaBeaconLossConfigError> {
-        if interval.get() == 0 {
-            return Err(StaBeaconLossConfigError::ZeroInterval);
-        }
-        if miss_limit == 0 {
-            return Err(StaBeaconLossConfigError::ZeroMissLimit);
-        }
-        if timeout.is_zero() {
-            return Err(StaBeaconLossConfigError::ZeroTimeout);
-        }
-        Ok(Self {
-            interval,
-            miss_limit,
-            window: timeout,
-        })
-    }
-
-    /// The beacon interval the loss counts in.
-    pub const fn interval(self) -> TimeUnits {
-        self.interval
-    }
-
-    pub const fn miss_limit(self) -> u8 {
-        self.miss_limit
-    }
-
-    /// How long the link may go without a beacon before it is probed.
-    pub const fn window(self) -> Duration {
-        self.window
-    }
-}
-
-/// What the station keeps of one beacon: its fixed fields and the ERP
-/// protection its ERP elements ask for. Each beacon replaces the last one's
-/// whole; requirements never accumulate across beacons.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StaBeacon {
-    pub observation: StaBeaconObservation,
-    pub erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
-}
-
-impl StaBeacon {
-    /// The station's reading of one parsed beacon
-    /// ([`crate::association::erp_protection`] for its ERP elements).
-    pub fn new(beacon: StaBeaconFrame<'_>) -> Self {
-        Self {
-            observation: beacon.observation,
-            erp: crate::association::erp_protection(beacon.erp),
-        }
-    }
-}
-
-/// Finite beacon/TIM state owned by the connected executor task.
-pub struct StaBeaconMonitor {
-    config: StaBeaconLossConfig,
-    deadline: Option<Instant>,
-    last_observation: Option<StaBeacon>,
-}
-
-impl StaBeaconMonitor {
-    pub const fn new(config: StaBeaconLossConfig) -> Self {
-        Self {
-            config,
-            deadline: None,
-            last_observation: None,
-        }
-    }
-
-    pub const fn config(&self) -> StaBeaconLossConfig {
-        self.config
-    }
-
-    pub const fn deadline(&self) -> Option<Instant> {
-        self.deadline
-    }
-
-    pub const fn last_observation(&self) -> Option<StaBeacon> {
-        self.last_observation
-    }
-
-    pub const fn last_tim(&self) -> Option<StaTimObservation> {
-        match self.last_observation {
-            Some(beacon) => beacon.observation.tim,
-            None => None,
-        }
-    }
-
-    /// Arm from the association-complete edge before the first beacon arrives.
-    pub fn arm(&mut self, now: Instant) -> Result<(), StaBeaconLossConfigError> {
-        if self.deadline.is_none() {
-            self.deadline = Some(
-                now.checked_add(self.config.window)
-                    .ok_or(StaBeaconLossConfigError::DeadlineOverflow)?,
-            );
-        }
-        Ok(())
-    }
-
-    /// Refresh the absolute deadline from a beacon already authenticated by
-    /// BSSID/address classification. The association's interval remains the
-    /// policy source; an unprotected beacon cannot silently stretch it.
-    pub fn observe(
-        &mut self,
-        now: Instant,
-        observation: StaBeacon,
-    ) -> Result<(), StaBeaconLossConfigError> {
-        self.deadline = Some(
-            now.checked_add(self.config.window)
-                .ok_or(StaBeaconLossConfigError::DeadlineOverflow)?,
-        );
-        self.last_observation = Some(observation);
-        Ok(())
-    }
-
-    /// Refresh link reachability from a response already validated as coming
-    /// from the associated BSSID.
-    ///
-    /// This deliberately does not fabricate a beacon observation or TIM:
-    /// active-probe reachability and passive beacon state remain distinct.
-    pub fn observe_reachability(&mut self, now: Instant) -> Result<(), StaBeaconLossConfigError> {
-        self.deadline = Some(
-            now.checked_add(self.config.window)
-                .ok_or(StaBeaconLossConfigError::DeadlineOverflow)?,
-        );
-        Ok(())
-    }
-
-    /// Replace the passive beacon deadline with one bounded active-probe
-    /// response deadline selected by the chip control policy.
-    pub fn wait_for_reachability(
-        &mut self,
-        now: Instant,
-        timeout: Duration,
-    ) -> Result<(), StaBeaconLossConfigError> {
-        self.deadline = Some(
-            now.checked_add(timeout)
-                .ok_or(StaBeaconLossConfigError::DeadlineOverflow)?,
-        );
-        Ok(())
-    }
-
-    pub const fn expired(&self, now: Instant) -> bool {
-        matches!(self.deadline, Some(deadline) if !now.is_before(deadline))
-    }
-}
-
-/// How a station probes the access point once its beacons stop: one probe
-/// every `interval`, at most `attempts` probes before the link is lost; the
-/// first `directed` probes are addressed to the access point and the rest
-/// are broadcast.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StaLinkProbePolicy {
-    pub interval: Duration,
-    pub attempts: u8,
+pub struct StaLinkPolicy {
+    /// The silence behind which the access point is asked for.
+    pub silence: Duration,
+    /// The same once it was heard while it was asked for.
+    pub answered: Duration,
+    /// How long each probe waits for its answer.
+    pub probe: Duration,
+    /// How many probes go before the access point is lost.
+    pub probes: NonZeroU8,
+    /// How many of them, from the first on, go to the access point alone. The others go to everybody.
     pub directed: u8,
 }
 
-/// What the link needs from its station now.
+/// Whom a probe asks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StaLinkAction {
-    /// Send one probe, then report it with [`StaLinkMonitor::probe_sent`]:
-    /// a Probe Request addressed to the access point when `directed`, a
-    /// broadcast one otherwise.
-    Probe { directed: bool },
-    /// Neither beacons nor probe responses came back: the link is lost.
+pub(crate) enum ProbeTo {
+    AccessPoint,
+    Everybody,
+}
+
+/// What the link needs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LinkDue {
+    /// A probe: [`LinkWatch::probed`] is told once it went.
+    Probe(ProbeTo),
+    /// No probe was answered: the access point is lost.
     Lost,
 }
 
-/// The connected station's link supervision: beacons keep the link, and
-/// when they stop for the beacon window the station probes the access point
-/// under a [`StaLinkProbePolicy`] before it declares the link lost.
-///
-/// Time enters as a value; the owner sends the probe and ends the link.
-pub struct StaLinkMonitor {
-    beacons: StaBeaconMonitor,
-    probe: StaLinkProbePolicy,
-    probes_sent: u8,
+/// The watch over a link that stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LinkWatch {
+    /// The access point was heard, and is not asked for before then.
+    Heard { until: Instant },
+    /// So many probes went since it was, and the last one waits for its answer until then.
+    Asks { probes: NonZeroU8, until: Instant },
 }
 
-impl StaLinkMonitor {
-    pub const fn new(loss: StaBeaconLossConfig, probe: StaLinkProbePolicy) -> Self {
-        Self {
-            beacons: StaBeaconMonitor::new(loss),
-            probe,
-            probes_sent: 0,
+impl LinkWatch {
+    /// The link stands from `now` on.
+    pub(crate) const fn begin(now: Instant, policy: &StaLinkPolicy) -> Self {
+        Self::Heard {
+            until: now.saturating_add(policy.silence),
         }
     }
 
-    /// The beacon state the link keeps: the last observation and its TIM.
-    pub const fn beacons(&self) -> &StaBeaconMonitor {
-        &self.beacons
+    /// The access point was heard.
+    pub(crate) const fn heard(&mut self, now: Instant, policy: &StaLinkPolicy) {
+        let silence = match self {
+            Self::Heard { .. } => policy.silence,
+            Self::Asks { .. } => policy.answered,
+        };
+        *self = Self::Heard {
+            until: now.saturating_add(silence),
+        };
     }
 
-    pub const fn probe_policy(&self) -> StaLinkProbePolicy {
-        self.probe
-    }
-
-    /// Probes sent since the last beacon or probe response.
-    pub const fn probes_sent(&self) -> u8 {
-        self.probes_sent
-    }
-
-    /// When [`Self::due`] next has something to report.
-    pub const fn deadline(&self) -> Option<Instant> {
-        self.beacons.deadline()
-    }
-
-    /// Start the beacon window from the association-complete edge, before
-    /// the first beacon arrives; a running window is kept.
-    pub fn arm(&mut self, now: Instant) -> Result<(), StaBeaconLossConfigError> {
-        self.beacons.arm(now)
-    }
-
-    /// A beacon of the associated access point: the link is alive.
-    pub fn observe_beacon(
-        &mut self,
-        now: Instant,
-        observation: StaBeacon,
-    ) -> Result<(), StaBeaconLossConfigError> {
-        self.probes_sent = 0;
-        self.beacons.observe(now, observation)
-    }
-
-    /// A probe response from the associated access point: the link is
-    /// reachable, without a beacon observation.
-    pub fn observe_probe_response(&mut self, now: Instant) -> Result<(), StaBeaconLossConfigError> {
-        self.probes_sent = 0;
-        self.beacons.observe_reachability(now)
-    }
-
-    /// What the link needs at `now`: nothing while beacons or the last
-    /// probe's response window keep it, a probe while attempts remain, and
-    /// [`StaLinkAction::Lost`] after the last one went unanswered.
-    pub const fn due(&self, now: Instant) -> Option<StaLinkAction> {
-        if !self.beacons.expired(now) {
-            None
-        } else if self.probes_sent < self.probe.attempts {
-            Some(StaLinkAction::Probe {
-                directed: self.probes_sent < self.probe.directed,
-            })
+    /// What is next, at [`Self::until`].
+    const fn next(&self, policy: &StaLinkPolicy) -> LinkDue {
+        let went = match self {
+            Self::Heard { .. } => 0,
+            Self::Asks { probes, .. } => probes.get(),
+        };
+        if went >= policy.probes.get() {
+            LinkDue::Lost
+        } else if went < policy.directed {
+            LinkDue::Probe(ProbeTo::AccessPoint)
         } else {
-            Some(StaLinkAction::Lost)
+            LinkDue::Probe(ProbeTo::Everybody)
         }
     }
 
-    /// The probe [`Self::due`] asked for left at `now`: its response window
-    /// starts.
-    pub fn probe_sent(&mut self, now: Instant) -> Result<(), StaBeaconLossConfigError> {
-        self.beacons
-            .wait_for_reachability(now, self.probe.interval)?;
-        self.probes_sent = self.probes_sent.saturating_add(1);
-        Ok(())
+    const fn until(&self) -> Instant {
+        match self {
+            Self::Heard { until } | Self::Asks { until, .. } => *until,
+        }
     }
+
+    /// What the link needs at `now`; `None`: nothing yet.
+    pub(crate) fn due(&self, now: Instant, policy: &StaLinkPolicy) -> Option<LinkDue> {
+        (now >= self.until()).then(|| self.next(policy))
+    }
+
+    /// The probe that was due went at `now`.
+    pub(crate) const fn probed(&mut self, now: Instant, policy: &StaLinkPolicy) {
+        let probes = match self {
+            Self::Heard { .. } => NonZeroU8::MIN,
+            Self::Asks { probes, .. } => probes.saturating_add(1),
+        };
+        *self = Self::Asks {
+            probes,
+            until: now.saturating_add(policy.probe),
+        };
+    }
+
+    /// When the link needs something next. A probe that cannot go now goes with what lets it.
+    pub(crate) const fn deadline(
+        &self,
+        goes: ProbeGoes,
+        policy: &StaLinkPolicy,
+    ) -> Option<Instant> {
+        match (self.next(policy), goes) {
+            (LinkDue::Probe(_), ProbeGoes::Later) => None,
+            (LinkDue::Probe(_), ProbeGoes::Now) | (LinkDue::Lost, _) => Some(self.until()),
+        }
+    }
+}
+
+/// Whether a probe can go.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProbeGoes {
+    Now,
+    Later,
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

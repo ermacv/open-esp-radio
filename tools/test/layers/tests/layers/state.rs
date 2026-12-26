@@ -711,14 +711,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "758/17",
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/link_monitor.rs::StaBeaconMonitor.deadline",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/link_monitor.rs::StaBeaconMonitor.last_observation",
-        "758/17",
-    ),
-    (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.background",
         "758/17",
     ),

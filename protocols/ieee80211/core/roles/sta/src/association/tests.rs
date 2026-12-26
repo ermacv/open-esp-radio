@@ -393,3 +393,44 @@ mod request {
         assert!(StaPhyRequest::<Narrow>::new(PhyFormat::He.set(), Width::Mhz20).is_ok());
     }
 }
+
+/// Within one beacon every ERP element counts, in either order; a damaged one asks for protection and
+/// long preambles; and each beacon is read alone.
+#[test]
+fn each_beacon_says_its_own_erp_protection() {
+    use oer_protocols_ieee80211_wire::{
+        management::AidField,
+        protection::{ErpInformation, ErpProtection},
+        station_beacon::parse_sta_beacon,
+    };
+    const BSSID: [u8; 6] = [0x20, 0x21, 0x22, 0x23, 0x24, 0x25];
+    let of = |elements: &[u8]| {
+        let mut frame = std::vec![0_u8; 36];
+        frame[0] = 0x80;
+        frame[4..10].fill(0xff);
+        frame[10..16].copy_from_slice(&BSSID);
+        frame[16..22].copy_from_slice(&BSSID);
+        frame[32..34].copy_from_slice(&100_u16.to_le_bytes());
+        frame.extend_from_slice(elements);
+        let bssid = oer_protocols_ieee802_wire::Eui48::new(BSSID);
+        let beacon = parse_sta_beacon(&frame, bssid, AidField::from_bytes([1, 0xc0])).unwrap();
+        super::erp_protection(beacon.erp)
+    };
+    let asks = |protection, barker| {
+        ErpProtection::new(
+            ErpInformation::from_bytes([0])
+                .with_use_protection(protection)
+                .with_barker(barker),
+        )
+    };
+    for (elements, said) in [
+        (&[42, 1, 0x02, 42, 1, 0x00][..], asks(true, false)),
+        (&[42, 1, 0x00, 42, 1, 0x02], asks(true, false)),
+        (&[42, 1, 0x00], ErpProtection::NONE),
+        (&[], ErpProtection::NONE),
+        (&[42, 2, 0x02, 0x02], asks(true, true)),
+        (&[42, 1, 0x04], asks(false, true)),
+    ] {
+        assert_eq!(of(elements), said, "{elements:?}");
+    }
+}

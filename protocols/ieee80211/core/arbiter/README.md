@@ -119,6 +119,6 @@ channel and back, that no deadline is over, and that whatever came the ends brin
 
 - **No image orders its moves yet.** The controller that carries an order to the radio's lane and its end back is to
   come; the station's tests run over this arbiter and a radio that they play.
-- **This README's search description** (the station chooses search
-  channels and requests their leases; `JoinFailed` resumes) describes
-  behaviour the station does not emit yet (see the station's known defects).
+- **The station does not say that it searches.** It tells of a loss and of a connect that found nothing. That
+  it searches (`Purpose::Search`), where it found the network again (`Found`) and that a join of it failed
+  (`JoinFailed`) nobody tells, so the spacing of a search has no use yet.

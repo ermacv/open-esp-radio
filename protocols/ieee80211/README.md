@@ -164,9 +164,9 @@ checked view (`protection::ErpElements`): every ERP Information field in
 frame order, or a typed error for a damaged element. The station decides the
 rest: a scan observation's signal level as `Option<i8>` and its channel (the
 DS Parameter Set's or else the receiver's), and one ERP fold for scan
-results and beacons alike (`sta::association::erp_protection`). Within a
+results and beacons alike. Within a
 frame every asserted bit counts, damaged elements ask for Use Protection and
 long preambles, and each beacon replaces the last one's requirements
-(`sta::link_monitor::StaBeacon`). The station also chooses the RSN
+(`sta::association::erp_protection`). The station also chooses the RSN
 capabilities of its association (`sta::security::personal_rsn`) that the
 codec encodes (`station::SelectedRsn::rsn`).

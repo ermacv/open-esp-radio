@@ -20,7 +20,8 @@
 //! - [`lmac`]: the lifetime of an aggregate's MSDU and the RTS threshold;
 //! - [`access_point`]: the HT capabilities and the WMM set that an access point
 //!   announces;
-//! - [`block_ack`]: how long a receive window waits for a missing MPDU.
+//! - [`block_ack`]: how long a receive window waits for a missing MPDU;
+//! - [`station_link`]: how long a station waits for a silent access point.
 //!
 //! Where an algorithm is inseparable from the vendor bytes it walks (the
 //! schedule walk and the retry ladder), it lives here beside them.
@@ -33,3 +34,4 @@ pub mod rate_control;
 pub mod rate_record;
 pub mod rate_schedule;
 pub mod retry_ladder;
+pub mod station_link;
