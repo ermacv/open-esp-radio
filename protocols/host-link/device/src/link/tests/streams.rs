@@ -190,8 +190,8 @@ fn an_answer_waits_for_one_event_and_the_streams_speak_in_turn() {
         .filter(|frame| frame.starts_with("event"))
         .map(|frame| &frame[..7])
         .collect();
-    for pair in events.chunks_exact(2) {
-        assert_eq!(pair, ["event 1", "event 2"]);
+    for pair in events.as_chunks::<2>().0 {
+        assert_eq!(pair, &["event 1", "event 2"]);
     }
 }
 
