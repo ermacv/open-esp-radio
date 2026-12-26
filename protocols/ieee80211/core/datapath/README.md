@@ -9,11 +9,14 @@ its own: every instant and every arena is its caller's. It holds today:
   both beside each other (`EngineOfBoth`; **Two interfaces**, below). An access point's group
   is beside its part (`GroupPeer`; **An access point's group**, below). The radio's are the queues of all peers with the accounts of the air,
   the gate, the receive round with what waits for the network, the turn's budget and the
-  buffers that are out. A part has all that has its role: its data's state, its peers and
+  buffers that are out. A part has all that has its role: its peers and
   their links, its BSS, keys, groups, agreements and rule. The radio asks a part by one list
   of questions (`engine/part.rs`), and nothing else crosses. It runs over the port, the network's end
   (`Network`), the rate policy (`Rates`) and the controller's end
-  (`Told`): its transmit half and its receive half (below). It is made
+  (`Told`): its transmit half and its receive half (below). These, with the events' sink and
+  the source of the backoff draws, are its surrounding, one parameter of every section
+  (`Surrounds`): a tuple of the five is one, and a composition names it once, in its alias of
+  `Turn`. It is made
   once where it stays (`Engine::place`, of its interface's
   rights and the installation's gate; **Where it lies**, below) and holds every place for the installation's life: the
   data plane, the gate's place, the key places, the

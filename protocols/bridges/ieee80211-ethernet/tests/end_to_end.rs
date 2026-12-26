@@ -218,10 +218,13 @@ impl Woken {
     }
 }
 
+/// What a section is lent here.
+type Section<'t, 'p, 'id> = Turn<'t, Model<'id>, (Radio<'p>, OneRate<'id>, (), Controller, NoDraw)>;
+
 /// What a section is lent, of `$radio` over `$port`.
 macro_rules! turn {
     ($radio:expr, $port:expr, $rates:expr) => {
-        Turn {
+        Section {
             port: &mut $port,
             network: &mut *$radio,
             rates: &mut $rates,

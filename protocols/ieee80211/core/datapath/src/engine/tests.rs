@@ -928,7 +928,7 @@ pub(super) struct Around<'id, L: Queues, const P: usize = MODEL_PLACES> {
 }
 
 /// A section's turn over the port `P` and the tests' ends.
-type TurnOver<'t, 'id, P, G> = Turn<'t, P, Net<G>, Fixed<'id>, Seen, Controller, FixedDraws>;
+type TurnOver<'t, 'id, P, G> = Turn<'t, P, (Net<G>, Fixed<'id>, Seen, Controller, FixedDraws)>;
 
 impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
     /// The proof that the radio runs.

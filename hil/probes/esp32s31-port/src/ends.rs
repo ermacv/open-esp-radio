@@ -51,7 +51,7 @@ const ETHERNET: usize = 14;
 
 /// What a section is lent.
 pub(crate) type Lent<'t, 'e, 'p, 'id> =
-    Turn<'t, ProbePort<'e, 'p, 'id>, Net, Steady<'id>, Losses, Controller, Draws>;
+    Turn<'t, ProbePort<'e, 'p, 'id>, (Net, Steady<'id>, Losses, Controller, Draws)>;
 
 /// Everybody beside the port and the engine.
 pub(crate) struct Ends<'id> {

@@ -224,6 +224,9 @@ impl BackoffSource for Nobody {
     }
 }
 
+/// What a section is lent beside the port: nobody but a controller.
+type Section<'t, 'id> = Turn<'t, Port<'id>, (Nobody, Nobody, (), Controller, Nobody)>;
+
 type BssLane = Circulation<
     BssWord<ModelBlock, ModelCaps, CLIENTS>,
     BssEndWord<ModelBlock, ModelCaps>,
@@ -245,7 +248,7 @@ macro_rules! pass {
             port: $port.poll_facts(&mut cx, NOW),
             network: NetworkReady::default(),
         };
-        let mut turn = Turn {
+        let mut turn = Section {
             port: &mut $port,
             network: &mut Nobody,
             rates: &mut Nobody,
@@ -315,7 +318,7 @@ macro_rules! flows {
 /// What a section is lent beside `$port`: nobody.
 macro_rules! turn {
     ($port:expr) => {
-        Turn {
+        Section {
             port: &mut $port,
             network: &mut Nobody,
             rates: &mut Nobody,
@@ -984,7 +987,7 @@ fn the_radio_moves_with_the_bss_that_announced_it() {
         // One section of the engine at an instant.
         macro_rules! at {
             ($now:expr) => {
-                Turn {
+                Section {
                     now: $now,
                     ..turn!(port)
                 }

@@ -19,13 +19,12 @@
 use core::mem::MaybeUninit;
 
 use oer_portable_memory_placement::Occupied;
-use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, AccessPointReceive, BackoffSource, InterfaceProtection, InterfaceRole, PhyRate,
-    ReceivePort, Received, RxHead, TsfIs, TsfNow, TsfRuns, TsfStands,
+    AccessPoint, AccessPointReceive, InterfaceProtection, InterfaceRole, PhyRate, ReceivePort,
+    Received, RxHead, TsfIs, TsfNow, TsfRuns, TsfStands,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
@@ -50,10 +49,9 @@ use super::station::{
     StopPlace, Then, TicketOf, Unsent, erased_word,
 };
 use super::{
-    Carrying, Engine, EngineOfBoth, EnginePort, GroupPlaceNow, KeyPlace, LastHeard, Network, Parts,
-    PeerPlace, Query, Rates, ReceiveRule, Rest, Told, Turn, withdraw_own,
+    Carrying, Engine, EngineOfBoth, EnginePort, GroupPlaceNow, KeyPlace, LastHeard, Parts,
+    PeerPlace, Query, ReceiveRule, Rest, Surrounds, Turn, withdraw_own,
 };
-use crate::events::DataEvent;
 use crate::names::{Client, PeerOf, group};
 use crate::own::{GIVEN_FRAMES, GivenLines};
 use crate::plane::{BssData, NewLink, PeerLink};
@@ -743,11 +741,7 @@ macro_rules! step {
             P: EnginePort<'id, PEERS, BYTES, FRAMES>,
             S,
             T: AccessPointTickets + 'r,
-            N: Network<P::Room, P::Lent, PEERS, MSDU>,
-            R: Rates<'id, P::Caps>,
-            E: EventSink<DataEvent>,
-            C: Told<'id, P::Lent, P::Meta, PEERS>,
-            D: BackoffSource,
+            X: Surrounds<'id, P, PEERS, MSDU>,
             const PEERS: usize,
             const CLIENTS: usize,
             const LENT: usize,
@@ -760,7 +754,7 @@ macro_rules! step {
             const FRAMES: usize,
         >(
             $engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
-            $turn: &mut Turn<'_, P, N, R, E, C, D>,
+            $turn: &mut Turn<'_, P, X>,
             $($arg: $Arg,)*
         ) -> $Back
         where
@@ -804,7 +798,7 @@ macro_rules! ends_of {
 macro_rules! steps {
     ($name:ident($engine:expr, $turn:expr $(, $arg:expr)*)) => {
         $name::<
-            P, S, T, N, R, E, C, D, PEERS, CLIENTS, LENT, GROUPS, AGREEMENTS, MSDU, STAGING,
+            P, S, T, X, PEERS, CLIENTS, LENT, GROUPS, AGREEMENTS, MSDU, STAGING,
             WINDOW, BYTES, FRAMES,
         >($engine, $turn $(, $arg)*)
     };
@@ -1362,55 +1356,31 @@ pub trait AccessPointCommanded<
 >
 {
     /// Take `command` of the BSS.
-    fn bss<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    fn bss<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         command: BssCommand<T::Bss, P::Block, P::Caps, CLIENTS>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest;
 
     /// Take `command` of a client.
-    fn client<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    fn client<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         command: ClientCommand<T::Client, CLIENTS>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest;
 
     /// Take the question to a client.
-    fn query<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    fn query<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         command: QueryCommand<T::Query, CLIENTS>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest;
 
     /// Do what follows the frames that ended, what a frame waits for that a key goes before, and
     /// what a stop waits for. A pump asks behind each section, before the ends: what is left to do.
-    fn clients_follow<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    fn clients_follow<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest;
 
     /// The next command of a client that ended. A pump asks behind each section, until there is
@@ -1428,26 +1398,16 @@ pub trait AccessPointCommanded<
 /// has.
 macro_rules! commanded {
     ($T:ident) => {
-        fn bss<
-            N: Network<P::Room, P::Lent, PEERS, MSDU>,
-            R: Rates<'id, P::Caps>,
-            E: EventSink<DataEvent>,
-            C: Told<'id, P::Lent, P::Meta, PEERS>,
-            D: BackoffSource,
-        >(
+        fn bss<X: Surrounds<'id, P, PEERS, MSDU>>(
             &mut self,
             command: BssCommand<<$T as AccessPointTickets>::Bss, P::Block, P::Caps, CLIENTS>,
-            turn: &mut Turn<'_, P, N, R, E, C, D>,
+            turn: &mut Turn<'_, P, X>,
         ) -> Rest {
             take_bss::<
                 P,
                 _,
                 $T,
-                N,
-                R,
-                E,
-                C,
-                D,
+                X,
                 PEERS,
                 CLIENTS,
                 LENT,
@@ -1461,26 +1421,16 @@ macro_rules! commanded {
             >(self, turn, command)
         }
 
-        fn client<
-            N: Network<P::Room, P::Lent, PEERS, MSDU>,
-            R: Rates<'id, P::Caps>,
-            E: EventSink<DataEvent>,
-            C: Told<'id, P::Lent, P::Meta, PEERS>,
-            D: BackoffSource,
-        >(
+        fn client<X: Surrounds<'id, P, PEERS, MSDU>>(
             &mut self,
             command: ClientCommand<<$T as AccessPointTickets>::Client, CLIENTS>,
-            turn: &mut Turn<'_, P, N, R, E, C, D>,
+            turn: &mut Turn<'_, P, X>,
         ) -> Rest {
             take_client::<
                 P,
                 _,
                 $T,
-                N,
-                R,
-                E,
-                C,
-                D,
+                X,
                 PEERS,
                 CLIENTS,
                 LENT,
@@ -1494,26 +1444,16 @@ macro_rules! commanded {
             >(self, turn, command)
         }
 
-        fn query<
-            N: Network<P::Room, P::Lent, PEERS, MSDU>,
-            R: Rates<'id, P::Caps>,
-            E: EventSink<DataEvent>,
-            C: Told<'id, P::Lent, P::Meta, PEERS>,
-            D: BackoffSource,
-        >(
+        fn query<X: Surrounds<'id, P, PEERS, MSDU>>(
             &mut self,
             command: QueryCommand<<$T as AccessPointTickets>::Query, CLIENTS>,
-            turn: &mut Turn<'_, P, N, R, E, C, D>,
+            turn: &mut Turn<'_, P, X>,
         ) -> Rest {
             take_query::<
                 P,
                 _,
                 $T,
-                N,
-                R,
-                E,
-                C,
-                D,
+                X,
                 PEERS,
                 CLIENTS,
                 LENT,
@@ -1527,25 +1467,15 @@ macro_rules! commanded {
             >(self, turn, command)
         }
 
-        fn clients_follow<
-            N: Network<P::Room, P::Lent, PEERS, MSDU>,
-            R: Rates<'id, P::Caps>,
-            E: EventSink<DataEvent>,
-            C: Told<'id, P::Lent, P::Meta, PEERS>,
-            D: BackoffSource,
-        >(
+        fn clients_follow<X: Surrounds<'id, P, PEERS, MSDU>>(
             &mut self,
-            turn: &mut Turn<'_, P, N, R, E, C, D>,
+            turn: &mut Turn<'_, P, X>,
         ) -> Rest {
             follow::<
                 P,
                 _,
                 $T,
-                N,
-                R,
-                E,
-                C,
-                D,
+                X,
                 PEERS,
                 CLIENTS,
                 LENT,
