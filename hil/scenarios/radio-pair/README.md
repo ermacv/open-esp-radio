@@ -22,6 +22,9 @@ cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b --diagnosti
 cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b --features receiver=small-ring --diagnostic
 ```
 
+A case that judges by what another one kept is refused without it: `take-down` stands behind
+`cold-snapshots`, and `peer` behind `bring-up`.
+
 | Case | Steps | Pass |
 |---|---|---|
 | `cold-snapshots` | each board's snapshot before its bring-up: the reset cause, the radio's power, clock and reset words as the previous run left them, how the console was found, and hart 0's debugger bit as the executor's idle reads it (`DEBUG_MODULE_ACTIVE`; with it attached the idle takes no wait for an interrupt) | both answer every page, and the program had not to set the console up, and `REF_160M_CTRL0` holds its reset value (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`) |

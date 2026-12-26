@@ -37,8 +37,11 @@ impl MacRxNextDescriptorObservation {
     }
 }
 
-/// The last offset the walker may load a descriptor from: the end of the
-/// chip's DMA window, its internal SRAM.
+/// The last offset the walker may load a descriptor or a buffer from, and the MAC a buffer to be
+/// sent: the end of the chip's DMA window, its internal SRAM. Past it the MAC takes and sends
+/// nothing and tells nothing
+/// (`HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225`,
+/// `HW_WIFIMAC_LIMITS_HOLD_THE_TRANSMISSION_20261226`).
 ///
 /// The vendor wrote `0xfffff`, half a megabyte past the memory, until its
 /// "workaround to fix cpu lockup caused by rx reload null". Our ring does bring

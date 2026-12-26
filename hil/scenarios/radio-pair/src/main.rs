@@ -374,7 +374,8 @@ const RESTORE: [Case; 1] = [Case {
 
 /// The scenario's cases by the build they are for.
 const GROUPS: [oer_hil_host_harness::Group; 8] = [
-    oer_hil_host_harness::Group::for_role(RECEIVER, &[], &CASES),
+    oer_hil_host_harness::Group::for_role(RECEIVER, &[], &CASES)
+        .behind(&[("take-down", "cold-snapshots"), ("peer", "bring-up")]),
     oer_hil_host_harness::Group::for_role(RECEIVER, &["small-ring"], &SMALL_RING),
     oer_hil_host_harness::Group::for_role(RECEIVER, &["buffers-1664"], &DECIDED),
     oer_hil_host_harness::Group::for_role(RECEIVER, &["buffers-1664", "ht40"], &HT40),
