@@ -194,6 +194,11 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         .or_else(|| role_of_path(path))
 }
 
+/// Whether `path` is the code of a unit of hardware: its block, or the order that it keeps.
+pub(crate) fn unit_code(path: &str) -> bool {
+    matches!(role(path), Some(Role::Unit | Role::UnitOrder))
+}
+
 /// The role a path says: a folder is what its code knows, so its place is
 /// its role. A path no rule knows has none, whatever its last word is.
 fn role_of_path(path: &str) -> Option<Role> {
