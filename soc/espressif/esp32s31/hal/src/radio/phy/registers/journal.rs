@@ -13,7 +13,10 @@ use super::{
     RadioPhyParts, RadioPhyRegisters, RadioPlacement,
 };
 use crate::peripherals::temperature_sensor::{SarSide, TemperatureDevice};
-use crate::radio::{domain::PhyHardware, phy::route::PhyRouteState};
+use crate::radio::{
+    domain::{PhyHardware, WithCalibration},
+    phy::route::PhyRouteState,
+};
 use crate::system::owner::SensedHardware;
 
 /// A register block's placement over one memory of a journal whose test
@@ -99,7 +102,7 @@ impl RadioMemories {
 pub fn with_hardware<A: Answers, M: Copy, R>(
     log: &JournalLog<A, M>,
     memories: RadioMemories,
-    run: impl FnOnce(&mut PhyHardware<'_, JournalPlacement<'_, A, M>>) -> R,
+    run: impl FnOnce(&mut PhyHardware<'_, JournalPlacement<'_, A, M>, WithCalibration>) -> R,
 ) -> Result<R, HostTooSmall> {
     with_sensed_hardware(log, memories, |sensed| run(sensed.hardware_mut()))
 }
@@ -123,7 +126,7 @@ pub fn with_powered_sensed_hardware<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
     memories: RadioMemories,
     power: SensorPower,
-    run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'l, A, M>>) -> R,
+    run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'l, A, M>, WithCalibration>) -> R,
 ) -> Result<R, HostTooSmall> {
     lend(log, memories, |hardware, sensor, sar| {
         let mut powered = match power {
@@ -140,7 +143,7 @@ pub fn with_powered_sensed_hardware<'l, A: Answers, M: Copy, R>(
 pub fn with_sensed_hardware<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
     memories: RadioMemories,
-    run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'l, A, M>>) -> R,
+    run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'l, A, M>, WithCalibration>) -> R,
 ) -> Result<R, HostTooSmall> {
     lend(log, memories, |hardware, sensor, _sar| {
         run(&mut SensedHardware::new(
@@ -169,7 +172,7 @@ fn lend<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
     memories: RadioMemories,
     run: impl for<'h> FnOnce(
-        PhyHardware<'h, JournalPlacement<'l, A, M>>,
+        PhyHardware<'h, JournalPlacement<'l, A, M>, WithCalibration>,
         &'h mut TemperatureDevice<JournalPlacement<'l, A, M>>,
         &'h mut SarSide<JournalPlacement<'l, A, M>>,
     ) -> R,
@@ -186,6 +189,7 @@ fn lend<'l, A: Answers, M: Copy, R>(
             registers: &mut registers,
             restore: &mut restore,
             bus: &mut bus,
+            clocks: core::marker::PhantomData,
         },
         &mut sensor,
         &mut sar,

@@ -33,7 +33,7 @@
 use core::convert::Infallible;
 
 use oer_soc_espressif_esp32s31_hal::{
-    system::owner::PhyInitializationAccess,
+    system::owner::{CalibrationAccess, PhyInitializationAccess},
     types::{BasebandMode, PhyForcedDigitalGain, PhyTxPowerTracking},
 };
 
@@ -115,7 +115,7 @@ pub(super) fn baseband<T, R, O>(
 ) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
+    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + CalibrationAccess,
     O: PhyObserver,
 {
     registers.enable_phy_calibration_clock();
@@ -166,7 +166,7 @@ pub(super) fn transmit<T, R>(
 ) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
+    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + CalibrationAccess,
 {
     let (results, record) = state.tx_results_and_record();
     let done = super::calibration::tx_chain::<_>(timer, registers, results, record)?;
@@ -215,7 +215,7 @@ pub(super) fn receive<T, R>(
 ) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
+    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + CalibrationAccess,
 {
     let temperature = crate::analog::temperature::temperature(
         timer,
@@ -282,7 +282,7 @@ pub(super) fn channel<T, R, O>(
 ) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
+    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + CalibrationAccess,
     O: PhyObserver,
 {
     super::channel::channel::<_, _, _>(

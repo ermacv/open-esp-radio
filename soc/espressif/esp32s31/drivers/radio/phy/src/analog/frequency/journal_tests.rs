@@ -89,7 +89,11 @@ fn idle(unwritten: u32) -> Devices<AnalogAsWritten> {
     )
 }
 
-type Hardware<'h, 'a, S> = SensedHardware<'h, JournalPlacement<'a, Devices<S>, Unmarked>>;
+type Hardware<'h, 'a, S> = SensedHardware<
+    'h,
+    JournalPlacement<'a, Devices<S>, Unmarked>,
+    oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+>;
 
 fn on_journal<S: AnalogSpace, R>(
     log: &mut JournalLog<Devices<S>>,
@@ -785,8 +789,11 @@ fn the_initialization_waits_at_most_its_bound() {
     assert!(done > 1);
 }
 
-type JournalHardware<'h, 'a, S = Snapshot> =
-    SensedHardware<'h, JournalPlacement<'a, Devices<S>, oer_portable_machine_model::Unmarked>>;
+type JournalHardware<'h, 'a, S = Snapshot> = SensedHardware<
+    'h,
+    JournalPlacement<'a, Devices<S>, oer_portable_machine_model::Unmarked>,
+    oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+>;
 
 /// The bus's observation wait of a command, as an expectation writes it:
 /// the vendor's busy poll, 20 µs.

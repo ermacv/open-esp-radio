@@ -826,6 +826,7 @@ type JournalHardware<'h, 'a, S> = oer_soc_espressif_esp32s31_hal::system::owner:
         Devices<S>,
         oer_portable_machine_model::Unmarked,
     >,
+    oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
 >;
 
 /// The bus's observation wait of a command, as an expectation writes it:
@@ -867,6 +868,7 @@ pub(crate) type JournalOver<'h, 'a, A> =
             A,
             oer_portable_machine_model::Unmarked,
         >,
+        oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
     >;
 
 /// [`vendor_direct`]'s order, the SDM's four values as `sdm` gives them

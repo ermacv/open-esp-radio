@@ -442,7 +442,11 @@ impl Family {
     fn before(
         self,
         counter: &Counting<'_, Devices>,
-        hardware: &mut SensedHardware<'_, JournalPlacement<'_, Devices, Mark>>,
+        hardware: &mut SensedHardware<
+            '_,
+            JournalPlacement<'_, Devices, Mark>,
+            oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+        >,
         state: &mut PhyState,
     ) -> Result<Option<Measured>, String> {
         match self {
@@ -463,7 +467,11 @@ impl Family {
     fn ours(
         self,
         counter: &Counting<'_, Devices>,
-        hardware: &mut SensedHardware<'_, JournalPlacement<'_, Devices, Mark>>,
+        hardware: &mut SensedHardware<
+            '_,
+            JournalPlacement<'_, Devices, Mark>,
+            oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+        >,
         state: &mut PhyState,
         tuned: oer_soc_espressif_esp32s31_drivers_radio_phy::ChannelRequest,
         measured: Option<Measured>,
@@ -614,7 +622,11 @@ impl Family {
 /// read, then the close.
 fn close(
     counter: &Counting<'_, Devices>,
-    hardware: &mut SensedHardware<'_, JournalPlacement<'_, Devices, Mark>>,
+    hardware: &mut SensedHardware<
+        '_,
+        JournalPlacement<'_, Devices, Mark>,
+        oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+    >,
     state: &mut PhyState,
 ) -> Result<String, String> {
     observe_temperature_with_hal(counter, hardware, state)

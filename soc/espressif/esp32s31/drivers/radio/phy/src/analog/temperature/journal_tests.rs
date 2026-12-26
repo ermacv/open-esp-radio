@@ -115,8 +115,11 @@ fn read(devices: Devices) -> Run {
     }
 }
 
-type Hardware<'h, 'a> =
-    SensedHardware<'h, JournalPlacement<'a, Devices, oer_portable_machine_model::Unmarked>>;
+type Hardware<'h, 'a> = SensedHardware<
+    'h,
+    JournalPlacement<'a, Devices, oer_portable_machine_model::Unmarked>,
+    oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+>;
 
 /// One step of the vendor's read, as an expectation writes it.
 #[derive(Clone, Copy, Debug)]

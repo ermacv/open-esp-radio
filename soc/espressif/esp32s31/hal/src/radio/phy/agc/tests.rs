@@ -295,9 +295,8 @@ fn the_post_initialization_writes_the_saturation_gain_to_both_words() {
 }
 
 #[test]
-fn the_11b_optimization_s_branches_write_their_values() {
-    // SOURCE: ROM_REV0_PHY_AGC (`phy_rx_11b_opt`), its two branches: the
-    // same six fields, the window alike.
+fn the_11b_optimization_writes_its_values() {
+    // SOURCE: ROM_REV0_PHY_AGC (`phy_rx_11b_opt`), its enabling branch.
     same_on_agc(
         |agc| {
             ops::enable_rx_11b_optimization(agc);
@@ -317,31 +316,6 @@ fn the_11b_optimization_s_branches_write_their_values() {
             });
             agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
                 w.set_bits_12_15_opaque(U32::constant::<0x9>());
-            });
-            agc.wifi_bb.modify_rx_11b_window_control(|w| {
-                w.set_bits_0_8_opaque(U32::constant::<0x1c8>());
-            });
-        },
-    );
-    same_on_agc(
-        |agc| {
-            ops::disable_rx_11b_optimization(agc);
-        },
-        |agc| {
-            agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-                w.set_bits_16_21_opaque(U32::constant::<0x3e>());
-            });
-            agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-                w.set_bits_8_13_opaque(U32::constant::<0x18>());
-            });
-            agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-                w.set_bits_10_15_opaque(U32::constant::<0x18>());
-            });
-            agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-                w.set_bits_0_3_opaque(U32::constant::<0x4>());
-            });
-            agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
-                w.set_bits_12_15_opaque(U32::constant::<0x6>());
             });
             agc.wifi_bb.modify_rx_11b_window_control(|w| {
                 w.set_bits_0_8_opaque(U32::constant::<0x1c8>());

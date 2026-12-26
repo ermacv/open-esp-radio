@@ -33,7 +33,9 @@
 //! }
 //! ```
 use super::RadioDomain;
-use super::{ChipPhy, ModemClockModule, PhyHardware, PhyLoan, PhyStateRight, PhyTakeDown};
+use super::{
+    ChipPhy, ModemClockModule, PhyHardware, PhyLoan, PhyStateRight, PhyTakeDown, WithCalibration,
+};
 use crate::peripherals::temperature_sensor::TemperatureReader;
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 use crate::system::owner::SensedHardware;
@@ -200,13 +202,16 @@ pub struct Calibrating<'m, 'a, P: RadioPlacement = ChipPlacement> {
 
 impl<P: RadioPlacement> Calibrating<'_, '_, P> {
     /// The PHY's registers.
-    pub fn hardware(&mut self) -> PhyHardware<'_, P> {
-        self.clocked.hardware()
+    pub fn hardware(&mut self) -> PhyHardware<'_, P, WithCalibration> {
+        self.clocked.hardware().with_calibration()
     }
 
     /// The PHY's registers with the powered temperature sensor beside them.
-    pub fn sensed<'h>(&'h mut self, sensor: TemperatureReader<'h, P>) -> SensedHardware<'h, P> {
-        self.clocked.sensed(sensor)
+    pub fn sensed<'h>(
+        &'h mut self,
+        sensor: TemperatureReader<'h, P>,
+    ) -> SensedHardware<'h, P, WithCalibration> {
+        SensedHardware::new(self.hardware(), sensor)
     }
 }
 

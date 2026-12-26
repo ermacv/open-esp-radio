@@ -3,7 +3,7 @@
 //! Registration needs only the shared-PHY registers and the timer. The
 //! owner's `register` lends it the state in its place.
 
-use super::{PhyInitializationAccess, PhyObserver, PhyState, registration::registration};
+use super::{CalibrationAccess, PhyObserver, PhyState, registration::registration};
 
 /// Run the registration over `state`, which its owner's place holds, on
 /// the registration's channel, the vendor's 11, which it answers once tuned.
@@ -19,7 +19,7 @@ pub async fn register_state<R, O>(
     mut observer: O,
 ) -> Result<crate::channel::ChannelRequest, crate::fault::PhyFault>
 where
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
+    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + CalibrationAccess,
     O: PhyObserver,
 {
     // The HAL begins the registration's epoch before its first hardware edge.

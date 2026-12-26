@@ -33,8 +33,11 @@ use crate::{
     record::{ExhaustedWait, PhyRecord, Transaction, WaitSite},
 };
 
-type Hardware<'a, 'b, A> =
-    SensedHardware<'a, JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>>;
+type Hardware<'a, 'b, A> = SensedHardware<
+    'a,
+    JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>,
+    oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+>;
 
 /// `run` over the chip's blocks on `log`, TSENS acquired; the record it
 /// left beside its result.
