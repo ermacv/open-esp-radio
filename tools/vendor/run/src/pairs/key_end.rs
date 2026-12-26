@@ -15,7 +15,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::LinkWrites;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_testing_models::regions::modem_pwr;
 
+use super::dis_hw_set_freq::MAC_LOCAL_TIME;
 use super::rates::Minted;
 use super::{Devices, Made, Pair, Start, Step};
 
@@ -48,7 +50,10 @@ pub const PAIR: Pair<Last> = Pair {
     models: super::mac_quiet::models,
     run_ours,
     answered: &[],
-    differences: &["the interface's cipher word is the cold start's again"],
+    differences: &[
+        "the MAC's local time is read behind the entry",
+        "the interface's cipher word is the cold start's again",
+    ],
     expected: super::Expected::Call(expected),
 };
 
@@ -93,7 +98,13 @@ fn run_ours<'c>(
 /// How ours differs from the vendor's `hal_crypto_clr_key_entry`, computed from the vendor's
 /// steps:
 ///
-/// 1. **The interface's cipher word is the cold start's again**, behind the entry's words. The
+/// 1. **The MAC's local time is read behind the entry's words.** A frame that began under the key lands
+///    after its removal, opened by it, and the header's time says when it began: ours keeps the
+///    counter's reading, and such a frame is told as the earlier key's. The vendor's function
+///    reads no clock. This item is ours and not of the steps that were run; its value is the word's
+///    fill. SOURCE:
+///    HW_RX_KEY_TAKEN_AS_THE_FRAME_BEGINS_20261223; BLOB_LIBPP_MAC_LOCAL_TIME.
+/// 2. **The interface's cipher word is the cold start's again**, behind them. The
 ///    vendor's step of a key's end leaves the word: once an interface was protected, it stays so
 ///    until the MAC's cold start. Ours ends the cipher as the interface ends, its reception off and
 ///    its last key gone, and never earlier: an open network joined behind a protected one finds
@@ -105,6 +116,13 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     vendor
         .iter()
         .copied()
+        .chain([Step::Access(Access {
+            region: modem_pwr::REGION,
+            offset: MAC_LOCAL_TIME,
+            width: Width::Word,
+            direction: Direction::Read,
+            value: EVERY_ENTRY,
+        })])
         .chain([Step::Access(Access {
             region: words::REGION,
             offset: words::STATION_CIPHER,
