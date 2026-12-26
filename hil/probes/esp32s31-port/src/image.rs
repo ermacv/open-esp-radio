@@ -48,7 +48,7 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_family_interrupt_table::{Here, Leaves, Pend, TaskPart, WithPend};
 use oer_soc_espressif_family_platform_executor::{
-    Given, LevelNotify, LevelTimer, OwnLevel, Root, Waits, level,
+    LevelNotify, LevelTimer, OwnLevel, Root, Waits, level,
 };
 
 use crate::lines::{LINES, Lines};
@@ -157,20 +157,20 @@ pub(crate) struct RadioStart {
     pub(crate) clock: crate::LevelClock,
 }
 
-pub(crate) type RadioRun<'a> = impl core::future::Future<Output = Infallible>;
+pub(crate) type RadioRun = impl core::future::Future<Output = Infallible>;
 
 oer_soc_espressif_family_platform_executor::level_task! {
     pub(crate) RadioLevel: RadioTask, Esp32s31 {
-        start: Occupied<'static, RadioStart>, future<'a>: RadioRun<'a>, output: Infallible,
+        start: Occupied<'static, RadioStart>, future: RadioRun, output: Infallible,
     } = radio_run;
 }
 
 /// The radio level's one task: the port, under its timer's driver.
 #[define_opaque(RadioRun)]
-fn radio_run<'a>(start: Given<'a, Occupied<'static, RadioStart>>, own: OwnLevel) -> RadioRun<'a> {
+fn radio_run(start: Occupied<'static, RadioStart>, own: OwnLevel) -> RadioRun {
     async move {
         // Kept whole where it lies between the waits.
-        let (mut start, _place) = start.take().vacate();
+        let (mut start, _place) = start.vacate();
         let timer = LevelTimer::new(start.clock);
         pinned!(
             body = async {

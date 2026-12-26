@@ -398,6 +398,25 @@ fn a_stop_after_an_anomaly_gives_its_outcome_and_takes_the_indication() {
     );
 }
 
+/// The port may stop for a reason of its own before it asks what the keeper indicated.
+#[test]
+fn an_anomaly_nobody_asked_for_goes_with_its_keeper_and_not_to_the_next() {
+    let mut fixture = fixture();
+    *fixture.anomaly.borrow_mut() = true;
+    let units = ring(&fixture);
+    let running = fixture.port.start(fixture.at, units, Enabled, &());
+    let stopped = finish(fixture.port.stopped(running, &()), "stopped");
+    assert_eq!(
+        stopped.outcome,
+        KeeperOutcome::AfterAnomaly(Anomaly::Length { word: 0xbad }),
+        "the end says it"
+    );
+    *fixture.anomaly.borrow_mut() = false;
+    let ServerEnded { at, ring, .. } = stopped;
+    let mut running = fixture.port.start(at, ring, Enabled, &());
+    assert_eq!(fixture.port.needs_stop(&mut running), Signal::Quiet);
+}
+
 #[test]
 fn a_blocked_spare_leaves_the_unit_until_the_reader_gives_a_spare_back() {
     let mut fixture = fixture();
