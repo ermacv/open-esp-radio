@@ -1,5 +1,5 @@
 #![no_std]
-use oer_protocols_ieee80211_core_datapath::engine::{DataPlace, EngineOfBoth, Member, Whose};
+use oer_protocols_ieee80211_core_datapath::engine::{EngineOfBoth, Member, Whose};
 use oer_protocols_ieee80211_core_datapath::queues::{TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_testing_model::{
@@ -27,7 +27,7 @@ pub type Both<'r, 'id> = EngineOfBoth<
 // The group is a peer of the radio and no client: what the engine calls it by is no client's
 // name, so it has no agreement, no pairwise key and no poll.
 pub fn the_group_as_a_client(engine: &mut Both<'_, '_>, whose: Whose<2>) {
-    if let DataPlace::Flowing(mut data) = engine.access_point()
+    if let Some(mut data) = engine.access_point()
         && let Whose::AccessPoint(group @ Member::Group) = whose
     {
         let _ = (data.refusals(), &group);
@@ -38,7 +38,7 @@ pub fn the_group_as_a_client(engine: &mut Both<'_, '_>, whose: Whose<2>) {
 
 // Nor has a station a group to send to: its access point does that.
 pub fn the_group_of_a_station(engine: &mut Both<'_, '_>) {
-    if let DataPlace::Flowing(mut data) = engine.station() {
+    if let Some(mut data) = engine.station() {
         let _ = data.access_point();
         #[cfg(ui_reject)]
         let _ = data.group(); // ui-error: E0599

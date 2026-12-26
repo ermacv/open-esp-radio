@@ -191,7 +191,7 @@ fn sent(around: &Beside<'_>) -> Vec<u8> {
 }
 
 /// The facts of a protected BSS.
-fn facts() -> BssRoom<ModelCaps> {
+pub(super) fn facts() -> BssRoom<ModelCaps> {
     let facts = BssFacts {
         bss: BssData {
             edca: lives(AP_LIFETIME),
@@ -207,7 +207,7 @@ fn facts() -> BssRoom<ModelCaps> {
 }
 
 /// Its keys.
-fn keys() -> BssKeys {
+pub(super) fn keys() -> BssKeys {
     BssKeys::Ccmp128 {
         spp: Spp::NotNegotiated,
         key_id: GroupKeyId::new(1).unwrap(),
@@ -217,7 +217,7 @@ fn keys() -> BssKeys {
 }
 
 /// The link of `client`, protected.
-fn protected(client: [u8; 6]) -> ClientRoom {
+pub(super) fn protected(client: [u8; 6]) -> ClientRoom {
     let mut link: PeerLink = client_link(client).data;
     link.header = DataHeaderTemplate::to_client(
         IndividualAddress::new(Eui48::new(client)).unwrap(),
@@ -472,7 +472,7 @@ fn a_client_is_read_with_the_groups_number() {
 #[test]
 fn every_command_ends_where_the_data_does_not_flow() {
     on_clients(|engine, mut around| {
-        let _ = ap_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = stop_data!(engine, &mut around.turn());
         let _ = engine.bss(
             BssCommand::Start(tickets().start, facts(), keys()),
             &mut around.turn(),

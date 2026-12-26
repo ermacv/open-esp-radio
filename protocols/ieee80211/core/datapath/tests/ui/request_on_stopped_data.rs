@@ -2,7 +2,7 @@
 use oer_protocols_ieee80211_core_datapath::queues::{TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    DataPlace, EngineOfAccessPoint, EngineOfStation,
+    EngineData, EngineOfAccessPoint, EngineOfStation,
 };
 use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, AccessPointModel, ModelPort, StationModel};
 
@@ -25,7 +25,7 @@ pub type AccessPointEngine<'r, 'id> = EngineOfAccessPoint<
 
 // A stopped engine's data offers no peer: a request needs the flowing data.
 pub fn stopped(engine: &mut StationEngine<'_, '_>) {
-    if let DataPlace::Stopped(data) = engine.data() {
+    if let EngineData::Stopped(data) = engine.data() {
         let _ = &data;
         #[cfg(ui_reject)]
         let _ = data.access_point(); // ui-error: E0599

@@ -292,7 +292,7 @@ fn a_frame_that_cannot_go_ends_as_it_is_taken() {
         let block = around.port.lend_block().unwrap();
         let _ = give(engine, &mut around, block, order(eapol, OPEN), 1);
         assert_eq!(ends(engine, &mut around).0, [not(Unsent::NoLink)]);
-        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = stop_data!(engine, &mut around.turn());
         let block = around.port.lend_block().unwrap();
         let _ = give(
             engine,
@@ -368,7 +368,7 @@ fn a_stop_ends_a_frame() {
             order(FrameClass::Management, OPEN),
             1,
         );
-        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = stop_data!(engine, &mut around.turn());
         let came = ends(engine, &mut around).0;
         assert_eq!(came, [End::Frame(FrameEnd::NotSent(Unsent::Over))]);
     });
@@ -822,7 +822,7 @@ fn a_link_lives_by_its_commands() {
 #[test]
 fn a_command_of_a_stopped_station_says_so() {
     on_open(|engine, mut around| {
-        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = stop_data!(engine, &mut around.turn());
         let facts = LinkFacts::Contends(BssData::<ModelCaps>::unknown().edca);
         for command in [
             StationCommand::Link(tickets().link, Occupied::fill(leaked(), facts)),

@@ -34,7 +34,7 @@ use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, Tbtt, TsfInstant};
 use super::EnginePort;
 use super::access_point::{BssRoom, BssSwitch, Switches};
 use super::given::{Class, Goes};
-use super::part::{Data, Part};
+use super::part::Part;
 use super::radio::{Air, Announced, FrameGoes, Stays};
 use crate::own::{BEACON_LINE, Fate, GivenLines, PROBE_LINE};
 
@@ -367,7 +367,7 @@ where
         let TsfIs::Running(zero) = self.clock.is() else {
             return beat;
         };
-        if self.data != Data::Flowing || self.radio.air != Air::Here {
+        if self.radio.air != Air::Here {
             return beat;
         }
         let interval = bss.facts.says.interval;

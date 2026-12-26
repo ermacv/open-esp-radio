@@ -278,8 +278,8 @@ fn a_stop_waits_for_no_buffer_and_the_memory_for_each() {
         let _ = engine.offered(&mut around.turn());
         assert_eq!(out(&around), 2);
         around.net.answer_oldest();
-        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
-        assert!(matches!(engine.data(), DataPlace::Stopped(_)));
+        let _ = stop_data!(engine, &mut around.turn());
+        assert!(matches!(engine.data(), EngineData::Stopped(_)));
         let home = |around: &mut Around<'_, StationModel>| {
             let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
             oer_protocols_ieee80211_contracts_lower_mac::RadioPort::poll_units_home(

@@ -523,24 +523,25 @@ fn the_groups_link_ends_with_the_data() {
         offer(engine, &mut around, (ALL, UP0), 21..24);
         beacon(engine, &mut around);
         assert_eq!(laid(&around), [21, 22]);
-        let _ = ap_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = stop_data!(engine, &mut around.turn());
         assert_eq!(laid(&around), [21], "it is on the air");
         assert_eq!(around.net.offered(), Vec::<u32>::new());
         around.live = None;
         let mut seen = Seen::default();
         let (_radio, live) =
             crate::model::cycle(&mut around.port, radio, &mut right, |port, stopped| {
-                let DataPlace::Stopped(data) = engine.access_point() else {
+                let EngineData::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, &mut seen);
             });
         around.live = Some(live);
         assert!(laid(&around).is_empty());
-        let DataPlace::Rested(data) = engine.access_point() else {
+        let EngineData::Rested(data) = engine.data() else {
             panic!("its places rest");
         };
-        let mut flowing = data.flows(around.live());
+        let mut all = data.flows(around.live());
+        let mut flowing = all.interface();
         let _ = open_gate!(flowing, around);
         link(engine, &mut around, LinkProtection::Ccmp);
         install(engine, &mut around, 1);

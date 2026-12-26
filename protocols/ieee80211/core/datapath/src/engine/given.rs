@@ -44,13 +44,14 @@ where
     ///
     /// # Errors
     ///
-    /// Why it does not go, with its block and what was to follow it.
+    /// Why it does not go, with its block and what was to follow it: `data`, the engine's, does not
+    /// flow, among others.
     pub(super) fn lay_given<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         frame: GivenFrame<P::Block>,
         (at, peer): (Index<GIVEN_FRAMES>, Option<PeerOf<I, COUNT>>),
-        now: Instant,
+        (data, now): (Data, Instant),
     ) -> Result<Then, (Unsent, P::Block, Then)>
     where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
@@ -62,6 +63,9 @@ where
             before: _,
             then,
         } = frame;
+        if data != Data::Flowing {
+            return Err((Unsent::Stopped, block, then));
+        }
         let goes = Goes {
             class: Class::Given(order.class),
             sealed: order.sealed,
@@ -100,9 +104,6 @@ where
             until,
             on,
         } = goes;
-        if self.data != Data::Flowing {
-            return Err((Unsent::Stopped, block));
-        }
         if until <= now
             || self.radio.is_over(on)
             || port.rate(PhyRate::Legacy(plan.rate())).is_none()

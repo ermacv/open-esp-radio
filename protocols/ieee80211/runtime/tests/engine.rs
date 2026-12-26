@@ -23,9 +23,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RetuneCause, RxMeta, RxMetadata, Signal, Station, StationReceive, Stopped, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, CopyPermit, DataPlace, EngineGate, EngineOfStation, FragmentContext, InterfacePolicy,
-    LendPermit, NewLink, Part, Peer, PeerPlace, Rates, ReceivePolicy, ReceiveRule, Rest, Room,
-    RoomOf, StationLink, Told, Turn,
+    Carrying, CopyPermit, EngineData, EngineGate, EngineOfStation, FragmentContext,
+    InterfacePolicy, LendPermit, NewLink, Part, Peer, PeerPlace, Rates, ReceivePolicy, ReceiveRule,
+    Rest, Room, RoomOf, StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::{DataEvent, DataLoss};
 use oer_protocols_ieee80211_core_datapath::heard::{
@@ -323,10 +323,20 @@ macro_rules! lent {
 /// The engine's data at `$place`, or the test ends.
 macro_rules! data {
     ($radio:expr, $place:ident) => {
-        match $radio.engine.data::<StationPart<'_, '_>>() {
-            DataPlace::$place(data) => data,
+        match $radio.engine.data() {
+            EngineData::$place(data) => data,
             _ => panic!("the data is not {}", stringify!($place)),
         }
+    };
+}
+
+/// The station's data, which flows, or the test ends.
+macro_rules! flowing {
+    ($radio:expr) => {
+        $radio
+            .engine
+            .interface::<StationPart<'_, '_>>()
+            .expect("the data flows")
     };
 }
 
@@ -348,7 +358,7 @@ impl<'id> Parties<'id, Port<'id>> for Radio<'_, 'id> {
             Ended::Request(end, permit) => {
                 // A start's end, not a move's: the data flows by the proof that comes with it.
                 if let Permit::Live(Live::Running(live)) = &permit
-                    && let DataPlace::Rested(data) = self.engine.data::<StationPart<'_, '_>>()
+                    && let EngineData::Rested(data) = self.engine.data()
                 {
                     let _ = data.flows(live);
                 }
@@ -392,14 +402,14 @@ impl<'id> Radio<'_, 'id> {
         let Some(Permit::Live(Live::Running(live))) = self.permit.take() else {
             panic!("the start gave the controller its half of the run");
         };
-        let ((), _) = data!(self, Flowing).gate(lent!(self, port), |gate, port| {
+        let ((), _) = flowing!(self).gate(lent!(self, port), |gate, port| {
             let GateNow::Shut(shut) = gate else {
                 panic!("the gate is shut");
             };
             let _open = shut.open(port, &live);
         });
         self.permit = Some(Permit::Live(Live::Running(live)));
-        let mut data = data!(self, Flowing);
+        let mut data = flowing!(self);
         let ReceiveRule::Off(off) = data.rule() else {
             panic!("no rule is set at a run's beginning");
         };
@@ -432,7 +442,7 @@ impl<'id> Radio<'_, 'id> {
                 first: SequenceNumber::ZERO,
             },
         };
-        let mut data = data!(self, Flowing);
+        let mut data = flowing!(self);
         let PeerPlace::Free(free) = data.access_point() else {
             panic!("no link is there");
         };
@@ -727,7 +737,7 @@ fn what_a_round_left_in_the_ring_is_a_receive_rounds() {
 fn a_gate_over_a_quiet_air_is_shut_at_once() {
     running(|_, port, radio| {
         let now = radio.now;
-        let ((), rest) = data!(radio, Flowing).gate(lent!(radio, port), |gate, port| {
+        let ((), rest) = flowing!(radio).gate(lent!(radio, port), |gate, port| {
             let GateNow::Open(open) = gate else {
                 panic!("the gate is open");
             };
@@ -847,10 +857,7 @@ fn a_stop_under_way_holds_no_wait_open() {
         radio.heard.clear();
         let owed = step(machine, Input::NeedsStop, port, radio);
         let owed = radio.pass(port, owed);
-        assert!(matches!(
-            radio.engine.data::<StationPart<'_, '_>>(),
-            DataPlace::Stopped(_)
-        ));
+        assert!(matches!(radio.engine.data(), EngineData::Stopped(_)));
         {
             let mut wait = pin!(data::wait(
                 &radio.engine,
@@ -864,10 +871,7 @@ fn a_stop_under_way_holds_no_wait_open() {
         }
         port.release_life();
         let _ = step(machine, Input::Turn, port, radio);
-        assert!(matches!(
-            radio.engine.data::<StationPart<'_, '_>>(),
-            DataPlace::Rested(_)
-        ));
+        assert!(matches!(radio.engine.data(), EngineData::Rested(_)));
         assert!(!ready(radio, port, Rest::Event, &clock));
     });
 }
@@ -931,10 +935,7 @@ fn the_machine_stops_the_engines_data_and_lays_it_to_rest() {
                 radio.events.0,
                 [DataEvent::DataLost(DataLoss::Indeterminate)]
             );
-            assert!(matches!(
-                radio.engine.data::<StationPart<'_, '_>>(),
-                DataPlace::Rested(_)
-            ));
+            assert!(matches!(radio.engine.data(), EngineData::Rested(_)));
             // The controller's half of the run ended with it.
             let Some(Permit::Live(live)) = radio.permit.take() else {
                 panic!("the controller has its permit");
@@ -1180,9 +1181,6 @@ fn a_move_whose_retune_fails_ends_with_the_radios_stop() {
         let Rests::Ended(MoveEnd::Failed(_, Permit::Live(Live::Stopped(_)))) = rests else {
             panic!("the radio stopped: {rests:?}");
         };
-        assert!(matches!(
-            radio.engine.data::<StationPart<'_, '_>>(),
-            DataPlace::Rested(_)
-        ));
+        assert!(matches!(radio.engine.data(), EngineData::Rested(_)));
     });
 }

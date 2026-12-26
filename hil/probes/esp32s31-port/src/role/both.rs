@@ -6,7 +6,7 @@ use core::mem::MaybeUninit;
 use oer_hil_services_wifi_port::{Join, Refusal, Renew};
 use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, InterfaceRights, LiveRunning, Station, Stopped, TransmitGate,
+    AccessPoint, InterfaceRights, LiveRunning, Station, TransmitGate,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     BothAddresses, BothLayout, EngineOfBoth, Peer, Rest, RoomOf, RxRefusals,
@@ -81,24 +81,9 @@ pub(crate) fn place<'r, 'e, 'p, 'id>(
     ))
 }
 
-pub(crate) fn flows<'id>(engine: &mut Engine<'_, '_, '_, 'id>, live: &LiveRunning<'id>) {
-    as_station::flows(engine, live);
-    as_access_point::flows(engine, live);
-}
-
 /// The gate is the radio's: either interface's data lends it.
 pub(crate) fn opens<'id>(on: On<'_, '_, '_, '_, 'id>, live: &LiveRunning<'id>) -> Option<Rest> {
     as_station::opens(on, live)
-}
-
-pub(crate) fn stops(mut on: On<'_, '_, '_, '_, '_>) -> Option<Rest> {
-    let station = as_station::stops(on.again())?;
-    Some(station.and(as_access_point::stops(on)?))
-}
-
-pub(crate) fn rests<'id>(mut on: On<'_, '_, '_, '_, 'id>, stopped: &Stopped<'id>) {
-    as_station::rests(on.again(), stopped);
-    as_access_point::rests(on, stopped);
 }
 
 /// The radio's, which both count in one place.

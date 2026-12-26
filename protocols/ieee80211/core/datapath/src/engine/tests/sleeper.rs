@@ -207,22 +207,18 @@ fn a_run_begins_with_the_least_contention_window() {
             published.map(|went| went.backoff.get()).collect()
         };
         assert_eq!(backoffs(&around), [15, 31, 63, 127]);
-        let _ = flowing!(engine, station).stop(&mut around.turn());
-        let _ = flowing!(engine, access_point).stop(&mut around.turn());
+        let _ = stop_data!(engine, &mut around.turn());
         around.live = None;
         let mut seen = Seen::default();
         let (_radio, live) =
             crate::model::cycle(&mut around.port, radio, &mut right, |port, stopped| {
-                let DataPlace::Stopped(station) = engine.station() else {
-                    panic!("its data is stopped");
+                let EngineData::Stopped(data) = engine.data() else {
+                    panic!("the data is stopped");
                 };
-                station.rest(stopped, port, &mut seen);
-                let DataPlace::Stopped(ap) = engine.access_point() else {
-                    panic!("its data is stopped");
-                };
-                ap.rest(stopped, port, &mut seen);
+                data.rest(stopped, port, &mut seen);
             });
         around.live = Some(live);
+        super::both::start_data(engine, &mut around);
         super::both::start_access_point(engine, &mut around);
         {
             let mut data = flowing!(engine, access_point);
