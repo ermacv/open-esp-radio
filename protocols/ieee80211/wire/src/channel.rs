@@ -118,6 +118,15 @@ impl Channel {
     pub const fn number(self) -> u8 {
         self.0.entry().number
     }
+    /// Whether who stands on this channel stands on `other` too: they have one primary channel, and
+    /// `other` is no wider than it, or the same.
+    pub fn carries(self, other: Self) -> bool {
+        self == other
+            || (self.band() == other.band()
+                && self.number() == other.number()
+                && other.width() == ChannelWidth::Mhz20)
+    }
+
     pub const fn width(self) -> ChannelWidth {
         self.0.entry().width
     }

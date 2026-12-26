@@ -18,63 +18,62 @@ Credentials, scan policy, DMA storage and executor resources belong to the
 service or composition. Monitor filters remain upper-MAC policy. ESP-NOW's
 exclusive station-address plan is at the tag `legacy-unbuilt-2026-12-08`.
 
-The transmit gate is the data engine's. The arbiter keeps what it asked of
-it and was told (open, closing, closed, opening): its actions `CloseGate` and
-`OpenGate` ask, and `gate_closed` and `gate_opened` tell.
+Only the arbiter says when the radio changes its channel. It gives one order at a time (`MoveOrder`) and has its end
+back: `Arbiter::moved` in a run that goes on, `Arbiter::ends` with the run. How the radio goes, behind which gate and
+through which retunes, is the [mover's](../installation/README.md#a-move-of-the-radio) on the radio's level.
 
-An arbiter-backed installation declares `ArbiterPool` in its complete pool
-set, which yields one `ArbiterAuthority` at its component path.
-`Arbiter::new` consumes it, so no second arbiter with new lease places can be
-constructed. Primary/absence places, lease IDs, leases, replies, notices and
-pending retunes carry the invariant installation lifetime and component path.
-Sibling components and separate installations cannot exchange those values.
-Station tokens retain this path independently of the connection epoch path.
-Lease identities never wrap: exhaustion returns `IdentityExhausted` and the
-original admission place before any announcement. An exchange that cannot
-issue a new identity returns `Err(old_lease)`; that lease still releases its
-original admission place. An unchanged or non-primary lease is also an
-explicit refusal, not a successful exchange.
+| The arbiter wants | Orders | Behind its end |
+|---|---|---|
+| a join or a scan elsewhere, a station alone | `Home`: the port goes and stays | the lease starts, or is cancelled where the move did not begin |
+| a stay on another channel beside an access point or a link | `Absence`, with its times: earliest and latest beginning, and the way home | the lease ends: the port is home, or never left |
+| to follow the upstream, alone, or our access point's announced switch | `Home`, or `Bss` with the announced target time | home is the new channel, for the lease and each later absence |
 
-Only the arbiter changes the port's channel: it closes the transmit gate,
-retunes the port and opens the gate again. The station asks it for a channel
-(`Arbiter::request`) and gets its answer in the same step: a named `Lease`
-of the channel from `from` until `until`, or a command to leave. Notices of
-the lease start (`LeaseStarted`) names it. End and cancellation return the
-unique `LeasePlace` without an ID: possession proves the sole lease ended.
-Absence end and cancellation likewise return the unique `AbsencePlace`. Beside a
-running access point, the station leaves the access point's channel only in
-absences after its TBTTs; a station that tells its access point it leaves
-says it is ready, or the lease is cancelled at its start. The lease's
-`until` is the moment the port is back on the access point's channel, so
-its beacons hold; the station listens until the return's retune, and a
-lease whose gate closes too late for two retunes and the shortest useful
-listening is cancelled. The access point's air reservation is a policy
-option, off by default: the gate's closing takes one last frame, a
-CTS-to-self the driver sends with the Duration left.
+- **An order goes when it is due**, `ArbiterPolicy::lead` before it begins, and not when it is known. The run has one
+  permit, so while a move waits nothing else is asked of the radio. A halt waits for one move at the most: the lead, the
+  longest absence and the retunes that the port bounds.
+- **An absence ends by its time.** A lease given back in the middle of one ends as the port is home.
+- **An absence starts as it is ordered**, for nothing comes back before it is over. What the station gives for its
+  channel from then on names that channel and goes there (`FrameGoes::On`).
+- **A stay goes only where no BSS of ours is.** With an access point that is asked to stop, or one on its way up, the
+  port waits for its word.
+- **What did not begin is cancelled as the port moves for the pair**, but for the join that the move is for, and so is an
+  absence that would reach into such a move. What was asked while the port was on its way is asked again.
+- **A channel at 20 MHz is on the wider one of the same primary** (`Channel::carries`): a scan or a lease of it there
+  needs no move.
+- **A pair's move that did not begin** leaves both where nobody is any more: the access point stops and the station
+  leaves (`LeaveReason::NotMoved`).
+- **A start is told while the port stands**, for the channel where it stands.
 
-Admission places, answers, notices and actions are `must_use`, as is each
-pending retune. Polling transfers work or a deadline to the caller; silently
-discarding that result is diagnosed. Explicitly dropping an affine value
-remains possible and does not complete its protocol obligation.
+The arbiter is built in its place (`Arbiter::place`, which takes the installation's one `ArbiterAuthority`) and stays
+there through every end of a move and of a run. `begins` starts a run, `ends` cancels each lease, gives each place back
+once, stops an access point that was to run, and has the station told to leave. Names of leases go on over the runs and
+never wrap: `IdentityExhausted` gives the place back. In a radio that does not run a request is refused (`NoRun`).
+
+The station's places are its right to one lease and one absence. Places, leases and their names carry the invariant
+installation lifetime and the component path, so siblings and other installations cannot exchange them. A place comes
+back with the end or the cancellation of its lease, and that is the proof that it ended.
+`StationPlaceReturns::whole` gives both to a station's next run.
+
+A connected station's absence begins a preparation window behind its request and is ordered only behind
+`Arbiter::ready`: its access point heard that it leaves. A station whose access point did not hear it gives the lease
+back. A lease that ends keeps its absences inside: one is shortened, or refused with the lease's end (`PrimaryEnds`).
 
 A link does not outlive its band. When the upstream announces a move to another band, the
-station is told to leave (`LeaveReason::AnotherBand`), and neither the port nor an access
-point beside it moves: the rates, the slot and the protection of a link were derived of the
-band it was made in. It joins anew, and that join is as any other. So a `Moved` notice stays
-inside the band.
+station is told to leave (`LeaveReason::AnotherBand`), and neither the port nor an access point
+beside it moves: the rates, the slot and the protection of a link were derived of the
+band it was made in. So a `Moved` notice stays inside the band. The station exchanges its lease behind it
+(`Arbiter::exchange`).
 
 A join on another channel beside a running access point starts with the
 access point's announced move there, by the `ApFollowPolicy`; the move is
 never withdrawn, and a second such join within the policy's
-`min_follow_interval` is refused with the moment to retry.
-If the holdoff's end does not fit monotonic time, `ScheduleExhausted` returns
-the admission place without announcing a move, consuming an identity or
-changing the last-follow time. Overflow cannot bypass the holdoff.
-The switch instant and one further beacon interval must both fit before
-the arbiter commits an announcement or its follow backoff. If `SwitchDue`
-does not arrive by that deadline, `SwitchTimeout` returns the station's
-place once. A later AP switch cannot start that cancelled lease. Stopping
-the AP lets the join proceed alone at its original earliest start.
+`min_follow_interval` is refused with the moment to retry. The switch and one further beacon interval both fit the
+clock before anything is announced or counted. An access point that does not say in time when it switches
+(`AccessPointFact::Switches`) ends the lease (`SwitchTimeout`). One that stops lets the join go alone.
+
+**The policy's times fit together** (`ArbiterPolicy::checked`): an absence has room for both its ways, each of what is
+set aside for the air (`quiet`) and a retune, for the shortest listening, and for a lead's worth of delay at its
+beginning. `quiet` is no bound of a chain: one that lasts longer takes from the listening.
 
 `coordinator` keeps the access point's follow, search and loss policies
 (`ChannelCoordinator`, `ApFollowPolicy`, `ApSearchPolicy`,
@@ -87,79 +86,19 @@ discard the command after its state transition. The follow policy's
 announcement count is nonzero at construction; it reaches the beacon
 announcement without silently increasing a zero count to one.
 
-Composition passes the backend's `PUBLICATION_BOUND` to
-`ArbiterPolicy::checked::<ReservationMode>` before `Arbiter::new` consumes
-the gate and authority. Construction rejects inverted follow intervals,
-an absence too short for two publication/retune bounds plus minimum
-listening, and arithmetic overflow. Reserving mode also rejects absences
-longer than the Duration field (`MAX_RESERVATION`, from the wire's
-`frame::MAX_DURATION_MICROS`); choosing `NoReservation` is explicit.
-Absences reserve one current publication plus retune time for each move;
-`listen_until` and the return deadline leave this budget before the absence
-ends. Once the outgoing gate has closed, the late-lease check counts only
-the remaining return publication. Retry-plan length never enters this bound.
-
-Each retune carries a private `PendingRetune`, which retains its destination
-and cycle purpose. The service owns it across disable, tuning and enable;
-`retuned` or `retune_refused` consumes that exact action token. A channel
-value alone cannot acknowledge a retune or create an unsolicited response.
-While a gate cycle runs, the next input is its gate or retune terminal;
-`poll_deadline` returns no timer. Planning a shared move consumes its deadline
-while the pair remains the sole owner of the access-point schedule. The cycle
-owns its move and next move, without a second schedule copy. An absence
-ends no later than its primary lease; one starting after that deadline returns
-`PrimaryEnds` with the deadline and its place. A waiting absence
-is cancelled when that move becomes due. The active move retains a subsequent
-coordinator retune until its gate opens; completing the first move then arms
-the next one. A TBTT fact on the old channel updates beacon timing without
-changing the active move's home destination. Lease and upstream-loss deadlines
-resume after the cycle ends, and an elapsed deadline causes a finite transition.
-Late admission is checked before the outgoing retune. Once that move is
-admitted, its completion cannot charge the outbound budget again; the lease
-ends on its original return deadline. Refused and late moves capture the
-return channel in `CyclePurpose::Return { to }`. One `listen_end` calculation supplies the
-lease, timer and return transition. A leave
-command deferred by an absence belongs to its `AbsenceTerminal`, never a
-primary lease. Cancellation during Closing retains its original cause and
-skips the cancelled outgoing retune. Every terminal, including
-refusal and late cancellation, returns its place and releases the command.
-Releasing a lease during Closing is also a pre-start cancellation; it
-reopens the gate without an outbound retune or `LeaseStarted` notice.
-A refused lease move consumes the arbiter. `RetuneRefused::Return` gives
-back the working arbiter and the home `PendingRetune`, already in `Retuning`.
-A refused return or shared move yields `RetuneRefused::Failed`. Without a
-running port, consumers poll `ArbiterNotice` through `poll_notice`; that
-exhaustive type contains only station/AP notices and cannot take a
-retune token. `finish(self, ArbiterEnd)` consumes planning and coordinator
-authority. `PortFailed` returns `FailedArbiter`, which only drains its outbox
-and takes a late retune's end. `Stopped` cancels leases with `Stopped`
-and returns a distinct `StoppedArbiter` bank. Idle station places and cancelled
-lease places are retained in `StationPlaceReturns`; they have no restart
-authority. A successful restart returns the complete `StationPlaces` owner
-alongside the arbiter. Its fields are private, so partial return collections
-cannot be passed into a station restart. `StoppedArbiter::restart(channel, returns)`
-preserves the policy and the monotonic lease sequence without minting another place.
-A restarted run begins as a first one (`Arbiter::new`): the
-radio's stop shut the gate, whatever ran in it, and its start leaves it so,
-and the first cycle opens it. An unreturned admission place yields
-`IncompleteArbiter` with the bank and the places. It has no request, ready, retuned or coordinator input methods;
-draining requires no clock and cannot issue another AP Start. Failure cancels
-each still-held admission place once, withdraws a queued AP start/announcement
-and preserves already owed terminals. Failure recovery needs a new installation and its unique `ArbiterAuthority`;
-a normal Stop reuses its returned bank.
-
-The station chooses search channels and requests their leases. The arbiter
+The station chooses the search channels and requests their leases. The arbiter
 places those absences around the access point's beacons and spaces dense
 and sparse searches; the coordinator keeps follow and loss state without
 an independent poll loop or channel cursor. `UpstreamFact::JoinFailed`
 resumes the search from the original loss instant, including its loss
-policy deadline. Joining does not grant a new search period. The coordinator
-retains a failed rescan's AP restart until the return cycle has completed
-on the fallback channel and reopened its gate. A refused return never
-publishes that restart, including when the scan ended on another channel.
-The coordinator
-cannot be copied into another owner. The crate uses the canonical strict
-lint block.
+policy deadline. An access point that the policies stopped starts again once it said that it stopped, and once the port
+is where the upstream is: the way back of a failed scan, or a switch that the port follows, comes first.
+The coordinator cannot be copied into another owner.
+
+An upstream's switch may lie further ahead than our beacons can count, as its interval may be
+longer than ours and a count is one octet. The access point is then told once 255 of its beacons
+are left, and until then `poll_deadline` names that instant. A link that is lost before takes it
+along; an access point that stops before leaves the port to move with the upstream.
 
 Beacon schedules carry the wire's `tsf::BeaconInterval`, a count of time units
 that is never zero.
@@ -169,35 +108,16 @@ checked difference, ceiling division, multiplication and addition; its cost
 does not depend on missed beacons. If no future slot fits the clock range,
 `ScheduleExhausted` returns the admission place without creating a lease.
 
+## Tests
+
+`src/tests.rs` has a case a property. `src/tests/walk.rs` walks 20 000 times through what a station, an access point, a
+radio and a clock may do in any order, and holds at each step that one move is out and that the radio can make it, that
+each place comes home once, that no deadline is over, and that whatever came the ends bring both places home.
+
 ## Known defects
 
-- **An absence returns to the home channel, not to the primary lease's.**
-  `lib.rs::Arbiter::lease_cycle` uses `Granted.returns: bool` and
-  `self.home`; after a CSA follow the station comes back to the old channel.
-- **Spin on an expired deadline.** `lib.rs::request_absence` refuses only
-  `from >= until`, `plan` skips the primary during an absence, but
-  `poll_deadline` still returns its past `listen_end`: an absence whose
-  `from` falls between `listen_end` and `until` makes the service wake
-  continuously.
-- **Flag and placeholder state:** `following`, `Granted.returns`,
-  `LeaseStep::Waiting { ready }`, `Outbox.stop` bools; `Outbox` `Option`
-  cells overwritten by assignment; `poll_action` uses
-  `mem::replace(&mut self.gate, Gate::Closing)` with restore arms;
-  `Port::Retuning` has no target.
-- **Low:** `lib.rs` `finish`/`terminate` always queues the AP stop;
-  `coordinator.rs::beacons_before` clamps to `u8::MAX` instead of deferring
-  the announcement; `Granted::listen_end` falls back with
-  `checked_sub(..).unwrap_or(until)`; the follow interval may double after
-  an AP `Stopped` (not traced); no test for a double announcement on `Found`
-  on a foreign channel.
+- **No image orders its moves yet.** The controller that carries an order to the radio's lane and its end back is to
+  come; the station's tests run over this arbiter and a radio that they play.
 - **This README's search description** (the station chooses search
   channels and requests their leases; `JoinFailed` resumes) describes
   behaviour the station does not emit yet (see the station's known defects).
-
-## Design decisions
-
-- **Planned retunes.** `plan_absence` and `plan_move` take typed permits. A
-  `PlannedRetune` token lives inside the lease and returns through
-  `withdraw_plan`. A refused or late plan does not cancel the lease. The
-  preparation window is at least `CLAIM_LEAD` plus one service step. Scan
-  visits are planned retunes too.

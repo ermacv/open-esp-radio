@@ -11,6 +11,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, GateNow, PortPools, PortRate, PortRates, RadioPort, RetryPlan,
     RxMetadata, StartPoll, TxPort,
 };
+use oer_protocols_ieee80211_contracts_lower_mac::{RetunePoll, Running};
 use oer_protocols_ieee80211_core_datapath::engine::{
     CopyPermit, EmptyLinkRoom, EngineData, EngineOfStation, FlowingData, FragmentContext,
     InterfacePolicy, LendPermit, Part, Peer as At, PeerPlace, Rates, ReceivePolicy, Rest, Room,
@@ -258,6 +259,8 @@ impl EventSink<DataEvent> for Losses {
 struct Meeting<'e, 'm> {
     engine: Occupied<'e, StationEngine<'e, 'm>>,
     port: Port<'m>,
+    /// The proof of the run, but in a retune.
+    running: Option<Running<'m>>,
     net: Net,
     rates: OneRate<'m>,
     told: Controller,
@@ -470,6 +473,18 @@ impl DataEngine for Meeting<'_, '_> {
         self.settles(now);
     }
 
+    // Its gate is the machine's of a move, which has its tests.
+    fn stands(&mut self, on: Channel, now: Instant) {
+        let running = self.running.take().expect("the radio runs");
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        let retuning = self.port.retune(running, permitted(on), now);
+        let Ok(RetunePoll::Running(running)) = self.port.poll_retune(retuning, &mut cx, now) else {
+            panic!("the model tunes at once");
+        };
+        self.running = Some(running);
+        self.settles(now);
+    }
+
     fn told(&mut self) -> Option<EngineTold> {
         self.told.told.pop_front()
     }
@@ -484,7 +499,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
             let install = mint.into_pools();
             let mut port = Port::new(install.key, channel::<ModelCaps>(1));
             let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-            let starting = port.start(install.stopped, channel::<ModelCaps>(6), Instant::EPOCH);
+            let starting = port.start(install.stopped, channel::<ModelCaps>(1), Instant::EPOCH);
             let Ok(StartPoll::Running(running)) =
                 port.poll_start(starting, &mut cx, Instant::EPOCH)
             else {
@@ -522,6 +537,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
             let mut meeting = Meeting {
                 engine,
                 port,
+                running: None,
                 net: Net::default(),
                 rates: OneRate(rate),
                 told: Controller::default(),
@@ -539,6 +555,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
                     let _open = shut.open(port, &running);
                 },
             );
+            meeting.running = Some(running);
             let body = body.borrow_mut().take().expect("one installation");
             body(&mut meeting)
         }
@@ -559,11 +576,7 @@ impl World<'_> {
 
     /// Run until the next deadline, over `engine`.
     fn advance_over(&mut self, engine: &mut Meeting<'_, '_>) {
-        let next = [self.station.poll_deadline(), self.arbiter.poll_deadline()]
-            .into_iter()
-            .flatten()
-            .min()
-            .expect("a machine waits for a deadline");
+        let next = self.next();
         self.input(next, StaInput::Tick);
         self.run_over(next, Some(engine));
     }

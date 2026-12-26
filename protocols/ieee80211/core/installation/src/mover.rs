@@ -14,9 +14,7 @@ use core::mem::{self, MaybeUninit};
 
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::ShutGate;
-use oer_protocols_ieee80211_core_datapath::engine::{
-    Announced, Arrival, Arrived, Leaves, Stay, Stays,
-};
+use oer_protocols_ieee80211_core_datapath::engine::{Announced, Arrival, Arrived, Leaves, Stays};
 use oer_protocols_ieee80211_wire::ap::profile::ApChannel;
 
 #[cfg(test)]
@@ -183,9 +181,9 @@ pub enum Step<'m, 'id, C> {
 pub enum Rests<'id, C> {
     /// The installation machine is asked this. The move rests until the request's end.
     Retune(Request<'id, C>),
-    /// The station is away, in this stay, and the gate is open there. The move wants its turn at
+    /// The station is away, and the gate is open there. The move wants its turn at
     /// `back`.
-    Away { stay: Stay, back: Instant },
+    Away { back: Instant },
     /// The move ended.
     Ended(MoveEnd<'id, C>),
     /// The end of a request that was none of the move's: the controller's.
@@ -553,13 +551,13 @@ impl<'m, 'id, C: Copy> AskOpen<'m, 'id, C> {
                 stands: Stands { permit, on: home },
                 opens: way,
             } => {
-                let Some(Arrived { stay, next_beacon }) = opens(&arrival, &permit) else {
+                let Some(Arrived { next_beacon }) = opens(&arrival, &permit) else {
                     return Step::Rests(Rests::Ended(MoveEnd::GivenUp(permit)));
                 };
                 let on = match way {
                     Opens::There(Move::Station { back, .. }) => {
                         mover.at = At::Away { permit, home, back };
-                        return Step::Rests(Rests::Away { stay, back });
+                        return Step::Rests(Rests::Away { back });
                     }
                     Opens::There(Move::Home { to, .. } | Move::Bss(BssMove { to, .. })) => to,
                     Opens::Home => home,

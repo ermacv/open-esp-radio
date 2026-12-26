@@ -1,5 +1,5 @@
 use super::*;
-use oer_protocols_ieee80211_core_arbiter::{ArbiterEnd, ArbiterNotice, RetiredArbiter};
+use oer_protocols_ieee80211_core_arbiter::ArbiterEnd;
 
 #[test]
 fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
@@ -12,10 +12,10 @@ fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
         // The service takes the link back before the station finishes.
         world.unlink();
         world.port_stopped();
-        let mut arbiter = world.arbiter.finish(ArbiterEnd::Stopped);
+        world.arbiter.ends(ArbiterEnd::Stopped);
         let mut places = world.station.finish(StaDisconnectReason::Requested);
-        while let Some(notice) = arbiter.poll_notice() {
-            if let ArbiterNotice::Station(notice) = notice {
+        while let Some(action) = world.arbiter.poll_action(at(50)) {
+            if let ArbiterAction::Station(notice) = action {
                 places.returned(notice);
             }
         }
@@ -26,19 +26,14 @@ fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
             }
         }
         let permits = permits.expect("nothing is on its way");
-        let RetiredArbiter::Stopped(stopped) = arbiter else {
-            panic!()
-        };
-        let (arbiter, places) = stopped
-            .restart(channel(6), places)
-            .ok()
-            .unwrap()
-            .into_parts();
+        let places = places.whole().ok().unwrap();
+        world.arbiter.begins(channel(6));
+        world.port.on = channel(6);
+        world.port.moves = PortMoves::Rests;
         let (deferred, notice) = world.station.restart(places, permits);
         assert_eq!(world.station.config.callbacks.nonce_calls, nonce_calls);
         assert!(matches!(deferred, DeferredEapol::Empty));
         assert!(notice.is_none());
-        world.arbiter = arbiter;
         world.take();
         // The port's stop was the end of the last run's keys, its receive
         // rule and its HE association: the restarted station owes nothing

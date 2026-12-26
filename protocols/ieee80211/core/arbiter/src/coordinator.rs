@@ -186,7 +186,7 @@ impl UpstreamLossPolicy {
 #[derive(Debug, Eq, PartialEq)]
 pub enum CoordinatorAction<K> {
     /// The access point announces a move of its BSS to `target` in its next
-    /// `count` beacons.
+    /// `count` beacons. Its own word of when it switches moves the port.
     AnnounceSwitch {
         target: SupportedChannel<K>,
         mode: ChannelSwitchMode,
@@ -307,13 +307,32 @@ pub struct ApSchedule<K> {
 }
 
 impl<K> ApSchedule<K> {
-    /// The access point's TBTTs before `instant`, from the next one on.
-    fn beacons_before(self, instant: Instant) -> u64 {
-        if instant <= self.next_tbtt {
-            return 0;
+    /// What the beacons that go behind `now` and before `instant` say of a switch at `instant`.
+    fn count_down(self, now: Instant, instant: Instant) -> CountDown {
+        // No next TBTT that the clock can say lies before `instant`.
+        let Some(next) = crate::slot(self, now, Duration::ZERO).filter(|next| *next < instant)
+        else {
+            return CountDown::NoBeacon;
+        };
+        let beacons = self
+            .beacon_interval
+            .covering(instant.saturating_duration_since(next));
+        match u8::try_from(beacons).map(NonZeroU8::new) {
+            Ok(Some(count)) => CountDown::Beacons(count),
+            Ok(None) => CountDown::NoBeacon,
+            // The last beacon that has too many behind it is `beacons - MAX_COUNT - 1` intervals
+            // behind the next one. It has gone a microsecond later, and the one that says the
+            // greatest count is a whole interval ahead.
+            Err(_) => CountDown::Later(
+                self.beacon_interval
+                    .span::<Monotonic>()
+                    .checked_mul(beacons.saturating_sub(MAX_COUNT).saturating_sub(1))
+                    .and_then(|behind| next.checked_add(behind))
+                    .map_or(instant, |gone| {
+                        gone.saturating_add(Duration::from_micros(1))
+                    }),
+            ),
         }
-        self.beacon_interval
-            .covering(instant.saturating_duration_since(self.next_tbtt))
     }
 
     /// When a switch announced at `now` in the next `count` beacons is
@@ -328,15 +347,47 @@ impl<K> ApSchedule<K> {
     }
 }
 
+/// The greatest count that a beacon can say: one octet (IEEE Std 802.11-2024, 9.4.2.17, Channel
+/// Switch Announcement element).
+const MAX_COUNT: u64 = u8::MAX as u64;
+
+/// What our access point's beacons say of a switch.
+enum CountDown {
+    /// None goes before it.
+    NoBeacon,
+    /// As many go before it.
+    Beacons(NonZeroU8),
+    /// More go before it than one can say. Look again at this instant, when they are few enough.
+    Later(Instant),
+}
+
 /// Where the upstream is.
 #[derive(Debug, Eq, PartialEq)]
 enum Upstream<K> {
     /// The station is not connected.
     None,
     Connected(SupportedChannel<K>),
-    /// Lost without an announcement, searched for since `since`.
+    /// Connected, and it goes to `target` at `at`. Our access point does not say so yet, as more
+    /// of its beacons go before that than one can count: it is looked at again at `look`.
+    Leaving {
+        channel: SupportedChannel<K>,
+        target: SupportedChannel<K>,
+        mode: ChannelSwitchMode,
+        at: Instant,
+        look: Instant,
+    },
+    /// Connected, and the port goes with it to `target`, by our access point's word or at `at`: no
+    /// access point starts before it is there.
+    Goes {
+        channel: SupportedChannel<K>,
+        target: SupportedChannel<K>,
+        at: Instant,
+    },
+    /// Lost without an announcement, searched for since `since`; the last absence of the search
+    /// began at `last`.
     Searching {
         since: Instant,
+        last: Option<Instant>,
     },
     /// Found, but not joined yet; the access point may still be announcing
     /// the move to this channel.
@@ -359,11 +410,13 @@ enum Upstream<K> {
 /// Where the access point is.
 #[derive(Debug, Eq, PartialEq)]
 enum AccessPoint<K> {
-    /// Not started, or stopped by the policy.
+    /// Not started, or stopped.
     Stopped,
     /// Asked to start and not running yet.
     Starting,
     Running(ApSchedule<K>),
+    /// Asked to stop, and not stopped yet: its BSS may still be there.
+    Stopping,
 }
 
 /// Decides the shared port's channel; see the module documentation.
@@ -407,7 +460,7 @@ enum AccessPoint<K> {
 ///     let actions = coordinator.station_connected(channel);
 ///     for action in actions { /* the owner carries out each effect */ }
 ///     let owner = coordinator;
-///     assert_eq!(owner.search_since(), None);
+///     let _ = owner;
 /// }
 /// ```
 #[derive(Debug)]
@@ -426,11 +479,6 @@ pub struct ChannelCoordinator<K> {
 }
 
 impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
-    #[cfg(test)]
-    pub(super) fn last_follow_for_test(&self) -> Option<Instant> {
-        self.last_follow
-    }
-
     pub const fn new(policy: ApFollowPolicy) -> Self {
         Self {
             policy,
@@ -449,14 +497,6 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
             .follow_interval
             .saturating_mul(2)
             .lesser(self.policy.max_follow_interval);
-    }
-
-    /// Since when the upstream is searched for, while it is.
-    pub const fn search_since(&self) -> Option<Instant> {
-        match self.upstream {
-            Upstream::Searching { since, .. } => Some(since),
-            _ => None,
-        }
     }
 
     /// The station, beside the running access point, joins on `channel`,
@@ -510,15 +550,27 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
         if let Upstream::Returning { fallback, since } = self.upstream
             && channel == fallback
         {
-            self.upstream = Upstream::Searching { since };
+            self.upstream = Upstream::Searching { since, last: None };
             self.access_point = AccessPoint::Starting;
             return CoordinatorActions::one(CoordinatorAction::StartAccessPoint { channel });
         }
         if let AccessPoint::Running(schedule) = &mut self.access_point {
             schedule.channel = channel;
         }
-        if let Upstream::Connected(_) = self.upstream {
-            self.upstream = Upstream::Connected(channel);
+        match self.upstream {
+            Upstream::Connected(_) => self.upstream = Upstream::Connected(channel),
+            Upstream::Leaving { target, .. } | Upstream::Goes { target, .. }
+                if target == channel =>
+            {
+                self.upstream = Upstream::Connected(channel);
+            }
+            Upstream::None
+            | Upstream::Leaving { .. }
+            | Upstream::Goes { .. }
+            | Upstream::Searching { .. }
+            | Upstream::Joining { .. }
+            | Upstream::Rescanning { .. }
+            | Upstream::Returning { .. } => {}
         }
         self.start_if_servable()
     }
@@ -527,68 +579,250 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
     /// `schedule.next_tbtt`. Repeated at each TBTT, it keeps counts and
     /// absences on the access point's schedule.
     pub fn access_point_running(&mut self, schedule: ApSchedule<K>) {
+        match self.access_point {
+            // One that is to stop may say so once more before it did.
+            AccessPoint::Stopping => return,
+            // A switch of the upstream's that waited for the start is said with the next beacons.
+            AccessPoint::Starting => {
+                if let Upstream::Leaving { look, .. } = &mut self.upstream {
+                    *look = (*look).min(schedule.next_tbtt);
+                }
+            }
+            AccessPoint::Stopped | AccessPoint::Running(_) => {}
+        }
         self.access_point = AccessPoint::Running(schedule);
     }
 
-    /// The access point stopped.
-    pub fn access_point_stopped(&mut self) {
-        self.access_point = AccessPoint::Stopped;
+    /// The access point stopped: what moves the port from here on. That is the upstream's switch, whose
+    /// announcement is not waited for any more, or the way back of a failed scan. One that was asked
+    /// to stop starts again where the policy lets it; one that stopped by itself is its owner's to
+    /// start.
+    pub fn access_point_stopped(&mut self) -> CoordinatorActions<K> {
+        let was = core::mem::replace(&mut self.access_point, AccessPoint::Stopped);
+        match self.upstream {
+            Upstream::Goes { target, at, .. } => {
+                CoordinatorActions::one(CoordinatorAction::Retune {
+                    channel: target,
+                    at,
+                })
+            }
+            Upstream::Returning { fallback, since } => {
+                CoordinatorActions::one(CoordinatorAction::Retune {
+                    channel: fallback,
+                    at: since,
+                })
+            }
+            Upstream::None
+            | Upstream::Connected(_)
+            | Upstream::Leaving { .. }
+            | Upstream::Searching { .. }
+            | Upstream::Joining { .. }
+            | Upstream::Rescanning { .. } => match was {
+                AccessPoint::Stopping => self.start_if_servable(),
+                AccessPoint::Stopped | AccessPoint::Starting | AccessPoint::Running(_) => {
+                    CoordinatorActions::none()
+                }
+            },
+        }
+    }
+
+    /// The access point was not told to start after all.
+    pub(super) fn start_taken_back(&mut self) {
+        if matches!(self.access_point, AccessPoint::Starting) {
+            self.access_point = AccessPoint::Stopped;
+        }
+    }
+
+    /// The access point is to stop: whether it was to run.
+    pub(super) const fn stop_access_point(&mut self) -> bool {
+        match self.access_point {
+            AccessPoint::Stopped | AccessPoint::Stopping => false,
+            AccessPoint::Starting | AccessPoint::Running(_) => {
+                self.access_point = AccessPoint::Stopping;
+                true
+            }
+        }
+    }
+
+    /// Its schedule, while it runs.
+    pub(super) const fn schedule(&self) -> Option<ApSchedule<K>> {
+        match self.access_point {
+            AccessPoint::Running(schedule) => Some(schedule),
+            AccessPoint::Stopped | AccessPoint::Starting | AccessPoint::Stopping => None,
+        }
+    }
+
+    /// Whether there is no BSS of ours, nor one on its way up or down: the port may move for the
+    /// station alone.
+    pub(super) const fn station_is_alone(&self) -> bool {
+        matches!(self.access_point, AccessPoint::Stopped)
+    }
+
+    /// When the next absence of the search may begin: one a beacon interval while the search is
+    /// dense, sparser after. `None` while the search has had none.
+    pub(super) fn next_search(&self, policy: ApSearchPolicy) -> Option<Instant> {
+        let (
+            Upstream::Searching {
+                since,
+                last: Some(last),
+            },
+            AccessPoint::Running(schedule),
+        ) = (self.upstream, self.access_point)
+        else {
+            return None;
+        };
+        let spacing = if last < since.saturating_add(policy.dense_period) {
+            schedule.beacon_interval.span()
+        } else {
+            policy.sparse_interval
+        };
+        Some(last.saturating_add(spacing))
+    }
+
+    /// An absence of the search begins at `from`.
+    pub(super) fn searches(&mut self, from: Instant) {
+        if let Upstream::Searching { since, .. } = self.upstream {
+            self.upstream = Upstream::Searching {
+                since,
+                last: Some(from),
+            };
+        }
     }
 
     /// The upstream announced a move to `target` at `at`, in `mode`. One to another band
     /// ends the link, and the port does not move.
     pub fn upstream_switch_announced(
         &mut self,
+        now: Instant,
         target: SupportedChannel<K>,
         mode: ChannelSwitchMode,
         at: Instant,
     ) -> CoordinatorActions<K> {
-        if let Upstream::Connected(channel) = self.upstream
-            && channel.channel().band() != target.channel().band()
+        if let Upstream::Connected(channel)
+        | Upstream::Leaving { channel, .. }
+        | Upstream::Goes { channel, .. } = self.upstream
         {
-            self.upstream = Upstream::None;
-            return CoordinatorActions::one(CoordinatorAction::LeaveUpstream(
-                LeaveReason::AnotherBand,
-            ));
+            if channel.channel().band() != target.channel().band() {
+                self.upstream = Upstream::None;
+                return CoordinatorActions::one(CoordinatorAction::LeaveUpstream(
+                    LeaveReason::AnotherBand,
+                ));
+            }
+            // What was put off before is of an older word of the upstream's.
+            self.upstream = Upstream::Connected(channel);
         }
         let retune = CoordinatorAction::Retune {
             channel: target,
             at,
         };
-        let AccessPoint::Running(schedule) = self.access_point else {
+        let schedule = match self.access_point {
+            AccessPoint::Running(schedule) => schedule,
+            // It says it once it runs, or the port goes without it.
+            AccessPoint::Starting => {
+                self.leaves_later(target, (mode, at), at);
+                return CoordinatorActions::none();
+            }
             // The station is the port's only user: the port moves with the
             // upstream.
-            return CoordinatorActions::one(retune);
+            AccessPoint::Stopped | AccessPoint::Stopping => {
+                self.port_goes(target, at);
+                return CoordinatorActions::one(retune);
+            }
         };
         if !self.policy.serves(target.channel()) {
             return match self.unservable() {
                 // The station follows the upstream alone.
-                stop @ CoordinatorAction::StopAccessPoint => CoordinatorActions::two(stop, retune),
+                stop @ CoordinatorAction::StopAccessPoint => {
+                    self.port_goes(target, at);
+                    CoordinatorActions::two(stop, retune)
+                }
                 leave => CoordinatorActions::one(leave),
             };
         }
-        let (count, mode) = match self.beacons_before(schedule, at) {
-            0 => (1, ChannelSwitchMode::StopTransmitting),
-            beacons => (beacons, mode),
+        let (count, mode) = match schedule.count_down(now, at) {
+            CountDown::NoBeacon => (NonZeroU8::MIN, ChannelSwitchMode::StopTransmitting),
+            CountDown::Beacons(count) => (count, mode),
+            CountDown::Later(look) => {
+                self.leaves_later(target, (mode, at), look);
+                return CoordinatorActions::none();
+            }
         };
+        self.port_goes(target, at);
         CoordinatorActions::one(CoordinatorAction::AnnounceSwitch {
             target,
             mode,
-            count,
+            count: count.get(),
         })
     }
 
-    /// The access point's announced move to `target` is due at `now`: the
-    /// port moves for both interfaces.
-    pub fn access_point_switch_due(
+    fn port_goes(&mut self, target: SupportedChannel<K>, at: Instant) {
+        if let Upstream::Connected(channel) = self.upstream {
+            self.upstream = Upstream::Goes {
+                channel,
+                target,
+                at,
+            };
+        }
+    }
+
+    fn leaves_later(
         &mut self,
         target: SupportedChannel<K>,
-        now: Instant,
-    ) -> CoordinatorActions<K> {
-        CoordinatorActions::one(CoordinatorAction::Retune {
-            channel: target,
-            at: now,
-        })
+        (mode, at): (ChannelSwitchMode, Instant),
+        look: Instant,
+    ) {
+        if let Upstream::Connected(channel) = self.upstream {
+            self.upstream = Upstream::Leaving {
+                channel,
+                target,
+                mode,
+                at,
+                look,
+            };
+        }
+    }
+
+    /// When [`Self::upstream_leaves`] is to be asked again: the upstream's switch is so far ahead
+    /// that our access point could not say it yet. One that starts is waited for.
+    pub(super) const fn upstream_leaves_at(&self) -> Option<Instant> {
+        if matches!(self.access_point, AccessPoint::Starting) {
+            return None;
+        }
+        match self.upstream {
+            Upstream::Leaving { look, .. } => Some(look),
+            Upstream::None
+            | Upstream::Connected(_)
+            | Upstream::Goes { .. }
+            | Upstream::Searching { .. }
+            | Upstream::Joining { .. }
+            | Upstream::Rescanning { .. }
+            | Upstream::Returning { .. } => None,
+        }
+    }
+
+    /// The upstream's switch that was put off is looked at again at `now`, by where the access
+    /// point is by then: it says it, or a port that it left moves with the upstream.
+    pub(super) fn upstream_leaves(&mut self, now: Instant) -> CoordinatorActions<K> {
+        if matches!(self.access_point, AccessPoint::Starting) {
+            return CoordinatorActions::none();
+        }
+        match self.upstream {
+            Upstream::Leaving {
+                target,
+                mode,
+                at,
+                look,
+                ..
+            } if look <= now => self.upstream_switch_announced(now, target, mode, at),
+            Upstream::None
+            | Upstream::Leaving { .. }
+            | Upstream::Goes { .. }
+            | Upstream::Connected(_)
+            | Upstream::Searching { .. }
+            | Upstream::Joining { .. }
+            | Upstream::Rescanning { .. }
+            | Upstream::Returning { .. } => CoordinatorActions::none(),
+        }
     }
 
     /// The station lost the upstream without an announcement at `now`.
@@ -596,10 +830,27 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
         self.upstream = match self.access_point {
             // The access point holds its channel; the station searches
             // around it.
-            AccessPoint::Running(_) => Upstream::Searching { since: now },
+            AccessPoint::Running(_) => Upstream::Searching {
+                since: now,
+                last: None,
+            },
             // Alone on the port, the station reconnects its own way.
-            AccessPoint::Stopped | AccessPoint::Starting => Upstream::None,
+            AccessPoint::Stopped | AccessPoint::Starting | AccessPoint::Stopping => Upstream::None,
         };
+    }
+
+    /// The station has no link any more, and searches for none.
+    pub(super) fn link_ended(&mut self) {
+        match self.upstream {
+            Upstream::Connected(_) | Upstream::Leaving { .. } | Upstream::Goes { .. } => {
+                self.upstream = Upstream::None;
+            }
+            Upstream::None
+            | Upstream::Searching { .. }
+            | Upstream::Joining { .. }
+            | Upstream::Rescanning { .. }
+            | Upstream::Returning { .. } => {}
+        }
     }
 
     /// The station heard the upstream on `channel` while it searched.
@@ -651,7 +902,7 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
         self.upstream = Upstream::Rescanning {
             fallback: schedule.channel,
         };
-        self.access_point = AccessPoint::Stopped;
+        self.access_point = AccessPoint::Stopping;
         CoordinatorActions::one(CoordinatorAction::StopAccessPoint)
     }
 
@@ -676,13 +927,8 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
     /// restarting the dense period that began at the original loss.
     pub(super) fn join_failed(&mut self) {
         if let Upstream::Joining { since, .. } = self.upstream {
-            self.upstream = Upstream::Searching { since };
+            self.upstream = Upstream::Searching { since, last: None };
         }
-    }
-
-    /// The access point's TBTTs before `at`, as a count it can announce.
-    fn beacons_before(&self, schedule: ApSchedule<K>, at: Instant) -> u8 {
-        u8::try_from(schedule.beacons_before(at)).unwrap_or(u8::MAX)
     }
 
     /// Start the wanted access point on the upstream's channel, when the
@@ -705,7 +951,7 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
     fn unservable(&mut self) -> CoordinatorAction<K> {
         match self.policy.unservable {
             ApUnservable::StopAccessPoint => {
-                self.access_point = AccessPoint::Stopped;
+                self.access_point = AccessPoint::Stopping;
                 CoordinatorAction::StopAccessPoint
             }
             ApUnservable::LeaveUpstream => {

@@ -145,3 +145,17 @@ fn a_channel_refusal_reads_its_band_and_width() {
         "primary channel 13 cannot use 20 MHz secondary-channel geometry"
     );
 }
+
+#[test]
+fn a_wide_channel_carries_its_primary_alone() {
+    let on = |number, width| Channel::ghz2_4(number, width).unwrap();
+    let wide = on(6, ChannelWidth::Mhz40Above);
+    assert!(wide.carries(wide));
+    assert!(wide.carries(on(6, ChannelWidth::Mhz20)));
+    assert!(!on(6, ChannelWidth::Mhz20).carries(wide));
+    assert!(!wide.carries(on(6, ChannelWidth::Mhz40Below)));
+    assert!(!wide.carries(on(10, ChannelWidth::Mhz20)));
+    let there = Channel::ghz5(36, ChannelWidth::Mhz20).unwrap();
+    assert!(there.carries(there));
+    assert!(!there.carries(on(6, ChannelWidth::Mhz20)));
+}

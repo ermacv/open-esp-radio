@@ -2,11 +2,16 @@
 //! moves themselves are the installation's machine's.
 
 use super::beacons::{INTERVAL, begins, on, orders, pass_to, settle, start, went};
-use super::clients_commanded::{End, OPEN, ends, frame, give, order};
+use super::clients_commanded::{End, LONG, OPEN, ends, frame, give, order};
 use super::receive::{from_client, meta, qos_data};
 use super::sleep::{Beside, Two};
 use super::*;
+use core::task::{Context, Waker};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    PortRates, RadioPort, RegulatedChannel, RetunePoll, SupportedChannel,
+};
 use oer_protocols_ieee80211_testing_model::BeaconQueue;
+use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
 use std::vec;
 
 /// The radio is to leave over the open gate.
@@ -89,7 +94,6 @@ fn an_access_point_rests_as_a_whole_while_the_station_is_away() {
 
         leaves(engine, &mut around, Leaves::Station).unwrap();
         let home = arrives(engine, &mut around, Arrival::Home);
-        assert_ne!(home.stay, there.stay);
         assert_eq!(home.next_beacon, Some(Instant::from_micros(3 * INTERVAL)));
         assert_eq!(
             went(&around, before),
@@ -217,8 +221,31 @@ fn gives<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, (goes, tag): 
     settle(engine, around);
 }
 
-/// A frame for one stay goes in that one alone, wherever the radio is, and is over behind it; one
-/// for home waits for it.
+/// The port runs on channel `number` now.
+fn tuned(around: &mut Beside<'_>, number: u8) {
+    let live = around.live.take().expect("the radio runs");
+    let to = Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap();
+    let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
+        .permit(RegulatedChannel::from(to))
+        .unwrap();
+    let to = SupportedChannel::new(permitted).unwrap();
+    let mut cx = Context::from_waker(Waker::noop());
+    let retuning = around
+        .port
+        .retune(live, to, Instant::from_micros(around.micros));
+    let Ok(RetunePoll::Running(live)) =
+        around
+            .port
+            .poll_retune(retuning, &mut cx, Instant::from_micros(around.micros))
+    else {
+        panic!("the model tunes at once");
+    };
+    around.live = Some(live);
+}
+
+/// A frame for a channel goes while the radio stands there: one laid before the move waits for it, one
+/// that is late goes on no other channel and ends by its time, and one for the channel at home needs
+/// no move. One for home waits for that.
 #[test]
 fn a_frame_goes_on_the_channel_that_it_is_for() {
     on(BeaconQueue::Apart, |engine, mut around| {
@@ -228,38 +255,44 @@ fn a_frame_goes_on_the_channel_that_it_is_for() {
                 .map(|went| *went.frames[0].last().unwrap())
                 .collect()
         };
+        let on = |number| FrameGoes::On(Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap());
+        let home = around.port.channel().number();
+        assert!(![3, 11].contains(&home));
+        let delivered = [End::Frame(0, FrameEnd::Delivered)];
+        gives(engine, &mut around, (on(3), 1));
+        assert_eq!((sent(&around), ends(engine, &mut around)), (vec![], vec![]));
         leaves(engine, &mut around, Leaves::Station).unwrap();
-        let there = arrives(engine, &mut around, Arrival::There(Leaves::Station)).stay;
-        gives(engine, &mut around, (FrameGoes::In(there), 1));
-        assert_eq!(
-            ends(engine, &mut around),
-            [End::Frame(0, FrameEnd::Delivered)]
-        );
+        tuned(&mut around, 3);
+        let _ = arrives(engine, &mut around, Arrival::There(Leaves::Station));
+        assert_eq!(ends(engine, &mut around), delivered);
         gives(engine, &mut around, (FrameGoes::Home, 2));
         assert_eq!(
             (sent(&around), ends(engine, &mut around)),
             (vec![1], vec![])
         );
         leaves(engine, &mut around, Leaves::Station).unwrap();
-        let home = arrives(engine, &mut around, Arrival::Home).stay;
+        tuned(&mut around, home);
+        let _ = arrives(engine, &mut around, Arrival::Home);
         assert_eq!(sent(&around), [1, 2]);
-        assert_eq!(
-            ends(engine, &mut around),
-            [End::Frame(0, FrameEnd::Delivered)]
-        );
-        let over = End::Frame(0, FrameEnd::NotSent(Unsent::Over));
-        // Of a stay that is over, as it is given and as it waits.
-        gives(engine, &mut around, (FrameGoes::In(there), 3));
-        assert_eq!(ends(engine, &mut around), [over]);
-        around.port.set_air(WmmAccessCategory::Voice, Air::Hold);
-        around.net.offer(9, WmmUserPriority::UP6, CLIENT_B);
-        let _ = engine.offered(&mut around.turn());
-        gives(engine, &mut around, (FrameGoes::In(home), 4));
-        around.port.set_air(WmmAccessCategory::Voice, Air::Ack);
-        let _: Rest = away(engine, &mut around, &Leaves::Station).unwrap();
-        settle(engine, &mut around);
+        assert_eq!(ends(engine, &mut around), delivered);
+        // A scan of the channel at home is the same frame without a move.
+        gives(engine, &mut around, (on(home), 4));
+        assert_eq!(sent(&around), [1, 2, 4]);
+        assert_eq!(ends(engine, &mut around), delivered);
+        // The move that it was laid for never began, and the next one goes elsewhere.
+        gives(engine, &mut around, (on(3), 3));
+        leaves(engine, &mut around, Leaves::Station).unwrap();
+        tuned(&mut around, 11);
         let _ = arrives(engine, &mut around, Arrival::There(Leaves::Station));
+        assert_eq!(
+            (sent(&around), ends(engine, &mut around)),
+            (vec![1, 2, 4], vec![])
+        );
+        pass_to(engine, &mut around, LONG.as_micros());
+        let over = End::Frame(0, FrameEnd::NotSent(Unsent::Over));
         assert_eq!(ends(engine, &mut around), [over]);
-        assert!(!sent(&around).contains(&4));
+        leaves(engine, &mut around, Leaves::Station).unwrap();
+        tuned(&mut around, home);
+        let _ = arrives(engine, &mut around, Arrival::Home);
     });
 }

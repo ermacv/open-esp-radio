@@ -346,7 +346,7 @@ where
                         Rests::Others(end, permit) => {
                             Next::Keeper(keeper::Input::Ended(Ended::Request(end, permit)))
                         }
-                        Rests::Away { back, .. } => {
+                        Rests::Away { back } => {
                             until = Some(back);
                             Next::Lane
                         }

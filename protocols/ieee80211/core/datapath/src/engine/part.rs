@@ -3078,6 +3078,7 @@ impl<
     {
         self.look(port, starting.now);
         let rests = self.beacon_goes(starting.now);
+        let on = port.channel();
         // One that waits for its channel lies at the head of its list, which waits with it.
         let stays = |contender: TxContender| {
             let here = |line: &Line| {
@@ -3088,7 +3089,7 @@ impl<
                 .lines()
                 .filter(|line| here(line))
                 .filter_map(Line::lies);
-            lines.any(|lying| !self.radio.lets(lying.manner.goes))
+            lines.any(|lying| !self.radio.lets(lying.manner.goes, on))
         };
         let waits = |contender: &TxContender| {
             let turn_is = match (contender, turn) {

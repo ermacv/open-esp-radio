@@ -220,7 +220,7 @@ lies between is the [machine that walks a move](../installation/README.md#a-move
 |---|---|---|---|
 | a station's data, and what the engine writes for it | goes | rests | |
 | a controller's frame `FrameGoes::Home` | goes | waits, until its time | waits, until its time |
-| one `FrameGoes::In` this stay | goes | goes | goes |
+| one `FrameGoes::On` a channel | goes, where that is the channel | goes, where the station is there; else it waits, until its time | goes, where that is the channel |
 | the BSS's beacons, Probe Responses, its group, its clients' data and replies | go | rest | rest |
 | what is heard for the access point | is its | is `Foreign`: whoever uses a client's name there is not on our channel | is its |
 
@@ -228,8 +228,10 @@ lies between is the [machine that walks a move](../installation/README.md#a-move
   times run on: an MSDU's life, a frame's `until`. It names no deadline but those, so no target time
   that passes wakes anybody, and none is made up for.
 - **The group's window ends** as its interface begins to rest.
-- **A stay has a name** (`Stay`), which the arrival tells, with the next target time of a BSS that is
-  on its channel. A frame that is for one stay is over behind it.
+- **A frame for another channel names it**, and goes while the radio stands there, whoever it came for. So a
+  probe can be laid before the move that it is for, and one that is late goes on no other channel. The
+  engine asks the port where it stands. A narrower channel is on a wider one of the same primary.
+- **A stay has a name** (`Stay`), which is the engine's alone: what it wrote for one stay is over behind it.
 - **A BSS leaves its channel by its own word alone.** `Leaves::Bss` takes the `Announced` that its last
   switch ended with. An earlier one, one of a BSS that stopped, and a move for good without any are
   refused (`Stays::Unannounced`), and the gate stays open. So does one to another band: a link does not
@@ -434,7 +436,7 @@ the zero and is a DTIM one.
   buffer and none was written.
 - **It is given up at the next TBTT.** One that never went opens no window for the group.
 - **A beacon and a Probe Response are of the stay on the channel in which they were written**
-  (`FrameGoes::In`): one that waits as the radio moves does not go on the channel that it comes to.
+  (`LiesFor::Stay`): one that waits as the radio moves does not go on the channel that it comes to.
 - **A switch of the channel is announced by the target times** (`BssCommand::Switch`,
   IEEE Std 802.11-2024, 9.4.2.17 and 11.8.8.2). It is made at the first TBTT that is not before the
   instant it was ordered for, and each beacon and Probe Response says how many are left, a TBTT that
