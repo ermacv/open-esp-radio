@@ -39,7 +39,7 @@ pub use observation::{
 };
 pub use returns::{NotHome, ReturnEnd, ReturnLane, Returner};
 pub use service::{
-    BindRefused, Ended, FRAMES_BETWEEN_LOOKS, MemoryPolicy, Opening, Service, StopLane,
+    BindRefused, Ended, FRAMES_BETWEEN_LOOKS, MemoryPolicy, Opening, PlacesHome, Service, StopLane,
     serve_late_loans,
 };
 pub use socket::{

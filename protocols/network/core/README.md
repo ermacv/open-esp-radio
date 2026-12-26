@@ -23,6 +23,13 @@ does not hold ends its datagram `Outcome::Rejected`, and a producer's declined w
 `Outcome::Declined`; the buffer goes back unused either way. With each frame that is written the port
 is told whether more waits that the same buffer could have held.
 
+**A port that cannot lend copies into a block of the network's** (`give_places`, `input_block`). The
+packet lies there from the first octet on, and a datagram's block goes to its socket as it is, with
+its data where they lie; it counts toward the socket's group from then on. For any other frame the
+block goes home. The right to give blocks (`CopyPlaces`) is made of the interface's MTU, so each
+holds a whole packet, and the pool's last one is never given. All of them come home before a service
+that gives any is retired (`Service::recall`, `Service::retire_whole`).
+
 **What waits ends.** A datagram and an echo reply have an age, a policy value of the interface's
 (`Age`, given with it and without a default), from their acceptance on. One for a neighbor that
 sleeps waits as long as that besides, for it can go once the neighbor has woken: the port says how long

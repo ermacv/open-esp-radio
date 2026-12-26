@@ -15,25 +15,51 @@ use oer_protocols_ieee80211_core_datapath::engine::{Peer, Room};
 use oer_protocols_ieee80211_core_datapath::network::{Receives as _, Sends as _};
 use oer_protocols_ieee80211_testing_model::{ModelLent, ModelRoom};
 use oer_protocols_network_contracts_ethernet::{
-    FramePort, FrameSource as _, LinkState, PortWakes as _, Priority, Reaches, Way,
+    CopyPlace, FramePort, FrameSource as _, LinkState, PortWakes as _, Priority, Reaches, Way,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
 const PEERS: usize = 3;
 const BUFFERS: usize = 2;
 const UNITS: usize = 2;
-const LANE: usize = PEERS + BUFFERS + UNITS;
+const COPIES: usize = 2;
+const LANE: usize = PEERS + BUFFERS + UNITS + COPIES + 1;
 
-type Between =
-    Lanes<ModelRoom, ModelLent, PEERS, 1500, BUFFERS, UNITS, LANE, AtomicWaker, AtomicWaker>;
-type Radio = bridge::Radio<
-    'static,
+/// A place of the network's to copy into.
+#[derive(Debug)]
+struct Place([u8; 1500]);
+
+impl CopyPlace for Place {
+    const OCTETS: usize = 1500;
+
+    fn octets(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
+}
+
+type Between = Lanes<
     ModelRoom,
     ModelLent,
+    Place,
     PEERS,
     1500,
     BUFFERS,
     UNITS,
+    COPIES,
+    LANE,
+    AtomicWaker,
+    AtomicWaker,
+>;
+type Radio = bridge::Radio<
+    'static,
+    ModelRoom,
+    ModelLent,
+    Place,
+    PEERS,
+    1500,
+    BUFFERS,
+    UNITS,
+    COPIES,
     LANE,
     AtomicWaker,
     AtomicWaker,
@@ -43,10 +69,12 @@ type Port = bridge::Port<
     'static,
     ModelRoom,
     ModelLent,
+    Place,
     PEERS,
     1500,
     BUFFERS,
     UNITS,
+    COPIES,
     LANE,
     AtomicWaker,
     AtomicWaker,
@@ -54,6 +82,8 @@ type Port = bridge::Port<
 
 fn ends(interface: Interface) -> (&'static mut Radio, &'static mut Port) {
     let lanes: &'static mut Between = Box::leak(Box::new(Lanes::new(
+        AtomicWaker::new(),
+        AtomicWaker::new(),
         AtomicWaker::new(),
         AtomicWaker::new(),
         AtomicWaker::new(),

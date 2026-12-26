@@ -1,10 +1,11 @@
 //! The one owner of a core, its pool and its port.
 
+use crate::block::{CopyPlaces, PlaceOfBlocks};
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_contracts_ethernet::{
-    Answer, Asked, FramePort, FrameSource, Keep, Lent, More, PortWakes, Taken, Way,
+    Answer, Asked, CopiedFrame, FramePort, FrameSource, Keep, Lent, More, PortWakes, Taken, Way,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -478,7 +479,7 @@ impl<
         count: &C,
     ) -> Intake<B, P::Held>
     where
-        P: FrameSource,
+        P: FrameSource<CopyPlace: PlaceOfBlocks<'m, B, SIZE>>,
     {
         let core = &mut self.core;
         let pool = &mut self.pool;
@@ -502,6 +503,29 @@ impl<
             }
         });
         match (taken, lent) {
+            // A port that was asked to keep what it did not show: there is no such loan.
+            (Taken::Copied(frame), _) => {
+                let CopiedFrame {
+                    destination,
+                    source,
+                    ether_type,
+                    length,
+                    place,
+                } = frame;
+                let frame = CopiedFrame {
+                    destination,
+                    source,
+                    ether_type,
+                    length,
+                    place: place.into_block(),
+                };
+                core.input_block(now, frame, pool, events);
+                Intake::Read
+            }
+            (Taken::Returned(place), _) => {
+                pool.give(place.into_block());
+                Intake::Read
+            }
             (Taken::Empty, None) => Intake::Empty,
             (Taken::Kept(frame), Some((to, loan))) => Intake::Lent(LentDatagram {
                 flow: to.flow,
@@ -520,6 +544,30 @@ impl<
             }
             (Taken::Read, None) => Intake::Read,
         }
+    }
+
+    /// Give the port blocks to copy into, for as many frames as it has a cell for, counted toward
+    /// `group`: never the pool's last one, which control work needs.
+    pub fn give_places(&mut self, group: Group<B>, _right: CopyPlaces<SIZE>)
+    where
+        P: FrameSource<CopyPlace: PlaceOfBlocks<'m, B, SIZE>>,
+    {
+        let pool = &mut self.pool;
+        self.port.take_places(|| {
+            P::CopyPlace::of(|| {
+                if pool.free() > 1 {
+                    pool.take_as(group).ok()
+                } else {
+                    None
+                }
+            })
+        });
+    }
+
+    /// The port, and the pool that the blocks it copies into come home to: for whoever waits for
+    /// them, since the core waits for nothing.
+    pub const fn port_and_pool(&mut self) -> (&mut P, &mut Pool<'m, B, SIZE, BLOCKS>) {
+        (&mut self.port, &mut self.pool)
     }
 
     /// End a burst of publications.

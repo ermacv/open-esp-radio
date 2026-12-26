@@ -39,8 +39,13 @@ unused, and what waited is raised for the link that is there.
 A unit crosses as it lies. One MSDU by itself is the network's to keep; the MSDUs of an A-MSDU are
 shown one after another, each copied by who wants it, and the unit goes home behind the last. The
 engine has room for as many units as the lane has free cells, and hears of a freed one only if it
-asked in vain. For a copy there is no room yet: a unit that the port cannot lend waits and is
-refused late.
+asked in vain.
+
+What the port cannot lend is copied, in the engine's call, into a place of the network's: the
+network gives `COPIES` of them, and each comes back written, in its order among the units. A round
+takes the places as it begins, so it copies `COPIES` frames at the most. A frame longer than a place
+is dropped and counted (`Radio::counted`); one that finds no place is refused by the engine, which
+counts it (`RxRefusal::NoRoomAtOnce`).
 
 ## Order, and what cannot be full
 
@@ -69,8 +74,11 @@ cargo test --release -p oer-protocols-bridges-ieee80211-ethernet --features loom
 - A future of the network's that is dropped holds nothing of the engine's: a buffer that was taken
   out of the lane is answered in that call, and one that lay before a received unit stays in the
   port, for the next turn.
-- A network that stops for good leaves its port to `Port::poll_unused`, which gives every buffer
-  back as it comes; the radio's retirement waits for them.
+- A network that stops for good asks `Port::poll_home` (`Service::recall`): it gives every buffer
+  back, and every place to copy into comes home, the empty ones by the radio's next pass. A program
+  whose radio runs on goes on asking it, for the radio's retirement waits for its buffers.
+- A radio that is taken down for good asks `Radio::poll_end_copies`: the network's next turn says that
+  it gives no more, and the places go home. A radio that starts again keeps them.
 
 ## Priorities
 

@@ -2,6 +2,7 @@
 
 use crate::boundary::{Queue, Receiver};
 use core::future::poll_fn;
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::task::{Context, Poll};
 use embassy_futures::select::select;
@@ -10,12 +11,14 @@ use oer_portable_memory_placement::pinned;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{Duration, Instant};
-use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource, PortWakes};
+use oer_protocols_network_contracts_ethernet::{
+    CopyPlace as _, FramePort, FrameSource, NoPlace, PortWakes,
+};
 use oer_protocols_network_core::{
-    CommandId, CommandState, Connects, CoreBrand, Count, Demand, Ends, Evicted, Eviction, Grant,
-    Group, GroupsFull, Intake, Interface, LentDatagram, LoansRefused, NetEvent, NetworkOwner,
-    NoServer, NoTcp, OpenRefused, Outcome, Payload, Pool, Retired, Serves, SocketId, Streams,
-    Unsent,
+    CommandId, CommandState, Connects, CopyPlaces, CoreBrand, Count, Demand, Ends, Evicted,
+    Eviction, Grant, Group, GroupsFull, Intake, Interface, LentDatagram, LoansRefused, NetEvent,
+    NetworkOwner, NoServer, NoTcp, OpenRefused, Outcome, Payload, PlaceOfBlocks, Pool, Retired,
+    Serves, SocketId, Streams, Unsent,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -128,6 +131,20 @@ type LendingBind<
     LendingSocket<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, H>,
     BindRefused<'a, LendingLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, H>>,
 >;
+
+/// Whether a service gives its port blocks to copy into.
+#[derive(Clone, Copy, Debug)]
+enum Copies<B, const SIZE: usize> {
+    None,
+    /// Counted toward this group.
+    Into(Group<B>, CopyPlaces<SIZE>),
+}
+
+/// That a port has none of the blocks of network `B` that it copied into, and gets none any more
+/// ([`Service::recall`]).
+#[derive(Debug)]
+#[must_use = "the network's retirement takes it"]
+pub struct PlacesHome<B>(PhantomData<fn(B) -> B>);
 
 /// What a service does when memory runs out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -405,6 +422,7 @@ pub struct Service<
     /// blocks run out.
     next_block: usize,
     memory: MemoryPolicy,
+    copies: Copies<B, SIZE>,
     /// When the oldest possible victim may go, under pressure.
     pressure_at: Option<Instant>,
     /// Sockets of earlier services not yet dropped.
@@ -778,6 +796,7 @@ impl<
             life: Life::Serves,
             next_block: 0,
             memory,
+            copies: Copies::None,
             pressure_at: None,
             adopted: [const { None }; SOCKETS],
             returns: None,
@@ -821,6 +840,7 @@ impl<
             life,
             next_block,
             memory,
+            copies,
             pressure_at,
             adopted,
             returns,
@@ -836,6 +856,7 @@ impl<
             life,
             next_block,
             memory,
+            copies,
             pressure_at,
             adopted,
             returns,
@@ -858,7 +879,7 @@ impl<
     const BLOCKS: usize,
     const DEPTH: usize,
     const LANE: usize,
-    P: FramePort + FrameSource,
+    P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'m, B, SIZE>>,
     L: Producers<B, CREDITS>,
     D: Diagnostics,
     S: Serves,
@@ -940,6 +961,7 @@ impl<
             life: Life::Serves,
             next_block: 0,
             memory,
+            copies: Copies::None,
             pressure_at: None,
             adopted: [const { None }; SOCKETS],
             returns: None,
@@ -1265,6 +1287,12 @@ impl<
         self.take_returns(&mut tally);
         if kind == Turn::Full {
             self.give_blocks();
+        }
+        // A port that never copies is asked for nothing.
+        if const { P::CopyPlace::OCTETS != 0 }
+            && let Copies::Into(group, right) = self.copies
+        {
+            self.owner.give_places(group, right);
         }
         tally.stage(Stage::Returns, &mut self.diagnostics);
         let mut intake_full = true;
@@ -1739,11 +1767,111 @@ impl<
         }
     }
 
+    /// Give the port blocks of `group` to copy received packets into, where it cannot lend, from the
+    /// next turn on: as many as it has cells for, and never the pool's last.
+    ///
+    /// Without this it has none, and a frame that cannot be lent is refused.
+    pub const fn copy_into(&mut self, group: Group<B>, right: CopyPlaces<SIZE>) {
+        self.copies = Copies::Into(group, right);
+    }
+
+    /// Serve no more, and wait until the port has given back every block that it copies into: those
+    /// that lie with it empty, and those with a frame, which nobody reads any more. It ends at
+    /// once where the port has none, whether its radio runs or is gone.
+    ///
+    /// Dropped, it has lost nothing: what came home is in the pool, and it may be asked again.
+    pub async fn recall(&mut self) -> PlacesHome<B> {
+        self.life = Life::Stopped;
+        let (port, pool) = self.owner.port_and_pool();
+        poll_fn(|cx| port.poll_home(cx, |place| pool.give(place.into_block()))).await;
+        PlacesHome(PhantomData)
+    }
+
+    /// End a service whose port copies into its blocks: as [`Self::retire`], once they are `home`,
+    /// so that the pool which comes back lacks none of them. What a socket still holds is awaited
+    /// by [`serve_late_loans`] and the ways home, as ever.
+    pub fn retire_whole(
+        self,
+        home: PlacesHome<B>,
+    ) -> Ended<
+        'a,
+        'm,
+        B,
+        SIZE,
+        SOCKETS,
+        CREDITS,
+        BLOCKS,
+        DEPTH,
+        LANE,
+        P,
+        L::Returned,
+        L::Tag,
+        S,
+        X,
+        K::Late,
+    > {
+        let PlacesHome(_) = home;
+        self.ends()
+    }
+
     /// End: nothing more is published, every known result goes to its place,
     /// each socket gets the request lane, with what the service never saw, and
     /// every owner comes back. Its owner calls this after [`Self::run`] ended
     /// or was cancelled.
+    ///
+    /// A port that copies into the network's blocks may have some of them, so its service is retired
+    /// by [`Self::retire_whole`] alone:
+    ///
+    /// ```compile_fail,E0271
+    /// use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource};
+    /// use oer_protocols_network_core::{Block, ImageNetwork};
+    /// use oer_protocols_network_runtime::Service;
+    /// type Net<P> = Service<'static, 'static, ImageNetwork<()>, 1536, 1, 1, 1, 1, 1, 1, 1, P>;
+    /// type Copied = Block<'static, ImageNetwork<()>, 1536>;
+    /// fn ends<P: FramePort + FrameSource<CopyPlace = Copied>>(service: Net<P>) {
+    ///     let _ended = service.retire();
+    /// }
+    /// ```
+    ///
+    /// With the proof it does:
+    ///
+    /// ```
+    /// use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource};
+    /// use oer_protocols_network_core::{Block, ImageNetwork};
+    /// use oer_protocols_network_runtime::Service;
+    /// type Net<P> = Service<'static, 'static, ImageNetwork<()>, 1536, 1, 1, 1, 1, 1, 1, 1, P>;
+    /// type Copied = Block<'static, ImageNetwork<()>, 1536>;
+    /// async fn ends<P: FramePort + FrameSource<CopyPlace = Copied>>(mut service: Net<P>) {
+    ///     let home = service.recall().await;
+    ///     let _ended = service.retire_whole(home);
+    /// }
+    /// ```
     pub fn retire(
+        self,
+    ) -> Ended<
+        'a,
+        'm,
+        B,
+        SIZE,
+        SOCKETS,
+        CREDITS,
+        BLOCKS,
+        DEPTH,
+        LANE,
+        P,
+        L::Returned,
+        L::Tag,
+        S,
+        X,
+        K::Late,
+    >
+    where
+        P: FrameSource<CopyPlace = NoPlace>,
+    {
+        self.ends()
+    }
+
+    fn ends(
         self,
     ) -> Ended<
         'a,

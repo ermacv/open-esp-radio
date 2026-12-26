@@ -14,7 +14,8 @@ use oer_portable_values_bounded::{Length, copy};
 use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::ethernet::{self, EthernetHeader};
 use oer_protocols_network_contracts_ethernet::{
-    Class, CopyReason, EthernetFrameView, Filled, Holding, LinkSnapshot, LinkState, Ready,
+    Class, CopiedFrame, CopyReason, EthernetFrameView, Filled, Holding, LinkSnapshot, LinkState,
+    Ready,
 };
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
@@ -2097,6 +2098,81 @@ impl<
                 self.copy_in(arrived, pool, events);
                 None
             }
+        }
+    }
+
+    /// As [`Self::input_view`], of a frame that a port copied into `block`, a block of `pool`: its
+    /// payload is the block's first `length` octets. A datagram for a socket is the socket's as it
+    /// lies there, with no further copy; for whatever else the frame was, the block goes home.
+    #[inline(never)]
+    pub fn input_block<const BLOCKS: usize>(
+        &mut self,
+        now: Instant,
+        frame: CopiedFrame<Block<'m, B, SIZE>>,
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        events: &mut impl EventSink<NetEvent>,
+    ) {
+        let CopiedFrame {
+            destination,
+            source,
+            ether_type,
+            length,
+            place: mut block,
+        } = frame;
+        if block.narrow(0, length).is_err() {
+            pool.give(block);
+            report(events, || NetEvent::TooLong);
+            return;
+        }
+        let payload = block.octets();
+        let view = EthernetFrameView {
+            destination,
+            source,
+            ether_type,
+            payload,
+        };
+        let datagram = self.arrived(now, view, pool, events).map(|arrived| {
+            // The data lies inside `payload`, which the parse sliced.
+            let at = arrived.data.as_ptr().addr();
+            let begins = at.wrapping_sub(payload.as_ptr().addr());
+            (arrived.flow, arrived.remote, begins, arrived.data.len())
+        });
+        let Some((flow, remote, begins, length)) = datagram else {
+            pool.give(block);
+            return;
+        };
+        let taken = self.receive_block(flow, remote, block, (begins, length), pool);
+        if let Err((block, refused)) = taken {
+            pool.give(block);
+            report(events, || refused);
+        }
+    }
+
+    /// Hand `block` to the socket of `flow`, the datagram's data `length` octets from `begins` on.
+    fn receive_block<const BLOCKS: usize>(
+        &mut self,
+        flow: u8,
+        remote: Remote,
+        mut block: Block<'m, B, SIZE>,
+        (begins, length): (usize, usize),
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+    ) -> Result<(), (Block<'m, B, SIZE>, NetEvent)> {
+        let Some(socket) = self.sockets.get_mut(usize::from(flow)) else {
+            return Err((block, NetEvent::Malformed));
+        };
+        if socket.received.is_full() {
+            return Err((block, NetEvent::ReceiveFull));
+        }
+        if block.narrow(begins, length).is_err() {
+            return Err((block, NetEvent::Malformed));
+        }
+        if pool.regroup(&mut block, socket.group).is_err() {
+            return Err((block, NetEvent::GroupLimit));
+        }
+        let datagram = Arrival::Datagram(Datagram { remote, block });
+        match socket.received.push_back(datagram) {
+            Err(Arrival::Datagram(datagram)) => Err((datagram.block, NetEvent::ReceiveFull)),
+            Ok(()) | Err(Arrival::Undelivered(_)) => Ok(()),
         }
     }
 

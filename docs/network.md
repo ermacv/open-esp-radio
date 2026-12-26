@@ -74,6 +74,8 @@ its own down its path and counts the places where they are found: one more than 
 | Sent over TCP | 1 each time it goes | TCP owes the octets until they are acknowledged, and cuts a repeat anew | `copies.rs`: `a_text_that_tcp_sends_is_copied_once_each_time_it_goes` |
 | Received by a copying socket | 1 | the application keeps it as long as it likes, and the port's buffer goes home in the same turn | `copies.rs`: `a_datagram_that_a_copying_socket_receives_is_copied_once` |
 | Received by a lending socket | 0, and 1 of a frame that the port copied for its form | the application reads it in the port's buffer, within the socket's credit; a frame the port copied is no buffer of its to lend | `lending.rs`: `a_lent_datagram_is_not_copied_and_one_the_port_copied_once_more` |
+| Received in a frame that the radio cannot lend, by a datagram socket | 1 | the radio's end writes the packet into a block of the network's, and the socket gets that block | `core`: `a_copied_datagram_is_its_sockets_in_the_block_it_lies_in` |
+| The same, over TCP | 2 | the text goes from that block into its window's cell | |
 | Received over TCP | 1, and 2 of a text read before a gap in its cell is filled | no peer chooses how much of the port's memory it holds; the reader gets the window's cell itself, unless the cell still has to take the gap | `copies.rs`: `a_text_that_tcp_receives_is_copied_once`, `a_text_read_before_a_gap_in_its_cell_is_copied_twice` |
 | The answer to a ping | 2 | it waits for its neighbor as a datagram does | `copies.rs`: `a_ping_is_copied_twice` |
 
