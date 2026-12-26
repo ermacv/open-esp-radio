@@ -241,7 +241,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 
 [[dictionaries]]
 name = "LOW_RATE"
-description = "The PHY low-rate path: complete phy_enable_low_rate sets its three control edges, complete phy_disable_low_rate clears them in the same order."
+description = "The PHY low-rate path, the receiver of Espressif's long range at 250 and 500 kb/s, whose frames the MAC sends by WIFI_MAC.PLCP1.RATE: complete phy_enable_low_rate sets its three control edges, complete phy_disable_low_rate clears them in the same order."
 width = 1
 values = [{ name = "DISABLED", value = 0x0, description = "Disable the selected PHY low-rate control edge.", sources = ["ROM_REV0_PHY_LOW_RATE", "S31_ESP_PACS_SVD"] }, { name = "ENABLED", value = 0x1, description = "Enable the selected PHY low-rate control edge.", sources = ["ROM_REV0_PHY_LOW_RATE", "S31_ESP_PACS_SVD"] }]
 sources = ["ROM_REV0_PHY_LOW_RATE", "S31_ESP_PACS_SVD"]

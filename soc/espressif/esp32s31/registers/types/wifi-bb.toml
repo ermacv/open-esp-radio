@@ -103,7 +103,7 @@ sources = ["ROM_REV0_PHY_AGC", "ROM_REV0_PHY_ANT_INIT", "ROM_REV0_PHY_CBW_FEATUR
 completeness = "unknown"
 
 [review.entity."AGC_ANTENNA_CONTROL.FREQUENCY_BAND_INVERSE"]
-sources = ["ROM_REV0_PHY_CBW_FEATURE_WATCHDOG"]
+sources = ["BLOB_LIBRFTEST_PHY_11P_SET_1_20261226", "ROM_REV0_PHY_CBW_FEATURE_WATCHDOG"]
 
 [review.entity."AGC_ANTENNA_CONTROL.BITS_11_17_OPAQUE"]
 sources = ["ROM_REV0_PHY_ANT_INIT", "S31_MMIO_DECLARED_20107030"]
@@ -1200,7 +1200,7 @@ description = "Shared word updated independently by complete AGC enable/disable,
 name = "FREQUENCY_BAND_INVERSE"
 bits = "5"
 class = "plain"
-description = "Complete phy_freq_band_reg_set writes the inverse of the caller low bit."
+description = "Complete phy_freq_band_reg_set writes the inverse of the caller low bit. Complete librftest[phy_test.o]::phy_11p_set_1 clears it for 802.11p, a narrow channel, and sets it again behind."
 
 [[registers.fields]]
 name = "BITS_11_17_OPAQUE"

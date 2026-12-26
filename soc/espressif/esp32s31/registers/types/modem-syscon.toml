@@ -213,7 +213,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."WIFI_BB_CFG"]
-sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_MODEM_SYSCON_REG_H", "S31_MODEM_SYSCON_STRUCT", "S31_ESP_PACS_SVD", "ROM_REV0_PHY_FREQUENCY_CHANNEL", "BLOB_LIBPHY_PHY_BB_INIT"]
+sources = ["BLOB_LIBRFTEST_PHY_11P_SET_1_20261226", "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_MODEM_SYSCON_REG_H", "S31_MODEM_SYSCON_STRUCT", "S31_ESP_PACS_SVD", "ROM_REV0_PHY_FREQUENCY_CHANNEL", "BLOB_LIBPHY_PHY_BB_INIT"]
 
 [review.entity."WIFI_BB_CFG.BIT_0_OPAQUE"]
 sources = ["S31_MMIO_DECLARED_20109C18"]
@@ -235,7 +235,7 @@ completeness = "unknown"
 naming = "descriptive"
 
 [review.entity."WIFI_BB_CFG.BIT_3_OPAQUE"]
-sources = ["ROM_REV0_RADIO_ACCESSOR_FIELDS", "S31_MMIO_DECLARED_20109C18"]
+sources = ["BLOB_LIBRFTEST_PHY_11P_SET_1_20261226", "ROM_REV0_RADIO_ACCESSOR_FIELDS", "S31_MMIO_DECLARED_20109C18"]
 provenance = "observed"
 accuracy = "unknown"
 completeness = "unknown"
@@ -259,7 +259,7 @@ accuracy = "unknown"
 completeness = "unknown"
 
 [review.entity."WIFI_BB_CFG.BITS_4_10_OPAQUE"]
-sources = ["S31_MMIO_USE_20109C18", "S31_MMIO_DECLARED_20109C18"]
+sources = ["BLOB_LIBRFTEST_PHY_11P_SET_1_20261226", "S31_MMIO_USE_20109C18", "S31_MMIO_DECLARED_20109C18"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
@@ -917,7 +917,7 @@ description = "Observed source use; the individual hardware meaning is unknown. 
 [[registers]]
 name = "WIFI_BB_CFG"
 offset = 0x18
-description = "Instruction-reviewed Wi-Fi baseband shared control. The ESP-IDF header declares bits 31:0 as one field WIFI_BB_CFG; the cited sources subdivide it."
+description = "Instruction-reviewed Wi-Fi baseband shared control. The ESP-IDF header declares bits 31:0 as one field WIFI_BB_CFG; the cited sources subdivide it. Bits 4:2 together choose the width of the baseband: 0 for 20 MHz, 1 for 40 (BSS_CBW_40_DIGITAL), 4 and 5 for the two of 802.11p (librftest[phy_test.o]::phy_11p_set_1)."
 reset = { value = 0x0 }
 
 [[registers.fields]]
@@ -944,13 +944,13 @@ write-values-only = true
 name = "BIT_3_OPAQUE"
 bits = "3"
 class = "plain"
-description = "Cleared by complete phy_bb_bss_cbw40_dig together with BSS_CBW_40_DIGITAL."
+description = "Cleared by complete phy_bb_bss_cbw40_dig together with BSS_CBW_40_DIGITAL, and zero in each value that phy_11p_set_1 writes into bits 4:2."
 
 [[registers.fields]]
 name = "BITS_4_10_OPAQUE"
 bits = "10:4"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Bit 4 is set for 802.11p, a narrow channel, where bit 2 chooses one of its two widths (phy_11p_set_1). Of the others only the use is observed."
 
 [[registers.fields]]
 name = "BIT_11_OPAQUE"
