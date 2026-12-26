@@ -10,10 +10,10 @@
 //! it bounds what a chain holds, chosen before the port sees it.
 
 use core::marker::PhantomData;
-use oer_portable_time_values::{Monotonic, NonZeroDomainDuration};
 
 use oer_portable_values_bounded::bits::{U8, U16};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
+use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 
 use crate::{Ieee80211Capabilities, SupportedEdca};
 
@@ -240,7 +240,7 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
 ///
 /// Its bound is the largest lifetime a [`SupportedEdca`] admits, 500 TU:
 /// a port checks its own field's width against
-/// [`RemainingLifetime::MAX_TIME_UNITS`] at compile time.
+/// [`RemainingLifetime::LONGEST`] at compile time.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct RemainingLifetime {
     time_units: U16<9>,
@@ -249,21 +249,17 @@ pub struct RemainingLifetime {
 impl RemainingLifetime {
     /// The largest remaining lifetime: the largest lifetime a
     /// [`SupportedEdca`] admits.
-    pub const MAX_TIME_UNITS: u16 = 500;
-    /// The microseconds of one TU, 2^10.
-    const TIME_UNIT_MICROS: u64 = 1 << 10;
-    const TIME_UNIT: NonZeroDomainDuration<Monotonic> =
-        NonZeroDomainDuration::constant::<{ Self::TIME_UNIT_MICROS }>();
-    /// The time in whole TU, 1..=[`MAX_TIME_UNITS`](Self::MAX_TIME_UNITS).
+    pub const LONGEST: TimeUnits = crate::EdcaParameterSet::LONGEST_MSDU_LIFETIME;
+    /// The time in whole TU, 1..=[`LONGEST`](Self::LONGEST).
     pub const fn time_units(self) -> U16<9> {
         self.time_units
     }
 
     /// The time that covers `left`, of a frame whose time is its own and no category's: at least one
-    /// TU, and at most [`Self::MAX_TIME_UNITS`], for no port has a word for more. One that is cut
+    /// TU, and at most [`Self::LONGEST`], for no port has a word for more. One that is cut
     /// earlier for it comes back to the engine.
     pub fn covering(left: oer_portable_time_values::Duration) -> Self {
-        let units = match left.covering(Self::TIME_UNIT) {
+        let units = match left.covering(TimeUnits::one()) {
             0 => 1,
             whole @ 1..Self::MOST => whole,
             Self::MOST.. => Self::MOST,
@@ -273,8 +269,8 @@ impl RemainingLifetime {
         }
     }
 
-    /// [`Self::MAX_TIME_UNITS`], as the microseconds are counted.
-    const MOST: u64 = Self::MAX_TIME_UNITS as u64;
+    /// [`Self::LONGEST`], as the microseconds are counted.
+    const MOST: u64 = Self::LONGEST.get() as u64;
 
     /// The later of `self` and `other`.
     pub const fn max(self, other: Self) -> Self {
@@ -298,7 +294,7 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
         let units = self
             .msdu_lifetime(category)
             .saturating_sub(age)
-            .covering(RemainingLifetime::TIME_UNIT);
+            .covering(TimeUnits::one());
         let units = if units == 0 { 1 } else { units };
         // The set's lifetimes are at most 500 TU (`SupportedEdca::new`), so
         // `units <= 500 < 2^9`: taking the field's bits keeps it whole.
@@ -309,12 +305,7 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
 }
 
 const _: () = {
-    if RemainingLifetime::MAX_TIME_UNITS as u64 * RemainingLifetime::TIME_UNIT_MICROS
-        != crate::EdcaParameterSet::DEFAULT_MSDU_LIFETIME.as_micros()
-    {
-        panic!("the remaining lifetime's bound is the largest lifetime SupportedEdca admits");
-    }
-    if RemainingLifetime::MAX_TIME_UNITS >= 1 << 9 {
+    if RemainingLifetime::LONGEST.get() >= 1 << 9 {
         panic!("the remaining lifetime's bound fits its nine bits");
     }
 };
