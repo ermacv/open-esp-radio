@@ -111,7 +111,7 @@ pub struct Record {
     hart: u32,
     context: u32,
     /// The number of the start it was made in; zero where none was known.
-    start: u32,
+    made_in: u32,
     payload: [u8; PAYLOAD_BYTES],
     checksum: u32,
 }
@@ -132,7 +132,7 @@ impl Record {
         reason: 0,
         hart: 0,
         context: 0,
-        start: 0,
+        made_in: 0,
         payload: [0; PAYLOAD_BYTES],
         checksum: 0,
     };
@@ -185,7 +185,7 @@ impl Record {
         self.reason = head.reason;
         self.hart = head.hart;
         self.context = head.context;
-        self.start = head.start;
+        self.made_in = head.start;
         // The octets past the record's are zero, so no earlier supplement is this record's.
         self.payload = [0; PAYLOAD_BYTES];
         lay(&mut self.payload);
@@ -205,7 +205,7 @@ impl Record {
             self.reason,
             self.hart,
             self.context,
-            self.start,
+            self.made_in,
         ]
         .iter()
         .fold(SUM, |sum, word| fold(sum, &word.to_le_bytes()));
@@ -234,7 +234,7 @@ impl Record {
             reason: self.reason,
             hart: self.hart,
             context: self.context,
-            start: self.start,
+            start: self.made_in,
             payload,
             supplement: self.payload.get(beside(length)..).and_then(supplement_of),
         })
@@ -443,7 +443,7 @@ mod tests {
     fn a_record_names_its_start_and_its_checksum_covers_the_number() {
         let mut kept = written(Head { start: 41, ..PANIC }, [7]);
         assert_eq!(kept.peek().unwrap().start, 41);
-        kept.start = 42;
+        kept.made_in = 42;
         assert_eq!(kept.peek().unwrap_err(), Error::Corrupt);
     }
 

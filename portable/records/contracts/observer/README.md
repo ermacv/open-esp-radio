@@ -4,8 +4,7 @@
 `unsafe` code or dependencies, shared by the target and the host decoder. It
 holds typed events with their two-word encoding, and the contract through
 which an owner reports them. What an event becomes is its observer's: the
-record a trace keeps is [the trace](../../trace/README.md)'s, a record of the
-console [the diagnostics](../../diagnostics/README.md)'.
+record a trace keeps is [the trace](../../trace/README.md)'s.
 
 A protocol's owner does not hold an observer: it reports to a sink its caller
 lends one call ([events](../events/README.md)).
