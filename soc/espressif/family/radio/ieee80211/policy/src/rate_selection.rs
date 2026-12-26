@@ -361,7 +361,7 @@ impl<K: Ieee80211Capabilities, M: SignalMetadata, A: AckSnr, BA: BlockAckSnr>
         self.control = None;
     }
 
-    fn completed<D>(&mut self, _now: Instant, frame: FrameRates, completion: &SingleOutcome<A, D>) {
+    fn completed<D>(&mut self, now: Instant, frame: FrameRates, completion: &SingleOutcome<A, D>) {
         if frame != FrameRates::Data {
             return;
         }
@@ -385,7 +385,7 @@ impl<K: Ieee80211Capabilities, M: SignalMetadata, A: AckSnr, BA: BlockAckSnr>
             None => return,
         };
         if let Some(control) = &mut self.control {
-            control.observe_mpdu(transmissions, outcome, ack_snr_db);
+            control.observe_mpdu(now, transmissions, outcome, ack_snr_db);
         }
     }
 

@@ -1,6 +1,7 @@
 //! Opaque rate-schedule records, the codes and places in them, and the
 //! report profile the family's association rate control selects.
 
+use crate::rate_control::SuccessShare;
 use oer_portable_values_bounded::{Index, bits::U32};
 
 /// Octets in an opaque rate record supplied by the family policy.
@@ -92,6 +93,9 @@ pub struct RateScheduleRecordState {
     pub rate: RateCode,
     /// Publication budget carried by the record.
     pub retry_limit: u8,
+    /// The share of its transmissions at which it is worth its place, zero for a
+    /// record without one (octet 9).
+    pub threshold: SuccessShare,
     /// The record's place in its arena.
     pub index: RecordIndex,
 }

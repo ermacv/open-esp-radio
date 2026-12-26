@@ -59,6 +59,7 @@ fn recovered_boundary_records_match_the_pinned_tables() {
         RateScheduleRecordState {
             rate: RateCode::new(0x23),
             retry_limit: 2,
+            threshold: SuccessShare::of_parts(0x72),
             index: RecordIndex::constant::<0>(),
         }
     );
@@ -67,6 +68,7 @@ fn recovered_boundary_records_match_the_pinned_tables() {
         RateScheduleRecordState {
             rate: RateCode::new(0x29),
             retry_limit: 2,
+            threshold: SuccessShare::NONE,
             index: RecordIndex::constant::<13>(),
         }
     );

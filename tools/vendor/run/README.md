@@ -256,6 +256,8 @@ where a pair is refused or the tool could not run.
 | `key-installed` | libpp's `wDev_Insert_KeyEntry`, a CCMP key of each kind in the entries that the port gives it | `LinkWrites::install_pairwise`, `LinkWrites::install_group` | the entry's ten words are zeroed first; the entry is valid once its key is whole |
 | `key-end` | libpp's `hal_crypto_clr_key_entry` | `LinkWrites::remove_key` of an interface's last key, its reception off | the interface's cipher word is the cold start's again |
 | `systimer-target` | the ROM's `systimer_hal_set_alarm_target`, its conversion of a time given as the identity | `SystimerTarget0`'s `AlarmTarget::load` | the comparator is not switched off around its load; the target's words are read, and their bits without a field kept |
+| `rate-evaluated` | `rcUpdateRate` over a controller laid as memory, an HE link's, in twenty-one states | the rate policy's `RateControlState::evaluate` | it is evaluated as an exchange ends, not as the next frame is picked; an SNR below zero gives nothing of the share back |
+| `rate-good` | `TRC_PER_IS_GOOD`, on both sides of each of its edges | the rate policy's `is_good` | an SNR below zero gives nothing of the share back |
 
 The MAC's eight run in an image of their own: the pinned `libpp.a` linked over
 the ROM, the names only other libraries define at address zero, which no

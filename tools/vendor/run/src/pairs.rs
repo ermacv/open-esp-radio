@@ -42,6 +42,8 @@ pub mod mac_start;
 pub mod mac_stop;
 pub mod mac_tx_program;
 pub mod open_i2c;
+pub mod rate_evaluated;
+pub mod rate_good;
 mod rates;
 mod rx_agreement_added;
 mod rx_agreement_moved;
@@ -703,11 +705,15 @@ pub enum Paired {
     KeyEnd,
     /// `systimer_hal_set_alarm_target`, a comparator's load, against ours.
     SystimerTarget,
+    /// `rcUpdateRate`, the evaluation of the rate of frames sent alone, against ours.
+    RateEvaluated,
+    /// `TRC_PER_IS_GOOD`, whether a share is good enough for a faster record, against ours.
+    RateGood,
 }
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -725,6 +731,8 @@ impl Paired {
         Self::KeyInstalled,
         Self::KeyEnd,
         Self::SystimerTarget,
+        Self::RateEvaluated,
+        Self::RateGood,
     ];
 
     /// The pair's name.
@@ -747,6 +755,8 @@ impl Paired {
             Self::KeyInstalled => key_installed::PAIR.name,
             Self::KeyEnd => key_end::PAIR.name,
             Self::SystimerTarget => systimer_target::PAIR.name,
+            Self::RateEvaluated => rate_evaluated::PAIR.name,
+            Self::RateGood => rate_good::PAIR.name,
         }
     }
 
@@ -770,6 +780,8 @@ impl Paired {
             Self::KeyInstalled => key_installed::PAIR.vendor,
             Self::KeyEnd => key_end::PAIR.vendor,
             Self::SystimerTarget => systimer_target::PAIR.vendor,
+            Self::RateEvaluated => rate_evaluated::PAIR.vendor,
+            Self::RateGood => rate_good::PAIR.vendor,
         }
     }
 
@@ -793,6 +805,8 @@ impl Paired {
             Self::KeyInstalled => key_installed::PAIR.standing(),
             Self::KeyEnd => key_end::PAIR.standing(),
             Self::SystimerTarget => systimer_target::PAIR.standing(),
+            Self::RateEvaluated => rate_evaluated::PAIR.standing(),
+            Self::RateGood => rate_good::PAIR.standing(),
         }
     }
 
@@ -816,6 +830,8 @@ impl Paired {
             Self::KeyInstalled => key_installed::PAIR.differences.len(),
             Self::KeyEnd => key_end::PAIR.differences.len(),
             Self::SystimerTarget => systimer_target::PAIR.differences.len(),
+            Self::RateEvaluated => rate_evaluated::PAIR.differences.len(),
+            Self::RateGood => rate_good::PAIR.differences.len(),
         }
     }
 
@@ -839,6 +855,8 @@ impl Paired {
             Self::KeyInstalled => key_installed::PAIR.start,
             Self::KeyEnd => key_end::PAIR.start,
             Self::SystimerTarget => systimer_target::PAIR.start,
+            Self::RateEvaluated => rate_evaluated::PAIR.start,
+            Self::RateGood => rate_good::PAIR.start,
         }
     }
 
@@ -914,6 +932,12 @@ impl Paired {
                     format!("{case:x?}")
                 })
             }
+            Self::RateEvaluated => report(&rate_evaluated::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::RateGood => report(&rate_good::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
         }
     }
 }

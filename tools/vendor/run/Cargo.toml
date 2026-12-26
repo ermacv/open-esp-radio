@@ -14,6 +14,7 @@ oer-analysis-riscv-program = { path = "../../../analysis/riscv-program" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../ip/espressif/wifi-mac/block" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal", features = ["test-support"] }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../../../soc/espressif/esp32s31/drivers/radio/ieee80211" }
+oer-soc-espressif-family-radio-ieee80211-policy = { path = "../../../soc/espressif/family/radio/ieee80211/policy" }
 oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../soc/espressif/family/radio/ieee80211/transmit-book" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-portable-memory-dma = { path = "../../../portable/memory/dma", features = ["test-support"] }
