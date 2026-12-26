@@ -450,13 +450,15 @@ enum Carriage {
     Held { since: Instant, eapol: HeldEapol },
 }
 
-/// Whether EAPOL of a peer came for its controller while its link is held: the message may be the
-/// one behind which its data comes at once.
+/// The message of a handshake behind which the data of a held link comes at once.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum HeldEapol {
     None,
-    /// The last one, then.
+    /// The peer's: the last EAPOL of it came for its controller then.
     Came(Instant),
+    /// Ours, the station's Message 4. The access point sends under the key once it verified it (IEEE Std
+    /// 802.11-2024, 12.7.6.5), so a frame that the key verifies says that it has it.
+    Went,
 }
 
 impl Carriage {
@@ -474,10 +476,26 @@ impl Carriage {
         }
     }
 
-    /// Hold it from `now` on, or as long as it is held already.
+    /// Hold it from `now` on, or as long as it is held already. No answer to our message opens it any
+    /// more.
     const fn hold(&mut self, now: Instant) {
-        if let Self::Carrying = self {
-            *self = Self::held(now);
+        match self {
+            Self::Carrying => *self = Self::held(now),
+            Self::Held {
+                eapol: eapol @ HeldEapol::Went,
+                ..
+            } => *eapol = HeldEapol::None,
+            Self::Held {
+                eapol: HeldEapol::None | HeldEapol::Came(_),
+                ..
+            } => {}
+        }
+    }
+
+    /// Our message goes behind which the link's data does.
+    const fn message_goes(&mut self) {
+        if let Self::Held { eapol, .. } = self {
+            *eapol = HeldEapol::Went;
         }
     }
 
@@ -490,23 +508,12 @@ impl Carriage {
 
     /// EAPOL of the peer came at `now`.
     const fn eapol_came(&mut self, now: Instant) {
-        if let Self::Held { eapol, .. } = self {
+        if let Self::Held {
+            eapol: eapol @ (HeldEapol::None | HeldEapol::Came(_)),
+            ..
+        } = self
+        {
             *eapol = HeldEapol::Came(now);
-        }
-    }
-
-    /// Since when its first data is kept, while it is held and EAPOL came.
-    const fn first_data(self) -> Option<Instant> {
-        match self {
-            Self::Held {
-                eapol: HeldEapol::Came(came),
-                ..
-            } => Some(came),
-            Self::Held {
-                eapol: HeldEapol::None,
-                ..
-            }
-            | Self::Carrying => None,
         }
     }
 }
@@ -3654,7 +3661,16 @@ impl<Pace> Kept<Pace> {
                 Sleep::Awake => None,
                 Sleep::Asleep { poll, .. } => Some(poll),
             },
-            self.carriage.is(),
+            (
+                self.carriage.is(),
+                matches!(
+                    self.carriage,
+                    Carriage::Held {
+                        eapol: HeldEapol::Went,
+                        ..
+                    }
+                ),
+            ),
             self.hold,
             // A filter that accepted nothing is as any other.
             (self.accepted != RxDuplicateFilter::new()).then_some(self.accepted)

@@ -1060,6 +1060,83 @@ fn keys_go_before_a_frame_and_a_release_follows_its_delivery() {
     }
 }
 
+/// The access point has Message 4 and its acknowledgement was lost: its first frame under the key opens
+/// the link and is delivered, and the message's end says that it was. What proves nothing opens
+/// nothing: a frame to a group, one in the open, one of a link whose message did not go, and one of a
+/// link that a farewell holds.
+#[test]
+fn a_frame_under_the_key_says_that_message_4_came() {
+    use super::receive::{ciphered, data, qos_data, tags, under, verified};
+    let to_group = |number| {
+        let mut frame = data(number, 0x0800, 9);
+        frame[4..10].copy_from_slice(&[0xff; 6]);
+        under(&frame, 1, 1)
+    };
+    for resent in [false, true] {
+        running::<StationModel, _>(|run| {
+            let mut slot = MaybeUninit::<RoomOf<Station<'_, '_>>>::uninit();
+            let (engine, mut around) = protecting_over_qos(run, &mut slot);
+            linked(&mut *engine, |peer| {
+                let _ = peer.hold(&mut around.turn());
+            });
+            around.net.offer(1, UP0, DESTINATION);
+            let _ = engine.offered(&mut around.turn());
+            around.port.land(&ciphered(&qos_data(1, 1), 1), verified());
+            let _ = engine.received(&mut around.turn());
+            given(engine, &mut around, order(EAPOL, OPEN), |frame| {
+                frame.behind(keys(1)).then(Then::Release)
+            });
+            around.port.land(&to_group(2), verified());
+            around.port.land(&qos_data(3, 3), meta());
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(tags(&around), []);
+            if resent {
+                answers(engine, &mut around, VOICE, Air::NoAck);
+                answers(engine, &mut around, VOICE, Air::NoAck);
+                let end = frame_end(engine, &mut around);
+                assert_eq!(end, Some((FrameEnd::NotAcknowledged, true, true)));
+            }
+            around.port.land(&ciphered(&qos_data(4, 4), 2), verified());
+            around.port.land(&ciphered(&qos_data(5, 5), 3), verified());
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(tags(&around), [4, 5]);
+            if resent {
+                given(engine, &mut around, order(EAPOL, OPEN), |frame| {
+                    frame.then(Then::Release)
+                });
+            }
+            answers(engine, &mut around, VOICE, Air::NoAck);
+            answers(engine, &mut around, VOICE, Air::NoAck);
+            let (end, ..) = frame_end(engine, &mut around).unwrap();
+            assert_eq!(end, FrameEnd::Delivered);
+            let _ = engine.intake(&mut around.turn());
+            assert!(sent(&around).iter().any(|mpdu| named(mpdu).is_some()));
+        });
+    }
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<Station<'_, '_>>>::uninit();
+        let (engine, mut around) = protecting_over_qos(run, &mut slot);
+        linked(&mut *engine, |peer| {
+            let _ = peer.hold(&mut around.turn());
+        });
+        given(engine, &mut around, order(EAPOL, OPEN), |frame| {
+            frame.behind(keys(1)).then(Then::Release)
+        });
+        answers(engine, &mut around, VOICE, Air::NoAck);
+        answers(engine, &mut around, VOICE, Air::NoAck);
+        let _ = frame_end(engine, &mut around);
+        given(
+            engine,
+            &mut around,
+            order(FrameClass::Management, OPEN),
+            |frame| frame.then(Then::Farewell),
+        );
+        around.port.land(&ciphered(&qos_data(1, 1), 1), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), []);
+    });
+}
+
 /// All that goes to a peer without QoS under its key is one row of packet numbers to it, so EAPOL
 /// goes behind the data that was numbered before it, whatever its priority.
 #[test]

@@ -100,6 +100,12 @@ impl ReasonCode {
     pub const UNKNOWN_BLOCK_ACK: Self = Self(38);
     /// Requested from the peer STA due to timeout.
     pub const TIMEOUT: Self = Self(39);
+    /// The PMKID is not valid (`INVALID_PMKID`).
+    pub const INVALID_PMKID: Self = Self(49);
+    /// The Mobility Domain element is not valid (`INVALID_MDE`).
+    pub const INVALID_MDE: Self = Self(50);
+    /// The Fast BSS Transition element is not valid (`INVALID_FTE`).
+    pub const INVALID_FTE: Self = Self(51);
 
     /// The code `value`, a named one or not.
     pub const fn new(value: u16) -> Self {

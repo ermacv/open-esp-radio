@@ -73,7 +73,7 @@ pub(super) fn ciphered(plain: &[u8], number: u8) -> Vec<u8> {
 }
 
 /// The same under the key of `key_id`.
-fn under(plain: &[u8], number: u8, key_id: u8) -> Vec<u8> {
+pub(super) fn under(plain: &[u8], number: u8, key_id: u8) -> Vec<u8> {
     let body = if plain[0] == 0x88 { 26 } else { 24 };
     let mut frame = plain[..body].to_vec();
     frame[1] |= 0x40;

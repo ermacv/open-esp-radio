@@ -173,7 +173,9 @@ impl<P, G> Keys<P, G> {
 /// What follows a frame. The frame's end is told once it is done.
 pub enum Then {
     Nothing,
-    /// Once it is delivered the link's data goes.
+    /// Once it is delivered the link's data goes: once it is acknowledged, or, on a link with a key, as
+    /// the access point sends under the key. Its end is [`FrameEnd::Delivered`] then, whatever the air
+    /// said of it.
     Release,
     /// Once it is delivered the keys are installed, a pairwise one in the place of the link's.
     Keys(FrameKeys),
@@ -309,7 +311,8 @@ pub enum Unsent {
 /// What a frame came to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FrameEnd {
-    /// Its receiver acknowledged it, or it asks nobody to.
+    /// Its receiver acknowledged it, or it asks nobody to, or what came of its receiver says that it has
+    /// it ([`Then::Release`]).
     Delivered,
     /// It went, and nobody acknowledged it; or whether it went is not known.
     NotAcknowledged,
@@ -863,12 +866,13 @@ where
 {
     match command {
         StationCommand::Frame(ticket, mut frame) => {
-            if frame.then.rests()
-                && let Some(linked) = part(&mut engine.parts)
-                    .plane
-                    .linked_mut(PeerOf::ACCESS_POINT)
-            {
-                linked.kept.carriage.hold(turn.now);
+            let plane = &mut part(&mut engine.parts).plane;
+            if let Some(linked) = plane.linked_mut(PeerOf::ACCESS_POINT) {
+                match frame.then {
+                    Then::Unlink | Then::Farewell => linked.kept.carriage.hold(turn.now),
+                    Then::Release => linked.kept.carriage.message_goes(),
+                    Then::Nothing | Then::Keys(_) => {}
+                }
             }
             let keys = core::mem::replace(&mut frame.before, FrameKeys::NONE);
             engine.parts.lane().frame = FramePlace::Behind(ticket, frame);
@@ -1194,6 +1198,8 @@ where
         let sent = sent.map(|(_, _, fate)| fate);
         let writes = station.writes(PeerOf::ACCESS_POINT);
         let unlinked = station.unlinked(PeerOf::ACCESS_POINT);
+        let linked = station.plane.linked(PeerOf::ACCESS_POINT);
+        let carries = linked.is_some_and(|linked| linked.kept.carriage.is() == Carrying::Carrying);
         let lane = engine.parts.lane();
         match core::mem::replace(&mut lane.frame, FramePlace::Free) {
             FramePlace::Behind(ticket, frame) if !writes => {
@@ -1229,6 +1235,10 @@ where
                     (Then::Release, FrameEnd::Delivered) => {
                         lane.frame = FramePlace::Ended(ticket, end);
                         rest = rest.and(release(engine, turn).1);
+                    }
+                    // The access point opened the link by a frame under the key: it has this one.
+                    (Then::Release, _) if carries => {
+                        lane.frame = FramePlace::Ended(ticket, FrameEnd::Delivered);
                     }
                     (then, _) => {
                         lane.rooms_of(then);

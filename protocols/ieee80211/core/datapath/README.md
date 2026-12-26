@@ -249,6 +249,12 @@ the interface, so they stop no other client's. The release lets them go before w
 the link's end, its key's, or `ReceivePolicy::first` from that EAPOL on sends them home. No fragment
 is kept so. Without that EAPOL data of a held link is refused.
 
+**An access point's first frame says that it has our Message 4.** It sends under the key once it verified
+the message (IEEE Std 802.11-2024, 12.7.6.5), and the message's acknowledgement may be lost. So from a
+station's frame with `Then::Release` on, the first data to the station alone that the pairwise key
+verifies opens the link and is delivered, and the frame's end is `Delivered` whatever the air said. A
+frame to a group, one in the open and a fragment open nothing, nor does any behind a farewell.
+
 **What reaches the network is fresh, and once.** The hardware decrypts a
 frame and checks its integrity; it compares no packet number and hides no
 duplicate. Of the frames of one key and one lane (a TID; a frame without QoS

@@ -126,7 +126,9 @@ their concrete failure causes.
 The station retains up to ten SAE PMKSAs by BSSID and SSID. A repeat connection
 uses Open System authentication, names the cached PMKID in its association
 request and proves the cached PMK in the handshake. A PSK association uses
-neither that PMK nor that PMKID. Host wire peers validate SAE-only, transition,
+neither that PMK nor that PMKID. A cached PMKSA is forgotten with a failed authentication,
+association or handshake, and with the access point's farewell by reason 2, 6, 7, 15, 49, 50 or 51
+(`StaDisconnectReason::forgets_the_key`), so the next Connect makes another. Host wire peers validate SAE-only, transition,
 PSK-only and cached connections, including the transmitted M2 MIC. They are
 not ESP32-S31 hardware evidence.
 
@@ -509,7 +511,7 @@ key data that fails its integrity check. No unwrap is in flight across
 inputs.
 
 The installed-key phase before connection uses the same group-only exchange,
-under the original D4 M1/M3 deadline. Only a delivered M4 opens application
+under the original D4 M1/M3 deadline. Only a delivered M4 opens the station's application
 data. Replacing a deferred frame never extends that deadline. Connected has
 no group rekey or repeated-M3 timeout, the renewal's apart: the port guarantees a finite TX terminal,
 including watchdog Indeterminate. The AP ends an unsuccessful exchange by
@@ -531,7 +533,8 @@ as undelivered. Without its key, or with that key's packet numbers spent (`Unsen
 later frame would be refused too: the link ends without a farewell under it. An unsent connected
 group response releases its stage and permits the deferred successor without
 a local disconnect.
-M4 establishes Connected only as it is delivered. Other
+M4 establishes Connected only as it is delivered: acknowledged, or, while it is out, shown by the access
+point's first frame under the key ([the data plane](../../datapath/README.md)). Other
 radio outcomes wait for another M3 under
 the original handshake deadline; Disabled starts Leave. There is no automatic
 M4 retry after an indeterminate result. A repeated authenticated M3 may advance
@@ -631,20 +634,12 @@ Module tests exercise stale handshake and rule ends and what is said of a group 
 
 **Behaviour**
 
-- **PMKSA never forgotten.** `machine.rs::Station::begin_authentication`
-  only resumes and inserts; nothing calls `PmksaCache::remove`.
-  After an AP restart or cache expiry, status 53 repeats on every Connect
-  instead of falling back to full SAE.
 - **No link-loss detection.** `link_monitor.rs::StaLinkMonitor` exists but
   nothing uses it; `StaConfig` has no beacon-loss values and there is no
   `BeaconLoss` reason. A lost AP is never noticed.
-- **M4 is confirmed only by `Ended(Delivered)`.** `machine.rs::confirming_step`
-  does not take the first verified CCMP frame under the new PTK as
-  confirmation; the link holds its data until then, so protected data
-  received meanwhile is refused (`RxRefusal::LinkHeld`), and `leave_handshake`
-  sends a protected Deauthentication before confirmation.
-- **`Moved` is ignored in `Confirming`**
-  (`machine.rs`, `StationNotice::Moved`): only `Connected` reacts.
+- **A Message 4 whose repeats ended before the access point's first frame under the key** is as one that
+  was lost: the engine opens the link by that frame, and the station is not told, so the handshake's
+  deadline ends the link.
 - **No modem sleep.** Only `power_save.rs` is in the machine: the station
   tells its access point its power state, and never sleeps. No power save
   on hardware.

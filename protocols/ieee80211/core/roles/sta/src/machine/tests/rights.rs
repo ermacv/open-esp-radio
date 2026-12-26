@@ -157,6 +157,37 @@ fn a_link_stands_as_the_port_goes_there_and_back() {
     });
 }
 
+/// The port goes with the stay to another channel before the link stands: the link is there with it.
+#[test]
+fn a_link_that_does_not_stand_yet_goes_along_with_the_port() {
+    for confirming in [false, true] {
+        installed(|mint| {
+            let (mut world, ptk) = wpa2_associated::<2>(mint);
+            if confirming {
+                world.switches.on(Switch::HoldTransmissions);
+                world.receive(at(40), &retry_message3(&ptk, 3, 0x99));
+            }
+            world.arbiter.upstream(
+                at(50),
+                UpstreamFact::SwitchAnnounced {
+                    target: channel(11),
+                    mode: oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode::Continue,
+                    at: at(50),
+                },
+            );
+            notices(&mut world, at(50), true);
+            let on = match &world.station.state {
+                State::Handshake(handshake) if !confirming => handshake.channel,
+                State::Connected(connected) if confirming && !connected.stands() => {
+                    connected.channel
+                }
+                _ => panic!("the link does not stand yet"),
+            };
+            assert_eq!(on, channel(11));
+        });
+    }
+}
+
 /// A station that leaves gives an absence that did not begin back at once: it does not wait for its
 /// beginning.
 #[test]

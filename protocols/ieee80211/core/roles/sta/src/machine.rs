@@ -474,6 +474,47 @@ pub enum StaDisconnectReason {
     SaQueryTimeout,
 }
 
+impl StaDisconnectReason {
+    /// Whether the key that an SAE exchange with the access point made is forgotten with a link that ends
+    /// so: the access point may not know it any more, and the next join makes another.
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d
+    /// `components/wpa_supplicant/esp_supplicant/src/esp_wpa_main.c` (`wpa_sta_disconnected_cb`): the
+    /// access point's farewell with 2, 6, 7, 15, 49, 50 or 51, a failed authentication, association or
+    /// handshake. A lost beacon is not among them.
+    const fn forgets_the_key(self) -> bool {
+        match self {
+            Self::AuthenticationFailed | Self::AssociationFailed | Self::HandshakeFailed => true,
+            Self::Peer { reason_code } => matches!(
+                reason_code,
+                ReasonCode::PREVIOUS_AUTHENTICATION_INVALID
+                    | ReasonCode::INVALID_CLASS2_FRAME
+                    | ReasonCode::INVALID_CLASS3_FRAME
+                    | ReasonCode::FOUR_WAY_HANDSHAKE_TIMEOUT
+                    | ReasonCode::INVALID_PMKID
+                    | ReasonCode::INVALID_MDE
+                    | ReasonCode::INVALID_FTE
+            ),
+            Self::InvalidEapol(_)
+            | Self::RetainedSecurityIes(_)
+            | Self::TransmitRefused(_)
+            | Self::Requested
+            | Self::NotFound { .. }
+            | Self::NoAdmittedFormat { .. }
+            | Self::HeWithoutHtCapabilities { .. }
+            | Self::Refused(_)
+            | Self::Arbiter(_)
+            | Self::Sae(_)
+            | Self::HeNotGranted
+            | Self::UnsupportedEdca
+            | Self::DeadlineOverflow
+            | Self::NoAdmittedAccessCategory
+            | Self::NoRandom
+            | Self::SaQueryTimeout => false,
+        }
+    }
+}
+
 /// The scan list's channels at most.
 const CHANNEL_CAPACITY: usize = 16;
 /// The 40 MHz channels a join may tune at most: a secondary above and one
@@ -914,6 +955,18 @@ impl<T: StaTypes, K> State<T, K> {
                 brings,
                 deferred: DeferredEapol::Empty,
             });
+        }
+    }
+
+    /// The access point that the station is in or on its way into.
+    const fn joined(&self) -> Option<Bssid> {
+        match self {
+            Self::Join(join) => Some(join.access_point.bssid),
+            Self::Handshake(handshake) => Some(handshake.bssid),
+            Self::Connected(connected) => Some(connected.bssid),
+            Self::Idle | Self::Scan(_) | Self::Leave(_) | Self::Report(_) | Self::Finished(_) => {
+                None
+            }
         }
     }
 
@@ -2958,6 +3011,12 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
         if !matches!(change, Change::Keep) && state.computes() {
             *self.curve = CurveUse::Abandoned;
         }
+        if let Change::Leave { reason, .. } = &change
+            && reason.forgets_the_key()
+            && let Some(bssid) = state.joined()
+        {
+            self.pmksa.remove(bssid);
+        }
         state.apply(change);
     }
 
@@ -3190,11 +3249,17 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                 *self.lease = LeaseRight::Home(place);
                 self.lease_ended(state, LeaseEnd::Cancelled)
             }
+            // The stay went along, whatever the link has come to on it.
             StationNotice::Moved(channel) => {
-                if let State::Connected(connected) = &mut *state
-                    && connected.stands()
-                {
-                    connected.channel = channel;
+                match &mut *state {
+                    State::Join(join) => join.channel = channel,
+                    State::Handshake(handshake) => handshake.channel = channel,
+                    State::Connected(connected) => connected.channel = channel,
+                    State::Idle
+                    | State::Scan(_)
+                    | State::Leave(_)
+                    | State::Report(_)
+                    | State::Finished(_) => {}
                 }
                 Change::Keep
             }
