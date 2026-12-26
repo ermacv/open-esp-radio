@@ -280,3 +280,86 @@ fn a_new_link_pays_what_is_left_of_its_places_debt_once() {
         "2000 are left, and paid once"
     );
 }
+
+/// The accounts as their rule says them, every one written at every levelling.
+struct Plain {
+    asked: QueueSet<3>,
+    served: [[u32; TIDS]; 3],
+    peer_served: [[u32; 4]; 3],
+}
+
+impl Plain {
+    fn level(&mut self, asking: &QueueSet<3>) {
+        for category in WmmAccessCategory::ALL {
+            let both = |queue: &QueueId<3>| self.asked.has(*queue) && asking.has(*queue);
+            let any = |set: &QueueSet<3>, peer| {
+                QueueId::of_category(peer, category).any(|queue| set.has(queue))
+            };
+            let least = Peer::every()
+                .filter(|peer| any(&self.asked, *peer) && any(asking, *peer))
+                .map(|peer| *category.select(peer.entry(&self.peer_served)))
+                .min();
+            for account in &mut self.peer_served {
+                since(category.select_mut(account), least);
+            }
+            for peer in Peer::every() {
+                let least = QueueId::of_category(peer, category)
+                    .filter(both)
+                    .map(|queue| queue.read(&self.served))
+                    .min();
+                for queue in QueueId::of_category(peer, category) {
+                    since(queue.slot(&mut self.served), least);
+                }
+            }
+        }
+        self.asked = asking.clone();
+    }
+
+    fn charge(&mut self, queue: QueueId<3>, micros: u32) {
+        *queue.slot(&mut self.served) += micros;
+        let peer = queue.peer().slot(&mut self.peer_served);
+        *queue.category().select_mut(peer) += micros;
+    }
+}
+
+/// Going over those that owe alone leaves every account as going over all of them does.
+#[test]
+fn the_accounts_are_as_if_each_were_written_at_every_levelling() {
+    let mut queues = Access::new();
+    let mut plain = Plain {
+        asked: QueueSet::EMPTY,
+        served: [[0; TIDS]; 3],
+        peer_served: [[0; 4]; 3],
+    };
+    let mut drawn = 0x2545_f491_u32;
+    let mut draw = || {
+        drawn ^= drawn << 13;
+        drawn ^= drawn >> 17;
+        drawn ^= drawn << 5;
+        drawn
+    };
+    for _ in 0..4_000 {
+        let word = draw();
+        let queue = of(
+            u8::try_from(word % 3).unwrap(),
+            WmmUserPriority::ALL[usize::try_from(word >> 8 & 7).unwrap()],
+        );
+        if word >> 16 & 3 == 0 {
+            let mut asking = QueueSet::EMPTY;
+            let word = draw();
+            for (at, queue) in QueueSet::<3>::ALL.each().enumerate() {
+                if word >> at & 1 != 0 {
+                    asking.insert(queue);
+                }
+            }
+            queues.level(&asking);
+            plain.level(&asking);
+        } else {
+            let micros = word >> 24;
+            queues.charge(queue, estimated(micros));
+            plain.charge(queue, micros);
+        }
+        assert_eq!(queues.served, plain.served);
+        assert_eq!(queues.peer_served, plain.peer_served);
+    }
+}

@@ -512,7 +512,7 @@ fn a_queue_that_cannot_go_gives_its_turn_to_the_next() {
         let mut asked = Vec::new();
         let did = publish_chosen(
             &mut around.port,
-            |_| true,
+            &QueueSet::ALL,
             QueueSet::first,
             |_, queue| {
                 asked.push(queue.tid());

@@ -304,7 +304,7 @@ impl<'id> World<'id> {
     fn offer(&mut self, frame: &[u8], priority: WmmUserPriority) -> Intake {
         let tid = self.plane.tid(ACCESS_POINT_PEER, priority);
         let queue = QueueOf::of_tid(tid.unwrap_or(priority));
-        let front = match self.plane.may_lend(&self.port, |_| true, queue) {
+        let front = match self.plane.may_lend(&self.port, &QueueSet::ALL, queue) {
             Ok(front) => front,
             Err(waits) => return Intake::Wait(waits),
         };
