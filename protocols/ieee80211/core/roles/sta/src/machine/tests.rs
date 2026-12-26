@@ -5023,6 +5023,7 @@ mod repeated_message3;
 mod restart;
 mod rights;
 mod sae;
+mod turns;
 
 /// A Block Ack agreement needs a QoS association of an HT or HE format:
 /// neither alone admits one.

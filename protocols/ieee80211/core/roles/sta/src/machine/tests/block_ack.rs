@@ -132,3 +132,79 @@ fn the_engine_hears_the_end_of_a_negotiation_that_came_to_nothing() {
         });
     }
 }
+
+/// An open Action is the access point's to this station by every address and by no Protected bit: one
+/// field that is another's makes it nobody's.
+#[test]
+fn an_open_action_is_the_link_s_by_each_of_its_fields() {
+    let body = encode_addba_request(
+        DialogToken::new(17),
+        Tid::constant::<0>(),
+        BlockAckWindow::constant::<16>(),
+        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
+        oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport::Supported,
+        SequenceNumber::ZERO,
+    );
+    let mut action = std::vec![0; 24];
+    action[0] = 0xd0;
+    action[4..10].copy_from_slice(&LOCAL);
+    action[10..16].copy_from_slice(&BSSID);
+    action[16..22].copy_from_slice(&BSSID);
+    action.extend_from_slice(&body);
+    let taken = |frame: &[u8]| {
+        let Ok(Received::Management(heard)) = crate::receive::classify(frame) else {
+            return false;
+        };
+        let local = OwnAddress::new(IndividualAddress::new(Eui48::new(LOCAL)).unwrap());
+        super::super::block_ack::unprotected_action(heard, local, the_bssid()).is_some()
+    };
+    assert!(taken(&action));
+    // The subtype, the To DS, From DS, More Fragments and Protected bits, each address, a fragment's
+    // number.
+    for (octet, bits) in [
+        (0, 0x10),
+        (1, 0x01),
+        (1, 0x02),
+        (1, 0x04),
+        (1, 0x40),
+        (9, 1),
+        (15, 1),
+        (21, 1),
+        (22, 1),
+    ] {
+        let mut other = action.clone();
+        other[octet] ^= bits;
+        assert!(!taken(&other), "{octet}: {bits:#x}");
+    }
+}
+
+/// A BlockAck of the access point's says that the agreement is not idle: its end is counted anew.
+#[test]
+fn a_block_ack_holds_an_agreement() {
+    installed(|mint| {
+        let mut world = connected_world(mint);
+        world.station.config.tx_block_ack =
+            Some(crate::machine::tx_block_ack::tests::operational());
+        let State::Connected(connected) = &mut world.station.state else {
+            panic!("the world is connected");
+        };
+        connected.tx_block_ack = crate::machine::TxAgreements::Started;
+        world.run(at(40));
+        let idle = world.deadline().expect("the agreement may end");
+        world.station.tx_block_ack(WmmUserPriority::UP0, at(130));
+        world.run(idle);
+        assert!(
+            !world
+                .link_actions
+                .contains(&LinkSeen::Agreement(0, Agreed::Nothing))
+        );
+        let idle = world.deadline().expect("it may end later");
+        assert_eq!(idle, at(130).saturating_add(Duration::from_secs(5)));
+        world.run(idle);
+        assert!(
+            world
+                .link_actions
+                .contains(&LinkSeen::Agreement(0, Agreed::Nothing))
+        );
+    });
+}

@@ -59,14 +59,6 @@ pub struct StaPhyRequest<K> {
     brand: core::marker::PhantomData<fn() -> K>,
 }
 
-impl<K> Clone for StaPhyRequest<K> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<K> Copy for StaPhyRequest<K> {}
-
 impl<K> PartialEq for StaPhyRequest<K> {
     fn eq(&self, other: &Self) -> bool {
         self.formats == other.formats && self.widest == other.widest
@@ -83,6 +75,14 @@ impl<K> core::fmt::Debug for StaPhyRequest<K> {
             .finish()
     }
 }
+
+impl<K> Clone for StaPhyRequest<K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<K> Copy for StaPhyRequest<K> {}
 
 /// Why a request is none.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -269,10 +269,6 @@ pub enum StaAssociatedPeerError {
     /// An HE association whose Association Response's HE elements give no
     /// peer state.
     HePeer(oer_protocols_ieee80211_wire::he::HeElementError),
-    /// An HE association whose Association Response carries no HE
-    /// Capabilities or no HE Operation element: the access point did not
-    /// associate the station as an HE station.
-    HeNotGranted,
     /// An HE association whose Association Response's HE Capabilities no
     /// longer admit HE20 (HE-MCS 0..9 both ways on one stream): a change from
     /// the scanned access point the station does not take.
@@ -294,7 +290,6 @@ impl StaAssociatedPeerError {
             Self::HeCapabilities(_)
                 | Self::HeOperation(_)
                 | Self::HePeer(_)
-                | Self::HeNotGranted
                 | Self::HeUnsupported
                 | Self::HeElementsUnusable
                 | Self::HeAssociation(_)
@@ -351,9 +346,7 @@ impl StaAssociatedPeer {
                     return Err(StaAssociatedPeerError::HeElementsUnusable);
                 }
                 let (capability, operation) = (he.capability(), he.operation());
-                if capability.is_empty() || operation.is_empty() {
-                    return Err(StaAssociatedPeerError::HeNotGranted);
-                }
+                // One that is missing does not parse.
                 let capabilities = parse_he_capabilities(capability)
                     .map_err(StaAssociatedPeerError::HeCapabilities)?;
                 if !capabilities.supports_bidirectional_mcs9() {

@@ -10,19 +10,6 @@ pub struct LinkEpoch {
     sequence: u64,
 }
 
-impl LinkEpoch {
-    /// The attempt's number, for a reader that tells two apart.
-    pub const fn sequence(self) -> u64 {
-        self.sequence
-    }
-
-    /// The connection `sequence`, for a host test.
-    #[cfg(any(test, feature = "test-support"))]
-    pub const fn for_test(sequence: u64) -> Self {
-        Self { sequence }
-    }
-}
-
 /// The station's counter of its connection attempts.
 #[derive(Debug)]
 pub(crate) struct LinkEpochs {

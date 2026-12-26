@@ -755,10 +755,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "758/17",
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/request.rs::StationScanChannelOrderIter.preferred",
-        "758/17",
-    ),
-    (
         "protocols/ieee80211/wire/src/scan.rs::ScanRecord.ds_channel",
         "correct: a beacon's DS Parameter Set, absent when it carries none",
     ),

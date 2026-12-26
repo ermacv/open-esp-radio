@@ -29,7 +29,6 @@ oer-protocols-ieee80211-core-datapath = { path = "../../datapath" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-portable-records-contracts-events = { path = "../../../../../portable/records/contracts/events" }
 oer-protocols-radio-contracts-installation = { path = "../../../../radio/contracts/installation" }
-oer-protocols-radio-regulatory = { path = "../../../../radio/regulatory" }
 
 [dev-dependencies]
 oer-protocols-ieee80211-core-upper-mac = { path = "../../upper-mac", features = ["test-support"] }

@@ -244,36 +244,5 @@ impl<'r, const N: usize> ScanTable<'r, N> {
     }
 }
 
-/// Select the strongest complete observation with an exact SSID match.
-pub fn best_matching_ssid<'a>(
-    observations: impl IntoIterator<Item = &'a BssObservation>,
-    ssid: &[u8],
-) -> Option<&'a BssObservation> {
-    observations
-        .into_iter()
-        .filter(|observation| {
-            observation.record.ssid_bytes() == ssid && (1..=13).contains(&observation.channel)
-        })
-        .max_by_key(|observation| observation.rssi)
-}
-
-/// Select the strongest exact SSID match that admits the station's security
-/// policy.
-pub fn best_matching_ssid_and_security<'a>(
-    observations: impl IntoIterator<Item = &'a BssObservation>,
-    ssid: &[u8],
-    policy: crate::security::StaSecurityPolicy,
-) -> Option<&'a BssObservation> {
-    observations
-        .into_iter()
-        .filter(|observation| {
-            let record = &observation.record;
-            record.ssid_bytes() == ssid
-                && (1..=13).contains(&observation.channel)
-                && crate::security::select_association_rsn(record, policy).is_ok()
-        })
-        .max_by_key(|observation| observation.rssi)
-}
-
 #[cfg(test)]
 pub(crate) mod tests;

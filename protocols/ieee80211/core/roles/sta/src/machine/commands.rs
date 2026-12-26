@@ -121,15 +121,9 @@ impl<Path: PoolPath> fmt::Debug for StaRequest<'_, Path> {
             .finish()
     }
 }
-impl<Path: PoolPath> PartialEq for StaRequest<'_, Path> {
-    fn eq(&self, other: &Self) -> bool {
-        self.correlation == other.correlation && self.command() == other.command()
-    }
-}
-impl<Path: PoolPath> Eq for StaRequest<'_, Path> {}
 
 /// A command which was not admitted; no later terminal is owed.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct StaCommandRefused<
     'id,
     Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
@@ -175,7 +169,7 @@ pub enum StaCommandOutcome {
 }
 
 /// The unique terminal returning the original accepted request.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug)]
 #[must_use = "deliver the terminal to the requesting application"]
 pub struct StaCommandTerminal<
     'id,

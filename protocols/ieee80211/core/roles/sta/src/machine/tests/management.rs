@@ -630,3 +630,25 @@ fn an_sa_query_without_an_answer_says_so() {
     management.received_query(SaQuery::Response { transaction });
     assert!(management.advance(at(5_000)).is_ok());
 }
+
+/// While no frame can go, or a Request waits already, the procedure asks for a turn at its end alone.
+/// Else it does as its next Request is due.
+#[test]
+fn an_sa_query_asks_for_a_turn_only_where_it_can_use_one() {
+    use super::super::SendRoom;
+    let mut management = ManagementProtection::new();
+    assert_eq!(management.deadline(SendRoom::Free), None);
+    let mut random = Draws {
+        draws: 0,
+        gives: Gives::Octets,
+    };
+    management.start_query(at(0), &mut random).unwrap();
+    let over = Some(at(1_024));
+    // Its first Request waits.
+    assert_eq!(management.deadline(SendRoom::Free), over);
+    let request = management.pending().unwrap();
+    management.submitted(request);
+    assert_eq!(management.deadline(SendRoom::Blocked), over);
+    let next = management.deadline(SendRoom::Free).unwrap();
+    assert!(next < at(1_024));
+}

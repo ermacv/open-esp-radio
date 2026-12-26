@@ -199,14 +199,6 @@ pub struct StaSaeAuthentication {
     phase: Phase,
 }
 
-impl core::fmt::Debug for StaSaeAuthentication {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("StaSaeAuthentication")
-            .field("deadline", &self.next_deadline())
-            .finish_non_exhaustive()
-    }
-}
-
 impl StaSaeAuthentication {
     /// Begin the exchange with `bssid`: its first operation is owed.
     pub fn new(local: OwnAddress, bssid: Bssid, credential: &SaeCredential, pwe: SaePwe) -> Self {

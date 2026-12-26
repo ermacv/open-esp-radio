@@ -290,12 +290,12 @@ Module map:
   plan is computed in `TsfInstant`s of one TSF generation the caller tracks;
   its intervals and guards are `TsfDuration`s. A guard before the epoch is
   `BeforeTsfEpoch`, and an endpoint beyond the epoch is `BeyondTsfRange`;
-- `request`: caller-visible station configuration and selection values.
+- `request`: the listen interval, and the power modes that an application may ask for.
 
 This is not a generic 802.11 frame crate and it is not an ESP32 backend.
 
-`StaAssociationRuntime` owns one of the initial request epoch, comeback wait
-or returned request epoch. Both polling and management RX consume this owner;
+`StaAssociationRuntime` owns the initial request epoch or the one behind a temporary
+refusal, which begins at its comeback time. Both polling and management RX consume this owner;
 only a continuing result returns it. Success, rejection and timeout consume
 the association, so no terminal flag or repeatable terminal operation remains.
 A comeback retains the received-frame count and gets a fresh request schedule

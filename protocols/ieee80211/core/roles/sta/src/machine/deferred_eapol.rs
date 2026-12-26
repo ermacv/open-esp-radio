@@ -28,6 +28,7 @@
 
 use super::{DEFAULT_EAPOL_FRAME_CAPACITY, EapolProtection, RsnConnectedSupplicantError};
 use oer_protocols_ieee80211_core_security_rsn::supplicant::RsnGroupKeyFrame;
+use oer_protocols_ieee80211_wire::eapol::ReplayCounter;
 
 type VerifiedFrame = RsnGroupKeyFrame<DEFAULT_EAPOL_FRAME_CAPACITY>;
 
@@ -45,15 +46,15 @@ pub(super) struct PendingGroupM1 {
 
 impl PendingM3 {
     /// The replay counter authenticated with this frame's MIC.
-    fn replay_counter(&self) -> u64 {
-        self.request.replay_counter().get()
+    fn replay_counter(&self) -> ReplayCounter {
+        self.request.replay_counter()
     }
 }
 
 impl PendingGroupM1 {
     /// The replay counter authenticated with this frame's MIC.
-    fn replay_counter(&self) -> u64 {
-        self.request.replay_counter().get()
+    fn replay_counter(&self) -> ReplayCounter {
+        self.request.replay_counter()
     }
 }
 
