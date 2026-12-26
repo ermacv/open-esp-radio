@@ -21,7 +21,7 @@
 //! one address has one exchange, and one operation runs at a time. What is
 //! left is that after an exchange that failed or gave way the next Commit
 //! costs its sender one frame and not two; and a station whose Commit was lost
-//! after its token was read may send it again.
+//! after its token was read may send it again. The owner's word, 2026-12-26.
 //!
 //! Received bytes reach [`SaeTokenKey::check`]; nothing here panics on them.
 

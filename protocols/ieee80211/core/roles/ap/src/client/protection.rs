@@ -53,6 +53,7 @@ enum Query {
     /// Requests. But a client that dozes hears none, and whether it dozes is said by one bit
     /// that anybody can send: two forged association requests would end its association. A
     /// client that has lost it listens, and acknowledges a Request, which takes no key.
+    /// The owner's word, 2026-12-26.
     Running {
         query: RunningSaQuery,
         since: Instant,
@@ -78,7 +79,7 @@ enum Query {
     /// lets the request of any later day through. SOURCE(esp32s31): the vendor
     /// disassociates the client at once (pinned
     /// `libnet80211.a[ieee80211_hostap.o]::ap_sa_query_timeout_process`
-    /// +0x70).
+    /// +0x70). The owner's word, 2026-12-22.
     Unanswered {
         asked: Asked,
         /// Until then the engine's word is fresh: for as long as a query runs, whose silence it

@@ -90,6 +90,7 @@ impl DataHeaderTemplate {
     /// header whoever comes and goes: the frames of a group key go in one order of packet numbers,
     /// which each receiver counts in a lane of the frame's TID or of none, and a header that changed
     /// with the members would part what lies in the port already into two.
+    /// The owner's word, 2026-12-26.
     pub const fn to_group(bssid: IndividualAddress, protection: LinkProtection) -> Self {
         let addresses = [Eui48::BROADCAST, bssid.get()];
         Self::of(LinkEnd::Group, addresses, PeerQos::NonQos, protection)

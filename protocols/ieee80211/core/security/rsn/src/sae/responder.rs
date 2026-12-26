@@ -26,7 +26,7 @@
 //! vendor sends its Commit first and computes then, and a Confirm waits in its
 //! task's queue meanwhile (`components/wpa_supplicant/src/ap/ieee802_11.c`,
 //! `sae_sm_step`; `esp_supplicant/src/esp_wpa3.c`, `esp_wpa3_hostap_task`, of
-//! the revision below).
+//! the revision below). The owner's word, 2026-12-26.
 //!
 //! # An engine that stops
 //!
@@ -609,7 +609,7 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
     /// vendor refuses the newcomer while its station table is full (ESP-IDF
     /// `7b9cc1ac79f865983f59bb8ff3ff43eb74ff1dbe`
     /// `components/wpa_supplicant/esp_supplicant/src/esp_wpa3.c`,
-    /// `wpa3_process_rx_commit`).
+    /// `wpa3_process_rx_commit`). The owner's word, 2026-12-22.
     fn giving_way(&self) -> Option<Index<EXCHANGES>> {
         Index::every()
             .filter_map(|place| match place.entry(&self.exchanges) {
@@ -671,7 +671,7 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
             // another Confirm for a higher counter (ESP-IDF
             // `7b9cc1ac79f865983f59bb8ff3ff43eb74ff1dbe`
             // `components/wpa_supplicant/src/ap/ieee802_11.c`, `sae_sm_step`,
-            // `SAE_ACCEPTED`).
+            // `SAE_ACCEPTED`). The owner's word, 2026-12-22.
             Exchange::Accepted { say, .. } => {
                 *say = Say::Owed;
                 SaeReceived::Taken
@@ -679,7 +679,7 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
             // DEPARTURE: a Confirm before the keys are there is dropped, and
             // so is one after an exchange that failed. SOURCE: the vendor
             // answers 15 to a Confirm it has no keys for (the same file,
-            // `handle_auth_sae`).
+            // `handle_auth_sae`). The owner's word, 2026-12-22.
             Exchange::Free
             | Exchange::Checking(..)
             | Exchange::Computing(..)

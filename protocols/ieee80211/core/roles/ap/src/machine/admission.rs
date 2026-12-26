@@ -46,7 +46,7 @@ pub(super) enum Admission<'m, 'r, const EXCHANGES: usize> {
 /// refuses the newcomer while its node table is full (pinned
 /// `libnet80211.a[ieee80211_hostap.o]::hostap_auth_open` +0x94..0xd4) and
 /// keeps an unassociated node for 15 s (`hostap_handle_timer_process`
-/// +0x196..0x1bc).
+/// +0x196..0x1bc). The owner's word, 2026-12-22.
 pub(super) fn place_for_newcomer<const CLIENTS: usize>(
     places: &[Occupied<'_, Place>; CLIENTS],
     limit: ApClientLimit<CLIENTS>,
@@ -167,7 +167,7 @@ pub(super) fn admit<'a, const EXCHANGES: usize>(
             // resumed too. SOURCE: the open part of the vendor's has none
             // (ESP-IDF `4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d`
             // `components/wpa_supplicant/src/ap/wpa_auth_ie.c`,
-            // `wpa_validate_wpa_ie`).
+            // `wpa_validate_wpa_ie`). The owner's word, 2026-12-22.
             if request.sae_h2e && *shared.context() == SaePwe::HuntingAndPecking {
                 return Err(StatusCode::UNSPECIFIED_FAILURE);
             }
