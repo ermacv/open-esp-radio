@@ -32,6 +32,7 @@ oer-protocols-network-core = { path = "../../network/core" }
 oer-protocols-network-runtime = { path = "../../network/runtime" }
 oer-protocols-radio-contracts-installation = { path = "../../radio/contracts/installation" }
 oer-protocols-radio-regulatory = { path = "../../radio/regulatory", features = ["test-support"] }
+oer-tools-test-ui-cases = { path = "../../../tools/test/ui-cases" }
 
 [lints]
 workspace = true

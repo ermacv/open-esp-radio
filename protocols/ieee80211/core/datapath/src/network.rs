@@ -31,6 +31,8 @@
 //! - *It has read every unit that it was lent before a grant before it answers that grant.* So an
 //!   answer that no more waits for a peer speaks of those units' frames too.
 
+use core::marker::PhantomData;
+
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee802_wire::ethernet::HEADER_LEN as ETHERNET_HEADER_LEN;
@@ -83,8 +85,13 @@ pub trait Receives<L, const PEERS: usize> {
 
 /// The network's transmit half, `B` a buffer the port lends, for the engine of `PEERS`
 /// peers and frames of at most `MSDU` octets behind their Ethernet header. No call of it
-/// refuses: a lane has a cell for every buffer that can be out.
+/// refuses: it has room for every buffer that can be out ([`Self::BUFFERS`]).
 pub trait Sends<B, const PEERS: usize, const MSDU: usize> {
+    /// The most buffers that it has room for at once: every one that was granted and whose answer
+    /// was not taken, those of links that ended among them. An engine that lends more does not
+    /// build ([`Holds`]).
+    const BUFFERS: usize;
+
     /// The most frames to a group that wait here for an access point's group; none of a
     /// station's network, whose access point takes them.
     ///
@@ -118,6 +125,26 @@ pub trait Sends<B, const PEERS: usize, const MSDU: usize> {
 
     /// The next answer, in the order of the grants.
     fn answer(&mut self) -> Option<Answer<B, PEERS, MSDU>>;
+}
+
+/// That the network `N` has room for the `LENT` buffers that its engine has out at once: a constant
+/// alone, so what does not hold does not build.
+pub struct Holds<N, B, const PEERS: usize, const MSDU: usize, const LENT: usize>(
+    PhantomData<(N, B)>,
+);
+
+impl<N, B, const PEERS: usize, const MSDU: usize, const LENT: usize> Holds<N, B, PEERS, MSDU, LENT>
+where
+    N: Sends<B, PEERS, MSDU>,
+{
+    /// It has.
+    pub const PROVEN: () = {
+        if N::BUFFERS < LENT {
+            panic!(
+                "the network has room for every buffer the engine has out at once: LENT <= BUFFERS"
+            );
+        }
+    };
 }
 
 /// The network's end of the data path: both halves.

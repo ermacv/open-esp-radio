@@ -366,6 +366,8 @@ impl<const PEERS: usize> Net<Grant<ModelRoom, PEERS, MSDU>> {
 }
 
 impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Net<Grant<ModelRoom, PEERS, MSDU>> {
+    /// Its queue grows.
+    const BUFFERS: usize = usize::MAX;
     const GROUP_FRAMES: u8 = GROUP_FRAMES;
 
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48) {

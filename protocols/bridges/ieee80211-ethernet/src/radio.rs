@@ -232,6 +232,7 @@ impl<
     const GROUP: u8,
 > Sends<B, PEERS, MSDU> for Radio<'_, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP>
 {
+    const BUFFERS: usize = BUFFERS;
     const GROUP_FRAMES: u8 = GROUP;
 
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48) {

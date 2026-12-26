@@ -6,7 +6,8 @@
 //! `UNITS` of them, and the first has a word for each. It has a cell for every word that can be in
 //! it: `LANE` is the sum of the three.
 //!
-//! - *Buffers*: no more are out than the engine lends at once, and `BUFFERS` is that number.
+//! - *Buffers*: no more are out than the engine lends at once, and one that lends more than
+//!   `BUFFERS` does not build with it.
 //! - *Links*: a peer has one change in the lane. A newer one waits at the radio's end until the
 //!   network's has read it, and only the newest of those does.
 //! - *Units*: [`Radio`] gives the engine room for those alone that have a cell in their lane.

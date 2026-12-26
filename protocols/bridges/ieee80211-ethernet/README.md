@@ -43,8 +43,8 @@ a buffer when it answers it, as the engine asks, and knows of a link before it g
 it. Each has its cell (`Lanes`). A link that changes faster than the network looks has one change in
 the lane, and the newest waits at the radio's end.
 
-**The composition's part**: `BUFFERS` is the number of buffers that the engine lends at once, its
-`LENT`. A lane of fewer cells would lose a buffer.
+`BUFFERS` is the number of buffers that the engine lends at once, its `LENT`, or more: the bridge says
+it as `Sends::BUFFERS`, and an engine that lends more does not build with it.
 
 ## Ends
 
