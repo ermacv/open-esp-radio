@@ -107,8 +107,10 @@ Data is not run, so it lies with the thing it tells of: a chip's facts in
 Each `ip/<vendor>/<unit>` is a unit that holds its parts: `facts/`, its facts,
 hand-written (its registers and commands with their access forms, how its words
 divide among owners, what it asks of what carries it, and the sources they
-cite); `block/`, its devices and operations, whose recipe renders the facts; and,
-where a test needs one, `model/`, its host model. A unit is a block inside a SoC, whose instances, their
+cite); `block/`, its devices and operations, whose recipe renders the facts;
+where the hardware and its driver share a list, the order kept over it, without
+`unsafe` and without a register (`wifi-mac/receive-order/`), over which `block/` has the
+atoms; and, where a test needs one, `model/`, its host model. A unit is a block inside a SoC, whose instances, their
 bindings and the owners of their divisions are the chip's, or a part that a
 package, a module or a board carries beside the SoC (its type says `space =
 "byte-registers"`), whose operations are sans-IO over a transport's interface of

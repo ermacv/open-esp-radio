@@ -2,13 +2,13 @@
 //! port can vouch for it and how long it is ([`frame`]), and the port contract's
 //! evidence.
 
+use oer_ip_espressif_wifi_mac_block::receive::FRAME_AT;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{Aggregation, RxEvidence, RxMeta};
 use oer_protocols_ieee80211_wire::{channel::Channel, power::Dbm, signal::HtSig};
 use oer_soc_espressif_esp32s31_hal::layouts::{
     WifiRxControlPrefix, WifiRxControlTail, wifi_rx_control_prefix::bb_format::BbFormat,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::FRAME_AT;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::FrameBytes;
 
 /// The octets of a receive header without optional ones: the prefix, then the tail.

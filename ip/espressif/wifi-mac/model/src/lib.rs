@@ -26,12 +26,15 @@
 //! What it does not model: timing, BASE on a running walker, the MAC's own
 //! drops, a frame under the No Ack policy.
 
-use oer_portable_values_bounded::Index;
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
 use std::{cell::RefCell, collections::BTreeSet, vec::Vec};
 
-use crate::{
+use oer_ip_espressif_wifi_mac_receive_order::{
     Completed, Cursor, Exchangeable, Geometry, Left, Pointer, Port, Rearmable, Rung, Word,
 };
+use oer_portable_values_bounded::Index;
 
 /// A buffer's identity: the frame it last held, if any.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -70,13 +73,13 @@ pub enum Fate {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Descriptor {
+struct Descriptor<const N: usize> {
     buffer: Buffer,
     /// Armed for the walker.
     armed: bool,
     /// Completed as a unit's last descriptor, with its `LENGTH`.
     done: Option<u16>,
-    link: Option<usize>,
+    link: Option<Index<N>>,
 }
 
 /// The bytes of a buffer, its floor included.
@@ -100,20 +103,23 @@ pub enum Doorbell {
 /// The modelled walker and its list.
 #[derive(Clone)]
 pub struct Model<const N: usize> {
-    descriptors: [Descriptor; N],
-    last: Option<usize>,
+    descriptors: [Descriptor<N>; N],
+    last: Option<Index<N>>,
     /// What `LAST` reads as in place of where the walker stands: a cursor
     /// lost, what it must not do.
     pub reads_last: Option<Pointer<N>>,
     /// The same of `NEXT`.
     pub reads_next: Option<Pointer<N>>,
+    /// What the two are from the cursor's second read on: a cursor lost in the
+    /// middle of a service.
+    pub then_reads: Option<(Option<Pointer<N>>, Option<Pointer<N>>)>,
     /// A frame that arrives between the next cursor's two reads.
     pub between: Option<(usize, Air)>,
     /// The descriptors whose control words the order read, since
     /// [`Self::take_asked`]: which units it asked about.
     asked: RefCell<BTreeSet<usize>>,
     /// `None`: `NEXT` zero.
-    next: Option<usize>,
+    next: Option<Index<N>>,
     serial: u32,
     /// How it answers its doorbell.
     pub doorbell: Doorbell,
@@ -128,23 +134,25 @@ impl<const N: usize> Model<N> {
     /// buffer `i`; all but the last linked to the next, the one before the
     /// last the tail, its link zero; the last linked by none.
     pub fn published() -> Self {
-        let descriptors = core::array::from_fn(|index| Descriptor {
+        let last = Index::<N>::FIRST.retreat();
+        let descriptors = Index::<N>::array().map(|at| Descriptor {
             buffer: Buffer {
-                id: index as u32,
+                id: at.to_u32(),
                 frame: None,
             },
             armed: true,
             done: None,
-            link: (index + 2 < N).then_some(index + 1),
+            link: at.next().filter(|next| *next != last),
         });
         Self {
             descriptors,
             last: None,
             reads_last: None,
             reads_next: None,
+            then_reads: None,
             between: None,
             asked: RefCell::default(),
-            next: Some(0),
+            next: Some(Index::FIRST),
             serial: 0,
             doorbell: Doorbell::Taken,
             rings: 0,
@@ -154,7 +162,7 @@ impl<const N: usize> Model<N> {
 
     /// A frame of `bytes` after the header arrives: its serial and fate.
     pub fn air(&mut self, bytes: usize, air: Air) -> (u32, Fate) {
-        self.serial += 1;
+        self.serial = self.serial.wrapping_add(1);
         let serial = self.serial;
         let fate = self.store(serial, bytes, air);
         self.fates.push((serial, fate));
@@ -165,36 +173,35 @@ impl<const N: usize> Model<N> {
         let Some(first) = self.next else {
             return Fate::Lost;
         };
-        let total = FLOOR + bytes;
+        let total = FLOOR.saturating_add(bytes);
         let count = total.div_ceil(SIZE).max(1);
         // The run the walker would write, by links; it ends at the tail.
         let mut run = Vec::new();
         let mut at = Some(first);
         while let Some(index) = at {
-            if run.len() == count || !self.descriptors[index].armed {
+            let descriptor = index.entry(&self.descriptors);
+            if run.len() == count || !descriptor.armed {
                 break;
             }
             run.push(index);
-            at = self.descriptors[index].link;
+            at = descriptor.link;
         }
-        if run.len() < count {
+        let Some((end, before)) = run.split_last().filter(|_| run.len() == count) else {
+            return Fate::Lost;
+        };
+        let link = end.entry(&self.descriptors).link;
+        if link.is_none() && air == Air::Addressed {
             return Fate::Lost;
         }
-        let end = run[count - 1];
-        if self.descriptors[end].link.is_none() && air == Air::Addressed {
-            return Fate::Lost;
-        }
-        for (offset, &index) in run.iter().enumerate() {
-            let descriptor = &mut self.descriptors[index];
+        for index in &run {
+            let descriptor = index.slot(&mut self.descriptors);
             descriptor.armed = false;
             descriptor.buffer.frame = Some(Frame { serial, bytes });
-            if offset + 1 == count {
-                let length = total - (count - 1) * SIZE;
-                descriptor.done = Some(length as u16);
-            }
         }
-        self.last = Some(end);
-        self.next = self.descriptors[end].link;
+        let whole = before.len().saturating_mul(SIZE);
+        end.slot(&mut self.descriptors).done = u16::try_from(total.saturating_sub(whole)).ok();
+        self.last = Some(*end);
+        self.next = link;
         Fate::Stored
     }
 
@@ -202,34 +209,32 @@ impl<const N: usize> Model<N> {
     /// order holds.
     pub fn armed_off_the_way(&self) -> Vec<usize> {
         let mut reached = [false; N];
-        let mut at = self
-            .next
-            .or_else(|| self.last.and_then(|last| self.descriptors[last].link));
-        let mut steps = 0;
-        while let Some(index) = at {
-            if steps > N || reached[index] {
-                break;
-            }
-            reached[index] = true;
-            steps += 1;
-            at = self.descriptors[index].link;
+        let mut at = self.next.or_else(|| {
+            self.last
+                .and_then(|last| last.entry(&self.descriptors).link)
+        });
+        while let Some(index) = at.filter(|index| !index.read(&reached)) {
+            *index.slot(&mut reached) = true;
+            at = index.entry(&self.descriptors).link;
         }
-        (0..N)
-            .filter(|index| self.descriptors[*index].armed && !reached[*index])
+        Index::<N>::every()
+            .filter(|index| index.entry(&self.descriptors).armed && !index.read(&reached))
+            .map(Index::get)
             .collect()
     }
 
     /// The walker can store a frame: `NEXT` names an armed descriptor.
     pub fn can_store(&self) -> bool {
-        self.next.is_some_and(|next| self.descriptors[next].armed)
+        self.next
+            .is_some_and(|next| next.entry(&self.descriptors).armed)
     }
 
     /// The unit completed at `from` extended to `to`, which is written and
     /// completed with `length` whether a link gave it or not: a walker that
     /// writes past its list, what it must not do.
-    pub fn extend_past_its_list(&mut self, from: usize, to: usize, length: u16) {
-        self.descriptors[from].done = None;
-        let descriptor = &mut self.descriptors[to];
+    pub fn extend_past_its_list(&mut self, from: Index<N>, to: Index<N>, length: u16) {
+        from.slot(&mut self.descriptors).done = None;
+        let descriptor = to.slot(&mut self.descriptors);
         descriptor.armed = false;
         descriptor.done = Some(length);
         self.last = Some(to);
@@ -238,8 +243,8 @@ impl<const N: usize> Model<N> {
 
     /// The completed descriptor `at`'s `LENGTH` replaced: what the walker must
     /// not write.
-    pub fn corrupt_length(&mut self, at: usize, length: u16) {
-        self.descriptors[at].done = Some(length);
+    pub fn corrupt_length(&mut self, at: Index<N>, length: u16) {
+        at.slot(&mut self.descriptors).done = Some(length);
     }
 
     /// The descriptors asked about since the last taking, in their order.
@@ -264,15 +269,15 @@ impl<const N: usize> Port<N> for Model<N> {
     type Last = usize;
 
     fn cursor(&mut self) -> Cursor<N> {
-        let pointer = |at: Option<usize>| match at.map(Index::new) {
-            Some(Ok(at)) => Pointer::At(at),
-            Some(Err(_)) | None => Pointer::Zero,
-        };
+        let pointer = |at: Option<Index<N>>| at.map_or(Pointer::Zero, Pointer::At);
         let last = self.reads_last.unwrap_or(pointer(self.last));
         if let Some((bytes, air)) = self.between.take() {
             self.air(bytes, air);
         }
         let next = self.reads_next.unwrap_or(pointer(self.next));
+        if let Some(then) = self.then_reads.take() {
+            (self.reads_last, self.reads_next) = then;
+        }
         Cursor { last, next }
     }
 
@@ -291,7 +296,9 @@ impl<const N: usize> Port<N> for Model<N> {
 
     fn single(&self, length: u16) -> Option<usize> {
         let length = usize::from(length);
-        (FLOOR..=SIZE).contains(&length).then(|| length - FLOOR)
+        (FLOOR..=SIZE)
+            .contains(&length)
+            .then(|| length.saturating_sub(FLOOR))
     }
 
     fn single_len(&self, frame: usize) -> usize {
@@ -304,7 +311,10 @@ impl<const N: usize> Port<N> for Model<N> {
     }
 
     fn chain_len(&self, count: usize, last: usize) -> usize {
-        (count - 1) * SIZE + last
+        count
+            .saturating_sub(1)
+            .saturating_mul(SIZE)
+            .saturating_add(last)
     }
 
     fn rebind(&mut self, unit: Exchangeable<N, usize>, spare: Buffer) -> Buffer {
@@ -329,7 +339,9 @@ impl<const N: usize> Port<N> for Model<N> {
             .buffer
             .frame
             .map_or(0, |frame| frame.serial);
-        into[..bytes].fill(serial as u8);
+        // The serial's low octet: what a test's frames differ in.
+        let [octet, ..] = serial.to_le_bytes();
+        into.iter_mut().take(bytes).for_each(|place| *place = octet);
         bytes
     }
 
@@ -349,11 +361,11 @@ impl<const N: usize> Port<N> for Model<N> {
     }
 
     fn link(&mut self, tail: Index<N>, first: Index<N>) {
-        tail.slot(&mut self.descriptors).link = Some(first.get());
+        tail.slot(&mut self.descriptors).link = Some(first);
     }
 
     fn ring(&mut self) -> Rung {
-        self.rings += 1;
+        self.rings = self.rings.saturating_add(1);
         if self.doorbell == Doorbell::Stuck {
             return Rung::Pending;
         }
@@ -362,7 +374,9 @@ impl<const N: usize> Port<N> for Model<N> {
             return Rung::Accepted;
         }
         if self.next.is_none() && self.doorbell == Doorbell::Taken {
-            self.next = self.last.and_then(|last| self.descriptors[last].link);
+            self.next = self
+                .last
+                .and_then(|last| last.entry(&self.descriptors).link);
         }
         Rung::Accepted
     }

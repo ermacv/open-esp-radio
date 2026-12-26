@@ -4,11 +4,11 @@
 
 extern crate std;
 
+use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
 use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair};
 use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Region, Unmarked};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenMac, WifiOn};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{WalkerEdge, WalkerEnabled};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::channel::model::{
     BusyFor, MacActivityModel,
 };

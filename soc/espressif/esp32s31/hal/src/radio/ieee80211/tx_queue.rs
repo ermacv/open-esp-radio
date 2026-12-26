@@ -18,7 +18,7 @@
 //! [`ResetMac`]: crate::radio::ieee80211::client::ResetMac
 
 use oer_ip_espressif_wifi_mac_block::{
-    MacTxAbortOutcome, MacTxBlockAckCompletion, MacTxCollided, MacTxCompleted,
+    Mac, MacTxAbortOutcome, MacTxBlockAckCompletion, MacTxCollided, MacTxCompleted,
     MacTxCompletionObservation, MacTxDetachStuck, MacTxEnds, MacTxProgram, MacTxQueueAborted,
     MacTxQueueIndex, MacTxTimedOut,
 };
@@ -26,7 +26,7 @@ use oer_portable_values_bounded::Index;
 
 use crate::layouts::DmaWindow;
 use crate::radio::ieee80211::dma::transmit::TxInstallation;
-use crate::radio::ieee80211::registers::{Chip, MacPlacement, WifiRadioRegisters};
+use crate::radio::ieee80211::registers::{Chip, MacPlacement};
 use oer_portable_memory_dma::arena::Brand;
 
 /// The right to the four queues, as the type of an open MAC that sends names
@@ -42,10 +42,13 @@ pub enum NoTransmit {}
 /// Nothing but a MAC lends them:
 ///
 /// ```compile_fail,E0451
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, WifiRadioRegisters};
+/// use oer_ip_espressif_wifi_mac_block::Mac;
+/// use oer_portable_machine_mmio::At;
+/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip;
+/// use oer_soc_espressif_esp32s31_pac::instances::WifiMac;
 /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
-/// fn of(registers: &mut WifiRadioRegisters<Chip>) -> MacTransmit<'_, Chip> {
-///     MacTransmit { registers }
+/// fn of(mac: &mut Mac<At<WifiMac>>) -> MacTransmit<'_, Chip> {
+///     MacTransmit { mac }
 /// }
 /// ```
 ///
@@ -59,20 +62,22 @@ pub enum NoTransmit {}
 /// }
 /// ```
 pub struct MacTransmit<'m, M: MacPlacement = Chip> {
-    registers: &'m mut WifiRadioRegisters<M>,
+    mac: &'m mut Mac<M::Mac>,
 }
 
 impl<'m, M: MacPlacement> MacTransmit<'m, M> {
-    pub(crate) fn of(registers: &'m mut WifiRadioRegisters<M>) -> Self {
-        Self { registers }
+    pub(crate) const fn of(mac: &'m mut Mac<M::Mac>) -> Self {
+        Self { mac }
     }
 
     /// The queues over `registers` a host test lends, as over the journal of
     /// register accesses
     /// ([`with_mac`](crate::radio::ieee80211::registers::journal::with_mac)).
     #[cfg(any(test, feature = "test-support"))]
-    pub fn over(registers: &'m mut WifiRadioRegisters<M>) -> Self {
-        Self::of(registers)
+    pub fn over(
+        registers: &'m mut crate::radio::ieee80211::registers::WifiRadioRegisters<M>,
+    ) -> Self {
+        Self::of(&mut registers.mac)
     }
 
     /// Program `queue` for the chain of `installation` whose first frame lies
@@ -91,19 +96,18 @@ impl<'m, M: MacPlacement> MacTransmit<'m, M> {
         head: Index<N>,
         program: MacTxProgram,
     ) {
-        self.registers
-            .mac
+        self.mac
             .start_chain_mac_tx(queue, installation.head(head), program);
     }
 
     /// What ended on the four queues, each of the MAC's two words read once.
     pub fn tx_ends(&self) -> MacTxEnds {
-        self.registers.mac.mac_tx_ends()
+        self.mac.mac_tx_ends()
     }
 
     /// The completion of a queue read completed, taken and acknowledged.
     pub fn take_tx_completion(&mut self, completed: MacTxCompleted) -> MacTxCompletionObservation {
-        self.registers.mac.take_mac_tx_completion(completed)
+        self.mac.take_mac_tx_completion(completed)
     }
 
     /// The completion of a queue read completed with the BlockAck it
@@ -113,7 +117,7 @@ impl<'m, M: MacPlacement> MacTransmit<'m, M> {
         &mut self,
         completed: MacTxCompleted,
     ) -> MacTxBlockAckCompletion {
-        self.registers.mac.take_mac_block_ack_completion(completed)
+        self.mac.take_mac_block_ack_completion(completed)
     }
 
     /// Detach `queue` after its completion was taken.
@@ -124,17 +128,13 @@ impl<'m, M: MacPlacement> MacTransmit<'m, M> {
     /// [`MacTxDetachStuck`]: ENABLE or VALID still set after the disable,
     /// which the hardware must not do; the queue keeps its chain.
     pub fn detach_completed_tx(&mut self, queue: MacTxQueueIndex) -> Result<(), MacTxDetachStuck> {
-        self.registers
-            .mac
-            .detach_completed_mac_tx::<DmaWindow>(queue)
+        self.mac.detach_completed_mac_tx::<DmaWindow>(queue)
     }
 
     /// Take a queue read collided off the contention, its chain the software's again.
     /// [`Mac::take_collided_mac_tx`](oer_ip_espressif_wifi_mac_block::Mac::take_collided_mac_tx).
     pub fn take_collided_tx(&mut self, collided: MacTxCollided) {
-        self.registers
-            .mac
-            .take_collided_mac_tx::<DmaWindow>(collided);
+        self.mac.take_collided_mac_tx::<DmaWindow>(collided);
     }
 
     /// Take `queue`, which waits for the air, back without its timeout's edge.
@@ -144,9 +144,7 @@ impl<'m, M: MacPlacement> MacTransmit<'m, M> {
         queue: MacTxQueueIndex,
         counter: &K,
     ) -> MacTxAbortOutcome<()> {
-        self.registers
-            .mac
-            .take_back_mac_tx::<DmaWindow, _>(queue, counter)
+        self.mac.take_back_mac_tx::<DmaWindow, _>(queue, counter)
     }
 
     /// [`Mac::abort_mac_tx`](oer_ip_espressif_wifi_mac_block::Mac::abort_mac_tx).
@@ -156,8 +154,7 @@ impl<'m, M: MacPlacement> MacTransmit<'m, M> {
         counter: &K,
         aborted: impl for<'aborted> FnOnce(MacTxQueueAborted<'aborted>) -> R,
     ) -> MacTxAbortOutcome<R> {
-        self.registers
-            .mac
+        self.mac
             .abort_mac_tx::<DmaWindow, _, _>(timed_out, counter, aborted)
     }
 }

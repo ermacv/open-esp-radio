@@ -5,7 +5,9 @@ use crate::types::MacPowerSaveTxBlock as PowerSaveTxBlock;
 use oer_portable_machine_mmio::Fence;
 use oer_soc_espressif_esp32s31_pac::modem_pwr::regdma_control::ActiveLink;
 
-use oer_ip_espressif_wifi_mac_block::Priorities;
+use core::ops::Deref;
+
+use oer_ip_espressif_wifi_mac_block::{Mac, Priorities};
 
 use super::{MacPlacement, WifiRadioRegisters};
 
@@ -54,24 +56,7 @@ impl MacActivity {
     }
 }
 
-impl<M: MacPlacement> WifiRadioRegisters<M> {
-    /// Block or unblock the TX queues for station power management.
-    ///
-    /// SOURCE: complete pinned `libpp[pm.o]::pm_coex_go_to_sleep` and
-    /// `pm_coex_schm_process` set bits 19:17 at `0x2010_4cac`, and
-    /// `hal_pm_unblock_txq` clears them, each through one fresh-read RMW.
-    pub fn set_power_save_tx_block(&mut self, block: PowerSaveTxBlock) {
-        self.mac.control.modify_control(|w| {
-            w.set_power_save_tx_block(block);
-        });
-        self.mac.control.order(Fence::All);
-    }
-
-    /// The MAC's activity field, which the vendor's stop polls to zero.
-    pub fn mac_activity(&self) -> MacActivity {
-        MacActivity(self.mac.control.read_control().active_state())
-    }
-
+impl<M: MacPlacement, S: Deref<Target = Mac<M::Mac>>> WifiRadioRegisters<M, S> {
     /// [`MacTakenBackWords`], each word read once.
     pub fn taken_back_words(&self) -> MacTakenBackWords {
         let aux = self.mac.txrx_suffix.read_aux_enable();
@@ -95,6 +80,25 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 (handshake.ready(), MacTakenBackBit::HandshakeReady),
             ]),
         }
+    }
+}
+
+impl<M: MacPlacement> WifiRadioRegisters<M> {
+    /// Block or unblock the TX queues for station power management.
+    ///
+    /// SOURCE: complete pinned `libpp[pm.o]::pm_coex_go_to_sleep` and
+    /// `pm_coex_schm_process` set bits 19:17 at `0x2010_4cac`, and
+    /// `hal_pm_unblock_txq` clears them, each through one fresh-read RMW.
+    pub fn set_power_save_tx_block(&mut self, block: PowerSaveTxBlock) {
+        self.mac.control.modify_control(|w| {
+            w.set_power_save_tx_block(block);
+        });
+        self.mac.control.order(Fence::All);
+    }
+
+    /// The MAC's activity field, which the vendor's stop polls to zero.
+    pub fn mac_activity(&self) -> MacActivity {
+        MacActivity(self.mac.control.read_control().active_state())
     }
 
     /// Select the Wi-Fi no-power-save REGDMA link.

@@ -44,14 +44,6 @@ pub(crate) fn enable_wifi_mac_clocks<P: Placement>(
     });
 }
 
-// SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS, S31_MODEM_SYSCON_STRUCT.
-pub(crate) fn set_wifi_mac_reset<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconResets<P>,
-    value: Reset,
-) {
-    registers.lend().wifi_mac.set_mac_reset(value);
-}
-
 // SOURCE: S31_MODEM_SYSCON_STRUCT, S31_ESP_PACS_SVD.
 pub(crate) fn clear_cold_start_wifi_control<P: Placement>(
     registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconRadio<P>,

@@ -25,15 +25,10 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-#[cfg(any(test, feature = "test-support"))]
-extern crate std;
-
 use core::marker::PhantomData;
 
 use oer_portable_values_bounded::Index;
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod model;
 #[cfg(test)]
 mod tests;
 
@@ -406,7 +401,7 @@ impl<const N: usize> ReceiveList<N> {
     /// (`HW_RX_UNFIT_FRAME_LEAVES_LIST_20261129`).
     ///
     /// ```
-    /// # use oer_soc_espressif_family_radio_ieee80211_receive_list::*;
+    /// # use oer_ip_espressif_wifi_mac_receive_order::*;
     /// struct Ring;
     /// impl Geometry for Ring {
     ///     const BUFFER_BYTES: usize = 256;
@@ -418,7 +413,7 @@ impl<const N: usize> ReceiveList<N> {
     /// A unit longer than the ring holds is refused:
     ///
     /// ```compile_fail,E0080
-    /// # use oer_soc_espressif_family_radio_ieee80211_receive_list::*;
+    /// # use oer_ip_espressif_wifi_mac_receive_order::*;
     /// struct Ring;
     /// impl Geometry for Ring {
     ///     const BUFFER_BYTES: usize = 256;
@@ -429,7 +424,7 @@ impl<const N: usize> ReceiveList<N> {
     /// A list has three descriptors at least:
     ///
     /// ```compile_fail,E0080
-    /// # use oer_soc_espressif_family_radio_ieee80211_receive_list::*;
+    /// # use oer_ip_espressif_wifi_mac_receive_order::*;
     /// struct Ring;
     /// impl Geometry for Ring {
     ///     const BUFFER_BYTES: usize = 256;
@@ -464,7 +459,7 @@ impl<const N: usize> ReceiveList<N> {
         let remaining = self
             .last(cursor)
             .map_or(0, |last| self.completed(last, at_last));
-        let anomaly = self.walker.anomaly();
+        let going = self.walker.going();
         Walk {
             list: self,
             port,
@@ -475,7 +470,7 @@ impl<const N: usize> ReceiveList<N> {
             appended: 0,
             rung: 0,
             at_last,
-            anomaly,
+            going,
         }
     }
 
@@ -548,8 +543,26 @@ pub struct Walk<'w, const N: usize, P: Port<N>> {
     /// Descriptors re-armed when the walk last rang the doorbell itself.
     rung: usize,
     at_last: AtLast,
-    /// What the walker did that it must not; the walk offers nothing after.
-    anomaly: Option<Anomaly<P::Control>>,
+    going: Going<P::Control>,
+}
+
+/// Whether a walk offers units.
+#[derive(Clone, Copy)]
+enum Going<C> {
+    /// It does.
+    Offers,
+    /// The walker did what it must not: nothing after it is offered.
+    Stopped(Anomaly<C>),
+}
+
+impl Walker {
+    /// A walk of a list whose walker this is.
+    fn going<C>(self) -> Going<C> {
+        match self.anomaly() {
+            Some(anomaly) => Going::Stopped(anomaly),
+            None => Going::Offers,
+        }
+    }
 }
 
 /// A completed unit offered by a walk.
@@ -607,7 +620,7 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
     /// unit at `LAST` waits for the walker to leave it, a unit before was let
     /// go and stays, or the walk stopped at an [`Anomaly`].
     pub fn next_unit(&mut self) -> Option<Offered<'_, 'w, N, P>> {
-        if self.anomaly.is_some() || self.yielded != self.rearmed {
+        if matches!(self.going, Going::Stopped(_)) || self.yielded != self.rearmed {
             return None;
         }
         let head = self.list.start;
@@ -635,7 +648,7 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
                     // unit at LAST, so a unit from `start` ending at the
                     // tail is longer than the walker's list. The walker
                     // wrote what no link gave it.
-                    self.anomaly = Some(Anomaly::Length {
+                    self.going = Going::Stopped(Anomaly::Length {
                         word: self.port.control(last),
                     });
                     return None;
@@ -650,14 +663,14 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
                     self.cursor = cursor;
                     self.at_last = AtLast::Given;
                     if self.list.last(cursor).is_none() {
-                        self.anomaly = self.list.walker.anomaly();
+                        self.going = self.list.walker.going();
                         return None;
                     }
                 }
                 Left::Stayed => return None,
                 Left::Pending => {
                     self.list.walker = Walker::Failed(Failed::Doorbell);
-                    self.anomaly = self.list.walker.anomaly();
+                    self.going = self.list.walker.going();
                     return None;
                 }
             }
@@ -706,7 +719,7 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
                 last,
             })),
             Offer::Wrong => {
-                self.anomaly = Some(Anomaly::Length {
+                self.going = Going::Stopped(Anomaly::Length {
                     word: self.port.control(last),
                 });
                 None
@@ -729,16 +742,14 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
     pub fn end(mut self) -> Result<(), Anomaly<P::Control>> {
         self.close();
         // The walk's own came first: the doorbell for what it re-armed came after.
-        match self.anomaly.or(self.list.walker.anomaly()) {
-            Some(anomaly) => Err(anomaly),
-            None => Ok(()),
+        let ended = match self.going {
+            Going::Stopped(_) => self.going,
+            Going::Offers => self.list.walker.going(),
+        };
+        match ended {
+            Going::Stopped(anomaly) => Err(anomaly),
+            Going::Offers => Ok(()),
         }
-    }
-
-    /// The port, for the tests to change its behaviour mid-walk.
-    #[cfg(test)]
-    pub(crate) fn port_for_tests(&mut self) -> &mut P {
-        self.port
     }
 
     /// The doorbell for what was re-armed since the walk last rang it, and

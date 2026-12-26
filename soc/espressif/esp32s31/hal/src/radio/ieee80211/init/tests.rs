@@ -10,9 +10,9 @@ use super::*;
 use crate::radio::ieee80211::client::{
     HaltedMac, MacAtRest, OpenMac, PreparedMac, ReadyMac, ResetMac, StartingMac, UnresetMac,
 };
-use crate::radio::ieee80211::dma::receive::{WalkerEdge, WalkerEnabled, WalkerStart};
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts, words};
 use crate::radio::phy::registers::journal::RadioMemories;
+use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled, WalkerStart};
 
 // The proof of a reset or of a preparation is the MAC itself: one more value of
 // a state would be one kept for a later run.
@@ -24,9 +24,9 @@ assert_not_impl_any!(PreparedMac: Clone, Copy, Default);
 assert_not_impl_any!(OpenMac: Clone, Copy, Default);
 assert_not_impl_any!(HaltedMac: Clone, Copy, Default);
 assert_not_impl_any!(MacAtRest: Clone, Copy, Default);
-assert_not_impl_any!(WalkerStart: Clone, Copy, Default);
-assert_not_impl_any!(WalkerEnabled: Clone, Copy, Default);
-assert_not_impl_any!(WalkerEdge: Clone, Copy, Default);
+assert_not_impl_any!(WalkerStart<()>: Clone, Copy, Default);
+assert_not_impl_any!(WalkerEnabled<()>: Clone, Copy, Default);
+assert_not_impl_any!(WalkerEdge<()>: Clone, Copy, Default);
 
 /// A platform that answers the same of everything.
 struct Sources;

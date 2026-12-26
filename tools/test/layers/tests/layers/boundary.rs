@@ -44,6 +44,7 @@ fn compiler_imports_stay_in_the_reporter_and_its_private_bridge() {
 const BELOW_THE_BOUNDARY: &[&str] = &[
     "soc/espressif/esp32s31/pac",
     "soc/espressif/esp32s31/hal",
+    "ip/espressif/wifi-mac/block",
     "soc/espressif/family/platform/bootstrap",
     "soc/espressif/family/contracts/layout",
     "soc/espressif/family/platform/runtime",
@@ -91,15 +92,18 @@ const OUTSIDE_MIRI: &[(&str, &str)] = &[
 /// The homes of whose library Miri runs some modules' tests alone, by the
 /// boundary's entry, each with why. The modules are every one that holds
 /// `unsafe` (`the_modules_miri_runs_are_those_that_hold_unsafe`).
-const PARTLY_UNDER_MIRI: &[(&str, &[&str], &str)] = &[(
-    "soc/espressif/esp32s31/hal",
-    &[
-        "radio::ieee80211::dma::",
-        "system::platform::interrupt_controller::",
-        "system::root::",
-    ],
-    "its other tests run safe code over the register journal, up to a minute each",
-)];
+const PARTLY_UNDER_MIRI: &[(&str, &[&str], &str)] = &[
+    (
+        "soc/espressif/esp32s31/hal",
+        &["system::platform::interrupt_controller::", "system::root::"],
+        "its other tests run safe code over the register journal, up to a minute each",
+    ),
+    (
+        "ip/espressif/wifi-mac/block",
+        &["receive::"],
+        "its other tests run safe code over the register journal",
+    ),
+];
 
 /// The packages, by name, of whose tests Miri runs a part, and the modules.
 fn miri_parts() -> Vec<(String, &'static [&'static str])> {

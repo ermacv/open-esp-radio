@@ -76,6 +76,9 @@ pub(crate) enum Role {
     /// `portable/` alone: the chip's PAC makes its instances and claims
     /// their words.
     Unit,
+    /// `ip/<vendor>/<unit>/receive-order`: the order of a list the unit's hardware and its
+    /// driver share, without `unsafe` and without a register: the unit's block has its atoms.
+    UnitOrder,
     /// A chip driver on `ip` alone: its sequence, waits and failure over its
     /// blocks' devices, given every wanted value by its caller. It names no
     /// HAL item.
@@ -198,6 +201,7 @@ fn role_of_path(path: &str) -> Option<Role> {
     Some(match parts.as_slice() {
         // A unit's or a block's directory holds its parts.
         ["ip", _, _, "block"] => Role::Unit,
+        ["ip", _, _, "receive-order"] => Role::UnitOrder,
         ["ip", _, _, "model"] => Role::UnitModel,
         ["soc", _, _, "ip", _, "block"] => Role::ChipBlock,
         ["soc", _, _, "ip", _, "model"] => Role::BlockModel,
@@ -311,9 +315,11 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             to,
             Role::Unit | Role::Facts | Role::Portable | Role::HardwareAccess
         ),
+        // An order decides and touches nothing.
+        Role::UnitOrder => to == Role::Portable,
         // A unit is bound to no chip: no PAC, no chip's facts, no other
         // block.
-        Role::Unit => matches!(to, Role::Portable | Role::HardwareAccess),
+        Role::Unit => matches!(to, Role::Portable | Role::HardwareAccess | Role::UnitOrder),
         // A block stands on its PAC partitions alone: no other block, no HAL.
         // A block's device, and the family's register vocabulary its
         // transactions are typed by (the analog bus's fields).
@@ -390,13 +396,21 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         // PAC.
         Role::UnitModel => matches!(
             to,
-            Role::Unit | Role::Portable | Role::HardwareAccess | Role::TestSupport
+            Role::Unit
+                | Role::UnitOrder
+                | Role::Portable
+                | Role::HardwareAccess
+                | Role::TestSupport
         ),
         // A driver of a block that is a unit has the unit as it is: it knows more than it.
         // The console's makes the frames of its early writer.
-        Role::HardwareDriver => below_a_driver || says_a_line || to == Role::Unit,
+        Role::HardwareDriver => {
+            below_a_driver || says_a_line || matches!(to, Role::Unit | Role::UnitOrder)
+        }
         // A radio's driver takes its unit's operations as they are.
-        Role::ChipAdapter => below_a_driver || matches!(to, Role::ChipAdapter | Role::Unit),
+        Role::ChipAdapter => {
+            below_a_driver || matches!(to, Role::ChipAdapter | Role::Unit | Role::UnitOrder)
+        }
         Role::CoreSidePolicy => matches!(
             to,
             Role::Protocol(Wire | Port | Cipher | Contract | Core)
@@ -812,7 +826,7 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
                 Role::HardwareDriver,
-                "soc/espressif/family/radio/ieee80211/receive-list",
+                "soc/espressif/family/radio/ieee80211/receive-keeper",
                 false,
             ),
             (
@@ -829,7 +843,7 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
             (Role::Facts, "soc/espressif/esp32s31/knowledge", true),
             (
                 Role::HardwareDriver,
-                "soc/espressif/family/radio/ieee80211/receive-list",
+                "soc/espressif/family/radio/ieee80211/receive-keeper",
                 false,
             ),
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
@@ -917,7 +931,7 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
         (Role::Hal, "soc/espressif/esp32s31/hal", true),
         (
             Role::HardwareDriver,
-            "soc/espressif/family/radio/ieee80211/receive-list",
+            "soc/espressif/family/radio/ieee80211/receive-keeper",
             true,
         ),
         (

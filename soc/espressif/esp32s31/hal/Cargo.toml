@@ -70,7 +70,6 @@ oer-soc-espressif-esp32s31-ip-spi1-mem-c-block = { path = "../ip/spi1-mem-c/bloc
 oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block = { path = "../ip/iomux-mspi-pin/block" }
 oer-soc-espressif-family-radio-coex = { path = "../../family/radio/coex" }
 oer-soc-espressif-family-radio-modem-clock = { path = "../../family/radio/modem-clock" }
-oer-soc-espressif-family-radio-ieee80211-receive-list = { path = "../../family/radio/ieee80211/receive-list" }
 oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "../../family/drivers/usb-serial-jtag" }
 # The HAL implements the family platform contracts and selects its chip.
 oer-soc-espressif-family-contracts-platform = { path = "../../family/contracts/platform", features = ["esp32s31"] }
@@ -87,6 +86,7 @@ oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 # What `test-support` gives the crate's own tests: a package's tests build
 # alone, not through a feature another package unifies into the workspace.
+oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block", features = ["test-support"] }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv", features = ["test-support"] }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma", features = ["test-support"] }

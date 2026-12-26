@@ -15,7 +15,7 @@ its own facts.
 
 ## Operations
 
-`Mac<P>` owns the MAC's words but the receive walker's, the two interrupt banks'
+`Mac<P>` owns the MAC's words but the receive walker's (`receive::ReceiveWalker`), the two interrupt banks'
 and the three it shares with the PHY's owner. Its operations are its methods, one
 file each under `src/mac/`:
 
@@ -54,6 +54,92 @@ What the literals mean is the vendor's: the pairs of
 `hal_deinit`, `hal_mac_deinit` and `hal_mac_tx_set_ppdu` whole against what is
 made of them. A chain of these tests lies in a window of memory of their own:
 the unit knows no chip, and so no chip's window.
+
+## The receive ring over the arena
+
+`receive::RxRing` is the receive ring over an arena (`oer_portable_memory_dma::arena`):
+`N` descriptors, every one always holding a buffer lent to the walker, and
+the walker's registers. `publish_cold` arms and links the ring and writes
+BASE = d0, its head, in its place (`HW_RX_BASE_HEAD_20261122`): no
+descriptor is outside the rotation, so the first frame is the ring's first
+unit; `enable_walker` starts the walker.
+The ring's order is `oer-ip-espressif-wifi-mac-receive-order`'s: the ring holds
+its state (`ReceiveList`: the oldest descriptor not consumed and the tail) and
+lends it with its atoms for one service (`service(clock).walk()`). The walk
+reads the cursor once and offers the completed units up to that `LAST`, in
+the ring's order; a single unit answers whether it may be exchanged for a
+spare (`exchange`, the proof the rebind atom takes, or what blocks it); a
+chain answers whether it fits a place of `L` bytes (`fit`, whose `join`
+cannot refuse, or what refuses), or is discarded (`discard`); a unit let go
+stays, ending the walk. The order's walk is the walk the keeper
+(`oer-soc-espressif-family-radio-ieee80211-receive-keeper`) serves. The walker writes the tail too, with frames
+nobody acknowledges (`HW_RX_UNACKNOWLEDGED_TAIL_WRITTEN_20261127`), and then
+stands at LAST with NEXT zero; LAST's unit is given only after a cursor read
+of the service showed NEXT off zero (`HW_RX_WITHHELD_LAST_LEAVES_ZERO_20261127`).
+The walk's end rings the doorbell for what was re-armed, and again when NEXT
+stayed zero short of the tail, each wait within `RELOAD_SETTLE`; a length the
+walker must not write, a doorbell it does not accept and a cursor (LAST, or NEXT)
+outside the ring are its anomalies,
+which the walk's end answers to the order's caller. The zero link of the tail is the list's fence: a
+ring closed by a link from its last descriptor to its first is written round
+over completed descriptors (`HW_RX_CLOSED_RING_LAPS_20261129`), so the ring is
+never closed. The cold publication links `N − 1` descriptors and arms the last
+one unlinked: the order holds it, and appends it behind the tail when the
+walker stands there (`HW_RX_EXHAUSTED_TAIL_APPEND_EXIT_20261119`). BASE is
+written once, at the publication. A frame longer than what is armed ahead of
+it is not stored (`HW_RX_UNFIT_FRAME_LEAVES_LIST_20261129`). The ring's atoms decide
+nothing: each does the write it names, and the rebind and the re-arm take the
+order's proofs of their limits.
+A unit's header is read from the
+floor of the `Handle` its holder has (`Arena::floor`), by the PAC's
+layouts; a chain is joined from its unit's first octet, so its header lies at
+the head of the place it is joined into. The arena's floor is 56 (`FLOOR`) and a
+frame begins at 64 (`FRAME_AT`): bytes 48 to 55 of the prefix, which the MAC writes late, lie below
+the floor and hold no field of `WifiRxControlPrefix`; the two words between hold the header's tail
+of a received unit, and the transmit entry of a frame to be sent.
+
+## The ring's start and stop
+
+The walker's registers (`ReceiveWalker`) live in the ring's parts (`RxRingParts`),
+which the cold preparation borrows for its `RX_CONTROL` writes. They offer nothing
+that moves the walker: that is the ring's alone, so safe code points it at no memory
+of its own. The MAC's states and the walker's proofs chain one operation to the next;
+none of them is copied, cloned or made by default, and each names the placement of
+its MAC, so an edge of one halts no other:
+
+| Step | Takes | Gives |
+|---|---|---|
+| `Unreset::first_reset` | itself, the line that holds this block | `AtReset` |
+| `AtReset::prepared` | itself, the walker's registers lent, whose enable it clears | `Prepared` |
+| `Prepared::give_up` | itself | `Halted` |
+| `Prepared::open` | itself, the tuned channel's powers | `Open` |
+| `RxRing::publish_cold` | `RxRingParts`, `&mut Open` | the ring, `WalkerStart` |
+| `RxRing::enable_walker` | `WalkerStart` | `WalkerEnabled` |
+| `RxRing::stop_walker` | `WalkerEnabled` | `WalkerEdge` |
+| `Open::halt` | itself, `WalkerEdge` | `Halted` |
+| `Halted::reset` | itself, the line that holds this block | `AtReset` |
+| `RxRing::release` | the ring, `&AtReset` | `RxRingParts`, every buffer's handle |
+
+The chip's code holds these states with what lies outside the block: on the ESP32-S31 the
+MAC's timers, the baseband's gate and the right to the queues (`OpenMac` and its
+neighbours of the HAL), and it writes back after a pulse what the block's other owners
+keep in it.
+
+So a pulse of `RST_WIFIMAC` follows a clocking or a stop request, and a
+reset under a running MAC cannot be written. A stop ends in the block's
+reset; the next start is cold, from the preparation, with the `ResetMac` the
+stop gave. The body of `WifiOff::on` gives the MAC back at rest (`MacAtRest`),
+which a MAC that was asked to start becomes only through its block's reset.
+
+On the stand (`esp32s31-rx-ring`): 50 stops in this order each ended with
+every handle back and receive alive after the next cold start
+(`HW_RX_RING_STOP_RELEASE_RESTART_20261120`); chains of 3 to 7 descriptors
+were copied in place with every byte as sent
+(`HW_RX_RING_CHAINS_COPIED_IN_PLACE_20261120`); a chain's continuation is
+left with `OWNER` set, no `RX_DONE` and `LENGTH` equal to `SIZE`
+(`HW_RX_CHAIN_CONTINUATION_WORD_20261120`), so the ring reads no length of
+a continuation and takes its bytes as `SIZE`. The records are in
+[`hw-rx-radio.toml`](../../../../soc/espressif/esp32s31/registers/evidence/hw-rx-radio.toml).
 
 ## A queue's identity
 

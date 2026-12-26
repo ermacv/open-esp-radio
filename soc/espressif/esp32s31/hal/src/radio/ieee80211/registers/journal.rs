@@ -5,14 +5,13 @@
 use oer_portable_machine_mmio::{HostTooSmall, hook::Hooked};
 use oer_portable_machine_model::{Answers, JournalLog};
 
-use crate::radio::ieee80211::dma::receive::{WalkerEdge, WalkerEnabled};
-
 use super::{MacPlacement, WifiRadioRegisters, sealed};
 use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
 
 impl<A: Answers, M: Copy> sealed::Sealed for JournalPlacement<'_, A, M> {}
 
 impl<'a, A: Answers, M: Copy> MacPlacement for JournalPlacement<'a, A, M> {
+    type Radio = Self;
     type Mac = Hooked<'a, JournalLog<A, M>>;
     type Power = Hooked<'a, JournalLog<A, M>>;
     type Baseband = Hooked<'a, JournalLog<A, M>>;
@@ -64,11 +63,11 @@ pub fn with_mac_parts<'l, A: Answers, M: Copy, R>(
 ) -> Result<R, HostTooSmall> {
     let access =
         crate::system::owner::RadioAccess::from_clocked(WifiRadioRegisters::hooked(log, memories)?);
-    let walker = super::WifiRxDmaRegisters {
-        dma: oer_ip_espressif_wifi_mac_block::registers::RxDma::new(
+    let walker = oer_ip_espressif_wifi_mac_block::receive::ReceiveWalker::new(
+        oer_ip_espressif_wifi_mac_block::registers::RxDma::new(
             oer_portable_machine_mmio::Block::hooked(log, memories.wifi_mac)?,
         ),
-    };
+    );
     let power = crate::system::owner::MacPowerInterruptRegisters {
         inner: super::MacPowerInterruptRegisters::new(
             oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEnable::new(
@@ -95,24 +94,9 @@ pub fn wifi_off<'l, A: Answers, M: Copy>(
     memories: RadioMemories,
 ) -> Result<crate::radio::ieee80211::client::WifiOff<JournalPlacement<'l, A, M>>, HostTooSmall> {
     Ok(crate::radio::ieee80211::client::WifiOff::of_registers(
-        WifiRadioRegisters::hooked(log, memories)?,
+        WifiRadioRegisters::hooked(log, memories)?
+            .bring(|mac| oer_ip_espressif_wifi_mac_block::Unreset::of(mac.into_modelled())),
     ))
-}
-
-impl WalkerEnabled {
-    /// The start of a ring a host test models: nothing is written for it.
-    pub const fn of_modelled_ring() -> Self {
-        Self { _private: () }
-    }
-}
-
-impl WalkerEdge {
-    /// The edge of `walker`, whose ring a host test models.
-    pub fn of_modelled_ring<M: MacPlacement>(walker: &mut super::WifiRxDmaRegisters<M>) -> Self {
-        walker.clear_mac_rx_walker_enable();
-        walker.order_device_accesses();
-        Self { _private: () }
-    }
 }
 
 /// The words of the MAC's block a comparison with the vendor's steps names,

@@ -106,8 +106,7 @@ const TX_INSTALLATION_ATOMS: &str =
 /// it. The list only shrinks; under [`HAL_DECISION_FILE_ROOTS`] every
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
-    ("radio/ieee80211/dma/descriptor.rs", 235, "734/28"),
-    ("radio/ieee80211/dma/receive.rs", 733, "734/27"),
+    ("radio/ieee80211/dma/descriptor.rs", 12, "734/28"),
     (
         "radio/ieee80211/dma/transmit.rs",
         330,

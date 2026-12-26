@@ -180,14 +180,20 @@ impl<P: RadioPlacement> RadioDomain<P> {
     }
 
     /// Reset the Wi-Fi MAC's block and write back what this domain keeps in
-    /// it, for a channel of `width`. Wi-Fi's level alone asks for it
+    /// it, for a channel of `width`. The pulse is the MAC's own, by the line that this domain
+    /// lends. Wi-Fi's level alone asks for it
     /// ([`WifiOn`](crate::radio::ieee80211::client::WifiOn)), so its clocks are
     /// on.
-    pub(crate) fn reset_wifi_mac_block(
+    pub(crate) fn reset_wifi_mac_block<T>(
         &mut self,
         width: crate::radio::phy::frequency::PhyChannelWidth,
-    ) {
-        reset_wifi_mac_block(&mut self.state_mut().registers, width);
+        pulse: impl for<'l> FnOnce(&MacResetLine<'l, P::ModemSyscon>) -> T,
+    ) -> T {
+        let registers = &mut self.state_mut().registers;
+        let mac = pulse(&registers.radio_phy_mut().wifi_mac_reset_line());
+        // Nothing of it before the pulse, which would clear it.
+        registers.write_back_wifi_mac_foreign_words(width);
+        mac
     }
 
     /// Whether `module` is held, for a test of the accounting.
@@ -325,42 +331,9 @@ impl RadioDomain {
     }
 }
 
-/// The writes of `RadioDomain::reset_wifi_mac_block`.
-pub(crate) trait MacBlockResetPort {
-    /// `RST_WIFIMAC`, asserted or released.
-    fn set_wifi_mac_reset(&mut self, reset: oer_soc_espressif_esp32s31_pac::dictionaries::Reset);
-    /// What the domain keeps inside the block, for the channel's width.
-    fn write_back_wifi_mac_foreign_words(
-        &mut self,
-        width: crate::radio::phy::frequency::PhyChannelWidth,
-    );
-}
-
-impl<P: RadioPlacement> MacBlockResetPort for SharedRadioRegisters<P> {
-    fn set_wifi_mac_reset(&mut self, reset: oer_soc_espressif_esp32s31_pac::dictionaries::Reset) {
-        self.radio_phy_mut().set_wifi_mac_reset(reset);
-    }
-    fn write_back_wifi_mac_foreign_words(
-        &mut self,
-        width: crate::radio::phy::frequency::PhyChannelWidth,
-    ) {
-        SharedRadioRegisters::write_back_wifi_mac_foreign_words(self, width);
-    }
-}
-
-/// Register transaction of `RadioDomain::reset_wifi_mac_block`: the pulse,
-/// then the write-back; nothing before the pulse, which would clear it.
-pub(crate) fn reset_wifi_mac_block(
-    port: &mut impl MacBlockResetPort,
-    width: crate::radio::phy::frequency::PhyChannelWidth,
-) {
-    port.set_wifi_mac_reset(oer_soc_espressif_esp32s31_pac::dictionaries::Reset::Asserted);
-    port.set_wifi_mac_reset(oer_soc_espressif_esp32s31_pac::dictionaries::Reset::Released);
-    port.write_back_wifi_mac_foreign_words(width);
-}
-
 #[cfg(test)]
 mod tests;
 
+use crate::radio::ieee80211::registers::MacResetLine;
 use crate::radio::modem::SharedRadioRegisters;
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};

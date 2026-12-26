@@ -54,7 +54,7 @@ pub const fn lies_in_the_dma_window<
 /// ```ignore
 /// oer_soc_espressif_esp32s31_hal::dma_static! {
 ///     /// The receive ring's descriptors.
-///     static RX_TABLE: RxDescriptors<32> = zeroed in block "wifi_rx", for OfRxTable;
+///     static RX_TABLE: RxDescriptors<DmaWindow, 32> = zeroed in block "wifi_rx", for OfRxTable;
 /// }
 /// ```
 ///

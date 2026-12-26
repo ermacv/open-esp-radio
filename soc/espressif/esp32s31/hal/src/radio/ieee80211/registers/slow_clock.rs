@@ -22,7 +22,7 @@ impl MacRtcCalibration {
     }
 }
 
-impl<M: MacPlacement> WifiRadioRegisters<M> {
+impl<M: MacPlacement, S> WifiRadioRegisters<M, S> {
     /// Start the MAC timer's update by the slow clock, of `calibration`: the last
     /// two edges of `hal_init`'s direct tail.
     ///

@@ -39,10 +39,10 @@
 use core::marker::PhantomData;
 
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
+use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_protocols_ieee80211_contracts_lower_mac::ShutGate;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenMac};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{WalkerEdge, WalkerEnabled};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::MacBusy;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, MacPlacement};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::{NoTransmit, TxQueues};
@@ -121,7 +121,7 @@ impl<M: MacPlacement, Q> MacRun<M, Q> {
     /// handler's line is closed still: what the MAC raises waits for its opening
     /// ([`MacSeen::listen`](crate::MacSeen::listen)). The core stays open until the block's
     /// reset.
-    pub fn start(mut open: OpenMac<M, Q>, walker: &WalkerEnabled) -> Self {
+    pub fn start(mut open: OpenMac<M, Q>, walker: &WalkerEnabled<M::Mac>) -> Self {
         open.open_interrupts();
         open.start_receive(walker);
         Self {
@@ -166,7 +166,7 @@ impl<M: MacPlacement, Q> MacRun<M, Q> {
     pub fn halt<L: ClosedLine, K: SettleCounter + ?Sized>(
         self,
         _line: &L,
-        edge: WalkerEdge,
+        edge: WalkerEdge<M::Mac>,
         counter: &K,
     ) -> HaltedMac<M> {
         let Self { open, state: _ } = self;

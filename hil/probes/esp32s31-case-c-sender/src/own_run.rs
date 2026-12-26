@@ -5,6 +5,7 @@
 use core::mem::MaybeUninit;
 
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
+use oer_ip_espressif_wifi_mac_block::receive::{RxRing, RxRingParts, WalkerEdge, WalkerEnabled};
 use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::Occupied;
@@ -25,15 +26,17 @@ use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     radio::ieee80211::{
         client::{HaltedMac, OpenMac, PreparedMac, ResetMac},
-        dma::receive::{RxRing, RxRingParts, WalkerEdge, WalkerEnabled},
         init::MacColdStartConfig,
-        registers::{Chip, WifiRxDmaRegisters},
+        registers::{Chip, MacPlacement, WifiRxDmaRegisters},
         tx_queue::TxQueues,
     },
     system::owner::RadioAccess,
 };
 
 use crate::radio::{self, Identity, READY_WITHIN, RadioTimer, Sources};
+
+/// Where the chip's MAC lies.
+type ChipMac = <Chip as MacPlacement>::Mac;
 
 /// A failure: its phase and its index.
 pub(crate) type Failure = (u32, u32);
@@ -152,7 +155,7 @@ pub(crate) async fn stop_after_edge<
     run: MacRun<Q>,
     line: &L,
     ring: Occupied<'p, RxRing<B, BYTES, R, WifiRxDmaRegisters>>,
-    edge: WalkerEdge,
+    edge: WalkerEdge<ChipMac>,
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
 ) -> Stopped<'p, B, BYTES, R>
 where
@@ -160,7 +163,7 @@ where
 {
     let halted = run.halt(line, edge, &cycles);
     let mac = questions.reset.call(halted).await;
-    let (parts, place) = RxRing::release(ring, &mac);
+    let (parts, place) = mac.release_ring(ring);
     Stopped { mac, parts, place }
 }
 
@@ -299,7 +302,7 @@ pub(crate) type MacRun<Q = TxQueues> =
 pub(crate) type Begun<'p, B, const BYTES: usize, const N: usize, Q> = (
     MacRun<Q>,
     Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
-    WalkerEnabled,
+    WalkerEnabled<ChipMac>,
 );
 
 /// The receive ring's start over a prepared MAC (S7 to S10): the core
@@ -317,7 +320,7 @@ where
     B: Brand<Window = DmaWindow>,
 {
     let mut open = sending(prepared.open(powers));
-    let (mut ring, start) = RxRing::publish_cold::<LONGEST, _>(place, parts, &mut open);
+    let (mut ring, start) = open.publish_ring::<LONGEST, _, _, _, _>(place, parts);
     open.wifi_mac_hal().configure_open_promiscuous_receive();
     station_policy(open.access());
     let enabled = ring.enable_walker(start);

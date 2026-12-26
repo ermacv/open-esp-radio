@@ -74,9 +74,7 @@ impl<M: MacPlacement> ResetMac<M> {
     /// The vendor's `wifi_reset_mac()` after `wifi_clock_enable()` is Wi-Fi's level's: this MAC is
     /// at its reset.
     pub fn begin_cold_start(self, walker: &mut WifiRxDmaRegisters<M>) -> StartingMac<M> {
-        let Self { mut access } = self;
-        walker.clear_mac_rx_walker_enable();
-        walker.order_device_accesses();
+        let mut access = self.access.bring(|mac| mac.prepared(walker));
         access.registers.mac.request_cold_start();
         StartingMac { access }
     }
@@ -125,7 +123,7 @@ impl<M: MacPlacement> ReadyMac<M> {
         let delay_slot = DelaySlot::from_random(platform.mac_delay_random());
         registers.mac.init_txrx_callbacks(delay_slot);
         registers.mac.init_txrx_suffix();
-        walker.clear_mac_rx_walker_enable();
+        walker.clear_enable(&mut registers.mac);
 
         // Complete four-queue direct/leaf transaction from `hal_init`.
         registers.mac.init_receive_policies();
@@ -167,7 +165,7 @@ impl<M: MacPlacement> ReadyMac<M> {
         // calibration.
         let slow_clock_calibration = platform.mac_slow_clock_calibration();
         registers.mac.init_tail();
-        walker.enable_mac_rx_hw_beacon_reload();
+        walker.enable_hw_beacon_reload(&mut registers.mac);
         registers.start_timer_update_by_slow_clock(slow_clock_calibration.register_value());
 
         // Complete seventeen-edge COEX/PTI tail. Query values in the blob's exact

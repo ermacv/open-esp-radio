@@ -1,24 +1,28 @@
 //! The walker's operations, as a ring calls them, against the register
 //! operations they are.
 
-use oer_ip_espressif_wifi_mac_block::registers::{rx_last_descriptor, rx_next_descriptor};
-use oer_portable_machine_model::{JournalLog, Read, Unmarked, compare_runs, offset};
+use oer_portable_machine_mmio::{Block, Fence, hook::Hooked};
+use oer_portable_machine_model::{Entry, Read, compare_runs, offset};
 use oer_portable_memory_dma::DmaRef;
 
-use super::{held::Operations, of};
-use crate::radio::ieee80211::registers::WifiRxDmaRegisters;
-use crate::radio::ieee80211::registers::journal::{with_mac_parts, words};
-use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
+use super::{ReceiveWalker, held::Operations};
+use crate::receive::tests::{Log, Memory, region};
+use crate::registers::layouts::WifiRxDmaDescriptor;
+use crate::registers::{RxDma, rx_last_descriptor, rx_next_descriptor};
 
 type Answer = fn(&Read) -> u32;
-type Log = JournalLog<Answer, Unmarked>;
-type Registers<'l> = WifiRxDmaRegisters<JournalPlacement<'l, Answer, Unmarked>>;
+type Registers<'l> = ReceiveWalker<Hooked<'l, Log>>;
 
 /// `run` over the walker's registers, every word `fill`.
 fn over<R>(log: &mut Log, fill: u32, run: impl FnOnce(&mut Registers<'_>) -> R) -> R {
-    let memories = RadioMemories::new(log, fill);
-    with_mac_parts(log, memories, |mut parts| run(&mut parts.walker))
-        .expect("each memory holds its block's window")
+    let memory = log.block(region(), fill);
+    let block = Block::hooked(&*log, memory).expect("the memory holds the block");
+    run(&mut ReceiveWalker::new(RxDma::new(block)))
+}
+
+/// The operations of `walker`, as a ring over the tests' memory has them.
+fn of<'w>(walker: &'w mut Registers<'_>) -> &'w mut impl Operations<Memory> {
+    walker
 }
 
 /// Each operation makes its register operation's accesses, and makes some.
@@ -29,12 +33,18 @@ fn each_operation_is_its_register_operation() {
         (
             "prefix",
             |walker| of(walker).initialize_prefix(),
-            |walker| walker.initialize_mac_rx_buffer_prefix(),
+            |walker| walker.initialize_mac_rx_buffer_prefix::<Memory>(),
         ),
         (
             "base",
-            |walker| of(walker).write_base(DmaRef::model(0x2f00_1240)),
-            |walker| walker.write_mac_rx_descriptor_base(DmaRef::model(0x2f00_1240)),
+            |walker| {
+                of(walker).write_base(DmaRef::<WifiRxDmaDescriptor<Memory>>::model(0x2f00_1240))
+            },
+            |walker| {
+                walker.write_mac_rx_descriptor_base(DmaRef::<WifiRxDmaDescriptor<Memory>>::model(
+                    0x2f00_1240,
+                ))
+            },
         ),
         (
             "enable",
@@ -77,9 +87,7 @@ fn each_operation_is_its_register_operation() {
 #[test]
 fn the_cursor_is_last_then_next() {
     let mut log = Log::new(|read| {
-        if read.region != words::REGION {
-            read.written()
-        } else if read.offset == offset!(rx_last_descriptor::OFFSET) {
+        if read.offset == offset!(rx_last_descriptor::OFFSET) {
             0xabc0_1240
         } else if read.offset == offset!(rx_next_descriptor::OFFSET) {
             0xdef0_1250
@@ -90,5 +98,30 @@ fn the_cursor_is_last_then_next() {
     assert_eq!(
         over(&mut log, 0, |walker| of(walker).cursor()),
         (0x1240, 0x1250)
+    );
+}
+
+/// The cursor's two reads, LAST and NEXT, a fence behind each.
+#[test]
+fn the_cursor_reads_its_two_words_in_order() {
+    let mut log = Log::new(Read::written);
+    let (alone, whole) = {
+        let memory = log.block(region(), 0);
+        let log = &log;
+        let block = Block::hooked(log, memory).expect("the memory holds the block");
+        let mut walker = ReceiveWalker::new(RxDma::new(block));
+        let _ = walker.mac_rx_last_descriptor_low();
+        let _ = walker.mac_rx_next_descriptor();
+        let alone = log.entries();
+        let _ = of(&mut walker).cursor();
+        (alone, log.entries())
+    };
+    let fence = Entry::Fence(Fence::All);
+    let [last, next] = alone.as_slice() else {
+        panic!("two reads: {alone:?}");
+    };
+    assert_eq!(
+        whole.get(2..),
+        Some([*last, fence, *next, fence].as_slice())
     );
 }

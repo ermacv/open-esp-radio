@@ -111,26 +111,6 @@ golden!(
 );
 
 golden!(
-    set_wifi_mac_reset_released,
-    ModemSysconResets,
-    modem_syscon,
-    |b| {
-        ops::set_wifi_mac_reset(&mut b, Reset::Released);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0010, 0xfffffdff)])]
-);
-
-golden!(
-    set_wifi_mac_reset_asserted,
-    ModemSysconResets,
-    modem_syscon,
-    |b| {
-        ops::set_wifi_mac_reset(&mut b, Reset::Asserted);
-    },
-    [(0, &[(0x0010, 0x00000200)]), (u32::MAX, &[])]
-);
-
-golden!(
     clear_cold_start_wifi_control,
     ModemSysconRadio,
     modem_syscon,
@@ -1169,7 +1149,7 @@ owner_golden!(
 owner_golden!(
     owner_set_wifi_mac_reset_released,
     |r| {
-        r.set_wifi_mac_reset(oer_soc_espressif_esp32s31_pac::dictionaries::Reset::Released);
+        oer_portable_machine_mmio::ResetLine::release(&r.wifi_mac_reset_line());
     },
     [
         (0, &[]),
@@ -1180,7 +1160,7 @@ owner_golden!(
 owner_golden!(
     owner_set_wifi_mac_reset_asserted,
     |r| {
-        r.set_wifi_mac_reset(oer_soc_espressif_esp32s31_pac::dictionaries::Reset::Asserted);
+        oer_portable_machine_mmio::ResetLine::assert(&r.wifi_mac_reset_line());
     },
     [
         (0, &[("modem_syscon_resets", 0x0010, 0x00000200)]),

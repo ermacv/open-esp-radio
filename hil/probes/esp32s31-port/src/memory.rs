@@ -3,6 +3,7 @@
 
 use core::{marker::PhantomData, mem::MaybeUninit};
 
+use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
 use oer_portable_memory_dma::{
     arena::{Arena, Brand, Handle, HandleSet, Home},
     placed::Placed,
@@ -46,7 +47,6 @@ use oer_soc_espressif_esp32s31_hal::{
     radio::ieee80211::{
         dma::{
             longest_mpdu,
-            receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
             transmit::{TxRoom, TxTable},
         },
         registers::{Chip, WifiRxDmaRegisters},
@@ -111,7 +111,7 @@ oer_portable_memory_dma::arena! {
         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
-    static RX_TABLE: RxDescriptors<RING> = zeroed in block "port_probe_rx_table", for OfRxTable;
+    static RX_TABLE: RxDescriptors<DmaWindow, RING> = zeroed in block "port_probe_rx_table", for OfRxTable;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
     static TX_TABLE: TxTable<BUFFERS> = zeroed in block "port_probe_tx_table", for OfTxTable;

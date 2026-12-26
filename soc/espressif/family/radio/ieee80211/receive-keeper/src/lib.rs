@@ -28,11 +28,9 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_ip_espressif_wifi_mac_receive_order::{CopyRefused, Offered, Port, RebindBlocked, Walk};
 use oer_portable_memory_dma::arena::{Brand, Handle, HandleSet};
 use oer_portable_memory_hand_over::{AffineSpscReceiver, AffineSpscSender};
-use oer_soc_espressif_family_radio_ieee80211_receive_list::{
-    CopyRefused, Offered, Port, RebindBlocked, Walk,
-};
 
 #[cfg(test)]
 mod tests;
@@ -126,10 +124,8 @@ pub enum Down<'p, B, const L: usize> {
 /// ```compile_fail,E0080
 /// use oer_portable_memory_hand_over::AffineSpscQueue;
 /// use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place, Spares};
-/// use oer_soc_espressif_family_radio_ieee80211_receive_list::{
-///     ReceiveList,
-///     model::{Buffer, Model},
-/// };
+/// use oer_ip_espressif_wifi_mac_model::{Buffer, Model};
+/// use oer_ip_espressif_wifi_mac_receive_order::ReceiveList;
 /// # struct Nowhere;
 /// # impl Spares for Nowhere {
 /// #     type Buffer = Buffer;

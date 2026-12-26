@@ -62,12 +62,12 @@ fn run_ours<'c>(
     memories: RadioMemories,
 ) -> Result<Made, String> {
     with_mac_parts(log, memories, |parts| {
-        OpenMac::for_journal(parts.access)
-            .quiet(counter)
-            .map_err(|busy| format!("{busy:?}"))
+        let mut open = OpenMac::for_journal(parts.access);
+        open.quiet(counter).map_err(|busy| format!("{busy:?}"))?;
+        // Before the MAC is let go, which stops its timers.
+        Ok(Made::accesses(log))
     })
-    .map_err(|error| format!("{error:?}"))??;
-    Ok(Made::accesses(log))
+    .map_err(|error| format!("{error:?}"))?
 }
 
 /// How ours differs from the vendor's `hal_mac_deinit`, computed from the

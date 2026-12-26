@@ -667,10 +667,6 @@ pub(crate) const HIDDEN_FLAGS: &[(&str, usize, &str)] = &[];
 /// shrinks.
 pub(crate) const HIDDEN_BOOL_PARAMETERS: &[(&str, usize, &str)] = &[];
 
-/// A walker's model behind `test-support`: no image has it. Its own package, which these scans leave
-/// out, ends its entries.
-const OF_A_MODEL: &str = "734/27";
-
 /// K0, `OPTION_SLOTS`: an `Option` field its own crate takes, replaces,
 /// inserts into, assigns or borrows `&mut`, by `file::Struct.field`: a slot
 /// filled and taken. It names a field by its name in the crate, so a field
@@ -681,34 +677,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
     (
         "protocols/hil/agent/src/line.rs::Line.end",
         "correct: the asking end a poll gives away through `&mut self` and puts back in the same poll, as its site says; the console lends its commanding value by reference",
-    ),
-    (
-        "soc/espressif/family/radio/ieee80211/receive-list/src/lib.rs::Walk.anomaly",
-        "734/27",
-    ),
-    (
-        "soc/espressif/family/radio/ieee80211/receive-list/src/model.rs::Buffer.frame",
-        OF_A_MODEL,
-    ),
-    (
-        "soc/espressif/family/radio/ieee80211/receive-list/src/model.rs::Descriptor.done",
-        OF_A_MODEL,
-    ),
-    (
-        "soc/espressif/family/radio/ieee80211/receive-list/src/model.rs::Descriptor.link",
-        OF_A_MODEL,
-    ),
-    (
-        "soc/espressif/family/radio/ieee80211/receive-list/src/model.rs::Model.between",
-        OF_A_MODEL,
-    ),
-    (
-        "soc/espressif/family/radio/ieee80211/receive-list/src/model.rs::Model.last",
-        OF_A_MODEL,
-    ),
-    (
-        "soc/espressif/family/radio/ieee80211/receive-list/src/model.rs::Model.next",
-        OF_A_MODEL,
     ),
     (
         "soc/espressif/esp32s31/drivers/radio/ieee80211/src/transmit.rs::TxAir.anomaly",

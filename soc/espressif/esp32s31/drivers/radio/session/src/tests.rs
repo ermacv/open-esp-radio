@@ -12,6 +12,7 @@ use std::boxed::Box;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use oer_ip_espressif_wifi_mac_block::receive::WalkerEdge;
 use oer_portable_machine_model::{
     Answers, AsWritten, JournalLog, Read, RunInstant, Unmarked, Write, first_difference,
 };
@@ -36,7 +37,6 @@ use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RES
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{
     HaltedMac, MacAtRest, OpenMac, ResetMac, UnresetMac, WifiOff, WifiOn,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEdge;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, wifi_off, with_mac_parts,
 };

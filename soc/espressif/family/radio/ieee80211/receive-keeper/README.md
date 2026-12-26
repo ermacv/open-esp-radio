@@ -2,7 +2,7 @@
 
 What is done with each unit a receive walk offers, where its spares rest, and
 the queues the units and the long places cross on. The walk is a receive list's
-service, given by its order (`Walk` of `oer-soc-espressif-family-radio-ieee80211-receive-list`)
+service, given by its order (`Walk` of `oer-ip-espressif-wifi-mac-receive-order`)
 over any chip's atoms; the keeper names no chip.
 
 Its policy, unit by unit in the walk's order:
@@ -30,5 +30,4 @@ stopped (`Served`).
 The walk's end is not the keeper's: what the hardware must not do is
 answered by the order to its caller, after the keeper is done. The crate is
 sans-IO: no `unsafe`, no panic path. Its tests run over the order and its
-walker that follows links (the order's `model`, behind its feature
-`test-support`), never a script of units.
+walker that follows links (`oer-ip-espressif-wifi-mac-model`), never a script of units.

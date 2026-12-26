@@ -17,7 +17,9 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::vec::Vec;
 
+use oer_ip_espressif_wifi_mac_block::receive::WalkerEdge;
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerIndex, TxPowerPair};
+use oer_ip_espressif_wifi_mac_receive_order::Anomaly;
 use oer_portable_machine_model::Direction;
 use oer_portable_memory_dma::arena::{ArenaPlace, Handle};
 use oer_portable_memory_hand_over::{AffineSpscQueue, AtomicWaker, Latch, LatchRaise};
@@ -38,7 +40,6 @@ use oer_protocols_ieee80211_testing_model::{AccessPointModel, StationModel};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 use oer_protocols_radio_regulatory::{Mbm, MilliBel, QuarterDbm};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEdge;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
     MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacDelayEntropy, MacSlowClockCalibration,
     MacSlowClockCalibrationSource,
@@ -50,7 +51,6 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
     Down, Ends, FrameBytes, Served as KeptServed, Stop,
 };
-use oer_soc_espressif_family_radio_ieee80211_receive_list::Anomaly;
 
 use super::*;
 use session::{Log, Mac, Model, OfNow, Session};
@@ -225,13 +225,13 @@ fn header(octets: usize) -> [u8; HEADER] {
 }
 
 impl<H: Dma> KeeperRing for TestRing<H> {
-    type Enabled = WalkerEnabled;
-    type Edge = WalkerEdge;
+    type Enabled = crate::ring::Enabled<Mac>;
+    type Edge = WalkerEdge<<Mac as MacPlacement>::Mac>;
     type Spares = HandleSet<H::Brand>;
     type Control = u32;
     const DESCRIPTORS: usize = RING;
 
-    fn stop(&mut self, _: WalkerEnabled) -> WalkerEdge {
+    fn stop(&mut self, _: Self::Enabled) -> Self::Edge {
         WalkerEdge::of_modelled_ring(&mut self.walker)
     }
 
@@ -293,8 +293,8 @@ impl<H: Dma> PublishedRing for TestRing<H> {
     fn publish<const LONGEST: usize, Q>(
         rest: Self,
         _: &mut OpenMac<Mac, Q>,
-    ) -> (Self, WalkerEnabled) {
-        (rest, WalkerEnabled::of_modelled_ring())
+    ) -> (Self, crate::ring::Enabled<Mac>) {
+        (rest, crate::ring::Enabled::<Mac>::of_modelled_ring())
     }
     fn release(self, _: &ResetMac<Mac>) -> Self {
         let mut landing = self.landing.borrow_mut();
@@ -337,10 +337,15 @@ impl<H: Dma> ReceiveSide for Told<H> {
         &self,
         rest: TestRing<H>,
         mac: &mut OpenMac<Mac, Q>,
-    ) -> (TestRing<H>, WalkerEnabled) {
+    ) -> (TestRing<H>, crate::ring::Enabled<Mac>) {
         self.side.publish(rest, mac)
     }
-    fn start(&mut self, at: At<H>, ring: (TestRing<H>, WalkerEnabled), hart: &()) -> Self::Serving {
+    fn start(
+        &mut self,
+        at: At<H>,
+        ring: (TestRing<H>, crate::ring::Enabled<Mac>),
+        hart: &(),
+    ) -> Self::Serving {
         self.side.start(at, ring, hart)
     }
     fn stop(

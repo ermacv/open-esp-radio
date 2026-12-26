@@ -20,7 +20,7 @@
 //!
 //! The ring's order (which units the walker completed, the tail, `LAST`
 //! withheld, the doorbell, the lengths the walker must not write) is
-//! `oer-soc-espressif-family-radio-ieee80211-receive-list`'s: the ring holds its state
+//! `oer-ip-espressif-wifi-mac-receive-order`'s: the ring holds its state
 //! ([`ReceiveList`]) and lends it with its atoms, which implement the order's
 //! [`Port`], for one service ([`RxRing::service`]). An atom decides nothing:
 //! each does the write it names, and the exchange and the re-arm take the
@@ -28,7 +28,7 @@
 //! cursor read of the service (`HW_RX_REBIND_BEFORE_LAST_20261118`,
 //! `HW_RX_REBIND_AT_LAST_20261118`, `HW_RX_WITHHELD_LAST_LEAVES_ZERO_20261127`).
 
-use core::mem::MaybeUninit;
+use core::{marker::PhantomData, mem::MaybeUninit};
 
 use oer_portable_memory_dma::{
     arena::{Arena, Brand, BufferIndex, Handle, Quiet, Released, Span},
@@ -37,21 +37,32 @@ use oer_portable_memory_dma::{
 use oer_portable_memory_placement::{Occupied, Sole};
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, Unsettled, settle};
 
-use oer_portable_values_bounded::Index;
-use oer_soc_espressif_family_radio_ieee80211_receive_list::{
+#[cfg(any(test, feature = "test-support"))]
+use oer_portable_machine_mmio::Placement;
+use oer_portable_memory_dma::{DmaRef, DmaWindow};
+
+use oer_ip_espressif_wifi_mac_receive_order::{
     Completed, Cursor, Exchangeable, Geometry, Left, Pointer, Port, Rearmable, ReceiveList, Rung,
     Stray, Walk, Word,
 };
+use oer_portable_values_bounded::Index;
 
-use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl};
-use crate::radio::ieee80211::client::{OpenMac, ResetMac};
-use crate::radio::ieee80211::dma::descriptor::{RxDescriptor, cursor_ring_index, rx_armed_word};
-use crate::radio::ieee80211::dma::{FLOOR, FRAME_AT};
-use crate::radio::ieee80211::registers::rx::walker::{held::Operations, of};
-use crate::radio::ieee80211::registers::{Reload, Walker};
+use crate::registers::layouts::{
+    WifiRxControlPrefix, WifiRxControlTail, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl,
+};
+use crate::{AtReset, Open};
+
+mod descriptor;
+mod walker;
+mod words;
+
+use descriptor::{RxDescriptor, cursor_ring_index, rx_armed_word};
+pub use walker::{ReceiveWalker, Reload, Walker};
+use walker::{held::Operations, of};
+pub use words::MacRxNextDescriptorObservation;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// How long the doorbell may stay pending once rung, a named settle.
 ///
@@ -61,8 +72,21 @@ mod tests;
 /// exits rang it under this limit, none unsettled.
 pub const RELOAD_SETTLE: SettleLimit = SettleLimit::constant::<20>();
 
-/// The descriptors of a receive ring. Placed by the image (`dma_static!`).
-pub type RxDescriptors<const N: usize> = [WifiRxDmaDescriptor; N];
+/// Where a frame begins in a buffer, received or to be sent: behind the receive header.
+pub const FRAME_AT: usize = WifiRxControlPrefix::SIZE + WifiRxControlTail::SIZE;
+
+/// The floor of the MAC's buffers: what lies below it the MAC may write after a buffer's release,
+/// and no slice reaches it. The two words from here to the frame are the receive header's last, and
+/// the transmit entry's place.
+///
+/// SOURCE(esp32s31): the late octets are 48 to 55 (`HW_RX_HEADER_LATE_WRITE_20261118`,
+/// `HW_RX_JOINED_HEADER_WHOLE_20261224`), and no octet from here on was written after the release of
+/// a unit, not of HT's and HE's aggregates either (`HW_RX_NOTHING_LATE_ABOVE_THE_FLOOR_20261225`).
+pub const FLOOR: usize = WifiRxControlPrefix::SIZE;
+
+/// The descriptors of a receive ring. They lie
+/// in the memory `M`, placed by the image (`dma_static!`).
+pub type RxDescriptors<M, const N: usize> = [WifiRxDmaDescriptor<M>; N];
 
 /// What [`RxRing::standing`] read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -72,15 +96,15 @@ pub struct Standing<const N: usize> {
     /// The accepted tail's index and whether its descriptor is completed.
     pub tail: usize,
     pub tail_done: bool,
-    /// The cursor read the same before and after the tail's word.
-    pub unchanged: bool,
+    /// The cursor read again behind the tail's word: another than the first where the walker went on.
+    pub again: Cursor<N>,
 }
 
 /// The walker's cursor registers, LAST and NEXT, read as `(last, next)`,
 /// resolved against the ring of `N` descriptors at `base`. Zero is no
 /// descriptor's: the table lies off an address with zero low bits.
-fn cursor<const N: usize>((last, next): (u32, u32), base: u32) -> Cursor<N> {
-    let pointer = |low| match (low, cursor_ring_index(low, base)) {
+fn cursor<M: DmaWindow, const N: usize>((last, next): (u32, u32), base: u32) -> Cursor<N> {
+    let pointer = |low| match (low, cursor_ring_index::<M, N>(low, base)) {
         (0, _) => Pointer::Zero,
         (_, Some(at)) => Pointer::At(at),
         (_, None) => Pointer::Elsewhere(Stray::new(low)),
@@ -93,14 +117,14 @@ fn cursor<const N: usize>((last, next): (u32, u32), base: u32) -> Cursor<N> {
 /// writes too, and where it reads them; a ring's views borrow it. It is
 /// `Send`: the descriptors have no other holder on the CPU. The address of a
 /// descriptor is made of its index.
-pub struct RxTable<const N: usize> {
-    descriptors: Sole<RxDescriptors<N>>,
-    at: DmaRef<RxDescriptors<N>>,
+pub struct RxTable<M: DmaWindow + 'static, const N: usize> {
+    descriptors: Sole<RxDescriptors<M, N>>,
+    at: DmaRef<RxDescriptors<M, N>>,
 }
 
-impl<const N: usize> RxTable<N> {
+impl<M: DmaWindow + 'static, const N: usize> RxTable<M, N> {
     /// The placed table.
-    pub fn new(table: SharedPlaced<RxDescriptors<N>>) -> Self {
+    pub fn new(table: SharedPlaced<RxDescriptors<M, N>>) -> Self {
         let (descriptors, at) = table.into_parts();
         Self { descriptors, at }
     }
@@ -115,7 +139,7 @@ impl<const N: usize> RxTable<N> {
 /// walker's registers, its arena and every buffer's handle. The port holds
 /// it between a release and the next publication.
 pub struct RxRingParts<B: Brand, const BYTES: usize, const N: usize, W> {
-    pub table: RxTable<N>,
+    pub table: RxTable<B::Window, N>,
     pub walker: W,
     pub arena: Arena<B, BYTES>,
     pub ring: [Handle<B>; N],
@@ -125,78 +149,85 @@ pub struct RxRingParts<B: Brand, const BYTES: usize, const N: usize, W> {
 ///
 /// Only a publication makes one:
 ///
-/// ```compile_fail,E0451
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::WalkerStart;
-/// let _made = WalkerStart { _private: () };
+/// ```compile_fail,E0423
+/// use oer_ip_espressif_wifi_mac_block::receive::WalkerStart;
+/// let _made = WalkerStart::<()>(core::marker::PhantomData);
 /// ```
 ///
 /// and it starts the walker once:
 ///
 /// ```compile_fail,E0382
-/// use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{RxRing, WalkerStart};
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Walker;
+/// use oer_ip_espressif_wifi_mac_block::receive::{RxRing, Walker, WalkerStart};
 /// use oer_portable_memory_dma::arena::Brand;
-/// fn twice<B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize, W: Walker>(
+/// fn twice<B: Brand, const BYTES: usize, const N: usize, W: Walker>(
 ///     ring: &mut RxRing<B, BYTES, N, W>,
-///     start: WalkerStart,
+///     start: WalkerStart<W::Placement>,
 /// ) {
 ///     let _first = ring.enable_walker(start);
 ///     let _second = ring.enable_walker(start);
 /// }
 /// ```
 #[must_use = "the walker of a published ring starts with it"]
-pub struct WalkerStart {
-    _private: (),
-}
+pub struct WalkerStart<P>(PhantomData<fn() -> P>);
 
 /// The walker started on a published ring: what the MAC's receive release
 /// borrows and the walker's edge takes.
 ///
-/// ```compile_fail,E0451
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEnabled;
-/// let _made = WalkerEnabled { _private: () };
+/// ```compile_fail,E0423
+/// use oer_ip_espressif_wifi_mac_block::receive::WalkerEnabled;
+/// let _made = WalkerEnabled::<()>(core::marker::PhantomData);
 /// ```
 ///
 /// One publication has one edge:
 ///
 /// ```compile_fail,E0382
 /// use oer_portable_memory_dma::arena::Brand;
-/// use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{RxRing, WalkerEnabled};
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Walker;
-/// fn twice<B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize, W: Walker>(
+/// use oer_ip_espressif_wifi_mac_block::receive::{RxRing, Walker, WalkerEnabled};
+/// fn twice<B: Brand, const BYTES: usize, const N: usize, W: Walker>(
 ///     ring: &mut RxRing<B, BYTES, N, W>,
-///     enabled: WalkerEnabled,
+///     enabled: WalkerEnabled<W::Placement>,
 /// ) {
 ///     let _first = ring.stop_walker(enabled);
 ///     let _second = ring.stop_walker(enabled);
 /// }
 /// ```
 #[must_use = "the walker's edge takes it"]
-pub struct WalkerEnabled {
-    pub(in crate::radio::ieee80211) _private: (),
-}
+pub struct WalkerEnabled<P>(PhantomData<fn() -> P>);
 
 /// The walker's edge made: its enable cleared and ordered. The MAC's stop
 /// request takes it.
 ///
-/// ```compile_fail,E0451
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEdge;
-/// let _made = WalkerEdge { _private: () };
+/// ```compile_fail,E0423
+/// use oer_ip_espressif_wifi_mac_block::receive::WalkerEdge;
+/// let _made = WalkerEdge::<()>(core::marker::PhantomData);
 /// ```
 #[must_use = "the MAC's stop request takes it"]
-pub struct WalkerEdge {
-    pub(crate) _private: (),
+pub struct WalkerEdge<P>(PhantomData<fn() -> P>);
+
+#[cfg(any(test, feature = "test-support"))]
+impl<P> WalkerEnabled<P> {
+    /// The start of a ring a host test models: nothing is written for it.
+    pub const fn of_modelled_ring() -> Self {
+        Self(PhantomData)
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl<P: Placement> WalkerEdge<P> {
+    /// The edge of `walker`, whose ring a host test models.
+    pub fn of_modelled_ring(walker: &mut ReceiveWalker<P>) -> Self {
+        walker.edge();
+        Self(PhantomData)
+    }
 }
 
 /// The receive ring: its descriptors and their addresses, the buffers lent
 /// in them, the arena they come from and the walker's registers.
 pub struct RxRing<B, const BYTES: usize, const N: usize, W>
 where
-    B: Brand<Window = DmaWindow>,
+    B: Brand,
 {
-    table: RxTable<N>,
+    table: RxTable<B::Window, N>,
     arena: Arena<B, BYTES>,
     slots: [BufferIndex<B>; N],
     walker: W,
@@ -205,20 +236,18 @@ where
 }
 
 /// The ring's buffers' geometry, for the order's sizing.
-impl<B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize, W> Geometry
-    for RxRing<B, BYTES, N, W>
-{
+impl<B: Brand, const BYTES: usize, const N: usize, W> Geometry for RxRing<B, BYTES, N, W> {
     const BUFFER_BYTES: usize = B::SIZE;
 }
 
 impl<B, const BYTES: usize, const N: usize, W> RxRing<B, BYTES, N, W>
 where
-    B: Brand<Window = DmaWindow>,
-    W: Walker,
+    B: Brand,
+    W: Walker<B::Window>,
 {
     /// Every descriptor's armed control word: `OWNER` set, `RX_DONE` clear,
     /// its size and length the buffer's.
-    const ARMED: WifiRxDmaDescriptorControl = match rx_armed_word(B::SIZE as u32) {
+    const ARMED: WifiRxDmaDescriptorControl = match rx_armed_word(B::SIZE) {
         Some(word) => word,
         None => panic!("a receive buffer's size fits a descriptor's size field"),
     };
@@ -239,24 +268,21 @@ where
     ///
     /// ```compile_fail,E0308
     /// use core::mem::MaybeUninit;
+    /// use oer_ip_espressif_wifi_mac_block::{Prepared, receive::{RxRing, RxRingParts, Walker}};
     /// use oer_portable_memory_dma::arena::Brand;
-    /// use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-    /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::PreparedMac;
-    /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{RxRing, RxRingParts};
-    /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
-    /// fn early<B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize>(
-    ///     place: &mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
-    ///     parts: RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
-    ///     mut mac: PreparedMac,
+    /// fn early<B: Brand, const BYTES: usize, const N: usize, W: Walker<B::Window>>(
+    ///     place: &mut MaybeUninit<RxRing<B, BYTES, N, W>>,
+    ///     parts: RxRingParts<B, BYTES, N, W>,
+    ///     mut mac: Prepared<W::Placement>,
     /// ) {
-    ///     let _ = RxRing::publish_cold::<1664, _>(place, parts, &mut mac);
+    ///     let _ = RxRing::publish_cold::<1664>(place, parts, &mut mac);
     /// }
     /// ```
-    pub fn publish_cold<'p, const LONGEST: usize, Q>(
+    pub fn publish_cold<'p, const LONGEST: usize>(
         place: &'p mut MaybeUninit<Self>,
         parts: RxRingParts<B, BYTES, N, W>,
-        _mac: &mut OpenMac<W::Placement, Q>,
-    ) -> (Occupied<'p, Self>, WalkerStart) {
+        _mac: &mut Open<W::Placement>,
+    ) -> (Occupied<'p, Self>, WalkerStart<W::Placement>) {
         let () = Self::HEADER;
         let RxRingParts {
             table,
@@ -297,28 +323,34 @@ where
                 list: ReceiveList::published::<Self, LONGEST>(),
             },
         );
-        (ring, WalkerStart { _private: () })
+        (ring, WalkerStart(PhantomData))
     }
 
     /// Start the walker on the published ring, once a publication.
-    pub fn enable_walker(&mut self, start: WalkerStart) -> WalkerEnabled {
-        let WalkerStart { _private: () } = start;
+    pub fn enable_walker(
+        &mut self,
+        start: WalkerStart<W::Placement>,
+    ) -> WalkerEnabled<W::Placement> {
+        let WalkerStart(_) = start;
         let walker = of(&mut self.walker);
         walker.fence();
         walker.enable();
         walker.fence();
-        WalkerEnabled { _private: () }
+        WalkerEnabled(PhantomData)
     }
 
     /// The walker's edge: its enable cleared, then ordered
     /// (`HW_WIFIMAC_STOP_WALKER_FIRST_20261119`: the edge before the MAC's
     /// stop request). Nothing is read back.
-    pub fn stop_walker(&mut self, enabled: WalkerEnabled) -> WalkerEdge {
-        let WalkerEnabled { _private: () } = enabled;
+    pub fn stop_walker(
+        &mut self,
+        enabled: WalkerEnabled<W::Placement>,
+    ) -> WalkerEdge<W::Placement> {
+        let WalkerEnabled(_) = enabled;
         let walker = of(&mut self.walker);
         walker.disable();
         walker.fence();
-        WalkerEdge { _private: () }
+        WalkerEdge(PhantomData)
     }
 
     /// The ring's release over the MAC at its reset, `_mac`: the walker's
@@ -331,22 +363,19 @@ where
     /// A MAC only asked to stop releases nothing:
     ///
     /// ```compile_fail,E0308
+    /// use oer_ip_espressif_wifi_mac_block::{Halted, receive::{RxRing, Walker}};
     /// use oer_portable_memory_dma::arena::Brand;
     /// use oer_portable_memory_placement::Occupied;
-    /// use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-    /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::HaltedMac;
-    /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::RxRing;
-    /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
-    /// fn early<B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize>(
-    ///     ring: Occupied<'_, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
-    ///     mac: &HaltedMac,
+    /// fn early<B: Brand, const BYTES: usize, const N: usize, W: Walker<B::Window>>(
+    ///     ring: Occupied<'_, RxRing<B, BYTES, N, W>>,
+    ///     mac: &Halted<W::Placement>,
     /// ) {
     ///     let _ = RxRing::release(ring, mac);
     /// }
     /// ```
     pub fn release<'p>(
         ring: Occupied<'p, Self>,
-        _mac: &ResetMac<W::Placement>,
+        _mac: &AtReset<W::Placement>,
     ) -> (RxRingParts<B, BYTES, N, W>, &'p mut MaybeUninit<Self>) {
         let (ring, place) = ring.vacate();
         let RxRing {
@@ -367,9 +396,9 @@ where
             // SAFETY: the MAC of the walker's instance is at its reset, and it
             // was reset after this ring's stop. There is one value of the MAC
             // of a placement; this ring was published over it open, and an
-            // open MAC comes to its reset only by `HaltedMac::halt`, which
-            // takes the walker's edge, which takes the walker's one start of a
-            // publication, and by `WifiOn::reset_halted`. The ring holds the
+            // open MAC comes to its reset only by `Open::halt`, which takes the
+            // walker's edge, which takes the walker's one start of a
+            // publication, and by `Halted::reset`. The ring holds the
             // walker's registers, so no other ring was published meanwhile and
             // the edge is this ring's. The next preparation takes the MAC by
             // value, so a borrow of it at its reset is of no earlier run.
@@ -401,10 +430,10 @@ where
             .rx_done();
         let again = of(&mut self.walker).cursor();
         Standing {
-            cursor: cursor(read, self.table.base()),
+            cursor: cursor::<B::Window, N>(read, self.table.base()),
             tail: tail.get(),
             tail_done,
-            unchanged: again == read,
+            again: cursor::<B::Window, N>(again, self.table.base()),
         }
     }
 
@@ -449,7 +478,7 @@ where
 /// A service of the ring: its order's state and its atoms.
 pub struct Service<'r, B, const BYTES: usize, const N: usize, W, K: ?Sized>
 where
-    B: Brand<Window = DmaWindow>,
+    B: Brand,
 {
     list: &'r mut ReceiveList<N>,
     atoms: Atoms<'r, B, BYTES, N, W, K>,
@@ -457,8 +486,8 @@ where
 
 impl<'r, B, const BYTES: usize, const N: usize, W, K> Service<'r, B, BYTES, N, W, K>
 where
-    B: Brand<Window = DmaWindow>,
-    W: Walker,
+    B: Brand,
+    W: Walker<B::Window>,
     K: SettleCounter + ?Sized,
 {
     /// The order's walk over the atoms: the cursor read once.
@@ -470,10 +499,10 @@ where
 /// The ring's atoms, lent to its order for one service.
 pub struct Atoms<'r, B, const BYTES: usize, const N: usize, W, K: ?Sized>
 where
-    B: Brand<Window = DmaWindow>,
+    B: Brand,
 {
-    descriptors: &'r RxDescriptors<N>,
-    at: DmaRef<RxDescriptors<N>>,
+    descriptors: &'r RxDescriptors<B::Window, N>,
+    at: DmaRef<RxDescriptors<B::Window, N>>,
     arena: Arena<B, BYTES>,
     slots: &'r mut [BufferIndex<B>; N],
     walker: &'r mut W,
@@ -509,12 +538,12 @@ impl<B: Brand> LastBytes<B> {
 
 impl<B, const BYTES: usize, const N: usize, W, K> Atoms<'_, B, BYTES, N, W, K>
 where
-    B: Brand<Window = DmaWindow>,
-    W: Walker,
+    B: Brand,
+    W: Walker<B::Window>,
     K: SettleCounter + ?Sized,
 {
     /// The descriptor `at`.
-    fn descriptor(&self, at: Index<N>) -> RxDescriptor<'_> {
+    fn descriptor(&self, at: Index<N>) -> RxDescriptor<'_, B::Window> {
         RxDescriptor::of(at.entry(self.descriptors))
     }
 
@@ -531,8 +560,8 @@ where
 
 impl<B, const BYTES: usize, const N: usize, W, K> Port<N> for Atoms<'_, B, BYTES, N, W, K>
 where
-    B: Brand<Window = DmaWindow>,
-    W: Walker,
+    B: Brand,
+    W: Walker<B::Window>,
     K: SettleCounter + ?Sized,
 {
     type Buffer = Handle<B>;
@@ -541,7 +570,7 @@ where
     type Last = LastBytes<B>;
 
     fn cursor(&mut self) -> Cursor<N> {
-        cursor(of(self.walker).cursor(), self.at.address().get())
+        cursor::<B::Window, N>(of(self.walker).cursor(), self.at.address().get())
     }
 
     fn word(&self, at: Index<N>) -> Word {
@@ -596,7 +625,7 @@ where
             reason = "the receive ring's release proof: a completed unit"
         )]
         // SAFETY: `unit` is made only by the order's exchange
-        // (`oer-soc-espressif-family-radio-ieee80211-receive-list`), from a cursor read of this
+        // (`oer-ip-espressif-wifi-mac-receive-order`), from a cursor read of this
         // service: the descriptor lies at or before the `LAST` the walker
         // reported then, and is neither the descriptor `NEXT` names nor `LAST`
         // with `NEXT` zero. So the walker completed it and moved on, and its
@@ -675,7 +704,7 @@ where
 /// field of `WifiRxControlPrefix` (`HW_RX_HEADER_LATE_WRITE_20261118`).
 pub struct Chain<'f, B, const BYTES: usize, const N: usize>
 where
-    B: Brand<Window = DmaWindow>,
+    B: Brand,
 {
     arena: &'f Arena<B, BYTES>,
     /// The ring's buffers, by their descriptors.
@@ -689,7 +718,7 @@ where
 
 impl<B, const BYTES: usize, const N: usize> Chain<'_, B, BYTES, N>
 where
-    B: Brand<Window = DmaWindow>,
+    B: Brand,
 {
     /// Copy the unit's first bytes into `out`, as many as fit: the count
     /// copied.
@@ -698,7 +727,7 @@ where
         for offset in 0..self.count {
             let lent = self.first.advance(offset).entry(self.lents);
             let (span, below) = match self.last {
-                _ if offset + 1 != self.count => (Span::FULL, B::FLOOR),
+                _ if offset.saturating_add(1) != self.count => (Span::FULL, B::FLOOR),
                 LastBytes::Floor(bytes, empty) => (empty, bytes),
                 LastBytes::Beyond(span) => (span, B::FLOOR),
             };
@@ -723,7 +752,8 @@ where
                 for bytes in [floor, self.arena.bytes(handle)] {
                     // What was copied lies in `out`, so its rest is there.
                     if let Some(room) = out.get_mut(copied..) {
-                        copied += oer_portable_values_bounded::copy(room, bytes);
+                        copied =
+                            copied.saturating_add(oer_portable_values_bounded::copy(room, bytes));
                     }
                 }
             });

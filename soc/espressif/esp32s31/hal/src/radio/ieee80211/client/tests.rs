@@ -2,7 +2,6 @@
 //! out, and a second life as the first.
 
 use super::{HaltedMac, LendsRadio as _, OpenMac, WifiOff, WifiOn};
-use crate::radio::ieee80211::dma::receive::WalkerEdge;
 use crate::radio::ieee80211::registers::journal::{MacParts, wifi_off, with_mac_parts, words};
 use crate::radio::phy::frequency::PhyChannelWidth;
 use crate::radio::phy::registers::journal::{
@@ -11,6 +10,8 @@ use crate::radio::phy::registers::journal::{
 use crate::system::root::RadioHardware;
 use core::future::Future as _;
 use core::task::{Context, Poll, Waker};
+use oer_ip_espressif_wifi_mac_block::{receive::WalkerEdge, registers::resets};
+use oer_portable_machine_mmio::ResetLine;
 use oer_portable_machine_model::{
     Access, AsWritten, Direction, JournalLog, Unmarked, compare_runs,
 };
@@ -64,6 +65,12 @@ fn writes(log: &Log) -> std::vec::Vec<Access> {
         .collect()
 }
 
+/// The line held and let go.
+fn pulse<L: ResetLine<resets::Mac>>(line: &L) {
+    line.assert();
+    line.release();
+}
+
 /// The partition round-trips through the level's owner without MMIO.
 #[test]
 fn wifi_off_returns_its_partition() {
@@ -89,7 +96,7 @@ fn the_level_is_clocks_then_power_and_back() {
         |log| {
             over(log, |_, mut domain, _| {
                 domain.wifi_clocked().power_up();
-                domain.reset_wifi_mac_block(WIDTH);
+                domain.reset_wifi_mac_block(WIDTH, |line| pulse(line));
                 let mut clocked = domain.wifi_clocked();
                 clocked.power_down();
                 clocked.release();
@@ -296,3 +303,5 @@ fn a_first_reset_writes_no_word_of_a_key() {
         assert_eq!(key_words(&writes(log)), []);
     });
 }
+
+mod start;

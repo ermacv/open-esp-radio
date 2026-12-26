@@ -192,7 +192,6 @@ members = [
     "soc/espressif/esp32s31/drivers/radio/session",
     "soc/espressif/family/radio/coex",
     "soc/espressif/family/drivers/efuse",
-    "soc/espressif/family/radio/ieee80211/receive-list",
     "soc/espressif/family/radio/ieee80211/receive-keeper",
     "soc/espressif/family/drivers/usb-serial-jtag",
     "soc/espressif/family/drivers/system-timer",
@@ -211,6 +210,8 @@ members = [
     "ip/espressif/usb-serial-jtag/block",
     "ip/espressif/usb-serial-jtag/model",
     "ip/espressif/wifi-mac/block",
+    "ip/espressif/wifi-mac/model",
+    "ip/espressif/wifi-mac/receive-order",
     "soc/espressif/family/radio/phy",
     "soc/espressif/family/radio/modem-clock",
     "soc/espressif/family/radio/power",
@@ -420,7 +421,6 @@ default-members = [
     "soc/espressif/esp32s31/drivers/radio/session",
     "soc/espressif/family/radio/coex",
     "soc/espressif/family/drivers/efuse",
-    "soc/espressif/family/radio/ieee80211/receive-list",
     "soc/espressif/family/radio/ieee80211/receive-keeper",
     "soc/espressif/family/drivers/usb-serial-jtag",
     "soc/espressif/family/drivers/system-timer",
@@ -439,6 +439,8 @@ default-members = [
     "ip/espressif/usb-serial-jtag/block",
     "ip/espressif/usb-serial-jtag/model",
     "ip/espressif/wifi-mac/block",
+    "ip/espressif/wifi-mac/model",
+    "ip/espressif/wifi-mac/receive-order",
     "soc/espressif/family/radio/phy",
     "soc/espressif/family/radio/modem-clock",
     "soc/espressif/family/radio/power",
@@ -485,7 +487,7 @@ publish = false
 static_assertions = "1.1.0"
 static_cell = "2.1.1"
 oer-soc-espressif-family-contracts-layout = { path = "soc/espressif/family/contracts/layout" }
-oer-soc-espressif-family-radio-ieee80211-receive-list = { path = "soc/espressif/family/radio/ieee80211/receive-list" }
+oer-ip-espressif-wifi-mac-receive-order = { path = "ip/espressif/wifi-mac/receive-order" }
 oer-soc-espressif-family-radio-ieee80211-receive-keeper = { path = "soc/espressif/family/radio/ieee80211/receive-keeper" }
 oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "soc/espressif/family/drivers/usb-serial-jtag" }
 oer-soc-espressif-esp32s31-platform-layout = { path = "soc/espressif/esp32s31/platform/layout" }

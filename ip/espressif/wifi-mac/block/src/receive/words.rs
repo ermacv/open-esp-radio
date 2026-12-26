@@ -4,12 +4,14 @@
 //! `RX_DESCRIPTOR_HIGH_WINDOW` only to its placement's prefix, and the
 //! append/reload request is the generated doorbell with its pending read.
 
-use oer_portable_memory_dma::{DmaRef, DmaWindow as Window};
+use oer_portable_machine_mmio::{Fence, Placement, Reaches};
+use oer_portable_memory_dma::{DmaRef, DmaWindow};
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::layouts::WifiRxDmaDescriptor;
 
-use crate::layouts::DmaWindow;
-use crate::radio::ieee80211::registers::{MacPlacement, WifiRxDmaRegisters};
+use super::walker::ReceiveWalker;
+use crate::Prepared;
+use crate::registers::layouts::WifiRxDmaDescriptor;
+use crate::registers::{rx_control::WalkerEnable, rx_descriptor_base};
 
 /// Field-level observation of `RX_NEXT_DESCRIPTOR`.
 ///
@@ -46,44 +48,54 @@ impl MacRxNextDescriptorObservation {
 /// null, which lies under [`FIRST_OFFSET`], comes to an address above the memory
 /// is not known.
 ///
-/// SOURCE: `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`.
-const LAST_OFFSET: U32<20> = U32::field::<0>(<DmaWindow as Window>::RANGE.end - 1);
+/// SOURCE(esp32s31): `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`.
+const fn last_offset<M: DmaWindow>() -> U32<20> {
+    U32::field::<0>(M::RANGE.end.saturating_sub(1))
+}
 
 /// The first offset the walker may load a descriptor from: none is at zero.
 ///
-/// SOURCE: `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`.
+/// SOURCE(esp32s31): `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`.
 const FIRST_OFFSET: U32<20> = U32::constant::<4>();
 
-impl<M: MacPlacement> WifiRxDmaRegisters<M> {
+impl<P: Placement> ReceiveWalker<P> {
+    /// Order descriptor memory and MMIO at a hardware ownership boundary.
+    pub(super) fn order_device_accesses(&mut self) {
+        self.0.order(Fence::All);
+    }
+
     /// Initialize the RX walker configuration without publishing a descriptor.
     ///
-    /// SOURCE: first four RMWs of complete pinned
+    /// SOURCE(esp32s31): first four RMWs of complete pinned
     /// `libpp.a[hal_mac.o]::mac_rxbuf_init`. Its final descriptor-base store
     /// is deliberately excluded because the RX ring owner publishes it later.
-    /// The first word's value is the vendor's later one ([`LAST_OFFSET`]).
-    pub(crate) fn initialize_mac_rx_buffer_prefix(&mut self) {
-        self.dma.modify_rx_descriptor_upper_limit(|w| {
-            w.set_offset(LAST_OFFSET);
+    /// The first word's value is the vendor's later one ([`last_offset`]).
+    pub(super) fn initialize_mac_rx_buffer_prefix<M: DmaWindow>(&mut self)
+    where
+        P: Reaches<M>,
+    {
+        self.0.modify_rx_descriptor_upper_limit(|w| {
+            w.set_offset(const { last_offset::<M>() });
         });
-        self.dma.modify_rx_descriptor_lower_limit(|w| {
+        self.0.modify_rx_descriptor_lower_limit(|w| {
             w.set_offset(FIRST_OFFSET);
         });
         // The window the descriptors lie in: the DMA window the link places
         // them in, the field's placement prefix.
-        self.dma.modify_rx_descriptor_high_window(|w| {
+        self.0.modify_rx_descriptor_high_window::<M>(|w| {
             w.set_address_high_prefix();
         });
-        self.dma.modify_word_007c_opaque(|w| {
+        self.0.modify_word_007c_opaque(|w| {
             w.set_rx_control_buffer_offset(0);
         });
     }
 
-    pub(crate) fn mac_rx_last_descriptor_low(&self) -> u32 {
-        self.dma.read_rx_last_descriptor().address_low().get()
+    pub(super) fn mac_rx_last_descriptor_low(&self) -> u32 {
+        self.0.read_rx_last_descriptor().address_low().get()
     }
 
-    pub(crate) fn mac_rx_next_descriptor(&self) -> MacRxNextDescriptorObservation {
-        let observation = self.dma.read_rx_next_descriptor();
+    pub(super) fn mac_rx_next_descriptor(&self) -> MacRxNextDescriptorObservation {
+        let observation = self.0.read_rx_next_descriptor();
         MacRxNextDescriptorObservation {
             address_low: observation.address_low().get(),
             upper_opaque: (observation.bits_20_31_opaque()).to_u16(),
@@ -92,59 +104,65 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
 
     /// Whether the append/reload doorbell is still pending: the hardware
     /// clears it when it accepts the request.
-    pub(crate) fn mac_rx_reload_pending(&self) -> bool {
-        self.dma.rx_control_append_descriptor_reload_pending()
+    pub(super) fn mac_rx_reload_pending(&self) -> bool {
+        self.0.rx_control_append_descriptor_reload_pending()
     }
 
     /// Publish a descriptor head: a placed descriptor, so inside the DMA
     /// window by the link's proof.
-    pub(crate) fn write_mac_rx_descriptor_base(&mut self, head: DmaRef<WifiRxDmaDescriptor>) {
-        self.dma.modify_rx_descriptor_base(|w| {
-            w.set_address(head);
-        });
+    ///
+    /// The whole word is stored and none of it read, as the vendor's `mac_rxbuf_init` and
+    /// `hal_mac_rx_set_base` store it.
+    pub(super) fn write_mac_rx_descriptor_base<M: DmaWindow>(
+        &mut self,
+        head: DmaRef<WifiRxDmaDescriptor<M>>,
+    ) where
+        P: Reaches<M>,
+    {
+        self.0
+            .store_rx_descriptor_base(rx_descriptor_base::Whole { address: head });
     }
 
     /// Start the walker.
-    pub(crate) fn publish_mac_rx_walker_enable(&mut self) {
-        self.set_walker(
-            oer_ip_espressif_wifi_mac_block::registers::rx_control::WalkerEnable::Enabled,
-        );
+    pub(super) fn publish_mac_rx_walker_enable(&mut self) {
+        self.set_walker(WalkerEnable::Enabled);
     }
 
     /// Ask the live walker to follow newly published descriptor links: ring
     /// the append/reload doorbell. Its completion is
     /// [`Self::mac_rx_reload_pending`] reading false.
-    pub(crate) fn request_mac_rx_descriptor_reload(&mut self) {
-        self.dma.trigger_rx_control_append_descriptor_reload();
+    pub(super) fn request_mac_rx_descriptor_reload(&mut self) {
+        self.0.trigger_rx_control_append_descriptor_reload();
     }
 
     /// Enable the hardware-beacon selection for RX-buffer reload, the edge
     /// complete `hal_init` takes on the walker's control word.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_mac.o]::hal_init`, offsets
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_init`, offsets
     /// `0xcc..0x12a`.
-    pub(crate) fn enable_mac_rx_hw_beacon_reload(&mut self) {
-        self.dma.modify_rx_control(|w| {
+    pub fn enable_hw_beacon_reload(&mut self, _mac: &mut Prepared<P>) {
+        self.0.modify_rx_control(|w| {
             w.set_rxbuf_reload_use_hw_beacon_enable();
         });
     }
 
-    /// Clear the walker enable without ordering it: the last direct edge of
+    /// Clear the walker's enable again, without ordering it, over a MAC that is being prepared: the
+    /// last direct edge of
     /// `mac_txrx_init`.
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_mac.o]::mac_txrx_init`, offsets
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::mac_txrx_init`, offsets
     /// `0xee..0x16e`.
-    pub(crate) fn clear_mac_rx_walker_enable(&mut self) {
-        self.set_walker(
-            oer_ip_espressif_wifi_mac_block::registers::rx_control::WalkerEnable::Disabled,
-        );
+    pub fn clear_enable(&mut self, _mac: &mut Prepared<P>) {
+        self.clear_mac_rx_walker_enable();
     }
 
-    fn set_walker(
-        &mut self,
-        walker: oer_ip_espressif_wifi_mac_block::registers::rx_control::WalkerEnable,
-    ) {
-        self.dma.modify_rx_control(|w| {
+    /// Clear the walker's enable.
+    pub(super) fn clear_mac_rx_walker_enable(&mut self) {
+        self.set_walker(WalkerEnable::Disabled);
+    }
+
+    fn set_walker(&mut self, walker: WalkerEnable) {
+        self.0.modify_rx_control(|w| {
             w.set_walker_enable(walker);
         });
     }

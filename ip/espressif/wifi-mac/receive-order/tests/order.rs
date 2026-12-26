@@ -1,13 +1,13 @@
 //! The order in every order of events, against the walker that follows links
-//! ([`crate::model`]).
+//! (`oer-ip-espressif-wifi-mac-model`).
 
 use oer_portable_values_bounded::Index;
 use static_assertions::assert_not_impl_any;
 use std::vec::Vec;
 
-use crate::model::{Air, Buffer, Doorbell, FLOOR, Fate, Model, SIZE};
-use crate::{
-    Anomaly, CopyRefused, Cursor, LastLost, Offered, Pointer, RebindBlocked, ReceiveList, Stray,
+use oer_ip_espressif_wifi_mac_model::{Air, Buffer, Doorbell, FLOOR, Fate, Model, SIZE};
+use oer_ip_espressif_wifi_mac_receive_order::{
+    Anomaly, CopyRefused, LastLost, Offered, Pointer, ReceiveList, Stray,
 };
 
 const N: usize = 8;
@@ -271,7 +271,7 @@ fn a_length_the_walker_must_not_write_stops_the_walk_as_an_anomaly() {
     model.air(100, Air::Addressed);
     model.air(100, Air::Addressed);
     // A single unit's LENGTH below the floor.
-    model.corrupt_length(1, 10);
+    model.corrupt_length(Index::constant::<1>(), 10);
     let (served, ended) = serve(&mut list, &mut model, Keep::Spares(4), &mut spare);
     assert_eq!(served.rebound, [1]);
     assert_eq!(
@@ -331,23 +331,6 @@ fn a_chain_longer_than_a_place_is_refused_with_the_unit_back() {
     };
     assert_eq!(fit.join(&mut [0_u8; PLACE]), UNIT);
     assert_eq!(walk.end(), Ok(()));
-}
-
-#[test]
-fn a_rebind_is_blocked_at_next_and_at_last_with_nothing_armed_ahead() {
-    let at = |index| Index::<N>::new(index).unwrap();
-    let zero = Cursor {
-        last: Pointer::At(at(3)),
-        next: Pointer::Zero,
-    };
-    assert_eq!(zero.blocks(at(3)), Some(RebindBlocked::NothingArmedAhead));
-    assert_eq!(zero.blocks(at(2)), None);
-    let moving = Cursor {
-        last: Pointer::At(at(3)),
-        next: Pointer::At(at(4)),
-    };
-    assert_eq!(moving.blocks(at(4)), Some(RebindBlocked::AtNext));
-    assert_eq!(moving.blocks(at(3)), None);
 }
 
 #[test]
@@ -450,6 +433,7 @@ fn after_a_doorbell_pending_at_last_the_walk_offers_nothing_more() {
     for _ in 0..N {
         model.air(100, Air::Unacknowledged);
     }
+    model.doorbell = Doorbell::Stuck;
     let mut walk = list.walk(&mut model);
     // Every unit but LAST's rebound: LAST is no longer the tail; at LAST
     // the doorbell is never taken.
@@ -462,12 +446,10 @@ fn after_a_doorbell_pending_at_last_the_walk_offers_nothing_more() {
         };
         exchange.rebind(spare(1000 + id as u32));
     }
-    walk.port_for_tests().doorbell = Doorbell::Stuck;
     assert!(walk.next_unit().is_none());
-    let rings = walk.port_for_tests().rings;
     assert!(walk.next_unit().is_none(), "nothing after the anomaly");
-    assert_eq!(walk.port_for_tests().rings, rings, "and no doorbell");
     assert_eq!(walk.end(), Err(Anomaly::DoorbellPending));
+    assert_eq!(model.rings, 1, "no doorbell after the anomaly");
 }
 
 #[test]
@@ -844,7 +826,11 @@ fn a_unit_longer_than_the_walker_s_list_is_a_length_anomaly() {
     assert_eq!(list.tail().get(), N - 1);
     // The walker writes on into the appended descriptor as if the chain went
     // on: one unit of N descriptors from `start`, ending at the tail.
-    model.extend_past_its_list(N - 2, N - 1, 40);
+    model.extend_past_its_list(
+        Index::constant::<{ N - 2 }>(),
+        Index::constant::<{ N - 1 }>(),
+        40,
+    );
     let mut walk = list.walk(&mut model);
     assert!(walk.next_unit().is_none());
     assert_eq!(
@@ -857,11 +843,11 @@ fn a_unit_longer_than_the_walker_s_list_is_a_length_anomaly() {
 
 // The HAL gives the unit's buffer out for each of these: a second one would
 // give one buffer twice.
-assert_not_impl_any!(crate::Exchangeable<2, ()>: Clone, Copy, Default);
+assert_not_impl_any!(oer_ip_espressif_wifi_mac_receive_order::Exchangeable<2, ()>: Clone, Copy, Default);
 
 // The HAL gives the walker the unit's buffers for each of these: a second one
 // would give them while the processor holds them.
-assert_not_impl_any!(crate::Rearmable<2>: Clone, Copy, Default);
+assert_not_impl_any!(oer_ip_espressif_wifi_mac_receive_order::Rearmable<2>: Clone, Copy, Default);
 
 /// An address of no descriptor.
 const STRAY: Stray = Stray::new(0x5_4321);
@@ -942,6 +928,7 @@ fn a_cursor_lost_during_a_service_ends_it_with_what_it_gave() {
         let mut model = Model::<N>::published();
         let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
         model.air(100, Air::Addressed);
+        model.then_reads = Some((last, next));
         let mut walk = list.walk(&mut model);
         let Some(Offered::Single(first)) = walk.next_unit() else {
             panic!("a single unit");
@@ -950,8 +937,6 @@ fn a_cursor_lost_during_a_service_ends_it_with_what_it_gave() {
             panic!("exchangeable");
         };
         assert_eq!(serial(&exchange.rebind(spare(1000))), 1);
-        let port = walk.port_for_tests();
-        (port.reads_last, port.reads_next) = (last, next);
         assert_eq!(walk.end(), anomaly);
         stays(&mut list, &mut model, anomaly);
     }
@@ -960,8 +945,8 @@ fn a_cursor_lost_during_a_service_ends_it_with_what_it_gave() {
     let mut model = Model::<N>::published();
     let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     model.air(WHOLE, Air::Unacknowledged);
+    model.then_reads = Some((Some(Pointer::Zero), None));
     let mut walk = list.walk(&mut model);
-    walk.port_for_tests().reads_last = Some(Pointer::Zero);
     assert!(walk.next_unit().is_none());
     let zero = Err(Anomaly::Last(LastLost::Zero));
     assert_eq!(walk.end(), zero);
@@ -977,7 +962,7 @@ fn the_first_anomaly_of_a_walk_is_the_one_its_end_answers() {
     model.air(100, Air::Addressed);
     // The second unit's length is wrong; the doorbell for the first, after it,
     // is not taken.
-    model.corrupt_length(1, 10);
+    model.corrupt_length(Index::constant::<1>(), 10);
     model.doorbell = Doorbell::Stuck;
     let (served, ended) = serve(&mut list, &mut model, Keep::Spares(4), &mut spare);
     assert_eq!(served.rebound, [1]);

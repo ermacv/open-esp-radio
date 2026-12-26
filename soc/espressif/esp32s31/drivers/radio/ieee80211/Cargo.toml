@@ -14,7 +14,7 @@ oer-ip-espressif-wifi-mac-block = { path = "../../../../../../ip/espressif/wifi-
 oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
 oer-portable-values-counter = { path = "../../../../../../portable/values/counter" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
-oer-soc-espressif-family-radio-ieee80211-receive-list = { workspace = true }
+oer-ip-espressif-wifi-mac-receive-order = { workspace = true }
 oer-soc-espressif-family-interrupt-table = { path = "../../../../family/interrupt-table" }
 oer-soc-espressif-family-contracts-platform = { path = "../../../../family/contracts/platform" }
 oer-portable-memory-hot = { path = "../../../../../../portable/memory/hot" }

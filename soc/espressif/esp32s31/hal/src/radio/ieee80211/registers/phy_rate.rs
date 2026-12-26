@@ -23,7 +23,7 @@ pub(crate) const fn quarter_db_to_dbm(quarter_db: i32) -> i8 {
     ((quarter_db + 2) >> 2) as i8
 }
 
-impl<M: MacPlacement> WifiRadioRegisters<M> {
+impl<M: MacPlacement, S> WifiRadioRegisters<M, S> {
     /// Enable or disable the complete three-edge PHY low-rate path.
     ///
     /// SOURCE: complete rev0 ROM `phy_enable_low_rate` at `0x2f82_5210`

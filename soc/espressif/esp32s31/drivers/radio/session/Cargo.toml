@@ -24,6 +24,7 @@ oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../phy" }
 oer-soc-espressif-esp32s31-drivers-temperature-sensor = { path = "../../temperature-sensor" }
 
 [dev-dependencies]
+oer-ip-espressif-wifi-mac-block = { path = "../../../../../../ip/espressif/wifi-mac/block" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
 oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
