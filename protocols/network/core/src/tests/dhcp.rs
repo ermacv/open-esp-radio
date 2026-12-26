@@ -1990,6 +1990,25 @@ fn an_owed_renewal_waits_for_its_server_s_neighbor_alone() {
     });
 }
 
+/// A link that goes down takes the owed renewal with it, and at once the question for its
+/// server's neighbor: no time of the client is due then. Up again, the client asks everybody.
+#[test]
+fn a_link_that_goes_down_asks_no_more_for_the_renewal_s_server() {
+    leasing!(|stack| {
+        bound(stack, at(0));
+        stack.tick(secs(500), &mut ());
+        assert!(
+            stack.poll_demand(secs(500)).is_some(),
+            "the server's neighbor"
+        );
+        link_down(stack);
+        stack.observe_link(secs(500));
+        assert!(stack.poll_demand(secs(500)).is_none());
+        // T2, and no repeat of the question before it.
+        assert_eq!(stack.poll_deadline(), Some(secs(875)));
+    });
+}
+
 /// The refusal of a request for the server's neighbor is the renewal's: its
 /// next try comes at its time, half of what is left to T2.
 #[test]
