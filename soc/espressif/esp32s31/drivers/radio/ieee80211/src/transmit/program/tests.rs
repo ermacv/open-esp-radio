@@ -9,6 +9,7 @@ use oer_ip_espressif_wifi_mac_block::{
 use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerIndex};
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16};
+use oer_protocols_ieee80211_contracts_lower_mac::SingleAt;
 use oer_protocols_ieee80211_testing_model::ModelCaps;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{
@@ -75,17 +76,21 @@ fn exchange(protection: MacTxProtection, rate: MacLegacyRate, at: i8) -> MacTxCo
     }
 }
 
-/// The program of a protected single of 24 octets, 36 with its MIC and FCS,
-/// at `rate` in a BSS of color 37.
-fn single_at(rate: PhyRate, protection: Protection, response: TxResponse) -> MacTxProgram {
+/// The program of a protected single of 24 octets, 36 with its MIC and FCS, sent as `sends`, in a BSS
+/// of color 37.
+fn alone(sends: Single<LegacyRate, PhyRate>, protection: Protection) -> MacTxProgram {
     minting::<ModelCaps, _>(|on| {
-        let ppdu = SinglePpdu {
-            rate: on.rate(rate).unwrap().in_bss(BssColor::new(37).unwrap()),
-            response,
-        };
+        let ppdu = sends
+            .map(|rate| on.legacy(rate), |rate| on.rate(rate).unwrap())
+            .in_bss(BssColor::new(37).unwrap());
         let psdu = TxPsdu::<64>::of(Length::constant::<24>(), TxMic::Ccmp128);
         single::<ModelCaps, 64>(ppdu, psdu, protection, SETTINGS, &powers())
     })
+}
+
+/// The same of one that its ACK answers.
+fn single_at(rate: PhyRate, protection: Protection) -> MacTxProgram {
+    alone(Single::Acked(rate), protection)
 }
 
 /// The program of an aggregate of three frames and 1 000 octets at `rate`,
@@ -111,7 +116,7 @@ fn aggregate_at(rate: PhyRate, protection: Protection) -> MacTxProgram {
 fn an_he_single_is_an_s_mpdu_in_its_links_color() {
     let rate = he(4, HeGiLtf::Ltf2xGi800Ns, Fec::Ldpc, Dcm::NotUsed);
     assert_eq!(
-        single_at(PhyRate::He(rate), Protection::None, TxResponse::Ack),
+        single_at(PhyRate::He(rate), Protection::None),
         MacTxProgram::He(MacHeTxProgram::new(MacHeTxParameters {
             control: exchange(MacTxProtection::None, MacLegacyRate::Ofdm24M, 9),
             rate: MacHeRate {
@@ -213,17 +218,17 @@ fn an_ht_aggregate_holds_its_count_its_octets_and_its_minimum() {
 #[test]
 fn a_non_ht_and_an_ht_single_hold_their_psdu_and_response() {
     let psdu = TxPsdu::<64>::of(Length::constant::<24>(), TxMic::Ccmp128);
-    for (response, expected) in [
-        (TxResponse::None, MacLegacyTxResponse::None),
-        (TxResponse::Ack, MacLegacyTxResponse::Ack),
-        (TxResponse::BlockAck, MacLegacyTxResponse::BlockAck),
+    let rate = LegacyRate::Cck11M(DsssPreamble::Short);
+    for (sends, expected) in [
+        (Single::Unanswered(rate), MacLegacyTxResponse::None),
+        (
+            Single::Acked(PhyRate::Legacy(rate)),
+            MacLegacyTxResponse::Ack,
+        ),
+        (Single::BlockAckReq(rate), MacLegacyTxResponse::BlockAck),
     ] {
         assert_eq!(
-            single_at(
-                PhyRate::Legacy(LegacyRate::Cck11M(DsssPreamble::Short)),
-                Protection::None,
-                response
-            ),
+            alone(sends, Protection::None),
             MacTxProgram::Legacy(MacLegacyTxProgram::new(MacLegacyTxParameters {
                 control: exchange(
                     MacTxProtection::None,
@@ -240,7 +245,7 @@ fn a_non_ht_and_an_ht_single_hold_their_psdu_and_response() {
     }
     let rate = ht_rate(0, PpduBandwidth::Mhz20, HtGuardInterval::Normal);
     assert_eq!(
-        single_at(PhyRate::Ht(rate), Protection::None, TxResponse::Ack),
+        single_at(PhyRate::Ht(rate), Protection::None),
         MacTxProgram::Ht(MacHtTxProgram::new(MacHtTxParameters {
             control: exchange(MacTxProtection::None, MacLegacyRate::Ofdm6M, 11),
             rate: MacHtRate {
@@ -263,10 +268,8 @@ fn a_non_ht_and_an_ht_single_hold_their_psdu_and_response() {
 #[test]
 fn an_he_single_alone_goes_in_the_s_mpdu_container() {
     minting::<ModelCaps, _>(|on| {
-        let container = |rate| {
-            let rate = on.rate(rate).unwrap().in_bss(BssColor::ZERO);
-            super::container(rate.phy())
-        };
+        let container =
+            |rate| super::container(SingleAt::Acked(on.rate(rate).unwrap()).in_bss(BssColor::ZERO));
         let he = he(0, HeGiLtf::Ltf1xGi800Ns, Fec::Bcc, Dcm::NotUsed);
         let ht = ht_rate(0, PpduBandwidth::Mhz20, HtGuardInterval::Normal);
         assert_eq!(container(PhyRate::He(he)), TxContainer::HeSingleMpdu);
@@ -304,7 +307,7 @@ fn every_rate_has_a_program_of_its_own() {
     }
     let programs: std::vec::Vec<_> = rates
         .iter()
-        .map(|rate| single_at(*rate, Protection::None, TxResponse::Ack))
+        .map(|rate| single_at(*rate, Protection::None))
         .collect();
     for (at, program) in programs.iter().enumerate() {
         assert_eq!(programs.iter().position(|other| other == program), Some(at));

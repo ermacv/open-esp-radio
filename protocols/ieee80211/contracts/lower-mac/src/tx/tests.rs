@@ -159,3 +159,23 @@ fn estimates_add_as_durations_and_an_overflow_or_an_unknown_is_unknown() {
     assert_eq!(micros(1).add(TxEstimate::Unknown), TxEstimate::Unknown);
     assert_eq!(TxEstimate::Unknown.add(micros(1)), TxEstimate::Unknown);
 }
+
+/// What answers a single is its variant alone, and it goes so with its rate and its protection.
+#[test]
+fn a_single_that_went_says_what_answers_it_and_its_rate() {
+    use oer_protocols_ieee80211_wire::he::BssColor;
+    use oer_protocols_ieee80211_wire::phy::LegacyRate;
+    let rate = LegacyRate::Ofdm12M;
+    let legacy = crate::LegacyPortRate::<()>::checked(rate);
+    let protection = Protection::CtsToSelf { rate };
+    for (single, response) in [
+        (SingleAt::Unanswered(legacy), TxResponse::None),
+        (SingleAt::Acked(legacy.any()), TxResponse::Ack),
+        (SingleAt::BlockAckReq(legacy), TxResponse::BlockAck),
+    ] {
+        let went = single.in_bss(BssColor::ZERO).went(protection);
+        assert_eq!(went.single.response(), response);
+        assert_eq!(went.single.rate(), PhyRate::Legacy(rate));
+        assert_eq!(went.protection, protection);
+    }
+}

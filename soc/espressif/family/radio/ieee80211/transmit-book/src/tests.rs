@@ -7,7 +7,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     SingleResponse, Station, TxOutcome, TxQueue,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateWent, Channel, ChannelWidth, OnChannel, Protection, SingleWent, TxResponse, TxStage,
+    AggregateWent, Channel, ChannelWidth, OnChannel, Protection, Single, SingleAt, SingleWent,
 };
 use oer_protocols_ieee80211_testing_conformance::transmit::{
     Contended, SuiteCaps as Caps, a_contention, a_lifetime,
@@ -222,9 +222,8 @@ fn behind(ppdu: WentAs, protection: Protection) -> WentAs {
 
 /// The tests' single as it goes: at 6 Mb/s, for an ACK.
 const SINGLE: SingleWent = SingleWent {
-    rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
+    single: Single::Acked(PhyRate::Legacy(LegacyRate::Ofdm6M)),
     protection: Protection::None,
-    response: TxResponse::Ack,
 };
 
 /// The rate of the tests' aggregates.
@@ -254,11 +253,13 @@ fn on_channel<T>(act: impl for<'c> FnOnce(&OnChannel<'c, Caps>) -> T) -> T {
 /// How a chain of `ppdu` ended, the peer answering it as `acked` says.
 fn answered(ppdu: WentAs, Acked(report): Acked) -> Sent<(), (), ()> {
     match ppdu {
-        Ppdu::Single(went) if went.response == TxResponse::None => Sent::Single {
+        Ppdu::Single(went) if matches!(went.single, Single::Unanswered(_)) => Sent::Single {
             went,
             outcome: TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::Unsolicited)),
         },
-        Ppdu::Single(went) if went.response == TxResponse::BlockAck && report.bitmap != 0 => {
+        Ppdu::Single(went)
+            if matches!(went.single, Single::BlockAckReq(_)) && report.bitmap != 0 =>
+        {
             Sent::Single {
                 went,
                 outcome: TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::BlockAck {
@@ -798,11 +799,8 @@ impl<'c> Publish<'c, Rec, Caps> for Minting<'_, 'c> {
         self.0.next.push(next.map(|record| record.msdu));
         Some(match self.0.ppdu? {
             Goes::Single => {
-                let stage = TxStage {
-                    rate: self.1.legacy(LegacyRate::Ofdm6M),
-                    response: SINGLE.response,
-                };
-                Ppdu::Single(stage.in_bss(BssColor::ZERO))
+                let single = SingleAt::Acked(self.1.legacy(LegacyRate::Ofdm6M).any());
+                Ppdu::Single(single.in_bss(BssColor::ZERO))
             }
             Goes::Aggregate => {
                 let rate = self

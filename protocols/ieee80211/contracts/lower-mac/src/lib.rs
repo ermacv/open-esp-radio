@@ -66,11 +66,9 @@ pub use control::{ReceiveFilter, ReceiveRule, VifRole};
 pub use extensions::{AmpduCapabilities, AmpduLengthTable, LongestAmpdu};
 pub use operation::{ConnectionFrame, Operation, TxOperation};
 pub use owner::{
-    AccessPoint, AckHeader, AggregateRate, AmpduPhy, AmpduRate, FrameHeader, HeSu, HeaderSpec,
-    Ieee80211Capabilities, InterfaceRole, LegacyPortRate, MinimumSubframe, MpduLength, NoAckHeader,
-    PortRate, PpduRate, QosBody, QosControl, ReceiverAddress, Receives, ResponseHeader,
-    ServicePeriod, SinglePhy, SingleRate, SizedFrame, Station, StationReceive, StorageTooShort,
-    SupportedBlockAck, SupportedChannel, SupportedEdca, SupportedFilter, SupportedNoAck,
+    AccessPoint, AggregateRate, AmpduPhy, AmpduRate, HeSu, Ieee80211Capabilities, InterfaceRole,
+    LegacyPortRate, MinimumSubframe, PortRate, PpduRate, Receives, SinglePhy, SingleRate, Station,
+    StationReceive, SupportedBlockAck, SupportedChannel, SupportedEdca, SupportedFilter,
     SupportedPower, SupportedTid,
 };
 pub use rx::{
@@ -78,8 +76,8 @@ pub use rx::{
 };
 pub use tx::{
     AckSnr, AggregateEnd, AggregateOutcome, BlockAckReport, BlockAckSnr, IndeterminateCause,
-    Protection, RETRY_STAGES, RetryPlan, RetryStage, SingleEnd, SingleOutcome, SingleResponse,
-    SnrSample, TxEstimate, TxOutcome, TxPower, TxResponse, TxStage,
+    Protection, RETRY_STAGES, RetryPlan, RetryStage, Single, SingleAt, SingleEnd, SingleOutcome,
+    SingleResponse, SnrSample, TxEstimate, TxOutcome, TxPower, TxResponse,
 };
 pub use types::{ArbiterAuthority, ArbiterPool};
 

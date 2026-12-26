@@ -2,7 +2,7 @@
 
 use super::*;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateWent, IndeterminateCause, Protection, SingleResponse, SingleWent, TxResponse,
+    AggregateWent, IndeterminateCause, Protection, Single, SingleResponse, SingleWent, TxResponse,
 };
 use oer_protocols_ieee80211_wire::ampdu::SubframeDistance;
 use oer_protocols_ieee80211_wire::phy::{
@@ -55,9 +55,8 @@ fn a_response_is_its_sifs_and_its_frame_at_the_declared_rate() {
 fn a_publication_costs_its_own_ppdu_and_response_only() {
     let rate = legacy(LegacyRate::Ofdm24M);
     let plan = SingleWent {
-        rate,
+        single: Single::Acked(rate),
         protection: Protection::None,
-        response: TxResponse::Ack,
     };
     let outcome: SingleOutcome<(), ()> =
         TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::Ack(())));
@@ -75,9 +74,8 @@ fn a_publication_the_model_cannot_time_is_unknown() {
     // microseconds.
     let slow = legacy(LegacyRate::Dsss1M);
     let plan = SingleWent {
-        rate: slow,
+        single: Single::Acked(slow),
         protection: Protection::None,
-        response: TxResponse::Ack,
     };
     let outcome: SingleOutcome<(), ()> = TxOutcome::Ended(SingleEnd::AckTimeout);
     assert_eq!(
@@ -100,9 +98,8 @@ fn a_publication_the_model_cannot_time_is_unknown() {
 fn a_publication_that_never_reached_the_air_costs_nothing() {
     let rate = legacy(LegacyRate::Ofdm24M);
     let plan = SingleWent {
-        rate,
+        single: Single::Acked(rate),
         protection: Protection::None,
-        response: TxResponse::Ack,
     };
     for end in [SingleEnd::ContentionLimit, SingleEnd::AirDenied(())] {
         let outcome: SingleOutcome<(), ()> = TxOutcome::Ended(end);
@@ -125,9 +122,8 @@ fn an_exchange_that_draws_no_cts_is_charged() {
     const EXCHANGE: u64 = RTS_AT_6M + 10 + ACK_AT_6M + 10;
     let rate = legacy(LegacyRate::Ofdm24M);
     let plan = |protection| SingleWent {
-        rate,
+        single: Single::Acked(rate),
         protection,
-        response: TxResponse::Ack,
     };
     let rts = Protection::RtsCts {
         rate: LegacyRate::Ofdm6M,
@@ -214,9 +210,8 @@ fn an_aggregate_has_what_its_txop_leaves_of_the_exchange_around_it() {
 fn an_aborted_publication_makes_its_attempt_s_cost_unknown() {
     let rate = legacy(LegacyRate::Ofdm24M);
     let plan = SingleWent {
-        rate,
+        single: Single::Acked(rate),
         protection: Protection::None,
-        response: TxResponse::Ack,
     };
     let aborted: SingleOutcome<(), ()> = TxOutcome::Indeterminate(IndeterminateCause::KeyRefused);
     assert_eq!(single_cost(&plan, PSDU, &aborted), TxEstimate::Unknown);

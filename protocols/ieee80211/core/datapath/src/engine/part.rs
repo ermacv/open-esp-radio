@@ -46,7 +46,7 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, DataPlanePort, GroupSlot, HardwareIs, InterfaceRole, ManagementTxPlan, OnChannel,
-    OpenGate, PairwiseSlot, PortBase, QueueNow, ReceivePort, Station, Stopped, TxContender,
+    OpenGate, PairwiseSlot, PortBase, QueueNow, ReceivePort, Single, Station, Stopped, TxContender,
     TxTypes, UnitHandle, Waiting,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxLane};
@@ -2815,10 +2815,10 @@ impl<
         let bss = self.plane.bss();
         let mut manner = own::manner(kind, bss.own, now, bss.edca.msdu_lifetime(category));
         if let (Owed::Null(_), Says::Yet(_, SaysHow { plan, until })) = (&owed, self.says) {
-            (manner.plan, manner.until) = (plan, Some(until));
+            (manner.plan, manner.until) = (Single::Acked(plan), Some(until));
         }
         if let (Owed::Query(_), Query::Waits(_, how)) = (&owed, query) {
-            (manner.plan, manner.until) = (how.plan, Some(how.until));
+            (manner.plan, manner.until) = (Single::Acked(how.plan), Some(how.until));
         }
         let Some((linked, own)) = self.plane.numbered(peer) else {
             return;

@@ -4,7 +4,6 @@
 use super::*;
 use crate::coordinator::{ApFollowPolicy, ApUnservable};
 use core::num::NonZeroU8;
-use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
 use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
 use oer_protocols_ieee80211_contracts_lower_mac::Width;
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -67,7 +66,6 @@ impl Ieee80211Capabilities for Caps {
         max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(
         ),
         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-        individual_no_ack: PhyFormat::NonHt.set(),
         station_receive_filters: ReceiveRule::BSS_MEMBER,
         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),

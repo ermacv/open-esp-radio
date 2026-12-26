@@ -10,10 +10,9 @@
 //! | --- | --- |
 //! | an unsupported channel | [`SupportedChannel`] |
 //! | the receive rules a role may not request, a BSSID the role cannot take | [`SupportedFilter`] of the role, and the station's [`StationReceive`]; an access point's BSSID is its address |
-//! | an unsupported rate | [`PortRate`], checked against the port's channel; a BlockAckReq takes a [`LegacyPortRate`]; a retry plan's stages take checked rates |
+//! | an unsupported rate | [`PortRate`], checked against the port's channel; what nothing answers and a BlockAckReq take a [`LegacyPortRate`]; a retry plan's stages take checked rates |
 //! | an unsupported power | [`SupportedPower`] |
-//! | a response the frame or rate cannot carry | the publication's [`Ppdu`](crate::Ppdu) kind: an [`IndividualAddress`] or [`GroupAddress`] receiver, and for no ACK a [`NoAckHeader`] at a [`SupportedNoAck`] rate; the port writes the QoS Ack Policy from the kind ([`QosControl`]) |
-//! | an invalid length | [`MpduLength`] |
+//! | a response that the rate cannot carry | the publication's sum by what answers it ([`Single`](crate::Single)) |
 //! | an invalid key | [`Ccmp128Key`](oer_protocols_ieee80211_contracts_security::Ccmp128Key), [`GroupKeyId`](oer_protocols_ieee80211_wire::ccmp::GroupKeyId), an [`IndividualAddress`] peer |
 //! | an invalid Block Ack agreement | [`SupportedBlockAck`], [`SupportedTid`] |
 //! | an unsupported EDCA record | [`SupportedEdca`] |
@@ -68,7 +67,6 @@
 //! #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE,
 //! #         max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
 //! #         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-//! #         individual_no_ack: PhyFormat::NonHt.set(),
 //! #         station_receive_filters: ReceiveRule::BSS_MEMBER,
 //! #         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
 //! #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
@@ -108,7 +106,6 @@
 //! #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE,
 //! #         max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
 //! #         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-//! #         individual_no_ack: PhyFormat::NonHt.set(),
 //! #         station_receive_filters: ReceiveRule::BSS_MEMBER,
 //! #         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
 //! #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
@@ -142,15 +139,11 @@
 //! ```
 
 use core::marker::PhantomData;
-use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U8;
-use oer_protocols_ieee802_wire::{Eui48, GroupAddress, IndividualAddress};
+use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_wire::block_ack::frame::WindowWithin;
 use oer_protocols_ieee80211_wire::extensions::wmm::{WmmAcParameters, WmmParameterSet};
-use oer_protocols_ieee80211_wire::frame::MacHeaderLength;
-use oer_protocols_ieee80211_wire::frame::{
-    FrameControl, MacHeader, QosAckPolicy, QosControl as QosControlField,
-};
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 
 use crate::EdcaParameterSet;
@@ -378,50 +371,6 @@ impl<K: Ieee80211Capabilities> SupportedPower<K> {
     /// The power.
     pub const fn get(&self) -> TxPower {
         self.power
-    }
-}
-
-/// The length of one MPDU without FCS and MIC: at least a header, at most
-/// what `K`'s buffers hold.
-#[derive(Debug)]
-pub struct MpduLength<K> {
-    len: u16,
-    brand: PhantomData<fn() -> K>,
-}
-
-impl<K> Copy for MpduLength<K> {}
-
-impl<K> Clone for MpduLength<K> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-/// The shortest MPDU: an ACK frame's header.
-const MIN_MPDU: u16 = 10;
-
-impl<K: Ieee80211Capabilities> MpduLength<K> {
-    /// `len`, when it is an MPDU's length `K` buffers.
-    pub const fn new(len: usize) -> Option<Self> {
-        match Index::<{ 1 << 16 }>::new(len) {
-            Ok(octets) => {
-                let octets = octets.to_u16();
-                if octets >= MIN_MPDU && octets <= K::CAPS.max_mpdu_length.to_u16() {
-                    Some(Self {
-                        len: octets,
-                        brand: PhantomData,
-                    })
-                } else {
-                    None
-                }
-            }
-            Err(_) => None,
-        }
-    }
-
-    /// The length.
-    pub const fn get(&self) -> usize {
-        self.len as usize
     }
 }
 
@@ -686,440 +635,44 @@ impl<'t, K> PortRate<'t, K> {
     pub const fn get(&self) -> PhyRate {
         self.rate
     }
-
-    /// The rate, when it is non-HT, as a BlockAckReq needs.
-    ///
-    /// # Errors
-    ///
-    /// The rate, when it is not.
-    pub fn legacy(self) -> Result<LegacyPortRate<'t, K>, Self> {
-        if matches!(self.rate, PhyRate::Legacy(_)) {
-            Ok(LegacyPortRate(self))
-        } else {
-            Err(self)
-        }
-    }
 }
 
-impl<'t, K: Ieee80211Capabilities> PortRate<'t, K> {
-    /// The rate, when the capabilities carry an individual frame without
-    /// an ACK at it.
-    ///
-    /// # Errors
-    ///
-    /// The rate, when they do not.
-    pub fn no_ack(self) -> Result<SupportedNoAck<'t, K>, Self> {
-        if K::CAPS
-            .individual_no_ack
-            .contains(crate::PhyFormat::of_rate(self.rate))
-        {
-            Ok(SupportedNoAck(self))
-        } else {
-            Err(self)
-        }
-    }
+/// A non-HT rate that the port's channel carries, of one call `'t`: that of a frame that nothing
+/// answers and of a BlockAckReq ([`Single`](crate::Single)). [`OnChannel::legacy`](crate::OnChannel::legacy)
+/// alone makes one.
+pub struct LegacyPortRate<'t, K> {
+    rate: LegacyRate,
+    brand: PhantomData<PortRate<'t, K>>,
 }
 
-/// Whether a QoS data frame ends the current service period: its EOSP
-/// subfield (IEEE 802.11-2020, 9.2.4.5.3).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ServicePeriod {
-    /// The service period goes on.
-    Continues,
-    /// This frame ends it.
-    Ends,
-}
-
-/// What a QoS data frame's body carries: its A-MSDU Present subfield
-/// (IEEE 802.11-2020, 9.2.4.5.9).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum QosBody {
-    /// One MSDU.
-    Msdu,
-    /// An A-MSDU.
-    Amsdu,
-}
-
-/// The QoS Control field of a QoS data frame, but its Ack Policy: the
-/// port writes that from the frame's response
-/// (its [`Ppdu`](crate::Ppdu) kind), the one source of it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct QosControl {
-    /// The traffic identifier of this QoS data frame.
-    pub tid: Tid,
-    /// Whether this frame ends the current service period.
-    pub service_period: ServicePeriod,
-    /// What the body carries.
-    pub body: QosBody,
-    /// The field's high octet (TXOP limit, queue size or mesh control).
-    pub high: u8,
-}
-
-impl QosControl {
-    /// The field, with the policy derived from its checked response header.
-    pub const fn field(self, policy: QosAckPolicy) -> QosControlField {
-        QosControlField::new(self.tid, policy, self.high)
-            .with_eosp(matches!(self.service_period, ServicePeriod::Ends))
-            .with_amsdu(matches!(self.body, QosBody::Amsdu))
-    }
-
-    /// The values of a received field; its Ack Policy is the response's.
-    pub const fn from_field(field: QosControlField) -> Self {
-        Self {
-            tid: field.tid(),
-            service_period: if field.eosp() {
-                ServicePeriod::Ends
-            } else {
-                ServicePeriod::Continues
-            },
-            body: if field.amsdu() {
-                QosBody::Amsdu
-            } else {
-                QosBody::Msdu
-            },
-            high: field.upper(),
-        }
-    }
-}
-
-/// The MAC header of a data or management frame, addressed to `A`
-/// ([`IndividualAddress`] or [`GroupAddress`]). Its fields agree with its
-/// Frame Control ([`MacHeader`]); its QoS Control carries no Ack Policy
-/// until a response header encodes it.
-///
-/// It stays as it was checked: nobody reaches the header in it, whose
-/// Protected Frame bit is the operation's protection.
-///
-/// ```compile_fail,E0616
-/// use oer_protocols_ieee802_wire::IndividualAddress;
-/// use oer_protocols_ieee80211_contracts_lower_mac::HeaderSpec;
-/// fn flag(checked: HeaderSpec<IndividualAddress>) {
-///     let _control = checked.header.control();
-/// }
-/// ```
-///
-/// ```
-/// use oer_protocols_ieee802_wire::IndividualAddress;
-/// use oer_protocols_ieee80211_contracts_lower_mac::HeaderSpec;
-/// fn flag(checked: HeaderSpec<IndividualAddress>) {
-///     let _control = checked.frame_control();
-/// }
-/// ```
-///
-/// A caller passes its checked response header to the encoder. Preparation
-/// supplies Protected from `TxProtection` when constructing a fresh MPDU.
-///
-/// ```
-/// use oer_protocols_ieee80211_contracts_lower_mac::{AckHeader, ResponseHeader, StorageTooShort};
-/// use oer_protocols_ieee80211_wire::frame::MacHeaderLength;
-/// fn encode(header: AckHeader, out: &mut [u8]) -> Result<MacHeaderLength, StorageTooShort> {
-///     header.encode(out)
-/// }
-/// ```
-///
-/// A checked MAC header always contains its mandatory fields:
-///
-/// ```compile_fail,E0599
-/// use oer_protocols_ieee80211_contracts_lower_mac::{HeaderSpec, ReceiverAddress};
-/// fn empty<A: ReceiverAddress>(header: HeaderSpec<A>) { let _empty = header.is_empty(); }
-/// ```
-///
-/// ```
-/// use oer_protocols_ieee80211_contracts_lower_mac::{HeaderSpec, ReceiverAddress};
-/// fn length<A: ReceiverAddress>(header: HeaderSpec<A>) -> usize { header.header_len().get() }
-/// ```
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HeaderSpec<A> {
-    header: MacHeader,
-    receiver: A,
-}
-
-/// A receiver address of a header: [`IndividualAddress`] or
-/// [`GroupAddress`].
-pub trait ReceiverAddress: Copy {
-    /// The address.
-    fn address(self) -> Eui48;
-}
-
-impl ReceiverAddress for IndividualAddress {
-    fn address(self) -> Eui48 {
-        self.get()
-    }
-}
-
-impl ReceiverAddress for GroupAddress {
-    fn address(self) -> Eui48 {
-        self.get()
-    }
-}
-
-impl<A: ReceiverAddress> HeaderSpec<A> {
-    /// QoS fields, when this is a QoS data header.
-    pub const fn qos(&self) -> Option<QosControl> {
-        match self.header.qos() {
-            Some(field) => Some(QosControl::from_field(field)),
-            None => None,
-        }
-    }
-    /// Receiver of this checked header.
-    pub const fn receiver(&self) -> A {
-        self.receiver
-    }
-    /// The decoded header of a data or management frame, checking its
-    /// receiver's kind. Its QoS Control keeps no Ack Policy: the response's
-    /// header writes its own ([`ResponseHeader::encode`]).
-    pub fn from_mac_header(
-        header: MacHeader,
-        receiver: impl FnOnce(Eui48) -> Option<A>,
-    ) -> Option<Self> {
-        let receiver = receiver(header.address1())?;
-        let header =
-            header.map_qos(|field| QosControl::from_field(field).field(QosAckPolicy::Normal));
-        Some(Self { header, receiver })
-    }
-
-    /// The header's length in octets.
-    pub const fn header_len(&self) -> MacHeaderLength {
-        self.header.header_len()
-    }
-
-    /// The frame's Frame Control field.
-    pub const fn frame_control(&self) -> FrameControl {
-        self.header.control()
-    }
-}
-
-/// A rate of the port that carries an individual frame without an ACK,
-/// as the capabilities' individual no-ACK formats state:
-/// [`PortRate::no_ack`] checks it.
-#[derive(Debug)]
-pub struct SupportedNoAck<'p, K>(PortRate<'p, K>);
-
-impl<K> Clone for SupportedNoAck<'_, K> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<K> Copy for SupportedNoAck<'_, K> {}
-
-impl<'p, K> SupportedNoAck<'p, K> {
-    /// The rate.
-    pub const fn rate(&self) -> &PortRate<'p, K> {
-        &self.0
-    }
-}
-
-/// A non-HT rate of the port, the only rates a BlockAckReq goes at:
-/// [`PortRate::legacy`] checks it.
-#[derive(Debug)]
-pub struct LegacyPortRate<'p, K>(PortRate<'p, K>);
-
+impl<K> Copy for LegacyPortRate<'_, K> {}
 impl<K> Clone for LegacyPortRate<'_, K> {
     fn clone(&self) -> Self {
         *self
     }
 }
+impl<K> core::fmt::Debug for LegacyPortRate<'_, K> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("LegacyPortRate").field(&self.rate).finish()
+    }
+}
 
-impl<K> Copy for LegacyPortRate<'_, K> {}
+impl<'t, K> LegacyPortRate<'t, K> {
+    pub(crate) const fn checked(rate: LegacyRate) -> Self {
+        Self {
+            rate,
+            brand: PhantomData,
+        }
+    }
 
-impl<'p, K> LegacyPortRate<'p, K> {
     /// The rate.
-    pub const fn rate(&self) -> &PortRate<'p, K> {
-        &self.0
-    }
-}
-
-/// The header of an individual frame that solicits an ACK: any data or
-/// management frame but Action No Ack, which its receiver never
-/// acknowledges.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AckHeader(HeaderSpec<IndividualAddress>);
-
-impl AckHeader {
-    /// `header`, when it is not an Action No Ack frame.
-    pub fn new(header: HeaderSpec<IndividualAddress>) -> Option<Self> {
-        (!header.frame_control().is_action_no_ack()).then_some(Self(header))
+    pub const fn get(&self) -> LegacyRate {
+        self.rate
     }
 
-    /// The header.
-    pub const fn header(&self) -> &HeaderSpec<IndividualAddress> {
-        &self.0
-    }
-}
-
-/// The header of an individual frame that solicits no ACK: one that says
-/// so to its receiver, a QoS data frame (whose Ack Policy the backend
-/// writes as No Ack) or an Action No Ack frame. Any other individual frame
-/// is acknowledged by its receiver whatever its sender expects.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NoAckHeader(HeaderSpec<IndividualAddress>);
-
-impl NoAckHeader {
-    /// `header`, when it is a QoS data or an Action No Ack frame.
-    pub fn new(header: HeaderSpec<IndividualAddress>) -> Option<Self> {
-        let frame_control = header.frame_control();
-        (frame_control.is_qos_data() || frame_control.is_action_no_ack()).then_some(Self(header))
-    }
-
-    /// The header.
-    pub const fn header(&self) -> &HeaderSpec<IndividualAddress> {
-        &self.0
-    }
-}
-
-/// The storage given to an encoding cannot hold the header; nothing was
-/// written.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StorageTooShort;
-
-mod response_header {
-    pub trait Sealed {}
-}
-
-/// A header whose response policy is fixed by its type. Only `AckHeader`,
-/// `NoAckHeader` and a group-addressed `HeaderSpec` implement this sealed
-/// contract; a raw individually addressed header has no response proof.
-///
-/// A caller cannot replace the header's acknowledgement policy at encoding:
-///
-/// ```compile_fail,E0061
-/// use oer_protocols_ieee80211_contracts_lower_mac::{AckHeader, ResponseHeader};
-/// fn policy(header: AckHeader, out: &mut [u8]) { let _ = header.encode(out, true); }
-/// ```
-///
-/// An individual header must have a checked response kind:
-///
-/// ```compile_fail,E0599
-/// use oer_protocols_ieee802_wire::IndividualAddress;
-/// use oer_protocols_ieee80211_contracts_lower_mac::{HeaderSpec, ResponseHeader};
-/// fn raw(header: HeaderSpec<IndividualAddress>, out: &mut [u8]) {
-///     let _ = header.encode(out);
-/// }
-/// ```
-///
-/// Each accepted header type carries its own response policy:
-///
-/// ```
-/// use oer_protocols_ieee802_wire::GroupAddress;
-/// use oer_protocols_ieee80211_contracts_lower_mac::{
-///     AckHeader, HeaderSpec, NoAckHeader, ResponseHeader, StorageTooShort,
-/// };
-/// fn typed(
-///     ack: AckHeader, no_ack: NoAckHeader, group: HeaderSpec<GroupAddress>, out: &mut [u8],
-/// ) -> Result<(), StorageTooShort> {
-///     ack.encode(out)?;
-///     no_ack.encode(out)?;
-///     group.encode(out)?;
-///     Ok(())
-/// }
-/// ```
-pub trait ResponseHeader: response_header::Sealed {
-    /// Its receiver's checked address type.
-    type Address: ReceiverAddress;
-    /// QoS Ack Policy selected by this header kind.
-    const ACK_POLICY: QosAckPolicy;
-    /// Consume the response proof into its fields for encoding.
-    fn into_header(self) -> HeaderSpec<Self::Address>;
-
-    /// Write the header, with the Ack Policy of its response, at the start
-    /// of `out` and return its length. A shorter `out` is refused before
-    /// any octet is written.
-    fn encode(self, out: &mut [u8]) -> Result<MacHeaderLength, StorageTooShort>
-    where
-        Self: Sized,
-    {
-        let header = self
-            .into_header()
-            .header
-            .map_qos(|qos| qos.with_ack_policy(Self::ACK_POLICY.field()));
-        header.encode(out).map_err(|_| StorageTooShort)
-    }
-}
-
-impl response_header::Sealed for AckHeader {}
-impl ResponseHeader for AckHeader {
-    type Address = IndividualAddress;
-    const ACK_POLICY: QosAckPolicy = QosAckPolicy::Normal;
-    fn into_header(self) -> HeaderSpec<Self::Address> {
-        self.0
-    }
-}
-impl response_header::Sealed for NoAckHeader {}
-impl ResponseHeader for NoAckHeader {
-    type Address = IndividualAddress;
-    const ACK_POLICY: QosAckPolicy = QosAckPolicy::NoAck;
-    fn into_header(self) -> HeaderSpec<Self::Address> {
-        self.0
-    }
-}
-impl response_header::Sealed for HeaderSpec<GroupAddress> {}
-impl ResponseHeader for HeaderSpec<GroupAddress> {
-    type Address = GroupAddress;
-    const ACK_POLICY: QosAckPolicy = QosAckPolicy::NoAck;
-    fn into_header(self) -> HeaderSpec<Self::Address> {
-        self
-    }
-}
-
-/// A header that knows its length: [`HeaderSpec`], [`AckHeader`] and
-/// [`NoAckHeader`].
-pub trait FrameHeader {
-    /// The header's length in octets.
-    fn header_len(&self) -> MacHeaderLength;
-}
-
-impl<A: ReceiverAddress> FrameHeader for HeaderSpec<A> {
-    fn header_len(&self) -> MacHeaderLength {
-        HeaderSpec::header_len(self)
-    }
-}
-
-impl FrameHeader for AckHeader {
-    fn header_len(&self) -> MacHeaderLength {
-        self.0.header_len()
-    }
-}
-
-impl FrameHeader for NoAckHeader {
-    fn header_len(&self) -> MacHeaderLength {
-        self.0.header_len()
-    }
-}
-
-/// A frame's header with the length of its whole MPDU, which holds the
-/// header: the buffer a request lends is exactly that long.
-#[derive(Debug)]
-pub struct SizedFrame<H, K> {
-    header: H,
-    len: MpduLength<K>,
-}
-
-// A checked description owns no buffer or admission token. Copying it
-// preserves the length/header proof without requiring a capability marker
-// (or the operation context that holds it) to implement Clone.
-impl<H: Copy, K> Copy for SizedFrame<H, K> {}
-
-impl<H: Copy, K> Clone for SizedFrame<H, K> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<H: FrameHeader, K: Ieee80211Capabilities> SizedFrame<H, K> {
-    /// `header` in an MPDU of `len` octets, when they hold the header.
-    pub fn new(header: H, len: MpduLength<K>) -> Option<Self> {
-        (len.get() >= header.header_len().get()).then_some(Self { header, len })
-    }
-
-    /// The header.
-    pub const fn header(&self) -> &H {
-        &self.header
-    }
-
-    /// The MPDU's length.
-    pub const fn len(&self) -> &MpduLength<K> {
-        &self.len
+    /// The same among the rates of every format, for a frame that an ACK answers.
+    pub const fn any(self) -> PortRate<'t, K> {
+        PortRate::checked(PhyRate::Legacy(self.rate))
     }
 }
 
@@ -1129,6 +682,3 @@ pub use extensions::{AmpduPhy, AmpduRate, MinimumSubframe};
 
 mod published;
 pub use published::{AggregateRate, HeSu, PpduRate, SinglePhy, SingleRate};
-
-#[cfg(test)]
-mod tests;

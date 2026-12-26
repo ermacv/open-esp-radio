@@ -62,8 +62,8 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, AggregatePpdu, AggregateWent, BlockAckReport, ByCategory,
     ByContender, CHAIN_FRAMES, ChainKey, Contention, Ieee80211Capabilities, IndeterminateCause,
-    InterfaceRole, Ppdu, RemainingLifetime, Seal, Sent, Signal, SingleEnd, SingleOutcome,
-    SinglePpdu, SingleResponse, SingleWent, TxOutcome, TxResponse, VifRole,
+    InterfaceRole, Ppdu, RemainingLifetime, Seal, Sent, Signal, Single, SingleEnd, SingleOutcome,
+    SinglePpdu, SingleResponse, SingleWent, TxOutcome, VifRole,
 };
 use oer_protocols_ieee80211_wire::ampdu::{
     AmpduLength, EmptyDelimiters, PsduOctets, SubframeDistance,
@@ -889,7 +889,7 @@ where
         let Laid { at, laid, memory } = frame;
         // The format's container, and no delimiters.
         memory.publish(TxPublication {
-            container: program::container(plan.rate.phy()),
+            container: program::container(*plan),
             delimiters: TxExtraDelimiters::NONE,
         });
         view.parts.installation.link(at, None);
@@ -1274,16 +1274,16 @@ where
             ) => {
                 let (tx, sent) = match ppdu {
                     Ppdu::Single(went) => {
-                        let (tx, response) = match went.response {
-                            TxResponse::None => (
+                        let (tx, response) = match went.single {
+                            Single::Unanswered(_) => (
                                 mac.take_tx_completion(completed),
                                 Some(SingleResponse::Unsolicited),
                             ),
-                            TxResponse::Ack => {
+                            Single::Acked(_) => {
                                 let tx = mac.take_tx_completion(completed);
                                 (tx, Some(SingleResponse::Ack(ResponseSnr(tx.ack_snr()))))
                             }
-                            TxResponse::BlockAck => {
+                            Single::BlockAckReq(_) => {
                                 let completion = mac.take_block_ack_completion(completed);
                                 (completion.tx, answered(&completion))
                             }

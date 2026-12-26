@@ -18,13 +18,14 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ampdu::SubframeDistance;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::security::Spp;
 
 use crate::life::{PortBase, PortRates, RadioPort};
 use crate::receive::ReceivePort;
 use crate::{
-    AggregateRate, InterfaceRole, MinimumSubframe, PhyRate, Protection, SingleRate, StationHe,
-    SupportedBlockAck, TxResponse, TxStage, TxTypes,
+    AggregateRate, InterfaceRole, LegacyPortRate, MinimumSubframe, PhyRate, Protection, Single,
+    SingleRate, StationHe, SupportedBlockAck, TxTypes,
 };
 
 /// The brand of one installation, invariant in `'id`.
@@ -348,16 +349,14 @@ pub use slots::{
 /// A single as it went.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SingleWent {
-    /// The transmission's rate.
-    pub rate: PhyRate,
+    /// What answers it, and the transmission's rate.
+    pub single: Single<LegacyRate, PhyRate>,
     /// The control exchange that went ahead of it.
     pub protection: Protection,
-    /// The response it solicited.
-    pub response: TxResponse,
 }
 
-/// A single's publication: the one transmission's rate and solicited response.
-pub type SinglePpdu<'id, K> = TxStage<SingleRate<'id, K>>;
+/// A single's publication: its one transmission by what answers it, at its rate.
+pub type SinglePpdu<'id, K> = Single<LegacyPortRate<'id, K>, SingleRate<'id, K>>;
 
 /// An aggregate's publication.
 pub struct AggregatePpdu<'id, K> {

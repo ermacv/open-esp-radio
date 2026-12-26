@@ -30,8 +30,8 @@ use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
 use oer_protocols_ieee80211_core_datapath::names::QueueOf;
 use oer_protocols_ieee80211_core_datapath::plane::{
-    AggregateRates, BssData, DataPlane, Form, HtLimits, NewLink, Order, PeerLink, PlanRates,
-    PlaneRoom, PpduPlan, Publishing, Starting, TxWindow,
+    AggregateRates, BssData, DataPlan, DataPlane, Form, HtLimits, NewLink, Order, PeerLink,
+    PlanRates, PlaneRoom, PpduPlan, Publishing, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
@@ -460,7 +460,7 @@ impl<'c> Rates<'c> {
         );
         let ht = on.rate(PhyRate::Ht(ht.unwrap())).unwrap();
         Self {
-            single: on.legacy(LegacyRate::Ofdm24M),
+            single: on.legacy(LegacyRate::Ofdm24M).any(),
             aggregate: on.ampdu_rate(ht).unwrap(),
         }
     }
@@ -478,11 +478,11 @@ impl<'c> PlanRates<'c, ModelCaps, (), 1> for Rates<'c> {
         _kept: &(),
         _plan: PpduPlan<1>,
         _widest: Widest,
-    ) -> RetryPlan<PortRate<'c, ModelCaps>> {
-        RetryPlan::new(RetryStage {
+    ) -> DataPlan<'c, ModelCaps> {
+        DataPlan::Peer(RetryPlan::new(RetryStage {
             rate: self.single,
             transmissions: NonZeroU8::MIN,
-        })
+        }))
     }
 
     fn aggregate(

@@ -165,8 +165,8 @@ impl<'c> PlanRates<'c, ModelCaps, (), 1> for Both<'_, 'c> {
         _kept: &(),
         _plan: PpduPlan<1>,
         widest: Widest,
-    ) -> RetryPlan<PortRate<'c, ModelCaps>> {
-        self.single.map(|rate| self.minted(*rate, widest))
+    ) -> DataPlan<'c, ModelCaps> {
+        DataPlan::Peer(self.single.map(|rate| self.minted(*rate, widest)))
     }
 
     fn aggregate(

@@ -211,7 +211,7 @@ fn a_probe_goes_once_and_asks_for_no_answer() {
             order(FrameClass::Probe, OPEN),
             1,
         );
-        answers(engine, &mut around, VOICE, Air::Ack);
+        answers(engine, &mut around, VOICE, Air::NoAck);
         assert_eq!(
             ends(engine, &mut around).0,
             [End::Frame(FrameEnd::Delivered)]

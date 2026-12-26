@@ -407,3 +407,14 @@ fn a_builder_changes_its_field_alone() {
     assert_eq!(changed.layout(), header.layout());
     assert_eq!(changed.duration(), header.duration());
 }
+
+/// A header's Frame Control is a data or a management frame's of protocol version 0.
+#[test]
+fn a_frame_control_is_a_data_or_a_management_frame_s_of_version_zero() {
+    let known = |octet| FrameControl::new(FrameControlFields::from_bytes([octet, 0])).is_some();
+    // Data and a beacon; a BlockAckReq, a control frame; data of protocol version 1.
+    assert_eq!(
+        [0x08, 0x80, 0x84, 0x09].map(known),
+        [true, true, false, false]
+    );
+}
