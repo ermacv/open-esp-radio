@@ -10,7 +10,7 @@
 //! SOURCE: the register evidence `HW_S31_LOCKUP_RECORD_20261224` and
 //! `HW_S31_SAVED_PC_OUTLIVES_A_SYSTEM_RESET_20261224`.
 
-use oer_portable_records_diagnostics::Note;
+use oer_protocols_host_link_line::{EarlyLine, Hex, early_line};
 pub use oer_soc_espressif_esp32s31_hal::peripherals::bus_monitor::{Exception, Lockup};
 use oer_soc_espressif_esp32s31_hal::system::platform::{HARTS, Hart};
 
@@ -43,19 +43,21 @@ impl Stood {
     }
 }
 
-/// Say each lock-up of `stood` through `whole`, note by note, until one does not go out whole:
+/// Say each lock-up of `stood` through `whole`, line by line, until one does not go out whole:
 /// the program is told by [`Stood`] all the same. Where the harts stood else the bootstrap has
 /// printed.
-pub fn say(stood: &[Stood; HARTS], mut whole: impl FnMut(&Note<'_>) -> bool) {
-    for (number, hart) in (0..).zip(Hart::ALL) {
+pub fn say(stood: &[Stood; HARTS], mut whole: impl FnMut(&EarlyLine) -> bool) {
+    for (number, hart) in (0_u8..).zip(Hart::ALL) {
         if let Stood::Locked(Lockup { first, later }) = hart.at(stood) {
-            for (order, one) in [(1, first), (2, later)] {
-                if !whole(&Note::lockup(
+            for (order, one) in [(1_u8, first), (2, later)] {
+                if !whole(&early_line!(
+                    Error,
+                    "hart {} had locked up, exception {} of 2: mcause={} mepc={} mtval={}",
                     number,
                     order,
-                    one.cause,
-                    one.address,
-                    one.value,
+                    Hex(one.cause),
+                    Hex(one.address),
+                    Hex(one.value)
                 )) {
                     return;
                 }
@@ -67,6 +69,7 @@ pub fn say(stood: &[Stood; HARTS], mut whole: impl FnMut(&Note<'_>) -> bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_protocols_host_link_line::Bare;
 
     /// The stand's lock-up: an illegal instruction, and a load past the PSRAM in its handler.
     const LAST: Lockup = Lockup {
@@ -109,21 +112,17 @@ mod tests {
     fn the_console_names_both_exceptions_of_the_hart_that_locked() {
         let say = |stood: &[Stood; HARTS], room: usize| {
             let mut said = Vec::new();
-            say(stood, |note| {
-                said.push(format!("{note:?}"));
+            say(stood, |line| {
+                said.push(Bare::new(line.values()).unwrap().to_string());
                 said.len() < room
             });
             said
         };
-        let note = |order, trapped: Exception| {
-            format!(
-                "{:?}",
-                Note::lockup(1, order, trapped.cause, trapped.address, trapped.value)
-            )
-        };
+        let first = "1 1 0x2 0x2f0031b2 0x0";
+        let later = "1 2 0x5 0x2f002880 0x53fff5a8";
         let locked = [Stood::At(7), Stood::Locked(LAST)];
-        assert_eq!(say(&locked, 9), [note(1, LAST.first), note(2, LAST.later)]);
-        assert_eq!(say(&locked, 1), [note(1, LAST.first)], "a full console");
+        assert_eq!(say(&locked, 9), [first, later]);
+        assert_eq!(say(&locked, 1), [first], "a full console");
         assert!(say(&[Stood::Held, Stood::At(7)], 9).is_empty());
     }
 }

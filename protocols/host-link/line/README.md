@@ -3,8 +3,8 @@
 `oer-protocols-host-link-line` says what a line is on both sides of
 [the frame](../wire/README.md): on the device a number and the values, on the host the text that
 the number's description makes of them. A program says one on a
-[lane](../device/README.md#a-log) by `log!`. What is said before the link runs goes by
-`oer-portable-records-diagnostics`.
+[lane](../device/README.md#a-log) by `log!`. Before the link runs the early writer says it
+([`Early`](../../../soc/espressif/family/drivers/usb-serial-jtag/src/early.rs)).
 
 ## On the device
 
@@ -63,7 +63,9 @@ the description are a defect, and are never half a line.
 `Bare` shows a line without a table: its values, and a text as its number.
 
 The kind `Octets` is text on the wire: what a record of the last start says, whose image may be
-another than the one that tells it. No lane takes it.
+another than the one that tells it. `Octets` holds it, with the most octets it may have in its type. A
+line of a lane does not take it; one of the early writer does, `early_line!`, which has room for
+132 octets of values.
 
 ## In the section
 

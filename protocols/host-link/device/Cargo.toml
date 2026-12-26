@@ -10,7 +10,6 @@ description = "The device's half of the link between a program and its host: who
 
 [dependencies]
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
-oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../portable/time/values" }

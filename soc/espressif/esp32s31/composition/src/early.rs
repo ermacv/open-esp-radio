@@ -1,0 +1,86 @@
+//! The lines that a program says before its console's device exists, by the lane 0.
+
+use oer_protocols_host_link_device::lanes::stamp;
+use oer_protocols_host_link_line::{EarlyLine, Line};
+use oer_protocols_host_link_wire::{Level, Stage, Stamp, Table, Turn};
+use oer_soc_espressif_esp32s31_hal::{
+    peripherals::{system_timer::SystimerCounter, usb_serial_jtag::EarlyConsole},
+    system::root::Hardware,
+};
+use oer_soc_espressif_family_contracts_platform::{EarlyLog, Written};
+use oer_soc_espressif_family_drivers_system_timer::{CounterLatch as _, count};
+use oer_soc_espressif_family_platform_runtime::{layout, starts};
+
+use crate::start::SystemClock;
+
+/// The low octet of the number of this start, which each of its frames carries. Without a number
+/// of its own a start is told by its boot's identity alone.
+pub(crate) fn start() -> u8 {
+    starts::this().map_or(0, |start| start.get().to_le_bytes()[0])
+}
+
+/// The early writer while the ground is taken over: the lines have the time of the system timer's
+/// counter, which runs since the bootstrap.
+pub struct Booting<'h> {
+    console: &'h mut EarlyConsole,
+    counter: &'h SystimerCounter,
+}
+
+impl<'h> Booting<'h> {
+    pub(crate) const fn of(hardware: &'h mut Hardware) -> Self {
+        Self {
+            console: &mut hardware.console,
+            counter: &hardware.system_timer.timer.counter,
+        }
+    }
+
+    fn now(&self) -> Stamp {
+        Stamp::of_micros(
+            SystimerCounter::<
+                oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerPlacement,
+            >::RATE
+                .counted(count(self.counter))
+                .as_micros(),
+        )
+    }
+
+    /// Say the program's first line, behind who speaks from here on.
+    pub(crate) fn first(&mut self, line: &EarlyLine) -> Written {
+        let stage = Stage::Program {
+            turn: Turn::First,
+            table: Table(layout::texts_name()),
+            // The bootstrap speaks in text.
+            bootstrap: None,
+        };
+        let at = self.now();
+        self.console.first(stage, at, line)
+    }
+}
+
+impl EarlyLog for Booting<'_> {
+    fn line(&mut self, line: &EarlyLine) -> Written {
+        let at = self.now();
+        self.console.line(at, line)
+    }
+}
+
+/// The early writer as a program's own lines go by it, before the console's device is made of
+/// it: `log!(early(&mut chip.console, &time.clock), Info, "up after {} us", took)`. It lets
+/// every level through, and answers whether the line went out whole ([`Written`]).
+pub const fn early<'h>(console: &'h mut EarlyConsole, clock: &'h SystemClock) -> EarlyLane<'h> {
+    EarlyLane { console, clock }
+}
+
+/// What [`early`] gives.
+pub struct EarlyLane<'h> {
+    console: &'h mut EarlyConsole,
+    clock: &'h SystemClock,
+}
+
+impl EarlyLane<'_> {
+    /// Say the line that `make` makes.
+    pub fn say(&mut self, _: Level, make: impl FnOnce() -> Line) -> Written {
+        let at = stamp(self.clock);
+        self.console.line(at, &make().early())
+    }
+}

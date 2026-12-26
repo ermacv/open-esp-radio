@@ -62,6 +62,10 @@ const CASES: &[Case] = &[
         name: "a-start-is-heard-before-its-console-is-on",
         run: console::is_heard_before_it_is_on,
     },
+    Case {
+        name: "a-failure-at-the-first-line-is-told",
+        run: console::tells_the_first_line,
+    },
 ];
 
 /// The cuts of the board's power, one after the other. Whether the host's search for the board
@@ -496,6 +500,7 @@ fn untimely(way: Way, after: Duration) -> Option<String> {
         | Way::Fault
         | Way::Restart
         | Way::RestartWithoutConsole
+        | Way::AtTheFirstLine(_)
         | Way::Unmapped(_) => Duration::ZERO..=AT_ONCE,
     };
     (!expected.contains(&after))

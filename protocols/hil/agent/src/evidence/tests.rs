@@ -57,8 +57,8 @@ impl Transport for Host {
     async fn send(&mut self, bytes: &[u8]) {
         self.heard.extend(bytes);
     }
-    fn take_before(&mut self) -> oer_portable_records_diagnostics::Tally {
-        oer_portable_records_diagnostics::Tally::new()
+    fn take_before(&mut self) -> oer_protocols_host_link_wire::Before {
+        oer_protocols_host_link_wire::Before::NONE
     }
 }
 

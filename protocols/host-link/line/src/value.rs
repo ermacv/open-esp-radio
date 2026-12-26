@@ -93,18 +93,22 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// A value that a line takes: the numbers, `bool`, [`Hex`], [`Ipv4`], a [`Text`], and an error
-/// that says its path, which ends its line.
+/// A value that a line of the early writer takes: each of [`LineValue`], and the text of a start
+/// before ([`Octets`]).
+pub trait EarlyValue: Copy + sealed::Sealed {
+    const KIND: ValueKind;
+    /// The octets it takes at the most; of a path the fewest.
+    const OCTETS: usize;
+    #[doc(hidden)]
+    fn put<const ROOM: usize>(&self, line: &mut Line<ROOM>);
+}
+
+/// A value that every line takes: the numbers, `bool`, [`Hex`], [`Ipv4`], a [`Text`], and an
+/// error that says its path, which ends its line.
 ///
 /// It is `Copy`, so no type is one that erases itself at its end: a secret is not. A `usize` is
 /// none: its octets are the machine's, and a length has a type.
-pub trait LineValue: Copy + sealed::Sealed {
-    const KIND: ValueKind;
-    /// The octets it takes; of a path the fewest.
-    const OCTETS: usize;
-    #[doc(hidden)]
-    fn put(&self, line: &mut Line);
-}
+pub trait LineValue: EarlyValue {}
 
 oer_portable_values_wire::bitfield! {
     /// A number of two octets: `README.md`, "On the device".
@@ -130,10 +134,11 @@ oer_portable_values_wire::bitfield! {
 macro_rules! numbers {
     ($($type:ty: $kind:ident, |$value:ident| $octets:expr;)*) => {$(
         impl sealed::Sealed for $type {}
-        impl LineValue for $type {
+        impl LineValue for $type {}
+        impl EarlyValue for $type {
             const KIND: ValueKind = ValueKind::$kind;
             const OCTETS: usize = size_of::<$type>();
-            fn put(&self, line: &mut Line) {
+            fn put<const ROOM: usize>(&self, line: &mut Line<ROOM>) {
                 let $value = *self;
                 line.push_whole($octets);
             }
@@ -151,10 +156,11 @@ numbers! {
 }
 
 impl sealed::Sealed for bool {}
-impl LineValue for bool {
+impl LineValue for bool {}
+impl EarlyValue for bool {
     const KIND: ValueKind = ValueKind::Flag;
     const OCTETS: usize = 1;
-    fn put(&self, line: &mut Line) {
+    fn put<const ROOM: usize>(&self, line: &mut Line<ROOM>) {
         line.push_whole([u8::from(*self)]);
     }
 }
@@ -164,10 +170,11 @@ impl LineValue for bool {
 pub struct Hex(pub u32);
 
 impl sealed::Sealed for Hex {}
-impl LineValue for Hex {
+impl LineValue for Hex {}
+impl EarlyValue for Hex {
     const KIND: ValueKind = ValueKind::Hex;
     const OCTETS: usize = size_of::<u32>();
-    fn put(&self, line: &mut Line) {
+    fn put<const ROOM: usize>(&self, line: &mut Line<ROOM>) {
         self.0.put(line);
     }
 }
@@ -177,35 +184,67 @@ impl LineValue for Hex {
 pub struct Ipv4(pub [u8; 4]);
 
 impl sealed::Sealed for Ipv4 {}
-impl LineValue for Ipv4 {
+impl LineValue for Ipv4 {}
+impl EarlyValue for Ipv4 {
     const KIND: ValueKind = ValueKind::Ipv4;
     const OCTETS: usize = 4;
-    fn put(&self, line: &mut Line) {
+    fn put<const ROOM: usize>(&self, line: &mut Line<ROOM>) {
         line.push_whole(self.0);
     }
 }
 
 impl sealed::Sealed for Text {}
-impl LineValue for Text {
+impl LineValue for Text {}
+impl EarlyValue for Text {
     const KIND: ValueKind = ValueKind::Text;
     const OCTETS: usize = 3;
-    fn put(&self, line: &mut Line) {
+    fn put<const ROOM: usize>(&self, line: &mut Line<ROOM>) {
         let (octets, length) = self.octets();
         line.push(octets.get(..length).unwrap_or(&octets));
     }
 }
 
 impl<T: DiagnosticPath> sealed::Sealed for T {}
-impl<T: DiagnosticPath> LineValue for T {
+impl<T: DiagnosticPath> LineValue for T {}
+impl<T: DiagnosticPath> EarlyValue for T {
     const KIND: ValueKind = ValueKind::Path;
     const OCTETS: usize = 1;
-    fn put(&self, line: &mut Line) {
+    fn put<const ROOM: usize>(&self, line: &mut Line<ROOM>) {
         DiagPath::of(self).put(line);
     }
 }
 
-/// The values of one line as a list, `(&first, (&second, ()))`.
-pub trait LineValues {
+/// Text that is known where the program runs and in no ELF of it, of `MOST` octets at the most:
+/// what the record of the start before holds. The early writer alone takes it, since a lane's
+/// entry lies in 48 octets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Octets<'a, const MOST: usize>(&'a [u8]);
+
+impl<'a, const MOST: usize> Octets<'a, MOST> {
+    /// `octets`, or as many of its first as there is room for.
+    pub fn of(octets: &'a [u8]) -> Self {
+        const {
+            if MOST > u8::MAX as usize {
+                panic!("an octet counts the octets of a text");
+            }
+        }
+        Self(octets.get(..MOST).unwrap_or(octets))
+    }
+}
+
+impl<const MOST: usize> sealed::Sealed for Octets<'_, MOST> {}
+impl<const MOST: usize> EarlyValue for Octets<'_, MOST> {
+    const KIND: ValueKind = ValueKind::Octets;
+    const OCTETS: usize = MOST.saturating_add(1);
+    fn put<const ROOM: usize>(&self, line: &mut Line<ROOM>) {
+        // No longer than `MOST`, which an octet counts.
+        line.push_whole([u8::try_from(self.0.len()).unwrap_or(u8::MAX)]);
+        line.push(self.0);
+    }
+}
+
+/// The values of one line of the early writer as a list, `(&first, (&second, ()))`.
+pub trait EarlyValues {
     /// The octets they take, of a path the fewest.
     const OCTETS: usize;
     const COUNT: usize;
@@ -215,20 +254,25 @@ pub trait LineValues {
     #[doc(hidden)]
     fn kind(at: usize) -> Option<ValueKind>;
     #[doc(hidden)]
-    fn put(&self, line: &mut Line);
+    fn put<const ROOM: usize>(&self, line: &mut Line<ROOM>);
 }
 
-impl LineValues for () {
+/// The values of one line, which any writer takes.
+pub trait LineValues: EarlyValues {}
+
+impl LineValues for () {}
+impl EarlyValues for () {
     const OCTETS: usize = 0;
     const COUNT: usize = 0;
     const PATH_INSIDE: bool = false;
     fn kind(_: usize) -> Option<ValueKind> {
         None
     }
-    fn put(&self, _: &mut Line) {}
+    fn put<const ROOM: usize>(&self, _: &mut Line<ROOM>) {}
 }
 
-impl<V: LineValue, R: LineValues> LineValues for (&V, R) {
+impl<V: LineValue, R: LineValues> LineValues for (&V, R) {}
+impl<V: EarlyValue, R: EarlyValues> EarlyValues for (&V, R) {
     const OCTETS: usize = V::OCTETS.saturating_add(R::OCTETS);
     const COUNT: usize = R::COUNT.saturating_add(1);
     const PATH_INSIDE: bool =
@@ -236,7 +280,7 @@ impl<V: LineValue, R: LineValues> LineValues for (&V, R) {
     fn kind(at: usize) -> Option<ValueKind> {
         at.checked_sub(1).map_or(Some(V::KIND), R::kind)
     }
-    fn put(&self, line: &mut Line) {
+    fn put<const ROOM: usize>(&self, line: &mut Line<ROOM>) {
         self.0.put(line);
         self.1.put(line);
     }

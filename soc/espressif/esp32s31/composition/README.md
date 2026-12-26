@@ -122,9 +122,12 @@ line; the guard it gives (`On`) lends the byte stream, `Console`, and its end cl
 line, masks the events, takes the device off USB and closes its clocks. A set-up waits 10 ms
 for the host to see the device leave, so `on` is awaited, in the root's future; a console that
 stands as wanted, which every start finds behind its bootstrap, waits for nothing. What a
-start prints before its executor goes by the early writer (`Hardware::console`), which the
-device is made of (`Binding::device`, which cannot refuse): what the writer lost, and the number
-of its next note, go with it to the first stream (`Endpoint::take_before`). A start that refuses
+start says before its executor goes by the early writer (`Hardware::console`), in the frames of
+the host link by the lane 0: the bootstrap's hand-over told by the adoption, behind the `Stage`
+that names the program's texts, and a program's own lines (`early::early`). Their time is the system
+timer's. The device is made of the writer (`Binding::device`, which cannot refuse): how many lines
+it lost, and the number of its next frame, go with it to the first stream
+(`Endpoint::take_before`), whose link goes on in the same sequence. A start that refuses
 says nothing itself, whether it still had the writer or not: the next one says it.
 
 `sampler::Storage<N, T>` is a sampler of the program counter on a TIMG1 timer

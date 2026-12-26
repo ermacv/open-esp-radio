@@ -11,14 +11,16 @@ mod place;
 mod section;
 mod value;
 
-pub use description::{Bare, Description, Entry, NoTexts, Shown, Texts, Unreadable, texts_of};
+pub use description::{
+    Bare, Description, Entry, NoTexts, Shown, Texts, Unreadable, Value, texts_of,
+};
 pub use path::{DiagPath, DiagnosticPath, MAX_PATH_NAMES, MAX_PATH_WORDS};
 #[doc(hidden)]
 pub use place::{__holes, __place};
 #[doc(hidden)]
 pub use section::{__line, __line_octets, __word, __word_octets};
 pub use section::{Broken, Descriptions, SECTION};
-pub use value::{Hex, Ipv4, LineValue, LineValues, ValueKind};
+pub use value::{EarlyValue, EarlyValues, Hex, Ipv4, LineValue, LineValues, Octets, ValueKind};
 
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_host_link_wire::Text;
@@ -33,18 +35,25 @@ pub mod __said {
 /// The most octets that the values of one line take, their kinds among them.
 pub const VALUES: usize = 43;
 
+/// The most of a line of the early writer, which holds what a panic of the start before said:
+/// its file and its message among the numbers.
+pub const EARLY_VALUES: usize = 132;
+
 /// One line: its text's number, the kinds of its values and the values. It is what a lane's
 /// entry holds of it, 48 octets on the chip.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Line {
+pub struct Line<const ROOM: usize = VALUES> {
     text: Text,
     length: u8,
-    octets: [u8; VALUES],
+    octets: [u8; ROOM],
 }
 
+/// A line of the early writer, which goes into its frame at once and through no lane.
+pub type EarlyLine = Line<EARLY_VALUES>;
+
 const _: () = {
-    if VALUES > u8::MAX as usize || size_of::<Line>() != 48 {
-        panic!("a line lies in 48 octets, and its length in one");
+    if EARLY_VALUES > u8::MAX as usize || size_of::<Line>() != 48 {
+        panic!("a line of a lane lies in 48 octets, and the length of any in one");
     }
 };
 
@@ -83,8 +92,50 @@ impl Line {
     /// let _ = Line::new(text, (&Failed, (&1_u8, ())));
     /// ```
     pub fn new<V: LineValues>(text: Text, values: V) -> Self {
+        Self::made(text, values)
+    }
+
+    /// As [`Line::new`], for a format of `HOLES` holes.
+    #[doc(hidden)]
+    pub fn __of<V: LineValues, const HOLES: usize>(text: Text, values: V) -> Self {
+        Self::counted::<V, HOLES>(text, values)
+    }
+}
+
+impl Line {
+    /// The same line for the early writer.
+    pub fn early(&self) -> EarlyLine {
+        let mut line = EarlyLine {
+            text: self.text,
+            length: 0,
+            octets: [0; EARLY_VALUES],
+        };
+        line.push(self.values());
+        line
+    }
+}
+
+impl EarlyLine {
+    /// The early writer's line of `text` for a format of `HOLES` holes: it takes [`Octets`] too.
+    #[doc(hidden)]
+    pub fn __early<V: EarlyValues, const HOLES: usize>(text: Text, values: V) -> Self {
+        Self::counted::<V, HOLES>(text, values)
+    }
+}
+
+impl<const ROOM: usize> Line<ROOM> {
+    fn counted<V: EarlyValues, const HOLES: usize>(text: Text, values: V) -> Self {
         const {
-            if kinds_octets(V::COUNT).saturating_add(V::OCTETS) > VALUES {
+            if V::COUNT != HOLES {
+                panic!("a line has one value for each hole of its format");
+            }
+        }
+        Self::made(text, values)
+    }
+
+    fn made<V: EarlyValues>(text: Text, values: V) -> Self {
+        const {
+            if kinds_octets(V::COUNT).saturating_add(V::OCTETS) > ROOM {
                 panic!("a line's values fit its room");
             }
             if V::PATH_INSIDE {
@@ -94,7 +145,7 @@ impl Line {
         let mut line = Self {
             text,
             length: 0,
-            octets: [0; VALUES],
+            octets: [0; ROOM],
         };
         for pair in 0..kinds_octets(V::COUNT) {
             let kind = |at: usize| V::kind(at).map_or(U8::constant::<0>(), ValueKind::code);
@@ -110,17 +161,6 @@ impl Line {
         line
     }
 
-    /// As [`Line::new`], for a format of `HOLES` holes.
-    #[doc(hidden)]
-    pub fn __of<V: LineValues, const HOLES: usize>(text: Text, values: V) -> Self {
-        const {
-            if V::COUNT != HOLES {
-                panic!("a line has one value for each hole of its format");
-            }
-        }
-        Self::new(text, values)
-    }
-
     pub const fn text(&self) -> Text {
         self.text
     }
@@ -134,7 +174,7 @@ impl Line {
 
     /// The octets that a value may still take.
     fn room(&self) -> usize {
-        VALUES.saturating_sub(usize::from(self.length))
+        ROOM.saturating_sub(usize::from(self.length))
     }
 
     /// The octets of a value whose length its type says, laid at once. They fit: [`Line::new`]

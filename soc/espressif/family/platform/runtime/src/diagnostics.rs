@@ -1,78 +1,66 @@
-//! The one conversion of a retained panic to a boot-console diagnostic.
-//! This reads the existing record; it changes neither capture nor storage.
-use oer_portable_records_diagnostics::Written;
+//! What a program's start says of itself and of how the start before it ended: each a line of
+//! its own, whose values are numbers and, of a record, what it kept as text. Its text is the
+//! program's that says it.
+use oer_protocols_host_link_line::{EarlyLine, Hex, Octets, early_line};
+use oer_soc_espressif_family_contracts_platform::{EarlyLog, Written};
 
-/// Say the retained panic and the start it ended by `early`, and clear the record once both
-/// were taken whole: a record that was not stays for the next start.
-pub fn say_previous_panic(
-    early: &mut impl oer_soc_espressif_family_contracts_platform::EarlyText,
-    record: &crate::panic::PanicRecord,
-) {
-    let said = early.previous_panic(&oer_portable_records_diagnostics::PreviousPanic {
-        hart: record.hart,
-        in_interrupt: record.in_interrupt,
-        interrupted_pc: record.interrupted_pc,
-        line: record.line,
-        column: record.column,
-        file: record.file(),
-        message: record.message(),
-    });
-    // A record whose texts are none of a record's is not said, and so stays.
-    if said.is_ok_and(Written::is_whole) && early.note(&started(record)).is_whole() {
+use crate::panic::{FILE_BYTES, MESSAGE_BYTES, PanicRecord};
+use crate::starts::Start;
+
+/// The octets of a reason, the most a name of an end has.
+pub(crate) const REASON: usize = 32;
+
+/// Say the retained panic with the start it ended by `early`, and clear the record once all of
+/// it was taken whole: a record that was not stays for the next start.
+pub fn say_previous_panic(early: &mut impl EarlyLog, record: &PanicRecord) {
+    if panicked(early, record).is_whole() {
         crate::panic::clear_previous(record);
     }
 }
 
-/// Which start the panic ended: one that is not the last is of an older one.
-fn started(record: &crate::panic::PanicRecord) -> oer_portable_records_diagnostics::Note<'static> {
-    oer_portable_records_diagnostics::Note::fatal_start(
-        record.hart.into(),
-        record.start.map_or(0, crate::starts::Start::get),
-    )
+fn panicked(early: &mut impl EarlyLog, record: &PanicRecord) -> Written {
+    // Which start it ended: one that is not the last is of an older one.
+    let start = record.start.map_or(0, Start::get);
+    let file = Octets::<FILE_BYTES>::of(record.file().as_bytes());
+    let line = match record.message() {
+        Some(message) => early_line!(
+            Error,
+            "start {} ended by a panic on hart {} at {}:{}:{}: {}",
+            start,
+            record.hart,
+            file,
+            record.line,
+            record.column,
+            Octets::<MESSAGE_BYTES>::of(message.as_bytes()),
+        ),
+        None => early_line!(
+            Error,
+            "start {} ended by a panic on hart {} at {}:{}:{}, whose message had values and was not kept",
+            start,
+            record.hart,
+            file,
+            record.line,
+            record.column,
+        ),
+    };
+    let said = early.line(&line);
+    if !said.is_whole() || !record.in_interrupt {
+        return said;
+    }
+    // Zero: the record has no place that was interrupted.
+    let interrupted = Hex(record.interrupted_pc.unwrap_or(0));
+    early.line(&early_line!(
+        Error,
+        "that panic was in an interrupt of {}",
+        interrupted
+    ))
 }
 
-/// Raw reset cause beside best-effort retained diagnostics. A valid retained
-/// record may belong to an older boot and is not proof of this reset's cause.
-pub fn reset_cause<E>(
-    hart: u32,
-    raw: u32,
-    mut emit: impl FnMut(&[u8]) -> Result<(), E>,
-) -> Result<(), E> {
-    fn hex(word: u32) -> [u8; 8] {
-        let mut digits = [0; 8];
-        let mut word = word;
-        for digit in digits.iter_mut().rev() {
-            let nibble = (word & 15) as u8;
-            *digit = if nibble < 10 {
-                b'0'.wrapping_add(nibble)
-            } else {
-                b'a'.wrapping_add(nibble.wrapping_sub(10))
-            };
-            word >>= 4;
-        }
-        digits
-    }
-    emit(b"reset cause hart=")?;
-    emit(&hex(hart))?;
-    emit(b" raw=")?;
-    emit(&hex(raw))?;
-    emit(b" retained=best-effort\n")
+/// Why hart `hart` left reset, as its raw code. What a retained record tells may be of an older
+/// start and is no proof of it.
+pub fn reset_cause(hart: u8, raw: u32) -> EarlyLine {
+    early_line!(Info, "hart {} left reset by cause {}", hart, Hex(raw))
 }
 
 #[cfg(test)]
-mod reset_tests {
-    #[test]
-    fn reset_output_preserves_unknown_codes_and_propagates_refusal() {
-        let mut bytes = Vec::new();
-        super::reset_cause(1, 0x3f, |part| {
-            bytes.extend_from_slice(part);
-            Ok::<_, ()>(())
-        })
-        .unwrap();
-        assert_eq!(
-            bytes,
-            b"reset cause hart=00000001 raw=0000003f retained=best-effort\n"
-        );
-        assert_eq!(super::reset_cause(0, 3, |_| Err(7)), Err(7));
-    }
-}
+pub(crate) mod tests;

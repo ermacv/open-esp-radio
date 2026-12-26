@@ -1,4 +1,7 @@
-//! Numeric retained fault reasons. Text is decoded only by next-boot reporting.
+//! Numeric retained fault reasons, named by the next start's report alone.
+
+use oer_protocols_host_link_line::text;
+use oer_protocols_host_link_wire::Text;
 
 /// Stable software diagnostic code; capture never borrows cached reason text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,13 +53,24 @@ impl FaultReason {
         }
     }
 
-    // Only next-boot reporting calls this; fault capture records the enum code.
+    /// Its name, which HIL's agent answers.
     pub const fn name(self) -> &'static str {
         match self {
             Self::CounterLatchStuck => "CounterLatchStuck",
             Self::SecondaryLaunch => "SecondaryLaunch",
             Self::SecondaryEarlyFault => "SecondaryEarlyFault",
             Self::WakerCrossedHarts => "WakerCrossedHarts",
+        }
+    }
+
+    /// Its name, as a line of the next start says it. Only that reporting asks it: the capture
+    /// of a fault records the enum's code.
+    pub(super) fn text(self) -> Text {
+        match self {
+            Self::CounterLatchStuck => text!("CounterLatchStuck"),
+            Self::SecondaryLaunch => text!("SecondaryLaunch"),
+            Self::SecondaryEarlyFault => text!("SecondaryEarlyFault"),
+            Self::WakerCrossedHarts => text!("WakerCrossedHarts"),
         }
     }
 }

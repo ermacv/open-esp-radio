@@ -10,8 +10,8 @@ use core::{
 use embassy_futures::select::{Either, select};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_last_boot::{
-    self as service, AskConsole, AskStart, CAUSES, End, Ending, FAULT, LOAD_ANSWERED, LeaveUsb,
-    Leaving, REFUSED, Request, SayWell, Started, Way, Window,
+    self as service, AskConsole, AskStart, CAUSES, End, Ending, FAULT, Failure, LOAD_ANSWERED,
+    LeaveUsb, Leaving, REFUSED, Request, SayWell, Started, Way, Window,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
@@ -73,6 +73,9 @@ oer_soc_espressif_family_contracts_layout::retained_static! {
 }
 /// What tells a count of [`ASKED`]'s from any other word: its upper half.
 const REFUSE: u32 = 0x7265 << 16;
+/// The words of [`ASKED`] by which the next start fails at its first line.
+const PANIC: u32 = 0x7061 << 16;
+const TRAP: u32 = 0x7472 << 16;
 oer_soc_espressif_family_contracts_layout::retained_static! {
     /// The starts since then, and the cause of each as it read it, as many as have a place.
     static CAME: [u32; 1 + CAUSES];
@@ -128,6 +131,7 @@ impl Observe for Twice {
 oer_soc_espressif_esp32s31_composition::entry!(main);
 
 fn main(chip: Chip<Twice>) -> ! {
+    fail_if_asked();
     let Err(fault) = start(chip);
     fault.record_and_reset()
 }
@@ -281,6 +285,27 @@ async fn settled(timer: &Timer<'_>) {
     }
 }
 
+/// End here, before anything is taken over, if the program before was asked that this one does.
+/// It is asked once.
+fn fail_if_asked() {
+    let asked = {
+        let Some(mut asked) = ASKED.try_lock() else {
+            return;
+        };
+        let word = read(*asked);
+        if matches!(word, Some(PANIC | TRAP)) {
+            *asked = [0; 2];
+        }
+        word
+    };
+    match asked {
+        #[expect(clippy::panic, reason = "a panic is what is asked, to see it told")]
+        Some(PANIC) => panic!("asked to panic"),
+        Some(TRAP) => oer_portable_machine_riscv::illegal_instruction(),
+        Some(_) | None => {}
+    }
+}
+
 /// Whether a program before was asked that this start refuses. It is asked once: one refusal
 /// fewer is left.
 fn asked_to_refuse() -> bool {
@@ -384,6 +409,15 @@ async fn end(
             }
             if let Some(mut came) = CAME.try_lock() {
                 *came = [0; 1 + CAUSES];
+            }
+            restart_chip(cores)
+        }
+        Way::AtTheFirstLine(failure) => {
+            if let Some(mut asked) = ASKED.try_lock() {
+                *asked = checked(match failure {
+                    Failure::Panic => PANIC,
+                    Failure::Exception => TRAP,
+                });
             }
             restart_chip(cores)
         }

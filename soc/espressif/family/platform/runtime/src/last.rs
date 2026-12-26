@@ -14,6 +14,7 @@ use oer_portable_records_diagnostics::{
 use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 
 use crate::{
+    diagnostics::REASON,
     panic::{self, PanicRecord, PreviousFault},
     retained_fault,
     starts::{self, Start},
@@ -98,9 +99,6 @@ impl Before {
         }
     }
 }
-
-/// The octets of a reason, the most a name of an end has.
-const REASON: usize = 32;
 
 /// Why a start or a program ended, as its record holds it.
 #[derive(Clone, Copy, Eq, PartialEq)]

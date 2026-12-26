@@ -6,7 +6,7 @@ use super::{
     SystemTimer, Timg0AlarmParts, Timg1AlarmParts, Uart0ClockRegisters, WifiInterruptBanks,
 };
 use crate::peripherals::software_interrupt::{FromCpu1, FromCpu1Irq};
-use crate::peripherals::usb_serial_jtag::{ConsoleParts, EarlyConsole};
+use crate::peripherals::usb_serial_jtag::EarlyConsole;
 use crate::system::boot::Clocks;
 use crate::system::cores::{self, Cores};
 use oer_portable_memory_placement::Right;
@@ -192,7 +192,7 @@ pub struct Hardware {
 }
 
 impl Port for RuntimePort {
-    type Console = ConsoleParts;
+    type Console = EarlyConsole;
     type CoreControl = CoreParts;
     type Cores = Cores;
     type Debug = DebugParts;
@@ -214,7 +214,7 @@ impl Port for RuntimePort {
         crate::system::platform::port::publish_debug_status(debug.0, debug.1);
     }
     fn finish(
-        console: ConsoleParts,
+        console: EarlyConsole,
         resources: RuntimeResources,
         cores: Cores,
         watchdogs: Watchdogs,
@@ -253,7 +253,7 @@ impl Port for RuntimePort {
             hart1,
             interrupts: InterruptBlocks::new(interrupt_matrix),
             hardware: Hardware {
-                console: EarlyConsole::new(console),
+                console,
                 clocks,
                 rights,
                 cores,

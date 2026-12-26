@@ -18,7 +18,7 @@
 
 use std::time::Duration;
 
-use oer_board_host_link::{Boot, Held, Link, LinkError, Naming};
+use oer_board_host_link::{Boot, Held, LineShown, Link, LinkError, Naming};
 
 use crate::finish::Board;
 use crate::run::Counts;
@@ -167,7 +167,7 @@ impl<'a> Dut<'a> {
         };
         // Which program runs the runner tells by itself.
         let lines = lines.iter().filter(|heard| !heard.is_a_hello());
-        let lines = lines.map(|heard| heard.show(&held));
+        let lines = lines.map(|heard| heard.told(&held));
         self.said.lines.extend(lines);
     }
 
@@ -302,7 +302,7 @@ impl<'a> Dut<'a> {
 /// What a device said beside its answers.
 #[derive(Debug, Default)]
 pub(crate) struct Said {
-    pub(crate) lines: Vec<String>,
+    pub(crate) lines: Vec<LineShown>,
     /// Lines displaced before they were taken.
     pub(crate) lost: u64,
 }
@@ -323,7 +323,7 @@ pub(crate) trait Device {
     /// which runs on.
     fn console_returned(&mut self, on: u64) -> Result<Boot, String>;
     /// The device's lines of the case so far. The runner prints them after it.
-    fn heard(&mut self) -> &[String];
+    fn heard(&mut self) -> &[LineShown];
     /// What the image the device runs was built with.
     fn built(&self) -> &oer_build_image_bundle::BuildChoice;
     /// End the case's profile, for a case that judges it.
@@ -383,7 +383,7 @@ impl Device for Dut<'_> {
         self.take(link, answered, previous, what)
     }
 
-    fn heard(&mut self) -> &[String] {
+    fn heard(&mut self) -> &[LineShown] {
         self.listen_now();
         &self.said.lines
     }

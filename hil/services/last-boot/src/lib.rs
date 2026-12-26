@@ -30,6 +30,8 @@ pub enum Way {
     /// It restarts, and so many starts after it refuse one after the other, by the name
     /// [`REFUSED`].
     RefusedStarts(u16),
+    /// It restarts, and the program of the next start ends at its first line in this way.
+    AtTheFirstLine(Failure),
     /// By a CPU exception: an instruction that is none.
     Trapped,
     /// By a CPU exception as [`Way::Trapped`], and while it is handled by the load of
@@ -50,6 +52,15 @@ pub enum Way {
     Unmapped(Window),
 }
 
+/// How a program fails at its first line, before it took its chip over.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Failure {
+    /// By a panic with the message [`PANICKED`].
+    Panic,
+    /// By a CPU exception: an instruction that is none.
+    Exception,
+}
+
 /// A window of the cached memory outside the chip.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Window {
@@ -65,6 +76,8 @@ pub const LOADED_AT: u32 = 0x5a8;
 
 /// The reason of the start that refuses.
 pub const REFUSED: &str = "asked-to-refuse";
+/// What the program says that panics, which its `panic!` repeats: only a literal is kept.
+pub const PANICKED: &str = "asked to panic";
 /// The reason of the program that ends by a fault.
 pub const FAULT: &str = "asked-to-fault";
 /// The reason of the program whose load from an unmapped page answered.

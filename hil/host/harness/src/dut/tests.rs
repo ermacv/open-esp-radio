@@ -360,10 +360,10 @@ fn the_lines_a_case_reads_are_the_runner_s_too() {
     device.hello(crate::fakes::hello());
     assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
     let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
-    let said = |lines: &[String]| {
+    let said = |lines: &[oer_board_host_link::LineShown]| {
         lines
             .iter()
-            .filter(|line| line.contains("a line of the start"))
+            .filter(|line| line.shown.contains("a line of the start"))
             .count()
     };
     assert_eq!(said(dut.heard()), 1);

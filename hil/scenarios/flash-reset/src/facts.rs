@@ -3,6 +3,7 @@
 
 use oer_build_registers_model::{Chip, chip_model::ChipModel};
 use oer_build_registers_shape::{mmio::render::name_prefix, names};
+use oer_hil_host_harness::{LineShown, SaidValue};
 use oer_hil_services_flash_reset::words::WordName;
 
 /// A register of an instance, under the name that its reader carries.
@@ -168,33 +169,35 @@ const LOAD_ACCESS_FAULT: u32 = 5;
 const EXCEPTION_CODE: u32 = 0xfff;
 const INTERRUPT: u32 = 1 << 31;
 
-/// Whether the boot before said, in the `lines` heard since, that it ended with a load's access
-/// fault at `address` and nothing else; the reason where it did not.
-pub fn ended_by_the_load(lines: &[String], address: u32) -> Result<(), String> {
+/// The line of an exception's record in the start behind it, by the beginning of its format, and
+/// its values: the start, the hart, `mcause`, `mepc` and `mtval`, then what is not asked here.
+///
+/// SOURCE: `soc/espressif/family/platform/runtime/src/trap.rs`, `report_exception`.
+const EXCEPTION: &str = "start {} ended by an exception on hart {}: mcause={} mepc={} mtval={} ";
+
+/// Whether the start before is told, in the `lines` heard since, to have ended with a load's
+/// access fault at `address` and nothing else; the reason where it is not.
+pub fn ended_by_the_load(lines: &[LineShown], address: u32) -> Result<(), String> {
     let told = lines
         .iter()
-        .filter_map(|line| line.split_once("runtime=EXCEPTION boot=previous"))
-        .map(|(_, told)| told.trim())
+        .filter_map(|line| line.said.as_ref())
+        .filter(|said| said.format.starts_with(EXCEPTION))
+        .map(|said| said.values.as_slice())
         .collect::<Vec<_>>();
     let [told] = told.as_slice() else {
         return Err(format!("the board started again and told {told:?} of why"));
     };
-    let word = |name: &str| {
-        told.split_whitespace()
-            .filter_map(|pair| pair.split_once('='))
-            .find(|(key, _)| *key == name)
-            .and_then(|(_, value)| u32::from_str_radix(value, 16).ok())
-    };
-    match (word("mcause"), word("mtval")) {
-        (Some(cause), Some(at))
-            if cause & INTERRUPT == 0
-                && cause & EXCEPTION_CODE == LOAD_ACCESS_FAULT
-                && at == address =>
+    let word = |value: &u64| u32::try_from(*value).ok();
+    match told {
+        [_, _, SaidValue::Number(cause), _, SaidValue::Number(at), ..]
+            if word(cause).is_some_and(|cause| {
+                cause & INTERRUPT == 0 && cause & EXCEPTION_CODE == LOAD_ACCESS_FAULT
+            }) && word(at) == Some(address) =>
         {
             Ok(())
         }
         _ => Err(format!(
-            "the board ended by {told}, not by a load's access fault at {address:#010x}"
+            "the board ended by {told:x?}, not by a load's access fault at {address:#010x}"
         )),
     }
 }

@@ -61,7 +61,7 @@ mod worker;
 pub use beside::REOPENED;
 pub use console::{Came, Console, Noted};
 pub use error::{CallError, LinkError, NotSent};
-pub use log::{Heard, Held, Voice};
+pub use log::{Heard, Held, LineShown, Said as SaidLine, SaidValue, Voice};
 pub use naming::{MAX_WAITING, Naming};
 pub use state::{MAX_PENDING, NOTES_CAPACITY, PAST_BOOTS};
 pub use target::SerialLine;

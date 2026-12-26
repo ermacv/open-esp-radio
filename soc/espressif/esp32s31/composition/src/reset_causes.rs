@@ -1,4 +1,6 @@
 //! Boot-time raw reset-cause reporting alongside retained diagnostics.
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_protocols_host_link_line::EarlyLine;
 use oer_soc_espressif_esp32s31_drivers_watchdog::HangReset;
 pub use oer_soc_espressif_esp32s31_hal::peripherals::reset_cause::{HpcoreResetCause, ResetCause};
 #[cfg(any(test, target_arch = "riscv32"))]
@@ -6,6 +8,8 @@ use oer_soc_espressif_esp32s31_hal::system::platform::Hart;
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::reset_cause::ResetCauses, system::platform::BOOT_HART,
 };
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_soc_espressif_family_platform_runtime::diagnostics;
 use oer_soc_espressif_family_platform_runtime::last::Before;
 
 /// What a hang of this start is ended by, from the `causes` of its reset and what came
@@ -28,32 +32,26 @@ pub fn hang_reset(causes: ResetCauses, before: Before) -> HangReset {
     }
 }
 
-/// Report every hart's cause by `early`, best effort.
+/// Say every hart's cause by `early`, the program's first lines, best effort: a line that does
+/// not go out is counted, and told by the next.
 #[cfg(target_arch = "riscv32")]
-pub(crate) fn say(
-    causes: ResetCauses,
-    early: &mut impl oer_soc_espressif_family_contracts_platform::EarlyText,
-) {
-    let _reported = report(causes, |bytes| {
-        early.text(bytes).is_whole().then_some(()).ok_or(())
-    });
+pub(crate) fn say(causes: ResetCauses, early: &mut crate::early::Booting<'_>) {
+    use oer_soc_espressif_family_contracts_platform::EarlyLog as _;
+    let first = early.first(&line(causes, Hart::H0));
+    let _reported = [first, early.line(&line(causes, Hart::H1))];
 }
 
+/// The line of `hart`'s cause among `causes`.
 #[cfg(any(test, target_arch = "riscv32"))]
-fn report<E>(causes: ResetCauses, mut emit: impl FnMut(&[u8]) -> Result<(), E>) -> Result<(), E> {
-    for (number, hart) in (0..).zip(Hart::ALL) {
-        oer_soc_espressif_family_platform_runtime::diagnostics::reset_cause(
-            number,
-            causes.of(hart).code().get(),
-            &mut emit,
-        )?;
-    }
-    Ok(())
+pub(crate) fn line(causes: ResetCauses, hart: Hart) -> EarlyLine {
+    let number = if hart == Hart::H1 { 1 } else { 0 };
+    diagnostics::reset_cause(number, causes.of(hart).code().get())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Before, HangReset, ResetCauses, hang_reset};
+    use super::{Before, HangReset, Hart, ResetCauses, hang_reset};
+    use oer_protocols_host_link_line::Bare;
 
     /// Both harts' causes as `code`, which lies above each word's lowest bit.
     fn causes(code: u32) -> ResetCauses {
@@ -85,26 +83,11 @@ mod tests {
     }
 
     #[test]
-    fn fake_reset_registers_report_every_hart_including_unknown_causes() {
-        use oer_soc_espressif_esp32s31_hal::peripherals::reset_cause::{
-            ResetCauseRegisters, ResetCauses,
-        };
-        // Fill the owned test bank: 0x7f keeps all six raw cause bits set.
-        let mut words = vec![0x7f; 1024];
-        let causes = ResetCauses::read(ResetCauseRegisters::host(&mut words).unwrap());
-        let mut bytes = Vec::new();
-        super::report(causes, |part| {
-            bytes.extend_from_slice(part);
-            Ok::<_, ()>(())
-        })
-        .unwrap();
-        let output = String::from_utf8(bytes).unwrap();
-        assert_eq!(
-            output.lines().count(),
-            oer_soc_espressif_esp32s31_hal::system::platform::Hart::ALL.len()
-        );
-        assert!(output.contains("hart=00000000 raw=0000003f"));
-        assert!(output.contains("hart=00000001 raw=0000003f"));
-        assert_eq!(super::report(causes, |_| Err(9)), Err(9));
+    fn every_hart_s_cause_is_told_an_unknown_one_too() {
+        for hart in Hart::ALL {
+            let line = super::line(causes(0x3f), hart);
+            let said = Bare::new(line.values()).unwrap().to_string();
+            assert_eq!(said, format!("{} 0x3f", hart as u8));
+        }
     }
 }

@@ -2,9 +2,9 @@
 
 use std::time::Duration;
 
-use oer_hil_host_harness::{Cx, Failure};
+use oer_hil_host_harness::{Cx, Failure, SaidValue};
 use oer_hil_services_last_boot::{
-    AskConsole, Console, End, Found, LeaveUsb, REFUSED, SayWell, Way,
+    AskConsole, Console, End, Failure as Fails, Found, LeaveUsb, PANICKED, REFUSED, SayWell, Way,
 };
 
 /// The bound of an answer.
@@ -41,6 +41,11 @@ pub fn comes_back(cx: &mut Cx<'_>) -> Result<(), Failure> {
     is(cx, 1, Found::AsWanted)
 }
 
+/// What a start says of the one before that refused.
+///
+/// SOURCE: `soc/espressif/family/platform/runtime/src/panic.rs`, `ended`.
+const DID_NOT_COME_UP: &str = "start {} did not come up: {}";
+
 /// Two starts refuse one after the other, each before its executor runs, so before anything
 /// switched the console on. The second of them says of the first on the early writer, and is
 /// heard on the console that the host has open: its own end resets the whole chip, so what is
@@ -49,13 +54,65 @@ pub fn is_heard_before_it_is_on(cx: &mut Cx<'_>) -> Result<(), Failure> {
     cx.call(SayWell, ANSWER)?;
     cx.call(End(Way::RefusedStarts(2)), ANSWER)?;
     cx.leaves_its_boot(LEAVES)?;
-    let told = format!("previous boot failure: {REFUSED}");
-    let heard = cx.heard()?.iter().any(|line| line.contains(&told));
+    let reason = SaidValue::Octets(REFUSED.as_bytes().to_vec());
+    let heard = cx
+        .heard()?
+        .iter()
+        .filter_map(|line| line.said.as_ref())
+        .any(|said| said.format == DID_NOT_COME_UP && said.values.contains(&reason));
     cx.follow_restart()?;
     is(cx, 1, Found::AsWanted)?;
     heard
         .then_some(())
-        .ok_or_else(|| Failure::Fail(format!("the refused start did not say: {told}")))
+        .ok_or_else(|| Failure::Fail(format!("no start said of the one before: {REFUSED}")))
+}
+
+/// The lines of a panic and of an exception in the start behind them, by how each begins.
+///
+/// SOURCE: `soc/espressif/family/platform/runtime/src/diagnostics.rs`, `panicked`, and
+/// `trap.rs`, `report_exception`.
+const PANIC: &str = "start {} ended by a panic on hart {} at ";
+const EXCEPTION: &str = "start {} ended by an exception on hart {}: mcause={} ";
+/// `mcause` of an illegal instruction in its lower twelve bits (RISC-V Privileged ISA).
+const ILLEGAL_INSTRUCTION: u64 = 2;
+
+/// A program fails at its first line, before it took anything over, once by a panic and once by
+/// an exception. The start behind it tells how, by values, before its own console is on.
+pub fn tells_the_first_line(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for fails in [Fails::Panic, Fails::Exception] {
+        cx.call(SayWell, ANSWER)?;
+        let before = cx.heard()?.len();
+        cx.call(End(Way::AtTheFirstLine(fails)), ANSWER)?;
+        cx.leaves_its_boot(LEAVES)?;
+        cx.follow_restart()?;
+        let heard = cx.heard()?.get(before..).unwrap_or_default();
+        let told: Vec<_> = heard
+            .iter()
+            .filter_map(|line| line.said.as_ref())
+            .filter(|said| match fails {
+                Fails::Panic => {
+                    said.format.starts_with(PANIC)
+                        && said.values.last()
+                            == Some(&SaidValue::Octets(PANICKED.as_bytes().to_vec()))
+                }
+                Fails::Exception => {
+                    said.format.starts_with(EXCEPTION)
+                        && matches!(
+                            said.values.as_slice(),
+                            [_, SaidValue::Number(0), SaidValue::Number(cause), ..]
+                                if cause & 0xfff == ILLEGAL_INSTRUCTION
+                        )
+                }
+            })
+            .collect();
+        if told.len() != 1 {
+            return Err(Failure::Fail(format!(
+                "a start that failed by {fails:?} was told {} times",
+                told.len()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The program switched its console on so often, and found it so the last time.

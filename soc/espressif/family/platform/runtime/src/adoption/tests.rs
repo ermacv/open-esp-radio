@@ -12,38 +12,26 @@ struct Chip<'a>(core::marker::PhantomData<&'a ()>);
 struct Platform;
 /// A console that takes every line.
 struct Heard;
-impl EarlyText for Heard {
-    fn text(&mut self, _: &[u8]) -> oer_portable_records_diagnostics::Written {
-        oer_portable_records_diagnostics::Written::Whole
-    }
-    fn note(
+impl EarlyLog for Heard {
+    fn line(
         &mut self,
-        _: &oer_portable_records_diagnostics::Note<'_>,
-    ) -> oer_portable_records_diagnostics::Written {
-        oer_portable_records_diagnostics::Written::Whole
-    }
-    fn previous_panic(
-        &mut self,
-        _: &oer_portable_records_diagnostics::PreviousPanic<'_>,
-    ) -> Result<
-        oer_portable_records_diagnostics::Written,
-        oer_portable_records_diagnostics::PanicTextError,
-    > {
-        Ok(oer_portable_records_diagnostics::Written::Whole)
+        _: &oer_protocols_host_link_line::EarlyLine,
+    ) -> oer_soc_espressif_family_contracts_platform::Written {
+        oer_soc_espressif_family_contracts_platform::Written::Whole
     }
 }
 impl<'a> Binding for Chip<'a> {
     type Platform = Platform;
     type Driver = Fake<'a>;
-    type Early = Heard;
+    type Early<'h> = Heard;
     type Hardware = (Hardware<'a>, Heard);
     type Interrupts = FakeController;
     type Controller = FakeController;
     fn split(hardware: Hardware<'a>) -> ((Hardware<'a>, Heard), FakeController) {
         ((hardware, Heard), FakeController::<0>::new())
     }
-    fn early<'e>((_, early): &'e mut (Hardware<'a>, Heard)) -> &'e mut Heard {
-        early
+    fn early(_: &mut (Hardware<'a>, Heard)) -> Heard {
+        Heard
     }
     fn controller(
         interrupts: FakeController,
@@ -167,12 +155,8 @@ fn early_reset_and_retained_output_survives_context_admission_failure() {
     let result = complete::<Chip<'_>, NoBindings>(
         log.owners(),
         support::arm,
-        |(hardware, _)| {
-            crate::diagnostics::reset_cause(0, hardware.resources.id.into(), |part| {
-                output.borrow_mut().extend_from_slice(part);
-                Ok::<_, ()>(())
-            })
-            .unwrap();
+        |_| {
+            output.borrow_mut().extend_from_slice(b"the reset, ");
             previous
                 .report(|view| {
                     output.borrow_mut().extend_from_slice(view.payload);
@@ -183,7 +167,7 @@ fn early_reset_and_retained_output_survives_context_admission_failure() {
         |_, _| {
             assert_eq!(
                 output.borrow().as_slice(),
-                b"reset cause hart=00000000 raw=0000000f retained=best-effort\nprevious boot failure"
+                b"the reset, previous boot failure"
             );
             Err(BootError::NoInterruptStack { hart: 1 })
         },

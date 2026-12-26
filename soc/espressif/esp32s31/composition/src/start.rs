@@ -56,7 +56,7 @@ use oer_soc_espressif_esp32s31_hal::{
     },
 };
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
-use oer_soc_espressif_family_contracts_platform::HartLine;
+use oer_soc_espressif_family_contracts_platform::{EarlyLog as _, HartLine};
 use oer_soc_espressif_family_drivers_system_timer::{AlarmPart, LatchStuck};
 use oer_soc_espressif_family_interrupt_table::{Entry, Router, Table};
 use oer_soc_espressif_family_platform_executor::{
@@ -76,7 +76,7 @@ pub use oer_soc_espressif_family_platform_runtime::{
 };
 
 use crate::{
-    Esp32s31, exception,
+    Esp32s31, early, exception,
     reset_causes::{self, HpcoreResetCause, ResetCause},
     secondary::{self, Hart1, Hart1Failure, Second},
     stood::{self, Lockup, Stood},
@@ -319,15 +319,15 @@ impl<O> Chip<O> {
         let stood = self.stood();
         let ((mut hardware, right, mut hart1, memory), adopted) = adoption::run::<Esp32s31, _>(
             self.entered,
-            self.root.into_runtime(),
+            self.root.into_runtime(early::start()),
             |parts| crate::arm_watchdogs(parts, hang),
             table,
             |(hardware, ..)| {
-                let early = &mut hardware.console;
-                reset_causes::say(self.causes, early);
-                stood::say(&stood, |note| early.note(note).is_whole());
+                let mut early = early::Booting::of(hardware);
+                reset_causes::say(self.causes, &mut early);
+                stood::say(&stood, |line| early.line(line).is_whole());
                 if let Some(record) = panic::peek_previous() {
-                    diagnostics::say_previous_panic(early, &record);
+                    diagnostics::say_previous_panic(&mut early, &record);
                 }
             },
         )?
@@ -342,7 +342,7 @@ impl<O> Chip<O> {
         // relied on is written here.
         hart1.monitor_clock.open();
         hart1.permit.monitor().record(BOOT_HART);
-        exception::report_stack_guard(&mut hardware.console);
+        exception::report_stack_guard(&mut early::Booting::of(&mut hardware));
         Ok((
             hardware,
             table.tokens(right),

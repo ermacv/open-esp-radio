@@ -138,7 +138,38 @@ impl fmt::Display for Shown<'_> {
     }
 }
 
-impl Shown<'_> {
+/// A value of a line as it was said.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Value<'l> {
+    Unsigned(u64),
+    Signed(i64),
+    Flag(bool),
+    Hex(u32),
+    Ipv4([u8; 4]),
+    Text(Text),
+    /// An error's path, which is only shown.
+    Path,
+    Octets(&'l [u8]),
+}
+
+impl<'l> Shown<'l> {
+    /// Give `each` value in its order.
+    ///
+    /// # Errors
+    ///
+    /// None: [`Texts::show`] has read them all.
+    pub fn values(&self, each: &mut impl FnMut(Value<'l>)) -> Result<(), Unreadable> {
+        let mut values = Values::of(self.values, Named::By(self.texts))?;
+        while let Some(kind) = values.kinds.next()? {
+            let value = values.read(kind)?;
+            if value == Value::Path {
+                values.path(&mut Nowhere)?;
+            }
+            each(value);
+        }
+        Ok(())
+    }
+
     fn write(&self, to: &mut impl Write) -> Result<(), Unreadable> {
         let mut values = Values::of(self.values, Named::By(self.texts))?;
         let mut format = self.description.format;
@@ -272,41 +303,49 @@ impl<'l> Values<'l> {
         }
     }
 
-    fn write(&mut self, kind: ValueKind, to: &mut impl Write) -> Result<(), Unreadable> {
+    /// The next value, of the kind `kind`. A path is only named: [`path`](Self::path) reads it.
+    fn read(&mut self, kind: ValueKind) -> Result<Value<'l>, Unreadable> {
         let from = &mut self.from;
-        match kind {
-            ValueKind::U8 => put(to, format_args!("{}", octet(from)?)),
-            ValueKind::U16 => put(to, format_args!("{}", half(from)?)),
-            ValueKind::U32 => put(to, format_args!("{}", word(from)?)),
-            ValueKind::U64 => put(to, format_args!("{}", wide(from)?)),
-            ValueKind::I8 => put(to, format_args!("{}", octet(from)?.cast_signed())),
-            ValueKind::I16 => put(to, format_args!("{}", half(from)?.cast_signed())),
-            ValueKind::I32 => put(to, format_args!("{}", word(from)?.cast_signed())),
+        Ok(match kind {
+            ValueKind::U8 => Value::Unsigned(octet(from)?.into()),
+            ValueKind::U16 => Value::Unsigned(half(from)?.into()),
+            ValueKind::U32 => Value::Unsigned(word(from)?.into()),
+            ValueKind::U64 => Value::Unsigned(wide(from)?),
+            ValueKind::I8 => Value::Signed(octet(from)?.cast_signed().into()),
+            ValueKind::I16 => Value::Signed(half(from)?.cast_signed().into()),
+            ValueKind::I32 => Value::Signed(word(from)?.cast_signed().into()),
             ValueKind::Flag => match octet(from)? {
-                0 => put(to, format_args!("false")),
-                1 => put(to, format_args!("true")),
-                _ => Err(Unreadable::Values),
+                0 => Value::Flag(false),
+                1 => Value::Flag(true),
+                _ => return Err(Unreadable::Values),
             },
-            ValueKind::Hex => put(to, format_args!("{:#x}", word(from)?)),
-            ValueKind::Ipv4 => {
-                let [a, b, c, d] = read(from)?;
-                put(to, format_args!("{a}.{b}.{c}.{d}"))
-            }
-            ValueKind::Text => self.text(to),
-            ValueKind::Path => self.path(to),
+            ValueKind::Hex => Value::Hex(word(from)?),
+            ValueKind::Ipv4 => Value::Ipv4(read(from)?),
+            ValueKind::Text => Value::Text(Text::read(from).map_err(|_| Unreadable::Values)?),
+            ValueKind::Path => Value::Path,
             ValueKind::Octets => {
                 let length = octet(from)?;
-                let octets = from
-                    .take(usize::from(length))
-                    .map_err(|_| Unreadable::Values)?;
-                put(to, format_args!("{}", octets.escape_ascii()))
+                let octets = from.take(usize::from(length));
+                Value::Octets(octets.map_err(|_| Unreadable::Values)?)
             }
+        })
+    }
+
+    fn write(&mut self, kind: ValueKind, to: &mut impl Write) -> Result<(), Unreadable> {
+        match self.read(kind)? {
+            Value::Unsigned(number) => put(to, format_args!("{number}")),
+            Value::Signed(number) => put(to, format_args!("{number}")),
+            Value::Flag(flag) => put(to, format_args!("{flag}")),
+            Value::Hex(word) => put(to, format_args!("{word:#x}")),
+            Value::Ipv4([a, b, c, d]) => put(to, format_args!("{a}.{b}.{c}.{d}")),
+            Value::Text(text) => self.word(text, to),
+            Value::Path => self.path(to),
+            Value::Octets(octets) => put(to, format_args!("{}", octets.escape_ascii())),
         }
     }
 
-    /// The word of the next text, or its number.
-    fn text(&mut self, to: &mut impl Write) -> Result<(), Unreadable> {
-        let text = Text::read(&mut self.from).map_err(|_| Unreadable::Values)?;
+    /// The word of `text`, or its number.
+    fn word(&self, text: Text, to: &mut impl Write) -> Result<(), Unreadable> {
         match self.named {
             Named::By(texts) => put(to, format_args!("{}", texts.word(text)?)),
             Named::Nowhere => put(to, format_args!("text {}", text.number())),
@@ -322,7 +361,8 @@ impl<'l> Values<'l> {
             if index > 0 {
                 put(to, format_args!("("))?;
             }
-            self.text(to)?;
+            let name = Text::read(&mut self.from).map_err(|_| Unreadable::Values)?;
+            self.word(name, to)?;
         }
         for _ in 1..names {
             put(to, format_args!(")"))?;

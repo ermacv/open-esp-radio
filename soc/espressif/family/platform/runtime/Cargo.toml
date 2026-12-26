@@ -13,6 +13,8 @@ oer-portable-values-counter = { path = "../../../../../portable/values/counter" 
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive"] }
 oer-portable-records-diagnostics = { path = "../../../../../portable/records/diagnostics" }
+oer-protocols-host-link-line = { path = "../../../../../protocols/host-link/line" }
+oer-protocols-host-link-wire = { path = "../../../../../protocols/host-link/wire" }
 oer-soc-espressif-family-boot = { path = "../../boot" }
 oer-soc-espressif-family-contracts-layout.workspace = true
 oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }

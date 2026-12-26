@@ -10,7 +10,6 @@ use std::{format, string::String, vec, vec::Vec};
 
 use embassy_futures::block_on;
 use embassy_futures::select::{Either as Race, select};
-use oer_portable_records_diagnostics::{Fifo, FifoWriter, Patience};
 use oer_portable_time_model::VirtualClock;
 use oer_protocols_host_link_line::{line, text};
 use oer_protocols_host_link_wire::base::Base;
@@ -56,34 +55,6 @@ crate::service! {
 }
 
 const BOOT: u64 = 77;
-
-/// An early writer's FIFO that the host does not read.
-struct Full;
-
-impl Fifo for Full {
-    type Counter = ();
-    fn has_room(&self) -> bool {
-        false
-    }
-    fn push(&mut self, _: u8) {
-        panic!("a full FIFO is not written")
-    }
-    fn flush(&mut self) {}
-    fn cycles(&self) -> oer_portable_values_counter::Reading<()> {
-        oer_portable_values_counter::Reading::new(0)
-    }
-}
-
-/// What an early writer left that lost `bytes` after `notes` notes.
-fn left(notes: u32, bytes: usize) -> Tally {
-    let mut tally = Tally::new();
-    for number in 0..notes {
-        assert_eq!(tally.number(), number);
-    }
-    let mut writer = FifoWriter::new(Full, &mut tally, Patience::NONE);
-    assert_eq!(writer.text(&vec![0; bytes]), bytes);
-    tally
-}
 
 /// How many answers the program was told of.
 #[derive(Default)]
@@ -190,7 +161,7 @@ impl Host {
 }
 
 /// The stream over it, after a writer that left the tally.
-struct Stream(Host, Tally);
+struct Stream(Host, Before);
 
 impl Transport for Stream {
     async fn receive<'p>(&mut self, place: &'p mut [u8]) -> &'p [u8] {
@@ -220,8 +191,8 @@ impl Transport for Stream {
         self.0.from_device.borrow_mut().extend_from_slice(bytes);
     }
 
-    fn take_before(&mut self) -> Tally {
-        core::mem::replace(&mut self.1, Tally::new())
+    fn take_before(&mut self) -> Before {
+        core::mem::replace(&mut self.1, Before::NONE)
     }
 }
 
@@ -296,7 +267,7 @@ impl Run<Silent> for ForwardCommand {
 /// What a run came to: the trap that ended it, if one did before `done` held for what the host
 /// heard, and how many answers the program was told of.
 fn run_after<R, O, C>(
-    before: Tally,
+    before: Before,
     observer: &mut O,
     commander: &mut C,
     host: &Host,
@@ -311,7 +282,7 @@ where
 
 /// As [`run_after`], for a program with `lanes`.
 fn run_with<R, O, C, const N: usize, const L: usize>(
-    before: Tally,
+    before: Before,
     observer: &mut O,
     commander: &mut C,
     host: &Host,
@@ -361,7 +332,7 @@ where
     R: Serve<O>,
     R::Command: Run<C>,
 {
-    let (ended, told) = run_after::<R, O, C>(Tally::new(), observer, commander, host, done);
+    let (ended, told) = run_after::<R, O, C>(Before::NONE, observer, commander, host, done);
     if ended.is_some() {
         panic!("the link ended: {:?}", host.frames());
     }
@@ -665,7 +636,7 @@ fn a_trap_ends_the_run_only_after_its_answer_is_written() {
         started: &started,
     };
     let (ended, told) = run_after::<Trapping, _, _>(
-        Tally::new(),
+        Before::NONE,
         &mut Observing::default(),
         &mut commanding,
         &host,
@@ -742,42 +713,21 @@ fn two_services_mounted_together_answer_each_its_own_requests() {
     assert_eq!((observers.0.switches, observers.1.switches), (1, 0));
 }
 
-fn decoded(bytes: &[u8]) -> Vec<(u32, Vec<u32>)> {
-    bytes
-        .split(|&byte| byte == b'\n')
-        .filter_map(|line| line.strip_suffix(b"\r").or(Some(line)))
-        .filter_map(|line| {
-            let mut scratch = [0; oer_portable_records_diagnostics::MAX_PAYLOAD + 7];
-            match oer_portable_records_diagnostics::decode(line, &mut scratch) {
-                Ok(Some((sequence, oer_portable_records_diagnostics::Record::Note(note)))) => {
-                    Some((sequence, note.words().to_vec()))
-                }
-                _ => None,
-            }
-        })
-        .collect()
-}
-
+/// One sequence for the whole start: the link goes on where the early writer stopped, so the
+/// host sees whatever was lost between the two, and is told of the lines that did not go out.
 #[test]
-fn the_bytes_the_early_writer_dropped_are_reported_when_the_link_starts() {
+fn the_link_goes_on_in_the_early_writer_s_sequence_and_tells_what_that_lost() {
     let host = Host::default();
     host.send(1, GetLinkHealth);
-    let (ended, _) = run_after::<NoRequests, _, _>(left(5, 37), &mut (), &mut (), &host, |host| {
-        host.frames().len() == 2
+    let before = Before { next: 5, lost: 3 };
+    let (ended, _) = run_after::<NoRequests, _, _>(before, &mut (), &mut (), &host, |host| {
+        host.frames().len() == 3
     });
     assert!(ended.is_none(), "the run goes on");
-    // The report goes on from the number the early writer left, and the frame behind it is
-    // whole.
-    assert_eq!(decoded(&host.from_device.borrow()), [(5, vec![37])]);
-}
-
-#[test]
-fn a_note_s_line_lies_whole_in_the_place_of_a_frame() {
-    // What a frame left there is no part of the line.
-    let mut place = [0xa5; PLACE];
-    let line = note_line(&mut place, &Note::diag_lost(37), 0).to_vec();
-    assert_eq!(decoded(&line), [(0, vec![37])]);
-    assert!(line.len() <= MAX_NOTE_LINE && !line.contains(&0xa5));
+    let frames = host.frames();
+    assert!(frames[0].starts_with("5 "), "{frames:?}");
+    assert_eq!(frames[1], "6 lost 0 3");
+    assert!(frames[2].starts_with("7 "), "{frames:?}");
 }
 
 /// A host that stops reading: write `stuck` does not come back.
@@ -796,8 +746,8 @@ impl Transport for Stuck {
             core::future::pending::<()>().await;
         }
     }
-    fn take_before(&mut self) -> Tally {
-        Tally::new()
+    fn take_before(&mut self) -> Before {
+        Before::NONE
     }
 }
 
@@ -839,7 +789,7 @@ fn the_lines_of_a_lane_come_behind_what_the_host_asked() {
     for number in 0..4_u8 {
         lane.say(Level::Info, || line!(Info, "{}", number));
     }
-    run_with::<NoRequests, _, _, _, _>(Tally::new(), &mut (), &mut (), &host, &mut lanes, |host| {
+    run_with::<NoRequests, _, _, _, _>(Before::NONE, &mut (), &mut (), &host, &mut lanes, |host| {
         host.frames().len() == 5
     });
     let frames = host.frames();
@@ -878,7 +828,7 @@ fn a_lane_speaks_once_the_host_asks_it() {
         started: &started,
     };
     run_with::<Probes, _, _, _, _>(
-        Tally::new(),
+        Before::NONE,
         &mut Observing::default(),
         &mut commanding,
         &host,

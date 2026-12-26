@@ -142,11 +142,12 @@ macro_rules! log {
 }
 
 /// The time of `clock` as a line carries it.
-fn stamp(clock: &impl Clock) -> Stamp {
-    let counted = counted_at(clock.now()).unwrap_or(Duration::ZERO);
-    // The low 32 bits, as the frame says: they fit.
-    let low = counted.as_micros() & u64::from(u32::MAX);
-    Stamp(u32::try_from(low).unwrap_or(u32::MAX))
+pub fn stamp(clock: &impl Clock) -> Stamp {
+    Stamp::of_micros(
+        counted_at(clock.now())
+            .unwrap_or(Duration::ZERO)
+            .as_micros(),
+    )
 }
 
 /// The link's end of a lane.

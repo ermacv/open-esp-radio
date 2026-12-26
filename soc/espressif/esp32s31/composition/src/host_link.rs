@@ -1,14 +1,15 @@
 //! The host link over the chip's USB console: the one mount of a program's services and of its
 //! log's lanes ([`oer_protocols_host_link_device`]).
 
-use oer_portable_records_diagnostics::{Name, Tally, name};
+use oer_portable_records_diagnostics::{Name, name};
 use oer_protocols_host_link_device::lanes::Lanes;
 use oer_protocols_host_link_device::link::{self, Identity, Writer};
 use oer_protocols_host_link_device::serve::{Run, Serve};
-use oer_protocols_host_link_wire::{Table, base::ImageKeySet};
+use oer_protocols_host_link_wire::{Before, Table, base::ImageKeySet};
 use oer_soc_espressif_family_platform_runtime::{layout, starts};
 
 use crate::console::Console;
+use crate::early;
 use crate::platform::Entropy;
 
 /// What the link of a program is made of, all the program's: the writer's place, what observes
@@ -73,7 +74,7 @@ impl link::Transport for Usb<'_, '_> {
         self.0.send(bytes).await;
     }
 
-    fn take_before(&mut self) -> Tally {
+    fn take_before(&mut self) -> Before {
         self.0.take_before()
     }
 }
@@ -95,8 +96,7 @@ where
 {
     let identity = Identity {
         boot,
-        // Without a number of its own a start is told by its boot's identity alone.
-        start: starts::this().map_or(0, |start| start.get().to_le_bytes()[0]),
+        start: early::start(),
         image: layout::payload_crc32(),
         table: Table(layout::texts_name()),
         keys: image.keys,

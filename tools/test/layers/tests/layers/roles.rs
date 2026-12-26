@@ -259,6 +259,12 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
     use ProtocolRole::{Cipher, Contract, Core, Port, Runtime, Wire};
     let family_driver = to == Role::HardwareDriver && to_path.starts_with("soc/espressif/family/");
     // What a driver or an adapter stands on.
+    // What a line of the log is and the frame that carries it: formats, without the link.
+    let says_a_line = to == Role::HostLink
+        && matches!(
+            to_path,
+            "protocols/host-link/line" | "protocols/host-link/wire"
+        );
     let below_a_driver = matches!(
         to,
         Role::Hal
@@ -333,10 +339,14 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                         | Role::HardwareAccess
                 )
         }
-        Role::PlatformContract => matches!(
-            to,
-            Role::PlatformContract | Role::Facts | Role::Portable | Role::HardwareAccess
-        ),
+        // The early writer's contract takes a line of the host link.
+        Role::PlatformContract => {
+            says_a_line
+                || matches!(
+                    to,
+                    Role::PlatformContract | Role::Facts | Role::Portable | Role::HardwareAccess
+                )
+        }
         // The HAL implements the register ports of the family drivers; it
         // runs no chip driver and no protocol. It alone takes test support,
         // under its `test-support` feature.
@@ -386,7 +396,8 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             Role::Unit | Role::Portable | Role::HardwareAccess | Role::TestSupport
         ),
         // A driver of a block that is a unit has the unit as it is: it knows more than it.
-        Role::HardwareDriver => below_a_driver || to == Role::Unit,
+        // The console's makes the frames of its early writer.
+        Role::HardwareDriver => below_a_driver || says_a_line || to == Role::Unit,
         // A radio's driver takes its unit's operations as they are.
         Role::ChipAdapter => below_a_driver || matches!(to, Role::ChipAdapter | Role::Unit),
         Role::CoreSidePolicy => matches!(
@@ -397,9 +408,10 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 | Role::SharedVocabulary
                 | Role::Portable
         ),
-        // The platform reaches the chip only through its contracts.
+        // The platform reaches the chip only through its contracts. It says how a start ended.
         Role::Platform => {
             family_driver
+                || says_a_line
                 || matches!(
                     to,
                     Role::Platform
@@ -864,6 +876,7 @@ fn the_hal_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
                 "soc/espressif/family/platform/runtime",
                 false,
             ),
+            (Role::HostLink, "protocols/host-link/wire", false),
             (
                 Role::SharedVocabulary,
                 "protocols/radio/contracts/coex",
@@ -876,6 +889,21 @@ fn the_hal_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
             ),
         ],
     );
+}
+
+/// A line and its frame are formats that the early writer takes; the link itself is above it.
+#[test]
+fn the_early_writer_takes_a_line_and_no_link() {
+    for role in [Role::PlatformContract, Role::HardwareDriver, Role::Platform] {
+        assert_role_cases(
+            role,
+            &[
+                (Role::HostLink, "protocols/host-link/line", true),
+                (Role::HostLink, "protocols/host-link/wire", true),
+                (Role::HostLink, "protocols/host-link/device", false),
+            ],
+        );
+    }
 }
 
 #[test]
