@@ -206,6 +206,29 @@ fn a_form_is_a_method_of_the_division_that_holds_its_words() {
     assert!(rust.contains("pub fn set_level_low_bits(&mut self, value: u8)"));
 }
 
+/// A sequence names elements by their numbers and writes them by their places. Where an
+/// array's numbers begin past zero the two differ, and the wrong words would be written.
+#[test]
+fn a_sequence_over_elements_that_do_not_lie_at_their_own_places_is_refused() {
+    let from_one = TYPE.replacen(
+        "dim = { count = 4, stride = 4 }",
+        "dim = { first = 1, count = 4, stride = 4 }",
+        1,
+    );
+    assert_ne!(from_one, TYPE);
+    let error = load_type(
+        &from_one,
+        &[("first = 0, count = 4", "first = 1, count = 2")],
+    )
+    .and_then(|unit| unit.render())
+    .expect_err("the sequence is refused")
+    .to_string();
+    assert!(
+        error.contains("IMAGE1 is not element 1 of its array"),
+        "{error}"
+    );
+}
+
 #[test]
 fn a_snapshot_s_clear_word_is_written_by_its_acknowledgement_alone() {
     let events = |unit: Unit| methods(&unit.render().expect("the unit renders"), "Events");

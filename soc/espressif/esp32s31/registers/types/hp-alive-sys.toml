@@ -551,7 +551,7 @@ description = "Set 1 to bypass the clock gating for ahb mtx"
 [[registers]]
 name = "RST_EVENT_BYPASS"
 offset = 0xac
-description = "bus clock gating bypass configuration register"
+description = "Which blocks a reset other than power-on does not reach, a bit each, and the lock of these bits. The vendor's header describes the register itself as \"bus clock gating bypass configuration register\", the words of its neighbour BUS_CLOCK_GATE_BYPASS; its fields' descriptions speak of reset sources alone."
 reset = { value = 0x8 }
 reserved = { mask = 0xffffff80, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"] }
 
