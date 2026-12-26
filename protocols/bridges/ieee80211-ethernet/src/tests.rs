@@ -50,7 +50,6 @@ type Radio = crate::Radio<
     5,
     AtomicWaker,
     AtomicWaker,
-    0,
 >;
 type Port = crate::Port<
     'static,
