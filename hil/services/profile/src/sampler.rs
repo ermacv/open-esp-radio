@@ -1,27 +1,32 @@
 //! Which function takes the time: the ticks of a sampler of the program
-//! counter, taken by the host as they come.
+//! counter, told by a stream as they come.
 //!
-//! The image keeps few of them, so the host takes them during the case; a tick
-//! that found no room is counted and not told. The service holds no table: it
+//! The image keeps few of them, so they go during the case, up to [`MOST`] at
+//! once; a tick that found no room is counted and not told. The service holds no table: it
 //! moves the ticks, and the host names their functions.
 
-use oer_portable_time_values::Duration;
-use postcard_schema::Schema;
-use serde::{Deserialize, Serialize};
+use core::task::{Context, Poll};
 
-/// The most ticks of one answer.
+use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::Length;
+use oer_protocols_host_link_device::serve::Opened;
+use oer_protocols_host_link_wire::Message;
+use postcard_schema::{Schema, schema::NamedType};
+use serde::ser::{Error as _, SerializeSeq as _, SerializeStruct as _};
+use serde::{Deserialize, Serialize, Serializer};
+
+/// The most ticks of one event.
 pub const MOST: usize = 32;
 
 oer_protocols_host_link_wire::messages! {
-    endpoint Start = "profile/sampler/start" => Started;
+    stream Start = "profile/sampler/start" => Started, Told;
     topic Started = "profile/sampler/started";
     endpoint Stop = "profile/sampler/stop" => Stopping;
     topic Stopping = "profile/sampler/stopping";
-    endpoint Take = "profile/sampler/take" => Taken;
-    topic Taken = "profile/sampler/taken";
+    topic Told = "profile/sampler/told";
 }
 
-/// Start a session.
+/// Start a session, whose ticks the stream tells until its account.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Start {
     pub period_micros: u32,
@@ -30,7 +35,7 @@ pub struct Start {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Started {
     Started,
-    /// One runs, or its account was not taken yet.
+    /// One runs, or its account was not told yet: the stream goes on with that one.
     Runs,
     /// The sampler takes no such period.
     PeriodRefused,
@@ -47,13 +52,10 @@ pub enum Stopping {
     NoSession,
 }
 
-/// Take the ticks that wait.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Take;
-
+/// An event of the session: ticks, and how it stands behind them.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Taken {
-    /// In their order. A full answer says that more may wait.
+pub struct Told {
+    /// In their order.
     pub ticks: heapless::Vec<Tick, MOST>,
     pub session: Session,
 }
@@ -70,11 +72,8 @@ pub struct Tick {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Session {
-    /// None since the last account was taken.
-    None,
     Runs,
-    /// It ended, and this and the earlier answers have all its ticks. Told
-    /// once.
+    /// It ended, and this and the earlier events have all its ticks: the last event.
     Ended(Account),
 }
 
@@ -97,9 +96,8 @@ pub enum End {
 oer_protocols_host_link_device::service! {
     /// The sampler's requests.
     pub enum Request (observer = Observer, commands = Command, commander = Commander) {
-        Start(Start) => observe start,
+        Start(Start) => stream start (poll_ticks, next_ticks: Ticks),
         Stop(Stop) => observe stop,
-        Take(Take) => observe take,
     }
 }
 
@@ -125,8 +123,12 @@ pub trait Sampler {
     ///
     /// It runs still.
     fn ended(&mut self, runs: Self::Runs) -> Result<(Account, Self::Idle), Self::Runs>;
+    /// How many ticks wait.
+    fn waits(&self) -> usize;
     /// The next tick that waits.
-    fn tick(&mut self) -> Option<Tick>;
+    fn tick(&self) -> Option<Tick>;
+    /// Ready once [`MOST`] ticks wait or the session `runs` ended; if not, `cx` hears of either.
+    fn poll_ticks(&mut self, runs: &Self::Runs, cx: &mut Context<'_>) -> Poll<()>;
 }
 
 /// The session as the service knows it.
@@ -140,7 +142,7 @@ enum State<S: Sampler> {
 /// The service over an image's sampler.
 pub struct Served<S: Sampler> {
     sampler: S,
-    /// An owner an observer gives away through `&mut self`: each answer takes
+    /// An owner an observer gives away through `&mut self`: each call takes
     /// the state and leaves the next one before it returns.
     state: Option<State<S>>,
 }
@@ -152,25 +154,59 @@ impl<S: Sampler> Served<S> {
             state: Some(State::Idle(idle)),
         }
     }
+}
 
-    /// The ticks that wait, up to an answer's most.
-    fn ticks(&mut self) -> heapless::Vec<Tick, MOST> {
-        let mut ticks = heapless::Vec::new();
-        while !ticks.is_full() {
-            let Some(tick) = self.sampler.tick() else {
-                break;
-            };
-            // There is room: the loop's condition.
-            if ticks.push(tick).is_err() {
-                break;
-            }
+/// [`Told`] as the device writes it: each tick goes from its queue into the frame.
+pub struct Telling<'s, S> {
+    ticks: Ticks<'s, S>,
+    session: Session,
+}
+
+/// So many of the ticks that wait in the sampler.
+struct Ticks<'s, S> {
+    sampler: &'s S,
+    count: Length<MOST>,
+}
+
+impl<S> Schema for Telling<'_, S> {
+    const SCHEMA: &'static NamedType = Told::SCHEMA;
+}
+
+impl<S: Sampler> Message for Telling<'_, S> {
+    const PATH: &'static str = Told::PATH;
+}
+
+impl<S: Sampler> Serialize for Telling<'_, S> {
+    fn serialize<T: Serializer>(&self, serializer: T) -> Result<T::Ok, T::Error> {
+        let mut told = serializer.serialize_struct("Told", 2)?;
+        told.serialize_field("ticks", &self.ticks)?;
+        told.serialize_field("session", &self.session)?;
+        told.end()
+    }
+}
+
+impl<S: Sampler> Serialize for Ticks<'_, S> {
+    fn serialize<T: Serializer>(&self, serializer: T) -> Result<T::Ok, T::Error> {
+        let mut ticks = serializer.serialize_seq(Some(self.count.get()))?;
+        for _ in 0..self.count.get() {
+            // As many wait as were counted, and nobody else takes them.
+            let tick = self
+                .sampler
+                .tick()
+                .ok_or_else(|| T::Error::custom("no tick"))?;
+            ticks.serialize_element(&tick)?;
         }
-        ticks
+        ticks.end()
     }
 }
 
 impl<S: Sampler> Observer for Served<S> {
-    fn start(&mut self, request: Start) -> Started {
+    type Ticks<'e>
+        = Telling<'e, S>
+    where
+        Self: 'e;
+
+    fn start(&mut self, request: Start) -> Opened<Started> {
         let (state, answer) = match self.state.take() {
             Some(State::Idle(idle)) => match self
                 .sampler
@@ -182,7 +218,18 @@ impl<S: Sampler> Observer for Served<S> {
             other => (other, Started::Runs),
         };
         self.state = state;
-        answer
+        match answer {
+            Started::Started | Started::Runs => Opened::Stream(answer),
+            Started::PeriodRefused => Opened::Nothing(answer),
+        }
+    }
+
+    fn poll_ticks(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        match &self.state {
+            Some(State::Runs(runs)) => self.sampler.poll_ticks(runs, cx),
+            Some(State::Ended(..)) => Poll::Ready(()),
+            Some(State::Idle(_)) | None => Poll::Pending,
+        }
     }
 
     fn stop(&mut self, _: Stop) -> Stopping {
@@ -196,25 +243,32 @@ impl<S: Sampler> Observer for Served<S> {
         answer
     }
 
-    fn take(&mut self, _: Take) -> Taken {
+    fn next_ticks(&mut self) -> Option<Telling<'_, S>> {
         // The end before the ticks: what waits after it is all there is.
-        let state = match self.state.take() {
-            Some(State::Runs(runs)) => Some(match self.sampler.ended(runs) {
+        let state = match self.state.take()? {
+            State::Runs(runs) => match self.sampler.ended(runs) {
                 Ok((account, idle)) => State::Ended(account, idle),
                 Err(runs) => State::Runs(runs),
-            }),
-            other => other,
+            },
+            state => state,
         };
-        let ticks = self.ticks();
+        let waits = self.sampler.waits();
         let (state, session) = match state {
-            Some(State::Ended(account, idle)) if !ticks.is_full() => {
-                (Some(State::Idle(idle)), Session::Ended(account))
+            State::Ended(account, idle) if waits <= MOST => {
+                (State::Idle(idle), Some(Session::Ended(account)))
             }
-            state @ Some(State::Runs(_) | State::Ended(..)) => (state, Session::Runs),
-            state => (state, Session::None),
+            State::Idle(idle) => (State::Idle(idle), None),
+            State::Runs(runs) if waits == 0 => (State::Runs(runs), None),
+            state => (state, Some(Session::Runs)),
         };
-        self.state = state;
-        Taken { ticks, session }
+        self.state = Some(state);
+        Some(Telling {
+            ticks: Ticks {
+                sampler: &self.sampler,
+                count: Length::clamped(waits),
+            },
+            session: session?,
+        })
     }
 }
 
