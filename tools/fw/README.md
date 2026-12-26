@@ -11,7 +11,7 @@ on `oer` names its chip in its start alone: the build selects the board's chip
 ```console
 cargo fw sizes <base-output-directory> <head-output-directory>
 cargo fw sizes <base-image> <new-composition> --add-base <second-base-image>
-cargo fw decode-console <console.raw.txt>
+cargo fw decode-console <console.raw.txt> [--image <image>] [--texts <texts.json>]
 cargo fw build <image> [--no-default-features] [--features <a,b>] [--layout-seed <number>]
 cargo fw cfgs <package> [--no-default-features] [--features <a,b>]
 cargo fw build <probe-image> --bin <binary> --diagnostic
@@ -91,16 +91,16 @@ SRAM before the image can be encoded. It is never a reported-only failure.
 
 ## Boards
 
-An image sends typed boot diagnostics, among them the
-previous panic, as `OER-DIAG:01…` lines. `run` and `monitor` decode these on
-the host; the rendered `OER-PANIC previous …`, handoff, clock and
-`OER-RESULT:` lines retain their earlier fields and order. The interrupt
-flag is explicit even if a panic has no interrupted PC. Blank separating
-lines may appear. A plain serial terminal now shows encoded records.
-`run` saves the original encoded lines in `console.raw.txt` beside its
-rendered `log.txt` (line endings are normalized to LF).
-`decode-console PATH` renders that capture without opening a board and
-rejects a diagnostic without its terminating newline at EOF.
+`run`, `monitor` and `decode-console` show what a board says by one reader
+([`oer-board-host-link`](../../board/host-link/README.md)): the ROM's text, the early records,
+which come as `OER-DIAG:01…` lines, and the frames of the bootstrap and of the program. What did
+not come or came damaged is a line of its own; no blank line is shown.
+
+`run` ends at an `OER-RESULT:` line, which a panic's message cannot stand for. A pass behind a loss
+is a failure: what is missing may be how the start before ended. It keeps the console octet for
+octet in `console.raw.txt` beside the shown `log.txt`. `decode-console PATH` shows that file again
+without a board, by the texts of the image or the file that is named, and fails at its end where
+something was lost.
 
 A program that speaks the [host link](../../protocols/host-link/wire/README.md) is shown by
 `monitor` line by line: when, on which lane, how important, and the text. The text comes from the

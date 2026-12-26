@@ -129,12 +129,42 @@ pub struct RequestNumber(pub u16);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Subscription(pub u16);
 
-/// From this frame on, until the next of its kind, `speaker` speaks, and the numbers of texts
-/// are those of `table`.
+/// An image of a start, and the name of its table of texts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Stage {
+pub struct Image {
     pub speaker: Speaker,
     pub table: Table,
+}
+
+/// From this frame on, until the next of its kind, this image speaks, and the numbers of texts
+/// are those of its table.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Stage {
+    Bootstrap {
+        table: Table,
+    },
+    Program {
+        table: Table,
+        /// The bootstrap's table, by which the lines before are read whose own `Stage` was lost;
+        /// none where the bootstrap handed no name over.
+        bootstrap: Option<Table>,
+    },
+}
+
+impl Stage {
+    /// The image that speaks from here on.
+    pub const fn image(self) -> Image {
+        match self {
+            Self::Bootstrap { table } => Image {
+                speaker: Speaker::Bootstrap,
+                table,
+            },
+            Self::Program { table, .. } => Image {
+                speaker: Speaker::Program,
+                table,
+            },
+        }
+    }
 }
 
 /// The most lanes a program has.
@@ -329,10 +359,17 @@ pub enum BodyError {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// `README.md`, "Stage".
+    /// `README.md`, "Stage": what each image says.
     struct StageField[5] (little) {
         speaker, with_speaker: {u8} = 0..8;
         table, with_table: {u32} = 8..40;
+    }
+}
+
+oer_portable_values_wire::bitfield! {
+    /// `README.md`, "Stage": what the program says behind it.
+    struct BeforeField[4] (little) {
+        bootstrap, with_bootstrap: {u32} = 0..32;
     }
 }
 
@@ -409,12 +446,7 @@ impl<'a> Sent<'a> {
 
     pub(crate) fn put(&self, to: &mut Octets<'_>) {
         match self {
-            Self::Stage(stage) => to.push(
-                &StageField::from_bytes([0; 5])
-                    .with_speaker(stage.speaker.code())
-                    .with_table(stage.table.0)
-                    .to_bytes(),
-            ),
+            Self::Stage(stage) => stage.put(to),
             Self::Hello(hello) => hello.put(to),
             Self::Answer(answer) => numbered(to, answer.request.0, answer.payload),
             Self::Refusal(refusal) => to.push(
@@ -547,12 +579,38 @@ fn rest<'a>(from: &mut Reader<'a>) -> Result<&'a [u8], Error> {
 }
 
 impl Stage {
+    fn put(&self, to: &mut Octets<'_>) {
+        let image = self.image();
+        to.push(
+            &StageField::from_bytes([0; 5])
+                .with_speaker(image.speaker.code())
+                .with_table(image.table.0)
+                .to_bytes(),
+        );
+        if let Self::Program { bootstrap, .. } = self {
+            to.push(
+                &BeforeField::from_bytes([0; 4])
+                    .with_bootstrap(bootstrap.map_or(0, |table| table.0))
+                    .to_bytes(),
+            );
+        }
+    }
+
     fn read(from: &mut Reader<'_>) -> Result<Self, Error> {
         let field = StageField::from_bytes(from.read()?);
-        Ok(Self {
-            speaker: Speaker::of(field.speaker()).ok_or(Error::ValueOutOfRange)?,
-            table: Table(field.table()),
-        })
+        let table = Table(field.table());
+        Ok(
+            match Speaker::of(field.speaker()).ok_or(Error::ValueOutOfRange)? {
+                Speaker::Bootstrap => Self::Bootstrap { table },
+                Speaker::Program => {
+                    let name = BeforeField::from_bytes(from.read()?).bootstrap();
+                    Self::Program {
+                        table,
+                        bootstrap: (name != 0).then_some(Table(name)),
+                    }
+                }
+            },
+        )
     }
 }
 

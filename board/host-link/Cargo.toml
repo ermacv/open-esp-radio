@@ -13,6 +13,7 @@ description = "The computer's half of the host link: one board's serial line, th
 test-support = ["oer-os-clock/test-support"]
 
 [dependencies]
+oer-board-identity = { path = "../identity" }
 oer-portable-time-contracts-clock = { path = "../../portable/time/contracts/clock" }
 oer-portable-records-diagnostics = { path = "../../portable/records/diagnostics", features = ["render"] }
 oer-portable-time-values = { path = "../../portable/time/values" }

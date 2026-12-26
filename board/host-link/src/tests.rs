@@ -4,7 +4,7 @@ use oer_protocols_host_link_wire::{Message, RejectReason, base::GetHello, messag
 use serde::{Deserialize, Serialize};
 
 use crate::test_support::{Device, HELLO};
-use crate::{CallError, LinkError, NOTES_CAPACITY, NotSent, OUTBOUND_CAPACITY};
+use crate::{CallError, LinkError, NOTES_CAPACITY, NotSent, Noted, OUTBOUND_CAPACITY};
 use oer_portable_time_model::START;
 use oer_portable_time_values::Instant;
 
@@ -361,7 +361,8 @@ fn diagnostic_lines_beyond_the_ring_are_counted_as_lost() {
     device.hello(HELLO);
     let boot = link.boot(TIMEOUT).unwrap();
     let server = thread::spawn(move || {
-        for _ in 0..NOTES_CAPACITY + 5 {
+        // The boot's beginning and its Hello are kept too.
+        for _ in 0..NOTES_CAPACITY + 5 - 2 {
             device.write(b"OER-DIAG:garbled\n");
         }
         pong(&mut device);
@@ -371,12 +372,12 @@ fn diagnostic_lines_beyond_the_ring_are_counted_as_lost() {
     let _device = server.join().unwrap();
     assert_eq!(link.health().notes_lost, 5);
     let notes = link.take_notes();
-    assert_eq!((notes.lines.len(), notes.lost), (NOTES_CAPACITY, 5));
+    assert_eq!((notes.said.len(), notes.lost), (NOTES_CAPACITY, 5));
     assert!(
         notes
-            .lines
+            .said
             .iter()
-            .all(|line| line.starts_with("OER-DIAG-ERROR"))
+            .all(|noted| matches!(noted, Noted::Said(heard) if heard.is_a_flaw()))
     );
     assert_eq!(link.take_notes().lost, 0);
 }

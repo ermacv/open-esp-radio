@@ -1,7 +1,7 @@
 use oer_protocols_host_link_line::{
     __line, __line_octets, __word, __word_octets, Line, Texts as Shown, texts_of,
 };
-use oer_protocols_host_link_wire::{Speaker, Speaking, Stage};
+use oer_protocols_host_link_wire::{Image, Speaker, Speaking};
 
 use super::*;
 
@@ -38,7 +38,7 @@ fn a_line_of_an_image_is_shown_by_its_file() {
         entries: &entries,
     }];
     let speaking = |table| {
-        Speaking::Image(Stage {
+        Speaking::Image(Image {
             speaker: Speaker::Program,
             table,
         })

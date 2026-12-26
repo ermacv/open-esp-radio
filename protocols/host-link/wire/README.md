@@ -49,10 +49,11 @@ along, and there is no second buffer. A place that is too short gives `Full` and
 ### Stage
 
 Which image speaks from here on (1): 1 the bootstrap, 2 the program. The name of its table of
-texts (4).
+texts (4). The program adds the name of the bootstrap's table (4), a zero where it knows none.
 
 A start has two images, linked apart, so one number is two texts. Each image sends this before
-anything else, and all behind it is of its table until the next.
+anything else, and all behind it is of its table until the next. Where the bootstrap's own frame
+was lost, its lines are read by the name that the program says.
 
 ### Hello
 
@@ -150,7 +151,9 @@ of a chip that lost its supply and counts anew: there the Hello's identity tells
 
 `Speaking` says which image a frame is of. **A line is never given to the wrong table**: behind a
 gap in the bootstrap's frames, which may hide the program's `Stage`, and in a stream that the host
-joined in its middle, nobody is known to speak until a `Stage` or a `Hello` is heard.
+joined in its middle, nobody is known to speak until a `Stage` or a `Hello` is heard. The same
+holds where the number went back, and behind a reset that was seen (`Order::reset`): a chip that
+lost its supply counts its starts anew.
 
 ## What it does not do
 

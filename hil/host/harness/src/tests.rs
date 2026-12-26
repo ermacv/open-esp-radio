@@ -1030,7 +1030,7 @@ fn a_diagnostic_line_written_before_a_reset_is_printed() {
     });
     assert_eq!(verdicts, [(Some("resets"), 0)]);
     assert_eq!(out, "case resets: pass\n");
-    assert_eq!(notes, "device: text: written before the reset\n");
+    assert_eq!(notes, "device: written before the reset\n");
 }
 
 #[test]
