@@ -4539,7 +4539,6 @@ dependencies = [
  "clap",
  "jiff",
  "oer-board-host-link",
- "oer-board-identity",
  "oer-build-chip-profile",
  "oer-build-image-build",
  "oer-build-image-bundle",

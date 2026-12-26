@@ -34,7 +34,7 @@ fn show(lines: &[Heard]) -> Vec<String> {
 }
 
 /// A line by `lane` whose value is `value`.
-fn log(lane: u8, value: &'static [u8; 2]) -> Sent<'static> {
+fn log(lane: u8, value: &'static [u8]) -> Sent<'static> {
     Sent::Log(Log {
         lane: Lane(lane),
         at: Stamp(1),

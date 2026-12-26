@@ -13,10 +13,6 @@
     clippy::expect_used,
     reason = "the sites are the host line's debt"
 )]
-#![expect(
-    clippy::else_if_without_else,
-    reason = "the sites are the host line's debt"
-)]
 #![expect(let_underscore_drop, reason = "the sites are the host line's debt")]
 #![expect(
     clippy::let_underscore_must_use,

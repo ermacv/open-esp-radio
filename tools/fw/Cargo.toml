@@ -13,9 +13,7 @@ name = "fw"
 path = "src/main.rs"
 
 [dependencies]
-oer-portable-records-diagnostics = { path = "../../portable/records/diagnostics", features = ["render"] }
 jiff = { workspace = true, features = ["std"] }
-oer-board-identity = { path = "../../board/identity" }
 oer-build-chip-profile = { path = "../../build/chip/profile" }
 oer-build-image-build = { path = "../../build/image/build" }
 oer-build-image-bundle = { path = "../../build/image/bundle" }
@@ -36,6 +34,7 @@ oer-os-command-line = { path = "../../os/command-line" }
 clap = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
+oer-portable-records-diagnostics = { path = "../../portable/records/diagnostics" }
 oer-os-files = { path = "../../os/files", features = ["test-support"] }
 
 [lints]
