@@ -67,6 +67,10 @@ oer_protocols_host_link_wire::messages! {
     topic QueueRan = "radio-pair/queue-ran";
     endpoint Marks = "radio-pair/marks" => Marked;
     topic Marked = "radio-pair/marked";
+    endpoint HeAsk = "radio-pair/he-ask" => HeIs;
+    topic HeIs = "radio-pair/he-is";
+    endpoint SendFrame = "radio-pair/send-frame" => FrameSent;
+    topic FrameSent = "radio-pair/frame-sent";
     endpoint Agreement = "radio-pair/agreement" => Agreed;
     topic Agreed = "radio-pair/agreed";
     endpoint HandOver = "radio-pair/hand-over" => HandedOver;
@@ -1310,6 +1314,8 @@ pub enum Disturb {
     WithdrawAndKeep,
     /// MEASURE: every frame says No Ack, while its publication awaits an answer.
     NoAnswer,
+    /// MEASURE: half the frames in best effort and half in voice, both chains out at once.
+    TwoQueues,
 }
 
 /// What a [`Stream`] came to.
@@ -1350,6 +1356,8 @@ pub struct StreamTally {
     pub patterned: u32,
     pub changed: u32,
     pub risen: u32,
+    /// Those of `watched` whose other queue still stood VALID.
+    pub beside: u16,
 }
 
 impl StreamTally {
@@ -1375,6 +1383,7 @@ impl StreamTally {
         patterned: 0,
         changed: 0,
         risen: 0,
+        beside: 0,
     };
 }
 
@@ -2462,6 +2471,66 @@ pub enum ToneArm {
     Armed,
 }
 
+/// MEASURE: the most octets of a frame that the host builds.
+pub const FRAME_OCTETS: usize = 112;
+
+/// MEASURE: a frame of the host's octets, sent `times` at 6 Mb/s, `gap_micros` apart, no answer awaited.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct SendFrame {
+    pub octets: heapless::Vec<u8, FRAME_OCTETS>,
+    pub times: u16,
+    pub gap_micros: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum FrameSent {
+    /// Those that went and the rest.
+    Several {
+        went: u16,
+        rest: u16,
+    },
+    Failed(Failure),
+    Refused(Refusal),
+}
+
+/// MEASURE: a board's HE state, asked for; then its words are read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum HeAsk {
+    Read,
+    /// The association with `bssid`, its identifier `aid`, the constellations' paddings in units of 8 us.
+    Install {
+        aid: u16,
+        bssid: [u8; 6],
+        paddings: [u8; 5],
+    },
+    /// The station's rule for `bssid` alone, HE never touched: a station joined by HT.
+    Join {
+        bssid: [u8; 6],
+    },
+    /// The buffer status and the answer count this identifier's frames.
+    Tid(u8),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum HeIs {
+    Words(HeWords),
+    Refused(Refusal),
+}
+
+/// Words of `WIFI_MAC`, by their offsets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct HeWords {
+    /// 0x39c, 0x3a0, 0x3a4, 0x3a8: the Triggers and the answers.
+    pub counts: [u32; 4],
+    /// 0x020, 0xc78, 0xc7c, 0xc80, 0xc90, 0xc94, 0xdb8, 0xdbc, 0x004, 0x038, 0x03c, 0xc84.
+    pub state: [u32; 12],
+    /// 0x0a0, then the four HE_RTS_CONTROL: 0x1368 and each 0x7c further.
+    pub more: [u32; 5],
+    pub tx_cts: u32,
+    pub track: u32,
+    pub trcts: u32,
+}
+
 oer_protocols_host_link_device::service! {
     /// The sender's requests: the radio's and its own. The cold snapshot is
     /// the radio's owner's own reading, answered at once; the rest are the
@@ -2480,6 +2549,8 @@ oer_protocols_host_link_device::service! {
         Keyed(Keyed) => command keyed,
         Stream(Stream) => command stream,
         QueueRun(QueueRun) => command queue_run,
+        SendFrame(SendFrame) => command send_frame,
+        HeAsk(HeAsk) => command he_ask,
         LevelRestart(LevelRestart) => command level_restart,
     }
 }
@@ -2511,6 +2582,7 @@ oer_protocols_host_link_device::service! {
         ResetWords(ResetWords) => command reset_words,
         Agreement(Agreement) => command agreement,
         Marks(Marks) => command marks,
+        HeAsk(HeAsk) => command he_ask,
     }
 }
 

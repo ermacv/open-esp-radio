@@ -509,6 +509,22 @@ impl<Q, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEUES: usize
         }
     }
 
+    /// MEASURE: whether `queue`'s list has the buffer at `at`.
+    pub fn holds(&self, queue: Q, at: Index<N>) -> bool
+    where
+        Q: TxQueuePlace<QUEUES>,
+    {
+        let list = queue.place().read(&self.queues).list;
+        let mut next = list.head;
+        for _ in 0..list.length {
+            if next == Place::of(at) {
+                return true;
+            }
+            next = next.at().read(&self.links);
+        }
+        false
+    }
+
     /// MEASURE: [`Self::memory`], to write.
     pub fn memory_mut(&mut self, at: Index<N>) -> Option<&mut M> {
         match at.slot(&mut self.buffers) {

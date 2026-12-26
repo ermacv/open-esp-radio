@@ -106,10 +106,35 @@ pub(super) struct Saved {
     words: [[u32; 3]; BUFFERS],
 }
 
+/// MEASURE: the two TIDs of [`Disturb::TwoQueues`].
+const VOICE: WmmUserPriority = match WmmUserPriority::new(6) {
+    Some(tid) => tid,
+    None => panic!("a user priority"),
+};
+#[cfg(feature = "measure-facts")]
+const BEST_EFFORT: WmmUserPriority = match WmmUserPriority::new(0) {
+    Some(tid) => tid,
+    None => panic!("a user priority"),
+};
+
+/// MEASURE: the lists of best effort and of voice, and each one's hardware queue.
+#[cfg(feature = "measure-facts")]
+fn lists() -> [(TxList<1>, usize); 2] {
+    use oer_protocols_ieee80211_core_datapath::queues::QueueId;
+    [
+        (QueueId::of_tid(BEST_EFFORT).list(), 0),
+        (QueueId::of_tid(VOICE).list(), 2),
+    ]
+}
+
 /// MEASURE: the pattern over every buffer and every descriptor, the queue watched for 2 ms, what
 /// changed counted, and all put back. No chain is out.
 #[cfg(feature = "measure-facts")]
-fn pattern<K: SettleCounter + Clock>(port: &mut ProbePort<'_, '_, '_, K>, seen: &mut Seen<'_>) {
+fn pattern<K: SettleCounter + Clock>(
+    port: &mut ProbePort<'_, '_, '_, K>,
+    seen: &mut Seen<'_>,
+    ended: TxList<1>,
+) {
     use oer_ip_espressif_wifi_mac_block::MacTxQueueIndex;
     use oer_portable_values_bounded::Index;
     use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::TxMac;
@@ -121,9 +146,18 @@ fn pattern<K: SettleCounter + Clock>(port: &mut ProbePort<'_, '_, '_, K>, seen: 
         MacTxQueueIndex::Two,
         MacTxQueueIndex::Three,
     ];
+    // The other queue, where its chain is out: what it has is left alone, and it is not watched.
+    let other = lists()
+        .into_iter()
+        .find(|(list, _)| *list != ended && port.queue(*list).out.get() != 0);
+    let left =
+        |book: &super::transmit::TxBook, at| other.is_some_and(|(list, _)| book.holds(list, at));
     let Saved { octets, words } = &mut *seen.saved;
     let device = &mut *port.device;
     for (at, (octets, words)) in Index::<BUFFERS>::every().zip(octets.iter_mut().zip(&mut *words)) {
+        if left(port.book, at) {
+            continue;
+        }
         if let Some(room) = port.book.memory_mut(at) {
             for (cell, saved) in room.whole_mut().iter_mut().zip(octets) {
                 *saved = core::mem::replace(cell, OCTET);
@@ -132,13 +166,24 @@ fn pattern<K: SettleCounter + Clock>(port: &mut ProbePort<'_, '_, '_, K>, seen: 
         *words = device.parts.installation.exchange(at, WORDS);
     }
     let mut risen = 0_u32;
+    let mut beside = false;
     if let TxMac::Runs(mac, _) = &mut device.mac {
         let began = device.parts.counter.now();
+        beside = other
+            .and_then(|(_, hardware)| QUEUES.get(hardware))
+            .is_some_and(|queue| mac.stands_tx(*queue).1);
+        let watched = || {
+            QUEUES
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| other.is_none_or(|(_, hardware)| hardware != *at))
+                .map(|(_, queue)| queue)
+        };
         while device.parts.counter.now().saturating_duration_since(began) < Duration::from_millis(2)
         {
             let mut ends = mac.tx_ends();
-            let rose = QUEUES.iter().any(|queue| ends.take(*queue).is_some());
-            let stands = QUEUES.iter().any(|queue| {
+            let rose = watched().any(|queue| ends.take(*queue).is_some());
+            let stands = watched().any(|queue| {
                 let (enable, valid) = mac.stands_tx(*queue);
                 enable || valid
             });
@@ -147,6 +192,9 @@ fn pattern<K: SettleCounter + Clock>(port: &mut ProbePort<'_, '_, '_, K>, seen: 
     }
     let (mut changed, mut patterned) = (0_u32, 0_u32);
     for (at, (octets, words)) in Index::<BUFFERS>::every().zip(octets.iter().zip(&*words)) {
+        if left(port.book, at) {
+            continue;
+        }
         if let Some(room) = port.book.memory_mut(at) {
             for (cell, saved) in room.whole_mut().iter_mut().zip(octets) {
                 patterned = patterned.saturating_add(1);
@@ -168,6 +216,7 @@ fn pattern<K: SettleCounter + Clock>(port: &mut ProbePort<'_, '_, '_, K>, seen: 
     let counts = device.parts.air.counts();
     let tally = &mut *seen.tally;
     tally.watched = tally.watched.saturating_add(1);
+    tally.beside = tally.beside.saturating_add(u16::from(beside));
     tally.patterned = tally.patterned.saturating_add(patterned);
     tally.changed = tally.changed.saturating_add(changed);
     tally.risen = tally.risen.saturating_add(risen);
@@ -329,7 +378,15 @@ impl<'id, K: SettleCounter + Clock> TxPort<TxList<1>, Record, Caps, BYTES, BUFFE
         let Self { port, seen: at, .. } = self;
         let counter = port.device.parts.counter;
         let began = counter.sample();
-        let settled = port.settle(|queue, sent| ended(queue, seen(at, sent)));
+        #[cfg(feature = "measure-facts")]
+        let mut of = None;
+        let settled = port.settle(|queue, sent| {
+            #[cfg(feature = "measure-facts")]
+            {
+                of = Some(queue);
+            }
+            ended(queue, seen(at, sent))
+        });
         let span = counter.sample().since(began);
         if settled.is_some() {
             #[cfg(not(feature = "measure-span"))]
@@ -351,7 +408,9 @@ impl<'id, K: SettleCounter + Clock> TxPort<TxList<1>, Record, Caps, BYTES, BUFFE
                 at.tally.ends = at.tally.ends.saturating_add(counts.span_empty);
             }
             #[cfg(feature = "measure-facts")]
-            pattern(port, at);
+            if let Some(of) = of {
+                pattern(port, at, of);
+            }
         }
         settled
     }
@@ -805,12 +864,23 @@ impl<'id> Sender<'_, 'id> {
         if let Some(window) = window {
             laying.plane.agreement(queue, window);
         }
+        if request.disturb == Disturb::TwoQueues {
+            return self
+                .two(
+                    access,
+                    timer,
+                    &mut seen,
+                    (&mut laying, publication),
+                    (request, order, rates, gate),
+                )
+                .await;
+        }
         // Whether the disturbed stream's withdrawal is still to come.
         let mut disturb = request.disturb;
         loop {
             let most = match disturb {
                 Disturb::WithdrawAndKeep => request.frames.min(FIRST_CHAIN),
-                Disturb::Nothing | Disturb::NoAnswer => request.frames,
+                Disturb::Nothing | Disturb::NoAnswer | Disturb::TwoQueues => request.frames,
             };
             self.lay(access, timer, &mut seen, &mut laying, most)?;
             if request.disturb == Disturb::NoAnswer {
@@ -927,6 +997,123 @@ impl<'id> Sender<'_, 'id> {
                     start: report.start_sequence.get(),
                     bitmap: report.bitmap,
                 });
+            }
+        }
+    }
+
+    /// MEASURE: half the frames in best effort and half in voice: a chain of each is published
+    /// before either end is taken.
+    async fn two(
+        &mut self,
+        access: &mut OpenMac,
+        timer: &(impl Timer + SettleCounter),
+        seen: &mut Seen<'_>,
+        (laying, publication): (&mut Source<'_>, &mut service::CycleSpans),
+        (request, order, rates, gate): (&service::Stream, Order, &Rates, &OpenGate<'_, 'id>),
+    ) -> Result<(), Failure> {
+        const HALF: u16 = BUFFERS as u16 / 2;
+        let queues = [laying.queue, QueueOf::<Station, 1>::of_tid(VOICE)];
+        let [_, voice] = queues;
+        if let Some(window) = laying.plane.window(laying.queue) {
+            laying.plane.agreement(voice, window);
+        }
+        loop {
+            let mut waiting = 0_usize;
+            for queue in queues {
+                laying.queue = queue;
+                let waits = |of: &mut Self, access: &mut OpenMac, seen: &mut Seen<'_>| {
+                    of.with_transmit(access, timer, seen, |tx, _| {
+                        tx.queue(queue.id().list()).waiting().get()
+                    })
+                };
+                // As many as half the buffers, those that were kept among them.
+                let kept = u16::try_from(waits(self, access, seen)).unwrap_or(HALF);
+                let most = seen
+                    .tally
+                    .laid
+                    .saturating_add(HALF.saturating_sub(kept))
+                    .min(request.frames);
+                self.lay(access, timer, seen, laying, most)?;
+                waiting = waiting.saturating_add(waits(self, access, seen));
+            }
+            if waiting == 0 {
+                return if seen.tally.laid >= request.frames {
+                    Ok(())
+                } else {
+                    Err((tx_phase::STREAM, 5))
+                };
+            }
+            let now = timer.now();
+            let mut out = 0_u8;
+            for _ in queues {
+                let mut told = Told::default();
+                let (went, cycles) = self.with_transmit(access, timer, seen, |tx, on| {
+                    let began = timer.sample();
+                    let Some(mut rates) = rates.minted(on) else {
+                        return (Publishing::Nothing, timer.sample().since(began));
+                    };
+                    let went = laying.plane.publish(
+                        tx,
+                        gate,
+                        |_| Some(order),
+                        QueueSet::first,
+                        Starting {
+                            now,
+                            rates: &mut rates,
+                            draws: &mut NoBackoff,
+                        },
+                        &mut told,
+                    );
+                    (went, timer.sample().since(began))
+                });
+                seen.tally.lost = seen.tally.lost.saturating_add(told.lost);
+                if let Publishing::Went = went {
+                    publication.add(cycles);
+                    out = out.saturating_add(1);
+                }
+            }
+            if out == 0 {
+                return Err((tx_phase::STREAM, 4));
+            }
+            let end = now
+                .checked_add(Duration::from_millis(BOUND_MS))
+                .ok_or((tx_phase::END, 0))?;
+            while out != 0 {
+                let now = timer.now();
+                let mut told = Told::default();
+                let ended = self.with_transmit(access, timer, seen, |tx, _| {
+                    laying
+                        .plane
+                        .completed(tx, now, |_| u16::from(ATTEMPTS.get()), &mut told)
+                        .map(|ended| ended.window)
+                });
+                let Some(window) = ended else {
+                    if now >= end {
+                        return Err(self.unsettled());
+                    }
+                    wait_micros(timer, 50).await;
+                    continue;
+                };
+                out = out.saturating_sub(1);
+                let tally = &mut *seen.tally;
+                tally.lost = tally.lost.saturating_add(told.lost);
+                tally.transmitted = tally
+                    .transmitted
+                    .saturating_add(told.aggregate.as_ref().map_or(1, |it| it.members.into()));
+                match told.aggregate {
+                    None => {
+                        tally.kept = tally
+                            .kept
+                            .saturating_add(u16::from(window == NextWindow::Widened));
+                    }
+                    Some(settled) => {
+                        tally.largest = tally.largest.max(settled.members);
+                        tally.acknowledged = tally
+                            .acknowledged
+                            .saturating_add(u16::from(settled.acknowledged));
+                        tally.kept = tally.kept.saturating_add(u16::from(settled.retried));
+                    }
+                }
             }
         }
     }

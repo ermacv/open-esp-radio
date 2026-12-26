@@ -14,6 +14,9 @@
 //!
 //! Every window counts the sender's units and the ring's anomalies by kind;
 //! the thresholds and the verdict are the host's.
+#[path = "../../measure_he.rs"]
+mod measure_he;
+
 use crate::apart::apart;
 use crate::case_c::{CASES, Case, byte, word_padded};
 use crate::own_run::{Cold, Failure, HomePowers};
@@ -1507,11 +1510,18 @@ pub(crate) enum Answer {
     ResetWords(service::ResetWordsRead),
     Agreed(service::Agreed),
     Marked(service::Marked),
+    HeIs(service::HeIs),
 }
 
 impl From<service::Agreed> for Answer {
     fn from(answer: service::Agreed) -> Self {
         Self::Agreed(answer)
+    }
+}
+
+impl From<service::HeIs> for Answer {
+    fn from(answer: service::HeIs) -> Self {
+        Self::HeIs(answer)
     }
 }
 
@@ -1690,6 +1700,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::ResetWords(answer) => frame.write(answer),
             Self::Agreed(answer) => frame.write(answer),
             Self::Marked(answer) => frame.write(answer),
+            Self::HeIs(answer) => frame.write(answer),
         }
     }
 }
@@ -2080,6 +2091,7 @@ pub(crate) fn refused(request: ReceiverCommand, refusal: Refusal) -> Answer {
         ReceiverCommand::SetPasses(_) => service::PassesSet::Refused(refusal).into(),
         ReceiverCommand::Marks(_) => service::Marked::Refused(refusal).into(),
         ReceiverCommand::Agreement(_) => service::Agreed::Refused(refusal).into(),
+        ReceiverCommand::HeAsk(_) => service::HeIs::Refused(refusal).into(),
     }
 }
 
@@ -2671,6 +2683,10 @@ async fn running<'x>(
             }
             ReceiverCommand::Window(request) => {
                 window_asked(id, request, &mut up.running, kept).await
+            }
+            ReceiverCommand::HeAsk(request) => {
+                let words = measure_he::he(&mut up.run.access().wifi_mac_hal(), request);
+                answer(id, || service::HeIs::Words(words))
             }
             ReceiverCommand::Agreement(request) => {
                 let agreed = match kept.stored.sender {

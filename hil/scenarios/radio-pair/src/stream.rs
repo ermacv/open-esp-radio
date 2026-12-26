@@ -682,28 +682,157 @@ const WAYS: [(&str, StreamPpdu, u8); 4] = [
     ),
 ];
 
+/// MEASURE: a way of [`undisabled`]: its name, how its frames go, the frames of an answered stream and
+/// of an unanswered one (none where the way has none), and the longest aggregate wanted.
+struct Way {
+    name: &'static str,
+    stream: Stream,
+    unanswered: u16,
+    largest: core::ops::RangeInclusive<u8>,
+}
+
+/// MEASURE: the first run's.
+pub(crate) fn without_disable(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let ways = WAYS.map(|(name, ppdu, largest)| Way {
+        name,
+        stream: stream(if largest == 0 { 100 } else { 160 }, 1_000, ppdu),
+        unanswered: if largest == 0 { 30 } else { 160 },
+        largest: largest..=largest,
+    });
+    undisabled(cx, "without-disable", &ways)
+}
+
+/// MEASURE: two queues, protected chains, an RTS ahead.
+pub(crate) fn without_disable_2(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let ht = aggregates(Spacing::NoRestriction, 3, Guard::Long, Width::Mhz20);
+    let he_chain = he_aggregates(Spacing::NoRestriction, he(3));
+    let single = StreamPpdu::Singles {
+        rate: SingleAir::He(he(0)),
+    };
+    let protected = |stream| Stream {
+        cipher: StreamCipher::Ccmp128,
+        ..stream
+    };
+    let ahead = |stream: Stream| Stream {
+        bss: StreamBss {
+            threshold: RtsThreshold::Every,
+            ..stream.bss
+        },
+        ..stream
+    };
+    let two = |stream| Stream {
+        disturb: Disturb::TwoQueues,
+        ..stream
+    };
+    let way = |name, stream, unanswered, largest| Way {
+        name,
+        stream,
+        unanswered,
+        largest,
+    };
+    let ways = [
+        way("two-ht", two(stream(160, 500, ht)), 0, 3..=4),
+        way("two-he", two(stream(160, 500, he_chain)), 0, 3..=4),
+        way(
+            "ht-protected",
+            protected(stream(160, 1_000, ht)),
+            160,
+            MOST..=MOST,
+        ),
+        way(
+            "he-protected",
+            protected(stream(160, 1_000, he_chain)),
+            160,
+            MOST..=MOST,
+        ),
+        way(
+            "he-single-protected",
+            protected(stream(100, 1_000, single)),
+            30,
+            0..=0,
+        ),
+        way(
+            "he-single-rts",
+            ahead(stream(100, 1_000, single)),
+            30,
+            0..=0,
+        ),
+        way(
+            "he-rts",
+            ahead(stream(160, 1_000, he_chain)),
+            160,
+            MOST..=MOST,
+        ),
+    ];
+    undisabled(cx, "without-disable-2", &ways)
+}
+
+/// MEASURE: aggregates at 40 MHz.
+pub(crate) fn without_disable_ht40(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let ht40 = aggregates(Spacing::NoRestriction, 3, Guard::Long, Width::Mhz40);
+    let way = Way {
+        name: "ht40",
+        stream: stream(160, 1_000, ht40),
+        unanswered: 160,
+        largest: MOST..=MOST,
+    };
+    undisabled(cx, "without-disable-ht40", &[way])
+}
+
+/// MEASURE: aggregates longer than eight, of a sender built with `buffers-64`.
+pub(crate) fn without_disable_64(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let long = aggregates(Spacing::NoRestriction, 7, Guard::Long, Width::Mhz20);
+    let way = Way {
+        name: "of-64",
+        stream: stream(320, OF_100, long),
+        unanswered: 128,
+        largest: 9..=MOST_OF_64,
+    };
+    undisabled(cx, "without-disable-64", &[way])
+}
+
 /// MEASURE: chains whose queue nobody disables behind their completion, answered and not: what
 /// the MAC leaves of ENABLE and VALID, and whether it touches the chain again.
-pub(crate) fn without_disable(cx: &mut Cx<'_>) -> Result<(), Failure> {
+fn undisabled(cx: &mut Cx<'_>, case: &str, ways: &[Way]) -> Result<(), Failure> {
     brought_up(cx)?;
     let mut failed = Vec::new();
     let mut before = (0_u32, 0_u32, 0_u32);
     for turn in 0..5 {
-        for (name, ppdu, largest) in WAYS {
-            for (told_name, disturb) in [
-                ("answered", Disturb::Nothing),
-                ("unanswered", Disturb::NoAnswer),
+        for way in ways {
+            for (told_name, frames) in [
+                ("answered", way.stream.frames),
+                ("unanswered", way.unanswered),
             ] {
-                let frames = match (largest, disturb) {
-                    (0, Disturb::NoAnswer) => 30,
-                    (0, _) => 100,
-                    _ => 160,
-                };
+                if frames == 0 {
+                    continue;
+                }
+                let name = way.name;
+                let two = way.stream.disturb == Disturb::TwoQueues;
+                let protected = way.stream.cipher == StreamCipher::Ccmp128;
                 let stream = Stream {
-                    disturb,
-                    ..stream(frames, 1_000, ppdu)
+                    frames,
+                    disturb: if told_name == "unanswered" {
+                        Disturb::NoAnswer
+                    } else {
+                        way.stream.disturb
+                    },
+                    ..way.stream
                 };
+                if two {
+                    let _opened = agreement(
+                        cx,
+                        Agreement::Open {
+                            entry: 1,
+                            tid: Category::Voice.tid(),
+                            start: stream.start,
+                            window: WINDOW,
+                        },
+                    )?;
+                }
                 let (sent, received) = run(cx, &stream)?;
+                if two {
+                    let _closed = agreement(cx, Agreement::Close { entry: 1 })?;
+                }
                 let tally = &sent.tally;
                 let ends = tally.ends.wrapping_sub(before.0);
                 let enable = tally.enable_stood.wrapping_sub(before.1);
@@ -740,14 +869,19 @@ pub(crate) fn without_disable(cx: &mut Cx<'_>) -> Result<(), Failure> {
                         tally.changed, tally.patterned, tally.risen
                     ),
                 );
-                unless(
-                    units.mismatched == 0 && units.protected == 0 && units.frames <= transmitted,
-                    format!("{units:?} of {transmitted} sent"),
-                );
-                unless(
-                    units.frames * 10 >= transmitted * 9,
-                    format!("{} heard of {transmitted}", units.frames),
-                );
+                // The receiver holds no key: a protected frame is answered and not given.
+                if !protected {
+                    unless(
+                        units.mismatched == 0
+                            && units.protected == 0
+                            && units.frames <= transmitted,
+                        format!("{units:?} of {transmitted} sent"),
+                    );
+                    unless(
+                        units.frames * 10 >= transmitted * 9,
+                        format!("{} heard of {transmitted}", units.frames),
+                    );
+                }
                 unless(
                     tally.other == 0 && tally.raised == 0 && received.indications == 0,
                     format!(
@@ -756,26 +890,36 @@ pub(crate) fn without_disable(cx: &mut Cx<'_>) -> Result<(), Failure> {
                     ),
                 );
                 unless(
-                    tally.largest == largest,
+                    way.largest.contains(&tally.largest),
                     format!("the longest {}", tally.largest),
                 );
-                match disturb {
-                    Disturb::NoAnswer => unless(
+                if two {
+                    unless(tally.beside != 0, "no end beside a chain out".to_owned());
+                }
+                if way.stream.bss.threshold == RtsThreshold::Every {
+                    unless(
+                        u32::from(received.rts) * 10 >= chains * 9,
+                        format!("{} RTS answered of {chains} chains", received.rts),
+                    );
+                }
+                if told_name == "unanswered" {
+                    unless(
                         tally.acknowledged == 0 && u32::from(tally.unanswered) == chains,
                         format!(
                             "{} acknowledged, {} of {chains} unanswered",
                             tally.acknowledged, tally.unanswered
                         ),
-                    ),
-                    _ => unless(
+                    );
+                } else {
+                    unless(
                         tally.acknowledged * 10 >= frames * 9,
                         format!("{} acknowledged of {frames}", tally.acknowledged),
-                    ),
+                    );
                 }
                 keep(
                     cx,
                     SENDER,
-                    &format!("without-disable/{turn}-{name}-{told_name}"),
+                    &format!("{case}/{turn}-{name}-{told_name}"),
                     &serde_json::json!({
                         "stream": stream, "sent": sent, "received": received,
                         "ends": ends, "enable_stood": enable, "valid_stood": valid,
@@ -796,6 +940,29 @@ pub(crate) fn without_disable(cx: &mut Cx<'_>) -> Result<(), Failure> {
     } else {
         Err(Failure::Fail(failed.join("; ")))
     }
+}
+
+/// MEASURE: singles of each constellation's first MCS beside an association with other paddings.
+pub(crate) fn he_constellations(cx: &mut Cx<'_>, when: &str) -> Result<Vec<String>, Failure> {
+    let mut failed = Vec::new();
+    for mcs in [0, 1, 3, 5, 8] {
+        let ppdu = StreamPpdu::Singles {
+            rate: SingleAir::He(he(mcs)),
+        };
+        let stream = stream(64, OF_100, ppdu);
+        let (sent, received) = run(cx, &stream)?;
+        keep(
+            cx,
+            SENDER,
+            &format!("paddings/{when}-mcs{mcs}"),
+            &serde_json::json!({ "stream": stream, "sent": sent, "received": received }),
+        );
+        let tally = &sent.tally;
+        if sent.ended != StreamEnded::Sent || tally.acknowledged < 58 || tally.raised != 0 {
+            failed.push(format!("{when} mcs{mcs}: {:?} {tally:?}", sent.ended));
+        }
+    }
+    Ok(failed)
 }
 
 /// MEASURE: the cycles of one ended chain's settlement, five streams of each way.

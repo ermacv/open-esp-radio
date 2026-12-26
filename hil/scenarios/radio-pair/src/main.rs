@@ -135,7 +135,19 @@ const SMALL_RING: [Case; 3] = [
 
 /// The cases of the decided geometry, the receiver built with
 /// `buffers-1664`: the figures and the streams.
-const DECIDED: [Case; 21] = [
+const DECIDED: [Case; 24] = [
+    Case {
+        name: "paddings",
+        run: he_state::paddings,
+    },
+    Case {
+        name: "tid-of-ht",
+        run: he_state::tid_of_ht,
+    },
+    Case {
+        name: "without-disable-2",
+        run: stream::without_disable_2,
+    },
     Case {
         name: "without-disable",
         run: stream::without_disable,
@@ -226,16 +238,28 @@ const DECIDED: [Case; 21] = [
 
 /// The case of the sender built with `buffers-64`, beside a receiver of the
 /// decided geometry.
-const COUNT: [Case; 1] = [Case {
-    name: "stream-he-count",
-    run: stream::he_count,
-}];
+const COUNT: [Case; 2] = [
+    Case {
+        name: "without-disable-64",
+        run: stream::without_disable_64,
+    },
+    Case {
+        name: "stream-he-count",
+        run: stream::he_count,
+    },
+];
 
 /// The case of both boards built for a channel of 40 MHz (`ht40`).
-const HT40: [Case; 1] = [Case {
-    name: "stream-short-ht40",
-    run: stream::short_ht40,
-}];
+const HT40: [Case; 2] = [
+    Case {
+        name: "without-disable-ht40",
+        run: stream::without_disable_ht40,
+    },
+    Case {
+        name: "stream-short-ht40",
+        run: stream::short_ht40,
+    },
+];
 
 /// The streams that the stand's router hears, each for the build of its like without an ear.
 const HEARD: [Case; 1] = [Case {
@@ -359,6 +383,7 @@ static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
 
 mod figures;
 mod first_frame;
+mod he_state;
 mod heard;
 mod keyed;
 mod level_restart;

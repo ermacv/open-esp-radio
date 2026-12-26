@@ -404,6 +404,20 @@ pub(crate) enum Answer {
     KeyedSent(service::KeyedSent),
     Streamed(service::Streamed),
     QueueRan(service::QueueRan),
+    FrameSent(service::FrameSent),
+    HeIs(service::HeIs),
+}
+
+impl From<service::FrameSent> for Answer {
+    fn from(answer: service::FrameSent) -> Self {
+        Self::FrameSent(answer)
+    }
+}
+
+impl From<service::HeIs> for Answer {
+    fn from(answer: service::HeIs) -> Self {
+        Self::HeIs(answer)
+    }
 }
 
 impl From<service::QueueRan> for Answer {
@@ -516,6 +530,8 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::KeyedSent(answer) => frame.write(answer),
             Self::Streamed(answer) => frame.write(answer),
             Self::QueueRan(answer) => frame.write(answer),
+            Self::FrameSent(answer) => frame.write(answer),
+            Self::HeIs(answer) => frame.write(answer),
             Self::Bursted(answer) => frame.write(answer),
         }
     }
@@ -654,6 +670,8 @@ mod amsdu;
 #[cfg(feature = "ccmp")]
 mod ccmp;
 mod installed;
+#[path = "../../measure_he.rs"]
+mod measure_he;
 use oer_protocols_ieee80211_contracts_lower_mac::PortPools;
 use oer_protocols_radio_contracts_installation::branded;
 mod queues;
@@ -778,6 +796,8 @@ fn refuse<'e>(identity: Reply<'e>, request: SenderCommand, refusal: Refusal) -> 
         SenderCommand::Stream(_) => answer(identity, || {
             service::Streamed::of(service::StreamEnded::Refused(refusal))
         }),
+        SenderCommand::SendFrame(_) => answer(identity, || service::FrameSent::Refused(refusal)),
+        SenderCommand::HeAsk(_) => answer(identity, || service::HeIs::Refused(refusal)),
         SenderCommand::QueueRun(_) => answer(identity, || service::QueueRan::Refused(refusal)),
         SenderCommand::LevelRestart(_) => {
             answer(identity, || service::LevelRestarted::Refused(refusal))
@@ -1108,6 +1128,34 @@ async fn serving<'e, 'id>(
                             service::QueueRan::Failed(service::Failure { phase, index })
                         });
                         // A frame may still be the hardware's.
+                        steps = Steps::Failed;
+                    }
+                }
+            }
+            SenderCommand::HeAsk(request) => {
+                let words = measure_he::he(&mut run.open().wifi_mac_hal(), request);
+                inbox = answer(id, || service::HeIs::Words(words));
+            }
+            SenderCommand::SendFrame(request) => {
+                let (mut went, mut rest) = (0_u16, 0_u16);
+                let mut failed = None;
+                for _ in 0..request.times {
+                    match apart!(sender.octets(run.open(), timer, &request.octets)) {
+                        Ok(service::FrameEnd::Sent) => went = went.saturating_add(1),
+                        Ok(_) => rest = rest.saturating_add(1),
+                        Err(failure) => {
+                            failed = Some(failure);
+                            break;
+                        }
+                    }
+                    wait_micros(timer, u64::from(request.gap_micros)).await;
+                }
+                match failed {
+                    None => inbox = answer(id, || service::FrameSent::Several { went, rest }),
+                    Some((phase, index)) => {
+                        inbox = answer(id, || {
+                            service::FrameSent::Failed(service::Failure { phase, index })
+                        });
                         steps = Steps::Failed;
                     }
                 }

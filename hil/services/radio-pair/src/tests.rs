@@ -229,6 +229,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             patterned: u32::MAX,
             changed: u32::MAX,
             risen: u32::MAX,
+            beside: 1,
         },
         intake: spans,
         publication: spans,

@@ -210,7 +210,7 @@ type Queue = TxList<1>;
 const TX_LISTS: usize = Queue::COUNT;
 /// The queue every frame waits in, but a stream's.
 const LIST: Queue = QueueId::of_tid(PRIORITY).list();
-type TxBook = Book<Queue, Record, TxBuffer, TxLaid<BYTES>, BUFFERS, TX_QUEUES, TX_LISTS>;
+pub(super) type TxBook = Book<Queue, Record, TxBuffer, TxLaid<BYTES>, BUFFERS, TX_QUEUES, TX_LISTS>;
 type TxBookPlace = BookPlace<Queue, Record, TxBuffer, TxLaid<BYTES>, BUFFERS, TX_QUEUES, TX_LISTS>;
 type Device<'a, 'm, K> =
     TxDevice<'a, 'm, Chip, Caps, K, Raised, Chain<Queue>, SenderTx, PLACE, BUFFERS, BYTES>;
@@ -406,7 +406,8 @@ pub(super) fn claim(
                 best_effort: queue,
                 background: queue,
                 video: queue,
-                voice: queue,
+                // MEASURE: a hardware queue of its own.
+                voice: Index::constant::<2>(),
             },
             beacon: queue,
         },
@@ -782,6 +783,31 @@ impl<'id> Sender<'_, 'id> {
                     bytes: Compared::No,
                 },
                 |offset| header.get(offset).copied().unwrap_or(offset as u8),
+            )
+            .await?;
+        Ok(ended.first)
+    }
+
+    /// MEASURE: the host's `octets`, sent once, no answer awaited.
+    pub(super) async fn octets(
+        &mut self,
+        access: &mut OpenMac,
+        timer: &(impl Timer + SettleCounter),
+        octets: &[u8],
+    ) -> Result<service::FrameEnd, Failure> {
+        let ended = self
+            .send(
+                access,
+                timer,
+                Frame {
+                    number: 0,
+                    length: octets.len(),
+                    cipher: Cipher::Open,
+                    plan: Single::Unanswered(Rate::Ofdm6M),
+                    keep: Keep::Never,
+                    bytes: Compared::No,
+                },
+                |offset| octets.get(offset).copied().unwrap_or(0),
             )
             .await?;
         Ok(ended.first)
