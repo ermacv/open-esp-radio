@@ -74,7 +74,7 @@ impl Reception for Rules {
             _ => Asked::For,
         }
     }
-    fn verified(&self, _: &RxHeader) -> RxCryptoStatus {
+    fn verified(&self, _: &RxHeader, _: Reading<MacTime>) -> RxCryptoStatus {
         if self.earlier.get() {
             RxCryptoStatus::VerifiedUnderAnEarlierKey
         } else {

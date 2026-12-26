@@ -10,6 +10,8 @@ use oer_ip_espressif_wifi_mac_block::{
     Mac, Open, Unreset, receive::ReceiveWalker, registers::resets,
 };
 use oer_portable_machine_mmio::{At, Placement, Reaches, ResetBy};
+use oer_portable_time_values::CounterRate;
+use oer_portable_values_counter::{Hertz, Reading};
 use oer_soc_espressif_esp32s31_pac::{
     instances,
     modem_pwr::{
@@ -346,6 +348,14 @@ pub(crate) struct HostOwners<'a> {
     pub(crate) power_interrupt: MacPowerInterruptRegisters<HostMemory<'a>>,
 }
 
+/// The Wi-Fi MAC's free-running counter, which wraps at 32 bits, some 71 minutes: what
+/// [`MacLocalTime`] reads and a receive header's time is a reading of.
+#[derive(Clone, Copy, Debug)]
+pub enum MacTime {}
+
+/// SOURCE: HIL_OPEN_MAC_LOCAL_TIME_RATE_2026_10_03.
+pub const MAC_TIME_RATE: CounterRate<MacTime> = CounterRate::new(Hertz::constant::<1_000_000>());
+
 /// The read of the free-running Wi-Fi MAC local-time counter.
 ///
 /// The generated part is a `Copy` reader: reading the counter has no side
@@ -386,12 +396,11 @@ impl<'a, H: oer_portable_machine_mmio::hook::Hook>
 }
 
 impl<P: Placement> MacLocalTime<P> {
-    /// The counter now: a full-width wrapping value in microseconds, at the
-    /// system timer's rate (observed on hardware).
+    /// The counter now.
     ///
     /// SOURCE: ROM_REV0_PHY_WAIT_I2C_SDM_STABLE, BLOB_LIBPP_MAC_LOCAL_TIME.
-    pub fn now(self) -> u32 {
-        self.0.read_counter().value()
+    pub fn now(self) -> Reading<MacTime> {
+        Reading::new(self.0.read_counter().value())
     }
 }
 

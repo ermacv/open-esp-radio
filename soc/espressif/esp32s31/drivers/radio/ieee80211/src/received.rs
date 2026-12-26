@@ -4,6 +4,7 @@
 
 use oer_ip_espressif_wifi_mac_block::receive::FRAME_AT;
 use oer_portable_values_bounded::Length;
+use oer_portable_values_counter::Reading;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Aggregation, LinkMetric, RxCryptoStatus, RxEvidence, RxMeta, RxMetadata, SignalMetadata,
 };
@@ -11,6 +12,7 @@ use oer_protocols_ieee80211_wire::{channel::Channel, power::Dbm, signal::HtSig};
 use oer_soc_espressif_esp32s31_hal::layouts::{
     WifiRxControlPrefix, WifiRxControlTail, wifi_rx_control_prefix::bb_format::BbFormat,
 };
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacTime;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::FrameBytes;
 
 /// The octets of a receive header without optional ones: the prefix, then the tail.
@@ -147,9 +149,18 @@ pub fn frame(header: &[u8; HEADER], written: FrameBytes) -> Result<Frame<'_>, Un
 }
 
 impl Frame<'_> {
+    /// When its PPDU began, by the MAC's own time. An 802.11b frame has no time of its own: this is
+    /// the start of the last PPDU of another format, which is earlier.
+    ///
+    /// SOURCE: `HW_WIFIMAC_RX_TIME_IS_A_PPDU_S_START_20261225`.
+    #[must_use]
+    pub fn began(&self) -> Reading<MacTime> {
+        Reading::new(WifiRxControlPrefix::new(self.prefix).timestamp().value())
+    }
+
     /// What its header says of its reception on `channel`, over a floor of `noise`: the RSSI, and how
     /// it was carried. What of its key is the port's to add ([`UnitMeta::with_crypto`]); of its rate
-    /// and its time it says nothing yet.
+    /// it says nothing yet, and of its time to nobody but the port ([`Self::began`]).
     #[must_use]
     pub fn meta(&self, channel: Channel, noise: Dbm) -> UnitMeta {
         let rssi = WifiRxControlPrefix::new(self.prefix).rssi().value();

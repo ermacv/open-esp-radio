@@ -8,8 +8,8 @@ frames: the host names the boards to each other. Every case boots all three afre
 |---|---|---|
 | `bring-up` | the start of the pair, the port and the engine, and each link | all three are up and linked |
 | `each-way` | 200 frames of each station to the access point and back, open | as below |
-| `sealed` | the same under a pairwise key each, then, each key renewed, twice under the next | as below; right behind the renewal some frames may be told as an earlier key's, none in the second pass |
-| `key-change` | 1 200 frames of `b` while the access point renews its key 60 times, then 200 of `c` and 200 of `b` | every chain by its own interrupt, no mismatched frame, no stop asked; the last two as below |
+| `sealed` | the same under a pairwise key each, then, each key renewed, twice under the next | as below: right behind the renewal no frame of the new key is told as an earlier one's |
+| `key-change` | 1 200 frames of `b` while the access point renews its key 60 times, then 200 of `c` and 200 of `b` | every chain by its own interrupt, no mismatched frame, no stop asked; of the 1 200 one at the least is refused as an earlier key's, and two a renewal at the most; the last two as below |
 | `open-behind-sealed` | an open access point and two stations with a key each: 40 sealed frames of a station, its link ended with a chain on the air, an open link of the same interface, no start between; then the same with the access point sealed and the stations open | the open board got nothing of the sealed frames though it acknowledged them, a chain was on the air at the end, and the 200 open frames each way behind it are as below |
 | `beacons` | `ap`'s BSS for 1.5 s, its stop, half a second in which RF closes, and the BSS again; `c`, of no network, hears its beacons | in either run `c` hears eight at the least, each Timestamp above the last one's, counted from that run's start, and each over the noise by 1 to 120 dB as the port says |
 | `relay` | `b` and `c` send to each other through `ap`, 1 000 frames each way at once, a frame of each in 2 ms, each station under its own key; at OFDM 24 Mb/s, then at HT MCS 7 | `ap` sends each frame on out of the buffer it came in and copies none, at most a tenth finds no place to wait in; each that `ap` was acknowledged came whole, with every octet as the other station wrote it, in order, none of the station's own; the stop behind it finds every buffer home |
@@ -28,7 +28,7 @@ frames: the host names the boards to each other. Every case boots all three afre
 One way passes when every chain settled behind an end that the MAC's handler had counted
 (`by_interrupt`), at least half of the frames were acknowledged, each acknowledged one was given
 whole to the receiver's network as the right peer's, none came with another header or payload, as
-another peer's or, but right behind a renewal, as an earlier key's, and the port asks for no stop.
+another peer's or as an earlier key's, and the port asks for no stop.
 
 The measures: `port-octets` and `engine-octets`, the port and the engine's room; `<case>/sent-to-…`
 and `<case>/received-from-…`, the counts of the service; `moved-to-…`, from a move's request to the shut gate and from there to the

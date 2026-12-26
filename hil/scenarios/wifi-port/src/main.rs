@@ -302,15 +302,6 @@ const fn by_their_interrupts(settled: &Settled) -> bool {
     settled.by_interrupt == FRAMES && settled.otherwise == 0
 }
 
-/// Whether a key was renewed at the receiver right before the frames.
-#[derive(Clone, Copy)]
-enum Behind {
-    Nothing,
-    /// For as long as the longest frame runs, the port cannot tell whose key opened a frame, and
-    /// says it was the earlier one's.
-    Renewal,
-}
-
 /// A way: the sender and its number for the receiver, the receiver and its number for the sender.
 type Way<'a> = ((&'a str, u8), (&'a str, u8));
 
@@ -320,7 +311,6 @@ fn one_way(
     cx: &mut Cx<'_>,
     ((from, to_number), (to, from_number)): Way<'_>,
     first: u16,
-    behind: Behind,
     name: &str,
 ) -> Result<(), Failure> {
     take(cx, to)?;
@@ -344,20 +334,16 @@ fn one_way(
         .iter()
         .enumerate()
         .any(|(peer, counts)| peer != at && *counts != FromPeer::default());
-    let doubted = match behind {
-        Behind::Nothing => received.earlier_key == 0,
-        Behind::Renewal => of.whole > 0,
-    };
     check(
         by_their_interrupts(&settled)
             // A frame whose acknowledgement was lost was received too.
             && (settled.acknowledged..=FRAMES)
-                .contains(&of.whole.saturating_add(received.earlier_key))
+                .contains(&of.whole)
             // The air loses some, a deaf board all.
             && settled.acknowledged >= const { FRAMES / 2 }
             && of.mismatched == 0
             && !elsewhere
-            && doubted
+            && received.earlier_key == 0
             && !received.needs_stop,
         format!("{name}: {from} sent {settled:?}, {to} received {received:?}"),
     )
@@ -526,10 +512,10 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
 }
 
 /// Each station's frames to the access point, and the access point's to each.
-fn every_way(cx: &mut Cx<'_>, first: u16, behind: Behind, name: &str) -> Result<(), Failure> {
+fn every_way(cx: &mut Cx<'_>, first: u16, name: &str) -> Result<(), Failure> {
     for (at, station) in numbered() {
-        one_way(cx, ((station, 0), (AP, at)), first, behind, name)?;
-        one_way(cx, ((AP, at), (station, 0)), first, behind, name)?;
+        one_way(cx, ((station, 0), (AP, at)), first, name)?;
+        one_way(cx, ((AP, at), (station, 0)), first, name)?;
     }
     Ok(())
 }
@@ -540,7 +526,7 @@ fn bring_up(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 fn each_way(cx: &mut Cx<'_>) -> Result<(), Failure> {
     afresh(cx, Protection::Open)?;
-    every_way(cx, 0, Behind::Nothing, "open")
+    every_way(cx, 0, "open")
 }
 
 /// The channel of a start, and the one that the boards move to: nothing of the one is heard on the
@@ -562,7 +548,7 @@ fn move_to(cx: &mut Cx<'_>, role: &str, to: u8, stay: Stay) -> Result<(), Failur
 /// counts; apart, a board hears nobody.
 fn moves(cx: &mut Cx<'_>) -> Result<(), Failure> {
     afresh(cx, Protection::Sealed(Key::First))?;
-    every_way(cx, 0, Behind::Nothing, "at-home")?;
+    every_way(cx, 0, "at-home")?;
     let forbidden = Move {
         to: 14,
         stay: Stay::Home,
@@ -596,11 +582,11 @@ fn moves(cx: &mut Cx<'_>) -> Result<(), Failure> {
         format!("{AP}: heard another channel: {received:?}"),
     )?;
     move_to(cx, AP, AWAY, Stay::Home)?;
-    every_way(cx, const { 2 * FRAMES }, Behind::Nothing, "away")?;
+    every_way(cx, const { 2 * FRAMES }, "away")?;
     for role in boards() {
         move_to(cx, role, HOME, Stay::Home)?;
     }
-    every_way(cx, const { 3 * FRAMES }, Behind::Nothing, "at-home-again")?;
+    every_way(cx, const { 3 * FRAMES }, "at-home-again")?;
     all_stop(cx)
 }
 
@@ -691,7 +677,7 @@ fn lines(cx: &mut Cx<'_>) -> Result<(), Failure> {
             check(set.lanes == 1, format!("{board} has no lane: {set:?}"))?;
             ask_lines(cx, board)?;
         }
-        every_way(cx, 0, Behind::Nothing, name)?;
+        every_way(cx, 0, name)?;
         boards()
             .map(|board| {
                 let lines = ask_lines(cx, board)?;
@@ -727,22 +713,18 @@ fn ask_lines(cx: &mut Cx<'_>, role: &str) -> Result<Lines, Failure> {
 
 fn sealed(cx: &mut Cx<'_>) -> Result<(), Failure> {
     afresh(cx, Protection::Sealed(Key::First))?;
-    every_way(cx, 0, Behind::Nothing, "first-key")?;
+    every_way(cx, 0, "first-key")?;
     for (at, station) in numbered() {
         renew(cx, AP, at, Key::Second)?;
         renew(cx, station, 0, Key::Second)?;
     }
-    every_way(cx, FRAMES, Behind::Renewal, "second-key")?;
-    every_way(
-        cx,
-        const { 2 * FRAMES },
-        Behind::Nothing,
-        "second-key-settled",
-    )
+    every_way(cx, FRAMES, "second-key")?;
+    every_way(cx, const { 2 * FRAMES }, "second-key-settled")
 }
 
 /// A station sends under the first key while the access point's is renewed to the second and back.
-/// A frame opened by the key that is gone never reaches the network. Behind the renewals the frames
+/// A frame opened by the key that is gone never reaches the network, and it alone is refused. Behind
+/// the renewals the frames
 /// are whole again, and the other station's were never touched.
 fn key_change(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [station, other] = STATIONS;
@@ -782,27 +764,22 @@ fn key_change(cx: &mut Cx<'_>) -> Result<(), Failure> {
         .filter_map(|part| part.from.first())
         .map(|of| u32::from(of.whole))
         .sum::<u32>();
+    let earlier = parts
+        .iter()
+        .map(|part| u32::from(part.earlier_key))
+        .sum::<u32>();
     check(
         whole > 0
+            // One at the least ran as its key went. A renewal finds the one on the air, and one that
+            // landed and was not read yet.
+            && (1..=const { 2 * RENEWALS as u32 * STREAMS as u32 }).contains(&earlier)
             && parts
                 .iter()
                 .all(|part| !part.needs_stop && part.from.iter().all(|of| of.mismatched == 0)),
         format!("key-change: {AP} received {parts:?}"),
     )?;
-    one_way(
-        cx,
-        ((other, 0), (AP, 1)),
-        0,
-        Behind::Nothing,
-        "beside-the-renewals",
-    )?;
-    one_way(
-        cx,
-        ((station, 0), (AP, 0)),
-        first,
-        Behind::Nothing,
-        "after-the-renewals",
-    )
+    one_way(cx, ((other, 0), (AP, 1)), 0, "beside-the-renewals")?;
+    one_way(cx, ((station, 0), (AP, 0)), first, "after-the-renewals")
 }
 
 /// `from`'s sealed link to an open board ends with a chain on the air: nothing of the sealed frames
@@ -861,7 +838,7 @@ fn open_behind_sealed(cx: &mut Cx<'_>) -> Result<(), Failure> {
             },
         )?;
     }
-    every_way(cx, 0, Behind::Nothing, "station-open")?;
+    every_way(cx, 0, "station-open")?;
 
     boot(cx)?;
     let addresses = meet_as(cx, sealed, Protection::Open)?;
@@ -880,7 +857,7 @@ fn open_behind_sealed(cx: &mut Cx<'_>) -> Result<(), Failure> {
             },
         )?;
     }
-    every_way(cx, 0, Behind::Nothing, "access-point-open")
+    every_way(cx, 0, "access-point-open")
 }
 
 /// Link the peers of two boards with each other: each side's name and its number for the other, and
@@ -936,7 +913,7 @@ fn both_roles(cx: &mut Cx<'_>) -> Result<(), Failure> {
             ((client, 0), (both, 1)),
             ((both, 1), (client, 0)),
         ] {
-            one_way(cx, way, 0, Behind::Nothing, name)?;
+            one_way(cx, way, 0, name)?;
         }
         at_once(cx, both, [AP, client], &format!("{name}-at-once"))?;
     }
@@ -1155,7 +1132,7 @@ fn one_key_id(cx: &mut Cx<'_>) -> Result<(), Failure> {
         hear_group(cx, client, ours)?;
         failed.extend(to_the_group(cx, both, client, &format!("{name}-own")).err());
         for way in [((both, 1), (client, 0)), ((client, 0), (both, 1))] {
-            one_way(cx, way, 0, Behind::Nothing, name)?;
+            one_way(cx, way, 0, name)?;
         }
     }
     failed.into_iter().next().map_or(Ok(()), Err)
@@ -1177,7 +1154,7 @@ fn ends_under_a_stream(cx: &mut Cx<'_>) -> Result<(), Failure> {
             wrong.extend(unlike(way, cold, &told, found).map(|unlike| format!("{name}: {unlike}")));
             meet_again(cx, &stations)?;
             for (at, station) in numbered() {
-                one_way(cx, ((station, 0), (AP, at)), 0, Behind::Nothing, &name)?;
+                one_way(cx, ((station, 0), (AP, at)), 0, &name)?;
             }
         }
     }
@@ -1285,10 +1262,10 @@ fn meet_again(cx: &mut Cx<'_>, stations: &[[u8; 6]]) -> Result<(), Failure> {
 /// open, though keys were there.
 fn second_start(cx: &mut Cx<'_>) -> Result<(), Failure> {
     afresh(cx, Protection::Sealed(Key::First))?;
-    every_way(cx, 0, Behind::Nothing, "first-run")?;
+    every_way(cx, 0, "first-run")?;
     all_stop(cx)?;
     meet(cx, Protection::Open)?;
-    every_way(cx, 0, Behind::Nothing, "second-run")
+    every_way(cx, 0, "second-run")
 }
 
 /// Every board's radio stopped, everything home.
@@ -1318,7 +1295,7 @@ const REINSTALLED: u32 = 3;
 /// frame goes as in the first; a running radio's installation is not released.
 fn second_installation(cx: &mut Cx<'_>) -> Result<(), Failure> {
     afresh(cx, Protection::Sealed(Key::First))?;
-    every_way(cx, 0, Behind::Nothing, "installation-0")?;
+    every_way(cx, 0, "installation-0")?;
     for role in boards() {
         let up = cx.device(role)?.call(Reinstall {}, STEP)?;
         let refused = Reinstalled::Refused(Refusal::AlreadyUp);
@@ -1337,7 +1314,7 @@ fn second_installation(cx: &mut Cx<'_>) -> Result<(), Failure> {
             _ => Protection::Sealed(Key::First),
         };
         meet(cx, protection)?;
-        every_way(cx, 0, Behind::Nothing, &format!("installation-{round}"))?;
+        every_way(cx, 0, &format!("installation-{round}"))?;
     }
     Ok(())
 }

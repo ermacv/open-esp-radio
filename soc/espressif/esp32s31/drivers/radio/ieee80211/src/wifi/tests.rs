@@ -26,6 +26,7 @@ use oer_portable_memory_hand_over::{AffineSpscQueue, AtomicWaker, Latch, LatchRa
 use oer_portable_memory_placement::OfOneTest;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::Duration;
+use oer_portable_values_counter::Ticks;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ChannelWidth, Contention, Delivery, Elsewhere, Exchange as _, FrameRoom as _,
@@ -54,6 +55,7 @@ use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
 };
 
 use super::*;
+use oer_soc_espressif_esp32s31_hal::layouts::WifiRxControlPrefix;
 use session::{Log, Mac, Model, OfNow, Session};
 
 mod session;
@@ -198,8 +200,8 @@ impl Drop for TestOpen {
 /// What the hardware of a receive does, as the tests tell it.
 #[derive(Default)]
 struct Landing {
-    /// What landed and is not served.
-    frames: VecDeque<Vec<u8>>,
+    /// What landed and is not served, with the header that the MAC wrote before it.
+    frames: VecDeque<(Vec<u8>, [u8; HEADER])>,
     /// The headers of the units that were served and are not staged, in their order.
     headers: VecDeque<[u8; HEADER]>,
     anomaly: bool,
@@ -223,6 +225,25 @@ fn header(octets: usize) -> [u8; HEADER] {
     let [d0, d1] = ((octets + 8) as u16).to_le_bytes();
     *header.last_chunk_mut().unwrap() = [s0, s1, d0, d1, 0, 0, 0, 0];
     header
+}
+
+/// The header of a frame that the MAC opened, of which `octets` are left, and whose PPDU began at
+/// `began`.
+fn opened(octets: usize, began: Reading<MacTime>) -> [u8; HEADER] {
+    const MIC: usize = 8;
+    let mut header = header(octets);
+    let [s0, s1] = ((octets + MIC + 4) as u16).to_le_bytes();
+    let tail: &mut [u8; 8] = header.last_chunk_mut().unwrap();
+    (tail[0], tail[1]) = (s0, s1);
+    // Where the time lies is the layout's to say.
+    (0..WifiRxControlPrefix::SIZE - 3)
+        .find_map(|at| {
+            let mut timed = header;
+            timed[at..at + 4].copy_from_slice(&began.count().to_le_bytes());
+            let read = WifiRxControlPrefix::new(timed.first_chunk().unwrap());
+            (read.timestamp().value() == began.count()).then_some(timed)
+        })
+        .expect("a header has its PPDU's time")
 }
 
 impl<H: Dma> KeeperRing for TestRing<H> {
@@ -258,14 +279,14 @@ impl<H: Dma> KeeperRing for TestRing<H> {
             let Some(spare) = ends.spares.pick() else {
                 break Stop::NoSpare;
             };
-            let frame = landing.frames.pop_front().unwrap();
+            let (frame, header) = landing.frames.pop_front().unwrap();
             let mut buffer = self
                 .buffers
                 .pop_front()
                 .expect("the ring is full of buffers");
             self.buffers.push_back(spare);
             self.arena.bytes_mut(&mut buffer)[..frame.len()].copy_from_slice(&frame);
-            landing.headers.push_back(header(frame.len()));
+            landing.headers.push_back(header);
             let len = FrameBytes::new(frame.len().next_multiple_of(4));
             permit.send(Down::Rebound { buffer, len });
             rebound += 1;
@@ -457,6 +478,10 @@ struct Stand<'p, 'id, H: Dma, L: Layout> {
     handler: &'p LatchRaise<MacInterruptSeenSet>,
     /// What may go wrong now.
     wrongs: Vec<Wrong>,
+    /// The MAC's time.
+    time: Reading<MacTime>,
+    /// The frame that runs, and when it began.
+    runs: Option<(Vec<u8>, Reading<MacTime>)>,
     /// Whether the air keeps its chains.
     holds: Holds,
     /// The queues whose chains are on the air.
@@ -584,6 +609,9 @@ impl<'p, 'id, H: Dma, L: Layout + 'static> Stand<'p, 'id, H, L> {
             clock,
             handler,
             wrongs: [Wrong::Walk, Wrong::Fatal, Wrong::Phy].to_vec(),
+            // Some events before its turn.
+            time: Reading::new(u32::MAX - 4),
+            runs: None,
             holds: Holds::Nothing,
             on: Vec::new(),
             rooms: Vec::new(),
@@ -626,6 +654,13 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
     /// A run has the registers of the last, for a test that keeps the queues' model.
     fn keeps_registers(&mut self) {
         self.session.keeps.set(true);
+    }
+
+    /// The MAC's counter goes on by a tick: where it stands now.
+    fn ticks(&mut self) -> Reading<MacTime> {
+        self.time = self.time.after(Ticks::new(1));
+        set_word(&self.session, |mac| mac.mac_local_time(), self.time.count());
+        self.time
     }
 
     /// What was started goes on the air, which ends it unless it is held.
@@ -718,16 +753,27 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
     fn land(&mut self, bytes: &[u8]) {
         let mut landing = self.landing.borrow_mut();
         if landing.frames.len() < RING {
-            landing.frames.push_back(bytes.to_vec());
+            landing
+                .frames
+                .push_back((bytes.to_vec(), header(bytes.len())));
         }
     }
-    /// A frame that runs as the radio stops lands in no ring.
     fn land_sealed(&mut self, bytes: &[u8]) {
         // The header that it is served with says that no MIC was checked.
         self.land(bytes);
     }
-    fn begin_frame(&mut self, _: &[u8]) {}
-    fn end_frame(&mut self) {}
+    fn begin_frame(&mut self, bytes: &[u8]) {
+        self.runs = Some((bytes.to_vec(), self.ticks()));
+    }
+    fn end_frame(&mut self) {
+        let _ = self.ticks();
+        let (bytes, began) = self.runs.take().expect("a frame runs");
+        // One that ran as the radio stopped lands in no ring.
+        if self.port.parts.radio.run().is_some() {
+            let header = opened(bytes.len(), began);
+            self.landing.borrow_mut().frames.push_back((bytes, header));
+        }
+    }
     type Anomaly = Wrong;
     fn anomalies(&self) -> Vec<Wrong> {
         self.wrongs.clone()
@@ -1086,6 +1132,8 @@ cases! {
         |stand, rights| suite::a_dropped_unit_keeps_its_place_until_the_stop(&mut stand, rights);
     a_buffer_being_written_keeps_the_memory_out: StationModel, "wifi_test_written",
         |stand, rights| suite::a_buffer_being_written_keeps_the_memory_out(&mut stand, rights);
+    a_unit_says_whether_its_key_is_still_there: StationModel, "wifi_test_key",
+        |stand, rights| suite::a_unit_says_whether_its_key_is_still_there(&mut stand, rights);
     a_sealed_frame_is_not_said_to_be_verified: StationModel, "wifi_test_sealed",
         |stand, rights| suite::a_sealed_frame_is_not_said_to_be_verified(&mut stand, rights);
     a_round_services_the_ring_once: StationModel, "wifi_test_once",
@@ -1228,7 +1276,7 @@ cases! {
             let rules = scan().unwrap();
             let _set = off.set(&mut stand.port, address(), &rules, InterfaceProtection::Open);
             for floor in [96, 91] {
-                set_noise_word(&stand.session, CODE_OF_ZERO - 16 * floor);
+                set_word(&stand.session, |mac| mac.noise_floor(), CODE_OF_ZERO - 16 * floor);
                 suite::Harness::land(&mut stand, &beacon);
                 let mut round = Round::open(&mut stand.port, Instant::EPOCH);
                 let unit = round.staged().expect("the beacon is handed");
@@ -1263,11 +1311,11 @@ fn started<'id, H: Dma>(
     }
 }
 
-/// The noise floor's word of `session`'s registers written as `value`, where the HAL reads it.
-fn set_noise_word(session: &Session, value: u32) {
+/// The word that `read` reads last of `session`'s MAC, written as `value`.
+fn set_word<R>(session: &Session, read: impl FnOnce(&WifiMacHal<'_, Mac>) -> R, value: u32) {
     let log = session.log();
-    let _ = session.access().wifi_mac_hal().noise_floor();
-    let read = *log.accesses().last().expect("the floor is a read");
+    drop(read(&session.access().wifi_mac_hal()));
+    let read = *log.accesses().last().expect("it is a read");
     let at = read.region.base().checked_add(read.offset).unwrap();
     let (block, offset) = log.block_at(at).unwrap();
     log.write_at(block, offset, read.width, value);

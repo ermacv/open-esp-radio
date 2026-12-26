@@ -48,8 +48,10 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   Behind every end it holds what it held before its first start, and the next start writes what
   that one wrote, an installation's release in between or not. A run opens with no receive rule: what an interface receives is its rule's. A stopped radio answers every call: a write
   into its MAC is none.
-  A frame that the MAC opened is said to be an earlier key's from the removal of a key of its kind until
-  a round, 31 ms behind it, reads the queue down to empty.
+  A frame that the MAC opened is said to be an earlier key's where its PPDU began before the last removal
+  of a key of its kind, by the MAC's own time. An 802.11b frame has no time of its own, so one of the
+  present key may be refused too, until a round that began 31 ms behind the removal reads the queue down to
+  empty.
 - **What the port does at the most** (`capabilities::CAPS`) is stated once. An image makes its own set of it by
   leaving out what it does not want (HE, 40 MHz, a rate) and by its buffers' figures; a port over a set
   that names more does not build, and the error names the first such thing. A form that no run has shown
