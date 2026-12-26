@@ -884,7 +884,7 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "protocols/network/core/src/owner.rs::Transmitted.ended",
-        "724/6",
+        "correct: the declared work that ended with this frame, absent when none did",
     ),
     (
         "protocols/network/contracts/ethernet/src/slot.rs::Slot.held",

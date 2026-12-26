@@ -1,6 +1,6 @@
 #![cfg_attr(
     target_arch = "riscv32",
-    expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")
+    expect(clippy::cast_possible_truncation, reason = "761/4")
 )]
 #![cfg_attr(target_arch = "riscv32", no_main, no_std)]
 

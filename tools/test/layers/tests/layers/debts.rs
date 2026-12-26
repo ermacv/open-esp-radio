@@ -597,12 +597,12 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "protocols/network/runtime/src/service.rs::_ready",
         1,
-        "724/6",
+        "correct: each socket hears its next return; one that came before is taken right below",
     ),
     (
         "protocols/network/runtime/src/service.rs::_room_is_proven",
         2,
-        "724/6",
+        "759/2",
     ),
     (
         "protocols/network/runtime/src/service.rs::_socket_closed",

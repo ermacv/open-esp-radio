@@ -3,7 +3,7 @@
 //! No old-layout decoder is provided. Integrity detects damaged bytes; it does
 //! not guarantee retention or an atomic commit across a loss of power.
 //!
-//! A record is written where it lies ([`Record::write`]): its 320 octets never stand on
+//! A record is written where it lies ([`Record::write_in`]): its 320 octets never stand on
 //! the stack of the path that fails, and its size is checked as the program is built. What
 //! is read after it, a **supplement** ([`Whole::supplement`]), lies in the octets of the
 //! same payload past the committed ones, with a mark and a sum of its own: a path that ends
@@ -258,7 +258,7 @@ pub struct Whole<R, const WORDS: usize> {
 }
 
 impl<R: DerefMut<Target = Record>, const WORDS: usize> Whole<R, WORDS> {
-    /// Write a record of `words` into `record`, as [`Record::write`].
+    /// Write a record of `words` into `record`, as [`Record::write_in`].
     pub fn write(mut record: R, head: Head, words: &[u32; WORDS]) -> Self {
         const {
             if size_of::<[u32; WORDS]>() > PAYLOAD_BYTES {

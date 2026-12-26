@@ -2,7 +2,7 @@
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
-    reason = "the rows no step rewrites"
+    reason = "761/6"
 )]
 
 //! Staged-boot layout contract of the Espressif chips.

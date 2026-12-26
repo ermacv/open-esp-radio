@@ -1,9 +1,9 @@
-#![expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")]
+#![expect(clippy::cast_possible_truncation, reason = "761/4")]
 #![no_std]
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
-    reason = "the rows no step rewrites"
+    reason = "761/4"
 )]
 //! Staged bootstrap entry, application descriptor and payload relocation.
 #[cfg(test)]

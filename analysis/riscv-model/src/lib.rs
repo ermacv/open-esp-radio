@@ -61,7 +61,7 @@ pub enum ErrorCode {
     Integrity,
     /// The tool's own invariant broke: a contract between two of its
     /// modules that no type proves yet. Never a gap of the input. No site
-    /// is added; each existing one names the step that removes it.
+    /// is added; each existing one names the request that removes it.
     Invariant,
     Io,
     DiskFull,
