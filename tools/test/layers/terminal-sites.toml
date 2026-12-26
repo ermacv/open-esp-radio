@@ -133,12 +133,6 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/family/platform/runtime/src/secondary.rs:crate::secondary::impl LaunchFailure < E >::reset:terminal-reference:reset_fault:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"], leaves = "764/4", stays = "hardware" }
 "soc/espressif/family/platform/runtime/src/secondary.rs:crate::secondary::__root:terminal-entry:__root:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"], leaves = "764/4", stays = "hardware" }
 
-# soc/espressif/family/platform/runtime/src/stacks.rs
-"soc/espressif/family/platform/runtime/src/stacks.rs:crate::stacks::invalid_hart:terminal-entry:invalid_hart:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "760/2" }
-"soc/espressif/family/platform/runtime/src/stacks.rs:crate::stacks::invalid_hart:panic-macro:panic:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "760/2" }
-"soc/espressif/family/platform/runtime/src/stacks.rs:crate::stacks::current_hart_interrupt_stack_free_bytes:panic-macro:assert:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "760/2" }
-"soc/espressif/family/platform/runtime/src/stacks.rs:crate::stacks::current_hart_interrupt_stack_free_bytes:panic-macro:assert:2" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "760/2" }
-
 # hil/probes/esp32s31-ecc-facts/src/image.rs
 "hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::ends:terminal-entry:ends:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["software-invariant"], leaves = "734/P8" }
 "hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["rust-panic"], leaves = "760/2" }
