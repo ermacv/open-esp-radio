@@ -320,31 +320,3 @@ pub fn enable_rx_11b_optimization<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
         w.set_bits_0_8_opaque(U32::constant::<0x1c8>());
     });
 }
-
-/// Apply the disabling branch of complete rev0 ROM `phy_rx_11b_opt`.
-pub fn disable_rx_11b_optimization<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
-    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-    agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-        w.set_bits_16_21_opaque(U32::constant::<0x3e>());
-    });
-    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-    agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-        w.set_bits_8_13_opaque(U32::constant::<0x18>());
-    });
-    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-    agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-        w.set_bits_10_15_opaque(U32::constant::<0x18>());
-    });
-    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-    agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-        w.set_bits_0_3_opaque(U32::constant::<0x4>());
-    });
-    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-    agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
-        w.set_bits_12_15_opaque(U32::constant::<0x6>());
-    });
-    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-    agc.wifi_bb.modify_rx_11b_window_control(|w| {
-        w.set_bits_0_8_opaque(U32::constant::<0x1c8>());
-    });
-}

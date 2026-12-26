@@ -415,7 +415,9 @@ registers, not the module, so it cannot keep the clocks held or release
 them, and no caller has a release to forget. A registration's or a
 wake's calibration is a level of that view's, `Clocked::calibrating`:
 a guard that holds the PHY calibration module's clocks, lends the registers, and whose destructor releases them whatever
-the calibration's outcome; the hold and the release are the module's own,
+the calibration's outcome. Its loan says so in its type (`WithCalibration`,
+`system::owner::CalibrationAccess`): what reaches the baseband's receive block,
+which answers no load without those clocks, takes no other; the hold and the release are the module's own,
 no caller's. The domain, the module and
 the loans take a placement (the chip's by default): `test-support`'s
 `registers::journal::with_phy_module` places a domain over a journal

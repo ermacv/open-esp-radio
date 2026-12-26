@@ -16,7 +16,11 @@ use crate::{
     },
 };
 
-type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, AsWritten, Unmarked>>;
+type Hardware<'h, 'a> = PhyHardware<
+    'h,
+    JournalPlacement<'a, AsWritten, Unmarked>,
+    crate::radio::domain::WithCalibration,
+>;
 
 /// Run `run` on a PHY over `log`.
 fn on_journal(log: &mut JournalLog<AsWritten>, run: impl FnOnce(&mut Hardware<'_, '_>)) {

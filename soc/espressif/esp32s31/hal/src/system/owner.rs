@@ -17,7 +17,7 @@ use crate::types::TxIqMismatchPolarity;
 
 pub use crate::radio::phy::registration::{PhyRegistrationEpoch, PhyRegistrationGrant};
 
-use crate::radio::domain::PhyHardware;
+use crate::radio::domain::{PhyHardware, WithCalibration, WithoutCalibration};
 
 pub(crate) mod sealed {
 
@@ -53,6 +53,8 @@ pub(crate) mod sealed {
     pub trait SharedPhyContext {}
 
     pub trait PhyInitializationAccess {}
+
+    pub trait CalibrationAccess {}
 }
 
 /// Sealed protocol-neutral port accepted by named PHY HAL operations.
@@ -275,7 +277,18 @@ pub trait PhyInitializationAccess: SharedPhyContext + sealed::PhyInitializationA
     }
 }
 
-impl<P: RadioPlacement> sealed::SharedPhyAccess for PhyHardware<'_, P> {
+/// What the PHY calibration module's guard lends
+/// ([`Calibrating`](crate::radio::domain::Calibrating)), its clocks held for the length of the loan:
+/// an operation that reaches a block which needs them, the baseband's receive block
+/// (HW_S31_WIFI_BB_BRX_CLOCKS_20261226), is asked of it alone.
+pub trait CalibrationAccess: PhyInitializationAccess + sealed::CalibrationAccess {}
+
+impl<P: RadioPlacement> sealed::CalibrationAccess for PhyHardware<'_, P, WithCalibration> {}
+impl<P: RadioPlacement> CalibrationAccess for PhyHardware<'_, P, WithCalibration> {}
+impl<P: RadioPlacement> sealed::CalibrationAccess for SensedHardware<'_, P, WithCalibration> {}
+impl<P: RadioPlacement> CalibrationAccess for SensedHardware<'_, P, WithCalibration> {}
+
+impl<P: RadioPlacement, C> sealed::SharedPhyAccess for PhyHardware<'_, P, C> {
     type Placement = P;
 
     fn pac(&self) -> &RadioPhyRegisters<P> {
@@ -303,38 +316,42 @@ impl<P: RadioPlacement> sealed::SharedPhyAccess for PhyHardware<'_, P> {
     }
 }
 
-impl<P: RadioPlacement> sealed::SharedPhyContext for PhyHardware<'_, P> {}
+impl<P: RadioPlacement, C> sealed::SharedPhyContext for PhyHardware<'_, P, C> {}
 
-impl<P: RadioPlacement> SharedPhyAccess for PhyHardware<'_, P> {}
-impl<P: RadioPlacement> SharedPhyContext for PhyHardware<'_, P> {}
+impl<P: RadioPlacement, C> SharedPhyAccess for PhyHardware<'_, P, C> {}
+impl<P: RadioPlacement, C> SharedPhyContext for PhyHardware<'_, P, C> {}
 
-impl<P: RadioPlacement> sealed::PhyInitializationAccess for PhyHardware<'_, P> {}
+impl<P: RadioPlacement, C> sealed::PhyInitializationAccess for PhyHardware<'_, P, C> {}
 
-impl<P: RadioPlacement> PhyInitializationAccess for PhyHardware<'_, P> {}
+impl<P: RadioPlacement, C> PhyInitializationAccess for PhyHardware<'_, P, C> {}
 
 /// The PHY's registers lent with the powered temperature sensor beside
 /// them: what an operation that reads the sensor is lent.
-pub struct SensedHardware<'a, P: RadioPlacement = crate::radio::phy::registers::ChipPlacement> {
-    pub(crate) hardware: PhyHardware<'a, P>,
+pub struct SensedHardware<
+    'a,
+    P: RadioPlacement = crate::radio::phy::registers::ChipPlacement,
+    C = WithoutCalibration,
+> {
+    pub(crate) hardware: PhyHardware<'a, P, C>,
     pub(crate) sensor: crate::peripherals::temperature_sensor::TemperatureReader<'a, P>,
 }
 
-impl<'a, P: RadioPlacement> SensedHardware<'a, P> {
+impl<'a, P: RadioPlacement, C> SensedHardware<'a, P, C> {
     /// The registers alone.
-    pub fn hardware_mut(&mut self) -> &mut PhyHardware<'a, P> {
+    pub fn hardware_mut(&mut self) -> &mut PhyHardware<'a, P, C> {
         &mut self.hardware
     }
 
     /// `hardware` with the powered sensor's reader beside it.
     pub fn new(
-        hardware: PhyHardware<'a, P>,
+        hardware: PhyHardware<'a, P, C>,
         sensor: crate::peripherals::temperature_sensor::TemperatureReader<'a, P>,
     ) -> Self {
         Self { hardware, sensor }
     }
 }
 
-impl<P: RadioPlacement> sealed::SharedPhyAccess for SensedHardware<'_, P> {
+impl<P: RadioPlacement, C> sealed::SharedPhyAccess for SensedHardware<'_, P, C> {
     type Placement = P;
 
     fn pac(&self) -> &RadioPhyRegisters<P> {
@@ -362,11 +379,11 @@ impl<P: RadioPlacement> sealed::SharedPhyAccess for SensedHardware<'_, P> {
     }
 }
 
-impl<P: RadioPlacement> sealed::SharedPhyContext for SensedHardware<'_, P> {}
-impl<P: RadioPlacement> SharedPhyAccess for SensedHardware<'_, P> {}
-impl<P: RadioPlacement> SharedPhyContext for SensedHardware<'_, P> {}
-impl<P: RadioPlacement> sealed::PhyInitializationAccess for SensedHardware<'_, P> {}
-impl<P: RadioPlacement> PhyInitializationAccess for SensedHardware<'_, P> {}
+impl<P: RadioPlacement, C> sealed::SharedPhyContext for SensedHardware<'_, P, C> {}
+impl<P: RadioPlacement, C> SharedPhyAccess for SensedHardware<'_, P, C> {}
+impl<P: RadioPlacement, C> SharedPhyContext for SensedHardware<'_, P, C> {}
+impl<P: RadioPlacement, C> sealed::PhyInitializationAccess for SensedHardware<'_, P, C> {}
+impl<P: RadioPlacement, C> PhyInitializationAccess for SensedHardware<'_, P, C> {}
 
 /// An access that is lent the powered temperature sensor: the sensor's
 /// atoms over the access's analog bus.
@@ -397,7 +414,7 @@ pub trait SensorAccess: SharedPhyAccess {
     ) -> Result<(), oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Fault<W::Exhausted>>;
 }
 
-impl<P: RadioPlacement> SensorAccess for SensedHardware<'_, P> {
+impl<P: RadioPlacement, C> SensorAccess for SensedHardware<'_, P, C> {
     fn temperature_code(&self) -> crate::peripherals::temperature_sensor::Code {
         self.sensor.code()
     }

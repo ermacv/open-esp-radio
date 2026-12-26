@@ -51,8 +51,11 @@ use crate::{
     wait::{Kind, delay},
 };
 
-type Hardware<'a, 'b, A> =
-    SensedHardware<'a, JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>>;
+type Hardware<'a, 'b, A> = SensedHardware<
+    'a,
+    JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>,
+    oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+>;
 
 /// The SAR2's initial code the analog space answers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

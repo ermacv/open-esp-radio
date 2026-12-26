@@ -27,8 +27,11 @@ use crate::{
     target_port::{NoopPhyObserver, channel::channel},
 };
 
-type Hardware<'a, 'b, A> =
-    SensedHardware<'a, JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>>;
+type Hardware<'a, 'b, A> = SensedHardware<
+    'a,
+    JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>,
+    oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+>;
 
 /// Channel 11 at the primary bandwidth.
 const REQUEST: ChannelRequest = ChannelRequest {

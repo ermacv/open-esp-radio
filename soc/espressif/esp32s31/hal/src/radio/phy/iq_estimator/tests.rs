@@ -36,7 +36,8 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 
 type Devices = PhyDevices<AsWritten>;
-type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>>;
+type Hardware<'h, 'a> =
+    PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>, crate::radio::domain::WithCalibration>;
 
 /// The accumulators and the signal words of the tests.
 const DC: [i32; 3] = [0x1234, -0x0567, 0x0089_abcd];

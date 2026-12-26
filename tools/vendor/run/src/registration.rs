@@ -19,7 +19,7 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::{
     radio::phy::registers::journal::{SensorPower, with_powered_sensed_hardware},
-    system::owner::PhyInitializationAccess,
+    system::owner::CalibrationAccess,
 };
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
@@ -365,7 +365,7 @@ pub fn journal(detector: Detector) -> (JournalLog<Devices, Mark>, RadioMemories)
 /// Our registration, `register_state`, over `hardware`, `state` made
 /// fresh, its waits on `counter`: the channel it tuned.
 pub async fn ours<
-    R: PhyInitializationAccess + oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess,
+    R: CalibrationAccess + oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess,
     A: oer_portable_machine_model::Answers + Models,
 >(
     counter: &Counting<'_, A>,

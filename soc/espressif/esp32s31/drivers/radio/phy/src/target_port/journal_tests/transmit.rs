@@ -35,8 +35,11 @@ use crate::{
     tx::calibration::PhyTxCalibrationParameters,
 };
 
-type Hardware<'a, 'b, A> =
-    SensedHardware<'a, JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>>;
+type Hardware<'a, 'b, A> = SensedHardware<
+    'a,
+    JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>,
+    oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+>;
 
 /// The models of the transmit path's runs.
 type Devices = PhyDevices<AsWritten>;

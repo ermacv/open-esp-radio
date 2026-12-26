@@ -6,7 +6,10 @@
 
 #![forbid(unsafe_code)]
 
-use crate::{phy_blocks_mut, system::owner::SharedPhyAccess};
+use crate::{
+    phy_blocks_mut,
+    system::owner::{CalibrationAccess, SharedPhyAccess},
+};
 
 pub mod ops;
 #[cfg(test)]
@@ -16,7 +19,7 @@ mod tests;
 ///
 /// The body at `0x2f82_860e`, size `0xa6`, performs fourteen internal radio
 /// operations before its official-platform enable edge.
-pub fn update_baseband_registers(registers: &mut impl SharedPhyAccess) {
+pub fn update_baseband_registers(registers: &mut impl CalibrationAccess) {
     crate::radio::phy::sequence::update_agc(phy_blocks_mut(registers));
 }
 
@@ -105,11 +108,6 @@ pub fn update_post_initialization(registers: &mut impl SharedPhyAccess) {
 }
 
 /// Apply the enabling branch of complete rev0 ROM `phy_rx_11b_opt`.
-pub fn enable_rx_11b_optimization(registers: &mut impl SharedPhyAccess) {
+pub fn enable_rx_11b_optimization(registers: &mut impl CalibrationAccess) {
     ops::enable_rx_11b_optimization(&mut phy_blocks_mut(registers).phy_agc_oracle);
-}
-
-/// Apply the disabling branch of complete rev0 ROM `phy_rx_11b_opt`.
-pub fn disable_rx_11b_optimization(registers: &mut impl SharedPhyAccess) {
-    ops::disable_rx_11b_optimization(&mut phy_blocks_mut(registers).phy_agc_oracle);
 }

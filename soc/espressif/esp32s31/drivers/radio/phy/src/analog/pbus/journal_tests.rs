@@ -52,7 +52,11 @@ const PAST_LAST_READ: oer_portable_time_values::Duration =
 const SAMPLE_PAST: u64 = 1;
 
 type Devices = PhyDevices<AsWritten>;
-type Hardware<'h, 'a, M> = SensedHardware<'h, JournalPlacement<'a, Devices, M>>;
+type Hardware<'h, 'a, M> = SensedHardware<
+    'h,
+    JournalPlacement<'a, Devices, M>,
+    oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+>;
 
 /// The models: PBUS as `script` says, the Wi-Fi baseband as `baseband`.
 fn devices(script: PbusScript, baseband: WifiBaseband) -> Devices {

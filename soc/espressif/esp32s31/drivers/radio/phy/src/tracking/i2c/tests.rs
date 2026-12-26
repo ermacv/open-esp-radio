@@ -85,7 +85,11 @@ fn journalled(
     log: &mut JournalLog<Devices>,
     body: impl FnOnce(
         &RunCounter<'_, Devices>,
-        &mut SensedHardware<'_, JournalPlacement<'_, Devices, oer_portable_machine_model::Unmarked>>,
+        &mut SensedHardware<
+            '_,
+            JournalPlacement<'_, Devices, oer_portable_machine_model::Unmarked>,
+            oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+        >,
     ),
 ) {
     let memories = RadioMemories::new(log, 0);

@@ -31,7 +31,8 @@ use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::SarScript;
 
 type Devices = PhyDevices<AsWritten>;
-type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>>;
+type Hardware<'h, 'a> =
+    PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>, crate::radio::domain::WithCalibration>;
 
 /// The models, the SAR and the TX DC measurement as `sar` and `tx_dc` say.
 fn devices(sar: SarScript, tx_dc: TxDcScript) -> Devices {
