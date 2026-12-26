@@ -640,6 +640,30 @@ impl Frames {
                 }
             }
             let began = timer.now();
+            // MEASURE: VALID, read without a pause.
+            if let (None, Bank::Low(_, at)) = (&against, bank(lane.lane.queue)) {
+                while blocks.control.read_control_n(at).valid()
+                    && timer.now().saturating_duration_since(began) < Duration::from_millis(20)
+                {}
+                let clear = timer
+                    .now()
+                    .saturating_duration_since(began)
+                    .record_micros();
+                lane.ends.valid_least = match lane.ends.valid_least {
+                    0 => clear,
+                    least => least.min(clear),
+                };
+                lane.ends.valid_most = lane.ends.valid_most.max(clear);
+                if request.hold {
+                    blocks.channel(Channel::Held);
+                    let held = timer.now();
+                    while timer.now().saturating_duration_since(held) < Duration::from_millis(5) {}
+                    if blocks.risen(lane.lane.queue) == Risen::Completion {
+                        lane.ends.ended_held = lane.ends.ended_held.saturating_add(1);
+                    }
+                    blocks.channel(Channel::Released);
+                }
+            }
             let bound = began
                 .checked_add(Duration::from_micros(BOUND_MICROS))
                 .ok_or((PHASE, 4))?;

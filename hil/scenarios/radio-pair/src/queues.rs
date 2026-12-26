@@ -221,6 +221,7 @@ pub(crate) fn queues(cx: &mut Cx<'_>) -> Result<(), Failure> {
         lane: soon(queue),
         against: None,
         repeats: QUEUE_REPEATS,
+        hold: false,
     };
     // The lane `queue` against queue 0: the lane's contention the shorter,
     // then queue 0's.
@@ -228,23 +229,49 @@ pub(crate) fn queues(cx: &mut Cx<'_>) -> Result<(), Failure> {
         lane: soon(queue),
         against: Some(voice(0)),
         repeats: QUEUE_REPEATS,
+        hold: false,
     };
     let behind = |queue| QueueRun {
         lane: late(queue),
         against: Some(soon(0)),
         repeats: QUEUE_REPEATS,
+        hold: false,
     };
     // Queue 0's again, by one field of the lane's at a time.
     let behind_by = |lane| QueueRun {
         lane,
         against: Some(voice(0)),
         repeats: QUEUE_REPEATS,
+        hold: false,
     };
     let sender = fresh_sender(cx, None)?;
     fresh_receiver(cx, sender)?;
     let mut runs = Vec::new();
     let mut failed = Vec::new();
     let [zero, one] = KNOWN;
+    // MEASURE: when VALID goes down against the backoff, and whether a held
+    // channel still stops the frame behind it.
+    for backoff in [0, 15, 100, 300] {
+        for hold in [false, true] {
+            runs.push(run(
+                cx,
+                QueueRun {
+                    lane: Lane {
+                        queue: zero,
+                        aifsn: 2,
+                        backoff,
+                    },
+                    against: None,
+                    repeats: QUEUE_REPEATS,
+                    hold,
+                },
+            )?);
+        }
+    }
+    keep(cx, SENDER, "valid", &runs);
+    if !runs.is_empty() {
+        return stop_receiver(cx);
+    }
     for (asked, first) in [
         (alone(zero), First::Alone),
         (alone(one), First::Alone),
@@ -293,6 +320,7 @@ mod tests {
         lane: soon(4),
         against: Some(voice(0)),
         repeats: 4,
+        hold: false,
     };
 
     #[test]

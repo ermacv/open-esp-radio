@@ -1701,6 +1701,8 @@ pub struct QueueRun {
     pub lane: Lane,
     pub against: Option<Lane>,
     pub repeats: u8,
+    /// MEASURE: hold the channel for 5 ms as VALID goes down.
+    pub hold: bool,
 }
 
 /// The most repeats of a [`QueueRun`].
@@ -1766,6 +1768,11 @@ pub struct LaneEnds {
     /// seen, in microseconds: polled every 20.
     pub shortest_micros: u32,
     pub longest_micros: u32,
+    /// MEASURE: from the publication to VALID clear, the least and the most.
+    pub valid_least: u32,
+    pub valid_most: u32,
+    /// MEASURE: the completions that rose while the channel was held.
+    pub ended_held: u16,
     /// The completions whose status or detail was not zero, a frame sent
     /// whole ending with both zero.
     pub otherwise: u16,
