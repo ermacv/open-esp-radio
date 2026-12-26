@@ -18,6 +18,8 @@ mod apart;
 // The waits' book: the radio reads it on the chip; the host tests it.
 #[cfg(any(test, target_arch = "riscv32"))]
 mod book;
+#[cfg(target_arch = "riscv32")]
+mod brx_clock;
 #[path = "../../esp32s31-case-c-sender/src/case_c.rs"]
 #[cfg_attr(
     not(test),

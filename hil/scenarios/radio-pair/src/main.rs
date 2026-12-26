@@ -34,7 +34,11 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 19] = [
+    Case {
+        name: "brx-clock",
+        run: brx_clock::brx_clock,
+    },
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -349,6 +353,7 @@ static ADDRESSES: Mutex<Option<Addresses>> = Mutex::new(None);
 /// run began after a power cycle.
 static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
 
+mod brx_clock;
 mod figures;
 mod first_frame;
 mod heard;

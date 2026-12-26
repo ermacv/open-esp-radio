@@ -170,6 +170,19 @@ impl Kept<'_> {
         match command {
             ReceiverCommand::RegistrationWaits(_) => self.book.registration().into(),
             ReceiverCommand::RestoreFields(_) => self.fields.table().into(),
+            ReceiverCommand::SetPasses(service::SetPasses {
+                passes: service::Passes::Every { millis, .. },
+            }) if millis & 0xffff_0000 == crate::brx_clock::ASK => {
+                let [before, open, loaded] = crate::brx_clock::told();
+                crate::brx_clock::ask(millis);
+                service::PassesSet::Set(service::PassTally {
+                    passes: before,
+                    recalibrated: open,
+                    longest_light_micros: loaded,
+                    ..service::PassTally::default()
+                })
+                .into()
+            }
             ReceiverCommand::SetPasses(request) => {
                 self.policy = match request.passes {
                     service::Passes::Vendor => POLICY,
@@ -387,6 +400,7 @@ pub(crate) async fn life<N: QueueNotify>(
                 asked.answer(Err(NoRadio::Registration));
                 continue;
             };
+            crate::brx_clock::load();
             kept.fields.open(service::RestoreAt::Registered, &mut phy);
             let mut asked = asked;
             let mut powered = powered;

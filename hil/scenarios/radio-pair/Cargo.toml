@@ -11,6 +11,7 @@ description = "The HIL radio pair: the receive ring's cases R1 to R4 over case C
 
 [dependencies]
 oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
+oer-board-host-link = { path = "../../../board/host-link" }
 oer-hil-host-harness = { path = "../../host/harness" }
 oer-hil-host-air = { path = "../../host/air" }
 oer-lab-records = { path = "../../../lab/records" }
