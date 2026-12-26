@@ -38,6 +38,13 @@ const TURN_COMMANDS: usize = 4;
 /// Frames one turn takes in, and publishes; offers a producer is asked for in
 /// one turn, and its declared works open at once.
 pub(crate) const TURN_FRAMES: usize = 8;
+/// The most received frames, each of the interface's MTU at the most, that a service reads and may
+/// copy between two looks for a buffer at its port ([`FramePort::lend`]); at a look it writes one
+/// more. Every turn looks, behind its intake, whether or not anything waits.
+///
+/// How long that takes is the image's to measure, with what else its program runs on the level: a
+/// port that waits for its buffers has a time for it.
+pub const FRAMES_BETWEEN_LOOKS: usize = TURN_FRAMES;
 /// What a turn left for the next.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Turned {

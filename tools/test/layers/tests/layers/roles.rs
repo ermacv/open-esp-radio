@@ -436,11 +436,18 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             ) || (to == Role::HardwareAccess && to_path == "portable/machine/riscv")
                 || to_path == "hil/services/profile"
         }
-        // A bridge stands only on the codecs it joins.
-        Role::Bridge => matches!(
-            to,
-            Role::Protocol(Wire) | Role::SharedVocabulary | Role::Portable
-        ),
+        // A bridge lies above the two sides that it joins, which know nothing of each other: it
+        // stands on their codecs, on the traits of the engine's border and the port's
+        // contract, and on the hand-over between their contexts. No role's machine, no core of the
+        // network's and no runtime is below it.
+        Role::Bridge => match to {
+            Role::Protocol(Wire | Port) | Role::Portable => true,
+            Role::Protocol(Core) => to_path == "protocols/ieee80211/core/datapath",
+            Role::SharedVocabulary => {
+                to_path.ends_with("/wire") || to_path.split('/').any(|part| part == "contracts")
+            }
+            _ => false,
+        },
         // A binding is a dictionary without a clock: the values of time, not
         // its ports.
         Role::HilBinding => {
@@ -1235,5 +1242,52 @@ adapter = { package = "oer-soc-espressif-esp32s31-drivers-radio-ieee80211", vers
             ),
             edge("hil/images/aes", "soc/espressif/esp32s31/hal"),
         ])
+    );
+}
+
+#[test]
+fn a_bridge_stands_on_the_borders_of_its_two_sides_and_on_neither_side() {
+    let takes = |path: &str| role_allows(Role::Bridge, role(path).expect(path), path);
+    for border in [
+        "protocols/ieee802/wire",
+        "protocols/ieee80211/wire",
+        "protocols/ieee80211/contracts/lower-mac",
+        "protocols/ieee80211/core/datapath",
+        "protocols/network/wire",
+        "protocols/network/contracts/ethernet",
+        "portable/memory/hand-over",
+        "portable/values/bounded",
+    ] {
+        assert!(takes(border), "{border}");
+    }
+    for side in [
+        "protocols/ieee80211/core/roles/sta",
+        "protocols/ieee80211/core/upper-mac",
+        "protocols/ieee80211/core/installation",
+        "protocols/ieee80211/runtime",
+        "protocols/network/core",
+        "protocols/network/runtime",
+        "soc/espressif/esp32s31/hal",
+        "soc/espressif/family/interrupt-table",
+        "soc/espressif/family/platform/executor",
+        "soc/espressif/esp32s31/composition",
+    ] {
+        assert!(!takes(side), "{side}");
+    }
+    let bridge = "oer-protocols-bridges-ieee80211-ethernet";
+    let of_it: Vec<_> = crate::tree::packages(&crate::tree::root())
+        .into_iter()
+        .filter(|(path, manifest)| {
+            path.starts_with("protocols/")
+                && toml::to_string(manifest)
+                    .expect("a manifest")
+                    .contains(bridge)
+        })
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(
+        of_it,
+        ["protocols/bridges/ieee80211-ethernet"],
+        "neither side names it"
     );
 }

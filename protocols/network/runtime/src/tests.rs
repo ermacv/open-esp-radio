@@ -126,6 +126,9 @@ struct Wire {
     empty_takes: u64,
     registers: u64,
     incoming: VecDeque<Vec<u8>>,
+    /// Frames taken since it was asked for a buffer last, and the most there were.
+    since_look: usize,
+    most_since_look: usize,
     sent: Vec<Vec<u8>>,
     /// The next buffers that hold no frame.
     rejections: usize,
@@ -195,6 +198,7 @@ impl FramePort for WirePort {
 
     fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
         let mut wire = self.0.borrow_mut();
+        wire.since_look = 0;
         if !wire.switches.has(WireSwitch::Raised) {
             return Lent::None;
         }
@@ -265,6 +269,8 @@ impl FrameSource for WirePort {
                 wire.empty_takes += 1;
                 return Taken::Empty;
             };
+            wire.since_look += 1;
+            wire.most_since_look = wire.most_since_look.max(wire.since_look);
             let holding = wire.holding.unwrap_or(Holding::Copied(CopyReason::Format));
             (frame, holding, wire.lent_out.clone())
         };

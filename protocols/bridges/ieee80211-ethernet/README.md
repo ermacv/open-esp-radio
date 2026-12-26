@@ -1,18 +1,76 @@
 # oer-protocols-bridges-ieee80211-ethernet
 
-The bridge between Ethernet II frames and IEEE 802.11 MSDUs. It depends on
-the two codecs only: `oer-protocols-network-wire` and `oer-protocols-ieee80211-wire`.
+The network's port over the IEEE 802.11 data engine. The network knows a port that lends its
+buffers (`oer-protocols-network-contracts-ethernet`), the engine knows a network that answers its
+grants (`Sends` and `Receives` of `oer-protocols-ieee80211-core-datapath`), and neither knows the
+other: this crate joins the two, and a composition builds it.
 
-`qos::classify_wmm` takes a frame's EtherType and the payload after its
-header and returns the user priority the frame requests:
+| Part | What it is |
+| --- | --- |
+| `Radio` | the network as the engine sees it, on the radio's level |
+| `Port` | the engine as the network sees it, on the application's level: `FramePort`, `PortWakes`, `FrameSource` |
+| `Lanes`, `Marks` | what lies between them, in places that the composition gives, with the wakes that it names: it knows on which harts and levels the two ends lie |
+| `qos` | the user priority of a packet |
 
-- An outer VLAN tag's Priority Code Point takes precedence over an
-  encapsulated DSCP.
-- An IPv4 or IPv6 DSCP maps through the station-safe RFC 8325 table: CS6,
-  CS7 and unassigned codepoints fall to UP0.
-- A valid frame of another type is `Unmarked`; a VLAN or IP header the codec
-  refuses is `Malformed`. Both request best effort.
+Each end is made in a place of the composition's and stays there (`Lanes::split`); its task has the
+reference, and the network's service takes that for its port.
 
-The mapping is a policy, not an authorization: a marking can request Voice.
-The station decides the final priority from its link's QoS and admission
-control before it numbers the frame.
+One pair of ends is one interface, a station's or an access point's.
+
+## Sending
+
+1. The network raises a work: the port finds the link that reaches its station and marks the
+   priority there, once until a buffer for it comes.
+2. The engine takes the marks at its next intake, chooses who goes, and lends a buffer.
+3. The port lends the buffer on, with whom it is for; the network writes the frame where it is sent
+   from, and the port answers.
+
+Without a link a station's works wait for its access point, and a group's for the group. A work
+for a station that is no client has no way, and ends (`Way::Nowhere`).
+
+**What a buffer is for does not change.** One that was lent for a link that ended meanwhile goes back
+unused, and what waited is raised for the link that is there.
+
+## Receiving
+
+A unit crosses as it lies. One MSDU by itself is the network's to keep; the MSDUs of an A-MSDU are
+shown one after another, each copied by who wants it, and the unit goes home behind the last. The
+engine has room for as many units as the lane has free cells, and hears of a freed one only if it
+asked in vain. For a copy there is no room yet: a unit that the port cannot lend waits and is
+refused late.
+
+## Order, and what cannot be full
+
+Links, buffers and units go down in one order. So the network has read every unit that came before
+a buffer when it answers it, as the engine asks, and knows of a link before it gets a buffer for
+it. Each has its cell (`Lanes`). A link that changes faster than the network looks has one change in
+the lane, and the newest waits at the radio's end.
+
+`BUFFERS` is the number of buffers that the engine lends at once, its `LENT`, or more: the bridge says
+it as `Sends::BUFFERS`, and an engine that lends more does not build with it.
+
+## Two harts
+
+The ends may lie on two harts. The marks are a word of peers for each priority, and one of the peers
+whose change of link was read. The network marks what waits behind the change that it read, the
+radio takes the marks the other way round, and a mark once taken is never dropped: it is held while
+a change of its peer's link is unread. `src/tests.rs` runs this order over the schedules of two
+threads:
+
+```console
+cargo test --release -p oer-protocols-bridges-ieee80211-ethernet --features loom --lib
+```
+
+## Ends
+
+- A future of the network's that is dropped holds nothing of the engine's: a buffer that was taken
+  out of the lane is answered in that call, and one that lay before a received unit stays in the
+  port, for the next turn.
+- A network that stops for good leaves its port to `Port::poll_unused`, which gives every buffer
+  back as it comes; the radio's retirement waits for them.
+
+## Priorities
+
+`qos::station_user_priority` maps an IPv4 DSCP through the station-safe table of RFC 8325: CS6, CS7
+and unassigned codepoints fall to UP0. It is a policy, not an authorization: a marking can request
+Voice, and the engine decides the final priority from the link's QoS and its admission control.
