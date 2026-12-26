@@ -15,6 +15,7 @@ use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_portable_time_values::Duration;
 use oer_portable_values_counter::{Reading, Ticks};
+use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{ResetMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
@@ -98,6 +99,8 @@ pub(super) struct Session {
     pub(super) held: Cell<bool>,
     /// The next question for the MAC is refused.
     pub(super) refuses: Cell<bool>,
+    /// The cap of the PHY's on the powers of the next channels.
+    pub(super) cap: Cell<Option<QuarterDbm>>,
     /// The next channel is not tuned.
     pub(super) detuned: Cell<bool>,
     /// How each MAC came home.
@@ -137,6 +140,7 @@ impl Session {
             holds: Cell::new(None),
             held: Cell::new(false),
             refuses: Cell::new(false),
+            cap: Cell::new(None),
             detuned: Cell::new(false),
             went: RefCell::new(Vec::new()),
         });
@@ -218,7 +222,7 @@ impl Session {
                 answered = true;
                 reply.answer(match self.detuned.take() {
                     true => Err(TuneFailed),
-                    false => Ok(()),
+                    false => Ok(self.cap.get()),
                 });
             }
             if !self.holds(Question::Reset)
@@ -250,6 +254,17 @@ impl Session {
             }
         }
     }
+}
+
+/// The registers of a MAC that no port has, with their journal: a test's own steps.
+pub(super) fn apart() -> (
+    &'static Log,
+    oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess<Mac>,
+) {
+    let (log, memories) = registers(&Rc::new(Cell::new(true)));
+    let parts =
+        with_mac_parts(log, memories, |parts| parts).expect("each memory holds its block's window");
+    (log, parts.access)
 }
 
 /// A MAC's registers at its reset.

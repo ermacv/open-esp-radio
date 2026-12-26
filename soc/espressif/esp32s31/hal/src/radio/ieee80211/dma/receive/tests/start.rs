@@ -13,7 +13,7 @@ use std::boxed::Box;
 use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::{
-    ColdPriorities, ColdStart, DelaySlot, Pti, TxPowerEntry, TxPowerPair, TxPowerTable,
+    ColdPriorities, ColdStart, DelaySlot, Pti, TxPowerIndex, TxPowerPair, TxPowerTable,
     registers::cold_handshake_control,
 };
 use oer_portable_machine_model::{JournalLog, Read, Unmarked, compare_runs};
@@ -30,7 +30,7 @@ use crate::radio::ieee80211::client::ResetMac;
 use crate::radio::ieee80211::dma::receive::{RxRing, RxRingParts, RxTable};
 use crate::radio::ieee80211::init::{
     MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy,
-    MacSlowClockCalibration, MacSlowClockCalibrationSource, MacTxPowerSource, Started,
+    MacSlowClockCalibration, MacSlowClockCalibrationSource, Started,
 };
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts, words};
 use crate::radio::phy::registers::journal::RadioMemories;
@@ -73,19 +73,18 @@ impl MacSlowClockCalibrationSource for Sources {
         MacSlowClockCalibration::from_osi_value(0x1_2345)
     }
 }
-impl MacTxPowerSource for Sources {
-    fn mac_tx_power_pair(&mut self, entry: TxPowerEntry) -> TxPowerPair {
-        pair(entry.index().get())
-    }
-}
 
 /// The power of entry `entry`: another pair for each.
 fn pair(entry: usize) -> TxPowerPair {
     let primary = i8::try_from(entry).expect("the table is short") + 1;
     TxPowerPair {
-        primary,
-        alternate: primary + 64,
+        primary: TxPowerIndex::new(primary),
+        alternate: TxPowerIndex::new(primary + 64),
     }
+}
+
+fn powers() -> TxPowerTable {
+    TxPowerTable::new(core::array::from_fn(pair))
 }
 
 const STATION: [u8; 6] = [2, 0, 0, 0, 0, 1];
@@ -113,7 +112,7 @@ fn product<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfO
         panic!("the edge is there");
     };
     let prepared = ready.configure(&mut walker, &mut Sources, config);
-    let mut open = prepared.open();
+    let mut open = prepared.open(&powers());
     let (arena, fresh) = Arena::<B, BYTES>::claim(B::Right::right());
     let mut fresh: Vec<_> = fresh.collect();
     fresh.truncate(RING);
@@ -155,9 +154,6 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     walker.clear_mac_rx_walker_enable();
     registers.mac.init_receive_policies();
     registers.mac.init_he_prefix();
-    registers
-        .mac
-        .init_transmit_power(&TxPowerTable::new(core::array::from_fn(pair)));
     registers.mac.init_he_suffix();
     registers.mac.init_last_rx_buffer();
     registers.configure_phy_low_rate(PhyLowRate::Disabled);
@@ -187,7 +183,8 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
         .mac
         .publish_address(MacInterface::AccessPoint, ACCESS_POINT);
     registers.mac.disable_receive_policies();
-    // The core's opening.
+    // The powers, and the core's opening.
+    registers.mac.init_transmit_power(&powers());
     registers.mac.open_core();
     // The ring's cold publication: BASE is its first descriptor, written once
     // the descriptors are in memory.

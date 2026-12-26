@@ -3,7 +3,6 @@
 
 use core::{marker::PhantomData, mem::MaybeUninit};
 
-use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_memory_dma::{
     arena::{Arena, Brand, Handle, HandleSet, Home},
     placed::Placed,
@@ -43,6 +42,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     transmit::{CONTENDER_QUEUES, TX_QUEUES, TxAir, TxLaid},
     wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
 };
+use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
 use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     radio::ieee80211::{
@@ -146,8 +146,8 @@ pub(crate) type Air<'id> = TxAir<'id, Caps, Chain<Queue>>;
 pub(crate) type TxBuffer = TxRoom<PortBuffers, PLACE, MPDU>;
 pub(crate) type TxBook = Book<Queue, Frame, TxBuffer, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;
 /// The port's parts, which every installation's port borrows.
-pub(crate) type ProbeParts<'e> = PortParts<'e, Types<'e>, RxParts>;
-pub(crate) type ProbePort<'e, 'p, 'id> = Port<'p, 'e, 'id, Types<'e>, TxParts<'p, 'id>, RxParts>;
+pub(crate) type ProbeParts<'e> = PortParts<Types<'e>, RxParts>;
+pub(crate) type ProbePort<'e, 'p, 'id> = Port<'p, 'id, Types<'e>, TxParts<'p, 'id>, RxParts>;
 
 /// What the port is made over.
 pub(crate) struct Types<'e>(PhantomData<&'e ()>);
@@ -160,6 +160,7 @@ impl<'e> PortTypes for Types<'e> {
     type Line = Closed<'e, crate::image::WifiIrq, 0>;
     type Notify = crate::image::RadioNotify;
     type Platform = crate::radio::Sources;
+    type Targets = PhyTargets;
 }
 
 /// What an access point asks to receive: its BSS and the Probe Requests that it answers.
@@ -228,10 +229,8 @@ type OfBook = Next<OfPlaces>;
 static BOOK: Place<OfBook, MaybeUninit<TxBook>> = Place::new(MaybeUninit::uninit());
 type OfRest = Next<OfBook>;
 static REST: Place<OfRest, MaybeUninit<RingParts>> = Place::new(MaybeUninit::uninit());
-type OfPowers = Next<OfRest>;
-static POWERS: Place<OfPowers, MaybeUninit<TxPowerTable>> = Place::new(MaybeUninit::uninit());
 
-type OfGround = Next<OfPowers>;
+type OfGround = Next<OfRest>;
 /// Where the engine lies with its tables: its type names an installation, so no static does.
 static GROUND: Place<OfGround, Ground<ENGINE_OCTETS>> = Place::new(zeroed());
 pub(crate) const ENGINE_OCTETS: usize =
@@ -299,7 +298,6 @@ pub(crate) struct Memory {
     /// The transmit descriptors, which become the installation on the port's task over the arena.
     pub(crate) table: Placed<TxTable<BUFFERS>>,
     pub(crate) arena: Arena<PortBuffers, PLACE>,
-    pub(crate) powers: &'static mut MaybeUninit<TxPowerTable>,
     pub(crate) ground: &'static mut Ground<ENGINE_OCTETS>,
     pub(crate) port: &'static mut Ground<PORT_OCTETS>,
     pub(crate) air: &'static mut Ground<AIR_OCTETS>,
@@ -329,7 +327,6 @@ impl Memory {
         let (places, rights) = rights.next();
         let (book, rights) = rights.next();
         let (rest, rights) = rights.next();
-        let (powers, rights) = rights.next();
         let (ground, rights) = rights.next();
         let (key, rights) = rights.next();
         let (buffers, rights) = rights.next();
@@ -402,7 +399,6 @@ impl Memory {
             book,
             table: TX_TABLE.take(tx_table),
             arena,
-            powers: POWERS.take(powers),
             ground: GROUND.take(ground),
             port: PORT.take(port),
             air: AIR.take(air),

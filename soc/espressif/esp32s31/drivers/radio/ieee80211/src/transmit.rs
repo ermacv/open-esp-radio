@@ -406,8 +406,8 @@ pub struct TxDevice<
 
 /// The MAC's queues, as the device has them.
 pub enum TxMac<'a, 'm, M: MacPlacement> {
-    /// Of a MAC that runs, with the calibrated powers, given at the port's start and at a channel
-    /// change by the one that holds the PHY's answer.
+    /// Of a MAC that runs, with the powers of its channel
+    /// ([`ChannelPowers`](crate::powers::ChannelPowers)).
     Runs(&'a mut MacTransmit<'m, M>, &'a TxPowerTable),
     /// The radio is stopped: the MAC is at its reset or away, and nothing is asked of it.
     Stopped,

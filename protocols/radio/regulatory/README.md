@@ -19,5 +19,7 @@ crate implements `RadioChannel` for its own channel type and receives a
   domain that allocates them, and `radar_detection_required` whether a span
   overlaps one.
 - `Permitted::tx_ceiling` combines the rule's EIRP, the board's antenna gain,
-  the chip's maximum and an optional owner cap into one `TxCeiling`.
+  the chip's maximum and an optional owner cap into one conducted power.
+- A power is an `Mbm` or, as a radio's targets are, a `QuarterDbm`; a gain is a
+  `MilliBel`.
 - A domain is fixed for an installation: a country change is a reinstall.

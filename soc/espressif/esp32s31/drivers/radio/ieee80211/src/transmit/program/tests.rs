@@ -3,10 +3,10 @@
 
 extern crate std;
 
-use oer_ip_espressif_wifi_mac_block::TX_POWER_ENTRY_COUNT;
 use oer_ip_espressif_wifi_mac_block::{
     MacAifsn, MacBackoff, MacKeyEntryIndex, MacTxKey, MacTxPtiCount, MacTxTimeout, Pti, TxMic,
 };
+use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerIndex};
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16};
 use oer_protocols_ieee80211_contracts_lower_mac::PortRates;
@@ -73,8 +73,8 @@ fn powers() -> TxPowerTable {
     let mut at = 0_i8;
     TxPowerTable::new([(); TX_POWER_ENTRY_COUNT].map(|()| {
         let pair = TxPowerPair {
-            primary: at,
-            alternate: at + 50,
+            primary: TxPowerIndex::new(at),
+            alternate: TxPowerIndex::new(at + 50),
         };
         at += 1;
         pair
@@ -87,8 +87,8 @@ fn exchange(protection: MacTxProtection, rate: MacLegacyRate, at: i8) -> MacTxCo
     MacTxControlFrame {
         protection,
         rate,
-        power_primary: MacTxPowerCode::of_index(at),
-        power_alternate: MacTxPowerCode::of_index(at + 50),
+        power_primary: TxPowerIndex::new(at),
+        power_alternate: TxPowerIndex::new(at + 50),
     }
 }
 
@@ -144,8 +144,8 @@ fn an_he_single_is_an_s_mpdu_in_its_links_color() {
             bss_color: MacHeBssColor::from_bits(U32::constant::<37>()),
             spatial_reuse: MacHeSpatialReuse::code(U32::ZERO),
             software_he_control: None,
-            data_power_primary: MacTxPowerCode::of_index(20),
-            data_power_alternate: MacTxPowerCode::of_index(70),
+            data_power_primary: TxPowerIndex::new(20),
+            data_power_alternate: TxPowerIndex::new(70),
             minimum_mpdu_length: MacMinimumMpduLength::octets(U32::ZERO),
             queue: SETTINGS,
         }))
@@ -178,8 +178,8 @@ fn an_he_aggregate_holds_its_count_its_octets_and_its_minimum() {
             bss_color: MacHeBssColor::from_bits(U32::constant::<37>()),
             spatial_reuse: MacHeSpatialReuse::code(U32::ZERO),
             software_he_control: None,
-            data_power_primary: MacTxPowerCode::of_index(17),
-            data_power_alternate: MacTxPowerCode::of_index(67),
+            data_power_primary: TxPowerIndex::new(17),
+            data_power_alternate: TxPowerIndex::new(67),
             minimum_mpdu_length: minimum,
             queue: SETTINGS,
         })
@@ -218,8 +218,8 @@ fn an_ht_aggregate_holds_its_count_its_octets_and_its_minimum() {
             format: MacHtTxFormat::Ampdu(THREE),
             length: MacHtLength::of_ampdu(1_000),
             // MCS 7's entry with either guard interval.
-            data_power_primary: MacTxPowerCode::of_index(23),
-            data_power_alternate: MacTxPowerCode::of_index(73),
+            data_power_primary: TxPowerIndex::new(23),
+            data_power_alternate: TxPowerIndex::new(73),
             minimum_mpdu_length: MacMinimumMpduLength::octets(U32::constant::<73>()),
             txop: Txop::None,
             queue: SETTINGS,
@@ -251,7 +251,7 @@ fn a_non_ht_and_an_ht_single_hold_their_psdu_and_response() {
                 ),
                 rate: MacLegacyRate::Cck11M(MacDsssPreamble::Short),
                 length: MacLegacyLength::of_psdu(psdu),
-                data_power: MacTxPowerCode::of_index(7),
+                data_power: TxPowerIndex::new(7),
                 response: expected,
                 queue: SETTINGS,
             }))
@@ -269,8 +269,8 @@ fn a_non_ht_and_an_ht_single_hold_their_psdu_and_response() {
             },
             format: MacHtTxFormat::SingleMpdu,
             length: MacHtLength::of_psdu(psdu),
-            data_power_primary: MacTxPowerCode::of_index(16),
-            data_power_alternate: MacTxPowerCode::of_index(66),
+            data_power_primary: TxPowerIndex::new(16),
+            data_power_alternate: TxPowerIndex::new(66),
             minimum_mpdu_length: MacMinimumMpduLength::octets(U32::ZERO),
             txop: Txop::None,
             queue: SETTINGS,

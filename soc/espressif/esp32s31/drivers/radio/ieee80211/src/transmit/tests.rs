@@ -504,8 +504,8 @@ fn bench_over<'id, B: Brand<Window = DmaWindow>, R>(
         let mut air = TxAir::build(&mut place);
         let powers = TxPowerTable::new(
             [oer_ip_espressif_wifi_mac_block::TxPowerPair {
-                primary: 0,
-                alternate: 0,
+                primary: oer_ip_espressif_wifi_mac_block::TxPowerIndex::new(0),
+                alternate: oer_ip_espressif_wifi_mac_block::TxPowerIndex::new(0),
             }; oer_ip_espressif_wifi_mac_block::TX_POWER_ENTRY_COUNT],
         );
         let counter = Ticking::default();

@@ -107,7 +107,7 @@ operation; none of them is copied, cloned or made by default:
 | `StartingMac::look` | itself | `ReadyMac`, or itself again |
 | `ReadyMac::configure` | itself, the walker's registers lent | `PreparedMac` |
 | `StartingMac::give_up`, `PreparedMac::give_up` | itself | `HaltedMac` |
-| `PreparedMac::open` | itself | `OpenMac`, which holds the right to the four queues |
+| `PreparedMac::open` | itself, the tuned channel's powers | `OpenMac`, which holds the right to the four queues |
 | `RxRing::publish_cold` | `RxRingParts`, `&mut OpenMac` | the ring, `WalkerStart` |
 | `RxRing::enable_walker` | `WalkerStart` | `WalkerEnabled` |
 | `OpenMac::start_receive` | `&WalkerEnabled` | |

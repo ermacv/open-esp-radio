@@ -37,9 +37,9 @@ use oer_ip_espressif_wifi_mac_block::{
     MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters, MacHeTxProgram, MacHtLength, MacHtMcs,
     MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacKeyEntryIndex, MacLegacyLength,
     MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse,
-    MacMinimumMpduLength, MacTxControlFrame, MacTxDescriptorCount, MacTxKey, MacTxPowerCode,
+    MacMinimumMpduLength, MacTxControlFrame, MacTxDescriptorCount, MacTxKey,
     MacTxProgram as Program, MacTxProtection, MacTxPtiCount, MacTxQueueIndex, MacTxQueueSettings,
-    MacTxTimeout, Pti, TxMic, TxPsdu,
+    MacTxTimeout, Pti, TxMic, TxPowerIndex, TxPsdu,
 };
 use oer_portable_machine_model::{Direction, JournalLog};
 use oer_portable_memory_dma::DmaRef;
@@ -410,7 +410,10 @@ fn program(case: Case) -> Result<Program, String> {
         })
     };
     let code = |[primary, alternate]: [u8; 2]| {
-        (MacTxPowerCode::new(primary), MacTxPowerCode::new(alternate))
+        (
+            TxPowerIndex::of_code(primary),
+            TxPowerIndex::of_code(alternate),
+        )
     };
     let (power_primary, power_alternate) = code(CONTROL_POWER);
     let control = MacTxControlFrame {

@@ -74,6 +74,8 @@ oer_protocols_host_link_wire::messages! {
     topic Taken = "port/taken";
     endpoint AskLines = "port/lines" => LinesTaken;
     topic LinesTaken = "port/lines-taken";
+    endpoint Move = "port/move" => Moved;
+    topic Moved = "port/moved";
     endpoint Stop = "port/stop" => Stopped;
     topic Stopped = "port/stopped";
     endpoint Reinstall = "port/reinstall" => Reinstalled;
@@ -557,6 +559,45 @@ pub enum Stopped {
     Refused(Refusal),
 }
 
+/// Move the running radio to another channel: the gate shut behind the chain on the air, the port's
+/// retune, the gate open there.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Move {
+    /// The channel of the 2.4 GHz band, 20 MHz wide.
+    pub to: u8,
+    /// For whom.
+    pub stay: Stay,
+}
+
+/// For whom the radio moves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Stay {
+    /// For good: all that runs goes on there.
+    Home,
+    /// For the station alone, which comes back: the data rests, what waits keeps its place.
+    Away,
+    /// Back from there: the data goes on.
+    Back,
+}
+
+/// What a move came to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Moved {
+    /// The radio runs on the channel.
+    Moved {
+        /// From the request to the shut gate, in microseconds.
+        shut_micros: u32,
+        /// From the retune's request to the open gate: the MAC is silent for most of it.
+        tuned_micros: u32,
+    },
+    /// The chain on the air did not end within the bound: the gate closes still.
+    Hung,
+    /// The retune failed: the radio takes a stop alone.
+    Failed,
+    /// Nothing was done.
+    Refused(Refusal),
+}
+
 /// Release the stopped radio's installation and make the next one over the same memory: the next
 /// [`BringUp`] starts it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -644,6 +685,10 @@ pub enum Refusal {
     KeyWaits,
     /// No frame, or more than [`MOST_FRAMES`].
     Frames,
+    /// The domain does not permit the channel, or the radio has none of that number.
+    Channel,
+    /// The data does not let the radio leave so.
+    Stays,
 }
 
 oer_protocols_host_link_device::service! {
@@ -663,6 +708,7 @@ oer_protocols_host_link_device::service! {
         EndRelay(EndRelay) => command end_relay,
         Take(Take) => command take,
         AskLines(AskLines) => command ask_lines,
+        Move(Move) => command move_radio,
         Stop(Stop) => command stop,
         Reinstall(Reinstall) => command reinstall,
         AskStart(AskStart) => observe ask_start,

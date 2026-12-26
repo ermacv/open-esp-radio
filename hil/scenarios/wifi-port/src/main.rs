@@ -8,10 +8,10 @@ use std::time::Duration;
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
     AskLines, AskStart, Beacons, BringUp, BroughtUp, BssStarted, End, EndRelay, Ending, FromPeer,
-    GroupHeard, GroupSent, HearGroup, Join, Joined, Key, Leave, Left, Lines, LinesTaken, Pace,
-    Probe, Probed, Protection, Rate, RateSet, Received, Refusal, Reinstall, Reinstalled, Relay,
-    Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent, SetRate, Settled, StartBss,
-    Started, Stop, Stopped, Take, Taken, Way as Ends,
+    GroupHeard, GroupSent, HearGroup, Join, Joined, Key, Leave, Left, Lines, LinesTaken, Move,
+    Moved, Pace, Probe, Probed, Protection, Rate, RateSet, Received, Refusal, Reinstall,
+    Reinstalled, Relay, Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent, SetRate,
+    Settled, StartBss, Started, Stay, Stop, Stopped, Take, Taken, Way as Ends,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -27,7 +27,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 11] = [
+const CASES: [Case; 13] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -55,6 +55,14 @@ const CASES: [Case; 11] = [
     Case {
         name: "relay",
         run: relay,
+    },
+    Case {
+        name: "moves",
+        run: moves,
+    },
+    Case {
+        name: "move-under-a-stream",
+        run: move_under_a_stream,
     },
     Case {
         name: "lines",
@@ -344,6 +352,16 @@ fn one_way(
 /// The two stations send to each other at once through the access point, each under its own key, at
 /// either rate. The access point sends a frame on out of the buffer it came in, and copies none.
 fn relay(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    relayed(cx)?;
+    for (rate, name) in [(Rate::Ofdm24M, "ofdm-24m"), (Rate::HtMcs7, "ht-mcs7")] {
+        relay_at(cx, rate, name, Visits::None)?;
+    }
+    // Each side has as many buffers as it had, whichever they are.
+    all_stop(cx)
+}
+
+/// The boards for a relay: each station under a key of its own.
+fn relayed(cx: &mut Cx<'_>) -> Result<(), Failure> {
     boot(cx)?;
     let access_point = start(cx, AP)?.access_point;
     for ((at, station), key) in numbered().zip([Key::First, Key::Second]) {
@@ -369,30 +387,19 @@ fn relay(cx: &mut Cx<'_>) -> Result<(), Failure> {
             },
         )?;
     }
-    for (rate, name) in [(Rate::Ofdm24M, "ofdm-24m"), (Rate::HtMcs7, "ht-mcs7")] {
-        relay_at(cx, rate, name)?;
-    }
-    // Each side has as many buffers as it had, whichever they are.
-    for role in boards() {
-        let stopped = cx.device(role)?.call(Stop {}, STEP)?;
-        keep(cx, role, "relay/stopped", &stopped);
-        check(
-            matches!(
-                stopped,
-                Stopped::Stopped {
-                    home: true,
-                    anomaly: false,
-                    ..
-                }
-            ),
-            format!("relay: {role}: stop: {stopped:?}"),
-        )?;
-    }
     Ok(())
 }
 
+/// What the access point's radio does under the frames of a round.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Visits {
+    None,
+    /// It goes to another channel and comes back.
+    Another,
+}
+
 /// [`relay`] at one rate.
-fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str) -> Result<(), Failure> {
+fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, visits: Visits) -> Result<(), Failure> {
     for role in boards() {
         let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
         check(set == RateSet::Set, format!("relay: {role}: {set:?}"))?;
@@ -412,12 +419,26 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str) -> Result<(), Failure> {
             };
             posted.push(cx.device(station)?.post(send)?);
         }
+        if visits == Visits::Another {
+            // In the middle of the round's 0.4 s.
+            std::thread::sleep(Duration::from_millis(100));
+            move_to(cx, AP, AWAY, Stay::Away)?;
+            move_to(cx, AP, HOME, Stay::Back)?;
+        }
         for ((station, posted), acknowledged) in
             STATIONS.into_iter().zip(posted).zip(&mut acknowledged)
         {
             let sent = cx.device(station)?.wait(posted, STEP)?;
             let settled = settled(station, sent)?;
             *acknowledged = acknowledged.saturating_add(settled.acknowledged);
+            if visits == Visits::Another {
+                keep(
+                    cx,
+                    station,
+                    &format!("relay/{name}/round-{round}"),
+                    &settled,
+                );
+            }
         }
     }
     let relayed = cx.device(AP)?.call(EndRelay {}, STEP)?;
@@ -490,6 +511,78 @@ fn bring_up(cx: &mut Cx<'_>) -> Result<(), Failure> {
 fn each_way(cx: &mut Cx<'_>) -> Result<(), Failure> {
     afresh(cx, Protection::Open)?;
     every_way(cx, 0, Behind::Nothing, "open")
+}
+
+/// The channel of a start, and the one that the boards move to: nothing of the one is heard on the
+/// other.
+const HOME: u8 = 13;
+const AWAY: u8 = 9;
+
+/// Move `role`'s radio.
+fn move_to(cx: &mut Cx<'_>, role: &str, to: u8, stay: Stay) -> Result<(), Failure> {
+    let moved = cx.device(role)?.call(Move { to, stay }, STEP)?;
+    keep(cx, role, &format!("moved-to-{to}"), &moved);
+    check(
+        matches!(moved, Moved::Moved { .. }),
+        format!("{role}: to {to}: {moved:?}"),
+    )
+}
+
+/// Every board goes to another channel and comes back, each time with its links, its keys and its
+/// counts; apart, a board hears nobody.
+fn moves(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    afresh(cx, Protection::Sealed(Key::First))?;
+    every_way(cx, 0, Behind::Nothing, "at-home")?;
+    let forbidden = Move {
+        to: 14,
+        stay: Stay::Home,
+    };
+    let answer = cx.device(AP)?.call(forbidden, STEP)?;
+    let refused = Moved::Refused(Refusal::Channel);
+    check(answer == refused, format!("{AP}: to 14: {answer:?}"))?;
+    for role in STATIONS {
+        move_to(cx, role, AWAY, Stay::Home)?;
+    }
+    take(cx, AP)?;
+    for (_, station) in numbered() {
+        let send = Send {
+            to: 0,
+            first: FRAMES,
+            frames: APART,
+            pace: Pace::AtOnce,
+        };
+        let sent = cx.device(station)?.call(send, STEP)?;
+        keep(cx, station, "apart/sent", &sent);
+        let settled = settled(station, sent)?;
+        check(
+            settled.acknowledged == 0,
+            format!("{station}: heard on another channel: {settled:?}"),
+        )?;
+    }
+    let received = take(cx, AP)?;
+    keep(cx, AP, "apart/received", &received);
+    check(
+        received.from.iter().all(|of| *of == FromPeer::default()),
+        format!("{AP}: heard another channel: {received:?}"),
+    )?;
+    move_to(cx, AP, AWAY, Stay::Home)?;
+    every_way(cx, const { 2 * FRAMES }, Behind::Nothing, "away")?;
+    for role in boards() {
+        move_to(cx, role, HOME, Stay::Home)?;
+    }
+    every_way(cx, const { 3 * FRAMES }, Behind::Nothing, "at-home-again")?;
+    all_stop(cx)
+}
+
+/// The frames of a station whose access point is on another channel.
+const APART: u16 = 20;
+
+/// The access point leaves its channel for a moment while it relays: what it was acknowledged goes
+/// on behind its return, and the stations lose what they sent meanwhile.
+fn move_under_a_stream(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    relayed(cx)?;
+    relay_at(cx, Rate::Ofdm24M, "moved", Visits::Another)?;
+    all_stop(cx)
 }
 
 /// What a line of the log costs its writer: the radio's task says two at each pass with work while

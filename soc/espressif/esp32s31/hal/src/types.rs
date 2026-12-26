@@ -15,7 +15,9 @@ pub use crate::radio::ieee80211::registers::{
 
 /// The entries of the Wi-Fi MAC's power table, which the PHY gives a power
 /// each.
-pub use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerEntry};
+pub use oer_ip_espressif_wifi_mac_block::{
+    TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair,
+};
 
 /// The generated names of the Wi-Fi MAC's registers the HAL's public functions
 /// and fields take, under the HAL's own.

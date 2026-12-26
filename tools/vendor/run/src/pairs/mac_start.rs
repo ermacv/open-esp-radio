@@ -1,7 +1,7 @@
 //! The pair of `hal_init`: the MAC's cold start in its one call, against ours
 //! (`ResetMac::begin_cold_start`, `StartingMac::look` and `ReadyMac::configure`), which the port runs
-//! on the MAC at its reset, with the opening of the core and of the interrupt banks, which its run's
-//! start makes.
+//! on the MAC at its reset, with the powers and the opening of the core (`PreparedMac::open`) and of
+//! the interrupt banks, which its run's start makes behind the tuned channel.
 //!
 //! **The operating system.** The vendor's start calls its system through a
 //! table of functions, `g_osi_funcs_p`. The pair gives the table as memory and
@@ -15,14 +15,14 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Contents, Segment};
-use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerPair};
+use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable};
 use oer_portable_machine_model::{Access, Direction, JournalLog, Region, Width};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_hal::radio::coex::CoexPti;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
     MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy,
-    MacSlowClockCalibration, MacSlowClockCalibrationSource, MacTxPowerSource, Started,
+    MacSlowClockCalibration, MacSlowClockCalibrationSource, Started,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac_parts, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -84,6 +84,7 @@ pub const PAIR: Pair<Cold> = Pair {
         "the bank opens behind the preparation, for the causes with a handler alone",
         "the second bank stays closed",
         "the receive buffers' words are the ring's cold publication's",
+        "the powers are written behind the preparation, before the core opens",
         "two words shared with the PHY are written by the block's reset",
         "reads whose value nothing takes are left out",
         "the two interface addresses follow, and both contexts are closed",
@@ -236,14 +237,16 @@ impl MacSlowClockCalibrationSource for Platform {
         MacSlowClockCalibration::from_osi_value(CALIBRATION.into())
     }
 }
-impl MacTxPowerSource for Platform {
-    fn mac_tx_power_pair(&mut self, entry: TxPowerEntry) -> TxPowerPair {
+
+/// The powers that the pair's own [`Member::PhyGetMaxPwr`] gives the vendor.
+pub(super) fn powers() -> TxPowerTable {
+    TxPowerTable::new(TxPowerEntry::every().map(|entry| {
         let rate = entry.index().to_u8();
         TxPowerPair {
-            primary: rate.wrapping_add(PRIMARY).cast_signed(),
-            alternate: rate.wrapping_add(ALTERNATE).cast_signed(),
+            primary: TxPowerIndex::of_code(rate.wrapping_add(PRIMARY)),
+            alternate: TxPowerIndex::of_code(rate.wrapping_add(ALTERNATE)),
         }
-    }
+    }))
 }
 
 fn run_ours<'c>(
@@ -262,7 +265,7 @@ fn run_ours<'c>(
             return Err("a MAC that is ready is not found so".to_owned());
         };
         let prepared = ready.configure(&mut parts.walker, &mut Platform, config);
-        let mut open = prepared.open();
+        let mut open = prepared.open(&powers());
         open.open_interrupts();
         // Before the MAC is let go, which stops its timers.
         Ok(Made::accesses(log))
@@ -287,6 +290,8 @@ mod word {
     /// The radio's shared initialization word and the PHY's rate on the analog
     /// bus.
     pub const SHARED: [Offset; 2] = [Offset::new(0xc24), Offset::new(0x400)];
+    /// The words of the MAC's own powers, from the first to the last: `hal_init_tx_pwr`'s.
+    pub const POWERS: core::ops::RangeInclusive<Offset> = Offset::new(0x408)..=Offset::new(0x448);
     /// The word both sides read twice before two of its writes.
     pub const READ_TWICE: Offset = Offset::new(0x020);
     /// The core's gates and the MAC's control.
@@ -351,6 +356,12 @@ const ADDRESS_CHECK: u32 = 0x8000_0000;
 ///    off. Read and not run: the pair's function is `hal_init`, and these steps are
 ///    written here by the reading of `wifi_set_rx_policy`, `ic_set_rx_policy`,
 ///    `ic_set_rx_policy_ubssid_check` and `hal_mac_rx_set_policy`.
+/// 8. **The powers are written once, behind the preparation and before the core opens**
+///    ([`word::POWERS`]), the steps the vendor's own. The port tunes the channel between the two, and
+///    a power is a channel's: what the domain permits there, and the PHY's cap. The vendor writes
+///    them here and again behind its tuned channel (`chm_phy_change_channel`), so its first ones
+///    are replaced before its MAC sends. SOURCE: `BLOB_LIBPP_MAC_CHANNEL_SWITCH`; the owner's word,
+///    2026-12-26.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let access = |step: &Step| match step {
         Step::Access(access) => Some(*access),
@@ -364,6 +375,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     });
     // The vendor's last store of the bank's enable.
     let mut mask = 0;
+    let mut powers = Vec::new();
     let mut steps: Vec<Step> = changed(words::RX_CONTROL, FILL, FILL & !WALKER_ENABLE).into();
     for (at, step) in vendor.iter().enumerate() {
         if Some(at) == last_ready {
@@ -395,6 +407,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
             (Some(offset), _)
                 if word::RECEIVE_BUFFERS.contains(&offset) || word::SHARED.contains(&offset) => {}
             (_, Direction::Read) if !taken => {}
+            (Some(offset), _) if word::POWERS.contains(&offset) => powers.push(*step),
             _ => steps.push(*step),
         }
     }
@@ -435,6 +448,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     }
     change(&mut steps, word::POLICY, RECEIVE_UNICAST_CHECK, 0);
     change(&mut steps, word::POLICY, DUMP_UNICAST_CHECK, 0);
+    steps.extend(powers);
     // The core opens, the banks close and are cleared, and the first opens.
     change(&mut steps, word::GATES, GATES_CLOSED, 0);
     change(&mut steps, words::INTERRUPT_ENABLE, u32::MAX, 0);

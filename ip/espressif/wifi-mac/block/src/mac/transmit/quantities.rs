@@ -155,29 +155,6 @@ impl MacBackoff {
     }
 }
 
-/// A power code of a PPDU, the byte of the queue's `POWER%s` fields: an
-/// index of the PHY's transmit gain table, not a power in dBm.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct MacTxPowerCode(u8);
-
-impl MacTxPowerCode {
-    /// The code `code` of the PHY's table.
-    pub const fn new(code: u8) -> Self {
-        Self(code)
-    }
-
-    /// The code of a calibrated gain-table index, as the vendor stores the
-    /// signed byte: its two's complement bits.
-    pub const fn of_index(index: i8) -> Self {
-        Self(u8::from_le_bytes(index.to_le_bytes()))
-    }
-
-    /// The code as the power fields hold it.
-    pub const fn get(self) -> u8 {
-        self.0
-    }
-}
-
 /// The LENGTH of a legacy PPDU's L-SIG: the PSDU's octets, its FCS
 /// included (IEEE Std 802.11-2020, 17.3.4.4), `PLCP1`'s legacy signal.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]

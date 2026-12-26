@@ -40,6 +40,7 @@
 
 use core::mem::MaybeUninit;
 
+use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_drivers_temperature_sensor::Settled;
 use oer_soc_espressif_esp32s31_hal::radio::domain::{
     PhyHardware, PhyModule, PhyTakeDown, RadioDomain, Written,
@@ -288,7 +289,7 @@ macro_rules! registered_view {
             }
 
             /// The cap the tuned channel puts on every rate's target.
-            pub fn channel_power_cap(&self) -> crate::PhyChannelPowerCap {
+            pub fn channel_power_cap(&self) -> Option<QuarterDbm> {
                 self.state().channel_power_cap(self.channel)
             }
 
