@@ -230,7 +230,7 @@ fn associated_control_frames_walk_the_association_record_and_leaving_restores_th
     // An 802.11g association: the vendor's Basic11BGSched, from 6 Mb/s.
     assert_eq!(
         schedule,
-        crate::rate_schedule::rate_schedule(RateScheduleKind::BasicOfdm, 0).unwrap()
+        crate::rate_schedule::record(RateScheduleKind::BasicOfdm, 0)
     );
     let plan = plan_of(&selection, FrameRates::Control);
     assert_eq!(plan_walk(&plan), record_walk(schedule));
@@ -375,7 +375,7 @@ fn data_completions_adapt_the_rate_as_the_vendor_control_does() {
 fn the_control_records_a_station_uses_start_with_a_legacy_rate() {
     for schedule in [
         DEFAULT_CONTROL_SCHEDULE,
-        crate::rate_schedule::rate_schedule(RateScheduleKind::BasicOfdm, 0).unwrap(),
+        crate::rate_schedule::record(RateScheduleKind::BasicOfdm, 0),
     ] {
         assert!(
             legacy_rate(schedule_state(schedule).rate).is_some(),
@@ -601,7 +601,10 @@ fn a_delivered_outcome_feeds_its_ack_snr_to_the_rate_control() {
         );
     }
     let association = selection.control().unwrap().association();
-    assert_eq!(association.latest_ack_snr(), Some(25));
+    assert_eq!(
+        association.latest_ack_snr(),
+        Some(crate::rate_control::Snr::new(25))
+    );
     assert_eq!(
         association.filtered_ack_snr(),
         reference.association().filtered_ack_snr()

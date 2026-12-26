@@ -3,22 +3,14 @@
 //! Raw ESF, descriptor, and node layouts remain in the target adapter. This
 //! module contains only finite decisions which can be verified on the host.
 
+use oer_portable_values_bounded::{Index, bits::U32};
 use oer_protocols_ieee802_wire::EtherType;
+use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_network_wire::ip::{DsField, Ipv6HeaderPrefix};
 
-/// The classifier's protocol word: the EtherType octets as they lie in the
-/// frame, read as a little-endian `u16`.
-const fn protocol_word(ether_type: EtherType) -> u16 {
-    u16::from_le_bytes(ether_type.octets())
-}
-
-pub const ETHER_TYPE_IPV4: u16 = protocol_word(EtherType::IPV4);
-pub const ETHER_TYPE_ARP: u16 = protocol_word(EtherType::ARP);
-pub const ETHER_TYPE_EAPOL: u16 = protocol_word(EtherType::EAPOL);
-pub const ETHER_TYPE_WAPI: u16 = protocol_word(EtherType::WAPI);
-pub const ETHER_TYPE_IPV6: u16 = protocol_word(EtherType::IPV6);
-/// The vendor classifier's private priority marker.
-pub const ETHER_TYPE_VENDOR_PRIORITY: u16 = 0xeeee;
+/// The vendor classifier's private priority marker: the same octets in either
+/// order, as the classifier reads its protocol word little-endian.
+pub const VENDOR_PRIORITY: EtherType = EtherType::new(0xeeee);
 
 /// How the vendor station sends an ARP frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,18 +22,15 @@ pub enum ArpRate {
 }
 
 pub const fn uses_fixed_per_packet_rate(
-    protocol: u16,
+    protocol: EtherType,
     arp: ArpRate,
     udp_ports: Option<(u16, u16)>,
 ) -> bool {
-    if protocol == ETHER_TYPE_EAPOL || protocol == ETHER_TYPE_WAPI {
-        return true;
-    }
-    if protocol == ETHER_TYPE_ARP {
-        return matches!(arp, ArpRate::Fixed);
-    }
-    if protocol != ETHER_TYPE_IPV4 {
-        return false;
+    match protocol {
+        EtherType::EAPOL | EtherType::WAPI => return true,
+        EtherType::ARP => return matches!(arp, ArpRate::Fixed),
+        EtherType::IPV4 => {}
+        _ => return false,
     }
     match udp_ports {
         Some((source, destination)) => {
@@ -51,25 +40,24 @@ pub const fn uses_fixed_per_packet_rate(
     }
 }
 
-pub const fn user_priority(protocol: u16, ipv4_tos: Option<u8>, ipv6_prefix: Option<u32>) -> u32 {
+/// The user priority of a frame of `protocol`: the class selector of its
+/// packet's differentiated services, where it has one.
+pub fn user_priority(
+    protocol: EtherType,
+    ipv4: Option<DsField>,
+    ipv6: Option<Ipv6HeaderPrefix>,
+) -> WmmUserPriority {
+    let of = |services: DsField| {
+        Index::of_number(U32::<3>::field::<0>(u32::from(services.class_selector())))
+            .read(&WmmUserPriority::ALL)
+    };
     match protocol {
-        ETHER_TYPE_IPV4 => match ipv4_tos {
-            Some(tos) => DsField::from_bytes([tos]).class_selector() as u32,
-            None => 0,
-        },
-        ETHER_TYPE_IPV6 => match ipv6_prefix {
-            Some(prefix) => {
-                let first =
-                    oer_portable_values_bounded::bits::U8::<8>::field_u32::<24>(prefix).get();
-                let second =
-                    oer_portable_values_bounded::bits::U8::<8>::field_u32::<16>(prefix).get();
-                let header = Ipv6HeaderPrefix::from_bytes([first, second]);
-                DsField::from_bytes([header.traffic_class()]).class_selector() as u32
-            }
-            None => 0,
-        },
-        ETHER_TYPE_VENDOR_PRIORITY => 5,
-        _ => 0,
+        EtherType::IPV4 => ipv4.map_or(WmmUserPriority::UP0, of),
+        EtherType::IPV6 => ipv6.map_or(WmmUserPriority::UP0, |header| {
+            of(DsField::from_bytes([header.traffic_class()]))
+        }),
+        VENDOR_PRIORITY => WmmUserPriority::UP5,
+        _ => WmmUserPriority::UP0,
     }
 }
 
@@ -83,35 +71,33 @@ pub enum Admission {
 
 /// The priority a frame of `priority` goes out at, given which of voice,
 /// video and best effort require admission control.
-pub const fn apply_wmm_admission(mut priority: u32, admission: [Admission; 3]) -> u32 {
-    let mut access_category = match priority {
-        0 | 3 => 2,
-        1 | 2 => return priority,
-        4 | 5 => 1,
-        6 | 7 => 0,
-        _ => return 7,
-    };
-    // Exact transition pairs reconstructed from pinned
-    // libnet80211.a[ieee80211_output.o]. A transition always increases the
-    // access-category index and category 3 is terminal.
-    let [voice, video, best_effort] = admission;
-    if access_category == 0 {
+///
+/// The transitions of pinned `libnet80211.a[ieee80211_output.o]`: from voice to
+/// video, from video to best effort, from there to background, which is the
+/// last.
+pub const fn apply_wmm_admission(
+    priority: WmmUserPriority,
+    [voice, video, best_effort]: [Admission; 3],
+) -> WmmUserPriority {
+    let mut priority = priority;
+    if matches!(priority, WmmUserPriority::UP6 | WmmUserPriority::UP7) {
         if matches!(voice, Admission::Free) {
             return priority;
         }
-        priority = 5;
-        access_category = 1;
+        priority = WmmUserPriority::UP5;
     }
-    if access_category == 1 {
+    if matches!(priority, WmmUserPriority::UP4 | WmmUserPriority::UP5) {
         if matches!(video, Admission::Free) {
             return priority;
         }
-        priority = 0;
+        priority = WmmUserPriority::UP0;
     }
-    if matches!(best_effort, Admission::Free) {
-        return priority;
+    if matches!(priority, WmmUserPriority::UP0 | WmmUserPriority::UP3)
+        && matches!(best_effort, Admission::Required)
+    {
+        return WmmUserPriority::UP1;
     }
-    1
+    priority
 }
 
 #[cfg(test)]

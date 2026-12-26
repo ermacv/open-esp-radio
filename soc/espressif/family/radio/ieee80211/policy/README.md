@@ -13,7 +13,7 @@ depend on it, and portable code never does.
 | --- | --- | --- |
 | `rate_schedule` | The nine rate-schedule arenas in their post-`rcAttach` state, the `rcGetRate` record walk, the `rcReachRetryLimit` publication budget and the `rcUpdatePhyMode` rate-to-record maps | `libpp.a[trc.o]` |
 | `rate_control` | The per-association rate control over those schedules: schedule selection at association (`StaRateControlAssociation`, `rcUpdatePhyMode`), the ordinary schedule lowered under retry pressure (`rcTxUpdatePer`), the independent A-MPDU schedule moved by BlockAck windows (`rcUpdateTxDoneAmpdu2`), the ACK-SNR filter and the beamforming report rate; values only; an aggregate's BlockAck evidence enters through `BlockAckSnr`, and one without an SNR sample leaves the ACK-SNR filter as it is, a reviewed difference from the vendor | `libpp.a[trc.o]`, `libpp.a[if_hwctrl.o]::ic_set_trc`, `libnet80211.a[wl_cnx.o]::ic_set_sta` |
-| `rate_record` | The opaque twelve-byte rate-schedule record (`RateScheduleRef`), its decoded values (`RateScheduleRecordState`) and the beamforming report rate (`BeamformingReportRate`) | `libpp.a[trc.o]` |
+| `rate_record` | The opaque twelve-byte rate-schedule record (`RateScheduleRef`), its decoded values (`RateScheduleRecordState`), a record's place (`RecordIndex`), a vendor's rate code (`RateCode`) and the beamforming report's three profiles (`BeamformingReportRate`) | `libpp.a[trc.o]` |
 | `rate_code` | `wifi_phy_rate_t` codes of the records as portable `PhyRate`s, by schedule | `esp_wifi_types_generic.h` |
 | `retry_ladder` | The ordinary-MPDU retry ladder of legacy, HT and HE rates (`EspressifRetryLadder`, a portable `RateLadder`) | `libpp.a[trc.o]::{rcGetRate, rcUpdatePhyMode}` |
 | `rate_selection` | The rates of every frame a station sends (`EspressifRateSelection`, a portable `RateSelection`): a probe once at 1 Mb/s, other non-data frames on the default control record until connected and on the association's after, data from the rate control down the retry ladder within its record's budget; builds only for a port without 5 GHz whose receive metadata measures the signal (`SignalMetadata`) and whose ACK evidence carries the SNR (`AckSnr`) | `libpp.a[trc.o]::{rcGetSched, rcGetRate, rcReachRetryLimit}`, the former S31 station path |
@@ -45,7 +45,8 @@ same constraint when their retry ladder reaches legacy rates.
 
 Rate-control schedule literals are bounds-checked at compile time with an
 array-length equality. Initial PHY-mode selection chooses those complete
-records directly; it has no out-of-table index or clamp to the last record.
+records directly, by the link's format; it has no out-of-table index or clamp to
+the last record.
 The HT metric comparison uses the unadjusted threshold before selecting its
 HE record two positions lower. Unknown peer rate encodings retain the
 vendor's record-zero result. HT fallback uses the MAC's checked
@@ -55,11 +56,13 @@ transmission.
 `RateScheduleRef` retains a reference to the checked twelve-byte record, with
 private fields. Its kind and record cannot be relabelled independently; the
 record's attached index is read through `index()`. The arenas are arrays of
-records and consumers destructure fixed record arrays. On the 32-bit S31 a
+records and consumers destructure fixed record arrays. A place is an index
+below sixteen, the largest arena's length, and the arena answers whether it has a
+record there. On the 32-bit S31 a
 handle occupies eight bytes, where a kind/index pair would take two; the
 table bytes and publication budgets do not depend on it.
 
-The rate-code maps return `Option<u8>`: an unknown code, a subtraction
+The rate-code maps return `Option<RecordIndex>`: an unknown code, a subtraction
 underflow or a position outside the family's arena has no index. Valid
 callback mappings retain their recovered values. The largest private arena
 has 16 records; adding four byte-sized retry counts uses `u16`, so neither
@@ -89,10 +92,17 @@ checked tally has no error path after mutation. An association without an
 A-MPDU controller returns `AmpduUnavailable` directly before changing its
 rate or ACK-SNR state. There is no separate refusal counter or pending error
 slot for a caller to poll.
-The crate uses the canonical strict lint block.
+**What a number is, its type says.** A rate as the vendor's schedules name it is a
+`RateCode`, whose meaning depends on the schedule's kind; a share of what was sent is a
+`SuccessShare` of 128 parts, and a threshold gives part of it back for a good signal; an
+SNR is an `Snr` in dB. **The vendor compares an SNR without its sign**, though he stores
+it with one: `Snr::vendor_octet` is the one place that does it here, so an SNR below
+zero gives the greatest margin, as in the vendor. The controllers' instants and spans
+are still microseconds of the vendor's 32-bit counter.
 
 ## Known defects
 
-- **`rate_control.rs::ScheduleSelection::Invalid` keeps the current
-  schedule:** `update_tx_per` installs a schedule only on `Selected`, so an
-  invalid selection leaves a possibly too-fast rate in use.
+- **A bad signal reads as a great one** where the ACK's SNR lies below zero: the vendor's
+  comparison without the sign, kept in `Snr::vendor_octet`.
+- **The rate of frames sent alone only falls**: the vendor's evaluation that raises it
+  (`rcUpdateRate`) is not here, and `reevaluate_after_us` has no reader.

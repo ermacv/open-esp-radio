@@ -13,15 +13,17 @@
 //! minimum of the frame and slice priorities as the scheduler priority.
 
 use core::future::Future;
+use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee80211_contracts_lower_mac::ConnectionFrame;
 
-/// The priorities of a connection frame under the reconnect policy.
+/// The priorities of a connection frame under the reconnect policy, each of the
+/// four bits that the MAC takes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReconnectFramePriority {
     /// Event 46's priority, as the frame's packet priority.
-    pub packet: u8,
+    pub packet: U8<4>,
     /// The lesser of the packet priority and the slice event's priority.
-    pub scheduler: u8,
+    pub scheduler: U8<4>,
 }
 
 impl ReconnectFramePriority {

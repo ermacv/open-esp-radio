@@ -10,7 +10,7 @@
 //! (`oer-protocols-ieee80211-core-upper-mac::retry`) consumes it through
 //! [`RateLadder`].
 
-use crate::rate_record::RateScheduleKind;
+use crate::rate_record::{RateScheduleKind, RecordIndex};
 use oer_protocols_ieee80211_core_upper_mac::RateLadder;
 use oer_protocols_ieee80211_wire::phy::{
     FecCoding, HeGiLtf, HeRate, HtRate, LegacyRate, PhyRate, PpduBandwidth,
@@ -48,7 +48,10 @@ pub fn ht_retry_rate(initial: HtRate, failed_attempts: u8) -> Option<PhyRate> {
         // mcs <= 7 above, so this is the exact record index 1..=8.
         _ => 8_u8.wrapping_sub(mcs),
     };
-    let schedule = crate::rate_schedule::rate_schedule(RateScheduleKind::Dot11N, index)?;
+    let schedule = crate::rate_schedule::rate_schedule(
+        RateScheduleKind::Dot11N,
+        RecordIndex::try_from_byte(index)?,
+    )?;
     let code = schedule_rate_after_failures(schedule, failed_attempts)?;
     match phy_rate(
         RateScheduleKind::Dot11N,
@@ -84,7 +87,10 @@ pub fn he_retry_rate(initial: HeRate, failed_attempts: u8) -> Option<PhyRate> {
         HeGiLtf::Ltf2xGi1600Ns => 10_u8.wrapping_sub(mcs),
         HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns | HeGiLtf::Ltf4xGi3200Ns => return None,
     };
-    let schedule = crate::rate_schedule::rate_schedule(RateScheduleKind::Dot11Ax, index)?;
+    let schedule = crate::rate_schedule::rate_schedule(
+        RateScheduleKind::Dot11Ax,
+        RecordIndex::try_from_byte(index)?,
+    )?;
     let code = schedule_rate_after_failures(schedule, failed_attempts)?;
     let selected = phy_rate(
         RateScheduleKind::Dot11Ax,

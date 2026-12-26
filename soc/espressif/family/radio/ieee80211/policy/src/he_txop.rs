@@ -7,6 +7,28 @@ use oer_protocols_ieee80211_core_upper_mac::HeTxopRtsBudget;
 use oer_protocols_ieee80211_wire::he::{HePacketPadding, HeTxopDurationRtsThreshold};
 use oer_protocols_ieee80211_wire::phy::{HeGiLtf, HeRate};
 
+/// A span in steps of 2^-20 microseconds, which hold the vendor's binary32
+/// entries exactly: 23.2f32, 13.6f32 and 14.4f32 are not decimal tenths.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Fine(u64);
+
+impl Fine {
+    /// `micros` whole microseconds: a budget has at most 32 684 of them.
+    const fn micros(micros: u64) -> Self {
+        Self(micros.wrapping_shl(20))
+    }
+}
+
+/// The time of one HE symbol with its guard interval.
+#[derive(Clone, Copy, Debug)]
+struct Symbol(NonZeroU64);
+
+impl Symbol {
+    const GI_800: Self = Self(NonZeroU64::new(14_260_634).expect("positive symbol duration"));
+    const GI_1600: Self = Self(NonZeroU64::new(15_099_494).expect("positive symbol duration"));
+    const GI_3200: Self = Self(NonZeroU64::new(16 << 20).expect("positive symbol duration"));
+}
+
 /// The largest HE SU APEP length whose TXOP stays below the threshold.
 ///
 /// SOURCE(esp32s31): complete `libpp[if_hwctrl.o]::ic_set_he_rts_threshold_bytes_tab`
@@ -29,16 +51,10 @@ pub fn maximum_unprotected_apep_bytes(
     padding: HePacketPadding,
     rate: HeRate,
 ) -> u16 {
-    // Counts of 2^-20 microseconds represent the vendor's binary32 table
-    // entries exactly: 23.2f32, 13.6f32 and 14.4f32 are not decimal tenths.
-    const SCALE: u64 = 1 << 20;
-    const SYMBOL_800: NonZeroU64 = NonZeroU64::new(14_260_634).expect("positive symbol duration");
-    const SYMBOL_1600: NonZeroU64 = NonZeroU64::new(15_099_494).expect("positive symbol duration");
-    const SYMBOL_3200: NonZeroU64 = NonZeroU64::new(16 * SCALE).expect("positive symbol duration");
     let (preamble, symbol) = match rate.gi_ltf() {
-        HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns => (24_326_964, SYMBOL_800),
-        HeGiLtf::Ltf2xGi1600Ns => (24 * SCALE, SYMBOL_1600),
-        HeGiLtf::Ltf4xGi3200Ns => (32 * SCALE, SYMBOL_3200),
+        HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns => (Fine(24_326_964), Symbol::GI_800),
+        HeGiLtf::Ltf2xGi1600Ns => (Fine::micros(24), Symbol::GI_1600),
+        HeGiLtf::Ltf4xGi3200Ns => (Fine::micros(32), Symbol::GI_3200),
     };
     let mcs = rate.mcs().index();
     let data_bits = match mcs {
@@ -61,25 +77,27 @@ pub fn maximum_unprotected_apep_bytes(
     };
     // The checked threshold is 1..=1022. The prefix is an exact integer
     // 12..=32684 us; its scaled representation fits 35 bits.
-    let prefix = u64::from(threshold.units_32_us())
-        .wrapping_mul(32)
-        .wrapping_sub(20)
-        .wrapping_mul(SCALE);
-    let Some(after_preamble) = prefix.checked_sub(preamble) else {
+    let prefix = Fine::micros(
+        u64::from(threshold.units_32_us())
+            .wrapping_mul(32)
+            .wrapping_sub(20),
+    );
+    let Some(after_preamble) = prefix.0.checked_sub(preamble.0) else {
         return 0;
     };
     // Preserve the first subtraction's round-to-nearest, ties-to-even.
     // Subsequent subtractions are small whole microseconds: a positive
     // result has no greater magnitude and remains exactly representable.
-    let budget = round_binary32_significand(after_preamble);
-    let overhead = 16_u64
-        .wrapping_add(u64::from(padding.micros()))
-        .wrapping_add(block_ack_us)
-        .wrapping_mul(SCALE);
+    let budget = round_binary32_significand(Fine(after_preamble));
+    let overhead = Fine::micros(
+        16_u64
+            .wrapping_add(u64::from(padding.micros()))
+            .wrapping_add(block_ack_us),
+    );
     if budget <= overhead {
         return 0;
     }
-    let symbols = whole_symbols(budget.wrapping_sub(overhead), symbol).cast_signed();
+    let symbols = whole_symbols(Fine(budget.0.wrapping_sub(overhead.0)), symbol).cast_signed();
     let mut bits: i64 = data_bits;
     if rate.dcm() {
         bits /= 2;
@@ -97,23 +115,24 @@ pub fn maximum_unprotected_apep_bytes(
 }
 
 /// Round a positive fixed-point value to binary32's 24 significant bits.
-fn round_binary32_significand(value: u64) -> u64 {
+fn round_binary32_significand(span: Fine) -> Fine {
+    let Fine(value) = span;
     let shift = u64::BITS
         .wrapping_sub(value.leading_zeros())
         .saturating_sub(24);
     if shift == 0 {
-        return value;
+        return span;
     }
     // The input fits 35 bits, so shift <= 11 and every operation fits u64.
     let retained = value >> shift;
     let discarded = value & 1_u64.wrapping_shl(shift).wrapping_sub(1);
     let halfway = 1_u64.wrapping_shl(shift.wrapping_sub(1));
     let round_up = discarded > halfway || (discarded == halfway && retained & 1 != 0);
-    retained.wrapping_add(u64::from(round_up)) << shift
+    Fine(retained.wrapping_add(u64::from(round_up)) << shift)
 }
 
 /// Divide, round as binary32, then truncate, without floating point.
-fn whole_symbols(numerator: u64, symbol: NonZeroU64) -> u64 {
+fn whole_symbols(Fine(numerator): Fine, Symbol(symbol): Symbol) -> u64 {
     // The denominator is one of the positive table entries above. The
     // quotient is below 2405, so binary32 can only change its integer part
     // by rounding up to the next integer. At a power of two the spacing
@@ -157,16 +176,16 @@ mod tests {
 
     #[test]
     fn whole_symbol_rounding_handles_zero_and_power_of_two_midpoints() {
-        let symbol = NonZeroU64::new(16 << 20).unwrap();
-        assert_eq!(whole_symbols(0, symbol), 0);
-        assert_eq!(whole_symbols(1, symbol), 0);
+        let symbol = Symbol::GI_3200;
+        assert_eq!(whole_symbols(Fine(0), symbol), 0);
+        assert_eq!(whole_symbols(Fine(1), symbol), 0);
         for next in [2_u64, 4, 8, 16, 1024, 2048] {
             // Immediately below a power of two, half an f32 ULP is
             // next / 2 units of this exact binary32 symbol duration.
-            let exact = next * symbol.get();
+            let exact = next * symbol.0.get();
             let halfway = next / 2;
-            assert_eq!(whole_symbols(exact - halfway, symbol), next);
-            assert_eq!(whole_symbols(exact - halfway - 1, symbol), next - 1);
+            assert_eq!(whole_symbols(Fine(exact - halfway), symbol), next);
+            assert_eq!(whole_symbols(Fine(exact - halfway - 1), symbol), next - 1);
         }
     }
 
