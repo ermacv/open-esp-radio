@@ -9,8 +9,6 @@ decisions leave as values, and nothing waits.
 
 | Module | Decides | Inputs |
 | --- | --- | --- |
-| `retry` | The limits of one MPDU's retries and the seam of its attempts' rates | `RetryLimits`, a `RateLadder` |
-| `ampdu` | The limits of an A-MPDU's retries | `AmpduRetryPolicy` |
 | `rate_control` | The rates of a peer's data: the whole retry plan of an MPDU sent alone, the rate of an A-MPDU and the profile of the peer's sounding reports, one controller per peer (a station's access point, each station of an access point), learning from each exchange, starting from the `LinkMetric` (signal over the noise floor, required) of the frame that made the link | `RatePeer`, the width that may go now, `SingleOutcome`, `AggregateOutcome` |
 | `protection` | RTS/CTS or CTS-to-self and the control-frame rate for each PPDU, as the port's `Protection`, with the BSS facts it reads (`BssProtection`, `BasicRates`) | `BssProtection`, dot11RTSThreshold, an `HeTxopRtsBudget` |
 | `block_ack` | What a `BlockAckReport` tells of the frames sent (`Told`), nothing of those before its start, and its bits of numbers that did not go (`EarlyBits`); agreement negotiation, the receive agreements of an interface's peers and their reordering | `BlockAckReport`, received ADDBA, DELBA and BlockAckReq frames |
@@ -47,18 +45,8 @@ for every attempt. `BasicRates` reads the wire's Supported Rates codec
 ## Parameters and profiles
 
 What differs between implementations is a parameter, never a branch on a
-vendor:
-
-- `RetryLimits`: dot11ShortRetryLimit, dot11LongRetryLimit and whether an
-  ACK timeout counts against the short or the frame-class counter
-  (`RetryLimits::IEEE_DEFAULT` is seven, four and by frame class).
-- `RateLadder`: the rate of the attempt after `n` failures, supplied by the
-  rate-control owner.
-- `AmpduRetryPolicy`: MSDU lifetime and aging margin, the retry limit of an
-  unanswered aggregate and of failed protection exchanges, and whether one
-  missing subframe stays aggregated.
-- `HeTxopRtsBudget`: how many HE SU APEP octets fit below a TXOP duration
-  threshold.
+vendor: a peer's `RateControl`, and `HeTxopRtsBudget`, how many HE SU APEP octets fit
+below a TXOP duration threshold.
 
 [`oer-soc-espressif-family-radio-ieee80211-policy`](../../../../soc/espressif/family/radio/ieee80211/policy/README.md)
 supplies the Espressif values recovered from the vendor stack.
@@ -137,8 +125,7 @@ receive reorder buffer is `block_ack::reorder::RxReorderBuffer`. Adaptive
 rate control, which chooses a frame's first rate from the reports, is the
 caller's.
 
-`retry` owns portable retry state and a detached rate-series selector over
-`RateLadder`; neither retains backend policy. `block_ack::batch` returns each
+`block_ack::batch` returns each
 retained MPDU exactly once. Its `next_completion` returns a typed
 `MissingCompletion` with the unchanged completing owner if a retained entry
 is absent; the caller keeps that owner and its remaining frames. The reorder

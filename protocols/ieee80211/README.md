@@ -98,8 +98,8 @@ hardware attempt; data goes through the port's transmit side (`TxPort`),
 whose buffers and their book are the port's: the engine lays each frame
 by copy, publishes, settles and withdraws, and sees no buffer. The engine draws each chain's EDCA contention above the
 port, and the backend writes the count it is given. The port depends on
-no core. [`core/upper-mac`](core/upper-mac/README.md) owns the retry limits and the
-seam of retry rates, the reading of a BlockAck, protection and the BSS basic
+no core. [`core/upper-mac`](core/upper-mac/README.md) owns the seam of a
+peer's data rates, the reading of a BlockAck, protection and the BSS basic
 rates, management budgets and the association PHY mode. [`core/datapath`](core/datapath/README.md) holds the data plane over
 the port's transmit side, the Sequence Numbers of an interface and of its links, and the
 MAC's transmit queues. The upper MAC's

@@ -216,6 +216,7 @@ only for code proved neutral.
 | `drivers/`, a `driver` | Sequences and state over HAL atoms, a register port or IP blocks; a driver on IP blocks names no HAL item |
 | `backend` | Who fulfils a protocol's contract: a chip's driver or a host model |
 | `engine` | Who computes behind a contract: the data plane over the lower MAC's; software or a block over the cipher's |
+| `policy` | In a family's `radio/<protocol>/`: the family's values behind a core's seam, above the port; it names no driver and no HAL item |
 | `contracts/` | What a chip's HAL and the family's platform agree on: the platform's side of a chip and the staged layout |
 | `interrupt-table` | The bindings of an image's interrupts: what the chip's controller, the drivers and the platform agree on, with the router that makes its proofs. A chip's is its one table for the images on `oer`, with what stands on its rows |
 | `platform/` | Startup and execution; a chip's holds what an image needs of the board that carries it |
