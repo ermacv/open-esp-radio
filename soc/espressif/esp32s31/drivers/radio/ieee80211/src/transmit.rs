@@ -48,9 +48,8 @@ use oer_ip_espressif_wifi_mac_block::{
     MacTxCompletionStatus, MacTxDescriptorCount, MacTxDetail, MacTxEnd, MacTxKey, MacTxPtiCount,
     MacTxQueueIndex, MacTxQueueSettings, MacTxTimeout, Pti, TxMic, TxPsdu,
 };
-use oer_protocols_ieee80211_contracts_lower_mac::{
-    AckSnr, BlockAckSnr, Protection, Snr, SnrSample,
-};
+use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Protection, SnrSample};
+use oer_protocols_ieee80211_wire::power::Snr;
 
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_memory_dma::arena::Brand;

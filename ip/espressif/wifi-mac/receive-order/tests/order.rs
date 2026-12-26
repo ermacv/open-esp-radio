@@ -7,13 +7,14 @@ use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_model::{Air, Buffer, Doorbell, FLOOR, Fate, Model, SIZE};
 use oer_ip_espressif_wifi_mac_receive_order::{
-    Anomaly, CopyRefused, LastLost, Offered, Pointer, ReceiveList, Stray,
+    Anomaly, BufferBytes, CopyRefused, FrameBytes, LastLost, Offered, Pointer, ReceiveList, Stray,
+    UnitBytes,
 };
 
 const N: usize = 8;
 
 /// A walk's end over the model.
-type Ended = Result<(), Anomaly<(bool, Option<u16>)>>;
+type Ended = Result<(), Anomaly<(bool, Option<BufferBytes>)>>;
 
 /// What one service gave.
 #[derive(Debug, Default, PartialEq)]
@@ -271,13 +272,13 @@ fn a_length_the_walker_must_not_write_stops_the_walk_as_an_anomaly() {
     model.air(100, Air::Addressed);
     model.air(100, Air::Addressed);
     // A single unit's LENGTH below the floor.
-    model.corrupt_length(Index::constant::<1>(), 10);
+    model.corrupt_length(Index::constant::<1>(), BufferBytes::new(10));
     let (served, ended) = serve(&mut list, &mut model, Keep::Spares(4), &mut spare);
     assert_eq!(served.rebound, [1]);
     assert_eq!(
         ended,
         Err(Anomaly::Length {
-            word: (false, Some(10))
+            word: (false, Some(BufferBytes::new(10)))
         })
     );
 }
@@ -325,11 +326,16 @@ fn a_chain_longer_than_a_place_is_refused_with_the_unit_back() {
     let Err((refused, chain)) = chain.fit::<50>() else {
         panic!("refused");
     };
-    assert_eq!(refused, CopyRefused::Short { needed: UNIT });
+    assert_eq!(
+        refused,
+        CopyRefused::Short {
+            needed: UnitBytes::new(UNIT)
+        }
+    );
     let Ok(fit) = chain.fit::<PLACE>() else {
         panic!("fits");
     };
-    assert_eq!(fit.join(&mut [0_u8; PLACE]), UNIT);
+    assert_eq!(fit.join(&mut [0_u8; PLACE]), UnitBytes::new(UNIT));
     assert_eq!(walk.end(), Ok(()));
 }
 
@@ -493,7 +499,10 @@ fn a_join_takes_a_place_of_exactly_the_chain_s_bytes() {
     let Some(Offered::Single(single)) = walk.next_unit() else {
         panic!("a single unit");
     };
-    assert_eq!((single.len(), single.is_empty()), (100, false));
+    assert_eq!(
+        (single.len(), single.is_empty()),
+        (FrameBytes::new(100), false)
+    );
     let Ok(exchange) = single.exchange() else {
         panic!("exchangeable");
     };
@@ -501,15 +510,23 @@ fn a_join_takes_a_place_of_exactly_the_chain_s_bytes() {
     let Some(Offered::Chain(chain)) = walk.next_unit() else {
         panic!("a chain");
     };
-    assert_eq!((chain.len(), chain.is_empty()), (UNIT, false));
+    assert_eq!(
+        (chain.len(), chain.is_empty()),
+        (UnitBytes::new(UNIT), false)
+    );
     let Err((refused, chain)) = chain.fit::<{ UNIT - 1 }>() else {
         panic!("refused");
     };
-    assert_eq!(refused, CopyRefused::Short { needed: UNIT });
+    assert_eq!(
+        refused,
+        CopyRefused::Short {
+            needed: UnitBytes::new(UNIT)
+        }
+    );
     let Ok(fit) = chain.fit::<UNIT>() else {
         panic!("fits");
     };
-    assert_eq!(fit.join(&mut [0_u8; UNIT]), UNIT);
+    assert_eq!(fit.join(&mut [0_u8; UNIT]), UnitBytes::new(UNIT));
     let Some(Offered::Single(empty)) = walk.next_unit() else {
         panic!("a single unit");
     };
@@ -829,14 +846,14 @@ fn a_unit_longer_than_the_walker_s_list_is_a_length_anomaly() {
     model.extend_past_its_list(
         Index::constant::<{ N - 2 }>(),
         Index::constant::<{ N - 1 }>(),
-        40,
+        BufferBytes::new(40),
     );
     let mut walk = list.walk(&mut model);
     assert!(walk.next_unit().is_none());
     assert_eq!(
         walk.end(),
         Err(Anomaly::Length {
-            word: (false, Some(40))
+            word: (false, Some(BufferBytes::new(40)))
         })
     );
 }
@@ -962,11 +979,11 @@ fn the_first_anomaly_of_a_walk_is_the_one_its_end_answers() {
     model.air(100, Air::Addressed);
     // The second unit's length is wrong; the doorbell for the first, after it,
     // is not taken.
-    model.corrupt_length(Index::constant::<1>(), 10);
+    model.corrupt_length(Index::constant::<1>(), BufferBytes::new(10));
     model.doorbell = Doorbell::Stuck;
     let (served, ended) = serve(&mut list, &mut model, Keep::Spares(4), &mut spare);
     assert_eq!(served.rebound, [1]);
-    let word = (false, Some(10));
+    let word = (false, Some(BufferBytes::new(10)));
     assert_eq!(ended, Err(Anomaly::Length { word }));
     // What the list keeps for the walks after it is the walker's own.
     stays(&mut list, &mut model, Err(Anomaly::DoorbellPending));

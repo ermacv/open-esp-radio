@@ -9,12 +9,13 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AckSnr, AggregateEnd, AggregateOutcome, AmpduCapabilities, Band, BlockAckReport, BlockAckSnr,
     FormatWidths, HeAssociation, Ieee80211Capabilities, IndeterminateCause, LinkMetric,
     LowerMacCapabilities, MpduOctets, PhyFormat, RateSupport, ReceiveRule, RetryPlan,
-    SingleResponse, Snr, SnrSample, Support, TxOutcome, Width,
+    SingleResponse, SnrSample, Support, TxOutcome, Width,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::{HePeer, PeerFormat};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
     AloneLeft, MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer, SoundingReport,
 };
+use oer_protocols_ieee80211_wire::power::Snr;
 use oer_protocols_ieee80211_wire::{
     channel::{Channel, ChannelWidth},
     ht::ht_peer_capabilities,

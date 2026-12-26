@@ -39,13 +39,13 @@ use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, Uns
 
 #[cfg(any(test, feature = "test-support"))]
 use oer_portable_machine_mmio::Placement;
-use oer_portable_memory_dma::{DmaRef, DmaWindow};
+use oer_portable_memory_dma::{DmaRef, DmaWindow, DmaWindowAddress};
 
 use oer_ip_espressif_wifi_mac_receive_order::{
-    Completed, Cursor, Exchangeable, Geometry, Left, Pointer, Port, Rearmable, ReceiveList, Rung,
-    Stray, Walk, Word,
+    BufferBytes, Completed, Cursor, Exchangeable, FrameBytes, Geometry, Left, Pointer, Port,
+    Rearmable, ReceiveList, Rung, Stray, UnitBytes, Walk, Word,
 };
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, Length};
 
 use crate::registers::layouts::{
     WifiRxControlPrefix, WifiRxControlTail, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl,
@@ -56,10 +56,11 @@ mod descriptor;
 mod walker;
 mod words;
 
-use descriptor::{RxDescriptor, cursor_ring_index, rx_armed_word};
+use descriptor::{RxDescriptor, cursor_ring_index, descriptor_bytes, rx_armed_word};
+use walker::{CursorWords, held::Operations, of};
 pub use walker::{ReceiveWalker, Reload, Walker};
-use walker::{held::Operations, of};
-pub use words::{Limits, MacRxNextDescriptorObservation};
+use words::AddressLow;
+pub use words::Limits;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -93,24 +94,29 @@ pub type RxDescriptors<M, const N: usize> = [WifiRxDmaDescriptor<M>; N];
 pub struct Standing<const N: usize> {
     /// LAST and NEXT, as the ring's order is given them.
     pub cursor: Cursor<N>,
-    /// The accepted tail's index and whether its descriptor is completed.
-    pub tail: usize,
+    /// The accepted tail's descriptor.
+    pub tail: Index<N>,
+    /// Whether it is completed.
     pub tail_done: bool,
     /// The cursor read again behind the tail's word: another than the first where the walker went on.
     pub again: Cursor<N>,
 }
 
-/// The walker's cursor registers, LAST and NEXT, read as `(last, next)`,
-/// resolved against the ring of `N` descriptors at `base`. Zero is no
+/// The walker's cursor `words`, resolved against the ring of `N` descriptors at `base`. Zero is no
 /// descriptor's: the table lies off an address with zero low bits.
-fn cursor<M: DmaWindow, const N: usize>((last, next): (u32, u32), base: u32) -> Cursor<N> {
-    let pointer = |low| match (low, cursor_ring_index::<M, N>(low, base)) {
-        (0, _) => Pointer::Zero,
+fn cursor<M: DmaWindow, const N: usize>(
+    words: CursorWords,
+    base: DmaWindowAddress<M>,
+) -> Cursor<N> {
+    let pointer = |low| match (low, cursor_ring_index(low, base)) {
+        (AddressLow::ZERO, _) => Pointer::Zero,
         (_, Some(at)) => Pointer::At(at),
-        (_, None) => Pointer::Elsewhere(Stray::new(low)),
+        (_, None) => Pointer::Elsewhere(Stray::new(low.get())),
     };
-    let [last, next] = [last, next].map(pointer);
-    Cursor { last, next }
+    Cursor {
+        last: pointer(words.last),
+        next: pointer(words.next),
+    }
 }
 
 /// A ring's descriptor table, placed once: its descriptors, which the walker
@@ -130,8 +136,8 @@ impl<M: DmaWindow + 'static, const N: usize> RxTable<M, N> {
     }
 
     /// The ring's first address, which the walker's cursor reads against.
-    const fn base(&self) -> u32 {
-        self.at.address().get()
+    const fn base(&self) -> DmaWindowAddress<M> {
+        self.at.address()
     }
 }
 
@@ -247,8 +253,8 @@ where
 {
     /// Every descriptor's armed control word: `OWNER` set, `RX_DONE` clear,
     /// its size and length the buffer's.
-    const ARMED: WifiRxDmaDescriptorControl = match rx_armed_word(B::SIZE) {
-        Some(word) => word,
+    const ARMED: WifiRxDmaDescriptorControl = match descriptor_bytes(B::SIZE) {
+        Some(size) => rx_armed_word(size),
         None => panic!("a receive buffer's size fits a descriptor's size field"),
     };
 
@@ -430,10 +436,10 @@ where
             .rx_done();
         let again = of(&mut self.walker).cursor();
         Standing {
-            cursor: cursor::<B::Window, N>(read, self.table.base()),
-            tail: tail.get(),
+            cursor: cursor(read, self.table.base()),
+            tail,
             tail_done,
-            again: cursor::<B::Window, N>(again, self.table.base()),
+            again: cursor(again, self.table.base()),
         }
     }
 
@@ -512,8 +518,8 @@ where
 /// The bytes a chain's last buffer holds: below the floor only, or past it
 /// too.
 pub enum LastBytes<B: Brand> {
-    /// `n <= FLOOR` bytes, all below the floor; the empty span above it.
-    Floor(usize, Span<B>),
+    /// These bytes, all below the floor; the empty span above it.
+    Floor(Length<FLOOR>, Span<B>),
     /// The floor's bytes and the span above it.
     Beyond(Span<B>),
 }
@@ -530,7 +536,7 @@ impl<B: Brand> LastBytes<B> {
     /// How many they are.
     const fn len(&self) -> usize {
         match self {
-            Self::Floor(bytes, _) => *bytes,
+            Self::Floor(bytes, _) => bytes.get(),
             Self::Beyond(span) => B::FLOOR.saturating_add(span.len()),
         }
     }
@@ -570,14 +576,14 @@ where
     type Last = LastBytes<B>;
 
     fn cursor(&mut self) -> Cursor<N> {
-        cursor::<B::Window, N>(of(self.walker).cursor(), self.at.address().get())
+        cursor(of(self.walker).cursor(), self.at.address())
     }
 
     fn word(&self, at: Index<N>) -> Word {
         let word = self.descriptor(at).word0();
         if word.rx_done() {
             Word::Done {
-                length: word.length(),
+                length: BufferBytes::new(word.length()),
             }
         } else {
             Word::Armed
@@ -588,31 +594,35 @@ where
         self.descriptor(at).word0()
     }
 
-    fn single(&self, length: u16) -> Option<Span<B>> {
-        usize::from(length)
+    fn single(&self, length: BufferBytes) -> Option<Span<B>> {
+        length
+            .get()
             .checked_sub(FRAME_AT)
             .and_then(|bytes| Span::new(FRAME_AT, bytes))
     }
 
-    fn single_len(&self, frame: Span<B>) -> usize {
-        frame.len()
+    fn single_len(&self, frame: Span<B>) -> FrameBytes {
+        FrameBytes::new(frame.len())
     }
 
-    fn chain_last(&self, length: u16) -> Option<LastBytes<B>> {
-        let length = usize::from(length);
-        let empty = Span::new(B::FLOOR, 0)?;
-        match length {
-            0 => None,
-            length if length <= B::FLOOR => Some(LastBytes::Floor(length, empty)),
-            length => Span::new(B::FLOOR, length.saturating_sub(B::FLOOR)).map(LastBytes::Beyond),
+    fn chain_last(&self, length: BufferBytes) -> Option<LastBytes<B>> {
+        // The brand's floor is the MAC's ([`RxRing::HEADER`]).
+        match Length::<FLOOR>::new(length.get()) {
+            Ok(Length::ZERO) => None,
+            Ok(bytes) => Some(LastBytes::Floor(bytes, Span::new(B::FLOOR, 0)?)),
+            Err(beyond) => {
+                Span::new(B::FLOOR, beyond.length.saturating_sub(B::FLOOR)).map(LastBytes::Beyond)
+            }
         }
     }
 
-    fn chain_len(&self, count: usize, last: LastBytes<B>) -> usize {
-        count
-            .saturating_sub(1)
-            .saturating_mul(B::SIZE)
-            .saturating_add(last.len())
+    fn chain_len(&self, count: usize, last: LastBytes<B>) -> UnitBytes {
+        UnitBytes::new(
+            count
+                .saturating_sub(1)
+                .saturating_mul(B::SIZE)
+                .saturating_add(last.len()),
+        )
     }
 
     fn rebind(&mut self, unit: Exchangeable<N, Span<B>>, spare: Handle<B>) -> Handle<B> {
@@ -639,7 +649,7 @@ where
         self.arena.reclaim(released)
     }
 
-    fn copy_chain(&self, unit: &Completed<N>, last: LastBytes<B>, into: &mut [u8]) -> usize {
+    fn copy_chain(&self, unit: &Completed<N>, last: LastBytes<B>, into: &mut [u8]) -> UnitBytes {
         Chain {
             arena: &self.arena,
             lents: self.slots,
@@ -685,7 +695,8 @@ where
         walker.ring();
         walker.fence();
         let left = settle(Settle::new(RELOAD_SETTLE, self.counter), || {
-            (walker.reload() == Reload::Accepted && walker.cursor().1 != 0).then_some(())
+            (walker.reload() == Reload::Accepted && walker.cursor().next != AddressLow::ZERO)
+                .then_some(())
         });
         match left {
             Ok(()) => Left::Moved(self.cursor()),
@@ -722,13 +733,13 @@ where
 {
     /// Copy the unit's first bytes into `out`, as many as fit: the count
     /// copied.
-    pub fn copy_to(&self, out: &mut [u8]) -> usize {
+    pub fn copy_to(&self, out: &mut [u8]) -> UnitBytes {
         let mut copied = 0;
         for offset in 0..self.count {
             let lent = self.first.advance(offset).entry(self.lents);
             let (span, below) = match self.last {
                 _ if offset.saturating_add(1) != self.count => (Span::FULL, B::FLOOR),
-                LastBytes::Floor(bytes, empty) => (empty, bytes),
+                LastBytes::Floor(bytes, empty) => (empty, bytes.get()),
                 LastBytes::Beyond(span) => (span, B::FLOOR),
             };
             #[expect(
@@ -758,6 +769,6 @@ where
                 }
             });
         }
-        copied
+        UnitBytes::new(copied)
     }
 }

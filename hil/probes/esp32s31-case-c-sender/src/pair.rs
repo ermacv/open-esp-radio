@@ -248,7 +248,6 @@ pub(crate) fn counters(
             fcs_error: primary.fcs_error,
             abort: primary.abort,
             abort_fcs_pass: primary.abort_fcs_pass,
-            power_drop_error: primary.power_drop_error,
             signal_field: primary.signal_field,
             end: primary.end,
             data_success: primary.data_success,
@@ -260,17 +259,18 @@ pub(crate) fn counters(
             rts_interrupt: primary.rts_interrupt,
         },
         decode: service::DecodeCounters {
-            brx_agc: decode.brx_agc,
-            brx: decode.brx,
-            nrx: decode.nrx,
-            nrx_abort: decode.nrx_abort,
-            nrx_agc_exit: decode.nrx_agc_exit,
-            nrx_baseband_off: decode.nrx_baseband_off,
-            nrx_fdm_watchdog: decode.nrx_fdm_watchdog,
-            nrx_restart: decode.nrx_restart,
-            nrx_service: decode.nrx_service,
-            nrx_tx_over: decode.nrx_tx_over,
-            nrx_unsupported: decode.nrx_unsupported,
+            brx_agc: decode.brx_agc.to_u16(),
+            brx: decode.brx.to_u16(),
+            nrx: decode.nrx.to_u16(),
+            nrx_abort: decode.nrx_abort.to_u16(),
+            nrx_agc_exit: decode.nrx_agc_exit.to_u16(),
+            nrx_baseband_off: decode.nrx_baseband_off.to_u16(),
+            nrx_fdm_watchdog: decode.nrx_fdm_watchdog.to_u16(),
+            nrx_restart: decode.nrx_restart.to_u16(),
+            nrx_service: decode.nrx_service.to_u16(),
+            nrx_tx_over: decode.nrx_tx_over.to_u16(),
+            nrx_unsupported: decode.nrx_unsupported.to_u16(),
+            nrx_power_drop: decode.nrx_power_drop.to_u16(),
         },
         hang: service::HangCounters {
             rx: hang.rx,
@@ -324,7 +324,7 @@ pub(crate) fn standing_of<const N: usize>(standing: Standing<N>) -> service::Sta
     service::Standing {
         last: pointer(standing.cursor.last),
         next: pointer(standing.cursor.next),
-        tail: index(standing.tail),
+        tail: index(standing.tail.get()),
         tail_word: if standing.tail_done {
             service::TailWord::Completed
         } else {

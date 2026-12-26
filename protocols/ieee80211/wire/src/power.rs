@@ -19,14 +19,31 @@ impl Dbm {
         self.0
     }
 
-    /// This power over `floor`, in dB, wrapping as a signed octet does.
-    pub const fn over(self, floor: Self) -> i8 {
-        self.0.wrapping_sub(floor.0)
+    /// This power, a signal's, over that of the noise, wrapping as a signed octet does.
+    pub const fn over(self, noise: Self) -> Snr {
+        Snr(self.0.wrapping_sub(noise.0))
     }
 
     /// Whether this power is at most `margin` below `other`, or above it.
     pub fn within(self, margin: Decibels, other: Self) -> bool {
         i16::from(self.0) >= i16::from(other.0).saturating_sub(i16::from(margin.0))
+    }
+}
+
+/// A signal over the noise, in dB, as a signed octet holds it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(transparent)]
+pub struct Snr(i8);
+
+impl Snr {
+    /// `db` dB.
+    pub const fn new(db: i8) -> Self {
+        Self(db)
+    }
+
+    /// The dB.
+    pub const fn db(self) -> i8 {
+        self.0
     }
 }
 
@@ -43,7 +60,7 @@ impl Decibels {
 
 #[cfg(test)]
 mod tests {
-    use super::{Dbm, Decibels};
+    use super::{Dbm, Decibels, Snr};
 
     #[test]
     fn a_power_is_within_a_margin_of_a_stronger_one_and_of_each_weaker() {
@@ -58,8 +75,9 @@ mod tests {
     #[test]
     fn a_power_is_its_dbm_and_its_distance_from_a_floor_is_in_db() {
         assert_eq!(Dbm::new(-40).get(), -40);
-        assert_eq!(Dbm::new(-40).over(Dbm::new(-95)), 55);
-        assert_eq!(Dbm::new(i8::MAX).over(Dbm::new(i8::MIN)), -1);
+        assert_eq!(Dbm::new(-40).over(Dbm::new(-95)), Snr::new(55));
+        assert_eq!(Dbm::new(-95).over(Dbm::new(-91)).db(), -4);
+        assert_eq!(Dbm::new(i8::MAX).over(Dbm::new(i8::MIN)).db(), -1);
         assert!(Dbm::new(-40) > Dbm::new(-95));
     }
 }

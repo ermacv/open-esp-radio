@@ -13,8 +13,9 @@ use core::num::NonZeroU16;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AckSnr, AggregateEnd, AggregateOutcome, BlockAckSnr, LinkMetric, RateSupport, RetryPlan,
-    SingleResponse, Snr, SnrSample, TxOutcome, Width,
+    SingleResponse, SnrSample, TxOutcome, Width,
 };
+use oer_protocols_ieee80211_wire::power::Snr;
 use {crate::phy_mode::PeerFormat, oer_protocols_ieee80211_wire::phy::PhyRate};
 
 mod legacy;
@@ -139,7 +140,7 @@ pub enum AloneLeft<A> {
 ///
 /// ```
 /// use core::num::NonZeroU16;
-/// use oer_protocols_ieee80211_contracts_lower_mac::Snr;
+/// use oer_protocols_ieee80211_wire::power::Snr;
 /// use oer_protocols_ieee80211_core_upper_mac::rate_control::{
 ///     BlockAckTally, MpduOutcome, RateControl,
 /// };

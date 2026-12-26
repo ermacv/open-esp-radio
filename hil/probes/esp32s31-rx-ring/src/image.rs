@@ -1217,7 +1217,10 @@ fn rate(counts: &mut Counts, header: &[u8; FRAME_AT]) {
 /// with what the ring gave. A tail that came after the copy leaves an earlier unit's.
 fn told(counts: &mut Counts, header: &[u8; FRAME_AT], frame: &[u8]) {
     use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received;
-    let vouched = received::frame(header, keeper::FrameBytes::new(frame.len()));
+    let vouched = received::frame(
+        header,
+        oer_ip_espressif_wifi_mac_receive_order::FrameBytes::new(frame.len()),
+    );
     counts.headers = counts.headers.saturating_add(u32::from(vouched.is_err()));
 }
 

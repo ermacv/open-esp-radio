@@ -13,31 +13,11 @@ use oer_portable_values_bounded::bits::U32;
 use super::walker::ReceiveWalker;
 use crate::Prepared;
 use crate::registers::layouts::WifiRxDmaDescriptor;
-use crate::registers::{rx_control::WalkerEnable, rx_descriptor_base};
+use crate::registers::{rx_control::WalkerEnable, rx_descriptor_base, rx_last_descriptor};
 
-/// Field-level observation of `RX_NEXT_DESCRIPTOR`.
-///
-/// Keeping the address and unknown hardware state separate preserves the
-/// vendor's complete-word zero predicate without publishing a register image.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacRxNextDescriptorObservation {
-    address_low: u32,
-    upper_opaque: u16,
-}
-
-impl MacRxNextDescriptorObservation {
-    pub const fn address_low(self) -> u32 {
-        self.address_low
-    }
-
-    pub const fn is_zero(self) -> bool {
-        self.address_low == 0 && self.upper_opaque == 0
-    }
-
-    pub const fn has_unknown_upper_state(self) -> bool {
-        self.upper_opaque != 0
-    }
-}
+/// The low bits of an address, as the walker's registers hold one: a cursor register's and the two
+/// limits'. The other bits are the window's.
+pub(super) type AddressLow = U32<{ rx_last_descriptor::ADDRESS_LOW_WIDTH }>;
 
 /// The memory the MAC is held to, by the offsets of its first octet and its last: the image's whole
 /// DMA memory, as its link gives it.
@@ -71,8 +51,8 @@ impl MacRxNextDescriptorObservation {
 /// SOURCE(esp32s31): `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Limits {
-    first: U32<20>,
-    last: U32<20>,
+    first: AddressLow,
+    last: AddressLow,
 }
 
 impl Limits {
@@ -86,10 +66,10 @@ impl Limits {
     }
 }
 
-/// The low twenty bits of an address, which the two words hold.
-const fn offset(address: usize) -> U32<20> {
+/// The bits of an address that the two words hold.
+const fn offset(address: usize) -> AddressLow {
     let [first, second, third, ..] = address.to_le_bytes();
-    U32::field::<0>(u32::from_le_bytes([first, second, third, 0]))
+    AddressLow::field::<0>(u32::from_le_bytes([first, second, third, 0]))
 }
 
 impl<P: Placement> ReceiveWalker<P> {
@@ -125,16 +105,12 @@ impl<P: Placement> ReceiveWalker<P> {
         });
     }
 
-    pub(super) fn mac_rx_last_descriptor_low(&self) -> u32 {
-        self.0.read_rx_last_descriptor().address_low().get()
+    pub(super) fn mac_rx_last_descriptor_low(&self) -> AddressLow {
+        self.0.read_rx_last_descriptor().address_low()
     }
 
-    pub(super) fn mac_rx_next_descriptor(&self) -> MacRxNextDescriptorObservation {
-        let observation = self.0.read_rx_next_descriptor();
-        MacRxNextDescriptorObservation {
-            address_low: observation.address_low().get(),
-            upper_opaque: (observation.bits_20_31_opaque()).to_u16(),
-        }
+    pub(super) fn mac_rx_next_descriptor_low(&self) -> AddressLow {
+        self.0.read_rx_next_descriptor().address_low()
     }
 
     /// Whether the append/reload doorbell is still pending: the hardware

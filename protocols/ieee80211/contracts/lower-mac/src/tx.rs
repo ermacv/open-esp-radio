@@ -8,7 +8,7 @@
 //! [`AggregateWent`](crate::AggregateWent)).
 
 use oer_portable_time_values::Duration;
-use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+use oer_protocols_ieee80211_wire::{power::Snr, sequence::SequenceNumber};
 
 /// The response the attempt solicits, which the hardware waits for.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -154,23 +154,6 @@ pub trait AckSnr {
 pub trait BlockAckSnr {
     /// The BlockAck's SNR sample.
     fn snr_sample(&self) -> SnrSample;
-}
-
-/// The signal of a response over the noise, in dB, as a signed octet holds it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(transparent)]
-pub struct Snr(i8);
-
-impl Snr {
-    /// `db` dB.
-    pub const fn new(db: i8) -> Self {
-        Self(db)
-    }
-
-    /// The dB.
-    pub const fn db(self) -> i8 {
-        self.0
-    }
 }
 
 /// Whether a response carried an SNR measurement.

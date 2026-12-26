@@ -22,12 +22,13 @@ use crate::rate_schedule::{schedule_attempts, schedule_state};
 use crate::retry_ladder::ordinary_retry_rate;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Band, Ieee80211Capabilities, LinkMetric, RateSupport, RetryPlan, RetryStage, Snr, Width,
+    Band, Ieee80211Capabilities, LinkMetric, RateSupport, RetryPlan, RetryStage, Width,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
     BlockAckTally, MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer, SoundingReport,
 };
+use oer_protocols_ieee80211_wire::power::Snr;
 use oer_protocols_ieee80211_wire::{
     channel::ChannelWidth,
     he::{HeDcmConstellation, HeMcsNssSupport},
@@ -1305,7 +1306,7 @@ const fn ht_metric_schedule(
             }
         };
     }
-    match metric.db() {
+    match metric.snr().db() {
         ..=8 => threshold!(11),
         9..=11 => threshold!(8),
         12..=13 => threshold!(7),
@@ -1328,7 +1329,7 @@ pub(crate) fn select_phy_mode(input: PhyModeSelectionInput) -> PhyModeSelection 
     let highest = highest_rate_schedule(input);
     let lora_fallback = LORA_1;
 
-    let metric = input.metric.db();
+    let metric = input.metric.snr().db();
     let (current, secondary, floor, schedule_count, index_map, ampdu) = match input.phy {
         StaRateControlPhy::Dot11B => {
             let current = if input.peer_highest_rate.is_some() {
@@ -1458,7 +1459,7 @@ pub const fn sounding_report(
 ) -> SoundingReport {
     // Record offsets 0x8f and 0x90: the DCM receive and the ER SU
     // permission.
-    if metric.db() > 13 {
+    if metric.snr().db() > 13 {
         SoundingReport::LowestIndex
     } else if matches!(features.dcm_receive, DcmReceive::Supported)
         && features.extended_range_single_user_permitted

@@ -71,7 +71,7 @@ fn run_ours<'c>(
 
 /// The MAC's local-time counter in its block (`modem_pwr`).
 /// SOURCE: BLOB_LIBPP_MAC_LOCAL_TIME.
-const MAC_LOCAL_TIME: Offset = Offset::new(0x800);
+pub(super) const MAC_LOCAL_TIME: Offset = Offset::new(0x800);
 
 /// How ours differs from the vendor's `phy_dis_hw_set_freq_new`, computed from the
 /// vendor's steps: the vendor's, but

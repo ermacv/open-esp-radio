@@ -23,7 +23,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     ChainLength, EdcaParameterSet, FrameSet, PairwiseAt, Protection, RetryStage, SupportedEdca,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{HardwareIs, TxPort, VifRole};
-use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RateSupport, Snr, Width};
+use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RateSupport, Width};
 use oer_protocols_ieee80211_contracts_lower_mac::{ReceivePort, RetryPlan, TxTypes};
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
@@ -47,6 +47,7 @@ use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, LegacyRate, PhyRate, PpduBandwidth,
 };
 use oer_protocols_ieee80211_wire::power::Dbm;
+use oer_protocols_ieee80211_wire::power::Snr;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;

@@ -86,7 +86,7 @@ impl RxMetadata for RxMeta {
 /// narrowed to a signed byte as the vendor's `ic_set_trc` does: what a rate
 /// controller starts from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LinkMetric(i8);
+pub struct LinkMetric(oer_protocols_ieee80211_wire::power::Snr);
 
 impl LinkMetric {
     /// The metric of a frame received at `rssi` over `noise_floor`.
@@ -97,8 +97,8 @@ impl LinkMetric {
         Self(rssi.over(noise_floor))
     }
 
-    /// The metric in dB.
-    pub const fn db(self) -> i8 {
+    /// The ratio.
+    pub const fn snr(self) -> oer_protocols_ieee80211_wire::power::Snr {
         self.0
     }
 }

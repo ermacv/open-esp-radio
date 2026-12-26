@@ -107,7 +107,7 @@ checked tally has no error path.
 **What a number is, its type says.** A rate as the vendor's schedules name it is a
 `RateCode`, whose meaning depends on the schedule's kind; a share of what was sent is a
 `SuccessShare` of 128 parts, and a threshold gives part of it back for a good signal; an
-SNR is the port contract's `Snr`, in dB. **An SNR has its sign**, a
+SNR is the wire's `Snr` (`power`), in dB. **An SNR has its sign**, a
 departure from the vendor by the owner's word: he stores a signed octet and compares it
 without its sign, so that -1 dB reads as 255 and a link that hears nothing keeps its rate. The pair
 `rate-good` of `cargo vendor-run` shows both.

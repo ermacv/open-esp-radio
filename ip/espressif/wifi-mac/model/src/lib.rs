@@ -32,7 +32,8 @@
 use std::{cell::RefCell, collections::BTreeSet, vec::Vec};
 
 use oer_ip_espressif_wifi_mac_receive_order::{
-    Completed, Cursor, Exchangeable, Geometry, Left, Pointer, Port, Rearmable, Rung, Word,
+    BufferBytes, Completed, Cursor, Exchangeable, FrameBytes, Geometry, Left, Pointer, Port,
+    Rearmable, Rung, UnitBytes, Word,
 };
 use oer_portable_values_bounded::Index;
 
@@ -78,7 +79,7 @@ struct Descriptor<const N: usize> {
     /// Armed for the walker.
     armed: bool,
     /// Completed as a unit's last descriptor, with its `LENGTH`.
-    done: Option<u16>,
+    done: Option<BufferBytes>,
     link: Option<Index<N>>,
 }
 
@@ -199,7 +200,9 @@ impl<const N: usize> Model<N> {
             descriptor.buffer.frame = Some(Frame { serial, bytes });
         }
         let whole = before.len().saturating_mul(SIZE);
-        end.slot(&mut self.descriptors).done = u16::try_from(total.saturating_sub(whole)).ok();
+        end.slot(&mut self.descriptors).done = u16::try_from(total.saturating_sub(whole))
+            .ok()
+            .map(BufferBytes::new);
         self.last = Some(*end);
         self.next = link;
         Fate::Stored
@@ -232,7 +235,7 @@ impl<const N: usize> Model<N> {
     /// The unit completed at `from` extended to `to`, which is written and
     /// completed with `length` whether a link gave it or not: a walker that
     /// writes past its list, what it must not do.
-    pub fn extend_past_its_list(&mut self, from: Index<N>, to: Index<N>, length: u16) {
+    pub fn extend_past_its_list(&mut self, from: Index<N>, to: Index<N>, length: BufferBytes) {
         from.slot(&mut self.descriptors).done = None;
         let descriptor = to.slot(&mut self.descriptors);
         descriptor.armed = false;
@@ -243,7 +246,7 @@ impl<const N: usize> Model<N> {
 
     /// The completed descriptor `at`'s `LENGTH` replaced: what the walker must
     /// not write.
-    pub fn corrupt_length(&mut self, at: Index<N>, length: u16) {
+    pub fn corrupt_length(&mut self, at: Index<N>, length: BufferBytes) {
         at.slot(&mut self.descriptors).done = Some(length);
     }
 
@@ -264,9 +267,9 @@ impl<const N: usize> Geometry for Model<N> {
 
 impl<const N: usize> Port<N> for Model<N> {
     type Buffer = Buffer;
-    type Control = (bool, Option<u16>);
-    type Single = usize;
-    type Last = usize;
+    type Control = (bool, Option<BufferBytes>);
+    type Single = FrameBytes;
+    type Last = BufferBytes;
 
     fn cursor(&mut self) -> Cursor<N> {
         let pointer = |at: Option<Index<N>>| at.map_or(Pointer::Zero, Pointer::At);
@@ -294,30 +297,31 @@ impl<const N: usize> Port<N> for Model<N> {
         (descriptor.armed, descriptor.done)
     }
 
-    fn single(&self, length: u16) -> Option<usize> {
-        let length = usize::from(length);
+    fn single(&self, length: BufferBytes) -> Option<FrameBytes> {
+        let length = length.get();
         (FLOOR..=SIZE)
             .contains(&length)
-            .then(|| length.saturating_sub(FLOOR))
+            .then(|| FrameBytes::new(length.saturating_sub(FLOOR)))
     }
 
-    fn single_len(&self, frame: usize) -> usize {
+    fn single_len(&self, frame: FrameBytes) -> FrameBytes {
         frame
     }
 
-    fn chain_last(&self, length: u16) -> Option<usize> {
-        let length = usize::from(length);
-        (1..=SIZE).contains(&length).then_some(length)
+    fn chain_last(&self, length: BufferBytes) -> Option<BufferBytes> {
+        (1..=SIZE).contains(&length.get()).then_some(length)
     }
 
-    fn chain_len(&self, count: usize, last: usize) -> usize {
-        count
-            .saturating_sub(1)
-            .saturating_mul(SIZE)
-            .saturating_add(last)
+    fn chain_len(&self, count: usize, last: BufferBytes) -> UnitBytes {
+        UnitBytes::new(
+            count
+                .saturating_sub(1)
+                .saturating_mul(SIZE)
+                .saturating_add(last.get()),
+        )
     }
 
-    fn rebind(&mut self, unit: Exchangeable<N, usize>, spare: Buffer) -> Buffer {
+    fn rebind(&mut self, unit: Exchangeable<N, FrameBytes>, spare: Buffer) -> Buffer {
         let descriptor = unit.unit().first().slot(&mut self.descriptors);
         assert!(descriptor.done.is_some(), "a rebind of a completed unit");
         let out = descriptor.buffer;
@@ -331,7 +335,7 @@ impl<const N: usize> Port<N> for Model<N> {
         out
     }
 
-    fn copy_chain(&self, unit: &Completed<N>, last: usize, into: &mut [u8]) -> usize {
+    fn copy_chain(&self, unit: &Completed<N>, last: BufferBytes, into: &mut [u8]) -> UnitBytes {
         let bytes = self.chain_len(unit.count(), last);
         let serial = unit
             .first()
@@ -341,7 +345,9 @@ impl<const N: usize> Port<N> for Model<N> {
             .map_or(0, |frame| frame.serial);
         // The serial's low octet: what a test's frames differ in.
         let [octet, ..] = serial.to_le_bytes();
-        into.iter_mut().take(bytes).for_each(|place| *place = octet);
+        into.iter_mut()
+            .take(bytes.get())
+            .for_each(|place| *place = octet);
         bytes
     }
 
