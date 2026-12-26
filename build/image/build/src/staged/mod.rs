@@ -176,7 +176,8 @@ pub(crate) fn build<H: Hold>(
     let policy = StackPolicy::load(fs, &root.join(&spec.stack_policy))?
         .for_image(harts)?
         .with_image_stack_margin(stacks.margin_percent)
-        .with_image_guards(stacks.isr_guard, stacks.task_guard);
+        .with_image_guards(stacks.isr_guard, stacks.task_guard)
+        .with_image_paint(stacks.paint);
     let reviews =
         oer_build_image_checks::stack::CoveragePolicy::of_image(&profile.facts.id, own_reviews)?;
     let Compiled {

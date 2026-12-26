@@ -84,12 +84,19 @@ pub(crate) struct SessionDevice {
     elfs: Vec<(&'static str, PathBuf)>,
     /// The checks of the linked image that it broke.
     broken: Vec<crate::run::Broken>,
+    /// The bounds of the image's stacks.
+    bounds: crate::stacks::Bounds,
 }
 
 impl SessionDevice {
     /// The checks of the linked image that it broke.
     pub(crate) fn broken(&self) -> &[crate::run::Broken] {
         &self.broken
+    }
+
+    /// The bounds of the image's stacks, as its build proved them.
+    pub(crate) fn bounds(&self) -> &crate::stacks::Bounds {
+        &self.bounds
     }
 
     /// The chip the image is for.
@@ -257,7 +264,7 @@ impl Session {
         let run = run_folder(&root, scenario);
         let mut bundles = Vec::with_capacity(boards.len());
         for (at, role) in scenario.roles().iter().enumerate() {
-            let (bundle, broken) =
+            let (bundle, broken, bounds) =
                 build(parent, &root, role.image, choice.features.of(at), choice)?;
             let built = package_choice(&bundle.build)?;
             let image_crc32 = bundle
@@ -267,7 +274,7 @@ impl Session {
                 .ok_or("the image is not staged: it has no identity to check")?;
             let elfs = elfs(&bundle, &run, role.name);
             let texts = texts(&bundle, &run, role.name);
-            bundles.push((bundle, built, image_crc32, elfs, texts, broken));
+            bundles.push((bundle, built, image_crc32, elfs, texts, broken, bounds));
         }
         let mut client = Client::open(parent, &format!("hil {}", scenario.name))?;
         let names = boards
@@ -294,7 +301,7 @@ impl Session {
         )?;
         let client = std::rc::Rc::new(Mutex::new(client));
         let mut devices = Vec::with_capacity(boards.len());
-        for ((board, role), (bundle, built, image_crc32, elfs, texts, broken)) in
+        for ((board, role), (bundle, built, image_crc32, elfs, texts, broken, bounds)) in
             boards.iter().zip(scenario.roles()).zip(bundles)
         {
             let stand_board = StandBoard {
@@ -317,6 +324,7 @@ impl Session {
                 chip: bundle.chip.clone(),
                 elfs,
                 broken,
+                bounds,
             });
         }
         let equipment = StandEquipment {
@@ -571,14 +579,14 @@ fn output_of(output: &Path, features: &[String]) -> PathBuf {
 
 /// Build `image` with `features` as `choice` says through the image pipeline into its bundle,
 /// or refuse it by a check that it breaks; those that it broke and that did not refuse it are
-/// given beside it.
+/// given beside it, with the bounds of its stacks.
 fn build(
     parent: oer_os_process::Parent,
     root: &Path,
     image: &str,
     features: &[String],
     choice: &Choice,
-) -> Result<(ImageBundle, Vec<crate::run::Broken>)> {
+) -> Result<(ImageBundle, Vec<crate::run::Broken>, crate::stacks::Bounds)> {
     eprintln!("hil: building {image}");
     // The tree is the host's.
     let profile = oer_build_image_build::profile(&oer_os_files::Host, root, images::CHIP)?;
@@ -599,7 +607,13 @@ fn build(
     for warning in report.warnings() {
         eprintln!("warning: {warning}");
     }
-    Ok((bundle, crate::run::Broken::of(&report)))
+    let runtime = report
+        .memory
+        .elfs
+        .get("runtime")
+        .ok_or_else(|| format!("{image}: its report has no measure of the program"))?;
+    let bounds = crate::stacks::Bounds::of(runtime);
+    Ok((bundle, crate::run::Broken::of(&report), bounds))
 }
 
 /// Each role's board on `stand` as `selection` names it (the one device

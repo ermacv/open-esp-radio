@@ -91,9 +91,12 @@ pub use secondary::SecondaryHandoff;
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
 pub use secondary::launch;
 pub use secondary::{EarlyFault, LaunchFailure, LaunchWaits, Mailbox};
-#[expect(
-    unsafe_code,
-    reason = "per-hart interrupt stacks and the trap entries switching onto them"
+#[cfg_attr(
+    target_arch = "riscv32",
+    expect(
+        unsafe_code,
+        reason = "per-hart interrupt stacks and the trap entries switching onto them"
+    )
 )]
 pub mod stacks;
 pub mod trap;

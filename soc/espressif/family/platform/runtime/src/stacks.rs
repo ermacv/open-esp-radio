@@ -32,14 +32,16 @@
 //! interrupt stack from its bound or its image's declared size; this module finds them by
 //! their bounding symbols.
 
-#[cfg(all(target_arch = "riscv32", oer_profile))]
-use core::sync::atomic::AtomicU32;
 #[cfg(target_arch = "riscv32")]
-use core::{
-    ptr,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use core::ptr;
+#[cfg(all(target_arch = "riscv32", oer_profile))]
+use core::sync::atomic::{AtomicU32, Ordering};
 
+#[cfg_attr(
+    all(not(all(target_arch = "riscv32", stack_paint)), not(test)),
+    expect(dead_code, reason = "an image that paints its stacks alone asks")
+)]
+mod depth;
 #[cfg_attr(
     all(not(target_arch = "riscv32"), not(test)),
     expect(dead_code, reason = "the hart's code alone guards")
@@ -50,11 +52,8 @@ mod guard;
     expect(dead_code, reason = "the hart's vectors alone take the shift")
 )]
 mod tcontrol;
-#[cfg_attr(
-    all(not(target_arch = "riscv32"), not(test)),
-    expect(dead_code, reason = "the hart's code alone paints")
-)]
-mod watermark;
+#[cfg(all(target_arch = "riscv32", stack_paint))]
+pub use depth::{Depth, HartDepths};
 
 #[cfg(target_arch = "riscv32")]
 use oer_portable_machine_riscv::{
@@ -64,7 +63,7 @@ use oer_portable_machine_riscv::{
 };
 
 /// The harts with an interrupt stack: the chip facts' harts.
-#[cfg(target_arch = "riscv32")]
+#[cfg(all(target_arch = "riscv32", any(stack_paint, oer_profile)))]
 use oer_soc_espressif_family_contracts_platform::HARTS;
 
 /// The words of one hart's vector table in `_runtime_mtvt`, the table's
@@ -78,9 +77,6 @@ pub use crate::vectors::VECTOR_TABLE_WORDS;
 /// the runtime's does.
 #[cfg(chip_vectors)]
 pub use crate::vectors::VECTOR_TABLE_ALIGNMENT_BYTES;
-
-#[cfg(target_arch = "riscv32")]
-static ISR_PAINTED: [AtomicBool; HARTS] = [const { AtomicBool::new(false) }; HARTS];
 
 /// Debug trigger of the interrupt-stack guard. Trigger 0 is the task stack
 /// guard ([`guard_stack`]); trigger 1 stays free.
@@ -149,8 +145,7 @@ fn vectors_of(hart: usize) -> (usize, usize) {
 
 /// Install this pre-admission hart's interrupt stack and vectors. The token is
 /// the proof of the hart: it is made on it, cannot leave it and does not survive
-/// interrupt admission. Reinstallation before
-/// admission preserves the original paint. Interrupts remain disabled.
+/// interrupt admission. Interrupts remain disabled.
 ///
 /// # Errors
 /// A missing allocation or an invalid guard is a boot error.
@@ -162,32 +157,23 @@ pub fn install_interrupt_stack<const H: u8>(
     // Safe architectural APIs can change MIE even while a token is held.
     // Mask here as well; the local token excludes an interrupt-context caller.
     oer_portable_machine_riscv::disable_interrupts();
-    let (Some(stack), Some(painted)) = (interrupt_stack(hart), ISR_PAINTED.get(hart)) else {
-        return Err(crate::BootError::NoInterruptStack { hart });
-    };
-    let (bottom, top) = (stack.start, stack.end);
-    if !painted.load(Ordering::Acquire) {
-        // SAFETY: the local pre-admission token owns this inactive IRQ stack;
-        // interrupts are masked above; the linker script reserved `bottom..top` for it alone.
-        unsafe { watermark::paint(bottom as *mut u32, stack.len() / 4) };
-        painted.store(true, Ordering::Release);
-    }
+    let stack = interrupt_stack(hart).ok_or(crate::BootError::NoInterruptStack { hart })?;
     // An image that declines the guard has no arming code: its stack has no
     // guard bytes and no trigger watches it.
     #[cfg(isr_stack_guard)]
     {
         let guard =
             interrupt_stack_guard_bytes(hart).ok_or(crate::BootError::NoInterruptStack { hart })?;
-        guard_interrupt_stack(bottom, guard)?;
+        guard_interrupt_stack(stack.start, guard)?;
     }
     let (mtvec, mtvt) = vectors_of(hart);
     // SAFETY: `mtvec` names `_start_trap`, which the assembly aligns to
     // `MTVEC_ALIGNMENT_BYTES`, and `mtvt` this hart's table in SRAM, aligned
-    // to `[interrupts] vector-table-alignment-bytes`; `top` is
+    // to `[interrupts] vector-table-alignment-bytes`; the stack's end is
     // this hart's interrupt stack top, which every entry expects in
     // `mscratch`. Interrupts stay disabled, so no trap sees the registers
     // change.
-    unsafe { oer_portable_machine_riscv::install_trap_stack(mtvec, mtvt, top) };
+    unsafe { oer_portable_machine_riscv::install_trap_stack(mtvec, mtvt, stack.end) };
     Ok(())
 }
 
@@ -203,17 +189,6 @@ pub(crate) fn guard_stack(guard: core::ops::Range<usize>) -> Result<(), crate::B
     let data2 = guard::napot_guard(guard.start, guard.len())?;
     oer_portable_machine_riscv::arm_store_trigger(STACK_GUARD_TRIGGER, data2);
     Ok(())
-}
-
-/// Stop on a hart id with no interrupt stack.
-#[cfg(target_arch = "riscv32")]
-#[cold]
-#[expect(
-    clippy::panic,
-    reason = "fail-stop on a corrupt `mhartid` read before the interrupt stack exists; no caller input"
-)]
-fn invalid_hart() -> ! {
-    panic!("invalid hart for interrupt stack")
 }
 
 /// Make every store into the aligned guard of this hart's interrupt
@@ -239,35 +214,38 @@ pub(crate) fn on_interrupt_stack(hart: usize, sp: usize) -> bool {
     interrupt_stack(hart).is_some_and(|stack| (stack.start..=stack.end).contains(&sp))
 }
 
-/// Observed unused prefix of the current hart's dedicated IRQ stack.
+/// How deep each hart's two stacks were written since the start, which painted every word of them.
 ///
-/// Call from thread mode only. The function briefly masks local interrupts
-/// while scanning SRAM; it never reads another hart's stack. It panics before
-/// scanning if the stack is uninitialized or the caller is on that IRQ stack.
-/// Painting measures observed writes, not a worst-case call-chain bound.
-#[cfg(target_arch = "riscv32")]
-#[expect(
-    clippy::disallowed_macros,
-    reason = "the exception path as one module removes it: the sampler's two run-time assertions"
-)]
-pub fn current_hart_interrupt_stack_free_bytes() -> usize {
-    let hart = oer_portable_machine_riscv::hart_id();
-    let sp = oer_portable_machine_riscv::stack_pointer();
-    let (Some(stack), Some(painted)) = (interrupt_stack(hart), ISR_PAINTED.get(hart)) else {
-        invalid_hart()
-    };
-    let bottom = stack.start as *const u32;
-    assert!(painted.load(Ordering::Acquire), "IRQ stack is not painted");
-    assert!(
-        !(stack.start..=stack.end).contains(&sp),
-        "IRQ stack sampling requires thread mode"
-    );
-    // MIE is hart-local. Do not acquire a cross-core lock or scan a foreign stack.
-    oer_portable_machine_riscv::interrupt_free(|| {
-        // SAFETY: own painted stack, thread mode, local interrupts masked. No other
-        // hart uses this allocation; the scanner has a finite capacity and cannot panic.
-        (unsafe { watermark::free_words(bottom, stack.len() / 4) }) * 4
+/// It is the least that they were used: a function may leave the deepest words of its frame
+/// unwritten. An entry that goes deeper meanwhile is seen by the next call.
+#[cfg(all(target_arch = "riscv32", stack_paint))]
+pub fn depths() -> [HartDepths; HARTS] {
+    crate::layout::stack_symbols().map(|stack| HartDepths {
+        task: written(stack.task),
+        interrupt: written(stack.irq),
     })
+}
+
+/// How deep `stack` was written, one of the ranges that the linker's symbols bound.
+#[cfg(all(target_arch = "riscv32", stack_paint))]
+fn written(stack: core::ops::Range<usize>) -> Depth {
+    let length = stack.len();
+    #[expect(unsafe_code, reason = "a word of a stack, by the linker's bounds")]
+    Depth::of(
+        length,
+        (0..length / size_of::<u32>()).map(|index| {
+            let at = stack
+                .start
+                .wrapping_add(index.wrapping_mul(size_of::<u32>()));
+            let word: *const u32 = ptr::with_exposed_provenance(at);
+            // SAFETY: `at` is the address of one of the whole words of a range that the linker script
+            // reserved for one stack of this image, aligned to sixteen octets at both ends: mapped
+            // memory, which the start wrote whole. No reference to it is made. Its owner, this hart
+            // or the other, may write the word meanwhile: the read is one volatile load of an aligned
+            // word, which gives it as it was or as it is, and either is a number.
+            unsafe { word.read_volatile() }
+        }),
+    )
 }
 
 #[cfg(all(target_arch = "riscv32", oer_profile))]
@@ -321,7 +299,14 @@ core::arch::global_asm!(
     ".macro RECORD_RA hart
     .endm",
     include_str!(concat!(env!("OUT_DIR"), "/vectors.s")),
+    #[cfg(stack_paint)]
+    include_str!(concat!(env!("OUT_DIR"), "/stack-paint.s")),
+    #[cfg(not(stack_paint))]
+    ".macro RUNTIME_STACKS_PAINT
+    .endm",
     include_str!("vectors.s"),
+    #[cfg(stack_paint)]
+    paint = const depth::PAINT,
     mtvec_alignment = const crate::vectors::MTVEC_ALIGNMENT_BYTES,
     #[cfg(oer_profile)]
     interrupted_ra = sym INTERRUPTED_RA,

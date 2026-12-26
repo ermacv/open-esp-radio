@@ -3,14 +3,15 @@
 use core::marker::PhantomData;
 use core::task::{Context, Poll};
 
-use oer_protocols_hil_protocol::GetBootStatus;
+use oer_protocols_hil_protocol::{GetBootStatus, GetStackDepths};
 use oer_protocols_host_link_device::serve::{Frame, Place, Serve, Served, Written};
 use oer_protocols_host_link_wire::{Credit, Request};
 
 oer_protocols_host_link_device::service! {
-    /// What a boot observed about itself and about the one before it.
+    /// What a boot observed about itself and about the one before it, and how deep its stacks went.
     pub enum Evidence (observer = Boot, commands = NoCommand) {
         GetBootStatus(GetBootStatus) => observe boot_status,
+        GetStackDepths(GetStackDepths) => observe stack_depths,
     }
 }
 

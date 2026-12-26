@@ -368,8 +368,9 @@ The runtime owns the image's entry, its traps and its stacks.
   entry, and what that entry does before it touches anything.
 - `Hart<H>` is made only by a start on hart `H`, and stays there: it proves
   `OnHart<H>`.
-- An interrupt stack is painted and measured while no entry can run on it. The
-  trap's record reads the installed table's words and calls none.
+- A stack is painted by the start's assembly, before anything runs on it, and read afterwards one
+  volatile word at a time within the linker's bounds, with no reference over it: functions run
+  there meanwhile. The trap's record reads the installed table's words and calls none.
 - Interrupts are let in by a hart's start alone: nothing on the chip enters a
   critical section.
 - The addresses the link gives are zero-sized statics of one extern block: to

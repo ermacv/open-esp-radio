@@ -84,10 +84,13 @@ binding and the right to a handler's line.
 Stage-two code and ordinary data use PSRAM, the task stacks the region the chip's
 `[memory] stacks` names (the S31's: PSRAM). Interrupt entries,
 hot code, critical state, DMA and interrupt stacks use internal SRAM; image
-checks enforce placement. Each interrupt stack is painted on first install.
-`stacks::current_hart_interrupt_stack_free_bytes` accepts only initialized
-thread-mode calls, masks local interrupts for the bounded scan and restores
-their state. Observed writes do not establish maximum possible depth.
+checks enforce placement.
+
+In an image that links the HIL's agent (`cfg(stack_paint)`, which the image pipeline
+sets) the start paints every word of every hart's two stacks before it stands on one of
+them, and `stacks::depths` says how deep each was written since: it reads one word at a time
+from the stack's bottom to the first that is not paint, with interrupts open. A depth is the least that
+was used, so it can refute a proven bound and never make one. No other image paints a stack.
 
 In an image of the class `profile` (`cfg(oer_profile)`) the interrupt entry of each row, right after it saved the
 interrupted registers, stores the interrupted `ra` into its hart's word of
@@ -269,9 +272,9 @@ No task raises its threshold. In the pair's probes the threshold is written by a
 interrupt's exit, which gives back the interrupted context's own, and by the panic and the
 fatal path, which raise it to the maximum and do not return. The runtime gives no critical section:
 a crate that enters one does not link. There `mstatus.MIE` is cleared by the vectors, by the thread-mode
-executor's check before it waits for an interrupt, by the painting of the interrupt stack at
+executor's check before it waits for an interrupt, by the install of the interrupt stack at
 boot, before interrupts are enabled, and by the panic and the fatal path. The start of the
-program counter's sampler, the scan of an interrupt stack's free part and some probes clear
+program counter's sampler and some probes clear
 it for a bounded stretch. The list of one image is its `interrupt-masks.txt`
 ([image checks](../../../../../build/image/checks/README.md)).
 

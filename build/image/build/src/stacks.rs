@@ -17,7 +17,10 @@
 //!   to a guard and the runtime compiles no arming code; an overflow then
 //!   runs into what lies below the stack.
 
-use oer_build_chip_profile::{Profile, policy::StackGuard};
+use oer_build_chip_profile::{
+    Profile,
+    policy::{StackGuard, StackPaint},
+};
 use oer_build_image_checks::linker::isr_stacks::DeclaredIsrStack;
 use oer_build_image_checks::linker::stack::DeclaredMainStack;
 use serde_json::Value;
@@ -29,6 +32,8 @@ const IRQ: &str = oer_build_image_checks::linker::isr_stacks::DECLARATION;
 const TASK: &str = oer_build_image_checks::linker::stack::DECLARATION;
 const IRQ_GUARD: &str = "isr-stack-guard";
 const TASK_GUARD: &str = "stack-guard";
+/// The HIL's agent on the chip, which answers how deep the stacks went.
+const AGENT: &str = "oer-hil-agent";
 
 /// What an image chose for its stacks.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -43,6 +48,9 @@ pub struct StackChoices {
     pub isr_guard: StackGuard,
     /// Whether the image places the task stacks' guards.
     pub task_guard: StackGuard,
+    /// Whether its start paints its stacks. It is no key of the image's: one that links the HIL's
+    /// agent is asked how deep they went, and no other is.
+    pub paint: StackPaint,
 }
 
 /// The choices `package` makes in the workspace `metadata`.
@@ -79,6 +87,11 @@ pub(crate) fn of_metadata(
             .collect(),
         isr_guard: guard(metadata, package, IRQ_GUARD)?,
         task_guard: guard(metadata, package, TASK_GUARD)?,
+        paint: if crate::manifest::depends_on(metadata, package, AGENT)? {
+            StackPaint::Painted
+        } else {
+            StackPaint::Plain
+        },
     })
 }
 
@@ -169,6 +182,20 @@ mod tests {
 
     fn profile() -> Profile {
         Profile::tracked("esp32s31").unwrap()
+    }
+
+    #[test]
+    fn an_image_that_links_the_hil_s_agent_paints_its_stacks() {
+        for (dependency, paint) in [
+            ("oer-hil-agent", StackPaint::Painted),
+            ("oer", StackPaint::Plain),
+        ] {
+            let metadata = serde_json::json!({ "packages": [
+                { "name": "image", "dependencies": [{ "name": dependency }] },
+            ] });
+            let choices = of_metadata(&metadata, "image", &profile()).unwrap();
+            assert_eq!(choices.paint, paint, "{dependency}");
+        }
     }
 
     #[test]
