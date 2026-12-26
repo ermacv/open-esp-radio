@@ -75,7 +75,7 @@ impl<M: MacPlacement, S> WifiRadioRegisters<M, S> {
     /// SOURCE: complete rev0 ROM `phy_read_hw_noisefloor` at
     /// `0x2f82_7d72`, size `0x1a`, reads `0x2010_708c[11:0]` and performs the
     /// first arithmetic divide by four; the vendor's rate control
-    /// (`libpp[rc.o]::rcUpSched`, `rcLowerSched`) reads it so as it decides.
+    /// (`libpp[trc.o]::rcUpSched`, `libpp[trc.o]::rcLowerSched`) reads it so as it decides.
     pub fn noise_floor(&self) -> NoiseFloor {
         NoiseFloor::of_quarter_db(self.read_noise_floor_quarter_db())
     }

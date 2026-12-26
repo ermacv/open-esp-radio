@@ -17,7 +17,7 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, BackoffDraw, BackoffSource, BlockAckSnr, LinkMetric, PhyRate, RateSupport,
-    Received as Heard, RetryPlan, RetryStage, RxHead, Signal, Snr, VifRole, Width,
+    Received as Heard, RetryPlan, RetryStage, RxHead, Signal, SignalMetadata, Snr, VifRole, Width,
 };
 use oer_protocols_ieee80211_core_datapath::{
     engine::{CopyPermit, EmptyKeyRoom, FrameOf, LendPermit, Peer, Readers, Room, Told, Turn},
@@ -813,7 +813,7 @@ fn desk() -> Desk {
 
 impl Controller {
     /// Count what the station's interface hears of the scenario's network.
-    fn hears<M>(&mut self, of: FrameOf<PEERS>, frame: &Heard<'_, M>) {
+    fn hears<M: SignalMetadata>(&mut self, of: FrameOf<PEERS>, frame: &Heard<'_, M>) {
         let RxHead::Frame(header) = frame.head else {
             return;
         };
@@ -829,7 +829,7 @@ impl Controller {
             }
             ManagementSubtype::Beacon => {
                 if let Some(micros) = timestamp_of(frame.bytes) {
-                    self.beacons.heard(micros);
+                    self.beacons.heard(micros, frame.meta.link_metric().db());
                 }
             }
             _ => {}
@@ -837,7 +837,7 @@ impl Controller {
     }
 }
 
-impl<'id, L: AsRef<[u8]>, M> Told<'id, L, M, PEERS> for Controller {
+impl<'id, L: AsRef<[u8]>, M: SignalMetadata> Told<'id, L, M, PEERS> for Controller {
     type Units = Desk;
 
     fn units(&self) -> &Desk {

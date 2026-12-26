@@ -518,6 +518,8 @@ pub struct Beacons {
     pub risen: u16,
     /// The first one's Timestamp, in microseconds, and the last one's.
     pub stamps: Option<(u64, u64)>,
+    /// The least and the most signal over the noise that the port said of one, in dB.
+    pub over_noise: Option<(i8, i8)>,
 }
 
 impl Beacons {
@@ -526,10 +528,15 @@ impl Beacons {
         heard: 0,
         risen: 0,
         stamps: None,
+        over_noise: None,
     };
 
-    /// One came, stamped `micros`.
-    pub fn heard(&mut self, micros: u64) {
+    /// One came, stamped `micros`, `over` dB over the noise.
+    pub fn heard(&mut self, micros: u64, over: i8) {
+        self.over_noise = Some(match self.over_noise {
+            None => (over, over),
+            Some((least, most)) => (least.min(over), most.max(over)),
+        });
         self.heard = self.heard.saturating_add(1);
         self.stamps = Some(match self.stamps {
             None => (micros, micros),

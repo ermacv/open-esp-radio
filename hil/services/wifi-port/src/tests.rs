@@ -31,6 +31,7 @@ fn the_longest_answer_fits_one_frame() {
             heard: u16::MAX,
             risen: u16::MAX,
             stamps: Some((u64::MAX, u64::MAX)),
+            over_noise: Some((i8::MIN, i8::MAX)),
         },
         lent: u16::MAX,
         copied: u16::MAX,
@@ -46,7 +47,10 @@ fn the_longest_answer_fits_one_frame() {
 fn a_beacon_has_risen_when_its_timestamp_is_above_the_last_ones() {
     let heard = |stamps: &[u64]| {
         let mut beacons = Beacons::default();
-        stamps.iter().for_each(|stamp| beacons.heard(*stamp));
+        let over = [40, 38, 43];
+        for (stamp, over) in stamps.iter().zip(over) {
+            beacons.heard(*stamp, over);
+        }
         beacons
     };
     assert_eq!(
@@ -55,6 +59,7 @@ fn a_beacon_has_risen_when_its_timestamp_is_above_the_last_ones() {
             heard: 3,
             risen: 2,
             stamps: Some((7, 12)),
+            over_noise: Some((38, 43)),
         }
     );
     // A TSF that stands still.

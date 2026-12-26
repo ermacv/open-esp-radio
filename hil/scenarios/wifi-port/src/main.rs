@@ -140,6 +140,9 @@ const ILLEGAL_INSTRUCTION: u32 = 2;
 const BRING_UP: Duration = Duration::from_secs(20);
 /// Any other command, the longest a [`Send`] whose every frame meets its lifetime.
 const STEP: Duration = Duration::from_secs(20);
+/// The signal over the noise of a board on the same table, in dB: a beacon is received at more than
+/// nothing, and no board sends more than 20 dBm over a floor that is no lower than -100.
+const OVER_NOISE: std::ops::RangeInclusive<i8> = 1..=120;
 /// How long a BSS beacons for the case of its beacons: some fourteen of them.
 const BEACONING: Duration = Duration::from_millis(1_500);
 /// How many of them a station hears at the least.
@@ -1057,6 +1060,7 @@ fn beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
             heard,
             risen,
             stamps,
+            over_noise,
         } = received.beacons;
         check(
             matches!(stopped, Stopped::Stopped { home: true, .. })
@@ -1066,6 +1070,7 @@ fn beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 && stamps.is_some_and(|(first, last)| {
                     first < last && u128::from(last) <= BEACONING.as_micros().saturating_mul(2)
                 })
+                && over_noise.is_some_and(|(least, most)| OVER_NOISE.contains(&least) && OVER_NOISE.contains(&most))
                 && !received.needs_stop,
             format!("beacons: the {run} run: {station} heard {received:?}, {AP} {stopped:?}"),
         )?;
