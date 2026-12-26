@@ -80,8 +80,8 @@ The station's security policy lives in `security.rs`: `StaSecurityPolicy`
 names what one request admits, `matches_security` admits a scanned BSS for
 one exact mode and `select_association_rsn` chooses the AKM and management
 protection; `personal_rsn` chooses the RSN capabilities (SPP A-MSDU capable,
-MFPC under management protection, MFPR and the H2E RSNXE under SAE, the group
-management cipher where the access point names it), whose
+MFPC under management protection, MFPR where the policy takes SAE alone, the H2E RSNXE under
+SAE, the group management cipher where the access point names it), whose
 RSN element and RSNXE `oer-protocols-ieee80211-wire` encodes (`station::SelectedRsn::rsn`).
 The scan table keeps each observation's signal level (`None` when the
 receiver reported none, ranked below every known level) and reception time

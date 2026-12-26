@@ -97,18 +97,15 @@ pub fn matches_security(record: &ScanRecord, mode: LinkProtection) -> bool {
 /// PSK-SHA256 over PSK; [`StaSecurityPolicy::Wpa3Personal`] admits SAE only.
 /// The station protects management frames whenever the access point is
 /// capable of it: the vendor supplicant then sets MFPC in its own element
-/// (the configuration's `capable` is always set), and MFPR as well under SAE.
+/// (the configuration's `capable` is always set). MFPR is the policy's: a station that takes SAE
+/// alone sets it, one that takes PSK too does not, whatever AKM is chosen (Wi-Fi Alliance WPA3
+/// Specification 4.0, 2.2 and 2.3). The vendor's sets it wherever SAE is chosen. The bit says what
+/// the station admits: a link between two that are capable is protected either way.
 /// Under SAE it adds an RSNXE announcing hash to element, as the vendor's
 /// default `sae_pwe_h2e` (both methods) makes `wpa_gen_rsnxe` do. Only the
 /// default group management cipher, BIP-CMAC-128, is implemented. The element names it when the
 /// access point's does (IEEE Std 802.11-2024, 12.6.3); the vendor supplicant leaves the default
 /// out always.
-///
-/// DEPARTURE: Wi-Fi Alliance WPA3 Specification 4.0, 2.3 (WPA3-Personal Transition
-/// Mode), has a station that takes PSK too ([`StaSecurityPolicy::Wpa2Personal`])
-/// set MFPC alone, whatever AKM is chosen. Under SAE ours sets MFPR as well, as the
-/// vendor's does. Only an access point that is capable is asked so, and SAE needs
-/// the protection all the same.
 ///
 /// SOURCE(esp32s31): complete pinned `libnet80211.a[ieee80211_input.o]::
 /// ieee80211_parse_rsn` (AKM switch table `CSWTCH.75`, PMF flag
@@ -140,18 +137,22 @@ fn select_personal_rsn(
     let spp = SppCapability::Capable
         .negotiate(SppCapability::from_rsn(capabilities).map_err(StaSecurityError::Spp)?)
         .map_err(StaSecurityError::Spp)?;
-    let management_protection = policy.management_protection().capable() && capabilities.mfpc();
-    if !management_protection && (rsn.group_management_cipher().is_some() || capabilities.mfpr()) {
+    let management = if capabilities.mfpc() {
+        policy.management_protection()
+    } else {
+        ManagementProtection::Disabled
+    };
+    if !management.capable() && (rsn.group_management_cipher().is_some() || capabilities.mfpr()) {
         return Err(StaSecurityError::MalformedRsn);
     }
-    if management_protection
+    if management.capable()
         && rsn
             .group_management_cipher()
             .is_some_and(|cipher| cipher != CipherSuite::BIP_CMAC_128)
     {
         return Err(StaSecurityError::UnsupportedGroupManagementCipher);
     }
-    let sae = management_protection && rsn.akm_suites().contains(AkmSuite::SAE);
+    let sae = management.capable() && rsn.akm_suites().contains(AkmSuite::SAE);
     let akm = match policy {
         _ if sae && policy != StaSecurityPolicy::Wpa2Psk => AssociationAkm::Sae(
             if rsnx_capabilities(access_point.rsnxe_bytes())
@@ -185,8 +186,7 @@ fn select_personal_rsn(
     Ok(personal_rsn(
         akm,
         spp,
-        management_protection
-            .then_some(oer_protocols_ieee80211_wire::security::GroupManagementCipher::BipCmac128),
+        management,
         if rsn.group_management_cipher().is_some() {
             GroupManagementSuite::Named
         } else {
@@ -198,29 +198,30 @@ fn select_personal_rsn(
 /// The RSN element of a personal association negotiating `akm`, and under
 /// SAE an RSNXE announcing hash to element.
 ///
-/// Its RSN Capabilities advertise SPP A-MSDU capability, MFPC with a group
-/// `management` cipher and MFPR under SAE; `suite` says whether it names that cipher.
+/// Its RSN Capabilities advertise SPP A-MSDU capability and what `management` says; `suite` says
+/// whether it names the group management cipher.
 pub fn personal_rsn(
     akm: AssociationAkm,
     spp: oer_protocols_ieee80211_wire::security::Spp,
-    management: Option<oer_protocols_ieee80211_wire::security::GroupManagementCipher>,
+    management: ManagementProtection,
     suite: GroupManagementSuite,
 ) -> SelectedRsn {
     use oer_protocols_ieee80211_wire::security::rsn::RsnExtendedCapabilities;
-    use oer_protocols_ieee80211_wire::security::{RsnAssociation, SppCapability};
+    use oer_protocols_ieee80211_wire::security::{
+        GroupManagementCipher, RsnAssociation, SppCapability,
+    };
     let sae = matches!(akm, AssociationAkm::Sae(_));
-    let mut capabilities = SppCapability::Capable.rsn_capabilities();
-    if management.is_some() {
-        capabilities = capabilities.with_mfpc(true);
-    }
-    if sae {
-        capabilities = capabilities.with_mfpr(true);
-    }
+    let capabilities = SppCapability::Capable
+        .rsn_capabilities()
+        .with_mfpc(management.capable())
+        .with_mfpr(management.required());
     SelectedRsn::rsn(
         RsnAssociation {
             akm,
             spp,
-            management,
+            management: management
+                .capable()
+                .then_some(GroupManagementCipher::BipCmac128),
             pmkid: None,
         },
         capabilities,

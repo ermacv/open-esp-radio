@@ -70,18 +70,18 @@ fn a_wpa2_request_upgrades_to_sae_on_a_capable_transition_access_point() {
     assert_eq!(selected.as_bytes().len(), SELECTED_RSN_IE_LEN + 3);
     assert_eq!(&selected.as_bytes()[8..14], &[1, 0, 0, 0x0f, 0xac, 4]);
     assert_eq!(&selected.as_bytes()[14..20], &[1, 0, 0, 0x0f, 0xac, 8]);
-    // SPP A-MSDU capable, MFPC and, under SAE, MFPR: the vendor's, a departure
-    // from WPA3 4.0, 2.3, which has a station that takes PSK too set MFPC alone.
-    assert_eq!(&selected.as_bytes()[20..22], &[0xc0, 4]);
+    // SPP A-MSDU capable and MFPC alone: this station takes PSK too (WPA3 4.0, 2.3).
+    assert_eq!(&selected.as_bytes()[20..22], &[0x80, 4]);
     // The RSNXE announces hash to element.
     assert_eq!(&selected.as_bytes()[22..], &[244, 1, 0x20]);
     assert!(selected.security().protects_management());
+    let alone = select_association_rsn(&record, StaSecurityPolicy::Wpa3Personal).unwrap();
     assert_eq!(
-        select_association_rsn(&record, StaSecurityPolicy::Wpa3Personal)
-            .unwrap()
-            .negotiated_akm(),
+        alone.negotiated_akm(),
         AssociationAkm::Sae(SaePwe::HuntingAndPecking)
     );
+    // One that takes SAE alone requires the protection, on the same BSS (2.2).
+    assert_eq!(&alone.as_bytes()[20..22], &[0xc0, 4]);
 }
 
 #[test]
@@ -387,7 +387,7 @@ fn a_personal_selection_advertises_spp_and_the_protection_it_negotiates() {
     let psk = super::personal_rsn(
         AssociationAkm::Psk,
         Spp::NotNegotiated,
-        None,
+        ManagementProtection::Disabled,
         GroupManagementSuite::Omitted,
     );
     // SPP A-MSDU capable only, no RSNXE.
@@ -398,7 +398,7 @@ fn a_personal_selection_advertises_spp_and_the_protection_it_negotiates() {
     let sae = super::personal_rsn(
         AssociationAkm::Sae(SaePwe::HashToElement),
         Spp::Negotiated,
-        Some(oer_protocols_ieee80211_wire::security::GroupManagementCipher::BipCmac128),
+        ManagementProtection::Required,
         GroupManagementSuite::Omitted,
     );
     // MFPC, MFPR and SPP A-MSDU capable, then the RSNXE announcing H2E.
@@ -414,7 +414,7 @@ fn a_personal_selection_advertises_spp_and_the_protection_it_negotiates() {
     let psk_mfp = super::personal_rsn(
         AssociationAkm::PskSha256,
         Spp::NotNegotiated,
-        Some(oer_protocols_ieee80211_wire::security::GroupManagementCipher::BipCmac128),
+        ManagementProtection::Capable,
         GroupManagementSuite::Omitted,
     );
     assert_eq!(&psk_mfp.as_bytes()[20..22], &[0x80, 4]);
