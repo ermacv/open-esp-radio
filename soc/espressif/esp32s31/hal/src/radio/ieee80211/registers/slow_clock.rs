@@ -34,7 +34,8 @@ impl SlowClockPeriod {
 
 impl<M: MacPlacement, S> WifiRadioRegisters<M, S> {
     /// Start the MAC timer's update by the slow clock of `period`: the last
-    /// two edges of `hal_init`'s direct tail.
+    /// two edges of `hal_init`'s direct tail. While the MAC's clock runs it moves no TSF
+    /// (`HW_S31_MAC_SLOW_CLOCK_PERIOD_20261226`).
     ///
     /// SOURCE: complete pinned `libpp.a[hal_tsf.o]::hal_timer_update_by_rtc`.
     pub fn start_timer_update_by_slow_clock(&mut self, period: SlowClockPeriod) {
