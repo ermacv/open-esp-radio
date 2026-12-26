@@ -269,7 +269,7 @@ impl Links {
         (low(self.last), low(self.next))
     }
     /// A frame of `count` descriptors, its last holding `length` bytes.
-    fn arrive(&mut self, air: Air, count: usize, length: u32) -> Landed {
+    fn arrive(&mut self, air: Air, count: usize, length: usize) -> Landed {
         let Some(mut at) = self.next else {
             return Landed::Refused;
         };
@@ -292,12 +292,9 @@ impl Links {
         for (position, index) in path.iter().enumerate() {
             self.written[*index] = true;
             let terminal = position + 1 == count;
-            let bytes = if terminal { length } else { SIZE as u32 };
-            RxDescriptor::of(&self.descriptors()[*index]).write_word0(rx_landed_word(
-                SIZE as u32,
-                bytes,
-                terminal,
-            ));
+            let bytes = if terminal { length } else { SIZE };
+            RxDescriptor::of(&self.descriptors()[*index])
+                .write_word0(rx_landed_word(SIZE, bytes, terminal));
         }
         let last = *path.last().unwrap();
         self.last = Some(last);
@@ -439,10 +436,10 @@ impl<B: Brand<Window = Memory> + 'static> Bench<B> {
     }
 
     /// The walker completes descriptor `index` with `length` bytes.
-    fn complete(&self, index: usize, length: u32, terminal: bool) {
+    fn complete(&self, index: usize, length: usize, terminal: bool) {
         self.ring
             .descriptor(index)
-            .write_word0(rx_landed_word(SIZE as u32, length, terminal));
+            .write_word0(rx_landed_word(SIZE, length, terminal));
     }
 
     /// The walker writes `bytes` from the first byte of arena buffer `buffer`.
@@ -544,8 +541,8 @@ fn the_descriptor_controls_are_each_word_the_walker_left_in_its_order() {
     let controls = bench.ring.descriptor_controls();
     for (index, control) in controls.iter().enumerate() {
         let expected = match index {
-            0 => rx_landed_word(SIZE as u32, 60, true),
-            3 => rx_landed_word(SIZE as u32, 84, false),
+            0 => rx_landed_word(SIZE, 60, true),
+            3 => rx_landed_word(SIZE, 84, false),
             _ => bench.arm_word(),
         };
         assert_eq!(*control, expected, "descriptor {index}");
@@ -688,8 +685,8 @@ fn a_chain_is_copied_from_its_unit_s_first_octet_and_re_armed_after() {
     bench.write_buffer(1, &second);
     let third: Vec<u8> = (0..40).map(|k| (200 + k) as u8).collect();
     bench.write_buffer(2, &third);
-    bench.complete(0, SIZE as u32, false);
-    bench.complete(1, SIZE as u32, false);
+    bench.complete(0, SIZE, false);
+    bench.complete(1, SIZE, false);
     bench.complete(2, 40, true);
     // The chain ends at the tail, NEXT zero: the held d3 is appended and the
     // doorbell sends the walker to it.
@@ -823,9 +820,9 @@ brand!(long);
 fn a_length_past_the_buffer_or_inside_the_header_stops_the_view_as_an_anomaly() {
     let mut bench = bench::<long::Rx>();
     for (length, case) in [
-        (SIZE as u32 + 4, "past the buffer"),
+        (SIZE + 4, "past the buffer"),
         (30, "below the floor"),
-        (FRAME_AT as u32 - 4, "inside the header, above the floor"),
+        (FRAME_AT - 4, "inside the header, above the floor"),
     ] {
         bench.complete(0, length, true);
         bench.cursor(Some(0), Some(1));
@@ -966,12 +963,15 @@ fn the_standing_names_the_cursor_and_the_tail_as_read() {
     let cursor = |last, next| Cursor { last, next };
     assert_eq!(seen.cursor, cursor(at(2), Pointer::Zero));
     assert_eq!(seen.tail, RING - 2);
-    assert!(!seen.tail_done && seen.unchanged);
+    assert!(!seen.tail_done && seen.cursor == seen.again);
     bench.cursor(Some(2), Some(RING - 1));
     bench.cursor(Some(3), Some(RING - 1));
     let moving = bench.ring.standing();
     assert_eq!(moving.cursor, cursor(at(2), at(RING - 1)));
-    assert!(!moving.unchanged, "the cursor moved between the reads");
+    assert_ne!(
+        moving.cursor, moving.again,
+        "the cursor moved between the reads"
+    );
 }
 
 brand!(standing_completed);
@@ -991,7 +991,7 @@ fn the_standing_names_a_completed_tail_with_next_zero() {
     assert_eq!(seen.cursor, stands);
     assert_eq!(seen.tail, RING - 2);
     assert!(seen.tail_done, "the tail's word reads RX_DONE");
-    assert!(seen.unchanged);
+    assert_eq!(seen.cursor, seen.again);
 }
 
 brand!(foreign_last);

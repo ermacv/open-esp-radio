@@ -67,7 +67,7 @@ fn a_cursor_names_a_ring_descriptor_by_its_low_address_bits() {
 
 /// A count wider than sixteen bits whose low bits fit the field: 0x1_0000
 /// above a count every word below takes.
-const WIDE: u32 = 0x1_0000 + 64;
+const WIDE: usize = 0x1_0000 + 64;
 
 #[test]
 fn an_armed_rx_word_refuses_a_capacity_wider_than_sixteen_bits() {

@@ -590,7 +590,7 @@ fn only_a_crate_root_may_expect_a_bool_lint_and_only_for_its_reason() {
     ));
     // A HAL or a driver is no exception: its parameters are not bits.
     assert!(!may_expect_a_bool_lint(
-        "soc/espressif/family/radio/ieee80211/receive-list/src/lib.rs",
+        "soc/espressif/family/radio/ieee80211/receive-keeper/src/lib.rs",
         &expect(&parameters)
     ));
     // A package neither deferred nor of bits expects neither.

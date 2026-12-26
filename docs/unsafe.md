@@ -134,7 +134,7 @@ package. Where the package lies says the one rule of the tree
 | what a word or a buffer shared with the hardware is, and who holds its bytes | in `portable/memory/dma` |
 | what an instruction or a register's access means | in `portable/machine` |
 | that the chip's registers are claimed once | in the PAC |
-| what the hardware does or follows: it let a buffer go, it reads this address, it maps this window | with the block that observed or placed it: the HAL (its release proofs, its typed DMA addresses, its placement constructor), the PSRAM's driver, the board |
+| what the hardware does or follows: it let a buffer go, it reads this address, it maps this window | with the block that observed or placed it: the unit or the HAL (its release proofs, its typed DMA addresses, its placement constructor), the PSRAM's driver, the board |
 | when a line's entry runs, which hart runs it, who polls | in the interrupt table, the executor, the runtime |
 | a name or a section of the link | with the package whose script or table gives the name its meaning: the runtime and the bootstrap their entries and sections, the interrupt table its vectors and tables, the HAL the section of the DMA window; the staged layout the sections whose first content the boot decides. A static elsewhere takes its section by a macro that names a closed set: the layout's `zeroed_static!` and `retained_static!`, the runtime's `placed_static!` |
 | that the hand-off between the stages happened once | with its proof, in the staged layout, which the runtime makes |
@@ -164,7 +164,8 @@ to it; `/` ends a folder of packages.
 | `soc/espressif/family/platform/runtime` | entries, traps, stacks, the statics of the link |
 | `soc/espressif/family/platform/bootstrap` | the reset entry, the loader's descriptor in its section, the first image's checks and its jump |
 | `soc/espressif/esp32s31/pac` | the one claim of the chip's registers |
-| `soc/espressif/esp32s31/hal` | DMA addresses, the placement constructor, release proofs |
+| `ip/espressif/wifi-mac/block` | release proofs of the receive ring, which it observed |
+| `soc/espressif/esp32s31/hal` | DMA addresses, the placement constructor |
 | `soc/espressif/esp32s31/drivers/psram` | the loan of the PSRAM's bytes |
 | `soc/espressif/esp32s31/bootstrap` | the chip's first image |
 | `hil/probes/` | whatever a probe needs, but no `asm!` |
@@ -276,9 +277,9 @@ write it.
   ticket sends into has been read. Where both ends are in one context the cursors
   are cells, and the queue is not `Sync`.
 
-### Memory shared with the hardware: `portable/memory/dma` and the HAL
+### Memory shared with the hardware: `portable/memory/dma` and the block
 
-The package says how such memory is read; the HAL says what the hardware does
+The package says how such memory is read; the block says what the hardware does
 with it.
 
 - A buffer has one `Handle`. Held, it gives slices; lent, it gives nothing, not
@@ -287,10 +288,10 @@ with it.
   there is one.
 - A handle becomes a `Whole`, the same buffer held by its one owner with every byte above
   the floor: what the hardware may write behind a release lies below the floor, which is
-  the image's arena and the HAL's constant at once. The hardware may read such a buffer,
+  the image's arena and the block's constant at once. The hardware may read such a buffer,
   and is given its address alone.
 - A lent buffer comes back by `Released::assume`, and is read while it is lent by
-  `Quiet::assume`. Both are claims about the hardware, made only by the HAL's atom
+  `Quiet::assume`. Both are claims about the hardware, made only by the block's atom
   that observed it, with the record of its stand run: a unit exchanged after its
   completion, a chain copied where it lies, a ring after its walker's stop and the
   block's reset. What the atom may take is decided by the ring's order, a crate

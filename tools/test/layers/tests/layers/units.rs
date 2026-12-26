@@ -327,6 +327,34 @@ fn a_unit_is_bound_to_no_chip_and_the_chip_stands_on_it() {
     assert!(!role_allows(Role::ChipBlock, Role::Unit, unit));
 }
 
+/// An order lies in its unit's directory beside the block, which has its atoms, and stands on values
+/// alone; a unit's model and the drivers above take it too.
+#[test]
+fn a_unit_s_order_stands_on_values_alone_and_its_block_on_it() {
+    let order = "ip/espressif/wifi-mac/receive-order";
+    assert_eq!(role(order), Some(Role::UnitOrder));
+    for from in [
+        Role::Unit,
+        Role::UnitModel,
+        Role::HardwareDriver,
+        Role::ChipAdapter,
+    ] {
+        assert!(role_allows(from, Role::UnitOrder, order), "{from:?}");
+    }
+    assert!(role_allows(
+        Role::UnitOrder,
+        Role::Portable,
+        "portable/values/bounded"
+    ));
+    for (to, path) in [
+        (Role::HardwareAccess, "portable/machine/mmio"),
+        (Role::Unit, "ip/espressif/wifi-mac/block"),
+        (Role::Hal, "soc/espressif/esp32s31/hal"),
+    ] {
+        assert!(!role_allows(Role::UnitOrder, to, path), "{path}");
+    }
+}
+
 /// A model is the component `model` of its unit's or its block's directory,
 /// whatever its package is named.
 #[test]

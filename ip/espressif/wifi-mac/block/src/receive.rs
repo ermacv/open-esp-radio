@@ -96,8 +96,8 @@ pub struct Standing<const N: usize> {
     /// The accepted tail's index and whether its descriptor is completed.
     pub tail: usize,
     pub tail_done: bool,
-    /// The cursor read the same before and after the tail's word.
-    pub unchanged: bool,
+    /// The cursor read again behind the tail's word: another than the first where the walker went on.
+    pub again: Cursor<N>,
 }
 
 /// The walker's cursor registers, LAST and NEXT, read as `(last, next)`,
@@ -247,7 +247,7 @@ where
 {
     /// Every descriptor's armed control word: `OWNER` set, `RX_DONE` clear,
     /// its size and length the buffer's.
-    const ARMED: WifiRxDmaDescriptorControl = match rx_armed_word(B::SIZE as u32) {
+    const ARMED: WifiRxDmaDescriptorControl = match rx_armed_word(B::SIZE) {
         Some(word) => word,
         None => panic!("a receive buffer's size fits a descriptor's size field"),
     };
@@ -433,7 +433,7 @@ where
             cursor: cursor::<B::Window, N>(read, self.table.base()),
             tail: tail.get(),
             tail_done,
-            unchanged: again == read,
+            again: cursor::<B::Window, N>(again, self.table.base()),
         }
     }
 
@@ -727,7 +727,7 @@ where
         for offset in 0..self.count {
             let lent = self.first.advance(offset).entry(self.lents);
             let (span, below) = match self.last {
-                _ if offset + 1 != self.count => (Span::FULL, B::FLOOR),
+                _ if offset.saturating_add(1) != self.count => (Span::FULL, B::FLOOR),
                 LastBytes::Floor(bytes, empty) => (empty, bytes),
                 LastBytes::Beyond(span) => (span, B::FLOOR),
             };
@@ -752,7 +752,8 @@ where
                 for bytes in [floor, self.arena.bytes(handle)] {
                     // What was copied lies in `out`, so its rest is there.
                     if let Some(room) = out.get_mut(copied..) {
-                        copied += oer_portable_values_bounded::copy(room, bytes);
+                        copied =
+                            copied.saturating_add(oer_portable_values_bounded::copy(room, bytes));
                     }
                 }
             });

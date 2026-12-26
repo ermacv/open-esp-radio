@@ -26,6 +26,9 @@ use core::convert::Infallible;
 use core::mem::MaybeUninit;
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
+use oer_ip_espressif_wifi_mac_block::receive::{
+    FRAME_AT, RxDescriptors, RxRing, RxRingParts, RxTable,
+};
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_memory_dma::arena::{Arena, Handle};
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
@@ -53,10 +56,6 @@ use oer_soc_espressif_esp32s31_hal::{
     },
     radio::ieee80211::{
         client::{OpenMac, PreparedMac},
-        dma::{
-            FRAME_AT,
-            receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
-        },
         registers::{MacInterruptSeen, MacInterruptSeenSet, WifiRxDmaRegisters},
         tx_queue::NoTransmit,
     },
@@ -115,7 +114,7 @@ oer_portable_memory_dma::arena! {
         in block "rx_ring_probe", for OfRx;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
-    static RX_TABLE: RxDescriptors<RING> = zeroed in block "rx_ring_probe_table", for OfRxTable;
+    static RX_TABLE: RxDescriptors<DmaWindow, RING> = zeroed in block "rx_ring_probe_table", for OfRxTable;
 }
 /// The rights of the start's places, behind the radio's.
 type OfHost = Next<First>;
@@ -1973,7 +1972,7 @@ pub(crate) fn refused(request: ReceiverCommand, refusal: Refusal) -> Answer {
 /// radio level's start and come back with its end (the table holds its
 /// descriptors exclusively, so they are `Send`).
 pub struct RingParts {
-    table: RxTable<RING>,
+    table: RxTable<DmaWindow, RING>,
     arena: Arena<RingRx, BYTES>,
     handles: [Handle<RingRx>; RING],
     place: &'static mut MaybeUninit<Ring>,

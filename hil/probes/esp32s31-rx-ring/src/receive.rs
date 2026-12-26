@@ -29,7 +29,7 @@ use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, WakeToken, 
 /// The long places a chain is joined into.
 pub(crate) const LONG: usize = 2;
 /// The words of the ring's state: its standing's four and one a descriptor.
-pub(crate) const REPORT: usize = 2 * RING + 4;
+pub(crate) const REPORT: usize = 2 * RING + 6;
 
 /// The ring as the HAL publishes it to the port.
 pub(crate) type PortRing = HalRing<RingRx, BYTES, RING, WifiRxDmaRegisters>;
@@ -569,7 +569,7 @@ impl StateReader {
 }
 
 /// The words before the descriptors' control words.
-const HEAD: usize = 4;
+const HEAD: usize = 6;
 /// A zero pointer, or an index absent.
 const NONE: u32 = u32::MAX;
 /// A pointer to another address, beside the address's low twenty bits.
@@ -599,7 +599,9 @@ pub(crate) fn words(
         pointer(standing.cursor.last),
         pointer(standing.cursor.next),
         index(standing.tail),
-        u32::from(standing.tail_done) | (u32::from(standing.unchanged) << 1),
+        u32::from(standing.tail_done),
+        pointer(standing.again.last),
+        pointer(standing.again.next),
     ];
     core::array::from_fn(|at| {
         match at.checked_sub(HEAD) {
@@ -631,7 +633,6 @@ pub(crate) fn ring_report(
 ) {
     let word = |at: usize| words.get(at).copied().unwrap_or(NONE);
     let index = |word: u32| usize::try_from(word).ok();
-    let flags = word(3);
     let pointer = |word| match word {
         NONE => Pointer::Zero,
         word => match index(word).map(Index::new) {
@@ -645,8 +646,11 @@ pub(crate) fn ring_report(
             next: pointer(word(1)),
         },
         tail: index(word(2)).unwrap_or(0),
-        tail_done: flags & 1 != 0,
-        unchanged: flags & 2 != 0,
+        tail_done: word(3) != 0,
+        again: Cursor {
+            last: pointer(word(4)),
+            next: pointer(word(5)),
+        },
     };
     let controls = core::array::from_fn(|at| word(at.saturating_add(HEAD)));
     let seats = core::array::from_fn(|at| {

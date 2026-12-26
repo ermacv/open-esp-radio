@@ -541,7 +541,11 @@ impl<M: MacPlacement> RadioAccess<M> {
     pub fn wifi_mac_hal(&mut self) -> wifi_mac::WifiMacHal<'_, M> {
         wifi_mac::WifiMacHal::from_mac(&mut self.registers)
     }
+}
 
+impl<M: MacPlacement, S: core::ops::Deref<Target = oer_ip_espressif_wifi_mac_block::Mac<M::Mac>>>
+    RadioAccess<M, S>
+{
     /// The words the vendor's `hal_deinit` takes back, as they read now.
     pub fn taken_back_words(
         &self,

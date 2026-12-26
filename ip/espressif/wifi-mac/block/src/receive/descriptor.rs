@@ -20,12 +20,12 @@ pub(super) fn cursor_ring_index<M: DmaWindow, const N: usize>(
     ring_base: u32,
 ) -> Option<Index<N>> {
     const BITS: u32 = rx_last_descriptor::ADDRESS_LOW_MAX;
-    let bytes = const { WifiRxDmaDescriptor::<M>::SIZE as u32 };
     let offset = low.wrapping_sub(ring_base & BITS) & BITS;
-    if !offset.is_multiple_of(bytes) {
+    let offset = usize::try_from(offset).ok()?;
+    if !offset.is_multiple_of(WifiRxDmaDescriptor::<M>::SIZE) {
         return None;
     }
-    Index::new(usize::try_from(offset / bytes).ok()?).ok()
+    Index::new(offset.checked_div(WifiRxDmaDescriptor::<M>::SIZE)?).ok()
 }
 
 /// One receive descriptor in the ring's table: the exact three-word layout
@@ -115,16 +115,22 @@ impl<'d, M: DmaWindow> RxDescriptor<'d, M> {
 /// transmit descriptor's fields are of one width.
 type DescriptorBytes = U16<{ WifiRxDmaDescriptorControl::SIZE_WIDTH }>;
 
+/// The numbers either field holds.
+const NUMBERS: usize = 1 << WifiRxDmaDescriptorControl::SIZE_WIDTH;
+
 /// A number of bytes both fields hold, or `None`: made where it comes in.
-const fn field(bytes: u32) -> Option<DescriptorBytes> {
-    match DescriptorBytes::new(bytes as u16) {
-        Ok(field) if field.get() as u32 == bytes => Some(field),
-        _ => None,
+const fn field(bytes: usize) -> Option<DescriptorBytes> {
+    let Ok(bytes) = Index::<NUMBERS>::new(bytes) else {
+        return None;
+    };
+    match DescriptorBytes::new(bytes.to_u16()) {
+        Ok(field) => Some(field),
+        Err(_) => None,
     }
 }
 
 /// A capacity both size fields hold, or `None`.
-const fn capacity_field(capacity: u32) -> Option<DescriptorBytes> {
+const fn capacity_field(capacity: usize) -> Option<DescriptorBytes> {
     if capacity == 0 { None } else { field(capacity) }
 }
 
@@ -135,7 +141,7 @@ const fn capacity_field(capacity: u32) -> Option<DescriptorBytes> {
 /// completion marker (SOURCE\[HIL_W1_OWNER_BIT_2026_10_18]). Software
 /// ownership must therefore be tested with `rx_done`, not by waiting for
 /// the owner bit to clear.
-pub(super) const fn rx_armed_word(capacity: u32) -> Option<WifiRxDmaDescriptorControl> {
+pub(super) const fn rx_armed_word(capacity: usize) -> Option<WifiRxDmaDescriptorControl> {
     let Some(capacity) = capacity_field(capacity) else {
         return None;
     };
@@ -151,7 +157,7 @@ pub(super) const fn rx_armed_word(capacity: u32) -> Option<WifiRxDmaDescriptorCo
 #[cfg(test)]
 pub(super) const fn rx_completed_word(
     word0: WifiRxDmaDescriptorControl,
-    length: u32,
+    length: usize,
     terminal: bool,
 ) -> Option<WifiRxDmaDescriptorControl> {
     let Some(length) = field(length) else {
@@ -166,8 +172,8 @@ pub(super) const fn rx_completed_word(
 /// for native models and tests.
 #[cfg(test)]
 pub(super) const fn rx_landed_word(
-    capacity: u32,
-    length: u32,
+    capacity: usize,
+    length: usize,
     terminal: bool,
 ) -> WifiRxDmaDescriptorControl {
     match rx_armed_word(capacity) {

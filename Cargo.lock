@@ -3952,7 +3952,6 @@ dependencies = [
  "oer-ip-espressif-tsens-block",
  "oer-ip-espressif-usb-serial-jtag-block",
  "oer-ip-espressif-wifi-mac-block",
- "oer-ip-espressif-wifi-mac-receive-order",
  "oer-portable-bus-byte-registers",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",

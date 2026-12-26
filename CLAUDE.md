@@ -146,22 +146,24 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   one layer answers each: its place (a fixed address in the chip's DMA
   window, a fact of the link: `portable/memory/dma`), its layout (what the
   hardware reads there: the PAC's generated layouts) and its custody (who
-  may touch the bytes now: the HAL's atoms). The custody of a buffer the
+  may touch the bytes now: the atoms of the block that reads or writes
+  them). The custody of a buffer the
   hardware writes is a value, never an inspected state: its handle is held
   by the CPU and gives slices, or is lent and gives nothing; lending takes
   the handle and only a release proof gives it back. A release proof is a
   claim about the hardware (it no longer reads or writes this memory), made
-  by the one HAL atom that observed it and citing its stand record. Memory
+  by the one atom of that block that observed it and citing its stand record. Memory
   the hardware only reads (a transmit buffer; the fact that the hardware
   never writes it has its `SOURCE:`) has no custody: it is its owner's
   ordinary memory at its place, borrowed as any other, and that nothing
   writes a frame while the hardware reads it is the state of the device
   that sends it. Words the hardware shares for
   good (a descriptor, a receive header) are read through the layout's
-  volatile accessors and never lie under a slice. Above the HAL there is no
-  address: pools, spares and what to do under pressure are policy there. An
+  volatile accessors and never lie under a slice. Above the block there is no
+  address: pools, spares and what to do under pressure are policy there. A
+  block's atoms lie in its unit, and in the HAL until it has one. An
   existing pool or state machine of a buffer's custody in
-  `portable/memory/dma` or in the HAL's DMA modules is debt to remove, never
+  `portable/memory/dma` or in a block's DMA modules is debt to remove, never
   a precedent to repeat.
 - **A state is a sum.** A state is an enum whose variant holds
   exactly what exists in it: two fields that are not independent are one
@@ -504,6 +506,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   program of the pinned toolchain (`rust-toolchain.toml`) into a build
   directory of its own, only where that program's behavior on our code is
   what is checked (a compile failure, a link, a reference disassembly).
+  That a misuse does not compile is shown beside the item, by a `compile_fail`
+  example with its error's code; it lies in `tests/ui` where it needs a crate
+  of its own or the words of the error are what is checked.
   An existing test that creates a file or starts a program outside this
   exception is debt to remove, never a precedent to repeat.
 - **Generated files.** What a tool renders from the tree lies in no file of the

@@ -15,6 +15,7 @@ use core::future::Future as _;
 use core::mem::MaybeUninit;
 use core::task::Poll;
 use oer_hil_services_radio_pair::{self as service, Refusal, SenderCommand, SenderRequest};
+use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::{Arena, Handle};
 use oer_portable_memory_placement::{Next, Place, Rights, pinned};
@@ -39,11 +40,7 @@ use oer_soc_espressif_esp32s31_hal::{
         system_timer::SystimerAlarm1,
         timg0_alarm::Timg0AlarmInterrupt,
     },
-    radio::ieee80211::{
-        client::OpenMac,
-        dma::receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
-        registers::WifiRxDmaRegisters,
-    },
+    radio::ieee80211::{client::OpenMac, registers::WifiRxDmaRegisters},
 };
 use oer_soc_espressif_family_platform_executor::{LevelLine, LevelNotify, Root, Waits};
 use oer_soc_espressif_family_platform_runtime::name;
@@ -65,7 +62,7 @@ oer_portable_memory_dma::arena! {
         in block "case_c_sender_rx", for OfRx;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
-    static RX_TABLE: RxDescriptors<RING> = zeroed in block "case_c_sender_rx_table", for OfRxTable;
+    static RX_TABLE: RxDescriptors<DmaWindow, RING> = zeroed in block "case_c_sender_rx_table", for OfRxTable;
 }
 /// The rights of the start's places, behind the radio's.
 type OfHost = Next<First>;
@@ -821,7 +818,7 @@ enum Left<'e> {
 /// The memory the sender's life takes, claimed before Wi-Fi is on, so that
 /// nothing after the MAC's start can fail.
 struct Claims {
-    table: RxTable<RING>,
+    table: RxTable<DmaWindow, RING>,
     arena: Arena<SenderRx, BYTES>,
     ring: [Handle<SenderRx>; RING],
     place: &'static mut MaybeUninit<RxRing<SenderRx, BYTES, RING, WifiRxDmaRegisters>>,

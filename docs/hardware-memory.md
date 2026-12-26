@@ -246,16 +246,17 @@ The PAC's recipe emits, in the chip's PAC:
 - the placement as constants the HAL checks against (`placement.rs`).
 
 The PAC supplies layout types and accessors. Ordering, fences and the
-CPU/hardware ownership protocol belong to the HAL.
+CPU/hardware ownership protocol belong to the block: its unit, and the HAL
+until it has one.
 
-### 2. Protocol: the HAL
+### 2. Protocol: the block
 
-Hand-written and typed, as in the receive ring (`receive.rs`) and the
-transmit installation (`transmit.rs`): the custody of each buffer (held or lent, the arena's), the
+Hand-written and typed, as in the receive ring (`receive.rs` of
+`ip/espressif/wifi-mac/block`) and the transmit installation (`transmit.rs` of the HAL): the custody of each buffer (held or lent, the arena's), the
 publication order (buffer address, then `CONTROL` with `OWNER = 1`, a fence,
 the doorbell), the proofs of the start and the stop (`WalkerStart`,
-`WalkerEnabled`, `WalkerEdge`, `HaltedMac`, `ResetMac`), the reserved
-descriptor behind `BASE`. The HAL reaches the structures only
+`WalkerEnabled`, `WalkerEdge`) and the states of the MAC they are made over
+(`Open`, `Halted`, `AtReset`). The block reaches the structures only
 through the generated types; `CLAUDE.md`'s rule against local masks extends
 to hardware-shared memory.
 
@@ -315,15 +316,13 @@ Wi-Fi DMA splits by what each part answers:
 | --- | --- | --- |
 | Format | Which bits mean what | Register model and PAC (`layouts/`) |
 | Memory | Where it lies and how long it stays | `oer-portable-memory-dma`'s placed statics and their addresses; the section and the chip's window by the HAL's `dma_static!` |
-| Ownership | Who may touch this descriptor now | HAL `radio::ieee80211::dma`: ring and storage |
-| Engine | Which registers start and steer the walker | HAL `radio::ieee80211::dma::receive` (the ring holds the walker's registers) and `registers` |
+| Ownership | Who may touch this descriptor now | the MAC's unit, `receive`, for the ring; HAL `radio::ieee80211::dma` for the transmit installation |
+| Engine | Which registers start and steer the walker | the MAC's unit, `receive` (the ring holds the walker's registers) |
 | Driver | What to do with a frame or a buffer | `drivers/radio/ieee80211` (the ring's keeper) |
 
-The ring and its storage stay in the HAL: safe code there, such as `commit`,
-`validate_live_ring` and the ring's cursor, is what proves that hardware
-released a buffer, so it stays with the owner of the block's registers. An
-RX buffer stays beside the ring
-for the same reason: reading it needs the ring's proof.
+The ring and its storage lie with the block's registers, in the MAC's unit: the ring's
+cursor and the block's reset are what prove that the hardware released a buffer. An
+RX buffer stays beside the ring for the same reason: reading it needs the ring's proof.
 
 REGDMA is a different block: it saves and restores registers around sleep. It
 carries no frames.

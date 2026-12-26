@@ -32,14 +32,15 @@ network's Ethernet contract its two codecs.
 
 | Role | Its path | Direct normal dependencies allowed |
 | --- | --- | --- |
-| `Unit` | `ip/<vendor>/<unit>/block` | portable, hardware access. A unit whose type says `space = "byte-registers"` lies beside the SoC: its packages take `portable/` above the unsafe boundary and themselves alone, and the PAC does not take them |
+| `UnitOrder` | `ip/<vendor>/<unit>/receive-order` | portable |
+| `Unit` | `ip/<vendor>/<unit>/block` | portable, hardware access, unit orders. A unit whose type says `space = "byte-registers"` lies beside the SoC: its packages take `portable/` above the unsafe boundary and themselves alone, and the PAC does not take them |
 | `Facts` | a family's `registers/*`, a chip's `knowledge` | facts, portable, shared vocabulary, wire |
 | `Pac` | a chip's `pac` | units, facts, portable, hardware access |
 | `ChipBlock` | a chip's `ip/<block>/block` | PAC, facts, portable, hardware access |
 | `Hal` | a chip's `hal` | PAC, units, blocks, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
 | `IpDriver` | a chip's `drivers/*` but `drivers/aes` and `drivers/temperature-sensor` | blocks, units, facts, family hardware drivers, portable, hardware access; no HAL |
-| `HardwareDriver` | a family's `boot`, `drivers/*`, the rest of `radio/**`; a chip's `drivers/radio/phy`; beside the path: a chip's `drivers/aes` and `drivers/temperature-sensor` | HAL, blocks, units, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher, contracts |
-| `ChipAdapter` | the rest of a chip's `drivers/radio/**` | as a hardware driver, units, and chip adapters |
+| `HardwareDriver` | a family's `boot`, `drivers/*`, the rest of `radio/**`; a chip's `drivers/radio/phy`; beside the path: a chip's `drivers/aes` and `drivers/temperature-sensor` | HAL, blocks, units and their orders, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher, contracts |
+| `ChipAdapter` | the rest of a chip's `drivers/radio/**` | as a hardware driver, units and their orders, and chip adapters |
 | `CoreSidePolicy` | a family's `radio/<protocol>/policy` | wire, port, cipher, contracts, cores, facts, observation contracts, portable, shared vocabulary |
 | `PlatformContract` | a family's `contracts/*` and `interrupt-table` | platform contracts, facts, portable, hardware access |
 | `Platform` | `platform/*` of a family or a chip | platform, platform contracts, family hardware drivers, facts, shared vocabulary, portable, hardware access |

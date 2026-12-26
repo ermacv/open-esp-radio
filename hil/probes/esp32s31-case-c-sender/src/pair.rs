@@ -3,10 +3,10 @@
 //! (`oer-hil-services-radio-pair`'s `Radio` endpoints).
 
 use oer_hil_services_radio_pair as service;
+use oer_ip_espressif_wifi_mac_block::receive::Standing;
 use oer_ip_espressif_wifi_mac_receive_order::Pointer;
 use oer_soc_espressif_esp32s31_hal::{
-    radio::ieee80211::dma::receive::Standing, radio::phy::power_words::RadioPowerWords,
-    system::owner::RadioAccess,
+    radio::phy::power_words::RadioPowerWords, system::owner::RadioAccess,
 };
 use service::{Item, PAGE_READINGS, Reading, Refusal, SnapshotPage, Value};
 
@@ -330,7 +330,7 @@ pub(crate) fn standing_of<const N: usize>(standing: Standing<N>) -> service::Sta
         } else {
             service::TailWord::Armed
         },
-        cursor: if standing.unchanged {
+        cursor: if standing.cursor == standing.again {
             service::Cursor::Steady
         } else {
             service::Cursor::Moved

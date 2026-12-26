@@ -70,7 +70,6 @@ oer-soc-espressif-esp32s31-ip-spi1-mem-c-block = { path = "../ip/spi1-mem-c/bloc
 oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block = { path = "../ip/iomux-mspi-pin/block" }
 oer-soc-espressif-family-radio-coex = { path = "../../family/radio/coex" }
 oer-soc-espressif-family-radio-modem-clock = { path = "../../family/radio/modem-clock" }
-oer-ip-espressif-wifi-mac-receive-order = { path = "../../../../ip/espressif/wifi-mac/receive-order" }
 oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "../../family/drivers/usb-serial-jtag" }
 # The HAL implements the family platform contracts and selects its chip.
 oer-soc-espressif-family-contracts-platform = { path = "../../family/contracts/platform", features = ["esp32s31"] }

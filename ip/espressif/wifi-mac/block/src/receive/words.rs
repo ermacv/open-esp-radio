@@ -50,7 +50,7 @@ impl MacRxNextDescriptorObservation {
 ///
 /// SOURCE: `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`.
 const fn last_offset<M: DmaWindow>() -> U32<20> {
-    U32::field::<0>(M::RANGE.end - 1)
+    U32::field::<0>(M::RANGE.end.saturating_sub(1))
 }
 
 /// The first offset the walker may load a descriptor from: none is at zero.
