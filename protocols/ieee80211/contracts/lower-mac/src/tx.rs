@@ -138,25 +138,6 @@ impl BlockAckReport {
     pub const BITMAP_BITS: u16 = 64;
 }
 
-/// Why an admitted attempt was returned without publishing it again.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WithdrawCause {
-    /// The transmit gate closed.
-    GateClosed,
-    /// The attempt's key is being removed.
-    KeyRemoved,
-    /// The port is being disabled.
-    Disabled,
-    /// The port refused the submission: a token of it was issued by an
-    /// earlier installation ([`SubmitRefusal::StalePermission`](crate::SubmitRefusal::StalePermission)).
-    StalePermission,
-    /// The port could not publish the accepted attempt: a value of it (its
-    /// length, rate, power, header) does not fit the backend's transmit
-    /// path, so every later publication would refuse it too. Nothing of
-    /// it reached the hardware; final for this attempt.
-    Unpublishable,
-}
-
 /// Why a published MPDU's outcome cannot be established.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IndeterminateCause {
@@ -415,10 +396,10 @@ pub enum TxOutcome<E> {
         /// Positions of expired MSDUs in the returned payload.
         msdus: FrameSet,
     },
-    /// Lifecycle stopped the attempt before its plan ended; no transmission
-    /// delivered it. ReturnedMpdu is Fresh if never published, otherwise Sent,
-    /// retaining the original SN, PN and body. No rate sample.
-    Withdrawn(WithdrawCause),
+    /// The port took it back as it waited for the air: its lifetime ended, or the gate closes. Nothing
+    /// of it went, so it is no attempt and no collision: its frames stay with their numbers, and
+    /// the contention window is where it was.
+    Withdrawn,
     /// The plan has a known result. Returned MPDUs are `Sent`.
     Ended(E),
     /// Final unknown outcome. Returned MPDUs are `Sent`; Data retires them.
@@ -435,7 +416,7 @@ impl<A, D> SingleOutcome<A, D> {
     pub const fn rate_sample(&self) -> Option<RateSample<'_, A>> {
         match self {
             Self::Ended(end) => end.rate_sample(),
-            Self::Expired { .. } | Self::Withdrawn(_) | Self::Indeterminate(_) => None,
+            Self::Expired { .. } | Self::Withdrawn | Self::Indeterminate(_) => None,
         }
     }
 

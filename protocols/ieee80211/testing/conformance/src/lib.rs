@@ -100,7 +100,9 @@ pub trait Harness<'id, L: Layout> {
     fn wait_until(&mut self, at: Instant);
     /// Keep the next frames on the air until [`Self::release_air`].
     fn hold_air(&mut self);
-    /// Let the air end what it holds.
+    /// Keep the next frames off the air, waiting for the medium, until [`Self::release_air`].
+    fn hold_medium(&mut self);
+    /// Let the air end what it holds, and the medium be free.
     fn release_air(&mut self);
     /// Lay one frame for the link of the interface `I` on `category` and
     /// publish it as a single: it goes on the air.
@@ -139,6 +141,8 @@ pub enum Acknowledged {
     No,
     /// Its end is not known.
     Unknown,
+    /// It never went: its port took it back.
+    Withdrawn,
 }
 
 /// What the port's gate was where a shut gate was used: at a retune and at
@@ -1310,6 +1314,37 @@ pub fn the_gates_closing_waits_for_the_air<'id, H, const G: usize, const A: usiz
         panic!("the gate closes once the air is quiet");
     };
     assert_eq!(rights.gate.is(), GateIs::Shut);
+    stop(harness, &mut rights, running);
+    let _released = retire_whole(harness, rights);
+}
+
+/// **A closing gate takes back what waits for the air**: a chain that waits for the medium ends
+/// unsent as the closing begins, though the medium stays taken, and the gate shuts.
+pub fn a_closing_gate_takes_back_what_waits_for_the_air<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    use WmmAccessCategory as Ac;
+    let running = run(harness, &mut rights);
+    open_gate(harness, &mut rights.gate, &running);
+    harness.hold_medium();
+    harness.send::<Station>(Ac::BestEffort);
+    assert_eq!(harness.settle(), None, "it waits");
+    let GateNow::Open(open) = rights.gate.now() else {
+        panic!("the gate is open");
+    };
+    let closing = open.begin_close(harness.port(), NOW);
+    assert_eq!(
+        harness.settle(),
+        Some((Ac::BestEffort, Acknowledged::Withdrawn)),
+        "the closing takes the waiting chain back"
+    );
+    let Ok(_shut) = closing.poll(harness.port(), NOW) else {
+        panic!("nothing is on the air");
+    };
+    harness.release_air();
     stop(harness, &mut rights, running);
     let _released = retire_whole(harness, rights);
 }

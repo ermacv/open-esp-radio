@@ -10,7 +10,6 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     BlockAckSnr, FormatWidths, HeAssociation, Ieee80211Capabilities, IndeterminateCause,
     LinkMetric, LowerMacCapabilities, MpduOctets, PhyFormat, RateSupport, ReceiveRule, RetryPlan,
     SingleEnd, SingleOutcome, SingleResponse, Snr, SnrSample, Support, TxOutcome, Width,
-    WithdrawCause,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::{HePeer, PeerFormat};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
@@ -733,8 +732,7 @@ fn an_end_that_says_nothing_of_the_channel_teaches_nothing() {
     let before = state(&control);
     for outcome in [
         Outcome::Indeterminate(IndeterminateCause::HardwareTimeout),
-        Outcome::Withdrawn(WithdrawCause::KeyRemoved),
-        Outcome::Withdrawn(WithdrawCause::GateClosed),
+        Outcome::Withdrawn,
         TxOutcome::Ended(SingleEnd::ContentionLimit(None)),
         TxOutcome::Ended(SingleEnd::ContentionLimit(Some(air(3)))),
         TxOutcome::Ended(SingleEnd::CtsTimeout(None)),
@@ -749,7 +747,7 @@ fn an_end_that_says_nothing_of_the_channel_teaches_nothing() {
         assert_eq!(state(&control), before, "{outcome:?}");
     }
     for outcome in [
-        AggregateOutcome::<Evidence, ()>::Withdrawn(WithdrawCause::GateClosed),
+        AggregateOutcome::<Evidence, ()>::Withdrawn,
         TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout),
         TxOutcome::Ended(AggregateEnd::CtsTimeout(None)),
     ] {
