@@ -1,5 +1,6 @@
 use super::{Management, Received, classify, observe_scan};
-use crate::scan::{ScanObservation, ScanTable};
+use crate::scan::ScanObservation;
+use crate::scan::tests::empty;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{Channel, ChannelWidth, RxEvidence, RxMeta};
@@ -100,7 +101,7 @@ fn classify_refuses_control_and_short_frames() {
 
 #[test]
 fn observe_scan_takes_the_configured_channel_without_a_ds_element() {
-    let mut scan = ScanTable::<2>::new();
+    let mut scan = empty::<2>();
     let beacon = management(8, &[]);
     let now = Instant::from_micros(7_000);
     let meta = on_channel(6, RxEvidence::HardwareObserved(-40));
@@ -116,7 +117,7 @@ fn observe_scan_takes_the_configured_channel_without_a_ds_element() {
     assert_eq!(record.ssid_bytes(), b"test");
 
     // With a DS Parameter Set the element names the channel.
-    let mut scan = ScanTable::<2>::new();
+    let mut scan = empty::<2>();
     let beacon = management(8, &[3, 1, 11]);
     let _ = observe_scan(&mut scan, now, classified_management(&beacon), &meta, None);
     assert_eq!(scan.observations().next().unwrap().channel, 11);
@@ -131,7 +132,7 @@ fn observe_scan_records_an_unavailable_signal_as_none() {
         (RxEvidence::HardwareObserved(-55), Some(-55)),
         (RxEvidence::ProtocolValidated(-61), Some(-61)),
     ] {
-        let mut scan = ScanTable::<1>::new();
+        let mut scan = empty::<1>();
         let _ = observe_scan(
             &mut scan,
             now,
@@ -147,7 +148,7 @@ fn observe_scan_records_an_unavailable_signal_as_none() {
 fn observe_scan_ignores_management_that_is_no_beacon_or_probe_response() {
     // An authentication frame (subtype 11).
     let authentication = management(11, &[]);
-    let mut scan = ScanTable::<1>::new();
+    let mut scan = empty::<1>();
     assert_eq!(
         observe_scan(
             &mut scan,
@@ -167,7 +168,7 @@ fn classify_and_observe_never_panic(count: usize) {
     htc.splice(24..24, [1, 2, 3, 4]);
     let seeds = [management(8, &[3, 1, 6]), management(5, &[]), htc, data()];
     let seeds: Vec<&[u8]> = seeds.iter().map(Vec::as_slice).collect();
-    let mut scan = ScanTable::<4>::new();
+    let mut scan = empty::<4>();
     let mut step = 0_u8;
     inputs(&seeds, count, 128, |frame| {
         step = step.wrapping_add(1);

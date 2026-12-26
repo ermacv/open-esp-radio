@@ -1,4 +1,6 @@
-use super::{BssObservation, ScanCompleteness, ScanObservation, ScanTable, best_matching_ssid};
+use super::{
+    BssObservation, ScanCompleteness, ScanObservation, ScanRoom, ScanTable, best_matching_ssid,
+};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{
@@ -11,13 +13,18 @@ use oer_protocols_ieee80211_wire::{
     },
 };
 
+/// An empty table of `N` networks.
+pub(crate) fn empty<const N: usize>() -> ScanTable<'static, N> {
+    ScanTable::new(std::boxed::Box::leak(std::boxed::Box::new(ScanRoom::EMPTY)))
+}
+
 #[test]
 fn a_zero_bssid_cannot_enter_the_scan_table() {
     let mut frame = [0_u8; 42];
     frame[0] = 0x80;
     frame[36..42].copy_from_slice(&[0, 4, b't', b'e', b's', b't']);
     assert!(parse_management(&frame).is_none());
-    let mut table = ScanTable::<1>::new();
+    let mut table = empty::<1>();
     assert_eq!(
         table.observe_management(&frame, 1, Some(-40), None),
         ScanObservation::Ignored
@@ -27,7 +34,7 @@ fn a_zero_bssid_cannot_enter_the_scan_table() {
 
 #[test]
 fn vacant_scan_slots_never_appear_as_observations() {
-    let mut table = ScanTable::<2>::new();
+    let mut table = empty::<2>();
     let mut frame = [0_u8; 42];
     frame[0] = 0x80;
     frame[16..22].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
@@ -66,7 +73,7 @@ fn a_connects_scan_keeps_its_table_for_its_network_however_crowded_the_air() {
         frame.extend_from_slice(ssid);
         frame
     };
-    let mut table = ScanTable::<2>::new();
+    let mut table = empty::<2>();
     // Other networks heard first do not take the table's cells.
     for bssid in 1..=4 {
         assert_eq!(
@@ -86,7 +93,7 @@ fn a_connects_scan_keeps_its_table_for_its_network_however_crowded_the_air() {
     assert!(best_matching_ssid(table.observations(), b"lab").is_some());
     assert_eq!(table.summary().completeness, ScanCompleteness::Complete);
     // Without the network, the same air fills the table and loses it.
-    let mut crowded = ScanTable::<2>::new();
+    let mut crowded = empty::<2>();
     for bssid in 1..=4 {
         let _ = crowded.observe_management(&beacon(bssid, b"other"), 1, Some(-30), None);
     }
@@ -97,9 +104,53 @@ fn a_connects_scan_keeps_its_table_for_its_network_however_crowded_the_air() {
     assert!(best_matching_ssid(crowded.observations(), b"lab").is_none());
 }
 
+/// Two networks are heard again and again in a full table, each by turns, and a third beside them:
+/// each keeps its position and what it said last, in whichever cell that lies.
+#[test]
+fn a_network_heard_again_keeps_its_position_whatever_cell_it_is_in() {
+    let beacon = |bssid: u8, interval: u8| {
+        let mut frame = std::vec![0_u8; 36];
+        frame[0] = 0x80;
+        frame[16..22].copy_from_slice(&[2, 0, 0, 0, 0, bssid]);
+        frame[32] = interval;
+        frame.extend_from_slice(&[0, 1, b'0' + bssid]);
+        frame
+    };
+    let mut table = empty::<2>();
+    for (index, bssid) in [1, 2].into_iter().enumerate() {
+        let heard = table.observe_management(&beacon(bssid, 0), 1, None, None);
+        assert_eq!(heard, ScanObservation::Inserted { index });
+    }
+    let mut last = [0, 0];
+    for (interval, bssid) in (1..).zip([1, 1, 2, 1, 3, 2, 2, 3, 1]) {
+        let heard = table.observe_management(&beacon(bssid, interval), 1, None, None);
+        match usize::from(bssid - 1) {
+            2 => assert_eq!(heard, ScanObservation::Dropped),
+            index => {
+                assert_eq!(heard, ScanObservation::Updated { index });
+                last[index] = interval;
+            }
+        }
+        let kept = table.records().map(|record| {
+            let units = record.beacon_interval;
+            (record.bssid.get(), record.ssid_bytes().to_vec(), units)
+        });
+        let expected = [1, 2].map(|bssid| {
+            (
+                Eui48::new([2, 0, 0, 0, 0, bssid]),
+                std::vec![b'0' + bssid],
+                oer_protocols_ieee80211_wire::tsf::TimeUnits::new(
+                    last[usize::from(bssid) - 1].into(),
+                ),
+            )
+        });
+        assert!(kept.eq(expected), "after {interval}");
+    }
+}
+
 #[test]
 fn get_returns_the_record_an_observation_names() {
-    let mut table = ScanTable::<2>::new();
+    let mut table = empty::<2>();
     let mut frame = [0_u8; 42];
     frame[0] = 0x80;
     frame[16..22].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
@@ -142,7 +193,7 @@ fn a_group_bssid_cannot_enter_the_scan_table() {
 
 #[test]
 fn a_record_keeps_the_time_of_its_latest_observation() {
-    let mut table = ScanTable::<1>::new();
+    let mut table = empty::<1>();
     let mut frame = [0_u8; 42];
     frame[0] = 0x80;
     frame[16..22].copy_from_slice(&[2, 2, 3, 4, 5, 6]);
@@ -376,8 +427,8 @@ fn damaged_erp_elements_fail_closed() {
 #[test]
 fn a_damaged_frame_keeps_the_record_but_fails_its_erp_closed_until_a_sound_one() {
     use oer_protocols_ieee80211_wire::protection::ErpProtection;
-    let mut table = ScanTable::<1>::new();
-    let erp = |table: &ScanTable<1>| table.observations().next().unwrap().erp;
+    let mut table = empty::<1>();
+    let erp = |table: &ScanTable<'_, 1>| table.observations().next().unwrap().erp;
     // A sound frame: Use Protection clear.
     let sound = erp_beacon(&[0x00]);
     assert!(matches!(
@@ -423,7 +474,7 @@ fn a_damaged_frame_keeps_the_record_but_fails_its_erp_closed_until_a_sound_one()
 
 #[test]
 fn the_scan_table_keeps_the_stations_erp_decision() {
-    let mut table = ScanTable::<1>::new();
+    let mut table = empty::<1>();
     let frame = erp_beacon(&[0, 0, 0, 0, 0, 0x02]);
     assert!(matches!(
         table.observe_management(&frame, 6, None, None),
@@ -489,7 +540,7 @@ fn ht_short_guard_intervals_are_read_from_capability_info() {
 
 #[test]
 fn table_deduplicates_by_bssid_and_retains_latest_record() {
-    let mut table = ScanTable::<1>::new();
+    let mut table = empty::<1>();
     let mut frame = [0_u8; 42];
     frame[0] = 0x80;
     frame[16..22].copy_from_slice(&[2, 2, 3, 4, 5, 6]);
@@ -514,7 +565,7 @@ fn table_deduplicates_by_bssid_and_retains_latest_record() {
 
 #[test]
 fn weaker_latest_beacon_replaces_stale_ht_protection() {
-    let mut table = ScanTable::<1>::new();
+    let mut table = empty::<1>();
     let mut frame = [0_u8; 69];
     frame[0] = 0x80;
     frame[16..22].copy_from_slice(&[2, 2, 3, 4, 5, 6]);
@@ -559,7 +610,7 @@ fn weaker_latest_beacon_replaces_stale_ht_protection() {
 
 #[test]
 fn latest_hidden_beacon_preserves_probe_response_ssid() {
-    let mut table = ScanTable::<1>::new();
+    let mut table = empty::<1>();
     let mut probe = [0_u8; 42];
     probe[0] = 0x50;
     probe[16..22].copy_from_slice(&[2, 2, 3, 4, 5, 6]);
@@ -732,7 +783,7 @@ fn parse_management_never_panics_on_received_bytes_full() {
 fn observe_management_never_panics(count: usize) {
     let seeds = scan_seeds();
     let seeds: std::vec::Vec<&[u8]> = seeds.iter().map(std::vec::Vec::as_slice).collect();
-    let mut table = ScanTable::<4>::new();
+    let mut table = empty::<4>();
     let mut rssi = 0_i8;
     let mut observed = 0_u32;
     oer_protocols_ieee80211_wire::fuzz::inputs(&seeds, count, 320, |frame| {
@@ -921,7 +972,7 @@ fn a_setter_refuses_a_value_longer_than_its_buffer_and_keeps_the_record() {
 
 #[test]
 fn a_full_table_drops_a_new_bss_and_keeps_its_records() {
-    let mut table = ScanTable::<1>::new();
+    let mut table = empty::<1>();
     let mut frame = rich_frame(8);
     assert_eq!(
         table.observe_management(&frame, 1, Some(-40), None),

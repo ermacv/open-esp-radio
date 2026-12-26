@@ -2,6 +2,7 @@
 //! may begin.
 
 use oer_portable_crypto_contracts_engine::random::{RandomSource, draw};
+use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_core_security_rsn::{
@@ -22,12 +23,12 @@ use crate::profile::ApClientLimit;
 use crate::security_policy::{NotOffered, admit_open, admit_psk, admit_sae};
 
 /// What admits a client of a serving network.
-pub(super) enum Admission<'m, const EXCHANGES: usize> {
+pub(super) enum Admission<'m, 'r, const EXCHANGES: usize> {
     Open,
     Wpa2(&'m Pmk),
     Wpa3 {
         pmksa: &'m mut PmksaCache<IndividualAddress, SaePwe>,
-        exchanges: &'m mut SaeResponder<EXCHANGES>,
+        exchanges: &'m mut SaeResponder<'r, EXCHANGES>,
         tokens: &'m SaeTokenKey,
     },
 }
@@ -47,7 +48,7 @@ pub(super) enum Admission<'m, const EXCHANGES: usize> {
 /// keeps an unassociated node for 15 s (`hostap_handle_timer_process`
 /// +0x196..0x1bc).
 pub(super) fn place_for_newcomer<const CLIENTS: usize>(
-    places: &[Place; CLIENTS],
+    places: &[Occupied<'_, Place>; CLIENTS],
     limit: ApClientLimit<CLIENTS>,
     proof: Proof,
     ready: impl Fn(Index<CLIENTS>) -> Ready,
@@ -61,7 +62,7 @@ pub(super) fn place_for_newcomer<const CLIENTS: usize>(
         return vacant;
     }
     Index::every()
-        .filter_map(|index| match index.entry(places) {
+        .filter_map(|index| match &**index.entry(places) {
             Place {
                 client: Client::Authenticated(client),
             } if client.proof <= proof && ready(index).rests() => {
@@ -117,7 +118,7 @@ impl Admitted<'_> {
 /// Admit the association that `client` of `address` asks for by `security`,
 /// or the status that refuses it.
 pub(super) fn admit<'a, const EXCHANGES: usize>(
-    admission: &'a Admission<'_, EXCHANGES>,
+    admission: &'a Admission<'_, '_, EXCHANGES>,
     client: &Client,
     address: IndividualAddress,
     security: &ApAssociationSecurityObservation<'_>,

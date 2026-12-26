@@ -3361,6 +3361,7 @@ dependencies = [
  "oer-portable-crypto-modes",
  "oer-portable-crypto-software-aes",
  "oer-portable-crypto-software-curve",
+ "oer-portable-memory-placement",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-portable-values-wire",

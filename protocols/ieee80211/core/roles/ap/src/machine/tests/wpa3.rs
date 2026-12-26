@@ -12,7 +12,7 @@ fn check(input: &str, expected: [&str; 8], run: impl Fn(&mut Bench<'_>, &mut Cli
     check_on(wpa3, Client::wpa3, input, expected, run);
 }
 
-fn serving(place: &mut MaybeUninit<Ap>) -> Bench<'_> {
+fn serving<'p>(place: &'p mut MaybeUninit<ApRoom<'p>>) -> Bench<'p> {
     Bench::serving(place, wpa3(), CLIENTS)
 }
 

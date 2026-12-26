@@ -72,7 +72,7 @@ fn sequence(method: SaePwe) -> Vec<&'static str> {
 const REPEATED: [&str; 4] = ["check", "multiply", "add", "multiply"];
 
 struct Bench {
-    responder: SaeResponder<PLACES>,
+    responder: SaeResponder<'static, PLACES>,
     credential: SaeCredential,
     tokens: SaeTokenKey,
     curve: Curve,
@@ -83,7 +83,11 @@ struct Bench {
 impl Bench {
     fn new(password: &[u8]) -> Self {
         Self {
-            responder: SaeResponder::new(address(AP), POLICY),
+            responder: SaeResponder::new(
+                std::boxed::Box::leak(std::boxed::Box::new(SaeRoom::EMPTY)),
+                address(AP),
+                POLICY,
+            ),
             credential: SaeCredential {
                 password: SaePassword::new(password).unwrap(),
                 token: derive(SSID, password, None, &mut Curve::new(None)).unwrap(),
@@ -1146,7 +1150,7 @@ fn the_sizes_of_an_exchange() {
         size_of::<Computing>(),
         size_of::<SaeKeys>(),
         size_of::<OwnCommit>(),
-        size_of::<SaeResponder<4>>(),
+        size_of::<SaeResponder<'_, 4>>() + size_of::<SaeRoom<4>>(),
     );
     let largest = size_of::<Computing>().max(size_of::<SaeKeys>() + size_of::<OwnCommit>());
     assert!(size_of::<Exchange>() <= largest + 40);

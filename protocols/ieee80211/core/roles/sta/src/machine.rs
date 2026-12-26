@@ -114,7 +114,7 @@ use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use {
     crate::{
-        scan::{BssObservation, ScanTable},
+        scan::{BssObservation, ScanRoom, ScanTable},
         security::{StaSecurityPolicy, select_association_rsn},
     },
     oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy,
@@ -628,8 +628,10 @@ impl<K: Ieee80211Capabilities> Rules<K> {
 }
 
 /// The station: its state and the progress of what it asked of the port.
-pub struct Station<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> {
-    config: StaConfig<K, C>,
+///
+/// Its tables lie in the room it was built in ([`StationRoom`]), and it holds them.
+pub struct Station<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> {
+    config: Occupied<'r, StaConfig<K, C>>,
     profile: Option<StaProfile<K>>,
     state: State<T, K>,
     keys: Keys,
@@ -645,8 +647,8 @@ pub struct Station<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> 
     absence: Option<Lease<'id, K, T::ArbiterPath>>,
     /// Each admitted application request reserves its own terminal cell.
     commands: Commands<'id, T::ConfigurationPath>,
-    scan: ScanTable<SCAN_CAPACITY>,
-    pmksa: StaPmksaCache,
+    scan: ScanTable<'r, SCAN_CAPACITY>,
+    pmksa: Occupied<'r, StaPmksaCache>,
     /// The connection attempt that owns new frames.
     epoch: Option<LinkEpoch>,
     epochs: LinkEpochs,
@@ -657,6 +659,26 @@ pub struct Station<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> 
     /// sets the port's HE state again before authentication.
     he: bool,
     curve: CurveUse,
+}
+
+/// The places of a [`Station`] and its tables, made where they stay
+/// ([`Ground`](oer_portable_memory_placement::Ground)): safe code writes no field of a value that is
+/// not there yet, so each table has a place of its own.
+pub struct StationRoom<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> {
+    station: MaybeUninit<Station<'r, 'id, T, K, C>>,
+    config: MaybeUninit<StaConfig<K, C>>,
+    scan: ScanRoom<SCAN_CAPACITY>,
+    pmksa: MaybeUninit<StaPmksaCache>,
+}
+
+impl<T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> StationRoom<'_, '_, T, K, C> {
+    /// The room with nothing in it.
+    const EMPTY: Self = Self {
+        station: MaybeUninit::uninit(),
+        config: MaybeUninit::uninit(),
+        scan: ScanRoom::EMPTY,
+        pmksa: MaybeUninit::uninit(),
+    };
 }
 
 /// The operation of an SAE exchange that is no more. One of an exchange that
@@ -2130,7 +2152,7 @@ impl<const GROUPS: usize> GroupCapacity<GROUPS> {
     }
 }
 
-impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T, K, C> {
+impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r, 'id, T, K, C> {
     /// End this run after the port's stop: every accepted command ends and
     /// the station's places go back to the arbiter. The port's stop is the
     /// end of the run's keys, its receive rule and its values: the station
@@ -2239,17 +2261,17 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         (finished.deferred, notice.give())
     }
 
-    /// Build the station in `place`, where it stays. It has no profile until
+    /// Build the station in `room`, where it stays. It has no profile until
     /// [`Self::set_profile`]; `capacity` proves the group-key slots every
     /// protected profile needs. Its keys are erased as its handle is let go.
     #[doc = include_str!("machine/resources_contracts.md")]
-    pub fn build<'p, const GROUPS: usize>(
-        place: &'p mut MaybeUninit<Self>,
+    pub fn build<const GROUPS: usize>(
+        room: &'r mut MaybeUninit<StationRoom<'r, 'id, T, K, C>>,
         config: StaConfig<K, C>,
         resources: StationResources<'id, T, K>,
         _capacity: GroupCapacity<GROUPS>,
     ) -> (
-        Occupied<'p, Self>,
+        Occupied<'r, Self>,
         StaCommandCredits<'id, T::ConfigurationPath>,
     ) {
         const {
@@ -2263,12 +2285,18 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             absence_place,
             permits,
         } = resources;
+        let StationRoom {
+            station,
+            config: config_place,
+            scan,
+            pmksa,
+        } = room.write(StationRoom::EMPTY);
         let (commands, credits) = Commands::new();
         (
             Occupied::fill(
-                place,
+                station,
                 Self {
-                    config,
+                    config: Occupied::fill(config_place, config),
                     profile: None,
                     state: State::Idle,
                     keys: Keys::new(),
@@ -2278,8 +2306,8 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                     absence_place: Some(absence_place),
                     absence: None,
                     commands,
-                    scan: ScanTable::new(),
-                    pmksa: StaPmksaCache::new(),
+                    scan: ScanTable::new(scan),
+                    pmksa: Occupied::fill(pmksa, StaPmksaCache::new()),
                     epoch: None,
                     epochs: LinkEpochs::new(),
                     link: LinkCustody::None,
@@ -2748,7 +2776,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         }
     }
 
-    fn transition(&mut self) -> (TransitionContext<'_, 'id, T, K, C>, &mut State<T, K>) {
+    fn transition(&mut self) -> (TransitionContext<'_, 'r, 'id, T, K, C>, &mut State<T, K>) {
         (
             TransitionContext {
                 config: &mut self.config,
@@ -2774,7 +2802,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
 }
 
 /// Disjoint resource loans used while the resident phase is mutably borrowed.
-struct TransitionContext<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> {
+struct TransitionContext<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> {
     config: &'s mut StaConfig<K, C>,
     profile: &'s mut Option<StaProfile<K>>,
     keys: &'s mut Keys,
@@ -2790,7 +2818,7 @@ struct TransitionContext<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaC
     absence: &'s mut Option<Lease<'id, K, T::ArbiterPath>>,
     /// Each admitted application request reserves its own terminal cell.
     commands: &'s mut Commands<'id, T::ConfigurationPath>,
-    scan: &'s mut ScanTable<SCAN_CAPACITY>,
+    scan: &'s mut ScanTable<'r, SCAN_CAPACITY>,
     pmksa: &'s mut StaPmksaCache,
     /// The connection attempt that owns new TX operations.
     epoch: &'s mut Option<LinkEpoch>,
@@ -2803,8 +2831,8 @@ struct TransitionContext<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaC
     curve: &'s mut CurveUse,
 }
 
-impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
-    TransitionContext<'s, 'id, T, K, C>
+impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
+    TransitionContext<'s, 'r, 'id, T, K, C>
 {
     /// Apply `change` to `state`, the one way a state gives way to another:
     /// an operation of its exchange that is on its way is the station's from

@@ -58,7 +58,7 @@ use oer_protocols_ieee80211_core_security_rsn::{
     frames::{RSN_PLAIN_KEY_DATA_CAPACITY, RsnPlainKeyData},
     pmksa::{Pmksa, PmksaCache},
     sae::responder::{
-        ResponderAsker, SaeCounts, SaeDrop, SaeLent, SaeReceived, SaeReply, SaeResponder,
+        ResponderAsker, SaeCounts, SaeDrop, SaeLent, SaeReceived, SaeReply, SaeResponder, SaeRoom,
     },
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
@@ -257,14 +257,14 @@ enum Say {
 /// # use core::mem::MaybeUninit;
 /// # use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
 /// # use oer_protocols_ieee80211_core_roles_ap::machine::{
-/// #     AccessPoint, AccessPointPermits, AccessPointTypes, ApConfig,
+/// #     AccessPoint, AccessPointPermits, AccessPointRoom, AccessPointTypes, ApConfig,
 /// # };
-/// fn none<T: AccessPointTypes, K: Ieee80211Capabilities>(
-///     place: &mut MaybeUninit<AccessPoint<T, K, 0, 1>>,
+/// fn none<'r, T: AccessPointTypes, K: Ieee80211Capabilities>(
+///     room: &'r mut MaybeUninit<AccessPointRoom<'r, T, K, 0, 1>>,
 ///     config: ApConfig<K>,
 ///     permits: AccessPointPermits<T, K, 0>,
 /// ) {
-///     let _access_point = AccessPoint::build(place, config, permits);
+///     let _access_point = AccessPoint::build(room, config, permits);
 /// }
 /// # use oer_protocols_ieee80211_testing_model::{ModelBlock, ModelCaps};
 /// # enum Types {}
@@ -272,9 +272,12 @@ enum Say {
 /// #     type Tickets = ();
 /// #     type Block = ModelBlock;
 /// # }
-/// # let _built: fn(&mut MaybeUninit<AccessPoint<Types, ModelCaps, 0, 1>>, ApConfig<ModelCaps>, AccessPointPermits<Types, ModelCaps, 0>) = none;
+/// # let _built: fn(&'static mut MaybeUninit<AccessPointRoom<'static, Types, ModelCaps, 0, 1>>, ApConfig<ModelCaps>, AccessPointPermits<Types, ModelCaps, 0>) = none;
 /// ```
+///
+/// Its tables lie in the room it was built in ([`AccessPointRoom`]), and it holds them.
 pub struct AccessPoint<
+    'r,
     T: AccessPointTypes,
     K: 'static,
     const CLIENTS: usize,
@@ -289,16 +292,44 @@ pub struct AccessPoint<
     moves: Moves,
     /// What the last one that the engine was told came to, until the application is.
     switched: Switched,
-    places: [Place; CLIENTS],
+    places: [Occupied<'r, Place>; CLIENTS],
     reply: Reply<Say>,
     /// The SAE exchanges of a WPA3 network, none for another. They lie beside
     /// the network and not in it: an operation of the curve engine that is on
     /// its way outlives the end of its run, and its completion still comes.
-    exchanges: SaeResponder<EXCHANGES>,
+    exchanges: SaeResponder<'r, EXCHANGES>,
     /// The PMKs of a WPA3 run's clients, each by its SAE exchange and with
     /// the method of it. The table is emptied when a run ends, and stays in
     /// its place.
-    pmksa: PmksaCache<IndividualAddress, SaePwe>,
+    pmksa: Occupied<'r, PmksaCache<IndividualAddress, SaePwe>>,
+}
+
+/// The places of an [`AccessPoint`] and its tables, made where they stay
+/// ([`Ground`](oer_portable_memory_placement::Ground)): safe code writes no field of a value that is
+/// not there yet, so each table has a place of its own.
+pub struct AccessPointRoom<
+    'r,
+    T: AccessPointTypes,
+    K: 'static,
+    const CLIENTS: usize,
+    const EXCHANGES: usize,
+> {
+    access_point: MaybeUninit<AccessPoint<'r, T, K, CLIENTS, EXCHANGES>>,
+    places: [MaybeUninit<Place>; CLIENTS],
+    exchanges: SaeRoom<EXCHANGES>,
+    pmksa: MaybeUninit<PmksaCache<IndividualAddress, SaePwe>>,
+}
+
+impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
+    AccessPointRoom<'_, T, K, CLIENTS, EXCHANGES>
+{
+    /// The room with nothing in it.
+    const EMPTY: Self = Self {
+        access_point: MaybeUninit::uninit(),
+        places: [const { MaybeUninit::uninit() }; CLIENTS],
+        exchanges: SaeRoom::EMPTY,
+        pmksa: MaybeUninit::uninit(),
+    };
 }
 
 /// What the application is told.
@@ -704,17 +735,22 @@ impl ResponseFacts {
 }
 
 /// What a received frame of a serving network may change.
-struct Door<'m, T: AccessPointTypes, K: 'static, const CLIENTS: usize, const EXCHANGES: usize> {
+struct Door<'m, 'r, T: AccessPointTypes, K: 'static, const CLIENTS: usize, const EXCHANGES: usize> {
     config: &'m ApConfig<K>,
     courier: &'m Courier<T, K, CLIENTS>,
     network: &'m Network<CLIENTS>,
-    admission: Admission<'m, EXCHANGES>,
-    places: &'m mut [Place; CLIENTS],
+    admission: Admission<'m, 'r, EXCHANGES>,
+    places: &'m mut [Occupied<'r, Place>; CLIENTS],
     reply: &'m mut Reply<Say>,
 }
 
-impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const EXCHANGES: usize>
-    AccessPoint<T, K, CLIENTS, EXCHANGES>
+impl<
+    'r,
+    T: AccessPointTypes,
+    K: Ieee80211Capabilities,
+    const CLIENTS: usize,
+    const EXCHANGES: usize,
+> AccessPoint<'r, T, K, CLIENTS, EXCHANGES>
 {
     const PLACES: () = {
         if CLIENTS == 0 || CLIENTS > 1 << 8 {
@@ -722,28 +758,36 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
         }
     };
 
-    /// Build the access point in `place`, where it stays: idle, without a
+    /// Build the access point in `room`, where it stays: idle, without a
     /// network, with the `permits` of its lanes. Its secrets are erased as its handle is let go, and those of a run at
     /// the run's end ([`Self::finish`]).
     pub fn build(
-        place: &mut MaybeUninit<Self>,
+        room: &'r mut MaybeUninit<AccessPointRoom<'r, T, K, CLIENTS, EXCHANGES>>,
         config: ApConfig<K>,
         permits: AccessPointPermits<T, K, CLIENTS>,
-    ) -> Occupied<'_, Self> {
+    ) -> Occupied<'r, Self> {
         const { Self::PLACES };
+        let AccessPointRoom {
+            access_point,
+            places,
+            exchanges,
+            pmksa,
+        } = room.write(AccessPointRoom::EMPTY);
         Occupied::fill(
-            place,
+            access_point,
             Self {
-                exchanges: SaeResponder::new(config.address, config.policy.values().sae),
+                exchanges: SaeResponder::new(exchanges, config.address, config.policy.values().sae),
                 config,
                 life: Life::Bare,
                 courier: Courier::new(permits),
                 protection: ApBssProtection::default(),
                 moves: Moves::Nothing,
                 switched: Switched::Nothing,
-                places: [const { Place::new() }; CLIENTS],
+                places: places
+                    .each_mut()
+                    .map(|place| Occupied::fill(place, Place::new())),
                 reply: Reply::None,
-                pmksa: PmksaCache::new(),
+                pmksa: Occupied::fill(pmksa, PmksaCache::new()),
             },
         )
     }
@@ -857,7 +901,7 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
         };
         security.stop()?;
         self.close();
-        for place in &mut self.places {
+        for place in self.places.iter_mut() {
             place.leave(ApLeaveCause::Stopped);
         }
         Ok(())
@@ -919,7 +963,7 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
         }
         security.finish();
         self.close();
-        for place in &mut self.places {
+        for place in self.places.iter_mut() {
             place.client = Client::Free;
         }
     }
@@ -1033,7 +1077,7 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
     }
 
     /// What a received frame may change, while the network serves.
-    fn door(&mut self) -> Option<Door<'_, T, K, CLIENTS, EXCHANGES>> {
+    fn door(&mut self) -> Option<Door<'_, 'r, T, K, CLIENTS, EXCHANGES>> {
         let Life::Given(network, security) = &self.life else {
             return None;
         };
@@ -1181,7 +1225,7 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
             return ApBssProtection::default();
         };
         let mut members = Members::NOBODY;
-        for place in &self.places {
+        for place in self.places.iter() {
             members.count(place);
         }
         members.protection(network.channel.get().width())
@@ -1635,7 +1679,7 @@ fn sent<T: AccessPointTypes, K, const CLIENTS: usize>(
 
 /// The place of the client `address`.
 fn client_of<const CLIENTS: usize>(
-    places: &[Place; CLIENTS],
+    places: &[Occupied<'_, Place>; CLIENTS],
     address: Eui48,
 ) -> Option<Index<CLIENTS>> {
     Index::every().find(|client| {
@@ -1648,7 +1692,7 @@ fn client_of<const CLIENTS: usize>(
 }
 
 impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
-    Door<'_, T, K, CLIENTS, EXCHANGES>
+    Door<'_, '_, T, K, CLIENTS, EXCHANGES>
 {
     /// See [`place_for_newcomer`].
     fn place_for_newcomer(&self, proof: Proof) -> Option<Index<CLIENTS>> {
@@ -1889,7 +1933,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
 
     /// `address` says it is no longer associated.
     fn disassociated(&mut self, address: IndividualAddress) -> ApReceived {
-        match client_of(self.places, address.get()).map(|client| client.entry(self.places)) {
+        match client_of(self.places, address.get()).map(|client| &**client.entry(self.places)) {
             // It was not associated.
             Some(Place {
                 client: Client::Authenticated(_),

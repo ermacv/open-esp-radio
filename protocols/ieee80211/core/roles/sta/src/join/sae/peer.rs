@@ -12,7 +12,7 @@ use oer_protocols_ieee80211_core_security_rsn::sae::SaePassword;
 use oer_protocols_ieee80211_core_security_rsn::sae::anti_clogging::{SaeTokenKey, SaeTokenPeriod};
 use oer_protocols_ieee80211_core_security_rsn::sae::computation::{Progress, SaeCredential};
 use oer_protocols_ieee80211_core_security_rsn::sae::responder::{
-    SaeAccepted, SaeLent, SaePolicy, SaeReceived, SaeReply, SaeResponder,
+    SaeAccepted, SaeLent, SaePolicy, SaeReceived, SaeReply, SaeResponder, SaeRoom,
 };
 use oer_protocols_ieee80211_core_security_rsn::sae::station::SaeCommitting;
 use oer_protocols_ieee80211_core_security_rsn::sae::token::{SaeTokenDerivation, SaeTokenProgress};
@@ -124,7 +124,7 @@ impl Eager {
 
 /// An access point that answers one station.
 pub(crate) struct AccessPoint {
-    responder: SaeResponder<1>,
+    responder: SaeResponder<'static, 1>,
     credential: SaeCredential,
     tokens: SaeTokenKey,
     station: IndividualAddress,
@@ -135,6 +135,7 @@ impl AccessPoint {
         let address = |octets| IndividualAddress::new(Eui48::new(octets)).unwrap();
         Self {
             responder: SaeResponder::new(
+                std::boxed::Box::leak(std::boxed::Box::new(SaeRoom::EMPTY)),
                 address(local),
                 SaePolicy {
                     open: 9,
