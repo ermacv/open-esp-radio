@@ -34,7 +34,7 @@ fn fields(color: u8) -> HeOperationFields {
         .with_default_pe(DefaultPeDuration::Us8)
 }
 
-fn associated_as(color: u8, identifier: u16, padding: HePacketPadding) -> StationHe {
+fn associated_as(color: u8, identifier: u16, padding: HePacketPaddings) -> StationHe {
     let peer = HePeerState {
         capability_prefix: [0; 24],
         packet_padding: padding,
@@ -47,24 +47,82 @@ fn associated_as(color: u8, identifier: u16, padding: HePacketPadding) -> Statio
     )
 }
 
-/// Each color, identifier and padding is another state of the MAC, and an association that ended is
+/// Each color, identifier and constellation's padding is another state of the MAC, and an association that ended is
 /// matched by no color.
 #[test]
 fn the_mac_holds_what_an_association_says() {
     let of = |state: StationHe| held(&[state]).remove(0);
     let given = [
-        of(associated_as(5, 1, HePacketPadding::Us8)),
-        of(associated_as(6, 1, HePacketPadding::Us8)),
-        of(associated_as(5, 2, HePacketPadding::Us8)),
-        of(associated_as(5, 1, HePacketPadding::Us16)),
+        of(associated_as(
+            5,
+            1,
+            HePacketPaddings::all(HePacketPadding::Us8),
+        )),
+        of(associated_as(
+            6,
+            1,
+            HePacketPaddings::all(HePacketPadding::Us8),
+        )),
+        of(associated_as(
+            5,
+            2,
+            HePacketPaddings::all(HePacketPadding::Us8),
+        )),
+        of(associated_as(
+            5,
+            1,
+            HePacketPaddings::all(HePacketPadding::Us16),
+        )),
+        of(associated_as(
+            5,
+            1,
+            HePacketPaddings {
+                bpsk: HePacketPadding::None,
+                ..HePacketPaddings::all(HePacketPadding::Us8)
+            },
+        )),
+        of(associated_as(
+            5,
+            1,
+            HePacketPaddings {
+                qpsk: HePacketPadding::None,
+                ..HePacketPaddings::all(HePacketPadding::Us8)
+            },
+        )),
+        of(associated_as(
+            5,
+            1,
+            HePacketPaddings {
+                qam16: HePacketPadding::None,
+                ..HePacketPaddings::all(HePacketPadding::Us8)
+            },
+        )),
+        of(associated_as(
+            5,
+            1,
+            HePacketPaddings {
+                qam64: HePacketPadding::None,
+                ..HePacketPaddings::all(HePacketPadding::Us8)
+            },
+        )),
+        of(associated_as(
+            5,
+            1,
+            HePacketPaddings {
+                qam256: HePacketPadding::None,
+                ..HePacketPaddings::all(HePacketPadding::Us8)
+            },
+        )),
     ];
     for (at, one) in given.iter().enumerate() {
         assert!(given[..at].iter().all(|other| other != one), "{at}");
     }
-    let bss = StationHe::Bss(match associated_as(5, 1, HePacketPadding::None) {
-        StationHe::He(association) => association.color(),
-        _ => unreachable!(),
-    });
+    let bss = StationHe::Bss(
+        match associated_as(5, 1, HePacketPaddings::all(HePacketPadding::None)) {
+            StationHe::He(association) => association.color(),
+            _ => unreachable!(),
+        },
+    );
     let states = held(&[StationHe::Off, bss, StationHe::Off]);
     assert_ne!(states[1], states[0], "a BSS is matched");
     let color = |words: &[u32]| {

@@ -35,7 +35,7 @@ pub use coex_init::{ColdPriorities, Priorities, Pti};
 pub use cold_start::ColdStart;
 pub use he_association::{
     MacAssociationId, MacHeAssociation, MacHeDefaultPacketExtension, MacHePacketPadding,
-    MacHePeerConfig, MacMaxCoHostedBssidIndicator, MacMinimumMpduStartSpacing,
+    MacHePacketPaddings, MacHePeerConfig, MacMaxCoHostedBssidIndicator, MacMinimumMpduStartSpacing,
 };
 pub use he_init_suffix::{MINIMUM_TX_POWER_DBM, MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW};
 pub use interface_address::interface_index;

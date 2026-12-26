@@ -123,6 +123,7 @@ fn a_pair_stands_in_a_whole_run_where_its_expectation_needs_no_case() {
             pair,
             Paired::AmpduDelimiters
                 | Paired::HeAmpduLength
+                | Paired::HePacketPadding
                 | Paired::HeRtsThreshold
                 | Paired::SystimerTarget
                 | Paired::RateEvaluated

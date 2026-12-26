@@ -20,13 +20,14 @@ use crate::registers::{
 pub struct MacAssociationId(U32<{ bssid_high::ASSOCIATION_ID_WIDTH }>);
 
 impl MacAssociationId {
-    /// The identifier, or none for zero.
-    pub const fn new(value: U32<{ bssid_high::ASSOCIATION_ID_WIDTH }>) -> Option<Self> {
-        if value.get() == 0 {
-            None
-        } else {
-            Some(Self(value))
+    /// The identifier at `place` of `MOST` that begin at one: its number is the place's and one.
+    pub const fn at<const MOST: usize>(place: Index<MOST>) -> Self {
+        const {
+            if MOST > bssid_high::ASSOCIATION_ID_MAX as usize {
+                panic!("the field holds every identifier");
+            }
         }
+        Self(U32::field::<0>(place.to_u32().saturating_add(1)))
     }
 }
 
@@ -84,6 +85,29 @@ impl MacHePacketPadding {
     }
 }
 
+/// The nominal packet padding of each constellation that the register has a duration for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacHePacketPaddings {
+    pub bpsk: MacHePacketPadding,
+    pub qpsk: MacHePacketPadding,
+    pub qam16: MacHePacketPadding,
+    pub qam64: MacHePacketPadding,
+    pub qam256: MacHePacketPadding,
+}
+
+impl MacHePacketPaddings {
+    /// `padding` of every constellation.
+    pub const fn all(padding: MacHePacketPadding) -> Self {
+        Self {
+            bpsk: padding,
+            qpsk: padding,
+            qam16: padding,
+            qam64: padding,
+            qam256: padding,
+        }
+    }
+}
+
 /// The exponent of a co-hosted set of BSSIDs: at most eight of the address's
 /// bits differ in it.
 pub type MacMaxCoHostedBssidIndicator = Index<9>;
@@ -95,7 +119,7 @@ pub type MacMaxCoHostedBssidIndicator = Index<9>;
 /// `libpp.a[hal_mac_ctl.o]` leaves.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHePeerConfig {
-    pub packet_padding: MacHePacketPadding,
+    pub packet_padding: MacHePacketPaddings,
     pub default_packet_extension: MacHeDefaultPacketExtension,
     /// The Association Response's BSS color, whether it is enabled and
     /// whether it is partial.
@@ -222,28 +246,28 @@ impl<P: Placement> Mac<P> {
         }
     }
 
-    /// Every constellation's packet padding.
+    /// The packet padding of each constellation. The vendor has one number for all five, and ours
+    /// says each as the peer asks for it (IEEE Std 802.11-2024, 26.12 and Table 26-13).
     ///
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_set_packet_padding_us`
     /// (size `0x70`) replaces the five five-bit durations of `0x2010_4c90`
     /// in five fresh-read RMWs, BPSK first.
-    fn set_he_packet_padding(&mut self, padding: MacHePacketPadding) {
-        let duration = padding.field();
+    pub fn set_he_packet_padding(&mut self, padding: MacHePacketPaddings) {
         let init = &mut self.he_init_suffix;
         init.modify_he_packet_padding(|w| {
-            w.set_bpsk_duration(duration);
+            w.set_bpsk_duration(padding.bpsk.field());
         });
         init.modify_he_packet_padding(|w| {
-            w.set_qpsk_duration(duration);
+            w.set_qpsk_duration(padding.qpsk.field());
         });
         init.modify_he_packet_padding(|w| {
-            w.set_qam16_duration(duration);
+            w.set_qam16_duration(padding.qam16.field());
         });
         init.modify_he_packet_padding(|w| {
-            w.set_qam64_duration(duration);
+            w.set_qam64_duration(padding.qam64.field());
         });
         init.modify_he_packet_padding(|w| {
-            w.set_qam256_duration(duration);
+            w.set_qam256_duration(padding.qam256.field());
         });
     }
 

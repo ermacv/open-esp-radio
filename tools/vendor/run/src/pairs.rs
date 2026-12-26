@@ -36,6 +36,7 @@ pub mod bt_tx_pwctrl;
 pub mod chain_taken_back;
 pub mod dis_hw_set_freq;
 pub mod he_ampdu_length;
+pub mod he_packet_padding;
 pub mod he_rts_threshold;
 pub mod key_end;
 mod key_installed;
@@ -716,6 +717,8 @@ pub enum Paired {
     /// `rx11AXRate2AMPDULimit`'s longest HE aggregate of a rate against the
     /// longest ours makes.
     HeAmpduLength,
+    /// `hal_he_set_packet_padding_us`, the packet padding of the five constellations, against ours.
+    HePacketPadding,
     /// `ic_get_he_rts_threshold_bytes`, the longest PSDU without an RTS by a network's threshold
     /// of time, against ours.
     HeRtsThreshold,
@@ -759,7 +762,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -768,6 +771,7 @@ impl Paired {
         Self::BtTxPwctrl,
         Self::AmpduDelimiters,
         Self::HeAmpduLength,
+        Self::HePacketPadding,
         Self::HeRtsThreshold,
         Self::MacQuiet,
         Self::ChainTakenBack,
@@ -799,6 +803,7 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.name,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.name,
             Self::HeAmpduLength => he_ampdu_length::PAIR.name,
+            Self::HePacketPadding => he_packet_padding::PAIR.name,
             Self::HeRtsThreshold => he_rts_threshold::PAIR.name,
             Self::MacQuiet => mac_quiet::PAIR.name,
             Self::ChainTakenBack => chain_taken_back::WAITS.name,
@@ -831,6 +836,7 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.vendor,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.vendor,
             Self::HeAmpduLength => he_ampdu_length::PAIR.vendor,
+            Self::HePacketPadding => he_packet_padding::PAIR.vendor,
             Self::HeRtsThreshold => he_rts_threshold::PAIR.vendor,
             Self::MacQuiet => mac_quiet::PAIR.vendor,
             Self::ChainTakenBack => chain_taken_back::WAITS.vendor,
@@ -863,6 +869,7 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.standing(),
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.standing(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.standing(),
+            Self::HePacketPadding => he_packet_padding::PAIR.standing(),
             Self::HeRtsThreshold => he_rts_threshold::PAIR.standing(),
             Self::MacQuiet => mac_quiet::PAIR.standing(),
             Self::ChainTakenBack => chain_taken_back::WAITS.standing(),
@@ -895,6 +902,7 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.differences.len(),
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.differences.len(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.differences.len(),
+            Self::HePacketPadding => he_packet_padding::PAIR.differences.len(),
             Self::HeRtsThreshold => he_rts_threshold::PAIR.differences.len(),
             Self::MacQuiet => mac_quiet::PAIR.differences.len(),
             Self::ChainTakenBack => chain_taken_back::WAITS.differences.len(),
@@ -927,6 +935,7 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.start,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.start,
             Self::HeAmpduLength => he_ampdu_length::PAIR.start,
+            Self::HePacketPadding => he_packet_padding::PAIR.start,
             Self::HeRtsThreshold => he_rts_threshold::PAIR.start,
             Self::MacQuiet => mac_quiet::PAIR.start,
             Self::ChainTakenBack => chain_taken_back::WAITS.start,
@@ -987,6 +996,11 @@ impl Paired {
             Self::HeAmpduLength => report(&he_ampdu_length::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
+            Self::HePacketPadding => {
+                report(&he_packet_padding::PAIR, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
             Self::HeRtsThreshold => {
                 report(&he_rts_threshold::PAIR, image, functions, hold, |case| {
                     format!("{case:?}")

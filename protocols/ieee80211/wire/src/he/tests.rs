@@ -259,7 +259,10 @@ fn recovers_vendor_ap_he20_peer_state() {
     ];
     let operation = [0xff, 0x07, 0x24, 0x04, 0x00, 0x01, 0x1b, 0xfc, 0xff];
     let state = parse_he_peer_state(&capability, &operation).unwrap();
-    assert_eq!(state.packet_padding, HePacketPadding::Us16);
+    assert_eq!(
+        state.packet_padding,
+        HePacketPaddings::all(HePacketPadding::Us16)
+    );
     assert_eq!(
         state.default_packet_extension_duration(),
         DefaultPeDuration::Us16
@@ -673,7 +676,7 @@ fn an_operation_s_color_is_enabled_by_its_clear_disabled_bit_and_rts_disabled_at
     assert!(!operation.bss_color_enabled() && operation.effective_bss_color() == BssColor::ZERO);
     let state = |threshold| HePeerState {
         capability_prefix: [0; HE_CAPABILITIES_IE_MIN_LEN],
-        packet_padding: HePacketPadding::None,
+        packet_padding: HePacketPaddings::default(),
         operation: fields.with_rts_threshold(threshold).unwrap(),
         max_co_hosted_bssid_indicator: None,
     };
@@ -733,13 +736,12 @@ fn an_enabled_rts_threshold_keeps_its_units_and_spans_them_at_32_microseconds() 
     }
 }
 
-/// The padding a peer asks for: its Nominal Packet Padding without PPE
-/// Thresholds, and with them 16 µs only for the 242-tone RU's PPET8 of
-/// none and PPET16 of zero, as the vendor's `ieee80211_parse_hecap` stores
-/// it. The thresholds stand behind the HE-MCS maps, of which a peer of 160 MHz has
-/// a pair more, and one of 80+80 MHz another (IEEE Std 802.11ax-2021, Table 9-322c).
+/// The padding a peer asks for: its Nominal Packet Padding without PPE Thresholds, and with them each
+/// constellation's by the 242-tone RU's PPET8 and PPET16. The thresholds stand behind the HE-MCS maps,
+/// of which a peer of 160 MHz has a pair more, and one of 80+80 MHz another (IEEE Std 802.11ax-2021,
+/// Table 9-322c).
 #[test]
-fn the_padding_follows_nominal_padding_or_the_ru242_ppe_exception() {
+fn the_padding_follows_the_nominal_one_or_the_thresholds_of_the_242_tone_ru() {
     let operation = [0xff, 0x07, 0x24, 0x04, 0x00, 0x01, 0x1b, 0xfc, 0xff];
     let mut capability = [
         0xff, 0x1a, 0x23, 0x05, 0x00, 0x18, 0x12, 0x00, 0x10, 0x22, 0x20, 0x02, 0xc0, 0x0f, 0x41,
@@ -748,10 +750,11 @@ fn the_padding_follows_nominal_padding_or_the_ru242_ppe_exception() {
     let padding = |capability: &[u8]| {
         parse_he_peer_state(capability, &operation).map(|state| state.packet_padding)
     };
+    let all = |padding| Ok(HePacketPaddings::all(padding));
     // PPE Thresholds present: RU242 selected, PPET8 none and PPET16 zero.
     capability[24] = 0x08;
     capability[25] = 0x1c;
-    assert_eq!(padding(&capability), Ok(HePacketPadding::Us16));
+    assert_eq!(padding(&capability), all(HePacketPadding::Us16));
     for (widths, maps) in [(0b0100, 4), (0b1000, 4), (0b1100, 8)] {
         let mut wide = capability.to_vec();
         wide[1] += maps;
@@ -762,20 +765,58 @@ fn the_padding_follows_nominal_padding_or_the_ru242_ppe_exception() {
         );
         // The maps themselves say what no thresholds could: every stream not supported.
         wide.splice(24..24, std::iter::repeat_n(0xff, usize::from(maps)));
-        assert_eq!(padding(&wide), Ok(HePacketPadding::Us16), "{widths:#b}");
+        assert_eq!(padding(&wide), all(HePacketPadding::Us16), "{widths:#b}");
         let short = usize::from(maps) + 25;
         wide.truncate(short);
         wide[1] = u8::try_from(short - 2).unwrap();
         assert_eq!(padding(&wide), Err(HeElementError::TooShort), "{widths:#b}");
     }
-    capability[25] = 0x00;
-    assert_eq!(padding(&capability), Ok(HePacketPadding::None));
+    // By Table 26-13 of IEEE Std 802.11-2024, each constellation's index against both thresholds; 7 is
+    // none, and thresholds without the 242-tone RU ask for nothing.
+    let (none, us8, us16) = (
+        HePacketPadding::None,
+        HePacketPadding::Us8,
+        HePacketPadding::Us16,
+    );
+    for (ppet8, ppet16, [bpsk, qpsk, qam16, qam64, qam256]) in [
+        (0, 7, [us8; 5]),
+        (7, 0, [us16; 5]),
+        (7, 7, [none; 5]),
+        (7, 3, [none, none, none, us16, us16]),
+        (4, 7, [none, none, none, none, us8]),
+        (1, 3, [none, us8, us8, us16, us16]),
+        (0, 1, [us8, us16, us16, us16, us16]),
+        (5, 6, [none; 5]),
+        // Two that are alike no peer may send (9.4.2.247.5); the table still has an answer.
+        (0, 0, [none, us16, us16, us16, us16]),
+    ] {
+        let expected = HePacketPaddings {
+            bpsk,
+            qpsk,
+            qam16,
+            qam64,
+            qam256,
+        };
+        for (named, expected) in [(true, expected), (false, HePacketPaddings::default())] {
+            let field = PpeFields::from_bytes([0; 2])
+                .with_ru0(named)
+                .with_ppet8(ppet8)
+                .and_then(|field| field.with_ppet16(ppet16))
+                .unwrap();
+            capability[24..26].copy_from_slice(&field.to_bytes());
+            assert_eq!(
+                padding(&capability),
+                Ok(expected),
+                "{ppet8} {ppet16} {named}"
+            );
+        }
+    }
     // Without PPE Thresholds the nominal code is read.
     capability[15] &= 0x7f;
     for (code, expected) in [
-        (0, Ok(HePacketPadding::None)),
-        (1, Ok(HePacketPadding::Us8)),
-        (2, Ok(HePacketPadding::Us16)),
+        (0, all(HePacketPadding::None)),
+        (1, all(HePacketPadding::Us8)),
+        (2, all(HePacketPadding::Us16)),
         (3, Err(HeElementError::ReservedPacketPadding)),
     ] {
         capability[18] = (capability[18] & 0x3f) | (code << 6);
@@ -784,8 +825,13 @@ fn the_padding_follows_nominal_padding_or_the_ru242_ppe_exception() {
 }
 
 #[test]
-fn a_packet_padding_is_its_microseconds() {
-    assert_eq!(HePacketPadding::None.micros(), 0);
-    assert_eq!(HePacketPadding::Us8.micros(), 8);
-    assert_eq!(HePacketPadding::Us16.micros(), 16);
+fn a_packet_padding_lasts_its_microseconds() {
+    enum Air {}
+    for (padding, micros) in [
+        (HePacketPadding::None, 0),
+        (HePacketPadding::Us8, 8),
+        (HePacketPadding::Us16, 16),
+    ] {
+        assert_eq!(padding.span::<Air>().as_micros(), micros);
+    }
 }

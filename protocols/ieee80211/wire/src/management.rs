@@ -222,6 +222,13 @@ impl AssociationId {
         Self(oer_portable_values_bounded::bits::U16::field::<0>(value))
     }
 
+    /// Its place among the identifiers, one less than its number: what names an identifier to
+    /// one that has a number for each.
+    pub fn index(self) -> Index<{ Self::MAX as usize }> {
+        // 1 to 2007 less one: the residue is the number itself.
+        Index::residue(usize::from(self.0.get()).saturating_sub(1))
+    }
+
     /// The identifier `field` carries, whatever its marker bits.
     pub const fn from_field(field: AidField) -> Option<Self> {
         Self::new(field.aid().get())

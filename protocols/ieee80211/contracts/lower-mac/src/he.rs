@@ -103,7 +103,7 @@ pub struct HeAssociation {
     color: HeBssColor,
     association_id: AssociationId,
     minimum_mpdu_start_spacing: MinimumMpduStartSpacing,
-    packet_padding: oer_protocols_ieee80211_wire::he::HePacketPadding,
+    packet_padding: oer_protocols_ieee80211_wire::he::HePacketPaddings,
     default_packet_extension: oer_protocols_ieee80211_wire::he::DefaultPeDuration,
     max_co_hosted_bssid_indicator: Option<MaxCoHostedBssidIndicator>,
     extended_range_single_user_disabled: bool,
@@ -178,8 +178,8 @@ impl HeAssociation {
         self.minimum_mpdu_start_spacing
     }
 
-    /// The access point's packet padding.
-    pub const fn packet_padding(&self) -> oer_protocols_ieee80211_wire::he::HePacketPadding {
+    /// The packet padding that the access point asks for of each constellation.
+    pub const fn packet_padding(&self) -> oer_protocols_ieee80211_wire::he::HePacketPaddings {
         self.packet_padding
     }
 
