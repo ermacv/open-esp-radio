@@ -64,6 +64,8 @@ pub struct Group {
     pub build: Build,
     pub cases: &'static [Case],
     pub needs: &'static [Need],
+    /// The cases that judge by what another one of the scenario kept, each with that one.
+    pub behind: &'static [(&'static str, &'static str)],
 }
 
 impl Group {
@@ -73,6 +75,7 @@ impl Group {
             build: Build::Any,
             cases,
             needs: &[],
+            behind: &[],
         }
     }
 
@@ -86,7 +89,14 @@ impl Group {
             build: Build::Role { role, features },
             cases,
             needs: &[],
+            behind: &[],
         }
+    }
+
+    /// These cases, of which each named in `behind` judges by what the one beside it kept: a run that
+    /// names the first alone is refused.
+    pub const fn behind(self, behind: &'static [(&'static str, &'static str)]) -> Self {
+        Self { behind, ..self }
     }
 
     /// These cases, which need `needs` of the stand: a run that holds one of them leases it,
@@ -181,8 +191,8 @@ impl RoleFeatures {
 /// The cases of `groups` this run is for, `names` alone when given: a group
 /// whose build the run does not meet is not in the run. Refused: a case name
 /// in two groups of the scenario (a name is the scenario's, once), a name
-/// that is no case of the scenario or a case for another build, and a run
-/// whose build no group is for.
+/// that is no case of the scenario or a case for another build, a case named without the one it
+/// stands behind ([`Group::behind`]), and a run whose build no group is for.
 pub(crate) fn select<'a>(
     scenario: &Scenario,
     groups: &'a [Group],
@@ -231,7 +241,17 @@ pub(crate) fn select<'a>(
                     group.build
                 ));
             }
-            Some(_) => {}
+            Some(group) => {
+                let missing = group
+                    .behind
+                    .iter()
+                    .find(|(case, first)| case == name && !names.iter().any(|name| name == first));
+                if let Some((_, first)) = missing {
+                    return Err(format!(
+                        "the case `{name}` judges by what `{first}` kept: name it too, --case {first}"
+                    ));
+                }
+            }
         }
     }
     Ok(groups

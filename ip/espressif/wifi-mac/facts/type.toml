@@ -2745,14 +2745,14 @@ sources = ["S31_MMIO_DECLARED_20104C60"]
 sources = ["S31_MMIO_DECLARED_20104C60"]
 
 [review.entity."RX_DESCRIPTOR_UPPER_LIMIT"]
-sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104", "HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225", "HW_WIFIMAC_LIMITS_BEHIND_A_RESET_20261225"]
+sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104", "HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225", "HW_WIFIMAC_LIMITS_HOLD_THE_TRANSMISSION_20261226", "HW_WIFIMAC_LIMITS_BEHIND_A_RESET_20261225"]
 accuracy = "exact"
 
 [review.entity."RX_DESCRIPTOR_UPPER_LIMIT.OFFSET"]
 sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "S31_MMIO_DECLARED_20104C68", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104"]
 
 [review.entity."RX_DESCRIPTOR_LOWER_LIMIT"]
-sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104", "HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225", "HW_WIFIMAC_LIMITS_BEHIND_A_RESET_20261225"]
+sources = ["BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104", "HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225", "HW_WIFIMAC_LIMITS_HOLD_THE_TRANSMISSION_20261226", "HW_WIFIMAC_LIMITS_BEHIND_A_RESET_20261225"]
 accuracy = "exact"
 
 [review.entity."RX_DESCRIPTOR_LOWER_LIMIT.OFFSET"]
@@ -10869,7 +10869,7 @@ class = "read-only"
 [[registers]]
 name = "RX_DESCRIPTOR_UPPER_LIMIT"
 offset = 0xc68
-description = "The last offset the walker takes a descriptor or a buffer at, below the high bits RX_DESCRIPTOR_HIGH_WINDOW gives: a buffer by its start alone, which lies below this offset (HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225). A name of ours: the vendor has none. mac_rxbuf_init writes the last offset of the chip's internal SRAM (0x7ffff on the ESP32-S31) before the base; until the vendor's change of 2026-11-25 it wrote 0xfffff. SOURCE: BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125."
+description = "The last offset the walker takes a descriptor or a buffer at, below the high bits RX_DESCRIPTOR_HIGH_WINDOW gives: a buffer by its start alone, which lies below this offset (HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225). It holds a buffer that the MAC loads for a transmission as well, whatever the name says: past it the MAC sends nothing and tells nothing (HW_WIFIMAC_LIMITS_HOLD_THE_TRANSMISSION_20261226). A name of ours: the vendor has none. mac_rxbuf_init writes the last offset of the chip's internal SRAM (0x7ffff on the ESP32-S31) before the base; until the vendor's change of 2026-11-25 it wrote 0xfffff. SOURCE: BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125."
 
 [[registers.fields]]
 name = "OFFSET"
@@ -10881,7 +10881,7 @@ description = "Bits 19:0 of the last address."
 [[registers]]
 name = "RX_DESCRIPTOR_LOWER_LIMIT"
 offset = 0xc6c
-description = "The first offset the walker may load a descriptor from (HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225). mac_rxbuf_init writes four before the base, so a null lies under it. SOURCE: BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125."
+description = "The first offset the walker may load a descriptor from (HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225). Whether it holds a transmission, as RX_DESCRIPTOR_UPPER_LIMIT does, was not asked (HW_WIFIMAC_LIMITS_HOLD_THE_TRANSMISSION_20261226). mac_rxbuf_init writes four before the base, so a null lies under it. SOURCE: BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125."
 
 [[registers.fields]]
 name = "OFFSET"
