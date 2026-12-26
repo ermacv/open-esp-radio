@@ -380,7 +380,7 @@ const RESTORE: [Case; 1] = [Case {
 /// The scenario's cases by the build they are for.
 /// MEASURE
 const ZERO: [Case; 1] = [Case {
-    name: "tsf",
+    name: "tsf-zero",
     run: tsf::tsf,
 }];
 
