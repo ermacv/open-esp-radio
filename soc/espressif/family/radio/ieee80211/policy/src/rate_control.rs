@@ -1248,6 +1248,14 @@ const fn highest_dot11n(rate: StaRateControlPeerHighestRate) -> RateScheduleRef 
     }
 }
 
+/// The first record of an HE link by the peer's highest rate: where the link begins, and
+/// what neither of its walks rises past.
+///
+/// SOURCE(esp32s31): `libpp[trc.o]::rcGet11AXHighestRateIdx`, but for a peer of HE-MCS 0
+/// to 7, a departure from the vendor by the owner's word of 2026-12-26: he answers record
+/// 2, which is HE-MCS 8, and ours is record 3, HE-MCS 7. IEEE Std 802.11-2024, 26.15.4.1,
+/// lets a station send a peer no HE-MCS that it does not receive. The pair `rate-highest`
+/// of `cargo vendor-run` shows both.
 const fn highest_dot11ax(rate: StaRateControlPeerHighestRate) -> RateScheduleRef {
     match rate.vendor_half_mbps() {
         17 => literal_schedule!(RateScheduleKind::Dot11Ax, 9),
@@ -1257,7 +1265,7 @@ const fn highest_dot11ax(rate: StaRateControlPeerHighestRate) -> RateScheduleRef
         104 => literal_schedule!(RateScheduleKind::Dot11Ax, 5),
         137 => literal_schedule!(RateScheduleKind::Dot11Ax, 4),
         154 => literal_schedule!(RateScheduleKind::Dot11Ax, 3),
-        172 => literal_schedule!(RateScheduleKind::Dot11Ax, 2),
+        172 => literal_schedule!(RateScheduleKind::Dot11Ax, 3),
         206 => literal_schedule!(RateScheduleKind::Dot11Ax, 1),
         _ => literal_schedule!(RateScheduleKind::Dot11Ax, 0),
     }
