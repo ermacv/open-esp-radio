@@ -62,6 +62,8 @@ oer_protocols_host_link_wire::messages! {
     topic Renewed = "port/renewed";
     endpoint Leave = "port/leave" => Left;
     topic Left = "port/left";
+    endpoint MoveUnder = "port/move-under" => MovedUnder;
+    topic MovedUnder = "port/moved-under";
     endpoint Send = "port/send" => Sent;
     topic Sent = "port/sent";
     endpoint SetRate = "port/set-rate" => RateSet;
@@ -341,6 +343,8 @@ pub struct Settled {
     pub unanswered: u16,
     /// Another queue of the board took its slot: it was not sent.
     pub collided: u16,
+    /// The port took it back as it waited for the air: none of the chains above, for no end came.
+    pub withdrawn: u16,
     /// The frames that the engine told as lost, the unanswered among them.
     pub lost: u16,
 }
@@ -366,6 +370,8 @@ pub enum Rate {
     Ofdm24M,
     /// HT at MCS 7, 20 MHz, the long guard interval.
     HtMcs7,
+    /// DSSS at 1 Mb/s, the slowest: a frame of [`PAYLOAD`] octets takes 2 ms.
+    Dsss1M,
 }
 
 /// Send the data frames from now on at `rate`.
@@ -628,6 +634,55 @@ pub enum Moved {
     Refused(Refusal),
 }
 
+/// Leave the channel and come back again and again, each time while half of the frames of a round wait
+/// or are on the air, and send the rest behind the return.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct MoveUnder {
+    /// The peer's number.
+    pub to: u8,
+    /// The number of the first frame.
+    pub first: u16,
+    /// The frames of a round.
+    pub frames: u16,
+    /// The rounds.
+    pub rounds: u8,
+    /// The channel that the radio goes to.
+    pub away: u8,
+    /// Its own, to which it comes back.
+    pub home: u8,
+}
+
+/// What became of a [`MoveUnder`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum MovedUnder {
+    /// Every round ended.
+    Moved {
+        /// The frames of all the rounds.
+        settled: Settled,
+        /// The longest that a gate took to shut over them, in microseconds.
+        shut_micros: u32,
+        /// What the port took back in the run before the air.
+        taken_back: TakenBack,
+    },
+    /// A frame did not settle, or a move did not end, within the bound.
+    Hung,
+    /// Nothing was done, or no more than some rounds.
+    Refused(Refusal),
+}
+
+/// How often the port took a chain back in the run, by its cause, and the RTS errors without a name.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct TakenBack {
+    /// Its queue's timeout edge.
+    pub timed_out: u32,
+    /// Its bound, no edge having come.
+    pub edge_missed: u32,
+    /// The closing gate.
+    pub gate_closed: u32,
+    /// The chains that an RTS error without a name ended.
+    pub rts_unnamed: u32,
+}
+
 /// Release the stopped radio's installation and make the next one over the same memory: the next
 /// [`BringUp`] starts it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -732,6 +787,7 @@ oer_protocols_host_link_device::service! {
         Probe(Probe) => command probe,
         Renew(Renew) => command renew,
         Leave(Leave) => command leave,
+        MoveUnder(MoveUnder) => command move_under,
         Send(Send) => command send,
         SetRate(SetRate) => command set_rate,
         Relay(Relay) => command relay,

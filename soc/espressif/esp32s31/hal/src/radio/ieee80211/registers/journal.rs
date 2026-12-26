@@ -142,6 +142,9 @@ pub mod words {
     pub const DEFAULT_PRIORITY: Offset = offset!(wifi_mac::default_control::OFFSET);
     /// The word whose bit 0 clears the statistics.
     pub const STATISTICS_CLEAR: Offset = offset!(wifi_mac::aux_enable::OFFSET);
+    /// What rose on the transmit queues but a completion, and its clear word.
+    pub const TX_QUEUE_STATE: Offset = offset!(wifi_mac::queue_state::OFFSET);
+    pub const TX_QUEUE_STATE_CLEAR: Offset = offset!(wifi_mac::queue_state_clear::OFFSET);
     /// The receive walker's control word, its enable among it.
     pub const RX_CONTROL: Offset = offset!(wifi_mac::rx_control::OFFSET);
     /// The walker's BASE.

@@ -43,7 +43,8 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   life, from the ring's parts at rest to the run: the MAC, the line of its handler open, the ring
   served. It starts, moves and stops the radio itself by the contract's `RadioPort` (`wifi::radio`,
   whose table names each position and what it waits for): the session's answers and the end of the
-  ring's service pend its task, and the next look at a starting MAC's ready edge is its deadline.
+  ring's service pend its task, and its deadline is the next look at a starting MAC's ready edge, or the nearest
+  bound of a chain without an end.
   Behind every end it holds what it held before its first start, and the next start writes what
   that one wrote, an installation's release in between or not. A run opens with no receive rule: what an interface receives is its rule's. A stopped radio answers every call: a write
   into its MAC is none.
@@ -81,6 +82,13 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   the engine counts an attempt and widens the window. The bank's cause of it is an event: it goes
   down at the handler's first clear, the queue's bit standing
   (`HW_WIFIMAC_TX_COLLISION_CAUSE_IS_AN_EVENT_20261226`).
+- **Every chain is bound by time** (`transmit/bound.rs`). One that waits for the air is taken back at its
+  lifetime and a TU, whether its queue's timeout rose or not, and at once as the gate closes; it ends
+  as `Withdrawn`, nothing of it sent. One that the MAC has already is on the air, and has its end within
+  the longest exchange there is, 25 ms, which the build checks against the image's buffers; without one
+  the hardware did what it must not, and the port asks for its stop (`TxAnomaly::NoEnd`).
+  `Port::transmit_counts` counts apart what was taken back by an edge, without one and by the gate, and
+  the RTS errors without a name, each of which ends its chain as unsent.
 - **The line of the MAC's handler** is the port's right (`ClosedLine`, `OpenLine`, which the
   interrupt table's `Closed` and `Open` implement): the last step of a start opens it
   (`MacSeen::listen`), the first of a stop closes it, and a port let go closes it by the guard. A

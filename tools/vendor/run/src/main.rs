@@ -382,6 +382,7 @@ fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), S
             // The other pairs' functions are roots of the link too.
             &[
                 pairs::mac_quiet::PAIR.vendor,
+                pairs::chain_taken_back::WAITS.vendor,
                 pairs::mac_start::PAIR.vendor,
                 pairs::mac_tx_program::PAIR.vendor,
                 pairs::move_powers::PAIR.vendor,
