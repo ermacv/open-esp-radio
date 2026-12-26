@@ -85,7 +85,7 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use super::part::{LastPlace, Parts};
-use super::senders::{Checks, Hears, KeyName, RxPeer, Sender, Senders};
+use super::senders::{Checks, Hears, HeldData, KeyName, Opens, RxPeer, Sender, Senders};
 use super::{Agreements, Carrying, Data, EnginePort, FrameOf, NamedBss, Peer, Readers, Rest, Told};
 use crate::heard::{Class, Heard, Units};
 use crate::lent::{LentData, Msdus, Span};
@@ -1034,10 +1034,16 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             Ok(Some(KeyName::Group(key_id))) => {
                 sender.group_heard(key_id, section.round.link());
             }
-            Ok(under) => match sender.is_here(under) {
-                AsksAgain::Yes => section.after = After::Intake,
-                AsksAgain::No => {}
-            },
+            Ok(under) => {
+                match sender.is_here(under) {
+                    AsksAgain::Yes => section.after = After::Intake,
+                    AsksAgain::No => {}
+                }
+                match sender.opens(under, section.now) {
+                    Opens::Yes => section.after = After::Intake,
+                    Opens::No => {}
+                }
+            }
             Err(reason) => {
                 section.round.release(handle);
                 self.delivery.refusals.count(reason);
@@ -1056,9 +1062,9 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             return;
         }
         let from = (sender.from.peer.peer::<PEERS>(), sender.from.carrying);
-        let link = match sender.from.first_data_since {
-            Some(since) => Link::First(sender.from.peer.peer::<PEERS>().to_u8(), since),
-            None => link(&*section.network, Some(from)),
+        let link = match sender.from.held {
+            HeldData::Kept(since) => Link::First(sender.from.peer.peer::<PEERS>().to_u8(), since),
+            HeldData::Refused | HeldData::Opens => link(&*section.network, Some(from)),
         };
         let places = section.places(outside);
         let own = Some(sender.from.own);
@@ -1459,8 +1465,13 @@ where
             }
         };
     }
-    let keeps = from.first_data_since.is_some() && !fragment(header);
-    if from.carrying == Carrying::Held && !eapol && !keeps {
+    let passes = match from.held {
+        HeldData::Refused => false,
+        HeldData::Kept(_) => !fragment(header),
+        // One to a group is under a key that every client has.
+        HeldData::Opens => !fragment(header) && individual(header),
+    };
+    if from.carrying == Carrying::Held && !eapol && !passes {
         return Route::Refuse(RxRefusal::LinkHeld);
     }
     if returned(header, from.own) {

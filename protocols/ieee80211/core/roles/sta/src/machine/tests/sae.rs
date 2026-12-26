@@ -325,6 +325,88 @@ fn wire_peer_connects_sae_only_transition_and_resumes_pmksa() {
     }
 }
 
+/// How the second link ended: by the access point's word, or by nothing.
+#[derive(Clone, Copy, Debug)]
+enum Second {
+    AssociationRefused(u16),
+    NoAnswer,
+    HandshakeOver,
+    Farewell(u16),
+    Left,
+}
+
+/// A key of an earlier exchange that the access point may not know any more is offered once: the next
+/// join makes another. Every other end keeps it.
+#[test]
+fn a_key_that_no_longer_serves_is_offered_once() {
+    use oer_protocols_ieee80211_wire::status::ReasonCode;
+    let farewells = [2, 6, 7, 15, 49, 50, 51].map(|code| (Second::Farewell(code), false));
+    let others = [
+        (Second::AssociationRefused(53), false),
+        (Second::NoAnswer, false),
+        (Second::HandshakeOver, false),
+        (Second::Farewell(ReasonCode::DEAUTH_LEAVING.value()), true),
+        (Second::Farewell(ReasonCode::INACTIVITY.value()), true),
+        (Second::Left, true),
+    ];
+    for (second, kept) in farewells.into_iter().chain(others) {
+        installed(|mint| {
+            let mut world = World::with_security(mint, 3, personal());
+            let beacon = advertised(Transition::SaeOnly, SaePwe::HashToElement);
+            begin(&mut world, &beacon, 0, 91);
+            let keys = authenticate(&mut world, SaePwe::HashToElement, 30);
+            let pmk = keys.pmk.duplicate();
+            finish_handshake(&mut world, &beacon, Akm::Sae, &pmk, 32);
+            world.command(at(40), 92, StaCommand::Disconnect).unwrap();
+            world.run(at(40));
+            begin(&mut world, &beacon, 100, 93);
+            world.answer_authentication(at(130), 0);
+            match second {
+                Second::AssociationRefused(status) => {
+                    world.receive(at(131), &association_response(status));
+                }
+                // The request goes again, and is answered no more than before.
+                Second::NoAnswer => {
+                    for _ in 0..8 {
+                        if !matches!(world.station.state, State::Idle) {
+                            world.advance();
+                        }
+                    }
+                }
+                Second::HandshakeOver => {
+                    world.receive(at(131), &association_response(0));
+                    world.advance();
+                }
+                Second::Farewell(code) => {
+                    // The link protects its management frames: one in the open ends nothing.
+                    finish_handshake(&mut world, &beacon, Akm::Sae, &pmk, 131);
+                    let mut farewell = std::vec![0_u8; 26];
+                    farewell[0] = 0xc0;
+                    farewell[4..10].copy_from_slice(&LOCAL);
+                    farewell[10..16].copy_from_slice(&BSSID);
+                    farewell[16..22].copy_from_slice(&BSSID);
+                    farewell[24..26].copy_from_slice(&code.to_le_bytes());
+                    world.receive_verified(at(134), &protected_received(farewell, 1));
+                }
+                Second::Left => {
+                    world.command(at(131), 94, StaCommand::Disconnect).unwrap();
+                    world.run(at(131));
+                }
+            }
+            assert!(
+                matches!(world.station.state, State::Idle),
+                "{second:?}: the second link is over"
+            );
+            let bssid = oer_protocols_ieee80211_wire::address::Bssid::new(
+                IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
+            )
+            .unwrap();
+            let offers = world.station.pmksa.resume(bssid, SSID).is_some();
+            assert_eq!(offers, kept, "{second:?}");
+        });
+    }
+}
+
 #[test]
 fn wire_peer_connects_psk_only_using_the_provisioned_pmk() {
     installed(|mint| {

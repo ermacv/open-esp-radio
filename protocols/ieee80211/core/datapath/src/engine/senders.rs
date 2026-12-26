@@ -24,7 +24,7 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 
 use super::keys::PeerKey;
 use super::part::BothAddresses;
-use super::{Carriage, Carrying, GroupKey, Kept, NamedBss, Readers, Retrieval, Sleep};
+use super::{Carriage, Carrying, GroupKey, HeldEapol, Kept, NamedBss, Readers, Retrieval, Sleep};
 use crate::names::PeerOf;
 use crate::plane::{AsksAgain, DataPlane, Linked, TxWindow, is_here};
 
@@ -45,6 +45,42 @@ pub(super) struct Senders<
     pub(super) groups: &'a mut [Occupied<'r, GroupPlace<'id, I, GroupKey>>; GROUPS],
 }
 
+/// What becomes of the data that a peer sends while its link is held.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum HeldData {
+    /// It is refused.
+    Refused,
+    /// A client's first is kept: its EAPOL came then.
+    Kept(Instant),
+    /// The access point's first to the station alone opens the link: it has our Message 4.
+    Opens,
+}
+
+impl HeldData {
+    /// Without a key anybody could send it.
+    fn of<I: InterfaceRole>(carriage: Carriage, protection: LinkProtection) -> Self {
+        match (carriage, I::ROLE, protection) {
+            (
+                Carriage::Held {
+                    eapol: HeldEapol::Came(came),
+                    ..
+                },
+                VifRole::AccessPoint,
+                LinkProtection::Ccmp,
+            ) => Self::Kept(came),
+            (
+                Carriage::Held {
+                    eapol: HeldEapol::Went,
+                    ..
+                },
+                VifRole::Station,
+                LinkProtection::Ccmp,
+            ) => Self::Opens,
+            (Carriage::Carrying | Carriage::Held { .. }, ..) => Self::Refused,
+        }
+    }
+}
+
 /// Who a received frame is from, as its link says.
 pub(super) struct RxPeer<I, const COUNT: usize> {
     /// The peer.
@@ -59,8 +95,8 @@ pub(super) struct RxPeer<I, const COUNT: usize> {
     pub(super) management: FrameProtection,
     /// Whether its data goes, or the controller holds the link.
     pub(super) carrying: Carrying,
-    /// Of a client whose link is held, and whose EAPOL came, since when: its first data is kept.
-    pub(super) first_data_since: Option<Instant>,
+    /// What becomes of its data while its link is held.
+    pub(super) held: HeldData,
     /// Whether its receive agreements are admitted: a QoS link's are.
     pub(super) agreements: RxAgreements,
 }
@@ -80,6 +116,8 @@ pub(super) struct Sender<'s, 'r, 'id, I, const COUNT: usize, const GROUPS: usize
     /// When a frame of it was last verified.
     pub(super) verified: &'s mut Instant,
     carriage: &'s mut Carriage,
+    /// From when on its link's data goes.
+    let_go: &'s mut Instant,
     /// The windows of our agreements with it.
     windows: &'s mut [Option<TxWindow>; 8],
     pairwise: &'s mut PeerKey<'id, I>,
@@ -93,6 +131,13 @@ pub(super) struct Checks<'a> {
     pub(super) key: Option<&'a mut CcmpRxReplayState>,
     /// The last frame accepted in each sequence space.
     pub(super) accepted: &'a mut RxDuplicateFilter,
+}
+
+/// Whether a frame opened its sender's link.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Opens {
+    Yes,
+    No,
 }
 
 /// The key a protected frame's address and CCMP header name.
@@ -136,6 +181,21 @@ impl<'id, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>
             // EAPOL in the clear on a protected link anybody sends, and a group's frame is of any
             // peer.
             (Some(KeyName::Group(_)) | None, _) => AsksAgain::No,
+        }
+    }
+
+    /// A frame of it was taken, `under` its key: whether that opens the link, whose data goes from `now`
+    /// on.
+    pub(super) fn opens(&mut self, under: Option<KeyName>, now: Instant) -> Opens {
+        match (under, self.from.held) {
+            (Some(KeyName::Pairwise), HeldData::Opens) => {
+                *self.carriage = Carriage::Carrying;
+                *self.let_go = now;
+                self.from.carrying = Carrying::Carrying;
+                self.from.held = HeldData::Refused;
+                Opens::Yes
+            }
+            (Some(KeyName::Pairwise | KeyName::Group(_)) | None, _) => Opens::No,
         }
     }
 
@@ -314,10 +374,7 @@ fn rx_peer<I: InterfaceRole, Pace: RateControl, const COUNT: usize>(
         protection: link.header.protection(),
         management: link.management,
         carrying: linked.kept.carriage.is(),
-        // Without a key anybody could send it.
-        first_data_since: linked.kept.carriage.first_data().filter(|_| {
-            I::ROLE == VifRole::AccessPoint && link.header.protection() == LinkProtection::Ccmp
-        }),
+        held: HeldData::of::<I>(linked.kept.carriage, link.header.protection()),
         agreements: match link.header.peer_qos() {
             PeerQos::Qos => RxAgreements::Admitted,
             PeerQos::NonQos => RxAgreements::Declined,
@@ -348,6 +405,7 @@ where
             accepted: &mut linked.kept.accepted,
             verified: &mut linked.kept.verified,
             carriage: &mut linked.kept.carriage,
+            let_go: &mut linked.let_go,
             windows: &mut linked.link.windows,
             pairwise: &mut *peer.index().slot(self.keys),
             groups: self.groups,

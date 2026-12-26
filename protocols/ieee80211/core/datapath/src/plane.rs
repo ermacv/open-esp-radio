@@ -494,7 +494,7 @@ pub(crate) struct Linked<X> {
     given: ByCategory<SequenceNumber>,
     /// When its data was let go last, after it waited: no frame's lifetime counts from
     /// before ([`Frame::could_go`]).
-    let_go: Instant,
+    pub(crate) let_go: Instant,
 }
 
 impl<X> Linked<X> {
