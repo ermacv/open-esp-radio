@@ -597,7 +597,22 @@ const TWO_SOURCES: &[(&str, &str, &str)] = &[
     (
         "chip.toml",
         "[[interrupts]]\nname = \"RADIO1_INTR\"",
-        "[[interrupts]]\nname = \"RADIO0_NRT_INTR\"\nsource = 3\ninstance = \"RADIO0\"\nsources = [\"SRC_HEADER\"]\n\n[[interrupts]]\nname = \"RADIO1_INTR\"",
+        "[[interrupts]]\nname = \"RADIO0_NRT_INTR\"\nsource = 3\ninstance = \"RADIO0\"\noutput = \"NRT\"\nsources = [\"SRC_HEADER\"]\n\n[[interrupts]]\nname = \"RADIO1_INTR\"",
+    ),
+    (
+        "chip.toml",
+        "source = 0\ninstance = \"RADIO0\"",
+        "source = 0\ninstance = \"RADIO0\"\noutput = \"MAIN\"",
+    ),
+    (
+        "chip.toml",
+        "source = 1\ninstance = \"RADIO1\"",
+        "source = 1\ninstance = \"RADIO1\"\noutput = \"MAIN\"",
+    ),
+    (
+        "types/radio.toml",
+        "[review]\nsources = [\"SRC_HEADER\"]",
+        "[[interrupt-outputs]]\nname = \"MAIN\"\ndescription = \"The block's interrupt.\"\nsources = [\"SRC_HEADER\"]\n\n[[interrupt-outputs]]\nname = \"NRT\"\ndescription = \"The same without a deadline.\"\nsources = [\"SRC_HEADER\"]\n\n[review]\nsources = [\"SRC_HEADER\"]",
     ),
     (
         "policy.toml",
