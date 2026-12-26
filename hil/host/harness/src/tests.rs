@@ -1147,10 +1147,11 @@ fn serve_sampled(mut device: Device, started: sampler::Started, last: sampler::S
         } else if let Some(Stop) = request.decode() {
             device.send(request.request_id, &Stopping::Asked);
             device.event(opened, &told(&[1001, 1002], Session::Runs));
-            device.event(opened, &told(&[1], last));
+            // The frame that had the account did not come.
             if last == Session::Runs {
-                device.unanswered();
+                device.sequence += 1;
             }
+            device.event(opened, &told(&[1], last));
         } else if let Some(Ask(value)) = request.decode() {
             if started == sampler::Started::Started {
                 let pcs = between.pop().expect("two requests are asked");
@@ -1232,11 +1233,12 @@ fn a_sampler_that_does_not_start_is_said_and_decides_nothing() {
     );
 }
 
-/// A session whose account does not come gives no table of what came.
+/// A session whose account is lost on the way gives no table of what came.
 #[test]
 fn a_session_without_an_account_is_said_and_gives_no_table() {
     let (verdicts, out) = run_profiled(sampler::Started::Started, sampler::Session::Runs);
     assert_eq!(verdicts, [(Some("asks"), 0)]);
-    assert!(out.contains("no table: the session did not end"), "{out}");
+    let gap = "no table: 1 frames did not come in the midst of a stream";
+    assert!(out.contains(gap), "{out}");
     assert!(!out.contains(" samples"), "{out}");
 }
