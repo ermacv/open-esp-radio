@@ -1765,6 +1765,41 @@ fn an_aggregates_retry_spends_the_attempts_of_its_missed_frames() {
     });
 }
 
+/// An aggregate that loses its slot to another queue spends an attempt of each of its frames, goes
+/// again behind a wider window and unsent, so without the Retry bit, and is given up at its
+/// agreement's attempts (IEEE Std 802.11-2024, 10.23.2.12.1 and 10.23.2.2).
+#[test]
+fn an_aggregate_that_loses_its_slot_spends_an_attempt_of_each_frame() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
+            agree(peer, WmmUserPriority::UP0, 8, &mut around);
+        });
+        for id in 1..=2 {
+            around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
+        }
+        around.port.set_air(BEST_EFFORT, Air::Hold);
+        let _ = engine.offered(&mut around.turn());
+        for _ in 0..2 {
+            around.port.set_air(BEST_EFFORT, Air::Collides);
+            let _ = engine.transmitted(&mut around.turn());
+            around.port.set_air(BEST_EFFORT, Air::Hold);
+        }
+        let [first, second, request] = around.port.published() else {
+            panic!("two attempts, then the word of the window that moved")
+        };
+        assert_eq!((first.frames.len(), second.frames.len()), (2, 2));
+        assert_eq!(request.frames.len(), 1);
+        assert_eq!(request.frames[0][0], 0x84, "a BlockAckReq");
+        let mut fronts = first.frames.iter().chain(&second.frames);
+        assert!(fronts.all(|front| front[1] & 0x08 == 0));
+        assert!(first.backoff < second.backoff);
+        let lost = |event: &&Event| **event == Event::Lost(DataLoss::RetryLimit);
+        assert_eq!(around.seen.0.iter().filter(lost).count(), 2);
+    });
+}
+
 /// An aggregate of a link that ended keeps nothing for the next link: what
 /// it missed goes home, and the new link sends none of it.
 #[test]
