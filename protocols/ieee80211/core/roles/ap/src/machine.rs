@@ -1732,7 +1732,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
                 // association by itself. SOURCE(esp32s31): the vendor ends it here
                 // (pinned `libnet80211.a[ieee80211_hostap.o]::
                 // hostap_auth_open` +0xd8..0x114: the application is told
-                // that the client left).
+                // that the client left). The owner's word, 2026-12-22.
                 Client::Associating(_) | Client::Handshaking(_) | Client::Authorized(_) => {
                     self.say(address, Say::Authentication(StatusCode::SUCCESS))
                 }

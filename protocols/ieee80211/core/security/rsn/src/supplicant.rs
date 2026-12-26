@@ -1046,6 +1046,7 @@ impl RsnStaHandshake {
     /// SOURCE: C. He and J. C. Mitchell, "Security Analysis and Improvements for IEEE 802.11i", NDSS
     /// 2005, 5.4 ("4-Way Handshake Blocking"): the attack, and this remedy, one SNonce for the
     /// handshake and the PTK computed from the nonce of the message that came.
+    /// The owner's word, 2026-12-26.
     #[inline(never)]
     pub fn on_eapol<const N: usize, E: Aes128Engine>(
         &mut self,
