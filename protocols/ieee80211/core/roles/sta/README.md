@@ -330,8 +330,10 @@ board composition belong to integration.
 
 The profile's SSID and SAE bodies own their bounded lengths in heapless
 vectors. The SSID bound comes from MAC's `MAX_SSID_LEN`. Scan channels form
-a bounded, contiguous vector of checked `SupportedChannel` values, so a
-hole cannot terminate a scan before its remaining channels. If a received BSS
+a bounded, contiguous vector of the instance's channels (`InstanceChannel`), so a
+hole cannot terminate a scan before its remaining channels. A scan asks on a
+channel where one may begin to transmit. On one where the domain lets one only listen it sends no Probe
+Request to everybody, and neither does the watch over a silent link: it asks the access point alone. If a received BSS
 frame omits a channel element, the scan uses that frame's checked receive-channel
 configuration from `RxMeta`, including delayed delivery after a lease changed.
 The current lease or absence is not a substitute for that captured configuration.

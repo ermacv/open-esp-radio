@@ -28,6 +28,7 @@ oer-portable-crypto-software-curve = { path = "../../../../../portable/crypto/so
 oer-protocols-ieee80211-core-security-cipher = { path = "../../security/cipher" }
 oer-protocols-ieee80211-core-security-rsn = { path = "../../security/rsn", features = ["test-support"] }
 oer-protocols-ieee80211-testing-model = { path = "../../../testing/model" }
+oer-protocols-radio-regulatory = { path = "../../../../radio/regulatory", features = ["test-support"] }
 
 [lints]
 workspace = true

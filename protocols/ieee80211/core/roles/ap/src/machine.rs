@@ -45,8 +45,8 @@ use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint as AccessPointRole, AccessPointReceive, Ieee80211Capabilities, ReceiveRule,
-    SupportedEdca, SupportedFilter,
+    AccessPoint as AccessPointRole, AccessPointReceive, ActiveChannel, Ieee80211Capabilities,
+    ReceiveRule, SupportedEdca, SupportedFilter,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     BssCommand, BssEnd, BssFacts, BssSays, BssSwitch, Client as DataClient, ClientCommand,
@@ -78,7 +78,7 @@ use oer_protocols_ieee80211_wire::ap::{
 };
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpPacketNumber};
-use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
+use oer_protocols_ieee80211_wire::channel::ChannelWidth;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::data::{
     DataHeaderTemplate, DataInterfaceRole, IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN,
@@ -836,15 +836,15 @@ impl<
     ///
     /// The access point serves; or its advertisement cannot be sent on the
     /// network's channel, and it has no network then.
-    pub fn set_profile(&mut self, profile: &ApProfile<CLIENTS>) -> Result<(), ApProfileError> {
+    pub fn set_profile(&mut self, profile: &ApProfile<K, CLIENTS>) -> Result<(), ApProfileError> {
         if self.phase() != Phase::Idle {
             return Err(ApProfileError::Serving);
         }
         self.life = Life::Bare;
-        let channel = ApChannel::new(profile.channel, &self.config.advertisement)
+        let channel = ApChannel::new(profile.channel.channel(), &self.config.advertisement)
             .map_err(ApProfileError::Channel)?;
         let basic = basic_rates(&self.config.advertisement);
-        let rate = management_rate(profile.channel.band(), Some(&basic))
+        let rate = management_rate(channel.get().band(), Some(&basic))
             .ok_or(ApProfileError::NoBasicRate)?;
         self.life = Life::Given(
             Network {
@@ -921,15 +921,15 @@ impl<
     /// Nothing changed.
     pub fn switch(
         &mut self,
-        target: Channel,
+        target: ActiveChannel<K>,
         mode: ChannelSwitchMode,
         at: Instant,
     ) -> Result<(), ApSwitchRefused> {
         if self.phase() != Phase::Serving {
             return Err(ApSwitchRefused::NotServing);
         }
-        let target =
-            ApChannel::new(target, &self.config.advertisement).map_err(ApSwitchRefused::Channel)?;
+        let target = ApChannel::new(target.channel(), &self.config.advertisement)
+            .map_err(ApSwitchRefused::Channel)?;
         self.moves = Moves::Owed(BssSwitch { target, mode, at });
         Ok(())
     }

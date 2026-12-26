@@ -2,11 +2,11 @@
 //! and its clients' number.
 
 use oer_portable_values_bounded::Length;
+use oer_protocols_ieee80211_contracts_lower_mac::ActiveChannel;
 use oer_protocols_ieee80211_core_security_rsn::Pmk;
 use oer_protocols_ieee80211_core_security_rsn::sae::computation::SaeCredential;
 use oer_protocols_ieee80211_wire::ap::profile::ApChannelError;
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
-use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
@@ -68,17 +68,33 @@ impl<const CLIENTS: usize> ApClientLimit<CLIENTS> {
 }
 
 /// The network: what the application chooses of it.
-pub struct ApProfile<const CLIENTS: usize> {
+///
+/// It is on a channel where one may begin to transmit, which no other channel says of itself:
+/// ```compile_fail,E0308
+/// use oer_protocols_ieee80211_contracts_lower_mac::SupportedChannel;
+/// use oer_protocols_ieee80211_core_roles_ap::profile::ApProfile;
+/// fn goes_to<K>(profile: &mut ApProfile<K, 4>, channel: SupportedChannel<K>) {
+///     profile.channel = channel;
+/// }
+/// ```
+/// ```
+/// use oer_protocols_ieee80211_contracts_lower_mac::ActiveChannel;
+/// use oer_protocols_ieee80211_core_roles_ap::profile::ApProfile;
+/// fn goes_to<K>(profile: &mut ApProfile<K, 4>, channel: ActiveChannel<K>) {
+///     profile.channel = channel;
+/// }
+/// ```
+pub struct ApProfile<K, const CLIENTS: usize> {
     pub ssid: Ssid,
     pub security: ApSecurity,
-    pub channel: Channel,
+    pub channel: ActiveChannel<K>,
     pub beacon_interval: BeaconInterval,
     /// Every how many beacons one announces group traffic.
     pub dtim_period: DtimPeriod,
     pub limit: ApClientLimit<CLIENTS>,
 }
 
-impl<const CLIENTS: usize> core::fmt::Debug for ApProfile<CLIENTS> {
+impl<K, const CLIENTS: usize> core::fmt::Debug for ApProfile<K, CLIENTS> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("ApProfile")
             .field("ssid", &self.ssid)

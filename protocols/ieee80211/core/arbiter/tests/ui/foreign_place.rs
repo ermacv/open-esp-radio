@@ -1,13 +1,13 @@
 #![no_std]
 use oer_protocols_ieee80211_core_arbiter::{Arbiter, LeasePlace};
-use oer_protocols_ieee80211_contracts_lower_mac::{Ieee80211Capabilities, SupportedChannel};
+use oer_protocols_ieee80211_contracts_lower_mac::InstanceChannel;
 use oer_portable_time_values::Instant;
 
 // ui-error@+1: one or more lifetime errors were found in this item
-pub fn join<'id, 'foreign, K: Ieee80211Capabilities>(
-    arbiter: &mut Arbiter<'id, K>,
+pub fn join<'id, 'foreign, C: InstanceChannel>(
+    arbiter: &mut Arbiter<'id, C>,
     now: Instant,
-    channel: SupportedChannel<K>,
+    channel: C,
     own: LeasePlace<'id>,
     foreign: LeasePlace<'foreign>,
 ) {

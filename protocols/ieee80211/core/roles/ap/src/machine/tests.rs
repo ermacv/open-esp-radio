@@ -11,6 +11,7 @@ use oer_portable_crypto_contracts_engine::block::EngineStopped;
 use oer_portable_crypto_contracts_engine::random::RandomRefused;
 use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_portable_time_values::Duration;
+use oer_protocols_ieee80211_contracts_lower_mac::ActiveChannel;
 use oer_protocols_ieee80211_contracts_lower_mac::{EdcaParameterSet, FrameRoom, FrontLength};
 use oer_protocols_ieee80211_core_datapath::engine::{
     BSS_COMMANDS, BssKeys, BssTickets, ClientEndWord, ClientReading, ClientWord, Done, EmptyRooms,
@@ -31,10 +32,12 @@ use oer_protocols_ieee80211_core_security_rsn::{
 };
 use oer_protocols_ieee80211_testing_model::ModelCaps;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId};
+use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_ieee80211_wire::eapol::Nonce;
 use oer_protocols_ieee80211_wire::sae::SaeCommitValues;
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
+use oer_protocols_radio_regulatory::TEST_DOMAIN;
 
 use super::*;
 use crate::client::Exchanging;
@@ -306,12 +309,17 @@ const fn config() -> ApConfig<ModelCaps> {
     }
 }
 
-fn profile(security: ApSecurity, limit: usize) -> ApProfile<CLIENTS> {
+/// The 2.4 GHz channel `number`.
+fn channel(number: u8) -> ActiveChannel<ModelCaps> {
+    let channel = Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap();
+    ActiveChannel::of(&TEST_DOMAIN, channel).unwrap()
+}
+
+fn profile(security: ApSecurity, limit: usize) -> ApProfile<ModelCaps, CLIENTS> {
     ApProfile {
         ssid: Ssid::new(SSID).unwrap(),
         security,
-        channel: oer_protocols_ieee80211_wire::channel::Channel::ghz2_4(6, ChannelWidth::Mhz20)
-            .unwrap(),
+        channel: channel(6),
         beacon_interval: BeaconInterval::new(TimeUnits::new(100)).unwrap(),
         dtim_period: DtimPeriod::new(2).unwrap(),
         limit: ApClientLimit::new(limit).unwrap(),

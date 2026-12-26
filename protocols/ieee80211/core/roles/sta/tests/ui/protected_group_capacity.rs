@@ -11,9 +11,9 @@ const GROUPS: usize = 1;
 pub const CAPACITY: GroupCapacity<GROUPS> = GroupCapacity::new(); // ui-error@outside: E0080: evaluation panicked: a station needs a group slot for any protected profile
 
 pub fn build<'p, 'id>(
-    room: &'p mut core::mem::MaybeUninit<StationRoom<'p, 'id, Types<'id>, Caps>>,
-    config: StaConfig<Caps>,
-    resources: StationResources<'id, Types<'id>, Caps>,
-) -> (oer_portable_memory_placement::Occupied<'p, Station<'p, 'id, Types<'id>, Caps>>, oer_protocols_ieee80211_core_roles_sta::machine::StaCommandCredits<'id>) {
+    room: &'p mut core::mem::MaybeUninit<StationRoom<'p, 'id, Types<'id>, On>>,
+    config: StaConfig<On>,
+    resources: StationResources<'id, Types<'id>, On>,
+) -> (oer_portable_memory_placement::Occupied<'p, Station<'p, 'id, Types<'id>, On>>, oer_protocols_ieee80211_core_roles_sta::machine::StaCommandCredits<'id>) {
     Station::build(room, config, resources, CAPACITY)
 }

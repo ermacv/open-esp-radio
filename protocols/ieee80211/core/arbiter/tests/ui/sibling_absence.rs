@@ -1,14 +1,14 @@
 #![no_std]
 use oer_protocols_ieee80211_core_arbiter::{AbsencePlace, Arbiter, Stay};
-use oer_protocols_ieee80211_contracts_lower_mac::{Ieee80211Capabilities, SupportedChannel};
+use oer_protocols_ieee80211_contracts_lower_mac::InstanceChannel;
 use oer_protocols_radio_contracts_installation::{Child, Root};
 use oer_portable_time_values::{Duration, Instant};
 
-pub fn absence<'id, K: Ieee80211Capabilities>(
-    arbiter: &mut Arbiter<'id, K, Child<Root<oer_protocols_radio_contracts_installation::LocalId<'id>>, 0>>,
+pub fn absence<'id, C: InstanceChannel>(
+    arbiter: &mut Arbiter<'id, C, Child<Root<oer_protocols_radio_contracts_installation::LocalId<'id>>, 0>>,
     home: &Stay<'id, Child<Root<oer_protocols_radio_contracts_installation::LocalId<'id>>, 0>>,
     now: Instant,
-    channel: SupportedChannel<K>,
+    channel: C,
     own: AbsencePlace<'id, Child<Root<oer_protocols_radio_contracts_installation::LocalId<'id>>, 0>>,
     sibling: AbsencePlace<'id, Child<Root<oer_protocols_radio_contracts_installation::LocalId<'id>>, 1>>,
 ) {

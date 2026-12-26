@@ -6,6 +6,7 @@ use oer_protocols_ieee80211_core_roles_sta::machine::{
 };
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
 struct Caps;
+type On = oer_protocols_ieee80211_contracts_lower_mac::StationChannel<Caps>;
 impl Ieee80211Capabilities for Caps {
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         bands: Band::Ghz2_4.set(),
@@ -90,11 +91,11 @@ impl<'id> StaTypes for Types<'id> {
     type RxMeta = Measured;
 }
 fn construct<'p, 'id, const G: usize>(
-    room: &'p mut core::mem::MaybeUninit<StationRoom<'p, 'id, Types<'id>, Caps>>,
-    config: StaConfig<Caps>,
+    room: &'p mut core::mem::MaybeUninit<StationRoom<'p, 'id, Types<'id>, On>>,
+    config: StaConfig<On>,
     places: StationPlaces<'id>,
 ) -> (
-    oer_portable_memory_placement::Occupied<'p, Station<'p, 'id, Types<'id>, Caps>>,
+    oer_portable_memory_placement::Occupied<'p, Station<'p, 'id, Types<'id>, On>>,
     oer_protocols_ieee80211_core_roles_sta::machine::StaCommandCredits<'id>,
 ) {
     Station::build::<G>(

@@ -40,7 +40,7 @@ gives back what came of it.
 | Lease | Asked by | Refused | Given back by |
 |---|---|---|---|
 | `Visit`, to listen on a channel; it ends by itself | `visit` | `NoRun`: the radio does not run | `visited` |
-| `Stay`, a connection's, from its join on; it has no end of its own | `join` | `NoRun`; `TooSoon` and `Unservable`, by the policy | `leave` |
+| `Stay`, a connection's, from its join on; it has no end of its own | `join` | `NoRun`; `TooSoon`, by the policy | `leave` |
 | `Absence`, on another channel, away from a stay | `absence`, of a `&Stay` | `NotThere`: the stay does not run now, and its next notice says why | `stays` |
 
 A lease that is given back as its end is owed already changes nothing: the notice follows. The port may go with the pair to
@@ -72,10 +72,9 @@ beginning. `quiet` is no bound of a chain: one that lasts longer takes from the 
 
 `coordinator` keeps the access point's follow, search and loss policies
 (`ChannelCoordinator`, `ApFollowPolicy`, `ApSearchPolicy`,
-`UpstreamLossPolicy`), and `channel` the channels an access point may not
-serve without radar detection: those whose 20 MHz primary channel overlaps a
-span `oer-protocols-radio-regulatory` names as shared with radar. Coordinator facts, schedules and actions
-carry `SupportedChannel<K>` from the backend's capability check. Applying
+`UpstreamLossPolicy`). Coordinator facts, schedules and actions
+carry the instance's own channel type (`InstanceChannel`), which the regulatory domain and the
+backend's capabilities made. Applying
 a start or move therefore needs no second channel conversion that could
 discard the command after its state transition. The follow policy's
 announcement count is nonzero at construction; it reaches the beacon
@@ -90,12 +89,18 @@ from its leases: a visit is one of the search, a stay is a join of what it found
 ends without `UpstreamFact::Connected` resumes the search from the original loss instant, including its loss
 policy's time.
 
+**Our access point may be wherever the station is.** The arbiter is of an instance's channels
+(`Arbiter<C>`). Those of an instance with both roles are `ActiveChannel`s, on which one may begin to transmit, and
+only the arbiter of such an instance takes an access point's facts and starts one. So a join beside our access point
+has one way, the announced move, and no channel puts the access point out of use. A channel that is none of the
+instance's never comes here: the station does not follow its network there.
+
 **Our access point stops for the search as the station asks, and by no clock.** The first visit behind
 `UpstreamLossPolicy::after` stops it, and the station has the port alone. A station that asks for no channel
 leaves it running.
 
-**An access point that gave way goes back.** Whatever it stopped for (the search, a join or a move of the
-upstream to a channel that it may not serve) it keeps the channel that it ran on. As the station says that it has
+**An access point that gave way goes back.** Whatever it stopped for (the search, or a move with the
+upstream that did not begin) it keeps the channel that it ran on. As the station says that it has
 no link and seeks none (`UpstreamFact::NoLink`), the port goes there and the access point starts.
 
 A visit that waits, for that stop or for a start that comes to nothing, keeps all of its listening:

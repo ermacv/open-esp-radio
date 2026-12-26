@@ -22,10 +22,10 @@ use oer_portable_values_bounded::{Index, bits::U8};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, AccessPointReceive, BackoffDraw, BackoffSource, Channel, ChannelWidth,
-    EdcaParameterSet, GateNow, ManagementTxPlan, PhyRate, PortPools, PortRates, PortWake,
-    RadioPort, ReceiveRule, RegulatedChannel, RxMeta, RxMetadata, Signal, StartPoll, StopFrom,
-    StopPoll, SupportedChannel, SupportedEdca, SupportedFilter, TxPort,
+    AccessPoint, AccessPointReceive, ActiveChannel, BackoffDraw, BackoffSource, Channel,
+    ChannelWidth, EdcaParameterSet, GateNow, ManagementTxPlan, PhyRate, PortPools, PortRates,
+    PortWake, RadioPort, ReceiveRule, RegulatedChannel, RxMeta, RxMetadata, Signal, StartPoll,
+    StopFrom, StopPoll, SupportedChannel, SupportedEdca, SupportedFilter, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     AccessPointCommanded as _, BSS_COMMANDS, BssCommand, BssEnd, BssEndWord, BssFacts, BssKeys,
@@ -726,13 +726,17 @@ macro_rules! permits {
 }
 
 /// A WPA2 network.
-fn profile() -> ApProfile<CLIENTS> {
+fn profile() -> ApProfile<ModelCaps, CLIENTS> {
     ApProfile {
         ssid: Ssid::new(b"ap").unwrap(),
         security: ApSecurity::Wpa2Personal {
             pmk: Pmk::from_bytes(PMK),
         },
-        channel: Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap(),
+        channel: ActiveChannel::of(
+            &oer_protocols_radio_regulatory::TEST_DOMAIN,
+            Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap(),
+        )
+        .unwrap(),
         beacon_interval: BeaconInterval::new(TimeUnits::new(100)).unwrap(),
         dtim_period: DtimPeriod::new(1).unwrap(),
         limit: ApClientLimit::ALL,
@@ -762,7 +766,7 @@ fn a_machine_serves_a_client_over_its_lanes() {
         }
         macro_rules! hear {
             ($frame:expr) => {{
-                port.land(&$frame, RxMeta::unavailable(profile.channel));
+                port.land(&$frame, RxMeta::unavailable(profile.channel.channel()));
                 run!()
             }};
         }
@@ -871,12 +875,7 @@ fn the_next_run_starts_behind_a_port_that_stopped_under_a_network() {
         );
         let mut random = Counts(0);
         ap.set_profile(&profile()).unwrap();
-        let on = SupportedChannel::<ModelCaps>::new(
-            oer_protocols_radio_regulatory::TEST_DOMAIN
-                .permit(RegulatedChannel::from(profile().channel))
-                .unwrap(),
-        )
-        .unwrap();
+        let on = profile().channel.supported();
         let mut cx = Context::from_waker(Waker::noop());
         for _ in 0..3 {
             let before = port.published().len();

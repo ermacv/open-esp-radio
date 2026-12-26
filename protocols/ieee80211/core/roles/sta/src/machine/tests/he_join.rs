@@ -839,7 +839,7 @@ fn the_negotiation_takes_the_admitted_format_first_then_the_width() {
     let he20 = Some((scanned, PhyMode::HE));
     type Row = (
         StaPhyRequest<WideCaps>,
-        [Option<(SupportedChannel<WideCaps>, PhyMode)>; 5],
+        [Option<(ActiveChannel<WideCaps>, PhyMode)>; 5],
     );
     let rows: [Row; 8] = [
         (
@@ -1050,7 +1050,7 @@ fn an_he_request_carries_the_power_of_its_channel() {
             ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([12; 10]).unwrap(),
         };
         world.station.config.channels = heapless::Vec::from_slice(&[
-            scan(1),
+            scanned(channel(1)),
             ScanChannel {
                 channel: channel(6),
                 he_power: lower,
@@ -1203,12 +1203,7 @@ fn the_width_and_the_protection_follow_every_beacon() {
         let ht40 = request(PHY_NON_HT_AND_HT, Width::Mhz40);
         let mut world = World::new(mint, 3);
         world.station.config.association = &ELEMENTS;
-        let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
-            .permit(
-                oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(channel(wide)),
-            )
-            .unwrap();
-        let on = SupportedChannel::new(permitted).unwrap();
+        let on = active(channel(wide));
         world.station.config.wide_channels.push(on).unwrap();
         world.station.profile.as_mut().expect("the profile").phy = ht40;
         join(&mut world, 0, 1, &scanned);

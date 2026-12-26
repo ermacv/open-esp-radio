@@ -5,12 +5,12 @@ use core::mem;
 use core::num::NonZeroU64;
 
 use oer_portable_time_values::{Duration, Instant, NonZeroDomainDuration};
-use oer_protocols_ieee80211_contracts_lower_mac::{Ieee80211Capabilities, SupportedChannel};
+use oer_protocols_ieee80211_contracts_lower_mac::InstanceChannel;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_radio_contracts_installation::PoolPath;
 
 use crate::coordinator::{
-    ApFollowPolicy, ApSchedule, ChannelCoordinator, CoordinatorAction, CoordinatorActions, JoinAway,
+    ApFollowPolicy, ApSchedule, ChannelCoordinator, CoordinatorAction, JoinAway,
 };
 use crate::{
     AbsencePlace, AccessPointCommand, AccessPointFact, ArbiterPolicy, CancelReason, LeaseId,
@@ -18,16 +18,16 @@ use crate::{
 };
 
 /// What the access point is owed: one command, or its stop with the start behind it.
-pub(super) enum ToAccessPoint<K> {
+pub(super) enum ToAccessPoint<C> {
     Nothing,
     Stop,
-    Restart(SupportedChannel<K>),
-    Start(SupportedChannel<K>),
-    Announce(AccessPointCommand<K>),
+    Restart(C),
+    Start(C),
+    Announce(AccessPointCommand<C>),
 }
 
-impl<K> ToAccessPoint<K> {
-    pub(super) fn next(&mut self) -> Option<AccessPointCommand<K>> {
+impl<C> ToAccessPoint<C> {
+    pub(super) fn next(&mut self) -> Option<AccessPointCommand<C>> {
         let (rest, command) = match mem::replace(self, Self::Nothing) {
             Self::Nothing => return None,
             Self::Stop => (Self::Nothing, AccessPointCommand::Stop),
@@ -52,7 +52,7 @@ impl<K> ToAccessPoint<K> {
         };
     }
 
-    fn starts(&mut self, channel: SupportedChannel<K>) {
+    fn starts(&mut self, channel: C) {
         *self = match self {
             Self::Stop | Self::Restart(_) => Self::Restart(channel),
             Self::Nothing | Self::Start(_) | Self::Announce(_) => Self::Start(channel),
@@ -67,12 +67,12 @@ enum ToLeave {
 }
 
 /// What is owed beside the leases' own notices.
-pub(super) struct Owed<K> {
-    pub(super) access_point: ToAccessPoint<K>,
+pub(super) struct Owed<C> {
+    pub(super) access_point: ToAccessPoint<C>,
     leave: ToLeave,
 }
 
-impl<K> Owed<K> {
+impl<C> Owed<C> {
     pub(super) const NOTHING: Self = Self {
         access_point: ToAccessPoint::Nothing,
         leave: ToLeave::No,
@@ -87,7 +87,7 @@ impl<K> Owed<K> {
 
     pub(super) const fn leaves<'id, Path: PoolPath>(
         &mut self,
-    ) -> Option<StationNotice<'id, K, Path>> {
+    ) -> Option<StationNotice<'id, C, Path>> {
         match mem::replace(&mut self.leave, ToLeave::No) {
             ToLeave::No => None,
             ToLeave::Yes(reason) => Some(StationNotice::Leave(reason)),
@@ -154,7 +154,7 @@ impl Span {
         }
     }
 
-    fn order<K>(&self, to: SupportedChannel<K>) -> MoveOrder<K> {
+    fn order<C>(&self, to: C) -> MoveOrder<C> {
         MoveOrder::Absence {
             to,
             from: self.from,
@@ -240,39 +240,28 @@ impl PrimaryAt {
 }
 
 /// The station's primary lease.
-pub(super) enum Primary<'id, K, Path: PoolPath> {
+pub(super) enum Primary<'id, C, Path: PoolPath> {
     /// The place is the station's.
     Free,
-    Leased(
-        LeaseId<'id, Path>,
-        SupportedChannel<K>,
-        LeasePlace<'id, Path>,
-        PrimaryAt,
-    ),
+    Leased(LeaseId<'id, Path>, C, LeasePlace<'id, Path>, PrimaryAt),
     /// The station is to have its place back.
     Ended(EndsAs, LeasePlace<'id, Path>),
 }
 
 /// The connected station's absence.
-pub(super) enum Absence<'id, K, Path: PoolPath> {
+pub(super) enum Absence<'id, C, Path: PoolPath> {
     Free,
-    Leased(
-        LeaseId<'id, Path>,
-        SupportedChannel<K>,
-        AbsencePlace<'id, Path>,
-        Span,
-        AwayAt,
-    ),
+    Leased(LeaseId<'id, Path>, C, AbsencePlace<'id, Path>, Span, AwayAt),
     Ended(EndsAs, AbsencePlace<'id, Path>),
 }
 
 /// Both.
-pub(super) struct Leases<'id, K, Path: PoolPath> {
-    pub(super) primary: Primary<'id, K, Path>,
-    pub(super) absence: Absence<'id, K, Path>,
+pub(super) struct Leases<'id, C, Path: PoolPath> {
+    pub(super) primary: Primary<'id, C, Path>,
+    pub(super) absence: Absence<'id, C, Path>,
 }
 
-impl<'id, K, Path: PoolPath> Leases<'id, K, Path> {
+impl<'id, C: InstanceChannel, Path: PoolPath> Leases<'id, C, Path> {
     pub(super) const FREE: Self = Self {
         primary: Primary::Free,
         absence: Absence::Free,
@@ -356,7 +345,7 @@ impl<'id, K, Path: PoolPath> Leases<'id, K, Path> {
     }
 
     /// The next notice of a lease.
-    pub(super) fn notice(&mut self) -> Option<StationNotice<'id, K, Path>> {
+    pub(super) fn notice(&mut self) -> Option<StationNotice<'id, C, Path>> {
         if let Primary::Leased(_, _, _, at) = &mut self.primary {
             let started = match at {
                 PrimaryAt::Runs { started, .. } | PrimaryAt::Away(_, AwayAt::Out(started, _)) => {
@@ -404,24 +393,21 @@ impl<'id, K, Path: PoolPath> Leases<'id, K, Path> {
 }
 
 /// The move that is out.
-enum Out<K> {
+enum Out<C> {
     Nothing,
     /// Of the primary lease.
     Primary,
     /// Of the station's absence.
     Absence,
     /// Of the pair, to this channel.
-    Pair(SupportedChannel<K>),
+    Pair(C),
 }
 
 /// The move that the port owes the pair: the upstream's when the station is alone, or the access
 /// point's.
-enum Pair<K> {
+enum Pair<C> {
     Stays,
-    Moves {
-        target: SupportedChannel<K>,
-        at: Instant,
-    },
+    Moves { target: C, at: Instant },
 }
 
 /// Who may be on the air of the port's channel with the station.
@@ -438,12 +424,12 @@ enum Beside {
 /// or a multiple, which most are. So a place of the absences that never moves hears some of them
 /// never. The place moves once a round over the channels, so that each channel has every place in
 /// its turn, however many channels there are.
-enum Places<K> {
+enum Places<C> {
     /// None was asked yet.
     None,
     Round {
         /// The channel that the round began with: the next round begins as it comes again.
-        first: SupportedChannel<K>,
+        first: C,
         place: u32,
         /// The absences since.
         visits: u32,
@@ -453,9 +439,9 @@ enum Places<K> {
 /// More absences than any round has: the channels are others now, and `first` does not come again.
 const LONGEST_ROUND: u32 = 64;
 
-impl<K> Places<K> {
+impl<C: InstanceChannel> Places<C> {
     /// The place of an absence for `channel`, the next one.
-    fn next(&mut self, channel: SupportedChannel<K>) -> u32 {
+    fn next(&mut self, channel: C) -> u32 {
         let (first, place, visits) = match *self {
             Self::None => (channel, 0, 0),
             Self::Round {
@@ -491,13 +477,13 @@ fn stepped(place: u32, room: Duration, listens: Duration) -> Duration {
     Duration::from_micros(behind.checked_div(steps).unwrap_or(0))
 }
 
-pub(super) struct Working<K> {
-    coordinator: ChannelCoordinator<K>,
+pub(super) struct Working<C> {
+    coordinator: ChannelCoordinator<C>,
     /// Where the port stands, or comes home to.
-    home: SupportedChannel<K>,
-    pair: Pair<K>,
-    out: Out<K>,
-    places: Places<K>,
+    home: C,
+    pair: Pair<C>,
+    out: Out<C>,
+    places: Places<C>,
 }
 
 /// `lead` before `at`, or the clock's beginning.
@@ -505,8 +491,8 @@ fn before(at: Instant, lead: Duration) -> Instant {
     at.checked_sub(lead).unwrap_or(Instant::from_micros(0))
 }
 
-impl<K: Ieee80211Capabilities> Working<K> {
-    pub(super) const fn new(policy: ApFollowPolicy, channel: SupportedChannel<K>) -> Self {
+impl<C: InstanceChannel> Working<C> {
+    pub(super) const fn new(policy: ApFollowPolicy, channel: C) -> Self {
         Self {
             coordinator: ChannelCoordinator::new(policy),
             home: channel,
@@ -521,12 +507,12 @@ impl<K: Ieee80211Capabilities> Working<K> {
         !matches!(self.out, Out::Nothing)
     }
 
-    pub(super) const fn home(&self) -> SupportedChannel<K> {
+    pub(super) const fn home(&self) -> C {
         self.home
     }
 
     /// The channel of the access point that runs.
-    pub(super) fn beside(&self) -> Option<SupportedChannel<K>> {
+    pub(super) fn beside(&self) -> Option<C> {
         self.coordinator.schedule().map(|_| self.home)
     }
 
@@ -550,7 +536,7 @@ impl<K: Ieee80211Capabilities> Working<K> {
         }
     }
 
-    pub(super) fn stop_access_point(&mut self, owed: &mut Owed<K>) {
+    pub(super) fn stop_access_point(&mut self, owed: &mut Owed<C>) {
         if self.coordinator.stop_access_point() {
             owed.access_point.stops();
         }
@@ -562,7 +548,7 @@ impl<K: Ieee80211Capabilities> Working<K> {
     fn span(
         &mut self,
         earliest: Instant,
-        (channel, dwell): (SupportedChannel<K>, Duration),
+        (channel, dwell): (C, Duration),
         policy: &ArbiterPolicy,
     ) -> (Instant, Span) {
         let ways = policy.way().saturating_add(policy.way());
@@ -592,13 +578,13 @@ impl<K: Ieee80211Capabilities> Working<K> {
         &mut self,
         now: Instant,
         id: LeaseId<'id, Path>,
-        (channel, dwell): (SupportedChannel<K>, Duration),
+        (channel, dwell): (C, Duration),
         policy: &ArbiterPolicy,
-        (leases, owed): (&mut Leases<'id, K, Path>, &mut Owed<K>),
-    ) -> (PrimaryAt, Visit<'id, K, Path>) {
+        (leases, owed): (&mut Leases<'id, C, Path>, &mut Owed<C>),
+    ) -> (PrimaryAt, Visit<'id, C, Path>) {
         // An upstream that stays lost: our access point stops, and the station scans alone.
-        let actions = self.coordinator.upstream_rescan(now, policy.loss);
-        self.apply(actions, leases, owed);
+        let action = self.coordinator.upstream_rescan(now, policy.loss);
+        self.apply(action, leases, owed);
         let search = self.coordinator.next_search(policy.search);
         let earliest = search.map_or(now, |next| next.max(now));
         let access_point = self.beside();
@@ -632,8 +618,8 @@ impl<K: Ieee80211Capabilities> Working<K> {
     pub(super) fn joins(
         &mut self,
         now: Instant,
-        channel: SupportedChannel<K>,
-        owed: &mut Owed<K>,
+        channel: C,
+        owed: &mut Owed<C>,
     ) -> Result<(PrimaryAt, Instant), Refusal> {
         if !self.home.channel().carries(channel.channel())
             && let Some(schedule) = self.coordinator.schedule()
@@ -648,11 +634,11 @@ impl<K: Ieee80211Capabilities> Working<K> {
     fn joins_away(
         &mut self,
         now: Instant,
-        target: SupportedChannel<K>,
-        schedule: &ApSchedule<K>,
-        owed: &mut Owed<K>,
+        target: C,
+        schedule: &ApSchedule<C>,
+        owed: &mut Owed<C>,
     ) -> Result<(PrimaryAt, Instant), Refusal> {
-        match self.coordinator.station_joining_away(target, now) {
+        match self.coordinator.station_joining_away(now) {
             JoinAway::Follow { count } => {
                 let from = schedule.switch_at(now, count);
                 let deadline = from.saturating_add(schedule.beacon_interval.span());
@@ -664,12 +650,6 @@ impl<K: Ieee80211Capabilities> Working<K> {
                 });
                 Ok((PrimaryAt::Follows { from, deadline }, from))
             }
-            JoinAway::StopAccessPoint => {
-                self.stop_access_point(owed);
-                let ends = Ends::Never;
-                Ok((PrimaryAt::Waits { from: now, ends }, now))
-            }
-            JoinAway::Refused => Err(Refusal::Unservable),
             JoinAway::TooSoon { retry_at } => Err(Refusal::TooSoon { retry_at }),
         }
     }
@@ -678,7 +658,7 @@ impl<K: Ieee80211Capabilities> Working<K> {
     pub(super) fn absence(
         &mut self,
         now: Instant,
-        listens: (SupportedChannel<K>, Duration),
+        listens: (C, Duration),
         policy: &ArbiterPolicy,
     ) -> Span {
         self.span(now.saturating_add(policy.preparation), listens, policy)
@@ -687,18 +667,18 @@ impl<K: Ieee80211Capabilities> Working<K> {
 
     pub(super) fn want_access_point<Path: PoolPath>(
         &mut self,
-        leases: &mut Leases<'_, K, Path>,
-        owed: &mut Owed<K>,
+        leases: &mut Leases<'_, C, Path>,
+        owed: &mut Owed<C>,
     ) {
-        let actions = self.coordinator.want_access_point();
-        self.apply(actions, leases, owed);
+        let action = self.coordinator.want_access_point();
+        self.apply(action, leases, owed);
     }
 
     pub(super) fn access_point<Path: PoolPath>(
         &mut self,
-        fact: AccessPointFact<K>,
-        leases: &mut Leases<'_, K, Path>,
-        owed: &mut Owed<K>,
+        fact: AccessPointFact<C>,
+        leases: &mut Leases<'_, C, Path>,
+        owed: &mut Owed<C>,
     ) {
         match fact {
             AccessPointFact::Running {
@@ -718,7 +698,7 @@ impl<K: Ieee80211Capabilities> Working<K> {
             // The join that it was for ends by its deadline.
             AccessPointFact::TooLate => self.coordinator.switch_was_late(),
             AccessPointFact::Stopped => {
-                let actions = self.coordinator.access_point_stopped();
+                let action = self.coordinator.access_point_stopped();
                 // Its announced move went with it.
                 self.pair = Pair::Stays;
                 let reason = CancelReason::AccessPointStopped;
@@ -743,7 +723,7 @@ impl<K: Ieee80211Capabilities> Working<K> {
                     }
                     Primary::Free | Primary::Leased(..) | Primary::Ended(..) => {}
                 }
-                self.apply(actions, leases, owed);
+                self.apply(action, leases, owed);
             }
         }
     }
@@ -751,11 +731,11 @@ impl<K: Ieee80211Capabilities> Working<K> {
     pub(super) fn upstream<Path: PoolPath>(
         &mut self,
         now: Instant,
-        fact: UpstreamFact<K>,
-        leases: &mut Leases<'_, K, Path>,
-        owed: &mut Owed<K>,
+        fact: UpstreamFact<C>,
+        leases: &mut Leases<'_, C, Path>,
+        owed: &mut Owed<C>,
     ) {
-        let actions = match fact {
+        let action = match fact {
             UpstreamFact::Connected(channel) => {
                 if let Primary::Leased(_, _, _, PrimaryAt::Runs { followed, .. }) =
                     &mut leases.primary
@@ -779,7 +759,7 @@ impl<K: Ieee80211Capabilities> Working<K> {
             }
             UpstreamFact::NoLink => self.coordinator.station_without_link(now),
         };
-        self.apply(actions, leases, owed);
+        self.apply(action, leases, owed);
     }
 
     /// The link that the port was to go along with is over. A move that our access point announced
@@ -792,7 +772,7 @@ impl<K: Ieee80211Capabilities> Working<K> {
 
     /// The port moves for both: a primary lease that did not begin is off, but for the join that the
     /// move is for.
-    fn cancel_waiting<Path: PoolPath>(&mut self, leases: &mut Leases<'_, K, Path>) {
+    fn cancel_waiting<Path: PoolPath>(&mut self, leases: &mut Leases<'_, C, Path>) {
         if let Primary::Leased(
             _,
             _,
@@ -808,11 +788,11 @@ impl<K: Ieee80211Capabilities> Working<K> {
     /// Carry the coordinator's actions out.
     fn apply<Path: PoolPath>(
         &mut self,
-        actions: CoordinatorActions<K>,
-        leases: &mut Leases<'_, K, Path>,
-        owed: &mut Owed<K>,
+        action: Option<CoordinatorAction<C>>,
+        leases: &mut Leases<'_, C, Path>,
+        owed: &mut Owed<C>,
     ) {
-        for action in actions {
+        if let Some(action) = action {
             match action {
                 CoordinatorAction::Switch { target, mode, at } => {
                     owed.access_point =
@@ -840,8 +820,8 @@ impl<K: Ieee80211Capabilities> Working<K> {
     pub(super) fn moved<Path: PoolPath>(
         &mut self,
         done: MoveDone,
-        leases: &mut Leases<'_, K, Path>,
-        owed: &mut Owed<K>,
+        leases: &mut Leases<'_, C, Path>,
+        owed: &mut Owed<C>,
     ) {
         let not_moved = EndsAs::Cancelled(CancelReason::NotMoved);
         // What a lease that was out ends as, by what it was to end as.
@@ -909,9 +889,9 @@ impl<K: Ieee80211Capabilities> Working<K> {
     /// The port stands on `channel` now, to stay.
     fn stands<Path: PoolPath>(
         &mut self,
-        channel: SupportedChannel<K>,
-        leases: &mut Leases<'_, K, Path>,
-        owed: &mut Owed<K>,
+        channel: C,
+        leases: &mut Leases<'_, C, Path>,
+        owed: &mut Owed<C>,
     ) {
         self.home = channel;
         // A start that nobody was told of was for where the port stood: it is decided anew.
@@ -919,16 +899,16 @@ impl<K: Ieee80211Capabilities> Working<K> {
             owed.access_point = ToAccessPoint::Nothing;
             self.coordinator.start_taken_back();
         }
-        let actions = self.coordinator.port_moved(channel);
-        self.apply(actions, leases, owed);
+        let action = self.coordinator.port_moved(channel);
+        self.apply(action, leases, owed);
     }
 
     /// The port moved for the pair: the join that it was for starts, and a lease that runs goes along.
     fn pair_moved<Path: PoolPath>(
         &mut self,
-        target: SupportedChannel<K>,
-        leases: &mut Leases<'_, K, Path>,
-        owed: &mut Owed<K>,
+        target: C,
+        leases: &mut Leases<'_, C, Path>,
+        owed: &mut Owed<C>,
     ) {
         // What was asked while the port was on its way was placed by where it had been.
         leases.cancel_absence(CancelReason::Switch);
@@ -962,15 +942,15 @@ impl<K: Ieee80211Capabilities> Working<K> {
         &mut self,
         now: Instant,
         policy: &ArbiterPolicy,
-        leases: &mut Leases<'_, K, Path>,
-        owed: &mut Owed<K>,
-    ) -> Option<MoveOrder<K>> {
+        leases: &mut Leases<'_, C, Path>,
+        owed: &mut Owed<C>,
+    ) -> Option<MoveOrder<C>> {
         let Out::Nothing = self.out else {
             return None;
         };
         // An upstream's switch that is still to be said.
-        let actions = self.coordinator.upstream_leaves(now);
-        self.apply(actions, leases, owed);
+        let action = self.coordinator.upstream_leaves(now);
+        self.apply(action, leases, owed);
 
         if let Some(order) = self.plan_pair(now, policy, leases, owed) {
             return Some(order);
@@ -984,9 +964,9 @@ impl<K: Ieee80211Capabilities> Working<K> {
         &mut self,
         now: Instant,
         policy: &ArbiterPolicy,
-        leases: &mut Leases<'_, K, Path>,
-        owed: &mut Owed<K>,
-    ) -> Option<MoveOrder<K>> {
+        leases: &mut Leases<'_, C, Path>,
+        owed: &mut Owed<C>,
+    ) -> Option<MoveOrder<C>> {
         let Pair::Moves { target, at } = self.pair else {
             return None;
         };
@@ -1045,8 +1025,8 @@ impl<K: Ieee80211Capabilities> Working<K> {
         &mut self,
         now: Instant,
         policy: &ArbiterPolicy,
-        leases: &mut Leases<'_, K, Path>,
-    ) -> Option<MoveOrder<K>> {
+        leases: &mut Leases<'_, C, Path>,
+    ) -> Option<MoveOrder<C>> {
         let Absence::Leased(_, channel, _, span, at) = &mut leases.absence else {
             return None;
         };
@@ -1068,8 +1048,8 @@ impl<K: Ieee80211Capabilities> Working<K> {
         &mut self,
         now: Instant,
         policy: &ArbiterPolicy,
-        leases: &mut Leases<'_, K, Path>,
-    ) -> Option<MoveOrder<K>> {
+        leases: &mut Leases<'_, C, Path>,
+    ) -> Option<MoveOrder<C>> {
         let absent = matches!(leases.absence, Absence::Leased(..));
         let beside = self.is_beside();
         let Primary::Leased(_, channel, _, at) = &mut leases.primary else {
@@ -1145,7 +1125,7 @@ impl<K: Ieee80211Capabilities> Working<K> {
     pub(super) fn deadline<Path: PoolPath>(
         &self,
         policy: &ArbiterPolicy,
-        leases: &Leases<'_, K, Path>,
+        leases: &Leases<'_, C, Path>,
     ) -> Option<Instant> {
         let Out::Nothing = self.out else {
             return None;

@@ -239,7 +239,11 @@ fn indoor_only_rules_are_reported() {
 
 #[test]
 fn germany_permits_the_2_4_ghz_channels_one_to_thirteen_and_not_fourteen() {
-    let germany = RegulatoryDomain::of(Country::new(*b"DE").unwrap()).unwrap();
+    const GERMANY: RegulatoryDomain = match Country::new(*b"DE") {
+        Ok(country) => RegulatoryDomain::of(country).unwrap(),
+        Err(_) => panic!("a country"),
+    };
+    let germany = GERMANY;
     for number in 1..=13_u32 {
         let centre = 2_407_000 + 5_000 * number;
         let permitted = germany
@@ -340,18 +344,4 @@ fn power_rounding_matches_euclidean_division_at_boundaries() {
         assert_eq!(Mbm::new(mbm).quarter_dbm().get(), expected(25), "{mbm}");
         assert_eq!(Mbm::new(mbm).dbm(), expected(100), "{mbm}");
     }
-}
-
-#[test]
-fn radar_spans_are_the_5_ghz_dfs_bands_with_open_edges() {
-    let span = |low, high| FrequencySpan::new(low, high).unwrap();
-    // 5 GHz channels 48, 52, 64, 100, 144 and 149 at 20 MHz.
-    assert!(!radar_detection_required(span(5_230_000, 5_250_000)));
-    assert!(radar_detection_required(span(5_250_000, 5_270_000)));
-    assert!(radar_detection_required(span(5_310_000, 5_330_000)));
-    assert!(!radar_detection_required(span(5_350_000, 5_470_000)));
-    assert!(radar_detection_required(span(5_490_000, 5_510_000)));
-    assert!(radar_detection_required(span(5_710_000, 5_730_000)));
-    assert!(!radar_detection_required(span(5_735_000, 5_755_000)));
-    assert!(!radar_detection_required(span(2_426_000, 2_446_000)));
 }

@@ -13,7 +13,7 @@ pub(super) fn watching<'id>(mint: Mint<'id, TestPools>) -> World<'id> {
 }
 
 /// The Probe Requests of `frames`: whom each asks.
-fn probes(frames: &[Vec<u8>]) -> Vec<[u8; 6]> {
+pub(super) fn probes(frames: &[Vec<u8>]) -> Vec<[u8; 6]> {
     let probes = frames.iter().filter(|frame| frame[0] == 0x40);
     probes
         .map(|frame| {
@@ -124,7 +124,7 @@ fn lost_beside_ours<'id>(mint: Mint<'id, TestPools>) -> World<'id> {
 }
 
 /// Our access point runs on channel 6, its next target time at `next`.
-pub(super) fn ours(next: u32) -> AccessPointFact<Caps> {
+pub(super) fn ours(next: u32) -> AccessPointFact<Ours> {
     AccessPointFact::Running {
         channel: channel(6),
         next_tbtt: at(next),
@@ -135,7 +135,7 @@ pub(super) fn ours(next: u32) -> AccessPointFact<Caps> {
     }
 }
 
-const STOP: Seen = Seen::AccessPoint(AccessPointCommand::Stop);
+const STOP: Seen = Seen::Stop;
 
 /// The application does not connect again: our access point runs on, and nothing is waited for.
 #[test]
@@ -179,7 +179,7 @@ fn a_connect_long_behind_the_loss_has_the_radio_alone() {
         let scan = ScanCoverage::Complete;
         let not_found = StaNotice::Disconnected(StaDisconnectReason::NotFound { scan });
         assert!(seen.contains(&Seen::Notify(not_found)), "{seen:?}");
-        let start = Seen::AccessPoint(AccessPointCommand::Start(channel(6)));
+        let start = Seen::Start(6);
         assert!(seen.contains(&start), "{seen:?}");
     });
 }

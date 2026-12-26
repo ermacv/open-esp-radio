@@ -1,47 +1,28 @@
-use oer_protocols_ieee80211_wire::channel::Band;
-use oer_protocols_ieee80211_wire::channel::ChannelWidth;
+use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use std::vec::Vec;
 
 use super::*;
-use crate::tests::Caps;
+use crate::tests::{Ours, on};
 
 const BEACONS: BeaconInterval = BeaconInterval::new(TimeUnits::new(100)).unwrap();
 /// [`BEACONS`] as a span.
 const INTERVAL: Duration = Duration::from_micros(102_400);
 const FIRST_TBTT: u64 = 1_000_000;
 
-fn ghz2_4(number: u8) -> SupportedChannel<Caps> {
-    SupportedChannel::new(
-        oer_protocols_radio_regulatory::TEST_DOMAIN
-            .permit(
-                oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(
-                    Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap(),
-                ),
-            )
-            .unwrap(),
-    )
-    .unwrap()
+fn ghz2_4(number: u8) -> Ours {
+    on(Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap())
 }
 
-fn ghz5(number: u8) -> SupportedChannel<Caps> {
-    SupportedChannel::new(
-        oer_protocols_radio_regulatory::TEST_DOMAIN
-            .permit(
-                oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(
-                    Channel::ghz5(number, ChannelWidth::Mhz20).unwrap(),
-                ),
-            )
-            .unwrap(),
-    )
-    .unwrap()
+fn ghz5(number: u8) -> Ours {
+    on(Channel::ghz5(number, ChannelWidth::Mhz20).unwrap())
 }
 
 const fn at(micros: u64) -> Instant {
     Instant::from_micros(micros)
 }
 
-fn schedule(channel: SupportedChannel<Caps>) -> ApSchedule<Caps> {
+fn schedule(channel: Ours) -> ApSchedule<Ours> {
     ApSchedule {
         channel,
         next_tbtt: at(FIRST_TBTT),
@@ -49,12 +30,12 @@ fn schedule(channel: SupportedChannel<Caps>) -> ApSchedule<Caps> {
     }
 }
 
-fn actions(actions: CoordinatorActions<Caps>) -> Vec<CoordinatorAction<Caps>> {
+fn actions(actions: Option<CoordinatorAction<Ours>>) -> Vec<CoordinatorAction<Ours>> {
     actions.into_iter().collect()
 }
 
 /// A coordinator whose access point runs beside a station on `channel`.
-fn running(policy: ApFollowPolicy, channel: SupportedChannel<Caps>) -> ChannelCoordinator<Caps> {
+fn running(policy: ApFollowPolicy, channel: Ours) -> ChannelCoordinator<Ours> {
     let mut coordinator = ChannelCoordinator::new(policy);
     // Wanted before the station connects, the access point waits for the
     // upstream's channel.
@@ -138,125 +119,46 @@ fn a_station_alone_on_the_port_moves_with_the_upstream() {
     );
 }
 
+/// An access point that stops before the move that it announced leaves the port to go with the upstream,
+/// and starts there.
 #[test]
-fn an_access_point_stops_where_it_may_not_follow_and_starts_again() {
-    let both = ApFollowPolicy {
-        bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
-        ..ApFollowPolicy::DEFAULT
-    };
-    let mut coordinator = running(both, ghz5(36));
-    // Channel 52 needs radar detection: the access point stops, the
-    // station follows the upstream alone.
+fn an_access_point_that_stops_before_its_move_leaves_the_port_to_the_upstream() {
+    let mut coordinator = running(ApFollowPolicy::DEFAULT, ghz2_4(6));
     let switch_at = at(3_000_000);
-    assert_eq!(
-        actions(coordinator.upstream_switch_announced(
-            at(0),
-            ghz5(52),
-            ChannelSwitchMode::Continue,
-            switch_at
-        )),
-        [
-            CoordinatorAction::StopAccessPoint,
-            CoordinatorAction::Retune {
-                channel: ghz5(52),
-                at: switch_at,
-            },
-        ]
-    );
-    // The access point's word is not waited for: the port goes, and nothing starts before.
+    let mode = ChannelSwitchMode::Continue;
+    let told = coordinator.upstream_switch_announced(at(0), ghz2_4(11), mode, switch_at);
+    assert!(matches!(told, Some(CoordinatorAction::Switch { .. })));
     assert_eq!(
         actions(coordinator.access_point_stopped()),
         [CoordinatorAction::Retune {
-            channel: ghz5(52),
+            channel: ghz2_4(11),
             at: switch_at,
         }]
     );
-    assert!(
-        coordinator
-            .port_moved(ghz5(52))
-            .into_iter()
-            .next()
-            .is_none()
-    );
-    // The upstream comes back: the access point starts there.
-    let back_at = at(9_000_000);
     assert_eq!(
-        actions(coordinator.upstream_switch_announced(
-            at(0),
-            ghz5(36),
-            ChannelSwitchMode::Continue,
-            back_at
-        )),
-        [CoordinatorAction::Retune {
-            channel: ghz5(36),
-            at: back_at,
+        actions(coordinator.port_moved(ghz2_4(11))),
+        [CoordinatorAction::StartAccessPoint {
+            channel: ghz2_4(11)
         }]
-    );
-    assert_eq!(
-        actions(coordinator.port_moved(ghz5(36))),
-        [CoordinatorAction::StartAccessPoint { channel: ghz5(36) }]
     );
 }
 
-/// A link does not outlive its band: the station leaves, the port and the access point stay
-/// where they are, whatever the policy says of following.
+/// A link does not outlive its band: the station leaves, and the port and the access point stay where
+/// they are.
 #[test]
 fn an_upstream_that_moves_to_another_band_is_left() {
     let left = [CoordinatorAction::LeaveUpstream(LeaveReason::AnotherBand)];
-    let announced = |coordinator: &mut ChannelCoordinator<Caps>, target| {
-        let mode = ChannelSwitchMode::Continue;
-        actions(coordinator.upstream_switch_announced(at(0), target, mode, at(3_000_000)))
-    };
     for (from, to) in [(ghz2_4(6), ghz5(36)), (ghz5(36), ghz2_4(6))] {
         let mut alone = ChannelCoordinator::new(ApFollowPolicy::DEFAULT);
         let _ = alone.station_connected(from);
-        assert_eq!(announced(&mut alone, to), left);
-        for unservable in [ApUnservable::StopAccessPoint, ApUnservable::LeaveUpstream] {
-            let both = ApFollowPolicy {
-                bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
-                unservable,
-                ..ApFollowPolicy::DEFAULT
-            };
-            let mut beside = running(both, from);
-            assert_eq!(announced(&mut beside, to), left);
+        for mut coordinator in [alone, running(ApFollowPolicy::DEFAULT, from)] {
+            let runs = coordinator.schedule();
+            let mode = ChannelSwitchMode::Continue;
+            let told = coordinator.upstream_switch_announced(at(0), to, mode, at(3_000_000));
+            assert_eq!(actions(told), left);
+            assert_eq!(coordinator.schedule(), runs);
         }
     }
-}
-
-#[test]
-fn a_channel_that_needs_radar_detection_is_never_served_even_in_an_allowed_band() {
-    let both = ApFollowPolicy {
-        bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
-        unservable: ApUnservable::LeaveUpstream,
-        announce_count: NonZeroU8::new(5).unwrap(),
-        min_follow_interval: Duration::from_secs(30),
-        max_follow_interval: Duration::from_secs(480),
-    };
-    let mut coordinator = running(both, ghz5(36));
-    assert_eq!(
-        actions(coordinator.upstream_switch_announced(
-            at(0),
-            ghz5(149),
-            ChannelSwitchMode::Continue,
-            at(FIRST_TBTT + 5 * INTERVAL.as_micros())
-        )),
-        [CoordinatorAction::Switch {
-            target: ghz5(149),
-            mode: ChannelSwitchMode::Continue,
-            at: at(FIRST_TBTT + 5 * INTERVAL.as_micros()),
-        }]
-    );
-    // Channel 100 shares its air with radar: the policy keeps the access
-    // point and the station leaves the upstream.
-    assert_eq!(
-        actions(coordinator.upstream_switch_announced(
-            at(0),
-            ghz5(100),
-            ChannelSwitchMode::Continue,
-            at(FIRST_TBTT + 5 * INTERVAL.as_micros())
-        )),
-        [CoordinatorAction::LeaveUpstream(LeaveReason::Unservable)]
-    );
 }
 
 #[test]
@@ -372,7 +274,7 @@ fn every_nonzero_follow_count_reaches_a_join_elsewhere_unchanged() {
         };
         let coordinator = running(policy, ghz2_4(6));
         assert_eq!(
-            coordinator.station_joining_away(ghz2_4(11), at(FIRST_TBTT)),
+            coordinator.station_joining_away(at(FIRST_TBTT)),
             JoinAway::Follow { count }
         );
     }
@@ -381,7 +283,7 @@ fn every_nonzero_follow_count_reaches_a_join_elsewhere_unchanged() {
 #[test]
 fn a_switch_that_was_told_too_late_is_told_anew_behind_one_beacon() {
     let mut coordinator = running(ApFollowPolicy::DEFAULT, ghz2_4(6));
-    let told = |coordinator: &mut ChannelCoordinator<Caps>, now| {
+    let told = |coordinator: &mut ChannelCoordinator<Ours>, now| {
         actions(coordinator.upstream_leaves(at(now)))
     };
     let first = coordinator.upstream_switch_announced(

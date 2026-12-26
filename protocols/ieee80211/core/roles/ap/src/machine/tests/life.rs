@@ -26,11 +26,7 @@ fn a_network_is_given_before_it_starts_and_not_changed_while_it_serves() {
     let refused = bench
         .ap
         .set_profile(&ApProfile {
-            channel: oer_protocols_ieee80211_wire::channel::Channel::ghz2_4(
-                14,
-                ChannelWidth::Mhz20,
-            )
-            .unwrap(),
+            channel: channel(14),
             ..profile(wpa2(), 1)
         })
         .unwrap_err();
@@ -867,7 +863,6 @@ fn a_client_s_place_is_its_handshake_and_holds_no_frame_and_no_network_key() {
 /// those before it; what the engine says of each is told. A stop waits for the word.
 #[test]
 fn a_switch_is_told_one_at_a_time_and_a_stop_waits_for_its_word() {
-    let channel = |number| Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap();
     let mode = ChannelSwitchMode::Continue;
     let ticket = || BssTickets::of([(); BSS_COMMANDS]).switch;
     let mut slot = MaybeUninit::uninit();
