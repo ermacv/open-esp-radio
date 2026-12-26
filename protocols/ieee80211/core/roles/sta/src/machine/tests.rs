@@ -372,7 +372,6 @@ enum Seen {
     Transmit { subtype: u16, on: u8 },
     Notify(StaNotice),
     AccessPoint(AccessPointCommand<Caps>),
-    Upstream(UpstreamFact<Caps>),
     InstallPairwise([u8; 16]),
     InstallGroup(u8),
     RaiseGroup(u8, u64),
@@ -638,11 +637,27 @@ impl<'id> World<'id> {
             StaCommandCredits<'id, TestConfigurationPath<'id>>,
         ),
     ) -> World<'id, G> {
+        Self::beside::<G>(mint, skipped_absences, POLICY, build)
+    }
+
+    /// The same over an arbiter of this policy.
+    fn beside<const G: usize>(
+        mint: Mint<'id, TestPools>,
+        skipped_absences: u8,
+        policy: ArbiterPolicy,
+        build: impl FnOnce(
+            StaConfig<Caps, Callbacks>,
+            StationResources<'id, Types<'id>, Caps>,
+        ) -> (
+            Occupied<'id, Station<'id, 'id, Types<'id>, Caps, Callbacks>>,
+            StaCommandCredits<'id, TestConfigurationPath<'id>>,
+        ),
+    ) -> World<'id, G> {
         let channels = heapless::Vec::from_slice(&[scan(1), scan(6)]).unwrap();
         let (authority, ()) = mint.into_pools();
-        let (arbiter, place, absence) = Arbiter::place(
+        let (arbiter, places) = Arbiter::place(
             Box::leak(Box::new(MaybeUninit::uninit())),
-            POLICY.checked().unwrap(),
+            policy.checked().unwrap(),
             authority,
         );
         arbiter.begins(channel(1));
@@ -669,8 +684,7 @@ impl<'id> World<'id> {
             },
         };
         let resources = StationResources {
-            place,
-            absence_place: absence,
+            places,
             permits: permits(),
         };
         let (station, command_credits) = build(config, resources);
@@ -789,7 +803,10 @@ impl<'id> CommandCredits<'id> {
 macro_rules! poll {
     ($world:ident, $now:expr) => {{
         loop {
-            match $world.station.poll_action($now, &mut $world.losses) {
+            match $world
+                .station
+                .poll_action($now, $world.arbiter, &mut $world.losses)
+            {
                 Some(StaAction::Command(
                     command @ (StationCommand::Link(..)
                     | StationCommand::Unlink(_)
@@ -1155,7 +1172,10 @@ impl<'id, const G: usize> World<'id, G> {
                     }
                 }
             }
-            while let Some(action) = self.station.poll_action(now, &mut self.losses) {
+            while let Some(action) = self
+                .station
+                .poll_action(now, self.arbiter, &mut self.losses)
+            {
                 acted = true;
                 if let StaAction::Compute(operation) = action {
                     match &mut self.curve {
@@ -1177,31 +1197,6 @@ impl<'id, const G: usize> World<'id, G> {
                 assert!(actions <= ACTIONS, "the station settles");
                 match action {
                     StaAction::Compute(_) => unreachable!("computed above"),
-                    StaAction::RequestChannel(request, place) => {
-                        let answer = self.arbiter.request(now, request, place);
-                        self.station
-                            .input(now, StaInput::Answer(answer), &mut self.losses);
-                    }
-                    StaAction::ReleaseChannel(lease) => self.arbiter.release(lease),
-                    StaAction::RequestAbsence {
-                        request,
-                        home,
-                        place,
-                    } => {
-                        let answer = self.arbiter.request_absence(now, request, home, place);
-                        self.station
-                            .input(now, StaInput::AbsenceAnswer(answer), &mut self.losses);
-                    }
-                    StaAction::Ready(id) => self.arbiter.ready(id),
-                    StaAction::ExchangeLease(old) => {
-                        let new = self.arbiter.exchange(old);
-                        self.station
-                            .input(now, StaInput::Exchanged(new), &mut self.losses);
-                    }
-                    StaAction::Upstream(fact) => {
-                        self.seen.push(Seen::Upstream(fact));
-                        self.arbiter.upstream(now, fact);
-                    }
                     StaAction::Command(command) => match &mut engine {
                         Some(engine) => match command {
                             StationCommand::Frame(ticket, mut frame) => {
@@ -1698,7 +1693,6 @@ fn a_station_alone_scans_joins_an_open_network_and_leaves_it() {
                     channel: 6,
                     phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::NON_HT,
                 }),
-                Seen::Upstream(UpstreamFact::Connected(channel(6))),
             ]
         );
         assert!(world.station.is_connected());
@@ -1728,60 +1722,8 @@ fn a_station_alone_scans_joins_an_open_network_and_leaves_it() {
         );
         // Every token came back.
         assert!(world.submitted.is_empty());
-        assert!(world.station.place.is_some());
+        assert!(matches!(world.station.lease, LeaseRight::Home(_)));
     });
-}
-
-#[test]
-fn refused_background_absence_returns_the_original_request_and_exact_reason() {
-    use oer_protocols_ieee80211_core_arbiter::AbsenceRefusal;
-    for reason in [
-        AbsenceRefusal::ScheduleExhausted,
-        AbsenceRefusal::NotConnected,
-        AbsenceRefusal::PrimaryEnds { at: at(99) },
-        AbsenceRefusal::IdentityExhausted,
-    ] {
-        installed(|mint| {
-            let mut world = connected_world(mint);
-            world.completed.clear();
-            world
-                .command(at(50), 42, StaCommand::BackgroundScan)
-                .unwrap();
-            assert!(world.command_credits.scan.is_none());
-            let Some(StaAction::RequestAbsence { place, .. }) = poll!(world, at(50)) else {
-                panic!()
-            };
-            world.input(
-                at(50),
-                StaInput::AbsenceAnswer(AbsenceAnswer::Refused(reason, place)),
-            );
-            assert!(
-                world.command_credits.scan.is_none(),
-                "terminal still owns the scan credit"
-            );
-            // A second kind of command cannot overwrite the scan's terminal.
-            world.command(at(50), 45, StaCommand::Disconnect).unwrap();
-            world.run(at(50));
-            assert_eq!(
-                world.completed,
-                [
-                    ObservedCommandTerminal {
-                        request: ObservedRequest::new(42, StaCommand::BackgroundScan),
-                        outcome: StaCommandOutcome::BackgroundScan {
-                            interrupted: Some(BackgroundScanEnd::AbsenceRefused(reason))
-                        },
-                    },
-                    ObservedCommandTerminal {
-                        request: ObservedRequest::new(45, StaCommand::Disconnect),
-                        outcome: StaCommandOutcome::Disconnected(StaDisconnectReason::Requested),
-                    },
-                ]
-            );
-            assert!(world.station.absence_place.is_some());
-            assert!(poll!(world, at(50)).is_none());
-            assert!(world.station.poll_deadline().is_none());
-        });
-    }
 }
 
 #[test]
@@ -1961,7 +1903,8 @@ fn a_connect_reports_each_step_and_what_its_scan_heard() {
                 .unwrap_or_else(|| panic!("{step:?} on {channel:?} in {steps:?}"))
         };
         let order = [
-            reached(Step::ScanAsk, Some(1)),
+            // The first visit is asked for and granted in one call.
+            reached(Step::ScanTune, Some(1)),
             reached(Step::ScanConfigure, Some(1)),
             reached(Step::ScanProbe, Some(1)),
             reached(Step::ScanListen, Some(1)),
@@ -2020,46 +1963,6 @@ fn a_scan_reports_another_networks_frame_as_not_its_own() {
 }
 
 #[test]
-fn absence_schedule_exhaustion_completes_the_accepted_background_scan() {
-    use oer_protocols_ieee80211_core_arbiter::AbsenceRefusal;
-    installed(|mint| {
-        let mut world = connected_world(mint);
-        // The dwell itself fits, but the arbiter's preparation and return do not.
-        let now = Instant::from_micros(u64::MAX - world.station.config.dwell.as_micros());
-        world.command(now, 61, StaCommand::BackgroundScan).unwrap();
-        let Some(StaAction::RequestAbsence {
-            request,
-            home,
-            place,
-        }) = world.station.poll_action(now, &mut world.losses)
-        else {
-            panic!()
-        };
-        let answer = world.arbiter.request_absence(now, request, home, place);
-        assert!(matches!(
-            answer,
-            AbsenceAnswer::Refused(AbsenceRefusal::ScheduleExhausted, _)
-        ));
-        world.input(now, StaInput::AbsenceAnswer(answer));
-        let Some(StaAction::CommandCompleted(terminal)) = poll!(world, now) else {
-            panic!()
-        };
-        assert_eq!(terminal.request.correlation(), 61);
-        assert_eq!(
-            terminal.outcome,
-            StaCommandOutcome::BackgroundScan {
-                interrupted: Some(BackgroundScanEnd::AbsenceRefused(
-                    AbsenceRefusal::ScheduleExhausted
-                ))
-            }
-        );
-        assert!(world.station.is_connected());
-        assert!(poll!(world, now).is_none());
-        assert!(world.station.poll_deadline().is_none());
-    });
-}
-
-#[test]
 fn inappropriate_commands_return_without_changing_the_running_operation() {
     installed(|mint| {
         let mut world = World::new(mint, 3);
@@ -2073,10 +1976,8 @@ fn inappropriate_commands_return_without_changing_the_running_operation() {
             world.command_credits.connect.is_none(),
             "active connect owns its credit"
         );
-        assert!(matches!(
-            poll!(world, at(0)),
-            Some(StaAction::RequestChannel(..))
-        ));
+        assert!(poll!(world, at(0)).is_none());
+        assert!(matches!(world.station.lease, LeaseRight::Visits(_)));
         assert!(world.completed.is_empty());
     });
 }
@@ -2344,38 +2245,6 @@ fn a_station_of_an_open_network_refuses_eapol() {
         world.run(at(40));
         assert!(matches!(world.station.state, State::Connected(_)));
         assert!(world.take().is_empty());
-    });
-}
-
-#[test]
-fn refused_lease_exchange_releases_the_original_lease_and_resources() {
-    installed(|mint| {
-        let mut world = connected_world(mint);
-        let Held::Lease(original) = core::mem::replace(&mut world.station.lease, Held::None) else {
-            panic!("connected station owns its lease")
-        };
-        // No move occurred: the public arbiter API returns the same owner in
-        // Err. Feed that refusal through the actual station cleanup path.
-        let refused = world.arbiter.exchange(original);
-        assert!(refused.is_err());
-        world.input(at(40), StaInput::Exchanged(refused));
-        world.run(at(40));
-        let events = world.take();
-        assert_eq!(
-            events
-                .iter()
-                .filter(|event| matches!(
-                    event,
-                    Seen::Notify(StaNotice::Disconnected(
-                        StaDisconnectReason::LeaseExchangeRefused
-                    ))
-                ))
-                .count(),
-            1
-        );
-        assert!(matches!(world.station.state, State::Idle));
-        assert!(world.station.place.is_some());
-        assert!(poll!(world, at(40)).is_none());
     });
 }
 
@@ -2791,7 +2660,6 @@ fn a_station_joins_a_wpa2_network_through_the_four_way_handshake() {
                         channel: 6,
                         phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::NON_HT,
                     }),
-                    Seen::Upstream(UpstreamFact::Connected(channel(6))),
                 ]
             );
             assert!(world.station.is_connected());
@@ -4035,40 +3903,6 @@ fn unsuccessful_scan_disables_reception_before_reporting() {
 }
 
 #[test]
-fn refused_scan_disables_reception_before_reporting() {
-    installed(|mint| {
-        let mut world = World::new(mint, 3);
-        world.command(at(0), 1, StaCommand::Connect).unwrap();
-        let Some(StaAction::RequestChannel(_, place)) = poll!(world, at(0)) else {
-            panic!("the scan requests its first channel");
-        };
-        world.input(
-            at(0),
-            StaInput::Answer(Answer::Refused(Refusal::Unservable, place)),
-        );
-        let Some(StaAction::Command(StationCommand::Stop(_))) = poll!(world, at(0)) else {
-            panic!("a refused scan still disables reception before reporting");
-        };
-        assert!(poll!(world, at(0)).is_none());
-        world.input(at(0), stopped());
-        let Some(StaAction::CommandCompleted(terminal)) = poll!(world, at(0)) else {
-            panic!()
-        };
-        assert_eq!(
-            terminal.outcome,
-            StaCommandOutcome::ConnectFailed(StaDisconnectReason::Refused(Refusal::Unservable))
-        );
-        assert!(matches!(
-            poll!(world, at(0)),
-            Some(StaAction::Notify(StaNotice::Disconnected(
-                StaDisconnectReason::Refused(Refusal::Unservable)
-            )))
-        ));
-        assert!(poll!(world, at(0)).is_none());
-    });
-}
-
-#[test]
 fn a_lease_terminal_during_leave_preserves_deauthentication_and_configuration() {
     for protected in [false, true] {
         installed(|mint| {
@@ -4323,7 +4157,9 @@ fn only_delivered_m4_connects_and_other_terminals_keep_the_original_deadline() {
                 ));
                 assert!(poll!(world, at(34)).is_none());
                 assert!(world.link.is_none(), "its last word ends the link");
-                let _places = world.station.finish(StaDisconnectReason::Requested);
+                world
+                    .station
+                    .finish(StaDisconnectReason::Requested, world.arbiter);
                 return;
             }
             assert_eq!(world.station.poll_deadline(), Some(deadline));
@@ -4458,10 +4294,12 @@ fn restarted<'id, const G: usize>(mut world: World<'id, G>) -> World<'id, G> {
         world.end_transmission(at(50), frame, FrameEnd::NotAcknowledged);
     }
     world.arbiter.ends(ArbiterEnd::Stopped);
-    let mut places = world.station.finish(StaDisconnectReason::Requested);
+    world
+        .station
+        .finish(StaDisconnectReason::Requested, world.arbiter);
     while let Some(action) = world.arbiter.poll_action(at(50)) {
         if let ArbiterAction::Station(notice) = action {
-            places.returned(notice);
+            world.input(at(50), StaInput::Arbiter(notice));
         }
     }
     let mut permits = None;
@@ -4476,12 +4314,12 @@ fn restarted<'id, const G: usize>(mut world: World<'id, G>) -> World<'id, G> {
             StaFinalOutput::Notify(_) => {}
         }
     }
-    let places = places.whole().ok().expect("the station's places came back");
     world.arbiter.begins(channel(6));
     world.port.on = channel(6);
     world.port.moves = PortMoves::Rests;
     let permits = permits.expect("every command ended");
-    drop(world.station.restart(places, permits));
+    let rested = world.station.rested().ok();
+    drop(rested.expect("its places came back").restart(permits));
     world
 }
 
@@ -4813,35 +4651,6 @@ fn a_key_exchange_message_among_data_is_an_input() {
 }
 
 #[test]
-fn confirming_returns_a_refused_absence_place_without_opening_the_link() {
-    installed(|mint| {
-        let (mut world, ptk) = wpa2_associated::<2>(mint);
-        world.switches.on(Switch::HoldTransmissions);
-        world.receive(at(33), &retry_message3(&ptk, 2, 0x99));
-        assert!(!world.station.is_connected());
-        assert!(!world.submitted.is_empty());
-        let place = world
-            .station
-            .absence_place
-            .take()
-            .expect("station holds its absence place");
-        world.input(
-            at(34),
-            StaInput::AbsenceAnswer(AbsenceAnswer::Refused(
-                oer_protocols_ieee80211_core_arbiter::AbsenceRefusal::NotConnected,
-                place,
-            )),
-        );
-        assert!(world.station.absence_place.is_some());
-        assert!(!world.station.is_connected());
-        world.switches.off(Switch::HoldTransmissions);
-        world.end_transmissions(at(35));
-        world.run(at(35));
-        assert!(world.station.is_connected());
-    });
-}
-
-#[test]
 fn a_missing_handshake_supplicant_leaves_the_handshake() {
     installed(|mint| {
         let (mut world, _) = wpa2_associated::<2>(mint);
@@ -5083,6 +4892,7 @@ mod profile;
 mod renewal;
 mod repeated_message3;
 mod restart;
+mod rights;
 mod sae;
 
 /// A Block Ack agreement needs a QoS association of an HT or HE format:

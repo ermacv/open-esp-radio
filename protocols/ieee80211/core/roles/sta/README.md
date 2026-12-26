@@ -3,9 +3,10 @@
 This crate contains the station, independent of a chip, executor and network
 stack. It is sans-IO: `machine` is one state machine for the whole lifecycle
 (scan, SAE or Open System join, RSN four-way handshake, connected, background scan, group
-rekey, leave) that takes the port's events, the channel arbiter's answers and
-notices, commands and time as values and leaves the port's and the arbiter's
-actions as values. A thin service loop over the lower-MAC port feeds it.
+rekey, leave) that takes the port's events, the channel arbiter's
+notices, commands and time as values and leaves the port's
+actions as values. The arbiter is lent to its step, `poll_action`, which is the one place where it
+asks for a channel. A thin service loop over the lower-MAC port feeds it.
 
 Produced actions and transmissions are `must_use`: the consumer performs or
 forwards them before waiting again. The station holds nothing the port has a
@@ -23,12 +24,11 @@ pending request or undelivered terminal cannot coexist with another credit
 for its kind. Disconnect keeps its independent terminal cell and cannot
 overwrite a pending scan result. Lifecycle Connected/Disconnected notices
 remain distinct from request completion. A scan result retains partial
-observations and names the exact absence refusal, cancelled-absence limit or
-link-ending reason. Correlation is caller data and confers no authority.
+observations and names the cancelled-absence limit or the link-ending reason. Correlation is caller data and confers no authority.
 
 After the port's stop, `Station::finish` ends the run in place: every
-accepted request ends, the station's idle channel places come out
-(`StationPlaceReturns`) and the station owes no configuration, key removal or
+accepted request ends, what the station holds of the channel goes back to the arbiter, which it is
+lent, and the station owes no configuration, key removal or
 frame to the stopped port. The port's stop is the end of the run's keys,
 its receive rule and its values (HE, EDCA, BSS colour back as before the
 start): the station forgets its keys, an operation out included, which
@@ -36,10 +36,13 @@ has no end, its configuration and its HE association. A frame out at the finish 
 its end arrives, across a restart; an operation of the curve engine is not
 the port's, and its completion still comes too. `Station::poll_output` then gives the requests'
 ends and the one lifecycle notice, and `Station::take_deferred` the frames
-its RSN deferred. The places of its leases come back with the arbiter's notices of the run's end, and
-`StationPlaceReturns::whole` gives both;
-`Station::restart` takes them, keeps the profile and resets the rest in
-place: the restarted station is idle, as the first run, and takes a Connect
+its RSN deferred.
+
+The finish may lie before the arbiter's end of the run or behind it. A lease whose end is not told yet is
+the arbiter's until its notice, and the notice goes to the finished station as to every other
+(`StaInput::Arbiter`), which keeps the place. `Station::rested` gives the station that is finished and has
+both its places home, or says what is out; only what it gives has `restart`, which keeps the profile
+and resets the rest in place: the restarted station is idle, as the first run, and takes a Connect
 at once.
 
 The station keeps no diagnostic counters and holds no sink. The calls that
@@ -364,7 +367,7 @@ selection follows the BSS qualification.
 `Station::build` makes the station in the room it is lent (`StationRoom`), where it stays, and
 its tables beside it, each cell in its place. It
 takes the station's two places with the channel arbiter (`StationResources`)
-and returns the station, which holds its place, and the three command credits. Its
+and returns the station, which holds them, and the three command credits. Its
 `GroupCapacity<GROUPS>` proof names how many group keys the port holds at
 once; a `const` item evaluates it, and a zero capacity fails the build, since
 any later profile may protect its link.
@@ -414,8 +417,8 @@ key-selection policies are outside this station's supported WPA2-CCMP mode.
 
 `poll_action` drains internal transitions until it produces an action or
 reaches an external wait. The Associated action is a join step, delivered
-before Connected or handshake work. Disconnect waits for an absence to end
-before deauthentication, and waits for a Deauthentication still out instead
+before Connected or handshake work. Disconnect gives an absence that did not begin back at once, waits for
+one that is out to end before deauthentication, and waits for a Deauthentication still out instead
 of discarding the frame. The bounded transition graph is documented beside `poll_action`.
 An unsuccessful or refused scan follows the same Leave path and disables
 reception before its terminal notice. A lease terminal received during Leave
@@ -607,13 +610,11 @@ interface's protected frames: the
 association's SPP A-MSDU decision, from the join on, and nothing in a scan without a network; the station records the connection attempt it
 belongs to, and an old attempt's end brings the ticket without
 completing the new transition. A leave ends the rule by `Stop`, which waits for none of them. `StaTypes::ArbiterPath` carries the channel
-arbiter's component. Lease places, leases and
-arbiter responses keep that path and the invariant installation lifetime;
-neither another installation nor another arbiter in this one may answer them.
-Arbiter responses are proved by
-affine resources: Answer returns LeasePlace or Lease, AbsenceAnswer returns
-AbsencePlace or Lease, and Exchanged consumes the old Lease and returns its
-replacement. The service returns these synchronous answers in the same step.
+arbiter's component. Places and leases keep that path and the invariant installation lifetime:
+neither another installation nor another arbiter in this one may answer them. The station's right to a
+primary lease, and that to an absence, is each one sum (`machine/rights.rs`): the place, the lease that it
+was given for, or one that was given back and whose end is awaited. Behind a refusal the station does not ask
+again until something came to it.
 None of these normal lifecycle paths adds fail-stop behavior.
 
 Module tests exercise stale handshake and rule ends and what is said of a group key.
@@ -637,9 +638,8 @@ Module tests exercise stale handshake and rule ends and what is said of a group 
 - **Unprotected Deauthentication/Disassociation before PTK install is
   ignored** on a PMF link (`machine.rs::received_management`, the
   `Handshake` arm). The station stays in a dead handshake.
-- **`Moved` and `Exchanged(Err)` are ignored in `Confirming`**
-  (`machine.rs`, `StationNotice::Moved` and `StaInput::Exchanged`): only
-  `Connected` reacts.
+- **`Moved` is ignored in `Confirming`**
+  (`machine.rs`, `StationNotice::Moved`): only `Connected` reacts.
 - **No modem sleep.** Only `power_save.rs` is in the machine: the station
   tells its access point its power state, and never sleeps. No power save
   on hardware.
@@ -649,22 +649,15 @@ Module tests exercise stale handshake and rule ends and what is said of a group 
 
 **Types and ownership**
 
-- **Actions borrow `self`:** `machine.rs::StaAction` `RequestAbsence { home: &Lease }`.
-- **Arbiter answers are not correlated:** `machine.rs::answered`,
-  `absence_answered` and `StaInput::Exchanged(Ok)` overwrite or drop a
-  `Lease`/`AbsencePlace`; an owner can be lost silently.
-- **Placeholder and flag state:** `State::Taken`, `Option` fields `place`,
-  `absence_place`, `absence`, `epoch` on `Station`, `Held::Released`, bools
+- **Placeholder and flag state:** the `Option` `epoch` on `Station`, bools
   and `Option`s in `Connected`.
 - **`Commands::complete`** does nothing unless the cell is `Pending`; command
   credits prevent a second request from overwriting that cell or its terminal.
-- **`machine.rs::Owed` variants carry no proof**; they re-read `self.lease`
-  and `self.keys` behind `_ =>` arms.
+- **`machine.rs::Owed` variants carry no proof**; `Compute` re-reads the join's
+  exchange and the credential behind a `_ =>` arm.
 - **Authentication attempts matched by number:**
   `machine.rs::TxPurpose::Authentication { attempt: u16 }`, with
   `join/authentication.rs::begin_attempt` using `saturating_add`.
-- **`machine.rs::Station::finish` drops `lease` and `absence`** instead of
-  returning them to the arbiter.
 - **Low:** catch-all `_ =>` / `state => state` arms in `machine.rs`
   (including `_ => AuthenticationFailed`); `machine/management.rs::receive`
   masks raw frame-control bits and silently ignores a frame over 96 bytes;

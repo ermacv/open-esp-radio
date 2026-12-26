@@ -7,25 +7,29 @@
 //! Only the arbiter says when the radio changes its channel. It orders one move at a time
 //! ([`MoveOrder`]) and has its end back ([`Arbiter::moved`]); how the radio goes, behind a gate that
 //! shuts and through its retunes, is the level's below. The station asks for a channel and holds the
-//! [`Lease`] it is answered with; the access point tells its schedule and follows its commands.
+//! lease it is answered with; the access point tells its schedule and follows its commands.
 //!
-//! - **The answer is a return value.** [`Arbiter::request`] answers in the same step, with a lease or
-//!   a refusal, so no request goes unanswered. Only a lease's start is later.
-//! - **One lease at a time, by type.** A request takes the station's [`LeasePlace`], which comes back
-//!   with the lease's end or cancellation. [`StationNotice`]s name the lease, and every lease ends in
-//!   exactly one of [`StationNotice::LeaseEnded`] and [`StationNotice::LeaseCancelled`].
-//! - **A lease is one of two kinds.** For a *stay* the port goes there and remains, also behind the
-//!   lease's end: a station alone, or one on the channel where the port is. For an *absence* the port
-//!   goes and comes home by itself, at a time that is part of the order: a station beside an access
-//!   point, away from its channel.
-//! - **A connected station's absence** takes its own token, the [`AbsencePlace`], and names the running
-//!   primary lease ([`Arbiter::request_absence`]). It begins a preparation window later, in which the
+//! - **The answer is a return value.** The station asks in the same step, and has a lease or a
+//!   refusal with its place. Only a lease's start is later.
+//! - **Three kinds of lease**, each with the calls that are its own: a [`Visit`] listens on a channel
+//!   and ends by itself, a [`Stay`] is a connection's and ends as it is given back or with the run, and
+//!   an [`Absence`] is one from a stay.
+//! - **One lease at a time, by type.** A visit and a stay take the station's [`LeasePlace`], which
+//!   comes back with the lease's end or cancellation: every lease ends in exactly one of
+//!   [`StationNotice::LeaseEnded`] and [`StationNotice::LeaseCancelled`]. So a notice needs no name of
+//!   the lease that it is of.
+//! - **The port goes to remain, or comes home by itself.** For a station alone, or one on the channel
+//!   where the port is, it goes there and remains, also behind the lease's end. For a visit beside an
+//!   access point, away from its channel, it comes home at a time that is part of the order.
+//! - **A connected station's absence** takes its own token, the [`AbsencePlace`], and is of the stay
+//!   that runs ([`Arbiter::absence`]). It begins a preparation window later, in which the
 //!   station tells its access point that it leaves, and is ordered only behind [`Arbiter::ready`]; one
 //!   that is not ready at its start is cancelled ([`CancelReason::NotReady`]).
-//! - **What starts a lease.** A stay starts as the port is there. An absence starts as it is ordered,
+//! - **What starts a lease.** One for which the port remains starts as it is there. One from which it comes
+//!   home starts as it is ordered,
 //!   since nothing comes back before it is over: what the station gives for its channel from then on
 //!   goes there.
-//! - **An absence ends by its time**, and nothing calls it home before. A lease that is given back or
+//! - **What is out ends by its time**, and nothing calls it home before. A lease that is given back or
 //!   cancelled in the middle of one ends as the port is home.
 //! - **A move is ordered when it is due**, a lead of the policy's before it begins, and not when it is
 //!   known: there is one permit of the run, and while a move waits nothing else is asked of the radio.
@@ -36,6 +40,7 @@
 //!   ([`UpstreamFact`]); the arbiter has the access point announce the switch, moves the port when the
 //!   access point says that it switches ([`AccessPointFact::Switches`]), stops and starts the access
 //!   point, and tells the station where the port went ([`StationNotice::Moved`]) or that it must leave.
+//!   A stay goes along with the port and remains the same lease.
 //! - **A join elsewhere** beside a running access point follows the [`ApFollowPolicy`]: the access point
 //!   announces its move to the station's channel and the join's lease starts with the move; one it may
 //!   not serve stops it, or refuses the join ([`Refusal::Unservable`]). The announced move is never
@@ -80,12 +85,10 @@ use working::{Owed, Working};
 
 type Brand<'id, Path> = PhantomData<fn(&'id (), Path) -> (&'id (), Path)>;
 
-/// The name of one lease.
+/// The name of one lease, which keeps one that ended from giving a newer one back. It counts on and
+/// begins again behind 2^64 leases.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LeaseId<
-    'id,
-    Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
->(u64, Brand<'id, Path>);
+struct LeaseId<'id, Path>(u64, Brand<'id, Path>);
 
 /// The station's right to hold one lease: a request takes it, and the
 /// lease's end or cancellation gives it back. Only the arbiter makes one.
@@ -99,7 +102,7 @@ pub struct LeasePlace<
 }
 
 /// The connected station's right to one absence from its primary lease's
-/// channel: [`Arbiter::request_absence`] takes it, and the absence's end or
+/// channel: [`Arbiter::absence`] takes it, and the absence's end or
 /// cancellation gives it back. Only the arbiter makes one.
 #[derive(Debug, Eq, PartialEq)]
 #[must_use = "retain the sole place for the station's next absence request"]
@@ -110,226 +113,130 @@ pub struct AbsencePlace<
     private: Brand<'id, Path>,
 }
 
-/// Both places of a station whose run ended ([`StationPlaceReturns::whole`]): a restart cannot
-/// accept one of them alone.
-#[must_use = "move both places into the restarted station"]
+/// Both places of a station.
+#[must_use = "the station holds both"]
 pub struct StationPlaces<
     'id,
     Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
 > {
-    lease: LeasePlace<'id, Path>,
-    absence: AbsencePlace<'id, Path>,
+    pub lease: LeasePlace<'id, Path>,
+    pub absence: AbsencePlace<'id, Path>,
 }
 
-impl<'id, Path: PoolPath> StationPlaces<'id, Path> {
-    pub fn into_parts(self) -> (LeasePlace<'id, Path>, AbsencePlace<'id, Path>) {
-        (self.lease, self.absence)
-    }
-}
-
-/// The places that were idle as the station stopped, and then those of the leases that the run's end
-/// cancelled.
-#[must_use = "it holds the station's places"]
-pub struct StationPlaceReturns<
-    'id,
-    Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
-> {
-    lease: Option<LeasePlace<'id, Path>>,
-    absence: Option<AbsencePlace<'id, Path>>,
-}
-
-impl<'id, Path: PoolPath> StationPlaceReturns<'id, Path> {
-    pub fn new(
-        lease: Option<LeasePlace<'id, Path>>,
-        absence: Option<AbsencePlace<'id, Path>>,
-    ) -> Self {
-        Self { lease, absence }
-    }
-
-    /// Both places, for the station's next run.
-    ///
-    /// # Errors
-    ///
-    /// The same: one did not come back yet.
-    pub fn whole(self) -> Result<StationPlaces<'id, Path>, Self> {
-        match self {
-            Self {
-                lease: Some(lease),
-                absence: Some(absence),
-            } => Ok(StationPlaces { lease, absence }),
-            places => Err(places),
-        }
-    }
-
-    /// The installation has exactly one place of each kind. These notices
-    /// return owners which had left the station, so they cannot duplicate an
-    /// idle place retained by the same branded collection.
-    pub fn returned<K>(&mut self, notice: StationNotice<'id, K, Path>) {
-        match notice {
-            StationNotice::LeaseEnded(place) | StationNotice::LeaseCancelled(_, place) => {
-                self.lease = Some(place);
-            }
-            StationNotice::AbsenceEnded(place) | StationNotice::AbsenceCancelled(_, place) => {
-                self.absence = Some(place);
-            }
-            StationNotice::LeaseStarted(_)
-            | StationNotice::AbsenceStarted(_)
-            | StationNotice::Moved(_)
-            | StationNotice::Leave(_) => {}
-        }
-    }
-}
-
-/// The port's channel, leased to the station from `from` until `until`
-/// (`None`: until the station gives it back). Only the arbiter makes one,
-/// and the station gives it back by value.
+/// A lease of a channel to listen on, and no longer. It ends by itself, or as it is given back.
 #[derive(Debug)]
-#[must_use = "a lease goes back through `Arbiter::release`, or ends by its notice"]
-pub struct Lease<
+#[must_use = "it goes back through `Arbiter::visited`, or ends by its notice"]
+pub struct Visit<
     'id,
     K,
     Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
 > {
     id: LeaseId<'id, Path>,
-    channel: SupportedChannel<K>,
     from: Instant,
-    until: Option<Instant>,
+    until: Instant,
     back: Option<Instant>,
     access_point: Option<SupportedChannel<K>>,
 }
 
-impl<'id, K, Path: PoolPath> PartialEq for Lease<'id, K, Path> {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-            && self.channel == other.channel
-            && self.from == other.from
-            && self.until == other.until
-            && self.back == other.back
-            && self.access_point == other.access_point
-    }
-}
-
-impl<'id, K, Path: PoolPath> Eq for Lease<'id, K, Path> {}
-
-impl<'id, K, Path: PoolPath> Lease<'id, K, Path> {
-    /// Its name.
-    pub const fn id(&self) -> LeaseId<'id, Path> {
-        self.id
-    }
-
-    /// The channel it leases.
-    pub const fn channel(&self) -> SupportedChannel<K> {
-        self.channel
-    }
-
+impl<K, Path: PoolPath> Visit<'_, K, Path> {
     /// When it starts, at the earliest.
     pub const fn from(&self) -> Instant {
         self.from
     }
 
-    /// The channel of the access point beside the station when the lease
-    /// was granted, if one runs: a join there needs no move of it.
-    pub const fn access_point(&self) -> Option<SupportedChannel<K>> {
-        self.access_point
-    }
-
-    /// When it ends: the port is back on the access point's channel then;
-    /// `None` until it is given back.
-    pub const fn until(&self) -> Option<Instant> {
+    /// When it ends.
+    pub const fn until(&self) -> Instant {
         self.until
     }
 
-    /// When the way home begins of an absence, which is until when the station may listen there; `None`
-    /// for a stay.
+    /// When the port begins its way home, which is until when the station may listen there; `None`
+    /// where the port remains.
     pub const fn back(&self) -> Option<Instant> {
+        self.back
+    }
+
+    /// The channel of the access point beside the station as the lease was granted, if one runs: a join
+    /// there needs no move of it.
+    pub const fn access_point(&self) -> Option<SupportedChannel<K>> {
+        self.access_point
+    }
+}
+
+/// The lease of a connection's channel, from its join on. It has no end of its own: it ends as it is
+/// given back, or with the run. Where the port moves inside the link's band it goes along
+/// ([`StationNotice::Moved`]).
+#[derive(Debug)]
+#[must_use = "it goes back through `Arbiter::leave`, or ends by its notice"]
+pub struct Stay<
+    'id,
+    Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
+> {
+    id: LeaseId<'id, Path>,
+    from: Instant,
+}
+
+impl<Path: PoolPath> Stay<'_, Path> {
+    /// When it starts, at the earliest.
+    pub const fn from(&self) -> Instant {
+        self.from
+    }
+}
+
+/// The lease of another channel for a while, away from a [`Stay`]'s.
+#[derive(Debug)]
+#[must_use = "it goes back through `Arbiter::stays`, or ends by its notice"]
+pub struct Absence<
+    'id,
+    Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
+> {
+    id: LeaseId<'id, Path>,
+    from: Instant,
+    until: Instant,
+    back: Instant,
+}
+
+impl<Path: PoolPath> Absence<'_, Path> {
+    /// When it starts.
+    pub const fn from(&self) -> Instant {
+        self.from
+    }
+
+    /// When the port is home.
+    pub const fn until(&self) -> Instant {
+        self.until
+    }
+
+    /// When the way home begins, which is until when the station may listen there.
+    pub const fn back(&self) -> Instant {
         self.back
     }
 }
 
-/// What the station wants a channel for.
+/// What a visit listens for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Purpose {
-    /// Listen for access points for `dwell`.
-    Scan {
-        /// How long to listen.
-        dwell: Duration,
-    },
-    /// Join an access point on the port's channel, and stay.
-    Connect,
-    /// Look for the lost upstream for `dwell`.
-    Search {
-        /// How long to listen.
-        dwell: Duration,
-    },
+    /// Access points of the network.
+    Scan,
+    /// The lost upstream.
+    Search,
 }
 
-/// A station's request for a channel.
-#[derive(Debug)]
-pub struct ChannelRequest<K> {
-    /// The channel.
-    pub channel: SupportedChannel<K>,
-    /// What for.
-    pub purpose: Purpose,
-}
-
-/// The arbiter's answer to a connected station's absence.
-#[derive(Debug)]
-#[must_use = "deliver the lease or retain the returned absence place"]
-pub enum AbsenceAnswer<
-    'id,
-    K,
-    Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
-> {
-    /// The absence, leased: it starts a preparation window later, once the
-    /// station said [`Arbiter::ready`], and returns to the primary lease's
-    /// channel.
-    Lease(Lease<'id, K, Path>),
-    /// No absence now; the place comes back.
-    Refused(AbsenceRefusal, AbsencePlace<'id, Path>),
-}
-
-/// Why the arbiter refused an absence.
+/// The radio does not run: the station was not told yet that the run ended, or none began. If one ended,
+/// its notices follow; else the next run is waited for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AbsenceRefusal {
-    /// The radio does not run.
-    NoRun,
-    /// This installation used every lease identity; its places still return.
-    IdentityExhausted,
-    /// No future beacon/absence slot fits the clock's representable range.
-    ScheduleExhausted,
-    /// The primary lease named is not the running one.
-    NotConnected,
-    /// The primary lease ends before this absence can start.
-    PrimaryEnds { at: Instant },
-}
+pub struct NoRun;
 
-/// The arbiter's answer to a request.
-#[derive(Debug)]
-#[must_use = "deliver the lease or retain the returned admission place"]
-pub enum Answer<
-    'id,
-    K,
-    Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
-> {
-    /// The channel, leased; the arbiter keeps the place until the lease
-    /// ends. A join away from the running access point's channel, which
-    /// the access point follows, starts once the access point's announced
-    /// move took the port there: its `from` is the expected switch. The
-    /// move is never withdrawn, whether the station joins or not.
-    Lease(Lease<'id, K, Path>),
-    /// The station may not have the channel; the place comes back.
-    Refused(Refusal, LeasePlace<'id, Path>),
-}
+/// The stay does not run now, and its next notice says why: it did not start yet
+/// ([`StationNotice::LeaseStarted`] or [`StationNotice::LeaseCancelled`] follows), or it ended with the
+/// run and the station was not told yet ([`StationNotice::LeaseCancelled`] follows).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NotThere;
 
-/// Why the arbiter refused a request.
+/// Why the arbiter refused a join.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Refusal {
-    /// The radio does not run.
+    /// [`NoRun`].
     NoRun,
-    /// This installation used every lease identity; its place still returns.
-    IdentityExhausted,
-    /// No future beacon/absence slot fits the clock's representable range.
-    ScheduleExhausted,
     /// The station joins where the access point beside it may not follow,
     /// and the policy keeps the access point.
     Unservable,
@@ -397,22 +304,21 @@ pub enum StationNotice<
     Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
 > {
     /// The lease started: the port runs on its channel, or the absence for it is ordered.
-    LeaseStarted(LeaseId<'id, Path>),
+    LeaseStarted,
     /// The lease ended; the place comes back. A stay's port is where it was.
     LeaseEnded(LeasePlace<'id, Path>),
     /// The lease ended without its own end; the place comes back.
     LeaseCancelled(CancelReason, LeasePlace<'id, Path>),
     /// The absence started: it is ordered, and what is given for its channel goes there.
-    AbsenceStarted(LeaseId<'id, Path>),
+    AbsenceStarted,
     /// The absence ended: the port is back on the primary lease's channel;
     /// the place comes back.
     AbsenceEnded(AbsencePlace<'id, Path>),
     /// The absence ended without its own end; the place comes back.
     AbsenceCancelled(CancelReason, AbsencePlace<'id, Path>),
     /// The port moved without the station's request, inside its link's band
-    /// ([`LeaveReason::AnotherBand`]). A station that holds
-    /// its primary lease exchanges it for one on the new channel
-    /// ([`Arbiter::exchange`]).
+    /// ([`LeaveReason::AnotherBand`]), and stands on this channel. The stay goes along. It is the channel
+    /// of the last notice where the port went there and back.
     Moved(SupportedChannel<K>),
     /// The station must leave its network.
     Leave(LeaveReason),
@@ -642,8 +548,8 @@ pub struct Arbiter<
     Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
 > {
     policy: ArbiterPolicy,
-    /// The next lease's name; `None` once all are used.
-    next_id: Option<u64>,
+    /// The next lease's name.
+    next_id: u64,
     owed: Owed<K>,
     leases: working::Leases<'id, K, Path>,
     run: Run<K>,
@@ -662,21 +568,23 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
         place: &'p mut MaybeUninit<Self>,
         CheckedArbiterPolicy(policy): CheckedArbiterPolicy,
         _authority: ArbiterAuthority<'id, Path>,
-    ) -> (&'p mut Self, LeasePlace<'id, Path>, AbsencePlace<'id, Path>) {
+    ) -> (&'p mut Self, StationPlaces<'id, Path>) {
         let arbiter = place.write(Self {
             policy,
-            next_id: Some(0),
+            next_id: 0,
             owed: Owed::NOTHING,
             leases: working::Leases::FREE,
             run: Run::Off,
         });
         (
             arbiter,
-            LeasePlace {
-                private: PhantomData,
-            },
-            AbsencePlace {
-                private: PhantomData,
+            StationPlaces {
+                lease: LeasePlace {
+                    private: PhantomData,
+                },
+                absence: AbsencePlace {
+                    private: PhantomData,
+                },
             },
         )
     }
@@ -741,108 +649,123 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
         }
     }
 
-    /// Answer the station's request for its primary lease at `now`, in
-    /// this step; the request takes the station's place.
-    pub fn request(
-        &mut self,
-        now: Instant,
-        request: ChannelRequest<K>,
-        place: LeasePlace<'id, Path>,
-    ) -> Answer<'id, K, Path> {
-        let Run::On(run) = &mut self.run else {
-            return Answer::Refused(Refusal::NoRun, place);
-        };
-        let Some(number) = self.next_id else {
-            return Answer::Refused(Refusal::IdentityExhausted, place);
-        };
-        match run.grants(now, &request, &self.policy, &mut self.owed) {
-            Ok(at) => {
-                self.next_id = number.checked_add(1);
-                let id = LeaseId(number, PhantomData);
-                let lease = at.lease(id, request.channel, run.beside());
-                self.leases.primary = working::Primary::Leased(id, request.channel, place, at);
-                Answer::Lease(lease)
-            }
-            Err(refusal) => Answer::Refused(refusal, place),
-        }
+    fn name(&mut self) -> LeaseId<'id, Path> {
+        let id = LeaseId(self.next_id, PhantomData);
+        self.next_id = self.next_id.wrapping_add(1);
+        id
     }
 
-    /// Answer the connected station's request for an absence from its
-    /// running primary lease `home`, at `now`, in this step.
-    pub fn request_absence(
-        &mut self,
-        now: Instant,
-        request: ChannelRequest<K>,
-        home: &Lease<'id, K, Path>,
-        place: AbsencePlace<'id, Path>,
-    ) -> AbsenceAnswer<'id, K, Path> {
-        let Run::On(run) = &mut self.run else {
-            return AbsenceAnswer::Refused(AbsenceRefusal::NoRun, place);
-        };
-        let Some(ends) = self.leases.runs_as(home.id) else {
-            return AbsenceAnswer::Refused(AbsenceRefusal::NotConnected, place);
-        };
-        let Some(number) = self.next_id else {
-            return AbsenceAnswer::Refused(AbsenceRefusal::IdentityExhausted, place);
-        };
-        let channel = request.channel;
-        match run.absence(now, request, ends, &self.policy) {
-            Ok(span) => {
-                self.next_id = number.checked_add(1);
-                let id = LeaseId(number, PhantomData);
-                self.leases.absence =
-                    working::Absence::Leased(id, channel, place, span, working::AwayAt::NotReady);
-                AbsenceAnswer::Lease(span.lease(id, channel, run.beside()))
-            }
-            Err(refusal) => AbsenceAnswer::Refused(refusal, place),
-        }
-    }
-
-    /// Exchange the primary lease `old`, after a [`StationNotice::Moved`],
-    /// for the lease of the channel the port moved to, under a new name:
-    /// the old lease goes by value, so the station never holds two.
+    /// Lease `channel` to the station for `dwell`, from `now` on or as soon as it may be.
     ///
     /// # Errors
     ///
-    /// The same lease: it is not the moved primary one, or no fresh name is left.
-    pub fn exchange(
+    /// The radio does not run; the place comes back.
+    pub fn visit(
         &mut self,
-        old: Lease<'id, K, Path>,
-    ) -> Result<Lease<'id, K, Path>, Lease<'id, K, Path>> {
-        let (Run::On(run), Some(number)) = (&self.run, self.next_id) else {
-            return Err(old);
+        now: Instant,
+        channel: SupportedChannel<K>,
+        purpose: Purpose,
+        dwell: Duration,
+        place: LeasePlace<'id, Path>,
+    ) -> Result<Visit<'id, K, Path>, (NoRun, LeasePlace<'id, Path>)> {
+        let id = self.name();
+        let Run::On(run) = &mut self.run else {
+            return Err((NoRun, place));
         };
-        let working::Primary::Leased(id, channel, _, at) = &mut self.leases.primary else {
-            return Err(old);
-        };
-        if *id != old.id || *channel == old.channel {
-            return Err(old);
-        }
-        self.next_id = number.checked_add(1);
-        *id = LeaseId(number, PhantomData);
-        Ok(at.lease(*id, *channel, run.beside()))
+        let (at, visit) = run.visits(now, id, (channel, purpose, dwell), &self.policy);
+        self.leases.primary = working::Primary::Leased(id, channel, place, at);
+        Ok(visit)
     }
 
-    /// The station is ready for its absence `lease`: its access point heard that it leaves. A station
-    /// whose access point did not hear it gives the lease back instead.
-    pub fn ready(&mut self, lease: LeaseId<'id, Path>) {
+    /// Lease `channel` to the station, which joins a network there, until it gives it back.
+    ///
+    /// Beside an access point on another channel, which follows the station, the stay starts once the
+    /// access point's announced move took the port there: its [`Stay::from`] is the expected switch. The
+    /// move is never withdrawn, whether the station joins or not.
+    ///
+    /// # Errors
+    ///
+    /// Why it may not have the channel now; the place comes back.
+    pub fn join(
+        &mut self,
+        now: Instant,
+        channel: SupportedChannel<K>,
+        place: LeasePlace<'id, Path>,
+    ) -> Result<Stay<'id, Path>, (Refusal, LeasePlace<'id, Path>)> {
+        let id = self.name();
+        let Run::On(run) = &mut self.run else {
+            return Err((Refusal::NoRun, place));
+        };
+        match run.joins(now, channel, &mut self.owed) {
+            Ok((at, from)) => {
+                self.leases.primary = working::Primary::Leased(id, channel, place, at);
+                Ok(Stay { id, from })
+            }
+            Err(refusal) => Err((refusal, place)),
+        }
+    }
+
+    /// Lease `channel` for `dwell` to a station connected by `home`. It starts a preparation window
+    /// later, once the station said [`Self::ready`], and the port returns to the stay's channel.
+    ///
+    /// # Errors
+    ///
+    /// The stay does not run now; the place comes back.
+    pub fn absence(
+        &mut self,
+        now: Instant,
+        channel: SupportedChannel<K>,
+        dwell: Duration,
+        home: &Stay<'id, Path>,
+        place: AbsencePlace<'id, Path>,
+    ) -> Result<Absence<'id, Path>, (NotThere, AbsencePlace<'id, Path>)> {
+        let id = self.name();
+        let (Run::On(run), true) = (&mut self.run, self.leases.runs(home.id)) else {
+            return Err((NotThere, place));
+        };
+        let span = run.absence(now, (channel, dwell), &self.policy);
+        self.leases.absence =
+            working::Absence::Leased(id, channel, place, span, working::AwayAt::NotReady);
+        Ok(span.absence(id))
+    }
+
+    /// The station is ready for `absence`: its access point heard that it leaves. One that is not ready
+    /// at its start is cancelled there.
+    pub fn ready(&mut self, absence: &Absence<'id, Path>) {
         if let working::Absence::Leased(id, _, _, _, at @ working::AwayAt::NotReady) =
             &mut self.leases.absence
-            && *id == lease
+            && *id == absence.id
         {
             *at = working::AwayAt::Ready;
         }
     }
 
-    /// The station gives `lease` back, its primary lease or its absence. One that did not start is
-    /// cancelled, and one that did ends: an absence as the port is home, and the primary lease behind
-    /// its absence.
-    pub fn release(&mut self, lease: Lease<'id, K, Path>) {
-        if let (Some(_), Run::On(run)) = (self.leases.runs_as(lease.id), &mut self.run) {
-            run.link_ends();
-        }
-        let ends = self.leases.release(lease.id);
+    /// The station gives its visit back. One that did not start is cancelled, one that the port comes
+    /// home from ends by its time, and any other ends now. One that ended meanwhile has its notice owed
+    /// already, as in [`Self::leave`] and [`Self::stays`].
+    pub fn visited(&mut self, visit: Visit<'id, K, Path>) {
+        self.given_back(visit.id);
+    }
+
+    /// The station gives its stay back, and its link with it. One that did not start is cancelled, and
+    /// one that did ends, behind its absence where that is out.
+    pub fn leave(&mut self, stay: Stay<'id, Path>) {
+        self.given_back(stay.id);
+    }
+
+    /// The station gives its absence back. One that did not start is cancelled, and one that did ends by
+    /// its time.
+    pub fn stays(&mut self, absence: Absence<'id, Path>) {
+        self.leases.stays(absence.id);
+    }
+
+    fn given_back(&mut self, id: LeaseId<'id, Path>) {
+        let runs = self.leases.runs(id);
+        let ends = self.leases.release(id);
         if let Run::On(run) = &mut self.run {
+            if runs {
+                run.link_ends();
+            }
             run.follow_ends(ends);
         }
     }
@@ -897,15 +820,12 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
 }
 
 /// The first absence slot that starts at or after `earliest`: the guard
-/// after one of the schedule's TBTTs.
-fn slot<K>(schedule: ApSchedule<K>, earliest: Instant, guard: Duration) -> Option<Instant> {
-    let first = schedule.next_tbtt.checked_add(guard)?;
-    if earliest <= first {
-        return Some(first);
-    }
+/// after one of the schedule's TBTTs. Past the clock's end it is that end.
+fn slot<K>(schedule: &ApSchedule<K>, earliest: Instant, guard: Duration) -> Instant {
+    let first = schedule.next_tbtt.saturating_add(guard);
     let interval = schedule.beacon_interval;
-    let steps = interval.covering(earliest.checked_duration_since(first)?);
-    first.checked_add(interval.span().checked_mul(steps)?)
+    let steps = interval.covering(earliest.saturating_duration_since(first));
+    first.saturating_add(interval.span().saturating_mul(steps))
 }
 
 #[cfg(test)]

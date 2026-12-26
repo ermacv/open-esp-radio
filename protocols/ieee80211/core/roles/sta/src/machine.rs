@@ -37,9 +37,9 @@
 //! # Channels
 //!
 //! The station never changes the port's channel: it asks the arbiter for a
-//! lease of each channel it needs ([`StaAction::RequestChannel`]), listens
-//! and transmits there only between the lease's start and its end, and
-//! gives it back. Beside an access point, its scan goes in absences. A
+//! lease of each channel it needs, inside [`Station::poll_action`], which is lent
+//! the arbiter and is the one place where it asks. It listens and transmits
+//! there only between the lease's start and its end, and gives it back. Beside an access point, its scan goes in absences. A
 //! scan the application asked for ends with a partial result after
 //! [`StaConfig::skipped_absences`] consecutive cancelled leases. Among the
 //! network's access points, one on the channel of the access point beside
@@ -87,8 +87,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_arbiter::{
-    AbsenceAnswer, AbsencePlace, Answer, ChannelRequest, Lease, LeaseId, LeasePlace, LeaveReason,
-    Purpose, Refusal, StationNotice, StationPlaceReturns, StationPlaces, UpstreamFact,
+    Arbiter, LeaveReason, NoRun, NotThere, Refusal, StationNotice, StationPlaces, UpstreamFact,
 };
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_security_rsn::{
@@ -164,6 +163,7 @@ mod courier;
 mod deferred_eapol;
 mod group_keys;
 mod management;
+mod rights;
 mod tx_block_ack;
 use crate::power_save::{NullOutcome, PowerSaveDecision, PowerSaveView};
 pub use block_ack::BlockAckAdmission;
@@ -179,6 +179,7 @@ use courier::{Brings, Command, Courier, Ended, NotEncoded, With};
 pub use deferred_eapol::{DeferredEapol, PendingGroupM1, PendingM3};
 use group_keys::GroupKeys;
 use management::{ManagementEvent, ManagementProtection};
+use rights::{AbsenceRight, Asked, Gives, LeaseRight};
 use tx_block_ack::TxBlockAckOwed;
 pub use tx_block_ack::{StaTxBlockAck, StaTxBlockAckPolicy, StaTxBlockAckPolicyError};
 
@@ -297,17 +298,6 @@ pub enum StaInput<'id, T: StaTypes, K: 'static> {
     Tick,
     /// A command that the station gave ended, and its ticket came back.
     Ended(StationEnd<T::Ticket, T::Block, K>),
-    /// The same-step answer consumes the request's unique LeasePlace<'id, T::ArbiterPath>, either
-    /// returning it on refusal or transferring its ownership into a Lease.
-    Answer(Answer<'id, K, T::ArbiterPath>),
-    /// The same-step answer returns the unique AbsencePlace or its Lease.
-    /// Neither resource is cloneable or constructible by the service.
-    AbsenceAnswer(AbsenceAnswer<'id, K, T::ArbiterPath>),
-    /// The primary lease of the channel the port moved to, which the
-    /// arbiter exchanged for the old one. Exchange consumes the old affine
-    /// Lease and returns its replacement in the same service step. A refusal
-    /// returns the original lease for cleanup and ends the connected link.
-    Exchanged(Result<Lease<'id, K, T::ArbiterPath>, Lease<'id, K, T::ArbiterPath>>),
     /// A notice of the arbiter.
     Arbiter(StationNotice<'id, K, T::ArbiterPath>),
     /// The operation of [`StaAction::Compute`] ended. It comes for every one,
@@ -326,30 +316,6 @@ pub enum ScanCoverage {
 /// One action of the station, which the service carries out at once.
 #[must_use = "carry out the action"]
 pub enum StaAction<'a, 'id, T: StaTypes, K: 'static> {
-    /// Ask the arbiter for a channel, with the station's place; the service
-    /// hands the answer back ([`StaInput::Answer`]) in the same step.
-    RequestChannel(ChannelRequest<K>, LeasePlace<'id, T::ArbiterPath>),
-    /// Ask the arbiter for an absence from the primary lease `home`, with
-    /// the absence's place; the service hands the answer back
-    /// ([`StaInput::AbsenceAnswer`]) in the same step.
-    RequestAbsence {
-        /// The absence's channel and purpose.
-        request: ChannelRequest<K>,
-        /// The running primary lease.
-        home: &'a Lease<'id, K, T::ArbiterPath>,
-        /// The absence's place.
-        place: AbsencePlace<'id, T::ArbiterPath>,
-    },
-    /// Tell the arbiter the station is ready for its absence: its access
-    /// point knows it leaves.
-    Ready(LeaseId<'id, T::ArbiterPath>),
-    /// Exchange the primary lease after the port moved; the service hands
-    /// the new one back ([`StaInput::Exchanged`]).
-    ExchangeLease(Lease<'id, K, T::ArbiterPath>),
-    /// Give a lease back to the arbiter.
-    ReleaseChannel(Lease<'id, K, T::ArbiterPath>),
-    /// Tell the arbiter a fact about the station's upstream.
-    Upstream(UpstreamFact<K>),
     /// Give the engine this command ([`StaInput::Ended`] follows).
     Command(StationCommand<T::Ticket, T::Block, K>),
     /// Start an operation of the join's SAE exchange on the curve engine
@@ -472,9 +438,6 @@ pub enum StaDisconnectReason {
     },
     /// The arbiter did not let the station on a channel.
     Refused(Refusal),
-    /// A move's primary lease exchange was refused; the old lease is returned
-    /// through normal channel release before another connection can begin.
-    LeaseExchangeRefused,
     /// The arbiter told the station to leave its network.
     Arbiter(LeaveReason),
     /// The access point refused or never answered the authentication.
@@ -650,14 +613,8 @@ pub struct Station<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbac
     keys: Keys,
     /// The tickets of its commands to the engine, and its frame's block.
     courier: Courier<T, K>,
-    /// The station's place for a lease, while it holds none.
-    place: Option<LeasePlace<'id, T::ArbiterPath>>,
-    /// The lease the station holds, or gave back and awaits the end of.
-    lease: Held<'id, K, T::ArbiterPath>,
-    /// The station's place for an absence, while it takes none.
-    absence_place: Option<AbsencePlace<'id, T::ArbiterPath>>,
-    /// The absence the station holds.
-    absence: Option<Lease<'id, K, T::ArbiterPath>>,
+    lease: LeaseRight<'id, K, T::ArbiterPath>,
+    absence: AbsenceRight<'id, T::ArbiterPath>,
     /// Each admitted application request reserves its own terminal cell.
     commands: Commands<'id, T::ConfigurationPath>,
     scan: ScanTable<'r, SCAN_CAPACITY>,
@@ -769,6 +726,41 @@ struct Finished {
     notice: FinalNotice,
 }
 
+/// Why a station does not restart now.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NotRested {
+    /// It is not finished ([`Station::finish`]).
+    Runs,
+    /// Its primary lease is not over yet.
+    Lease,
+    /// Its absence is not over yet.
+    Absence,
+    LeaseAndAbsence,
+}
+
+/// A finished station whose places are home ([`Station::rested`]).
+pub struct Rested<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>(
+    &'s mut Station<'r, 'id, T, K, C>,
+);
+
+impl<T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Rested<'_, '_, '_, T, K, C> {
+    /// Start the next run in place, with the station's permits: idle, as the first run, with nothing of
+    /// the last run's keys or configuration to undo. It gives back the frames that its RSN deferred and
+    /// a notice that its last run did not hand out.
+    pub fn restart(self, permits: StationPermits<T, K>) -> (DeferredEapol, Option<StaNotice>) {
+        let Self(station) = self;
+        station.courier = Courier::new(permits);
+        let deferred = station.take_deferred();
+        let notice = match &mut station.state {
+            State::Finished(finished) => finished.notice.give(),
+            _ => None,
+        };
+        station.state = State::Idle;
+        station.scan.clear();
+        (deferred, notice)
+    }
+}
+
 /// The notice a finished run owes its application.
 #[derive(Clone, Copy, Debug)]
 enum FinalNotice {
@@ -789,26 +781,6 @@ impl FinalNotice {
                 *self = other;
                 None
             }
-        }
-    }
-}
-
-/// The station's lease.
-enum Held<'id, K, Path: PoolPath> {
-    /// None: the station holds its place.
-    None,
-    /// Held, from the arbiter's answer to its end.
-    Lease(Lease<'id, K, Path>),
-    /// Given back; its end's notice names it.
-    Released(LeaseId<'id, Path>),
-}
-
-impl<'id, K, Path: PoolPath> Held<'id, K, Path> {
-    fn id(&self) -> Option<LeaseId<'id, Path>> {
-        match self {
-            Self::None => None,
-            Self::Lease(lease) => Some(lease.id()),
-            Self::Released(id) => Some(*id),
         }
     }
 }
@@ -1021,12 +993,12 @@ impl<T: StaTypes, K> State<T, K> {
             qos: new.qos,
             peer: new.peer,
             confirmation: new.confirmation,
-            report: new
-                .confirmation
-                .is_none()
-                .then_some(UpstreamFact::Connected(new.channel)),
+            report: if new.confirmation.is_none() {
+                Owing::Owed
+            } else {
+                Owing::Clear
+            },
             bss: bss_data(&new.peer, (new.edca, new.rate)),
-            exchange: Owing::Clear,
             power: PowerSaveView::Awake,
             wake: Owing::Clear,
             transmission: Transmission::Free,
@@ -1093,8 +1065,6 @@ struct Scan<K> {
 enum ScanStep {
     /// Ask the arbiter for the visit's channel.
     NeedLease,
-    /// The arbiter answers in the same step.
-    AwaitAnswer,
     /// The lease is granted; the port moves at its start.
     AwaitStart,
     NeedConfigure,
@@ -1155,7 +1125,6 @@ struct Join<T: StaTypes, K> {
 )]
 enum JoinStep<M, K> {
     NeedLease,
-    AwaitAnswer,
     /// The access point beside the station followed a join too recently:
     /// the station asks again at this instant.
     RetryAt(Instant),
@@ -1293,13 +1262,11 @@ struct Connected<T: StaTypes, K> {
     qos: PeerQos,
     /// The access point as the association made it.
     peer: Peer<T::RxMeta>,
-    /// The upstream fact the arbiter has yet to hear.
-    report: Option<UpstreamFact<K>>,
+    /// The arbiter has yet to hear that the station is connected.
+    report: Owing,
     /// The network's rules of the air: the association's, and what its beacons announced since.
     /// The engine is told each change ([`StationCommand::Link`]).
     bss: BssData<K>,
-    /// The primary lease to exchange after the port moved.
-    exchange: Owing,
     /// What the access point knows of the station's power state.
     power: PowerSaveView,
     /// A Null with PM=0 the station owes its access point.
@@ -1316,8 +1283,8 @@ struct Connected<T: StaTypes, K> {
     rsn: Option<ConnectedRsn>,
 }
 
-/// Whether the connected station still owes something: a notice, an
-/// exchange or a frame.
+/// Whether the connected station still owes something: a notice, a fact
+/// or a frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Owing {
     Owed,
@@ -1441,8 +1408,11 @@ const fn protection_of(management: Option<&ManagementProtection>) -> FrameProtec
 /// Whether the connected link carries data now: confirmed, home and awake. A
 /// protected network's station is connected once its pairwise key is
 /// installed.
-fn data_link_up<T: StaTypes, K, A>(connected: &Connected<T, K>, absence: Option<&A>) -> bool {
-    connected.confirmation.is_none() && absence.is_none() && !connected.power.asleep()
+fn data_link_up<T: StaTypes, K>(
+    connected: &Connected<T, K>,
+    absence: &AbsenceRight<'_, T::ArbiterPath>,
+) -> bool {
+    connected.confirmation.is_none() && absence.is_home() && !connected.power.asleep()
 }
 
 /// The network's rules of the air as the association of `peer` found them, with the EDCA set in
@@ -2007,7 +1977,8 @@ struct Background {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BackgroundStep {
     NeedAbsence,
-    AwaitAnswer,
+    /// The stay does not run any more: its end's notice follows, and the scan ends with the link.
+    AwaitLinkEnd,
     /// Tell the access point the station leaves.
     NeedSleep,
     AwaitSleep,
@@ -2155,17 +2126,7 @@ enum Done {
 }
 
 /// An action a state owes.
-enum Owed<'id, T: StaTypes, K: 'static> {
-    /// A request, with the place it takes.
-    Request(ChannelRequest<K>, LeasePlace<'id, T::ArbiterPath>),
-    /// An absence, with the place it takes.
-    Absence(ChannelRequest<K>, AbsencePlace<'id, T::ArbiterPath>),
-    Ready(LeaseId<'id, T::ArbiterPath>),
-    /// The primary lease to exchange.
-    Exchange(Lease<'id, K, T::ArbiterPath>),
-    /// The primary lease to give back.
-    Release(Lease<'id, K, T::ArbiterPath>),
-    Upstream(UpstreamFact<K>),
+enum Owed<T: StaTypes, K: 'static> {
     Command(Command<T, K>),
     Associated(Peer<T::RxMeta>),
     /// The operation the join's SAE exchange owes.
@@ -2189,15 +2150,13 @@ impl<A> From<Option<A>> for ActionProgress<A> {
     }
 }
 
-type ActionStep<'id, T, K> = (Change<T, K>, ActionProgress<Owed<'id, T, K>>);
+type ActionStep<T, K> = (Change<T, K>, ActionProgress<Owed<T, K>>);
 
 /// What composition grants one station: its places with the channel
 /// arbiter.
 pub struct StationResources<'id, T: StaTypes, K: 'static> {
-    /// Primary-channel lease admission.
-    pub place: LeasePlace<'id, T::ArbiterPath>,
-    /// Temporary channel-absence admission.
-    pub absence_place: AbsencePlace<'id, T::ArbiterPath>,
+    /// As the arbiter made them.
+    pub places: StationPlaces<'id, T::ArbiterPath>,
     /// What its commands to the engine go with.
     pub permits: StationPermits<T, K>,
 }
@@ -2243,8 +2202,10 @@ impl<const GROUPS: usize> GroupCapacity<GROUPS> {
 }
 
 impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r, 'id, T, K, C> {
-    /// End this run after the port's stop: every accepted command ends and
-    /// the station's places go back to the arbiter. The port's stop is the
+    /// End this run after the port's stop: every accepted command ends, and what the station holds of
+    /// the channel goes back to `arbiter`, whose own end of the run may lie before this or behind it. A
+    /// lease that is not over yet, or whose end was not told yet, comes to the finished station as
+    /// every other, by [`StaInput::Arbiter`]. The port's stop is the
     /// end of the run's keys, its receive rule and its values: the station
     /// owes no configuration, key removal or frame to a port which stopped,
     /// and forgets its keys, an operation out included, its configuration
@@ -2256,7 +2217,8 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
     pub fn finish(
         &mut self,
         reason: StaDisconnectReason,
-    ) -> StationPlaceReturns<'id, T::ArbiterPath> {
+        arbiter: &mut Arbiter<'id, K, T::ArbiterPath>,
+    ) {
         let notice = match self.finish_commands(reason) {
             Some(notice) => FinalNotice::Owed(notice),
             None => FinalNotice::None,
@@ -2266,8 +2228,8 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
             self.curve = CurveUse::Abandoned;
         }
         self.state = State::Finished(Finished { deferred, notice });
-        self.lease = Held::None;
-        self.absence = None;
+        self.absence.give_back(arbiter);
+        self.lease.give_back(arbiter);
         self.epoch = None;
         // The stop rested every key place and the receive rule, and left
         // the values as before the start.
@@ -2276,7 +2238,6 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
         // A command on its way ends yet, and its ticket comes back: then the station gives them all
         // ([`StaFinalOutput::Permits`]).
         self.link = LinkCustody::None;
-        StationPlaceReturns::new(self.place.take(), self.absence_place.take())
     }
 
     fn finish_commands(&mut self, reason: StaDisconnectReason) -> Option<StaNotice> {
@@ -2329,26 +2290,21 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
         }
     }
 
-    /// Start the next run of a finished station in place, with its permits and the places
-    /// the arbiter gave back: idle, as the first run, with nothing of the
-    /// last run's keys or configuration to undo. It gives back the frames
-    /// its RSN deferred and a notice its last run did not hand out. A
-    /// station that is not finished stays as it is.
-    pub fn restart(
-        &mut self,
-        places: StationPlaces<'id, T::ArbiterPath>,
-        permits: StationPermits<T, K>,
-    ) -> (DeferredEapol, Option<StaNotice>) {
-        let (place, absence_place) = places.into_parts();
-        self.place = Some(place);
-        self.absence_place = Some(absence_place);
-        self.courier = Courier::new(permits);
-        let State::Finished(finished) = core::mem::replace(&mut self.state, State::Idle) else {
-            return (DeferredEapol::Empty, None);
+    /// The finished station with both its places home, which alone restarts.
+    ///
+    /// # Errors
+    ///
+    /// The station runs, or what is out: the arbiter's notice brings it ([`StaInput::Arbiter`]).
+    pub fn rested(&mut self) -> Result<Rested<'_, 'r, 'id, T, K, C>, NotRested> {
+        let State::Finished(_) = &self.state else {
+            return Err(NotRested::Runs);
         };
-        self.scan.clear();
-        let mut notice = finished.notice;
-        (finished.deferred, notice.give())
+        match (&self.lease, &self.absence) {
+            (LeaseRight::Home(_), AbsenceRight::Home(_)) => Ok(Rested(self)),
+            (_, AbsenceRight::Home(_)) => Err(NotRested::Lease),
+            (LeaseRight::Home(_), _) => Err(NotRested::Absence),
+            (_, _) => Err(NotRested::LeaseAndAbsence),
+        }
     }
 
     /// Build the station in `room`, where it stays. It has no profile until
@@ -2370,11 +2326,7 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
                 SupportedFilter<K, StationRole>,
             ) = (Rules::<K>::MEMBER, Rules::<K>::WIDENED);
         }
-        let StationResources {
-            place: lease_place,
-            absence_place,
-            permits,
-        } = resources;
+        let StationResources { places, permits } = resources;
         let StationRoom {
             station,
             config: config_place,
@@ -2391,10 +2343,8 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
                     state: State::Idle,
                     keys: Keys::new(),
                     courier: Courier::new(permits),
-                    place: Some(lease_place),
-                    lease: Held::None,
-                    absence_place: Some(absence_place),
-                    absence: None,
+                    lease: LeaseRight::Home(places.lease),
+                    absence: AbsenceRight::Home(places.absence),
                     commands,
                     scan: ScanTable::new(scan),
                     pmksa: Occupied::fill(pmksa, StaPmksaCache::new()),
@@ -2665,6 +2615,10 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
     /// The next action to carry out at `now`, if any. `None` means a wait
     /// for an input, a returned resource, or the state's deadline.
     ///
+    /// What the station wants of the channel it asks of `arbiter` here, and nowhere else. So behind
+    /// this the arbiter may owe something, and its deadline may be another. Behind a refusal the
+    /// station asks again only once something came to it.
+    ///
     /// Internal transitions form an acyclic graph. Join completion enters
     /// Handshake/Connected; preparation failure enters Leave; Leave moves
     /// through EndLink, NeedDeauthentication and NeedStop, or from
@@ -2678,6 +2632,7 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
     pub fn poll_action(
         &mut self,
         now: Instant,
+        arbiter: &mut Arbiter<'id, K, T::ArbiterPath>,
         events: &mut impl EventSink<StaEvent>,
     ) -> Option<StaAction<'_, 'id, T, K>> {
         let owed = loop {
@@ -2698,7 +2653,7 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
             // The step is the call's own return place, read in place: an
             // unchanged state's wait, the connected link's every turn,
             // moves neither change nor action.
-            let mut step = context.owe(state, now, events);
+            let mut step = context.owe(state, now, arbiter, events);
             let changed = !matches!(step.0, Change::Keep);
             if changed {
                 context.change(state, core::mem::replace(&mut step.0, Change::Keep));
@@ -2717,24 +2672,6 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
             }
         };
         Some(match owed {
-            // Owed only while the station holds its primary lease; without
-            // it the place stays, and nothing is asked.
-            Owed::Absence(request, place) => match &self.lease {
-                Held::Lease(home) => StaAction::RequestAbsence {
-                    request,
-                    home,
-                    place,
-                },
-                _ => {
-                    self.absence_place = Some(place);
-                    return None;
-                }
-            },
-            Owed::Ready(id) => StaAction::Ready(id),
-            Owed::Exchange(lease) => StaAction::ExchangeLease(lease),
-            Owed::Request(request, place) => StaAction::RequestChannel(request, place),
-            Owed::Release(lease) => StaAction::ReleaseChannel(lease),
-            Owed::Upstream(fact) => StaAction::Upstream(fact),
             Owed::Command(command) => StaAction::Command(command),
             Owed::Notify(notice) => StaAction::Notify(notice),
             Owed::Associated(peer) => StaAction::Associated(peer),
@@ -2811,7 +2748,7 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
                         management.deadline(
                             if connected.transmission != Transmission::Free
                                 || !self.courier.has_block()
-                                || self.absence.is_some()
+                                || !self.absence.is_home()
                                 || connected.power.asleep()
                             {
                                 SendRoom::Blocked
@@ -2820,7 +2757,7 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
                             },
                         )
                     });
-                let room = agreements_room(connected, self.absence.as_ref(), &self.courier);
+                let room = agreements_room(connected, &self.absence, &self.courier);
                 let tx_block_ack = self
                     .config
                     .tx_block_ack
@@ -2872,9 +2809,7 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
                 profile: &mut self.profile,
                 keys: &mut self.keys,
                 courier: &mut self.courier,
-                place: &mut self.place,
                 lease: &mut self.lease,
-                absence_place: &mut self.absence_place,
                 absence: &mut self.absence,
                 commands: &mut self.commands,
                 scan: &mut self.scan,
@@ -2897,14 +2832,8 @@ struct TransitionContext<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: 
     keys: &'s mut Keys,
     /// The tickets of its commands to the engine, and its frame's block.
     courier: &'s mut Courier<T, K>,
-    /// The station's place for a lease, while it holds none.
-    place: &'s mut Option<LeasePlace<'id, T::ArbiterPath>>,
-    /// The lease the station holds, or gave back and awaits the end of.
-    lease: &'s mut Held<'id, K, T::ArbiterPath>,
-    /// The station's place for an absence, while it takes none.
-    absence_place: &'s mut Option<AbsencePlace<'id, T::ArbiterPath>>,
-    /// The absence the station holds.
-    absence: &'s mut Option<Lease<'id, K, T::ArbiterPath>>,
+    lease: &'s mut LeaseRight<'id, K, T::ArbiterPath>,
+    absence: &'s mut AbsenceRight<'id, T::ArbiterPath>,
     /// Each admitted application request reserves its own terminal cell.
     commands: &'s mut Commands<'id, T::ConfigurationPath>,
     scan: &'s mut ScanTable<'r, SCAN_CAPACITY>,
@@ -2985,7 +2914,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         match state {
             State::Scan(scan) => (
                 match scan.step {
-                    ScanStep::NeedLease | ScanStep::AwaitAnswer => ConnectStep::ScanAsk,
+                    ScanStep::NeedLease => ConnectStep::ScanAsk,
                     ScanStep::AwaitStart => ConnectStep::ScanTune,
                     ScanStep::NeedConfigure | ScanStep::AwaitConfigured => {
                         ConnectStep::ScanConfigure
@@ -3000,9 +2929,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             ),
             State::Join(join) => (
                 match join.step {
-                    JoinStep::NeedLease | JoinStep::AwaitAnswer | JoinStep::RetryAt(_) => {
-                        ConnectStep::JoinAsk
-                    }
+                    JoinStep::NeedLease | JoinStep::RetryAt(_) => ConnectStep::JoinAsk,
                     JoinStep::AwaitStart => ConnectStep::JoinTune,
                     JoinStep::NeedConfigure | JoinStep::AwaitConfigured => {
                         ConnectStep::JoinConfigure
@@ -3077,33 +3004,6 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 self.computed(state, now, completion);
                 return;
             }
-            StaInput::Answer(answer) => {
-                self.answered(state, answer);
-                return;
-            }
-            StaInput::AbsenceAnswer(answer) => {
-                self.absence_answered(state, answer);
-                return;
-            }
-            StaInput::Exchanged(answer) => {
-                match answer {
-                    Ok(lease) => (*self.lease) = Held::Lease(lease),
-                    Err(lease) => {
-                        (*self.lease) = Held::Lease(lease);
-                        if let State::Connected(connected) = state
-                            && connected.confirmation.is_none()
-                        {
-                            let change = leave_connected(
-                                connected,
-                                StaDisconnectReason::LeaseExchangeRefused,
-                                None,
-                            );
-                            self.change(state, change);
-                        }
-                    }
-                }
-                return;
-            }
             StaInput::Arbiter(notice) => {
                 self.noticed(state, notice);
                 return;
@@ -3113,81 +3013,9 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         self.change(state, change);
     }
 
-    /// The arbiter's answer.
-    #[inline(never)]
-    fn answered(&mut self, state: &mut State<T, K>, answer: Answer<'id, K, T::ArbiterPath>) {
-        let change = match answer {
-            Answer::Lease(lease) => {
-                let access_point = lease.access_point();
-                *self.lease = Held::Lease(lease);
-                match state {
-                    State::Scan(scan) => {
-                        scan.access_point = access_point;
-                        scan.step = ScanStep::AwaitStart;
-                    }
-                    State::Join(join) => join.step = JoinStep::AwaitStart,
-                    _ => {}
-                }
-                Change::Keep
-            }
-            Answer::Refused(refusal, place) => {
-                *self.place = Some(place);
-                match (&mut *state, refusal) {
-                    (State::Join(join), Refusal::TooSoon { retry_at }) => {
-                        join.step = JoinStep::RetryAt(retry_at);
-                        Change::Keep
-                    }
-                    (State::Scan(_) | State::Join(_), _) => {
-                        leave_unkeyed(StaDisconnectReason::Refused(refusal))
-                    }
-                    _ => Change::Keep,
-                }
-            }
-        };
-        self.change(state, change);
-    }
-
-    /// The arbiter's answer to the station's absence.
-    #[inline(never)]
-    fn absence_answered(
-        &mut self,
-        state: &mut State<T, K>,
-        answer: AbsenceAnswer<'id, K, T::ArbiterPath>,
-    ) {
-        let connected = match state {
-            State::Connected(connected) if connected.confirmation.is_none() => connected,
-            _ => {
-                if let AbsenceAnswer::Refused(_, place) = answer {
-                    *self.absence_place = Some(place);
-                }
-                return;
-            }
-        };
-        let Some(background) = &mut connected.background else {
-            return;
-        };
-        match answer {
-            AbsenceAnswer::Lease(lease) => {
-                (*self.absence) = Some(lease);
-                background.step = BackgroundStep::NeedSleep;
-            }
-            AbsenceAnswer::Refused(reason, place) => {
-                (*self.absence_place) = Some(place);
-                connected.background = None;
-                self.commands.complete(
-                    StaCommand::BackgroundScan,
-                    StaCommandOutcome::BackgroundScan {
-                        interrupted: Some(BackgroundScanEnd::AbsenceRefused(reason)),
-                    },
-                );
-            }
-        }
-    }
-
     /// The background scan's step after its absence ended (`end`), cancelled or
     /// not.
     fn absence_over(&mut self, state: &mut State<T, K>, end: LeaseEnd) {
-        (*self.absence) = None;
         let limit = self.config.skipped_absences;
         let connected = match state {
             State::Connected(connected) if connected.confirmation.is_none() => connected,
@@ -3223,9 +3051,8 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     #[inline(never)]
     fn noticed(&mut self, state: &mut State<T, K>, notice: StationNotice<'id, K, T::ArbiterPath>) {
         let change = match notice {
-            StationNotice::AbsenceStarted(id) => {
-                if self.absence.as_ref().map(Lease::id) == Some(id)
-                    && let State::Connected(connected) = &mut *state
+            StationNotice::AbsenceStarted => {
+                if let State::Connected(connected) = &mut *state
                     && connected.confirmation.is_none()
                     && let Some(background) = &mut connected.background
                     && background.step == BackgroundStep::AwaitStart
@@ -3235,38 +3062,34 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 Change::Keep
             }
             StationNotice::AbsenceEnded(place) => {
-                *self.absence_place = Some(place);
+                *self.absence = AbsenceRight::Home(place);
                 self.absence_over(state, LeaseEnd::Ended);
                 Change::Keep
             }
             StationNotice::AbsenceCancelled(_, place) => {
-                *self.absence_place = Some(place);
+                *self.absence = AbsenceRight::Home(place);
                 self.absence_over(state, LeaseEnd::Cancelled);
                 Change::Keep
             }
-            StationNotice::LeaseStarted(id) => {
-                if self.lease.id() == Some(id) {
-                    match &mut *state {
-                        State::Scan(scan) if scan.step == ScanStep::AwaitStart => {
-                            scan.skipped = 0;
-                            scan.step = ScanStep::NeedConfigure;
-                        }
-                        State::Join(join) if matches!(join.step, JoinStep::AwaitStart) => {
-                            join.step = JoinStep::NeedConfigure
-                        }
-                        _ => {}
+            StationNotice::LeaseStarted => {
+                match &mut *state {
+                    State::Scan(scan) if scan.step == ScanStep::AwaitStart => {
+                        scan.skipped = 0;
+                        scan.step = ScanStep::NeedConfigure;
                     }
+                    State::Join(join) if matches!(join.step, JoinStep::AwaitStart) => {
+                        join.step = JoinStep::NeedConfigure;
+                    }
+                    _ => {}
                 }
                 Change::Keep
             }
             StationNotice::LeaseEnded(place) => {
-                *self.lease = Held::None;
-                *self.place = Some(place);
+                *self.lease = LeaseRight::Home(place);
                 self.lease_ended(state, LeaseEnd::Ended)
             }
             StationNotice::LeaseCancelled(_, place) => {
-                *self.lease = Held::None;
-                *self.place = Some(place);
+                *self.lease = LeaseRight::Home(place);
                 self.lease_ended(state, LeaseEnd::Cancelled)
             }
             StationNotice::Moved(channel) => {
@@ -3274,7 +3097,6 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     && connected.confirmation.is_none()
                 {
                     connected.channel = channel;
-                    connected.exchange = Owing::Owed;
                 }
                 Change::Keep
             }
@@ -3408,10 +3230,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             (State::Connected(connected), done) => self.confirming_step(connected, now, done),
             (State::Scan(scan), Done::Configured) if scan.step == ScanStep::AwaitConfigured => {
                 // An absence has its own time, the radio's way there in it.
-                let back = match &*self.lease {
-                    Held::Lease(lease) => lease.back(),
-                    Held::None | Held::Released(_) => None,
-                };
+                let back = self.lease.back();
                 match back.or_else(|| now.checked_add(self.config.dwell)) {
                     Some(until) => {
                         scan.step = ScanStep::NeedProbe { until };
@@ -3581,7 +3400,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 if matches!(change, Change::Keep) && end == FrameEnd::Delivered {
                     connected.confirmation = None;
                     connected.connected_notice = Owing::Owed;
-                    connected.report = Some(UpstreamFact::Connected(connected.channel));
+                    connected.report = Owing::Owed;
                 }
                 change
             }
@@ -4370,7 +4189,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     fn configure(
         &mut self,
         (rule, protection): (StationReceive<K>, InterfaceProtection),
-    ) -> Option<Owed<'id, T, K>> {
+    ) -> Option<Owed<T, K>> {
         self.courier
             .receive(*self.epoch, rule, protection)
             .map(Owed::Command)
@@ -4388,8 +4207,9 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         &mut self,
         state: &mut State<T, K>,
         now: Instant,
+        arbiter: &mut Arbiter<'id, K, T::ArbiterPath>,
         events: &mut impl EventSink<StaEvent>,
-    ) -> ActionStep<'id, T, K> {
+    ) -> ActionStep<T, K> {
         match state {
             State::Report(reason) => {
                 (*self.epoch) = None;
@@ -4406,44 +4226,38 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     scan.step = ScanStep::NeedRelease;
                 }
                 let owed = match scan.step {
-                    ScanStep::NeedRelease => {
-                        match core::mem::replace(&mut (*self.lease), Held::None) {
-                            Held::Lease(lease) => {
-                                (*self.lease) = Held::Released(lease.id());
-                                scan.step = ScanStep::AwaitEnd;
-                                Some(Owed::Release(lease))
-                            }
-                            // No lease to give back: its end was reported.
-                            held => {
-                                (*self.lease) = held;
-                                let next = scan.visit.saturating_add(1);
-                                let access_point = scan.access_point;
-                                return (
-                                    self.visit(next, 0, access_point),
-                                    ActionProgress::Transition,
-                                );
-                            }
+                    ScanStep::NeedRelease => match self.lease.give_back(arbiter) {
+                        Gives::Awaits => {
+                            scan.step = ScanStep::AwaitEnd;
+                            None
                         }
-                    }
-                    ScanStep::NeedLease if self.place.is_some() => {
-                        match (self.channel(scan.visit), self.place.take()) {
-                            (Some(channel), Some(place)) => {
-                                scan.step = ScanStep::AwaitAnswer;
-                                Some(Owed::Request(
-                                    ChannelRequest {
-                                        channel,
-                                        purpose: Purpose::Scan {
-                                            dwell: self.config.dwell,
-                                        },
-                                    },
-                                    place,
-                                ))
-                            }
-                            (_, place) => {
-                                (*self.place) = place;
-                                None
-                            }
+                        // Its end was told before.
+                        Gives::Home => {
+                            let next = scan.visit.saturating_add(1);
+                            let access_point = scan.access_point;
+                            return (
+                                self.visit(next, 0, access_point),
+                                ActionProgress::Transition,
+                            );
                         }
+                    },
+                    ScanStep::NeedLease => {
+                        // Each visit is of a channel that the configuration has.
+                        let Some(channel) = self.channel(scan.visit) else {
+                            return (Change::Keep, ActionProgress::Wait);
+                        };
+                        match self.lease.visit(arbiter, now, (channel, self.config.dwell)) {
+                            Asked::Granted(access_point) => {
+                                scan.access_point = access_point;
+                                scan.step = ScanStep::AwaitStart;
+                            }
+                            Asked::Refused(NoRun) => {
+                                let reason = StaDisconnectReason::Refused(Refusal::NoRun);
+                                return (leave_unkeyed(reason), ActionProgress::Transition);
+                            }
+                            Asked::Out => {}
+                        }
+                        None
                     }
                     ScanStep::NeedConfigure if self.courier.may_receive() => {
                         scan.step = ScanStep::AwaitConfigured;
@@ -4471,7 +4285,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 };
                 (Change::Keep, owed.into())
             }
-            State::Join(join) => self.owe_join(join, now),
+            State::Join(join) => self.owe_join(join, now, arbiter),
             State::Handshake(handshake) => self.owe_handshake(handshake),
             State::Connected(connected) => {
                 let purpose = if connected.confirmation.is_some() {
@@ -4479,20 +4293,28 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 } else {
                     TxPurpose::Connected(Sending::PairwiseResponse)
                 };
-                self.owe_connected(connected, now, purpose, events)
+                self.owe_connected(connected, now, arbiter, purpose, events)
             }
-            State::Leave(leave) => self.owe_leave(leave, now),
+            State::Leave(leave) => self.owe_leave(leave, now, arbiter),
             _ => (Change::Keep, ActionProgress::Wait),
         }
     }
 
     /// The action the leave owes.
-    fn owe_leave(&mut self, leave: &mut Leave, now: Instant) -> ActionStep<'id, T, K> {
+    fn owe_leave(
+        &mut self,
+        leave: &mut Leave,
+        now: Instant,
+        arbiter: &mut Arbiter<'id, K, T::ArbiterPath>,
+    ) -> ActionStep<T, K> {
         let owed = match leave.step {
-            LeaveStep::AwaitAbsenceEnd(deauthentication) if self.absence.is_none() => {
-                leave.step = leave_key_step(deauthentication);
-                return (Change::Keep, ActionProgress::Transition);
-            }
+            LeaveStep::AwaitAbsenceEnd(deauthentication) => match self.absence.give_back(arbiter) {
+                Gives::Home => {
+                    leave.step = leave_key_step(deauthentication);
+                    return (Change::Keep, ActionProgress::Transition);
+                }
+                Gives::Awaits => None,
+            },
             LeaveStep::EndLink(deauthentication) if matches!(*self.link, LinkCustody::None) => {
                 leave.step = match deauthentication {
                     Some(deauthentication) => LeaveStep::NeedDeauthentication(deauthentication),
@@ -4565,15 +4387,13 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 }
                 stop.map(Owed::Command)
             }
-            LeaveStep::NeedRelease => match core::mem::replace(&mut (*self.lease), Held::None) {
-                Held::Lease(lease) => {
-                    (*self.lease) = Held::Released(lease.id());
+            LeaveStep::NeedRelease => match self.lease.give_back(arbiter) {
+                Gives::Awaits => {
                     leave.step = LeaveStep::AwaitEnd;
-                    Some(Owed::Release(lease))
+                    None
                 }
-                // No lease to give back: done.
-                held => {
-                    (*self.lease) = held;
+                // Its end was told before.
+                Gives::Home => {
                     return (Change::Report(leave.reason), ActionProgress::Transition);
                 }
             },
@@ -4622,7 +4442,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
 
     /// The action the handshake owes.
     #[inline(never)]
-    fn owe_handshake(&mut self, handshake: &mut Handshake<T, K>) -> ActionStep<'id, T, K> {
+    fn owe_handshake(&mut self, handshake: &mut Handshake<T, K>) -> ActionStep<T, K> {
         match core::mem::replace(&mut handshake.step, HandshakeStep::Await) {
             HandshakeStep::Send => {}
             HandshakeStep::Install(request, protection) => {
@@ -4811,9 +4631,10 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         &mut self,
         connected: &mut Connected<T, K>,
         now: Instant,
+        arbiter: &mut Arbiter<'id, K, T::ArbiterPath>,
         pairwise_purpose: TxPurpose,
         events: &mut impl EventSink<StaEvent>,
-    ) -> ActionStep<'id, T, K> {
+    ) -> ActionStep<T, K> {
         if let Some(reason) = connected.rsn.as_ref().and_then(|rsn| rsn.fault) {
             return (
                 leave_connected(connected, reason, fault_code(reason)),
@@ -4844,17 +4665,9 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             };
             return (Change::Keep, ActionProgress::Action(Owed::Notify(notice)));
         }
-        if let Some(fact) = connected.report.take() {
-            return (Change::Keep, ActionProgress::Action(Owed::Upstream(fact)));
-        }
-        if connected.exchange == Owing::Owed {
-            match core::mem::replace(&mut (*self.lease), Held::None) {
-                Held::Lease(lease) => {
-                    connected.exchange = Owing::Clear;
-                    return (Change::Keep, ActionProgress::Action(Owed::Exchange(lease)));
-                }
-                held => (*self.lease) = held,
-            }
+        if connected.report == Owing::Owed {
+            connected.report = Owing::Clear;
+            arbiter.upstream(now, UpstreamFact::Connected(connected.channel));
         }
         // Each source in its own place, in order: an empty one moves no
         // action through the next.
@@ -4894,7 +4707,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         {
             return (Change::Keep, ActionProgress::Wait);
         }
-        match self.owe_background(connected, now) {
+        match self.owe_background(connected, now, arbiter) {
             Ok(progress) => (Change::Keep, progress),
             Err(reason) => (
                 leave_connected(connected, reason, Some(ReasonCode::UNSPECIFIED)),
@@ -4907,7 +4720,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         &mut self,
         connected: &mut Connected<T, K>,
         now: Instant,
-    ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
+    ) -> Option<Result<Owed<T, K>, StaDisconnectReason>> {
         if connected.transmission != Transmission::Free || !self.link_up(connected.power) {
             return None;
         }
@@ -4935,8 +4748,8 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         &mut self,
         connected: &mut Connected<T, K>,
         now: Instant,
-    ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
-        let room = agreements_room(connected, self.absence.as_ref(), self.courier);
+    ) -> Option<Result<Owed<T, K>, StaDisconnectReason>> {
+        let room = agreements_room(connected, self.absence, self.courier);
         let tx = tx_agreements(&mut self.config.tx_block_ack, connected)?;
         if !tx.may_owe(now) {
             return None;
@@ -4982,7 +4795,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         connected: &mut Connected<T, K>,
         until: Instant,
         purpose: TxPurpose,
-    ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
+    ) -> Option<Result<Owed<T, K>, StaDisconnectReason>> {
         if connected.transmission != Transmission::Free || !self.link_up(connected.power) {
             return None;
         }
@@ -5019,7 +4832,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         answer: Command<T, K>,
         brings: &mut Brings,
         awaits: Option<RsnStaResponseDeadline>,
-    ) -> Owed<'id, T, K> {
+    ) -> Owed<T, K> {
         let brings = core::mem::take(brings);
         self.keys.told(&brings);
         Owed::Command(self.courier.with(
@@ -5050,7 +4863,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         until: Instant,
         pairwise_purpose: TxPurpose,
         events: &mut impl EventSink<StaEvent>,
-    ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
+    ) -> Option<Result<Owed<T, K>, StaDisconnectReason>> {
         // A completed install repeats as Send; a refused unwrap repeats with
         // the next of the two deferred frames.
         loop {
@@ -5132,7 +4945,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         connected: &mut Connected<T, K>,
         until: Instant,
         events: &mut impl EventSink<StaEvent>,
-    ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
+    ) -> Option<Result<Owed<T, K>, StaDisconnectReason>> {
         let rsn = connected.rsn.as_mut()?;
         if let Err(reason) = rsn.repeat_renewal(self.config.callbacks.aes_engine(), events) {
             return Some(Err(reason));
@@ -5178,7 +4991,8 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         &mut self,
         connected: &mut Connected<T, K>,
         now: Instant,
-    ) -> Result<ActionProgress<Owed<'id, T, K>>, StaDisconnectReason> {
+        arbiter: &mut Arbiter<'id, K, T::ArbiterPath>,
+    ) -> Result<ActionProgress<Owed<T, K>>, StaDisconnectReason> {
         // Admission and action polling can occur at different instants. Validate
         // again before changing receive rules or handing an absence to the arbiter.
         if connected
@@ -5204,8 +5018,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             .map_or(InterfaceProtection::Open, |rsn| {
                 InterfaceProtection::Ccmp128(rsn.spp)
             });
-        let absence_id = self.absence.as_ref().map(Lease::id);
-        let back = self.absence.as_ref().and_then(Lease::back);
+        let back = self.absence.back();
         let mut owed = None;
         let mut says = None;
         if let Some(background) = &mut connected.background {
@@ -5221,31 +5034,24 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             step
                         }
                     }
-                    Some(channel)
-                        if self.absence_place.is_some()
-                            && matches!(*self.lease, Held::Lease(_)) =>
-                    {
-                        owed = self.absence_place.take().map(|place| {
-                            Owed::Absence(
-                                ChannelRequest {
-                                    channel,
-                                    purpose: Purpose::Scan {
-                                        dwell: self.config.dwell,
-                                    },
-                                },
-                                place,
-                            )
-                        });
-                        BackgroundStep::AwaitAnswer
+                    Some(channel) => {
+                        let listens = (channel, self.config.dwell);
+                        background.step = match self.absence.ask(arbiter, now, listens, self.lease)
+                        {
+                            Asked::Granted(()) => BackgroundStep::NeedSleep,
+                            Asked::Refused(NotThere) => BackgroundStep::AwaitLinkEnd,
+                            Asked::Out => return Ok(ActionProgress::Wait),
+                        };
+                        return Ok(ActionProgress::Transition);
                     }
-                    _ => step,
+                    None => step,
                 },
                 BackgroundStep::NeedSleep if (connected.transmission == Transmission::Free) => {
                     says = Some(StationIs::Away);
                     BackgroundStep::AwaitSleep
                 }
                 BackgroundStep::NeedReady => {
-                    owed = absence_id.map(Owed::Ready);
+                    self.absence.ready(arbiter);
                     BackgroundStep::AwaitStart
                 }
                 BackgroundStep::NeedConfigure if self.courier.may_receive() => {
@@ -5322,7 +5128,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         transmission: &mut Transmission,
         visit: usize,
         until: Instant,
-    ) -> Result<Option<Owed<'id, T, K>>, StaDisconnectReason> {
+    ) -> Result<Option<Owed<T, K>>, StaDisconnectReason> {
         match self.encode_probe(visit, until, TxPurpose::Connected(Sending::Probe)) {
             Ok(transmit) => {
                 *transmission = Transmission::Busy;
@@ -5382,7 +5188,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     /// What the join's SAE exchange owes: its frame, then its operation, which
     /// waits for that of an exchange given up before.
     #[inline(never)]
-    fn owe_sae(&mut self, join: &mut Join<T, K>, now: Instant) -> ActionStep<'id, T, K> {
+    fn owe_sae(&mut self, join: &mut Join<T, K>, now: Instant) -> ActionStep<T, K> {
         let wait = (Change::Keep, ActionProgress::Wait);
         let leave = |reason| (leave_unkeyed(reason), ActionProgress::Transition);
         let bssid = join.access_point.bssid;
@@ -5460,23 +5266,33 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     }
 
     #[inline(never)]
-    fn owe_join(&mut self, join: &mut Join<T, K>, now: Instant) -> ActionStep<'id, T, K> {
+    fn owe_join(
+        &mut self,
+        join: &mut Join<T, K>,
+        now: Instant,
+        arbiter: &mut Arbiter<'id, K, T::ArbiterPath>,
+    ) -> ActionStep<T, K> {
         if let JoinStep::Sae(_) = &join.step {
             return self.owe_sae(join, now);
         }
-        let connect = ChannelRequest {
-            channel: join.channel,
-            purpose: Purpose::Connect,
-        };
+        if match &join.step {
+            JoinStep::NeedLease => true,
+            JoinStep::RetryAt(at) => now >= *at,
+            _ => false,
+        } {
+            let step = match self.lease.join(arbiter, now, join.channel) {
+                Asked::Granted(()) => JoinStep::AwaitStart,
+                Asked::Refused(Refusal::TooSoon { retry_at }) => JoinStep::RetryAt(retry_at),
+                Asked::Refused(refusal @ (Refusal::NoRun | Refusal::Unservable)) => {
+                    let reason = StaDisconnectReason::Refused(refusal);
+                    return (leave_unkeyed(reason), ActionProgress::Transition);
+                }
+                Asked::Out => return (Change::Keep, ActionProgress::Wait),
+            };
+            join.step = step;
+            return (Change::Keep, ActionProgress::Wait);
+        }
         let (step, owed) = match core::mem::replace(&mut join.step, JoinStep::NeedLease) {
-            JoinStep::RetryAt(at) if now >= at => match self.place.take() {
-                Some(place) => (JoinStep::AwaitAnswer, Some(Owed::Request(connect, place))),
-                None => (JoinStep::RetryAt(at), None),
-            },
-            JoinStep::NeedLease => match self.place.take() {
-                Some(place) => (JoinStep::AwaitAnswer, Some(Owed::Request(connect, place))),
-                None => (JoinStep::NeedLease, None),
-            },
             // Before authentication, as the vendor station's connect does
             // (`libnet80211.a[wl_cnx.o]::cnx_connect_to_bss`): an HE20 join's
             // HE BSS with the color the scan heard, `Off` for any other.
@@ -5856,7 +5672,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
 
     /// Whether the connected link is up: the station is home and awake.
     fn link_up(&self, power: PowerSaveView) -> bool {
-        self.absence.is_none() && !power.asleep()
+        self.absence.is_home() && !power.asleep()
     }
 
     /// A Probe Request on the channel of `visit`, whose answers are listened for until `until`.
@@ -5968,9 +5784,9 @@ const fn refusal(why: Unsent) -> Option<TxRefusal> {
 
 /// Whether the transmit agreements of `connected` may owe something now: its link carries, and what
 /// they give goes at once.
-fn agreements_room<T: StaTypes, K, A>(
+fn agreements_room<T: StaTypes, K>(
     connected: &Connected<T, K>,
-    absence: Option<&A>,
+    absence: &AbsenceRight<'_, T::ArbiterPath>,
     courier: &Courier<T, K>,
 ) -> SendRoom {
     if connected.transmission == Transmission::Free

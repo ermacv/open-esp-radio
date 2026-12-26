@@ -8,15 +8,16 @@ fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
         let nonce_calls = world.station.config.callbacks.nonce_calls;
         assert!(nonce_calls > 0);
         let previous_epoch = world.station.epoch;
-        let previous_lease = world.station.lease.id();
         // The service takes the link back before the station finishes.
         world.unlink();
         world.port_stopped();
         world.arbiter.ends(ArbiterEnd::Stopped);
-        let mut places = world.station.finish(StaDisconnectReason::Requested);
+        world
+            .station
+            .finish(StaDisconnectReason::Requested, world.arbiter);
         while let Some(action) = world.arbiter.poll_action(at(50)) {
             if let ArbiterAction::Station(notice) = action {
-                places.returned(notice);
+                world.input(at(50), StaInput::Arbiter(notice));
             }
         }
         let mut permits = None;
@@ -26,11 +27,10 @@ fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
             }
         }
         let permits = permits.expect("nothing is on its way");
-        let places = places.whole().ok().unwrap();
         world.arbiter.begins(channel(6));
         world.port.on = channel(6);
         world.port.moves = PortMoves::Rests;
-        let (deferred, notice) = world.station.restart(places, permits);
+        let (deferred, notice) = world.station.rested().ok().unwrap().restart(permits);
         assert_eq!(world.station.config.callbacks.nonce_calls, nonce_calls);
         assert!(matches!(deferred, DeferredEapol::Empty));
         assert!(notice.is_none());
@@ -47,7 +47,6 @@ fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
         world.command(at(53), 1000, StaCommand::Connect).unwrap();
         world.run(at(53));
         assert_ne!(world.station.epoch, previous_epoch);
-        assert_ne!(world.station.lease.id(), previous_lease);
         world.advance();
         world.receive(at(66), &wpa2_beacon());
         world.advance();
@@ -94,7 +93,9 @@ fn a_finished_station_gives_its_permits_once_its_frame_ended() {
         assert_eq!(world.losses.built, 1);
         let probe = world.submitted.pop().unwrap();
         world.port_stopped();
-        let _places = world.station.finish(StaDisconnectReason::Requested);
+        world
+            .station
+            .finish(StaDisconnectReason::Requested, world.arbiter);
         fn permits<'id>(world: &mut World<'id>) -> Option<StationPermits<Types<'id>, Caps>> {
             while let Some(output) = world.station.poll_output() {
                 if let StaFinalOutput::Permits(permits) = output {
