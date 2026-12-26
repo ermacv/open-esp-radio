@@ -350,6 +350,9 @@ pub struct TxCounts {
     /// Ended by an RTS error whose detail has no name. The vendor's handler of it only logs. SOURCE:
     /// BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221.
     pub rts_unnamed: u32,
+    /// MEASURE: the longest publication to completion, in microseconds, and when each queue's began.
+    pub longest: u32,
+    pub began: [u64; TX_QUEUES],
 }
 
 impl<Caps, C: Copy> TxAir<'_, Caps, C> {
@@ -1144,6 +1147,7 @@ where
         mac.start_chain_tx(queue, parts.installation, head, program);
         const { bound::fits(BYTES) };
         let bound = Bound::of_started(view.parts.counter.now(), lifetime);
+        *view.queue.slot(&mut view.parts.air.counts.began) = view.parts.counter.now().as_micros();
         view.becomes(Air::Sending { chain, ppdu, bound });
     }
 }
@@ -1288,6 +1292,10 @@ where
                 &Air::Sending { chain, ppdu, .. },
                 EndedBy::Mac(MacTxEnd::Completed(completed), mac),
             ) => {
+                let began = *view.queue.entry(&view.parts.air.counts.began);
+                let took = view.parts.counter.now().as_micros().saturating_sub(began);
+                let counts = &mut view.parts.air.counts;
+                counts.longest = counts.longest.max(took as u32);
                 let (tx, sent) = match ppdu {
                     Ppdu::Single(plan) => {
                         let (tx, response) = match plan.response {

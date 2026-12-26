@@ -14,7 +14,7 @@ use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
 /// The octets of a frame's payload, behind its Ethernet header: its number and a pattern of it.
-pub const PAYLOAD: usize = 200;
+pub const PAYLOAD: usize = 1500;
 /// The EtherType of the frames: the local experimental one.
 pub const ETHERTYPE: [u8; 2] = [0x88, 0xb5];
 /// The Key ID of every group key: one on both sides of a radio that is both.

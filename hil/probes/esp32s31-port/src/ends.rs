@@ -600,7 +600,12 @@ impl<'id> Rates<'id, Caps> for Steady<'id> {
         RetryPlan::new(RetryStage {
             rate,
             transmissions: self.attempts,
-            protection: Protection::None,
+            protection: match self.at {
+                service::Rate::Dsss1M => Protection::RtsCts {
+                    rate: oer_protocols_ieee80211_wire::phy::LegacyRate::Dsss1M,
+                },
+                _ => Protection::None,
+            },
         })
     }
 

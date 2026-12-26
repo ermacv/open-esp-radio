@@ -906,7 +906,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 timed_out: counts.timed_out,
                 edge_missed: counts.edge_missed,
                 gate_closed: counts.gate_closed,
-                rts_unnamed: counts.rts_unnamed,
+                rts_unnamed: counts.longest,
             },
         };
         (moved, run)
