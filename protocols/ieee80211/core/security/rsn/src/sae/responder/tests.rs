@@ -1105,7 +1105,7 @@ fn never_panics(count: usize) {
     bench.commit(&Station::new(2, SaePwe::HashToElement, PASSWORD));
     bench.compute();
     let mut last = 0_u8;
-    crate::fuzz::inputs(
+    oer_protocols_ieee80211_wire::fuzz::inputs(
         &[&commit[..length], plain.as_bytes(), &[1; SAE_CONFIRM_LEN]],
         count,
         160,
@@ -1132,13 +1132,13 @@ fn never_panics(count: usize) {
 
 #[test]
 fn received_sae_never_panics() {
-    never_panics(crate::fuzz::QUICK / 10);
+    never_panics(oer_protocols_ieee80211_wire::fuzz::QUICK / 10);
 }
 
 #[test]
 #[ignore = "the full run"]
 fn received_sae_never_panics_full() {
-    never_panics(crate::fuzz::FULL / 10);
+    never_panics(oer_protocols_ieee80211_wire::fuzz::FULL / 10);
 }
 
 #[test]

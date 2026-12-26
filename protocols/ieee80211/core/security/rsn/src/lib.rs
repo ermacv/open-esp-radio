@@ -18,8 +18,6 @@
 extern crate std;
 
 #[cfg(test)]
-mod fuzz;
-#[cfg(test)]
 mod test_engine;
 
 /// Unwrap `wrapped` under `kek` in the software engine: the plaintext.
