@@ -48,6 +48,9 @@ pub struct Stretch {
     /// The functions of the path, each with the instructions it adds of its
     /// own and how many times the path enters it.
     pub functions: BTreeMap<Node, (u64, u64)>,
+    /// The calls and tail transfers of the path by their sites, each with how
+    /// many times the path passes it.
+    pub calls: BTreeMap<Node, u64>,
     /// Each loop once, in the order the path meets it.
     pub loops: Vec<Loop>,
     pub open: BTreeSet<Open>,
@@ -66,6 +69,10 @@ impl Stretch {
             let entry = self.functions.entry(function).or_default();
             entry.0 = entry.0.saturating_add(own);
             entry.1 = entry.1.saturating_add(entered.saturating_mul(times.max(1)));
+        }
+        for (&site, &passes) in &other.calls {
+            let entry = self.calls.entry(site).or_default();
+            *entry = entry.saturating_add(passes.saturating_mul(times.max(1)));
         }
         for found in &other.loops {
             if !self.loops.contains(found) {
@@ -375,6 +382,8 @@ impl Analysis {
         for &node in &path {
             if let Some(callee) = below.get(&node) {
                 stretch.add(callee, 1);
+                let passes = stretch.calls.entry(node).or_default();
+                *passes = passes.saturating_add(1);
             }
             if unresolved.contains(&node) {
                 stretch.open.insert(Open::Call(node));

@@ -760,3 +760,67 @@ fn an_entry_removed_during_the_walk_is_absent_and_any_other_failure_is_kept() {
     let error = summaries(&fs, root).unwrap_err().to_string();
     assert!(error.contains("denied"), "{error}");
 }
+
+/// The record of a runtime whose task passes the copy of 36 octets at `site`,
+/// on `line`, `passes` times, and whose generic function has two instances of
+/// `bytes` octets together.
+fn analysed(site: u32, line: &str, passes: u64, bytes: u64) -> Report {
+    use oer_build_image_report::{
+        Part,
+        copies::{Code, Copies, CopyPath, CopySite, Pass, Repeated},
+        generics::Generics,
+    };
+    let mut report = summary();
+    let mut generics = Generics::default();
+    generics.count("net::poll::<u8>", bytes / 2);
+    generics.count("net::poll::<u16>", bytes - bytes / 2);
+    report.analysis.parts = vec![
+        Part::Copies {
+            copies: Copies {
+                entries: Vec::new(),
+                roots: None,
+                sites: vec![CopySite {
+                    site,
+                    returns: None,
+                    entry: "memcpy".into(),
+                    caller: Code {
+                        name: "net::Open<net::Port>::keeps".into(),
+                        address: site,
+                        size: 8,
+                    },
+                    bytes: Some(36),
+                    source: vec![line.into()],
+                    roots: Vec::new(),
+                    repeated: Repeated::No,
+                    hot: None,
+                }],
+                paths: vec![CopyPath {
+                    root: "T1".into(),
+                    passes: vec![Pass { site, passes }],
+                }],
+            },
+        },
+        Part::Generics { generics },
+    ];
+    report
+}
+
+#[test]
+fn a_copy_of_a_longest_path_and_a_generic_function_are_compared_wherever_they_lie() {
+    let compared = |base: &Report, head: &Report| compare(base, head).unwrap();
+    // As a build publishes it and the command reads it.
+    let read = |report: &Report| Report::from_bytes(&report.to_bytes().unwrap()).unwrap();
+    let base = read(&analysed(0x1000, "net/open.rs:12", 43, 900));
+    // The same code at another address and line is the same.
+    let (verdict, _, text) = compared(&base, &analysed(0x2000, "net/open.rs:40", 43, 900));
+    assert_eq!(verdict, Verdict::Same, "{text}");
+    let (verdict, code, text) = compared(&base, &analysed(0x2000, "net/open.rs:40", 3, 700));
+    assert_eq!((verdict, code), (Verdict::Report, 0));
+    for row in [
+        "| runtime | passes of a copy on the longest path | `T1: 36 bytes in net::Open::keeps at net/open.rs` | 43 | 3 | -40 |",
+        "| runtime | generic function, bytes | `net::poll` | 900 | 700 | -200 |",
+    ] {
+        assert!(text.contains(row), "{row}\n{text}");
+    }
+    assert!(!text.contains("generic function, instances"), "{text}");
+}

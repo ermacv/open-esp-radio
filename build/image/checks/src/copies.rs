@@ -526,20 +526,52 @@ pub fn copies(
         entries,
         roots: roots.map(|roots| roots.iter().map(|root| root.label.clone()).collect()),
         sites,
+        paths: Vec::new(),
     })
 }
 
+/// The copies on the longest path of each of `entries`, a label and a
+/// function: `sites` are the image's.
+fn paths(
+    image: &crate::stack::Image,
+    sites: &[Site],
+    entries: &[(String, Address<Space>)],
+) -> Vec<recorded::CopyPath> {
+    let copying: BTreeSet<Address<Space>> = sites.iter().map(|site| site.site).collect();
+    entries
+        .iter()
+        .map(|(label, entry)| recorded::CopyPath {
+            root: label.clone(),
+            passes: image
+                .analysis
+                .stretch(*entry, &image.resolutions)
+                .calls
+                .into_iter()
+                .filter(|(site, _)| copying.contains(site))
+                .map(|(site, passes)| recorded::Pass {
+                    site: site.get(),
+                    passes,
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 /// The record's part of `image`'s copy sites, naming the roots of `roots`
-/// that reach each site; `None` when the roots were not analysed.
+/// that reach each site; `None` when the roots were not analysed. `entries`
+/// are the roots whose longest path is read, each with its label.
 pub(crate) fn part(
     image: &crate::stack::Image,
     root: &Path,
     roots: Option<&[Root]>,
+    entries: &[(String, Address<Space>)],
 ) -> Result<recorded::Copies> {
     let symbolizer = oer_analysis_elf::dwarf::Symbolizer::shared(image.elf.clone())?;
     let hot = crate::sections::hot_code(&oer_analysis_elf::Executable::read(&image.elf)?);
     let sites = sites(image, &hot, roots);
-    copies(image, &sites, &symbolizer, root, roots)
+    let mut found = copies(image, &sites, &symbolizer, root, roots)?;
+    found.paths = paths(image, &sites, entries);
+    Ok(found)
 }
 
 #[cfg(test)]

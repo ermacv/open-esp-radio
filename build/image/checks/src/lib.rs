@@ -477,6 +477,29 @@ struct Piece {
 }
 
 impl Context<'_> {
+    /// The roots whose longest path is read, each with its label: every
+    /// interrupt level and exception, then the task roots.
+    fn entries(
+        self,
+    ) -> Vec<(
+        String,
+        oer_portable_values_address_space::Address<oer_portable_values_address_space::Image>,
+    )> {
+        self.shared
+            .levels()
+            .into_iter()
+            .map(|(label, bound)| (label, bound.root))
+            .chain(
+                self.image
+                    .resolutions
+                    .task_roots()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &root)| (format!("T{index}"), root)),
+            )
+            .collect()
+    }
+
     /// `check` run as the step `name`, into a piece of its own.
     fn timed(
         self,
@@ -503,28 +526,27 @@ fn cores(context: Context<'_>, piece: &mut CheckOutcome) -> Result<()> {
     Ok(())
 }
 
+/// The generic functions by the code of their instances: a report that decides
+/// nothing.
+fn generics(image: &crate::stack::Image) -> oer_build_image_report::generics::Generics {
+    let mut generics = oer_build_image_report::generics::Generics::default();
+    for function in &image.functions {
+        if let Some(name) = image.names.label(function.address) {
+            generics.count(name, u64::from(function.size.get()));
+        }
+    }
+    generics
+}
+
 /// The instructions that mask interrupts and the longest stretches: reports
 /// that decide nothing.
 fn masks_and_stretches(context: Context<'_>, piece: &mut CheckOutcome) -> Result<()> {
     let image = context.image;
     let masks = crate::interrupt_masks::sites(image)?;
-    let roots: Vec<(
-        String,
-        oer_portable_values_address_space::Address<oer_portable_values_address_space::Image>,
-    )> = context
-        .shared
-        .levels()
-        .into_iter()
-        .map(|(label, bound)| (label, bound.root))
-        .chain(
-            image
-                .resolutions
-                .task_roots()
-                .iter()
-                .enumerate()
-                .map(|(index, &root)| (format!("T{index}"), root)),
-        )
-        .collect();
+    let roots = context.entries();
+    piece.add(Part::Generics {
+        generics: generics(image),
+    });
     // In the order the bundle lists them.
     piece.add(Part::Masks {
         masks: crate::interrupt_masks::part(&masks),
@@ -937,6 +959,7 @@ impl Gates {
                             context.image,
                             input.root,
                             reach.as_ref().ok().map(Vec::as_slice),
+                            &context.entries(),
                         ) {
                             Ok(copies) => {
                                 // The futures and the large values their
@@ -1423,6 +1446,7 @@ mod outcome_tests {
                 entries: Vec::new(),
                 roots: None,
                 sites: Vec::new(),
+                paths: Vec::new(),
             },
         });
         let mut outcome = CheckOutcome::default();

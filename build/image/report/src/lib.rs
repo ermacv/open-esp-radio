@@ -28,6 +28,7 @@ macro_rules! push_line {
 pub mod compare;
 pub mod copies;
 pub mod futures;
+pub mod generics;
 pub mod growth;
 pub mod harts;
 pub mod hot;
@@ -188,6 +189,8 @@ pub enum Part {
     Copies { copies: copies::Copies },
     /// The runtime's futures and the large values their polls copy.
     Futures { futures: futures::Futures },
+    /// The runtime's generic functions, each with all its instances.
+    Generics { generics: generics::Generics },
     /// The runtime's hot code calling cold, and SRAM code nothing hot
     /// reaches.
     HotReach { reach: hot::HotReach },
@@ -271,6 +274,7 @@ pub enum Order {
     RuntimeIndirectSites,
     Copies,
     Futures,
+    Generics,
     RuntimePanics,
     Placement,
     BootstrapPlacement,
@@ -285,7 +289,7 @@ pub enum Order {
 
 impl Order {
     /// Every place, in the record's order.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Cores,
         Self::Masks,
         Self::Stretches,
@@ -302,6 +306,7 @@ impl Order {
         Self::RuntimeIndirectSites,
         Self::Copies,
         Self::Futures,
+        Self::Generics,
         Self::RuntimePanics,
         Self::Placement,
         Self::BootstrapPlacement,
@@ -377,6 +382,7 @@ impl Order {
             Self::RuntimeIndirectSites => "runtime-indirect-sites.txt",
             Self::Copies => "runtime-copies.txt",
             Self::Futures => "runtime-futures.txt",
+            Self::Generics => "runtime-generics.txt",
             Self::RuntimePanics => "runtime-panics.txt",
             Self::Placement => "placement.txt",
             Self::BootstrapPlacement => "bootstrap-placement.txt",
@@ -414,6 +420,7 @@ impl Part {
             Self::Panics { elf, .. } => Order::panics(*elf),
             Self::Copies { .. } => Order::Copies,
             Self::Futures { .. } => Order::Futures,
+            Self::Generics { .. } => Order::Generics,
             Self::HotReach { .. } => Order::HotReach,
             Self::Placement { .. } => Order::Placement,
             Self::BootstrapPlacement { .. } => Order::BootstrapPlacement,
@@ -443,6 +450,7 @@ impl Part {
             Self::Panics { panics, .. } => panics.render(),
             Self::Copies { copies } => copies.render(),
             Self::Futures { futures } => futures.render(),
+            Self::Generics { generics } => generics.render(),
             Self::HotReach { reach } => reach.render(),
             Self::Placement { placement } => placement.render(),
             Self::BootstrapPlacement { placement } => placement.render(),

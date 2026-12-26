@@ -87,6 +87,7 @@ pub fn compare(a: &Report, b: &Report) -> Result<(Verdict, i128, String)> {
     for ((elf, a), b) in a.memory.elfs.iter().zip(b.memory.elfs.values()) {
         diff.measurements(elf, a, b);
     }
+    diff.analysis(a, b);
     if !a.memory.image_files.is_empty() || !b.memory.image_files.is_empty() {
         diff.output.push_str(
             "\n| Image file | Base B | Head B | Delta B |\n| --- | ---: | ---: | ---: |\n",
@@ -113,6 +114,35 @@ pub fn compare(a: &Report, b: &Report) -> Result<(Verdict, i128, String)> {
         );
     }
     Ok((diff.verdict, code_growth, diff.output))
+}
+
+/// The passes of each copy on a longest path of `report`, by its root, size,
+/// caller and source file: a line moves with any change above it.
+fn path_copies(report: &Report) -> BTreeMap<String, u64> {
+    let mut found: BTreeMap<String, u64> = BTreeMap::new();
+    for part in &report.analysis.parts {
+        if let crate::Part::Copies { copies } = part {
+            for (copy, passes) in copies.on_paths() {
+                let name = format!(
+                    "{}: {} bytes in {} at {}",
+                    copy.root,
+                    copy.size(),
+                    copy.caller,
+                    crate::compare::file_of(copy.line)
+                );
+                let count = found.entry(name).or_default();
+                *count = count.saturating_add(passes);
+            }
+        }
+    }
+    found
+}
+
+fn generics(report: &Report) -> Option<&crate::generics::Generics> {
+    report.analysis.parts.iter().find_map(|part| match part {
+        crate::Part::Generics { generics } => Some(generics),
+        _ => None,
+    })
 }
 
 /// The record's code: every section's image content less the payloads its
@@ -191,6 +221,54 @@ impl Diff {
                     "- {label} {kind} ({elf}): `{name}` ({bytes:?} B)"
                 );
             }
+        }
+    }
+
+    /// What the analysis of the runtime of `a` and `b` found that costs time
+    /// or code: the copies on each root's longest path, by how often it passes
+    /// them, and the generic functions.
+    fn analysis(&mut self, a: &Report, b: &Report) {
+        push_line!(
+            self.output,
+            "\n| ELF | Kind | Name | Base | Head | Delta |\n| --- | --- | --- | ---: | ---: | ---: |"
+        );
+        let (before, after) = (path_copies(a), path_copies(b));
+        for name in keys(&before, &after) {
+            self.change(
+                "runtime",
+                "passes of a copy on the longest path",
+                name,
+                before.get(name).copied().unwrap_or(0),
+                after.get(name).copied().unwrap_or(0),
+                false,
+            );
+        }
+        let none = crate::generics::Generics::default();
+        let (before, after) = (
+            &generics(a).unwrap_or(&none).functions,
+            &generics(b).unwrap_or(&none).functions,
+        );
+        for name in keys(before, after) {
+            let (was, is) = (
+                before.get(name).copied().unwrap_or_default(),
+                after.get(name).copied().unwrap_or_default(),
+            );
+            self.change(
+                "runtime",
+                "generic function, bytes",
+                name,
+                was.bytes,
+                is.bytes,
+                false,
+            );
+            self.change(
+                "runtime",
+                "generic function, instances",
+                name,
+                was.instances,
+                is.instances,
+                false,
+            );
         }
     }
 

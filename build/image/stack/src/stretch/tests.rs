@@ -48,6 +48,58 @@ fn a_straight_path_counts_each_instruction() {
 }
 
 #[test]
+fn the_calls_of_the_longest_path_are_kept_by_their_sites_and_no_others() {
+    // `outer` branches past its first call, whose way is the longer one, and
+    // calls `twice`, which calls `leaf` two times.
+    const TWICE: u32 = TEXT + 36;
+    const LEAF: u32 = TWICE + 28;
+    const OTHER: u32 = LEAF + 4;
+    let stretch = stretch_of(&[
+        Symbol {
+            name: "outer",
+            frame: Some(16),
+            words: vec![
+                SP_DOWN_16,
+                SAVE_RA,
+                branch_a0(0, TEXT + 8, TEXT + 20),
+                call(TEXT + 12, TWICE),
+                call(TEXT + 16, TWICE),
+                call(TEXT + 20, OTHER),
+                LOAD_RA,
+                SP_UP_16,
+                RET,
+            ],
+        },
+        Symbol {
+            name: "twice",
+            frame: Some(16),
+            words: vec![
+                SP_DOWN_16,
+                SAVE_RA,
+                call(TWICE + 8, LEAF),
+                call(TWICE + 12, LEAF),
+                LOAD_RA,
+                SP_UP_16,
+                RET,
+            ],
+        },
+        plain("leaf", vec![RET]),
+        plain("other", vec![RET]),
+    ]);
+    assert_eq!(
+        stretch.calls.into_iter().collect::<Vec<_>>(),
+        [
+            (at(TEXT + 12), 1),
+            (at(TEXT + 16), 1),
+            (at(TEXT + 20), 1),
+            // Passed in each of the two entries of `twice`.
+            (at(TWICE + 8), 2),
+            (at(TWICE + 12), 2),
+        ]
+    );
+}
+
+#[test]
 fn a_branch_counts_its_longer_way() {
     // beq a0, zero to the return, past two nops.
     let stretch = stretch_of(&[plain(
