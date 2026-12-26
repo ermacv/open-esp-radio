@@ -64,8 +64,7 @@ BASE = d0, its head, in its place (`HW_RX_BASE_HEAD_20261122`): no
 descriptor is outside the rotation, so the first frame is the ring's first
 unit; `enable_walker` starts the walker.
 It holds the MAC to the image's DMA memory by the MAC's two limits: a descriptor or a buffer
-that starts outside is not taken, a buffer outside is not sent, and the MAC then stands and
-says nothing (`HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225`,
+that starts outside is not taken, and nothing outside is sent; it may do so without a word (`HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225`,
 `HW_WIFIMAC_LIMITS_HOLD_THE_TRANSMISSION_20261226`). The memory comes from the link, once, with
 the walker's registers (`Limits`); the vendor's limits are the whole SRAM.
 The ring's order is `oer-ip-espressif-wifi-mac-receive-order`'s: the ring holds

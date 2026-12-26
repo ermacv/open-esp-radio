@@ -44,8 +44,10 @@ impl MacRxNextDescriptorObservation {
 ///
 /// **A departure from the vendor**, whose two words are the whole of the chip's internal SRAM, from
 /// its fifth octet. The owner's word, 2026-12-26; the pair `mac-start` names it. The walker takes a
-/// descriptor or a buffer that starts within, and the MAC sends a buffer that lies within; past the
-/// limits it takes and sends nothing and tells nothing: no event, no end by the queue's timeout.
+/// descriptor or a buffer that starts within. Outside it stands and tells nothing, and a transmit
+/// buffer above the upper one is not sent, without a word of it; a chain below the lower one ends in a
+/// completion that it may not have. Whether the lower one holds a transmit descriptor or its buffer
+/// was not told apart.
 ///
 /// **What they do not hold: a buffer's end.** The walker is asked a buffer's start alone, so into the
 /// last buffer it may write past the upper limit: that a descriptor's length is its buffer's stays
@@ -56,6 +58,7 @@ impl MacRxNextDescriptorObservation {
 /// reset gives the two words the whole SRAM back.
 /// SOURCE(esp32s31): `HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225`,
 /// `HW_WIFIMAC_LIMITS_HOLD_THE_TRANSMISSION_20261226`,
+/// `HW_WIFIMAC_LIMITS_ROUND_THE_DMA_MEMORY_20261226`,
 /// `HW_WIFIMAC_LIMITS_BEHIND_A_RESET_20261225`.
 ///
 /// The vendor's upper one was `0xfffff`, half a megabyte past the memory, until its
