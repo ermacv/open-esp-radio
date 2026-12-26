@@ -20,9 +20,9 @@ use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::TxPort as _;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Install, LiveRunning, PhyRate, PortPools, PortRates as _, RadioPort, RegulatedChannel,
-    Released, Retired, Running, StartFailed, StartFailure, StartPoll, StopFrom, StopPoll,
-    StopRight, Stopped as RadioStopped, SupportedChannel, TransmitGate,
+    Install, PhyRate, PortPools, PortRates as _, RadioPort, RegulatedChannel, Released, Retired,
+    Running, StartFailed, StartFailure, StartPoll, StopFrom, StopPoll, StopRight,
+    Stopped as RadioStopped, SupportedChannel, TransmitGate,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{FrameEnd, Peer, Rest as Owed, RxRefusals};
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
@@ -298,7 +298,7 @@ async fn live<'id, 'w>(
             }
         };
         let began = timer.now();
-        let (running, live) = match radio.comes_up(stopped, channel, timer).await {
+        let running = match radio.comes_up(stopped, channel, timer).await {
             Ok(run) => run,
             Err(StartFailed {
                 stopped: again,
@@ -314,7 +314,7 @@ async fn live<'id, 'w>(
             }
         };
         let took = timer.now().saturating_duration_since(began);
-        radio.flows(&live, timer.now());
+        radio.flows(&running, timer.now());
         commands = reply.answer(Answer::BroughtUp(BroughtUp::Up {
             station: identity.station,
             access_point: identity.ap,
@@ -467,14 +467,14 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         stopped: RadioStopped<'id>,
         channel: SupportedChannel<Caps>,
         timer: &RadioTimer<'_>,
-    ) -> Result<(Running<'id>, LiveRunning<'id>), StartFailed<'id>> {
+    ) -> Result<Running<'id>, StartFailed<'id>> {
         let waker = waker().await;
         let mut cx = Context::from_waker(&waker);
         self.ends.rates.begins(ends());
         let mut starting = self.port.start(stopped, channel, timer.now());
         loop {
             starting = match self.port.poll_start(starting, &mut cx, timer.now())? {
-                StartPoll::Running(running, live) => return Ok((running, live)),
+                StartPoll::Running(running) => return Ok(running),
                 StartPoll::Pending(starting) => starting,
             };
             let _turned = self.pass(timer, pending()).await;
@@ -564,9 +564,9 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// The radio runs: the data flows, the gate open.
-    fn flows(&mut self, live: &LiveRunning<'id>, now: Instant) {
-        role::flows(self.engine, live);
-        if let Some(owed) = role::opens(self.on(now), live) {
+    fn flows(&mut self, running: &Running<'id>, now: Instant) {
+        role::flows(self.engine, running);
+        if let Some(owed) = role::opens(self.on(now), running) {
             self.owed = owed;
         }
     }

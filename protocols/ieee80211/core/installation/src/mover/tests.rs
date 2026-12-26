@@ -21,7 +21,6 @@ use std::{format, println};
 
 use super::*;
 use crate::{Aim, RetuneCause};
-use oer_protocols_ieee80211_contracts_lower_mac::life::forge;
 use oer_protocols_ieee80211_contracts_lower_mac::{GateNow, TransmitGate};
 
 const HOME: u8 = 1;
@@ -80,6 +79,8 @@ enum Act {
     GiveUp,
     /// Somebody else closes the gate.
     Closes,
+    /// The port needs a stop: the machine lends no proof from then on.
+    Over,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -92,10 +93,10 @@ enum Gate {
 /// Where the permit is.
 #[derive(Debug)]
 enum Holds<'id> {
-    Controller(LiveRunning<'id>),
+    Controller(LiveRuns<'id>),
     Mover,
     /// The retune to this channel.
-    Port(LiveRunning<'id>, u8),
+    Port(LiveRuns<'id>, u8),
     /// The radio stopped.
     Stopped,
 }
@@ -116,13 +117,16 @@ struct World<'id> {
     /// The instant it rests until, when it names one.
     until: Option<Instant>,
     away: bool,
+    /// Whether the run goes on.
+    runs: bool,
     reached: Vec<&'static str>,
     problems: Vec<&'static str>,
 }
 
-fn live<'id>() -> LiveRunning<'id> {
-    let (key, stopped, _) = forge();
-    key.started(key.start(stopped)).1
+fn permit<'id>() -> LiveRuns<'id> {
+    LiveRuns {
+        brand: core::marker::PhantomData,
+    }
 }
 
 impl<'id> World<'id> {
@@ -132,7 +136,7 @@ impl<'id> World<'id> {
             now: 0,
             gate: Gate::Open,
             channel: HOME,
-            holds: Holds::Controller(live()),
+            holds: Holds::Controller(permit()),
             kind: Kind::Home,
             began: None,
             orders: 2,
@@ -141,6 +145,7 @@ impl<'id> World<'id> {
             ends: 0,
             until: None,
             away: false,
+            runs: true,
             reached: Vec::new(),
             problems: Vec::new(),
         }
@@ -158,7 +163,7 @@ impl<'id> World<'id> {
             acts.push(Act::Closes);
         }
         match &self.holds {
-            Holds::Controller(_) if self.orders > 0 && self.gate == Gate::Open => {
+            Holds::Controller(_) if self.orders > 0 && self.gate == Gate::Open && self.runs => {
                 let kinds = [Kind::Absence, Kind::ShortAbsence, Kind::Home, Kind::Refused];
                 acts.extend(kinds.map(Act::Order));
             }
@@ -168,6 +173,9 @@ impl<'id> World<'id> {
         }
         if let Holds::Mover | Holds::Port(..) = &self.holds {
             acts.push(Act::Turn);
+            if self.runs {
+                acts.push(Act::Over);
+            }
             if self.words > 0 {
                 acts.extend([Act::Back, Act::GiveUp]);
             }
@@ -193,13 +201,17 @@ impl<'id> World<'id> {
                 return;
             }
             Act::Order(kind) => {
-                let Holds::Controller(live) = mem::replace(&mut self.holds, Holds::Mover) else {
+                let Holds::Controller(permit) = mem::replace(&mut self.holds, Holds::Mover) else {
                     unreachable!("the controller has the permit");
                 };
                 self.orders -= 1;
                 (self.kind, self.began, self.away) = (kind, None, false);
                 let on = self.channel;
-                Input::Order(kind.order(), Stands { live, on })
+                Input::Order(kind.order(), Stands { permit, on })
+            }
+            Act::Over => {
+                self.runs = false;
+                return;
             }
             Act::Turn => Input::Turn,
             Act::Back => {
@@ -211,12 +223,12 @@ impl<'id> World<'id> {
                 Input::GiveUp
             }
             Act::Tuned | Act::Fails => {
-                let Holds::Port(live, to) = mem::replace(&mut self.holds, Holds::Mover) else {
+                let Holds::Port(permit, to) = mem::replace(&mut self.holds, Holds::Mover) else {
                     unreachable!("a retune is under way");
                 };
                 if act == Act::Tuned {
                     self.channel = to;
-                    Input::Ended(Ok(End::Started), Permit::Live(Live::Running(live)))
+                    Input::Ended(Ok(End::Started), Permit::Live(Live::Running(permit)))
                 } else {
                     let why = Unreached::RetuneFailed(RetuneCause::Channel);
                     let brand = core::marker::PhantomData;
@@ -265,10 +277,15 @@ impl<'id> World<'id> {
                         if self.gate != Gate::Shut {
                             self.problems.push("W1 a gate is to open that is not shut");
                         }
-                        self.gate = Gate::Open;
-                        ask.shut(|_, _| Arrived {
-                            stay: Stay::FIRST,
-                            next_beacon: None,
+                        let runs = self.runs;
+                        if runs {
+                            self.gate = Gate::Open;
+                        }
+                        ask.shut(|_, _| {
+                            runs.then_some(Arrived {
+                                stay: Stay::FIRST,
+                                next_beacon: None,
+                            })
                         })
                     }
                     Step::Rests(rests) => break rests,
@@ -283,7 +300,8 @@ impl<'id> World<'id> {
         match rests {
             Rests::Until(until) => self.until = until,
             Rests::Retune(request) => {
-                let Aim::Retune(live, to) = request.aim else {
+                let Request { aim, brand, .. } = request;
+                let Aim::Retune(to) = aim else {
                     unreachable!("it asks retunes alone");
                 };
                 if self.gate != Gate::Shut {
@@ -302,7 +320,7 @@ impl<'id> World<'id> {
                     (THERE, HOME) if back.is_some() => {}
                     _ => self.problems.push("W1 a retune to nowhere"),
                 }
-                self.holds = Holds::Port(live, to);
+                self.holds = Holds::Port(LiveRuns { brand }, to);
             }
             Rests::Away { back, .. } => {
                 self.reached.push("away");
@@ -332,6 +350,9 @@ impl<'id> World<'id> {
                 stands
             }
             MoveEnd::Moved { stands, .. } => {
+                if !self.runs {
+                    self.problems.push("W5 it moved in a run that is over");
+                }
                 let home = matches!(self.kind.order(), Move::Station { .. });
                 self.reached.push(match (home, self.away) {
                     (true, true) => "home again",
@@ -343,10 +364,13 @@ impl<'id> World<'id> {
                 }
                 stands
             }
-            MoveEnd::GivenUp(live) => {
+            MoveEnd::GivenUp(permit) => {
                 self.reached.push("given up");
+                if !self.runs && self.gate == Gate::Shut {
+                    self.reached.push("shut over an ended run");
+                }
                 Stands {
-                    live,
+                    permit,
                     on: self.channel,
                 }
             }
@@ -359,7 +383,7 @@ impl<'id> World<'id> {
         if stands.on != self.channel {
             self.problems.push("W3 an end says another channel");
         }
-        self.holds = Holds::Controller(stands.live);
+        self.holds = Holds::Controller(stands.permit);
         // What the search orders next goes from the first channel.
         if self.channel != HOME {
             self.orders = 0;
@@ -391,7 +415,7 @@ impl<'id> World<'id> {
             self.mover,
             (
                 (self.now, self.gate, self.channel, &self.holds),
-                (self.kind, self.began, self.away),
+                (self.kind, self.began, self.away, self.runs),
                 (self.orders, self.words, self.closes, self.until),
             )
         )
@@ -458,6 +482,7 @@ fn search_every_order_of_what_comes_to_a_move() {
         "refused",
         "given up before",
         "given up",
+        "shut over an ended run",
         "failed",
     ] {
         assert!(reached.contains(must), "nothing reached: {must}");
@@ -468,7 +493,7 @@ fn search_every_order_of_what_comes_to_a_move() {
 #[test]
 fn another_requests_end_goes_on_to_the_controller() {
     let world = World::new();
-    let permit = Permit::Live(Live::Running(live()));
+    let permit = Permit::Live(Live::Running(permit()));
     let step = world
         .mover
         .step(Input::Ended(Ok(End::Started), permit), at(0));

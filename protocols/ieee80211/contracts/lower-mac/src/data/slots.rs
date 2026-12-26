@@ -28,7 +28,7 @@ use super::{
     InstalledGroup, InstalledPairwise, InterfaceProtection, LinkCommands, PairwiseAt, PairwiseSlot,
     ReceiveOff, Receiving, Sealed, TsfRunning, TsfStopped,
 };
-use crate::life::{LiveRunning, Retired, RoomsHome, Stopped};
+use crate::life::{Retired, RoomsHome, Running, Stopped};
 use crate::{InterfaceRole, SupportedBlockAck};
 
 /// What a pairwise key's place is, read.
@@ -831,12 +831,11 @@ impl<'id> TransmitGate<'id> {
 }
 
 impl<'p, 'id> ShutGate<'p, 'id> {
-    /// Open the gate of the running radio, as its controller's half of the
-    /// run proves: from now chains go.
+    /// Open the gate of the radio, which `_running` proves to run: from now chains go.
     pub fn open<P: GatePort<'id>>(
         self,
         port: &mut P,
-        _live: &LiveRunning<'id>,
+        _running: &Running<'id>,
     ) -> OpenGate<'p, 'id> {
         let place = self.place;
         port.gate_opened(Sealed::new());

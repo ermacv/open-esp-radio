@@ -1,13 +1,12 @@
 #![no_std]
-use oer_protocols_ieee80211_contracts_lower_mac::{GatePort, LiveRunning, ShutGate};
-// The gate opens by the controller's half of this installation's run:
-// another installation's is not its run.
+use oer_protocols_ieee80211_contracts_lower_mac::{GatePort, Running, ShutGate};
+// The gate opens by this installation's run: another installation's is not its run.
 // ui-error@+1: one or more lifetime errors were found in this item
 pub fn open<'a, 'b, P: GatePort<'a>>(
     port: &mut P,
     shut: ShutGate<'_, 'a>,
-    own: &LiveRunning<'a>,
-    foreign: &LiveRunning<'b>,
+    own: &Running<'a>,
+    foreign: &Running<'b>,
 ) {
     let _ = (own, foreign);
     #[cfg(ui_reject)]

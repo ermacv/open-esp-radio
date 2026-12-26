@@ -703,14 +703,14 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
             );
             let mut cx = Context::from_waker(Waker::noop());
             let starting = port.start(install.stopped, channel, Instant::EPOCH);
-            let Ok(StartPoll::Running(_running, live)) =
+            let Ok(StartPoll::Running(running)) =
                 port.poll_start(starting, &mut cx, Instant::EPOCH)
             else {
                 panic!("the model starts at once");
             };
             let mut gate = install.gate;
             if let GateNow::Shut(shut) = gate.now() {
-                let _open = shut.open(&mut port, &live);
+                let _open = shut.open(&mut port, &running);
             }
             let GateNow::Open(gate) = gate.now() else {
                 panic!("the gate is open");

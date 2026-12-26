@@ -28,9 +28,8 @@
 //!
 //! A controller asks from its [`Permit`], which it has from the machine (one
 //! at its placement, one at each end but a release's), typed by the radio's
-//! position. A running radio's is the port's own: [`LiveRunning`], the run's
-//! half the port's answer carries beside [`Running`], goes on to the
-//! controller with the request's end, and lies in no place of the machine.
+//! position. It asks and proves nothing: that the radio runs is [`Running`], which lies in the
+//! machine's position and is lent for the permit ([`Machine::live`], [`Resume::live`]).
 //! A run of a running radio, a retune but under the installation's shut
 //! gate, a request while another is open, a run, a retune or a halt
 //! after a release's request, and a request after a release cannot be
@@ -52,9 +51,9 @@ use core::mem::{self, MaybeUninit};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::ShutGate;
 use oer_protocols_ieee80211_contracts_lower_mac::life::{
-    LiveRunning, Released, Retired, RetuneCause, RetuneFailed, RetuneFailure, RetunePoll, Retuning,
-    Running, StartFailed, StartFailure, StartPoll, Starting, StopPoll, StopRight, Stopped,
-    Stopping, UnitsHome,
+    Released, Retired, RetuneCause, RetuneFailed, RetuneFailure, RetunePoll, Retuning, Running,
+    StartFailed, StartFailure, StartPoll, Starting, StopPoll, StopRight, Stopped, Stopping,
+    UnitsHome,
 };
 
 /// The brand of one port's installations, invariant in `'id`.
@@ -68,6 +67,18 @@ pub struct LiveStopped<'id> {
     brand: Brand<'id>,
 }
 
+/// The controller's right to ask anything of a radio whose start or retune was confirmed: a retune, a
+/// halt, a release. Affine, of no size, made by the machine alone.
+///
+/// It says that a run began and not that it goes on: what is asked by the permit of a run that is over
+/// has an end that says so ([`Unreached::Interrupted`]). The proof is lent for it, so while it is in a
+/// request nobody opens the gate.
+#[must_use = "a permit is the controller's only way to ask"]
+#[derive(Debug)]
+pub struct LiveRuns<'id> {
+    brand: Brand<'id>,
+}
+
 /// The controller's right to ask anything: its installation's tokens are
 /// held. Typed by the radio's position when it was made.
 #[must_use = "a permit is the controller's only way to ask"]
@@ -75,8 +86,8 @@ pub struct LiveStopped<'id> {
 pub enum Live<'id> {
     /// The radio is not running.
     Stopped(LiveStopped<'id>),
-    /// The radio runs.
-    Running(LiveRunning<'id>),
+    /// The radio was confirmed to run.
+    Running(LiveRuns<'id>),
 }
 
 /// The controller's right to ask a release, and nothing else: a release was
@@ -109,10 +120,9 @@ pub enum Network {
 
 /// What a request asks.
 #[derive(Debug)]
-enum Aim<'id, C> {
+enum Aim<C> {
     Run(C),
-    /// A retune, with the controller's half of the run it ends.
-    Retune(LiveRunning<'id>, C),
+    Retune(C),
     Halt,
     Release(Network),
 }
@@ -122,7 +132,7 @@ enum Aim<'id, C> {
 #[must_use = "a request holds the controller's permit"]
 #[derive(Debug)]
 pub struct Request<'id, C> {
-    aim: Aim<'id, C>,
+    aim: Aim<C>,
     deadline: Option<Instant>,
     brand: Brand<'id>,
 }
@@ -142,17 +152,18 @@ impl<'id, C> Request<'id, C> {
     /// The running radio moved to `channel`, asked under this
     /// installation's shut gate, lent: the data stays as it is, and nothing
     /// is told to the data plane. The gate stays shut until the request's
-    /// end: opening it is lent the permit, which this takes.
+    /// end: the proof that opens it is lent for the permit, which this takes.
     pub const fn retune(
-        permit: LiveRunning<'id>,
+        permit: LiveRuns<'id>,
         channel: C,
         _gate: &ShutGate<'_, 'id>,
         deadline: Option<Instant>,
     ) -> Self {
+        let LiveRuns { brand } = permit;
         Self {
-            aim: Aim::Retune(permit, channel),
+            aim: Aim::Retune(channel),
             deadline,
-            brand: PhantomData,
+            brand,
         }
     }
 
@@ -243,8 +254,9 @@ pub enum Unreached {
     StartFailed(StartFailure),
     /// The retune failed, and the radio's stop follows.
     RetuneFailed(RetuneCause),
-    /// The port needed a stop: the start or the retune is given up.
-    StartInterrupted,
+    /// The port needed a stop: the start or the retune is given up, or the run was over before the
+    /// retune was asked.
+    Interrupted,
     /// The deadline passed, while the machine waited for this.
     Deadline(Waited),
 }
@@ -294,12 +306,11 @@ pub enum StartAsk<'id, C> {
     Going(Starting<'id>),
 }
 
-/// A retune the port is asked: begun from the running radio, both halves
-/// of the run given, or polled.
+/// A retune the port is asked: begun from the running radio, or polled.
 #[derive(Debug)]
 pub enum RetuneAsk<'id, C> {
     /// Begin it on the channel.
-    Begin(Running<'id>, LiveRunning<'id>, C),
+    Begin(Running<'id>, C),
     /// The retune in progress, asked again.
     Going(Retuning<'id>),
 }
@@ -459,6 +470,21 @@ enum Position {
     Retired,
 }
 
+/// The proof that the radio runs, while it does and nothing ends the run.
+const fn proof<'p, 'id, C>(at: &'p At<'id>, goal: &Goal<C>) -> Option<&'p Running<'id>> {
+    match at {
+        At::Running(running) if !goal.ends() => Some(running),
+        At::Running(_)
+        | At::Stopped(_)
+        | At::Starting(_)
+        | At::Retuning(_)
+        | At::RetuneFailed(_)
+        | At::Stopping(_)
+        | At::Retired(_)
+        | At::Out(_) => None,
+    }
+}
+
 impl At<'_> {
     const fn position(&self) -> Position {
         match self {
@@ -573,6 +599,15 @@ impl<'id, C: Copy> Machine<'id, C> {
             waiting: Waited::Nothing,
         });
         (machine, LiveStopped { brand: PhantomData })
+    }
+
+    /// The proof that the radio runs, lent to who holds the permit of a run; `None` once the run is
+    /// over. The permit is one: while a request has it, nobody asks for the proof.
+    pub const fn live(&self, _permit: &LiveRuns<'id>) -> Option<&Running<'id>> {
+        match &self.life {
+            Life::Port { at, .. } => proof(at, &self.goal),
+            Life::Releasing | Life::Released => None,
+        }
     }
 
     /// What is waited for: a status, read at any time.
@@ -708,6 +743,10 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
         Step::Rest(Rest::Wake(self.goal.deadline()))
     }
 
+    const fn live(&self) -> Option<&Running<'id>> {
+        proof(self.at, self.goal)
+    }
+
     /// The permit an end that did not come to a running radio returns: what
     /// may be asked next. The radio is stopped, or goes on to its stop.
     const fn permit(&self) -> Permit<'id> {
@@ -734,10 +773,10 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
         self.ended(result, permit, next, now)
     }
 
-    /// The open request ends in a running radio: the controller has its half
-    /// of the run, by which it lets the data flow and opens the gate.
-    fn end_started(self, live: LiveRunning<'id>, now: Instant) -> Step<'m, 'id, C> {
-        let permit = Permit::Live(Live::Running(live));
+    /// The open request ends in a running radio, and its end lends the proof, by which the controller
+    /// lets the data flow and opens the gate.
+    fn end_started(self, now: Instant) -> Step<'m, 'id, C> {
+        let permit = Permit::Live(Live::Running(LiveRuns { brand: PhantomData }));
         self.ended(Ok(End::Started), permit, Next::Wake, now)
     }
 
@@ -811,7 +850,7 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
             brand: _,
         } = request;
         let want = match &aim {
-            Aim::Run(channel) | Aim::Retune(_, channel) => Want::Run(*channel),
+            Aim::Run(channel) | Aim::Retune(channel) => Want::Run(*channel),
             Aim::Halt => Want::Halt,
             Aim::Release(Network::Stays) => Want::Release(NetworkStep::Stays),
             Aim::Release(Network::Stops) => Want::Release(NetworkStep::Told),
@@ -841,18 +880,17 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
                 Step::Tell(Tell::StopNetwork, self.resume(now, Told { next: binding }))
             }
             Aim::Release(Network::Stays) => self.go(binding, now),
-            Aim::Retune(live, channel) => self.retune(live, channel, now),
+            Aim::Retune(channel) => self.retune(channel, now),
             Aim::Run(_) | Aim::Halt => self.advance(now),
         }
     }
 
     /// A retune asked of the running radio: begun in the request's step. A
-    /// radio whose run was interrupted since the request was made goes
-    /// towards the run.
-    fn retune(mut self, live: LiveRunning<'id>, channel: C, now: Instant) -> Step<'m, 'id, C> {
+    /// radio whose run was over by then is started for nobody: the request ends.
+    fn retune(mut self, channel: C, now: Instant) -> Step<'m, 'id, C> {
         match self.take() {
             At::Running(running) => Step::Retune(
-                RetuneAsk::Begin(running, live, channel),
+                RetuneAsk::Begin(running, channel),
                 self.resume(now, AskRetune(())),
             ),
             at @ (At::Stopped(_)
@@ -863,7 +901,7 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
             | At::Retired(_)
             | At::Out(_)) => {
                 *self.at = at;
-                self.advance(now)
+                self.end(Err(Unreached::Interrupted), Next::Advance, now)
             }
         }
     }
@@ -877,7 +915,7 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
             // A start or a retune still asked is given up and its request
             // ends; one given up already goes on to its stop.
             Position::Starting | Position::Retuning if open => {
-                self.end(Err(Unreached::StartInterrupted), Next::Advance, now)
+                self.end(Err(Unreached::Interrupted), Next::Advance, now)
             }
             // A running radio has no request open: an ending's stop is
             // asked in its request's step. The run is interrupted and the
@@ -1036,9 +1074,9 @@ impl<'m, 'id, C: Copy> Resume<'m, 'id, C, AskStart> {
     pub fn answer(self, answer: Result<StartPoll<'id>, StartFailed<'id>>) -> Step<'m, 'id, C> {
         let Self { port, now, .. } = self;
         match answer {
-            Ok(StartPoll::Running(running, live)) => {
+            Ok(StartPoll::Running(running)) => {
                 *port.at = At::Running(running);
-                port.end_started(live, now)
+                port.end_started(now)
             }
             Ok(StartPoll::Pending(starting)) => {
                 *port.at = At::Starting(starting);
@@ -1059,9 +1097,9 @@ impl<'m, 'id, C: Copy> Resume<'m, 'id, C, AskRetune> {
     pub fn answer(self, answer: Result<RetunePoll<'id>, RetuneFailure<'id>>) -> Step<'m, 'id, C> {
         let Self { port, now, .. } = self;
         match answer {
-            Ok(RetunePoll::Running(running, live)) => {
+            Ok(RetunePoll::Running(running)) => {
                 *port.at = At::Running(running);
-                port.end_started(live, now)
+                port.end_started(now)
             }
             Ok(RetunePoll::Pending(retuning)) => {
                 *port.at = At::Retuning(retuning);
@@ -1189,6 +1227,12 @@ impl<'m, 'id, C: Copy> Releasing<'m, 'id, C> {
 }
 
 impl<'m, 'id, C: Copy> Resume<'m, 'id, C, Told> {
+    /// The proof that the radio runs, as [`Machine::live`]: a start's end has it in its step, and an
+    /// interruption has none.
+    pub const fn live(&self, _permit: &LiveRuns<'id>) -> Option<&Running<'id>> {
+        self.port.live()
+    }
+
     /// The message is passed on: the step goes on.
     pub fn go(self) -> Step<'m, 'id, C> {
         let Self {

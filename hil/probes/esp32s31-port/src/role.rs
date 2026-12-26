@@ -30,7 +30,7 @@ use oer_hil_services_wifi_port::{Key, Protection};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
-use oer_protocols_ieee80211_contracts_lower_mac::{LiveRunning, Stopped};
+use oer_protocols_ieee80211_contracts_lower_mac::{Running, Stopped};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
     engine::{
@@ -96,9 +96,9 @@ pub(crate) struct On<'a, 'r, 'e, 'p, 'id> {
 }
 
 /// The radio runs: the data flows, whatever interfaces the board has.
-pub(crate) fn flows<'id>(engine: &mut Engine<'_, '_, '_, 'id>, live: &LiveRunning<'id>) {
+pub(crate) fn flows<'id>(engine: &mut Engine<'_, '_, '_, 'id>, running: &Running<'id>) {
     if let EngineData::Rested(rested) = engine.data() {
-        let _flowing = rested.flows(live);
+        let _flowing = rested.flows(running);
     }
 }
 

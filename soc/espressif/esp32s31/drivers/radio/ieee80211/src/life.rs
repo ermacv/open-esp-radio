@@ -8,8 +8,8 @@
 //!   down ([`Down`]): the MAC was at its reset, or the session had none.
 
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    LiveRunning, PortKey, Released, Retired, RetuneFailed, Retuning, RoomsHome, Running, Signal,
-    Starting, StopFrom, StopRight, Stopped, Stopping, UnitsHome,
+    PortKey, Released, Retired, RetuneFailed, Retuning, RoomsHome, Running, Signal, Starting,
+    StopFrom, StopRight, Stopped, Stopping, UnitsHome,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
     client::ResetMac,
@@ -216,7 +216,7 @@ impl<'id> Rights<'id> {
     }
 
     /// A start is confirmed.
-    pub const fn started(&self, starting: Starting<'id>) -> (Running<'id>, LiveRunning<'id>) {
+    pub const fn started(&self, starting: Starting<'id>) -> Running<'id> {
         self.key.started(starting)
     }
 
@@ -227,12 +227,12 @@ impl<'id> Rights<'id> {
     }
 
     /// A retune began.
-    pub const fn retune(&self, running: Running<'id>, live: LiveRunning<'id>) -> Retuning<'id> {
-        self.key.retune(running, live)
+    pub const fn retune(&self, running: Running<'id>) -> Retuning<'id> {
+        self.key.retune(running)
     }
 
     /// A retune is confirmed.
-    pub const fn retuned(&self, retuning: Retuning<'id>) -> (Running<'id>, LiveRunning<'id>) {
+    pub const fn retuned(&self, retuning: Retuning<'id>) -> Running<'id> {
         self.key.retuned(retuning)
     }
 

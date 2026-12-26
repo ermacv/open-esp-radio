@@ -28,10 +28,9 @@ The machine is the one holder of the radio's rights (`Stopped`,
 `Starting`, `Running`, `Retuning`, `RetuneFailed`, `Stopping`, `Retired`)
 and of the stop's right, and of the data's rights while the data is
 stopped. One event says that the radio runs: the end of the
-request that started or moved it, right behind the port's answer, which carries
-`LiveRunning`. Who receives that permit starts the data: it calls the
-engine's `flows(&live)` for each interface and opens the gate by the same
-proof. An opened
+request that started or moved it, right behind the port's answer. The step that tells it lends the
+proof, `Running` (`Resume::live`): whoever receives the end starts the data by it, calls the engine's
+`flows` and opens the gate, in that step or later (`Machine::live`). An opened
 radio (running, retuning, a failed retune) leaves its position only by a
 stop: the data is stopped first, at once, and the radio's stop is asked
 in the same step. A position holds
@@ -50,15 +49,18 @@ gives its receive units back; a
 retired installation's binding ended at the release that retired it.
 
 A controller asks from its permit, which it has from the machine, typed by
-the radio's position: `LiveStopped` runs the radio, `LiveRunning` retunes
-it. The second is the contract's, the controller's half of a run: the port's
-answer to a start or a retune carries it, and it goes on with the request's
-end, kept in no place of the machine. A retune's request takes it under the
-installation's shut gate, lent, so nothing opens the gate until the retune's
-end gives a new one (`tests/ui/open_after_a_retune.rs`,
-`retune_under_an_open_gate.rs`). A live permit halts or releases; the permit
-of an interrupted run does nothing else, and the halt, which a stopped radio
-ends at once, returns the permit of the next run. After a release's request every permit an end returns
+the radio's position: `LiveStopped` runs the radio, `LiveRuns` retunes it. A permit asks and proves
+nothing. That the radio runs is `Running`, which never leaves the machine's position and is lent for the
+permit: `None` once the run is over, in the step of `Step::Interrupted` already. The proof is a borrow, so
+nobody keeps it over a step (`tests/ui/proof_kept_over_a_step.rs`). A retune's request is made under the
+installation's shut gate, lent, and takes the permit: from its making until the retune's end gives one
+back nobody can ask for the proof, so nothing opens the gate (`tests/ui/open_after_a_retune.rs`,
+`retune_under_an_open_gate.rs`). A live permit halts or releases.
+
+What is asked by the permit of a run that is over comes to an end that says so: a halt ends at once and
+returns the permit of the next run; a retune starts nothing and ends `Unreached::Interrupted`, as one that
+was interrupted on its way does, with the same permit. A radio is started by a start that somebody asked for
+and by nothing else. After a release's request every permit an end returns
 is `Spent`, which asks a release alone: the installation's one future is
 its release, also when the release's deadline passed. So a run of a
 running radio, a retune under an open gate, a second open request, a
@@ -79,7 +81,7 @@ The crate's test is the model's search over the real machine
 machine built from each state of the model over forged rights
 (`life::forge`, the contract's `test-support` feature) and read back into
 one. The table it finds equals `tests/model-table.txt`, the output of
-`python3 -I design/installation-machine-model-start-end.py --table` of the
+`python3 -I design/installation-machine-model-lent-run.py --table` of the
 notes, line for line, and its states and ways at three wider bounds equal
 the model's.
 
@@ -95,8 +97,9 @@ and its retune is a request of the machine above.
 | `Move::Home` | home | the order's channel | in its window | `Moved`, there |
 | `Move::Bss` | home | the announced channel | from the announced switch on | `Moved`, there, with the next target time |
 
-- **An order brings the controller's half of the run with the channel it stands on** (`Stands`), and the
-  end gives both back. A run has one such permit, so there is one move at a time, and nobody else
+- **An order brings the permit of the run with the channel it stands on** (`Stands`), and the
+  end gives both back. The gate opens by the proof that the machine lends for that permit: where the run
+  is over there is none, the gate stays shut and the move ends `GivenUp`. A run has one such permit, so there is one move at a time, and nobody else
   retunes, halts or releases meanwhile.
 - **The window is for the beginning.** The gate begins to close at `not_before` at the soonest and not past
   `not_after`. While somebody else has it shut the move waits, and is `Late` behind the window. An

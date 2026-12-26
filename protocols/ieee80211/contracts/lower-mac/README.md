@@ -65,8 +65,7 @@ or build dependency turns that on (`oer-tools-test-layers`,
 | `Stopped` | the install, a confirmed stop, a failed start | the installation machine | `start`, `retire` |
 | `Starting`, `Retuning`, `Stopping` | `start`, `retune`, `stop` | the machine | their polls |
 | `RetuneFailed` | a failed retune (`RetuneFailure`, the retune poll's error) | the machine | `stop` |
-| `Running` | a confirmed start or retune | the machine | `retune`, `stop` |
-| `LiveRunning` | the same, beside `Running` | the radio's controller, with the request's end; the machine from a retune's request to its begin | `retune`; lent to `ShutGate::open` and to what makes the data flow |
+| `Running` | a confirmed start or retune | the machine | `retune`, `stop`; lent to `ShutGate::open` and to what makes the data flow |
 | `StopRight` | the install | the machine, lent to a stop | `release` |
 | `Retired` | `retire`, with `Stopped` and `UnitsHome` | the machine | the engine's end, `TransmitGate::rooms_home` |
 | `RoomsHome` | the installation's one gate, which its engine holds, of `Retired` | who releases | `release` |
@@ -148,7 +147,7 @@ place at rest writes only its own state.
 ## The radio's life
 
 `RadioPort` (module `life`): `start(stopped, channel, now)` and
-`poll_start`, `retune(running, live, channel, now)` and
+`poll_start`, `retune(running, channel, now)` and
 `poll_retune`, `stop(&mut StopRight, from)` and `poll_stop`,
 `poll_units_home`, `retire(stopped, units)` and
 `release(rooms, right)`. The two polls answer `Result`: a start that
@@ -165,14 +164,11 @@ the data, so whoever polls it lets the engine take them first.
 The data's stop writes none of these ends: each place writes its rest by
 the radio's `Stopped`.
 
-A run has two halves, which a confirmed start or retune makes and nothing
-else does (`tests/ui/second_live_running.rs`, `copied_live_running.rs`):
-`Running`, the machine's, all a stop needs, and `LiveRunning`, the
-controller's, which opens the gate and lets the data flow. A retune takes both
-(`tests/ui/retune_with_one_half.rs`), and its request is made under the shut
-gate: so it begins with the gate shut, and nothing opens the gate before it
-ends. The controller's half of an interrupted run opens nothing: the data is
-stopped with it. There is no restart.
+A run is one value, `Running`, which a confirmed start or retune makes and nothing else does
+(`tests/ui/forged_right.rs`, `copied_running.rs`). A stop and a retune take it. Lent, it is the proof
+that opens the gate and lets the data flow, so nobody but its one holder, the installation machine, can
+say that the radio runs. A retune is asked under the shut gate: it begins with the gate shut, and until
+it ends there is no `Running` to open the gate by. There is no restart.
 
 Between the retirement and the release the engine ends: it gives back every room that crossed to it
 with a command (a key's, a link's, a BSS's), and its gate makes `RoomsHome` of `Retired`, which the
@@ -312,7 +308,7 @@ and nothing of it is told or taken down by the run's controller.
 **The gate is a place** (`TransmitGate`), one an installation, made by the
 mint: shut, open, or closing. What it is lies there alone, and who acts on
 it is lent a view (`TransmitGate::now`). `ShutGate::open` is lent the
-controller's half of the run (`tests/ui/open_by_a_foreign_run.rs`); a
+proof that the radio runs (`tests/ui/open_by_a_foreign_run.rs`); a
 publication is lent the `OpenGate`; `OpenGate::begin_close` begins the
 closing, and `ClosingGate::poll` shuts the place once what is on the air
 ended: the data plane's one operation that is begun and polled. A closing

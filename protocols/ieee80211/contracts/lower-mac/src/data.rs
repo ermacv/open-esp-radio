@@ -603,7 +603,6 @@ mod tests {
     assert_not_impl_any!(crate::life::StopRight<'static>: Clone, Copy, Default);
     assert_not_impl_any!(crate::life::Starting<'static>: Clone, Copy, Default);
     assert_not_impl_any!(crate::life::Running<'static>: Clone, Copy, Default);
-    assert_not_impl_any!(crate::life::LiveRunning<'static>: Clone, Copy, Default);
     assert_not_impl_any!(crate::life::Retuning<'static>: Clone, Copy, Default);
     assert_not_impl_any!(crate::life::RetuneFailed<'static>: Clone, Copy, Default);
     assert_not_impl_any!(crate::life::Stopping<'static>: Clone, Copy, Default);

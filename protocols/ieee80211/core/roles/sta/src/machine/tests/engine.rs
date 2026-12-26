@@ -485,7 +485,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
             let mut port = Port::new(install.key, channel::<ModelCaps>(1));
             let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
             let starting = port.start(install.stopped, channel::<ModelCaps>(6), Instant::EPOCH);
-            let Ok(StartPoll::Running(_running, live)) =
+            let Ok(StartPoll::Running(running)) =
                 port.poll_start(starting, &mut cx, Instant::EPOCH)
             else {
                 panic!("the model starts at once");
@@ -518,7 +518,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
             let EngineData::Rested(data) = engine.data() else {
                 panic!("a new engine's data rests");
             };
-            let _ = data.flows(&live);
+            let _ = data.flows(&running);
             let mut meeting = Meeting {
                 engine,
                 port,
@@ -536,7 +536,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
                     let GateNow::Shut(shut) = gate else {
                         panic!("the gate is shut");
                     };
-                    let _open = shut.open(port, &live);
+                    let _open = shut.open(port, &running);
                 },
             );
             let body = body.borrow_mut().take().expect("one installation");

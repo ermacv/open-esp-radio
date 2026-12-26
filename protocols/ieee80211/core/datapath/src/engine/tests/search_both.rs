@@ -459,7 +459,7 @@ mod air {
     pub(super) fn replay(offers: u32, path: &[Move]) -> Visit<Move, Fact> {
         running::<Layout, _>(|run| {
             let mut slot = MaybeUninit::uninit();
-            let (engine, mut around, _, _) = both(run, &mut slot);
+            let (engine, mut around, _) = both(run, &mut slot);
             super::super::lists::transmissions(&mut around, 2);
             let mut world = World {
                 engine,
@@ -884,7 +884,7 @@ mod ring {
     fn replay_of(path: &[Move], frames: usize, second: &[u16], agrees: bool) -> Visit<Move, Fact> {
         crate::model::running_on::<Layout, P, _>(|run| {
             let mut slot = MaybeUninit::uninit();
-            let (engine, mut around, _, _) = both(run, &mut slot);
+            let (engine, mut around, _) = both(run, &mut slot);
             around.net.lend_limit = 0;
             around.net.copy_room = 0;
             around.port.land(&addba(0), meta());

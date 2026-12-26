@@ -80,12 +80,12 @@ impl<'s, 'p, 'id, H: Dma> Life<'s, 'p, 'id, H> {
     }
 
     /// A start to its run.
-    fn runs(&mut self) -> (Running<'id>, LiveRunning<'id>) {
+    fn runs(&mut self) -> Running<'id> {
         let starting = self.begins();
-        let Ok(StartPoll::Running(running, live)) = self.polls(starting, NOW) else {
+        let Ok(StartPoll::Running(running)) = self.polls(starting, NOW) else {
             panic!("the start runs the radio");
         };
-        (running, live)
+        running
     }
 
     /// A stop that nothing holds back.
@@ -146,7 +146,7 @@ impl<'s, 'p, 'id, H: Dma> Life<'s, 'p, 'id, H> {
         let session = Rc::clone(&self.stand.session);
         match end {
             EndsBy::Stop => {
-                let (running, _live) = self.runs();
+                let running = self.runs();
                 self.stops(StopFrom::Running(running));
             }
             EndsBy::FailedStart(at) => {
@@ -178,13 +178,13 @@ impl<'s, 'p, 'id, H: Dma> Life<'s, 'p, 'id, H> {
                 session.edge(true);
             }
             EndsBy::FailedMove(at) => {
-                let (running, live) = self.runs();
+                let running = self.runs();
                 match at {
                     RetuneCause::Mac => session.stays_busy(),
                     RetuneCause::Channel => session.detuned.set(true),
                 }
                 let port = &mut self.stand.port;
-                let retuning = port.retune(running, live, numbered(1), NOW);
+                let retuning = port.retune(running, numbered(1), NOW);
                 let Err(RetuneFailure { failed, cause }) =
                     port.poll_retune(retuning, &mut cx(), NOW)
                 else {
@@ -199,10 +199,10 @@ impl<'s, 'p, 'id, H: Dma> Life<'s, 'p, 'id, H> {
                 self.stops(StopFrom::RetuneFailed(failed));
             }
             EndsBy::StopInMove => {
-                let (running, live) = self.runs();
+                let running = self.runs();
                 session.holds.set(Some(Question::Channel));
                 let port = &mut self.stand.port;
-                let retuning = port.retune(running, live, numbered(1), NOW);
+                let retuning = port.retune(running, numbered(1), NOW);
                 let Ok(RetunePoll::Pending(retuning)) = port.poll_retune(retuning, &mut cx(), NOW)
                 else {
                     panic!("the move waits for its channel");
@@ -253,7 +253,7 @@ fn a_run<H: Dma>(life: &mut Life<'_, '_, '_, H>) -> (Writes, Writes) {
             .map(|access| (access.offset.get(), access.value))
             .collect()
     };
-    let (running, _live) = life.runs();
+    let running = life.runs();
     let started = log.accesses().len();
     life.stops(StopFrom::Running(running));
     let all = writes(0);
@@ -290,14 +290,14 @@ cases! {
         let mut life = Life::new(&mut stand, rights);
         let first = a_run(&mut life);
         for question in [Question::Reset, Question::Home] {
-            let (running, _live) = life.runs();
+            let running = life.runs();
             life.stand.session.holds.set(Some(question));
             life.stops_behind(StopFrom::Running(running), question);
             life.rests_whole(EndsBy::Stop);
             assert_eq!(a_run(&mut life), first, "the run behind {question:?}");
         }
         // The end of the ring's service, with the handler's line closed already.
-        let (running, _live) = life.runs();
+        let running = life.runs();
         life.stand.lingers.set(true);
         let stopping = life.stand.port.stop(&mut life.right, StopFrom::Running(running));
         assert_eq!(life.stand.lines.borrow().last().map(|line| line.0), Some(LineStore::Closed));
@@ -357,7 +357,7 @@ cases! {
     // The PHY tunes over a quiet MAC, which runs again behind the answer.
     a_move_tunes_over_a_quiet_mac: StationModel, "wifi_life_move", |stand, rights| {
         let mut life = Life::new(&mut stand, rights);
-        let (running, live) = life.runs();
+        let running = life.runs();
         let log = life.stand.session.log();
         let control = |port: &TestPort<'_, '_, _, _>| match &port.parts.radio {
             Radio::Moving(..) => "moving",
@@ -366,7 +366,7 @@ cases! {
         };
         life.stand.session.holds.set(Some(Question::Channel));
         let before = log.accesses().len();
-        let retuning = life.stand.port.retune(running, live, numbered(1), NOW);
+        let retuning = life.stand.port.retune(running, numbered(1), NOW);
         assert!(log.accesses().len() > before, "the MAC was asked to stop");
         let Ok(RetunePoll::Pending(retuning)) =
             life.stand.port.poll_retune(retuning, &mut cx(), NOW)
@@ -382,7 +382,7 @@ cases! {
         let quiet = log.accesses().len();
         life.answers();
         assert_eq!(log.accesses().len(), quiet, "nothing is written while the PHY tunes");
-        let Ok(RetunePoll::Running(running, _live)) =
+        let Ok(RetunePoll::Running(running)) =
             life.stand.port.poll_retune(retuning, &mut cx(), NOW)
         else {
             panic!("the move ends");

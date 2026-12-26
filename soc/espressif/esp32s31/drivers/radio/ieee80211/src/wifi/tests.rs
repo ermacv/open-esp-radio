@@ -22,12 +22,11 @@ use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    ChannelWidth, Contention, Delivery, Elsewhere, Exchange as _, FrameRoom as _, Joins,
-    LiveRunning, PortKey, PortPools, Ppdu, RadioPort, RegulatedChannel, RemainingLifetime,
-    RetuneCause, RetuneFailure, RetunePoll, Running, Seal, Sent, SingleEnd, SingleResponse,
-    StartFailed, StartFailure, StartPoll, Starting, StationReceive, StopFrom, StopPoll, StopRight,
-    Stopped, SupportedChannel, TsfIs, TsfNow, TsfPlace, TxOutcome, TxResponse, UnitOffset,
-    life::left_as_it_stands,
+    ChannelWidth, Contention, Delivery, Elsewhere, Exchange as _, FrameRoom as _, Joins, PortKey,
+    PortPools, Ppdu, RadioPort, RegulatedChannel, RemainingLifetime, RetuneCause, RetuneFailure,
+    RetunePoll, Running, Seal, Sent, SingleEnd, SingleResponse, StartFailed, StartFailure,
+    StartPoll, Starting, StationReceive, StopFrom, StopPoll, StopRight, Stopped, SupportedChannel,
+    TsfIs, TsfNow, TsfPlace, TxOutcome, TxResponse, UnitOffset, life::left_as_it_stands,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{AccessPointModel, ModelCaps, StationModel};
@@ -942,8 +941,7 @@ impl<'p, 'id, H: Dma> Seated<'p, 'id, H> {
         let port = &mut self.stand.port;
         let starting = RadioPort::start(port, stopped, channel(), Instant::EPOCH);
         let mut cx = Context::from_waker(Waker::noop());
-        let Ok(StartPoll::Running(running, _live)) =
-            port.poll_start(starting, &mut cx, Instant::EPOCH)
+        let Ok(StartPoll::Running(running)) = port.poll_start(starting, &mut cx, Instant::EPOCH)
         else {
             panic!("the start runs the radio");
         };
