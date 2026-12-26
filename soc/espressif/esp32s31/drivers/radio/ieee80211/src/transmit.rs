@@ -52,7 +52,9 @@ use oer_ip_espressif_wifi_mac_block::{
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_placement::Occupied;
+use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_contracts_settle::SettleCounter;
+use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -76,8 +78,11 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
     AirIs, Device, DeviceTypes, Ended, Free, Laid, Linked, Linking, Settled,
 };
 
+use bound::Bound;
+pub use bound::TxTime;
 use program::Ampdu;
 
+mod bound;
 pub mod entries;
 mod program;
 
@@ -134,6 +139,8 @@ pub enum TxAnomaly {
     Completion(MacTxCompletionObservation),
     /// The detach of a completed queue left ENABLE or VALID set.
     DetachStuck,
+    /// A chain on the air had no end within the longest exchange there is.
+    NoEnd,
 }
 
 /// The device's diagnostic of an anomaly: what was observed, on which
@@ -212,8 +219,22 @@ fn aborted<'id, Caps>(ppdu: OnQueue<'id, Caps>) -> TxSent<'id, Caps> {
     }
 }
 
-/// The end of `ppdu` that the air did not take, its lifetime over in its queue or another queue
-/// of ours first in its slot: contention kept it. Behind such a collision the engine draws the
+/// The end of `ppdu` that the port took back before the air: nothing went, and it is no attempt.
+fn withdrawn<'id, Caps>(ppdu: OnQueue<'id, Caps>) -> TxSent<'id, Caps> {
+    match ppdu {
+        Ppdu::Single(plan) => Sent::Single {
+            plan,
+            outcome: TxOutcome::Withdrawn,
+        },
+        Ppdu::Aggregate(plan) => Sent::Aggregate {
+            plan,
+            outcome: TxOutcome::Withdrawn,
+        },
+    }
+}
+
+/// The end of `ppdu` that the air did not take, another queue of ours first in its slot:
+/// contention kept it. Behind such a collision the engine draws the
 /// next backoff from a wider window (IEEE Std 802.11-2024, 10.23.2.4).
 fn kept_by_contention<'id, Caps>(ppdu: OnQueue<'id, Caps>) -> TxSent<'id, Caps> {
     match ppdu {
@@ -228,11 +249,23 @@ fn kept_by_contention<'id, Caps>(ppdu: OnQueue<'id, Caps>) -> TxSent<'id, Caps> 
     }
 }
 
-/// Who ended the chain a view of an end names.
+/// What a chain is taken back by before the air.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TakenBack {
+    /// Its queue's timeout edge.
+    TimedOut,
+    /// Its bound, without an edge.
+    NoEdge,
+    GateCloses,
+}
+
+/// Who ends the chain a view of an end names.
 enum EndedBy<'d, 'm, M: MacPlacement> {
     /// The MAC: the right to what it says of the end, which it holds until
     /// the settlement takes it.
     Mac(MacTxEnd, &'d mut MacTransmit<'m, M>),
+    /// Nobody: its bound came without an end.
+    Bound(&'d mut MacTransmit<'m, M>),
     /// The MAC's reset: the end lies in the queue's state.
     Reset,
 }
@@ -243,8 +276,12 @@ enum Air<'id, Caps, C> {
     /// No chain.
     Free,
     /// The chain is on the queue. Its end is awaited, or the MAC holds it
-    /// until the settlement.
-    Sending { chain: C, ppdu: OnQueue<'id, Caps> },
+    /// until the settlement. It has one within its bound.
+    Sending {
+        chain: C,
+        ppdu: OnQueue<'id, Caps>,
+        bound: Bound,
+    },
     /// The MAC's reset ended the chain, not yet settled: its queue is
     /// disabled.
     Ended { chain: C, sent: TxSent<'id, Caps> },
@@ -257,6 +294,16 @@ impl<Caps, C: Copy> Copy for Air<'_, Caps, C> {}
 impl<Caps, C: Copy> Clone for Air<'_, Caps, C> {
     fn clone(&self) -> Self {
         *self
+    }
+}
+
+impl<Caps, C> Air<'_, Caps, C> {
+    /// The instant of its chain's bound.
+    const fn until(&self) -> Option<Instant> {
+        match self {
+            Self::Sending { bound, .. } => bound.at(),
+            Self::Free | Self::Ended { .. } | Self::UntilReset { .. } => None,
+        }
     }
 }
 
@@ -287,6 +334,22 @@ pub struct TxAir<'id, Caps, C> {
     /// The last anomaly: a record for [`Self::anomaly`], which no
     /// transition reads.
     anomaly: Option<TxAnomalyRecord>,
+    /// The diagnostic of what ended without a completion's word: no transition reads it.
+    counts: TxCounts,
+}
+
+/// How often a chain of this opening had an end that its frames are not told, each counted apart.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TxCounts {
+    /// Taken back at its queue's timeout edge.
+    pub timed_out: u32,
+    /// Taken back at its bound: no edge had come.
+    pub edge_missed: u32,
+    /// Taken back by the closing gate.
+    pub gate_closed: u32,
+    /// Ended by an RTS error whose detail has no name. The vendor's handler of it only logs. SOURCE:
+    /// BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221.
+    pub rts_unnamed: u32,
 }
 
 impl<Caps, C: Copy> TxAir<'_, Caps, C> {
@@ -297,6 +360,7 @@ impl<Caps, C: Copy> TxAir<'_, Caps, C> {
             Self {
                 queues: [Air::Free; TX_QUEUES],
                 anomaly: None,
+                counts: TxCounts::default(),
             },
         )
     }
@@ -318,7 +382,7 @@ impl<Caps, C: Copy> TxAir<'_, Caps, C> {
         for air in &mut self.queues {
             let (chain, sent) = match *air {
                 Air::Free => continue,
-                Air::Sending { chain, ppdu } => (chain, aborted(ppdu)),
+                Air::Sending { chain, ppdu, .. } => (chain, aborted(ppdu)),
                 Air::UntilReset { chain, sent } | Air::Ended { chain, sent } => (chain, sent),
             };
             *air = Air::Ended { chain, sent };
@@ -350,6 +414,30 @@ impl<Caps, C: Copy> TxAir<'_, Caps, C> {
         } else {
             Ok(crate::run::NothingOut::proved())
         }
+    }
+
+    /// The gate closes: each chain that waits for the air is taken back at the next look at what
+    /// ended. One that was found on the air ends as it would.
+    pub fn gate_closes(&mut self) {
+        for air in &mut self.queues {
+            if let Air::Sending {
+                bound: bound @ Bound::Waits(_),
+                ..
+            } = air
+            {
+                *bound = Bound::GateCloses;
+            }
+        }
+    }
+
+    /// The nearest instant at which a chain is looked at though its MAC said nothing.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.queues.iter().filter_map(Air::until).min()
+    }
+
+    /// What ended in this opening without a completion's word.
+    pub fn counts(&self) -> TxCounts {
+        self.counts
     }
 
     /// The last thing the hardware did in this opening that it must not:
@@ -435,7 +523,7 @@ pub struct TxParts<
     pub installation: &'a mut TxInstallation<B, PLACE, N, BYTES>,
     /// The device's place.
     pub air: &'a mut TxAir<'id, Caps, C>,
-    /// The counter the abort's settle is held on.
+    /// The counter the abort's settle is held on, and the clock of the chains' bounds ([`TxTime`]).
     pub counter: &'a K,
     /// The one told of an anomaly.
     pub indication: &'a mut R,
@@ -476,6 +564,42 @@ where
     /// The queue's air is `air` from now on.
     fn becomes(&mut self, air: Air<'id, Caps, C>) {
         *self.queue.slot(&mut self.parts.air.queues) = air;
+    }
+
+    /// The queue's wait was stopped, `by` what: its chain comes back unsent, or was on the air
+    /// already and has its end from there.
+    fn stopped(
+        &mut self,
+        (stopped, by): (MacTxAbortOutcome<()>, TakenBack),
+        chain: C,
+        ppdu: OnQueue<'id, Caps>,
+        bound: Bound,
+    ) -> Option<Settled<C, TxSent<'id, Caps>>>
+    where
+        K: Clock,
+        C: Copy,
+    {
+        match stopped {
+            MacTxAbortOutcome::Aborted(()) => {
+                let counts = &mut self.parts.air.counts;
+                let count = match by {
+                    TakenBack::TimedOut => &mut counts.timed_out,
+                    TakenBack::NoEdge => &mut counts.edge_missed,
+                    TakenBack::GateCloses => &mut counts.gate_closed,
+                };
+                *count = count.wrapping_add(1);
+                self.becomes(Air::Free);
+                Some(Settled {
+                    chain,
+                    sent: withdrawn(ppdu),
+                })
+            }
+            MacTxAbortOutcome::OnAir => {
+                let bound = bound.found_on_air(self.parts.counter.now());
+                self.becomes(Air::Sending { chain, ppdu, bound });
+                None
+            }
+        }
     }
 
     /// The hardware did what it must not, as `observed`: the queue holds
@@ -604,22 +728,42 @@ where
         queues().find(|queue| matches!(queue.entry(&self.air.queues), Air::Ended { .. }))
     }
 
-    /// The first queue whose chain `mac` ended, and what it says of it. The MAC's two
-    /// words of the four queues' ends are read once, and only with a chain
+    /// The first queue whose chain `mac` ended, and what it says of it; else the first whose bound
+    /// came. The MAC's two words of the four queues' ends are read once, and only with a chain
     /// on the air.
     fn ended_by_mac<M: MacPlacement>(
         &self,
         mac: &MacTransmit<'_, M>,
-    ) -> Option<(Index<TX_QUEUES>, MacTxEnd)> {
+    ) -> Option<(Index<TX_QUEUES>, Look)>
+    where
+        K: Clock,
+    {
         let sending =
             |queue: &Index<TX_QUEUES>| matches!(queue.entry(&self.air.queues), Air::Sending { .. });
         queues().find(sending)?;
         let mut ends = mac.tx_ends();
-        queues().filter(sending).find_map(|queue| {
+        let ended = queues().filter(sending).find_map(|queue| {
             let end = ends.take(queue.read(&MacTxQueueIndex::ALL))?;
-            Some((queue, end))
+            Some((queue, Look::Ended(end)))
+        });
+        ended.or_else(|| {
+            let now = self.counter.now();
+            queues()
+                .find(|queue| {
+                    matches!(queue.entry(&self.air.queues),
+                        Air::Sending { bound, .. } if bound.came(now))
+                })
+                .map(|queue| (queue, Look::BoundCame))
         })
     }
+}
+
+/// What a look found of a chain.
+enum Look {
+    /// The end that the MAC gave it.
+    Ended(MacTxEnd),
+    /// Its bound came, and no end.
+    BoundCame,
 }
 
 impl<M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
@@ -632,7 +776,10 @@ where
     /// Whether a chain ended and is not settled: the port's transmit fact, which stands until
     /// a settlement finds none. A chain held until the MAC's reset is none: nobody can take it
     /// before.
-    pub fn has_ended(&self) -> Signal {
+    pub fn has_ended(&self) -> Signal
+    where
+        K: Clock,
+    {
         let by_mac = || match &self.mac {
             TxMac::Runs(mac, _) => self.parts.ended_by_mac(mac).is_some(),
             TxMac::Stopped => false,
@@ -650,7 +797,7 @@ impl<'a, 'm, 'id, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const
 where
     M: MacPlacement,
     Caps: Ieee80211Capabilities,
-    K: SettleCounter + ?Sized,
+    K: SettleCounter + Clock + ?Sized,
     B: Brand<Window = DmaWindow>,
     R: TxIndication,
     C: Copy,
@@ -689,8 +836,12 @@ where
         let (queue, by) = match (parts.ended_by_reset(), mac) {
             (Some(queue), _) => (queue, EndedBy::Reset),
             (None, TxMac::Runs(mac, _)) => {
-                let (queue, end) = parts.ended_by_mac(mac)?;
-                (queue, EndedBy::Mac(end, mac))
+                let (queue, came) = parts.ended_by_mac(mac)?;
+                let by = match came {
+                    Look::Ended(end) => EndedBy::Mac(end, mac),
+                    Look::BoundCame => EndedBy::Bound(mac),
+                };
+                (queue, by)
             }
             // The MAC may not be clocked after its reset: it is not asked.
             (None, TxMac::Stopped) => return None,
@@ -742,7 +893,7 @@ impl<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, c
 where
     M: MacPlacement,
     Caps: Ieee80211Capabilities,
-    K: SettleCounter + ?Sized,
+    K: SettleCounter + Clock + ?Sized,
     B: Brand<Window = DmaWindow>,
     R: TxIndication,
     C: Copy,
@@ -864,7 +1015,7 @@ impl<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, c
     Linking<N> for TxLinking<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
     M: MacPlacement,
-    K: SettleCounter + ?Sized,
+    K: SettleCounter + Clock + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
     type Linked = TxLinked<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, PLACE, N, BYTES>;
@@ -956,7 +1107,7 @@ impl<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, c
 where
     M: MacPlacement,
     Caps: Ieee80211Capabilities,
-    K: SettleCounter + ?Sized,
+    K: SettleCounter + Clock + ?Sized,
     B: Brand<Window = DmaWindow>,
     R: TxIndication,
     C: Copy,
@@ -991,7 +1142,9 @@ where
             ),
         };
         mac.start_chain_tx(queue, parts.installation, head, program);
-        view.becomes(Air::Sending { chain, ppdu });
+        const { bound::fits(BYTES) };
+        let bound = Bound::of_started(view.parts.counter.now(), lifetime);
+        view.becomes(Air::Sending { chain, ppdu, bound });
     }
 }
 
@@ -1006,8 +1159,7 @@ enum EndIs {
     AckTimeout,
     /// Its RTS was not answered.
     CtsTimeout,
-    /// It did not go: another queue won the internal contention, or its
-    /// lifetime ran out in its queue.
+    /// It did not go: another queue won the internal contention, or its RTS failed.
     NotSent,
     /// Its key was refused.
     KeyRefused,
@@ -1042,7 +1194,9 @@ fn read(tx: &MacTxCompletionObservation) -> Read {
         | MacTxCompletionStatus::TxError(Named(TxErrorDetail::SecurityKeyIndexError)) => {
             Read::End(EndIs::KeyRefused)
         }
-        MacTxCompletionStatus::RtsError(Named(_))
+        // The vendor's handler only logs an unnamed one and leaves the frame without an end. The MAC
+        // completed it with an error of its RTS: the frame was not on the air.
+        MacTxCompletionStatus::RtsError(Named(_) | Unnamed(_))
         | MacTxCompletionStatus::TxError(Named(
             TxErrorDetail::Collision1 | TxErrorDetail::Collision3 | TxErrorDetail::Collision5,
         )) => Read::End(EndIs::NotSent),
@@ -1057,9 +1211,7 @@ fn read(tx: &MacTxCompletionObservation) -> Read {
         MacTxCompletionStatus::TxError(Named(TxErrorDetail::Collision4)) => {
             Read::End(EndIs::Aborted)
         }
-        // The vendor only logs the first: no handler ends the frame.
-        MacTxCompletionStatus::RtsError(Unnamed(_))
-        | MacTxCompletionStatus::TxError(Named(
+        MacTxCompletionStatus::TxError(Named(
             TxErrorDetail::RefusedBeforeAir16 | TxErrorDetail::RefusedBeforeAir24,
         ))
         | MacTxCompletionStatus::Unnamed { .. } => Read::Anomaly,
@@ -1121,7 +1273,7 @@ impl<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, c
     Ended<C> for TxEnded<'d, 'a, 'm, 'id, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
     M: MacPlacement,
-    K: SettleCounter + ?Sized,
+    K: SettleCounter + Clock + ?Sized,
     B: Brand<Window = DmaWindow>,
     R: TxIndication,
     C: Copy,
@@ -1132,7 +1284,10 @@ where
         let Self { mut view, by } = self;
         let queue = view.mac_queue();
         match (view.queue.entry(&view.parts.air.queues), by) {
-            (&Air::Sending { chain, ppdu }, EndedBy::Mac(MacTxEnd::Completed(completed), mac)) => {
+            (
+                &Air::Sending { chain, ppdu, .. },
+                EndedBy::Mac(MacTxEnd::Completed(completed), mac),
+            ) => {
                 let (tx, sent) = match ppdu {
                     Ppdu::Single(plan) => {
                         let (tx, response) = match plan.response {
@@ -1171,6 +1326,10 @@ where
                         (tx, sent)
                     }
                 };
+                if let MacTxCompletionStatus::RtsError(MacTxDetail::Unnamed(_)) = tx.status() {
+                    let counts = &mut view.parts.air.counts;
+                    counts.rts_unnamed = counts.rts_unnamed.wrapping_add(1);
+                }
                 let Some(sent) = sent else {
                     view.held_until_reset(chain, aborted(ppdu), TxAnomaly::Completion(tx));
                     return None;
@@ -1182,7 +1341,10 @@ where
                 view.becomes(Air::Free);
                 Some(Settled { chain, sent })
             }
-            (&Air::Sending { chain, ppdu }, EndedBy::Mac(MacTxEnd::Collided(collided), mac)) => {
+            (
+                &Air::Sending { chain, ppdu, .. },
+                EndedBy::Mac(MacTxEnd::Collided(collided), mac),
+            ) => {
                 mac.take_collided_tx(collided);
                 view.becomes(Air::Free);
                 Some(Settled {
@@ -1190,19 +1352,25 @@ where
                     sent: kept_by_contention(ppdu),
                 })
             }
-            (&Air::Sending { chain, ppdu }, EndedBy::Mac(MacTxEnd::TimedOut(timed_out), mac)) => {
-                match mac.abort_tx_queue(timed_out, view.parts.counter, |_aborted| ()) {
-                    // The queue's lifetime ran out before the chain went:
-                    // disabled with nothing on the air.
-                    MacTxAbortOutcome::Aborted(()) => {}
-                    // The chain went on the air: its completion ends it.
-                    MacTxAbortOutcome::OnAir => return None,
-                }
-                view.becomes(Air::Free);
-                Some(Settled {
-                    chain,
-                    sent: kept_by_contention(ppdu),
-                })
+            (
+                &Air::Sending { chain, ppdu, bound },
+                EndedBy::Mac(MacTxEnd::TimedOut(timed_out), mac),
+            ) => {
+                let stopped = mac.abort_tx_queue(timed_out, view.parts.counter, |_aborted| ());
+                view.stopped((stopped, TakenBack::TimedOut), chain, ppdu, bound)
+            }
+            (&Air::Sending { chain, ppdu, bound }, EndedBy::Bound(mac)) => {
+                let by = match bound {
+                    Bound::GateCloses => TakenBack::GateCloses,
+                    Bound::Waits(_) => TakenBack::NoEdge,
+                    // Found on the air, and no end came in the longest exchange there is.
+                    Bound::OnAir(_) => {
+                        view.held_until_reset(chain, aborted(ppdu), TxAnomaly::NoEnd);
+                        return None;
+                    }
+                };
+                let stopped = mac.take_back_tx(queue, view.parts.counter);
+                view.stopped((stopped, by), chain, ppdu, bound)
             }
             (&Air::Ended { chain, sent }, EndedBy::Reset) => {
                 view.becomes(Air::Free);

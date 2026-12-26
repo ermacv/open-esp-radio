@@ -137,6 +137,18 @@ impl<'m, M: MacPlacement> MacTransmit<'m, M> {
             .take_collided_mac_tx::<DmaWindow>(collided);
     }
 
+    /// Take `queue`, which waits for the air, back without its timeout's edge.
+    /// [`Mac::take_back_mac_tx`](oer_ip_espressif_wifi_mac_block::Mac::take_back_mac_tx).
+    pub fn take_back_tx<K: oer_portable_time_contracts_settle::SettleCounter + ?Sized>(
+        &mut self,
+        queue: MacTxQueueIndex,
+        counter: &K,
+    ) -> MacTxAbortOutcome<()> {
+        self.registers
+            .mac
+            .take_back_mac_tx::<DmaWindow, _>(queue, counter)
+    }
+
     /// [`Mac::abort_mac_tx`](oer_ip_espressif_wifi_mac_block::Mac::abort_mac_tx).
     pub fn abort_tx_queue<K: oer_portable_time_contracts_settle::SettleCounter + ?Sized, R>(
         &mut self,
