@@ -719,31 +719,11 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "758/17",
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.confirmation",
-        "758/17",
-    ),
-    (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.rsn",
         "758/17",
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::ConnectedRsn.fault",
-        "758/17",
-    ),
-    (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::ConnectedRsn.management",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Handshake.management",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Handshake.supplicant",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::NewConnection.confirmation",
         "758/17",
     ),
     (
@@ -755,15 +735,7 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "758/17",
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.epoch",
-        "758/17",
-    ),
-    (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.profile",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.epoch",
         "758/17",
     ),
     (

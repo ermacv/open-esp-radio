@@ -1,5 +1,6 @@
-//! Open Authentication attempts, deadline results and retry ownership.
+//! The Open System authentication of a join: its attempts, their deadline and what ends it.
 
+use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::station::{
     StaDisconnect, parse_open_authentication_response, parse_sta_disconnect,
@@ -8,144 +9,178 @@ use oer_protocols_ieee80211_wire::status::StatusCode;
 
 use super::STA_RESPONSE_TIMEOUT;
 
-/// Bounded open Authentication attempts retained by the qualified STA path.
-pub const STA_AUTHENTICATION_ATTEMPT_LIMIT: u16 = 3;
+/// How many requests a join sends at the most.
+pub const STA_AUTHENTICATION_ATTEMPT_LIMIT: u8 = 3;
 
-/// One Open Authentication transmission.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StaAuthenticationAttempt {
-    pub ordinal: u16,
-    pub response_timeout: oer_portable_time_values::Duration,
-}
-
-/// Protocol-level reason why one Authentication attempt ended.
+/// Why the authentication ended without its success.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StaAuthenticationFailure {
+    /// No request was heard or answered in time.
     Timeout,
+    /// The time until when the answer is awaited does not fit the clock.
+    DeadlineOverflow,
     PeerDisconnect(StaDisconnect),
-    Rejected { status_code: StatusCode },
+    Rejected {
+        status_code: StatusCode,
+    },
 }
 
-/// Result of observing a management frame or expiring an attempt deadline.
-#[derive(Debug)]
+/// What an input made of the authentication.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[must_use]
 pub enum StaAuthenticationEvent {
-    Irrelevant(StaAuthenticationExchange),
-    Authenticated {
-        attempt: u16,
-    },
-    Retry {
-        runtime: StaAuthenticationRuntime,
-        attempt: u16,
-        failure: StaAuthenticationFailure,
-    },
-    Failed {
-        attempts: u16,
-        failure: StaAuthenticationFailure,
-    },
+    /// It goes on, changed or not: ask whether it owes a request.
+    Going,
+    /// The access point took the station, and the authentication is over.
+    Authenticated,
+    /// The authentication is over.
+    Failed(StaAuthenticationFailure),
 }
 
-/// Allocation-free owner of the ordinary Open Authentication retry epoch.
+/// Where the last request stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum At {
+    /// The next one is to go.
+    Owed,
+    /// It is on its way.
+    Out,
+    /// It was heard, and its answer is awaited until then.
+    Heard(Instant),
+    /// The authentication is over: it owes nothing and takes nothing.
+    Over,
+}
+
+/// One Open System authentication. It changes where it lies.
 ///
-/// This type owns protocol policy and state only. A target executor arms RX,
-/// submits the returned sequence number, reports every received descriptor,
-/// and supplies extracted management frames. It therefore remains independent
-/// of Embassy, DMA layout and the ESP32-S31 MAC.
+/// A request that nobody heard or answered in time, or that the access point answered with a
+/// disconnection, is sent again, [`STA_AUTHENTICATION_ATTEMPT_LIMIT`] times in all. One that was
+/// refused is not.
+///
+/// The end of a request is of the one that is out: the station has one block for its frames, so the
+/// next request goes behind the last one's end.
 ///
 /// SOURCE(esp32s31): complete `libnet80211.a[ieee80211_sta.o]::
 /// ieee80211_sta_new_state` ordinary Authentication branch arms the 1,000-ms
-/// state timer. This runtime owns the open STA policy of at most three
-/// authentication attempts, including sequence allocation and timer outcomes.
+/// state timer. The limit of three attempts is ours.
 #[derive(Debug)]
-pub struct StaAuthenticationRuntime {
-    local: OwnAddress,
-    bssid: Bssid,
-    attempts_started: u16,
+pub struct StaOpenAuthentication {
+    /// The requests that went.
+    sent: u8,
+    at: At,
 }
 
-/// One active exchange. Only this owner accepts received frames or a timeout;
-/// finishing it either consumes the epoch or returns the next retry owner.
-#[derive(Debug)]
-pub struct StaAuthenticationExchange {
-    runtime: StaAuthenticationRuntime,
-}
-
-impl StaAuthenticationRuntime {
-    pub const fn new(local: OwnAddress, bssid: Bssid) -> Self {
+impl StaOpenAuthentication {
+    /// Its first request is owed.
+    pub const fn new() -> Self {
         Self {
-            local,
-            bssid,
-            attempts_started: 0,
+            sent: 0,
+            at: At::Owed,
         }
     }
 
-    /// Consume a retry owner. The station has a block for the frame first. No active or terminal epoch has this
-    /// operation; only `Retry` below can produce another runtime owner.
-    pub fn begin_attempt(mut self) -> (StaAuthenticationExchange, StaAuthenticationAttempt) {
-        // Only `new` or a retry below the three-attempt limit creates this
-        // owner, so the increment cannot reach the integer bound.
-        self.attempts_started = self.attempts_started.saturating_add(1);
-        let attempt = StaAuthenticationAttempt {
-            ordinal: self.attempts_started,
-            response_timeout: STA_RESPONSE_TIMEOUT,
+    /// Whether a request is to go.
+    pub const fn owes_request(&self) -> bool {
+        matches!(self.at, At::Owed)
+    }
+
+    /// A request that was owed goes.
+    pub const fn request_goes(&mut self) {
+        if self.owes_request() {
+            self.sent = self.sent.saturating_add(1);
+            self.at = At::Out;
+        }
+    }
+
+    /// The access point acknowledged the request that is out, at `now`.
+    pub fn request_heard(&mut self, now: Instant) -> StaAuthenticationEvent {
+        if self.at != At::Out {
+            return StaAuthenticationEvent::Going;
+        }
+        match now.checked_add(STA_RESPONSE_TIMEOUT) {
+            Some(until) => {
+                self.at = At::Heard(until);
+                StaAuthenticationEvent::Going
+            }
+            None => self.fails(StaAuthenticationFailure::DeadlineOverflow),
+        }
+    }
+
+    /// Nobody acknowledged the request that is out.
+    pub const fn request_unheard(&mut self) -> StaAuthenticationEvent {
+        match self.at {
+            At::Out => self.again(StaAuthenticationFailure::Timeout),
+            At::Owed | At::Heard(_) | At::Over => StaAuthenticationEvent::Going,
+        }
+    }
+
+    /// Whether a request is out.
+    pub const fn request_out(&self) -> bool {
+        matches!(self.at, At::Out)
+    }
+
+    /// Until when the answer is awaited, if one is.
+    pub const fn next_deadline(&self) -> Option<Instant> {
+        match self.at {
+            At::Heard(until) => Some(until),
+            At::Owed | At::Out | At::Over => None,
+        }
+    }
+
+    /// The access point did not answer in time, when it is `now`.
+    pub fn on_deadline(&mut self, now: Instant) -> StaAuthenticationEvent {
+        if self.next_deadline().is_some_and(|until| until <= now) {
+            self.again(StaAuthenticationFailure::Timeout)
+        } else {
+            StaAuthenticationEvent::Going
+        }
+    }
+
+    /// Take one received management frame. Before a request went nothing is of this authentication.
+    pub fn observe_management_frame(
+        &mut self,
+        frame: &[u8],
+        local: OwnAddress,
+        bssid: Bssid,
+    ) -> StaAuthenticationEvent {
+        if matches!(self.at, At::Owed | At::Over) {
+            return StaAuthenticationEvent::Going;
+        }
+        if let Some(disconnect) = parse_sta_disconnect(frame, local, bssid) {
+            return self.again(StaAuthenticationFailure::PeerDisconnect(disconnect));
+        }
+        let Some(response) = parse_open_authentication_response(frame, local.get(), bssid.get())
+        else {
+            return StaAuthenticationEvent::Going;
         };
-        (StaAuthenticationExchange { runtime: self }, attempt)
+        if response.status_code == StatusCode::SUCCESS {
+            self.at = At::Over;
+            StaAuthenticationEvent::Authenticated
+        } else {
+            self.fails(StaAuthenticationFailure::Rejected {
+                status_code: response.status_code,
+            })
+        }
+    }
+
+    /// The attempt ended with `failure`: the next request is owed, or none is left.
+    const fn again(&mut self, failure: StaAuthenticationFailure) -> StaAuthenticationEvent {
+        if self.sent < STA_AUTHENTICATION_ATTEMPT_LIMIT {
+            self.at = At::Owed;
+            StaAuthenticationEvent::Going
+        } else {
+            self.fails(failure)
+        }
+    }
+
+    const fn fails(&mut self, failure: StaAuthenticationFailure) -> StaAuthenticationEvent {
+        self.at = At::Over;
+        StaAuthenticationEvent::Failed(failure)
     }
 }
 
-impl StaAuthenticationExchange {
-    /// Consume the active exchange and classify one management frame.
-    /// An irrelevant input returns this same owner unchanged.
-    pub fn observe_management_frame(self, frame: &[u8]) -> StaAuthenticationEvent {
-        if let Some(disconnect) =
-            parse_sta_disconnect(frame, self.runtime.local, self.runtime.bssid)
-        {
-            return self.finish_retryable(StaAuthenticationFailure::PeerDisconnect(disconnect));
-        }
-        let Some(response) = parse_open_authentication_response(
-            frame,
-            self.runtime.local.get(),
-            self.runtime.bssid.get(),
-        ) else {
-            return StaAuthenticationEvent::Irrelevant(self);
-        };
-        let runtime = self.finish_attempt();
-        if response.status_code == StatusCode::SUCCESS {
-            StaAuthenticationEvent::Authenticated {
-                attempt: runtime.attempts_started,
-            }
-        } else {
-            StaAuthenticationEvent::Failed {
-                attempts: runtime.attempts_started,
-                failure: StaAuthenticationFailure::Rejected {
-                    status_code: response.status_code,
-                },
-            }
-        }
-    }
-
-    /// Expire this attempt once, returning either its retry owner or failure.
-    pub fn response_timed_out(self) -> StaAuthenticationEvent {
-        self.finish_retryable(StaAuthenticationFailure::Timeout)
-    }
-
-    fn finish_retryable(self, failure: StaAuthenticationFailure) -> StaAuthenticationEvent {
-        let runtime = self.finish_attempt();
-        let attempt = runtime.attempts_started;
-        if attempt < STA_AUTHENTICATION_ATTEMPT_LIMIT {
-            StaAuthenticationEvent::Retry {
-                runtime,
-                attempt,
-                failure,
-            }
-        } else {
-            StaAuthenticationEvent::Failed {
-                attempts: attempt,
-                failure,
-            }
-        }
-    }
-    fn finish_attempt(self) -> StaAuthenticationRuntime {
-        self.runtime
+impl Default for StaOpenAuthentication {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

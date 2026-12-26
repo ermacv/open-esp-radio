@@ -605,11 +605,7 @@ fn retained_security_ies_fail_with_the_same_cause_during_the_initial_handshake()
         let State::Handshake(handshake) = &mut world.station.state else {
             panic!()
         };
-        handshake
-            .supplicant
-            .as_mut()
-            .unwrap()
-            .invalidate_security_ies_for_test();
+        handshake.supplicant.invalidate_security_ies_for_test();
         world.receive(at(33), &retry_message3(&ptk, 2, 0x99));
         assert!(!world.station.is_connected());
         assert!(world.take().contains(&Seen::Notify(StaNotice::Disconnected(

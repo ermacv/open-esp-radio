@@ -34,6 +34,13 @@ impl LinkEpochs {
         Self { last: 0 }
     }
 
+    /// The attempt that began last. Before the first no frame and no command is of any.
+    pub(crate) const fn current(&self) -> LinkEpoch {
+        LinkEpoch {
+            sequence: self.last,
+        }
+    }
+
     /// The next attempt's epoch, wrapping at `u64::MAX`.
     ///
     /// An old epoch equals a new one only after 2^64 attempts while one of
@@ -41,9 +48,7 @@ impl LinkEpochs {
     /// command bound, far inside that.
     pub(crate) fn begin(&mut self) -> LinkEpoch {
         self.last = self.last.wrapping_add(1);
-        LinkEpoch {
-            sequence: self.last,
-        }
+        self.current()
     }
 
     #[cfg(test)]

@@ -102,47 +102,84 @@ impl DeferredEapol {
         }
     }
 
+    /// Keep `incoming` in place of a Message 3 that waits.
+    ///
+    /// # Errors
+    ///
+    /// The one that waits is as new, and stays.
     pub(super) fn message3<S>(
-        self,
+        &mut self,
         incoming: PendingM3,
-    ) -> (Self, Result<(), RsnConnectedSupplicantError<S>>) {
+    ) -> Result<(), RsnConnectedSupplicantError<S>> {
         match self {
-            Self::Message3(ref held)
-            | Self::Both {
-                message3: ref held, ..
-            } if incoming.replay_counter() <= held.replay_counter() => {
-                (self, Err(RsnConnectedSupplicantError::StaleReplayCounter))
+            Self::Message3(held) | Self::Both { message3: held, .. } => {
+                if incoming.replay_counter() <= held.replay_counter() {
+                    return Err(RsnConnectedSupplicantError::StaleReplayCounter);
+                }
+                *held = incoming;
             }
-            Self::Empty | Self::Message3(_) => (Self::Message3(incoming), Ok(())),
-            Self::GroupMessage1(group) | Self::Both { group, .. } => (
-                Self::Both {
-                    message3: incoming,
-                    group,
-                },
-                Ok(()),
-            ),
+            Self::Empty => *self = Self::Message3(incoming),
+            Self::GroupMessage1(_) => {
+                if let Self::GroupMessage1(group) = core::mem::replace(self, Self::Empty) {
+                    *self = Self::Both {
+                        message3: incoming,
+                        group,
+                    };
+                }
+            }
         }
+        Ok(())
     }
 
+    /// Keep `incoming` in place of a Group Message 1 that waits.
+    ///
+    /// # Errors
+    ///
+    /// The one that waits is as new, and stays.
     pub(super) fn group<S>(
-        self,
+        &mut self,
         incoming: PendingGroupM1,
-    ) -> (Self, Result<(), RsnConnectedSupplicantError<S>>) {
+    ) -> Result<(), RsnConnectedSupplicantError<S>> {
         match self {
-            Self::GroupMessage1(ref held)
-            | Self::Both {
-                group: ref held, ..
-            } if incoming.replay_counter() <= held.replay_counter() => {
-                (self, Err(RsnConnectedSupplicantError::StaleReplayCounter))
+            Self::GroupMessage1(held) | Self::Both { group: held, .. } => {
+                if incoming.replay_counter() <= held.replay_counter() {
+                    return Err(RsnConnectedSupplicantError::StaleReplayCounter);
+                }
+                *held = incoming;
             }
-            Self::Empty | Self::GroupMessage1(_) => (Self::GroupMessage1(incoming), Ok(())),
-            Self::Message3(message3) | Self::Both { message3, .. } => (
-                Self::Both {
-                    message3,
-                    group: incoming,
-                },
-                Ok(()),
-            ),
+            Self::Empty => *self = Self::GroupMessage1(incoming),
+            Self::Message3(_) => {
+                if let Self::Message3(message3) = core::mem::replace(self, Self::Empty) {
+                    *self = Self::Both {
+                        message3,
+                        group: incoming,
+                    };
+                }
+            }
         }
+        Ok(())
+    }
+
+    /// The frame that is processed next, taken out, and how it came: the one under the smaller counter.
+    pub(super) fn next(&mut self) -> Option<(VerifiedFrame, EapolProtection)> {
+        let (next, rest) = match core::mem::replace(self, Self::Empty) {
+            Self::Empty => return None,
+            Self::Both { message3, group }
+                if group.replay_counter() < message3.replay_counter() =>
+            {
+                (
+                    (group.request, EapolProtection::Pairwise),
+                    Self::Message3(message3),
+                )
+            }
+            Self::Both { message3, group } => (
+                (message3.request, message3.protection),
+                Self::GroupMessage1(group),
+            ),
+            Self::Message3(message3) => ((message3.request, message3.protection), Self::Empty),
+            Self::GroupMessage1(group) => ((group.request, EapolProtection::Pairwise), Self::Empty),
+        };
+        *self = rest;
+        Some(next)
     }
 }

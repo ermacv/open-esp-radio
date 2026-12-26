@@ -454,6 +454,7 @@ pub enum RsnConnectedMessage3<const N: usize> {
 /// What the Message 3 that a handshake ended with fixes for each that comes again: a frame
 /// with other fields is refused before its MIC is computed. All of it goes in clear in every
 /// EAPOL-Key frame (IEEE Std 802.11-2020, 12.7.2), so erasing it guards nothing.
+#[derive(Clone, Copy)]
 struct RsnCompletedMessage3 {
     protocol_version: oer_protocols_ieee80211_wire::eapol::EapolProtocolVersion,
     key_info: KeyInformation,
@@ -818,6 +819,7 @@ impl RsnConnectedSupplicant {
 
 /// What an association fixes for each of its four-way handshakes: the first,
 /// and those that renew its pairwise key.
+#[derive(Clone)]
 struct Association {
     akm: Akm,
     local: Eui48,
@@ -1193,13 +1195,11 @@ impl RsnStaHandshake {
         Ok(RsnStaEapol::Install(request))
     }
 
-    /// The installs of Message 3 ended: the connected supplicant the handshake becomes, and the
-    /// Message 4 it owes.
-    pub fn complete<S>(self, installed: RsnStaInstalled) -> Result<RsnStaConnected, RsnStaEnd<S>> {
+    /// The installs of Message 3 ended: the connected supplicant that follows the handshake, and the
+    /// Message 4 it owes. `installed` is the one proof of these installs, so there is one such
+    /// supplicant; the handshake stays in its place, and its keys are erased with it.
+    pub fn complete<S>(&self, installed: RsnStaInstalled) -> Result<RsnStaConnected, RsnStaEnd<S>> {
         let RsnStaInstalled(()) = installed;
-        let Self {
-            association, phase, ..
-        } = self;
         let Phase::Keyed {
             keyed: Keyed { ptk, .. },
             stage:
@@ -1207,21 +1207,21 @@ impl RsnStaHandshake {
                     completed,
                     replay_counter,
                 },
-        } = phase
+        } = &self.phase
         else {
             return Err(RsnStaEnd::Unrequested);
         };
         let (key_confirmation, key_encryption) = ptk.connected_keys();
         Ok(RsnStaConnected {
             supplicant: RsnConnectedSupplicant {
-                association,
+                association: self.association.clone(),
                 key_confirmation,
                 key_encryption,
-                completed_message3: completed,
-                frontier: replay_counter,
+                completed_message3: *completed,
+                frontier: *replay_counter,
                 renewal: Renewal::None,
             },
-            message4: RsnStaAnswer::Message4(replay_counter),
+            message4: RsnStaAnswer::Message4(*replay_counter),
         })
     }
 }

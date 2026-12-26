@@ -2350,11 +2350,7 @@ fn a_frame_of_the_previous_connection_holds_the_block_until_its_end_which_change
             unreachable!()
         };
         tag.epoch = left;
-        world.station.epoch = Some({
-            let mut epochs = LinkEpochs::new();
-            epochs.begin();
-            epochs.begin()
-        });
+        world.station.epochs.begin();
         world.command(at(82), 2, StaCommand::Disconnect).unwrap();
         assert!(poll!(world, at(82)).is_none());
         world.end_transmission(at(83), old, FrameEnd::NotSent(Unsent::Stopped));
@@ -3340,7 +3336,7 @@ fn a_link_that_ends_before_message_4_went_has_no_key() {
         };
         assert!(!world.seen.iter().any(keys));
         world.command(at(36), 1, StaCommand::Connect).unwrap();
-        assert!(current_epoch(&world.station.state, world.station.epoch).is_some());
+        assert!(connection(&world.station.state, &world.station.epochs).is_some());
     });
 }
 
@@ -3540,6 +3536,18 @@ fn associated_is_the_first_action_after_the_association_response() {
     }
 }
 
+/// The Open System authentication of a station that joins.
+fn authentication<'w, const G: usize>(world: &'w World<'_, G>) -> &'w StaOpenAuthentication {
+    let State::Join(Join {
+        step: JoinStep::Authenticate(authentication, _),
+        ..
+    }) = &world.station.state
+    else {
+        panic!("it authenticates");
+    };
+    authentication
+}
+
 #[test]
 fn irrelevant_management_while_authentication_waits_for_its_frame_preserves_join() {
     installed(|mint| {
@@ -3552,7 +3560,7 @@ fn irrelevant_management_while_authentication_waits_for_its_frame_preserves_join
         let now = world.advance();
         assert!(world.switches.take(Switch::Configuring));
         // A frame of an earlier attempt is still out.
-        let earlier = world.out(TxPurpose::Authentication { attempt: 0 });
+        let earlier = world.out(TxPurpose::Authentication);
         world.input(now, configured());
         assert!(poll!(world, now).is_none());
         assert!(matches!(world.station.state, State::Join(_)));
@@ -3563,31 +3571,23 @@ fn irrelevant_management_while_authentication_waits_for_its_frame_preserves_join
         foreign_auth[4..10].copy_from_slice(&[2, 0, 0, 0, 0, 0x7a]);
         for input in [&beacon()[..], &probe[..], &foreign_auth[..]] {
             world.deliver(now, input, meta()).unwrap();
-            assert!(matches!(
-                world.station.state,
-                State::Join(Join {
-                    step: JoinStep::Authenticate(Authenticate::NeedSend(_, _)),
-                    ..
-                })
-            ));
+            assert!(authentication(&world).owes_request());
             assert!(poll!(world, now).is_none());
         }
         world.end_transmission(now, earlier, FrameEnd::NotAcknowledged);
         let first = given!(world, now, "the frame's end continues the unsent attempt");
-        let State::Join(Join {
-            step:
-                JoinStep::Authenticate(Authenticate::Exchange {
-                    stage: AuthStage::AwaitSent { attempt, .. },
-                    ..
-                }),
-            ..
-        }) = &world.station.state
-        else {
-            panic!("it awaits its end");
-        };
-        assert_eq!(*attempt, 1, "waiting took no attempt");
-        world.transmitted(first);
-        world.end_transmissions(now);
+        assert!(authentication(&world).request_out());
+        // Waiting took no attempt: two are left.
+        world.end_transmission(now, first, FrameEnd::NotAcknowledged);
+        for _ in 0..2 {
+            let again = given!(world, now, "the next attempt");
+            world.end_transmission(now, again, FrameEnd::NotAcknowledged);
+        }
+        world.switches.off(Switch::HoldConfigured);
+        world.run(now);
+        assert!(world.take().contains(&Seen::Notify(StaNotice::Disconnected(
+            StaDisconnectReason::AuthenticationFailed
+        ))));
     });
 }
 
@@ -3605,7 +3605,6 @@ fn association_waits_for_its_frame_without_consuming_a_request_and_still_expires
             erp: observation.erp,
             channel: world.station.config.channels[0].channel,
             phy: NegotiatedPhy::NonHt,
-            he_set: true,
             step: JoinStep::Associate(
                 StaAssociationRuntime::new(
                     oer_protocols_ieee80211_wire::address::OwnAddress::new(
@@ -4252,7 +4251,7 @@ fn a_repeated_m3_can_replace_group_material_without_reinstalling_the_ptk() {
 }
 
 #[test]
-fn probe_encoding_failure_leaves_and_missing_epoch_reports_link_change() {
+fn a_probe_that_does_not_encode_ends_the_scan() {
     installed(|mint| {
         let mut world = World::new(mint, 3);
         world.command(at(0), 1, StaCommand::Connect).unwrap();
@@ -4265,15 +4264,6 @@ fn probe_encoding_failure_leaves_and_missing_epoch_reports_link_change() {
         assert!(matches!(
             poll!(world, at(0)),
             Some(StaAction::Command(StationCommand::Stop(_)))
-        ));
-        world.station.epoch = None;
-        assert!(matches!(
-            world
-                .station
-                .transition()
-                .0
-                .encode_probe(0, at(1), TxPurpose::Probe),
-            Err(NotGiven::NoConnection)
         ));
         let state = &world.station.state;
         let State::Leave(leave) = state else {
@@ -4318,8 +4308,10 @@ fn restarted<'id, const G: usize>(mut world: World<'id, G>) -> World<'id, G> {
     world.port.on = channel(6);
     world.port.moves = PortMoves::Rests;
     let permits = permits.expect("every command ended");
-    let rested = world.station.rested().ok();
-    drop(rested.expect("its places came back").restart(permits));
+    let Ok(rested) = world.station.rested() else {
+        panic!("everything came back");
+    };
+    drop(rested.restart(permits));
     world
 }
 
@@ -4378,16 +4370,7 @@ fn a_retry_waits_for_the_previous_attempts_end_which_cannot_finish_it() {
             let second = given!(world, now, "retry authentication");
             world.transmitted(second);
             assert!(
-                matches!(
-                    &world.station.state,
-                    State::Join(Join {
-                        step: JoinStep::Authenticate(Authenticate::Exchange {
-                            stage: AuthStage::AwaitSent { .. },
-                            ..
-                        }),
-                        ..
-                    })
-                ),
+                authentication(&world).request_out(),
                 "old {outcome:?} ended the second attempt"
             );
             let response = answer_authentication(world.frames.last().unwrap(), 0).unwrap();
@@ -4416,14 +4399,9 @@ fn review_negotiated_pmf_rejects_unprotected_deauthentication() {
         advertised_beacon[55..].copy_from_slice(&advertised_rsn);
         let (mut world, ptk) = wpa2_associated_by::<2>(mint, &advertised_beacon);
         match &world.station.state {
-            State::Handshake(handshake) => assert!(
-                handshake
-                    .supplicant
-                    .as_ref()
-                    .unwrap()
-                    .group_management()
-                    .is_some()
-            ),
+            State::Handshake(handshake) => {
+                assert!(handshake.supplicant.group_management().is_some())
+            }
             _ => panic!("expected handshake"),
         }
         let mut plain = Vec::from(advertised_rsn);
@@ -4647,20 +4625,6 @@ fn a_key_exchange_message_among_data_is_an_input() {
         .unwrap();
         let frame = downlink_amsdu(&[(LOCAL, 0x888e, m1.as_bytes())]);
         assert_eq!(world.deliver(at(32), &frame, meta()), Ok(()));
-    });
-}
-
-#[test]
-fn a_missing_handshake_supplicant_leaves_the_handshake() {
-    installed(|mint| {
-        let (mut world, _) = wpa2_associated::<2>(mint);
-        let State::Handshake(handshake) = &mut world.station.state else {
-            panic!("expected handshake");
-        };
-        handshake.supplicant = None;
-        assert!(handshake.supplicant().is_none());
-        world.receive(at(40), &beacon());
-        assert!(!matches!(world.station.state, State::Handshake(_)));
     });
 }
 

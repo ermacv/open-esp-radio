@@ -24,20 +24,24 @@ fn begin(now: Instant) -> Result<StaAssociationRuntime, StaAssociationFailure> {
     )
 }
 
-fn transmit(
-    runtime: StaAssociationRuntime,
-    now: Instant,
-) -> (StaAssociationRuntime, StaAssociationAttempt) {
-    let StaAssociationPoll::Transmit { runtime, attempt } = runtime.poll(now) else {
+fn transmit(runtime: &mut StaAssociationRuntime, now: Instant) -> StaAssociationAttempt {
+    let StaAssociationPoll::Transmit(attempt) = runtime.poll(now) else {
         panic!("the request is due");
     };
-    (runtime, attempt)
+    attempt
 }
 
-fn continuing(event: StaAssociationEvent) -> StaAssociationRuntime {
-    let StaAssociationEvent::Irrelevant(runtime) = event else {
-        panic!("the association continues: {event:?}");
-    };
+fn continuing(event: StaAssociationEvent) {
+    assert!(
+        matches!(event, StaAssociationEvent::Going),
+        "the association continues: {event:?}"
+    );
+}
+
+/// One whose first request went at zero.
+fn begun() -> StaAssociationRuntime {
+    let mut runtime = begin(at(0)).unwrap();
+    assert_eq!(transmit(&mut runtime, at(0)).ordinal, 1);
     runtime
 }
 
@@ -67,18 +71,15 @@ fn association_runtime_owns_epoch_schedule_and_timeout() {
     let mut timed_out_at = None;
 
     for millis in 0..=1_000 {
-        runtime = match runtime.poll(at(millis)) {
-            StaAssociationPoll::Idle(runtime) => runtime,
-            StaAssociationPoll::Transmit { runtime, attempt } => {
-                attempts.push((millis, attempt));
-                runtime
-            }
+        match runtime.poll(at(millis)) {
+            StaAssociationPoll::Idle => {}
+            StaAssociationPoll::Transmit(attempt) => attempts.push((millis, attempt)),
             StaAssociationPoll::Failed { failure } => {
                 assert_eq!(failure, StaAssociationFailure::Timeout);
                 timed_out_at = Some(millis);
                 break;
             }
-        };
+        }
     }
 
     assert_eq!(timed_out_at, Some(1_000));
@@ -88,33 +89,34 @@ fn association_runtime_owns_epoch_schedule_and_timeout() {
         assert_eq!(attempt.ordinal, index as u16 + 1);
         assert_eq!(attempt.offset, ms(index as u64 * 160));
     }
-    // There is no runtime owner after the failure terminal. A UI test checks
-    // that a second poll cannot be expressed, including after a successful RX.
+    // Asked again it says the same.
+    assert_eq!(
+        runtime.poll(at(1_001)),
+        StaAssociationPoll::Failed {
+            failure: StaAssociationFailure::Timeout
+        }
+    );
 }
 
 #[test]
 fn the_next_deadline_is_the_next_request_or_the_epoch_deadline() {
-    let runtime = begin(at(5)).unwrap();
+    let mut runtime = begin(at(5)).unwrap();
     assert_eq!(runtime.next_deadline(), at(5));
-    let (runtime, _) = transmit(runtime, at(5));
+    transmit(&mut runtime, at(5));
     assert_eq!(runtime.next_deadline(), at(165));
-    let StaAssociationPoll::Idle(mut runtime) = runtime.poll(at(164)) else {
-        panic!("no request before its deadline");
-    };
+    assert_eq!(runtime.poll(at(164)), StaAssociationPoll::Idle);
     for request in 1..7 {
-        (runtime, _) = transmit(runtime, at(5 + request * 160));
+        transmit(&mut runtime, at(5 + request * 160));
     }
     assert_eq!(runtime.next_deadline(), at(1_005));
 }
 
 #[test]
 fn association_runtime_accepts_only_selected_peer_response() {
-    let runtime = begin(at(0)).unwrap();
-    let (runtime, first) = transmit(runtime, at(0));
-    assert_eq!(first.ordinal, 1);
+    let mut runtime = begun();
     let mut other_peer = association_response(0);
     other_peer[10] ^= 1;
-    let runtime = continuing(runtime.observe_management_frame(&other_peer, at(1)));
+    continuing(runtime.observe_management_frame(&other_peer, at(1)));
     let event = runtime.observe_management_frame(&association_response(0), at(1));
     let StaAssociationEvent::Associated { response } = event else {
         panic!("selected peer succeeds: {event:?}");
@@ -141,7 +143,7 @@ fn association_runtime_accepts_only_selected_peer_response() {
 
 #[test]
 fn association_runtime_reports_peer_disconnect_and_rejection() {
-    let (disconnected, _) = transmit(begin(at(0)).unwrap(), at(0));
+    let mut disconnected = begun();
     failed(
         disconnected.observe_management_frame(&deauthentication(7), at(0)),
         StaAssociationFailure::PeerDisconnect(StaDisconnect {
@@ -149,7 +151,7 @@ fn association_runtime_reports_peer_disconnect_and_rejection() {
             reason_code: oer_protocols_ieee80211_wire::status::ReasonCode::INVALID_CLASS3_FRAME,
         }),
     );
-    let (rejected, _) = transmit(begin(at(0)).unwrap(), at(0));
+    let mut rejected = begun();
     failed(
         rejected.observe_management_frame(&association_response(17), at(0)),
         StaAssociationFailure::Rejected {
@@ -167,20 +169,19 @@ fn refused_temporarily(comeback_tu: u32) -> std::vec::Vec<u8> {
 
 #[test]
 fn a_temporary_refusal_comes_back_once_after_its_comeback_time() {
-    let (runtime, first) = transmit(begin(at(0)).unwrap(), at(0));
-    assert_eq!(first.ordinal, 1);
-    let mut runtime =
-        continuing(runtime.observe_management_frame(&refused_temporarily(1_000), at(0)));
+    let mut runtime = begun();
+    continuing(runtime.observe_management_frame(&refused_temporarily(1_000), at(0)));
     // (1000 + 100) TUs of 1024 us: 1126.4 ms, met by the first millisecond
     // poll at or after it. Poll every prior millisecond to prove no early TX.
     assert_eq!(runtime.next_deadline(), Instant::from_micros(1_126_400));
     for millis in 1..=1_126 {
-        let StaAssociationPoll::Idle(next) = runtime.poll(at(millis)) else {
-            panic!("comeback has not elapsed");
-        };
-        runtime = next;
+        assert_eq!(
+            runtime.poll(at(millis)),
+            StaAssociationPoll::Idle,
+            "comeback has not elapsed"
+        );
     }
-    let (runtime, again) = transmit(runtime, at(1_127));
+    let again = transmit(&mut runtime, at(1_127));
     assert_eq!(again.ordinal, 1);
     assert_eq!(again.offset, Duration::ZERO);
     failed(
@@ -193,14 +194,14 @@ fn a_temporary_refusal_comes_back_once_after_its_comeback_time() {
 
 #[test]
 fn a_long_or_unnamed_temporary_refusal_ends_the_association() {
-    let (long, _) = transmit(begin(at(0)).unwrap(), at(0));
+    let mut long = begun();
     failed(
         long.observe_management_frame(&refused_temporarily(5_001), at(0)),
         StaAssociationFailure::ComebackRefused {
             comeback: oer_protocols_ieee80211_wire::tsf::ComebackTime::new(5_001),
         },
     );
-    let (unnamed, _) = transmit(begin(at(0)).unwrap(), at(0));
+    let mut unnamed = begun();
     failed(
         unnamed.observe_management_frame(&association_response(30), at(0)),
         StaAssociationFailure::Rejected {
@@ -221,7 +222,7 @@ fn association_and_comeback_require_the_complete_response_deadline() {
     // One case cannot fit the comeback itself; another fits the comeback,
     // but cannot fit its new response epoch. Both end explicitly.
     for now in [last_start, Instant::from_micros(u64::MAX - 6_000_000)] {
-        let runtime = begin(now).unwrap();
+        let mut runtime = begin(now).unwrap();
         failed(
             runtime.observe_management_frame(&refused_temporarily(5_000), now),
             StaAssociationFailure::DeadlineOverflow,
@@ -230,9 +231,9 @@ fn association_and_comeback_require_the_complete_response_deadline() {
 }
 
 #[test]
-fn disconnect_during_comeback_consumes_the_owner_and_keeps_accounting() {
-    let runtime = begin(at(0)).unwrap();
-    let runtime = continuing(runtime.observe_management_frame(&refused_temporarily(100), at(1)));
+fn disconnect_during_comeback_ends_it() {
+    let mut runtime = begin(at(0)).unwrap();
+    continuing(runtime.observe_management_frame(&refused_temporarily(100), at(1)));
     failed(
         runtime.observe_management_frame(&deauthentication(8), at(2)),
         StaAssociationFailure::PeerDisconnect(StaDisconnect {
