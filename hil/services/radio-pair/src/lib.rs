@@ -67,6 +67,8 @@ oer_protocols_host_link_wire::messages! {
     topic QueueRan = "radio-pair/queue-ran";
     endpoint Marks = "radio-pair/marks" => Marked;
     topic Marked = "radio-pair/marked";
+    endpoint TsfRead = "radio-pair/tsf-read" => TsfIs;
+    topic TsfIs = "radio-pair/tsf-is";
     endpoint Agreement = "radio-pair/agreement" => Agreed;
     topic Agreed = "radio-pair/agreed";
     endpoint HandOver = "radio-pair/hand-over" => HandedOver;
@@ -2486,8 +2488,33 @@ oer_protocols_host_link_device::service! {
         ResetWords(ResetWords) => command reset_words,
         Agreement(Agreement) => command agreement,
         Marks(Marks) => command marks,
+        TsfRead(TsfRead) => command tsf_read,
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+/// MEASURE: the receiver's two TSFs: started, or read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TsfRead {
+    Start,
+    Read,
+}
+
+/// MEASURE
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TsfIs {
+    Read {
+        /// The system timer's microseconds before the first and after each.
+        before: u64,
+        access_point: u64,
+        between: u64,
+        station: u64,
+        after: u64,
+        /// The slow clock's word and its enable.
+        period: u32,
+        updates: bool,
+    },
+    Refused(Refusal),
+}

@@ -499,7 +499,11 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         seed,
         station,
         ap,
-        slow_clock: oer_soc_espressif_esp32s31_composition::slow_clock_period()?,
+        slow_clock: if cfg!(feature = "zero-period") {
+            oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod::ZERO
+        } else {
+            oer_soc_espressif_esp32s31_composition::slow_clock_period()?
+        },
     };
     let (session, parts) = split(
         RADIO.take(radio_place),
@@ -1499,11 +1503,18 @@ pub(crate) enum Answer {
     ResetWords(service::ResetWordsRead),
     Agreed(service::Agreed),
     Marked(service::Marked),
+    TsfIs(service::TsfIs),
 }
 
 impl From<service::Agreed> for Answer {
     fn from(answer: service::Agreed) -> Self {
         Self::Agreed(answer)
+    }
+}
+
+impl From<service::TsfIs> for Answer {
+    fn from(answer: service::TsfIs) -> Self {
+        Self::TsfIs(answer)
     }
 }
 
@@ -1682,6 +1693,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::ResetWords(answer) => frame.write(answer),
             Self::Agreed(answer) => frame.write(answer),
             Self::Marked(answer) => frame.write(answer),
+            Self::TsfIs(answer) => frame.write(answer),
         }
     }
 }
@@ -2066,6 +2078,7 @@ pub(crate) fn refused(request: ReceiverCommand, refusal: Refusal) -> Answer {
         ReceiverCommand::LastPass(_) => service::LastPassed::Refused(refusal).into(),
         ReceiverCommand::SetPasses(_) => service::PassesSet::Refused(refusal).into(),
         ReceiverCommand::Marks(_) => service::Marked::Refused(refusal).into(),
+        ReceiverCommand::TsfRead(_) => service::TsfIs::Refused(refusal).into(),
         ReceiverCommand::Agreement(_) => service::Agreed::Refused(refusal).into(),
     }
 }
@@ -2570,6 +2583,28 @@ async fn running<'x>(
                 id.answer(Outcome::Marks(Marks { taken, answering }))
             }
             ReceiverCommand::Marks(request) => answer(id, || kept.stored.marks.page(request.page)),
+            ReceiverCommand::TsfRead(request) => {
+                let mut hal = up.run.access().wifi_mac_hal();
+                if matches!(request, service::TsfRead::Start) {
+                    hal.reset_and_start_access_point_tsf();
+                    hal.enable_station_tsf();
+                }
+                let before = kept.timer.now().as_micros();
+                let access_point = hal.access_point_tsf();
+                let between = kept.timer.now().as_micros();
+                let station = hal.station_tsf();
+                let after = kept.timer.now().as_micros();
+                let (period, updates) = hal.measure_slow_clock();
+                answer(id, || service::TsfIs::Read {
+                    before,
+                    access_point,
+                    between,
+                    station,
+                    after,
+                    period,
+                    updates,
+                })
+            }
             ReceiverCommand::ResetWords(_) => answer(id, || {
                 match (kept.stored.first_words, kept.stored.stop_words) {
                     (Some(first), Some((running, reset))) => service::ResetWordsRead::Read {

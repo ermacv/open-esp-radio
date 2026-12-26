@@ -10,6 +10,8 @@ description = "The receive ring's atoms on the stand: cold publication, serve wi
 build = "build.rs"
 
 [features]
+# MEASURE
+zero-period = []
 # The ring of six descriptors, 1 280 bytes in the five that the walker's list has
 # at once, for the cases of a chain over that whole list: the sender's frames fill
 # no list of fifteen.

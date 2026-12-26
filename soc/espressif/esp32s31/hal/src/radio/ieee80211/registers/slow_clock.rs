@@ -18,6 +18,9 @@ pub struct SlowClockPeriod(U32<18>);
 const MICROSECOND: u32 = 1 << 12;
 
 impl SlowClockPeriod {
+    /// MEASURE: what the word held before the change.
+    pub const ZERO: Self = Self(U32::ZERO);
+
     /// The period of a slow clock that runs at `rate`, rounded down; none of one below 15 626 Hz,
     /// whose period the word does not hold.
     pub const fn of(rate: Hertz) -> Option<Self> {
@@ -33,6 +36,15 @@ impl SlowClockPeriod {
 }
 
 impl<M: MacPlacement, S> WifiRadioRegisters<M, S> {
+    /// MEASURE: the period as the word holds it, and whether the update is on.
+    pub fn measure_slow_clock(&self) -> (u32, bool) {
+        let rtc = &self.power.rtc_timer_update;
+        (
+            rtc.read_slow_clock_calibration().value().get(),
+            rtc.read_rtc_timer_update_control().lp_clock_sync_enable(),
+        )
+    }
+
     /// Start the MAC timer's update by the slow clock of `period`: the last
     /// two edges of `hal_init`'s direct tail.
     ///

@@ -421,6 +421,11 @@ impl<M: MacPlacement> WifiMacHal<'_, M> {
         self.pac_mut().set_station_tsf(value);
     }
 
+    /// MEASURE
+    pub fn measure_slow_clock(&self) -> (u32, bool) {
+        self.pac().measure_slow_clock()
+    }
+
     /// The Wi-Fi MAC's local time, whose readings the receive headers carry.
     pub fn mac_local_time(&self) -> Reading<MacTime> {
         self.pac().mac_local_time().now()
