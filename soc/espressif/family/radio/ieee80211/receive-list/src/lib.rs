@@ -25,19 +25,15 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 extern crate std;
 
 use core::marker::PhantomData;
 
-use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
-    FitRefused, FrameBytes, Unit, UnitBytes,
-};
-
 use oer_portable_values_bounded::Index;
 
-#[cfg(test)]
-mod model;
+#[cfg(any(test, feature = "test-support"))]
+pub mod model;
 #[cfg(test)]
 mod tests;
 
@@ -924,84 +920,5 @@ impl<'v, 'w, const N: usize, P: Port<N>> ChainUnit<'v, 'w, N, P> {
         self.walk.port.rearm(Rearmable { unit: self.unit });
         self.walk.linked(self.unit);
         Ok(())
-    }
-}
-
-impl<'w, const N: usize, P: Port<N>> oer_soc_espressif_family_radio_ieee80211_receive_keeper::Walk
-    for Walk<'w, N, P>
-{
-    type Buffer = P::Buffer;
-    type Blocked = RebindBlocked;
-    type Single<'u>
-        = SingleUnit<'u, 'w, N, P>
-    where
-        Self: 'u;
-    type Chain<'u>
-        = ChainUnit<'u, 'w, N, P>
-    where
-        Self: 'u;
-
-    fn next_unit(&mut self) -> Option<Unit<SingleUnit<'_, 'w, N, P>, ChainUnit<'_, 'w, N, P>>> {
-        Walk::next_unit(self).map(|offered| match offered {
-            Offered::Single(single) => Unit::Single(single),
-            Offered::Chain(chain) => Unit::Chain(chain),
-        })
-    }
-}
-
-impl<'v, 'w, const N: usize, P: Port<N>>
-    oer_soc_espressif_family_radio_ieee80211_receive_keeper::Single for SingleUnit<'v, 'w, N, P>
-{
-    type Buffer = P::Buffer;
-    type Blocked = RebindBlocked;
-    type Exchange = Exchange<'v, 'w, N, P>;
-
-    fn frame_len(&self) -> FrameBytes {
-        FrameBytes::new(self.len())
-    }
-
-    fn exchange(self) -> Result<Exchange<'v, 'w, N, P>, (RebindBlocked, Self)> {
-        SingleUnit::exchange(self)
-    }
-}
-
-impl<const N: usize, P: Port<N>> oer_soc_espressif_family_radio_ieee80211_receive_keeper::Exchange
-    for Exchange<'_, '_, N, P>
-{
-    type Buffer = P::Buffer;
-
-    fn rebind(self, spare: P::Buffer) -> P::Buffer {
-        Exchange::rebind(self, spare)
-    }
-}
-
-impl<'v, 'w, const N: usize, P: Port<N>>
-    oer_soc_espressif_family_radio_ieee80211_receive_keeper::Chain for ChainUnit<'v, 'w, N, P>
-{
-    type Blocked = RebindBlocked;
-    type Fit<const L: usize> = ChainFit<'v, 'w, N, P, L>;
-
-    fn fit<const L: usize>(
-        self,
-    ) -> Result<ChainFit<'v, 'w, N, P, L>, (FitRefused<RebindBlocked>, Self)> {
-        ChainUnit::fit::<L>(self).map_err(|(refused, chain)| {
-            let refused = match refused {
-                CopyRefused::Short { .. } => FitRefused::Longer,
-                CopyRefused::Blocked(blocked) => FitRefused::Blocked(blocked),
-            };
-            (refused, chain)
-        })
-    }
-
-    fn discard(self) -> Result<(), (RebindBlocked, Self)> {
-        ChainUnit::discard(self)
-    }
-}
-
-impl<const N: usize, P: Port<N>, const L: usize>
-    oer_soc_espressif_family_radio_ieee80211_receive_keeper::Fit<L> for ChainFit<'_, '_, N, P, L>
-{
-    fn join(self, place: &mut [u8; L]) -> UnitBytes {
-        UnitBytes::new(ChainFit::join(self, place))
     }
 }

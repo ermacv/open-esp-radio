@@ -68,6 +68,8 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
         self.dma.modify_rx_descriptor_lower_limit(|w| {
             w.set_offset(FIRST_OFFSET);
         });
+        // The window the descriptors lie in: the DMA window the link places
+        // them in, the field's placement prefix.
         self.dma.modify_rx_descriptor_high_window(|w| {
             w.set_address_high_prefix();
         });
@@ -92,14 +94,6 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     /// clears it when it accepts the request.
     pub(crate) fn mac_rx_reload_pending(&self) -> bool {
         self.dma.rx_control_append_descriptor_reload_pending()
-    }
-
-    /// Select the internal-SRAM address window the descriptors lie in: the
-    /// DMA window the link places them in, the field's placement prefix.
-    pub(crate) fn configure_mac_rx_descriptor_window(&mut self) {
-        self.dma.modify_rx_descriptor_high_window(|w| {
-            w.set_address_high_prefix();
-        });
     }
 
     /// Publish a descriptor head: a placed descriptor, so inside the DMA

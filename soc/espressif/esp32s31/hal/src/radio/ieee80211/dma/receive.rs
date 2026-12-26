@@ -267,7 +267,6 @@ where
         let walker = of(&mut held);
         let descriptors = &*table.descriptors;
         walker.initialize_prefix();
-        walker.configure_window();
         // Every descriptor armed; all but the last linked to the next, the one
         // before the last the tail (its link zero), the last linked by none:
         // the order holds it.
@@ -514,17 +513,6 @@ where
     W: Walker,
     K: SettleCounter + ?Sized,
 {
-    /// The unit's run: its slots from `first` to the ring's end, then from
-    /// its start; `None` is not a case (an `Index<N>` is below `N` and a
-    /// unit's count is at most `N`), the language cannot see that.
-    fn run(&self, unit: &Completed<N>) -> Option<[&[BufferIndex<B>]; 2]> {
-        let (b, a) = self.slots.split_at_checked(unit.first().get())?;
-        let in_a = a.len().min(unit.count());
-        let (run_a, _) = a.split_at_checked(in_a)?;
-        let (run_b, _) = b.split_at_checked(unit.count().saturating_sub(in_a))?;
-        Some([run_a, run_b])
-    }
-
     /// The descriptor `at`.
     fn descriptor(&self, at: Index<N>) -> RxDescriptor<'_> {
         RxDescriptor::of(at.entry(self.descriptors))
@@ -599,14 +587,10 @@ where
     }
 
     fn rebind(&mut self, unit: Exchangeable<N, Span<B>>, spare: Handle<B>) -> Handle<B> {
-        let at = unit.unit().first().get();
-        let (Some(slot), Some(descriptor)) = (self.slots.get_mut(at), self.descriptors.get(at))
-        else {
-            // Not a case: an `Index<N>` is below `N`. Nothing exchanged.
-            return spare;
-        };
+        let at = unit.unit().first();
         let (spare, buffer) = self.arena.lend(spare);
-        RxDescriptor::of(descriptor).publish_owned(RxRing::<B, BYTES, N, W>::ARMED, buffer, None);
+        self.descriptor(at)
+            .publish_owned(RxRing::<B, BYTES, N, W>::ARMED, buffer, None);
         #[expect(
             unsafe_code,
             reason = "the receive ring's release proof: a completed unit"
@@ -621,20 +605,18 @@ where
         // `HW_RX_REBIND_AT_LAST_20261118`), released once. The span begins at
         // the frame. The late header bytes, 48 to 55, lie below the floor and so
         // under no span (`super::FLOOR`).
-        let released = unsafe { Released::assume(*slot, unit.frame()) };
-        *slot = spare;
+        let released = unsafe { Released::assume(at.read(self.slots), unit.frame()) };
+        *at.slot(self.slots) = spare;
         self.arena.reclaim(released)
     }
 
     fn copy_chain(&self, unit: &Completed<N>, last: LastBytes<B>, into: &mut [u8]) -> usize {
-        let Some(lents) = self.run(unit) else {
-            return 0;
-        };
         Chain {
             arena: &self.arena,
-            lents,
-            last,
+            lents: self.slots,
+            first: unit.first(),
             count: unit.count(),
+            last,
         }
         .copy_to(into)
     }
@@ -691,18 +673,21 @@ where
 /// `LENGTH` are the unit's bytes). The header's octets 48 to 55, which the MAC
 /// may write after the completion, are copied as they stand then; they hold no
 /// field of `WifiRxControlPrefix` (`HW_RX_HEADER_LATE_WRITE_20261118`).
-pub struct Chain<'f, B, const BYTES: usize>
+pub struct Chain<'f, B, const BYTES: usize, const N: usize>
 where
     B: Brand<Window = DmaWindow>,
 {
     arena: &'f Arena<B, BYTES>,
-    lents: [&'f [BufferIndex<B>]; 2],
+    /// The ring's buffers, by their descriptors.
+    lents: &'f [BufferIndex<B>; N],
+    /// The unit's descriptors: `count` from `first`, across the ring's end.
+    first: Index<N>,
+    count: usize,
     /// The last buffer's bytes; every buffer before it is whole.
     last: LastBytes<B>,
-    count: usize,
 }
 
-impl<B, const BYTES: usize> Chain<'_, B, BYTES>
+impl<B, const BYTES: usize, const N: usize> Chain<'_, B, BYTES, N>
 where
     B: Brand<Window = DmaWindow>,
 {
@@ -710,7 +695,8 @@ where
     /// copied.
     pub fn copy_to(&self, out: &mut [u8]) -> usize {
         let mut copied = 0;
-        for (offset, lent) in self.lents.into_iter().flatten().enumerate() {
+        for offset in 0..self.count {
+            let lent = self.first.advance(offset).entry(self.lents);
             let (span, below) = match self.last {
                 _ if offset + 1 != self.count => (Span::FULL, B::FLOOR),
                 LastBytes::Floor(bytes, empty) => (empty, bytes),

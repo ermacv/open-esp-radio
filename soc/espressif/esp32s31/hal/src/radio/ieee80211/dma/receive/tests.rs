@@ -91,7 +91,6 @@ pub(crate) struct ModelWalker {
     links: Option<Links>,
     base: Option<u32>,
     prefix: bool,
-    window: bool,
     enabled: bool,
     rings: usize,
     cursors: VecDeque<(u32, u32)>,
@@ -126,9 +125,6 @@ impl Operations for ModelWalker {
     }
     fn initialize_prefix(&mut self) {
         self.prefix = true;
-    }
-    fn configure_window(&mut self) {
-        self.window = true;
     }
     fn write_base(&mut self, head: DmaRef<WifiRxDmaDescriptor>) {
         self.base = Some(head.address().get());
@@ -511,7 +507,7 @@ fn the_cold_publication_arms_and_links_the_ring_and_publishes_its_head_as_base()
         Some(bench.descriptor_address(0)),
         "BASE = the ring's head: no descriptor outside the rotation"
     );
-    assert!(ring.walker.window);
+    assert!(ring.walker.prefix);
     assert!(!ring.walker.enabled, "the walker is started apart");
     assert_eq!(ring.walker.rings, 0);
 }
@@ -744,8 +740,11 @@ fn a_chain_is_copied_as_far_as_the_place_reaches_and_counted() {
     let floor = frames::Rx::FLOOR;
     // No two octets of the chain's reach are at the same value 251 apart.
     let written = |buffer: usize| (0..SIZE).map(move |at| ((buffer * SIZE + at) % 251) as u8);
+    // The run crosses the ring's end: its second buffer is the ring's first.
+    let first = Index::<RING>::new(RING - 1).unwrap();
     for buffer in 0..3 {
-        bench.write_buffer(buffer, &written(buffer).collect::<Vec<_>>());
+        let at = first.advance(buffer).get();
+        bench.write_buffer(at, &written(buffer).collect::<Vec<_>>());
     }
     let span = |len| Span::new(floor, len).unwrap();
     let chains = [2, 3].into_iter().flat_map(|count| {
@@ -758,13 +757,12 @@ fn a_chain_is_copied_as_far_as_the_place_reaches_and_counted() {
         ]
     });
     for (count, last, length) in chains {
-        // The run over the ring's end: its second part holds one buffer.
-        let (run, rest) = bench.ring.slots[..count].split_at(count - 1);
         let chain = Chain {
             arena: &bench.ring.arena,
-            lents: [run, rest],
-            last,
+            lents: &bench.ring.slots,
+            first,
             count,
+            last,
         };
         assert_eq!((count - 1) * SIZE + last.len(), length);
         let expected: Vec<u8> = (0..count).flat_map(written).take(length).collect();

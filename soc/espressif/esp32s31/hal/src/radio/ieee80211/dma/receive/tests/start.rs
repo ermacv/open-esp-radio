@@ -189,7 +189,6 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     // The ring's cold publication: BASE is its first descriptor, written once
     // the descriptors are in memory.
     walker.initialize_mac_rx_buffer_prefix();
-    walker.configure_mac_rx_descriptor_window();
     walker.order_device_accesses();
     walker.write_mac_rx_descriptor_base(DmaRef::model(TABLE_BASE));
     walker.order_device_accesses();

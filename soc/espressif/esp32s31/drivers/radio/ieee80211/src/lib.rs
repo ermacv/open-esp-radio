@@ -45,7 +45,7 @@ use oer_soc_espressif_family_contracts_platform::LevelRun;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
     Down, Ends, Place, Served, Spares, Stop,
 };
-use oer_soc_espressif_family_radio_ieee80211_receive_list::{Anomaly, RebindBlocked};
+use oer_soc_espressif_family_radio_ieee80211_receive_list::Anomaly;
 
 pub mod he;
 pub mod life;
@@ -116,7 +116,7 @@ pub type Indication = Set<Indicated>;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Service<C> {
     /// The keeper's report of the service.
-    pub served: Served<RebindBlocked>,
+    pub served: Served,
     /// The walk's end: `Ok`, or the anomaly the order observed.
     pub end: Result<(), Anomaly<C>>,
 }
@@ -178,7 +178,7 @@ pub enum KeeperOutcome<C> {
 
 impl KeeperRecord {
     /// A service counted.
-    fn count(&mut self, served: &Served<RebindBlocked>) {
+    fn count(&mut self, served: &Served) {
         self.rebound = self.rebound.saturating_add(served.rebound);
         self.joined = self.joined.saturating_add(served.joined);
         self.longer = self.longer.saturating_add(served.longer);
