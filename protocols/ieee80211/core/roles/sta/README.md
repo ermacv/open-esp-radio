@@ -654,6 +654,6 @@ Module tests exercise stale handshake and rule ends and what is said of a group 
   tells its access point its power state, and never sleeps. No power save
   on hardware.
 - **The station is not silent around a move of its network.** An announcement may ask that nobody sends until the
-  switch (IEEE Std 802.11-2024, 9.4.2.17), and on the new channel nothing should go before the access point is
-  heard there (11.8.8.2). The station's data and its own frames go on in both.
+  switch, and none may then (IEEE Std 802.11-2024, 11.8.9). On the new channel nothing should go before the access
+  point is heard there, where it named the longest time that its switch takes (11.8.8.2). The station's data and its own frames go on in both.
 - **A switch is read from beacons alone**, not from the Action frames that announce it too.
