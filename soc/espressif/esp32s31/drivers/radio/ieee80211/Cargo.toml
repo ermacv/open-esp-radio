@@ -13,6 +13,7 @@ readme = "README.md"
 # MEASURE: a completion without the queue's disable: with a read of CONTROL, or with nothing.
 measure-reads = []
 measure-nothing = []
+measure-span = []
 
 [dependencies]
 oer-ip-espressif-wifi-mac-block = { path = "../../../../../../ip/espressif/wifi-mac/block" }
