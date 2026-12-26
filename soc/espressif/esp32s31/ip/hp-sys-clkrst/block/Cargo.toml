@@ -14,6 +14,7 @@ oer-portable-values-bounded = { path = "../../../../../../portable/values/bounde
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 
 [dev-dependencies]
+oer-ip-espressif-ecc-block = { path = "../../../../../../ip/espressif/ecc/block" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
 oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
 oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }

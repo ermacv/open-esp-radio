@@ -209,6 +209,19 @@ fn a_unit_asks_its_instance_for_the_source_of_each_handler_s_part() {
 }
 
 #[test]
+fn each_reset_a_unit_asks_for_is_a_type_of_it() {
+    let rust = unit().render().expect("the unit renders");
+    let resets = rust
+        .split_once("pub mod resets {")
+        .and_then(|(_, rest)| rest.split_once("\n}\n"))
+        .expect("the module of the roles")
+        .0;
+    assert!(resets.contains("pub enum Block {}"), "{resets}");
+    assert_eq!(resets.matches("enum").count(), 1, "{resets}");
+    assert!(!rust.contains("enum Bus"), "a clock is no reset");
+}
+
+#[test]
 fn every_word_lies_in_one_division_or_is_named_as_undivided() {
     for (edit, entity, reason) in [
         (

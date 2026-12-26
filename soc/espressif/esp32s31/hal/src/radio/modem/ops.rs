@@ -8,18 +8,16 @@ use oer_soc_espressif_esp32s31_pac::dictionaries::{IcgState, Reset};
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_wifi_baseband_reset<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconResets<P>,
     value: Reset,
 ) {
-    registers.modify_modem_rst_conf(|w| {
-        w.set_rst_wifibb(value);
-    });
+    registers.lend().wifi_bb.set_baseband_reset(value);
 }
 
 // SOURCE: ESP-IDF 4d80c1b2 `esp_hal_regi2c/esp32s31/include/hal/regi2c_ctrl_ll.h:66-69`
 // (`regi2c_ctrl_ll_master_configure_clock`), S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn restore_phy_i2c_160mhz_source<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: oer_soc_espressif_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m,
 ) {
     registers.modify_clk_conf(|w| {
@@ -29,7 +27,7 @@ pub(crate) fn restore_phy_i2c_160mhz_source<P: Placement>(
 
 // SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn enable_wifi_mac_clocks<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
 ) {
     registers.modify_clk_conf1(|w| {
         w.set_clk_wifibb_22m_en(ClockGate::Enabled);
@@ -48,12 +46,10 @@ pub(crate) fn enable_wifi_mac_clocks<P: Placement>(
 
 // SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_wifi_mac_reset<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconResets<P>,
     value: Reset,
 ) {
-    registers.modify_modem_rst_conf(|w| {
-        w.set_rst_wifimac(value);
-    });
+    registers.lend().wifi_mac.set_mac_reset(value);
 }
 
 // SOURCE: S31_MODEM_SYSCON_STRUCT, S31_ESP_PACS_SVD.
@@ -120,7 +116,7 @@ pub(crate) fn set_mac_baseband_enable<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn prepare_modem_syscon_clock_map<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
 ) {
     registers.modify_clk_conf_power_st(|w| {
         w.set_clk_zb_st_map(w.clk_zb_st_map().with(IcgState::NogatingActive));
@@ -146,7 +142,7 @@ pub(crate) fn prepare_modem_syscon_clock_map<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_modem_wifi_mac_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
@@ -156,7 +152,7 @@ pub(crate) fn set_modem_wifi_mac_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_modem_wifi_baseband_clocks<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
@@ -172,7 +168,7 @@ pub(crate) fn set_modem_wifi_baseband_clocks<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_modem_wifi_apb_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
@@ -182,7 +178,7 @@ pub(crate) fn set_modem_wifi_apb_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_modem_wifi_baseband_44m_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
@@ -192,7 +188,7 @@ pub(crate) fn set_modem_wifi_baseband_44m_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_modem_ieee802154_apb_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf(|w| {
@@ -202,7 +198,7 @@ pub(crate) fn set_modem_ieee802154_apb_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_modem_ieee802154_mac_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf(|w| {
@@ -212,7 +208,7 @@ pub(crate) fn set_modem_ieee802154_mac_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_modem_frontend_apb_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
@@ -222,7 +218,7 @@ pub(crate) fn set_modem_frontend_apb_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_modem_frontend_80m_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
@@ -232,7 +228,7 @@ pub(crate) fn set_modem_frontend_80m_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_modem_frontend_160m_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
@@ -242,7 +238,7 @@ pub(crate) fn set_modem_frontend_160m_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_modem_frontend_dac_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
@@ -252,7 +248,7 @@ pub(crate) fn set_modem_frontend_dac_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_modem_frontend_pwdet_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
@@ -262,7 +258,7 @@ pub(crate) fn set_modem_frontend_pwdet_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_modem_frontend_adc_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
@@ -272,7 +268,7 @@ pub(crate) fn set_modem_frontend_adc_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_bluetooth_wifi_baseband_80x1_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
@@ -282,7 +278,7 @@ pub(crate) fn set_bluetooth_wifi_baseband_80x1_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_bluetooth_etm_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf(|w| {
@@ -292,7 +288,7 @@ pub(crate) fn set_bluetooth_etm_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_bluetooth_mac_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
@@ -302,7 +298,7 @@ pub(crate) fn set_bluetooth_mac_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_bluetooth_peripheral_clocks<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf(|w| {
@@ -316,7 +312,7 @@ pub(crate) fn set_bluetooth_peripheral_clocks<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_bluetooth_apb_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
@@ -326,7 +322,7 @@ pub(crate) fn set_bluetooth_apb_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_bluetooth_modem_security_apb_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf(|w| {
@@ -336,7 +332,7 @@ pub(crate) fn set_bluetooth_modem_security_apb_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_bluetooth_baseband_clock<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
@@ -346,7 +342,7 @@ pub(crate) fn set_bluetooth_baseband_clock<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_bluetooth_mac_reset<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconResets<P>,
     value: Reset,
 ) {
     registers.modify_modem_rst_conf(|w| {
@@ -356,7 +352,7 @@ pub(crate) fn set_bluetooth_mac_reset<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_bluetooth_mac_apb_reset<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconResets<P>,
     value: Reset,
 ) {
     registers.modify_modem_rst_conf(|w| {
@@ -366,7 +362,7 @@ pub(crate) fn set_bluetooth_mac_apb_reset<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_bluetooth_timer_reset<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconResets<P>,
     value: Reset,
 ) {
     registers.modify_modem_rst_conf(|w| {
@@ -376,7 +372,7 @@ pub(crate) fn set_bluetooth_timer_reset<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_bluetooth_modem_ecb_reset<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconResets<P>,
     value: Reset,
 ) {
     registers.modify_modem_rst_conf(|w| {
@@ -386,7 +382,7 @@ pub(crate) fn set_bluetooth_modem_ecb_reset<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_bluetooth_modem_ccm_reset<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconResets<P>,
     value: Reset,
 ) {
     registers.modify_modem_rst_conf(|w| {
@@ -396,7 +392,7 @@ pub(crate) fn set_bluetooth_modem_ccm_reset<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_bluetooth_modem_bah_reset<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconResets<P>,
     value: Reset,
 ) {
     registers.modify_modem_rst_conf(|w| {
@@ -406,7 +402,7 @@ pub(crate) fn set_bluetooth_modem_bah_reset<P: Placement>(
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn set_bluetooth_modem_security_reset<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconResets<P>,
     value: Reset,
 ) {
     registers.modify_modem_rst_conf(|w| {

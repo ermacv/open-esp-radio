@@ -1,12 +1,12 @@
 //! The model against known answers and the block's own atoms over it.
 
 use oer_ip_espressif_ecc_block::{
-    Calculation, Done, Ecc as Accelerator, Memory, ModBase, Number, ResetLine, Right, SecurityMode,
+    Calculation, Done, Ecc as Accelerator, Memory, ModBase, Number, Right, SecurityMode,
     VerificationResult, WorkMode,
-    registers::{Engine, SIZE, Status},
+    registers::{Engine, SIZE, Status, resets},
     split,
 };
-use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_machine_mmio::{Block, ResetLine, hook::Hooked};
 use oer_portable_machine_model::{JournalLog, Region, RunInstant};
 use oer_portable_values_address_space::Address;
 
@@ -92,10 +92,11 @@ impl Right for Handler {
 /// The block's reset, which the model has beside its words.
 struct Reset<'a>(&'a Log);
 
-impl ResetLine for Reset<'_> {
-    fn pulse(&self) {
+impl ResetLine<resets::Block> for Reset<'_> {
+    fn assert(&self) {
         self.0.answers().reset(now(self.0));
     }
+    fn release(&self) {}
 }
 
 /// `body` with the block's parts over the model, which the journal holds.
@@ -145,7 +146,8 @@ fn a_product_ends_in_its_time_with_the_interrupt_and_the_handler_clears_it() {
         accelerator.load(Memory::K, &TWO);
         accelerator.load(Memory::Px, &G.0);
         accelerator.load(Memory::Py, &G.1);
-        let running = accelerator.raise(calculation(WorkMode::PointMultiply), Reset(log));
+        let reset = Reset(log);
+        let running = accelerator.raise(calculation(WorkMode::PointMultiply), &reset);
         pass(log, 7_443);
         assert!(!log.answers().raises(now(log)));
         pass(log, 1);
@@ -243,7 +245,8 @@ fn the_reset_ends_a_product_with_no_status_and_leaves_the_scalar() {
         accelerator.load(Memory::K, &TWO);
         accelerator.load(Memory::Px, &G.0);
         accelerator.load(Memory::Py, &G.1);
-        let running = accelerator.raise(calculation(WorkMode::PointMultiply), Reset(log));
+        let reset = Reset(log);
+        let running = accelerator.raise(calculation(WorkMode::PointMultiply), &reset);
         pass(log, 100);
         log.answers().reset(now(log));
         pass(log, 10_000);

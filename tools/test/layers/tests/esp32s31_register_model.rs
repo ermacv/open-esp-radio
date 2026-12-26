@@ -372,10 +372,10 @@ fn the_esp32s31_policy_loads_over_the_root() {
         policy.part(*id).expect("the owner is a part").name.as_str()
     };
     for (word, expected) in [
-        ("MODEM_SYSCON.CLK_CONF", "ModemSysconClockReset"),
-        ("MODEM_SYSCON.CLK_CONF1", "ModemSysconClockReset"),
-        ("MODEM_SYSCON.CLK_CONF_POWER_ST", "ModemSysconClockReset"),
-        ("MODEM_SYSCON.MODEM_RST_CONF", "ModemSysconClockReset"),
+        ("MODEM_SYSCON.CLK_CONF", "ModemSysconClocks"),
+        ("MODEM_SYSCON.CLK_CONF1", "ModemSysconClocks"),
+        ("MODEM_SYSCON.CLK_CONF_POWER_ST", "ModemSysconClocks"),
+        ("MODEM_SYSCON.MODEM_RST_CONF", "ModemSysconResets"),
         ("MODEM_SYSCON.WIFI_BB_CFG", "ModemSysconRadio"),
         ("MODEM_LPCON.LP_TIMER_CONF", "BluetoothLpTimerClock"),
         ("MODEM_LPCON.COEX_LP_CLK_CONF", "CoexLpClock"),

@@ -7,7 +7,8 @@
 //!
 //! What a chip adds is in types: an instance is a type with a base
 //! (`oer_portable_machine_mmio::Instance`), and the unit's `Outputs` asks it for
-//! the source each interrupt output is bound to.
+//! the source each interrupt output is bound to. Each reset that the unit asks for is a
+//! type (`resets`), by which a chip binds the instance's line.
 
 use oer_portable_values_address_space::Offset;
 use std::{
@@ -717,6 +718,7 @@ impl Unit {
         if !self.outputs().is_empty() {
             render_outputs(&mut output, self);
         }
+        render_resets(&mut output, self);
         for (position, division) in self.file.divisions.iter().enumerate() {
             let Some(owner) = self.owner(position) else {
                 continue;
@@ -884,6 +886,35 @@ fn render_outputs(output: &mut String, unit: &Unit) {
                 "///\n/// SOURCE: {}.\nconst {}: oer_portable_machine_mmio::SourceNumber;",
                 bound.sources.join(", "),
                 bound.name
+            ),
+        );
+    }
+    output.push_str("}\n\n");
+}
+
+/// A type for each reset the type asks its instance for: the role by which the chip
+/// says whose line holds the instance (`oer_portable_machine_mmio::Resets`).
+fn render_resets(output: &mut String, unit: &Unit) {
+    let inputs = unit.inputs();
+    if inputs.resets.is_empty() {
+        return;
+    }
+    line(
+        output,
+        format_args!(
+            "/// The resets `{}` asks its instance for, a type each: an operation of the\n\
+             /// block that pulses one takes the line of its own instance\n\
+             /// (`oer_portable_machine_mmio::ResetBy`).\npub mod resets {{",
+            unit.name()
+        ),
+    );
+    for role in &inputs.resets {
+        line(
+            output,
+            format_args!(
+                "/// The reset `{role}`.\n///\n/// SOURCE: {}.\npub enum {} {{}}",
+                inputs.sources.join(", "),
+                names::camel(role)
             ),
         );
     }

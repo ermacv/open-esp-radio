@@ -184,8 +184,11 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
     >,
     pub(crate) modem_syscon_radio:
         oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconRadio<P::ModemSyscon>,
-    pub(crate) modem_syscon_clock_reset:
-        oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P::ModemSyscon>,
+    pub(crate) modem_syscon_clocks:
+        oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P::ModemSyscon>,
+    /// The resets of the modem's blocks, which it lends.
+    pub(crate) modem_syscon_resets:
+        oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconResets<P::ModemSyscon>,
     #[expect(
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
@@ -309,7 +312,8 @@ impl RadioPhyRegisters {
                     parts.pmu_active_ck_power,
                 ),
                 modem_syscon_radio: parts.modem_syscon_radio,
-                modem_syscon_clock_reset: parts.modem_syscon_clock_reset,
+                modem_syscon_clocks: parts.modem_syscon_clocks,
+                modem_syscon_resets: parts.modem_syscon_resets,
                 phy_agc_recovered_gaps: parts.phy_agc_recovered_gaps,
                 phy_bb_recovered_gaps: parts.phy_bb_recovered_gaps,
                 phy_brx_recovered_gaps: parts.phy_brx_recovered_gaps,

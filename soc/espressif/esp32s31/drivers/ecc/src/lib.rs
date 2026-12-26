@@ -28,8 +28,8 @@ extern crate std;
 
 use embassy_futures::select::{Either, select};
 use oer_ip_espressif_ecc_block::{
-    Calculation, Ecc, Memory, ModBase, Number, Raising, ResetLine, Right, SecurityMode,
-    VerificationResult, WORDS, WorkMode,
+    Calculation, Ecc, Memory, ModBase, Number, Raising, Right, SecurityMode, VerificationResult,
+    WORDS, WorkMode, registers::resets,
 };
 use oer_portable_crypto_contracts_engine::block::EngineStopped;
 use oer_portable_crypto_contracts_engine::curve::{
@@ -37,12 +37,12 @@ use oer_portable_crypto_contracts_engine::curve::{
     Verdict,
     procedure::{Decompression, Mapping, Modular, Turn},
 };
-use oer_portable_machine_mmio::Placement;
+use oer_portable_machine_mmio::{Placement, ResetBy};
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, settle};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_ip_hp_sys_block::EccMemories;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{CryptoSource, EccClock};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{CryptoSource, EccClock, EccLine};
 use zeroize::{Zeroize, Zeroizing};
 
 /// The settle of one multiplication modulo p.
@@ -82,8 +82,8 @@ pub trait Waits: Timer {
 
 /// Where the words lie that the driver writes.
 pub trait Places {
-    /// The accelerator's.
-    type Ecc: Placement;
+    /// The accelerator's, which the crypto clocks' line holds in its reset.
+    type Ecc: Placement + for<'a> ResetBy<resets::Block, EccLine<'a, Self::Clocks>>;
     /// The crypto clocks'.
     type Clocks: Placement;
     /// The memories' power.
@@ -212,7 +212,10 @@ struct Loading<'e, P: Placement, L, C: Placement> {
     clock: &'e EccClock<'e, C>,
 }
 
-impl<'e, P: Placement, L: Right, C: Placement> Loading<'e, P, L, C> {
+impl<'e, P, L: Right, C: Placement> Loading<'e, P, L, C>
+where
+    P: ResetBy<resets::Block, EccLine<'e, C>>,
+{
     fn load(&mut self, memory: Memory, octets: &[u8; LEN]) {
         self.accelerator.load(memory, &words(octets));
     }
@@ -230,7 +233,7 @@ impl<'e, P: Placement, L: Right, C: Placement> Loading<'e, P, L, C> {
         Told {
             raising: self
                 .accelerator
-                .raise(calculation(work), ClockWord(self.clock)),
+                .raise(calculation(work), self.clock.reset_line()),
             work,
         }
     }
@@ -259,19 +262,10 @@ const fn calculation(work: WorkMode) -> Calculation {
     }
 }
 
-/// The block's reset in the crypto clocks' word.
-struct ClockWord<'e, C: Placement>(&'e EccClock<'e, C>);
-
-impl<C: Placement> ResetLine for ClockWord<'_, C> {
-    fn pulse(&self) {
-        self.0.reset();
-    }
-}
-
 /// A calculation of the kind `work`, whose end the interrupt tells. The block's
 /// guard ends it, whatever the block does, and erases what it leaves.
 struct Told<'e, P: Placement, L: Right, C: Placement> {
-    raising: Raising<'e, P, L, ClockWord<'e, C>>,
+    raising: Raising<'e, P, L, EccLine<'e, C>>,
     work: WorkMode,
 }
 

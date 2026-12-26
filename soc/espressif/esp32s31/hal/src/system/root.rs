@@ -270,7 +270,7 @@ impl Root {
                 ),
                 crate::system::boot::AnalogMasterClock::new(
                     chip_clocks.modem_lpcon_chip_clocks,
-                    radio_phy.modem_syscon_clock_reset,
+                    radio_phy.modem_syscon_clocks,
                 ),
             ),
             main_watchdog0: MainWatchdog::new(timg0_wdt),

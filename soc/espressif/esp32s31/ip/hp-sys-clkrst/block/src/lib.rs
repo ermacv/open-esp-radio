@@ -69,7 +69,8 @@ pub use bus_monitor::BusMonitorClock;
 pub use cache::CacheClock;
 pub use calibration::{CalibrationClock, RcSlowSelected};
 pub use crypto::{
-    AesClock, CryptoClocks, CryptoClocksOn, CryptoSource, CryptoViews, EccClock, Reference240,
+    AesClock, CryptoClocks, CryptoClocksOn, CryptoSource, CryptoViews, EccClock, EccLine,
+    Reference240,
 };
 pub use flash::{FlashClock, FlashControllerClock, FlashControllerResets, ResetLine};
 /// A clock gate's two states, as [`FlashClock`] holds its three.
