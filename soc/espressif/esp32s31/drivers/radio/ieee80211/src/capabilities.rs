@@ -1,0 +1,119 @@
+//! What the port does at the most, stated once: the set that an image's own is made of and held
+//! against.
+//!
+//! An image states the set of its port by leaving out of this one what it does not want, and its
+//! buffers' figures:
+//!
+//! ```
+//! use oer_protocols_ieee80211_contracts_lower_mac::{
+//!     FormatWidths, Ieee80211Capabilities, LowerMacCapabilities, Width,
+//! };
+//! use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::capabilities::CAPS;
+//!
+//! /// A port of 20 MHz.
+//! struct Narrow;
+//! impl Ieee80211Capabilities for Narrow {
+//!     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+//!         formats: FormatWidths {
+//!             ht: Width::Mhz20.set(),
+//!             ..CAPS.formats
+//!         },
+//!         ..CAPS
+//!     };
+//! }
+//! assert_eq!(Narrow::CAPS.beyond(&CAPS), None);
+//! ```
+//!
+//! Everything above the port is written over the image's set, so what it leaves out is neither
+//! offered nor asked for, and [`Port::over`](crate::wifi::Port::over) builds for no set that names
+//! what the port does not do.
+
+use oer_ip_espressif_wifi_mac_block::TX_TAIL_BYTES;
+use oer_portable_values_bounded::bits::U8;
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AmpduCapabilities, AmpduLengthTable, Band, ChainLength, FormatWidths, Ieee80211Capabilities,
+    LongestAmpdu, LowerMacCapabilities, MpduOctets, PhyFormat, RateSupport, ReceiveRule, Support,
+    Width,
+};
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
+use oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit;
+use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, SpatialStreams};
+use oer_protocols_ieee80211_wire::power::Dbm;
+use oer_protocols_ieee80211_wire::qos::Tid;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::descriptor::MAX_ENCODED_MPDU_LEN;
+
+/// The longest A-MPDU at each rate: HT up to its longest PSDU (IEEE Std 802.11-2024, 9.4.2.54.3:
+/// 2^16 - 1 octets) and HE as many, which the queue's length holds. The rate's longest PPDU bounds
+/// both besides.
+const AMPDU_LENGTHS: AmpduLengthTable =
+    AmpduLengthTable::uniform(Some(LongestAmpdu::constant::<65_535>()));
+
+/// What the port does at the most. A form that no run has shown over the MAC's queues is not here:
+/// HE's LDPC and its dual carrier modulation, and HE at 40 MHz.
+pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+    bands: Band::Ghz2_4.set(),
+    formats: FormatWidths {
+        non_ht: Width::Mhz20.set(),
+        ht: Width::Mhz20.set().union(Width::Mhz40.set()),
+        he: Width::Mhz20.set(),
+    },
+    rates: RateSupport {
+        dsss_cck: Support::Supported,
+        ofdm: Support::Supported,
+        ht_max_mcs: HtMcs::new(7),
+        he_max_mcs: HeMcs::new(9),
+        he_dcm: Support::Unsupported,
+        he_ldpc: Support::Unsupported,
+        spatial_streams: SpatialStreams::ONE,
+    },
+    ampdu: AmpduCapabilities {
+        max_subframes: ChainLength::constant::<64>(),
+        formats: PhyFormat::Ht.set().union(PhyFormat::He.set()),
+        max_length: &AMPDU_LENGTHS,
+    },
+    max_mpdu_length: MpduOctets::constant::<LONGEST_MPDU>(),
+    tx_power_ceiling_min_dbm: Some(Dbm::new(0)),
+    individual_no_ack: PhyFormat::NonHt.set(),
+    station_receive_filters: ReceiveRule::BSS_MEMBER,
+    // SOURCE(esp32s31): HW_WIFIMAC_ACCESS_POINT_GETS_PROBE_REQUESTS_20261225.
+    access_point_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::ProbeRequests.set()),
+    rx_block_ack_max_tid: Tid::constant::<7>(),
+    rx_block_ack_max_window: Some(BlockAckWindow::constant::<64>()),
+    rx_amsdu_in_ampdu: crate::RX_AMSDU_IN_AMPDU,
+    edca_max_aifsn: U8::constant::<15>(),
+    edca_max_cw_exponent: U8::constant::<10>(),
+    edca_max_txop_limit: TxopLimit::new(u16::MAX),
+};
+
+/// The longest MPDU without what the MAC appends: one descriptor holds a frame whole.
+const LONGEST_MPDU: usize = MAX_ENCODED_MPDU_LEN - TX_TAIL_BYTES;
+
+/// The set of the image, `K`'s, lies in the port's ([`CAPS`]), or this does not build: the error names
+/// the first that does not.
+///
+/// ```compile_fail,E0080
+/// use oer_protocols_ieee80211_contracts_lower_mac::{
+///     FormatWidths, Ieee80211Capabilities, LowerMacCapabilities, Width,
+/// };
+/// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::capabilities::{CAPS, narrowed};
+///
+/// /// HE at 40 MHz, which the port does not send.
+/// struct Wide;
+/// impl Ieee80211Capabilities for Wide {
+///     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+///         formats: FormatWidths {
+///             he: Width::Mhz40.set(),
+///             ..CAPS.formats
+///         },
+///         ..CAPS
+///     };
+/// }
+/// narrowed::<Wide>();
+/// ```
+pub const fn narrowed<K: Ieee80211Capabilities>() {
+    const {
+        if let Some(name) = K::CAPS.beyond(&CAPS) {
+            panic!("{}", name);
+        }
+    }
+}

@@ -610,7 +610,10 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
     /// Whoever has the parts has them of a radio that rests: an installation's scope returns with
     /// its release alone
     /// ([`Released`](oer_protocols_ieee80211_contracts_lower_mac::Released)).
+    ///
+    /// The image's set of capabilities lies in the port's ([`crate::capabilities`]), or it does not build.
     pub const fn over(rights: Rights<'id>, tx: T, parts: &'r mut PortParts<C, W>) -> Self {
+        crate::capabilities::narrowed::<C::Caps>();
         Self { rights, tx, parts }
     }
 

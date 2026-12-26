@@ -5,7 +5,7 @@ use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, AccessPointReceive, PhyRate, SupportedFilter,
+    AccessPoint, AccessPointReceive, Ieee80211Capabilities, PhyRate, ReceiveFilter, SupportedFilter,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
@@ -64,10 +64,12 @@ fn peer<'a, 'r, 'e, 'p, 'id>(
     data.client(name)
 }
 
+/// What it asks to receive: its BSS and the Probe Requests that it answers.
+const RECEIVES: ReceiveFilter = Caps::CAPS.access_point_receive_filters;
+
 /// What is received: its own BSS, whoever the peer is.
 fn rule(_peer: IndividualAddress) -> Option<AccessPointReceive<Caps>> {
-    SupportedFilter::new(crate::memory::ACCESS_POINT_RECEIVES)
-        .map(|filter| AccessPointReceive { filter })
+    SupportedFilter::new(RECEIVES).map(|filter| AccessPointReceive { filter })
 }
 
 /// Link the peer.
@@ -132,8 +134,7 @@ fn says() -> Option<BssSays> {
 /// there is one.
 pub(crate) fn start_bss(on: On<'_, '_, '_, '_, '_>, group: Protection) -> Result<Rest, Refusal> {
     let receives = AccessPointReceive {
-        filter: SupportedFilter::new(crate::memory::ACCESS_POINT_RECEIVES)
-            .ok_or(Refusal::StepFailed)?,
+        filter: SupportedFilter::new(RECEIVES).ok_or(Refusal::StepFailed)?,
     };
     let says = says().ok_or(Refusal::StepFailed)?;
     let room = on.ends.words.bss.take()?;

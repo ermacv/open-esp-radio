@@ -22,14 +22,15 @@ use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    ChannelWidth, Contention, Delivery, Elsewhere, Exchange as _, FrameRoom as _, Joins, PortKey,
-    PortPools, Ppdu, RadioPort, RegulatedChannel, RemainingLifetime, RetuneCause, RetuneFailure,
-    RetunePoll, Running, Seal, Sent, SingleEnd, SingleResponse, StartFailed, StartFailure,
-    StartPoll, Starting, StationReceive, StopFrom, StopPoll, StopRight, Stopped, SupportedChannel,
-    TsfIs, TsfNow, TsfPlace, TxOutcome, TxResponse, UnitOffset, life::left_as_it_stands,
+    ChannelWidth, Contention, Delivery, Elsewhere, Exchange as _, FrameRoom as _,
+    Ieee80211Capabilities, Joins, LowerMacCapabilities, MpduOctets, PortKey, PortPools, Ppdu,
+    RadioPort, RegulatedChannel, RemainingLifetime, RetuneCause, RetuneFailure, RetunePoll,
+    Running, Seal, Sent, SingleEnd, SingleResponse, StartFailed, StartFailure, StartPoll, Starting,
+    StationReceive, StopFrom, StopPoll, StopRight, Stopped, SupportedChannel, TsfIs, TsfNow,
+    TsfPlace, TxOutcome, TxResponse, UnitOffset, life::left_as_it_stands,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
-use oer_protocols_ieee80211_testing_model::{AccessPointModel, ModelCaps, StationModel};
+use oer_protocols_ieee80211_testing_model::{AccessPointModel, StationModel};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 use oer_protocols_radio_regulatory::{Mbm, MilliBel, QuarterDbm};
@@ -69,11 +70,21 @@ const PLACE: usize = COUNT * SIZE;
 const LONG: usize = HEADER + 128;
 const DOWN: usize = STAGING + 2;
 
+/// The set of these tests' image: the port's, with their buffers.
+struct Caps;
+
+impl Ieee80211Capabilities for Caps {
+    const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+        max_mpdu_length: MpduOctets::constant::<TX_BYTES>(),
+        ..crate::capabilities::CAPS
+    };
+}
+
 /// The names of the port under test.
 struct Types<L>(core::marker::PhantomData<L>);
 
 impl<L: Layout> PortTypes for Types<L> {
-    type Caps = ModelCaps;
+    type Caps = Caps;
     type Layout = L;
     type Counter = OfNow;
     type Clock = &'static VirtualClock;
@@ -399,8 +410,7 @@ impl<H: Dma> ReceiveSide for Told<H> {
     }
 }
 
-type Transmit<'p, 'id, B> =
-    TxSide<'p, 'id, ModelCaps, Queue, Record, B, PLACE, FRAMES, TX_BYTES, 4>;
+type Transmit<'p, 'id, B> = TxSide<'p, 'id, Caps, Queue, Record, B, PLACE, FRAMES, TX_BYTES, 4>;
 type TestParts<H, L> = PortParts<Types<L>, Told<H>>;
 type TestPort<'p, 'id, H, L> =
     Port<'p, 'id, Types<L>, Transmit<'p, 'id, <H as Home>::Brand>, Told<H>>;
@@ -410,7 +420,7 @@ trait Dma: Home<Brand: Brand<Window = DmaWindow>> {}
 impl<H: Home<Brand: Brand<Window = DmaWindow>>> Dma for H {}
 
 /// The place of what each queue carries.
-type Air<'id> = TxAir<'id, ModelCaps, Chain<Queue>>;
+type Air<'id> = TxAir<'id, Caps, Chain<Queue>>;
 
 /// What outlives an installation: the port's parts, the buffers' side of its transmit path, and the
 /// hardware under them.
@@ -580,11 +590,11 @@ impl<'p, 'id, H: Dma, L: Layout + 'static> Stand<'p, 'id, H, L> {
 /// How long the MAC's ready edge may take.
 const READY_WITHIN: Duration = Duration::from_millis(1);
 
-fn channel() -> SupportedChannel<ModelCaps> {
+fn channel() -> SupportedChannel<Caps> {
     numbered(6)
 }
 
-fn numbered(number: u8) -> SupportedChannel<ModelCaps> {
+fn numbered(number: u8) -> SupportedChannel<Caps> {
     let channel = Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap();
     let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
         .permit(RegulatedChannel::from(channel))
@@ -618,10 +628,10 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
 }
 
 /// A publication of one single, as it is.
-struct One<'id>(Single<'id>);
+struct One<'id>(Single<'id, Caps>);
 
-impl<'id, A> Publish<Record, Single<'id>, A, ModelCaps> for One<'id> {
-    fn first(&mut self, _: &Record, _: Option<&Record>) -> Option<Ppdu<Single<'id>, A>> {
+impl<'id, A> Publish<Record, Single<'id, Caps>, A, Caps> for One<'id> {
+    fn first(&mut self, _: &Record, _: Option<&Record>) -> Option<Ppdu<Single<'id, Caps>, A>> {
         Some(Ppdu::Single(self.0))
     }
     fn joins(&mut self, _: &Record) -> Joins {
@@ -630,7 +640,7 @@ impl<'id, A> Publish<Record, Single<'id>, A, ModelCaps> for One<'id> {
     fn key(&mut self, _: &Record) -> ChainKey {
         KEY
     }
-    fn contention(&mut self) -> Contention<ModelCaps> {
+    fn contention(&mut self) -> Contention<Caps> {
         suite::transmit::a_contention()
     }
     fn lifetime<'r>(
@@ -677,7 +687,7 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
         self.air();
         &mut self.port
     }
-    fn channel(&self) -> SupportedChannel<ModelCaps> {
+    fn channel(&self) -> SupportedChannel<Caps> {
         channel()
     }
     fn land(&mut self, bytes: &[u8]) {
@@ -921,7 +931,7 @@ fn a_second_installation_is_as_the_first() {
 mod life;
 
 /// The rule of a station outside a BSS.
-fn scan() -> Option<StationReceive<ModelCaps>> {
+fn scan() -> Option<StationReceive<Caps>> {
     Some(StationReceive::OtherBssManagement)
 }
 
@@ -963,6 +973,7 @@ impl<'p, 'id, H: Dma> Seated<'p, 'id, H> {
 }
 
 impl<'p, 'id, H: Dma> Seat<'id> for Seated<'p, 'id, H> {
+    type Caps = Caps;
     type Port = TestPort<'p, 'id, H, StationModel>;
     type Rates = Self::Port;
     fn port(&mut self) -> &mut Self::Port {
@@ -1219,7 +1230,7 @@ fn an_engine_runs_on_the_port() {
         TxSide<
             'p,
             'id,
-            ModelCaps,
+            Caps,
             TxList<PEERS>,
             Frame,
             <H as Home>::Brand,
@@ -1249,7 +1260,7 @@ fn an_engine_runs_on_the_port() {
     fn placed<'r, 'p, 'id: 'p, H: Dma>(
         room: &'r mut MaybeUninit<RoomOf<Engine<'r, 'p, 'id, H>>>,
         policy: ReceivePolicy,
-        of: (IndividualAddress, PolicyOf<ModelCaps, OneRate>),
+        of: (IndividualAddress, PolicyOf<Caps, OneRate>),
         rights: InterfaceRights<'id, Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS>,
         gate: TransmitGate<'id>,
     ) -> Occupied<'r, Engine<'r, 'p, 'id, H>> {
