@@ -65,7 +65,7 @@ pub const PAIR: Pair<Case> = Pair {
         given: |case| rate_evaluated::given(rate_evaluated::Case::at(case.index, case.snr)),
         left: |_| Vec::new(),
     }),
-    pointers: super::mac_start::OPERATING_SYSTEM,
+    pointers: &super::mac_start::OPERATING_SYSTEM,
     data: &[],
     stack: |_| super::Unwritten::Refused,
     answers: Answers::Compared,

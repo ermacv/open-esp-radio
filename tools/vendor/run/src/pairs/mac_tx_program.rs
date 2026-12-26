@@ -142,7 +142,7 @@ pub const PAIR: Pair<Case> = Pair {
         given,
         left: |_| Vec::new(),
     }),
-    pointers: OPERATING_SYSTEM,
+    pointers: &OPERATING_SYSTEM,
     data: &[
         powers(8, [0; 2], CONTROL_POWER),
         powers(12, NON_HT_POWER, [0; 2]),

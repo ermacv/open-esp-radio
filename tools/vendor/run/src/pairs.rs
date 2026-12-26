@@ -54,6 +54,7 @@ mod rx_agreement_moved;
 pub mod systimer_target;
 pub mod tsens;
 pub mod tsens_init;
+pub mod tx_ended;
 pub mod txdc_pwdet;
 
 /// The models a pair's sides run over.
@@ -723,6 +724,10 @@ pub enum Paired {
     MacQuiet,
     ChainTakenBack,
     ChainOnAir,
+    /// `lmacProcessTxComplete`, the completion of a frame alone, against ours.
+    SingleEnded,
+    /// The same of an aggregate.
+    AggregateEnded,
     /// `hal_init`, the MAC's cold start in one call, against our preparation.
     MacStart,
     /// `hal_init_tx_pwr`, the powers of the channel the MAC was moved to, against ours, which its
@@ -754,7 +759,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -767,6 +772,8 @@ impl Paired {
         Self::MacQuiet,
         Self::ChainTakenBack,
         Self::ChainOnAir,
+        Self::SingleEnded,
+        Self::AggregateEnded,
         Self::MacStart,
         Self::MovePowers,
         Self::MacStop,
@@ -796,6 +803,8 @@ impl Paired {
             Self::MacQuiet => mac_quiet::PAIR.name,
             Self::ChainTakenBack => chain_taken_back::WAITS.name,
             Self::ChainOnAir => chain_taken_back::ON_AIR.name,
+            Self::SingleEnded => tx_ended::SINGLE.name,
+            Self::AggregateEnded => tx_ended::ENDED_AGGREGATE.name,
             Self::MacStart => mac_start::PAIR.name,
             Self::MovePowers => move_powers::PAIR.name,
             Self::MacStop => mac_stop::PAIR.name,
@@ -826,6 +835,8 @@ impl Paired {
             Self::MacQuiet => mac_quiet::PAIR.vendor,
             Self::ChainTakenBack => chain_taken_back::WAITS.vendor,
             Self::ChainOnAir => chain_taken_back::ON_AIR.vendor,
+            Self::SingleEnded => tx_ended::SINGLE.vendor,
+            Self::AggregateEnded => tx_ended::ENDED_AGGREGATE.vendor,
             Self::MacStart => mac_start::PAIR.vendor,
             Self::MovePowers => move_powers::PAIR.vendor,
             Self::MacStop => mac_stop::PAIR.vendor,
@@ -856,6 +867,8 @@ impl Paired {
             Self::MacQuiet => mac_quiet::PAIR.standing(),
             Self::ChainTakenBack => chain_taken_back::WAITS.standing(),
             Self::ChainOnAir => chain_taken_back::ON_AIR.standing(),
+            Self::SingleEnded => tx_ended::SINGLE.standing(),
+            Self::AggregateEnded => tx_ended::ENDED_AGGREGATE.standing(),
             Self::MacStart => mac_start::PAIR.standing(),
             Self::MovePowers => move_powers::PAIR.standing(),
             Self::MacStop => mac_stop::PAIR.standing(),
@@ -886,6 +899,8 @@ impl Paired {
             Self::MacQuiet => mac_quiet::PAIR.differences.len(),
             Self::ChainTakenBack => chain_taken_back::WAITS.differences.len(),
             Self::ChainOnAir => chain_taken_back::ON_AIR.differences.len(),
+            Self::SingleEnded => tx_ended::SINGLE.differences.len(),
+            Self::AggregateEnded => tx_ended::ENDED_AGGREGATE.differences.len(),
             Self::MacStart => mac_start::PAIR.differences.len(),
             Self::MovePowers => move_powers::PAIR.differences.len(),
             Self::MacStop => mac_stop::PAIR.differences.len(),
@@ -916,6 +931,8 @@ impl Paired {
             Self::MacQuiet => mac_quiet::PAIR.start,
             Self::ChainTakenBack => chain_taken_back::WAITS.start,
             Self::ChainOnAir => chain_taken_back::ON_AIR.start,
+            Self::SingleEnded => tx_ended::SINGLE.start,
+            Self::AggregateEnded => tx_ended::ENDED_AGGREGATE.start,
             Self::MacStart => mac_start::PAIR.start,
             Self::MovePowers => move_powers::PAIR.start,
             Self::MacStop => mac_stop::PAIR.start,
@@ -986,6 +1003,14 @@ impl Paired {
             Self::ChainOnAir => report(&chain_taken_back::ON_AIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
+            Self::SingleEnded => report(&tx_ended::SINGLE, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::AggregateEnded => {
+                report(&tx_ended::ENDED_AGGREGATE, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
             Self::MacStart => report(&mac_start::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),

@@ -53,7 +53,7 @@ const STATION: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
 const ACCESS_POINT: [u8; 6] = [0x02, 0x66, 0x77, 0x88, 0x99, 0xaa];
 
 /// The pointers of the library's data to what [`operating_system`] gives.
-pub(super) const OPERATING_SYSTEM: &[(&str, Pointee)] = &[
+pub(super) const OPERATING_SYSTEM: [(&str, Pointee); 2] = [
     ("g_osi_funcs_p", Pointee::Given(TABLE)),
     ("ptr_beacon_offset_funcs", Pointee::Given(EMPTY)),
 ];
@@ -70,7 +70,7 @@ pub const PAIR: Pair<Cold> = Pair {
         given: |_| operating_system(),
         left: |_| Vec::new(),
     }),
-    pointers: OPERATING_SYSTEM,
+    pointers: &OPERATING_SYSTEM,
     data: &[],
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
@@ -168,13 +168,16 @@ impl Member {
 /// The names the vendor's calls reach outside the MAC library, each at the
 /// pair's own code: the log's, which return, and the PHY's power of a rate, in
 /// place of the ROM's, which reads a PHY that no start here registered.
-pub const OUTSIDE: [(&str, Address<Space>); 5] = [
+pub const OUTSIDE: [(&str, Address<Space>); 6] = [
     ("pp_printf", Member::Returns.at()),
     ("wifi_log", Member::Returns.at()),
     ("sprintf", Member::Returns.at()),
     ("phy_get_max_pwr", Member::PhyGetMaxPwr.at()),
     // The C library's, which a pair that reaches it answers: no segment holds this.
     ("floor", Address::new(0xfffe_0100)),
+    // The system's, which a pair that reaches it answers where the assertion holds. One that
+    // fails stops the run, for no segment holds this either.
+    ("wifi_assert", Address::new(0xfffe_0200)),
 ];
 
 /// The members of the system's table that the start calls, by their offsets.

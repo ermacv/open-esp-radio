@@ -33,7 +33,7 @@ pub const PAIR: Pair<Quiet> = Pair {
         given: |_| super::mac_start::operating_system(),
         left: |_| Vec::new(),
     }),
-    pointers: super::mac_start::OPERATING_SYSTEM,
+    pointers: &super::mac_start::OPERATING_SYSTEM,
     data: &[],
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
