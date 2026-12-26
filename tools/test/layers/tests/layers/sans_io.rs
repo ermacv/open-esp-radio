@@ -42,12 +42,13 @@ fn every_declared_layer_is_a_known_one() {
 }
 
 /// Whether the package at `path` must declare it is sans-IO: every package
-/// under `protocols/`, those of a unit beside the SoC ([`beside_the_soc`]),
+/// under `protocols/`, those of a unit beside the SoC ([`beside_the_soc`]), a unit's order,
 /// and every one under `portable/` above the unsafe boundary but the models,
 /// which stand in for the hardware in a test.
 fn must_be_sans_io(root: &Path, path: &str) -> bool {
     path.starts_with("protocols/")
         || beside_the_soc(root, path)
+        || role(path) == Some(Role::UnitOrder)
         || (path.starts_with("portable/")
             && role(path) != Some(Role::TestSupport)
             && !below_the_boundary(path))

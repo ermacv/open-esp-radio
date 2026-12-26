@@ -2,6 +2,7 @@
 
 use crate::hal::HAL_SEQUENCE_REMOVAL;
 use crate::lints::DEFERRED_BOOL_LINTS;
+use crate::roles::unit_code;
 use crate::source::{
     AttributeFinder, Finder, Seen, by_file, count_differences, group_at, ident_at, path_owner,
     punct_at, scan_hits, walk_file,
@@ -58,9 +59,11 @@ fn enum_at(tokens: &[TokenTree], at: usize) -> Option<(String, Vec<String>)> {
     Some((name, variants))
 }
 
-/// S1: the packages of the claims: the chip's and the probes'.
+/// S1: the packages of the claims: the chip's, the units' and the probes'.
 pub(crate) fn claims_scope(path: &str) -> bool {
-    (path.starts_with("soc/") && product_code(path)) || path.starts_with("hil/probes/")
+    (path.starts_with("soc/") && product_code(path))
+        || unit_code(path)
+        || path.starts_with("hil/probes/")
 }
 
 /// S1: a place claimed at run time: `try_take`, `try_init`, `try_init_with`,

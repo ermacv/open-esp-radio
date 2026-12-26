@@ -3,6 +3,7 @@
 use crate::debts::{BY_DROP, NO_ATTRIBUTE, RECORD, assert_scan, claims_scope};
 use crate::hal::production_files;
 use crate::lints::chip_table;
+use crate::roles::unit_code;
 use crate::source::{
     Finder, Seen, Select, group_at, ident_at, punct_at, scan_hits, test_only, walk_crate_root,
     walk_file,
@@ -167,10 +168,9 @@ mod inner { pub(crate) trait Nested { fn nested(&self) -> bool; } }
 fn contracts_answer_no_bare_yes_or_no() {
     let root = root();
     let mut found = BTreeSet::new();
-    for (path, manifest) in packages(&root)
-        .into_iter()
-        .filter(|(path, _)| path.starts_with("protocols/") || path.starts_with("soc/"))
-    {
+    for (path, manifest) in packages(&root).into_iter().filter(|(path, _)| {
+        path.starts_with("protocols/") || path.starts_with("soc/") || unit_code(path)
+    }) {
         for crate_root in crate_roots(&root.join(&path), &manifest) {
             for file in production_files(&root, &crate_root) {
                 let tokens = std::fs::read_to_string(root.join(&file))
@@ -197,11 +197,11 @@ fn contracts_answer_no_bare_yes_or_no() {
 
 // ---- K0: a state is a sum, and one function calls a port's transition -----
 
-/// K0's packages: the protocols, the Wi-Fi radio crates, the applications'
+/// K0's packages: the protocols, the Wi-Fi radio crates, the units of hardware, the applications'
 /// entries and `oer`, but testing packages and models.
 pub(crate) fn state_code(path: &str) -> bool {
     let wifi = path.starts_with("soc/") && path.contains("/radio/ieee80211");
-    (path.starts_with("protocols/") || wifi || chip_table(path) || path == "oer")
+    (path.starts_with("protocols/") || wifi || unit_code(path) || chip_table(path) || path == "oer")
         && !path.split('/').any(|part| part == "testing")
         && !path.ends_with("/model")
 }
@@ -681,6 +681,10 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
     (
         "soc/espressif/esp32s31/drivers/radio/ieee80211/src/transmit.rs::TxAir.anomaly",
         "correct: the diagnostic of the last anomaly, absent before the first; assigned, never taken, and no transition reads it",
+    ),
+    (
+        "ip/espressif/wifi-mac/block/src/mac/transmit.rs::MacTxBlockAckCompletion.block_ack",
+        "correct: the BlockAck of one completion, absent where none came; what the unit borrows is the MAC's part of that name",
     ),
     (
         "protocols/ieee80211/core/arbiter/src/coordinator.rs::ChannelCoordinator.last_follow",
