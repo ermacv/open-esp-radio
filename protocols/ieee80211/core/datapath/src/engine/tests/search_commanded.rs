@@ -466,7 +466,7 @@ impl World<'_, '_> {
             self.problems
                 .push("C2 a command outlives its time and its peer's silence");
         }
-        let _ = station_flowing(&mut *self.engine).stop(&mut self.around.turn());
+        let _ = stop_data!(self.engine, &mut self.around.turn());
         self.settles();
         if self.on_air() {
             self.air_ends(Air::NoAck);

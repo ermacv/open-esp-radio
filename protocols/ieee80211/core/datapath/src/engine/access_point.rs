@@ -50,8 +50,8 @@ use super::station::{
     StopPlace, Then, TicketOf, Unsent, erased_word,
 };
 use super::{
-    Carrying, DataPlace, Engine, EngineOfBoth, EnginePort, GroupPlaceNow, KeyPlace, LastHeard,
-    Network, Parts, PeerPlace, Query, Rates, ReceiveRule, Rest, Told, Turn, withdraw_own,
+    Carrying, Engine, EngineOfBoth, EnginePort, GroupPlaceNow, KeyPlace, LastHeard, Network, Parts,
+    PeerPlace, Query, Rates, ReceiveRule, Rest, Told, Turn, withdraw_own,
 };
 use crate::events::DataEvent;
 use crate::names::{Client, PeerOf, group};
@@ -128,7 +128,7 @@ pub enum Starts<K: 'static> {
 /// Why a BSS did not start.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NotStarted {
-    /// The interface's data does not flow.
+    /// The data does not flow.
     Stopped,
     /// The channel does not carry the group's rate.
     NoRate,
@@ -512,7 +512,7 @@ pub struct AccessPointLane<'r, T: AccessPointTickets, B, K: 'static, const CLIEN
     switch: Place<(TicketOf<bss_kind::Switch, T::Bss>, Switches)>,
     /// How many switches were ordered, wrapping: it tells an announcement from the next.
     orders: u32,
-    stop: StopPlace<TicketOf<bss_kind::Stop, T::Bss>>,
+    pub(super) stop: StopPlace<TicketOf<bss_kind::Stop, T::Bss>>,
     clients: [Occupied<'r, ClientCell<T>>; CLIENTS],
 }
 
@@ -601,9 +601,10 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
         &self,
         part: &Part<'_, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
     ) -> Option<Instant> {
-        match (&self.bss, part.data, part.radio.air) {
-            (BssIs::Runs(bss), Data::Flowing, Air::Here) => bss.deadline(part.clock.is()),
-            (BssIs::Runs(_) | BssIs::Nothing, _, _) => None,
+        match (&self.bss, &self.stop, part.radio.air) {
+            (_, StopPlace::Goes(_), _) | (BssIs::Nothing, _, _) => None,
+            (BssIs::Runs(bss), _, Air::Here) => bss.deadline(part.clock.is()),
+            (BssIs::Runs(_), _, _) => None,
         }
     }
 
@@ -786,7 +787,16 @@ macro_rules! clients {
 /// Its data.
 macro_rules! data {
     ($engine:expr) => {
-        $engine.data::<Clients<'r, 'id, P, CLIENTS, AGREEMENTS, STAGING, WINDOW>>()
+        $engine.interface::<Clients<'r, 'id, P, CLIENTS, AGREEMENTS, STAGING, WINDOW>>()
+    };
+}
+
+/// Ask one of the ends' questions with the types that nothing of its arguments says.
+macro_rules! ends_of {
+    ($name:ident($engine:expr $(, $arg:expr)*)) => {
+        $name::<
+            P, S, T, PEERS, CLIENTS, LENT, GROUPS, AGREEMENTS, MSDU, STAGING, WINDOW, BYTES, FRAMES,
+        >($engine $(, $arg)*)
     };
 }
 
@@ -808,7 +818,7 @@ step! {
                 let mut rest = Rest::Event;
                 if frame.then.rests()
                     && let Some(client) = to.client()
-                    && let DataPlace::Flowing(mut data) = data!(engine)
+                    && let Some(mut data) = data!(engine)
                     && let PeerPlace::Linked(mut linked) = data.client(client)
                 {
                     rest = linked.hold(turn);
@@ -840,8 +850,9 @@ step! {
                     }
                     BssIs::Nothing => None,
                 };
+                let flows = engine.data;
                 let access_point = clients!(engine);
-                let done = match (access_point.data, told) {
+                let done = match (flows, told) {
                     (Data::Flowing, Some(told)) => {
                         access_point.plane.protects(told);
                         Done::Done
@@ -852,10 +863,7 @@ step! {
                 Rest::Event
             }
             BssCommand::Switch(ticket, switch) => {
-                let (data, tsf) = {
-                    let access_point = clients!(engine);
-                    (access_point.data, access_point.clock.is())
-                };
+                let (data, tsf) = (engine.data, clients!(engine).clock.is());
                 let lane = engine.parts.lane();
                 lane.orders = lane.orders.wrapping_add(1);
                 let switch = (switch, lane.orders);
@@ -899,7 +907,7 @@ step! {
             }
         };
         let access_point = clients!(engine).own;
-        let DataPlace::Flowing(mut data) = data!(engine) else {
+        let Some(mut data) = data!(engine) else {
             return refused(NotStarted::Stopped, facts);
         };
         match data.rule() {
@@ -942,7 +950,7 @@ step! {
         let stops = matches!(engine.parts.lane().stop, StopPlace::Goes(_));
         let data = data!(engine);
         let (place, unlinks) = match (word, data) {
-            (ClientWord::Link(room), DataPlace::Flowing(mut data)) if !stops => {
+            (ClientWord::Link(room), Some(mut data)) if !stops => {
                 let done = match data.client(client) {
                     PeerPlace::Free(free) => {
                         // A link's numbers begin with it: its receiver knows none of them before.
@@ -961,7 +969,7 @@ step! {
             (ClientWord::Link(room), _) => {
                 (ClientPlace::Linked(ticket, Done::Stopped, room.vacate().1), false)
             }
-            (ClientWord::Release, DataPlace::Flowing(mut data)) => {
+            (ClientWord::Release, Some(mut data)) => {
                 let done = match data.client(client) {
                     PeerPlace::Linked(mut linked) => {
                         rest = linked.release(turn);
@@ -971,7 +979,7 @@ step! {
                 };
                 (ClientPlace::Released(ticket, done), false)
             }
-            (ClientWord::Release, DataPlace::Stopped(_) | DataPlace::Rested(_)) => {
+            (ClientWord::Release, None) => {
                 (ClientPlace::Released(ticket, Done::Stopped), false)
             }
             (ClientWord::Unlink, _) => (ClientPlace::Unlinks(ticket), true),
@@ -994,16 +1002,15 @@ step! {
         let QueryCommand { client, ticket, word } = command;
         let QueryWord { transaction, how } = word;
         client.index().slot(&mut engine.parts.lane().clients).query = Place::Taken(ticket);
-        let access_point = clients!(engine);
-        if access_point.data == Data::Flowing {
-            access_point.query_is(client, Query::Waits(transaction, how));
+        if engine.data == Data::Flowing {
+            clients!(engine).query_is(client, Query::Waits(transaction, how));
         }
         engine.intake(turn)
     }
 
     /// End the link of `client`, when it has one.
     fn unlink(engine, turn, client: Client<CLIENTS>) -> Rest {
-        if let DataPlace::Flowing(mut data) = data!(engine)
+        if let Some(mut data) = data!(engine)
             && let PeerPlace::Linked(peer) = data.client(client)
         {
             return peer.unlink(turn);
@@ -1033,9 +1040,8 @@ step! {
         // The controller waits for the end of each frame that brings a key, so none is being
         // written.
         if let Some(client) = to.client()
-            && clients!(engine).data == Data::Flowing
             && !clients!(engine).writes(client)
-            && let DataPlace::Flowing(mut data) = data!(engine)
+            && let Some(mut data) = data!(engine)
             && let PeerPlace::Linked(peer) = data.client(client)
         {
             let (rest, earlier) = match peer.into_key() {
@@ -1064,15 +1070,16 @@ step! {
         let ticket = match core::mem::replace(&mut lane.stop, StopPlace::Free) {
             StopPlace::Waits(ticket) if !lane.sends() => ticket,
             stop => {
+                let goes = matches!(stop, StopPlace::Goes(_));
                 lane.stop = stop;
+                if goes {
+                    steps!(tsf_stops(engine, turn));
+                }
                 return rest;
             }
         };
         lane.stop = StopPlace::Goes(ticket);
-        if let TsfNow::Running(runs) = clients!(engine).clock.now() {
-            let _: TsfStands<'_, '_> = runs.stop(turn.port);
-        }
-        if let DataPlace::Flowing(mut data) = data!(engine) {
+        if let Some(mut data) = data!(engine) {
             if let ReceiveRule::Set(set) = data.rule() {
                 set.end(turn.port);
             }
@@ -1085,7 +1092,21 @@ step! {
         }
         withdraw_own::<AccessPoint, _, PEERS, _, _>(turn.port);
         clients!(engine).own_withdrawn();
-        rest.and(engine.intake(turn))
+        let rest = rest.and(engine.intake(turn));
+        steps!(tsf_stops(engine, turn));
+        rest
+    }
+
+    /// The last of an interface that stops, behind its rule and its keys: its TSF, by which its beacons
+    /// went.
+    fn tsf_stops(engine, turn) -> () {
+        // Of stopped data the radio's stop ends it.
+        if engine.data != Data::Flowing || !ends_of!(emptied(engine, turn.port)) {
+            return;
+        }
+        if let TsfNow::Running(runs) = clients!(engine).clock.now() {
+            let _: TsfStands<'_, '_> = runs.stop(turn.port);
+        }
     }
 
     /// Do what is next for the frame at `at`.
@@ -1104,7 +1125,8 @@ step! {
             match core::mem::replace(&mut cell.place, FramePlace::Free) {
                 FramePlace::Behind(ticket, frame) if !writes => {
                     let whose = (at, to.client());
-                    let laid = clients!(engine).lay_given(turn.port, frame, whose, turn.now);
+                    let when = (engine.data, turn.now);
+                    let laid = clients!(engine).lay_given(turn.port, frame, whose, when);
                     let cell = at.slot(&mut engine.parts.lane().frames);
                     match laid {
                         Ok(then) => cell.place = FramePlace::Lies(ticket, then),
@@ -1135,7 +1157,7 @@ step! {
                         }
                         (Then::Release, Some(client)) if end == FrameEnd::Delivered => {
                             cell.place = FramePlace::Ended(ticket, end);
-                            if let DataPlace::Flowing(mut data) = data!(engine)
+                            if let Some(mut data) = data!(engine)
                                 && let PeerPlace::Linked(mut peer) = data.client(client)
                             {
                                 rest = rest.and(peer.release(turn));
@@ -1237,7 +1259,7 @@ ends! {
                 Query::Waits(..) | Query::Written(..) => continue,
                 Query::Ended(fate) => fate.into(),
                 // Its link ended, or there was none.
-                Query::Nothing if access_point.data == Data::Flowing => {
+                Query::Nothing if engine.data == Data::Flowing => {
                     FrameEnd::NotSent(Unsent::NoLink)
                 }
                 Query::Nothing => FrameEnd::NotSent(Unsent::Stopped),
@@ -1249,6 +1271,20 @@ ends! {
             }
         }
         None
+    }
+
+    /// Whether the interface has no link, no key and nothing on the air: neither its clients nor its
+    /// group.
+    fn emptied(engine, port: &mut P) -> bool {
+        let access_point = clients!(engine);
+        let quiet = |peer| on_air(port, AccessPoint::ROLE, peer) == OnAir::Nothing;
+        let empty = Client::<CLIENTS>::every()
+            .all(|client| access_point.unlinked(client) && quiet(client.peer::<PEERS>()));
+        let of_the_group = <S as Has<GroupPeer<'id, P, GROUPS>>>::part(&engine.parts);
+        empty
+            && of_the_group.link_of().is_none()
+            && of_the_group.key_is() == GroupKeyIs::Empty
+            && quiet(group())
     }
 
     /// The next command of the BSS that ended.
@@ -1294,15 +1330,7 @@ ends! {
             return Some(BssEnd::Frame(FrameTicket { at, ticket }, end, block, rooms));
         }
         // The last of the ends: nothing else is under way.
-        let access_point = clients!(engine);
-        let quiet = |peer| on_air(port, AccessPoint::ROLE, peer) == OnAir::Nothing;
-        let empty = Client::<CLIENTS>::every()
-            .all(|client| access_point.unlinked(client) && quiet(client.peer::<PEERS>()));
-        let of_the_group = <S as Has<GroupPeer<'id, P, GROUPS>>>::part(&engine.parts);
-        let empty = empty
-            && of_the_group.link_of().is_none()
-            && of_the_group.key_is() == GroupKeyIs::Empty
-            && quiet(group());
+        let empty = ends_of!(emptied(engine, port)) && clients!(engine).clock.is() == TsfIs::Stopped;
         let lane = engine.parts.lane();
         match core::mem::replace(&mut lane.stop, StopPlace::Free) {
             StopPlace::Goes(ticket) if empty && lane.stops_alone() => {

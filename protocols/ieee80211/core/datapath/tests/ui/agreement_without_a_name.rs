@@ -2,7 +2,7 @@
 use oer_protocols_ieee80211_core_datapath::queues::{TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    DataPlace, EngineOfStation, NamePlace, PeerPlace,
+    EngineOfStation, NamePlace, PeerPlace,
 };
 use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, ModelPort, StationModel};
 
@@ -13,7 +13,7 @@ pub type StationEngine<'r, 'id> =
 // linked peer, a TID not named and a TID whose number is not told yet offer
 // none.
 pub fn agreement(engine: &mut StationEngine<'_, '_>) {
-    if let DataPlace::Flowing(mut data) = engine.data()
+    if let Some(mut data) = engine.interface()
         && let PeerPlace::Linked(mut peer) = data.access_point()
     {
         #[cfg(ui_reject)]

@@ -3,7 +3,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::life::LiveRunning;
 use oer_protocols_ieee80211_core_datapath::queues::{TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    DataPlace, EngineOfStation,
+    EngineData, EngineOfStation,
 };
 use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, ModelPort, StationModel};
 
@@ -18,7 +18,7 @@ pub fn flows<'a, 'b>(
 ) {
     let _ = (own, foreign);
     // Neither brand outlives the other: rustc says one at the engine and one at the proof.
-    if let DataPlace::Rested(data) = engine.data() { // ui-error: lifetime may not live long enough
+    if let EngineData::Rested(data) = engine.data() { // ui-error: lifetime may not live long enough
         #[cfg(ui_reject)]
         let _ = data.flows(foreign); // ui-error: lifetime may not live long enough
         #[cfg(not(ui_reject))]

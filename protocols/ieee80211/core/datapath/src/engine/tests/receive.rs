@@ -741,7 +741,7 @@ fn a_stop_delivers_nothing_and_sends_back_what_waited() {
         around.port.land(&data(2, IPV4, 2), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.port.places_held(), 2, "1 lent, 2 waits");
-        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = stop_data!(engine, &mut around.turn());
         assert_eq!(around.port.places_held(), 1, "2 went back");
         around.port.land(&data(3, IPV4, 3), meta());
         let _ = engine.received(&mut around.turn());
@@ -1319,25 +1319,25 @@ fn a_stop_ends_the_agreements_and_their_places_rest_free() {
         around.port.land(&qos_data(101, 1), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.port.places_held(), 1);
-        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = stop_data!(engine, &mut around.turn());
         assert_eq!(around.port.places_held(), 0, "101 went back");
         assert!(around.net.received.is_empty());
-        assert!(matches!(engine.data(), DataPlace::Stopped(_)));
+        assert!(matches!(engine.data(), EngineData::Stopped(_)));
         let seen = &mut around.seen;
         let (_running, live) =
             crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
-                let DataPlace::Stopped(data) = engine.data() else {
+                let EngineData::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, seen);
             });
         assert_eq!(engine.parts.0.agreements.retained().get(), 0);
         assert!(engine.parts.0.agreements.is_free());
-        let DataPlace::Rested(data) = engine.data() else {
+        let EngineData::Rested(data) = engine.data() else {
             panic!("the data is stopped");
         };
         let _ = data.flows(&live);
-        assert!(matches!(engine.data(), DataPlace::Flowing(_)));
+        assert!(matches!(engine.data(), EngineData::Flowing(_)));
     });
 }
 
@@ -1354,7 +1354,7 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
         agreed(&mut *engine, &mut around, 100);
         assert_eq!(agreement_writes(&around), [(0, true)]);
         assert!(!engine.parts.0.agreements.is_free(), "the agreement runs");
-        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = stop_data!(engine, &mut around.turn());
         assert_eq!(
             agreement_writes(&around),
             [(0, true)],
@@ -1367,7 +1367,7 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
         let seen = &mut around.seen;
         let (_running, _live) =
             crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
-                let DataPlace::Stopped(data) = engine.data() else {
+                let EngineData::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, seen);
@@ -3073,7 +3073,7 @@ fn a_whole_msdu_that_waits_goes_with_its_link() {
         let _ = read_all(engine, &mut around, &cut_ciphered(&data(2, IPV4, 2), 2, 3));
         around.net.copy_room = 8;
         assert_eq!(engine.rx_held(), (1, 0));
-        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = stop_data!(engine, &mut around.turn());
         assert_eq!(engine.rx_held(), (0, 0));
         assert!(around.net.received.is_empty());
         assert_eq!(engine.rx_refusals().link_held, 1);

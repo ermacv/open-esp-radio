@@ -322,33 +322,33 @@ impl<'w, 'id> World<'w, 'id> {
     }
 
     fn flowing(&mut self) -> bool {
-        matches!(self.engine.data(), DataPlace::Flowing(_))
+        matches!(self.engine.data(), EngineData::Flowing(_))
     }
 
     fn linked(&mut self) -> bool {
-        match self.engine.data() {
-            DataPlace::Flowing(mut flowing) => {
+        match self.engine.interface() {
+            Some(mut flowing) => {
                 matches!(flowing.access_point(), PeerPlace::Linked(_))
             }
-            DataPlace::Stopped(_) | DataPlace::Rested(_) => false,
+            None => false,
         }
     }
 
     fn held(&mut self) -> bool {
-        match self.engine.data() {
-            DataPlace::Flowing(mut flowing) => match flowing.access_point() {
+        match self.engine.interface() {
+            Some(mut flowing) => match flowing.access_point() {
                 PeerPlace::Linked(mut linked) => linked.is_held(),
                 PeerPlace::Free(_) => false,
             },
-            DataPlace::Stopped(_) | DataPlace::Rested(_) => false,
+            None => false,
         }
     }
 
     /// The named TID's place, by the view: none named, its number not told,
     /// or told.
     fn naming(&mut self) -> Option<Naming> {
-        match self.engine.data() {
-            DataPlace::Flowing(mut flowing) => match flowing.access_point() {
+        match self.engine.interface() {
+            Some(mut flowing) => match flowing.access_point() {
                 PeerPlace::Linked(mut linked) => Some(match linked.naming() {
                     NamePlace::Unnamed(_) => Naming::Unnamed,
                     NamePlace::Draining(draining) => Naming::Draining(tid_index(draining.tid())),
@@ -356,7 +356,7 @@ impl<'w, 'id> World<'w, 'id> {
                 }),
                 PeerPlace::Free(_) => None,
             },
-            DataPlace::Stopped(_) | DataPlace::Rested(_) => None,
+            None => None,
         }
     }
 
@@ -371,8 +371,8 @@ impl<'w, 'id> World<'w, 'id> {
 
     /// What the key's place offers: an installation, a removal, or nothing.
     fn key_ask(&mut self) -> Option<Ask> {
-        match self.engine.data() {
-            DataPlace::Flowing(mut flowing) => match flowing.access_point() {
+        match self.engine.interface() {
+            Some(mut flowing) => match flowing.access_point() {
                 PeerPlace::Linked(mut linked) => match linked.key() {
                     KeyPlace::Empty(_) => Some(Ask::InstallKey),
                     KeyPlace::Installed(_) => Some(Ask::RemoveKey),
@@ -380,7 +380,7 @@ impl<'w, 'id> World<'w, 'id> {
                 },
                 PeerPlace::Free(_) => None,
             },
-            DataPlace::Stopped(_) | DataPlace::Rested(_) => None,
+            None => None,
         }
     }
 
@@ -924,7 +924,7 @@ impl<'w, 'id> World<'w, 'id> {
         }
         let refused = "a request the engine's state admits was refused";
         if matches!(ask, Ask::CloseGate | Ask::OpenGate) {
-            let DataPlace::Flowing(mut flowing) = self.engine.data() else {
+            let Some(mut flowing) = self.engine.interface() else {
                 self.problems.push(refused);
                 return None;
             };
@@ -938,7 +938,7 @@ impl<'w, 'id> World<'w, 'id> {
         let mut turn = self.around.turn();
         match ask {
             Ask::Flows => {
-                let DataPlace::Rested(data) = self.engine.data() else {
+                let EngineData::Rested(data) = self.engine.data() else {
                     self.problems.push(refused);
                     return None;
                 };
@@ -947,7 +947,7 @@ impl<'w, 'id> World<'w, 'id> {
                 None
             }
             Ask::Link => {
-                let DataPlace::Flowing(mut flowing) = self.engine.data() else {
+                let Some(mut flowing) = self.engine.interface() else {
                     self.problems.push(refused);
                     return None;
                 };
@@ -969,7 +969,7 @@ impl<'w, 'id> World<'w, 'id> {
                 Some(owed)
             }
             ask => {
-                let DataPlace::Flowing(mut flowing) = self.engine.data() else {
+                let Some(mut flowing) = self.engine.interface() else {
                     self.problems.push(refused);
                     return None;
                 };
@@ -1071,14 +1071,14 @@ impl<'w, 'id> World<'w, 'id> {
             Some(went) if chained && !self.asking => went.frames.len(),
             _ => 0,
         };
-        let DataPlace::Flowing(flowing) = self.engine.data() else {
+        let EngineData::Flowing(flowing) = self.engine.data() else {
             self.problems.push("a stop of stopped data was asked");
             return;
         };
         let _ = flowing.stop(&mut self.around.turn());
         // A closing whose air is quiet ends here, as at any turn of the radio.
         self.read_the_gate();
-        if !matches!(self.engine.data(), DataPlace::Stopped(_)) {
+        if !matches!(self.engine.data(), EngineData::Stopped(_)) {
             self.problems.push("the data's stop did not answer at once");
         }
         // The stop is the end of the run's keys: it tells none, and a
@@ -1100,7 +1100,7 @@ impl<'w, 'id> World<'w, 'id> {
             running,
             &mut self.right,
             |port, stopped| {
-                if let DataPlace::Stopped(data) = engine.data() {
+                if let EngineData::Stopped(data) = engine.data() {
                     data.rest(stopped, port, seen);
                 }
             },

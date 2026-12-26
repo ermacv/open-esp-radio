@@ -40,8 +40,8 @@ use super::keys::{EmptyKeyRoom, KeyRoom, erased};
 use super::part::{Asked, Data, Has, HasLane, OnAir, Part, Says, SaysHow, StationParts, on_air};
 use super::radio::FrameGoes;
 use super::{
-    Carrying, DataPlace, Engine, EngineOfBoth, EnginePort, GroupKey, KeyPlace, Network, Parts,
-    PeerPlace, Rates, ReceiveRule, Rest, StationLink, Told, Turn, withdraw_own,
+    Carrying, Engine, EngineOfBoth, EnginePort, GroupKey, KeyPlace, Network, Parts, PeerPlace,
+    Rates, ReceiveRule, Rest, StationLink, Told, Turn, withdraw_own,
 };
 use crate::events::DataEvent;
 use crate::names::PeerOf;
@@ -293,7 +293,7 @@ pub type EmptyLinkRoom<K> = &'static mut MaybeUninit<LinkFacts<K>>;
 /// Why a frame was not sent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unsent {
-    /// The interface's data does not flow.
+    /// The data does not flow.
     Stopped,
     /// Its link ended, or it needs one and there was none.
     NoLink,
@@ -891,8 +891,9 @@ where
         }
         StationCommand::Is(ticket, is, how) => {
             engine.parts.lane().is = Place::Taken(ticket);
+            let data = engine.data;
             let station = part(&mut engine.parts);
-            let flows = station.data == Data::Flowing;
+            let flows = data == Data::Flowing;
             match station.plane.linked_mut(PeerOf::ACCESS_POINT) {
                 Some(linked) if flows => {
                     let says = match is {
@@ -939,7 +940,7 @@ where
             engine.parts.lane().receive = Place::Taken((ticket, done));
         }
         StationCommand::He(ticket, he) => {
-            let done = match part(&mut engine.parts).data {
+            let done = match engine.data {
                 Data::Flowing => {
                     turn.port.set_values(ValueCommand::SetHe(he));
                     Done::Done
@@ -988,7 +989,7 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    let DataPlace::Flowing(mut data) = engine.data() else {
+    let Some(mut data) = engine.interface() else {
         return (Done::Stopped, Rest::Event);
     };
     match (facts, data.access_point()) {
@@ -1040,7 +1041,7 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    let DataPlace::Flowing(mut data) = engine.data() else {
+    let Some(mut data) = engine.interface() else {
         return Done::Stopped;
     };
     match data.rule() {
@@ -1088,9 +1089,10 @@ where
 {
     let mut rest = Rest::Event;
     if let Some(room) = keys.group {
+        let flows = engine.data == Data::Flowing;
         let station = part(&mut engine.parts);
         let linked = station.plane.linked(PeerOf::ACCESS_POINT).is_some();
-        if station.data == Data::Flowing && linked {
+        if flows && linked {
             station.group_word(&room, turn.port);
             // What the ring holds of a key that left is refused as it is read.
             rest = Rest::Round;
@@ -1103,9 +1105,8 @@ where
     };
     // The controller waits for the end of each frame that brings a key, so none is being written.
     let station = part(&mut engine.parts);
-    if station.data == Data::Flowing
-        && !station.writes(PeerOf::ACCESS_POINT)
-        && let DataPlace::Flowing(mut data) = engine.data()
+    if !station.writes(PeerOf::ACCESS_POINT)
+        && let Some(mut data) = engine.interface()
         && let PeerPlace::Linked(peer) = data.access_point()
     {
         let (written, earlier) = match peer.into_key() {
@@ -1165,7 +1166,7 @@ where
         }
     };
     lane.stop = StopPlace::Goes(ticket);
-    if let DataPlace::Flowing(mut data) = engine.data()
+    if let Some(mut data) = engine.interface()
         && let ReceiveRule::Set(set) = data.rule()
     {
         set.end(turn.port);
@@ -1221,7 +1222,8 @@ where
         match core::mem::replace(&mut lane.frame, FramePlace::Free) {
             FramePlace::Behind(ticket, frame) if !writes => {
                 let whose = (LINE, Some(PeerOf::ACCESS_POINT));
-                let laid = part(&mut engine.parts).lay_given(turn.port, frame, whose, turn.now);
+                let when = (engine.data, turn.now);
+                let laid = part(&mut engine.parts).lay_given(turn.port, frame, whose, when);
                 let lane = engine.parts.lane();
                 lane.frame = match laid {
                     Ok(then) => FramePlace::Lies(ticket, then),
@@ -1305,7 +1307,7 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    if let DataPlace::Flowing(mut data) = engine.data()
+    if let Some(mut data) = engine.interface()
         && let PeerPlace::Linked(peer) = data.access_point()
     {
         return peer.unlink(turn);
@@ -1344,7 +1346,7 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    if let DataPlace::Flowing(mut data) = engine.data()
+    if let Some(mut data) = engine.interface()
         && let PeerPlace::Linked(mut peer) = data.access_point()
     {
         return (Done::Done, peer.release(turn));
