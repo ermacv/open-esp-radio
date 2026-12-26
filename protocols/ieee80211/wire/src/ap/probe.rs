@@ -3,7 +3,8 @@
 //! Received bytes reach this module; it denies every panicking construct.
 //! The response is [`crate::beacon::ApBss::write_probe_response`].
 
-use crate::element::ElementId;
+use crate::element::{Element, ElementId};
+use crate::management::MAX_SSID_LEN;
 use crate::ssid::Ssid;
 
 /// Validate the complete IE stream and require exactly one bounded SSID.
@@ -13,17 +14,12 @@ use crate::ssid::Ssid;
 pub(super) fn ssid(mut elements: &[u8]) -> Option<&[u8]> {
     let mut found = None;
     while !elements.is_empty() {
-        let mut reader = oer_portable_values_wire::Reader::new(elements);
-        let &[id, length] = reader.array::<2>().ok()?;
-        let rest = reader.remaining();
-        let mut reader = oer_portable_values_wire::Reader::new(rest);
-        let value = reader.take(usize::from(length)).ok()?;
-        let rest = reader.remaining();
-        if ElementId::new(id) == ElementId::SSID {
-            if found.is_some() || value.len() > 32 {
+        let (element, rest) = Element::split(elements)?;
+        if element.id == ElementId::SSID {
+            if found.is_some() || element.body.len() > MAX_SSID_LEN {
                 return None;
             }
-            found = Some(value);
+            found = Some(element.body);
         }
         elements = rest;
     }
