@@ -100,7 +100,8 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   stays on its task**'s. A refusal leaves
   its owner where it was: the callee is lent the place and takes the owner
   at its acceptance point. Outside the rule are data kept between turns (a
-  payload, a stored block), whose copy names its reason at the site, and a
+  payload, a stored block), whose copy names its reason at the site, and that
+  of a frame's octets in the table of `docs/network.md`; and a
   report made once an operation (a failure with its diagnostic path). An
   existing move of state is debt to remove, never a precedent to repeat.
   The measure is the image's copy and frame reports
@@ -291,12 +292,12 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   runs them, and no crate states a lint of them again, but for
   `forbid(unsafe_code)`. A test says nothing of the last two lists, and the
   host's code nothing of the last. A package with sites left expects a lint at
-  its crate root, naming the step that removes them; for a host tool the step
-  is the host line's. A change adds no expectation to a clean package.
+  its crate root, naming the request that removes them; for a host tool the
+  request is the host line's. A change adds no expectation to a clean package.
   `disallowed_methods` and `disallowed_types` are never allowed or
   expected at a crate root or for a module: a site expects one only at the
   method's or the type's own home, with its reason, and a site of debt
-  expects it at the site, naming the step that removes it. The root
+  expects it at the site, naming the request that removes it. The root
   `clippy.toml` holds the bans; there is no other. A table is read by its index
   through `oer_portable_values_bounded::Index`, whose read reduces the index below
   the table's length where it reads: it is the one site that expects
