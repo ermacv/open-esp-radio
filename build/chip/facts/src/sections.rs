@@ -114,7 +114,9 @@ pub enum OutputPlace {
     /// (`oer_build_chip_boot_chain::second_stage::start_words`).
     StartWords,
     /// The next page of the image segment, after the segment's header
-    /// (`[staged] mmu-page-bytes`, `image-segment-header-bytes`).
+    /// (`[staged] mmu-page-bytes`, `image-segment-header-bytes`). A segment
+    /// that ends on a page's first octet takes that page too: the packer
+    /// lengthens it.
     SegmentPage,
 }
 

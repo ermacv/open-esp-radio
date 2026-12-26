@@ -289,12 +289,16 @@ fn under_the_image_flags_every_call_is_marked_for_the_linker_s_relaxation() {
 }
 
 /// The relocatable object of the bootstrap loader fixture: an entry, the
-/// ESP-IDF application descriptor and read-only payload and tuning
+/// ESP-IDF application descriptor and read-only `payload` octets and tuning
 /// reference inputs of `profile`'s sizes. The committed
 /// `src/staged/fixtures/bootstrap-loader.elf` is its link by
 /// [`loader_fixture`] for the esp32s31 profile
 /// (`src/staged/fixtures/README.md`).
-fn loader_object(profile: &oer_build_chip_profile::Profile, trap_alignment: u64) -> Vec<u8> {
+fn loader_object(
+    profile: &oer_build_chip_profile::Profile,
+    trap_alignment: u64,
+    payload: usize,
+) -> Vec<u8> {
     use object::write::{Object, Symbol, SymbolSection};
     use object::{
         Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
@@ -331,7 +335,7 @@ fn loader_object(profile: &oer_build_chip_profile::Profile, trap_alignment: u64)
     let staged = profile.facts.staged.as_ref().unwrap();
     for (name, bytes) in [
         (".flash.appdesc", descriptor),
-        (".psram.runtime.payload", vec![0x31; 64]),
+        (".psram.runtime.payload", vec![0x31; payload]),
         (
             ".flash_tuning.reference",
             vec![0x53; staged.flash_tuning_reference_bytes as usize],
@@ -343,6 +347,9 @@ fn loader_object(profile: &oer_build_chip_profile::Profile, trap_alignment: u64)
     }
     object.write().unwrap()
 }
+
+/// The octets of the fixture's payload.
+const PAYLOAD: usize = 64;
 
 /// The committed fixture of the staged encoder's test
 /// (`src/staged/fixtures/README.md`): the loader object's link through the
@@ -380,7 +387,7 @@ fn loader_fixture(
 ) -> Vec<u8> {
     let interrupts = profile.facts.interrupts.as_ref().unwrap();
     let alignment = u64::from(interrupts.mtvec_alignment_bytes);
-    let result = link_loader(directory, profile, split, alignment);
+    let result = link_loader(directory, profile, split, alignment, PAYLOAD);
     assert!(
         result.status.success(),
         "{}",
@@ -400,14 +407,16 @@ fn loader_fixture(
     linked
 }
 
-/// lld's run of [`loader_fixture`], its exception entry aligned to `trap_alignment`.
+/// lld's run of [`loader_fixture`], its exception entry aligned to `trap_alignment`, its payload of
+/// `payload` octets.
 fn link_loader(
     directory: &Path,
     profile: &oer_build_chip_profile::Profile,
     split: bool,
     trap_alignment: u64,
+    payload: usize,
 ) -> std::process::Output {
-    let object = loader_object(profile, trap_alignment);
+    let object = loader_object(profile, trap_alignment, payload);
     let memory = profile.facts.memory.as_ref().unwrap();
     let staged = profile.facts.staged.as_ref().unwrap();
     // The bootstrap's script is the subject: the chip's rendered one,
@@ -454,13 +463,88 @@ fn link_loader(
 fn the_link_refuses_an_exception_entry_off_its_boundary() {
     let profile = oer_build_chip_profile::Profile::tracked("esp32s31").unwrap();
     let build = Build::new("toolchain-loader-trap", OnFailure::Remove);
-    let refused = link_loader(&build.case("off"), &profile, true, 4);
+    let refused = link_loader(&build.case("off"), &profile, true, 4, PAYLOAD);
     let said = String::from_utf8_lossy(&refused.stderr);
     assert!(!refused.status.success());
     assert!(
         said.contains("the exception entry _bootstrap_trap lies off mtvec's alignment"),
         "{said}"
     );
+}
+
+/// The bundle a loader's image is encoded into.
+fn loader_bundle(
+    directory: &Path,
+    profile: &oer_build_chip_profile::Profile,
+) -> oer_build_image_bundle::ImageBundle {
+    oer_build_image_bundle::ImageBundle::new(
+        directory,
+        profile,
+        std::collections::BTreeMap::from([
+            (oer_build_image_bundle::Content::Bootloader, 0x2000),
+            (oer_build_image_bundle::Content::PartitionTable, 0x8000),
+            (oer_build_image_bundle::Content::Application, 0x10000),
+        ]),
+        oer_build_image_bundle::Start::Reset,
+        oer_build_image_bundle::Build::Package(oer_build_image_bundle::BuildChoice {
+            features: Vec::new(),
+            default_features: true,
+            instrumentation: Vec::new(),
+        }),
+    )
+}
+
+/// The packer lengthens a mapped segment that ends on a page, or just past one,
+/// into that page; the segment behind it still lies where the script laid it.
+#[test]
+fn a_payload_that_ends_about_a_page_is_encoded_with_each_segment_in_its_place() {
+    let profile = oer_build_chip_profile::Profile::tracked("esp32s31").unwrap();
+    let (stage, _) = oer_build_chip_boot_chain::tracked::second_stage("esp32s31").unwrap();
+    let table = oer_build_chip_boot_chain::partitions::read(
+        &mut oer_build_chip_boot_chain::tracked::Tracked,
+        "esp32s31",
+        16 << 20,
+    )
+    .unwrap();
+    let staged = profile.facts.staged.as_ref().unwrap();
+    let alignment = u64::from(
+        profile
+            .facts
+            .interrupts
+            .as_ref()
+            .unwrap()
+            .mtvec_alignment_bytes,
+    );
+    // What lies in the first page before the payload: the headers and the
+    // application's descriptor.
+    let before = staged.image_segment_header_bytes as usize + 256;
+    let page = staged.mmu_page_bytes as usize - before;
+    let build = Build::new("toolchain-loader-page", OnFailure::Remove);
+    // The octets by which the payload ends past the page, less than none for before it.
+    for past in [-5_isize, -4, -3, -1, 0, 1, 4, 0x23, 0x24, 0x25] {
+        let payload = page.checked_add_signed(past).unwrap();
+        let directory = build.case(&format!("payload-{payload}"));
+        let linked = link_loader(&directory, &profile, true, alignment, payload);
+        assert!(
+            linked.status.success(),
+            "{past}: {}",
+            String::from_utf8_lossy(&linked.stderr)
+        );
+        let bytes = std::fs::read(directory.join("loader.elf")).unwrap();
+        let encoded = oer_build_image_build::staged::encode_application(
+            &profile,
+            &stage,
+            &table,
+            &bytes,
+            &loader_bundle(&directory, &profile),
+        );
+        let (_, report) = encoded.unwrap_or_else(|error| panic!("{past}: {error}"));
+        assert_eq!(
+            report,
+            Some(oer_build_image_report::placement::BootstrapLoader { mapped_segments: 2 }),
+            "{past}"
+        );
+    }
 }
 
 #[test]
@@ -479,21 +563,7 @@ fn the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one()
     for split in [false, true] {
         let directory = build.case(&format!("split-{split}"));
         let bytes = loader_fixture(&directory, &profile, split);
-        let bundle = oer_build_image_bundle::ImageBundle::new(
-            &directory,
-            &profile,
-            std::collections::BTreeMap::from([
-                (oer_build_image_bundle::Content::Bootloader, 0x2000),
-                (oer_build_image_bundle::Content::PartitionTable, 0x8000),
-                (oer_build_image_bundle::Content::Application, 0x10000),
-            ]),
-            oer_build_image_bundle::Start::Reset,
-            oer_build_image_bundle::Build::Package(oer_build_image_bundle::BuildChoice {
-                features: Vec::new(),
-                default_features: true,
-                instrumentation: Vec::new(),
-            }),
-        );
+        let bundle = loader_bundle(&directory, &profile);
         let result = oer_build_image_build::staged::encode_application(
             &profile, &stage, &table, &bytes, &bundle,
         );

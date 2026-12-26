@@ -871,6 +871,14 @@ inputs = [[".psram.runtime.payload"]]
 # requiring executable flash. The real tuning source stays disjoint from
 # the stage-two payload, on its own page (`Flash::tune_120mhz` consumes cold
 # XIP pages); a chip whose bootstrap does not tune flash keeps it empty.
+#
+# A payload that ends on a page, its length rounded up to four, has the next
+# page too, and the reference the one after it.
+#
+# SOURCE: espflash 4.7.0 `src/image_format/idf.rs:883-902`
+# (`save_flash_segment`): a mapped segment that ends less than 0x24 octets
+# past a page, none included, is lengthened to 0x24 past it, since ESP-IDF's
+# second stage does not map a last page that holds less.
 [[link.outputs]]
 image = "bootstrap"
 name = ".flash_tuning.reference"
