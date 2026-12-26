@@ -378,7 +378,10 @@ async fn live<'r, 'e, 'id>(
                 at: halted.at,
             },
         );
-        questions.home.call(mac.into()).await;
+        questions
+            .home
+            .call(oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Home::Ended(mac.into()))
+            .await;
         radio.rests(&stopped, timer.now());
         commands = reply.answer(Answer::Stopped(Stopped::Stopped {
             home: radio.port.units_home().is_some(),

@@ -2207,7 +2207,10 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
     let crate::own_run::Stopped { mac, parts, place } =
         stop_after_edge(&mut kept.questions, run, &line, ring, edge, kept.cycles).await;
     kept.stop_words = Some((words, taken_back(&mac.readings().taken_back_words())));
-    kept.questions.home.call(mac.into()).await;
+    kept.questions
+        .home
+        .call(oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Home::Ended(mac.into()))
+        .await;
     RingDown {
         ring: RingRest {
             parts,

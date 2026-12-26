@@ -18,7 +18,7 @@ use oer_portable_time_contracts_clock::Clock as _;
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{
-    Lent, NeedsMac, NoRadio, PortLink, Reset, StopNeeded, TuneFailed, Tuned,
+    Home, Lent, NeedsMac, NoRadio, PortLink, Reset, StopNeeded, TuneFailed, Tuned,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::start::{NotReady, prepare};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
@@ -30,7 +30,7 @@ use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     radio::domain::RadioDomain,
     radio::ieee80211::{
-        client::{HaltedMac, MacAtRest, OpenMac, PreparedMac, ResetMac, WifiOff},
+        client::{HaltedMac, OpenMac, PreparedMac, ResetMac, WifiOff},
         dma::receive::{RxRing, RxRingParts, WalkerEnabled},
         init::{
             MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy,
@@ -273,7 +273,7 @@ pub(crate) struct Questions<N: 'static, S = StopNeeded> {
     pub(crate) mac: Question<NeedsMac, Lent, N>,
     pub(crate) channel: Question<Ghz2_4Channel, Tuned, N>,
     pub(crate) reset: Question<HaltedMac, Reset, N>,
-    pub(crate) home: Question<MacAtRest, (), N>,
+    pub(crate) home: Question<Home, (), N>,
     pub(crate) stop: S,
 }
 
@@ -362,7 +362,8 @@ impl<N: QueueNotify, S> Questions<N, S> {
         {
             Ok(prepared) => prepared,
             Err((mac, why)) => {
-                self.goes_home(mac).await;
+                let mac = self.reset.call(mac).await;
+                self.home.call(Home::NotReady(mac.into())).await;
                 return Err((
                     phase::MAC_COLD,
                     match why {
@@ -374,17 +375,12 @@ impl<N: QueueNotify, S> Questions<N, S> {
         };
         let began = timer.now();
         if let Err(TuneFailed) = self.channel.call(crate::channel::CHANNEL).await {
-            self.goes_home(prepared.give_up()).await;
+            let mac = self.reset.call(prepared.give_up()).await;
+            self.home.call(Home::Ended(mac.into())).await;
             return Err((phase::CHANNEL, 1));
         }
         let channel = micros_between(began, timer.now());
         Ok((prepared, StartWaits { lent, channel }))
-    }
-
-    /// A MAC that was asked to start and does not run: its block's reset, then home.
-    async fn goes_home(&mut self, mac: HaltedMac) {
-        let mac = self.reset.call(mac).await;
-        self.home.call(mac.into()).await;
     }
 }
 

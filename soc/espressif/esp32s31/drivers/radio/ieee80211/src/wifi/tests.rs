@@ -394,7 +394,7 @@ impl<'id, H: Dma, L: Layout> RadioPort<'id> for TestPort<'_, 'id, H, L> {
                 stopped: self
                     .rights
                     .start_failed(starting, crate::life::NotRunning::Reset(&mac)),
-                cause: StartFailure::Bound,
+                cause: StartFailure::Mac,
             });
         }
         life.radio = Some(radio);
@@ -727,6 +727,7 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'_, 'p, 'id, H
     fn fail_start(&mut self) {
         self.port.rx.life.fails = true;
     }
+    fn fail_retune(&mut self) {}
     fn hold_life(&mut self) {
         self.port.rx.life.held = true;
     }

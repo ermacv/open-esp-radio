@@ -19,8 +19,8 @@ use oer_protocols_ieee802_wire::ethernet::HEADER_LEN as ETHERNET;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow, InterfaceProtection, PhyRate,
-    PortPools, PortRate, PortRates, Protection, RegulatedChannel, RetryPlan, RetryStage, RxMeta,
-    RxMetadata, Signal, StartFailure, Station, StationReceive, Stopped, SupportedChannel,
+    PortPools, PortRate, PortRates, Protection, RegulatedChannel, RetryPlan, RetryStage,
+    RetuneCause, RxMeta, RxMetadata, Signal, Station, StationReceive, Stopped, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     Carrying, CopyPermit, DataPlace, EngineGate, EngineOfStation, FragmentContext, InterfacePolicy,
@@ -1148,7 +1148,7 @@ fn a_move_whose_retune_fails_ends_with_the_radios_stop() {
         let mut place = MaybeUninit::uninit();
         let mover = StationMover::place(&mut place);
         port.set_air(BEST_EFFORT, Air::Ack);
-        port.fail_start(StartFailure::Phy);
+        port.fail_retune();
         let order = Move::Home {
             to: permitted(6),
             window: Window {
@@ -1172,7 +1172,7 @@ fn a_move_whose_retune_fails_ends_with_the_radios_stop() {
         radio.fails = true;
         let _ = step(machine, Input::Request(request), port, radio);
         let permit = radio.permit.take().expect("the retune ended");
-        let why = Unreached::StartRefused(StartFailure::Phy);
+        let why = Unreached::RetuneFailed(RetuneCause::Channel);
         let input = mover::Input::Ended(Err(why), permit);
         let (rests, _) = walk(mover, input, &mut *radio.engine, port, now);
         let Rests::Ended(MoveEnd::Failed(_, Permit::Live(Live::Stopped(_)))) = rests else {

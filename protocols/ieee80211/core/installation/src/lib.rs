@@ -52,8 +52,9 @@ use core::mem::{self, MaybeUninit};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::ShutGate;
 use oer_protocols_ieee80211_contracts_lower_mac::life::{
-    LiveRunning, Retired, RetuneFailed, RetuneFailure, RetunePoll, Retuning, Running, StartFailed,
-    StartFailure, StartPoll, Starting, StopPoll, StopRight, Stopped, Stopping, UnitsHome,
+    LiveRunning, Retired, RetuneCause, RetuneFailed, RetuneFailure, RetunePoll, Retuning, Running,
+    StartFailed, StartFailure, StartPoll, Starting, StopPoll, StopRight, Stopped, Stopping,
+    UnitsHome,
 };
 
 /// The brand of one port's installations, invariant in `'id`.
@@ -238,8 +239,10 @@ pub enum End {
 /// Why a request did not reach what it asked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unreached {
-    /// The start or the retune failed, and the radio is stopped.
-    StartRefused(StartFailure),
+    /// The start failed, and the radio is stopped.
+    StartFailed(StartFailure),
+    /// The retune failed, and the radio's stop follows.
+    RetuneFailed(RetuneCause),
     /// The port needed a stop: the start or the retune is given up.
     StartInterrupted,
     /// The deadline passed, while the machine waited for this.
@@ -1042,7 +1045,7 @@ impl<'m, 'id, C: Copy> Resume<'m, 'id, C, AskStart> {
             }
             Err(StartFailed { stopped, cause }) => {
                 *port.at = At::Stopped(stopped);
-                port.end(Err(Unreached::StartRefused(cause)), Next::Wake, now)
+                port.end(Err(Unreached::StartFailed(cause)), Next::Wake, now)
             }
         }
     }
@@ -1065,7 +1068,7 @@ impl<'m, 'id, C: Copy> Resume<'m, 'id, C, AskRetune> {
             }
             Err(RetuneFailure { failed, cause }) => {
                 *port.at = At::RetuneFailed(failed);
-                port.end(Err(Unreached::StartRefused(cause)), Next::Advance, now)
+                port.end(Err(Unreached::RetuneFailed(cause)), Next::Advance, now)
             }
         }
     }

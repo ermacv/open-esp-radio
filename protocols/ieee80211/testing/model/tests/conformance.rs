@@ -218,7 +218,10 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     }
     fn fail_start(&mut self) {
         self.port
-            .fail_start(oer_protocols_ieee80211_contracts_lower_mac::StartFailure::Bound);
+            .fail_start(oer_protocols_ieee80211_contracts_lower_mac::StartFailure::Mac);
+    }
+    fn fail_retune(&mut self) {
+        self.port.fail_retune();
     }
     fn hold_life(&mut self) {
         self.port.hold_life();

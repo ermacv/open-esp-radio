@@ -152,8 +152,9 @@ place at rest writes only its own state.
 `release(retired, right)`. The two polls answer `Result`: a start that
 fails is its error, `StartFailed` (the radio stopped and its
 `StartFailure`); a retune that fails is its error, `RetuneFailure` (the
-radio opened and untuned, `RetuneFailed`, and its cause), which only a stop
-leaves. A stop always ends in `Stopped`, with what the hardware held of
+radio opened and untuned, `RetuneFailed`, and its `RetuneCause`), which only a stop
+leaves. Each cause names the level that failed: of a start the radio, the MAC or the channel; of a
+retune the MAC, which did not go quiet, or the channel. A stop always ends in `Stopped`, with what the hardware held of
 every interface ended: its pairwise and group keys, its receive agreements
 and its receive rule cleared, the gate shut and what was on the air ended.
 `poll_units_home` answers once every unit the network held is home, and every

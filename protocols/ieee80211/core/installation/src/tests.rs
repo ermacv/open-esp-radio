@@ -290,7 +290,9 @@ fn end_name(ended: &Ended<'_>) -> &'static str {
         Ended::Request(Ok(End::Started), _) => "ok/started",
         Ended::Request(Ok(End::Halted), _) => "ok/halted",
         Ended::Released => "ok/released",
-        Ended::Request(Err(Unreached::StartRefused(_)), _) => "err/start_refused",
+        Ended::Request(Err(Unreached::StartFailed(_) | Unreached::RetuneFailed(_)), _) => {
+            "err/start_refused"
+        }
         Ended::Request(Err(Unreached::StartInterrupted), _) => "err/start_interrupted",
         Ended::Request(Err(Unreached::Deadline(_)), _) => "err/deadline",
     }
@@ -439,7 +441,7 @@ fn start_poll<'id>(answer: &str) -> Result<StartPoll<'id>, StartFailed<'id>> {
         "pending" => Ok(StartPoll::Pending(key().0.start(key().1))),
         _ => Err(StartFailed {
             stopped: key().1,
-            cause: StartFailure::Phy,
+            cause: StartFailure::Channel,
         }),
     }
 }
@@ -455,7 +457,7 @@ fn retune_poll<'id>(answer: &str) -> Result<RetunePoll<'id>, RetuneFailure<'id>>
         "pending" => Ok(RetunePoll::Pending(retuning())),
         _ => Err(RetuneFailure {
             failed: key.retune_failed(retuning()),
-            cause: StartFailure::Phy,
+            cause: RetuneCause::Channel,
         }),
     }
 }

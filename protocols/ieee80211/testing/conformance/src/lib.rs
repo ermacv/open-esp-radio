@@ -35,10 +35,11 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     InterfaceLayout, InterfaceProtection, InterfaceRights, InterfaceRole, KeyIs, KeyNow, KeyPlace,
     KeyStays, KeyWritten, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning, NewGroup,
     NewPairwise, PairwiseSlot, PortBase, PortWake, RadioLayout, RadioPort, ReceivePort,
-    ReceiveRule, Rest, RetuneFailure, RetunePoll, Retuning, Round, RuleIs, RuleNow, RulePlace,
-    Running, RxCryptoStatus, RxEvidence, RxHead, RxMetadata, Signal, StartFailed, StartPoll,
-    Starting, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight, Stopped, Stopping,
-    SupportedFilter, TransmitGate, TsfIs, TsfNow, TsfPlace, UnitHandle, ValueCommand,
+    ReceiveRule, Rest, RetuneCause, RetuneFailure, RetunePoll, Retuning, Round, RuleIs, RuleNow,
+    RulePlace, Running, RxCryptoStatus, RxEvidence, RxHead, RxMetadata, Signal, StartFailed,
+    StartPoll, Starting, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight,
+    Stopped, Stopping, SupportedFilter, TransmitGate, TsfIs, TsfNow, TsfPlace, UnitHandle,
+    ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::CcmpKeyId;
@@ -86,8 +87,10 @@ pub trait Harness<'id, L: Layout> {
     fn raise(&mut self, anomaly: Self::Anomaly);
     /// The MAC does not go idle until the next stop's end.
     fn hold_busy(&mut self);
-    /// The next start, or the next move, fails.
+    /// The next start fails.
     fn fail_start(&mut self);
+    /// The channel of the next move is not tuned.
+    fn fail_retune(&mut self);
     /// What a start, a move or a stop asked of the hardware does not end before
     /// [`Self::release_life`]: until then the port answers "not yet".
     fn hold_life(&mut self);
@@ -1763,7 +1766,8 @@ enum Begins {
     Starting,
     Running,
     Retuning,
-    RetuneFailed,
+    /// From a retune that failed at this level.
+    RetuneFailed(RetuneCause),
 }
 
 /// **A stop begins from each of its places**: from a start under way, from a running radio, from
@@ -1780,17 +1784,19 @@ pub fn a_stop_begins_from_each_of_its_places<'id, H, const G: usize, const A: us
     let (running, _live) = run(harness, &mut rights);
     let first = harness.record();
     stop(harness, &mut rights, running);
-    let fails: [fn(&mut H); 2] = [H::fail_start, H::hold_busy];
-    let places = [Begins::Starting, Begins::Running, Begins::Retuning];
-    let mut each: Vec<_> = places.map(|begins| (begins, fails[0])).to_vec();
-    each.extend(fails.map(|fail| (Begins::RetuneFailed, fail)));
-    for (begins, fail) in each {
+    for begins in [
+        Begins::Starting,
+        Begins::Running,
+        Begins::Retuning,
+        Begins::RetuneFailed(RetuneCause::Channel),
+        Begins::RetuneFailed(RetuneCause::Mac),
+    ] {
         let channel = harness.channel();
         let stopped = rights.stopped.take().expect("the radio is stopped");
         let starting = harness.port().start(stopped, channel, NOW);
         let from = match begins {
             Begins::Starting => StopFrom::Starting(starting),
-            Begins::Running | Begins::Retuning | Begins::RetuneFailed => {
+            Begins::Running | Begins::Retuning | Begins::RetuneFailed(_) => {
                 let Ok((running, live)) = start_ends(harness, starting) else {
                     panic!("the start runs the radio");
                 };
@@ -1800,14 +1806,18 @@ pub fn a_stop_begins_from_each_of_its_places<'id, H, const G: usize, const A: us
                         let channel = harness.channel();
                         StopFrom::Retuning(harness.port().retune(running, live, channel, NOW))
                     }
-                    Begins::RetuneFailed => {
-                        fail(harness);
+                    Begins::RetuneFailed(at) => {
+                        match at {
+                            RetuneCause::Channel => harness.fail_retune(),
+                            RetuneCause::Mac => harness.hold_busy(),
+                        }
                         let channel = harness.channel();
                         let retuning = harness.port().retune(running, live, channel, NOW);
-                        let Err(RetuneFailure { failed, .. }) = retune_ends(harness, retuning)
+                        let Err(RetuneFailure { failed, cause }) = retune_ends(harness, retuning)
                         else {
                             panic!("the move fails");
                         };
+                        assert_eq!(cause, at, "the level that failed is named");
                         StopFrom::RetuneFailed(failed)
                     }
                 }
