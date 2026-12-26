@@ -22,7 +22,7 @@ fn wpa2_profile(ssid: &[u8], pmk: [u8; 32]) -> StaProfile<Caps> {
 
 /// A station built without a profile.
 fn unprofiled(mint: Mint<'_, TestPools>) -> World<'_, 2> {
-    World::with_builder::<2>(mint, 3, build_station::<2>)
+    World::with_builder::<2>(mint, 3, build_station::<2, _>)
 }
 
 /// A scan of the open network's beacon and its outcome: the notice.

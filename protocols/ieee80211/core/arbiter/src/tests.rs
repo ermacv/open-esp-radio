@@ -2,7 +2,7 @@
 //! every order.
 
 use super::*;
-use crate::coordinator::{ApFollowPolicy, ApUnservable};
+use crate::coordinator::ApFollowPolicy;
 use core::num::NonZeroU8;
 use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
 use oer_protocols_ieee80211_contracts_lower_mac::Width;
@@ -81,21 +81,24 @@ impl Ieee80211Capabilities for Caps {
     };
 }
 
-type TestArbiter<'id> = Arbiter<'id, Caps>;
+/// The channels of an instance with both roles.
+pub(super) type Ours = BssChannel<Caps>;
 
-fn channel(number: u8) -> SupportedChannel<Caps> {
+type TestArbiter<'id> = Arbiter<'id, Ours>;
+
+fn channel(number: u8) -> Ours {
     wide(number, ChannelWidth::Mhz20)
 }
 
-fn wide(number: u8, width: ChannelWidth) -> SupportedChannel<Caps> {
-    SupportedChannel::new(
-        oer_protocols_radio_regulatory::TEST_DOMAIN
-            .permit(
-                oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(
-                    Channel::ghz2_4(number, width).unwrap(),
-                ),
-            )
-            .unwrap(),
+fn wide(number: u8, width: ChannelWidth) -> Ours {
+    on(Channel::ghz2_4(number, width).unwrap())
+}
+
+/// `channel` of an instance with both roles.
+pub(super) fn on(channel: Channel) -> Ours {
+    oer_protocols_ieee80211_testing_model::channels::bss_channel(
+        &oer_protocols_radio_regulatory::TEST_DOMAIN,
+        channel,
     )
     .unwrap()
 }
@@ -117,7 +120,7 @@ const POLICY: ArbiterPolicy = ArbiterPolicy {
     ..ArbiterPolicy::DEFAULT
 };
 
-type Action<'id> = ArbiterAction<'id, Caps>;
+type Action<'id> = ArbiterAction<'id, Ours>;
 
 /// An arbiter whose radio runs on channel 1, and the station's places.
 fn alone<'id>(
@@ -139,17 +142,15 @@ fn with<'id>(
     AbsencePlace<'id>,
 ) {
     let room = Box::leak(Box::new(MaybeUninit::uninit()));
-    let (arbiter, places) = Arbiter::place(room, policy.checked().unwrap(), mint.into_pools());
+    let (arbiter, places) =
+        Arbiter::place(room, policy.beside(BEACONS).unwrap(), mint.into_pools());
     arbiter.begins(channel(1));
     (arbiter, places.lease, places.absence)
 }
 
 fn runs(arbiter: &mut TestArbiter<'_>, on: u8) {
-    arbiter.access_point(AccessPointFact::Running {
-        channel: channel(on),
-        next_tbtt: at(50),
-        beacon_interval: BEACONS,
-    });
+    assert_eq!(arbiter.channel(), Some(channel(on)));
+    arbiter.access_point(AccessPointFact::Running { next_tbtt: at(50) });
 }
 
 /// Every action at `now`.
@@ -164,7 +165,7 @@ fn one<'id>(arbiter: &mut TestArbiter<'id>, now: Instant) -> Action<'id> {
     all.pop().unwrap()
 }
 
-fn moves(arbiter: &mut TestArbiter<'_>, now: Instant) -> MoveOrder<Caps> {
+fn moves(arbiter: &mut TestArbiter<'_>, now: Instant) -> MoveOrder<Ours> {
     match one(arbiter, now) {
         ArbiterAction::Move(order) => order,
         other => panic!("a move: {other:?}"),
@@ -176,7 +177,7 @@ fn visits<'id>(
     now: Instant,
     (number, dwell): (u8, u32),
     place: LeasePlace<'id>,
-) -> Visit<'id, Caps> {
+) -> Visit<'id, Ours> {
     arbiter
         .visit(now, channel(number), ms(dwell), place)
         .expect("the radio runs")
@@ -220,7 +221,7 @@ fn connected<'id>(
     (arbiter, home, absence)
 }
 
-fn switches(target: u8, at: Instant) -> AccessPointCommand<Caps> {
+fn switches(target: u8, at: Instant) -> AccessPointCommand<Ours> {
     AccessPointCommand::Switch {
         target: channel(target),
         mode: ChannelSwitchMode::Continue,
@@ -753,21 +754,22 @@ fn a_join_whose_access_point_stopped_goes_alone() {
     });
 }
 
-/// Where the access point may not follow it is told to stop, and the port goes only once it did: a
-/// BSS that runs lets the radio go nowhere.
+/// The access point that a search stops is told so, and the port goes only once it did: a BSS that runs
+/// lets the radio go nowhere.
 #[test]
 fn the_port_waits_for_an_access_point_that_stops() {
     installed(|mint| {
         let policy = ArbiterPolicy {
-            follow: ApFollowPolicy {
-                bands: oer_portable_values_bounded::set::Set::EMPTY,
-                ..ApFollowPolicy::DEFAULT
+            loss: UpstreamLossPolicy {
+                after: Duration::ZERO,
+                ..UpstreamLossPolicy::DEFAULT
             },
             ..POLICY
         };
         let (arbiter, place, _) = with(mint, policy);
         runs(arbiter, 1);
-        let _join = joins(arbiter, at(0), 6, place);
+        arbiter.upstream(at(0), UpstreamFact::Lost);
+        let _there = visits(arbiter, at(0), (6, 10), place);
         assert!(matches!(
             one(arbiter, at(0)),
             ArbiterAction::AccessPoint(AccessPointCommand::Stop)
@@ -873,54 +875,44 @@ fn a_lost_upstream_is_searched_for_then_the_access_point_stops() {
     });
 }
 
-/// Our access point gives way to a join on a channel that it may not serve, and to a move of the network
-/// there. As the station has no link in the end, the port goes back and the access point starts where
-/// it was; and a station that is still there keeps it down.
+/// Our access point gives way to a move that did not begin. As the station has no link in the end, the
+/// access point starts where it was.
 #[test]
 fn an_access_point_that_gave_way_goes_back_as_the_station_has_no_link() {
-    let policy = ArbiterPolicy {
-        follow: crate::coordinator::ApFollowPolicy {
-            bands: oer_portable_values_bounded::Set::EMPTY,
-            ..crate::coordinator::ApFollowPolicy::DEFAULT
-        },
-        ..POLICY
-    };
-    let no_command = |all: &[Action<'_>]| {
-        !all.iter()
-            .any(|action| matches!(action, ArbiterAction::AccessPoint(_)))
-    };
-    for connects in [false, true] {
-        installed(|mint| {
-            let (arbiter, place, _) = with(mint, policy);
-            arbiter.want_access_point();
-            runs(arbiter, 1);
-            let join = joins(arbiter, at(20), 6, place);
-            assert!(matches!(
-                one(arbiter, at(20)),
-                ArbiterAction::AccessPoint(AccessPointCommand::Stop)
-            ));
-            arbiter.access_point(AccessPointFact::Stopped);
-            let _order = moves(arbiter, at(30));
-            arbiter.moved(MoveDone::Moved);
-            assert!(no_command(&actions(arbiter, at(30))));
-            if connects {
-                arbiter.upstream(at(40), UpstreamFact::Connected(channel(6)));
-                assert!(actions(arbiter, at(40)).is_empty());
-            }
-            arbiter.leave(join);
-            let _place = gone(arbiter, at(50));
-            arbiter.upstream(at(50), UpstreamFact::NoLink);
-            let MoveOrder::Home { to, .. } = moves(arbiter, at(50)) else {
-                panic!("it goes home");
-            };
-            assert_eq!(to, channel(1));
-            arbiter.moved(MoveDone::Moved);
-            assert!(matches!(
-                one(arbiter, at(60)),
-                ArbiterAction::AccessPoint(AccessPointCommand::Start(on)) if on == channel(1)
-            ));
+    installed(|mint| {
+        let (arbiter, link, _) = connected(mint);
+        runs(arbiter, 1);
+        arbiter.upstream(
+            at(10),
+            UpstreamFact::SwitchAnnounced {
+                target: channel(6),
+                mode: ChannelSwitchMode::Continue,
+                at: at(260),
+            },
+        );
+        let _told = one(arbiter, at(10));
+        arbiter.access_point(AccessPointFact::Switches {
+            target: channel(6),
+            at: tbtt(3, 0),
         });
-    }
+        let _order = moves(arbiter, tbtt(3, 0));
+        arbiter.moved(MoveDone::NotBegun);
+        assert_eq!(
+            actions(arbiter, tbtt(3, 3)).len(),
+            2,
+            "it stops, and the station leaves"
+        );
+        arbiter.access_point(AccessPointFact::Stopped);
+        assert!(actions(arbiter, at(400)).is_empty());
+        arbiter.leave(link);
+        let _place = gone(arbiter, at(410));
+        arbiter.upstream(at(410), UpstreamFact::NoLink);
+        // The port never left.
+        assert!(matches!(
+            one(arbiter, at(410)),
+            ArbiterAction::AccessPoint(AccessPointCommand::Start(on)) if on == channel(1)
+        ));
+    });
 }
 
 /// A visit that waits for our access point is listened to in full, however long that takes to go.
@@ -1163,14 +1155,10 @@ fn a_leave_waits_for_the_absence() {
         let there = goes(arbiter, at(0), (6, 10), &home, place);
         arbiter.ready(&there);
         assert_eq!(actions(arbiter, at(9)).len(), 2);
-        let in_5ghz = Channel::ghz5(36, ChannelWidth::Mhz20).unwrap();
-        let in_5ghz = oer_protocols_radio_regulatory::TEST_DOMAIN
-            .permit(in_5ghz.into())
-            .unwrap();
         arbiter.upstream(
             at(12),
             UpstreamFact::SwitchAnnounced {
-                target: SupportedChannel::new(in_5ghz).unwrap(),
+                target: on(Channel::ghz5(36, ChannelWidth::Mhz20).unwrap()),
                 mode: ChannelSwitchMode::Continue,
                 at: at(200),
             },
@@ -1203,28 +1191,6 @@ fn the_names_begin_again() {
             };
             place = back;
         }
-    });
-}
-
-/// Where the access point beside it may not follow and the policy keeps it, the station does not join.
-#[test]
-fn a_join_where_the_access_point_may_not_follow_is_refused() {
-    installed(|mint| {
-        let policy = ArbiterPolicy {
-            follow: ApFollowPolicy {
-                bands: oer_portable_values_bounded::set::Set::EMPTY,
-                unservable: ApUnservable::LeaveUpstream,
-                ..ApFollowPolicy::DEFAULT
-            },
-            ..POLICY
-        };
-        let (arbiter, place, _) = with(mint, policy);
-        runs(arbiter, 1);
-        let Err((Refusal::Unservable, place)) = arbiter.join(at(0), channel(6), place) else {
-            panic!("it is kept");
-        };
-        assert!(actions(arbiter, at(0)).is_empty());
-        let _here = joins(arbiter, at(0), 1, place);
     });
 }
 
@@ -1320,19 +1286,19 @@ fn a_closing_gate_has_time_for_the_longest_exchange() {
 
 #[test]
 fn a_policy_whose_absence_has_no_room_is_refused() {
-    assert!(ArbiterPolicy::DEFAULT.checked().is_ok());
+    assert!(ArbiterPolicy::DEFAULT.alone::<Caps>().is_ok());
     // Twice 3 ms, 5 ms of listening and the lead.
     let least = ArbiterPolicy {
         absence: ms(12),
         ..POLICY
     };
-    assert!(least.checked().is_ok());
+    assert!(least.alone::<Caps>().is_ok());
     let short = ArbiterPolicy {
         absence: Duration::from_micros(11_999),
         ..POLICY
     };
     assert_eq!(
-        short.checked().err(),
+        short.alone::<Caps>().err(),
         Some(ArbiterPolicyError::AbsenceTooShort { needed: ms(12) })
     );
     let endless = ArbiterPolicy {
@@ -1340,7 +1306,7 @@ fn a_policy_whose_absence_has_no_room_is_refused() {
         ..POLICY
     };
     assert_eq!(
-        endless.checked().err(),
+        endless.alone::<Caps>().err(),
         Some(ArbiterPolicyError::AbsenceBudgetOverflow)
     );
     let inverted = ArbiterPolicy {
@@ -1352,9 +1318,28 @@ fn a_policy_whose_absence_has_no_room_is_refused() {
         ..POLICY
     };
     assert_eq!(
-        inverted.checked().err(),
+        inverted.alone::<Caps>().err(),
         Some(ArbiterPolicyError::FollowIntervalOrder)
     );
+}
+
+/// The longest absence fits between two beacons of ours, a guard from each, or no arbiter is made.
+#[test]
+fn an_absence_over_our_own_beacon_is_refused() {
+    let beside = |units, policy: ArbiterPolicy| {
+        let beacons = BeaconInterval::new(TimeUnits::new(units)).unwrap();
+        policy.beside::<Caps>(beacons).err()
+    };
+    // 30 ms and twice 2 ms, in units of 1 024 us.
+    let needed = ms(34);
+    let over = Some(ArbiterPolicyError::AbsenceOverBeacons { needed });
+    assert_eq!(beside(33, ArbiterPolicy::DEFAULT), over);
+    assert_eq!(beside(34, ArbiterPolicy::DEFAULT), None);
+    let exact = ArbiterPolicy {
+        absence: Duration::from_micros(34 * 1_024 - 4_000),
+        ..ArbiterPolicy::DEFAULT
+    };
+    assert_eq!(beside(34, exact), None);
 }
 
 #[test]

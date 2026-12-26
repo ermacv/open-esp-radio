@@ -85,36 +85,6 @@ impl FrequencySpan {
     }
 }
 
-/// The 5 GHz spans radar shares: a transmitter whose channel overlaps one
-/// must detect radar before and while it initiates there (dynamic frequency
-/// selection), in every domain that allocates them.
-///
-/// SOURCE: ETSI EN 301 893 V2.1.1 (2017-05), 4.2.6 (DFS applies in
-/// 5 250 MHz to 5 350 MHz and 5 470 MHz to 5 725 MHz); 47 CFR 15.407(h)(2)
-/// (U-NII-2A 5.25-5.35 GHz and U-NII-2C 5.47-5.725 GHz).
-pub const RADAR_SPANS: [FrequencySpan; 2] = [
-    FrequencySpan {
-        low_khz: 5_250_000,
-        high_khz: 5_350_000,
-    },
-    FrequencySpan {
-        low_khz: 5_470_000,
-        high_khz: 5_725_000,
-    },
-];
-
-/// Whether `span` overlaps a span radar shares ([`RADAR_SPANS`]).
-pub const fn radar_detection_required(span: FrequencySpan) -> bool {
-    let mut radar: &[FrequencySpan] = &RADAR_SPANS;
-    while let [shared, rest @ ..] = radar {
-        if span.low_khz < shared.high_khz && shared.low_khz < span.high_khz {
-            return true;
-        }
-        radar = rest;
-    }
-    false
-}
-
 oer_portable_values_bounded::members! {
     /// What a rule restricts besides power; a rule holds a set of them.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -203,11 +173,17 @@ impl RegulatoryDomain {
     }
 
     /// The domain of `country` among the generated ones.
-    pub fn of(country: Country) -> Option<Self> {
-        generated::DOMAINS
-            .iter()
-            .copied()
-            .find(|domain| domain.country == country)
+    pub const fn of(country: Country) -> Option<Self> {
+        let [first, second] = country.0;
+        let mut domains = generated::DOMAINS;
+        while let [domain, rest @ ..] = domains {
+            let [one, other] = domain.country.0;
+            if one == first && other == second {
+                return Some(*domain);
+            }
+            domains = rest;
+        }
+        None
     }
 
     /// `channel`, when the domain permits it.
@@ -216,13 +192,32 @@ impl RegulatoryDomain {
     /// each of them must admit its width. The ceiling is the least EIRP of
     /// those rules. A NO-IR rule makes the channel [`Initiate::PassiveOnly`];
     /// a DFS rule refuses it.
+    ///
+    /// # Errors
+    ///
+    /// Why it does not.
     pub fn permit<C: RadioChannel>(&self, channel: C) -> Result<Permitted<C>, Refused> {
-        let span = channel.span();
-        let bandwidth_khz = channel.bandwidth_khz();
+        self.permit_span(channel, channel.span(), channel.bandwidth_khz())
+    }
+
+    /// The same of a `channel` whose frequencies its caller names: a constant is made so, where
+    /// [`RadioChannel`] cannot be asked.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::permit`].
+    pub const fn permit_span<C: Copy>(
+        &self,
+        channel: C,
+        span: FrequencySpan,
+        bandwidth_khz: u32,
+    ) -> Result<Permitted<C>, Refused> {
         let mut covered_to = span.low_khz;
         let mut ceiling = Mbm::new(i32::MAX);
         let mut flags = Set::EMPTY;
-        for rule in self.rules {
+        let mut rules = self.rules;
+        while let [rule, rest @ ..] = rules {
+            rules = rest;
             if rule.span.high_khz <= covered_to {
                 continue;
             }
@@ -242,10 +237,10 @@ impl RegulatoryDomain {
         if covered_to < span.high_khz {
             return Err(Refused::NotAllocated);
         }
-        if flags.contains(RuleFlag::Dfs) {
+        if flags.includes(RuleFlag::Dfs.set()) {
             return Err(Refused::RadarDetectionRequired);
         }
-        let initiate = if flags.contains(RuleFlag::NoIr) {
+        let initiate = if flags.includes(RuleFlag::NoIr.set()) {
             Initiate::PassiveOnly
         } else {
             Initiate::Allowed
@@ -254,7 +249,7 @@ impl RegulatoryDomain {
             channel,
             ceiling,
             initiate,
-            indoor_only: flags.contains(RuleFlag::NoOutdoor),
+            indoor_only: flags.includes(RuleFlag::NoOutdoor.set()),
         })
     }
 }

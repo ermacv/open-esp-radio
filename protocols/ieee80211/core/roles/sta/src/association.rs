@@ -3,7 +3,7 @@
 
 use oer_portable_values_bounded::Set;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Ieee80211Capabilities, PhyFormat, SupportedChannel, Width,
+    Ieee80211Capabilities, InstanceChannel, PhyFormat, Width,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::{HePeer, NegotiatedPhy, PeerFormat};
 use oer_protocols_ieee80211_core_upper_mac::protection::{
@@ -157,13 +157,13 @@ impl<K> StaPhyRequest<K> {
 /// # Errors
 ///
 /// [`NotNegotiated`].
-pub fn negotiate<K: Ieee80211Capabilities>(
-    request: &StaPhyRequest<K>,
+pub fn negotiate<C: InstanceChannel>(
+    request: &StaPhyRequest<C::Caps>,
     he_power: StaHePower,
     access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
-    wide: &[SupportedChannel<K>],
-    scanned: SupportedChannel<K>,
-) -> Result<(SupportedChannel<K>, NegotiatedPhy), NotNegotiated> {
+    wide: &[C],
+    scanned: C,
+) -> Result<(C, NegotiatedPhy), NotNegotiated> {
     let formats = request.formats();
     let peer = access_point.ht_peer_capabilities();
     if formats.contains(PhyFormat::He) && he_offered(access_point) {
@@ -180,13 +180,14 @@ pub fn negotiate<K: Ieee80211Capabilities>(
         && let Some(peer) = peer
     {
         let primary = scanned.channel();
-        let wide = (request.widest == Width::Mhz40 && K::CAPS.formats.ht.contains(Width::Mhz40))
-            .then(|| access_point.wide_channel(primary))
-            .flatten()
-            .and_then(|operates| {
-                let mut wide = wide.iter().copied();
-                wide.find(|channel| channel.channel() == operates)
-            });
+        let wide = (request.widest == Width::Mhz40
+            && C::Caps::CAPS.formats.ht.contains(Width::Mhz40))
+        .then(|| access_point.wide_channel(primary))
+        .flatten()
+        .and_then(|operates| {
+            let mut wide = wide.iter().copied();
+            wide.find(|channel| channel.channel() == operates)
+        });
         return Ok(match wide {
             Some(channel) => (
                 channel,
@@ -321,12 +322,12 @@ impl StaAssociatedPeer {
     /// # Errors
     ///
     /// What the association lacks: a rate both sides have among it.
-    pub fn derive<K: Ieee80211Capabilities>(
+    pub fn derive<C: InstanceChannel>(
         access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
         erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
         response: &oer_protocols_ieee80211_wire::station::AssociationResponse,
         phy: NegotiatedPhy,
-        channel: SupportedChannel<K>,
+        channel: C,
     ) -> Result<Self, StaAssociatedPeerError> {
         use oer_protocols_ieee80211_wire::{
             extensions::wmm::WmmParameterSet,
@@ -384,7 +385,7 @@ impl StaAssociatedPeer {
             None if access_point.wmm_ie_bytes().is_empty() => WmmParameterSet::DCF,
             None => WmmParameterSet::WMM_DEFAULT,
         };
-        let sent = |rate| K::CAPS.supports_rate(PhyRate::Legacy(rate), channel.channel());
+        let sent = |rate| C::Caps::CAPS.supports_rate(PhyRate::Legacy(rate), channel.channel());
         Ok(Self {
             format,
             legacy_rates:

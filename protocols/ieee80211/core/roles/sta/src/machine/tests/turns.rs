@@ -5,7 +5,7 @@ use super::*;
 use crate::machine::{agreements_room, frame_room};
 use oer_protocols_ieee80211_core_arbiter::ArbiterEnd;
 
-fn connected_of<'w, 'id>(world: &'w mut World<'id>) -> &'w mut Connected<Types<'id>, Caps> {
+fn connected_of<'w, 'id>(world: &'w mut World<'id>) -> &'w mut Connected<Types<'id>, Ours> {
     match &mut world.station.state {
         State::Connected(connected) => connected,
         _ => panic!("it is connected"),
@@ -254,7 +254,8 @@ fn a_background_step_waits_for_the_rule_before_its_own() {
     ] {
         installed(|mint| {
             let mut world = connected_world(mint);
-            world.station.config.channels = heapless::Vec::from_slice(&[scan(6)]).unwrap();
+            world.station.config.channels =
+                heapless::Vec::from_slice(&[scanned(channel(6))]).unwrap();
             world
                 .command(at(40), 3, StaCommand::BackgroundScan)
                 .unwrap();
@@ -314,7 +315,7 @@ fn the_station_says_once_that_it_is_awake() {
     installed(|mint| {
         let mut world = connected_world(mint);
         // The access point did not hear the last word that it is.
-        world.station.config.channels = heapless::Vec::from_slice(&[scan(1)]).unwrap();
+        world.station.config.channels = heapless::Vec::from_slice(&[scanned(channel(1))]).unwrap();
         world
             .command(at(40), 3, StaCommand::BackgroundScan)
             .unwrap();

@@ -1,10 +1,10 @@
 #![no_std]
 use oer_protocols_ieee80211_core_arbiter::{Arbiter, Stay};
-use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
+use oer_protocols_ieee80211_contracts_lower_mac::InstanceChannel;
 
 // ui-error@+1: one or more lifetime errors were found in this item
-pub fn leave<'id, 'foreign, K: Ieee80211Capabilities>(
-    arbiter: &mut Arbiter<'id, K>,
+pub fn leave<'id, 'foreign, C: InstanceChannel>(
+    arbiter: &mut Arbiter<'id, C>,
     own: Stay<'id>,
     foreign: Stay<'foreign>,
 ) {

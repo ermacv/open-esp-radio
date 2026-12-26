@@ -67,14 +67,12 @@ fn our_access_point_announces_the_switch_once() {
             world.receive(at(now), &saying(&announcement(1, 1, left)));
         }
         let said = world.take().into_iter().filter_map(|seen| match seen {
-            Seen::AccessPoint(AccessPointCommand::Switch { target, mode, .. }) => {
-                Some((target, mode))
-            }
+            Seen::Switch(target, mode) => Some((target, mode)),
             _ => None,
         });
         let mode =
             oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode::StopTransmitting;
-        assert_eq!(said.collect::<Vec<_>>(), [(channel(1), mode)]);
+        assert_eq!(said.collect::<Vec<_>>(), [(1, mode)]);
     });
 }
 
@@ -113,6 +111,27 @@ fn a_network_that_goes_where_the_station_may_not_is_lost_by_its_silence() {
             assert_eq!(now, at(heard + 6_000 + 5 * 500));
         });
     }
+}
+
+/// The same beside our access point, which stays where it is and is told nothing.
+#[test]
+fn our_access_point_stays_as_a_network_goes_where_the_station_may_not() {
+    installed(|mint| {
+        let mut world = watching(mint);
+        world.arbiter.access_point(ours(100));
+        world.receive(at(1_000), &saying(&announcement(0, 11, 1)));
+        while world.station.is_connected() {
+            world.advance();
+        }
+        let of_ours = |seen: &Seen| {
+            matches!(
+                seen,
+                Seen::Retune(_) | Seen::Switch(..) | Seen::Start(_) | Seen::Stop
+            )
+        };
+        assert!(!world.take().iter().any(of_ours));
+        assert_eq!(world.arbiter.channel(), Some(channel(6)));
+    });
 }
 
 /// An announcement that says nothing sound is none.

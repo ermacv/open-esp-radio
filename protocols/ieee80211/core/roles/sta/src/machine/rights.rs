@@ -6,7 +6,7 @@
 use core::mem;
 
 use oer_portable_time_values::{Duration, Instant};
-use oer_protocols_ieee80211_contracts_lower_mac::{Ieee80211Capabilities, SupportedChannel};
+use oer_protocols_ieee80211_contracts_lower_mac::InstanceChannel;
 use oer_protocols_ieee80211_core_arbiter::{
     Absence, AbsencePlace, Arbiter, LeasePlace, NoRun, NotThere, Refusal, Stay, Visit,
 };
@@ -30,22 +30,22 @@ pub(super) enum Gives {
 }
 
 /// The right to a primary lease.
-pub(super) enum LeaseRight<'id, K, Path: PoolPath> {
+pub(super) enum LeaseRight<'id, C, Path: PoolPath> {
     Home(LeasePlace<'id, Path>),
-    Visits(Visit<'id, K, Path>),
+    Visits(Visit<'id, C, Path>),
     Stays(Stay<'id, Path>),
     /// It was given back, and the arbiter has yet to end it.
     Returning,
 }
 
-impl<'id, K: Ieee80211Capabilities, Path: PoolPath> LeaseRight<'id, K, Path> {
+impl<'id, C: InstanceChannel, Path: PoolPath> LeaseRight<'id, C, Path> {
     /// Ask for a visit of `channel`. Granted, it says the channel of the access point beside us.
     pub(super) fn visit(
         &mut self,
-        arbiter: &mut Arbiter<'id, K, Path>,
+        arbiter: &mut Arbiter<'id, C, Path>,
         now: Instant,
-        (channel, dwell): (SupportedChannel<K>, Duration),
-    ) -> Asked<Option<SupportedChannel<K>>, NoRun> {
+        (channel, dwell): (C, Duration),
+    ) -> Asked<Option<C>, NoRun> {
         let (right, asked) = match mem::replace(self, Self::Returning) {
             Self::Home(place) => match arbiter.visit(now, channel, dwell, place) {
                 Ok(visit) => {
@@ -63,9 +63,9 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> LeaseRight<'id, K, Path> {
     /// Ask for the channel of a network that the station joins.
     pub(super) fn join(
         &mut self,
-        arbiter: &mut Arbiter<'id, K, Path>,
+        arbiter: &mut Arbiter<'id, C, Path>,
         now: Instant,
-        channel: SupportedChannel<K>,
+        channel: C,
     ) -> Asked<(), Refusal> {
         let (right, asked) = match mem::replace(self, Self::Returning) {
             Self::Home(place) => match arbiter.join(now, channel, place) {
@@ -78,7 +78,7 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> LeaseRight<'id, K, Path> {
         asked
     }
 
-    pub(super) fn give_back(&mut self, arbiter: &mut Arbiter<'id, K, Path>) -> Gives {
+    pub(super) fn give_back(&mut self, arbiter: &mut Arbiter<'id, C, Path>) -> Gives {
         match mem::replace(self, Self::Returning) {
             Self::Home(place) => {
                 *self = Self::Home(place);
@@ -92,7 +92,7 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> LeaseRight<'id, K, Path> {
     }
 }
 
-impl<K, Path: PoolPath> LeaseRight<'_, K, Path> {
+impl<C: InstanceChannel, Path: PoolPath> LeaseRight<'_, C, Path> {
     /// Until when a visit may listen from which the port comes home by itself.
     pub(super) const fn back(&self) -> Option<Instant> {
         match self {
@@ -112,12 +112,12 @@ pub(super) enum AbsenceRight<'id, Path: PoolPath> {
 
 impl<'id, Path: PoolPath> AbsenceRight<'id, Path> {
     /// Ask for an absence on `channel` from the stay that `lease` is.
-    pub(super) fn ask<K: Ieee80211Capabilities>(
+    pub(super) fn ask<C: InstanceChannel>(
         &mut self,
-        arbiter: &mut Arbiter<'id, K, Path>,
+        arbiter: &mut Arbiter<'id, C, Path>,
         now: Instant,
-        (channel, dwell): (SupportedChannel<K>, Duration),
-        lease: &LeaseRight<'id, K, Path>,
+        (channel, dwell): (C, Duration),
+        lease: &LeaseRight<'id, C, Path>,
     ) -> Asked<(), NotThere> {
         let LeaseRight::Stays(home) = lease else {
             return Asked::Out;
@@ -134,7 +134,7 @@ impl<'id, Path: PoolPath> AbsenceRight<'id, Path> {
     }
 
     /// The access point heard that the station leaves for it.
-    pub(super) fn ready<K: Ieee80211Capabilities>(&self, arbiter: &mut Arbiter<'id, K, Path>) {
+    pub(super) fn ready<C: InstanceChannel>(&self, arbiter: &mut Arbiter<'id, C, Path>) {
         match self {
             Self::Away(absence) => arbiter.ready(absence),
             // It ended meanwhile, and nothing waits for the word.
@@ -142,9 +142,9 @@ impl<'id, Path: PoolPath> AbsenceRight<'id, Path> {
         }
     }
 
-    pub(super) fn give_back<K: Ieee80211Capabilities>(
+    pub(super) fn give_back<C: InstanceChannel>(
         &mut self,
-        arbiter: &mut Arbiter<'id, K, Path>,
+        arbiter: &mut Arbiter<'id, C, Path>,
     ) -> Gives {
         match mem::replace(self, Self::Returning) {
             Self::Home(place) => {

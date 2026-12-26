@@ -22,7 +22,7 @@ use oer_portable_values_bounded::{Index, bits::U8};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, AccessPointReceive, BackoffDraw, BackoffSource, Channel, ChannelWidth,
+    AccessPoint, AccessPointReceive, BackoffDraw, BackoffSource, BssChannel, Channel, ChannelWidth,
     EdcaParameterSet, GateNow, ManagementTxPlan, PhyRate, PortPools, PortRates, PortWake,
     RadioPort, ReceiveRule, RegulatedChannel, RxMeta, RxMetadata, Signal, StartPoll, StopFrom,
     StopPoll, SupportedChannel, SupportedEdca, SupportedFilter, TxPort,
@@ -580,13 +580,17 @@ impl RandomSource for Counts {
 /// The machine and the radio by turns, until neither has anything to do: what the machine told the
 /// application.
 macro_rules! serve {
-    ($engine:expr, $radio:expr, $end:expr, $port:expr, $ap:expr, $random:expr) => {{
+    ($engine:expr, $radio:expr, $end:expr, $port:expr, $ap:expr, $random:expr) => {
+        serve!($engine, $radio, $end, $port, $ap, $random, NOW)
+    };
+    // The same where the machine's time is `$now`.
+    ($engine:expr, $radio:expr, $end:expr, $port:expr, $ap:expr, $random:expr, $now:expr) => {{
         let mut told = Vec::new();
         // An answer of the air takes a pass or two in which nothing is told.
         let mut idle = 0;
         while idle < 4 {
             idle += 1;
-            while let Some(action) = $ap.poll_action(NOW, &mut SoftwareAes128) {
+            while let Some(action) = $ap.poll_action($now, &mut SoftwareAes128) {
                 idle = 0;
                 match action {
                     ApAction::Bss(command) => $end.send_bss(command),
@@ -605,11 +609,11 @@ macro_rules! serve {
                     aes: &mut SoftwareAes128,
                     random: $random,
                 };
-                $ap.receive(NOW, &frame, (Integrity::Unverified, METRIC), lent);
+                $ap.receive($now, &frame, (Integrity::Unverified, METRIC), lent);
             }
             while let Some(end) = $end.take_client() {
                 idle = 0;
-                $ap.client_ended(end, NOW);
+                $ap.client_ended(end, $now);
             }
             while let Some(end) = $end.take_query() {
                 idle = 0;
@@ -617,7 +621,7 @@ macro_rules! serve {
             }
             while let Some(end) = $end.take_bss() {
                 idle = 0;
-                $ap.bss_ended(end, NOW);
+                $ap.bss_ended(end, $now);
             }
         }
         told
@@ -725,6 +729,17 @@ macro_rules! permits {
     }};
 }
 
+/// The 2.4 GHz channel `number` of the instance.
+fn channel(number: u8) -> BssChannel<ModelCaps> {
+    let channel = Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap();
+    let domain = &oer_protocols_radio_regulatory::TEST_DOMAIN;
+    let [channel] = BssChannel::all(domain, &ADVERTISEMENT, [channel]).unwrap();
+    channel
+}
+
+/// The beacons' interval.
+const BEACONS: BeaconInterval = BeaconInterval::new(TimeUnits::new(100)).unwrap();
+
 /// A WPA2 network.
 fn profile() -> ApProfile<CLIENTS> {
     ApProfile {
@@ -732,11 +747,78 @@ fn profile() -> ApProfile<CLIENTS> {
         security: ApSecurity::Wpa2Personal {
             pmk: Pmk::from_bytes(PMK),
         },
-        channel: Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap(),
-        beacon_interval: BeaconInterval::new(TimeUnits::new(100)).unwrap(),
         dtim_period: DtimPeriod::new(1).unwrap(),
         limit: ApClientLimit::ALL,
     }
+}
+
+/// The engine says when the network's new channel begins. A response of the machine's from then on names
+/// that one.
+#[test]
+fn a_response_behind_a_switch_names_the_new_channel() {
+    on_lanes!(|engine, radio, access_point, port, _life, tickets| {
+        let mut slot = MaybeUninit::uninit();
+        let mut ap = ApMachine::<Shares<'_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
+            &mut slot,
+            config(),
+            permits!(tickets, port),
+        );
+        let mut random = Counts(0);
+        ap.set_profile(&profile()).unwrap();
+        ap.start(channel(1), BEACONS, &mut random).unwrap();
+        macro_rules! run {
+            () => {
+                serve!(engine, radio, access_point, port, ap, &mut random)
+            };
+        }
+        assert_eq!(run!(), [ApNotice::Started]);
+        port.land(
+            &uplink([0xb0, 0], 1, &[0, 0, 1, 0, 0, 0]),
+            RxMeta::unavailable(channel(1).channel()),
+        );
+        assert_eq!(run!(), []);
+        let at = Instant::from_micros(1).saturating_add(BEACONS.span().saturating_mul(2));
+        ap.switch(channel(6), ChannelSwitchMode::Continue, at)
+            .unwrap();
+        let [ApNotice::Switches(Switches::At(announced))] = run!()[..] else {
+            panic!("it is announced");
+        };
+        let begins = announced.begins();
+        let before = begins.checked_sub(Duration::from_micros(1)).unwrap();
+        // An HT client, whose response has the HT Operation element with the primary channel.
+        let mut asked = vec![0x31, 0x04, 10, 0, 0, 2, b'a', b'p'];
+        asked.extend_from_slice(&[1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24]);
+        asked.extend_from_slice(&RSN);
+        asked.extend_from_slice(&[45, 26, 0, 0, 0, 0xff]);
+        asked.extend_from_slice(&[0; 22]);
+        for (number, now, names) in [(2, before, 1), (3, begins, 6)] {
+            port.land(
+                &uplink([0, 0], number, &asked),
+                RxMeta::unavailable(channel(1).channel()),
+            );
+            let _told = serve!(engine, radio, access_point, port, ap, &mut random, now);
+            let mut went = port.published().iter().flat_map(|went| &went.frames);
+            let response = went.rfind(|frame| frame[0] == 0x10).unwrap();
+            let operation = response.windows(2).position(|element| element == [61, 22]);
+            assert_eq!(response[operation.unwrap() + 2], names);
+        }
+        ap.stop().unwrap();
+        let _told = run!();
+        let AccessPointPermits {
+            tickets,
+            blocks,
+            clients: [first, second],
+            ..
+        } = ap.give().expect("every command ended");
+        for block in blocks {
+            port.block_unused(block);
+        }
+        (
+            tickets,
+            [first.word, second.word],
+            [first.query, second.query],
+        )
+    });
 }
 
 /// The access point's machine over its lanes, the engine and the model port: a client joins a WPA2
@@ -752,9 +834,8 @@ fn a_machine_serves_a_client_over_its_lanes() {
             permits!(tickets, port),
         );
         let mut random = Counts(0);
-        let profile = profile();
-        ap.set_profile(&profile).unwrap();
-        ap.start(&mut random).unwrap();
+        ap.set_profile(&profile()).unwrap();
+        ap.start(channel(1), BEACONS, &mut random).unwrap();
         macro_rules! run {
             () => {
                 serve!(engine, radio, access_point, port, ap, &mut random)
@@ -762,7 +843,7 @@ fn a_machine_serves_a_client_over_its_lanes() {
         }
         macro_rules! hear {
             ($frame:expr) => {{
-                port.land(&$frame, RxMeta::unavailable(profile.channel));
+                port.land(&$frame, RxMeta::unavailable(channel(1).channel()));
                 run!()
             }};
         }
@@ -871,16 +952,11 @@ fn the_next_run_starts_behind_a_port_that_stopped_under_a_network() {
         );
         let mut random = Counts(0);
         ap.set_profile(&profile()).unwrap();
-        let on = SupportedChannel::<ModelCaps>::new(
-            oer_protocols_radio_regulatory::TEST_DOMAIN
-                .permit(RegulatedChannel::from(profile().channel))
-                .unwrap(),
-        )
-        .unwrap();
+        let on = channel(1).supported();
         let mut cx = Context::from_waker(Waker::noop());
         for _ in 0..3 {
             let before = port.published().len();
-            ap.start(&mut random).unwrap();
+            ap.start(channel(1), BEACONS, &mut random).unwrap();
             assert_eq!(
                 serve!(engine, radio, access_point, port, ap, &mut random),
                 [ApNotice::Started]

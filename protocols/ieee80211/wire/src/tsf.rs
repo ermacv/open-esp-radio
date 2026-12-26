@@ -77,9 +77,12 @@ impl BeaconInterval {
     }
 
     /// The interval in microseconds.
-    pub fn micros(self) -> NonZeroU64 {
+    pub const fn micros(self) -> NonZeroU64 {
         // The product is below 2^26: it does not saturate.
-        NonZeroU64::from(self.0).saturating_mul(MICROS)
+        MICROS.saturating_mul(match NonZeroU64::new(self.0.get() as u64) {
+            Some(units) => units,
+            None => NonZeroU64::MIN,
+        })
     }
 
     /// How long a station of `listens` may sleep: so many of these intervals.
@@ -90,7 +93,7 @@ impl BeaconInterval {
 
     /// The interval as a span of the domain `D`: the TSF's, or that of a
     /// clock the target beacon transmission times are followed on.
-    pub fn span<D>(self) -> DomainDuration<D> {
+    pub const fn span<D>(self) -> DomainDuration<D> {
         DomainDuration::from_micros(self.micros().get())
     }
 

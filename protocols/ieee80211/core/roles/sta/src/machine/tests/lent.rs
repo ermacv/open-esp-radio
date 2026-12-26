@@ -113,7 +113,7 @@ fn a_link_stands_without_the_answers_that_are_not_made() {
 #[test]
 fn a_station_without_a_network_takes_no_step() {
     installed(|mint| {
-        let mut world = World::with_builder::<2>(mint, 3, build_station::<2>);
+        let mut world = World::with_builder::<2>(mint, 3, build_station::<2, _>);
         world.input(at(0), StaInput::Tick);
         for frame in [beacon().to_vec(), eapol_frame(&[2, 3, 0, 0])] {
             assert!(world.deliver(at(1), &frame, meta()).is_err());
