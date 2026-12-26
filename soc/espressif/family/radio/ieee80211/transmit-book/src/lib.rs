@@ -509,6 +509,14 @@ impl<Q, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEUES: usize
         }
     }
 
+    /// MEASURE: [`Self::memory`], to write.
+    pub fn memory_mut(&mut self, at: Index<N>) -> Option<&mut M> {
+        match at.slot(&mut self.buffers) {
+            Buffer::Here(memory) => Some(memory),
+            Buffer::Lent(_) | Buffer::Disowned | Buffer::Block => None,
+        }
+    }
+
     /// The buffers lent for a queue's frames and not come back, the disowned among them.
     pub fn rooms_out(&self) -> Length<N> {
         let out = |buffer: &&Buffer<Q, M>| matches!(buffer, Buffer::Lent(_) | Buffer::Disowned);

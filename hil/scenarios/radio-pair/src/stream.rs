@@ -654,6 +654,171 @@ pub(crate) fn he_time(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )
 }
 
+/// MEASURE: the four ways a frame goes, at the rates of the measurement.
+const WAYS: [(&str, StreamPpdu, u8); 4] = [
+    (
+        "legacy",
+        StreamPpdu::Singles {
+            rate: SingleAir::Legacy(Rate::Ofdm6M),
+        },
+        0,
+    ),
+    (
+        "he",
+        StreamPpdu::Singles {
+            rate: SingleAir::He(he(0)),
+        },
+        0,
+    ),
+    (
+        "ht-aggregates",
+        aggregates(Spacing::NoRestriction, 3, Guard::Long, Width::Mhz20),
+        MOST,
+    ),
+    (
+        "he-aggregates",
+        he_aggregates(Spacing::NoRestriction, he(3)),
+        MOST,
+    ),
+];
+
+/// MEASURE: chains whose queue nobody disables behind their completion, answered and not: what
+/// the MAC leaves of ENABLE and VALID, and whether it touches the chain again.
+pub(crate) fn without_disable(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    brought_up(cx)?;
+    let mut failed = Vec::new();
+    let mut before = (0_u32, 0_u32, 0_u32);
+    for turn in 0..5 {
+        for (name, ppdu, largest) in WAYS {
+            for (told_name, disturb) in [
+                ("answered", Disturb::Nothing),
+                ("unanswered", Disturb::NoAnswer),
+            ] {
+                let frames = match (largest, disturb) {
+                    (0, Disturb::NoAnswer) => 30,
+                    (0, _) => 100,
+                    _ => 160,
+                };
+                let stream = Stream {
+                    disturb,
+                    ..stream(frames, 1_000, ppdu)
+                };
+                let (sent, received) = run(cx, &stream)?;
+                let tally = &sent.tally;
+                let ends = tally.ends.wrapping_sub(before.0);
+                let enable = tally.enable_stood.wrapping_sub(before.1);
+                let valid = tally.valid_stood.wrapping_sub(before.2);
+                before = (tally.ends, tally.enable_stood, tally.valid_stood);
+                let units = &received.stream;
+                let chains = u32::from(tally.singles) + u32::from(tally.aggregates);
+                let transmitted = u32::from(tally.transmitted);
+                let mut reasons = Vec::new();
+                let mut unless = |holds: bool, reason: String| {
+                    if !holds {
+                        reasons.push(reason);
+                    }
+                };
+                unless(
+                    sent.ended == StreamEnded::Sent,
+                    format!("sender: {:?}", sent.ended),
+                );
+                unless(
+                    ends == chains && u32::from(tally.watched) == chains,
+                    format!(
+                        "{ends} ends read and {} watched of {chains} chains",
+                        tally.watched
+                    ),
+                );
+                unless(
+                    enable == 0 && valid == 0,
+                    format!("ENABLE stood {enable} times and VALID {valid} of {ends}"),
+                );
+                unless(
+                    tally.changed == 0 && tally.risen == 0 && tally.patterned != 0,
+                    format!(
+                        "{} of {} octets changed, {} looks risen",
+                        tally.changed, tally.patterned, tally.risen
+                    ),
+                );
+                unless(
+                    units.mismatched == 0 && units.protected == 0 && units.frames <= transmitted,
+                    format!("{units:?} of {transmitted} sent"),
+                );
+                unless(
+                    units.frames * 10 >= transmitted * 9,
+                    format!("{} heard of {transmitted}", units.frames),
+                );
+                unless(
+                    tally.other == 0 && tally.raised == 0 && received.indications == 0,
+                    format!(
+                        "{} other ends, {} and {} anomalies",
+                        tally.other, tally.raised, received.indications
+                    ),
+                );
+                unless(
+                    tally.largest == largest,
+                    format!("the longest {}", tally.largest),
+                );
+                match disturb {
+                    Disturb::NoAnswer => unless(
+                        tally.acknowledged == 0 && u32::from(tally.unanswered) == chains,
+                        format!(
+                            "{} acknowledged, {} of {chains} unanswered",
+                            tally.acknowledged, tally.unanswered
+                        ),
+                    ),
+                    _ => unless(
+                        tally.acknowledged * 10 >= frames * 9,
+                        format!("{} acknowledged of {frames}", tally.acknowledged),
+                    ),
+                }
+                keep(
+                    cx,
+                    SENDER,
+                    &format!("without-disable/{turn}-{name}-{told_name}"),
+                    &serde_json::json!({
+                        "stream": stream, "sent": sent, "received": received,
+                        "ends": ends, "enable_stood": enable, "valid_stood": valid,
+                        "failed": reasons,
+                    }),
+                );
+                failed.extend(
+                    reasons
+                        .into_iter()
+                        .map(|reason| format!("{turn} {name} {told_name}: {reason}")),
+                );
+            }
+        }
+    }
+    stop_receiver(cx)?;
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(failed.join("; ")))
+    }
+}
+
+/// MEASURE: the cycles of one ended chain's settlement, five streams of each way.
+pub(crate) fn disable_cost(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    brought_up(cx)?;
+    for turn in 0..5 {
+        for (name, ppdu, _) in WAYS {
+            let stream = stream(160, 1_000, ppdu);
+            let (sent, received) = run(cx, &stream)?;
+            keep(
+                cx,
+                SENDER,
+                &format!("disable-cost/{turn}-{name}"),
+                &serde_json::json!({ "stream": stream, "sent": sent, "received": received }),
+            );
+            if sent.ended != StreamEnded::Sent {
+                return Err(Failure::Fail(format!("{name}: {:?}", sent.ended)));
+            }
+        }
+    }
+    stop_receiver(cx)
+}
+
 /// Aggregates of 64 MSDUs of one octet, from a sender built with as many
 /// buffers: at MCS 0, 2 690 us each, so that the receiver has the time to
 /// take what fills its ring.
@@ -1244,6 +1409,7 @@ mod tests {
             },
             intake: CycleSpans::NONE,
             publication: CycleSpans::NONE,
+            settlement: CycleSpans::NONE,
             block_acks: answers().into_iter().collect(),
         }
     }

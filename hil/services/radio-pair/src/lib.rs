@@ -1308,6 +1308,8 @@ pub enum Disturb {
     /// a frame is told to the plane without its oldest acknowledged frame:
     /// that one is kept and sent again with Retry.
     WithdrawAndKeep,
+    /// MEASURE: every frame says No Ack, while its publication awaits an answer.
+    NoAnswer,
 }
 
 /// What a [`Stream`] came to.
@@ -1336,6 +1338,18 @@ pub struct StreamTally {
     pub other: u16,
     /// The anomalies the sender's device raised since its start.
     pub raised: u32,
+    /// MEASURE: the frames of all chains that went.
+    pub transmitted: u16,
+    /// Completions read, and those at which ENABLE or VALID stood.
+    pub ends: u32,
+    pub enable_stood: u32,
+    pub valid_stood: u32,
+    /// Chains behind which the pattern lay, its octets, those that changed, and the looks of the
+    /// watch that found the queue risen or its CONTROL standing.
+    pub watched: u16,
+    pub patterned: u32,
+    pub changed: u32,
+    pub risen: u32,
 }
 
 impl StreamTally {
@@ -1353,6 +1367,14 @@ impl StreamTally {
         unanswered: 0,
         other: 0,
         raised: 0,
+        transmitted: 0,
+        ends: 0,
+        enable_stood: 0,
+        valid_stood: 0,
+        watched: 0,
+        patterned: 0,
+        changed: 0,
+        risen: 0,
     };
 }
 
@@ -1416,6 +1438,8 @@ pub struct Streamed {
     pub intake: CycleSpans,
     /// The plane's publication of one chain.
     pub publication: CycleSpans,
+    /// MEASURE: the port's settlement of one ended chain.
+    pub settlement: CycleSpans,
     pub block_acks: heapless::Vec<BlockAckSeen, BLOCK_ACKS>,
 }
 
@@ -1427,6 +1451,7 @@ impl Streamed {
             tally: StreamTally::NONE,
             intake: CycleSpans::NONE,
             publication: CycleSpans::NONE,
+            settlement: CycleSpans::NONE,
             block_acks: heapless::Vec::new(),
         }
     }

@@ -221,9 +221,18 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             unanswered: u16::MAX,
             other: u16::MAX,
             raised: u32::MAX,
+            transmitted: u16::MAX,
+            ends: u32::MAX,
+            enable_stood: u32::MAX,
+            valid_stood: u32::MAX,
+            watched: u16::MAX,
+            patterned: u32::MAX,
+            changed: u32::MAX,
+            risen: u32::MAX,
         },
         intake: spans,
         publication: spans,
+        settlement: spans,
         block_acks: core::iter::repeat_n(block_ack, BLOCK_ACKS).collect(),
     };
     let agreed = Agreed::Entry(AgreementEntry {
