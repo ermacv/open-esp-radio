@@ -142,6 +142,32 @@ fn the_last_line_names_its_image_again() {
     );
 }
 
+/// A start has ended and nobody reads. Who opens the console then takes what the FIFO held, and
+/// the next time that the line comes tells the image and the line, and no loss: what did not go
+/// out was the same line.
+#[test]
+fn who_opens_the_console_late_reads_the_last_line_with_its_image() {
+    let block = Bench::new();
+    let mut early = early(block);
+    let line = early_line!(Info, "up {}", 1_u8);
+    let mut second = 0;
+    while early.last(STAGE, Stamp(second), &line) == Written::Whole {
+        second += 1;
+    }
+    assert_eq!(early.last(STAGE, Stamp(100), &line), Written::Cut);
+    let heard = frames(&sent(block)).len();
+    assert_eq!(early.last(STAGE, Stamp(101), &line), Written::Whole);
+    // Two frames a line: every cut one has used its numbers up.
+    let next = u16::try_from(second).unwrap() * 2 + 4;
+    assert_eq!(
+        frames(&sent(block))[heard..],
+        [
+            said((7, next, "stage 9 Again")),
+            said((7, next + 1, "0 at 101: [1, 1]")),
+        ]
+    );
+}
+
 /// What was lost may be the frame that named the image. So behind a loss the next line that
 /// finds room goes with the name again, then with how many were lost; its numbers show the gap,
 /// and the first zero ends what of the lost ones went out.

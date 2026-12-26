@@ -136,12 +136,13 @@ impl<P: Placement, W: Waits> crate::fifo::Fifo for Pushes<'_, P, W> {
 /// time and its text's number.
 const PLACE: usize = framed(8 + EARLY_VALUES);
 
-/// Whether the line's image is named before it.
+/// How often a line is said.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Names {
-    /// Where the host may not know it.
-    WhereNeeded,
-    Always,
+enum Comes {
+    /// Its image is named before it where the host may not know it, and its loss is told.
+    Once,
+    /// It ends the start: its image is named each time, and its loss is mended by the next.
+    AgainAndAgain,
 }
 
 impl<P: Placement, C: ClocksAndReset, W: Waits> Early<P, C, W> {
@@ -154,9 +155,9 @@ impl<P: Placement, C: ClocksAndReset, W: Waits> Early<P, C, W> {
         }
     }
 
-    fn say(&mut self, stage: Stage, at: Stamp, line: &EarlyLine, names: Names) -> Written {
+    fn say(&mut self, stage: Stage, at: Stamp, line: &EarlyLine, comes: Comes) -> Written {
         let Speaks { lost, turn, .. } = self.speaks;
-        let named = names == Names::Always || turn == Turn::First || lost > 0;
+        let named = comes == Comes::AgainAndAgain || turn == Turn::First || lost > 0;
         let named = named.then_some(Sent::Stage(stage.in_turn(turn)));
         let told = (lost > 0).then_some(Sent::Lost(Lost {
             lane: Lane(0),
@@ -178,7 +179,9 @@ impl<P: Placement, C: ClocksAndReset, W: Waits> Early<P, C, W> {
         if whole > ahead {
             Written::Whole
         } else {
-            self.speaks.lost = self.speaks.lost.saturating_add(1);
+            if comes == Comes::Once {
+                self.speaks.lost = self.speaks.lost.saturating_add(1);
+            }
             Written::Cut
         }
     }
@@ -233,11 +236,11 @@ impl<P: Placement, C: ClocksAndReset, W: Waits> Early<P, C, W> {
 
 impl<P: Placement, C: ClocksAndReset, W: Waits> EarlyFrames for Early<P, C, W> {
     fn line(&mut self, stage: Stage, at: Stamp, line: &EarlyLine) -> Written {
-        self.say(stage, at, line, Names::WhereNeeded)
+        self.say(stage, at, line, Comes::Once)
     }
 
     fn last(&mut self, stage: Stage, at: Stamp, line: &EarlyLine) -> Written {
-        self.say(stage, at, line, Names::Always)
+        self.say(stage, at, line, Comes::AgainAndAgain)
     }
 
     fn before(&self) -> Before {

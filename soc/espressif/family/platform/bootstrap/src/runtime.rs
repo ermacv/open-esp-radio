@@ -23,6 +23,8 @@ use oer_protocols_host_link_line::text;
 use oer_protocols_host_link_line::{EarlyLine, Hex, Octets, early_line};
 use oer_protocols_host_link_wire::Text;
 
+#[cfg(target_arch = "riscv32")]
+use crate::line::LastLine;
 #[cfg(any(test, target_arch = "riscv32"))]
 use crate::line::{BootLog, Line, say};
 
@@ -719,14 +721,12 @@ fn payload_crc32<const BLOCK: usize>(
     Ok(crc.finish())
 }
 
-/// The one way out of a start that failed: say `line`, and wait for the watchdog. Nothing comes
-/// behind it that could tell of its loss.
+/// The one way out of a start that failed: say `line`, again and again, until the watchdog ends
+/// the start. Nobody feeds it here.
 #[cfg(target_arch = "riscv32")]
 fn end(console: &mut impl BootLog, line: &EarlyLine) -> ! {
-    use oer_soc_espressif_family_contracts_platform::Written;
-    match console.last(line) {
-        Written::Whole | Written::Cut => halt(),
-    }
+    while console.last(line) == LastLine::Again {}
+    halt()
 }
 
 /// Say the typed cold-boot failure, retaining its observed density, and halt.

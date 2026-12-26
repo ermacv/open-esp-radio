@@ -121,7 +121,9 @@ as text, since it stands beside its bound. `run` makes the console (`line::Conso
 writer, the boot's clock and the name of the texts, and lends it to every step that says
 something. The first line names the texts (`Stage`), and so does the line that ends a start, in the
 bootstrap's one way out (`BootLog::last`), and any behind a loss: all within the wait of the line
-that they stand before. Behind its last line the bootstrap leaves the program the name of its texts
+that they stand before. A start that ended says that line again each second (`LAST_LINE_EVERY`),
+the name of its texts with it, until the watchdog resets the chip, which nobody feeds: who opens
+the console later reads why. A bootstrap that enters the program leaves the program the name of its texts
 and the number of the next frame (`stage_word::said`), so that a start is one sequence.
 
 The panic handler has no console and is silent, and so is a hart that may not boot: the next

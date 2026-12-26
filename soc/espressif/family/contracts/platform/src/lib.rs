@@ -83,7 +83,9 @@ pub trait EarlyFrames {
     /// or a line before it was lost, `stage` goes before it, and with it the word of the loss:
     /// what was lost may be the frame that named the texts.
     fn line(&mut self, stage: Stage, at: Stamp, line: &EarlyLine) -> Written;
-    /// As [`line`](Self::line), of the line that ends the start: `stage` goes before it always.
+    /// As [`line`](Self::line), of the line that ends the start, which is said again and again:
+    /// `stage` goes before it always, for who begins to read there, and one that is cut counts
+    /// for no lost line, since the same comes behind it.
     fn last(&mut self, stage: Stage, at: Stamp, line: &EarlyLine) -> Written;
     /// What the next writer of this start goes on from.
     fn before(&self) -> Before;
