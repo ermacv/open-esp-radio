@@ -17,24 +17,16 @@ use crate::{
     tx::calibration::{PhyTxCalibrationParameters, phy_tx_power_db},
 };
 use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_hal::types::{TX_POWER_ENTRY_COUNT, TxPowerEntry};
+use oer_protocols_radio_regulatory::QuarterDbm;
+use oer_soc_espressif_esp32s31_hal::types::{
+    TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair,
+};
 
 /// Number of signed quarter-unit targets consumed by the rev0 rate mapping.
 pub const PHY_TX_TARGET_POWER_COUNT: usize = 18;
 
-/// Calibrated PHY gain-table indices for one MAC rate.
-///
-/// These are signed table indices after division of the PHY quarter-unit
-/// target by four. They are not dBm.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyTxTargetPowerPair {
-    pub primary: i8,
-    pub alternate: i8,
-}
-
-/// The cap the tuned channel puts on every rate's target, beside the
-/// application's maximum: none, or channel 14's with its option on.
-/// The PHY answers it from the channel it tuned
+/// The cap that channel 14 with its option on puts on every rate's target, beside the
+/// application's maximum. The PHY answers it from the channel it tuned
 /// ([`crate::PhyState::channel_power_cap`]); nothing keeps it.
 ///
 /// SOURCE: pinned `libphy.a`, `phy_chan14_mic_cfg_new`: with channel 14's
@@ -55,23 +47,19 @@ pub struct PhyTxTargetPowerPair {
 /// 14 the maximum is the application's. On channels 1 to 13 without a visit
 /// to 14 the two agree. The owner's word, 2026-12-12. Not shown
 /// on a board: no frame is sent on channel 14 without the owner's word.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyChannelPowerCap {
-    /// No cap beyond the application's maximum.
-    None,
-    /// Channel 14 with its option on: `phy_param[36]`, 0x30 quarter dBm.
-    Channel14Mic,
-}
+pub(crate) const CHANNEL_14_CAP: QuarterDbm = QuarterDbm::new(0x30);
 
-impl PhyChannelPowerCap {
-    /// The cap in quarter dBm, the unit of [`PhyTxTargetPowerProfile`]'s
-    /// targets; none for no cap.
-    const fn quarter_dbm(self) -> Option<i8> {
-        match self {
-            Self::None => None,
-            Self::Channel14Mic => Some(0x30),
-        }
+/// The targets `quarters`, in quarters of a dBm.
+const fn quarters(
+    quarters: [i8; PHY_TX_TARGET_POWER_COUNT],
+) -> [QuarterDbm; PHY_TX_TARGET_POWER_COUNT] {
+    let mut targets = [QuarterDbm::new(0); PHY_TX_TARGET_POWER_COUNT];
+    let (mut into, mut from): (&mut [_], &[i8]) = (&mut targets, &quarters);
+    while let ([place, later @ ..], [target, rest @ ..]) = (into, from) {
+        *place = QuarterDbm::new(*target);
+        (into, from) = (later, rest);
     }
+    targets
 }
 
 /// Rust-owned replacement for the target-power part of `phy_get_max_pwr`.
@@ -86,8 +74,8 @@ impl PhyChannelPowerCap {
 /// `s_phy_get_max_pwr`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxTargetPowerProfile {
-    maximum: i8,
-    target: [i8; PHY_TX_TARGET_POWER_COUNT],
+    maximum: QuarterDbm,
+    target: [QuarterDbm; PHY_TX_TARGET_POWER_COUNT],
 }
 
 impl PhyTxTargetPowerProfile {
@@ -99,33 +87,51 @@ impl PhyTxTargetPowerProfile {
     /// `phy_chan14_mic_cfg_new` and stored by `phy_set_most_tpw`; the
     /// targets are the profile the vendor init selects.
     pub const PRODUCTION: Self = Self {
-        maximum: 0x54,
-        target: [
+        maximum: QuarterDbm::new(0x54),
+        target: quarters([
             0x50, 0x50, 0x50, 0x50, 0x4c, 0x48, 0x50, 0x50, 0x4c, 0x48, 0x40, 0x3c, 0x3c, 0x3c,
             0x4c, 0x4c, 0x48, 0x44,
-        ],
+        ]),
     };
 
     #[cfg(test)]
     pub(crate) const fn new(maximum: i8, target: [i8; PHY_TX_TARGET_POWER_COUNT]) -> Self {
-        Self { maximum, target }
+        Self {
+            maximum: QuarterDbm::new(maximum),
+            target: quarters(target),
+        }
     }
 
-    /// The largest calibrated target power over every rate, in quarter dBm:
-    /// the most the PHY tunes any transmission to.
-    pub fn highest_quarter_dbm(&self) -> i8 {
+    /// The largest calibrated target power over every rate: the most the PHY tunes any
+    /// transmission to.
+    pub fn highest(&self) -> QuarterDbm {
         // The targets are eighteen: the fold's start is below or equal to
         // every one of them, so the result is the largest target.
-        self.target.iter().copied().fold(i8::MIN, i8::max)
+        self.target
+            .iter()
+            .copied()
+            .fold(QuarterDbm::new(i8::MIN), QuarterDbm::max)
     }
 
-    /// Apply the transmit-power ceiling expressed in quarter-dBm: the least of
-    /// the regulatory domain's, the board's and the chip's limits.
+    /// The profile whose calibrated maximum is at most `maximum`.
+    #[must_use]
+    pub fn with_maximum(mut self, maximum: QuarterDbm) -> Self {
+        self.maximum = self.maximum.min(maximum);
+        self
+    }
+
+    /// The two calibrated indices that the ROM's root returns for the MAC's table `entry`, every
+    /// target under the calibrated maximum and `ceiling`: the least of the regulatory domain's
+    /// limit, the board's, the device owner's and the tuned channel's cap
+    /// ([`crate::PhyState::channel_power_cap`]).
     ///
-    /// This is the source-owned equivalent of the limit installed by
-    /// `esp_wifi_set_max_tx_power`: the PHY init-data ceiling and the runtime
-    /// ceiling are both quarter-dBm values and the smaller one bounds every
-    /// rate before `phy_get_max_pwr` converts it to the integer power code.
+    /// The ceiling is the source-owned equivalent of the limit installed by
+    /// `esp_wifi_set_max_tx_power`: the smaller of it and the init data's maximum bounds every rate
+    /// before `phy_get_max_pwr` converts it to the integer power code.
+    ///
+    /// The ROM takes a rate byte, of which 32 to 40 map past the recovered 18
+    /// targets and index outside them. An entry is one of 0 to 25, and each
+    /// has its target.
     ///
     /// SOURCE: `esp32s31_rev0_rom.elf::phy_get_target_pwr` clamps the
     /// signed per-rate target before `phy_get_max_pwr` arithmetic-shifts it by
@@ -133,36 +139,18 @@ impl PhyTxTargetPowerProfile {
     /// resulting per-rate byte. The pinned ESP32-S31 vendor stack running on
     /// hardware confirms that a quarter-dBm limit of 20 produces table byte 5
     /// and `TX_Q0_POWER=0x0505_0005`.
-    pub fn with_maximum_quarter_dbm(mut self, maximum_quarter_dbm: i8) -> Self {
-        self.maximum = self.maximum.min(maximum_quarter_dbm);
-        self
-    }
-
-    /// Produce the two calibrated indices the ROM root returns for the MAC's
-    /// table `entry`, every target under the application's maximum and `cap`,
-    /// the tuned channel's.
-    ///
-    /// The ROM takes a rate byte, of which 32 to 40 map past the recovered 18
-    /// targets and index outside them. An entry is one of 0 to 25, and each
-    /// has its target.
-    pub fn pair(&self, entry: TxPowerEntry, cap: PhyChannelPowerCap) -> PhyTxTargetPowerPair {
+    pub fn pair(&self, entry: TxPowerEntry, ceiling: QuarterDbm) -> TxPowerPair {
         let slots = entry.index().read(&ENTRY_TARGETS);
-        // The calibrated maximum, lowered by the regulatory ceiling
-        // (`with_maximum_quarter_dbm`) and by the channel's cap, bounds every
-        // signed target.
-        let maximum = match cap.quarter_dbm() {
-            Some(cap) => self.maximum.min(cap),
-            None => self.maximum,
-        };
-        let target = |slot: TargetSlot| self.at(slot).min(maximum);
-        PhyTxTargetPowerPair {
-            primary: target(slots.primary) >> 2,
-            alternate: target(slots.alternate) >> 2,
+        let maximum = self.maximum.min(ceiling);
+        let index = |slot: TargetSlot| TxPowerIndex::new(self.at(slot).min(maximum).get() >> 2);
+        TxPowerPair {
+            primary: index(slots.primary),
+            alternate: index(slots.alternate),
         }
     }
 
     /// The target of `slot`: each slot names one element of the array.
-    const fn at(&self, slot: TargetSlot) -> i8 {
+    const fn at(&self, slot: TargetSlot) -> QuarterDbm {
         let [
             t0,
             t1,

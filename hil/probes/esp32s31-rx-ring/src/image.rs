@@ -16,10 +16,11 @@
 //! the thresholds and the verdict are the host's.
 use crate::apart::apart;
 use crate::case_c::{CASES, Case, byte, word_padded};
+use crate::own_run::{Cold, Failure, HomePowers};
 use crate::own_run::{Done, phase, stop_after_edge};
 use crate::own_run::{Questions, StartWaits, begin};
 use crate::pair;
-use crate::radio::{Cold, Failure, Identity, PortParts, RadioTimer, TaskTimer, split};
+use crate::radio::{Identity, PortParts, RadioTimer, TaskTimer, split};
 use crate::session::{Ask, Told};
 use core::convert::Infallible;
 use core::mem::MaybeUninit;
@@ -2153,8 +2154,12 @@ async fn begun<'e, 'a: 'e>(
     } = rest;
     // Nobody of this image opens the power bank.
     banks.power.mask_all_power_interrupts();
-    let (run, ring, enabled) =
-        begin::<_, BYTES, RING, RING_LONGEST, _>(prepared, OpenMac::without_transmit, place, parts);
+    let (run, ring, enabled) = begin::<_, BYTES, RING, RING_LONGEST, _>(
+        (prepared, cold.powers.table()),
+        OpenMac::without_transmit,
+        place,
+        parts,
+    );
     let running = kept.receive.start(
         at,
         crate::receive::Stamped::new(
@@ -2595,6 +2600,7 @@ async fn turned<'x>(
 async fn moved(up: &mut RingUp<'_>, kept: &mut Kept<'_>) -> Result<service::Moved, Failure> {
     use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::run::Run;
     let away = Ghz2_4Channel::mhz20(AWAY).map_err(|_| (MOVE, 0))?;
+    let mut powers = HomePowers::new()?;
     let Run::Up(running) = up.run.now() else {
         return Err((MOVE, 1));
     };
@@ -2605,13 +2611,15 @@ async fn moved(up: &mut RingUp<'_>, kept: &mut Kept<'_>) -> Result<service::Move
     let quiet_cycles = kept.cycles.sample().since(asked).count();
     let began = kept.timer.now();
     for (channel, index) in [(away, 2), (crate::channel::CHANNEL, 3)] {
-        kept.questions
+        let cap = kept
+            .questions
             .channel
             .call(channel)
             .await
             .map_err(|_| (MOVE, index))?;
+        powers.tuned(cap);
     }
-    let _up = quiet.resume();
+    let _up = quiet.resume(powers.table());
     Ok(service::Moved::Moved {
         quiet_cycles,
         deaf_micros: crate::own_run::micros_between(began, kept.timer.now()),

@@ -40,6 +40,8 @@
 
 use core::marker::PhantomData;
 
+use oer_ip_espressif_wifi_mac_block::TxPowerTable;
+
 use crate::radio::ieee80211::registers::{
     Chip, MacPlacement, WifiRadioRegisters, WifiRxDmaRegisters,
 };
@@ -328,9 +330,10 @@ impl<M: MacPlacement> ResetMac<M> {
 /// a preparation of an earlier run:
 ///
 /// ```compile_fail,E0382
+/// use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, PreparedMac};
-/// fn twice(prepared: PreparedMac) -> (OpenMac, OpenMac) {
-///     (prepared.open(), prepared.open())
+/// fn twice(prepared: PreparedMac, powers: &TxPowerTable) -> (OpenMac, OpenMac) {
+///     (prepared.open(powers), prepared.open(powers))
 /// }
 /// ```
 ///
@@ -391,11 +394,15 @@ impl<M: MacPlacement> PreparedMac<M> {
         HaltedMac { access }
     }
 
-    /// Open the core: clocked, its runtime stop held, before the receive
+    /// Open the core, clocked, its runtime stop held, before the receive
     /// ring's cold publication writes BASE. From here the MAC is at rest again
     /// only through its halt and its block's reset.
-    pub fn open(self) -> OpenMac<M> {
+    ///
+    /// `powers` are the tuned channel's, written before the core opens: the MAC has them before it
+    /// can answer anything by itself.
+    pub fn open(self, powers: &TxPowerTable) -> OpenMac<M> {
         let Self { mut access } = self;
+        access.registers.mac.init_transmit_power(powers);
         access.registers.mac.open_core();
         OpenMac::of(access)
     }
@@ -482,6 +489,14 @@ impl<M: MacPlacement, Q> OpenMac<M, Q> {
     /// bank cleared before it.
     pub fn open_interrupts(&mut self) {
         self.access.registers.mac.open_interrupts();
+    }
+
+    /// The powers of the channel that the PHY was moved to, the MAC quiet. The vendor writes them
+    /// (`hal_init_tx_pwr`) behind its MAC's release, so between the two it may answer by the last
+    /// channel's; ours goes before the release. The pair `move-powers` holds the difference.
+    /// SOURCE: `BLOB_LIBPP_MAC_CHANNEL_SWITCH`; the owner's word, 2026-12-24.
+    pub fn set_powers(&mut self, powers: &TxPowerTable) {
+        self.access.registers.mac.init_transmit_power(powers);
     }
 
     /// Let the MAC run again: the stop request released, then the

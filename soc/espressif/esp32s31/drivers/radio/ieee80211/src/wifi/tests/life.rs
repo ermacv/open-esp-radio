@@ -1,8 +1,9 @@
 //! The radio's life over the session of the tests: a stop from every position, every failure, and
 //! behind each end a start that writes what the first one wrote.
 
-use super::session::{Question, Went};
+use super::session::{Question, Went, apart};
 use super::*;
+use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 
 /// How a run ends, or a start that makes none.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,6 +46,26 @@ const NOW: Instant = Instant::EPOCH;
 
 fn cx() -> Context<'static> {
     Context::from_waker(Waker::noop())
+}
+
+/// The ceiling that the port's powers were made under.
+fn ceiling<H: Dma>(port: &TestPort<'_, '_, H, StationModel>) -> i8 {
+    let [first, ..] = TxPowerEntry::every();
+    port.parts.powers.table().at(first).primary.get()
+}
+
+/// What a MAC's words take of the powers under the ceiling `now`, behind those under `last`.
+fn power_writes(last: Option<i8>, now: i8) -> Vec<oer_portable_machine_model::Access> {
+    let table = |ceiling| {
+        let ceiling = QuarterDbm::new(ceiling);
+        TxPowerTable::new(TxPowerEntry::every().map(|entry| Ceiling.pair(entry, ceiling)))
+    };
+    let (log, access) = apart();
+    let mut mac = OpenMac::for_journal(access);
+    if let Some(last) = last {
+        mac.set_powers(&table(last));
+    }
+    writes_of(log, || mac.set_powers(&table(now)))
 }
 
 /// The radio of a stand, with the rights that its life needs.
@@ -196,6 +217,7 @@ impl<'s, 'p, 'id, H: Dma> Life<'s, 'p, 'id, H> {
                     channel().channel(),
                     "the channel it did not reach is not the port's"
                 );
+                assert_eq!(ceiling(port), 100, "nor are its powers");
                 self.stops(StopFrom::RetuneFailed(failed));
             }
             EndsBy::StopInMove => {
@@ -354,6 +376,29 @@ cases! {
             ));
             assert_eq!(life.stand.port.deadline(), None);
         };
+    // The powers of the tuned channel are the MAC's once, before its core opens and it runs.
+    a_start_writes_the_channels_powers_once: StationModel, "wifi_life_powers", |stand, rights| {
+        let mut life = Life::new(&mut stand, rights);
+        life.stand.session.cap.set(Some(QuarterDbm::new(0x30)));
+        let (running, _live) = life.runs();
+        assert_eq!(ceiling(&life.stand.port), 0x30);
+        let made = power_writes(None, 0x30);
+        let place = |access: &oer_portable_machine_model::Access| (access.region, access.offset);
+        let mut places: Vec<_> = made.iter().map(place).collect();
+        places.dedup();
+        let writes: Vec<_> = life.stand.session.log().accesses()
+            .into_iter()
+            .filter(|access| access.direction == Direction::Write)
+            .collect();
+        let of_powers: Vec<_> = writes
+            .iter()
+            .filter(|access| places.contains(&place(access)))
+            .copied()
+            .collect();
+        assert_eq!(of_powers, made);
+        life.stops(StopFrom::Running(running));
+        life.rests_whole(EndsBy::Stop);
+    };
     // The PHY tunes over a quiet MAC, which runs again behind the answer.
     a_move_tunes_over_a_quiet_mac: StationModel, "wifi_life_move", |stand, rights| {
         let mut life = Life::new(&mut stand, rights);
@@ -365,6 +410,8 @@ cases! {
             _ => "other",
         };
         life.stand.session.holds.set(Some(Question::Channel));
+        life.stand.session.cap.set(Some(QuarterDbm::new(0x30)));
+        assert_eq!(ceiling(&life.stand.port), 100, "the chip's most, 25 dBm");
         let before = log.accesses().len();
         let retuning = life.stand.port.retune(running, live, numbered(1), NOW);
         assert!(log.accesses().len() > before, "the MAC was asked to stop");
@@ -379,6 +426,7 @@ cases! {
             channel().channel(),
             "not there yet"
         );
+        assert_eq!(ceiling(&life.stand.port), 100, "nor its powers");
         let quiet = log.accesses().len();
         life.answers();
         assert_eq!(log.accesses().len(), quiet, "nothing is written while the PHY tunes");
@@ -390,6 +438,15 @@ cases! {
         assert_eq!(control(&life.stand.port), "runs");
         assert!(log.accesses().len() > quiet, "the MAC runs again");
         assert_eq!(life.stand.port.channel(), numbered(1).channel());
+        assert_eq!(ceiling(&life.stand.port), 0x30, "the new channel's powers");
+        let made = power_writes(Some(100), 0x30);
+        let writes: Vec<_> = log.accesses()[quiet..]
+            .iter()
+            .filter(|access| access.direction == Direction::Write)
+            .copied()
+            .collect();
+        assert_eq!(writes[..made.len()], made, "before the MAC is let go");
+        assert!(writes.len() > made.len());
         life.stops(StopFrom::Running(running));
         life.rests_whole(EndsBy::Stop);
     };

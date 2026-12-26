@@ -315,9 +315,8 @@ fn each_width_s_trace_is_the_vendor_s() {
 /// the tuned channel's power cap is channel 14's on 14 alone.
 #[test]
 fn channel_14_s_branch_is_the_vendor_s_to_14_from_14_and_between_others() {
-    use crate::{
-        Channel14Mic::On, PhyChannelPowerCap, PhyChannelWidth, analog::rfpll::table_frequency,
-    };
+    use crate::{Channel14Mic::On, PhyChannelWidth, analog::rfpll::table_frequency};
+    use oer_protocols_radio_regulatory::QuarterDbm;
     let at = |frequency| ChannelRequest {
         frequency,
         width: PhyChannelWidth::Mhz20,
@@ -329,9 +328,9 @@ fn channel_14_s_branch_is_the_vendor_s_to_14_from_14_and_between_others() {
     );
     let on = PhyConfig::production().with_channel_14_mic(On);
     for (before, request, cap) in [
-        (six, fourteen, PhyChannelPowerCap::Channel14Mic),
-        (fourteen, six, PhyChannelPowerCap::None),
-        (eleven, six, PhyChannelPowerCap::None),
+        (six, fourteen, Some(QuarterDbm::new(0x30))),
+        (fourteen, six, None),
+        (eleven, six, None),
     ] {
         let depth = ForceTxRxDepth::Outermost;
         let difference = oer_portable_machine_model::compare_runs(
@@ -360,9 +359,9 @@ fn channel_14_s_branch_is_the_vendor_s_to_14_from_14_and_between_others() {
 #[test]
 fn channel_14_then_6_leaves_the_application_s_maximum_on_6() {
     use crate::{
-        Channel14Mic::On, PhyChannelPowerCap, PhyChannelWidth, PhyTxTargetPowerProfile,
-        analog::rfpll::table_frequency,
+        Channel14Mic::On, PhyChannelWidth, PhyTxTargetPowerProfile, analog::rfpll::table_frequency,
     };
+    use oer_protocols_radio_regulatory::QuarterDbm;
     let mut log = JournalLog::new(ready());
     let profile = PhyTxTargetPowerProfile::PRODUCTION;
     let (caps, _) = over_on(
@@ -389,15 +388,16 @@ fn channel_14_then_6_leaves_the_application_s_maximum_on_6() {
             caps
         },
     );
-    assert_eq!(
-        caps,
-        [PhyChannelPowerCap::Channel14Mic, PhyChannelPowerCap::None]
-    );
+    assert_eq!(caps, [Some(QuarterDbm::new(0x30)), None]);
     // Rate 0's target, 0x50 quarter dBm in the production profile: on 14
     // under the cap 0x30, on 6 the application's own.
     let [first, ..] = oer_soc_espressif_esp32s31_hal::types::TxPowerEntry::every();
-    assert_eq!(profile.pair(first, caps[0]).primary, 0x30 >> 2);
-    assert_eq!(profile.pair(first, caps[1]).primary, 0x50 >> 2);
+    let at = |cap: Option<QuarterDbm>| {
+        let ceiling = cap.unwrap_or(QuarterDbm::new(i8::MAX));
+        profile.pair(first, ceiling).primary.get()
+    };
+    assert_eq!(at(caps[0]), 0x30 >> 2);
+    assert_eq!(at(caps[1]), 0x50 >> 2);
 }
 
 #[test]
@@ -598,10 +598,7 @@ fn channel_14_runs_the_program_and_tunes() {
                 )
             });
             assert_eq!(answer, Ok(()));
-            assert_eq!(
-                state.channel_power_cap(fourteen),
-                crate::PhyChannelPowerCap::None
-            );
+            assert_eq!(state.channel_power_cap(fourteen), None);
         },
         |log| {
             let (answer, _) = over(log, async |timer, hardware, state| {

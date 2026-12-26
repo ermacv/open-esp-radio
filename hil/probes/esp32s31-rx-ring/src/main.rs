@@ -69,7 +69,7 @@ mod stamp;
 pub(crate) fn transmit_targets()
 -> oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile {
     oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile::PRODUCTION
-        .with_maximum_quarter_dbm(0)
+        .with_maximum(oer_protocols_radio_regulatory::QuarterDbm::new(0))
 }
 
 #[cfg(not(target_arch = "riscv32"))]

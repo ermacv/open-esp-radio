@@ -410,7 +410,7 @@ impl Port {
     /// A run from its start to its stop.
     async fn run(&mut self) {
         assert!(self.begin().await.is_ok());
-        assert_eq!(self.tune(HOME).await, Ok(()));
+        assert_eq!(self.tune(HOME).await, Ok(None));
         self.end().await;
     }
     async fn pass_time(&self, time: Duration) {
@@ -676,8 +676,8 @@ fn a_run_with_a_move_then_a_second_one_after_rf_closed() {
         POLICY,
         async |port| {
             assert!(port.begin().await.is_ok());
-            assert_eq!(port.tune(HOME).await, Ok(()));
-            assert_eq!(port.tune(AWAY).await, Ok(()));
+            assert_eq!(port.tune(HOME).await, Ok(None));
+            assert_eq!(port.tune(AWAY).await, Ok(None));
             port.end().await;
             port.pass_time(PAST_IDLE).await;
             port.run().await;
@@ -770,7 +770,7 @@ fn a_run_is_tracked_at_the_policy_s_period_until_its_halt() {
         POLICY,
         async |port| {
             assert!(port.begin().await.is_ok());
-            assert_eq!(port.tune(HOME).await, Ok(()));
+            assert_eq!(port.tune(HOME).await, Ok(None));
             port.pass_time(LONG).await;
             port.pass_time(LONG).await;
             let mac = port.reset.call(port.rig.halted()).await;
@@ -977,7 +977,7 @@ fn a_failed_move_takes_the_phy_down_after_the_mac_is_home() {
         POLICY,
         async |port| {
             assert!(port.begin().await.is_ok());
-            assert_eq!(port.tune(HOME).await, Ok(()));
+            assert_eq!(port.tune(HOME).await, Ok(None));
             port.rig.bus(Bus::Stuck);
             assert_eq!(port.tune(AWAY).await, Err(TuneFailed));
             port.pass_time(LONG).await;
@@ -1010,7 +1010,7 @@ fn a_failed_pass_in_a_run_asks_the_port_for_a_stop() {
         POLICY,
         async |port| {
             assert!(port.begin().await.is_ok());
-            assert_eq!(port.tune(HOME).await, Ok(()));
+            assert_eq!(port.tune(HOME).await, Ok(None));
             port.rig.bus(Bus::Stuck);
             assert_eq!(port.stop.take(), None);
             port.pass_time(LONG).await;

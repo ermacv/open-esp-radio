@@ -38,6 +38,7 @@
 
 use core::marker::PhantomData;
 
+use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_protocols_ieee80211_contracts_lower_mac::ShutGate;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenMac};
@@ -225,9 +226,11 @@ impl<'r, M: MacPlacement> RunUp<'r, M, NoTransmit> {
 }
 
 impl<'r, M: MacPlacement, Q> RunQuiet<'r, M, Q> {
-    /// Let the MAC run again, on whatever channel the PHY is tuned to.
-    pub fn resume(self) -> RunUp<'r, M, Q> {
+    /// Let the MAC run again, on the channel that the PHY is tuned to, whose `powers` it takes
+    /// before.
+    pub fn resume(self, powers: &TxPowerTable) -> RunUp<'r, M, Q> {
         let Self { run } = self;
+        run.open.set_powers(powers);
         run.open.resume();
         run.state = RunState::Up;
         RunUp { run }

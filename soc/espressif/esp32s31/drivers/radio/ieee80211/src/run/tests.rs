@@ -4,6 +4,7 @@
 
 extern crate std;
 
+use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair};
 use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Region, Unmarked};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenMac, WifiOn};
@@ -161,10 +162,54 @@ fn a_quiet_run_offers_its_release_and_a_released_one_its_quiet() {
             let Run::Quiet(quiet) = run.now() else {
                 panic!("the MAC is quiet")
             };
-            let _up = quiet.resume();
+            let _up = quiet.resume(&powers());
         }
         assert!(matches!(run.now(), Run::Up(_)));
     });
+}
+
+/// A table that no word of the MAC holds.
+fn powers() -> TxPowerTable {
+    let power = TxPowerIndex::new(5);
+    TxPowerTable::new(
+        [TxPowerPair {
+            primary: power,
+            alternate: power,
+        }; TX_POWER_ENTRY_COUNT],
+    )
+}
+
+/// A run whose MAC is quiet.
+fn quiet<'l>(log: &Log, access: RadioAccess<Placement<'l>>) -> TestRun<'l> {
+    let mut run = up(access);
+    let Run::Up(up) = run.now() else {
+        panic!("the MAC runs")
+    };
+    let _quiet = up.quiet_unsent(log).expect("the MAC goes idle");
+    run
+}
+
+/// The powers of the channel are in the MAC's words before it is let go.
+#[test]
+fn a_quiet_mac_takes_the_powers_before_it_runs() {
+    let whole = over(READY, 0, |log, MacParts { access, .. }| {
+        let mut run = quiet(log, access);
+        writes_of(log, || {
+            let Run::Quiet(quiet) = run.now() else {
+                panic!("the MAC is quiet")
+            };
+            let _up = quiet.resume(&powers());
+        })
+    });
+    let one_by_one = over(READY, 0, |log, MacParts { access, .. }| {
+        let mut run = quiet(log, access);
+        writes_of(log, || {
+            run.open().set_powers(&powers());
+            run.open().resume();
+        })
+    });
+    assert!(!whole.is_empty());
+    assert_eq!(whole, one_by_one);
 }
 
 /// A MAC that does not go idle leaves a run that offers nothing, and its halt

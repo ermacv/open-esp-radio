@@ -29,6 +29,7 @@ oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../../../protoc
 oer-protocols-ieee80211-wire = { path = "../../../../../../protocols/ieee80211/wire" }
 
 oer-protocols-ieee80211-contracts-security = { path = "../../../../../../protocols/ieee80211/contracts/security" }
+oer-protocols-radio-regulatory = { path = "../../../../../../protocols/radio/regulatory" }
 oer-protocols-ieee802-wire = { path = "../../../../../../protocols/ieee802/wire" }
 
 [dev-dependencies]

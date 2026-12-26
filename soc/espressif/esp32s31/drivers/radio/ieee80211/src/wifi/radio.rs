@@ -31,7 +31,6 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Running, StartFailed, StartFailure, StartPoll, Starting, StopFrom, StopPoll, StopRight,
     Stopped, Stopping, SupportedChannel, UnitsHome,
 };
-use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, PreparedMac, ResetMac};
 
 use super::{Port, PortTypes, ReceiveSide, TransmitSide};
@@ -77,8 +76,8 @@ pub(super) enum Radio<C: PortTypes, W: ReceiveSide> {
         mac: PreparedMac<C::Mac>,
     },
     Runs(Runs<C, W>),
-    /// To the channel that it was asked, the port's once it is confirmed.
-    Moving(Runs<C, W>, Channel),
+    /// To the channel that it was asked, the port's once it is confirmed, with the powers there.
+    Moving(Runs<C, W>, SupportedChannel<C::Caps>),
     Unmoved(Runs<C, W>, RetuneCause),
     Leaving {
         line: C::Line,
@@ -181,7 +180,7 @@ impl<C: PortTypes, W: ReceiveSide> Radio<C, W> {
 }
 
 impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac = C::Mac>>>
-    Port<'_, '_, 'id, C, T, W>
+    Port<'_, 'id, C, T, W>
 {
     fn take(&mut self) -> Radio<C, W> {
         core::mem::replace(&mut self.parts.radio, Radio::Taken)
@@ -228,7 +227,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                             &mut self.parts.cold.platform,
                             self.parts.cold.mac,
                         );
-                        match self.parts.channel.ghz2_4_channel() {
+                        match self.parts.channel.channel().ghz2_4_channel() {
                             Some(channel) => {
                                 self.parts.asks.channel.ask(channel);
                                 Radio::Tuning { rest, mac }
@@ -247,11 +246,13 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                         return Poll::Pending;
                     }
                     Poll::Ready(tuned) => match (tuned, goal) {
-                        (Ok(()), Goal::Run) => {
+                        (Ok(cap), Goal::Run) => {
+                            let channel = self.parts.channel.permitted();
+                            self.parts.powers.tuned(channel, cap);
                             self.parts.radio = Radio::Runs(self.opens(rest, mac));
                             return Poll::Ready(Came::Runs);
                         }
-                        (Ok(()), Goal::Stop) => self.given_up(rest, mac.give_up(), Why::Stop),
+                        (Ok(_), Goal::Stop) => self.given_up(rest, mac.give_up(), Why::Stop),
                         (Err(TuneFailed), _) => {
                             let why = Why::Failed(StartFailure::Channel);
                             self.given_up(rest, mac.give_up(), why)
@@ -360,11 +361,11 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         }
     }
 
-    /// The core opened, the ring published and served, and last the handler's line opened: one
+    /// The channel's powers written and the core opened, the ring published and served, and last the handler's line opened: one
     /// stretch, in whose middle nothing ends.
     fn opens(&mut self, rest: RestParts<C, W>, mac: PreparedMac<C::Mac>) -> Runs<C, W> {
         let RestParts { ring, at, line } = rest;
-        let mut open = mac.open();
+        let mut open = mac.open(self.parts.powers.table());
         let (ring, walker) = self.parts.rx.publish(ring, &mut open);
         let mac = MacRun::start(open, &walker);
         self.parts.writes = LinkWrites::new();
@@ -426,13 +427,13 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
     }
 
     /// The MAC quiet and the channel asked.
-    fn moves(&mut self, mut runs: Runs<C, W>, to: Channel) -> Radio<C, W> {
+    fn moves(&mut self, mut runs: Runs<C, W>, to: SupportedChannel<C::Caps>) -> Radio<C, W> {
         let quiet = match (runs.mac.now(), self.tx.nothing_out()) {
             (Run::Up(up), Poll::Ready(out)) => up.quiet(out, &self.parts.counter).is_ok(),
             // Not a case: the gate is shut before a retune's request, behind the last chain's end.
             _ => false,
         };
-        match (quiet, to.ghz2_4_channel()) {
+        match (quiet, to.channel().ghz2_4_channel()) {
             (true, Some(channel)) => {
                 self.parts.asks.channel.ask(channel);
                 Radio::Moving(runs, to)
@@ -453,7 +454,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
 }
 
 impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac = C::Mac>>>
-    RadioPort<'id> for Port<'_, '_, 'id, C, T, W>
+    RadioPort<'id> for Port<'_, 'id, C, T, W>
 {
     type Channel = SupportedChannel<C::Caps>;
 
@@ -467,7 +468,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         self.parts
             .needs
             .begin(&mut self.parts.seen, &mut self.parts.session);
-        self.parts.channel = channel.channel();
+        self.parts.channel = channel;
         self.parts.radio = match self.take() {
             Radio::Rests(rest) => {
                 self.parts.asks.mac.ask(NeedsMac);
@@ -514,7 +515,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         _now: Instant,
     ) -> Retuning<'id> {
         self.parts.radio = match self.take() {
-            Radio::Runs(runs) => self.moves(runs, channel.channel()),
+            Radio::Runs(runs) => self.moves(runs, channel),
             // Not a case: a running radio runs.
             other => other,
         };
@@ -530,10 +531,11 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         let (radio, failed) = match self.take() {
             Radio::Moving(mut runs, to) => match self.parts.asks.channel.poll(cx) {
                 Poll::Pending => (Radio::Moving(runs, to), None),
-                Poll::Ready(Ok(())) => {
+                Poll::Ready(Ok(cap)) => {
                     self.parts.channel = to;
+                    self.parts.powers.tuned(to.permitted(), cap);
                     if let Run::Quiet(quiet) = runs.mac.now() {
-                        let RunUp { .. } = quiet.resume();
+                        let RunUp { .. } = quiet.resume(self.parts.powers.table());
                     }
                     self.parts.radio = Radio::Runs(runs);
                     let (running, live) = self.rights.retuned(retuning);

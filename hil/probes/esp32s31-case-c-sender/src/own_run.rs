@@ -4,30 +4,90 @@
 
 use core::mem::MaybeUninit;
 
+use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_clock::Clock as _;
+use oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel;
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
+use oer_protocols_radio_regulatory::{Permitted, QuarterDbm};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     ClosedLine,
     link::{
         Home, Lent, NeedsMac, NoRadio, PortLink, Reset, SessionAsks, StopNeeded, TuneFailed, Tuned,
     },
+    powers::ChannelPowers,
     start::{NotReady, prepare},
 };
+use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
 use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     radio::ieee80211::{
         client::{HaltedMac, OpenMac, PreparedMac, ResetMac},
         dma::receive::{RxRing, RxRingParts, WalkerEdge, WalkerEnabled},
+        init::MacColdStartConfig,
         registers::{Chip, WifiRxDmaRegisters},
         tx_queue::TxQueues,
     },
     system::owner::RadioAccess,
 };
 
-use crate::radio::{Cold, Failure, READY_WITHIN, RadioTimer};
+use crate::radio::{self, Identity, READY_WITHIN, RadioTimer, Sources};
+
+/// A failure: its phase and its index.
+pub(crate) type Failure = (u32, u32);
+/// No domain permits the channel.
+const CEILING: Failure = (19, 0);
+
+/// What each start of the MAC takes: its cold preparation's inputs and the powers of the pair's
+/// channel.
+pub(crate) struct Cold {
+    sources: Sources,
+    mac: MacColdStartConfig,
+    pub(crate) powers: HomePowers,
+}
+
+impl Cold {
+    /// Data alone, no register is touched. The failure of a channel no domain permits.
+    pub(crate) fn of(identity: Identity) -> Result<Self, Failure> {
+        let (sources, mac) = radio::cold(identity);
+        let powers = HomePowers::new()?;
+        Ok(Self {
+            sources,
+            mac,
+            powers,
+        })
+    }
+}
+
+/// The powers of the pair's channel, under the probe's own targets (`crate::transmit_targets`).
+pub(crate) struct HomePowers {
+    channel: Permitted<RegulatedChannel>,
+    powers: ChannelPowers<PhyTargets>,
+}
+
+impl HomePowers {
+    pub(crate) fn new() -> Result<Self, Failure> {
+        let channel = radio::permitted(crate::channel::CHANNEL).ok_or(CEILING)?;
+        let targets = PhyTargets(crate::transmit_targets());
+        Ok(Self {
+            channel,
+            powers: ChannelPowers::new(targets, radio::power_limits(), channel),
+        })
+    }
+
+    /// Behind the channel's tuning, under the PHY's `cap` there.
+    pub(crate) fn tuned(&mut self, cap: Option<QuarterDbm>) -> &TxPowerTable {
+        self.powers.tuned(self.channel, cap);
+        self.table()
+    }
+
+    /// The table of the frames and of the MAC's own answers.
+    pub(crate) const fn table(&self) -> &TxPowerTable {
+        self.powers.table()
+    }
+}
 
 /// The phases a failure names.
 pub(crate) mod phase {
@@ -203,10 +263,15 @@ impl<N: QueueNotify> Questions<N> {
             }
         };
         let began = timer.now();
-        if let Err(TuneFailed) = self.channel.call(crate::channel::CHANNEL).await {
-            let mac = self.reset.call(prepared.give_up()).await;
-            self.home.call(Home::Ended(mac.into())).await;
-            return Err((phase::CHANNEL, 1));
+        match self.channel.call(crate::channel::CHANNEL).await {
+            Ok(cap) => {
+                cold.powers.tuned(cap);
+            }
+            Err(TuneFailed) => {
+                let mac = self.reset.call(prepared.give_up()).await;
+                self.home.call(Home::Ended(mac.into())).await;
+                return Err((phase::CHANNEL, 1));
+            }
         }
         let channel = micros_between(began, timer.now());
         Ok((prepared, StartWaits { lent, channel }))
@@ -238,12 +303,12 @@ pub(crate) type Begun<'p, B, const BYTES: usize, const N: usize, Q> = (
 );
 
 /// The receive ring's start over a prepared MAC (S7 to S10): the core
-/// opened, `sending` what the image makes of the open MAC's right to its queues,
+/// opened with the channel's `powers`, `sending` what the image makes of the open MAC's right to its queues,
 /// the cold publication, the open receive, the walker, the MAC's interrupt banks and its receive. The ring is sized for units of
 /// `LONGEST` bytes. The line of the MAC's handler, where an image has one, is closed until its port
 /// opens it.
 pub(crate) fn begin<'p, B, const BYTES: usize, const N: usize, const LONGEST: usize, Q>(
-    prepared: PreparedMac,
+    (prepared, powers): (PreparedMac, &TxPowerTable),
     sending: impl FnOnce(OpenMac) -> OpenMac<Chip, Q>,
     place: &'p mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     parts: RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
@@ -251,7 +316,7 @@ pub(crate) fn begin<'p, B, const BYTES: usize, const N: usize, const LONGEST: us
 where
     B: Brand<Window = DmaWindow>,
 {
-    let mut open = sending(prepared.open());
+    let mut open = sending(prepared.open(powers));
     let (mut ring, start) = RxRing::publish_cold::<LONGEST, _>(place, parts, &mut open);
     open.wifi_mac_hal().configure_open_promiscuous_receive();
     station_policy(open.access());

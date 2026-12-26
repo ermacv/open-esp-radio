@@ -17,6 +17,8 @@ depends on the other.
   when it was closed, a due tracking pass, the MAC's block reset and the MAC lent;
   then the port's channels, the policy's passes and the halted MAC's reset, until
   the MAC is home.
+- **The PHY's part of a power** crosses here: `PhyTargets` gives the port the calibration's targets, and
+  the answer to a channel the cap that the PHY puts on it.
 - **The link** is the port's (`link` of
   `oer-soc-espressif-esp32s31-drivers-radio-ieee80211`): the port asks four
   questions, each in a place of its own, and the session tells it one thing

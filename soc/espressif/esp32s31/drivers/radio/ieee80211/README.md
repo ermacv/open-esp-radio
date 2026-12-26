@@ -80,7 +80,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   guard of two states, `Masked` and `Unmasked`, whose drop masks every source (`power`).
 - **The MAC's run** (`run::MacRun`) is a place that holds the MAC's
   registers. `now` lends the view
-  of the state it is in: `Up`, which may `quiet`; `Quiet`, which may `resume`;
+  of the state it is in: `Up`, which may `quiet`; `Quiet`, which may `resume` by its channel's powers;
   `Out`, a MAC that did not go idle.
   - `quiet` asks the MAC to stop and waits until it is idle, 45 µs at most, so
     that the PHY may tune. It takes the proof that no chain is out
@@ -97,6 +97,12 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
     open stop them where they are let go without a halt.
   - The module's page lists every word a run switches on with what switches it
     off, and what stays.
+- **The powers of its channel** (`powers::ChannelPowers`) are the port's: one table, of the PHY's
+  targets (`PowerTargets`) under the least of what the domain permits on the channel, of the board's
+  and the owner's limits (`PowerLimits`), and of the cap that the PHY puts there, which the answer to
+  a channel brings (`link::Tuned`). It is made anew behind each tuned channel and has two readers: the
+  frames' programs, and the MAC's words, which `PreparedMac::open` and `RunQuiet::resume` write
+  before the MAC runs there.
 - **The link** (`link`) is what the port asks of the radio's session, on the
   level below: its MAC, a channel, the halted MAC's reset, and the MAC sent home.
   Each question is an exchange of its own. The session's one indication, that a

@@ -19,8 +19,8 @@ use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_ip_espressif_wifi_mac_block::{
     MAC_TX_ABORT_SETTLE, MacAifsn, MacBackoff, MacKeyEntryIndex, MacLegacyLength, MacLegacyRate,
     MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacTxControlFrame, MacTxKey,
-    MacTxPowerCode, MacTxProgram, MacTxProtection, MacTxPtiCount, MacTxQueueIndex,
-    MacTxQueueSettings, MacTxTimeout, Pti, TxMic,
+    MacTxProgram, MacTxProtection, MacTxPtiCount, MacTxQueueIndex, MacTxQueueSettings,
+    MacTxTimeout, Pti, TxMic,
 };
 use oer_portable_machine_mmio::Fence;
 use oer_portable_memory_dma::{
@@ -453,8 +453,7 @@ impl Blocks {
                 .set_bits_30_31_opaque(U32::constant::<0>());
         });
         high.modify_tx_queues_7_4_power(at, |w| {
-            let [primary] = power.primary.to_le_bytes();
-            let [alternate] = power.alternate.to_le_bytes();
+            let (primary, alternate) = (power.primary.code(), power.alternate.code());
             w.set_data_primary(primary)
                 .set_data_alternate(0)
                 .set_rts_primary(primary)
@@ -504,12 +503,12 @@ fn program(
         control: MacTxControlFrame {
             protection: MacTxProtection::None,
             rate: RATE,
-            power_primary: MacTxPowerCode::of_index(power.primary),
-            power_alternate: MacTxPowerCode::of_index(power.alternate),
+            power_primary: power.primary,
+            power_alternate: power.alternate,
         },
         rate: RATE,
         length: MacLegacyLength::of_psdu(psdu),
-        data_power: MacTxPowerCode::of_index(power.primary),
+        data_power: power.primary,
         response: MacLegacyTxResponse::None,
         queue: MacTxQueueSettings {
             timeout: MacTxTimeout::time_units(U16::<12>::constant::<LIFETIME_TU>()),

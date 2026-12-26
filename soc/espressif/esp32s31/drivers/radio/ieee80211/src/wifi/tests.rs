@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::vec::Vec;
 
-use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerPair};
+use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerIndex, TxPowerPair};
 use oer_portable_machine_model::Direction;
 use oer_portable_memory_dma::arena::{ArenaPlace, Handle};
 use oer_portable_memory_hand_over::{AffineSpscQueue, AtomicWaker, Latch, LatchRaise};
@@ -34,10 +34,11 @@ use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{AccessPointModel, ModelCaps, StationModel};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
+use oer_protocols_radio_regulatory::{Mbm, MilliBel, QuarterDbm};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEdge;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
     MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacDelayEntropy, MacSlowClockCalibration,
-    MacSlowClockCalibrationSource, MacTxPowerSource, query_tx_power_table,
+    MacSlowClockCalibrationSource,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::tx_model::QueueIs;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
@@ -82,6 +83,7 @@ impl<L: Layout> PortTypes for Types<L> {
     type Line = TestLine;
     type Notify = AtomicWaker;
     type Platform = Sources;
+    type Targets = Ceiling;
 }
 
 /// A platform that answers the same of everything.
@@ -103,14 +105,26 @@ impl MacSlowClockCalibrationSource for Sources {
         MacSlowClockCalibration::Unavailable
     }
 }
-impl MacTxPowerSource for Sources {
-    fn mac_tx_power_pair(&mut self, _: TxPowerEntry) -> TxPowerPair {
+
+/// Targets above every ceiling: each entry has the ceiling itself, so that a table names the one
+/// that it was made under.
+struct Ceiling;
+
+impl PowerTargets for Ceiling {
+    fn pair(&self, _: TxPowerEntry, ceiling: QuarterDbm) -> TxPowerPair {
         TxPowerPair {
-            primary: 0,
-            alternate: 0,
+            primary: TxPowerIndex::new(ceiling.get()),
+            alternate: TxPowerIndex::new(ceiling.get()),
         }
     }
 }
+
+/// What the board and the owner permit.
+const LIMITS: PowerLimits = PowerLimits {
+    antenna_gain: MilliBel::new(300),
+    chip_maximum: Mbm::new(2500),
+    owner_cap: None,
+};
 
 /// The stores of the handler's line, each with the count of the MAC's accesses before it.
 type LineStores = Rc<RefCell<Vec<(LineStore, usize)>>>;
@@ -389,9 +403,9 @@ impl<H: Dma> ReceiveSide for Told<H> {
 
 type Transmit<'p, 'id, B> =
     TxSide<'p, 'id, ModelCaps, Queue, Record, B, PLACE, FRAMES, TX_BYTES, 4>;
-type TestParts<H, L> = PortParts<'static, Types<L>, Told<H>>;
+type TestParts<H, L> = PortParts<Types<L>, Told<H>>;
 type TestPort<'p, 'id, H, L> =
-    Port<'p, 'static, 'id, Types<L>, Transmit<'p, 'id, <H as Home>::Brand>, Told<H>>;
+    Port<'p, 'id, Types<L>, Transmit<'p, 'id, <H as Home>::Brand>, Told<H>>;
 
 /// The home of an arena in the MAC's window.
 trait Dma: Home<Brand: Brand<Window = DmaWindow>> {}
@@ -483,7 +497,6 @@ where
             },
             ready_within: READY_WITHIN,
         };
-        let powers = Box::leak(Box::new(query_tx_power_table(&mut Sources)));
         let side = RxSide::new::<FRAMES>(
             arena,
             Box::leak(Box::new(Staging::new())),
@@ -509,10 +522,10 @@ where
                     },
                     rest,
                 ),
-                (cold, powers),
+                (cold, Ceiling, LIMITS),
                 (MacSeen { seen, fatal }, link),
                 (session.counter(), clock, ()),
-                channel().channel(),
+                channel(),
             ),
             book,
             transmit: installation,
@@ -1203,7 +1216,6 @@ fn an_engine_runs_on_the_port() {
     const QUEUES: usize = TxList::<PEERS>::COUNT;
     type On<'p, 'id, H> = Port<
         'p,
-        'static,
         'id,
         Types<StationModel>,
         TxSide<

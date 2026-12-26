@@ -604,26 +604,26 @@ fn the_calibration_snapshot_is_the_live_state_s() {
 /// close and the wake carry it.
 #[test]
 fn a_channel_tuned_is_every_later_view_s() {
-    use crate::PhyChannelPowerCap;
+    use oer_protocols_radio_regulatory::QuarterDbm;
     ready(|_log, place, sensor| {
         place.state =
             PhyState::new(PhyConfig::production().with_channel_14_mic(crate::Channel14Mic::On));
         let mut phy = opened(place);
         let first = open(&mut phy);
-        assert_eq!(first.channel_power_cap(), PhyChannelPowerCap::None);
+        assert_eq!(first.channel_power_cap(), None);
         let number =
             |snapshot: crate::PhyCalibrationSnapshot| snapshot.wifi.calibration_channel.number();
         assert_eq!(number(first.calibration_snapshot()), 11);
         let tuned = tuned(first, sensor, FOURTEEN).expect("the tuning ends");
         assert_eq!(tuned.channel(), FOURTEEN);
-        assert_eq!(tuned.channel_power_cap(), PhyChannelPowerCap::Channel14Mic);
+        assert_eq!(tuned.channel_power_cap(), Some(QuarterDbm::new(0x30)));
         assert_eq!(number(tuned.calibration_snapshot()), 14);
         // The place's word, not the view's alone.
         let lent_again = open(&mut phy);
         assert_eq!(lent_again.channel(), FOURTEEN);
         let closed = lent_again.close(sensor.settled()).expect("the close ends");
         assert_eq!(closed.channel(), FOURTEEN);
-        assert_eq!(closed.channel_power_cap(), PhyChannelPowerCap::Channel14Mic);
+        assert_eq!(closed.channel_power_cap(), Some(QuarterDbm::new(0x30)));
         let woken = run(closed.wake()).expect("the wake ends");
         assert_eq!(woken.channel(), FOURTEEN);
         assert_eq!(number(woken.calibration_snapshot()), 14);

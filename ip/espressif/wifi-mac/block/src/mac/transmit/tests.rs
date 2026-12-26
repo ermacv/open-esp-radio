@@ -45,8 +45,8 @@ fn legacy_program() -> MacLegacyTxProgram {
         control: MacTxControlFrame {
             protection: MacTxProtection::None,
             rate: MacLegacyRate::Ofdm6M,
-            power_primary: MacTxPowerCode::new(0x21),
-            power_alternate: MacTxPowerCode::new(0x22),
+            power_primary: TxPowerIndex::of_code(0x21),
+            power_alternate: TxPowerIndex::of_code(0x22),
         },
         rate: MacLegacyRate::Ofdm24M,
         // An MPDU of 287 octets: the signal is 0x123 with its FCS.
@@ -54,7 +54,7 @@ fn legacy_program() -> MacLegacyTxProgram {
             Length::<2304>::constant::<287>(),
             TxMic::None,
         )),
-        data_power: MacTxPowerCode::new(0x33),
+        data_power: TxPowerIndex::of_code(0x33),
         response: MacLegacyTxResponse::Ack,
         queue: queue_settings(),
     })
@@ -533,10 +533,10 @@ fn a_queue_s_snapshot_names_its_codes_and_the_mac_s_activity() {
             )
         });
         let codes = snapshot.power_codes;
-        assert_eq!(codes.data_primary.get(), power.data_primary());
-        assert_eq!(codes.data_alternate.get(), power.data_alternate());
-        assert_eq!(codes.rts_primary.get(), power.rts_primary());
-        assert_eq!(codes.rts_alternate.get(), power.rts_alternate());
+        assert_eq!(codes.data_primary.code(), power.data_primary());
+        assert_eq!(codes.data_alternate.code(), power.data_alternate());
+        assert_eq!(codes.rts_primary.code(), power.rts_primary());
+        assert_eq!(codes.rts_alternate.code(), power.rts_alternate());
         assert_eq!(snapshot.mac_active_state, activity);
     }
 }
@@ -1007,8 +1007,8 @@ fn an_ht_publication_carries_its_guard_interval_its_width_and_its_minimum() {
             control: MacTxControlFrame {
                 protection: MacTxProtection::None,
                 rate: MacLegacyRate::Ofdm6M,
-                power_primary: MacTxPowerCode::new(0x21),
-                power_alternate: MacTxPowerCode::new(0x22),
+                power_primary: TxPowerIndex::of_code(0x21),
+                power_alternate: TxPowerIndex::of_code(0x22),
             },
             rate: MacHtRate {
                 mcs: MacHtMcs::Mcs7,
@@ -1017,8 +1017,8 @@ fn an_ht_publication_carries_its_guard_interval_its_width_and_its_minimum() {
             },
             format: MacHtTxFormat::SingleMpdu,
             length: MacHtLength::octets(NonZeroU16::new(1500).expect("not zero")),
-            data_power_primary: MacTxPowerCode::new(0x31),
-            data_power_alternate: MacTxPowerCode::new(0x32),
+            data_power_primary: TxPowerIndex::of_code(0x31),
+            data_power_alternate: TxPowerIndex::of_code(0x32),
             minimum_mpdu_length: MacMinimumMpduLength::octets(minimum),
             txop: Txop::None,
             queue: queue_settings(),
@@ -1087,8 +1087,8 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
             control: MacTxControlFrame {
                 protection: MacTxProtection::None,
                 rate: MacLegacyRate::Ofdm6M,
-                power_primary: MacTxPowerCode::new(0x21),
-                power_alternate: MacTxPowerCode::new(0x22),
+                power_primary: TxPowerIndex::of_code(0x21),
+                power_alternate: TxPowerIndex::of_code(0x22),
             },
             rate: MacHeRate {
                 mcs,
@@ -1101,8 +1101,8 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
             bss_color: MacHeBssColor::from_bits(bss_color),
             spatial_reuse: MacHeSpatialReuse::code(spatial_reuse),
             software_he_control: None,
-            data_power_primary: MacTxPowerCode::new(0x31),
-            data_power_alternate: MacTxPowerCode::new(0x32),
+            data_power_primary: TxPowerIndex::of_code(0x31),
+            data_power_alternate: TxPowerIndex::of_code(0x32),
             minimum_mpdu_length: MacMinimumMpduLength::octets(U32::ZERO),
             queue: queue_settings(),
         });
@@ -1160,8 +1160,8 @@ fn a_status_without_a_name_keeps_its_bits() {
 fn a_rate_reads_its_own_entry_and_not_its_codes() {
     use crate::mac::{TxPowerPair, TxPowerTable};
     let table = TxPowerTable::new(core::array::from_fn(|at| TxPowerPair {
-        primary: at as i8,
-        alternate: -(at as i8),
+        primary: TxPowerIndex::new(at as i8),
+        alternate: TxPowerIndex::new(-(at as i8)),
     }));
     let ht = |mcs, guard_interval| {
         let rate = MacHtRate {
@@ -1169,7 +1169,7 @@ fn a_rate_reads_its_own_entry_and_not_its_codes() {
             guard_interval,
             channel_width: HtChannelWidth::Mhz20,
         };
-        table.at(rate.power_entry()).primary
+        table.at(rate.power_entry()).primary.get()
     };
     let he = |mcs| {
         let rate = MacHeRate {
@@ -1178,7 +1178,7 @@ fn a_rate_reads_its_own_entry_and_not_its_codes() {
             fec_coding: FecCoding::Bcc,
             dcm: MacHeDcm::Off,
         };
-        table.at(rate.power_entry()).primary
+        table.at(rate.power_entry()).primary.get()
     };
     let legacy = |rate: MacLegacyRate| table.at(rate.power_entry());
     for guard_interval in [GuardInterval::Normal, GuardInterval::Short] {
@@ -1194,19 +1194,21 @@ fn a_rate_reads_its_own_entry_and_not_its_codes() {
     for code in 0..32 {
         let code = oer_portable_values_bounded::bits::U32::<5>::new(code).expect("five bits");
         if let Some(rate) = MacLegacyRate::from_code(code) {
-            assert_eq!(u32::from(legacy(rate).primary.unsigned_abs()), code.get());
+            assert_eq!(u32::from(legacy(rate).primary.code()), code.get());
         }
     }
-    assert_eq!(legacy(MacLegacyRate::Dsss1M).primary, 0);
+    assert_eq!(legacy(MacLegacyRate::Dsss1M).primary.get(), 0);
     assert_eq!(
-        legacy(MacLegacyRate::Cck11M(MacDsssPreamble::Short)).primary,
+        legacy(MacLegacyRate::Cck11M(MacDsssPreamble::Short))
+            .primary
+            .get(),
         7
     );
     assert_eq!(
         legacy(MacLegacyRate::Ofdm9M),
         TxPowerPair {
-            primary: 15,
-            alternate: -15
+            primary: TxPowerIndex::new(15),
+            alternate: TxPowerIndex::new(-15)
         }
     );
 }
