@@ -61,6 +61,8 @@ impl Bound {
 /// SOURCE: the longest exchange that the device starts is shorter, which [`fits`] checks as an image
 /// of a buffer's size is built: IEEE Std 802.11-2024, 10.3.2.9 (an RTS, its CTS, the PPDU and its
 /// answer, a SIFS between each two), the PPDU at 1 Mb/s, or the longest of an HT or HE rate.
+/// SOURCE(esp32s31): HW_WIFIMAC_TX_LONGEST_EXCHANGE_20261226: 14.4 ms at the longest, 1 500 octets at
+/// 1 Mb/s behind an RTS.
 pub(super) const LONGEST_EXCHANGE: Duration = Duration::from_millis(25);
 
 /// The 2.4 GHz SIFS (IEEE Std 802.11-2024, Table 19-25).
