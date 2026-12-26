@@ -86,7 +86,6 @@ impl Ieee80211Capabilities for Caps {
         max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(
         ),
         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-        individual_no_ack: PhyFormat::NonHt.set(),
         station_receive_filters: ReceiveRule::BSS_MEMBER
             .union(ReceiveRule::OtherBssManagement.set()),
         access_point_receive_filters: ReceiveRule::BSS_MEMBER,

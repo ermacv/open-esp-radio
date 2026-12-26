@@ -21,8 +21,8 @@ use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     FrameRoom, GroupIs, InterfaceProtection, InterfaceRole, KeyStays, KeyWritten, LinkCommands,
-    ManagementTxPlan, NewGroup, ReceivePort, Station, StationHe, StationReceive, TxContender,
-    TxResponse, ValueCommand,
+    ManagementTxPlan, NewGroup, ReceivePort, Single, Station, StationHe, StationReceive,
+    TxContender, ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
@@ -81,10 +81,14 @@ impl FrameClass {
         })
     }
 
-    pub(super) const fn response(self) -> TxResponse {
+    /// `plan` by what answers the frame.
+    pub(super) const fn answered(
+        self,
+        plan: ManagementTxPlan,
+    ) -> Single<ManagementTxPlan, ManagementTxPlan> {
         match self {
-            Self::Probe => TxResponse::None,
-            Self::Management | Self::Eapol(..) => TxResponse::Ack,
+            Self::Probe => Single::Unanswered(plan),
+            Self::Management | Self::Eapol(..) => Single::Acked(plan),
         }
     }
 

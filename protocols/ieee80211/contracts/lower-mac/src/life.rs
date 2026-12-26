@@ -28,7 +28,7 @@ use oer_protocols_ieee80211_wire::phy::LegacyRate;
 
 use oer_protocols_radio_contracts_installation::{PoolBuilder, PoolPath, PoolSet};
 
-use crate::{AmpduRate, PortRate, TransmitGate};
+use crate::{AmpduRate, LegacyPortRate, PortRate, TransmitGate};
 
 /// The brand of one installation, invariant in `'id`.
 type Brand<'id> = PhantomData<fn(&'id ()) -> &'id ()>;
@@ -536,7 +536,6 @@ impl<'c, K: crate::Ieee80211Capabilities> OnChannel<'c, K> {
     /// #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE,
     /// #         max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
     /// #         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-    /// #         individual_no_ack: PhyFormat::NonHt.set(),
     /// #         station_receive_filters: ReceiveRule::BSS_MEMBER,
     /// #         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
     /// #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
@@ -547,10 +546,10 @@ impl<'c, K: crate::Ieee80211Capabilities> OnChannel<'c, K> {
     /// #         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
     /// #     };
     /// # }
-    /// fn slowest(on: &OnChannel<'_, TwoBands>) -> PhyRate {
+    /// fn slowest(on: &OnChannel<'_, TwoBands>) -> LegacyRate {
     ///     on.legacy(LegacyRate::Dsss1M).get()
     /// }
-    /// # core::hint::black_box(slowest as fn(&OnChannel<'_, TwoBands>) -> PhyRate);
+    /// # core::hint::black_box(slowest as fn(&OnChannel<'_, TwoBands>) -> LegacyRate);
     /// ```
     ///
     /// The same port of 2.4 GHz alone builds:
@@ -576,7 +575,6 @@ impl<'c, K: crate::Ieee80211Capabilities> OnChannel<'c, K> {
     /// #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE,
     /// #         max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
     /// #         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-    /// #         individual_no_ack: PhyFormat::NonHt.set(),
     /// #         station_receive_filters: ReceiveRule::BSS_MEMBER,
     /// #         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
     /// #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
@@ -587,12 +585,12 @@ impl<'c, K: crate::Ieee80211Capabilities> OnChannel<'c, K> {
     /// #         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
     /// #     };
     /// # }
-    /// fn slowest(on: &OnChannel<'_, OneBand>) -> PhyRate {
+    /// fn slowest(on: &OnChannel<'_, OneBand>) -> LegacyRate {
     ///     on.legacy(LegacyRate::Dsss1M).get()
     /// }
-    /// # core::hint::black_box(slowest as fn(&OnChannel<'_, OneBand>) -> PhyRate);
+    /// # core::hint::black_box(slowest as fn(&OnChannel<'_, OneBand>) -> LegacyRate);
     /// ```
-    pub fn legacy(&self, rate: LegacyRate) -> PortRate<'c, K> {
+    pub fn legacy(&self, rate: LegacyRate) -> LegacyPortRate<'c, K> {
         const {
             let capabilities = K::CAPS;
             if !crate::Band::Ghz2_4.set().includes(capabilities.bands) {
@@ -610,7 +608,7 @@ impl<'c, K: crate::Ieee80211Capabilities> OnChannel<'c, K> {
                 panic!("the port sends a non-HT PPDU of 20 MHz");
             }
         }
-        PortRate::checked(crate::PhyRate::Legacy(rate))
+        LegacyPortRate::checked(rate)
     }
 
     /// The rate, when the port aggregates at it.

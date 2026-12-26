@@ -1,23 +1,20 @@
 //! The values of a transmission and of its completion.
 //!
-//! A single MPDU's publication is one transmission at one stage
-//! ([`TxStage`]): its rate and its protection. Its retries are the
+//! A single MPDU's publication is one transmission by what answers it
+//! ([`Single`]): its rate. Its retries are the
 //! engine's, by its plan ([`RetryPlan`]), which never crosses the port; its
 //! one [`TxOutcome`] reports how the transmission ended. At which rate
 //! it went its chain says ([`SingleWent`](crate::SingleWent),
 //! [`AggregateWent`](crate::AggregateWent)).
 
 use oer_portable_time_values::Duration;
-use oer_protocols_ieee80211_wire::{power::Snr, sequence::SequenceNumber};
+use oer_protocols_ieee80211_wire::{phy::PhyRate, power::Snr, sequence::SequenceNumber};
 
-/// The response the attempt solicits, which the hardware waits for.
+/// The response that a transmission solicits, which the hardware waits for. A single's variant
+/// says it ([`Single::response`]).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum TxResponse {
-    /// Nothing answers the frame: a group-addressed frame, or an
-    /// individually addressed one sent without acknowledgement where the
-    /// backend's
-    /// [`individual_no_ack`](crate::LowerMacCapabilities::individual_no_ack)
-    /// covers the rate.
+    /// Nothing answers the frame.
     None,
     /// An individually addressed frame answered by an ACK.
     Ack,
@@ -260,41 +257,99 @@ impl<A, D> SingleOutcome<A, D> {
 /// The stages a retry plan holds at most.
 pub const RETRY_STAGES: usize = 4;
 
-/// One transmission's rate and what it solicits: what a single MPDU's publication
-/// is sent at. The port sends it once, behind the exchange it asks for as the chain starts
-/// ([`Publish::protection`](crate::Publish::protection)); a count of transmissions and the
-/// stages after it are the engine's plan's ([`RetryPlan`]) and do not cross
-/// the port.
+/// A frame alone, by what answers it, which says at which rates it goes: `L` where nothing but a
+/// non-HT rate may, `A` where any rate of the port may.
+///
+/// It is the one place that says what is solicited: the port reads no header, and nothing keeps
+/// the answer beside the rate. A count of transmissions and the stages after this one are the
+/// engine's plan's ([`RetryPlan`]) and do not cross the port.
+///
+/// A rate of any format goes with an ACK, and with nothing else:
+///
+/// ```compile_fail,E0308
+/// # use oer_protocols_ieee80211_contracts_lower_mac::{PortRate, SingleAt};
+/// fn alone<'t, K>(rate: PortRate<'t, K>) -> SingleAt<'t, K> { SingleAt::Unanswered(rate) }
+/// ```
+///
+/// ```
+/// # use oer_protocols_ieee80211_contracts_lower_mac::{LegacyPortRate, PortRate, SingleAt};
+/// fn alone<'t, K>(rate: LegacyPortRate<'t, K>) -> SingleAt<'t, K> { SingleAt::Unanswered(rate) }
+/// fn to_one<'t, K>(rate: PortRate<'t, K>) -> SingleAt<'t, K> { SingleAt::Acked(rate) }
+/// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TxStage<R> {
-    /// The transmission's rate.
-    pub rate: R,
-    /// The response the transmission solicits, as the engine knows it from
-    /// the frame's receiver: the port reads no header.
-    pub response: TxResponse,
+pub enum Single<L, A> {
+    /// Nothing answers it: a frame to a group, or one that its sender awaits no ACK of. The MAC sends a non-HT
+    /// frame so and waits for nothing. Whether an HT or an HE PPDU of one frame may go so was tried on no
+    /// hardware: a sender that needs one (ESP-NOW's, a monitor's) runs it on a board first.
+    Unanswered(L),
+    /// An ACK answers it.
+    Acked(A),
+    /// A BlockAckReq: a BlockAck answers it, whose starting sequence and bitmap the completion
+    /// reports.
+    BlockAckReq(L),
 }
 
-impl<'t, K> TxStage<crate::PortRate<'t, K>> {
-    /// The stage as a single is published at it, in a BSS of `color`.
+/// A single at a rate that a port's channel carries, in the call `'t`.
+pub type SingleAt<'t, K> = Single<crate::LegacyPortRate<'t, K>, crate::PortRate<'t, K>>;
+
+impl<L, A> Single<L, A> {
+    /// What it solicits.
+    pub const fn response(&self) -> TxResponse {
+        match self {
+            Self::Unanswered(_) => TxResponse::None,
+            Self::Acked(_) => TxResponse::Ack,
+            Self::BlockAckReq(_) => TxResponse::BlockAck,
+        }
+    }
+
+    /// The same with each rate as `legacy` or `any` makes it.
+    pub fn map<M, B>(self, legacy: impl FnOnce(L) -> M, any: impl FnOnce(A) -> B) -> Single<M, B> {
+        match self {
+            Self::Unanswered(rate) => Single::Unanswered(legacy(rate)),
+            Self::Acked(rate) => Single::Acked(any(rate)),
+            Self::BlockAckReq(rate) => Single::BlockAckReq(legacy(rate)),
+        }
+    }
+}
+
+impl<T> Single<T, T> {
+    /// What it holds, whatever answers it.
+    pub fn held(self) -> T {
+        match self {
+            Self::Unanswered(held) | Self::Acked(held) | Self::BlockAckReq(held) => held,
+        }
+    }
+}
+
+impl Single<oer_protocols_ieee80211_wire::phy::LegacyRate, PhyRate> {
+    /// The rate.
+    pub fn rate(self) -> PhyRate {
+        self.map(PhyRate::Legacy, |rate| rate).held()
+    }
+}
+
+impl<'t, K> SingleAt<'t, K> {
+    /// As it is published, in a BSS of `color`.
     pub fn in_bss(
         self,
         color: oer_protocols_ieee80211_wire::he::BssColor,
     ) -> crate::SinglePpdu<'t, K> {
-        TxStage {
-            rate: self.rate.in_bss(color),
-            response: self.response,
-        }
+        self.map(|rate| rate, |rate| rate.in_bss(color))
+    }
+
+    /// Its rate, plain.
+    pub fn plain(self) -> Single<oer_protocols_ieee80211_wire::phy::LegacyRate, PhyRate> {
+        self.map(|rate| rate.get(), |rate| rate.get())
     }
 }
 
 impl<K> crate::SinglePpdu<'_, K> {
     /// The single as it went behind `protection`, which the port keeps with its chain and tells at its end. It is no
     /// publication, and nothing makes one of it.
-    pub const fn went(&self, protection: Protection) -> crate::SingleWent {
+    pub fn went(&self, protection: Protection) -> crate::SingleWent {
         crate::SingleWent {
-            rate: self.rate.get(),
+            single: self.map(|rate| rate.get(), |rate| rate.get()),
             protection,
-            response: self.response,
         }
     }
 }
@@ -311,10 +366,10 @@ pub struct RetryStage<R> {
 /// The retry plan of an individual frame: its stages in order, as the
 /// rate table mac80211 hands its drivers. The plan is the engine's: it
 /// sends the frame once a publication, at the stage its earlier
-/// transmissions reach ([`Self::stage_at`]), keeps the frame's sequence
+/// transmissions reach ([`Self::rate_at`]), keeps the frame's sequence
 /// number and its place at the head of its queue between them, and gives
 /// it up when the plan's transmissions ran out. The port sends once what it
-/// is given ([`TxStage`]). A transmission without its ACK sets the Retry
+/// is given ([`Single`]). A transmission without its ACK sets the Retry
 /// bit, which stays; a CTS timeout before the MPDU went, or a collision,
 /// sets nothing.
 #[derive(Debug)]
@@ -377,22 +432,21 @@ impl<R> RetryPlan<R> {
         }
     }
 
-    /// The stage of the transmission after `sent` transmissions, soliciting
-    /// `response`: the stage whose run holds it;
+    /// The rate of the transmission after `sent` transmissions, that of the stage whose run holds it;
     /// `None` when the plan's transmissions ran out.
     ///
     /// ```
     /// # use core::num::NonZeroU8;
-    /// # use oer_protocols_ieee80211_contracts_lower_mac::{RetryPlan, RetryStage, TxResponse};
+    /// # use oer_protocols_ieee80211_contracts_lower_mac::{RetryPlan, RetryStage};
     /// let stage = |rate, transmissions| RetryStage {
     ///     rate,
     ///     transmissions: NonZeroU8::new(transmissions).unwrap(),
     /// };
     /// let plan = RetryPlan::new(stage('a', 2)).then(stage('b', 1)).ok().unwrap();
-    /// let rates: Vec<_> = (0..4).map(|sent| plan.stage_at(sent, TxResponse::Ack).map(|s| s.rate)).collect();
+    /// let rates: Vec<_> = (0..4).map(|sent| plan.rate_at(sent)).collect();
     /// assert_eq!(rates, [Some('a'), Some('a'), Some('b'), None]);
     /// ```
-    pub fn stage_at(&self, sent: u8, response: TxResponse) -> Option<TxStage<R>>
+    pub fn rate_at(&self, sent: u8) -> Option<R>
     where
         R: Copy,
     {
@@ -400,10 +454,7 @@ impl<R> RetryPlan<R> {
         for stage in self.stages() {
             let run = u16::from(stage.transmissions.get());
             if left < run {
-                return Some(TxStage {
-                    rate: stage.rate,
-                    response,
-                });
+                return Some(stage.rate);
             }
             left = left.saturating_sub(run);
         }
@@ -442,7 +493,7 @@ impl<R> RetryPlan<R> {
     ///
     /// ```
     /// # use core::num::NonZeroU8;
-    /// # use oer_protocols_ieee80211_contracts_lower_mac::{RetryPlan, RetryStage, TxResponse};
+    /// # use oer_protocols_ieee80211_contracts_lower_mac::{RetryPlan, RetryStage};
     /// let stage = |rate, transmissions| RetryStage {
     ///     rate,
     ///     transmissions: NonZeroU8::new(transmissions).unwrap(),

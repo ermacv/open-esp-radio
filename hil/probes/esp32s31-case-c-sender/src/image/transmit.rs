@@ -36,8 +36,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregatePpdu, Backoff, BackoffDraw, BlockAckReport, ByCategory, ByContender, ChainKey,
     ChainLength, Contention, Delivery, EdcaParameterSet, FrameRoom, GroupAt, IndeterminateCause,
     Joins, Laying, OnChannel, PairwiseAt, PortRates, Ppdu, Protection, Publish, Published,
-    RemainingLifetime, Seal, Sent, Settlement, SingleEnd, SingleOutcome, SinglePpdu,
-    SingleResponse, SupportedEdca, TxOutcome, TxPort, TxResponse, TxStage, VifRole,
+    RemainingLifetime, Seal, Sent, Settlement, Single, SingleEnd, SingleOutcome, SinglePpdu,
+    SingleResponse, SupportedEdca, TxOutcome, TxPort, VifRole,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, TxList};
 use oer_protocols_ieee80211_core_datapath::record;
@@ -133,12 +133,8 @@ pub(super) mod tx_phase {
     pub const STREAM: u32 = 37;
 }
 
-/// A frame's plan: its rate and the response it solicits.
-#[derive(Clone, Copy)]
-pub(super) struct Plan {
-    rate: Rate,
-    response: TxResponse,
-}
+/// A frame's plan: its rate by what answers it.
+type Plan = Single<Rate, Rate>;
 
 /// Whether the settlement keeps a frame once and sends it again.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -499,10 +495,7 @@ impl<'id> Sender<'_, 'id> {
             keep,
             bytes,
         } = frame;
-        let stage = TxStage {
-            rate: air(plan.rate),
-            response: plan.response,
-        };
+        let stage = plan.map(air, air);
         let length = Length::<BYTES>::new(length).map_err(|_| (tx_phase::FRAME, 0))?;
         let laid = self.with_port(access.transmit(), timer, |port, _| {
             // The probe writes the whole MPDU as a payload, behind no front.
@@ -555,13 +548,10 @@ impl<'id> Sender<'_, 'id> {
         access: &mut OpenMac,
         timer: &(impl Timer + SettleCounter),
         frame: u16,
-        (stage, keep, bytes): (TxStage<LegacyRate>, Keep, Compared),
+        (stage, keep, bytes): (Single<LegacyRate, LegacyRate>, Keep, Compared),
     ) -> Result<(service::FrameEnd, Option<BlockAckReport>), Failure> {
         match self.with_port(access.transmit(), timer, |port, on| {
-            let stage = TxStage {
-                rate: on.legacy(stage.rate),
-                response: stage.response,
-            };
+            let stage = stage.map(|rate| on.legacy(rate), |rate| on.legacy(rate).any());
             // No frame of the probe's own is HE's.
             port.publish(LIST, &mut Publication(stage.in_bss(BssColor::ZERO)))
         }) {
@@ -787,10 +777,7 @@ impl<'id> Sender<'_, 'id> {
                     number: 0,
                     length: data.length,
                     cipher: Cipher::Open,
-                    plan: Plan {
-                        rate: data.rate,
-                        response: TxResponse::Ack,
-                    },
+                    plan: Single::Acked(data.rate),
                     keep: Keep::Never,
                     bytes: Compared::No,
                 },
@@ -818,10 +805,7 @@ impl<'id> Sender<'_, 'id> {
                     number: 0,
                     length: request.len(),
                     cipher: Cipher::Open,
-                    plan: Plan {
-                        rate: Rate::Ofdm6M,
-                        response: TxResponse::BlockAck,
-                    },
+                    plan: Single::BlockAckReq(Rate::Ofdm6M),
                     keep: Keep::Never,
                     bytes: Compared::No,
                 },
@@ -849,10 +833,7 @@ impl<'id> Sender<'_, 'id> {
                     number: 0,
                     length,
                     cipher: Cipher::Open,
-                    plan: Plan {
-                        rate: Rate::Ofdm6M,
-                        response: TxResponse::Ack,
-                    },
+                    plan: Single::Acked(Rate::Ofdm6M),
                     keep: Keep::Never,
                     bytes: Compared::No,
                 },
@@ -900,10 +881,7 @@ impl<'id> Sender<'_, 'id> {
         let _before = self.changes();
         let mut open = service::KindEnds::default();
         let mut keyed = service::KindEnds::default();
-        let plan = Plan {
-            rate: data.rate,
-            response: TxResponse::Ack,
-        };
+        let plan = Single::Acked(data.rate);
         let mut pn = 0_u64;
         for frame in 0..frames {
             data.sequence = super::next(sequence);
@@ -1159,10 +1137,7 @@ impl<'id> Sender<'_, 'id> {
                     number: 0,
                     length,
                     cipher: Cipher::Open,
-                    plan: Plan {
-                        rate: Rate::Ofdm6M,
-                        response: TxResponse::None,
-                    },
+                    plan: Single::Unanswered(Rate::Ofdm6M),
                     keep: Keep::Never,
                     bytes: Compared::No,
                 },

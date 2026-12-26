@@ -239,9 +239,6 @@ pub struct LowerMacCapabilities {
     /// The lowest [`TxPower::MaxDbm`](crate::TxPower::MaxDbm) ceiling the
     /// backend applies; `None` when it applies none.
     pub tx_power_ceiling_min_dbm: Option<oer_protocols_ieee80211_wire::power::Dbm>,
-    /// The PPDU formats that send an individually addressed frame with
-    /// [`TxResponse::None`](crate::TxResponse::None).
-    pub individual_no_ack: Set<PhyFormat>,
     /// The receive rules a station interface may request.
     pub station_receive_filters: ReceiveFilter,
     /// The receive rules an access-point interface may request.
@@ -413,10 +410,6 @@ impl LowerMacCapabilities {
                 "tx_power_ceiling_min_dbm",
             ),
             (
-                chip.individual_no_ack.includes(self.individual_no_ack),
-                "individual_no_ack",
-            ),
-            (
                 chip.station_receive_filters
                     .includes(self.station_receive_filters),
                 "station_receive_filters",
@@ -503,7 +496,6 @@ mod tests {
             ampdu: AmpduCapabilities::NONE,
             max_mpdu_length: crate::MpduOctets::constant::<2304>(),
             tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-            individual_no_ack: PhyFormat::NonHt.set(),
             station_receive_filters: ReceiveRule::BSS_MEMBER,
             access_point_receive_filters: ReceiveRule::BSS_MEMBER,
             rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),

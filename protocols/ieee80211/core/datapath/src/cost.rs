@@ -217,7 +217,8 @@ pub fn single_cost<A, D>(
 ) -> TxEstimate {
     match outcome {
         TxOutcome::Ended(SingleEnd::Delivered(_) | SingleEnd::AckTimeout) => {
-            transmission((stage.rate, stage.protection), psdu, stage.response)
+            let single = stage.single;
+            transmission((single.rate(), stage.protection), psdu, single.response())
         }
         TxOutcome::Ended(SingleEnd::CtsTimeout) => unanswered(stage.protection),
         TxOutcome::Ended(SingleEnd::ContentionLimit | SingleEnd::AirDenied(_))

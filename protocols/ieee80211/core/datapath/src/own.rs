@@ -19,9 +19,9 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregatePpdu, BackoffSource, ChainKey, Contention, Delivery, FrameRoom, Ieee80211Capabilities,
-    InterfaceRole, Joins, LayingBlock, ManagementTxPlan, OnChannel, OpenGate, PortRate, Ppdu,
-    Protection, Publish, Published, RemainingLifetime, Seal, Sent, Settlement, SingleOutcome,
-    SinglePpdu, TxContender, TxOutcome, TxResponse, TxStage, VifRole,
+    InterfaceRole, Joins, LayingBlock, ManagementTxPlan, OnChannel, OpenGate, Ppdu, Protection,
+    Publish, Published, RemainingLifetime, Seal, Sent, Settlement, Single, SingleAt, SingleOutcome,
+    SinglePpdu, TxContender, TxOutcome, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxBlockAckReply};
 use oer_protocols_ieee80211_core_upper_mac::protection::ProtectionPolicy;
@@ -500,15 +500,18 @@ pub(crate) fn renumber(record: &mut Frame, mpdu: &mut [u8], drawn: Drawn) {
 /// How a frame of a line goes in the call `'c`.
 pub(crate) struct Going<'c, K> {
     pub(crate) id: OwnId,
-    rate: PortRate<'c, K>,
+    single: SingleAt<'c, K>,
     manner: Manner,
 }
 
 impl<'c, K: Ieee80211Capabilities> Going<'c, K> {
     /// The frame `id`, which goes as `manner` says, on the channel of `on`.
     pub(crate) fn new(on: &OnChannel<'c, K>, id: OwnId, manner: Manner) -> Self {
-        let rate = on.legacy(manner.plan.rate());
-        Self { id, rate, manner }
+        let single = manner.plan.map(
+            |plan| on.legacy(plan.rate()),
+            |plan| on.legacy(plan.rate()).any(),
+        );
+        Self { id, single, manner }
     }
 
     /// The one of `going` that `record` is of.
@@ -520,11 +523,8 @@ impl<'c, K: Ieee80211Capabilities> Going<'c, K> {
     }
 
     /// Its next transmission after `attempts`; `None` when it is not to go any more at `now`.
-    pub(crate) fn stage(&self, attempts: u8, now: Instant) -> Option<TxStage<PortRate<'c, K>>> {
-        (!self.manner.over(attempts, now)).then_some(TxStage {
-            rate: self.rate,
-            response: self.manner.response,
-        })
+    pub(crate) fn stage(&self, attempts: u8, now: Instant) -> Option<SingleAt<'c, K>> {
+        (!self.manner.over(attempts, now)).then_some(self.single)
     }
 
     /// The time that a frame with a time of its own has left at `now`.
@@ -720,16 +720,15 @@ pub(crate) fn manner(
     lifetime: Duration,
 ) -> Manner {
     Manner {
-        plan,
-        response: match kind {
-            OwnKind::Request(_) => TxResponse::BlockAck,
+        plan: match kind {
+            OwnKind::Request(_) => Single::BlockAckReq(plan),
             OwnKind::Response(_)
             | OwnKind::Delba(_)
             | OwnKind::Ask(_)
             | OwnKind::Null(_)
             | OwnKind::Query
             | OwnKind::Empty
-            | OwnKind::Given => TxResponse::Ack,
+            | OwnKind::Given => Single::Acked(plan),
         },
         until: match kind {
             OwnKind::Ask(_) => Some(now.saturating_add(lifetime)),

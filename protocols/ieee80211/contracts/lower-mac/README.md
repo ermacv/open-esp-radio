@@ -378,10 +378,9 @@ The PHY and channel values come from
 `PhyRate`. A port's limits are its capabilities (`LowerMacCapabilities`,
 `AmpduCapabilities` with its per-rate `AmpduLengthTable`). An image states its
 own, its chip's narrowed, and `LowerMacCapabilities::beyond` names what of them the chip
-does not have. A value outside them has no checked type (`SupportedChannel`, `MpduLength`,
-`SupportedBlockAck`, `SupportedEdca`). A publication is a `Ppdu`, one
-transmission of a single at one stage (`TxStage`: a rate and the
-response it solicits; the retry plan is the engine's) or an aggregate's
+does not have. A value outside them has no checked type (`SupportedChannel`, `SupportedBlockAck`, `SupportedEdca`). A publication is a `Ppdu`, one
+transmission of a single by what answers it (`Single`, whose variant says at which rates it
+may go; the retry plan is the engine's) or an aggregate's
 (`AggregatePpdu`); outcomes are
 `SingleOutcome` and `AggregateOutcome`.
 `RxEvidence` and `RxCryptoStatus` describe receive provenance. A monitor's receive metadata are in `contract`

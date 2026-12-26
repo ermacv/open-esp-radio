@@ -991,7 +991,7 @@ impl<
     /// The engine's relations, checked where it is built: a port stages
     /// into at most the contract's places; the receive window is 1 to the
     /// port's `rx_block_ack_max_window`, and the reorder's frames (the
-    /// window) leave a staging place free (`WINDOW <= FRAMES < STAGING`).
+    /// window) leave a staging place free (`WINDOW < STAGING`).
     pub const GEOMETRY: EngineFits = {
         if let Some(refusal) = engine_refusal(
             (P::STAGING, STAGING),

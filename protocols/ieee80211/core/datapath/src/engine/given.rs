@@ -4,7 +4,7 @@
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    LayingBlock, ManagementTxPlan, ReceivePort, Seal, TxContender, TxResponse,
+    LayingBlock, ManagementTxPlan, ReceivePort, Seal, Single, TxContender,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
@@ -176,8 +176,7 @@ where
             },
         );
         let manner = Manner {
-            plan,
-            response: class.response(),
+            plan: class.answered(plan),
             until: Some(until),
             goes: on,
         };
@@ -272,11 +271,12 @@ impl Class {
         }
     }
 
-    const fn response(self) -> TxResponse {
+    /// `plan` by what answers the frame.
+    const fn answered(self, plan: ManagementTxPlan) -> Single<ManagementTxPlan, ManagementTxPlan> {
         match self {
-            Self::Given(class) => class.response(),
-            Self::Beacon => TxResponse::None,
-            Self::Answer => FrameClass::Management.response(),
+            Self::Given(class) => class.answered(plan),
+            Self::Beacon => Single::Unanswered(plan),
+            Self::Answer => FrameClass::Management.answered(plan),
         }
     }
 

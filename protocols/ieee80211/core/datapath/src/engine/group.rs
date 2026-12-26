@@ -29,8 +29,8 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, ChainKey, GroupPlace, GroupSlot, KeyStays, KeyWritten, LinkCommands, NewGroup,
-    NotLaid, OpenGate, PortRate, ReceivePort, RetryPlan, RetryStage, Stopped,
+    AccessPoint, ChainKey, GroupPlace, GroupSlot, KeyStays, KeyWritten, LegacyPortRate,
+    LinkCommands, NewGroup, NotLaid, OpenGate, ReceivePort, RetryPlan, RetryStage, Stopped,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::protection::Widest;
@@ -51,8 +51,8 @@ use super::{
 };
 use crate::numbers::{Drawn, KeyNumbers, KeySerial};
 use crate::plane::{
-    AggregateRates, Air, Form, IntakeRefusal, Linked, NewLink, Order, PeerLink, PlanRates,
-    PpduPlan, Rewritten, Starting,
+    AggregateRates, Air, DataPlan, Form, IntakeRefusal, Linked, NewLink, Order, PeerLink,
+    PlanRates, PpduPlan, Rewritten, Starting,
 };
 use crate::queues::{QueueId, QueueSet};
 use crate::record::{Attempt, Frame, GivenUp, Holds, LinkSerial, PacketNumberOf, withdraw_waiting};
@@ -164,19 +164,14 @@ pub(super) enum GroupKeyIs {
 }
 
 /// The rate of the group's link, as a plan of one transmission.
-struct Once<'c, K>(PortRate<'c, K>);
+struct Once<'c, K>(LegacyPortRate<'c, K>);
 
 impl<'c, K, const PEERS: usize> PlanRates<'c, K, Kept, PEERS> for Once<'c, K> {
-    fn single(
-        &mut self,
-        _kept: &Kept,
-        _plan: PpduPlan<PEERS>,
-        _widest: Widest,
-    ) -> RetryPlan<PortRate<'c, K>> {
-        RetryPlan::new(RetryStage {
+    fn single(&mut self, _kept: &Kept, _plan: PpduPlan<PEERS>, _widest: Widest) -> DataPlan<'c, K> {
+        DataPlan::Group(RetryPlan::new(RetryStage {
             rate: self.0,
             transmissions: core::num::NonZeroU8::MIN,
-        })
+        }))
     }
 
     fn aggregate(

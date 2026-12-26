@@ -6,8 +6,7 @@ use crate::engine::LiesFor;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, InterfaceRole, ManagementTxPlan, Station, Stopped, TsfPlace, TxContender,
-    TxResponse,
+    AccessPoint, InterfaceRole, ManagementTxPlan, Single, Station, Stopped, TsfPlace, TxContender,
 };
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 
@@ -140,10 +139,8 @@ pub(crate) type PeerAt = Index<{ 1 << 8 }>;
 /// How a frame goes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Manner {
-    /// Its rate, and how often it goes.
-    pub(crate) plan: ManagementTxPlan,
-    /// What answers it.
-    pub(crate) response: TxResponse,
+    /// What answers it, with its rate and how often it goes.
+    pub(crate) plan: Single<ManagementTxPlan, ManagementTxPlan>,
     /// From this moment on it does not go; none for a frame that goes as long as it is needed.
     pub(crate) until: Option<Instant>,
     /// On which channel.
@@ -153,7 +150,7 @@ pub struct Manner {
 impl Manner {
     /// Whether a frame after `attempts` is not to go at `now`.
     pub(crate) fn over(&self, attempts: u8, now: Instant) -> bool {
-        attempts >= self.plan.attempts() || self.late(now)
+        attempts >= self.plan.held().attempts() || self.late(now)
     }
 
     /// Whether its time is over at `now`.

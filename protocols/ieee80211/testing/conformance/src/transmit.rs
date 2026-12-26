@@ -19,7 +19,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Station, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregatePpdu, OnChannel, PhyRate, Protection, SinglePpdu, TxResponse, TxStage,
+    AggregatePpdu, OnChannel, PhyRate, Protection, Single, SingleAt, SinglePpdu,
 };
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     encode_block_ack_request, parse_compressed_block_ack_request,
@@ -309,7 +309,6 @@ const SUITE_CAPS: port::LowerMacCapabilities = port::LowerMacCapabilities {
     },
     max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
     tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-    individual_no_ack: port::PhyFormat::NonHt.set(),
     station_receive_filters: port::ReceiveRule::BSS_MEMBER,
     access_point_receive_filters: port::ReceiveRule::BSS_MEMBER,
     rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
@@ -359,7 +358,7 @@ enum Goes {
 }
 
 /// The rate of every single: 6 Mb/s, that of a BlockAckReq too.
-const SINGLE: PhyRate = PhyRate::Legacy(LegacyRate::Ofdm6M);
+const SINGLE: LegacyRate = LegacyRate::Ofdm6M;
 
 struct Choice<K> {
     ppdu: Option<Goes>,
@@ -471,13 +470,8 @@ impl<'c, K: Ieee80211Capabilities> Publish<'c, Record, K> for Minting<'_, 'c, K>
                 .rate(rate)
                 .expect("the port sends the suite's rates")
         };
-        let single = |response| {
-            let stage = TxStage {
-                rate: rate(SINGLE),
-                response,
-            };
-            Ppdu::Single(stage.in_bss(BssColor::ZERO))
-        };
+        let single = |single: SingleAt<'c, K>| Ppdu::Single(single.in_bss(BssColor::ZERO));
+        let legacy = self.on.legacy(SINGLE);
         let aggregate = || {
             let rate = self.on.ampdu_rate(rate(self.aggregate));
             let rate = rate.expect("the port aggregates at the harness's rate");
@@ -487,9 +481,9 @@ impl<'c, K: Ieee80211Capabilities> Publish<'c, Record, K> for Minting<'_, 'c, K>
             })
         };
         Some(match self.choice.ppdu? {
-            Goes::Single => single(TxResponse::Ack),
-            Goes::Unsolicited => single(TxResponse::None),
-            Goes::Asking => single(TxResponse::BlockAck),
+            Goes::Single => single(Single::Acked(legacy.any())),
+            Goes::Unsolicited => single(Single::Unanswered(legacy)),
+            Goes::Asking => single(Single::BlockAckReq(legacy)),
             Goes::Aggregate => aggregate(),
         })
     }
@@ -1093,7 +1087,7 @@ fn settle_back<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAM
         .settle(|category, sent| Back {
             category,
             went: match sent {
-                Sent::Single { went, .. } => (Goes::Single, went.rate),
+                Sent::Single { went, .. } => (Goes::Single, went.single.rate()),
                 Sent::Aggregate { went, .. } => (Goes::Aggregate, went.rate),
             },
         })
@@ -1138,7 +1132,7 @@ pub fn two_chains_out_each_settle_with_their_own_plan<
     harness.answer(Ac::Voice, Answer::Ack);
     assert_eq!(
         settle_back(harness),
-        Some((Ac::Voice, (Goes::Single, SINGLE))),
+        Some((Ac::Voice, (Goes::Single, PhyRate::Legacy(SINGLE)))),
         "the single tells what went of its own"
     );
     assert_eq!(settle_back(harness), None, "each settles once");
