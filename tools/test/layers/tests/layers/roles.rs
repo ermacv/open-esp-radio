@@ -159,11 +159,6 @@ const ROLES_BESIDE_THE_PATH: &[(&str, Role, &str)] = &[
         Role::HardwareDriver,
         "734/P9",
     ),
-    (
-        "soc/espressif/family/radio/ieee80211/policy",
-        Role::CoreSidePolicy,
-        "758/15",
-    ),
 ];
 
 /// The groups of `portable/`, a subject and its question each: what data is
@@ -208,9 +203,11 @@ fn role_of_path(path: &str) -> Option<Role> {
         ["soc", _, _, "ip", _, "model"] => Role::BlockModel,
         // What every chip of a vendor's family shares.
         ["soc", _, "family", "registers", _] => Role::Facts,
-        ["soc", _, "family", "boot"]
-        | ["soc", _, "family", "drivers", _]
-        | ["soc", _, "family", "radio", ..] => Role::HardwareDriver,
+        ["soc", _, "family", "boot"] | ["soc", _, "family", "drivers", _] => Role::HardwareDriver,
+        // A family's values behind a core's seam, above the port, among the
+        // radio's drivers under it.
+        ["soc", _, "family", "radio", _, "policy"] => Role::CoreSidePolicy,
+        ["soc", _, "family", "radio", ..] => Role::HardwareDriver,
         // The interrupt table is a contract and the mechanism that makes its
         // proofs: what a driver asks for and what gives it are one package.
         ["soc", _, "family", "contracts", _] | ["soc", _, "family", "interrupt-table"] => {
@@ -639,6 +636,14 @@ fn a_role_follows_from_the_path_alone() {
         (
             "soc/espressif/family/radio/ieee80211/policy",
             Some(Role::CoreSidePolicy),
+        ),
+        (
+            "soc/espressif/family/radio/ieee80211/transmit-book",
+            Some(Role::HardwareDriver),
+        ),
+        (
+            "soc/espressif/family/radio/policy",
+            Some(Role::HardwareDriver),
         ),
         (
             "soc/espressif/esp32s31/composition",

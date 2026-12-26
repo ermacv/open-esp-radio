@@ -2801,12 +2801,6 @@ code = "8ac6590238b216155bbd09af31e787585d35cc8eeff3237c08e3257ab7237a4e"
 
 [[function]]
 artifact = "libnet80211"
-member = "ieee80211_mesh_quick.o"
-symbol = "g_mesh_is_started"
-code = "f64163ab0086627d81b4d9cbc5f423c32c385a1a11943ef621ecdf36021d0562"
-
-[[function]]
-artifact = "libnet80211"
 member = "ieee80211_nan_common.o"
 symbol = "nan_disc_enable_rx"
 code = "dde5c083ce0ff51ddf02049e6b68d31e03d0ab96db611c5371c6d7dbcafb32d9"
@@ -3074,12 +3068,6 @@ artifact = "libnet80211"
 member = "wl_chm.o"
 symbol = "chm_set_current_channel"
 code = "16ce01c6e53a85905286a9909604fbdb8ddb3ae78714dda697f96ac95d745e5e"
-
-[[function]]
-artifact = "libnet80211"
-member = "wl_cnx.o"
-symbol = "cnx_auth_done"
-code = "dd8f5cbaada7b916ee9a42087ccef27080ae98d93a229d8c42574bd96c815d2f"
 
 [[function]]
 artifact = "libnet80211"
@@ -5760,12 +5748,6 @@ code = "6c378a2b282d80170417bcfb625114dcf67774f2a2406e722c351afd16f754b0"
 [[function]]
 artifact = "libpp"
 member = "lmac.o"
-symbol = "lmacEndRetryAMPDUFail"
-code = "55118cc28a74bc4e957b66cfe9ee8bdfdf23c86a006bdf46799abbf6859d6b07"
-
-[[function]]
-artifact = "libpp"
-member = "lmac.o"
 symbol = "lmacInit"
 code = "569e4ca681506aea16e70bc014349e294d626caaf219cb675fa599ceff00f412"
 
@@ -5774,6 +5756,12 @@ artifact = "libpp"
 member = "lmac.o"
 symbol = "lmacInitAc"
 code = "919d6f19e01b41c24cbee40f884fb3a65001b94e06b44a04fbc07e7f9064883b"
+
+[[function]]
+artifact = "libpp"
+member = "lmac.o"
+symbol = "lmacIsLongFrame"
+code = "538b802b5418b0d03a21bea7fadcac3f6046f679081780a09cfe08a36db7efb5"
 
 [[function]]
 artifact = "libpp"
@@ -6036,18 +6024,6 @@ code = "7520ca65c80f9249614110821d90bba03bf2e3e01c14fda5058491d200f6bc2b"
 [[function]]
 artifact = "libpp"
 member = "pm_coex.o"
-symbol = "pm_coex_reconnect_policy"
-code = "38ffccfb2c1b50c1e6c40251ea0afa4ab8bf99d23aaac6756baf3f49ec25bad8"
-
-[[function]]
-artifact = "libpp"
-member = "pm_coex.o"
-symbol = "pm_coex_set_reconnect_policy"
-code = "bfa503b7b058be701c33d083a061369c8318ee166f3a1e6696a2ca9e2ba82092"
-
-[[function]]
-artifact = "libpp"
-member = "pm_coex.o"
 symbol = "pm_get_null_max_tx_time"
 code = "d9bd7507f8e30b8f20237d2202519e790fe4b7b479621a68f70451b7c4bc1e99"
 
@@ -6126,12 +6102,6 @@ code = "968a45df1d60faeb26383aad5a07499b28ea0ed8d532213283ed0f569cb5f88c"
 [[function]]
 artifact = "libpp"
 member = "pp.o"
-symbol = "ppProcessTxQ"
-code = "5e2a720886155cfa879d86a81ad65ff8799952b9e8d78f84ee4c7fd81022383c"
-
-[[function]]
-artifact = "libpp"
-member = "pp.o"
 symbol = "ppResortTxAMPDU"
 code = "fd85d44cd69f89e6dfa4d9b9fad0acba2f65004da0460df5539117fd0870a333"
 
@@ -6176,12 +6146,6 @@ artifact = "libpp"
 member = "pp.o"
 symbol = "ppTxqInBaAckHole"
 code = "35a0e1f4b71fcf83e76220d52e4140c727951948affaffb5e6113e379826dd8e"
-
-[[function]]
-artifact = "libpp"
-member = "pp.o"
-symbol = "pp_coex_tx_request"
-code = "76cb756bd283c6c16e4328a3a579ee6acdb2451b921c4ed9086be53b26268e2c"
 
 [[function]]
 artifact = "libpp"

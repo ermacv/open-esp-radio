@@ -8,9 +8,6 @@
 //! (`oer-protocols-ieee80211-contracts-lower-mac`). Everything a backend does not do on its own
 //! lies above that port and is decided here, once for every backend:
 //!
-//! - [`retry`]: the limits of one MPDU's retries and the [`RateLadder`] its
-//!   attempts walk;
-//! - [`ampdu`]: the limits of an A-MPDU's retries;
 //! - [`protection`]: RTS/CTS or CTS-to-self before each PPDU;
 //! - [`management`]: the transmission budget of a management frame, and its rate;
 //! - [`phy_mode`]: the PHY mode of one association and the elements its
@@ -25,25 +22,21 @@
 //! `oer-protocols-ieee80211-wire`.
 //!
 //! The package is sans-IO: completions and the radio time enter as values
-//! and decisions leave as values, and nothing waits. Vendor retry schedules, limits and
+//! and decisions leave as values, and nothing waits. Vendor retry schedules and
 //! duration estimates are parameters a profile supplies, such as
 //! `oer-soc-espressif-family-radio-ieee80211-policy`.
 
 #[cfg(test)]
 extern crate std;
 
-pub mod ampdu;
 pub mod management;
 pub mod phy_mode;
 pub mod protection;
 pub mod qos;
 pub mod rate_control;
-pub mod retry;
 pub mod sequence;
 
-pub use ampdu::AmpduRetryPolicy;
 pub use protection::{HeTxopRtsBudget, ProtectionPolicy, RtsThreshold};
-pub use retry::{AckFailureAccounting, RateLadder, RetryLimits};
 
 pub mod block_ack;
 

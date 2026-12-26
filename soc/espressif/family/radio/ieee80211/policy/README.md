@@ -4,7 +4,7 @@
 the portable transmit algorithms above the
 [lower-MAC port](../../../../../../protocols/ieee80211/contracts/lower-mac/README.md). The algorithms are
 written once in [`oer-protocols-ieee80211-core-upper-mac`](../../../../../../protocols/ieee80211/core/upper-mac/README.md)
-and `oer-protocols-ieee80211-wire`; they take limits, rate ladders and estimates as
+and `oer-protocols-ieee80211-wire`; they take a controller of the rates, limits and estimates as
 parameters, and this package supplies the values the vendor stack uses. It
 is a `family` package (`family = "espressif"`): chips of the family may
 depend on it, and portable code never does.
@@ -15,12 +15,11 @@ depend on it, and portable code never does.
 | `rate_control` | The per-association rate control over those schedules: schedule selection at association (`StaRateControlAssociation`, `rcUpdatePhyMode`), the ordinary schedule lowered under retry pressure (`rcTxUpdatePer`) and raised and lowered by its evaluation (`rcUpdateRate`), the independent A-MPDU schedule moved by BlockAck windows (`rcUpdateTxDoneAmpdu2`), the ACK-SNR filter and the profile of the peer's sounding reports; and `EspressifRateControl`, which is that behind the portable `RateControl`; values only; a BlockAck without an SNR sample leaves the ACK-SNR filter as it is, a reviewed difference from the vendor | `libpp.a[trc.o]`, its `rcGetRate` and `rcReachRetryLimit` for the retry plan, `libpp.a[if_hwctrl.o]::ic_set_trc`, `libnet80211.a[wl_cnx.o]::ic_set_sta` |
 | `rate_record` | The opaque twelve-byte rate-schedule record (`RateScheduleRef`), its decoded values (`RateScheduleRecordState`), a record's place (`RecordIndex`) and a vendor's rate code (`RateCode`) | `libpp.a[trc.o]` |
 | `rate_code` | `wifi_phy_rate_t` codes of the records as portable `PhyRate`s, by schedule | `esp_wifi_types_generic.h` |
-| `retry_ladder` | The ordinary-MPDU retry ladder of legacy, HT and HE rates (`EspressifRetryLadder`, a portable `RateLadder`) | `libpp.a[trc.o]::{rcGetRate, rcUpdatePhyMode}` |
-| `lmac` | Short and long retry limits (32), ACK-timeout accounting, the RTS threshold (2346 octets), the A-MPDU MSDU lifetime and aging margin, the A-MPDU retry policy and the default contention per access category (`DefaultContention`) | `libpp.a[lmac.o]::{lmacInit, lmacInitAc, lmacProcessAckTimeout, lmacMSDUAged}`, `libpp.a[pp.o]::ppResortTxAMPDU` |
+| `retry_ladder` | The ordinary-MPDU retry ladder of legacy, HT and HE rates, which the plan of a frame sent alone walks | `libpp.a[trc.o]::{rcGetRate, rcUpdatePhyMode}` |
+| `lmac` | The RTS threshold (2346 octets) and the lifetime of an aggregate's MSDU | `libpp.a[lmac.o]::{lmacInit, lmacMSDUAged}` |
+| `access_point` | The HT capabilities and the WMM set that an access point announces | the constants of the module, with their sources |
+| `block_ack` | How long a receive reorder window waits for a missing MPDU, 300 ms | `libnet80211.a[ieee80211_ht.o]::ieee80211_ampdu_reorder` |
 | `he_txop` | The HE TXOP duration RTS byte budget (`EspressifHeTxopRtsBudget`, a portable `HeTxopRtsBudget`) | `libpp.a[if_hwctrl.o]::ic_set_he_rts_threshold_bytes_tab` |
-| `ccmp` | The CCMP transmit packet-number step of three | `libnet80211.a[ieee80211_crypto_ccmp.o]::ccmp_encap` |
-| `classification` | The TX classifier's finite decisions: which protocols take a fixed per-packet rate, the user priority of a protocol word and the WMM admission downgrade | pinned `libnet80211.a[ieee80211_output.o]` |
-| `connection_coex` | The coexistence events (45, 46) and priorities a reconnecting station's Probe Request, Authentication, Association and EAPOL frames request, and the `ConnectionFrameCoex` port a chip implements | `libpp.a[pp.o]::pp_coex_tx_request`, `libpp.a[pm_coex.o]::pm_coex_reconnect_policy` |
 
 The values were recovered from the ESP32-S31 libraries pinned in
 `soc/espressif/esp32s31/vendor/artifacts.toml`; each item's `SOURCE` comment names

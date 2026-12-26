@@ -6,12 +6,9 @@
 //! first rate selects ([`crate::rate_schedule::schedule_rate_after_failures`]);
 //! the record comes from `rcUpdatePhyMode`'s mapping of that rate. The
 //! ladder is the vendor's policy and is inseparable from its schedule bytes,
-//! so it lives here beside them; the portable retry state machine
-//! (`oer-protocols-ieee80211-core-upper-mac::retry`) consumes it through
-//! [`RateLadder`].
+//! so it lives here beside them.
 
 use crate::rate_record::{RateScheduleKind, RecordIndex};
-use oer_protocols_ieee80211_core_upper_mac::RateLadder;
 use oer_protocols_ieee80211_wire::phy::{
     FecCoding, HeGiLtf, HeRate, HtRate, LegacyRate, PhyRate, PpduBandwidth,
 };
@@ -115,22 +112,12 @@ pub fn he_retry_rate(initial: HeRate, failed_attempts: u8) -> Option<PhyRate> {
 /// `failed_attempts` failures of a frame first sent at `initial`.
 ///
 /// `None` when the rate has no record or the record's budget is consumed;
-/// the portable retry state then keeps the previous rate.
+/// the plan then keeps the rate it began with.
 pub fn ordinary_retry_rate(initial: PhyRate, failed_attempts: u8) -> Option<PhyRate> {
     match initial {
         PhyRate::Legacy(rate) => legacy_retry_rate(rate, failed_attempts).map(PhyRate::Legacy),
         PhyRate::Ht(rate) => ht_retry_rate(rate, failed_attempts),
         PhyRate::He(rate) => he_retry_rate(rate, failed_attempts),
-    }
-}
-
-/// [`ordinary_retry_rate`] as the portable retry state's ladder.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct EspressifRetryLadder;
-
-impl RateLadder for EspressifRetryLadder {
-    fn rate(&self, initial: PhyRate, failures: u8) -> Option<PhyRate> {
-        ordinary_retry_rate(initial, failures)
     }
 }
 
@@ -183,7 +170,7 @@ mod tests {
         assert!(matches!(he_retry_rate(he, 2), Some(PhyRate::He(rate))
             if rate.mcs().index() == 7 && rate.fec() == FecCoding::Ldpc));
         assert_eq!(
-            EspressifRetryLadder.rate(PhyRate::He(he), 0),
+            ordinary_retry_rate(PhyRate::He(he), 0),
             Some(PhyRate::He(he))
         );
     }
@@ -203,7 +190,7 @@ mod tests {
         };
         for fec in [FecCoding::Bcc, FecCoding::Ldpc] {
             assert_eq!(
-                EspressifRetryLadder.rate(PhyRate::He(mcs9(fec)), 4),
+                ordinary_retry_rate(PhyRate::He(mcs9(fec)), 4),
                 Some(PhyRate::Legacy(LegacyRate::Ofdm6M)),
                 "{fec:?}: the record's third stage is 802.11g 6 Mb/s"
             );
