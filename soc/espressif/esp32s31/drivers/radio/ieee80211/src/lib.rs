@@ -67,7 +67,7 @@ pub use mac::{
     mac_hand_over, wifi_interrupt,
 };
 pub use port::Receive;
-pub use ring::HalRing;
+pub use ring::{HalRing, OwnRing, PublishedRing, RingRest};
 
 use oer_portable_values_bounded::Set;
 

@@ -375,9 +375,9 @@ impl<A: Answers> Answers for MacTransmitQueues<A> {
     fn written(&self, write: &Write) {
         if write.region == regions::wifi_mac::REGION {
             Self::written(self, write);
-        } else {
-            self.rest.written(write);
         }
+        // The model under it has words of the same block.
+        self.rest.written(write);
     }
 
     fn answer(&self, read: &Read) -> u32 {

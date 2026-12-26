@@ -39,6 +39,7 @@ oer-protocols-ieee80211-testing-conformance = { path = "../../../../../../protoc
 oer-protocols-ieee80211-testing-model = { path = "../../../../../../protocols/ieee80211/testing/model" }
 oer-protocols-radio-contracts-installation = { path = "../../../../../../protocols/radio/contracts/installation" }
 oer-portable-time-model = { path = "../../../../../../portable/time/model" }
+oer-protocols-radio-regulatory = { path = "../../../../../../protocols/radio/regulatory", features = ["test-support"] }
 oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
 oer-soc-espressif-family-interrupt-table = { path = "../../../../family/interrupt-table", features = ["test-support"] }
 oer-portable-machine-riscv = { path = "../../../../../../portable/machine/riscv", features = ["test-support"] }

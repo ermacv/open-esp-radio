@@ -1,16 +1,41 @@
 //! The HAL's receive ring as its keeper serves it.
 
+use core::mem::MaybeUninit;
+
 use oer_portable_memory_dma::arena::{Brand, HandleSet};
 use oer_portable_memory_placement::Occupied;
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, ResetMac};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{
-    RxRing, WalkerEdge, WalkerEnabled,
+    RxRing, RxRingParts, WalkerEdge, WalkerEnabled,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Walker;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
+    MacPlacement, Walker, WifiRxDmaRegisters,
+};
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::Ends;
 
 use crate::{KeeperRing, Service};
+
+/// A ring that its port publishes at each start and releases at each stop, and that rests in the
+/// port in between ([`Self::Rest`]): its table, its walker's registers and every buffer's handle.
+pub trait PublishedRing: KeeperRing<Enabled = WalkerEnabled, Edge = WalkerEdge> + Sized {
+    /// Where the registers of the walker's MAC lie.
+    type Mac: MacPlacement;
+    /// The ring while it is not published.
+    type Rest;
+
+    /// The walker's registers, for a start's preparation.
+    fn walker(rest: &mut Self::Rest) -> &mut WifiRxDmaRegisters<Self::Mac>;
+    /// The ring published over the open MAC, for units of `LONGEST` octets at most, and its walker
+    /// enabled.
+    fn publish<const LONGEST: usize, Q>(
+        rest: Self::Rest,
+        mac: &mut OpenMac<Self::Mac, Q>,
+    ) -> (Self, WalkerEnabled);
+    /// The ring released over the MAC at its reset, behind the walker's edge.
+    fn release(self, mac: &ResetMac<Self::Mac>) -> Self::Rest;
+}
 
 /// The published ring in its place, with the counter its doorbell's settles
 /// count on.
@@ -76,6 +101,109 @@ where
         Service {
             served,
             end: walk.end(),
+        }
+    }
+}
+
+/// The parts of the HAL's ring over the walker's registers of the MAC `M`.
+type Parts<B, const BYTES: usize, const N: usize, M> =
+    RxRingParts<B, BYTES, N, WifiRxDmaRegisters<M>>;
+/// The HAL's ring over them.
+type Ring<B, const BYTES: usize, const N: usize, M> = RxRing<B, BYTES, N, WifiRxDmaRegisters<M>>;
+
+/// The HAL's ring at rest: its parts in their place, and the empty place where it lies published.
+#[must_use = "every buffer of the ring lies here"]
+pub struct RingRest<
+    B: Brand<Window = DmaWindow> + 'static,
+    const BYTES: usize,
+    const N: usize,
+    M: MacPlacement + 'static,
+> {
+    /// Its parts.
+    pub parts: Occupied<'static, Parts<B, BYTES, N, M>>,
+    /// Its place while it is published.
+    pub place: &'static mut MaybeUninit<Ring<B, BYTES, N, M>>,
+    /// What its doorbell's settles count on.
+    pub cycles: CycleCounter,
+}
+
+/// The HAL's ring as a port publishes and releases it: beside it the empty place of its parts.
+pub struct OwnRing<
+    B: Brand<Window = DmaWindow> + 'static,
+    const BYTES: usize,
+    const N: usize,
+    M: MacPlacement + 'static,
+> {
+    ring: HalRing<B, BYTES, N, WifiRxDmaRegisters<M>>,
+    parts: &'static mut MaybeUninit<Parts<B, BYTES, N, M>>,
+}
+
+impl<B, const BYTES: usize, const N: usize, M> KeeperRing for OwnRing<B, BYTES, N, M>
+where
+    B: Brand<Window = DmaWindow> + 'static,
+    M: MacPlacement + 'static,
+{
+    type Enabled = WalkerEnabled;
+    type Edge = WalkerEdge;
+    type Spares = HandleSet<B>;
+    type Control = WifiRxDmaDescriptorControl;
+    const DESCRIPTORS: usize = N;
+
+    fn stop(&mut self, enabled: WalkerEnabled) -> WalkerEdge {
+        self.ring.stop(enabled)
+    }
+
+    // As hot as the service that it passes on.
+    #[oer_portable_memory_hot::hot(1)]
+    fn serve<const L: usize, const LONGEST: usize, const DOWN: usize, const PLACES: usize>(
+        &mut self,
+        ends: &mut Ends<'static, 'static, HandleSet<B>, L, LONGEST, DOWN, PLACES>,
+    ) -> Service<WifiRxDmaDescriptorControl> {
+        self.ring.serve(ends)
+    }
+}
+
+impl<B, const BYTES: usize, const N: usize, M> PublishedRing for OwnRing<B, BYTES, N, M>
+where
+    B: Brand<Window = DmaWindow> + 'static,
+    M: MacPlacement + 'static,
+{
+    type Mac = M;
+    type Rest = RingRest<B, BYTES, N, M>;
+
+    fn walker(rest: &mut Self::Rest) -> &mut WifiRxDmaRegisters<M> {
+        &mut rest.parts.walker
+    }
+
+    fn publish<const LONGEST: usize, Q>(
+        rest: Self::Rest,
+        mac: &mut OpenMac<M, Q>,
+    ) -> (Self, WalkerEnabled) {
+        let RingRest {
+            parts,
+            place,
+            cycles,
+        } = rest;
+        let (parts, parts_place) = parts.vacate();
+        let (mut ring, start) = RxRing::publish_cold::<LONGEST, _>(place, parts, mac);
+        let enabled = ring.enable_walker(start);
+        let ring = Self {
+            ring: HalRing::new(ring, cycles),
+            parts: parts_place,
+        };
+        (ring, enabled)
+    }
+
+    fn release(self, mac: &ResetMac<M>) -> Self::Rest {
+        let Self {
+            ring: HalRing { ring, cycles },
+            parts,
+        } = self;
+        let (released, place) = RxRing::release(ring, mac);
+        RingRest {
+            parts: Occupied::fill(parts, released),
+            place,
+            cycles,
         }
     }
 }

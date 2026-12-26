@@ -53,7 +53,7 @@ use oer_soc_espressif_family_platform_executor::{
 
 use crate::lines::{LINES, Lines};
 use crate::memory::Memory;
-use crate::radio::{self, Commands, Handover, Identity, PortParts, Questions, Radio};
+use crate::radio::{self, Commands, Handover, Identity, PortParts, Radio};
 use crate::run::{self, Around};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
@@ -425,8 +425,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         .take(commands)
         .write(radio::handover(RadioNotify::new(pend())))
         .split();
-    let (questions, stop) = Questions::new(link).apart();
-    let memory = Memory::take(rights, walker, seen, stop)?;
+    let memory = Memory::take(rights, walker, seen, link, cycles)?;
     let (lane, said) = LANE.take(lane).split(text!("radio"), time.clock);
     let mut lanes = Lanes::new([said]);
     radio_line.start(
@@ -438,7 +437,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 identity,
                 cycles,
                 clock: time.clock,
-                questions,
                 work,
             },
             lines: Lines::new(lane, time.clock, chip.cycles),
