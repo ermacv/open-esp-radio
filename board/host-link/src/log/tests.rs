@@ -1,5 +1,5 @@
 use oer_protocols_host_link_line::{Description, Entry};
-use oer_protocols_host_link_wire::{Head, LaneNames, PLACE, Stage, Table, write_sent};
+use oer_protocols_host_link_wire::{Head, LaneNames, PLACE, Stage, Table, Turn, write_sent};
 
 use oer_protocols_host_link_wire::Log;
 
@@ -113,8 +113,12 @@ fn a_line_whose_table_is_not_at_hand_is_its_numbers() {
         text: text(9),
         values: &[],
     });
-    let bootstrap = Sent::Stage(Stage::Bootstrap { table: Table(2) });
+    let bootstrap = Sent::Stage(Stage::Bootstrap {
+        turn: Turn::First,
+        table: Table(2),
+    });
     let unnamed = Sent::Stage(Stage::Program {
+        turn: Turn::First,
         table: NAME,
         bootstrap: None,
     });

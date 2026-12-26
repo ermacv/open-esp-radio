@@ -38,9 +38,8 @@ what came behind it, until a frame tells:
 
 | What comes | The lines that wait are |
 | --- | --- |
-| a `Stage` of the bootstrap | the bootstrap's, by the table it names |
-| the program's `Stage` | the bootstrap's, by the table that the program names for it |
-| the program's `Hello`, and no `Stage` before it | the program's from the last gap on, and those of its lanes. Another between two gaps may be of either image: it is given to no table |
+| the program's first `Stage` | the bootstrap's, by the table that the program names for it |
+| a `Stage` that comes again, or the program's `Hello` | of the image that says it from the last gap on, and those of a lane the program's. Another before that gap may be of either image: it is given to no table |
 | another start, a second without a word, the 65th line, the end | shown as they are |
 
 A line without a table is shown by what it is: `text 9  42  (no table 5e01a9c3 of the program,

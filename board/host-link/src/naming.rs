@@ -2,7 +2,7 @@
 //! not known yet waits for the frame that tells: the next `Stage` or `Hello`. So the loss of a
 //! `Stage` costs that frame and no line.
 
-use oer_protocols_host_link_wire::{Hello, Image, LaneSaid, Speaker, Stage};
+use oer_protocols_host_link_wire::{Hello, Image, LaneSaid, Speaker, Stage, Turn};
 
 use crate::console::Noted;
 use crate::log::{Heard, What, Whose};
@@ -49,11 +49,21 @@ impl Naming {
         lines.append(&mut self.waiting);
     }
 
-    /// Before a `Stage` of its start the bootstrap alone spoke: the program says its own first.
+    /// Before the program's first `Stage` the bootstrap alone spoke. Before the bootstrap's first
+    /// nobody did. One that comes again tells of its own image alone.
     fn stage(&mut self, stage: Stage) {
         let whose = match stage {
-            Stage::Bootstrap { table }
+            Stage::Bootstrap {
+                turn: Turn::First, ..
+            } => return,
+            Stage::Bootstrap {
+                turn: Turn::Again, ..
+            }
             | Stage::Program {
+                turn: Turn::Again, ..
+            } => return self.since_the_gap(stage.image(), &[]),
+            Stage::Program {
+                turn: Turn::First,
                 bootstrap: Some(table),
                 ..
             } => Whose::Image(Image {
@@ -61,7 +71,9 @@ impl Naming {
                 table,
             }),
             Stage::Program {
-                bootstrap: None, ..
+                turn: Turn::First,
+                bootstrap: None,
+                ..
             } => Whose::Unnamed(Speaker::Bootstrap),
         };
         for heard in self.waiting.iter_mut().filter(|heard| heard.waits()) {
@@ -69,23 +81,28 @@ impl Naming {
         }
     }
 
-    /// The program's `Stage` was lost, so it lies in the last gap or before it, and what came
-    /// since is the program's. Of the lines before that gap those of a lane are, since the
-    /// bootstrap has none; of another nobody can say whose it is.
     fn hello(&mut self, hello: &Hello) {
         let lanes: Vec<LaneSaid> = hello.lanes.iter().collect();
-        let whose = Whose::Image(Image {
+        let image = Image {
             speaker: Speaker::Program,
             table: hello.table,
-        });
+        };
+        self.since_the_gap(image, &lanes);
+    }
+
+    /// The image that spoke before it said this has its first `Stage` in the last gap or before
+    /// it, so what came since is its own. Of the lines before that gap those of a lane are the
+    /// program's, since the bootstrap has none; of another nobody can say whose it is.
+    fn since_the_gap(&mut self, image: Image, lanes: &[LaneSaid]) {
         let mut since = true;
         for heard in self.waiting.iter_mut().rev() {
             if heard.is_a_gap() {
                 since = false;
             }
-            if heard.waits() && (since || heard.is_of_a_lane()) {
-                heard.whose = whose;
-                heard.name_lane(&lanes);
+            let of_a_lane = image.speaker == Speaker::Program && heard.is_of_a_lane();
+            if heard.waits() && (since || of_a_lane) {
+                heard.whose = Whose::Image(image);
+                heard.name_lane(lanes);
             }
         }
     }

@@ -41,8 +41,11 @@ fn sent() -> Vec<(u16, Sent<'static>, &'static str)> {
     vec![
         (
             0,
-            Sent::Stage(Stage::Bootstrap { table: BOOTSTRAP }),
-            "00031107010a01c3a9015e1285307a00",
+            Sent::Stage(Stage::Bootstrap {
+                turn: Turn::First,
+                table: BOOTSTRAP,
+            }),
+            "00031107010b0101c3a9015ef355d73700",
         ),
         (
             0x102,
@@ -391,12 +394,15 @@ fn a_whole_frame_of_another_version_or_of_no_kind_is_named_and_not_read() {
 #[test]
 fn a_whole_frame_whose_body_is_none_of_its_kind_is_a_defect_that_is_said() {
     let sent: &[(Kind, &[u8])] = &[
-        (Kind::Stage, &[1, 0, 0, 0]),
+        (Kind::Stage, &[1, 1, 0, 0, 0]),
+        (Kind::Stage, &[1, 1, 0, 0, 0, 0, 0]),
+        // Of no image, and of no turn.
+        (Kind::Stage, &[3, 1, 0, 0, 0, 0]),
         (Kind::Stage, &[1, 0, 0, 0, 0, 0]),
-        (Kind::Stage, &[3, 0, 0, 0, 0]),
+        (Kind::Stage, &[1, 3, 0, 0, 0, 0]),
         // The program names the bootstrap's table too, or says by a zero that it knows none.
-        (Kind::Stage, &[2, 0, 0, 0, 0]),
-        (Kind::Stage, &[1, 0, 0, 0, 0, 0, 0, 0, 0]),
+        (Kind::Stage, &[2, 1, 0, 0, 0, 0]),
+        (Kind::Stage, &[1, 1, 0, 0, 0, 0, 0, 0, 0, 0]),
         (Kind::Hello, &[0; 25]),
         // A lane without a level, one of an unknown level, one without a name, one too many.
         (Kind::Hello, &[&[0; 26][..], &[5]].concat()),
@@ -508,8 +514,12 @@ fn speakers(frames: &[(u8, u16, Sent<'_>)]) -> Vec<Option<Speaker>> {
 fn two_images_speak_in_one_start_and_a_line_is_never_given_to_the_wrong_one() {
     const B: Option<Speaker> = Some(Speaker::Bootstrap);
     const P: Option<Speaker> = Some(Speaker::Program);
-    let bootstrap = Sent::Stage(Stage::Bootstrap { table: BOOTSTRAP });
+    let bootstrap = Sent::Stage(Stage::Bootstrap {
+        turn: Turn::First,
+        table: BOOTSTRAP,
+    });
     let program = Sent::Stage(Stage::Program {
+        turn: Turn::First,
         table: PROGRAM,
         bootstrap: Some(BOOTSTRAP),
     });
@@ -549,8 +559,9 @@ fn two_images_speak_in_one_start_and_a_line_is_never_given_to_the_wrong_one() {
 #[test]
 fn a_program_names_the_table_of_its_bootstrap_too() {
     let mut place = [0; PLACE];
-    let mut said = |bootstrap| {
+    let mut said = |turn, bootstrap| {
         let stage = Sent::Stage(Stage::Program {
+            turn,
             table: PROGRAM,
             bootstrap,
         });
@@ -566,10 +577,14 @@ fn a_program_names_the_table_of_its_bootstrap_too() {
         octets
     };
     assert_eq!(
-        said(Some(BOOTSTRAP)),
-        "00041107090e0244332211c3a9015e9ddbee8600"
+        said(Turn::First, Some(BOOTSTRAP)),
+        "00041107090f020144332211c3a9015ec859ec7300"
     );
-    said(None);
+    assert_eq!(
+        said(Turn::Again, Some(BOOTSTRAP)),
+        "00041107090f020244332211c3a9015ee155436a00"
+    );
+    said(Turn::First, None);
 }
 
 /// No line of text is held for a frame that may come of it: the ROM's follow a frame's end at

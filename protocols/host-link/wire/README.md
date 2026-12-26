@@ -48,12 +48,15 @@ along, and there is no second buffer. A place that is too short gives `Full` and
 
 ### Stage
 
-Which image speaks from here on (1): 1 the bootstrap, 2 the program. The name of its table of
-texts (4). The program adds the name of the bootstrap's table (4), a zero where it knows none.
+Which image speaks from here on (1): 1 the bootstrap, 2 the program. Whether it spoke before (1):
+1 no, this is its first frame; 2 yes, it says its name again. The name of its table of texts (4).
+The program adds the name of the bootstrap's table (4), a zero where it knows none.
 
 A start has two images, linked apart, so one number is two texts. Each image sends this before
 anything else, and all behind it is of its table until the next. Where the bootstrap's own frame
-was lost, its lines are read by the name that the program says.
+was lost, its lines are read by the name that the program says. An image says it again before the
+line that ends a start. What stood before a first `Stage` of the program is the bootstrap's; what
+stood before one that comes again may be the program's own, whose first was lost.
 
 ### Hello
 
@@ -130,7 +133,8 @@ below 128, two below 16 384, and else three. Zero, a number that is written long
 and a fourth octet are refused.
 
 **A table's name** is the CRC-32C of the section's octets. The image's own CRC does not do: a
-text that was mended at the same length leaves the loaded image as it was.
+text that was mended at the same length leaves the loaded image as it was. No table has the name
+zero, which says that none is known: the build refuses such a section.
 
 ## What a receiver says
 

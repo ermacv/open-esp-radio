@@ -23,7 +23,7 @@ mod text;
 pub use body::{
     Answer, Asked, BodyError, Credit, Event, Hello, Image, Kind, Lane, LaneNames, LaneSaid, Level,
     Log, Lost, MAX_LANES, Refusal, RejectReason, Request, RequestNumber, Sent, Speaker, Stage,
-    Stamp, Subscription, TooManyLanes,
+    Stamp, Subscription, TooManyLanes, Turn,
 };
 pub use frame::{
     Full, Head, MAX_PAYLOAD, Octets, PLACE, VERSION, framed, write, write_answer, write_asked,

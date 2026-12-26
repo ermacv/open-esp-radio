@@ -56,8 +56,12 @@ fn hello() -> Sent<'static> {
     })
 }
 
-const FIRST: Sent<'static> = Sent::Stage(Stage::Bootstrap { table: BOOTSTRAP });
+const FIRST: Sent<'static> = Sent::Stage(Stage::Bootstrap {
+    turn: Turn::First,
+    table: BOOTSTRAP,
+});
 const SECOND: Sent<'static> = Sent::Stage(Stage::Program {
+    turn: Turn::First,
     table: PROGRAM,
     bootstrap: Some(BOOTSTRAP),
 });
@@ -252,6 +256,62 @@ fn a_line_that_may_be_of_either_image_is_given_to_none() {
             HELLO_LINE
         ]
     );
+}
+
+/// The end of a start is told behind the name of who tells it, which came before or was lost.
+const FIRST_AGAIN: Sent<'static> = Sent::Stage(Stage::Bootstrap {
+    turn: Turn::Again,
+    table: BOOTSTRAP,
+});
+const SECOND_AGAIN: Sent<'static> = Sent::Stage(Stage::Program {
+    turn: Turn::Again,
+    table: PROGRAM,
+    bootstrap: Some(BOOTSTRAP),
+});
+
+/// The program ends before its Hello, and its first `Stage` is lost: what it said is its own,
+/// and not the bootstrap's.
+#[test]
+fn the_lines_of_a_program_that_ends_are_its_own_where_its_first_stage_is_lost() {
+    let end = log(0, &[1, 22]);
+    let ended = [
+        (0, FIRST),
+        (1, log(0, &[1, 10])),
+        (3, log(0, &[1, 20])),
+        (4, log(0, &[1, 21])),
+        (5, SECOND_AGAIN),
+        (6, end),
+    ];
+    assert_eq!(
+        numbered(&ended),
+        [
+            "bootstrap 10",
+            "1 frame did not come",
+            "program 20",
+            "program 21",
+            "program 22"
+        ]
+    );
+    // With another gap the lines before it may be of either image.
+    let said = numbered(&[
+        (0, FIRST),
+        (2, log(0, &[1, 20])),
+        (4, log(0, &[1, 21])),
+        (5, SECOND_AGAIN),
+        (6, end),
+    ]);
+    assert!(said[1].contains("no image said its name"), "{said:?}");
+    assert_eq!(said[3..], ["program 21", "program 22"]);
+}
+
+#[test]
+fn a_start_that_ends_in_the_bootstrap_is_read_where_its_first_stage_is_lost() {
+    let ended = [
+        (1, log(0, &[1, 10])),
+        (2, FIRST_AGAIN),
+        (3, log(0, &[1, 11])),
+    ];
+    assert_eq!(numbered(&ended), ["bootstrap 10", "bootstrap 11"]);
 }
 
 /// A name said in one start tells nothing of the lines of the one before.

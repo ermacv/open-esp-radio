@@ -72,4 +72,9 @@ fn a_section_that_does_not_read_makes_no_table() {
         __line(Level::Info, "/home/a/b.rs", 1, "");
     let away = [&[0][..], &AWAY].concat();
     assert!(refused(&away).contains("a path of this machine"));
+    // A word whose section has the check zero.
+    const NAMELESS: [u8; octets_of(__word_octets("=8?2;87020"))] = __word("=8?2;87020");
+    let nameless = [&[0][..], &NAMELESS].concat();
+    assert_eq!(Table::of(&nameless), Table(0));
+    assert!(refused(&nameless).contains("the name 0"));
 }

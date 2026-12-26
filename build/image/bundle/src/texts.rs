@@ -92,7 +92,7 @@ impl ImageTexts {
     /// # Errors
     ///
     /// A description in it does not read, lies where no number reaches, or names its source by a
-    /// path of the machine that built it.
+    /// path of the machine that built it; or the table's name is zero.
     pub fn of(section: &[u8]) -> Result<Self> {
         let texts = Descriptions::new(section)
             .map_err(refused)?
@@ -110,8 +110,17 @@ impl ImageTexts {
                 Ok((text.number(), said))
             })
             .collect::<Result<_>>()?;
+        let Table(name) = Table::of(section);
+        if name == 0 {
+            // On the wire a zero says that no table is known.
+            return Err(
+                "the table of texts has the name 0, which no table may have: change any text of \
+                 the image"
+                    .into(),
+            );
+        }
         Ok(Self {
-            name: format!("{:08x}", Table::of(section).0),
+            name: format!("{name:08x}"),
             texts,
         })
     }

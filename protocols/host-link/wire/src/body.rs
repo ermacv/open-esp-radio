@@ -136,14 +136,42 @@ pub struct Image {
     pub table: Table,
 }
 
+/// Whether an image began before the frame that names it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Turn {
+    /// The image says nothing before this frame.
+    First,
+    /// The image spoke before, and says its name once more.
+    Again,
+}
+
+impl Turn {
+    const fn code(self) -> u8 {
+        match self {
+            Self::First => 1,
+            Self::Again => 2,
+        }
+    }
+
+    const fn of(code: u8) -> Option<Self> {
+        Some(match code {
+            1 => Self::First,
+            2 => Self::Again,
+            _ => return None,
+        })
+    }
+}
+
 /// From this frame on, until the next of its kind, this image speaks, and the numbers of texts
 /// are those of its table.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stage {
     Bootstrap {
+        turn: Turn,
         table: Table,
     },
     Program {
+        turn: Turn,
         table: Table,
         /// The bootstrap's table, by which the lines before are read whose own `Stage` was lost;
         /// none where the bootstrap handed no name over.
@@ -152,10 +180,16 @@ pub enum Stage {
 }
 
 impl Stage {
+    pub const fn turn(self) -> Turn {
+        match self {
+            Self::Bootstrap { turn, .. } | Self::Program { turn, .. } => turn,
+        }
+    }
+
     /// The image that speaks from here on.
     pub const fn image(self) -> Image {
         match self {
-            Self::Bootstrap { table } => Image {
+            Self::Bootstrap { table, .. } => Image {
                 speaker: Speaker::Bootstrap,
                 table,
             },
@@ -360,9 +394,10 @@ pub enum BodyError {
 
 oer_portable_values_wire::bitfield! {
     /// `README.md`, "Stage": what each image says.
-    struct StageField[5] (little) {
+    struct StageField[6] (little) {
         speaker, with_speaker: {u8} = 0..8;
-        table, with_table: {u32} = 8..40;
+        turn, with_turn: {u8} = 8..16;
+        table, with_table: {u32} = 16..48;
     }
 }
 
@@ -582,8 +617,9 @@ impl Stage {
     fn put(&self, to: &mut Octets<'_>) {
         let image = self.image();
         to.push(
-            &StageField::from_bytes([0; 5])
+            &StageField::from_bytes([0; 6])
                 .with_speaker(image.speaker.code())
+                .with_turn(self.turn().code())
                 .with_table(image.table.0)
                 .to_bytes(),
         );
@@ -599,12 +635,14 @@ impl Stage {
     fn read(from: &mut Reader<'_>) -> Result<Self, Error> {
         let field = StageField::from_bytes(from.read()?);
         let table = Table(field.table());
+        let turn = Turn::of(field.turn()).ok_or(Error::ValueOutOfRange)?;
         Ok(
             match Speaker::of(field.speaker()).ok_or(Error::ValueOutOfRange)? {
-                Speaker::Bootstrap => Self::Bootstrap { table },
+                Speaker::Bootstrap => Self::Bootstrap { turn, table },
                 Speaker::Program => {
                     let name = BeforeField::from_bytes(from.read()?).bootstrap();
                     Self::Program {
+                        turn,
                         table,
                         bootstrap: (name != 0).then_some(Table(name)),
                     }
