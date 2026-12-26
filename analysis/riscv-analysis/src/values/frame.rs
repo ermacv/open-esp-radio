@@ -18,8 +18,8 @@ pub(super) struct Frame {
 impl Frame {
     /// The frame of the function of `nodes`, or none where the words it keeps
     /// to itself are not told: it moves `sp` behind its first call or by what
-    /// is no constant, or makes an address of `sp` by more than a constant's
-    /// addition.
+    /// is no constant, makes an address of `sp` by more than a constant's
+    /// addition, or has a pointer to the frame's top.
     pub(super) fn of(nodes: &[Node], operations: &[Operation]) -> Option<Self> {
         let mut sp = 0_i64;
         let mut lowest = None::<i64>;
@@ -41,6 +41,9 @@ impl Frame {
                 match moved {
                     Some((Reg::SP, by)) if by < 0 && called => return None,
                     Some((Reg::SP, by)) => sp = sp.checked_add(by.min(0))?,
+                    // The frame's top is no object's start: what lies below it is
+                    // reached from there.
+                    Some((_, by)) if sp.checked_add(by)? >= 0 => return None,
                     Some((_, by)) => lowest = Some(lowest.map_or(by, |low| low.min(by))),
                     None if step.destination_register() == Some(Reg::SP) => return None,
                     None => match step {

@@ -241,6 +241,17 @@ fn an_address_made_by_arithmetic_is_an_address_given_away() {
 }
 
 #[test]
+fn a_frame_with_a_pointer_to_its_top_keeps_nothing() {
+    let s0 = Reg::constant::<8>();
+    // A table that begins at the word, by a number that is not known.
+    assert!(!kept(&[
+        add(s0, Reg::SP, 64),
+        integer(IntegerOp::Add, A0, s0, Operand::Register(A1)),
+        store(A2, A0, WORD - 64),
+    ]));
+}
+
+#[test]
 fn a_frame_that_moves_sp_itself_keeps_nothing() {
     // Room for a call's arguments, and back.
     assert!(!kept(&[
