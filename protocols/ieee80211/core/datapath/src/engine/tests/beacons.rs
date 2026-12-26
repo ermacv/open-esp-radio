@@ -427,8 +427,7 @@ fn a_bss_goes_by_its_own_rates_from_its_start() {
 fn a_radio_that_stopped_under_a_bss_gives_its_facts_back() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
-        let (engine, mut around, radio, mut right) =
-            super::access_point_with_radio(run, &mut slot, 8);
+        let (engine, mut around, mut right) = super::access_point_with_radio(run, &mut slot, 8);
         around.port.set_beacons(BeaconQueue::Apart);
         for category in WmmAccessCategory::ALL {
             around.port.set_air(category, Air::Ack);
@@ -437,15 +436,18 @@ fn a_radio_that_stopped_under_a_bss_gives_its_facts_back() {
         settle(engine, &mut around);
         let _ = stop_data!(engine, &mut around.turn());
         assert_eq!(engine.deadline(), None);
-        around.live = None;
         let mut seen = Seen::default();
-        let _: (_, _) =
-            crate::model::cycle(&mut around.port, radio, &mut right, |port, stopped| {
+        let _restarted = crate::model::cycle(
+            &mut around.port,
+            around.live.take().unwrap(),
+            &mut right,
+            |port, stopped| {
                 let EngineData::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, &mut seen);
-            });
+            },
+        );
         let _ = engine.bss(BssCommand::Stop(tickets().stop), &mut around.turn());
         let end = engine.bss_ended(&mut around.port).expect("the stop ended");
         assert!(matches!(end.part().1, BssEndWord::Stopped(Some(_))));

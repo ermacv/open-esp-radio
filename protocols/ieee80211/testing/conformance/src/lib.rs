@@ -33,13 +33,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AgreementIs, AgreementNext, AgreementPlace, AgreementSlot, AgreementWritten,
     ControlCommands, Facts, GateIs, GateNow, GroupIs, GroupPlace, GroupSlot, Ieee80211Capabilities,
     InterfaceLayout, InterfaceProtection, InterfaceRights, InterfaceRole, KeyIs, KeyNow, KeyPlace,
-    KeyStays, KeyWritten, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning, NewGroup,
-    NewPairwise, PairwiseSlot, PortBase, PortWake, RadioLayout, RadioPort, ReceivePort,
-    ReceiveRule, Released, Rest, RetuneCause, RetuneFailure, RetunePoll, Retuning, Round, RuleIs,
-    RuleNow, RulePlace, Running, RxCryptoStatus, RxEvidence, RxHead, RxMetadata, Signal,
-    StartFailed, StartPoll, Starting, Station, StationHe, StationReceive, StopFrom, StopPoll,
-    StopRight, Stopped, Stopping, SupportedFilter, TransmitGate, TsfIs, TsfNow, TsfPlace,
-    UnitHandle, ValueCommand,
+    KeyStays, KeyWritten, Layout, LayoutRights, Lendable, LinkCommands, NewGroup, NewPairwise,
+    PairwiseSlot, PortBase, PortWake, RadioLayout, RadioPort, ReceivePort, ReceiveRule, Released,
+    Rest, RetuneCause, RetuneFailure, RetunePoll, Retuning, Round, RuleIs, RuleNow, RulePlace,
+    Running, RxCryptoStatus, RxEvidence, RxHead, RxMetadata, Signal, StartFailed, StartPoll,
+    Starting, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight, Stopped, Stopping,
+    SupportedFilter, TransmitGate, TsfIs, TsfNow, TsfPlace, UnitHandle, ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::CcmpKeyId;
@@ -289,13 +288,13 @@ where
 fn start_ends<'id, H, L: Layout>(
     harness: &mut H,
     starting: Starting<'id>,
-) -> Result<(Running<'id>, LiveRunning<'id>), StartFailed<'id>>
+) -> Result<Running<'id>, StartFailed<'id>>
 where
     H: Harness<'id, L>,
 {
     ends("a start", starting, |starting, cx, now| {
         match harness.port().poll_start(starting, cx, now) {
-            Ok(StartPoll::Running(running, live)) => Ok(Ok((running, live))),
+            Ok(StartPoll::Running(running)) => Ok(Ok(running)),
             Ok(StartPoll::Pending(again)) => Err(again),
             Err(failed) => Ok(Err(failed)),
         }
@@ -306,13 +305,13 @@ where
 fn retune_ends<'id, H, L: Layout>(
     harness: &mut H,
     retuning: Retuning<'id>,
-) -> Result<(Running<'id>, LiveRunning<'id>), RetuneFailure<'id>>
+) -> Result<Running<'id>, RetuneFailure<'id>>
 where
     H: Harness<'id, L>,
 {
     ends("a move", retuning, |retuning, cx, now| {
         match harness.port().poll_retune(retuning, cx, now) {
-            Ok(RetunePoll::Running(running, live)) => Ok(Ok((running, live))),
+            Ok(RetunePoll::Running(running)) => Ok(Ok(running)),
             Ok(RetunePoll::Pending(again)) => Err(again),
             Err(failed) => Ok(Err(failed)),
         }
@@ -331,11 +330,8 @@ pub fn data_mpdu(len: usize) -> Vec<u8> {
     bytes
 }
 
-/// Start the stopped radio and confirm it: the run's two halves.
-fn run<'id, H, L: Layout>(
-    harness: &mut H,
-    rights: &mut Rights<'id, L>,
-) -> (Running<'id>, LiveRunning<'id>)
+/// Start the stopped radio and confirm it.
+fn run<'id, H, L: Layout>(harness: &mut H, rights: &mut Rights<'id, L>) -> Running<'id>
 where
     H: Harness<'id, L>,
 {
@@ -359,18 +355,18 @@ where
     rights.stopped = Some(stop_ends(harness, stopping));
 }
 
-/// Open the shut `gate` of the run `live` is of.
+/// Open the shut `gate` of the radio that runs.
 fn open_gate<'id, H, L: Layout>(
     harness: &mut H,
     gate: &mut TransmitGate<'id>,
-    live: &LiveRunning<'id>,
+    running: &Running<'id>,
 ) where
     H: Harness<'id, L>,
 {
     let GateNow::Shut(shut) = gate.now() else {
         panic!("the gate's place is shut");
     };
-    let _ = shut.open(harness.port(), live);
+    let _ = shut.open(harness.port(), running);
 }
 
 /// Close the open `gate`: its closing ends within its bound, the place shut.
@@ -629,11 +625,11 @@ fn disagree<'id, P: LinkCommands<'id>, I: InterfaceRole>(
 fn data_run<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     rights: &mut Rights<'id, StationLayout<G, A>>,
-    live: &LiveRunning<'id>,
+    running: &Running<'id>,
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    open_gate(harness, &mut rights.gate, live);
+    open_gate(harness, &mut rights.gate, running);
     let StationRights {
         tsf: (),
         pairwise: [pairwise],
@@ -705,8 +701,8 @@ pub fn every_right_is_in_exactly_one_place<'id, H, const G: usize, const A: usiz
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let (running, live) = run(harness, &mut rights);
-    data_run(harness, &mut rights, &live);
+    let running = run(harness, &mut rights);
+    data_run(harness, &mut rights, &running);
     stop(harness, &mut rights, running);
     let _released = retire_whole(harness, rights);
 }
@@ -723,8 +719,8 @@ pub fn an_installation_whole<'id, H, const G: usize, const A: usize>(
 where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let (running, live) = run(harness, &mut rights);
-    data_run(harness, &mut rights, &live);
+    let running = run(harness, &mut rights);
+    data_run(harness, &mut rights, &running);
     harness.land(&data_mpdu(20));
     let mut round = Round::open(harness.port(), NOW);
     assert!(round.staged().is_none(), "no rule asks for a frame yet");
@@ -808,7 +804,7 @@ pub fn the_receive_rule_is_a_right<'id, H, const G: usize, const A: usize>(
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let station = rights.data.take().expect("the rights are home");
     let off_state = harness.state();
     let mut place = RulePlace::new(station.receive);
@@ -877,7 +873,7 @@ pub fn a_clients_key_goes_alone<'id, H, const P: usize, const G: usize, const A:
         }
     }
     let client = |last: u8| IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, last])).unwrap();
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let access_point = rights.data.take().expect("the rights are home");
     let mut slots: Vec<_> = access_point.pairwise.into_iter().collect();
     let mut second = KeyPlace::new(slots.remove(1), None);
@@ -1048,8 +1044,8 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
             panic!("each interface needs a pairwise place, a group slot and an agreement's slot");
         }
     }
-    let (running, live) = run(harness, &mut rights);
-    open_gate(harness, &mut rights.gate, &live);
+    let running = run(harness, &mut rights);
+    open_gate(harness, &mut rights.gate, &running);
     let (station, access_point) = rights.data.take().expect("the rights are home");
     let InterfaceRights {
         tsf: (),
@@ -1198,8 +1194,8 @@ pub fn a_second_run_is_as_the_first<'id, H, const G: usize, const A: usize>(
     // the data path takes down the keys and closes the gate with their own
     // writes, so each run's data path is part of what is compared.
     let before = harness.state();
-    let (running, live) = run(harness, &mut rights);
-    data_run(harness, &mut rights, &live);
+    let running = run(harness, &mut rights);
+    data_run(harness, &mut rights, &running);
     let first = harness.record();
     stop(harness, &mut rights, running);
     assert_eq!(
@@ -1208,8 +1204,8 @@ pub fn a_second_run_is_as_the_first<'id, H, const G: usize, const A: usize>(
         "a stop leaves the state before its start"
     );
     for anomaly in harness.anomalies() {
-        let (running, live) = run(harness, &mut rights);
-        data_run(harness, &mut rights, &live);
+        let running = run(harness, &mut rights);
+        data_run(harness, &mut rights, &running);
         assert_eq!(harness.record(), first, "each run programs as the first");
         harness.raise(anomaly);
         stop(harness, &mut rights, running);
@@ -1219,8 +1215,8 @@ pub fn a_second_run_is_as_the_first<'id, H, const G: usize, const A: usize>(
             "the indication is clear after the stop of anomaly {anomaly:?}"
         );
     }
-    let (running, live) = run(harness, &mut rights);
-    data_run(harness, &mut rights, &live);
+    let running = run(harness, &mut rights);
+    data_run(harness, &mut rights, &running);
     harness.hold_busy();
     stop(harness, &mut rights, running);
     assert_eq!(
@@ -1229,8 +1225,8 @@ pub fn a_second_run_is_as_the_first<'id, H, const G: usize, const A: usize>(
         "the stop of a busy MAC leaves the state before the start"
     );
     for _ in 0..8 {
-        let (running, live) = run(harness, &mut rights);
-        data_run(harness, &mut rights, &live);
+        let running = run(harness, &mut rights);
+        data_run(harness, &mut rights, &running);
         assert_eq!(
             harness.record(),
             first,
@@ -1251,8 +1247,8 @@ pub fn a_stop_ends_everything_on_the_air<'id, H, const G: usize, const A: usize>
     H: Harness<'id, StationLayout<G, A>>,
 {
     use WmmAccessCategory as Ac;
-    let (running, live) = run(harness, &mut rights);
-    open_gate(harness, &mut rights.gate, &live);
+    let running = run(harness, &mut rights);
+    open_gate(harness, &mut rights.gate, &running);
     harness.hold_air();
     harness.send::<Station>(Ac::Voice);
     assert_eq!(harness.chains_on(Ac::Voice), 1, "the frame is on the air");
@@ -1281,8 +1277,8 @@ pub fn the_gates_closing_waits_for_the_air<'id, H, const G: usize, const A: usiz
     H: Harness<'id, StationLayout<G, A>>,
 {
     use WmmAccessCategory as Ac;
-    let (running, live) = run(harness, &mut rights);
-    open_gate(harness, &mut rights.gate, &live);
+    let running = run(harness, &mut rights);
+    open_gate(harness, &mut rights.gate, &running);
     harness.hold_air();
     harness.send::<Station>(Ac::BestEffort);
     let GateNow::Open(open) = rights.gate.now() else {
@@ -1321,9 +1317,8 @@ pub fn the_gates_closing_waits_for_the_air<'id, H, const G: usize, const A: usiz
 /// **A retune begins under a gate the port shut**: the gate's closing is
 /// polled with a chain on the air until the place is shut, and the retune
 /// begun then finds the port's own gate shut ([`Harness::shut_gate_use`],
-/// read at the retirement). The retune ends both halves of the run, and the
-/// run it confirms has two of its own, whose controller's half opens the
-/// gate again.
+/// read at the retirement). The retune ends the run, and the one
+/// that it confirms opens the gate again.
 pub fn a_retune_begins_under_a_gate_the_port_shut<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,
@@ -1331,8 +1326,8 @@ pub fn a_retune_begins_under_a_gate_the_port_shut<'id, H, const G: usize, const 
     H: Harness<'id, StationLayout<G, A>>,
 {
     use WmmAccessCategory as Ac;
-    let (running, live) = run(harness, &mut rights);
-    open_gate(harness, &mut rights.gate, &live);
+    let running = run(harness, &mut rights);
+    open_gate(harness, &mut rights.gate, &running);
     harness.hold_air();
     harness.send::<Station>(Ac::BestEffort);
     let GateNow::Open(open) = rights.gate.now() else {
@@ -1353,13 +1348,13 @@ pub fn a_retune_begins_under_a_gate_the_port_shut<'id, H, const G: usize, const 
         released = true;
     }
     let channel = harness.channel();
-    let retuning = harness.port().retune(running, live, channel, NOW);
-    let Ok((running, live)) = retune_ends(harness, retuning) else {
+    let retuning = harness.port().retune(running, channel, NOW);
+    let Ok(running) = retune_ends(harness, retuning) else {
         panic!("the retune runs the radio");
     };
     harness.release_air();
     let _ = harness.settle();
-    open_gate(harness, &mut rights.gate, &live);
+    open_gate(harness, &mut rights.gate, &running);
     close_gate(harness, &mut rights.gate);
     stop(harness, &mut rights, running);
     let _released = retire_whole(harness, rights);
@@ -1388,8 +1383,8 @@ pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: us
     let before = harness.state();
     // Each anomaly in its turn, then none.
     for anomaly in harness.anomalies().into_iter().map(Some).chain([None]) {
-        let (running, live) = run(harness, &mut rights);
-        open_gate(harness, &mut rights.gate, &live);
+        let running = run(harness, &mut rights);
+        open_gate(harness, &mut rights.gate, &running);
         let StationRights {
             tsf: (),
             pairwise: [pairwise],
@@ -1473,7 +1468,7 @@ pub fn the_indication_holds_until_the_stop<'id, H, const G: usize, const A: usiz
             .is_raised()
     }
     for anomaly in harness.anomalies() {
-        let (running, _live) = run(harness, &mut rights);
+        let running = run(harness, &mut rights);
         assert!(!stands(harness));
         harness.raise(anomaly);
         assert!(stands(harness));
@@ -1504,7 +1499,7 @@ pub fn a_failed_start_answers_its_indication<'id, H, const G: usize, const A: us
     H: Harness<'id, StationLayout<G, A>>,
 {
     let before = harness.state();
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let first = harness.record();
     stop(harness, &mut rights, running);
     for anomaly in harness.anomalies() {
@@ -1534,7 +1529,7 @@ pub fn a_failed_start_answers_its_indication<'id, H, const G: usize, const A: us
             before,
             "a failed start leaves the state before it"
         );
-        let (running, _live) = run(harness, &mut rights);
+        let running = run(harness, &mut rights);
         assert_eq!(harness.record(), first, "the next run is as the first");
         assert!(harness.port().poll_facts(&mut cx(), NOW).is_empty());
         stop(harness, &mut rights, running);
@@ -1564,9 +1559,9 @@ pub fn what_rises_wakes_whoever_polled_last<'id, H, const G: usize, const A: usi
         last.facts(harness)
     }
     for anomaly in harness.anomalies() {
-        let (running, live) = run(harness, &mut rights);
+        let running = run(harness, &mut rights);
         let listening = listen(harness, &mut rights);
-        open_gate(harness, &mut rights.gate, &live);
+        open_gate(harness, &mut rights.gate, &running);
         let facts = told(harness, "a unit that lands", |harness| {
             harness.land(&data_mpdu(20));
         });
@@ -1636,12 +1631,12 @@ pub fn a_start_a_move_and_a_stop_wake_before_they_go_on<'id, H, const G: usize, 
             Ok(StartPoll::Running(..)) | Err(_) => None,
         },
     );
-    let Ok((running, live)) = start_ends(harness, starting) else {
+    let Ok(running) = start_ends(harness, starting) else {
         panic!("the start runs the radio");
     };
     let channel = harness.channel();
     harness.hold_life();
-    let retuning = harness.port().retune(running, live, channel, NOW);
+    let retuning = harness.port().retune(running, channel, NOW);
     let retuning = held(
         harness,
         "a move",
@@ -1651,7 +1646,7 @@ pub fn a_start_a_move_and_a_stop_wake_before_they_go_on<'id, H, const G: usize, 
             Ok(RetunePoll::Running(..)) | Err(_) => None,
         },
     );
-    let Ok((running, _live)) = retune_ends(harness, retuning) else {
+    let Ok(running) = retune_ends(harness, retuning) else {
         panic!("the retune runs the radio");
     };
     harness.hold_life();
@@ -1679,7 +1674,7 @@ pub fn a_deadline_ends_as_it_comes<'id, H, const G: usize, const A: usize>(
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     harness.wait_until(NOW.saturating_add(Duration::from_millis(1)));
     let mut now = NOW;
     for _ in 0..POLLS {
@@ -1748,9 +1743,9 @@ pub fn what_an_anomaly_leaves_is_given_or_quiet<'id, H, const G: usize, const A:
 {
     use WmmAccessCategory as Ac;
     for anomaly in harness.anomalies() {
-        let (running, live) = run(harness, &mut rights);
+        let running = run(harness, &mut rights);
         let listening = listen(harness, &mut rights);
-        open_gate(harness, &mut rights.gate, &live);
+        open_gate(harness, &mut rights.gate, &running);
         for _ in 0..LEFT {
             harness.land(&data_mpdu(20));
         }
@@ -1823,7 +1818,7 @@ pub fn a_stop_begins_from_each_of_its_places<'id, H, const G: usize, const A: us
     H: Harness<'id, StationLayout<G, A>>,
 {
     let before = harness.state();
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let first = harness.record();
     stop(harness, &mut rights, running);
     for begins in [
@@ -1839,14 +1834,14 @@ pub fn a_stop_begins_from_each_of_its_places<'id, H, const G: usize, const A: us
         let from = match begins {
             Begins::Starting => StopFrom::Starting(starting),
             Begins::Running | Begins::Retuning | Begins::RetuneFailed(_) => {
-                let Ok((running, live)) = start_ends(harness, starting) else {
+                let Ok(running) = start_ends(harness, starting) else {
                     panic!("the start runs the radio");
                 };
                 match begins {
                     Begins::Starting | Begins::Running => StopFrom::Running(running),
                     Begins::Retuning => {
                         let channel = harness.channel();
-                        StopFrom::Retuning(harness.port().retune(running, live, channel, NOW))
+                        StopFrom::Retuning(harness.port().retune(running, channel, NOW))
                     }
                     Begins::RetuneFailed(at) => {
                         match at {
@@ -1854,7 +1849,7 @@ pub fn a_stop_begins_from_each_of_its_places<'id, H, const G: usize, const A: us
                             RetuneCause::Mac => harness.hold_busy(),
                         }
                         let channel = harness.channel();
-                        let retuning = harness.port().retune(running, live, channel, NOW);
+                        let retuning = harness.port().retune(running, channel, NOW);
                         let Err(RetuneFailure { failed, cause }) = retune_ends(harness, retuning)
                         else {
                             panic!("the move fails");
@@ -1872,7 +1867,7 @@ pub fn a_stop_begins_from_each_of_its_places<'id, H, const G: usize, const A: us
             before,
             "a stop from {begins:?} leaves the state before the start"
         );
-        let (running, _live) = run(harness, &mut rights);
+        let running = run(harness, &mut rights);
         assert_eq!(harness.record(), first, "the run behind it is as the first");
         stop(harness, &mut rights, running);
     }
@@ -1930,7 +1925,7 @@ pub fn the_hardware_holds_what_it_is_given<'id, H, const G: usize, const A: usiz
         Out,
     }
     let one = |last: u8| IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, last])).unwrap();
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let StationRights {
         tsf: (),
         pairwise: [pairwise],
@@ -2050,7 +2045,7 @@ pub fn a_round_is_handed_what_a_rule_admits<'id, H, const G: usize, const A: usi
         }
         handed
     };
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     assert!(
         handed(harness).is_empty(),
         "no rule is set, and no frame is handed"
@@ -2086,7 +2081,7 @@ pub fn the_ring_holds_no_more_than_the_port_says<'id, H, const G: usize, const A
     H: Harness<'id, StationLayout<G, A>>,
 {
     let ring = usize::from(<H::Port as ReceivePort<'id>>::RING.get().get());
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let listening = listen(harness, &mut rights);
     for _ in 0..ring.saturating_mul(2).saturating_add(1) {
         harness.land(&data_mpdu(20));
@@ -2117,7 +2112,7 @@ pub fn a_run_hands_nothing_of_the_last_ones<'id, H, const G: usize, const A: usi
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let listening = listen(harness, &mut rights);
     harness.land(&data_mpdu(20));
     harness.land(&data_mpdu(30));
@@ -2125,7 +2120,7 @@ pub fn a_run_hands_nothing_of_the_last_ones<'id, H, const G: usize, const A: usi
     stop(harness, &mut rights, running);
     listening.rest(&mut rights);
     harness.end_frame();
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let listening = listen(harness, &mut rights);
     assert_eq!(
         receive_fact(harness),
@@ -2167,7 +2162,7 @@ pub fn the_receive_fact_stands_while_a_round_has_work<'id, H, const G: usize, co
     H: Harness<'id, StationLayout<G, A>>,
 {
     let staging = <H::Port as ReceivePort<'id>>::STAGING;
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let listening = listen(harness, &mut rights);
     assert_eq!(receive_fact(harness), Signal::Quiet, "nothing waits");
     for _ in 0..=staging {
@@ -2245,8 +2240,8 @@ pub fn the_transmit_fact_stands_until_the_settlement<'id, H, const G: usize, con
     {
         harness.port().poll_facts(&mut cx(), NOW).tx
     }
-    let (running, live) = run(harness, &mut rights);
-    open_gate(harness, &mut rights.gate, &live);
+    let running = run(harness, &mut rights);
+    open_gate(harness, &mut rights.gate, &running);
     assert_eq!(fact(harness), Signal::Quiet, "nothing is on the air");
     harness.hold_air();
     harness.send::<Station>(Ac::Voice);
@@ -2330,7 +2325,7 @@ pub fn what_lands_is_handed_as_it_landed<'id, H, const G: usize, const A: usize>
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let listening = listen(harness, &mut rights);
     let frames = three_frames();
     for frame in &frames {
@@ -2388,7 +2383,7 @@ pub fn a_unit_is_in_one_place<'id, H, const G: usize, const A: usize>(
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let listening = listen(harness, &mut rights);
     harness.land(&data_mpdu(40));
     harness.land(&data_mpdu(40));
@@ -2427,7 +2422,7 @@ pub fn a_dropped_unit_keeps_its_place_until_the_stop<'id, H, const G: usize, con
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let listening = listen(harness, &mut rights);
     let staging = <H::Port as ReceivePort<'id>>::STAGING;
     harness.land(&data_mpdu(40));
@@ -2450,7 +2445,7 @@ pub fn a_dropped_unit_keeps_its_place_until_the_stop<'id, H, const G: usize, con
         harness.port().poll_units_home(&mut cx()).is_ready(),
         "a buffer whose owner was dropped is home behind the stop"
     );
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let listening = listen(harness, &mut rights);
     assert_eq!(places_free(harness), staging, "the stop freed the place");
     stop(harness, &mut rights, running);
@@ -2471,7 +2466,7 @@ pub fn a_buffer_being_written_keeps_the_memory_out<'id, H, const G: usize, const
         (Lent::Room, "a buffer lent keeps the memory out"),
         (Lent::Block, "a block lent keeps the memory out"),
     ] {
-        let (running, _live) = run(harness, &mut rights);
+        let running = run(harness, &mut rights);
         harness.lend(what);
         stop(harness, &mut rights, running);
         assert!(
@@ -2517,7 +2512,7 @@ pub fn a_sealed_frame_is_not_said_to_be_verified<'id, H, const G: usize, const A
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let mut data = listen(harness, &mut rights);
     let [pairwise] = data.pairwise;
     let mut key = KeyPlace::new(pairwise, None);
@@ -2560,7 +2555,7 @@ pub fn a_unit_says_whether_its_key_is_still_there<'id, H, const G: usize, const 
     use RxCryptoStatus::{
         DecryptedAndIntegrityVerified as Present, VerifiedUnderAnEarlierKey as Earlier,
     };
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let mut data = listen(harness, &mut rights);
     let [pairwise] = data.pairwise;
     let mut key = KeyPlace::new(pairwise, None);
@@ -2632,7 +2627,7 @@ pub fn a_round_services_the_ring_once<'id, H, const G: usize, const A: usize>(
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let listening = listen(harness, &mut rights);
     for _ in 0..places.saturating_add(2) {
         harness.land(&data_mpdu(20));
@@ -2665,7 +2660,7 @@ pub fn an_unclassifiable_frame_goes_back_at_its_staging<'id, H, const G: usize, 
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let (running, _live) = run(harness, &mut rights);
+    let running = run(harness, &mut rights);
     let listening = listen(harness, &mut rights);
     // Protocol version 3: no frame of this standard.
     harness.land(&[0xff; 24]);

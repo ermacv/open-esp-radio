@@ -5,9 +5,7 @@ use super::both::{BothEngine, Layout, both};
 use super::commanded::{self, given, order};
 use super::sleep::Two;
 use super::{clients_commanded as clients, *};
-use oer_protocols_ieee80211_contracts_lower_mac::{
-    RadioPort as _, Running as Runs, StopFrom, StopPoll, StopRight,
-};
+use oer_protocols_ieee80211_contracts_lower_mac::{RadioPort as _, StopFrom, StopPoll, StopRight};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use std::collections::BTreeMap;
 
@@ -83,14 +81,13 @@ impl Rooms {
 /// The installation of `$engine` over `$around` is retired as it stands: the data stops, the radio,
 /// the places rest.
 macro_rules! retired {
-    ($engine:expr, $around:expr, $radio:expr, $right:expr) => {{
+    ($engine:expr, $around:expr, $right:expr) => {{
         let (mut right, mut cx): (StopRight<'_>, _) = (
             $right,
             core::task::Context::from_waker(core::task::Waker::noop()),
         );
-        let running: Runs<'_> = $radio;
         let _ = stop_data!($engine, &mut $around.turn());
-        $around.live = None;
+        let running = $around.live.take().unwrap();
         let port = &mut $around.port;
         let stopping = port.stop(&mut right, StopFrom::Running(running));
         let now = Instant::from_micros($around.micros);
@@ -135,7 +132,7 @@ fn a_stations_engine_gives_every_room_back() {
     ] {
         running::<StationModel, _>(|run| {
             let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
-            let (engine, mut around, radio, right) = station_with_radio(run, &mut slot, 4, 2, HOUR);
+            let (engine, mut around, right) = station_with_radio(run, &mut slot, 4, 2, HOUR);
             let mut rooms = Rooms::default();
             around.port.set_air(VOICE, Air::Hold);
             match stands {
@@ -180,7 +177,7 @@ fn a_stations_engine_gives_every_room_back() {
                     }
                 }
             }
-            let retired = retired!(engine, around, radio, right);
+            let retired = retired!(engine, around, right);
             let (mut ends, mut others) = (Vec::new(), Vec::new());
             let _home = engine.ends(retired, |end| ends.push(end), |room| others.push(room));
             for end in ends {
@@ -200,7 +197,7 @@ fn a_stations_engine_gives_every_room_back() {
 fn the_ends_that_nobody_asked_for_come_with_the_engines() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
-        let (engine, mut around, radio, right) = station_with_radio(run, &mut slot, 4, 2, HOUR);
+        let (engine, mut around, right) = station_with_radio(run, &mut slot, 4, 2, HOUR);
         around.port.set_air(VOICE, Air::Hold);
         let order = order(FrameClass::Management, FrameProtection::Unprotected);
         given(engine, &mut around, order, |frame| frame);
@@ -213,7 +210,7 @@ fn the_ends_that_nobody_asked_for_come_with_the_engines() {
         ] {
             let _ = engine.command(command, &mut around.turn());
         }
-        let retired = retired!(engine, around, radio, right);
+        let retired = retired!(engine, around, right);
         let mut came = Vec::new();
         let _home = engine.ends(
             retired,
@@ -240,14 +237,14 @@ fn an_access_points_engine_gives_every_room_back() {
     for stops in [false, true] {
         running::<AccessPointModel<2>, _>(|run| {
             let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
-            let (engine, mut around, radio, right) = access_point_with_radio(run, &mut slot, 8);
+            let (engine, mut around, right) = access_point_with_radio(run, &mut slot, 8);
             let mut rooms = Rooms::default();
             serves(engine, &mut around, &mut rooms);
             if stops {
                 let stop = BssCommand::Stop(clients::tickets().stop);
                 let _ = engine.bss(stop, &mut around.turn());
             }
-            let retired = retired!(engine, around, radio, right);
+            let retired = retired!(engine, around, right);
             let (mut ends, mut others) = (Vec::new(), Vec::new());
             let _home = engine.ends(retired, |end| ends.push(end), |room| others.push(room));
             for end in ends {
@@ -306,7 +303,7 @@ where
 fn an_engine_of_both_gives_back_what_each_was_given() {
     running::<Layout, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
-        let (engine, mut around, radio, right) = both(run, &mut slot);
+        let (engine, mut around, right) = both(run, &mut slot);
         let mut rooms = Rooms::default();
         let facts = clients::facts();
         rooms.gave(&*facts);
@@ -317,7 +314,7 @@ fn an_engine_of_both_gives_back_what_each_was_given() {
         rooms.gave(&*facts);
         let word = StationCommand::Link(commanded::tickets().link, facts);
         let _ = engine.command(word, &mut around.turn());
-        let retired = retired!(engine, around, radio, right);
+        let retired = retired!(engine, around, right);
         let (mut ends, mut others) = (Vec::new(), Vec::new());
         let _home = engine.ends(retired, |end| ends.push(end), |room| others.push(room));
         for end in ends {

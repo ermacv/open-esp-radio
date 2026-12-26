@@ -7,8 +7,8 @@ use core::task::{Context, Waker};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Channel, ChannelWidth, PortPools, RegulatedChannel, Retired, RoomsHome, Round, Stopped,
-    SupportedChannel, TransmitGate, UnitHandle,
+    Channel, ChannelWidth, PortPools, RegulatedChannel, Retired, RoomsHome, Round, Running,
+    Stopped, SupportedChannel, TransmitGate, UnitHandle,
 };
 use oer_protocols_ieee80211_core_datapath::engine::Rest as DataRest;
 use oer_protocols_ieee80211_core_installation::{
@@ -63,7 +63,7 @@ impl<'id> Parties<'id, Port<'id>> for Party<'id> {
             Tell::StopNetwork => {}
         }
     }
-    fn ended(&mut self, ended: Ended<'id>) {
+    fn ended(&mut self, ended: Ended<'id>, _: Option<&Running<'id>>, _: &mut Port<'id>) {
         match ended {
             Ended::Request(Ok(End::Started), permit) => {
                 self.heard.push(Heard::Started);

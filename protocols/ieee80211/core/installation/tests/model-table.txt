@@ -1,4 +1,4 @@
-environment states visited: 489; machine states: 27; ways of a step: 147; the longest step asks 3
+environment states visited: 489; machine states: 27; ways of a step: 150; the longest step asks 3
 dead ends: 0
 | released | - | network_stopped | — | released | — | wake |
 | released | - | turn | — | released | — | wake |
@@ -14,8 +14,8 @@ dead ends: 0
 | retired | release_stops | turn | ok | released | release, ok/released | wake |
 | retuning | run | deadline | stopped, ok | stopped | err/deadline, stop_data, stop, rest | wake |
 | retuning | run | deadline | stopped, pending | stopping | err/deadline, stop_data, stop | wake |
-| retuning | run | needs_stop | stopped, ok | stopped | err/start_interrupted, stop_data, stop, rest | wake |
-| retuning | run | needs_stop | stopped, pending | stopping | err/start_interrupted, stop_data, stop | wake |
+| retuning | run | needs_stop | stopped, ok | stopped | err/interrupted, stop_data, stop, rest | wake |
+| retuning | run | needs_stop | stopped, pending | stopping | err/interrupted, stop_data, stop | wake |
 | retuning | run | network_stopped | failed, stopped, ok | stopped | retune, err/start_refused, stop_data, stop, rest | wake |
 | retuning | run | network_stopped | failed, stopped, pending | stopping | retune, err/start_refused, stop_data, stop | wake |
 | retuning | run | network_stopped | pending | retuning | retune | wake |
@@ -40,8 +40,8 @@ dead ends: 0
 | running | - | turn | — | running | — | wake |
 | starting | run | deadline | ok | stopped | err/deadline, stop, rest | wake |
 | starting | run | deadline | pending | stopping | err/deadline, stop | wake |
-| starting | run | needs_stop | ok | stopped | err/start_interrupted, stop, rest | wake |
-| starting | run | needs_stop | pending | stopping | err/start_interrupted, stop | wake |
+| starting | run | needs_stop | ok | stopped | err/interrupted, stop, rest | wake |
+| starting | run | needs_stop | pending | stopping | err/interrupted, stop | wake |
 | starting | run | network_stopped | pending | starting | start | wake |
 | starting | run | network_stopped | refused | stopped | start, err/start_refused | wake |
 | starting | run | network_stopped | started | running | start, ok/started | wake |
@@ -60,6 +60,7 @@ dead ends: 0
 | stopped | - | release_stops | home, ok | retired | stop_network, end_binding, memory_home, retire | round |
 | stopped | - | release_stops | pending | stopped | stop_network, end_binding, memory_home | wake |
 | stopped | - | release_stops | pending | stopped | stop_network, end_binding, memory_home, held/memory | wake |
+| stopped | - | retune | — | stopped | err/interrupted | wake |
 | stopped | - | run | pending | starting | start | wake |
 | stopped | - | run | refused | stopped | start, err/start_refused | wake |
 | stopped | - | run | started | running | start, ok/started | wake |
@@ -145,5 +146,7 @@ dead ends: 0
 | stopping | service | release_stays | pending | stopping | end_binding, stop | wake |
 | stopping | service | release_stops | ok | stopped | stop_network, end_binding, stop, rest, end_tokens | wake |
 | stopping | service | release_stops | pending | stopping | stop_network, end_binding, stop | wake |
+| stopping | service | retune | ok | stopped | err/interrupted, stop, rest | wake |
+| stopping | service | retune | pending | stopping | err/interrupted, stop | wake |
 | stopping | service | turn | ok | stopped | stop, rest | wake |
 | stopping | service | turn | pending | stopping | stop | wake |

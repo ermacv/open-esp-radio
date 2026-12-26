@@ -1313,8 +1313,7 @@ fn a_control_frame_for_somebody_else_goes_back() {
 fn a_stop_ends_the_agreements_and_their_places_rest_free() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
-        let (engine, mut around, running, mut right) =
-            station_with_radio(run, &mut slot, 8, 2, HOUR);
+        let (engine, mut around, mut right) = station_with_radio(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         around.port.land(&qos_data(101, 1), meta());
         let _ = engine.received(&mut around.turn());
@@ -1324,13 +1323,17 @@ fn a_stop_ends_the_agreements_and_their_places_rest_free() {
         assert!(around.net.received.is_empty());
         assert!(matches!(engine.data(), EngineData::Stopped(_)));
         let seen = &mut around.seen;
-        let (_running, live) =
-            crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
+        let live = crate::model::cycle(
+            &mut around.port,
+            around.live.take().unwrap(),
+            &mut right,
+            |port, stopped| {
                 let EngineData::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, seen);
-            });
+            },
+        );
         assert_eq!(engine.parts.0.agreements.retained().get(), 0);
         assert!(engine.parts.0.agreements.is_free());
         let EngineData::Rested(data) = engine.data() else {
@@ -1349,8 +1352,7 @@ fn a_stop_ends_the_agreements_and_their_places_rest_free() {
 fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds_as_the_first() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
-        let (engine, mut around, running, mut right) =
-            station_with_radio(run, &mut slot, 8, 2, HOUR);
+        let (engine, mut around, mut right) = station_with_radio(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         assert_eq!(agreement_writes(&around), [(0, true)]);
         assert!(!engine.parts.0.agreements.is_free(), "the agreement runs");
@@ -1365,13 +1367,18 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
             "the place holds the agreement until the rest"
         );
         let seen = &mut around.seen;
-        let (_running, _live) =
-            crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
+        let live = crate::model::cycle(
+            &mut around.port,
+            around.live.take().unwrap(),
+            &mut right,
+            |port, stopped| {
                 let EngineData::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, seen);
-            });
+            },
+        );
+        around.live = Some(live);
         assert!(
             engine.parts.0.agreements.is_free(),
             "every agreement's place rests free"
@@ -2927,7 +2934,7 @@ fn on_fragments(
 ) {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
-        let (engine, mut around, _, _) = station_over(run, &mut slot, 8, 8, HOUR, contexts::<1>());
+        let (engine, mut around, _) = station_over(run, &mut slot, 8, 8, HOUR, contexts::<1>());
         protect(&mut *engine, &mut around);
         test(engine, around);
     });
@@ -3187,8 +3194,7 @@ fn an_msdu_is_of_one_link() {
     for ended in [false, true] {
         running::<StationModel, _>(|run| {
             let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
-            let (engine, mut around, _, _) =
-                station_over(run, &mut slot, 8, 8, HOUR, contexts::<1>());
+            let (engine, mut around, _) = station_over(run, &mut slot, 8, 8, HOUR, contexts::<1>());
             let parts = cut(&data(7, IPV4, 5), 2);
             let _ = read_all(engine, &mut around, &parts[..1]);
             if ended {
@@ -3242,7 +3248,7 @@ fn a_fragment_under_an_agreement_is_refused_and_bars_nothing() {
 fn a_fragments_retry_is_a_duplicate() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
-        let (engine, mut around, _, _) = station_over(run, &mut slot, 8, 8, HOUR, contexts::<1>());
+        let (engine, mut around, _) = station_over(run, &mut slot, 8, 8, HOUR, contexts::<1>());
         let parts = cut(&data(7, IPV4, 5), 3);
         let frames: Vec<Vec<u8>> = parts
             .iter()

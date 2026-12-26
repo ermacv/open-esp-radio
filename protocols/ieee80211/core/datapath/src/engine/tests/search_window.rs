@@ -241,7 +241,7 @@ impl World<'_, '_> {
 fn replay(path: &[Move]) -> Visit<Move, Fact> {
     running::<Layout, _>(|run| {
         let mut slot = MaybeUninit::uninit();
-        let (engine, mut around, _, _) = both(run, &mut slot);
+        let (engine, mut around, _) = both(run, &mut slot);
         around.port.set_air(VOICE, Air::Hold);
         group_before_a_sleeper(engine, &mut around);
         around.net.pace = Pace::Later;

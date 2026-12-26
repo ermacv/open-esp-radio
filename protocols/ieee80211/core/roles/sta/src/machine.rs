@@ -132,7 +132,7 @@ use {
     },
 };
 
-use crate::association::{StaAssociatedPeer, StaHePower, StaPhyRequest, negotiate};
+use crate::association::{NotNegotiated, StaAssociatedPeer, StaHePower, StaPhyRequest, negotiate};
 use crate::receive::{Management, Received, observe_scan};
 // The machine's tests build receive metadata through `use super::*`.
 use oer_portable_time_values::{Duration, Instant};
@@ -455,6 +455,11 @@ pub enum StaDisconnectReason {
     /// Access points of the network answered, and none offers a format the
     /// profile's request admits; `scan` as for [`Self::NotFound`].
     NoAdmittedFormat {
+        scan: ScanCoverage,
+    },
+    /// As [`Self::NoAdmittedFormat`], and one of them offers HE without HT
+    /// Capabilities ([`NotNegotiated::HeWithoutHtCapabilities`]).
+    HeWithoutHtCapabilities {
         scan: ScanCoverage,
     },
     /// The arbiter did not let the station on a channel.
@@ -845,7 +850,7 @@ enum Change<T: StaTypes, K> {
     Keep,
     Idle,
     Scan(Scan<K>),
-    Join(Join<T, K>),
+    Join(NewJoin<K>),
     Handshake(NewHandshake<T, K>),
     Leave {
         reason: StaDisconnectReason,
@@ -940,7 +945,23 @@ impl<T: StaTypes, K> State<T, K> {
             Change::Keep => {}
             Change::Idle => *self = Self::Idle,
             Change::Scan(scan) => *self = Self::Scan(scan),
-            Change::Join(join) => *self = Self::Join(join),
+            Change::Join(NewJoin {
+                access_point,
+                erp,
+                rsn,
+                channel,
+                phy,
+            }) => {
+                *self = Self::Join(Join {
+                    access_point,
+                    erp,
+                    rsn,
+                    channel,
+                    phy,
+                    he_set: false,
+                    step: JoinStep::NeedLease,
+                });
+            }
             Change::Handshake(new) => {
                 *self = Self::Handshake(Handshake {
                     bssid: new.bssid,
@@ -950,12 +971,12 @@ impl<T: StaTypes, K> State<T, K> {
                     qos: new.qos,
                     peer: new.peer,
                     edca: new.edca,
-                    supplicant: new.supplicant,
+                    supplicant: Some(new.supplicant),
                     spp: new.spp,
                     pmk: new.pmk,
                     deadline: new.deadline,
                     step: HandshakeStep::Await,
-                    management: new.management,
+                    management: None,
                 })
             }
             Change::Report(reason) => *self = Self::Report(reason),
@@ -1091,6 +1112,16 @@ struct Candidate<K> {
     phy: NegotiatedPhy,
 }
 
+/// A join that begins: the access point and what was decided with it. It has no step
+/// yet, and nothing set in the port.
+struct NewJoin<K> {
+    access_point: ScanRecord,
+    erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
+    rsn: SelectedRsn,
+    channel: SupportedChannel<K>,
+    phy: NegotiatedPhy,
+}
+
 struct Join<T: StaTypes, K> {
     access_point: ScanRecord,
     /// The ERP protection the access point's ERP elements ask for.
@@ -1194,12 +1225,11 @@ struct NewHandshake<T: StaTypes, K> {
     peer: Peer<T::RxMeta>,
     /// The EDCA set in force, checked where it entered.
     edca: SupportedEdca<K>,
-    supplicant: Option<RsnStaHandshake>,
+    supplicant: RsnStaHandshake,
     spp: oer_protocols_ieee80211_wire::security::Spp,
     pmk: Pmk,
     /// The deadline of the message the station waits for.
     deadline: RsnStaResponseDeadline,
-    management: Option<ManagementProtection>,
 }
 
 struct Handshake<T: StaTypes, K> {
@@ -1358,10 +1388,7 @@ fn tx_agreements<'c, T: StaTypes, K>(
 /// Whether `connected`'s association admits Block Ack agreements: a QoS
 /// association of an HT or HE format.
 fn block_ack_admission<T: StaTypes, K>(connected: &Connected<T, K>) -> BlockAckAdmission {
-    if connected.qos == PeerQos::Qos
-        && connected.peer.associated.phy.format()
-            != oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::NonHt
-    {
+    if connected.qos == PeerQos::Qos && connected.peer.associated.format.ht().is_some() {
         BlockAckAdmission::Admitted
     } else {
         BlockAckAdmission::Refused
@@ -1419,27 +1446,30 @@ fn link_data<M, K: Ieee80211Capabilities>(
     tx: Option<&StaTxBlockAck>,
 ) -> oer_protocols_ieee80211_core_datapath::plane::DataLink<K> {
     let associated = &peer.associated;
-    let parameters = oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([
-        associated.ht_ampdu_parameters
-    ]);
     oer_protocols_ieee80211_core_datapath::plane::DataLink {
         bss: oer_protocols_ieee80211_core_datapath::plane::BssData {
             // The access point's contention, the standard's MSDU lifetimes.
             edca,
             protection: associated.protection,
             color: associated
-                .he_association
+                .format
+                .he()
                 .map_or(oer_protocols_ieee80211_wire::he::BssColor::ZERO, |he| {
-                    he.color().transmit_color()
+                    he.association.color().transmit_color()
                 }),
             own: unicast(rate),
         },
         peer: oer_protocols_ieee80211_core_datapath::plane::PeerLink {
             header,
             retry: tx.map(StaTxBlockAck::retry_members),
-            ht: Some(oer_protocols_ieee80211_core_datapath::plane::HtLimits {
-                spacing: parameters.spacing(),
-                max_length: parameters.max_ampdu_length(),
+            ht: associated.format.ht().map(|ht| {
+                let parameters = oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([
+                    ht.ampdu_parameters(),
+                ]);
+                oer_protocols_ieee80211_core_datapath::plane::HtLimits {
+                    spacing: parameters.spacing(),
+                    max_length: parameters.max_ampdu_length(),
+                }
             }),
             windows: [None; 8],
             management,
@@ -2506,7 +2536,7 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
                     StaCommandOutcome::Connected {
                         bssid: connected.bssid,
                         channel: connected.channel.channel().number(),
-                        phy: connected.peer.associated.phy,
+                        phy: connected.peer.associated.format.mode(),
                     },
                 )
             }
@@ -3709,16 +3739,16 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         };
         // Its candidates: those that offer a format the request admits, with
         // the decision taken once from their scan records.
-        let candidates = || {
-            network().filter_map(move |(observation, rsn, scanned)| {
-                let (channel, phy) = negotiate(
+        let decided = || {
+            network().map(move |(observation, rsn, scanned)| {
+                negotiate(
                     &request,
                     scanned.he_power,
                     &observation.record,
                     wide,
                     scanned.channel,
-                )?;
-                Some(Candidate {
+                )
+                .map(|(channel, phy)| Candidate {
                     observation: *observation,
                     rsn,
                     channel,
@@ -3726,13 +3756,19 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 })
             })
         };
+        let candidates = || decided().filter_map(Result::ok);
         let Some(strongest) = candidates().max_by_key(|candidate| candidate.observation.rssi)
         else {
-            let reason = if network().next().is_some() {
-                StaDisconnectReason::NoAdmittedFormat { scan }
-            } else {
-                StaDisconnectReason::NotFound { scan }
-            };
+            // Nobody was taken: the most telling of their refusals, if any.
+            let refusals = || decided().filter_map(Result::err);
+            let reason =
+                if refusals().any(|refusal| refusal == NotNegotiated::HeWithoutHtCapabilities) {
+                    StaDisconnectReason::HeWithoutHtCapabilities { scan }
+                } else if refusals().next().is_some() {
+                    StaDisconnectReason::NoAdmittedFormat { scan }
+                } else {
+                    StaDisconnectReason::NotFound { scan }
+                };
             return leave_unkeyed(reason);
         };
         let margin = i16::from(self.config.access_point_margin_db);
@@ -3758,14 +3794,12 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             phy,
         } = beside.unwrap_or(strongest);
         let access_point = selected.record;
-        Change::Join(Join {
+        Change::Join(NewJoin {
             access_point,
             erp: selected.erp,
             rsn,
             channel,
             phy,
-            he_set: false,
-            step: JoinStep::NeedLease,
         })
     }
 
@@ -4064,7 +4098,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                                     &join.access_point,
                                     join.erp,
                                     &response,
-                                    join.phy.mode(),
+                                    join.phy,
                                     join.channel,
                                 ) {
                                     Ok(associated) => {
@@ -4739,7 +4773,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             let notice = StaNotice::Connected {
                 bssid: connected.bssid,
                 channel: connected.channel.channel().number(),
-                phy: connected.peer.associated.phy,
+                phy: connected.peer.associated.format.mode(),
             };
             return (Change::Keep, ActionProgress::Action(Owed::Notify(notice)));
         }
@@ -5536,7 +5570,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 edca,
                 key,
             } => (
-                if peer.associated.he_association.is_some() {
+                if peer.associated.format.he().is_some() {
                     JoinStep::SetHe {
                         association_id,
                         peer,
@@ -5561,8 +5595,9 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             } => {
                 let he = peer
                     .associated
-                    .he_association
-                    .map_or(StationHe::Off, StationHe::He);
+                    .format
+                    .he()
+                    .map_or(StationHe::Off, |he| StationHe::He(he.association));
                 match self.courier.he(he) {
                     Some(command) => (
                         JoinStep::StartLink {
@@ -5702,10 +5737,9 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     qos,
                     peer,
                     edca,
-                    supplicant: Some(supplicant),
+                    supplicant,
                     pmk,
                     deadline,
-                    management: None,
                 })
             }
             _ => leave_keyed(

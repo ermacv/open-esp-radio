@@ -24,11 +24,11 @@ use core::task::{Context, Poll};
 
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    RadioPort, Retired, RoomsHome, StopFrom, Stopped,
+    RadioPort, Retired, RoomsHome, Running, StopFrom, Stopped,
 };
 use oer_protocols_ieee80211_core_datapath::engine::Rest as DataRest;
 use oer_protocols_ieee80211_core_installation::{
-    Ended, Input, Machine, Rest, RetuneAsk, StartAsk, Step, StopAsk, Tell, Waited,
+    Ended, Input, Live, Machine, Permit, Rest, RetuneAsk, StartAsk, Step, StopAsk, Tell, Waited,
 };
 
 /// The installation machine of port `P`.
@@ -56,9 +56,10 @@ pub trait Parties<'id, P: RadioPort<'id>> {
     fn tell(&mut self, tell: Tell<'id>);
     /// The controller: the one end of its open request, or the release's.
     ///
-    /// The end of a start brings the run's half (`LiveRunning`), and who receives it starts the
-    /// data: it calls the engine's `flows(&live)` and opens the gate by the same proof.
-    fn ended(&mut self, ended: Ended<'id>);
+    /// The end of a start or a retune comes with the proof that the radio runs, lent, and with the
+    /// port: who receives it lets the data flow and opens the gate by it, here or later by
+    /// [`Machine::live`]. No other end has one.
+    fn ended(&mut self, ended: Ended<'id>, running: Option<&Running<'id>>, port: &mut P);
     /// The controller: the run was interrupted, since the port needs a stop.
     fn interrupted(&mut self);
     /// The controller: what the machine waits for changed.
@@ -101,9 +102,7 @@ pub fn drive<'id, P: RadioPort<'id>>(
             }
             Step::Retune(ask, resume) => {
                 let retuning = match ask {
-                    RetuneAsk::Begin(running, live, channel) => {
-                        port.retune(running, live, channel, now)
-                    }
+                    RetuneAsk::Begin(running, channel) => port.retune(running, channel, now),
                     RetuneAsk::Going(retuning) => retuning,
                 };
                 resume.answer(port.poll_retune(retuning, cx, now))
@@ -144,7 +143,7 @@ pub fn drive<'id, P: RadioPort<'id>>(
                 releasing.answer(port.release(rooms, right))
             }
             Step::Released(ended, rest) => {
-                parties.ended(ended);
+                parties.ended(ended, None, port);
                 Step::Rest(rest)
             }
             Step::Tell(tell, resume) => {
@@ -152,7 +151,12 @@ pub fn drive<'id, P: RadioPort<'id>>(
                 resume.go()
             }
             Step::Ended(ended, resume) => {
-                parties.ended(ended);
+                let running = match &ended {
+                    Ended::Request(_, Permit::Live(Live::Running(permit))) => resume.live(permit),
+                    Ended::Request(_, Permit::Live(Live::Stopped(_)) | Permit::Spent(_))
+                    | Ended::Released(_) => None,
+                };
+                parties.ended(ended, running, port);
                 resume.go()
             }
             Step::Interrupted(resume) => {

@@ -839,14 +839,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "758/17",
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::NewHandshake.management",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::NewHandshake.supplicant",
-        "758/17",
-    ),
-    (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Scan.access_point",
         "758/17",
     ),

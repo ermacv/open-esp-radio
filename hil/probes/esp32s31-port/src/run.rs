@@ -20,9 +20,9 @@ use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::TxPort as _;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Install, LiveRunning, PhyRate, PortPools, PortRates as _, RadioPort, Released, Retired,
-    RetuneFailed, RetuneFailure, RetunePoll, Running, StartFailed, StartFailure, StartPoll,
-    StopFrom, StopPoll, StopRight, Stopped as RadioStopped, SupportedChannel, TransmitGate,
+    Install, PhyRate, PortPools, PortRates as _, RadioPort, Released, Retired, RetuneFailed,
+    RetuneFailure, RetunePoll, Running, StartFailed, StartFailure, StartPoll, StopFrom, StopPoll,
+    StopRight, Stopped as RadioStopped, SupportedChannel, TransmitGate,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     Arrival, EngineGate, FrameEnd, Leaves, Peer, Rest as Owed, RxRefusals,
@@ -291,7 +291,7 @@ async fn live<'id, 'w>(
             }
         };
         let began = timer.now();
-        let (running, live) = match radio.comes_up(stopped, channel, timer).await {
+        let running = match radio.comes_up(stopped, channel, timer).await {
             Ok(run) => run,
             Err(StartFailed {
                 stopped: again,
@@ -307,7 +307,7 @@ async fn live<'id, 'w>(
             }
         };
         let took = timer.now().saturating_duration_since(began);
-        radio.flows(&live, timer.now());
+        radio.flows(&running, timer.now());
         commands = reply.answer(Answer::BroughtUp(BroughtUp::Up {
             station: identity.station,
             access_point: identity.ap,
@@ -317,7 +317,7 @@ async fn live<'id, 'w>(
         }));
 
         // It runs, until a stop is asked.
-        let mut run = OnAir::Runs(running, live);
+        let mut run = OnAir::Runs(running);
         let reply = loop {
             if let Passed::Command = radio.pass(timer, commands.arrived()).await {
                 let (command, reply) = commands.next().await;
@@ -396,8 +396,8 @@ async fn live<'id, 'w>(
 
 /// The radio, up.
 enum OnAir<'id> {
-    /// It runs, with the half of the run that opens the gate and asks a retune.
-    Runs(Running<'id>, LiveRunning<'id>),
+    /// It runs: what opens the gate and asks a retune.
+    Runs(Running<'id>),
     /// Its retune failed.
     Unmoved(RetuneFailed<'id>),
 }
@@ -474,14 +474,14 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         stopped: RadioStopped<'id>,
         channel: SupportedChannel<Caps>,
         timer: &RadioTimer<'_>,
-    ) -> Result<(Running<'id>, LiveRunning<'id>), StartFailed<'id>> {
+    ) -> Result<Running<'id>, StartFailed<'id>> {
         let waker = waker().await;
         let mut cx = Context::from_waker(&waker);
         self.ends.rates.begins(ends());
         let mut starting = self.port.start(stopped, channel, timer.now());
         loop {
             starting = match self.port.poll_start(starting, &mut cx, timer.now())? {
-                StartPoll::Running(running, live) => return Ok((running, live)),
+                StartPoll::Running(running) => return Ok(running),
                 StartPoll::Pending(starting) => starting,
             };
             let _turned = self.pass(timer, pending()).await;
@@ -498,7 +498,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         let waker = waker().await;
         let mut cx = Context::from_waker(&waker);
         let from = match run {
-            OnAir::Runs(running, _live) => StopFrom::Running(running),
+            OnAir::Runs(running) => StopFrom::Running(running),
             OnAir::Unmoved(failed) => StopFrom::RetuneFailed(failed),
         };
         let mut stopping = self.port.stop(right, from);
@@ -519,12 +519,12 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         asked: service::Move,
         timer: &RadioTimer<'_>,
     ) -> (Moved, OnAir<'id>) {
-        let OnAir::Runs(running, live) = run else {
+        let OnAir::Runs(running) = run else {
             return (Moved::Refused(Refusal::NotUp), run);
         };
         let refused = |refusal| Moved::Refused(refusal);
         let Some(to) = Ghz2_4Channel::mhz20(asked.to).ok().and_then(channel) else {
-            return (refused(Refusal::Channel), OnAir::Runs(running, live));
+            return (refused(Refusal::Channel), OnAir::Runs(running));
         };
         let leaves = match asked.stay {
             Stay::Home => Leaves::Home,
@@ -539,28 +539,28 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             EngineGate::Open(open) => open.leaves(&leaves, self.port, began),
             // An earlier move hung.
             EngineGate::Closing | EngineGate::Shut(_) => {
-                return (Moved::Hung, OnAir::Runs(running, live));
+                return (Moved::Hung, OnAir::Runs(running));
             }
         };
         let Ok(owed) = left else {
-            return (refused(Refusal::Stays), OnAir::Runs(running, live));
+            return (refused(Refusal::Stays), OnAir::Runs(running));
         };
         self.owed = self.owed.and(owed);
         let Some(until) = began.checked_add(BOUND) else {
-            return (refused(Refusal::StepFailed), OnAir::Runs(running, live));
+            return (refused(Refusal::StepFailed), OnAir::Runs(running));
         };
         while !matches!(self.engine.gate_now(), EngineGate::Shut(_)) {
             if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
-                return (Moved::Hung, OnAir::Runs(running, live));
+                return (Moved::Hung, OnAir::Runs(running));
             }
         }
         let shut = timer.now();
         let waker = waker().await;
         let mut cx = Context::from_waker(&waker);
-        let mut retuning = self.port.retune(running, live, to, shut);
-        let (running, live) = loop {
+        let mut retuning = self.port.retune(running, to, shut);
+        let running = loop {
             retuning = match self.port.poll_retune(retuning, &mut cx, timer.now()) {
-                Ok(RetunePoll::Running(running, live)) => break (running, live),
+                Ok(RetunePoll::Running(running)) => break running,
                 Ok(RetunePoll::Pending(retuning)) => retuning,
                 Err(RetuneFailure { failed, cause: _ }) => {
                     return (Moved::Failed, OnAir::Unmoved(failed));
@@ -570,14 +570,14 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         };
         let now = timer.now();
         if let EngineGate::Shut(gate) = self.engine.gate_now() {
-            let (_arrived, owed) = gate.arrives(&arrival, &live, self.port, now);
+            let (_arrived, owed) = gate.arrives(&arrival, &running, self.port, now);
             self.owed = self.owed.and(owed);
         }
         let moved = Moved::Moved {
             shut_micros: shut.saturating_duration_since(began).record_micros(),
             tuned_micros: now.saturating_duration_since(shut).record_micros(),
         };
-        (moved, OnAir::Runs(running, live))
+        (moved, OnAir::Runs(running))
     }
 
     /// The installation retired once every unit and every buffer is home, the pump's passes in
@@ -644,9 +644,9 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// The radio runs: the data flows, the gate open.
-    fn flows(&mut self, live: &LiveRunning<'id>, now: Instant) {
-        role::flows(self.engine, live);
-        if let Some(owed) = role::opens(self.on(now), live) {
+    fn flows(&mut self, running: &Running<'id>, now: Instant) {
+        role::flows(self.engine, running);
+        if let Some(owed) = role::opens(self.on(now), running) {
             self.owed = owed;
         }
     }

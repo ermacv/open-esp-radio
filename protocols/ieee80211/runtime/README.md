@@ -7,7 +7,8 @@ machine: it is a loop over its core's steps.
 `installation::drive` carries one step of the [installation
 machine](../core/installation/README.md) out, for every role and every
 test. It answers each ask on the port, or on the data plane, at once,
-passes each message and end on to its party (`Parties`), and returns the
+passes each message and end on to its party (`Parties`), a start's end with the proof that the radio runs and
+the port, lent, and returns the
 step's rest. It is a loop of one `match` with no field, and the only caller
 of the port's life transitions in the repository, by type: each takes a right
 that only the machine holds, and the stop takes the stop's right, which the

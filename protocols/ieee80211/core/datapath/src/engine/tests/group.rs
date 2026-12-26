@@ -523,7 +523,7 @@ fn a_frame_to_one_device_does_not_go_to_the_group() {
 fn the_groups_link_ends_with_the_data() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
-        let (engine, mut around, radio, mut right) = access_point_with_radio(run, &mut slot, 16);
+        let (engine, mut around, mut right) = access_point_with_radio(run, &mut slot, 16);
         link(engine, &mut around, LinkProtection::Ccmp);
         install(engine, &mut around, 1);
         sleeps(engine, &mut around, CLIENT_A);
@@ -533,15 +533,18 @@ fn the_groups_link_ends_with_the_data() {
         let _ = stop_data!(engine, &mut around.turn());
         assert_eq!(laid(&around), [21], "it is on the air");
         assert_eq!(around.net.offered(), Vec::<u32>::new());
-        around.live = None;
         let mut seen = Seen::default();
-        let (_radio, live) =
-            crate::model::cycle(&mut around.port, radio, &mut right, |port, stopped| {
+        let live = crate::model::cycle(
+            &mut around.port,
+            around.live.take().unwrap(),
+            &mut right,
+            |port, stopped| {
                 let EngineData::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, &mut seen);
-            });
+            },
+        );
         around.live = Some(live);
         assert!(laid(&around).is_empty());
         let EngineData::Rested(data) = engine.data() else {

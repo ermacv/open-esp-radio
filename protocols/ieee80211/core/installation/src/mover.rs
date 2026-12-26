@@ -6,15 +6,14 @@
 //! retune is the installation machine's ([`Rests::Retune`]), whose end comes back
 //! ([`Input::Ended`]).
 //!
-//! **One move at a time, by the permit.** An order brings the controller's half of the run
-//! ([`LiveRunning`]), of which a run has one, and the move's end gives it back. So whoever orders
+//! **One move at a time, by the permit.** An order brings the controller's permit of the run
+//! ([`LiveRuns`]), of which a run has one, and the move's end gives it back. So whoever orders
 //! has seen the last one's end, and nothing but the move retunes, halts or releases meanwhile.
 
 use core::mem::{self, MaybeUninit};
 
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::ShutGate;
-use oer_protocols_ieee80211_contracts_lower_mac::life::LiveRunning;
 use oer_protocols_ieee80211_core_datapath::engine::{
     Announced, Arrival, Arrived, Leaves, Stay, Stays,
 };
@@ -23,17 +22,17 @@ use oer_protocols_ieee80211_wire::ap::profile::ApChannel;
 #[cfg(test)]
 mod tests;
 
-use crate::{End, Live, Permit, Request, Unreached};
+use crate::{End, Live, LiveRuns, Permit, Request, Unreached};
 
 /// The clock's step.
 const LEAST: Duration = Duration::from_micros(1);
 
-/// The running radio with the channel that it stands on: the controller's half of the run and the
-/// home from which a move goes.
+/// The running radio with the channel that it stands on: the controller's permit and the home from which
+/// a move goes.
 #[must_use = "it holds the controller's permit"]
 #[derive(Debug)]
 pub struct Stands<'id, C> {
-    pub live: LiveRunning<'id>,
+    pub permit: LiveRuns<'id>,
     pub on: C,
 }
 
@@ -150,7 +149,7 @@ pub enum MoveEnd<'id, C> {
     },
     /// It was given up on its way: the radio is on either channel, its gate open or not, and serves
     /// nobody. Its stop is to follow.
-    GivenUp(LiveRunning<'id>),
+    GivenUp(LiveRuns<'id>),
     /// A retune did not come to its end, and the radio stops.
     Failed(Unreached, Permit<'id>),
 }
@@ -269,7 +268,7 @@ enum At<'id, C> {
     },
     /// The station is away. `home` is where the radio goes back to.
     Away {
-        live: LiveRunning<'id>,
+        permit: LiveRuns<'id>,
         home: C,
         back: Instant,
     },
@@ -359,8 +358,8 @@ impl<'id, C: Copy> Mover<'id, C> {
     /// The absence is over: the gate is to be shut for the way home.
     fn goes_home(&mut self) {
         self.at = match mem::replace(&mut self.at, At::Idle) {
-            At::Away { live, home, .. } => At::Shuts {
-                stands: Stands { live, on: home },
+            At::Away { permit, home, .. } => At::Shuts {
+                stands: Stands { permit, on: home },
                 leg: Leg::Home,
                 closes: Closes::No,
             },
@@ -411,9 +410,9 @@ impl<'id, C: Copy> Mover<'id, C> {
                 leg: Leg::There(_),
             } => Step::Rests(Rests::Ended(MoveEnd::NotBegun(NotBegun::GivenUp, stands))),
             At::Shuts { stands, .. } | At::Opens { stands, .. } => {
-                Step::Rests(Rests::Ended(MoveEnd::GivenUp(stands.live)))
+                Step::Rests(Rests::Ended(MoveEnd::GivenUp(stands.permit)))
             }
-            At::Away { live, .. } => Step::Rests(Rests::Ended(MoveEnd::GivenUp(live))),
+            At::Away { permit, .. } => Step::Rests(Rests::Ended(MoveEnd::GivenUp(permit))),
             // The request has the permit: its end comes, whatever it is.
             At::Retunes { home, leg, .. } => {
                 self.at = At::Retunes {
@@ -440,8 +439,8 @@ impl<'id, C: Copy> Mover<'id, C> {
                 return Step::Rests(Rests::Others(end, permit));
             }
         };
-        let live = match (end, permit) {
-            (Ok(_), Permit::Live(Live::Running(live))) => live,
+        let permit = match (end, permit) {
+            (Ok(_), Permit::Live(Live::Running(permit))) => permit,
             (Err(why), permit) => return Step::Rests(Rests::Ended(MoveEnd::Failed(why, permit))),
             // No end of a retune.
             (Ok(end), permit @ (Permit::Live(Live::Stopped(_)) | Permit::Spent(_))) => {
@@ -449,21 +448,21 @@ impl<'id, C: Copy> Mover<'id, C> {
             }
         };
         if goes_on == GoesOn::No {
-            return Step::Rests(Rests::Ended(MoveEnd::GivenUp(live)));
+            return Step::Rests(Rests::Ended(MoveEnd::GivenUp(permit)));
         }
         self.at = match leg {
             // The absence is over already: nothing opens there.
             Leg::There(order) if order.is_over(now) => At::Shuts {
-                stands: Stands { live, on: home },
+                stands: Stands { permit, on: home },
                 leg: Leg::Home,
                 closes: Closes::Yes,
             },
             Leg::There(order) => At::Opens {
-                stands: Stands { live, on: home },
+                stands: Stands { permit, on: home },
                 opens: Opens::There(order),
             },
             Leg::Home => At::Opens {
-                stands: Stands { live, on: home },
+                stands: Stands { permit, on: home },
                 opens: Opens::Home,
             },
         };
@@ -517,12 +516,12 @@ impl<'m, 'id, C: Copy> AskShut<'m, 'id, C> {
                 mover.go(now)
             }
             At::Shuts {
-                stands: Stands { live, on: home },
+                stands: Stands { permit, on: home },
                 leg: leg @ Leg::Home,
                 closes: Closes::Yes | Closes::No,
             }
             | At::Shuts {
-                stands: Stands { live, on: home },
+                stands: Stands { permit, on: home },
                 leg: leg @ Leg::There(_),
                 closes: Closes::Yes,
             } => {
@@ -536,7 +535,7 @@ impl<'m, 'id, C: Copy> AskShut<'m, 'id, C> {
                     goes_on: GoesOn::Yes,
                 };
                 // It has no time of its own: the port ends each retune.
-                Step::Rests(Rests::Retune(Request::retune(live, to, gate, None)))
+                Step::Rests(Rests::Retune(Request::retune(permit, to, gate, None)))
             }
             at @ (At::Shuts { .. }
             | At::Idle
@@ -569,34 +568,36 @@ impl<C: Copy> Mover<'_, C> {
 }
 
 impl<'m, 'id, C: Copy> AskOpen<'m, 'id, C> {
-    /// It is shut: `opens` opens it as the arrival says, by the controller's half of the run, and
-    /// tells what the engine told.
+    /// It is shut: `opens` opens it as the arrival says, by the proof that the machine lends for the
+    /// permit, and tells what the engine told; `None` where the run is over, and then the move is too.
     pub fn shut(
         self,
-        opens: impl FnOnce(&Arrival, &LiveRunning<'id>) -> Arrived,
+        opens: impl FnOnce(&Arrival, &LiveRuns<'id>) -> Option<Arrived>,
     ) -> Step<'m, 'id, C> {
         let Self { mover, arrival } = self;
         match mem::replace(&mut mover.at, At::Idle) {
             At::Opens {
-                stands: Stands { live, on: home },
+                stands: Stands { permit, on: home },
                 opens: way,
             } => {
-                let Arrived { stay, next_beacon } = opens(&arrival, &live);
+                let Some(Arrived { stay, next_beacon }) = opens(&arrival, &permit) else {
+                    return Step::Rests(Rests::Ended(MoveEnd::GivenUp(permit)));
+                };
                 let on = match way {
                     Opens::There(Move::Station { back, .. }) => {
-                        mover.at = At::Away { live, home, back };
+                        mover.at = At::Away { permit, home, back };
                         return Step::Rests(Rests::Away { stay, back });
                     }
                     Opens::There(Move::Home { to, .. } | Move::Bss(BssMove { to, .. })) => to,
                     Opens::Home => home,
                     Opens::Stayed(why) => {
-                        let stands = Stands { live, on: home };
+                        let stands = Stands { permit, on: home };
                         return Step::Rests(Rests::Ended(MoveEnd::NotBegun(why, stands)));
                     }
                 };
                 Step::Rests(Rests::Ended(MoveEnd::Moved {
                     next_beacon,
-                    stands: Stands { live, on },
+                    stands: Stands { permit, on },
                 }))
             }
             at @ (At::Idle | At::Shuts { .. } | At::Retunes { .. } | At::Away { .. }) => {

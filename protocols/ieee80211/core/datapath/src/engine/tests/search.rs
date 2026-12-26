@@ -207,7 +207,6 @@ struct World<'w, 'id> {
     engine: &'w mut StationEngine<'w, 'id, LENT>,
     around: Around<'id, StationModel>,
     /// The radio runs: a data's stop stops it and starts it again.
-    running: Option<oer_protocols_ieee80211_contracts_lower_mac::Running<'id>>,
     right: oer_protocols_ieee80211_contracts_lower_mac::StopRight<'id>,
     left: Bounds,
     offered: u32,
@@ -268,7 +267,6 @@ impl<'w, 'id> World<'w, 'id> {
             port,
             data: rights,
             gate,
-            running,
             live,
             right,
         } = run;
@@ -290,7 +288,6 @@ impl<'w, 'id> World<'w, 'id> {
                     ..Net::new()
                 },
             ),
-            running: Some(running),
             right,
             left: bounds,
             offered: 0,
@@ -1088,14 +1085,14 @@ impl<'w, 'id> World<'w, 'id> {
         }
         self.keying = Awaited::No;
         self.key = KeyTold::Empty;
-        let Some(running) = self.running.take() else {
+        let Some(running) = self.around.live.take() else {
             self.problems
                 .push("the radio did not run at the data's stop");
             return;
         };
         let engine = &mut *self.engine;
         let seen = &mut self.around.seen;
-        let (running, live) = crate::model::cycle(
+        let live = crate::model::cycle(
             &mut self.around.port,
             running,
             &mut self.right,
@@ -1105,7 +1102,6 @@ impl<'w, 'id> World<'w, 'id> {
                 }
             },
         );
-        self.running = Some(running);
         self.around.live = Some(live);
         // The port's record begins anew.
         self.keys_told = key_ends(&self.around).len();

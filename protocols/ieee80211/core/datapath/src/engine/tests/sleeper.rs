@@ -196,7 +196,7 @@ fn a_peer_that_answers_no_rts_does_not_keep_the_others_out() {
 fn a_run_begins_with_the_least_contention_window() {
     running::<Layout, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
-        let (engine, mut around, radio, mut right) = both(run, &mut slot);
+        let (engine, mut around, mut right) = both(run, &mut slot);
         super::lists::transmissions(&mut around, 8);
         offer(engine, &mut around, CLIENT_A, 100..101);
         for _ in 0..3 {
@@ -208,15 +208,18 @@ fn a_run_begins_with_the_least_contention_window() {
         };
         assert_eq!(backoffs(&around), [15, 31, 63, 127]);
         let _ = stop_data!(engine, &mut around.turn());
-        around.live = None;
         let mut seen = Seen::default();
-        let (_radio, live) =
-            crate::model::cycle(&mut around.port, radio, &mut right, |port, stopped| {
+        let live = crate::model::cycle(
+            &mut around.port,
+            around.live.take().unwrap(),
+            &mut right,
+            |port, stopped| {
                 let EngineData::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, &mut seen);
-            });
+            },
+        );
         around.live = Some(live);
         super::both::start_data(engine, &mut around);
         super::both::start_access_point(engine, &mut around);

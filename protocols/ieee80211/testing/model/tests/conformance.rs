@@ -7,11 +7,11 @@ use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregatePpdu, ChainKey, Channel, ChannelWidth, Contention, Delivery, FrameSet,
     FrontLength, GateNow, InterfaceProtection, InterfaceRole, Joins, Laying, LayoutRights,
-    LiveRunning, PairwiseAt, PhyRate, PortPools, PortRates, Ppdu, Protection, Publish, Published,
-    RadioPort, ReceiveOff, ReceiveRule, RegulatedChannel, Round, RuleNow, RulePlace, Running,
-    RxMeta, Seal, Sent, Settlement, SingleEnd, SingleResponse, StartPoll, Station, StationReceive,
-    StopFrom, StopPoll, StopRight, Stopped, SupportedChannel, SupportedFilter, TxOutcome, TxPort,
-    TxResponse, TxStage,
+    PairwiseAt, PhyRate, PortPools, PortRates, Ppdu, Protection, Publish, Published, RadioPort,
+    ReceiveOff, ReceiveRule, RegulatedChannel, Round, RuleNow, RulePlace, Running, RxMeta, Seal,
+    Sent, Settlement, SingleEnd, SingleResponse, StartPoll, Station, StationReceive, StopFrom,
+    StopPoll, StopRight, Stopped, SupportedChannel, SupportedFilter, TxOutcome, TxPort, TxResponse,
+    TxStage,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
@@ -459,8 +459,7 @@ fn the_gates_opening_and_closing_are_in_the_record() {
             suite::NOW,
         );
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-        let Ok(StartPoll::Running(_running, live)) =
-            model.port.poll_start(starting, &mut cx, suite::NOW)
+        let Ok(StartPoll::Running(running)) = model.port.poll_start(starting, &mut cx, suite::NOW)
         else {
             panic!("the start runs the radio");
         };
@@ -471,7 +470,7 @@ fn the_gates_opening_and_closing_are_in_the_record() {
         let GateNow::Shut(shut) = rights.gate.now() else {
             panic!("the gate is shut");
         };
-        let open = shut.open(&mut model.port, &live);
+        let open = shut.open(&mut model.port, &running);
         assert_eq!(gate(&model), [Programmed::Gate(Switched::On)]);
         let closing = open.begin_close(&mut model.port, suite::NOW);
         assert!(closing.poll(&mut model.port, suite::NOW).is_ok());
@@ -600,18 +599,14 @@ fn a_stop_ends_everything_on_the_air_fails_when_the_stop_leaves_them() {
 }
 
 /// The model's run, which starts at once.
-fn started<'id, L: Served>(
-    model: &mut Model<'id, L>,
-    stopped: Stopped<'id>,
-) -> (Running<'id>, LiveRunning<'id>) {
+fn started<'id, L: Served>(model: &mut Model<'id, L>, stopped: Stopped<'id>) -> Running<'id> {
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
     let starting = model.port.start(stopped, channel(1), Instant::EPOCH);
-    let Ok(StartPoll::Running(running, live)) =
-        model.port.poll_start(starting, &mut cx, Instant::EPOCH)
+    let Ok(StartPoll::Running(running)) = model.port.poll_start(starting, &mut cx, Instant::EPOCH)
     else {
         panic!("the model starts at once");
     };
-    (running, live)
+    running
 }
 
 /// Our interface's rule set on the model's port, whatever its radio does.
@@ -902,7 +897,7 @@ fn port_of<const PLACES: usize>(body: impl for<'id> FnOnce(ModelPort<'id, Statio
             let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
             let starting = port.start(install.stopped, channel(1), suite::NOW);
             match port.poll_start(starting, &mut cx, suite::NOW) {
-                Ok(StartPoll::Running(_running, _live)) => {
+                Ok(StartPoll::Running(_running)) => {
                     body(port);
                     true
                 }
@@ -1040,7 +1035,7 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
         };
         let starting = self.port.start(stopped, channel(1), suite::NOW);
         match self.port.poll_start(starting, &mut cx, suite::NOW) {
-            Ok(StartPoll::Running(running, _live)) => self.running = Some(running),
+            Ok(StartPoll::Running(running)) => self.running = Some(running),
             Ok(StartPoll::Pending(_)) | Err(_) => panic!("the model's start runs the radio"),
         }
     }
@@ -1055,8 +1050,7 @@ fn transmitting(body: impl for<'id> FnOnce(&mut TxModel<'id>, LayoutRights<'id, 
             let mut port = ModelPort::new(install.key, channel(1));
             let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
             let starting = port.start(install.stopped, channel(1), suite::NOW);
-            let Ok(StartPoll::Running(running, _live)) =
-                port.poll_start(starting, &mut cx, suite::NOW)
+            let Ok(StartPoll::Running(running)) = port.poll_start(starting, &mut cx, suite::NOW)
             else {
                 return false;
             };
