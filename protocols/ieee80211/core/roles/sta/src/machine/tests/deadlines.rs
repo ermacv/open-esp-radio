@@ -20,7 +20,6 @@ fn assert_scan_overflow(world: &mut World<'_>, now: Instant) {
     );
     assert_eq!(world.arbiter.channel(), Some(channel(6)));
     assert!(world.station.absence.is_home());
-    assert!(world.station.courier.may_receive());
     assert!(matches!(world.station.lease, LeaseRight::Stays(_)));
     assert!(world.deadline().is_none());
     assert!(poll!(world, now).is_none());

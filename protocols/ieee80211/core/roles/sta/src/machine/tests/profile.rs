@@ -174,3 +174,41 @@ fn a_new_profile_forgets_the_previous_networks_cached_associations() {
         );
     });
 }
+
+/// What holds a key or a password prints what it is, and no octet of the secret.
+#[test]
+fn a_printed_secret_names_itself_alone() {
+    installed(|mint| {
+        let mut world = World::new(mint, 3);
+        world.command(at(0), 1, StaCommand::Connect).unwrap();
+        let refused = world
+            .station
+            .set_profile(StaProfile {
+                security: StaSecurity::Wpa2Personal {
+                    pmk: Pmk::from_bytes([0xa7; 32]),
+                },
+                ..open_profile(b"secret")
+            })
+            .expect_err("a station that connects keeps its profile");
+        let printed = std::format!("{refused:?}");
+        for word in [
+            "StaProfileRefused",
+            "StaProfile",
+            "Wpa2Psk",
+            "Transitioning",
+        ] {
+            assert!(printed.contains(word), "{printed}");
+        }
+        assert!(
+            !printed.contains("167") && !printed.contains("a7, a7"),
+            "{printed}"
+        );
+        let credit = &world.command_credits.scan;
+        assert!(std::format!("{credit:?}").contains("StaCommandCredit"));
+    });
+    let keys = crate::join::sae::StaSaePmk {
+        pmk: Pmk::from_bytes([0xa7; 32]),
+        pmkid: oer_protocols_ieee80211_wire::security::Pmkid::from_octets([0xa7; 16]),
+    };
+    assert_eq!(std::format!("{keys:?}"), "StaSaePmk(<redacted>)");
+}

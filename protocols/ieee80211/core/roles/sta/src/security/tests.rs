@@ -420,3 +420,20 @@ fn a_personal_selection_advertises_spp_and_the_protection_it_negotiates() {
     assert_eq!(&psk_mfp.as_bytes()[20..22], &[0x80, 4]);
     assert_eq!(psk_mfp.as_bytes().len(), 22);
 }
+
+/// An open profile takes an open network alone: none that has an RSN element, nor one of WPA.
+#[test]
+fn an_open_profile_takes_no_protected_network() {
+    let open = |record: &ScanRecord| select_association_rsn(record, StaSecurityPolicy::Open);
+    let mismatch = Err(StaSecurityError::SecurityModeMismatch);
+    let protected = access_point_with_rsn(&[[0, 0x0f, 0xac, 2]], 0);
+    assert_eq!(open(&protected), mismatch);
+    let mut plain = ScanRecord::new(protected.bssid);
+    assert!(open(&plain).is_ok());
+    plain.legacy_wpa = oer_protocols_ieee80211_wire::scan::ElementPresence::Present;
+    assert_eq!(open(&plain), mismatch);
+    // Its Privacy bit is clear and it has the element all the same.
+    let mut contradicts = ScanRecord::new(protected.bssid);
+    contradicts.rsn_ie_count = 1;
+    assert_eq!(open(&contradicts), mismatch);
+}

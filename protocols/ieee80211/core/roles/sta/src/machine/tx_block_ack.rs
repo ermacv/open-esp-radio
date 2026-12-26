@@ -85,9 +85,6 @@ pub struct StaTxBlockAck {
     /// it: taken again after every change of its queue, so a turn with
     /// nothing due scans no agreement.
     pending: Option<Instant>,
-    /// An operational agreement may have started, moved or ended since the
-    /// link's holder last heard them all.
-    changed: bool,
 }
 
 impl StaTxBlockAck {
@@ -120,7 +117,6 @@ impl StaTxBlockAck {
             admitted: BlockAckAdmission::Refused,
             timing: None,
             pending: None,
-            changed: false,
         })
     }
 
@@ -132,19 +128,7 @@ impl StaTxBlockAck {
         self.answered = [None; TX_BLOCK_ACK_MAX_TIDS];
         self.delba = [Owing::Clear; TX_BLOCK_ACK_MAX_TIDS];
         self.admitted = admitted;
-        self.changed = true;
         self.retime();
-    }
-
-    /// Whether an operational agreement may have changed since
-    /// [`Self::settled`].
-    pub(crate) const fn changed(&self) -> bool {
-        self.changed
-    }
-
-    /// The link's holder heard every operational agreement.
-    pub(crate) fn settled(&mut self) {
-        self.changed = false;
     }
 
     /// Take the timing and the queued negotiations again after a change of
@@ -221,7 +205,6 @@ impl StaTxBlockAck {
     /// attempts. While the station has no `room` to send nothing is taken.
     pub(crate) fn poll(&mut self, now: Instant, room: SendRoom) -> Option<TxBlockAckOwed> {
         if self.timing.is_some_and(|at| now >= at) {
-            self.changed = true;
             // At most one expiry per agreement.
             for _ in ALL_TIDS {
                 if self.originator.expire_next(now).is_none() {
@@ -275,7 +258,6 @@ impl StaTxBlockAck {
     /// retry interval while attempts remain.
     pub(crate) fn request_failed(&mut self, tid: WmmUserPriority, now: Instant) {
         self.originator.transmit_failed(tid, now);
-        self.changed = true;
         self.retime();
     }
 
@@ -286,7 +268,6 @@ impl StaTxBlockAck {
     /// and owes a DELBA, so the access point keeps no agreement of its own.
     pub(crate) fn on_action(&mut self, action: BlockAckAction, now: Instant) -> bool {
         let taken = self.take_action(action, now);
-        self.changed |= taken;
         self.retime();
         taken
     }

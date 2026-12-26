@@ -117,8 +117,7 @@ pub struct StaAssociationRuntime {
 #[derive(Debug)]
 enum AssociationStage {
     Initial(RequestEpoch),
-    /// A complete next epoch, starting only at its scheduled comeback time.
-    Comeback(RequestEpoch),
+    /// The one behind a temporary refusal, which starts at its comeback time.
     Returned(RequestEpoch),
 }
 
@@ -153,8 +152,8 @@ impl RequestEpoch {
 
 /// The longest comeback time the vendor waits for.
 const MAXIMUM_COMEBACK: ComebackTime = ComebackTime::new(5_000);
-/// The vendor comes back this many TUs after the named comeback time.
-const COMEBACK_MARGIN_TU: u32 = 100;
+/// The vendor comes back so long after the named comeback time.
+const COMEBACK_MARGIN: ComebackTime = ComebackTime::new(100);
 
 impl StaAssociationRuntime {
     pub const fn new(
@@ -179,16 +178,8 @@ impl StaAssociationRuntime {
     /// one-second deadline, or say when the retry schedule calls for a new
     /// request.
     pub fn poll(&mut self, now: Instant) -> StaAssociationPoll {
-        if let AssociationStage::Comeback(epoch) = &self.stage {
-            if now < epoch.start {
-                return StaAssociationPoll::Idle;
-            }
-            self.stage = AssociationStage::Returned(*epoch);
-        }
         let epoch = match &mut self.stage {
-            AssociationStage::Initial(epoch)
-            | AssociationStage::Comeback(epoch)
-            | AssociationStage::Returned(epoch) => epoch,
+            AssociationStage::Initial(epoch) | AssociationStage::Returned(epoch) => epoch,
         };
         if now >= epoch.deadline {
             return StaAssociationPoll::Failed {
@@ -209,7 +200,6 @@ impl StaAssociationRuntime {
     /// the next scheduled request or the epoch's deadline.
     pub fn next_deadline(&self) -> Instant {
         match &self.stage {
-            AssociationStage::Comeback(epoch) => epoch.start,
             AssociationStage::Initial(epoch) | AssociationStage::Returned(epoch) => {
                 epoch.next_deadline()
             }
@@ -220,9 +210,7 @@ impl StaAssociationRuntime {
     /// credit. A retry's earlier due time is not a wake source in that wait.
     pub(crate) fn response_deadline(&self) -> Instant {
         match &self.stage {
-            AssociationStage::Initial(epoch)
-            | AssociationStage::Comeback(epoch)
-            | AssociationStage::Returned(epoch) => epoch.deadline,
+            AssociationStage::Initial(epoch) | AssociationStage::Returned(epoch) => epoch.deadline,
         }
     }
 
@@ -264,11 +252,10 @@ impl StaAssociationRuntime {
         if !matches!(self.stage, AssociationStage::Initial(_)) || comeback > MAXIMUM_COMEBACK {
             return Self::fail(StaAssociationFailure::ComebackRefused { comeback });
         }
-        // The checked comeback is at most 5000 TUs; widening before the
-        // fixed margin/product preserves its exact value.
         // The station waits on its own clock, the image's monotonic time.
-        let wait = ComebackTime::new(comeback.get().saturating_add(COMEBACK_MARGIN_TU))
-            .span::<oer_portable_time_values::Monotonic>();
+        let wait = comeback
+            .span::<oer_portable_time_values::Monotonic>()
+            .saturating_add(COMEBACK_MARGIN.span());
         let Some(until) = now.checked_add(wait) else {
             return Self::fail(StaAssociationFailure::DeadlineOverflow);
         };
@@ -276,7 +263,7 @@ impl StaAssociationRuntime {
             Ok(epoch) => epoch,
             Err(error) => return Self::fail(error),
         };
-        self.stage = AssociationStage::Comeback(epoch);
+        self.stage = AssociationStage::Returned(epoch);
         StaAssociationEvent::Going
     }
 

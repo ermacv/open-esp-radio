@@ -133,6 +133,81 @@ mod associated_peer {
         assert_eq!(ht.format.he(), None);
     }
 
+    /// HE is offered by both of its elements, each of which parses; without that the network is joined as
+    /// an HT one.
+    #[test]
+    fn he_needs_both_of_its_elements() {
+        use super::super::{StaHePower, StaPhyRequest, negotiate};
+        use oer_protocols_ieee80211_contracts_lower_mac::{PhyFormat, Width};
+        use oer_protocols_ieee80211_wire::power::Dbm;
+        use oer_protocols_ieee80211_wire::station::{HeUlMuPowerCapability, StaPowerCapability};
+        let power = StaHePower {
+            power_capability: StaPowerCapability::new(Dbm::new(-6), Dbm::new(20)).unwrap(),
+            ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([20; 10]).unwrap(),
+        };
+        let formats = PhyFormat::He.set().union(PhyFormat::Ht.set());
+        let request = StaPhyRequest::<TwoBands>::new(formats, Width::Mhz20).unwrap();
+        let offers = |access_point: &ScanRecord| {
+            let (_, phy) = negotiate(&request, power, access_point, &[], channel_6()).unwrap();
+            matches!(phy, NegotiatedPhy::He { .. })
+        };
+        assert!(offers(&he_access_point()));
+        let mut without = he_access_point();
+        without.set_he_operation_ie(&[]).unwrap();
+        assert!(!offers(&without));
+        let mut without = he_access_point();
+        without.set_he_capability_ie(&[]).unwrap();
+        assert!(!offers(&without));
+    }
+
+    /// A response that lacks one HE element, or both, does not take the station as an HE one.
+    #[test]
+    fn an_he_association_needs_both_elements_of_the_response() {
+        for (capability, operation) in [
+            (&HE20_MCS9_CAPABILITY[..], &[][..]),
+            (&[][..], &HE20_OPERATION[..]),
+            (&[][..], &[][..]),
+        ] {
+            let mut response = response(0);
+            response.he = oer_protocols_ieee80211_wire::station::ResponseHeElements::new(
+                capability, operation,
+            )
+            .unwrap();
+            let derived = StaAssociatedPeer::derive(
+                &he_access_point(),
+                ErpProtection::NONE,
+                &response,
+                he_mode(),
+                channel_6(),
+            );
+            assert!(derived.unwrap_err().he());
+        }
+    }
+
+    /// A network without WMM contends as DCF does, and one whose WMM element cannot be read by the
+    /// defaults of WMM.
+    #[test]
+    fn an_unreadable_wmm_element_is_no_missing_one() {
+        use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
+        let edca = |access_point: &ScanRecord| {
+            StaAssociatedPeer::derive(
+                access_point,
+                ErpProtection::NONE,
+                &response(0),
+                ht_mode(),
+                channel_6(),
+            )
+            .unwrap()
+            .edca
+        };
+        let mut access_point = he_access_point();
+        assert_eq!(edca(&access_point), WmmParameterSet::DCF);
+        access_point
+            .set_wmm_ie(&[221, 7, 0, 0x50, 0xf2, 2, 1, 1, 0])
+            .unwrap();
+        assert_eq!(edca(&access_point), WmmParameterSet::WMM_DEFAULT);
+    }
+
     /// An access point is associated with only by a rate both sides have on the channel, and the
     /// link has no other.
     #[test]
@@ -153,6 +228,7 @@ mod associated_peer {
             Err(StaAssociatedPeerError::NoCommonRate),
             "it names DSSS and CCK alone"
         );
+        assert!(!StaAssociatedPeerError::NoCommonRate.he());
         access_point
             .set_extended_supported_rates(&[0x18, 0x30])
             .unwrap();
@@ -360,6 +436,22 @@ mod request {
 
     const BELOW_HE: Set<PhyFormat> = PhyFormat::NonHt.set().union(PhyFormat::Ht.set());
 
+    /// Two requests are one where both their formats and their width are.
+    #[test]
+    fn a_request_is_its_formats_and_its_width() {
+        let request = |formats, widest| StaPhyRequest::<WithoutHe>::new(formats, widest).unwrap();
+        let ht = PhyFormat::Ht.set();
+        let one = request(ht, Width::Mhz20);
+        assert!(one == request(ht, Width::Mhz20));
+        assert!(one != request(ht, Width::Mhz40));
+        assert!(one != request(BELOW_HE, Width::Mhz20));
+        let printed = std::format!("{one:?}");
+        assert!(
+            printed.contains("Ht") && printed.contains("Mhz20"),
+            "{printed}"
+        );
+    }
+
     /// The constructor answers a request at run time as it does a constant:
     /// each refusal with its datum, and the requests the chip offers built.
     #[test]
@@ -426,6 +518,7 @@ fn each_beacon_says_its_own_erp_protection() {
     for (elements, said) in [
         (&[42, 1, 0x02, 42, 1, 0x00][..], asks(true, false)),
         (&[42, 1, 0x00, 42, 1, 0x02], asks(true, false)),
+        (&[42, 1, 0x02, 42, 1, 0x02], asks(true, false)),
         (&[42, 1, 0x00], ErpProtection::NONE),
         (&[], ErpProtection::NONE),
         (&[42, 2, 0x02, 0x02], asks(true, true)),

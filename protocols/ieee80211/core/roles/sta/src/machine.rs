@@ -1296,8 +1296,6 @@ enum HandshakeStep {
     Await,
     /// Message 2 is owed.
     Send,
-    /// Message 2's terminal.
-    AwaitSent,
 }
 
 /// The connected station.
@@ -2541,8 +2539,7 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities> Station<'r, 'id, T, K> {
             .config
             .tx_block_ack
             .as_mut()
-            .filter(|_| connected.tx_block_ack == TxAgreements::Started)
-            .filter(|tx| tx.changed())?;
+            .filter(|_| connected.tx_block_ack == TxAgreements::Started)?;
         for tid in WmmUserPriority::ALL {
             let told = tid.select_mut(agreements);
             let now = tx.stands(tid);
@@ -2558,7 +2555,6 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities> Station<'r, 'id, T, K> {
             };
             return Some(StationCommand::Agreement(ticket, tid, agreed));
         }
-        tx.settled();
         None
     }
 
@@ -2894,30 +2890,19 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities> Station<'r, 'id, T, K> {
                             | BackgroundStep::HomeListen { until } => Some(until),
                             _ => None,
                         });
+                let room = frame_room(connected, &self.absence, &self.courier);
                 let management = connected
                     .rsn
                     .as_ref()
                     .and_then(|rsn| rsn.management.as_ref())
-                    .and_then(|management| {
-                        management.deadline(
-                            if connected.transmission != Transmission::Free
-                                || !self.courier.has_block()
-                                || !self.absence.is_home()
-                                || connected.power.asleep()
-                            {
-                                SendRoom::Blocked
-                            } else {
-                                SendRoom::Free
-                            },
-                        )
-                    });
-                let room = agreements_room(connected, &self.absence, &self.courier);
+                    .and_then(|management| management.deadline(room));
+                let agreements = agreements_room(connected, &self.absence, &self.courier);
                 let tx_block_ack = self
                     .config
                     .tx_block_ack
                     .as_ref()
                     .filter(|_| connected.tx_block_ack == TxAgreements::Started)
-                    .and_then(|tx| tx.deadline(room));
+                    .and_then(|tx| tx.deadline(agreements));
                 let renewal = connected
                     .rsn
                     .as_ref()
@@ -2925,13 +2910,9 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities> Station<'r, 'id, T, K> {
                     .map(RsnStaResponseDeadline::deadline);
                 let watch = match &connected.standing {
                     Standing::Stands(watch) => {
-                        let goes = if connected.transmission == Transmission::Free
-                            && data_link_up(connected, &self.absence)
-                            && self.courier.has_block()
-                        {
-                            ProbeGoes::Now
-                        } else {
-                            ProbeGoes::Later
+                        let goes = match room {
+                            SendRoom::Free => ProbeGoes::Now,
+                            SendRoom::Blocked => ProbeGoes::Later,
                         };
                         watch.deadline(goes, &self.config.link)
                     }
@@ -3450,16 +3431,6 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                 )
             }
             (State::Handshake(handshake), done) => match (handshake.step, done) {
-                (
-                    HandshakeStep::AwaitSent,
-                    Done::Frame {
-                        purpose: TxPurpose::HandshakeResponse,
-                        ..
-                    },
-                ) => {
-                    handshake.step = HandshakeStep::Await;
-                    Change::Keep
-                }
                 (_, Done::Tick)
                     if matches!(
                         handshake.deadline.poll(now),
@@ -3679,14 +3650,6 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                     }
                 }
                 Sending::Probe | Sending::LinkProbe | Sending::SaQuery | Sending::Delba => {}
-            }
-            if let Some(background) = &connected.background
-                && background.step == BackgroundStep::NeedAbsence
-                && background.skipped >= self.config.skipped_absences
-            {
-                connected.background = None;
-                self.commands
-                    .scan_ends(Some(BackgroundScanEnd::CancelledAbsences));
             }
             self.background_done(connected);
             return Ok(());
@@ -4393,12 +4356,17 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                         }
                         None
                     }
-                    ScanStep::NeedConfigure if self.courier.may_receive() => {
-                        scan.step = ScanStep::AwaitConfigured;
-                        self.configure((
+                    ScanStep::NeedConfigure => {
+                        let rule = (
                             StationReceive::OtherBssManagement,
                             InterfaceProtection::Open,
-                        ))
+                        );
+                        let owed = self.configure(rule);
+                        // The rule before it is still being set.
+                        if owed.is_some() {
+                            scan.step = ScanStep::AwaitConfigured;
+                        }
+                        owed
                     }
                     ScanStep::NeedProbe { until } => {
                         match self.encode_probe(
@@ -4425,7 +4393,6 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                         }
                     }
                     ScanStep::AwaitStart
-                    | ScanStep::NeedConfigure
                     | ScanStep::AwaitConfigured
                     | ScanStep::Listen { .. }
                     | ScanStep::AwaitEnd => None,
@@ -4564,10 +4531,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
         protection: EapolProtection,
         aes: &mut E,
     ) -> Change<T, K> {
-        if !matches!(
-            handshake.step,
-            HandshakeStep::Await | HandshakeStep::AwaitSent
-        ) {
+        if handshake.step != HandshakeStep::Await {
             return Change::Keep;
         }
         // Message 3's key data is unwrapped here, in the step that takes it.
@@ -4630,7 +4594,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
         );
         let unsent = match sent {
             Ok(transmit) => {
-                handshake.step = HandshakeStep::AwaitSent;
+                handshake.step = HandshakeStep::Await;
                 return (
                     Change::Keep,
                     ActionProgress::Action(Owed::Command(transmit)),
@@ -4863,16 +4827,6 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
         }
         if let Some(action) = self.owe_renewal(connected, until, aes, events) {
             return owed(connected, action);
-        }
-        // Without a background scan and an owed wake, the background owes
-        // nothing: the connected link's every turn ends here, its action's
-        // place untouched.
-        if connected.background.is_none()
-            && !(connected.wake == Owing::Owed
-                && !connected.power.asleep()
-                && (connected.transmission == Transmission::Free))
-        {
-            return (Change::Keep, ActionProgress::Wait);
         }
         match self.owe_background(connected, now, arbiter) {
             Ok(progress) => (Change::Keep, progress),
@@ -5272,11 +5226,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                 // The network's own channel: no absence.
                 BackgroundStep::NeedAbsence if background.visit.channel == home => {
                     owed = self.configure(bss_rules(bssid, Rules::<K>::WIDENED, protection));
-                    if owed.is_some() {
-                        BackgroundStep::AwaitWidened
-                    } else {
-                        step
-                    }
+                    behind(&owed, step, BackgroundStep::AwaitWidened)
                 }
                 BackgroundStep::NeedAbsence => {
                     let listens = (background.visit.channel, self.config.dwell);
@@ -5295,9 +5245,9 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                     self.absence.ready(arbiter);
                     BackgroundStep::AwaitStart
                 }
-                BackgroundStep::NeedConfigure if self.courier.may_receive() => {
+                BackgroundStep::NeedConfigure => {
                     owed = self.configure((StationReceive::OtherBssManagement, protection));
-                    BackgroundStep::AwaitConfigured
+                    behind(&owed, step, BackgroundStep::AwaitConfigured)
                 }
                 BackgroundStep::NeedProbe if (connected.transmission == Transmission::Free) => {
                     let until = back.unwrap_or_else(|| now.saturating_add(self.config.dwell));
@@ -5314,9 +5264,9 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                         Probed::Waits => BackgroundStep::NeedProbe,
                     }
                 }
-                BackgroundStep::NeedHome if self.courier.may_receive() => {
+                BackgroundStep::NeedHome => {
                     owed = self.configure(bss_rules(bssid, Rules::<K>::MEMBER, protection));
-                    BackgroundStep::AwaitHome
+                    behind(&owed, step, BackgroundStep::AwaitHome)
                 }
                 BackgroundStep::NeedWake if (connected.transmission == Transmission::Free) => {
                     says = Some(StationIs::Home);
@@ -5338,9 +5288,9 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                         Probed::Waits => BackgroundStep::HomeProbe { until },
                     }
                 }
-                BackgroundStep::Narrow(reason) if self.courier.may_receive() => {
+                BackgroundStep::Narrow(reason) => {
                     owed = self.configure(bss_rules(bssid, Rules::<K>::MEMBER, protection));
-                    BackgroundStep::AwaitNarrowed(reason)
+                    behind(&owed, step, BackgroundStep::AwaitNarrowed(reason))
                 }
                 step => step,
             };
@@ -5642,10 +5592,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                         let capabilities = self.config.association;
                         let phy = join.phy.elements(capabilities);
                         let address = self.config.address;
-                        let listen_interval =
-                            oer_protocols_ieee80211_wire::management::ListenInterval::new(
-                                self.config.listen_interval.get(),
-                            );
+                        let listen_interval = self.config.listen_interval.interval();
                         let access_point = &join.access_point;
                         let rsn = &join.rsn;
                         let Some(rate) = before_link(join.channel) else {
@@ -5988,9 +5935,14 @@ const fn refusal(why: Unsent) -> Option<TxRefusal> {
     }
 }
 
-/// Whether the transmit agreements of `connected` may owe something now: its link carries, and what
-/// they give goes at once.
-fn agreements_room<T: StaTypes, K>(
+/// `next`, once the rule that is `owed` is on its way; `step` while the one before it is still being
+/// set.
+const fn behind<A>(owed: &Option<A>, step: BackgroundStep, next: BackgroundStep) -> BackgroundStep {
+    if owed.is_some() { next } else { step }
+}
+
+/// Whether a frame of `connected`'s own goes at once: its link carries, and nothing of its own is out.
+fn frame_room<T: StaTypes, K>(
     connected: &Connected<T, K>,
     absence: &AbsenceRight<'_, T::ArbiterPath>,
     courier: &Courier<T, K>,
@@ -5998,9 +5950,22 @@ fn agreements_room<T: StaTypes, K>(
     if connected.transmission == Transmission::Free
         && data_link_up(connected, absence)
         && courier.has_block()
-        && courier.may_ask()
     {
         SendRoom::Free
+    } else {
+        SendRoom::Blocked
+    }
+}
+
+/// Whether the transmit agreements of `connected` may owe something now: what they give goes at once,
+/// and the engine may be asked.
+fn agreements_room<T: StaTypes, K>(
+    connected: &Connected<T, K>,
+    absence: &AbsenceRight<'_, T::ArbiterPath>,
+    courier: &Courier<T, K>,
+) -> SendRoom {
+    if courier.may_ask() {
+        frame_room(connected, absence, courier)
     } else {
         SendRoom::Blocked
     }

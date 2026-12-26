@@ -526,3 +526,25 @@ fn an_early_refusal_is_ignored_and_a_slow_access_point_is_awaited() {
         StaSaeEvent::Authenticated(_)
     ));
 }
+
+/// The longest token that the station keeps goes in its Commit whole, in the form of either method.
+#[test]
+fn the_longest_token_goes_whole() {
+    for pwe in [SaePwe::HuntingAndPecking, SaePwe::HashToElement] {
+        let (mut station, first) = start(pwe, Instant::EPOCH);
+        let token = [0xa5; STA_SAE_TOKEN_CAPACITY];
+        let mut body = std::vec![19, 0];
+        if pwe == SaePwe::HashToElement {
+            body.extend_from_slice(&[255, u8::try_from(token.len() + 1).unwrap(), 93]);
+        }
+        body.extend_from_slice(&token);
+        let event = station.hear(
+            &from_access_point(1, 76, &body),
+            Instant::from_micros(1_000),
+        );
+        assert!(matches!(event, StaSaeEvent::Going), "{event:?}");
+        let again = station.sent(Instant::from_micros(1_000));
+        assert!(again.body().windows(token.len()).any(|part| part == token));
+        assert!(again.body().len() > first.body().len());
+    }
+}

@@ -133,11 +133,6 @@ impl<T: StaTypes, K> Courier<T, K> {
         self.permits().is_some_and(|has| has.ask.is_home())
     }
 
-    /// Whether the interface's receive rule may be set.
-    pub(super) fn may_receive(&self) -> bool {
-        self.permits().is_some_and(|has| has.receive.is_home())
-    }
-
     /// Give the frame `tag` that `write` encodes, as `order` says; `None` when one is on its way.
     ///
     /// # Errors

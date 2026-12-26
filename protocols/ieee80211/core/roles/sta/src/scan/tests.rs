@@ -1,6 +1,4 @@
-use super::{
-    BssObservation, ScanCompleteness, ScanObservation, ScanRoom, ScanTable, best_matching_ssid,
-};
+use super::{ScanCompleteness, ScanObservation, ScanRoom, ScanTable};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{
@@ -22,6 +20,12 @@ pub(crate) fn empty<const N: usize>() -> ScanTable<'static, N> {
 /// A channel of 2.4 GHz.
 fn channel(number: u8, width: ChannelWidth) -> Channel {
     Channel::ghz2_4(number, width).unwrap()
+}
+
+/// Whether a network of this name is in the table.
+fn holds<const N: usize>(table: &ScanTable<'_, N>, ssid: &[u8]) -> bool {
+    let mut heard = table.observations();
+    heard.any(|observation| observation.record.ssid_bytes() == ssid)
 }
 
 #[test]
@@ -54,10 +58,10 @@ fn vacant_scan_slots_never_appear_as_observations() {
         );
     }
     assert_eq!(table.records().count(), 2);
-    assert!(best_matching_ssid(table.observations(), b"test").is_some());
+    assert!(holds(&table, b"test"));
     table.clear();
     assert_eq!(table.records().count(), 0);
-    assert!(best_matching_ssid(table.observations(), b"test").is_none());
+    assert!(!holds(&table, b"test"));
     assert_eq!(
         table.observe_management(&frame, 6, Some(-40), None),
         ScanObservation::Inserted { index: 0 }
@@ -96,7 +100,7 @@ fn a_connects_scan_keeps_its_table_for_its_network_however_crowded_the_air() {
         table.observe_network(&beacon(9, b""), 13, Some(-58), None, b"lab"),
         ScanObservation::Updated { index: 0 }
     );
-    assert!(best_matching_ssid(table.observations(), b"lab").is_some());
+    assert!(holds(&table, b"lab"));
     assert_eq!(table.summary().completeness, ScanCompleteness::Complete);
     // Without the network, the same air fills the table and loses it.
     let mut crowded = empty::<2>();
@@ -107,7 +111,7 @@ fn a_connects_scan_keeps_its_table_for_its_network_however_crowded_the_air() {
         crowded.observe_management(&beacon(9, b"lab"), 13, Some(-60), None),
         ScanObservation::Dropped
     );
-    assert!(best_matching_ssid(crowded.observations(), b"lab").is_none());
+    assert!(!holds(&crowded, b"lab"));
 }
 
 /// Two networks are heard again and again in a full table, each by turns, and a third beside them:
@@ -642,42 +646,15 @@ fn latest_hidden_beacon_preserves_probe_response_ssid() {
     );
     assert_eq!(table.records().next().unwrap().ssid_bytes(), b"test");
     assert_eq!(table.observations().next().unwrap().rssi, Some(-55));
-}
 
-#[test]
-fn strongest_exact_ssid_ignores_invalid_channel() {
-    let mut records = [ScanRecord::new(
-        oer_protocols_ieee80211_wire::address::Bssid::new(
-            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1]))
-                .unwrap(),
-        )
-        .unwrap(),
-    ); 3];
-    let mut observations = [None; 3];
-    for ((record, observation), (rssi, channel)) in records.iter_mut().zip(&mut observations).zip([
-        (Some(-70), 1),
-        (Some(-25), 6),
-        (Some(-10), 0),
-    ]) {
-        record.set_ssid(b"test").unwrap();
-        *observation = Some(BssObservation {
-            record: *record,
-            channel,
-            erp: oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
-            rssi,
-            received_at: None,
-        });
-    }
-    let observations = observations.map(Option::unwrap);
+    // A network that names itself anew has the new name.
+    let mut renamed = probe;
+    renamed[38..42].copy_from_slice(b"next");
     assert_eq!(
-        best_matching_ssid(&observations, b"test").unwrap().channel,
-        6
+        table.observe_management(&renamed, 1, Some(-55), None),
+        ScanObservation::Updated { index: 0 }
     );
-    // An unknown level ranks below every known one.
-    let mut unknown = observations;
-    unknown[1].rssi = None;
-    unknown[0].rssi = Some(-90);
-    assert_eq!(best_matching_ssid(&unknown, b"test").unwrap().channel, 1);
+    assert_eq!(table.records().next().unwrap().ssid_bytes(), b"next");
 }
 
 /// A beacon (or, with `subtype` 5, a probe response) carrying every element
@@ -769,14 +746,6 @@ fn parse_management_never_panics(count: usize) {
     oer_protocols_ieee80211_wire::fuzz::inputs(&seeds, count, 320, |frame| {
         if let Some(record) = parse_management(frame) {
             read_record(&record);
-            let observation = BssObservation {
-                record,
-                channel: record.ds_channel.unwrap_or(1),
-                erp: oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
-                rssi: None,
-                received_at: None,
-            };
-            let _ = best_matching_ssid([&observation], b"test");
         }
     });
 }
