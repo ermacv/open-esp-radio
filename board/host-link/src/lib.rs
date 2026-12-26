@@ -3,8 +3,8 @@
 //!
 //! The link knows what every program over it is asked by itself and nothing else: every
 //! other message is a number and a payload, which a call reads as
-//! its request's response type. It stores nothing; the device's diagnostic lines
-//! come back as text for the caller to print.
+//! its request's response type. It stores nothing; what the device says beside its answers
+//! comes back for the caller to print, read by the one [`Console`].
 //!
 //! A boot is named by its Hello, the first frame of its start; [`Link::boot`] also asks a
 //! running boot for it again. Each frame carries the low octet of its start's number, so a
@@ -48,17 +48,21 @@ use serde::Deserialize;
 use state::{Runs, Said, State};
 use zeroize::Zeroizing;
 
+mod beside;
+mod console;
 mod error;
 mod log;
-mod notes;
+mod naming;
 mod state;
 mod target;
 mod transport;
 mod worker;
 
+pub use beside::REOPENED;
+pub use console::{Came, Console, Noted};
 pub use error::{CallError, LinkError, NotSent};
-pub use log::{Heard, LogReader};
-pub use notes::Notes;
+pub use log::{Heard, Held, Voice};
+pub use naming::{MAX_WAITING, Naming};
 pub use state::{MAX_PENDING, NOTES_CAPACITY, PAST_BOOTS};
 pub use target::SerialLine;
 
@@ -155,14 +159,12 @@ pub struct BootStats {
     pub unawaited: u64,
 }
 
-/// The device's diagnostic lines and those of its log since the last [`Link::take_notes`].
+/// What the device said beside its answers since the last [`Link::take_notes`].
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DeviceNotes {
-    /// Each line rendered as text.
-    pub lines: Vec<String>,
-    /// The lines of the program's log, and what it lost of them.
-    pub log: Vec<Heard>,
-    /// Lines displaced before this call took them.
+    /// Its lines in their order, for a [`Naming`] to give each its image.
+    pub said: Vec<Noted>,
+    /// How many of them were displaced before this call took them.
     pub lost: u64,
 }
 

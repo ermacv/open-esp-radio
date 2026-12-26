@@ -16,6 +16,9 @@ use super::{Brand, Child, PoolPath, Root};
 pub trait PoolSet {
     /// The owned pools, branded by the installation that issued them.
     type Pools<'id, Path: PoolPath>;
+    /// The proof that an installation has ended, which its scope gives ([`branded`]): `()` where a
+    /// layout leaves nothing in the hardware.
+    type End<'id>;
 
     /// Assemble the complete set from its single construction authority.
     fn build<'id, Path: PoolPath>(builder: PoolBuilder<'id, Path>) -> Self::Pools<'id, Path>;
@@ -73,12 +76,31 @@ impl<'id, P: PoolSet, Id: PathIdentity> Mint<'id, P, Id> {
 /// `'id` can leave the callback. A nested call has its own brand, so its
 /// pools cannot be substituted for this installation's. The callback's
 /// future is made in its place inside this one and polled there.
+///
+/// An installation that returns has ended: its callback gives the proof
+/// ([`PoolSet::End`]) beside its answer. One that never returns gives none:
+///
+/// ```
+/// use core::convert::Infallible;
+/// use oer_protocols_radio_contracts_installation::{PoolSet, branded};
+/// async fn for_good<P: PoolSet>() -> Infallible {
+///     branded::<P, _>(async |_mint, _grant| core::future::pending().await).await
+/// }
+/// ```
+///
+/// ```compile_fail,E0308
+/// use oer_protocols_radio_contracts_installation::{PoolSet, branded};
+/// async fn left<P: PoolSet>() {
+///     branded::<P, _>(async |_mint, _grant| ((), ())).await
+/// }
+/// ```
 pub fn branded<P: PoolSet, R>(
-    install: impl for<'id> AsyncFnOnce(Mint<'id, P>, Grant<'id>) -> R,
+    install: impl for<'id> AsyncFnOnce(Mint<'id, P>, Grant<'id>) -> (P::End<'id>, R),
 ) -> impl core::future::Future<Output = R> {
     generation(async move |grant| {
         pinned!(installed = install(Mint::new(), grant));
-        installed.await
+        let (_, answer) = installed.await;
+        answer
     })
 }
 
@@ -109,6 +131,7 @@ impl<'id, Path: PoolPath> PoolBuilder<'id, Path> {
 
 impl PoolSet for () {
     type Pools<'id, Path: PoolPath> = ();
+    type End<'id> = ();
 
     fn build<'id, Path: PoolPath>(_: PoolBuilder<'id, Path>) {}
 }
@@ -117,6 +140,7 @@ macro_rules! tuple_set {
     ($($index:literal => $part:ident),+) => {
         impl<$($part: PoolSet),+> PoolSet for ($($part,)+) {
             type Pools<'id, Path: PoolPath> = ($($part::Pools<'id, Child<Path, $index>>,)+);
+            type End<'id> = ($($part::End<'id>,)+);
 
             fn build<'id, Path: PoolPath>(builder: PoolBuilder<'id, Path>) -> Self::Pools<'id, Path> {
                 ($($part::build(PoolBuilder { brand: builder.brand, path: PhantomData }),)+)

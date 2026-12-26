@@ -27,6 +27,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RetuneCause, RetuneFailure, RetunePoll, Running, Seal, Sent, SingleEnd, SingleResponse,
     StartFailed, StartFailure, StartPoll, Starting, StationReceive, StopFrom, StopPoll, StopRight,
     Stopped, SupportedChannel, TsfIs, TsfNow, TsfPlace, TxOutcome, TxResponse, UnitOffset,
+    life::left_as_it_stands,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{AccessPointModel, ModelCaps, StationModel};
@@ -387,8 +388,9 @@ impl<H: Dma> ReceiveSide for Told<H> {
 
 type Transmit<'p, 'id, B> =
     TxSide<'p, 'id, ModelCaps, Queue, Record, B, PLACE, FRAMES, TX_BYTES, 4>;
+type TestParts<H, L> = PortParts<'static, Types<L>, Told<H>>;
 type TestPort<'p, 'id, H, L> =
-    Port<'static, 'id, Types<L>, Transmit<'p, 'id, <H as Home>::Brand>, Told<H>>;
+    Port<'p, 'static, 'id, Types<L>, Transmit<'p, 'id, <H as Home>::Brand>, Told<H>>;
 
 /// The home of an arena in the MAC's window.
 trait Dma: Home<Brand: Brand<Window = DmaWindow>> {}
@@ -397,16 +399,30 @@ impl<H: Home<Brand: Brand<Window = DmaWindow>>> Dma for H {}
 /// The place of what each queue carries.
 type Air<'id> = TxAir<'id, ModelCaps, Chain<Queue>>;
 
+/// What outlives an installation: the port's parts, the buffers' side of its transmit path, and the
+/// hardware under them.
+struct Bench<H: Dma, L: Layout + 'static> {
+    parts: Occupied<'static, TestParts<H, L>>,
+    book: &'static mut device::SuiteBook<H::Brand, PLACE>,
+    transmit: Occupied<'static, device::SuiteInstallation<H::Brand, PLACE>>,
+    session: Rc<Session>,
+    lines: LineStores,
+    lingers: Rc<Cell<bool>>,
+    landing: Rc<RefCell<Landing>>,
+    clock: &'static VirtualClock,
+    handler: LatchRaise<MacInterruptSeenSet>,
+}
+
 /// The port under the suite, with what its hardware does.
-struct Stand<'q, 'p, 'id, H: Dma, L: Layout> {
-    port: Occupied<'q, TestPort<'p, 'id, H, L>>,
+struct Stand<'p, 'id, H: Dma, L: Layout> {
+    port: TestPort<'p, 'id, H, L>,
     session: Rc<Session>,
     /// What was done to the handler's line, over every run.
     lines: LineStores,
     lingers: Rc<Cell<bool>>,
     landing: Rc<RefCell<Landing>>,
     clock: &'static VirtualClock,
-    handler: LatchRaise<MacInterruptSeenSet>,
+    handler: &'p LatchRaise<MacInterruptSeenSet>,
     /// What may go wrong now.
     wrongs: Vec<Wrong>,
     /// Whether the air keeps its chains.
@@ -417,16 +433,12 @@ struct Stand<'q, 'p, 'id, H: Dma, L: Layout> {
     blocks: Vec<Block<TxRoom<H::Brand, PLACE, TX_BYTES>, FRAMES>>,
 }
 
-impl<'q, 'p, 'id, H: Dma, L: Layout> Stand<'q, 'p, 'id, H, L>
+impl<H: Dma, L: Layout + 'static> Bench<H, L>
 where
     H::Brand: Brand<Place = ArenaPlace<H::Brand, PLACE>, Right: OfOneTest>,
 {
-    /// The port of a stopped radio, over parts of its own.
-    fn new(
-        key: PortKey<'id>,
-        place: &'q mut MaybeUninit<TestPort<'p, 'id, H, L>>,
-        air: &'p mut MaybeUninit<Air<'id>>,
-    ) -> Self {
+    /// The parts of a stopped radio.
+    fn new() -> Self {
         let (arena, mut fresh) = Arena::claim(<H::Brand as Brand>::Right::right());
         let buffers = fresh.by_ref().take(RING).collect();
         let spares: &'static HandleSet<H::Brand> = Box::leak(Box::default());
@@ -486,15 +498,9 @@ where
         let (handler, seen) = Box::leak(Box::new(Latch::new())).split();
         let (_, fatal) = Box::leak(Box::new(AffineSpscQueue::new())).split();
         Self {
-            port: Port::build(
-                place,
-                Rights::new(key),
+            parts: PortParts::build(
+                Box::leak(Box::new(MaybeUninit::uninit())),
                 (
-                    TxSide {
-                        book,
-                        installation,
-                        air: TxAir::build(air),
-                    },
                     Told {
                         side,
                         landing: Rc::clone(&landing),
@@ -507,10 +513,47 @@ where
                 (session.counter(), clock, ()),
                 channel().channel(),
             ),
+            book,
+            transmit: installation,
             session,
             lines,
             lingers,
             landing,
+            clock,
+            handler,
+        }
+    }
+}
+
+impl<'p, 'id, H: Dma, L: Layout + 'static> Stand<'p, 'id, H, L> {
+    /// The port of the installation of `key` over `bench`.
+    fn over(
+        key: PortKey<'id>,
+        bench: &'p mut Bench<H, L>,
+        air: &'p mut MaybeUninit<Air<'id>>,
+    ) -> Self {
+        let Bench {
+            parts,
+            book,
+            transmit,
+            session,
+            lines,
+            lingers,
+            landing,
+            clock,
+            handler,
+        } = bench;
+        let tx = TxSide {
+            book,
+            installation: transmit,
+            air: TxAir::build(air),
+        };
+        Self {
+            port: Port::over(Rights::new(key), tx, parts),
+            session: Rc::clone(session),
+            lines: Rc::clone(lines),
+            lingers: Rc::clone(lingers),
+            landing: Rc::clone(landing),
             clock,
             handler,
             wrongs: [Wrong::Walk, Wrong::Fatal, Wrong::Phy].to_vec(),
@@ -537,7 +580,7 @@ fn numbered(number: u8) -> SupportedChannel<ModelCaps> {
     SupportedChannel::new(permitted).unwrap()
 }
 
-impl<H: Dma, L: Layout> Stand<'_, '_, '_, H, L> {
+impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
     fn queues(&self) -> &'static Model {
         self.session.log().answers()
     }
@@ -611,7 +654,7 @@ enum Wrong {
 
 type Writes = Vec<(u32, u32)>;
 
-impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'_, 'p, 'id, H, L> {
+impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L> {
     type Port = TestPort<'p, 'id, H, L>;
     type Record = Writes;
     type State = Vec<Vec<u32>>;
@@ -685,7 +728,7 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'_, 'p, 'id, H
             })
         });
         assert_eq!(laid, Ok(()));
-        let mut one = One(single(&*self.port, RATE, TxResponse::Ack, 1));
+        let mut one = One(single(&self.port, RATE, TxResponse::Ack, 1));
         assert_eq!(self.port.publish(category, &mut one), Published::Sent);
         self.air();
     }
@@ -765,30 +808,43 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'_, 'p, 'id, H
     }
 }
 
+/// `installation` polled to its end, which it reaches at once.
+fn at_once<R>(installation: impl Future<Output = R>) -> R {
+    let Poll::Ready(answer) = pin!(installation).poll(&mut Context::from_waker(Waker::noop()))
+    else {
+        panic!("nothing of it waits");
+    };
+    answer
+}
+
+/// The port of an installation over `bench`, and its rights.
+fn seated<'p, 'id, H: Dma, L: Layout + 'static>(
+    mint: Mint<'id, PortPools<L>>,
+    bench: &'p mut Bench<H, L>,
+    air: &'p mut MaybeUninit<Air<'id>>,
+) -> (Stand<'p, 'id, H, L>, suite::Rights<'id, L>) {
+    let install = mint.into_pools();
+    let rights = suite::Rights {
+        stopped: Some(install.stopped),
+        right: install.right,
+        data: Some(install.data),
+        gate: install.gate,
+    };
+    (Stand::over(install.key, bench, air), rights)
+}
+
 /// Run `body` with the port of a fresh installation over the brand of `H`.
-fn installed<H: Dma, L: Layout>(
-    body: impl for<'q, 'p, 'id> FnOnce(Stand<'q, 'p, 'id, H, L>, suite::Rights<'id, L>),
+fn installed<H: Dma, L: Layout + 'static>(
+    body: impl for<'p, 'id> FnOnce(Stand<'p, 'id, H, L>, suite::Rights<'id, L>),
 ) where
     H::Brand: Brand<Place = ArenaPlace<H::Brand, PLACE>, Right: OfOneTest>,
 {
-    let asked = pin!(branded(async |mint: Mint<'_, PortPools<L>>, _grant| {
-        let install = mint.into_pools();
-        let (mut air, mut place) = (MaybeUninit::uninit(), MaybeUninit::uninit());
-        body(
-            Stand::new(install.key, &mut place, &mut air),
-            suite::Rights {
-                stopped: Some(install.stopped),
-                right: install.right,
-                data: Some(install.data),
-                gate: install.gate,
-            },
-        );
+    let mut bench = Bench::new();
+    at_once(left_as_it_stands(async |mint: Mint<'_, PortPools<L>>| {
+        let mut air = MaybeUninit::uninit();
+        let (stand, rights) = seated(mint, &mut bench, &mut air);
+        body(stand, rights);
     }));
-    assert!(
-        asked
-            .poll(&mut Context::from_waker(Waker::noop()))
-            .is_ready()
-    );
 }
 
 /// A case of the suite over the port, of the layout `$layout`, with a brand of its own: a brand's
@@ -797,14 +853,23 @@ macro_rules! cases {
     ($($case:ident: $layout:ty, $block:literal, |$stand:ident, $rights:ident| $body:expr;)*) => {$(
         #[test]
         fn $case() {
+            home! { AtHome, $block }
+            installed::<AtHome, $layout>(|mut $stand, $rights| $body);
+        }
+    )*};
+}
+
+/// The home of an arena of its own for a test, `$home`, its buffers in the block `$block`.
+macro_rules! home {
+    ($home:ident, $block:literal) => {
             oer_portable_memory_placement::own_series! { Series; }
             oer_portable_memory_dma::arena! {
                 Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 18, size 192, floor 56,
                     placed by oer_soc_espressif_esp32s31_hal::dma_static in block $block,
                     for oer_portable_memory_placement::Own<Series>;
             }
-            struct AtHome;
-            impl Home for AtHome {
+            struct $home;
+            impl Home for $home {
                 type Brand = Rx;
                 const SET: &'static HandleSet<Rx> = {
                     static SET: HandleSet<Rx> = HandleSet::new();
@@ -812,9 +877,33 @@ macro_rules! cases {
                 };
                 fn came() {}
             }
-            installed::<AtHome, $layout>(|mut $stand, $rights| $body);
-        }
-    )*};
+    };
+}
+
+/// Two installations one behind the other over the same parts, each to its release: the second's run
+/// writes what the first's did, and the parts are as they were.
+#[test]
+fn a_second_installation_is_as_the_first() {
+    home! { AtHome, "wifi_test_installations" }
+    let mut bench = Bench::<AtHome, StationModel>::new();
+    let [first, second] = [(); 2].map(|()| {
+        at_once(branded::<PortPools<StationModel>, _>(
+            async |mint, _grant| {
+                let mut air = MaybeUninit::uninit();
+                let (mut stand, rights) = seated(mint, &mut bench, &mut air);
+                let before = suite::Harness::state(&stand);
+                let (record, released) = suite::an_installation_whole(&mut stand, rights);
+                let after = suite::Harness::state(&stand);
+                (released, (before, record, after))
+            },
+        ))
+    });
+    assert!(!first.1.is_empty(), "a run writes");
+    assert_eq!(
+        first.0, first.2,
+        "an installation leaves the state before it"
+    );
+    assert_eq!(first, second);
 }
 
 mod life;
@@ -829,15 +918,15 @@ fn address() -> IndividualAddress {
 }
 
 /// The running port as the seat of the suite's transmit cases, whose air is theirs.
-struct Seated<'q, 'p, 'id, H: Dma> {
-    stand: Stand<'q, 'p, 'id, H, StationModel>,
+struct Seated<'p, 'id, H: Dma> {
+    stand: Stand<'p, 'id, H, StationModel>,
     right: StopRight<'id>,
     running: Option<Running<'id>>,
 }
 
-impl<'q, 'p, 'id, H: Dma> Seated<'q, 'p, 'id, H> {
+impl<'p, 'id, H: Dma> Seated<'p, 'id, H> {
     fn new(
-        stand: Stand<'q, 'p, 'id, H, StationModel>,
+        stand: Stand<'p, 'id, H, StationModel>,
         rights: suite::Rights<'id, StationModel>,
     ) -> Self {
         let mut seated = Self {
@@ -850,7 +939,7 @@ impl<'q, 'p, 'id, H: Dma> Seated<'q, 'p, 'id, H> {
     }
 
     fn start(&mut self, stopped: Stopped<'id>) {
-        let port = &mut *self.stand.port;
+        let port = &mut self.stand.port;
         let starting = RadioPort::start(port, stopped, channel(), Instant::EPOCH);
         let mut cx = Context::from_waker(Waker::noop());
         let Ok(StartPoll::Running(running, _live)) =
@@ -862,7 +951,7 @@ impl<'q, 'p, 'id, H: Dma> Seated<'q, 'p, 'id, H> {
     }
 }
 
-impl<'p, 'id, H: Dma> Seat<'id> for Seated<'_, 'p, 'id, H> {
+impl<'p, 'id, H: Dma> Seat<'id> for Seated<'p, 'id, H> {
     type Port = TestPort<'p, 'id, H, StationModel>;
     type Rates = Self::Port;
     fn port(&mut self) -> &mut Self::Port {
@@ -873,12 +962,12 @@ impl<'p, 'id, H: Dma> Seat<'id> for Seated<'_, 'p, 'id, H> {
     }
     fn chain(&self, head: u32) -> Vec<Vec<u8>> {
         let tx = &self.stand.port.tx;
-        device::chain(&tx.installation, tx.book, head)
+        device::chain(tx.installation, tx.book, head)
     }
     /// The radio stops, and runs again for the next case.
     fn stop(&mut self) {
         let running = self.running.take().expect("the radio runs");
-        let port = &mut *self.stand.port;
+        let port = &mut self.stand.port;
         let stopping = RadioPort::stop(port, &mut self.right, StopFrom::Running(running));
         let mut cx = Context::from_waker(Waker::noop());
         let StopPoll::Stopped(stopped) = port.poll_stop(stopping, &mut cx, Instant::EPOCH) else {
@@ -953,14 +1042,14 @@ cases! {
         };
     an_unclassifiable_frame_goes_back_at_its_staging: StationModel, "wifi_test_unread",
         |stand, rights| suite::an_unclassifiable_frame_goes_back_at_its_staging(
-            &mut stand, rights, |stand| stand.port.rx.side.staging.returned().unread);
+            &mut stand, rights, |stand| stand.port.parts.rx.side.staging.returned().unread);
 }
 
 /// The handler's line over two runs: it opens behind every store of a start, opens again behind an
 /// entry that saw nothing, stays as it is behind the second in a row, whose answer is the stop, and
 /// closes before the stop's first store, the MAC's two banks behind it. A port let go closes it.
 fn the_line_over_two_runs<'id, H: Dma>(
-    stand: Stand<'_, '_, 'id, H, StationModel>,
+    stand: Stand<'_, 'id, H, StationModel>,
     rights: suite::Rights<'id, StationModel>,
 ) {
     let mut seated = Seated::new(stand, rights);
@@ -997,7 +1086,7 @@ fn the_line_over_two_runs<'id, H: Dma>(
         // Its stop, and the next run's start.
         let before = log.accesses().len();
         let running = seated.running.take().expect("the radio runs");
-        let port = &mut *seated.stand.port;
+        let port = &mut seated.stand.port;
         let stopping = RadioPort::stop(port, &mut seated.right, StopFrom::Running(running));
         let mut cx = Context::from_waker(Waker::noop());
         let halted = port.poll_stop(stopping, &mut cx, Instant::EPOCH);
@@ -1029,7 +1118,7 @@ cases! {
         |stand, rights| {
             let mut cx = Context::from_waker(Waker::noop());
             let log = stand.session.log();
-            let port = &mut *stand.port;
+            let port = &mut stand.port;
             let stopped = rights.stopped.expect("the radio is stopped");
             let starting = RadioPort::start(port, stopped, channel(), Instant::EPOCH);
             let started = port.poll_start(starting, &mut cx, Instant::EPOCH);
@@ -1070,9 +1159,9 @@ cases! {
     a_received_buffer_goes_on_as_a_rooms: StationModel, "wifi_test_exchange",
         |stand, _rights| {
             const FRONT: usize = 34;
-            let port = &mut *stand.port;
-            let arena = port.rx.side.arena;
-            let spares = port.rx.side.receive.ends.spares;
+            let port = &mut stand.port;
+            let arena = port.parts.rx.side.arena;
+            let spares = port.parts.rx.side.receive.ends.spares;
             let resting = spares.resting();
             let mut came = spares.pick().expect("a spare");
             arena.bytes_mut(&mut came).fill(7);
@@ -1112,6 +1201,7 @@ fn an_engine_runs_on_the_port() {
     const PEERS: usize = 1;
     const QUEUES: usize = TxList::<PEERS>::COUNT;
     type On<'p, 'id, H> = Port<
+        'p,
         'static,
         'id,
         Types<StationModel>,

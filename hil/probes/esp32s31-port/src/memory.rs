@@ -41,7 +41,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     server::TaskServer,
     staged::Staging,
     transmit::{CONTENDER_QUEUES, TX_QUEUES, TxAir, TxLaid},
-    wifi::{Port, PortTypes, ReceiveSide, RxSide, TxSide},
+    wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
 };
 use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
@@ -144,8 +144,10 @@ pub(crate) type TxParts<'p, 'id> =
 pub(crate) type Air<'id> = TxAir<'id, Caps, Chain<Queue>>;
 /// A frame's room.
 pub(crate) type TxBuffer = TxRoom<PortBuffers, PLACE, MPDU>;
-type TxBook = Book<Queue, Frame, TxBuffer, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;
-pub(crate) type ProbePort<'e, 'p, 'id> = Port<'e, 'id, Types<'e>, TxParts<'p, 'id>, RxParts>;
+pub(crate) type TxBook = Book<Queue, Frame, TxBuffer, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;
+/// The port's parts, which every installation's port borrows.
+pub(crate) type ProbeParts<'e> = PortParts<'e, Types<'e>, RxParts>;
+pub(crate) type ProbePort<'e, 'p, 'id> = Port<'p, 'e, 'id, Types<'e>, TxParts<'p, 'id>, RxParts>;
 
 /// What the port is made over.
 pub(crate) struct Types<'e>(PhantomData<&'e ()>);
@@ -245,9 +247,9 @@ type OfGroupKey = Next<OfBss>;
 type OfBssKey = Next<Next<OfBss>>;
 type OfNet = Next<Next<Next<OfBss>>>;
 type OfPortGround = Next<OfNet>;
-/// Where the port lies: its type names an installation too.
+/// Where the port's parts lie: their type names the lines that the program lends.
 static PORT: Place<OfPortGround, Ground<PORT_OCTETS>> = Place::new(zeroed());
-pub(crate) const PORT_OCTETS: usize = size_of::<ProbePort<'static, 'static, 'static>>();
+pub(crate) const PORT_OCTETS: usize = size_of::<ProbeParts<'static>>();
 type OfAirGround = Next<OfPortGround>;
 /// Where what each queue carries lies.
 static AIR: Place<OfAirGround, Ground<AIR_OCTETS>> = Place::new(zeroed());

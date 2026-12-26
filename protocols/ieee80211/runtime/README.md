@@ -14,8 +14,8 @@ that only the machine holds, and the stop takes the stop's right, which the
 step lends.
 
 A begun start, retune or stop is polled in the same turn: the port's answer to
-the poll is the machine's. A release's hardware stays with the binding that holds
-the port. The data's places stay with the data for the installation's life: at
+the poll is the machine's. A release's right (`Released`) goes to the controller with its end, and the
+installation's scope returns with it; what the port was made over stays in its place. The data's places stay with the data for the installation's life: at
 each stop's end they are lent the radio's `Stopped` and rest (`Parties::rest`). For its stop
 and its rest the data plane is lent the port, and what its stop leaves to do comes back with
 the deadline of the machine's open request (`Carried`). A round that the machine asks for itself is made

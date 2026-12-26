@@ -1,13 +1,11 @@
-//! The lines of a program's log as text: each under its lane's name, by the table of the image
-//! that speaks. Without that table a line is the number of its text and its values, never the
-//! text of another image.
-
-use std::num::NonZeroU16;
+//! What a device said, as lines of text: those of a log each under its lane's name, by the table
+//! of the image that said it. Without that table a line is the number of its text and its values,
+//! with whose it is and where a table was looked for, and never the text of another image.
 
 use oer_protocols_host_link_line::{Bare, NoTexts, Texts, Unreadable, texts_of};
 use oer_protocols_host_link_wire::{
-    Arrival, BodyError, Frame, Hello, Lane, LaneSaid, Level, Lost, Order, Sent, Speaker, Speaking,
-    Stage, Stamp, Text,
+    Arrival, BodyError, Hello, Image, Lane, LaneSaid, Level, Lost, Sent, Speaker, Speaking, Stamp,
+    Text,
 };
 
 /// What is known of the program whose lines are read.
@@ -19,8 +17,8 @@ pub(crate) struct Program {
 }
 
 impl Program {
-    /// What the frame that says `sent` says of the log, which stands to the frame before it as
-    /// `arrival` says. Of an answer it is nothing.
+    /// What the frame says that carries `sent` and stands to the one before it as `arrival` says.
+    /// Of an answer it is nothing.
     pub(crate) fn read(&mut self, arrival: Arrival, sent: &Sent<'_>) -> Option<Heard> {
         self.speaking.take(arrival, sent);
         if let Arrival::Started { .. } = arrival {
@@ -43,64 +41,41 @@ impl Program {
             },
             Sent::Stage(_) | Sent::Answer(_) | Sent::Refusal(_) | Sent::Event(_) => return None,
         };
-        Some(Heard {
-            speaking: self.speaking,
+        Some(self.heard(what))
+    }
+
+    /// `what` as said by the image that speaks now.
+    pub(crate) fn heard(&self, what: What) -> Heard {
+        Heard {
+            whose: match self.speaking {
+                Speaking::Unknown => Whose::Unsaid,
+                Speaking::Image(image) => Whose::Image(image),
+            },
             what,
-        })
+        }
     }
 
     fn lane(&self, lane: Lane) -> Named {
-        let name = usize::from(lane.0)
-            .checked_sub(1)
-            .and_then(|at| self.lanes.get(at))
-            .map(|lane| lane.name);
+        let name = name_of(lane, &self.lanes);
         Named { lane, name }
-    }
-}
-
-/// The frames of one stream as what they say of a log, by the numbers of the frames.
-#[derive(Default)]
-pub struct LogReader {
-    order: Order,
-    program: Program,
-}
-
-impl LogReader {
-    /// What `frame` says of the log, and before it what did not come. Of an answer it is nothing.
-    pub fn read(&mut self, frame: &Frame<'_>) -> Vec<Heard> {
-        let sent = match frame.sent() {
-            Ok(sent) => sent,
-            Err(error) => return vec![self.of(What::Empty(error))],
-        };
-        let arrival = self.order.take(frame.head);
-        if arrival == Arrival::Again {
-            return Vec::new();
-        }
-        let missed = match arrival {
-            Arrival::After(missed) => Some(self.of(What::Missed(missed))),
-            Arrival::First | Arrival::Next | Arrival::Again | Arrival::Started { .. } => None,
-        };
-        let said = self.program.read(arrival, &sent);
-        missed.into_iter().chain(said).collect()
-    }
-
-    fn of(&self, what: What) -> Heard {
-        Heard {
-            speaking: self.program.speaking,
-            what,
-        }
     }
 }
 
 /// A lane: its number, and its name's where a Hello named it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Named {
+pub(crate) struct Named {
     lane: Lane,
     name: Option<Text>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-enum What {
+pub(crate) enum What {
+    /// Text beside the frames, as it came.
+    Text(String),
+    /// A record of an early writer that speaks in lines.
+    Record(String),
+    /// What the loss or the damage of such a record is told by.
+    Flaw(String),
     Hello(Hello),
     Line {
         lane: Named,
@@ -112,24 +87,112 @@ enum What {
         lane: Named,
         lines: u32,
     },
-    /// Frames that did not come.
-    Missed(NonZeroU16),
+    /// So many frames did not come.
+    Missed(u16),
     /// A whole frame that says nothing: a defect of its sender.
     Empty(BodyError),
 }
 
-/// One thing that a device said of its log, and which image said it: it is shown by the table of
-/// that image and by no other.
+/// Whose a line is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Whose {
+    /// Nobody said it: the frame that would have is lost, or did not come yet.
+    Unsaid,
+    /// Of this image of the start, whose table nobody named.
+    Unnamed(Speaker),
+    Image(Image),
+}
+
+/// The tables at hand, and where they were looked for, as a person would look there.
+#[derive(Clone, Copy, Debug)]
+pub struct Held<'t, 'a> {
+    pub texts: &'t [Texts<'a>],
+    pub looked: &'t str,
+}
+
+/// Whose word a line is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Voice {
+    /// Text as it came, whoever printed it.
+    Text,
+    /// A line of an image, which its description begins: what it repeats of a start before
+    /// stands behind that.
+    Line,
+    /// The reader's own word of what it heard.
+    Reader,
+}
+
+/// One thing that a device said, and which image said it: it is shown by the table of that image
+/// and by no other.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Heard {
-    speaking: Speaking,
-    what: What,
+    pub(crate) whose: Whose,
+    pub(crate) what: What,
 }
 
 impl Heard {
-    /// The line of text that it is, by the tables `held`.
-    pub fn show(&self, held: &[Texts<'_>]) -> String {
+    /// Whether something did not come, or came damaged. A line that the device itself says it
+    /// lost is none: it had no room.
+    pub fn is_a_flaw(&self) -> bool {
+        matches!(self.what, What::Flaw(_) | What::Missed(_) | What::Empty(_))
+    }
+
+    /// Whether it says which program runs, and nothing of what that does.
+    pub fn is_a_hello(&self) -> bool {
+        matches!(self.what, What::Hello(_))
+    }
+
+    /// Whether it is shown by a table that nobody named yet.
+    pub(crate) fn waits(&self) -> bool {
+        matches!(self.what, What::Line { .. } | What::Lost { .. })
+            && matches!(self.whose, Whose::Unsaid)
+    }
+
+    /// Whether a frame may have been before it that would have said who speaks.
+    pub(crate) fn is_a_gap(&self) -> bool {
+        matches!(self.what, What::Missed(_) | What::Empty(_))
+    }
+
+    /// Whether it came by a lane of the program.
+    pub(crate) fn is_of_a_lane(&self) -> bool {
         match &self.what {
+            What::Line { lane, .. } | What::Lost { lane, .. } => lane.lane.0 > 0,
+            _ => false,
+        }
+    }
+
+    /// Give its lane the name that it has among `lanes`.
+    pub(crate) fn name_lane(&mut self, lanes: &[LaneSaid]) {
+        if let What::Line { lane, .. } | What::Lost { lane, .. } = &mut self.what {
+            lane.name = name_of(lane.lane, lanes);
+        }
+    }
+
+    /// Whose word it is, and the words alone, without the time and the lane before them.
+    pub fn words(&self, held: &Held<'_, '_>) -> (Voice, String) {
+        match &self.what {
+            What::Text(text) => (Voice::Text, text.clone()),
+            What::Record(text) => (Voice::Line, text.clone()),
+            What::Line { text, values, .. } => match self.texts(held) {
+                Ok(texts) => match texts.show(*text, values) {
+                    Ok(shown) => (Voice::Line, shown.to_string()),
+                    Err(_) => (Voice::Reader, self.show(held)),
+                },
+                Err(_) => (Voice::Reader, self.show(held)),
+            },
+            What::Hello(_)
+            | What::Flaw(_)
+            | What::Lost { .. }
+            | What::Missed(_)
+            | What::Empty(_) => (Voice::Reader, self.show(held)),
+        }
+    }
+
+    /// The line of text that it is, by the tables `held`.
+    pub fn show(&self, held: &Held<'_, '_>) -> String {
+        match &self.what {
+            What::Text(text) | What::Record(text) => text.clone(),
+            What::Flaw(text) => format!("the console: {text}"),
             What::Hello(hello) => self.hello(hello, held),
             What::Line {
                 lane,
@@ -140,16 +203,42 @@ impl Heard {
             What::Lost { lane, lines } => {
                 format!("{:>12} {} {lines} lines lost", "", self.lane(lane, held))
             }
+            What::Missed(1) => "1 frame did not come".to_owned(),
             What::Missed(missed) => format!("{missed} frames did not come"),
             What::Empty(error) => format!("a frame that says nothing: {error:?}"),
         }
     }
 
-    fn texts<'t, 'a>(&self, held: &'t [Texts<'a>]) -> Result<&'t Texts<'a>, NoTexts> {
-        texts_of(held, &self.speaking)
+    fn texts<'t, 'a>(&self, held: &Held<'t, 'a>) -> Result<&'t Texts<'a>, NoTexts> {
+        let speaking = match self.whose {
+            Whose::Unsaid | Whose::Unnamed(_) => Speaking::Unknown,
+            Whose::Image(image) => Speaking::Image(image),
+        };
+        texts_of(held.texts, &speaking)
     }
 
-    fn hello(&self, hello: &Hello, held: &[Texts<'_>]) -> String {
+    /// Why no table shows it: whose it is, and where one was looked for.
+    fn no_table(&self, held: &Held<'_, '_>) -> String {
+        let of = |speaker| match speaker {
+            Speaker::Bootstrap => "the bootstrap",
+            Speaker::Program => "the program",
+        };
+        match self.whose {
+            Whose::Image(Image { speaker, table }) => format!(
+                "no table {:08x} of {}, looked in {}",
+                table.0,
+                of(speaker),
+                held.looked
+            ),
+            Whose::Unnamed(speaker) => format!("no table, {} did not name its own", of(speaker)),
+            Whose::Unsaid if self.is_of_a_lane() => {
+                format!("no table, {} did not name its own", of(Speaker::Program))
+            }
+            Whose::Unsaid => "no table, no image said its name".to_owned(),
+        }
+    }
+
+    fn hello(&self, hello: &Hello, held: &Held<'_, '_>) -> String {
         let lanes: Vec<String> = hello
             .lanes
             .iter()
@@ -165,7 +254,7 @@ impl Heard {
         };
         let texts = match self.texts(held) {
             Ok(_) => String::new(),
-            Err(_) => format!("; its table of texts {:08x} is not at hand", hello.table.0),
+            Err(_) => format!("; {}", self.no_table(held)),
         };
         format!(
             "program {:08x}, boot {:016x}; {lanes}{texts}",
@@ -177,45 +266,52 @@ impl Heard {
         &self,
         (lane, at): (&Named, Stamp),
         (text, values): (Text, &[u8]),
-        held: &[Texts<'_>],
+        held: &Held<'_, '_>,
     ) -> String {
         let (at, lane) = (since(at), self.lane(lane, held));
         let broken = |error| broken((text, values), &at, &lane, error);
-        let bare = |table: &str| match Bare::new(values) {
-            Ok(values) => format!("{at} {lane}       text {}{table}  {values}", text.number()),
-            Err(error) => broken(error),
-        };
         match self.texts(held) {
             Ok(texts) => match texts.show(text, values) {
                 Ok(shown) => format!("{at} {lane} {:<5} {shown}", level(shown.description.level)),
                 Err(error) => broken(error),
             },
-            Err(NoTexts::NotHeld(Stage { table, speaker })) => {
-                let of = match speaker {
-                    Speaker::Bootstrap => " of the bootstrap",
-                    Speaker::Program => "",
-                };
-                bare(&format!(" (table {:08x}{of})", table.0))
-            }
-            Err(NoTexts::Unsaid) => bare(" (no table is known)"),
+            Err(_) => match Bare::new(values) {
+                Ok(values) => {
+                    let text = format!("text {}  {values}", text.number());
+                    let text = text.trim_end();
+                    format!("{at} {lane}       {text}  ({})", self.no_table(held))
+                }
+                Err(error) => broken(error),
+            },
         }
     }
 
-    /// The name of `lane`, or its number where no Hello named it.
-    fn lane(&self, lane: &Named, held: &[Texts<'_>]) -> String {
+    /// The name of `lane`, or its number where no Hello named it. By the lane 0 an image speaks
+    /// before it has lanes.
+    fn lane(&self, lane: &Named, held: &Held<'_, '_>) -> String {
         let name = lane.name.map(|name| self.name(name, held));
         format!(
             "{:<8}",
-            name.unwrap_or_else(|| format!("lane {}", lane.lane.0))
+            match (name, lane.lane) {
+                (Some(name), _) => name,
+                (None, Lane(0)) => "start".to_owned(),
+                (None, Lane(lane)) => format!("lane {lane}"),
+            }
         )
     }
 
-    fn name(&self, name: Text, held: &[Texts<'_>]) -> String {
+    fn name(&self, name: Text, held: &Held<'_, '_>) -> String {
         match self.texts(held).map(|texts| texts.word(name)) {
             Ok(Ok(word)) => word.to_owned(),
             Ok(Err(_)) | Err(_) => format!("text {}", name.number()),
         }
     }
+}
+
+/// The name of `lane` among `lanes`, the program's in their order.
+fn name_of(Lane(lane): Lane, lanes: &[LaneSaid]) -> Option<Text> {
+    let at = usize::from(lane).checked_sub(1)?;
+    lanes.get(at).map(|lane| lane.name)
 }
 
 /// A line that the right table does not read is a defect of ours: it is shown whole, as octets.

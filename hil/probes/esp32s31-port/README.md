@@ -16,7 +16,7 @@ zero is its own access point and its clients come behind it. There is no control
 | Level | What runs |
 |---|---|
 | the application's | three roots: the radio's session, whole, the console with its commands, and the one that ends the program |
-| the radio's | one task: the engine and the port, each built once in its place, and the ring's server within the port |
+| the radio's | one task: the port's parts, built once in their place, the ring's server among them; and over them one installation behind the other, a port and an engine each |
 | above it | the MAC's handler, which latches and pends; the timer's handler |
 
 The ring is served by the port's own task (`TaskServer`), the simpler of the two servers: each entry
@@ -50,5 +50,7 @@ own touches the radio.
 
 Every place is taken by a right of the program, the DMA memory among them, all before the
 radio's level starts. The engine lies in a `Ground`, since its type names an
-installation. The receive ring is the product's: 32 descriptors and 24 buffers
+installation, and so does what each queue carries; the port's parts name none, and outlive each. The
+host asks for the next installation of a stopped radio (`Reinstall`): the last is retired and
+released, and the next is made over the same memory. The receive ring is the product's: 32 descriptors and 24 buffers
 beside them, 1 664 octets each.

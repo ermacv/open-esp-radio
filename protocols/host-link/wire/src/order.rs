@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU16;
 
-use crate::body::{Sent, Speaker, Stage};
+use crate::body::{Image, Sent, Speaker};
 use crate::frame::Head;
 
 /// How a frame stands to the one before it.
@@ -28,13 +28,26 @@ pub enum Order {
     Unheard,
     /// The head of the last frame that was.
     Last(Head),
+    /// The device was reset since: the next frame is one of another start, whatever its head
+    /// says. A chip that lost its supply counts its starts anew.
+    Reset,
 }
 
 impl Order {
+    /// The device was seen to be reset, as by its ROM's text.
+    pub fn reset(&mut self) {
+        *self = Self::Reset;
+    }
+
     /// Take the frame of `head`, whole as it was heard, and say how it stands.
     pub fn take(&mut self, head: Head) -> Arrival {
         let last = match core::mem::replace(self, Self::Last(head)) {
             Self::Unheard => return Arrival::First,
+            Self::Reset => {
+                return Arrival::Started {
+                    missed: head.number,
+                };
+            }
             Self::Last(last) => last,
         };
         if last.start != head.start {
@@ -52,14 +65,14 @@ impl Order {
 
 /// Which image of the device is speaking, by which the host knows the table of a text's number.
 ///
-/// A gap in the bootstrap's frames may hide the program's [`Stage`], so nobody is known to speak
+/// A gap in the bootstrap's frames may hide the program's [`Stage`](crate::Stage), so nobody is known to speak
 /// after it until one is heard. After the program only another start speaks, which its head
 /// says.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Speaking {
     #[default]
     Unknown,
-    Image(Stage),
+    Image(Image),
 }
 
 impl Speaking {
@@ -68,8 +81,10 @@ impl Speaking {
     pub fn take(&mut self, arrival: Arrival, sent: &Sent<'_>) {
         match arrival {
             Arrival::First | Arrival::Started { .. } => *self = Self::Unknown,
+            // The number went back: the chip lost its supply, and its starts are counted anew.
+            Arrival::After(missed) if missed.get() > u16::MAX / 2 => *self = Self::Unknown,
             Arrival::After(_) => match self {
-                Self::Image(Stage {
+                Self::Image(Image {
                     speaker: Speaker::Program,
                     ..
                 }) => {}
@@ -78,9 +93,9 @@ impl Speaking {
             Arrival::Next | Arrival::Again => {}
         }
         match sent {
-            Sent::Stage(stage) => *self = Self::Image(*stage),
+            Sent::Stage(stage) => *self = Self::Image(stage.image()),
             Sent::Hello(hello) => {
-                *self = Self::Image(Stage {
+                *self = Self::Image(Image {
                     speaker: Speaker::Program,
                     table: hello.table,
                 });

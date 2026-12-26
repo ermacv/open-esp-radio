@@ -76,6 +76,8 @@ oer_protocols_host_link_wire::messages! {
     topic LinesTaken = "port/lines-taken";
     endpoint Stop = "port/stop" => Stopped;
     topic Stopped = "port/stopped";
+    endpoint Reinstall = "port/reinstall" => Reinstalled;
+    topic Reinstalled = "port/reinstalled";
     endpoint AskStart = "port/start" => Started;
     topic Started = "port/started";
     endpoint End = "port/end" => Ending;
@@ -555,6 +557,23 @@ pub enum Stopped {
     Refused(Refusal),
 }
 
+/// Release the stopped radio's installation and make the next one over the same memory: the next
+/// [`BringUp`] starts it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Reinstall {}
+
+/// What a reinstallation came to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Reinstalled {
+    /// The installation was released.
+    Released {
+        /// The installations released since the boot, this one among them.
+        released: u32,
+    },
+    /// The radio is up.
+    Refused(Refusal),
+}
+
 /// Ask how this start found the radio.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct AskStart {}
@@ -645,6 +664,7 @@ oer_protocols_host_link_device::service! {
         Take(Take) => command take,
         AskLines(AskLines) => command ask_lines,
         Stop(Stop) => command stop,
+        Reinstall(Reinstall) => command reinstall,
         AskStart(AskStart) => observe ask_start,
         End(End) => command end,
     }

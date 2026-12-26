@@ -587,13 +587,13 @@ fn device_name<'a>(roles: &[Role], role: &'a Role) -> &'a str {
 /// Print to `out` the device's diagnostic lines not printed yet and how many
 /// were lost.
 fn print_notes(dut: &mut Dut<'_>, roles: &[Role], role: &Role, out: &mut dyn Write) {
-    let notes = dut.take_notes();
+    let said = dut.take_said();
     let name = device_name(roles, role);
-    for note in notes.lines.into_iter().chain(dut.shown(&notes.log)) {
-        let _ = writeln!(out, "{name}: {note}");
+    for line in said.lines {
+        let _ = writeln!(out, "{name}: {line}");
     }
-    if notes.lost > 0 {
-        let _ = writeln!(out, "{name}: {} diagnostic lines lost", notes.lost);
+    if said.lost > 0 {
+        let _ = writeln!(out, "{name}: {} diagnostic lines lost", said.lost);
     }
     let _ = out.flush();
 }

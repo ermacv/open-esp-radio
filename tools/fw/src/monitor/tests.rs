@@ -1,18 +1,25 @@
-use oer_protocols_host_link_line::{Description, Entry};
+use oer_board_host_link::Held;
+use oer_protocols_host_link_line::{Description, Entry, Texts};
 use oer_protocols_host_link_wire::base::KeysSaid;
 use oer_protocols_host_link_wire::{
-    Asked, Lane, LaneNames, LaneSaid, Log, Stamp, Table, Text, write_sent,
+    Asked, Lane, LaneNames, LaneSaid, Log, Piece, Receiver, Stamp, Table, Text, write_sent,
 };
 
 use super::*;
 
 const NAME: Table = Table(9);
 
-fn held(entries: &[(Text, Entry<'static>)], see: impl Fn(&[Texts<'_>])) {
-    see(&[Texts {
-        name: NAME,
-        entries,
-    }]);
+/// `lines` as they are shown.
+fn show(lines: &[Heard]) -> Vec<String> {
+    let entries = entries();
+    let held = Held {
+        texts: &[Texts {
+            name: NAME,
+            entries: &entries,
+        }],
+        looked: "a/texts.json",
+    };
+    lines.iter().map(|heard| heard.show(&held)).collect()
 }
 
 fn entries() -> [(Text, Entry<'static>); 2] {
@@ -85,36 +92,43 @@ fn text_and_frames_are_shown_in_their_order() {
     stream.extend(frame(1, &LOG));
     stream.extend(b"\r\n");
     for size in [1, 7, stream.len()] {
-        held(&entries(), |held| {
-            let mut monitor = Monitor::new(None);
-            let mut lines = Vec::new();
-            for octets in stream.chunks(size) {
-                let told = monitor.take(octets, held);
-                assert_eq!(told.asks, Vec::<Vec<u8>>::new());
-                lines.extend(told.lines);
-            }
-            assert_eq!(lines, ["ESP-ROM:abc", "ok", PROGRAM, SHOWN], "{size}");
-        });
+        let mut monitor = Monitor::new(None);
+        let mut lines = Vec::new();
+        for octets in stream.chunks(size) {
+            let told = monitor.take(octets);
+            assert_eq!(told.asks, Vec::<Vec<u8>>::new());
+            lines.extend(show(&told.lines));
+        }
+        assert_eq!(lines, ["ESP-ROM:abc", "ok", PROGRAM, SHOWN], "{size}");
     }
 }
 
 #[test]
 fn a_program_that_is_joined_is_asked_who_it_is_and_each_boot_for_its_lines_once() {
-    held(&entries(), |held| {
-        let mut monitor = Monitor::new(Some(Level::Debug));
-        let told = monitor.take(&frame(5, &LOG), held);
-        assert_eq!(told.asks.len(), 1);
-        assert_eq!(asked(&told.asks[0]), (0, GetHello::KEY));
-        // It is asked once, however much it says meanwhile.
-        assert!(monitor.take(&frame(6, &LOG), held).asks.is_empty());
-        let told = monitor.take(&frame(7, &hello(7)), held);
-        assert_eq!(told.lines, [PROGRAM]);
-        assert_eq!(asked(&told.asks[0]), (7, SetLevels::KEY));
-        assert!(monitor.take(&frame(8, &hello(7)), held).asks.is_empty());
-        assert_eq!(monitor.take(&frame(9, &LOG), held).lines, [SHOWN]);
-        let told = monitor.take(REOPENED.as_bytes(), held);
-        assert_eq!(told.lines, [REOPENED]);
-        let told = monitor.take(&frame(40, &LOG), held);
-        assert_eq!(asked(&told.asks[0]), (0, GetHello::KEY));
-    });
+    let mut monitor = Monitor::new(Some(Level::Debug));
+    let told = monitor.take(&frame(5, &LOG));
+    assert_eq!(told.asks.len(), 1);
+    assert_eq!(asked(&told.asks[0]), (0, GetHello::KEY));
+    // It is asked once, however much it says meanwhile, and its lines wait for the answer.
+    let more = monitor.take(&frame(6, &LOG));
+    assert_eq!(
+        (more.asks.len(), told.lines, more.lines),
+        (0, vec![], vec![])
+    );
+    let told = monitor.take(&frame(7, &hello(7)));
+    assert_eq!(show(&told.lines), [SHOWN, SHOWN, PROGRAM]);
+    assert_eq!(asked(&told.asks[0]), (7, SetLevels::KEY));
+    assert!(monitor.take(&frame(8, &hello(7))).asks.is_empty());
+    assert_eq!(show(&monitor.take(&frame(9, &LOG)).lines), [SHOWN]);
+    let told = monitor.take(REOPENED);
+    assert_eq!(
+        show(&told.lines),
+        ["fw: the console closed and was opened again"]
+    );
+    let told = monitor.take(&frame(40, &LOG));
+    assert_eq!(asked(&told.asks[0]), (0, GetHello::KEY));
+    // A program that does not answer is shown all the same.
+    let lines = show(&monitor.quiet());
+    assert!(lines[0].contains("text 10  42  (no table"), "{lines:?}");
+    assert_eq!(monitor.quiet(), []);
 }

@@ -598,6 +598,8 @@ mod amsdu;
 #[cfg(feature = "ccmp")]
 mod ccmp;
 mod installed;
+use oer_protocols_ieee80211_contracts_lower_mac::PortPools;
+use oer_protocols_radio_contracts_installation::branded;
 mod queues;
 mod rates;
 mod stream;
@@ -629,24 +631,7 @@ fn session_future<'a>(
         // Made in this future's own state, once: each poll counted. Its
         // borrow of the alarm ends with the block.
         let worked = {
-            // The transmit side's installation is the worker's life: its
-            // brand names the rates and the gate of this run alone.
-            pinned!(
-                body = oer_protocols_radio_contracts_installation::branded(async |mint, _grant| {
-                    let installed = installed::Installed::new(mint);
-                    pinned!(
-                        worked = worker(
-                            start.dma,
-                            start.parts,
-                            start.link,
-                            start.work,
-                            &timer,
-                            installed
-                        )
-                    );
-                    worked.await
-                })
-            );
+            pinned!(body = worker(start.dma, start.parts, start.link, start.work, &timer));
             pinned!(mut driven = oer_soc_espressif_family_platform_executor::level::drive(
                 &timer,
                 &mut start.alarm,
@@ -771,7 +756,6 @@ async fn worker(
     link: PortLink<RadioNotify>,
     mut inbox: RadioWork,
     waits: &TaskTimer,
-    installed: installed::Installed<'_>,
 ) -> Result<(Rights<OfRx>, PortParts, PortLink<RadioNotify>, RadioWork), core::convert::Infallible>
 {
     let bring = loop {
@@ -789,29 +773,38 @@ async fn worker(
         }
     };
     let timer = RadioTimer::new(waits, parts.cycles);
-    let mut air = MaybeUninit::uninit();
     let mut questions = Questions::new(link);
+    // The transmit side's installation, from the bring-up for good: its brand names the rates and the
+    // gate of this run alone.
     pinned!(
-        ended = serving(
-            bring,
-            &timer,
-            (dma, parts),
-            &mut questions,
-            &mut air,
-            installed
-        )
+        run = branded::<PortPools<installed::Layout>, _>(async |mint, _grant| {
+            let mut air = MaybeUninit::uninit();
+            pinned!(
+                ended = serving(
+                    bring,
+                    &timer,
+                    (dma, parts),
+                    &mut questions,
+                    &mut air,
+                    installed::Installed::new(mint)
+                )
+            );
+            let inbox = match ended.await {
+                Left::Failed(bring, (phase, index)) => answer(bring, || {
+                    service::BroughtUp::Failed(service::Failure { phase, index })
+                }),
+                Left::Stopped(id, micros) => answer(id, || service::Stopped::Stopped {
+                    micros,
+                    keeper: None,
+                }),
+                Left::Ended(inbox) => inbox,
+            };
+            match down(inbox).await {
+                Ok(never) | Err(never) => match never {},
+            }
+        })
     );
-    let inbox = match ended.await {
-        Left::Failed(bring, (phase, index)) => answer(bring, || {
-            service::BroughtUp::Failed(service::Failure { phase, index })
-        }),
-        Left::Stopped(id, micros) => answer(id, || service::Stopped::Stopped {
-            micros,
-            keeper: None,
-        }),
-        Left::Ended(inbox) => inbox,
-    };
-    down(inbox).await.map(|never| match never {})
+    run.await
 }
 
 /// How the sender's run ended.

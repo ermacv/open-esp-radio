@@ -79,7 +79,8 @@ use crate::{
     writes::{self, LinkWrites},
 };
 
-/// The transmit side's parts, each where it was built. The book's hardware queues are
+/// The transmit side's parts, each where it was built: the buffers' outlive an installation, what each
+/// queue carries is its own. The book's hardware queues are
 /// [`CONTENDER_QUEUES`](crate::transmit::CONTENDER_QUEUES)'.
 pub struct TxSide<
     'p,
@@ -96,7 +97,7 @@ pub struct TxSide<
     /// The order of the buffers.
     pub book: &'p mut Book<Q, R, TxRoom<B, PLACE, BYTES>, TxLaid<BYTES>, N, TX_QUEUES, QUEUES>,
     /// The buffers' descriptors.
-    pub installation: Occupied<'p, TxInstallation<B, PLACE, N, BYTES>>,
+    pub installation: &'p mut TxInstallation<B, PLACE, N, BYTES>,
     /// What each queue carries.
     pub air: Occupied<'p, TxAir<'id, Caps, Chain<Q>>>,
 }
@@ -530,16 +531,15 @@ pub struct Cold<P> {
     pub ready_within: Duration,
 }
 
-/// The port of one installation `'id`, over the transmit side `T` ([`TxSide`]) and the receive
-/// side `W` ([`RxSide`]).
-pub struct Port<'e, 'id, C: PortTypes, T, W: ReceiveSide> {
+/// What the port of a radio is made over beside its transmit side, in a place of its own: it outlives
+/// the installations, each of whose ports borrows it. Between two of them the radio rests in it, by
+/// the first one's release.
+pub struct PortParts<'e, C: PortTypes, W: ReceiveSide> {
     asks: Questions<C::Notify, C::Mac>,
     cold: Cold<C::Platform>,
     /// The powers of the PHY's calibration.
     powers: &'e TxPowerTable,
     last: LastRun<W::Ring>,
-    rights: Rights<'id>,
-    tx: T,
     rx: W,
     writes: LinkWrites,
     needs: Needs,
@@ -555,16 +555,15 @@ pub struct Port<'e, 'id, C: PortTypes, T, W: ReceiveSide> {
     radio: Radio<C, W>,
 }
 
-impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
-    /// The port of a stopped radio, built in `place`, where it stays for its installation's life:
-    /// over the installation's `rights` and its parts, what a start takes (`rest`), what each cold
-    /// start asks and the powers of the PHY's calibration, what the MAC's handler latches and the
-    /// session's link, the settles' counter, the clock and the proof of the hart that it runs on.
-    /// `channel` is what it answers before its first start.
+impl<'e, C: PortTypes, W: ReceiveSide> PortParts<'e, C, W> {
+    /// The parts of a stopped radio, built in `place`, where they stay for the program's life: the
+    /// receive side and what a start takes (`rest`), what each cold start asks and the powers of the
+    /// PHY's calibration, what the MAC's handler latches and the session's link, the settles'
+    /// counter, the clock and the proof of the hart that the ports run on. `channel` is what a port
+    /// answers before the first start.
     pub fn build<'p>(
         place: &'p mut MaybeUninit<Self>,
-        rights: Rights<'id>,
-        (tx, rx, rest): (T, W, RestParts<C, W>),
+        (rx, rest): (W, RestParts<C, W>),
         (cold, powers): (Cold<C::Platform>, &'e TxPowerTable),
         (seen, session): (MacSeen, PortLink<C::Notify, C::Mac>),
         (counter, clock, hart): (C::Counter, C::Clock, W::Hart),
@@ -572,13 +571,11 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
     ) -> Occupied<'p, Self> {
         crate::transmit::entries::serves::<C::Layout>();
         let (asks, session) = session.questions();
-        let port = Self {
+        let parts = Self {
             asks,
             cold,
             powers,
             last: LastRun::before_any(),
-            rights,
-            tx,
             rx,
             writes: LinkWrites::new(),
             needs: Needs::new(),
@@ -591,12 +588,31 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
             round: Instant::EPOCH,
             radio: Radio::Rests(rest),
         };
-        Occupied::fill(place, port)
+        Occupied::fill(place, parts)
+    }
+}
+
+/// The port of one installation `'id`, over the transmit side `T` ([`TxSide`]) and the receive
+/// side `W` ([`RxSide`]): the installation's rights, and its parts where they lie.
+pub struct Port<'r, 'e, 'id, C: PortTypes, T, W: ReceiveSide> {
+    rights: Rights<'id>,
+    tx: T,
+    parts: &'r mut PortParts<'e, C, W>,
+}
+
+impl<'r, 'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'e, 'id, C, T, W> {
+    /// The port of a new installation, by its `rights`, over its transmit side and the `parts`.
+    ///
+    /// Whoever has the parts has them of a radio that rests: an installation's scope returns with
+    /// its release alone
+    /// ([`Released`](oer_protocols_ieee80211_contracts_lower_mac::Released)).
+    pub const fn over(rights: Rights<'id>, tx: T, parts: &'r mut PortParts<'e, C, W>) -> Self {
+        Self { rights, tx, parts }
     }
 
     /// What was served in the last run that ended, and how.
     pub const fn last_run(&self) -> &LastRun<W::Ring> {
-        &self.last
+        &self.parts.last
     }
 
     /// The running MAC, for a write of a link or an interface, with what the port keeps of them.
@@ -605,8 +621,8 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
     /// start: the data flows by the proof of a run (`LiveRunning`), and an installation stops it
     /// before the port.
     fn writes(&mut self) -> Option<(&mut LinkWrites, WifiMacHal<'_, C::Mac>)> {
-        let runs = self.radio.runs()?;
-        Some((&mut self.writes, runs.mac.access().wifi_mac_hal()))
+        let runs = self.parts.radio.runs()?;
+        Some((&mut self.parts.writes, runs.mac.access().wifi_mac_hal()))
     }
 }
 
@@ -668,20 +684,22 @@ impl Reception for Heard<'_> {
     }
 }
 
-impl<'id, C: PortTypes, T, W: ReceiveSide> PortBase<'id> for Port<'_, 'id, C, T, W> {
+impl<'id, C: PortTypes, T, W: ReceiveSide> PortBase<'id> for Port<'_, '_, 'id, C, T, W> {
     type Caps = C::Caps;
     type Layout = C::Layout;
 }
 
-impl<'id, C: PortTypes, T, W: ReceiveSide> PortRates<'id> for Port<'_, 'id, C, T, W> {
+impl<'id, C: PortTypes, T, W: ReceiveSide> PortRates<'id> for Port<'_, '_, 'id, C, T, W> {
     fn channel(&self) -> Channel {
-        self.channel
+        self.parts.channel
     }
 }
 
 /// The gate's state is its place's: the port has nothing to write for it, and what is on the air is
 /// its queues' to say.
-impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide> GatePort<'id> for Port<'_, 'id, C, T, W> {
+impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide> GatePort<'id>
+    for Port<'_, '_, 'id, C, T, W>
+{
     fn gate_opened(&mut self, _: Sealed) {}
 
     fn begin_close(&mut self, _: Sealed, _: Instant) {}
@@ -691,7 +709,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide> GatePort<'id> for Port<
     }
 }
 
-impl<'id, C: PortTypes, T, W: ReceiveSide> LinkCommands<'id> for Port<'_, 'id, C, T, W> {
+impl<'id, C: PortTypes, T, W: ReceiveSide> LinkCommands<'id> for Port<'_, '_, 'id, C, T, W> {
     fn install_pairwise<I: InterfaceRole>(
         &mut self,
         _: Sealed,
@@ -748,7 +766,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> LinkCommands<'id> for Port<'_, 'id, C
     }
 }
 
-impl<'id, C: PortTypes, T, W: ReceiveSide> ControlCommands<'id> for Port<'_, 'id, C, T, W> {
+impl<'id, C: PortTypes, T, W: ReceiveSide> ControlCommands<'id> for Port<'_, '_, 'id, C, T, W> {
     fn set_receive<I: InterfaceRole>(
         &mut self,
         _: Sealed,
@@ -790,7 +808,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ControlCommands<'id> for Port<'_, 'id
         if let Some((_, mut mac)) = self.writes() {
             mac.reset_and_start_access_point_tsf();
         }
-        self.clock.now()
+        self.parts.clock.now()
     }
 
     fn stop_tsf(&mut self, _: Sealed, _: &TsfRunning<'id>) {
@@ -808,7 +826,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ControlCommands<'id> for Port<'_, 'id
     }
 }
 
-impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'e, 'id, C, T, W> {
+impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, '_, 'id, C, T, W> {
     type Meta = RxMeta;
     type Held = W::Held;
     type Lent = W::Lent;
@@ -816,47 +834,47 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'e, 'id
     const RING: RingUnits = W::UNITS;
 
     fn round_open(&mut self, _: &Sealed, now: Instant) -> usize {
-        self.round = now;
-        self.writes.round_opened(now);
-        self.rx.open()
+        self.parts.round = now;
+        self.parts.writes.round_opened(now);
+        self.parts.rx.open()
     }
 
     fn round_service(&mut self, _: &Sealed) -> StagedPlaces {
-        let served = self.radio.runs().map(|runs| &mut runs.served);
+        let served = self.parts.radio.runs().map(|runs| &mut runs.served);
         let heard = Heard {
-            writes: &self.writes,
-            channel: self.channel,
+            writes: &self.parts.writes,
+            channel: self.parts.channel,
         };
-        let (staged, emptied) = self.rx.service(served, &heard, &self.hart);
+        let (staged, emptied) = self.parts.rx.service(served, &heard, &self.parts.hart);
         if emptied == Emptied::Yes {
-            self.writes.round_emptied(self.round);
+            self.parts.writes.round_emptied(self.parts.round);
         }
         staged
     }
 
     fn round_take(&mut self, _: &Sealed, place: Index<PLACES>) -> Option<Taken<W::Held>> {
-        self.rx.take(place)
+        self.parts.rx.take(place)
     }
 
     fn round_unit(&self, _: &Sealed, place: Index<PLACES>) -> &Staged<RxMeta> {
-        self.rx.unit(place)
+        self.parts.rx.unit(place)
     }
 
     fn round_held<'s>(&'s self, _: &Sealed, held: &'s W::Held) -> &'s [u8] {
-        self.rx.held(held)
+        self.parts.rx.held(held)
     }
 
     fn round_joined(&self, _: &Sealed, place: Index<PLACES>) -> &[u8] {
-        self.rx.joined(place)
+        self.parts.rx.joined(place)
     }
 
     fn round_lend(&mut self, _: &Sealed, place: Index<PLACES>, held: W::Held) -> W::Lent {
-        self.rx.lend(place, held)
+        self.parts.rx.lend(place, held)
     }
 
     fn round_close(&mut self, _: &Sealed, back: PlaceSet) -> Rest {
-        let served = self.radio.run().map(|runs| &runs.served);
-        self.rx.close(served, back, &self.hart)
+        let served = self.parts.radio.run().map(|runs| &runs.served);
+        self.parts.rx.close(served, back, &self.parts.hart)
     }
 }
 
@@ -903,7 +921,7 @@ impl<
     const N: usize,
     const BYTES: usize,
     const QUEUES: usize,
-> Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
+> Port<'_, '_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
 {
     /// `call` with the book and the device: over the MAC's queues while the radio runs, with none
     /// while it is stopped.
@@ -918,10 +936,14 @@ impl<
                     installation,
                     air,
                 },
-            needs,
-            counter,
-            radio,
-            powers,
+            parts:
+                PortParts {
+                    needs,
+                    counter,
+                    radio,
+                    powers,
+                    ..
+                },
             ..
         } = self;
         let mut queues;
@@ -958,7 +980,7 @@ impl<
     const N: usize,
     const BYTES: usize,
     const QUEUES: usize,
-> TxTypes for Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
+> TxTypes for Port<'_, '_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
 where
     W: ReceiveSide,
 {
@@ -981,7 +1003,7 @@ impl<
     const BYTES: usize,
     const QUEUES: usize,
 > TxPort<Q, R, SinglePpdu<'id, C::Caps>, AggregatePpdu<'id, C::Caps>, BYTES, N>
-    for Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
+    for Port<'_, '_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
 where
     C: PortTypes,
     W: ReceiveSide,
@@ -1081,7 +1103,8 @@ impl<
     const N: usize,
     const BYTES: usize,
     const QUEUES: usize,
-> PortWake<'id> for Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
+> PortWake<'id>
+    for Port<'_, '_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
 where
     C: PortTypes,
     W: ReceiveSide,
@@ -1091,14 +1114,18 @@ where
     /// The facts. What rises pends the task's line, so nothing of `cx` is registered.
     fn poll_facts(&mut self, _: &mut Context<'_>, _: Instant) -> Facts {
         let tx = self.transmit(|port| port.device.has_ended());
-        let (rx, ring) = match self.radio.runs() {
-            Some(Runs { served, .. }) => {
-                (self.rx.has_work(Some(served)), self.rx.needs_stop(served))
-            }
-            None => (self.rx.has_work(None), Signal::Quiet),
+        let (rx, ring) = match self.parts.radio.runs() {
+            Some(Runs { served, .. }) => (
+                self.parts.rx.has_work(Some(served)),
+                self.parts.rx.needs_stop(served),
+            ),
+            None => (self.parts.rx.has_work(None), Signal::Quiet),
         };
-        let (needs_stop, is) = self.needs.look(ring, &mut self.seen, &mut self.session);
-        if let (Some(runs), LineIs::ToOpen) = (self.radio.run(), is) {
+        let (needs_stop, is) =
+            self.parts
+                .needs
+                .look(ring, &mut self.parts.seen, &mut self.parts.session);
+        if let (Some(runs), LineIs::ToOpen) = (self.parts.radio.run(), is) {
             runs.line.again();
         }
         Facts { tx, rx, needs_stop }
@@ -1107,7 +1134,7 @@ where
     /// The next look at the ready edge of a MAC that starts: nothing else that the port waits for
     /// comes by the clock. The start's own poll moves it.
     fn deadline(&self) -> Option<Instant> {
-        self.radio.deadline()
+        self.parts.radio.deadline()
     }
 }
 

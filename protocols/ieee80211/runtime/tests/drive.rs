@@ -5,6 +5,7 @@ use core::mem::MaybeUninit;
 use core::task::{Context, Waker};
 
 use oer_portable_time_values::Instant;
+use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Channel, ChannelWidth, PortPools, RegulatedChannel, Round, Stopped, SupportedChannel,
     UnitHandle,
@@ -16,7 +17,7 @@ use oer_protocols_ieee80211_core_installation::{
 use oer_protocols_ieee80211_runtime::installation::{MachineOf, Parties, drive};
 use oer_protocols_ieee80211_testing_conformance::data_mpdu;
 use oer_protocols_ieee80211_testing_model::{Anomaly, ModelCaps, ModelPort, StationModel};
-use oer_protocols_radio_contracts_installation::{Mint, branded};
+use oer_protocols_radio_contracts_installation::Mint;
 
 const NOW: Instant = Instant::from_micros(0);
 
@@ -64,7 +65,7 @@ impl<'id> Parties<'id, Port<'id>> for Party<'id> {
                 self.permit = Some(permit);
             }
             Ended::Request(_, permit) => self.permit = Some(permit),
-            Ended::Released => self.heard.push(Heard::Released),
+            Ended::Released(_) => self.heard.push(Heard::Released),
         }
     }
     fn interrupted(&mut self) {}
@@ -99,8 +100,8 @@ fn installed(
     channel: SupportedChannel<ModelCaps>,
     body: impl for<'id> FnOnce(&mut MachineOf<'id, Port<'id>>, Port<'id>, Party<'id>, Live<'id>),
 ) {
-    let future = core::pin::pin!(branded(
-        async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
+    let future = core::pin::pin!(left_as_it_stands(
+        async |mint: Mint<'_, PortPools<StationModel>>| {
             let install = mint.into_pools();
             let port = ModelPort::new(install.key, channel);
             let mut place = MaybeUninit::uninit();

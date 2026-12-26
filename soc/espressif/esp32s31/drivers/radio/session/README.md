@@ -33,8 +33,10 @@ composes them itself, of `Run` and the PHY's own registration, in `session`'s
 order. A turn waits for nothing but what comes next, so the image may wait for
 something of its own beside it.
 
-A future of the session let go in the middle of a run takes the levels down and
-loses the port's MAC; its task's output is `!`, and nothing races it.
+The session's future lies in the place of its task, which awaits it for good:
+nothing races it and nothing drops it. Whoever wants the radio back asks for it by
+`Release`, behind the port's stop. A port's installation ends and the next begins without
+the session's word: the MAC is at home then, and the registration stays.
 
 ## Tests
 

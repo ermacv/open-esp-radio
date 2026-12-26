@@ -5,6 +5,7 @@ extern crate std;
 use core::task::{Context, Waker};
 
 use oer_portable_time_values::Instant;
+use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, Channel, ChannelWidth, GateNow, InterfaceRights, LiveRunning, PortPools,
     RadioPort, RegulatedChannel, Running as RadioRunning, StartPoll, StopFrom, StopPoll, StopRight,
@@ -14,7 +15,7 @@ use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, ModelCaps, ModelPort,
     ModelRights, ModelRoom, Served, StationAccessPointModel, StationModel,
 };
-use oer_protocols_radio_contracts_installation::{Mint, branded};
+use oer_protocols_radio_contracts_installation::Mint;
 
 use crate::engine::MSDU;
 use crate::network::Grant;
@@ -103,8 +104,8 @@ pub(crate) fn installed_on<R>(
     width: ChannelWidth,
     body: impl for<'id> FnOnce(Installed<'id>) -> R,
 ) -> R {
-    let future = core::pin::pin!(branded(
-        async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
+    let future = core::pin::pin!(left_as_it_stands(
+        async |mint: Mint<'_, PortPools<StationModel>>| {
             let install = mint.into_pools();
             let mut port = StationPort::new(install.key, channel(1, ChannelWidth::Mhz20));
             let mut cx = Context::from_waker(Waker::noop());
@@ -178,7 +179,7 @@ pub(crate) fn running<L: Queues, T>(body: impl for<'id> FnOnce(Running<'id, L>) 
 pub(crate) fn running_on<L: Queues, const P: usize, T>(
     body: impl for<'id> FnOnce(Running<'id, L, P>) -> T,
 ) -> T {
-    let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<L>>, _grant| {
+    let future = core::pin::pin!(left_as_it_stands(async |mint: Mint<'_, PortPools<L>>| {
         let install = mint.into_pools();
         let mut port = ModelPort::<'_, L, P, Frame, L::Queue>::new(
             install.key,

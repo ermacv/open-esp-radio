@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+use oer_board_host_link::{Heard, Held, Naming, REOPENED, Voice};
 use oer_lab_model as stand;
 
 use oer_lab_client::client::{Client, Running};
@@ -16,9 +17,10 @@ use oer_lab_records::claims::Claim;
 use oer_os_process::deadline::Deadline;
 
 use crate::{
-    console::{Followed, Opened, REOPENED, REOPENS, Stops, chunks, left, lines},
+    console::{Followed, Opened, REOPENS, Stops, chunks, left},
     image::{self, WhenBroken},
     monitor::Monitor,
+    tables::{Tables, by_name},
 };
 use oer_build_image_build::Result;
 use oer_build_image_bundle::ImageBundle;
@@ -30,6 +32,9 @@ const SUPPORTED_CHIPS: [&str; 1] = [image::CHIP];
 
 /// The marker an image prints with its verdict.
 const RESULT_MARKER: &str = "OER-RESULT: ";
+
+/// How long a console says nothing before the lines are shown that wait for their image.
+const QUIET: Duration = Duration::from_secs(1);
 
 /// The repository this tool runs in.
 pub fn root() -> Result<PathBuf> {
@@ -139,16 +144,16 @@ fn console(
     })
 }
 
-/// The lines of `board`'s console, followed over the resets that take its USB away; opened first
+/// What `board`'s console gives, followed over the resets that take its USB away; opened first
 /// with a reset into its image where `reset`.
 fn follow(
     client: &mut Client,
     board: &stand::Board,
     reset: bool,
 ) -> Result<Followed<Stops, impl FnMut() -> Opened<Stops>>> {
-    let first = lines(console(client, board, reset)?);
+    let first = chunks(console(client, board, reset)?);
     Ok(Followed::new(first, REOPENS, move || {
-        console(client, board, false).map(lines)
+        console(client, board, false).map(chunks)
     }))
 }
 
@@ -169,14 +174,14 @@ fn verdict(line: &str) -> Option<Verdict> {
     }
 }
 
-fn console_verdict(raw: &[u8], text: &str) -> Option<Verdict> {
-    // A retained panic message can itself contain the result marker.
-    // Only a typed verdict closes the diagnostic sequence.
-    if raw.starts_with(oer_portable_records_diagnostics::PREFIX) && !text.starts_with(RESULT_MARKER)
-    {
-        return None;
+/// The verdict of a line that a board said. In a line of an image it stands first, or none does:
+/// the message of a panic, which the next start tells, may hold the marker too.
+fn heard_verdict(heard: &Heard, held: &Held<'_, '_>) -> Option<Verdict> {
+    match heard.words(held) {
+        (Voice::Text, text) => verdict(&text),
+        (Voice::Line, text) if text.starts_with(RESULT_MARKER) => verdict(&text),
+        (Voice::Line | Voice::Reader, _) => None,
     }
-    verdict(text)
 }
 
 /// `YYYYMMDDTHHMMSSZ` of `time`.
@@ -232,37 +237,57 @@ pub fn run(
     let log_path = run.join("log.txt");
     let mut log = std::fs::File::create(&log_path)?;
     let mut raw_log = std::fs::File::create(run.join("console.raw.txt"))?;
-    let mut diagnostics = crate::diagnostics::Decoder::default();
-    let mut lines = follow(&mut client, &board, true)?;
+    let tables = Tables::read(bundle.texts().into_iter().collect())?;
+    let shown = tables.shown()?;
+    let held = Held {
+        texts: &by_name(&shown),
+        looked: &tables.looked,
+    };
+    let mut reader = Monitor::new(None);
+    let mut console = follow(&mut client, &board, true)?;
     eprintln!(
         "fw: {} reset into {image}; reading its console for {}s",
         board.id,
         timeout.as_secs()
     );
     let deadline = Deadline::after(Instant::now(), timeout);
-    let verdict = loop {
-        if deadline.has_passed(Instant::now()) {
-            break None;
-        }
-        match lines.next(left(&deadline))? {
-            Some(line) => {
-                raw_log.write_all(&line)?;
-                raw_log.write_all(b"\n")?;
-                let Some(text) = diagnostics.line(&line)? else {
-                    continue;
-                };
-                println!("{text}");
-                writeln!(log, "{text}")?;
-                if let Some(verdict) = console_verdict(&line, &text) {
-                    break Some(verdict);
+    let mut flaws = 0_usize;
+    let mut verdict = None;
+    while verdict.is_none() {
+        let ended = deadline.has_passed(Instant::now());
+        let heard = if ended {
+            reader.end()
+        } else {
+            match console.next(left(&deadline).min(QUIET))? {
+                Some(octets) => {
+                    raw_log.write_all(&octets)?;
+                    reader.take(&octets).lines
                 }
+                None => reader.quiet(),
             }
-            None => break None,
+        };
+        for heard in heard {
+            let text = heard.show(&held);
+            println!("{text}");
+            writeln!(log, "{text}")?;
+            flaws = flaws.saturating_add(usize::from(heard.is_a_flaw()));
+            verdict = heard_verdict(&heard, &held);
+            if verdict.is_some() {
+                break;
+            }
         }
-    };
-    drop(lines);
+        if ended {
+            break;
+        }
+    }
+    drop(console);
     eprintln!("fw: log {}", log_path.display());
     let code = match verdict {
+        // What did not come may be the end of the start before.
+        Some(Verdict::Pass) if flaws > 0 => {
+            eprintln!("fw: the console lost something {flaws} times before the verdict");
+            ExitCode::from(1)
+        }
         Some(Verdict::Pass) => ExitCode::SUCCESS,
         Some(Verdict::Fail) => ExitCode::from(1),
         None => {
@@ -304,10 +329,16 @@ fn end_lease(client: &mut Client, code: ExitCode) -> ExitCode {
     ended.exit_code(code)
 }
 
-/// Print what the device wrote on `link` beside its frames.
-fn print_notes(link: &oer_board_host_link::Link) {
-    for note in link.take_notes().lines {
-        println!("{note}");
+/// Print what the device said on `link` beside its answers.
+fn print_notes(link: &oer_board_host_link::Link, held: &Held<'_, '_>) {
+    let mut naming = Naming::default();
+    let mut lines = Vec::new();
+    for noted in link.take_notes().said {
+        naming.take(noted, &mut lines);
+    }
+    naming.settle(&mut lines);
+    for heard in lines {
+        println!("{}", heard.show(held));
     }
 }
 
@@ -327,6 +358,12 @@ fn hil_run(
         .as_ref()
         .map(|staged| staged.runtime_crc32)
         .ok_or("the image is not staged: it has no identity to check")?;
+    let tables = Tables::read(bundle.texts().into_iter().collect())?;
+    let shown = tables.shown()?;
+    let held = Held {
+        texts: &by_name(&shown),
+        looked: &tables.looked,
+    };
     let mut open = |reset| -> Result<oer_board_host_link::Link> {
         let line = oer_lab_client::line::bridge(console(&mut client, board, reset)?)?;
         Ok(oer_board_host_link::Link::start(
@@ -351,12 +388,12 @@ fn hil_run(
         if !closed || openings.next().is_none() || deadline.has_passed(Instant::now()) {
             break booted;
         }
-        print_notes(&link);
+        print_notes(&link, &held);
         eprintln!("fw: the console closed; waiting for the board");
         std::thread::sleep(REOPENS.pause);
         link = open(false)?;
     };
-    print_notes(&link);
+    print_notes(&link, &held);
     drop(link);
     let code = match booted {
         Ok(boot) if boot.hello.image == expected => {
@@ -404,37 +441,12 @@ pub fn monitor(
     watched: &Watched,
 ) -> Result<()> {
     let board = board(selector)?;
-    let files = watched
-        .image
-        .as_deref()
-        .map(|name| {
-            oer_build_image_build::images::bundle(&oer_os_files::Host, root, name, None)?
-                .texts()
-                .ok_or_else(|| format!("{name} has no table of texts").into())
-        })
-        .into_iter()
-        .chain(watched.texts.clone().map(Ok))
-        .collect::<Result<Vec<_>>>()?;
-    let tables = files
-        .iter()
-        .map(|path| {
-            let refused = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
-            let bytes = std::fs::read(path).map_err(|error| refused(&error))?;
-            serde_json::from_slice(&bytes).map_err(|error| refused(&error).into())
-        })
-        .collect::<Result<Vec<oer_build_image_bundle::texts::Texts>>>()?;
-    let tables = tables
-        .iter()
-        .map(oer_build_image_bundle::texts::Texts::tables)
-        .collect::<Result<Vec<_>>>()?
-        .concat();
-    let held: Vec<_> = tables
-        .iter()
-        .map(|(name, entries)| oer_protocols_host_link_line::Texts {
-            name: *name,
-            entries,
-        })
-        .collect();
+    let tables = Tables::of(root, watched.image.as_deref(), watched.texts.clone())?;
+    let shown = tables.shown()?;
+    let held = Held {
+        texts: &by_name(&shown),
+        looked: &tables.looked,
+    };
 
     let mut client = lease(parent, &board)?;
     let first = chunks(console(&mut client, &board, watched.start)?);
@@ -453,16 +465,19 @@ pub fn monitor(
                 board.send(&ask)?;
             }
         }
-        let Some(octets) = console.next(Duration::from_secs(1))? else {
-            continue;
+        let lines = match console.next(QUIET)? {
+            Some(octets) => {
+                let told = monitor.take(&octets);
+                asks = told.asks;
+                if joins && octets == REOPENED {
+                    asks.push(monitor.join());
+                }
+                told.lines
+            }
+            None => monitor.quiet(),
         };
-        let told = monitor.take(&octets, &held);
-        for line in told.lines {
-            println!("{line}");
-        }
-        asks = told.asks;
-        if joins && octets == REOPENED.as_bytes() {
-            asks.push(monitor.join());
+        for heard in lines {
+            println!("{}", heard.show(&held));
         }
     }
 }
@@ -591,56 +606,43 @@ mod tests {
         assert_eq!(verdict("OER_BOOT bootstrap=INIT"), None);
     }
 
-    #[test]
-    fn panic_message_cannot_impersonate_a_typed_verdict() {
-        assert_eq!(
-            console_verdict(
-                oer_portable_records_diagnostics::PREFIX,
-                "OER-PANIC previous src/main.rs:1:1 on hart 0: OER-RESULT: pass example"
-            ),
-            None
-        );
-        assert_eq!(
-            console_verdict(
-                oer_portable_records_diagnostics::PREFIX,
-                "OER-RESULT: pass example"
-            ),
-            Some(Verdict::Pass)
-        );
-        assert_eq!(
-            console_verdict(b"[boot] OER-RESULT: fail", "[boot] OER-RESULT: fail"),
-            Some(Verdict::Fail)
-        );
+    /// The verdicts of the console's octets `bytes`.
+    fn verdicts(bytes: &[u8]) -> Vec<Verdict> {
+        let held = Held {
+            texts: &[],
+            looked: "no file",
+        };
+        let lines = Monitor::new(None).take(bytes).lines;
+        assert!(!lines.is_empty());
+        let verdicts = lines.iter().filter_map(|heard| heard_verdict(heard, &held));
+        verdicts.collect()
     }
 
     #[test]
-    fn an_application_line_closes_the_run_with_its_verdict() {
-        let mut bytes = Vec::new();
+    fn a_panic_s_message_is_no_verdict_and_a_line_of_the_image_is() {
+        let (mut panic, mut line) = (Vec::new(), Vec::new());
         oer_portable_records_diagnostics::Console::new(|chunk: &[u8]| {
-            bytes.extend_from_slice(chunk);
+            panic.extend_from_slice(chunk);
+            Ok::<_, ()>(())
+        })
+        .previous_panic(&oer_portable_records_diagnostics::PreviousPanic {
+            hart: 0,
+            in_interrupt: false,
+            interrupted_pc: None,
+            file: "src/main.rs",
+            line: 1,
+            column: 1,
+            message: Some("OER-RESULT: pass example"),
+        })
+        .unwrap();
+        oer_portable_records_diagnostics::Console::new(|chunk: &[u8]| {
+            line.extend_from_slice(chunk);
             Ok::<_, ()>(())
         })
         .note(&oer_portable_records_diagnostics::typed_line!("OER-RESULT: pass example").note())
         .unwrap();
-        let mut decoder = crate::diagnostics::Decoder::default();
-        // The console's lines as `lines` splits them; a frame starts on a
-        // line of its own.
-        let mut verdicts = Vec::new();
-        for line in bytes.split(|byte| *byte == b'\n') {
-            let line = line.strip_suffix(b"\r").unwrap_or(line);
-            if let Some(text) = decoder.line(line).unwrap() {
-                let verdict = console_verdict(line, &text);
-                verdicts.push((text.into_owned(), verdict));
-            }
-        }
-        assert_eq!(
-            verdicts
-                .iter()
-                .find(|(text, _)| !text.is_empty())
-                .cloned()
-                .unwrap(),
-            ("OER-RESULT: pass example".to_owned(), Some(Verdict::Pass))
-        );
+        assert_eq!(verdicts(&panic), []);
+        assert_eq!(verdicts(&line), [Verdict::Pass]);
     }
 
     #[test]

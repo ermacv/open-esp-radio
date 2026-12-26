@@ -64,15 +64,40 @@ pub(crate) struct Ends<'id> {
     draws: Draws,
 }
 
-impl<'id> Ends<'id> {
+/// What of [`Ends`] outlives an installation: the network, and the places in which words cross to an
+/// engine.
+pub(crate) struct Beside {
+    net: &'static mut Net,
+    key: Crossing<EmptyKeyRoom>,
+    words: Crossings,
+}
+
+impl Beside {
     pub(crate) fn new(
         own: Identity,
-        rates: [PortRate<'id, Caps>; 2],
         (net, key): (&'static mut MaybeUninit<Net>, EmptyKeyRoom),
         words: Words,
     ) -> Self {
         Self {
             net: net.write(Net::new(own)),
+            key: Crossing::Home(key),
+            words: Crossings {
+                #[cfg(any(feature = "access-point", feature = "both"))]
+                bss: Crossing::Home(words.bss),
+                #[cfg(any(feature = "access-point", feature = "both"))]
+                bss_key: Crossing::Home(words.bss_key),
+                #[cfg(not(feature = "access-point"))]
+                group: Crossing::Home(words.group),
+            },
+        }
+    }
+}
+
+impl<'id> Ends<'id> {
+    pub(crate) fn new(own: Identity, rates: [PortRate<'id, Caps>; 2], beside: Beside) -> Self {
+        let Beside { net, key, words } = beside;
+        Self {
+            net,
             rates: Steady {
                 rates,
                 at: service::Rate::default(),
@@ -84,18 +109,11 @@ impl<'id> Ends<'id> {
             losses: Losses(0),
             told: Controller {
                 desk: desk(),
-                key: Crossing::Home(key),
+                key,
                 probe_responses: 0,
                 beacons: service::Beacons::NONE,
             },
-            words: Crossings {
-                #[cfg(any(feature = "access-point", feature = "both"))]
-                bss: Crossing::Home(words.bss),
-                #[cfg(any(feature = "access-point", feature = "both"))]
-                bss_key: Crossing::Home(words.bss_key),
-                #[cfg(not(feature = "access-point"))]
-                group: Crossing::Home(words.group),
-            },
+            words,
             // Two stations of one image draw apart.
             draws: Draws(
                 u32::from_le_bytes([
@@ -105,6 +123,18 @@ impl<'id> Ends<'id> {
                     own.station[5],
                 ]) | 1,
             ),
+        }
+    }
+
+    /// The installation is over: what outlives it.
+    pub(crate) fn left(self) -> Beside {
+        let Self {
+            net, told, words, ..
+        } = self;
+        Beside {
+            net,
+            key: told.key,
+            words,
         }
     }
 

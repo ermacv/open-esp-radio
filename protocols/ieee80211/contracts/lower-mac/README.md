@@ -69,6 +69,7 @@ or build dependency turns that on (`oer-tools-test-layers`,
 | `LiveRunning` | the same, beside `Running` | the radio's controller, with the request's end; the machine from a retune's request to its begin | `retune`; lent to `ShutGate::open` and to what makes the data flow |
 | `StopRight` | the install | the machine, lent to a stop | `release` |
 | `Retired` | `retire`, with `Stopped` and `UnitsHome` | the machine | `release` |
+| `Released` | `release`, with `Retired` and `StopRight` | the controller, with the release's end | the end of the installation's scope (`branded`) |
 | `PairwiseSlot<'id, I>`, `GroupSlot<'id, I>`, `AgreementSlot<'id, I>`, `ReceiveOff<'id, I>` and their installed or set forms (an interface's) | the install (empty, off); the write that installs, adds, sets or removes them | their places (`KeyPlace`, `GroupPlace`, `AgreementPlace`, `RulePlace`) | the places' transitions |
 
 ## Interfaces
@@ -170,8 +171,12 @@ controller's, which opens the gate and lets the data flow. A retune takes both
 (`tests/ui/retune_with_one_half.rs`), and its request is made under the shut
 gate: so it begins with the gate shut, and nothing opens the gate before it
 ends. The controller's half of an interrupted run opens nothing: the data is
-stopped with it. There is no restart and no
-reinstall: a port is installed once.
+stopped with it. There is no restart.
+
+An installation ends by its release and in no other way: its scope returns with `Released`
+(`PortPools`' `End`), and one that never returns needs none. What the port was made over beside the
+installation's rights stays in its place, the radio at rest, and the next installation's port is
+made over it.
 
 ## The data path
 

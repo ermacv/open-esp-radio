@@ -13,8 +13,9 @@ that a call reads as its request's response type. It stores nothing.
 | `Link::call`, `Link::call_told` | One request and its typed response or `Rejected`, in a slot reserved before the request leaves; `NotSent` when it did not leave the host, `Unconfirmed` without a response, `Rebooted` when a frame of another start arrives. `call_told` gives the octets of a response that borrows them |
 | `Link::hello_again` | Whether a boot is there still, and who it is |
 | `Health` | What came over the line piece by piece (frames, text, torn and corrupt pieces), boots seen, the running boot's and the last ended boots' missing and unawaited messages, lost diagnostic lines |
-| `LogReader`, `Heard` | What a program says of its log, read from its frames, and shown as text by the table of the image that spoke and by no other: without it a line is the number of its text and its values |
-| `Link::take_notes` | The device's `OER-DIAG` lines rendered as text and how many were lost; a garbled one stays visible as `OER-DIAG-ERROR`. The lines of the log beside them, as `Heard` |
+| `Console` | The one reader of what a device says, from its first octet: the ROM's text, the early records in lines and the frames of both images, in their order. `cargo fw run`, `monitor` and `decode-console`, and the stand's link, all read by it |
+| `Naming`, `Heard` | Each line with the image that said it, [below](#whose-a-line-is), and as text |
+| `Link::take_notes` | What the device said beside its answers, for a `Naming`, and how much of it was lost |
 
 Every queue is bounded. Host frames wait in `OUTBOUND_CAPACITY` places and
 at most `MAX_PENDING` requests wait for responses; either limit refuses a
@@ -26,8 +27,29 @@ message the device's sequence skipped is counted as `missing`, and one that come
 taken. A frame of another start ends the boot before it at once; which boot runs then, its Hello
 says. A new boot
 starts its own counters; the ended boot's stay in `Health` for `PAST_BOOTS`
-boots. Diagnostic lines keep `NOTES_CAPACITY` lines: a newer one displaces
-the oldest, which is counted as lost.
+boots. What the device says beside its answers keeps `NOTES_CAPACITY` places: a newer
+one displaces the oldest, which is counted as lost.
+
+## Whose a line is
+
+A start has two images, and the number of a text is of one of them. The frame `Stage` says which;
+the one that says it may be the one that is lost. So a line whose image is not known waits, and
+what came behind it, until a frame tells:
+
+| What comes | The lines that wait are |
+| --- | --- |
+| the program's first `Stage` | the bootstrap's, by the table that the program names for it |
+| a `Stage` that comes again, or the program's `Hello` | of the image that says it from the last gap on, and those of a lane the program's. Another before that gap may be of either image: it is given to no table |
+| another start, a second without a word, the 65th line, the end | shown as they are |
+
+A line without a table is shown by what it is: `text 9  42  (no table 5e01a9c3 of the program,
+looked in …/texts.json)`. A board that another computer wrote is read so, and never by another
+image's table.
+
+A reset is seen by the ROM's `rst:` line, or by a frame of another start. The first frame of an
+image begins with a zero as every other, which ends the text before it. Text shows as soon as its
+line ends; between two zeros, where a frame may be coming, it waits until those octets are read,
+and behind a frame that was torn a line shows from 12 characters on.
 
 A boot of the identity 0, another version of the frame, or a whole frame that says nothing
 fails the link. A late response to an unconfirmed request answers no

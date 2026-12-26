@@ -111,8 +111,9 @@ impl<M: MacPlacement> WifiOff<M> {
     /// The body is given the MAC, its block not reset since the clocks came
     /// on, and gives it back at rest. This future is pinned where it is made.
     ///
-    /// A future let go in its middle takes the level down too, and loses the
-    /// MAC's part, which the body had: nothing drops an operation on hardware.
+    /// It lies in the place of its task, which awaits it to its end: nothing
+    /// drops an operation on hardware. Whoever wants the radio back asks for
+    /// it (the session's `Release`), and the body returns.
     ///
     /// ```no_run
     /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{LendsRadio, WifiOff};

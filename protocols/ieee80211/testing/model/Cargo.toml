@@ -18,6 +18,7 @@ oer-protocols-radio-regulatory = { path = "../../../radio/regulatory" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 
 [dev-dependencies]
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-mac", features = ["test-support"] }
 oer-protocols-ieee80211-testing-conformance = { path = "../conformance" }
 oer-protocols-radio-regulatory = { path = "../../../radio/regulatory", features = ["test-support"] }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }

@@ -1,7 +1,7 @@
 use oer_protocols_host_link_line::{
     __line, __line_octets, __word, __word_octets, Line, Texts as Shown, texts_of,
 };
-use oer_protocols_host_link_wire::{Speaker, Speaking, Stage};
+use oer_protocols_host_link_wire::{Image, Speaker, Speaking};
 
 use super::*;
 
@@ -38,7 +38,7 @@ fn a_line_of_an_image_is_shown_by_its_file() {
         entries: &entries,
     }];
     let speaking = |table| {
-        Speaking::Image(Stage {
+        Speaking::Image(Image {
             speaker: Speaker::Program,
             table,
         })
@@ -72,4 +72,9 @@ fn a_section_that_does_not_read_makes_no_table() {
         __line(Level::Info, "/home/a/b.rs", 1, "");
     let away = [&[0][..], &AWAY].concat();
     assert!(refused(&away).contains("a path of this machine"));
+    // A word whose section has the check zero.
+    const NAMELESS: [u8; octets_of(__word_octets("=8?2;87020"))] = __word("=8?2;87020");
+    let nameless = [&[0][..], &NAMELESS].concat();
+    assert_eq!(Table::of(&nameless), Table(0));
+    assert!(refused(&nameless).contains("the name 0"));
 }

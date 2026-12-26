@@ -9,9 +9,9 @@ use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
     AskLines, AskStart, Beacons, BringUp, BroughtUp, BssStarted, End, EndRelay, Ending, FromPeer,
     GroupHeard, GroupSent, HearGroup, Join, Joined, Key, Leave, Left, Lines, LinesTaken, Pace,
-    Probe, Probed, Protection, Rate, RateSet, Received, Relay, Relayed, Relays, Renew, Renewed,
-    Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stop, Stopped, Take,
-    Taken, Way as Ends,
+    Probe, Probed, Protection, Rate, RateSet, Received, Refusal, Reinstall, Reinstalled, Relay,
+    Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent, SetRate, Settled, StartBss,
+    Started, Stop, Stopped, Take, Taken, Way as Ends,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -27,7 +27,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 10] = [
+const CASES: [Case; 11] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -64,10 +64,14 @@ const CASES: [Case; 10] = [
         name: "ends-under-a-stream",
         run: ends_under_a_stream,
     },
-    // Last: it ends the first run of all three.
+    // The last two: they end the runs of all three.
     Case {
         name: "second-start",
         run: second_start,
+    },
+    Case {
+        name: "second-installation",
+        run: second_installation,
     },
 ];
 
@@ -1090,6 +1094,13 @@ fn meet_again(cx: &mut Cx<'_>, stations: &[[u8; 6]]) -> Result<(), Failure> {
 fn second_start(cx: &mut Cx<'_>) -> Result<(), Failure> {
     afresh(cx, Protection::Sealed(Key::First))?;
     every_way(cx, 0, Behind::Nothing, "first-run")?;
+    all_stop(cx)?;
+    meet(cx, Protection::Open)?;
+    every_way(cx, 0, Behind::Nothing, "second-run")
+}
+
+/// Every board's radio stopped, everything home.
+fn all_stop(cx: &mut Cx<'_>) -> Result<(), Failure> {
     for role in boards() {
         let stopped = cx.device(role)?.call(Stop {}, STEP)?;
         keep(cx, role, "stopped", &stopped);
@@ -1105,8 +1116,38 @@ fn second_start(cx: &mut Cx<'_>) -> Result<(), Failure> {
             format!("{role}: stop: {stopped:?}"),
         )?;
     }
-    meet(cx, Protection::Open)?;
-    every_way(cx, 0, Behind::Nothing, "second-run")
+    Ok(())
+}
+
+/// The installations made anew in one boot, of a radio that ran.
+const REINSTALLED: u32 = 3;
+
+/// Each board stops, releases its installation and makes the next over the same memory, and every
+/// frame goes as in the first; a running radio's installation is not released.
+fn second_installation(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    afresh(cx, Protection::Sealed(Key::First))?;
+    every_way(cx, 0, Behind::Nothing, "installation-0")?;
+    for role in boards() {
+        let up = cx.device(role)?.call(Reinstall {}, STEP)?;
+        let refused = Reinstalled::Refused(Refusal::AlreadyUp);
+        check(up == refused, format!("{role}: of a running radio: {up:?}"))?;
+    }
+    for round in 1..=REINSTALLED {
+        all_stop(cx)?;
+        for role in boards() {
+            let answer = cx.device(role)?.call(Reinstall {}, STEP)?;
+            keep(cx, role, "reinstalled", &answer);
+            let released = Reinstalled::Released { released: round };
+            check(answer == released, format!("{role}: {answer:?}"))?;
+        }
+        let protection = match round % 2 {
+            0 => Protection::Open,
+            _ => Protection::Sealed(Key::First),
+        };
+        meet(cx, protection)?;
+        every_way(cx, 0, Behind::Nothing, &format!("installation-{round}"))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

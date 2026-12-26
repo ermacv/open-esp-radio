@@ -289,7 +289,7 @@ fn end_name(ended: &Ended<'_>) -> &'static str {
     match ended {
         Ended::Request(Ok(End::Started), _) => "ok/started",
         Ended::Request(Ok(End::Halted), _) => "ok/halted",
-        Ended::Released => "ok/released",
+        Ended::Released(_) => "ok/released",
         Ended::Request(Err(Unreached::StartFailed(_) | Unreached::RetuneFailed(_)), _) => {
             "err/start_refused"
         }
@@ -304,7 +304,7 @@ fn returned(ended: &Ended<'_>) -> Option<&'static str> {
         Ended::Request(_, Permit::Live(Live::Running(_))) => Some("running"),
         Ended::Request(_, Permit::Live(Live::Stopped(_))) => Some("stopped"),
         Ended::Request(_, Permit::Spent(_)) => Some("spent"),
-        Ended::Released => None,
+        Ended::Released(_) => None,
     }
 }
 
@@ -392,8 +392,7 @@ fn run(
             }
             Step::Release(retired, right, releasing) => {
                 let _answer = ask!("release", Some("retired"), project(releasing.machine));
-                key.release(retired, right);
-                releasing.answer()
+                releasing.answer(key.release(retired, right))
             }
             Step::Released(ended, rest) => {
                 trace.push(Item::End(end_name(&ended), returned(&ended)));
