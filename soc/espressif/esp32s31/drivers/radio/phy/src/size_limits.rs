@@ -4,7 +4,7 @@ use core::mem::size_of;
 
 use crate::PhyState;
 
-// These are reviewed RV32 budgets, rounded above the 1.97.1 layouts rather
+// These are reviewed RV32 budgets, rounded above the 1.101.0 layouts rather
 // than snapshots of compiler-selected padding. A value that crosses a
 // boundary must be split or receive an explicit SRAM-budget review.
 //
