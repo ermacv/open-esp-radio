@@ -245,31 +245,6 @@ pub enum AggregateEnd<B, D> {
     AirDenied(D),
 }
 
-/// One rate observation of an ended single MPDU.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RateSample<'a, A> {
-    /// An ACK or a BlockAck answered the frame: the backend's evidence of the response.
-    Acked(&'a A),
-    /// The frame solicited no response and went out.
-    Unsolicited,
-    /// It went, and no response came.
-    Unanswered,
-}
-
-impl<A, D> SingleEnd<A, D> {
-    /// The end's radio-rate observation: none where the MPDU did not go.
-    pub const fn rate_sample(&self) -> Option<RateSample<'_, A>> {
-        match self {
-            Self::Delivered(SingleResponse::Unsolicited) => Some(RateSample::Unsolicited),
-            Self::Delivered(SingleResponse::Ack(ack) | SingleResponse::BlockAck { ack, .. }) => {
-                Some(RateSample::Acked(ack))
-            }
-            Self::AckTimeout => Some(RateSample::Unanswered),
-            Self::CtsTimeout | Self::ContentionLimit | Self::AirDenied(_) => None,
-        }
-    }
-}
-
 /// The sole terminal of an admitted operation, beside its owned resources;
 /// `E` is a single MPDU's [`SingleEnd`] or an aggregate's [`AggregateEnd`].
 ///
@@ -293,14 +268,6 @@ pub type SingleOutcome<A, D> = TxOutcome<SingleEnd<A, D>>;
 pub type AggregateOutcome<B, D> = TxOutcome<AggregateEnd<B, D>>;
 
 impl<A, D> SingleOutcome<A, D> {
-    /// The outcome's radio-rate observation, when it ended with one.
-    pub const fn rate_sample(&self) -> Option<RateSample<'_, A>> {
-        match self {
-            Self::Ended(end) => end.rate_sample(),
-            Self::Withdrawn | Self::Indeterminate(_) => None,
-        }
-    }
-
     /// Whether the frame was delivered.
     pub const fn is_delivered(&self) -> bool {
         matches!(self, Self::Ended(SingleEnd::Delivered(_)))

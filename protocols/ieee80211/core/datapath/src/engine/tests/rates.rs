@@ -60,6 +60,96 @@ fn a_clients_controller_is_its_own() {
     });
 }
 
+/// What `client` was offered as `id` went once for each of `air`, in their order.
+fn tried<'id>(
+    engine: &mut Two<'_, 'id>,
+    around: &mut Beside<'id>,
+    (client, id): ([u8; 6], u32),
+    airs: &[Air],
+) {
+    around.port.set_air(BEST_EFFORT, Air::Hold);
+    around.net.offer(id, WmmUserPriority::UP0, client);
+    let _ = engine.offered(&mut around.turn());
+    for air in airs {
+        let before = around.port.published().len();
+        around.port.set_air(BEST_EFFORT, *air);
+        around.micros += 100;
+        let _ = engine.transmitted(&mut around.turn());
+        around.port.set_air(BEST_EFFORT, Air::Hold);
+        assert!(around.port.published().len() <= before + 1);
+    }
+}
+
+/// A frame that goes alone teaches once, as it leaves: with every attempt in which it was on the
+/// air, whether the last was acknowledged or its plan ran out. One that never was teaches nothing,
+/// and none does while it waits for its next attempt.
+#[test]
+fn a_frame_alone_teaches_once_as_it_leaves() {
+    use MpduOutcome::{Acknowledged, Unacknowledged};
+    let four = RetryPlan::new(RetryStage {
+        rate: SINGLE,
+        transmissions: NonZeroU8::new(4).unwrap(),
+    });
+    let miss = Air::NoAck;
+    let away = Air::NoCts;
+    for (airs, taught) in [
+        (&[Air::Ack][..], &[(1, Acknowledged)][..]),
+        (&[miss, miss, Air::Ack], &[(3, Acknowledged)]),
+        (&[miss, away, Air::Ack], &[(2, Acknowledged)]),
+        (&[miss, miss, miss], &[]),
+        (&[miss, miss, miss, miss], &[(4, Unacknowledged)]),
+        (&[away, miss, away, miss], &[(2, Unacknowledged)]),
+        (&[away, away, away, away], &[]),
+    ] {
+        on_clients(|engine, mut around| {
+            plans(engine, four);
+            tried(engine, &mut around, (CLIENT_A, 1), airs);
+            let learned = of_client(engine, 0, |rates| rates.alone.clone());
+            assert_eq!(learned.unwrap(), taught, "{airs:?}");
+            let told = airs.iter().map(|air| match air {
+                Air::Ack => AloneEnd::Acknowledged,
+                Air::NoCts => AloneEnd::NoAir,
+                _ => AloneEnd::Unanswered,
+            });
+            assert!(around.seen.1.iter().copied().eq(told), "each end is told");
+        });
+    }
+}
+
+/// A frame that waits for its next attempt while its time runs out is given up as its turn comes,
+/// with no chain to end: it teaches then. One that waited unsent teaches nothing.
+#[test]
+fn a_frame_whose_time_ran_out_teaches_its_attempts() {
+    for (airs, taught) in [
+        (
+            &[Air::NoAck, Air::NoAck][..],
+            &[(2, MpduOutcome::Unacknowledged)][..],
+        ),
+        (&[Air::TakenBack], &[]),
+    ] {
+        on_clients(|engine, mut around| {
+            let four = RetryStage {
+                rate: SINGLE,
+                transmissions: NonZeroU8::new(4).unwrap(),
+            };
+            plans(engine, RetryPlan::new(four));
+            tried(engine, &mut around, (CLIENT_A, 1), &airs[..airs.len() - 1]);
+            // The gate closes over the last chain, so its frame waits in the port.
+            let _ = close_gate!(ap_flowing(&mut *engine), around);
+            around.port.set_air(BEST_EFFORT, *airs.last().unwrap());
+            let _ = engine.transmitted(&mut around.turn());
+            assert_eq!(laid(&around), [1], "it waits");
+            assert_eq!(lessons(engine), 0);
+            around.micros += AP_LIFETIME.as_micros();
+            let _ = open_gate!(ap_flowing(&mut *engine), around);
+            let _ = engine.round(&mut around.turn());
+            assert!(laid(&around).is_empty());
+            let learned = of_client(engine, 0, |rates| rates.alone.clone());
+            assert_eq!(learned.unwrap(), taught);
+        });
+    }
+}
+
 /// The controller ends with its link: the next one in the same place is made of its own peer, and
 /// has nothing of what the last one learned.
 #[test]

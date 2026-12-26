@@ -4463,12 +4463,19 @@ dependencies = [
 name = "oer-soc-espressif-family-radio-ieee80211-policy"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-memory-placement",
+ "oer-portable-records-contracts-events",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-core-datapath",
  "oer-protocols-ieee80211-core-upper-mac",
+ "oer-protocols-ieee80211-testing-model",
  "oer-protocols-ieee80211-wire",
+ "oer-protocols-radio-contracts-installation",
+ "oer-protocols-radio-regulatory",
 ]
 
 [[package]]

@@ -366,9 +366,13 @@ fn a_miss_as_a_client_falls_asleep_is_no_lesson_and_no_attempt() {
         let _ = engine.round(&mut around.turn());
         assert_eq!(around.port.published()[1].backoff.get(), 31);
         ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
-        assert_eq!(lessons(engine), 1, "it listens: this one counts");
+        assert_eq!(lessons(engine), 0, "it stays");
         assert!(around.seen.0.is_empty(), "one of two");
         ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
+        let mut taught = Vec::new();
+        engine.each(&mut |_, rates| taught.append(&mut rates.alone));
+        let given_up = MpduOutcome::Unacknowledged;
+        assert_eq!(taught, [(2, given_up)], "those that it listened to");
         assert_eq!(around.seen.0, [Event::Lost(DataLoss::RetryLimit)]);
         let again = |retry| (std::vec![1], false, retry);
         assert_eq!(sent(&around), [again(false), again(true), again(true)]);
@@ -399,6 +403,7 @@ fn an_aggregate_a_sleeper_answered_counts_and_one_it_missed_does_not() {
 #[test]
 fn a_miss_of_a_polls_msdu_counts() {
     on_clients(|engine, mut around| {
+        super::lists::transmissions(engine, 1);
         sleeps(engine, &mut around, CLIENT_A);
         offer(engine, &mut around, (CLIENT_A, UP0), 1..2);
         polls(engine, &mut around);

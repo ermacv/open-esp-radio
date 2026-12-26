@@ -55,7 +55,7 @@ use crate::plane::{
     PpduPlan, Rewritten, Starting,
 };
 use crate::queues::{QueueId, QueueSet};
-use crate::record::{Attempt, Frame, Holds, LinkSerial, PacketNumberOf, withdraw_waiting};
+use crate::record::{Attempt, Frame, GivenUp, Holds, LinkSerial, PacketNumberOf, withdraw_waiting};
 
 /// The user priority of the group's one queue.
 pub(super) const GROUP_TID: WmmUserPriority = WmmUserPriority::UP0;
@@ -474,7 +474,7 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
                     if port.withdraw(queue.list()).is_some() {
                         report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
                     }
-                    return Attempt::Dropped;
+                    return Attempt::Dropped(GivenUp::Unheard);
                 };
                 Some(drawn)
             }
@@ -489,7 +489,7 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
             }
         });
         if rewritten == Rewritten::Lost {
-            return Attempt::Dropped;
+            return Attempt::Dropped(GivenUp::Unheard);
         }
         let order = Order {
             form: Form::Alone(more),

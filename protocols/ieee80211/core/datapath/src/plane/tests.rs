@@ -12,8 +12,8 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, ChainLength, EdcaParameterSet, FrameSet, SingleEnd, SingleResponse, Station,
-    SupportedEdca, TxEstimate, TxOutcome, TxPort, TxResponse,
+    AggregateEnd, ChainLength, EdcaParameterSet, FrameSet, SingleResponse, Station, SupportedEdca,
+    TxEstimate, TxOutcome, TxPort, TxResponse,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{
     GateNow, OnChannel, PairwiseAt, PhyRate, PortRate, PortRates, Protection, RetryPlan,
@@ -227,7 +227,9 @@ impl EventSink<DataEvent> for Told {
             DataEvent::DataLost(loss) => self.lost.push(loss),
             DataEvent::AggregateSettled(settled) => self.settled = Some(settled),
             DataEvent::BlockAckStartsAhead { frames, .. } => self.ahead = Some(frames),
-            DataEvent::MsduRefused(_) | DataEvent::BlockAckOverstated { .. } => {}
+            DataEvent::MsduRefused(_)
+            | DataEvent::BlockAckOverstated { .. }
+            | DataEvent::AloneSettled { .. } => {}
         }
     }
 }
@@ -1366,9 +1368,10 @@ fn single(model: Installed<'_>) {
     assert_eq!((settled.counts, settled.bar), (None, None));
     assert!(matches!(
         settled.lesson,
-        Some(RateLesson::Single(TxOutcome::Ended(SingleEnd::Delivered(
-            SingleResponse::Ack(_)
-        ))))
+        Some(RateLesson::Single {
+            left: AloneLeft::Delivered(SingleResponse::Ack(_)),
+            ..
+        })
     ));
     assert_eq!(world.returned_sequences(), [0]);
     assert_eq!(world.plane.window(QueueOf::of_tid(BE)), None);
@@ -1381,7 +1384,10 @@ fn single(model: Installed<'_>) {
     assert_eq!(settled.lost, [DataLoss::RetryLimit]);
     assert!(matches!(
         settled.lesson,
-        Some(RateLesson::Single(TxOutcome::Ended(SingleEnd::AckTimeout)))
+        Some(RateLesson::Single {
+            left: AloneLeft::GivenUp,
+            ..
+        })
     ));
     assert_eq!(world.returned_sequences(), [1]);
     assert!(world.listed().is_empty());

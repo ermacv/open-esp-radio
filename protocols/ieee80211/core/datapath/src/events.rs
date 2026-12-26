@@ -10,6 +10,11 @@ pub enum DataEvent {
     DataLost(DataLoss),
     /// A data aggregate's terminal settled its members.
     AggregateSettled(AggregateSettled),
+    /// A chain of one data frame to a peer ended.
+    AloneSettled {
+        tid: oer_protocols_ieee80211_wire::qos::WmmUserPriority,
+        end: AloneEnd,
+    },
     /// The engine did not lay a frame the network had written: it is lost.
     MsduRefused(crate::plane::IntakeRefusal),
     /// The BlockAck of an aggregate began past frames of it, so many, and tells nothing of them: they
@@ -23,6 +28,23 @@ pub enum DataEvent {
         tid: oer_protocols_ieee80211_wire::qos::WmmUserPriority,
         what: Overstated,
     },
+}
+
+/// How a chain of one data frame ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AloneEnd {
+    /// The peer acknowledged it.
+    Acknowledged,
+    /// It went, and nothing answered.
+    Unanswered,
+    /// Its RTS found no answer, or the medium was denied it: it did not go.
+    NoAir,
+    /// Another queue of ours took its slot: it did not go.
+    Collided,
+    /// The port took it back as it waited for the air.
+    Withdrawn,
+    /// Whether it went is not known.
+    Unknown,
 }
 
 /// What a BlockAck said that no frame of ours can have made.

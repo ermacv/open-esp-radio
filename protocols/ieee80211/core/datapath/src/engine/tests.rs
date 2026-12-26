@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::AggregateRetry;
+use crate::events::AloneEnd;
 use crate::heard::{Class, Heard, Shares, UnitDesk, UnitTicket};
 use crate::lent::{LentData, Msdus};
 use crate::model::{Clients, FixedDraws, Queues, Running, running};
@@ -584,6 +585,8 @@ pub(super) struct Fixed {
     pub aggregate: PhyRate,
     pub heeds: Heeds,
     pub lessons: usize,
+    /// What the frames alone taught: their attempts and how they left.
+    pub alone: Vec<(u16, MpduOutcome)>,
     /// What it was made with.
     pub made: (RatePeer, LinkMetric),
 }
@@ -597,6 +600,7 @@ impl RateControl for Fixed {
             aggregate: ht(),
             heeds: Heeds::Width,
             lessons: 0,
+            alone: Vec::new(),
             made: (*peer, metric),
         }
     }
@@ -613,7 +617,14 @@ impl RateControl for Fixed {
         SoundingReport::Ofdm6M
     }
 
-    fn alone_ended(&mut self, _: Instant, _: NonZeroU16, _: MpduOutcome, _: Option<Snr>) {
+    fn alone_ended(
+        &mut self,
+        _: Instant,
+        attempts: NonZeroU16,
+        outcome: MpduOutcome,
+        _: Option<Snr>,
+    ) {
+        self.alone.push((attempts.get(), outcome));
         self.lessons += 1;
     }
 
@@ -709,13 +720,17 @@ pub(super) enum Event {
     StartsAhead(u8),
 }
 
-/// The events the engine reported.
+/// The events the engine reported, and apart from them how each chain of one frame ended.
 #[derive(Default)]
-pub(super) struct Seen(pub Vec<Event>);
+pub(super) struct Seen(pub Vec<Event>, pub Vec<AloneEnd>);
 
 impl EventSink<DataEvent> for Seen {
     fn event(&mut self, event: DataEvent) {
         self.0.push(match event {
+            DataEvent::AloneSettled { end, .. } => {
+                self.1.push(end);
+                return;
+            }
             DataEvent::DataLost(loss) => Event::Lost(loss),
             DataEvent::AggregateSettled(settled) => Event::Settled(settled),
             DataEvent::MsduRefused(reason) => Event::Refused(reason),

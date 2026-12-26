@@ -780,7 +780,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             self.ends.net.address(peer).ok_or(Refusal::NotLinked)?;
         }
         self.ends.rates.settled.set(Settled::default());
-        self.ends.losses.0 = 0;
+        self.ends.losses.lost = 0;
         self.ends.rates.attempts.set(match over {
             Queues::One => NonZeroU8::MIN,
             Queues::Two => const { NonZeroU8::new(service::ATTEMPTS).unwrap() },
@@ -808,7 +808,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 return Relayed::Ended {
                     of,
                     settled: Settled {
-                        lost: self.ends.losses.0,
+                        lost: self.ends.losses.lost,
                         ..self.ends.rates.settled.get()
                     },
                 };
@@ -903,7 +903,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         let until = timer.now().checked_add(BOUND)?;
         loop {
             let settled = Settled {
-                lost: self.ends.losses.0,
+                lost: self.ends.losses.lost,
                 ..self.ends.rates.settled.get()
             };
             if settled.by_interrupt.saturating_add(settled.otherwise) >= chains {
@@ -944,7 +944,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
         let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
         self.ends.rates.settled.set(Settled::default());
-        self.ends.losses.0 = 0;
+        self.ends.losses.lost = 0;
         let mut offers = Offers::Due {
             number: asked.first,
             left: asked.frames,
@@ -958,7 +958,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             };
             let passed = self.pass(timer, timer.wait_until(next)).await;
             let settled = Settled {
-                lost: self.ends.losses.0,
+                lost: self.ends.losses.lost,
                 ..self.ends.rates.settled.get()
             };
             if self.ends.net.received.needs_stop {

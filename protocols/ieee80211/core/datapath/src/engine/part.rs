@@ -5,7 +5,7 @@
 //! ([`FlowingData`](super::FlowingData) and what it lends) reaches the part itself.
 
 use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Width};
-use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::{AloneLeft, RateControl};
 
 use super::access_point::{AccessPointLane, AccessPointTickets, BssIs, Looked};
 use super::beacons::Beat;
@@ -37,8 +37,8 @@ use crate::plane::{
 };
 use crate::queues::{CONTENDERS, QueueSet, TxList, TxQueues};
 use crate::record::{
-    Attempt, Ended, Frame, Holds, LinkSerial, Miss, OwnReads, PacketNumberOf, Settled, Settling,
-    What, settle_one,
+    Attempt, Ended, Frame, GivenUp, Holds, LinkSerial, Miss, OwnReads, PacketNumberOf, Settled,
+    Settling, What, settle_one,
 };
 use core::mem::MaybeUninit;
 use oer_portable_memory_placement::Occupied;
@@ -967,13 +967,18 @@ macro_rules! of_one_part {
                         (did, given.map_or(Came::Nothing, |given| given.came))
                     });
                     part.own_came(came);
+                    if let Attempt::Dropped(GivenUp::After(attempts)) = did {
+                        let left = AloneLeft::GivenUp;
+                        let lesson = RateLesson::Single { attempts, left };
+                        part.learns::<P::Ack, P::BlockAck, P::Denial>(own, lesson, starting.now);
+                    }
                     match (form, &did) {
                         (Form::Alone(_), Attempt::Went) => {
                             part.poll_is(own, Retrieval::Sent(queue.tid()));
                         }
                         // What answered the poll is given up; of one not answered yet the next
                         // frame does.
-                        (Form::Alone(_), Attempt::Dropped) => part.answered(own, queue.tid()),
+                        (Form::Alone(_), Attempt::Dropped(_)) => part.answered(own, queue.tid()),
                         (Form::Alone(_), Attempt::Busy | Attempt::Waits)
                         | (Form::Fits | Form::Given, _) => {}
                     }
@@ -2306,7 +2311,7 @@ impl<
         };
         let rates = &mut linked.kept.rates;
         match lesson {
-            RateLesson::Single(outcome) => rates.alone_settled(now, &outcome),
+            RateLesson::Single { attempts, left } => rates.alone_left(now, attempts, &left),
             RateLesson::Aggregate { tally, outcome } => {
                 rates.aggregate_settled(now, tally, &outcome);
             }
