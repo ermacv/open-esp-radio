@@ -251,6 +251,8 @@ where a pair is refused or the tool could not run.
 | `mac-quiet` | libpp's `hal_mac_deinit`, no target wake time running (answered) | `WifiMacHal::quiet` | the activity is not read before the request; the poll of the activity has a bound |
 | `chain-taken-back` | libpp's `lmacStopTransmit` over a queue that waits | `Mac::take_back_mac_tx` | VALID is asked first; an edge and a collision that rose meanwhile are cleared |
 | `chain-on-air` | the same over a queue whose chain the MAC has | the same | nothing is written over a chain that is on the air |
+| `single-ended` | libpp's `lmacProcessTxComplete` over a frame alone that its ACK answered, the frame's way on answered | `Mac::mac_tx_ends`, `Mac::take_mac_tx_completion`, `Mac::detach_completed_mac_tx` | the collisions and the timeouts are read with the completions; a word is read once, and one whose value nothing takes is not; the queue is disabled, and read that it is |
+| `aggregate-ended` | the same over an aggregate that a BlockAck answered | the same with `Mac::take_mac_block_ack_completion` | the same, and the BlockAck is read before the completion is acknowledged, with whether it came |
 | `mac-start` | libpp's `hal_init`, the operating system's table given | `ResetMac::begin_cold_start`, `StartingMac::look`, `ReadyMac::configure`, `PreparedMac::open` | the walker is off first; the core is held; the first bank opens last and for the causes with a handler alone, the second stays closed; the receive buffers' words and two shared words are their owners', and of the first the MAC's two limits hold the image's DMA memory, where the vendor's hold the whole SRAM; the powers are written behind the preparation, before the core opens; reads nothing takes are left out; the interface addresses follow and both contexts are closed |
 | `move-powers` | libpp's `hal_init_tx_pwr`, the PHY's power of a rate given | `OpenMac::set_powers`, then `OpenMac::resume` | the MAC is let go behind its powers, where the vendor lets it go before them |
 | `mac-stop` | libpp's `hal_deinit` | the halt's close of the MAC's two banks and the key table's erasure | four words are left to the block's reset, which ends every stop of ours; the bank's part is not cleared before the whole; the causes are cleared behind the mask, by a sample; the second bank is closed; the key table is erased |
@@ -264,12 +266,13 @@ where a pair is refused or the tool could not run.
 | `rate-good` | `TRC_PER_IS_GOOD`, on both sides of each of its edges | the rate policy's `is_good` | an SNR below zero gives nothing of the share back |
 | `rate-highest` | `rcGet11AXHighestRateIdx`, each rate of its table | the record that the rate policy's `StaRateControlAssociation` begins an HE link at | a peer of HE-MCS 0 to 7 begins at the record of HE-MCS 7, not 8 |
 
-The MAC's nine run in an image of their own: the pinned `libpp.a` linked over
+The MAC's pairs run in an image of their own: the pinned `libpp.a` linked over
 the ROM, the names only other libraries define at address zero, which no
 segment holds, so that a run that reached one would stop there. `systimer-target`, a function
 of the ROM alone, runs in that image too. `mac-start` runs
 the library's `wdev_funcs_init` first, which fills the ROM's table of the MAC's
-functions, and so do `mac-tx-program` and `move-powers`; nothing runs before the others.
+functions, and so do `mac-tx-program`, `move-powers`, `single-ended` and
+`aggregate-ended`; nothing runs before the others.
 
 **In a whole run** the vendor's run marks each call of a pair's function
 (`Mark::PairedBegan`, `Mark::PairedEnded`), and the pair's expectation stands

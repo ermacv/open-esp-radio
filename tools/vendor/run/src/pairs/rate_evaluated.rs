@@ -196,7 +196,7 @@ pub const PAIR: Pair<Case> = Pair {
     first: None,
     arguments: |_| vec![(Reg::A0, CONTROLLER.get())],
     structures: Some(Structures { given, left }),
-    pointers: super::mac_start::OPERATING_SYSTEM,
+    pointers: &super::mac_start::OPERATING_SYSTEM,
     data: &[],
     stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
