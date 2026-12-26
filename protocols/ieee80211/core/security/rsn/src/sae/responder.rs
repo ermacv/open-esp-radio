@@ -47,8 +47,11 @@
 //! `esp_supplicant/src/esp_wpa3.c`, whose answers these are but for the
 //! departures marked below.
 
+use core::mem::MaybeUninit;
+
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
 use oer_portable_crypto_contracts_engine::random::RandomSource;
+use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
@@ -378,19 +381,31 @@ pub enum SaeDrop {
     ReplyBusy,
 }
 
+/// The place of `EXCHANGES` exchanges, lent to a [`SaeResponder`].
+pub struct SaeRoom<const EXCHANGES: usize>(MaybeUninit<[Exchange; EXCHANGES]>);
+
+impl<const EXCHANGES: usize> SaeRoom<EXCHANGES> {
+    /// The room with nothing in it.
+    pub const EMPTY: Self = Self(MaybeUninit::uninit());
+}
+
 /// The exchanges of one access point.
-pub struct SaeResponder<const EXCHANGES: usize> {
+pub struct SaeResponder<'r, const EXCHANGES: usize> {
     local: IndividualAddress,
     policy: SaePolicy,
-    exchanges: [Exchange; EXCHANGES],
+    exchanges: Occupied<'r, [Exchange; EXCHANGES]>,
     refusal: Refusal,
     counts: SaeCounts,
     asker: ResponderAsker,
 }
 
-impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
-    /// The exchanges of the access point `local`, none begun.
-    pub const fn new(local: IndividualAddress, policy: SaePolicy) -> Self {
+impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
+    /// The exchanges of the access point `local`, none begun, in `room`.
+    pub fn new(
+        room: &'r mut SaeRoom<EXCHANGES>,
+        local: IndividualAddress,
+        policy: SaePolicy,
+    ) -> Self {
         const {
             if EXCHANGES == 0 {
                 panic!("an access point that serves SAE has a place for an exchange");
@@ -399,7 +414,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
         Self {
             local,
             policy,
-            exchanges: [const { Exchange::Free }; EXCHANGES],
+            exchanges: Occupied::fill(&mut room.0, const { [const { Exchange::Free }; EXCHANGES] }),
             refusal: Refusal::None,
             counts: SaeCounts {
                 engine_stops: 0,
@@ -676,7 +691,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
     /// Do what time does at `now`: an exchange whose Confirm did not come
     /// ends, and so does an accepted one.
     pub fn settle(&mut self, now: Instant) {
-        for exchange in &mut self.exchanges {
+        for exchange in self.exchanges.iter_mut() {
             if let Exchange::Committed { until, .. } | Exchange::Accepted { until, .. } = exchange
                 && *until <= now
             {
@@ -705,7 +720,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
     /// The next frame to send. It is said from here on: a station that does
     /// not hear it repeats its own.
     pub fn reply(&mut self) -> Option<SaeReply> {
-        for exchange in &mut self.exchanges {
+        for exchange in self.exchanges.iter_mut() {
             match exchange {
                 &mut Exchange::Refused(peer, why) => {
                     *exchange = Exchange::Free;
@@ -857,7 +872,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
     ) {
         let until = now.saturating_add(self.policy.kept);
         let local = self.local.get();
-        for exchange in &mut self.exchanges {
+        for exchange in self.exchanges.iter_mut() {
             let peer = exchange.peer();
             let next = match core::mem::replace(exchange, Exchange::Free) {
                 Exchange::Checking(admitted, Turn::Out) => {
@@ -890,7 +905,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
     /// credential: it was of an exchange that was given up, whose place is
     /// free now.
     pub fn discarded(&mut self, _completion: Completion<ResponderAsker>) {
-        for exchange in &mut self.exchanges {
+        for exchange in self.exchanges.iter_mut() {
             if matches!(exchange, Exchange::Abandoned) {
                 *exchange = Exchange::Free;
             }
@@ -912,7 +927,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
     /// An operation on its way keeps its place until its completion
     /// ([`Self::computing`]).
     pub fn stop(&mut self) {
-        for exchange in &mut self.exchanges {
+        for exchange in self.exchanges.iter_mut() {
             exchange.give_up();
         }
         self.refusal = Refusal::None;

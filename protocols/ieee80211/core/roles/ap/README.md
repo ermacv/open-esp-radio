@@ -7,7 +7,8 @@ WPA3-Personal network. No other crate uses it yet.
 
 The machine is built once in its place, with a place for each of `CLIENTS`
 clients and of `EXCHANGES` SAE exchanges at a time, and serves any number of
-runs there. It carries no data, holds no port token and touches no clock. What
+runs there. The composition lends it a room (`AccessPointRoom`), in which each client's place and
+the tables of the exchanges and of the PMKs are made where they stay; the machine holds them. It carries no data, holds no port token and touches no clock. What
 came is handed in (`receive`, `bss_ended`, `client_ended`, `query_ended`,
 `computed`, `stranger`, the commands); then `poll_action` is carried out until it
 answers `None`.

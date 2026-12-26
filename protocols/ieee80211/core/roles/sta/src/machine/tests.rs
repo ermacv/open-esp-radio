@@ -432,7 +432,7 @@ const LIFETIME: Duration = Duration::from_millis(200);
 struct World<'id, const G: usize = 2> {
     /// The port's holds and the world's owed steps (see [`Switch`]).
     switches: Switches,
-    station: Station<'id, Types<'id>, Caps, Callbacks>,
+    station: Occupied<'id, Station<'id, 'id, Types<'id>, Caps, Callbacks>>,
     /// What the station's calls reported.
     losses: Losses,
     arbiter: Arbiter<'id, Caps, NoReservation, TestArbiterPath<'id>>,
@@ -515,13 +515,11 @@ fn build_station<'id, const G: usize>(
     config: StaConfig<Caps, Callbacks>,
     resources: StationResources<'id, Types<'id>, Caps>,
 ) -> (
-    Station<'id, Types<'id>, Caps, Callbacks>,
+    Occupied<'id, Station<'id, 'id, Types<'id>, Caps, Callbacks>>,
     StaCommandCredits<'id, TestConfigurationPath<'id>>,
 ) {
-    let mut place = MaybeUninit::uninit();
-    let (station, credits) =
-        Station::build(&mut place, config, resources, GroupCapacity::<G>::new());
-    (station.vacate().0, credits)
+    let room = std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit()));
+    Station::build(room, config, resources, GroupCapacity::<G>::new())
 }
 
 /// A personal profile's security: the password and its token, and an
@@ -587,7 +585,7 @@ impl<'id> World<'id> {
             StaConfig<Caps, Callbacks>,
             StationResources<'id, Types<'id>, Caps>,
         ) -> (
-            Station<'id, Types<'id>, Caps, Callbacks>,
+            Occupied<'id, Station<'id, 'id, Types<'id>, Caps, Callbacks>>,
             StaCommandCredits<'id, TestConfigurationPath<'id>>,
         ),
     ) -> World<'id, G> {
@@ -2616,10 +2614,10 @@ fn a_const_group_capacity_builds_a_station_that_takes_a_personal_profile() {
     const CAPACITY: GroupCapacity<2> = GroupCapacity::new();
     installed(|mint| {
         let world = World::with_builder::<2>(mint, 3, |config, resources| {
-            let mut place = MaybeUninit::uninit();
-            let (mut station, credits) = Station::build(&mut place, config, resources, CAPACITY);
+            let room = std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit()));
+            let (mut station, credits) = Station::build(room, config, resources, CAPACITY);
             station.set_profile(test_profile(personal())).unwrap();
-            (station.vacate().0, credits)
+            (station, credits)
         });
         assert_eq!(
             world.station.policy(),

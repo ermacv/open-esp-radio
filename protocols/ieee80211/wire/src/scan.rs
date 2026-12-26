@@ -376,162 +376,158 @@ impl ScanRecord {
 
 /// Decode one beacon or probe response into an owned bounded record.
 pub fn parse_management(frame: &[u8]) -> Option<ScanRecord> {
-    ScanFrame::parse(frame).map(ScanFrame::into_record)
+    let frame = ScanFrame::parse(frame)?;
+    let mut record = ScanRecord::new(frame.bssid());
+    frame.decode(&mut record);
+    Some(record)
 }
 
-/// A decoded beacon or probe response: its bounded record, and its ERP
-/// elements checked when the view is made. A damaged ERP element is reported
-/// here and leaves the record valid: the receiver decides what it requires
-/// without one.
+/// A beacon or probe response with its header and fixed fields read, a view of the frame. Its
+/// record is decoded where the reader keeps it ([`Self::decode`]).
 #[derive(Clone, Copy, Debug)]
 pub struct ScanFrame<'a> {
-    record: ScanRecord,
-    erp: Result<ErpElements<'a>, ErpElementsError>,
+    bssid: Bssid,
+    fixed: &'a [u8; 12],
+    elements: &'a [u8],
 }
 
 impl<'a> ScanFrame<'a> {
-    /// Decode `frame`; `None` for another frame or a malformed header.
+    /// Read `frame`'s header; `None` for another frame or a malformed header.
+    ///
+    /// The fixed fields start where the decoded MAC header ends, so a frame
+    /// with the Order bit set carries its HT Control field before them. They
+    /// are read as one array before the variable information elements.
     pub fn parse(frame: &'a [u8]) -> Option<Self> {
-        let (record, elements) = decode_management(frame)?;
+        let header = crate::frame::DecodedHeader::decode(frame)?;
+        let control = header.control();
+        if control.is_data()
+            || !matches!(
+                control.management_subtype(),
+                crate::frame::ManagementSubtype::ProbeResponse
+                    | crate::frame::ManagementSubtype::Beacon
+            )
+        {
+            return None;
+        }
+        let mut reader = oer_portable_values_wire::Reader::new(header.body());
+        let fixed = reader.array::<12>().ok()?;
         Some(Self {
-            record,
-            erp: ErpElements::parse(elements),
+            bssid: Bssid::new(IndividualAddress::new(header.address3())?)?,
+            fixed,
+            elements: reader.remaining(),
         })
     }
 
-    pub const fn record(&self) -> &ScanRecord {
-        &self.record
+    /// The BSS it is of.
+    pub const fn bssid(&self) -> Bssid {
+        self.bssid
     }
 
-    pub const fn into_record(self) -> ScanRecord {
-        self.record
+    /// The frame's ERP elements, checked: a damaged element or an ERP element of another length is
+    /// its typed error, and leaves the record valid. The receiver decides what it requires without
+    /// one.
+    pub fn erp_elements(&self) -> Result<ErpElements<'a>, ErpElementsError> {
+        ErpElements::parse(self.elements)
     }
 
-    /// The frame's ERP elements as checked by [`Self::parse`]: a damaged
-    /// element or an ERP element of another length is its typed error.
-    pub const fn erp_elements(&self) -> Result<ErpElements<'a>, ErpElementsError> {
-        self.erp
-    }
-}
-
-/// The record of a beacon or probe response and its information elements.
-///
-/// The fixed fields start where the decoded MAC header ends, so a frame
-/// with the Order bit set carries its HT Control field before them. They
-/// are checked as one array before interpreting the variable information
-/// elements.
-fn decode_management(frame: &[u8]) -> Option<(ScanRecord, &[u8])> {
-    let header = crate::frame::DecodedHeader::decode(frame)?;
-    let control = header.control();
-    if control.is_data()
-        || !matches!(
-            control.management_subtype(),
-            crate::frame::ManagementSubtype::ProbeResponse
-                | crate::frame::ManagementSubtype::Beacon
-        )
-    {
-        return None;
-    }
-    let mut reader = oer_portable_values_wire::Reader::new(header.body());
-    let fixed = reader.array::<12>().ok()?;
-    let element_bytes = reader.remaining();
-    let mut elements = oer_portable_values_wire::Reader::new(element_bytes);
-    let [t0, t1, t2, t3, t4, t5, t6, t7, i0, i1, c0, c1] = *fixed;
-
-    let bssid = Bssid::new(IndividualAddress::new(header.address3())?)?;
-    let mut record = ScanRecord::new(bssid);
-    record.timestamp =
-        crate::tsf::TimestampField::from_bytes([t0, t1, t2, t3, t4, t5, t6, t7]).instant();
-    record.beacon_interval =
-        crate::management::BeaconIntervalField::from_bytes([i0, i1]).interval();
-    record.capability_info = crate::management::CapabilityInformation::from_bytes([c0, c1]);
-
-    while let Ok(&element_header) = elements.array::<2>() {
-        let [id, length] = element_header;
-        let Ok(value) = elements.take(usize::from(length)) else {
+    /// Decode the frame into `record`, a new one of its BSS ([`ScanRecord::new`]).
+    pub fn decode(&self, record: &mut ScanRecord) {
+        let [t0, t1, t2, t3, t4, t5, t6, t7, i0, i1, c0, c1] = *self.fixed;
+        record.timestamp =
+            crate::tsf::TimestampField::from_bytes([t0, t1, t2, t3, t4, t5, t6, t7]).instant();
+        record.beacon_interval =
+            crate::management::BeaconIntervalField::from_bytes([i0, i1]).interval();
+        record.capability_info = crate::management::CapabilityInformation::from_bytes([c0, c1]);
+        let mut elements = oer_portable_values_wire::Reader::new(self.elements);
+        while let Ok(&element_header) = elements.array::<2>() {
+            let [id, length] = element_header;
+            let Ok(value) = elements.take(usize::from(length)) else {
+                record.information_elements = ElementList::Truncated;
+                break;
+            };
+            match (ElementId::new(id), value) {
+                (ElementId::SSID, _) => {
+                    if let Some(length) = store_value(&mut record.ssid, value) {
+                        record.ssid_len = length;
+                    }
+                }
+                (ElementId::SUPPORTED_RATES, _) => {
+                    if let Some(length) = store_value(&mut record.supported_rates, value) {
+                        record.supported_rates_len = length;
+                    }
+                }
+                (ElementId::DSSS_PARAMETER_SET, &[channel]) => record.ds_channel = Some(channel),
+                (ElementId::HT_CAPABILITIES, _) => {
+                    if let Some(element) = exact_element(element_header, value) {
+                        record.ht_capability_ie = Some(element);
+                    }
+                }
+                (ElementId::RSN, _) => {
+                    record.rsn_ie_count = record.rsn_ie_count.saturating_add(1);
+                    match store_element(&mut record.rsn_ie, element_header, value) {
+                        Some(length) => record.rsn_ie_len = length,
+                        None => record.information_elements = ElementList::Truncated,
+                    }
+                }
+                (ElementId::EXTENDED_SUPPORTED_RATES, _) => {
+                    let copied = record
+                        .extended_supported_rates
+                        .iter_mut()
+                        .zip(value)
+                        .map(|(stored, rate)| *stored = *rate)
+                        .count();
+                    record.extended_supported_rates_len =
+                        oer_portable_values_bounded::Length::clamped(copied);
+                    if copied != value.len() {
+                        record.information_elements = ElementList::Truncated;
+                    }
+                }
+                (ElementId::HT_OPERATION, _) => {
+                    if let Some(element) = exact_element(element_header, value) {
+                        record.ht_operation_ie = Some(element);
+                    }
+                }
+                (ElementId::RSNX, _) => {
+                    match store_element(&mut record.rsnxe, element_header, value) {
+                        Some(length) => record.rsnxe_len = length,
+                        None => record.information_elements = ElementList::Truncated,
+                    }
+                }
+                (ElementId::EXTENSION, &[extension, ..])
+                    if ElementIdExtension::new(extension)
+                        == ElementIdExtension::HE_CAPABILITIES =>
+                {
+                    match store_element(&mut record.he_capability_ie, element_header, value) {
+                        Some(length) => record.he_capability_ie_len = length,
+                        None => record.information_elements = ElementList::Truncated,
+                    }
+                }
+                (ElementId::EXTENSION, &[extension, ..])
+                    if ElementIdExtension::new(extension) == ElementIdExtension::HE_OPERATION =>
+                {
+                    match store_element(&mut record.he_operation_ie, element_header, value) {
+                        Some(length) => record.he_operation_ie_len = length,
+                        None => record.information_elements = ElementList::Truncated,
+                    }
+                }
+                (ElementId::VENDOR_SPECIFIC, [0x00, 0x50, 0xf2, 0x01, ..]) => {
+                    record.legacy_wpa = ElementPresence::Present
+                }
+                (ElementId::VENDOR_SPECIFIC, [0x00, 0x50, 0xf2, 0x02, _, _, ..]) => {
+                    match store_element(&mut record.wmm_ie, element_header, value) {
+                        Some(length) => record.wmm_ie_len = length,
+                        None => record.information_elements = ElementList::Truncated,
+                    }
+                }
+                _ => {}
+            }
+        }
+        // One trailing byte cannot form an IE header. Treat it as malformed,
+        // rather than silently accepting it as absence of a later RSN/WPA IE.
+        if !elements.is_empty() {
             record.information_elements = ElementList::Truncated;
-            break;
-        };
-        match (ElementId::new(id), value) {
-            (ElementId::SSID, _) => {
-                if let Some(length) = store_value(&mut record.ssid, value) {
-                    record.ssid_len = length;
-                }
-            }
-            (ElementId::SUPPORTED_RATES, _) => {
-                if let Some(length) = store_value(&mut record.supported_rates, value) {
-                    record.supported_rates_len = length;
-                }
-            }
-            (ElementId::DSSS_PARAMETER_SET, &[channel]) => record.ds_channel = Some(channel),
-            (ElementId::HT_CAPABILITIES, _) => {
-                if let Some(element) = exact_element(element_header, value) {
-                    record.ht_capability_ie = Some(element);
-                }
-            }
-            (ElementId::RSN, _) => {
-                record.rsn_ie_count = record.rsn_ie_count.saturating_add(1);
-                match store_element(&mut record.rsn_ie, element_header, value) {
-                    Some(length) => record.rsn_ie_len = length,
-                    None => record.information_elements = ElementList::Truncated,
-                }
-            }
-            (ElementId::EXTENDED_SUPPORTED_RATES, _) => {
-                let copied = record
-                    .extended_supported_rates
-                    .iter_mut()
-                    .zip(value)
-                    .map(|(stored, rate)| *stored = *rate)
-                    .count();
-                record.extended_supported_rates_len =
-                    oer_portable_values_bounded::Length::new(copied).ok()?;
-                if copied != value.len() {
-                    record.information_elements = ElementList::Truncated;
-                }
-            }
-            (ElementId::HT_OPERATION, _) => {
-                if let Some(element) = exact_element(element_header, value) {
-                    record.ht_operation_ie = Some(element);
-                }
-            }
-            (ElementId::RSNX, _) => match store_element(&mut record.rsnxe, element_header, value) {
-                Some(length) => record.rsnxe_len = length,
-                None => record.information_elements = ElementList::Truncated,
-            },
-            (ElementId::EXTENSION, &[extension, ..])
-                if ElementIdExtension::new(extension) == ElementIdExtension::HE_CAPABILITIES =>
-            {
-                match store_element(&mut record.he_capability_ie, element_header, value) {
-                    Some(length) => record.he_capability_ie_len = length,
-                    None => record.information_elements = ElementList::Truncated,
-                }
-            }
-            (ElementId::EXTENSION, &[extension, ..])
-                if ElementIdExtension::new(extension) == ElementIdExtension::HE_OPERATION =>
-            {
-                match store_element(&mut record.he_operation_ie, element_header, value) {
-                    Some(length) => record.he_operation_ie_len = length,
-                    None => record.information_elements = ElementList::Truncated,
-                }
-            }
-            (ElementId::VENDOR_SPECIFIC, [0x00, 0x50, 0xf2, 0x01, ..]) => {
-                record.legacy_wpa = ElementPresence::Present
-            }
-            (ElementId::VENDOR_SPECIFIC, [0x00, 0x50, 0xf2, 0x02, _, _, ..]) => {
-                match store_element(&mut record.wmm_ie, element_header, value) {
-                    Some(length) => record.wmm_ie_len = length,
-                    None => record.information_elements = ElementList::Truncated,
-                }
-            }
-            _ => {}
         }
     }
-    // One trailing byte cannot form an IE header. Treat it as malformed,
-    // rather than silently accepting it as absence of a later RSN/WPA IE.
-    if !elements.is_empty() {
-        record.information_elements = ElementList::Truncated;
-    }
-    Some((record, element_bytes))
 }
 
 /// The first `length` bytes of a record buffer: the bytes it holds.
@@ -660,7 +656,7 @@ mod record_tests {
         frame[10..16].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
         frame[16..22].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
         frame.extend_from_slice(elements);
-        *ScanFrame::parse(&frame).unwrap().record()
+        parse_management(&frame).unwrap()
     }
 
     /// A complete element of `id` whose body is `body`.

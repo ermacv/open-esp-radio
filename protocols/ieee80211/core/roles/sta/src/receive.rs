@@ -131,7 +131,7 @@ pub(crate) fn eapol<'f>(
 /// receiver was configured to. A frame without a received signal level is
 /// recorded without one.
 pub fn observe_scan<const N: usize>(
-    scan: &mut ScanTable<N>,
+    scan: &mut ScanTable<'_, N>,
     now: Instant,
     management: Management<'_>,
     meta: &impl RxMetadata,

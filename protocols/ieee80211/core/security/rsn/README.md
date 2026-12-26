@@ -38,7 +38,8 @@ are `oer-protocols-ieee80211-wire`'s (`ccmp::protected`, `bip`). Key data is bou
 ## The access point's SAE
 
 `sae::responder::SaeResponder` holds the exchanges of an access point's
-stations, a sum by how far each is. The access point's role composes it.
+stations, a sum by how far each is, in a room that it is lent (`SaeRoom`). The access point's
+role composes it.
 
 - **It computes nothing on the curve.** It asks a curve engine for one
   operation at a time (`oer_portable_crypto_contracts_engine::curve`) and takes the completion

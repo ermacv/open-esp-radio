@@ -397,11 +397,11 @@ impl Security {
     }
 
     /// What admits a client now: nothing unless the network serves.
-    pub(super) fn admission<'m, const EXCHANGES: usize>(
+    pub(super) fn admission<'m, 'r, const EXCHANGES: usize>(
         &'m self,
-        exchanges: &'m mut SaeResponder<EXCHANGES>,
+        exchanges: &'m mut SaeResponder<'r, EXCHANGES>,
         pmksa: &'m mut PmksaCache<IndividualAddress, SaePwe>,
-    ) -> Option<Admission<'m, EXCHANGES>> {
+    ) -> Option<Admission<'m, 'r, EXCHANGES>> {
         Some(match self {
             Self::Open(run) => {
                 let NoKeys = run.serving()?;

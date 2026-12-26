@@ -103,7 +103,8 @@ const RSN3: [u8; 28] = [
 const RSNXE3: [u8; 3] = [244, 1, 0x20];
 const PASSWORD: &[u8] = b"mekmitasdigoat";
 
-type Ap = AccessPoint<Types, ModelCaps, CLIENTS, EXCHANGES>;
+type Ap<'r> = AccessPoint<'r, Types, ModelCaps, CLIENTS, EXCHANGES>;
+type ApRoom<'r> = AccessPointRoom<'r, Types, ModelCaps, CLIENTS, EXCHANGES>;
 
 /// What the access point under test shares with its engine, which is the bench.
 enum Types {}
@@ -218,7 +219,7 @@ impl Aes128Engine for Stopped {
 
 /// The access point, its engine, which is the bench, and what it did, in words.
 struct Bench<'p> {
-    ap: Occupied<'p, Ap>,
+    ap: Occupied<'p, Ap<'p>>,
     random: Random,
     now: u64,
     /// The last packet number of the group key.
@@ -336,13 +337,13 @@ const fn wpa2() -> ApSecurity {
 
 impl<'p> Bench<'p> {
     /// An idle access point without a network.
-    fn idle(place: &'p mut MaybeUninit<Ap>) -> Self {
+    fn idle(place: &'p mut MaybeUninit<ApRoom<'p>>) -> Self {
         Self::with(place, permits(AP_FRAME_CAPACITY))
     }
 
     /// The same with `permits`.
     fn with(
-        place: &'p mut MaybeUninit<Ap>,
+        place: &'p mut MaybeUninit<ApRoom<'p>>,
         permits: AccessPointPermits<Types, ModelCaps, CLIENTS>,
     ) -> Self {
         Self {
@@ -370,7 +371,7 @@ impl<'p> Bench<'p> {
     }
 
     /// An access point that serves `security` to at most `limit` clients.
-    fn serving(place: &'p mut MaybeUninit<Ap>, security: ApSecurity, limit: usize) -> Self {
+    fn serving(place: &'p mut MaybeUninit<ApRoom<'p>>, security: ApSecurity, limit: usize) -> Self {
         let mut bench = Self::idle(place);
         bench.ap.set_profile(&profile(security, limit)).unwrap();
         bench.start();
