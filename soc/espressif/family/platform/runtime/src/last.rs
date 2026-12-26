@@ -4,11 +4,11 @@
 //! printed whole, so an older one may lie there still: only one of the start just
 //! before tells how that one ended.
 
-use oer_portable_records_diagnostics::fault::{Domain, View};
+use crate::fault_record::{Domain, View};
 #[cfg(any(test, target_arch = "riscv32"))]
-use oer_portable_records_diagnostics::{
+use crate::{
     Name,
-    fault::{Class, Head},
+    fault_record::{Class, Head},
     name,
 };
 use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
@@ -217,7 +217,7 @@ fn of_record(view: &View<'_>) -> Option<End> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_portable_records_diagnostics::fault::Record;
+    use crate::fault_record::Record;
 
     const ENTERED: Option<BootStage> = Some(BootStage::RuntimeEntered);
 

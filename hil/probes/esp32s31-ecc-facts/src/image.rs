@@ -9,7 +9,6 @@ use oer_hil_services_ecc_facts::{self as service, Request};
 use oer_hil_services_profile::sampler as profile;
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::{Place, pinned};
-use oer_portable_records_diagnostics::{Name, name};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
 use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
 use oer_soc_espressif_esp32s31_composition::crypto::EccRight;
@@ -24,6 +23,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::timg1_alarm::Timg1AlarmInterrup
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
+use oer_soc_espressif_family_platform_runtime::{Name, name};
 
 use crate::bench::{Bench, Crypto};
 

@@ -1411,7 +1411,6 @@ dependencies = [
  "oer-board-identity",
  "oer-os-clock",
  "oer-os-process",
- "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
  "oer-portable-time-values",
@@ -1805,7 +1804,6 @@ version = "0.1.0"
 dependencies = [
  "oer-hil-services-profile",
  "oer-portable-machine-riscv",
- "oer-portable-records-diagnostics",
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",
@@ -1906,7 +1904,6 @@ dependencies = [
  "oer-hil-services-ethernet",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
- "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
  "oer-portable-time-values",
@@ -1925,7 +1922,6 @@ dependencies = [
  "oer-hil-services-ethernet",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
- "oer-portable-records-diagnostics",
 ]
 
 [[package]]
@@ -1944,7 +1940,6 @@ dependencies = [
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
- "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-values",
@@ -1990,7 +1985,6 @@ dependencies = [
  "oer-portable-crypto-contracts-engine",
  "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
- "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-values",
@@ -2018,7 +2012,6 @@ dependencies = [
  "oer-portable-machine-riscv",
  "oer-portable-memory-hot",
  "oer-portable-memory-placement",
- "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
@@ -2051,7 +2044,6 @@ dependencies = [
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
- "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
@@ -2080,7 +2072,6 @@ dependencies = [
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
- "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
@@ -2102,7 +2093,6 @@ dependencies = [
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
- "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
@@ -2128,7 +2118,6 @@ dependencies = [
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
- "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-values",
@@ -2173,7 +2162,6 @@ dependencies = [
  "oer-hil-services-profile-shares",
  "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
- "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-values",
@@ -2202,7 +2190,6 @@ dependencies = [
  "oer-portable-memory-hand-over",
  "oer-portable-memory-hot",
  "oer-portable-memory-placement",
- "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-values",
@@ -2242,7 +2229,6 @@ dependencies = [
  "oer-hil-services-timer-facts",
  "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
- "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-values",
@@ -3020,15 +3006,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-portable-records-diagnostics"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "oer-portable-values-counter",
- "oer-tools-test-ui-cases",
-]
-
-[[package]]
 name = "oer-portable-records-trace"
 version = "0.1.0"
 dependencies = [
@@ -3138,7 +3115,6 @@ version = "0.1.0"
 dependencies = [
  "embassy-futures",
  "oer-portable-memory-hand-over",
- "oer-portable-records-diagnostics",
  "oer-protocols-hil-protocol",
  "oer-protocols-host-link-device",
  "oer-protocols-host-link-wire",
@@ -3603,7 +3579,6 @@ dependencies = [
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
- "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
@@ -4308,6 +4283,7 @@ dependencies = [
 name = "oer-soc-espressif-family-contracts-layout"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "oer-build-chip-facts",
  "oer-build-chip-render",
  "oer-portable-machine-mmio",
@@ -4446,7 +4422,6 @@ dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
- "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
  "oer-portable-time-values",
@@ -4559,7 +4534,6 @@ dependencies = [
  "oer-os-command-line",
  "oer-os-files",
  "oer-os-process",
- "oer-portable-records-diagnostics",
  "oer-protocols-host-link-line",
  "oer-protocols-host-link-wire",
  "serde_json",

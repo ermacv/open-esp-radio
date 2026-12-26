@@ -16,7 +16,6 @@ bytemuck = { version = "1.25.2", default-features = false }
 heapless = "0.9.3"
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
-oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/settle" }

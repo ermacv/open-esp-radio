@@ -1566,7 +1566,7 @@ fn module_paths_follow_inline_modules_path_attributes_and_includes() {
 #[test]
 fn common_retained_classes_match_the_registry_vocabulary() {
     let source = syn::parse_file(include_str!(
-        "../../../../portable/records/diagnostics/src/fault.rs"
+        "../../../../soc/espressif/family/platform/runtime/src/fault_record.rs"
     ))
     .expect("common fault codec parses");
     let classes = source

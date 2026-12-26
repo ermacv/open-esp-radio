@@ -267,11 +267,11 @@ fn each_failure_keeps_its_stage_and_observations_in_the_retained_words() {
     }
     assert_eq!(
         FaultReason::SecondaryEarlyFault.class(),
-        oer_portable_records_diagnostics::fault::Class::UnexpectedHardware
+        crate::fault_record::Class::UnexpectedHardware
     );
     assert_eq!(
         FaultReason::SecondaryLaunch.class(),
-        oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
+        crate::fault_record::Class::ConfigurationBoot
     );
 }
 

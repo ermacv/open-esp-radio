@@ -363,7 +363,7 @@ fn diagnostic_lines_beyond_the_ring_are_counted_as_lost() {
     let server = thread::spawn(move || {
         // The boot's beginning and its Hello are kept too.
         for _ in 0..NOTES_CAPACITY + 5 - 2 {
-            device.write(b"OER-DIAG:garbled\n");
+            device.write(b"a line of text\n");
         }
         pong(&mut device);
         device
@@ -377,7 +377,7 @@ fn diagnostic_lines_beyond_the_ring_are_counted_as_lost() {
         notes
             .said
             .iter()
-            .all(|noted| matches!(noted, Noted::Said(heard) if heard.is_a_flaw()))
+            .all(|noted| matches!(noted, Noted::Said(_)))
     );
     assert_eq!(link.take_notes().lost, 0);
 }

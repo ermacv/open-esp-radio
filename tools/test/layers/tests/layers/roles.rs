@@ -1109,7 +1109,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_on_oer() {
         Role::HilAgent,
         &[
             (Role::HilProtocol, "protocols/hil/protocol", true),
-            (Role::Portable, "portable/records/diagnostics", true),
+            (Role::Portable, "portable/records/trace", true),
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
             (
                 Role::ChipAdapter,

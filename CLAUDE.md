@@ -437,8 +437,8 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   never reaches `core::fmt`: no trait object, no function pointer chosen at run time, no `write!`,
   `format_args!` or `Debug`/`Display` call outside tests and host tools. A
   `dyn` the optimizer happens to devirtualize is still one. A closed set is
-  a generic parameter, an enum or a tuple; diagnostics are binary records
-  the host renders (`oer-portable-records-diagnostics`). The image stack analysis
+  a generic parameter, an enum or a tuple; diagnostics are lines of
+  numbers whose text the host has (`oer-protocols-host-link-line`). The image stack analysis
   bounds a stack only over such code
   ([stack bounds](build/image/stack/README.md)): an image whose task
   stack is sized from its bound does not link otherwise, and every

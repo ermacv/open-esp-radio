@@ -12,7 +12,6 @@ use oer_portable_memory_hand_over::AffineSpscQueue;
 use oer_portable_memory_placement::{
     Ground, Next, Occupied, Place, Rights as Places, zeroed::zeroed,
 };
-use oer_portable_records_diagnostics::{Name, name};
 use oer_portable_values_bounded::{Index, bits::U8};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduCapabilities, AmpduLengthTable, Band, ChainLength, FormatWidths, Ieee80211Capabilities,
@@ -56,6 +55,7 @@ use oer_soc_espressif_esp32s31_hal::{
     system::cycles::CycleCounter,
 };
 use oer_soc_espressif_family_interrupt_table::Closed;
+use oer_soc_espressif_family_platform_runtime::{Name, name};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place as LongPlace};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain};
 

@@ -98,12 +98,12 @@ impl TrapRegisters {
     }
 }
 
+#[cfg(any(test, all(target_arch = "riscv32", chip_vectors)))]
+use crate::fault_record::Head;
+use crate::fault_record::{Class, Domain, View};
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
 use crate::retained_fault::{Claim, Ends};
 use crate::starts::Start;
-#[cfg(any(test, all(target_arch = "riscv32", chip_vectors)))]
-use oer_portable_records_diagnostics::fault::Head;
-use oer_portable_records_diagnostics::fault::{Class, Domain, View};
 use oer_protocols_host_link_line::{Hex, early_line};
 
 /// Numeric reason in the CPU-exception namespace.
@@ -270,7 +270,7 @@ pub(crate) fn report_exception(
 pub(crate) mod tests {
     use super::*;
     use crate::diagnostics::tests::Console;
-    use oer_portable_records_diagnostics::fault::{Record, Whole};
+    use crate::fault_record::{Record, Whole};
     /// The record of `frame()` on `hart`, made in start `start`.
     pub(crate) fn record(hart: u32, start: u32) -> Record {
         let (_, words) = exception_record(&frame(), hart, 0x4ff12340);

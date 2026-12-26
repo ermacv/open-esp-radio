@@ -70,10 +70,10 @@ pub enum Error {
 }
 
 impl Error {
-    pub const fn name(self) -> oer_portable_records_diagnostics::Name<32> {
+    pub const fn name(self) -> crate::Name<32> {
         match self {
             Self::SlowClock(driver::NoSlowClock) => {
-                oer_portable_records_diagnostics::name!("slow-clock-rate-unknown"; 32)
+                crate::name!("slow-clock-rate-unknown"; 32)
             }
             Self::Context(error) => error.name(),
         }

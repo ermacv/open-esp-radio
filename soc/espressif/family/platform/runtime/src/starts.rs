@@ -63,7 +63,7 @@ pub enum Supply {
 /// Read the bootstrap's words, as the runtime enters.
 pub(crate) fn entered() {
     let held = held();
-    let this = starts::number(held).map_or(0, Start::get);
+    let this = held.number().map_or(0, Start::get);
     THIS.store(this, Ordering::SeqCst);
 }
 
@@ -72,7 +72,7 @@ fn held() -> starts::StartWords {
 }
 
 fn read(words: &RetainedCell<starts::StartWords>) -> starts::StartWords {
-    words.try_lock().map_or([0; 12], |words| {
+    words.try_lock().map_or(starts::StartWords::NONE, |words| {
         oer_portable_machine_mmio::read_volatile(&*words)
     })
 }
@@ -84,7 +84,7 @@ pub fn this() -> Option<Start> {
 
 /// What the bootstrap of this start said on the console; none where it left nothing of it.
 pub fn spoken() -> Option<starts::Spoken> {
-    starts::spoken(held())
+    held().spoken()
 }
 
 /// The slow clock's rate as the bootstrap of this start measured it; none where it left
@@ -94,14 +94,14 @@ pub fn slow_clock() -> Option<Hertz> {
 }
 
 fn rate(words: &RetainedCell<starts::StartWords>) -> Option<Hertz> {
-    starts::slow_clock_hertz(read(words)).and_then(Hertz::new)
+    read(words).slow_clock_hertz().and_then(Hertz::new)
 }
 
 /// The program counter each hart had when it was reset into this start, by its number; zero
 /// where the chip kept none, and for a secondary hart that the last start did not release: what
 /// is kept of it then is of an older one.
 pub fn stood() -> Stood {
-    of_the_last(starts::stood(held()), this(), &RELEASED)
+    of_the_last(held().stood(), this(), &RELEASED)
 }
 
 fn of_the_last(stood: Stood, this: Option<Start>, released: &RetainedCell<[u32; 2]>) -> Stood {
@@ -124,7 +124,7 @@ fn read_marked(word: &RetainedCell<[u32; 2]>, mark: Mark) -> Option<u32> {
 
 /// The stage the start before this one reached last; none where memory held none.
 pub(crate) fn found() -> Option<BootStage> {
-    starts::found(held())
+    held().found()
 }
 
 /// How many starts came in a row without a well one, this one among them. It is asked
@@ -308,20 +308,18 @@ mod tests {
     }
 
     #[test]
-    fn the_rate_is_what_the_bootstrap_measured_and_a_zero_or_a_torn_word_is_none() {
+    fn the_rate_is_what_the_bootstrap_measured_and_a_zero_is_none() {
         oer_soc_espressif_family_contracts_layout::retained_static! {
-            static KEPT: [u32; 12];
+            static KEPT: starts::StartWords;
         }
         let hold = |words| *KEPT.try_lock().unwrap() = words;
         assert_eq!(rate(&KEPT), None, "memory without a start");
-        let counted = starts::started([0; 12], None, [0; 2]);
+        let counted = starts::StartWords::NONE.started(None, [0; 2]);
         hold(counted);
         assert_eq!(rate(&KEPT), None, "a start that measured none");
-        hold(starts::measured(counted, 152_286));
+        hold(counted.measured(152_286));
         assert_eq!(rate(&KEPT).map(Hertz::get), Some(152_286));
-        KEPT.try_lock().unwrap()[5] ^= 1;
-        assert_eq!(rate(&KEPT), None, "a torn word");
-        hold(starts::measured(counted, 0));
+        hold(counted.measured(0));
         assert_eq!(rate(&KEPT), None, "no clock runs at zero");
     }
 

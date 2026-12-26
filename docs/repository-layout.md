@@ -273,10 +273,8 @@ product package takes either only as a dev-dependency.
 
 ## Known deviations
 
-- `portable/records` knows who reports: `trace` and `diagnostics` number the
-  domains, the PHY and Wi-Fi among them, and `diagnostics` holds the host's text
-  of its notes behind the feature `render`. The numbers go to their owners, the
-  text to who prints it.
+- `portable/records` knows who reports: `trace` numbers the domains, the PHY and
+  Wi-Fi among them. The numbers go to their owners.
 - `soc/espressif/family/contracts/layout` holds, beside the hand-off's contract,
   what separate programs read: the header of the stage-two image, the boot's
   stage word and the address map. These are formats, and leave the contract.

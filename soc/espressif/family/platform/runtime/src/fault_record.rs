@@ -1,4 +1,5 @@
-//! One numeric fault envelope. Storage, election and reset belong to the platform.
+//! The record of a fault, as retained memory holds it: one numeric envelope for every kind of
+//! end. Its cell and the election of who writes it are `retained_fault`'s.
 //! No old-layout decoder is provided. Integrity detects damaged bytes; it does
 //! not guarantee retention or an atomic commit across a loss of power.
 //!
@@ -54,18 +55,14 @@ impl Class {
     }
 }
 
-/// Diagnostic namespaces; reason numbers are local to a namespace.
+/// Who a record is of; a reason's number is its domain's own. A number that named a domain once
+/// (4, 5, 9 to 11, 14) names no other: an older image's record may hold it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum Domain {
     Runtime = 1,
     Panic = 2,
     InvalidHart = 3,
-    Phy = 4,
-    Wifi = 5,
-    Hil = 9,
-    RxChain = 10,
-    Postmortem = 11,
     CpuException = 12,
     /// A start that refused, by its reason.
     Boot = 13,
@@ -421,7 +418,7 @@ mod tests {
     fn reboot_peek_output_refusal_and_success() {
         let head = Head {
             class: Class::UnexpectedHardware,
-            domain: Domain::Phy,
+            domain: Domain::Runtime,
             reason: 11,
             hart: u32::MAX,
             context: 3,

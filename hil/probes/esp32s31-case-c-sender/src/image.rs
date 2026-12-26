@@ -17,7 +17,6 @@ use oer_hil_services_radio_pair::{self as service, Refusal, SenderCommand, Sende
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::{Arena, Handle};
 use oer_portable_memory_placement::{Next, Place, Rights, pinned};
-use oer_portable_records_diagnostics::name;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_contracts_lower_mac::GateNow;
@@ -46,6 +45,7 @@ use oer_soc_espressif_esp32s31_hal::{
     },
 };
 use oer_soc_espressif_family_platform_executor::{LevelLine, LevelNotify, Root, Waits};
+use oer_soc_espressif_family_platform_runtime::name;
 
 /// The sender's receive ring: eight descriptors, each buffer of 256
 /// octets, a frame's header of 64 before it. The MAC's start takes

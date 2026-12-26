@@ -11,9 +11,9 @@
 //! A boot has one terminal, so the number of its start ([`crate::starts`]) names it:
 //! every record it commits carries that number, and one left by an earlier start, whose
 //! registers may be the same, an earlier one.
+use crate::fault_record::{Head, Record, Whole};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use oer_portable_memory_placement::retained::{RetainedCell, RetainedGuard};
-use oer_portable_records_diagnostics::fault::{Head, Record, Whole};
 
 use crate::starts::Start;
 
@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn every_record_of_a_terminal_names_its_start_and_takes_its_supplement() {
-        use oer_portable_records_diagnostics::fault::{Class, Domain};
+        use crate::fault_record::{Class, Domain};
         oer_soc_espressif_family_contracts_layout::retained_static! {
             static FIRST: Record;
         }

@@ -350,7 +350,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let boot = oer_hil_agent::boot_identity(&mut entropy)?;
     let seed = entropy
         .random()
-        .map_err(|_| oer_portable_records_diagnostics::name!("entropy"; 32))?;
+        .map_err(|_| oer_soc_espressif_family_platform_runtime::name!("entropy"; 32))?;
     let factory = FactoryIdentity::read(chip.efuse);
     let identity = Identity {
         seed,

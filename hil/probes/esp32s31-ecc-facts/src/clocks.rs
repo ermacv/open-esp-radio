@@ -2,11 +2,11 @@
 //! runs on.
 
 use oer_hil_services_ecc_facts::{Clocks, Level, Reference, Source};
-use oer_portable_records_diagnostics::name;
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{
     ClockGate, CryptoClocks, CryptoClocksOn, CryptoSource, CryptoViews, Reference240, Reset,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{EccMemories, EccSurroundings};
+use oer_soc_espressif_family_platform_runtime::name;
 
 /// The words as they lie.
 pub(crate) fn read(

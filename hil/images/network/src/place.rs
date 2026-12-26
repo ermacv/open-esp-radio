@@ -15,7 +15,6 @@ use oer::network::runtime::{
     Waiting, down_lane, up_lane,
 };
 use oer::network::wire::ip::Dscp;
-use oer_portable_records_diagnostics::{Name, name};
 use oer_portable_time_values::Duration;
 
 /// The console reads what the network writes: what waits longer than this is for nobody.
@@ -153,20 +152,13 @@ pub enum NotPlaced {
     Bind,
 }
 
-impl NotPlaced {
-    /// Its reason, which the image ends by.
-    pub fn reason(self) -> Name<32> {
-        match self {
-            Self::Listen => name!("network-listen"; 32),
-            Self::Bind => name!("network-bind"; 32),
-        }
-    }
-}
-
-/// The reason an image ends by once its network ended: nobody stops it, and the image has nothing
-/// to do without it.
-pub fn ended() -> Name<32> {
-    name!("network-stopped"; 32)
+/// Why an image ends: without its network it has nothing to do. Its start gives each a name, by
+/// which the next start tells it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NoNetwork {
+    NotPlaced(NotPlaced),
+    /// It ended, though nobody stops it.
+    Stopped,
 }
 
 /// What the DHCP client's transaction numbers and the first sequence numbers

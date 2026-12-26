@@ -105,14 +105,10 @@ pub fn count(previous: Previous, stood: Stood) -> Option<Start> {
         Previous::NoRecord | Previous::Unread => None,
     };
     let mut held = STARTS.try_lock()?;
-    let words = starts::started(
-        oer_portable_machine_mmio::read_volatile(&*held),
-        found,
-        stood,
-    );
+    let words = oer_portable_machine_mmio::read_volatile(&*held).started(found, stood);
     // Volatile: the words are read after a reset or by the runtime, never later here.
     oer_portable_machine_mmio::write_volatile(&mut *held, words);
-    starts::number(words)
+    words.number()
 }
 
 /// Hand the slow clock's measured `rate` on to the runtime.
@@ -122,10 +118,7 @@ pub fn slow_clock(rate: SlowClockRate) {
 
 fn hand_on(starts: &RetainedCell<starts::StartWords>, rate: SlowClockRate) {
     if let Some(mut held) = starts.try_lock() {
-        let words = starts::measured(
-            oer_portable_machine_mmio::read_volatile(&*held),
-            rate.rate().get(),
-        );
+        let words = oer_portable_machine_mmio::read_volatile(&*held).measured(rate.rate().get());
         // Volatile: the runtime reads the words, nothing here does.
         oer_portable_machine_mmio::write_volatile(&mut *held, words);
     }
@@ -139,7 +132,7 @@ pub fn psram_read(found: starts::PsramRead) {
 
 fn told(starts: &RetainedCell<starts::StartWords>, found: starts::PsramRead) {
     if let Some(mut held) = starts.try_lock() {
-        let words = starts::searched(oer_portable_machine_mmio::read_volatile(&*held), found);
+        let words = oer_portable_machine_mmio::read_volatile(&*held).searched(found);
         // Volatile: the runtime or a host reads the words, nothing here does.
         oer_portable_machine_mmio::write_volatile(&mut *held, words);
     }
@@ -149,14 +142,11 @@ fn told(starts: &RetainedCell<starts::StartWords>, found: starts::PsramRead) {
 /// sequence of frames goes on from.
 pub fn said(texts: Table, before: Before) {
     if let Some(mut held) = STARTS.try_lock() {
-        let words = starts::said(
-            oer_portable_machine_mmio::read_volatile(&*held),
-            starts::Spoken {
-                table: texts.0,
-                next: before.next,
-                lost: u16::try_from(before.lost).unwrap_or(u16::MAX),
-            },
-        );
+        let words = oer_portable_machine_mmio::read_volatile(&*held).said(starts::Spoken {
+            table: texts.0,
+            next: before.next,
+            lost: u16::try_from(before.lost).unwrap_or(u16::MAX),
+        });
         // Volatile: the runtime reads the words, nothing here does.
         oer_portable_machine_mmio::write_volatile(&mut *held, words);
     }
@@ -203,9 +193,10 @@ mod tests {
         use oer_soc_espressif_family_boot::slow_clock::SlowClockRate;
         use oer_soc_espressif_family_contracts_layout::starts;
         oer_soc_espressif_family_contracts_layout::retained_static! {
-            static KEPT: [u32; 12];
+            static KEPT: starts::StartWords;
         }
-        *KEPT.try_lock().unwrap() = starts::started([0; 12], Some(BootStage::Psram), [3, 4]);
+        *KEPT.try_lock().unwrap() =
+            starts::StartWords::NONE.started(Some(BootStage::Psram), [3, 4]);
         let rate = SlowClockRate::counted(
             Hertz::constant::<40_000_000>(),
             U32::<15>::constant::<1024>(),
@@ -214,15 +205,15 @@ mod tests {
         .unwrap();
         super::hand_on(&KEPT, rate);
         let words = *KEPT.try_lock().unwrap();
-        assert_eq!(starts::slow_clock_hertz(words), Some(152_286));
-        assert_eq!(starts::number(words), Some(super::Start::FIRST));
-        assert_eq!(starts::found(words), Some(BootStage::Psram));
-        assert_eq!(starts::stood(words), [3, 4]);
+        assert_eq!(words.slow_clock_hertz(), Some(152_286));
+        assert_eq!(words.number(), Some(super::Start::FIRST));
+        assert_eq!(words.found(), Some(BootStage::Psram));
+        assert_eq!(words.stood(), [3, 4]);
         let found = starts::PsramRead::Nowhere { sensor: 69 };
         super::told(&KEPT, found);
         let words = *KEPT.try_lock().unwrap();
-        assert_eq!(starts::psram_read(words), Some(found));
-        assert_eq!(starts::slow_clock_hertz(words), Some(152_286));
+        assert_eq!(words.psram_read(), Some(found));
+        assert_eq!(words.slow_clock_hertz(), Some(152_286));
     }
 
     #[test]

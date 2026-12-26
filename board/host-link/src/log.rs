@@ -72,10 +72,6 @@ pub(crate) struct Named {
 pub(crate) enum What {
     /// Text beside the frames, as it came.
     Text(String),
-    /// A record of an early writer that speaks in lines.
-    Record(String),
-    /// What the loss or the damage of such a record is told by.
-    Flaw(String),
     Hello(Hello),
     Line {
         lane: Named,
@@ -162,7 +158,7 @@ impl Heard {
     /// Whether something did not come, or came damaged. A line that the device itself says it
     /// lost is none: it had no room.
     pub fn is_a_flaw(&self) -> bool {
-        matches!(self.what, What::Flaw(_) | What::Missed(_) | What::Empty(_))
+        matches!(self.what, What::Missed(_) | What::Empty(_))
     }
 
     /// Whether it says which program runs, and nothing of what that does.
@@ -200,7 +196,6 @@ impl Heard {
     pub fn words(&self, held: &Held<'_, '_>) -> (Voice, String) {
         match &self.what {
             What::Text(text) => (Voice::Text, text.clone()),
-            What::Record(text) => (Voice::Line, text.clone()),
             What::Line { text, values, .. } => match self.texts(held) {
                 Ok(texts) => match texts.show(*text, values) {
                     Ok(shown) => (Voice::Line, shown.to_string()),
@@ -208,19 +203,16 @@ impl Heard {
                 },
                 Err(_) => (Voice::Reader, self.show(held)),
             },
-            What::Hello(_)
-            | What::Flaw(_)
-            | What::Lost { .. }
-            | What::Missed(_)
-            | What::Empty(_) => (Voice::Reader, self.show(held)),
+            What::Hello(_) | What::Lost { .. } | What::Missed(_) | What::Empty(_) => {
+                (Voice::Reader, self.show(held))
+            }
         }
     }
 
     /// The line of text that it is, by the tables `held`.
     pub fn show(&self, held: &Held<'_, '_>) -> String {
         match &self.what {
-            What::Text(text) | What::Record(text) => text.clone(),
-            What::Flaw(text) => format!("the console: {text}"),
+            What::Text(text) => text.clone(),
             What::Hello(hello) => self.hello(hello, held),
             What::Line {
                 lane,

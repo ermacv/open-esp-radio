@@ -13,7 +13,7 @@ that a call reads as its request's response type. It stores nothing.
 | `Link::call`, `Link::call_told` | One request and its typed response or `Rejected`, in a slot reserved before the request leaves; `NotSent` when it did not leave the host, `Unconfirmed` without a response, `Rebooted` when a frame of another start arrives. `call_told` gives the octets of a response that borrows them |
 | `Link::hello_again` | Whether a boot is there still, and who it is |
 | `Health` | What came over the line piece by piece (frames, text, torn and corrupt pieces), boots seen, the running boot's and the last ended boots' missing and unawaited messages, lost diagnostic lines |
-| `Console` | The one reader of what a device says, from its first octet: the ROM's text, the early records in lines and the frames of both images, in their order. `cargo fw run`, `monitor` and `decode-console`, and the stand's link, all read by it |
+| `Console` | The one reader of what a device says, from its first octet: the ROM's text and the frames of both images, in their order. `cargo fw run`, `monitor` and `decode-console`, and the stand's link, all read by it |
 | `Naming`, `Heard` | Each line with the image that said it, [below](#whose-a-line-is), and as text |
 | `Link::take_notes` | What the device said beside its answers, for a `Naming`, and how much of it was lost |
 

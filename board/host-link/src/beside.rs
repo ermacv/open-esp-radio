@@ -1,16 +1,11 @@
-//! What stands beside the frames of a device: the text of its ROM and of a program that has no
-//! link yet, and the records of an early writer that speaks in lines (`OER-DIAG:01…`). A record
-//! that is lost or garbled becomes a line that says so, with what came of it: nothing is dropped
-//! silently.
+//! What stands beside the frames of a device: the text of its ROM, of the loader, and of a
+//! program that speaks no link.
 
 use oer_board_identity::rom::is_reset_line;
-use oer_portable_records_diagnostics::render::{Gap, Next, Stream};
-use oer_portable_records_diagnostics::{MAX_PAYLOAD, PreviousPanic, Record};
 use oer_protocols_host_link_wire::may_be_a_frame;
 
-const MARKER: &[u8] = b"OER-DIAG:";
-/// The longest line kept while it is incomplete: that of the longest record, twice over.
-const MAX_LINE: usize = 2 * (MAX_PAYLOAD + 64);
+/// The longest line kept while it is incomplete: what is longer is shown in parts.
+const MAX_LINE: usize = 512;
 /// The shortest text shown of what may be the rest of a frame: shorter runs of letters come of
 /// binary octets by chance.
 const MIN_TEXT: usize = 12;
@@ -29,10 +24,6 @@ pub(crate) enum Beside {
     Reset(String),
     /// The console was opened again.
     Reopened(String),
-    /// A record of the early writer.
-    Record(String),
-    /// What a record's loss or damage is told by.
-    Flaw(String),
 }
 
 /// What the octets since the last zero are.
@@ -53,7 +44,6 @@ pub(crate) struct Lines {
     piece: Piece,
     /// The line that is coming.
     line: Vec<u8>,
-    records: Stream,
 }
 
 impl Default for Lines {
@@ -61,17 +51,11 @@ impl Default for Lines {
         Self {
             piece: Piece::Opened,
             line: Vec::new(),
-            records: Stream::unanchored(),
         }
     }
 }
 
 impl Lines {
-    /// The records are counted from the next one: another start speaks, whose first may be lost.
-    pub(crate) fn unanchor(&mut self) {
-        self.records = Stream::unanchored();
-    }
-
     /// Take `octets`, which hold no zero.
     pub(crate) fn feed(&mut self, octets: &[u8], out: &mut Vec<Beside>) {
         for octet in octets {
@@ -143,79 +127,21 @@ impl Lines {
     }
 
     /// One line without its end; text is what has `least` octets and no control among them.
-    fn line(&mut self, line: &[u8], least: usize, out: &mut Vec<Beside>) {
-        let marker = line
-            .windows(MARKER.len())
-            .position(|window| window == MARKER);
-        let (text, record) = line.split_at(marker.unwrap_or(line.len()));
+    fn line(&mut self, text: &[u8], least: usize, out: &mut Vec<Beside>) {
         let control = |octet: &u8| octet.is_ascii_control() && !matches!(octet, b'\t' | 0x1b);
-        if text.len() >= least && !text.trim_ascii().is_empty() && !text.iter().any(control) {
-            out.push(self.text(text));
+        if text.len() < least || text.trim_ascii().is_empty() || text.iter().any(control) {
+            return;
         }
-        if !record.is_empty() {
-            self.record(record, out);
-        }
-    }
-
-    fn text(&mut self, text: &[u8]) -> Beside {
         let line = String::from_utf8_lossy(text).into_owned();
-        if is_reset_line(&line) {
-            self.records.restart();
+        out.push(if is_reset_line(&line) {
             Beside::Reset(line)
         } else if REOPENED.trim_ascii_end().strip_prefix(b"\0") == Some(text) {
-            self.unanchor();
             self.piece = Piece::Opened;
             Beside::Reopened(line)
         } else {
             Beside::Text(line)
-        }
+        });
     }
-
-    fn record(&mut self, line: &[u8], out: &mut Vec<Beside>) {
-        let raw = String::from_utf8_lossy(line);
-        let mut scratch = [0; MAX_PAYLOAD + 7];
-        let flaw = |what: String| Beside::Flaw(format!("a record {what}: {raw}"));
-        match self.records.line(line, &mut scratch) {
-            Ok(Some(Next { gap, record })) => {
-                if let Some(Gap { expected, received }) = gap {
-                    out.push(Beside::Flaw(format!(
-                        "a loss or another order: record {received} came where {expected} was due"
-                    )));
-                }
-                out.push(match record {
-                    Record::PreviousPanic(panic) => Beside::Record(previous(&panic)),
-                    Record::Note(note) => {
-                        let mut text = String::new();
-                        match oer_portable_records_diagnostics::render::note(&note, &mut text) {
-                            Ok(()) => Beside::Record(text),
-                            Err(_) => flaw(format!("does not render ({:?})", note.topic)),
-                        }
-                    }
-                });
-            }
-            Ok(None) => out.push(flaw("is none".to_owned())),
-            Err(error) => out.push(flaw(format!("does not read ({error:?})"))),
-        }
-    }
-}
-
-/// The panic of the start before.
-fn previous(panic: &PreviousPanic<'_>) -> String {
-    let mut text = format!(
-        "OER-PANIC previous {}:{}:{} on hart {}",
-        panic.file, panic.line, panic.column, panic.hart
-    );
-    match panic.interrupted_pc {
-        Some(pc) => text.push_str(&format!(" in an interrupt of {pc:#010x}")),
-        // The flag shows even in a record without a PC.
-        None if panic.in_interrupt => text.push_str(" in an interrupt"),
-        None => {}
-    }
-    match panic.message {
-        Some(message) => text.push_str(&format!(": {message}")),
-        None => text.push_str(" (formatted message not kept)"),
-    }
-    text
 }
 
 #[cfg(test)]

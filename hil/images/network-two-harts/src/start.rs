@@ -4,8 +4,8 @@ use core::{convert::Infallible, future::poll_fn, mem::MaybeUninit};
 
 use embassy_futures::select::select;
 use oer::esp32s31::{
-    Chip, Controller, Cycles, Entropy, First, InterruptTable, Interrupts, Root, StartFault, Time,
-    Waits, console, program_fault,
+    Chip, Controller, Cycles, Entropy, First, InterruptTable, Interrupts, Name, Root, StartFault,
+    Time, Waits, console, name, program_fault,
     secondary::{self, OnHart1},
 };
 use oer::network::core::{ImageNetwork, NetworkClaim};
@@ -14,14 +14,13 @@ use oer_hil_images_network::{
     cable::{self, Cable},
     channel::{Channel, Half, Notify},
     echo,
-    place::{self, Ends, Made, Places, SEED},
+    place::{self, Ends, Made, NoNetwork, NotPlaced, Places, SEED},
     port::HostPort,
     services,
 };
 use oer_hil_services_ethernet::{Carrier, Request, Work, Worked};
 use oer_portable_memory_hand_over::one_context::Bell;
 use oer_portable_memory_placement::{Next, Place, Right, pinned, zeroed::zeroed};
-use oer_portable_records_diagnostics::Name;
 
 /// The console's state: only the console's future touches it.
 static WRITER: Place<First, Writer> = Place::new(Writer::new());
@@ -48,7 +47,7 @@ enum Errand {
     /// Run the network.
     Network(Parts),
     /// It ended, by this reason.
-    Ended(Name<32>),
+    Ended(NoNetwork),
 }
 
 /// What the network is made of.
@@ -108,7 +107,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
         network = async {
             // The image has nothing to do without its network, so that is its own end.
             if let (_hart1, Errand::Ended(reason)) = running.ended().await {
-                program_fault(chip.cores, *reason)
+                program_fault(chip.cores, named(*reason))
             }
         }
     );
@@ -147,7 +146,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
 /// Hart 1: the network is made here, where its task runs, and runs until it ends.
 fn second(hart: &mut OnHart1<'_, Second>, errand: &'static mut Errand) -> &'static mut Errand {
     // The parts go to the network for good, and its end takes their place.
-    let ended = Errand::Ended(place::ended());
+    let ended = Errand::Ended(NoNetwork::Stopped);
     match core::mem::replace(errand, ended) {
         Errand::Network(parts) => *errand = Errand::Ended(network(hart, parts)),
         Errand::Ended(reason) => *errand = Errand::Ended(reason),
@@ -155,8 +154,8 @@ fn second(hart: &mut OnHart1<'_, Second>, errand: &'static mut Errand) -> &'stat
     errand
 }
 
-/// Make the network of `parts` and run it with its users: the reason of its end.
-fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> Name<32> {
+/// Make the network of `parts` and run it with its users: why it ended.
+fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> NoNetwork {
     let Parts {
         wire,
         asked,
@@ -173,7 +172,7 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> Name<32> {
     );
     let Made { service, ends } = match made {
         Ok(made) => made,
-        Err(refused) => return refused.reason(),
+        Err(refused) => return NoNetwork::NotPlaced(refused),
     };
     let waits = Waits::new();
     let own = alarm.waits(&waits);
@@ -199,5 +198,14 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> Name<32> {
         );
         let _alarm = hart.run(own, (Root::new(network), Root::new(users)));
     }
-    place::ended()
+    NoNetwork::Stopped
+}
+
+/// The name of the image's end, by which the next start tells it.
+const fn named(ended: NoNetwork) -> Name<32> {
+    match ended {
+        NoNetwork::NotPlaced(NotPlaced::Listen) => name!("network-listen"; 32),
+        NoNetwork::NotPlaced(NotPlaced::Bind) => name!("network-bind"; 32),
+        NoNetwork::Stopped => name!("network-stopped"; 32),
+    }
 }

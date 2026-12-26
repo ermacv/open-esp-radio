@@ -95,89 +95,180 @@ impl Mark {
     }
 }
 
-/// The bootstrap's words: this start's number, checked, the stage found, where each hart
-/// stood, the slow clock's rate in hertz, checked, what it found of the PSRAM's read
-/// point, checked, and what it said on the console, two words under one check.
-pub type StartWords = [u32; 12];
-
 /// The program counter each hart had at its last reset, by its number, as the chip's mask ROM
 /// keeps it. Zero is none: the supply or a reset of the whole chip took it, or the hart's
 /// recorder was off.
 pub type Stood = [u32; 2];
 
-/// The words of the start that finds `held`, the stage `found` and where each hart
-/// `stood`: its number is the
-/// next, or the first where `held` is none. No rate is measured yet.
-pub const fn started(held: StartWords, found: Option<BootStage>, stood: Stood) -> StartWords {
-    let [number, complement, ..] = held;
-    let start = match read([number, complement]) {
-        Some(number) => match Start::new(number) {
-            Some(last) => last.next(),
-            None => Start::FIRST,
-        },
-        None => Start::FIRST,
-    };
-    let [number, complement] = checked(start.get());
-    let found = match found {
-        Some(stage) => stage.word(),
-        None => 0,
-    };
-    let [first, second] = stood;
-    [
-        number, complement, found, first, second, 0, 0, 0, 0, 0, 0, 0,
-    ]
+/// The bootstrap's words of this start, as retained memory holds them. Every bit pattern is a
+/// value; what is read of it is checked field by field.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, bytemuck::AnyBitPattern)]
+#[repr(C)]
+pub struct StartWords {
+    /// Its number, [`checked`].
+    number: [u32; 2],
+    /// The word of the stage that the start before this one reached last.
+    found: u32,
+    stood: Stood,
+    /// The slow clock's rate in hertz, [`checked`].
+    slow_clock: [u32; 2],
+    /// The word of a [`PsramRead`], [`checked`].
+    psram_read: [u32; 2],
+    said: Said,
 }
 
-/// This start's number, as the bootstrap wrote it; none where no bootstrap of this
-/// contract did.
-pub const fn number(held: StartWords) -> Option<Start> {
-    let [number, complement, ..] = held;
-    match read([number, complement]) {
-        Some(number) => Start::new(number),
-        None => None,
+include!(concat!(env!("OUT_DIR"), "/start-words.rs"));
+
+const _: () = {
+    if size_of::<StartWords>() != START_WORDS_BYTES {
+        panic!(
+            "the bootstrap's words fill what the links keep for them below the boot's stage word"
+        );
+    }
+};
+
+/// What the bootstrap said on the console, under one check: a start that ends between its words
+/// leaves none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, bytemuck::AnyBitPattern)]
+#[repr(C)]
+struct Said {
+    texts: u32,
+    next: u16,
+    lost: u16,
+    /// The complement of both words before it, one over the other.
+    check: u32,
+}
+
+impl Said {
+    const fn check(texts: u32, next: u16, lost: u16) -> u32 {
+        !(texts ^ ((next as u32) << 16 | lost as u32))
     }
 }
 
-/// The stage the start before this one reached last; none where memory held none.
-pub const fn found(held: StartWords) -> Option<BootStage> {
-    let [_, _, found, ..] = held;
-    BootStage::read(found)
+/// What the bootstrap leaves of the console's frames to the program that it enters.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Spoken {
+    /// The name of its table of texts.
+    pub table: u32,
+    /// The number of the start's next frame.
+    pub next: u16,
+    /// The lines that were lost and that the host was not told of; no more than fit.
+    pub lost: u16,
 }
 
-/// Where each hart stood when it was reset into this start.
-pub const fn stood(held: StartWords) -> Stood {
-    let [_, _, _, first, second, ..] = held;
-    [first, second]
-}
+impl StartWords {
+    /// Of a memory that holds none.
+    pub const NONE: Self = Self {
+        number: [0; 2],
+        found: 0,
+        stood: [0; 2],
+        slow_clock: [0; 2],
+        psram_read: [0; 2],
+        said: Said {
+            texts: 0,
+            next: 0,
+            lost: 0,
+            check: 0,
+        },
+    };
 
-/// `held` with the slow clock's rate, in hertz, that this start measured.
-pub const fn measured(held: StartWords, slow_clock_hertz: u32) -> StartWords {
-    let [
-        number,
-        number_complement,
-        found,
-        first,
-        second,
-        _,
-        _,
-        rest @ ..,
-    ] = held;
-    let [read, read_complement, table, spoken, check] = rest;
-    let [rate, complement] = checked(slow_clock_hertz);
-    [
-        number,
-        number_complement,
-        found,
-        first,
-        second,
-        rate,
-        complement,
-        read,
-        read_complement,
-        table,
-        spoken,
-        check,
-    ]
+    /// The words of the start that finds these, the stage `found` and where each hart
+    /// `stood`: its number is the next, or the first where these have none. Nothing is measured
+    /// and nothing said yet.
+    pub const fn started(self, found: Option<BootStage>, stood: Stood) -> Self {
+        let start = match self.number() {
+            Some(last) => last.next(),
+            None => Start::FIRST,
+        };
+        Self {
+            number: checked(start.get()),
+            found: match found {
+                Some(stage) => stage.word(),
+                None => 0,
+            },
+            stood,
+            ..Self::NONE
+        }
+    }
+
+    /// These with the slow clock's rate, in hertz, that this start measured.
+    pub const fn measured(self, slow_clock_hertz: u32) -> Self {
+        Self {
+            slow_clock: checked(slow_clock_hertz),
+            ..self
+        }
+    }
+
+    /// These with what this start found of the PSRAM's read point.
+    pub const fn searched(self, found: PsramRead) -> Self {
+        Self {
+            psram_read: checked(found.word()),
+            ..self
+        }
+    }
+
+    /// These with what the bootstrap said, before it enters the program.
+    pub const fn said(self, Spoken { table, next, lost }: Spoken) -> Self {
+        Self {
+            said: Said {
+                texts: table,
+                next,
+                lost,
+                check: Said::check(table, next, lost),
+            },
+            ..self
+        }
+    }
+
+    /// This start's number, as the bootstrap wrote it; none where no bootstrap of this
+    /// contract did.
+    pub const fn number(self) -> Option<Start> {
+        match read(self.number) {
+            Some(number) => Start::new(number),
+            None => None,
+        }
+    }
+
+    /// The stage the start before this one reached last; none where memory held none.
+    pub const fn found(self) -> Option<BootStage> {
+        BootStage::read(self.found)
+    }
+
+    /// Where each hart stood when it was reset into this start.
+    pub const fn stood(self) -> Stood {
+        self.stood
+    }
+
+    /// The slow clock's rate in hertz as this start measured it; none before it did.
+    pub const fn slow_clock_hertz(self) -> Option<u32> {
+        read(self.slow_clock)
+    }
+
+    /// What this start found of the PSRAM's read point; none before its search ended.
+    pub const fn psram_read(self) -> Option<PsramRead> {
+        match read(self.psram_read) {
+            Some(word) => Some(PsramRead::read(word)),
+            None => None,
+        }
+    }
+
+    /// What the bootstrap of this start said; none before it left it.
+    pub const fn spoken(self) -> Option<Spoken> {
+        let Said {
+            texts,
+            next,
+            lost,
+            check,
+        } = self.said;
+        if check != Said::check(texts, next, lost) {
+            return None;
+        }
+        Some(Spoken {
+            table: texts,
+            next,
+            lost,
+        })
+    }
 }
 
 /// What a start found of the PSRAM's read point: points by their numbers in the chip's walk,
@@ -238,145 +329,42 @@ impl PsramRead {
     }
 }
 
-/// `held` with what this start found of the PSRAM's read point.
-pub const fn searched(held: StartWords, found: PsramRead) -> StartWords {
-    let [
-        number,
-        number_complement,
-        stage,
-        first,
-        second,
-        rate,
-        rate_complement,
-        _,
-        _,
-        table,
-        spoken,
-        check,
-    ] = held;
-    let [read, complement] = checked(found.word());
-    [
-        number,
-        number_complement,
-        stage,
-        first,
-        second,
-        rate,
-        rate_complement,
-        read,
-        complement,
-        table,
-        spoken,
-        check,
-    ]
-}
-
-/// What the bootstrap leaves of the console's frames to the program that it enters.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Spoken {
-    /// The name of its table of texts.
-    pub table: u32,
-    /// The number of the start's next frame.
-    pub next: u16,
-    /// The lines that were lost and that the host was not told of; no more than fit.
-    pub lost: u16,
-}
-
-/// `held` with what the bootstrap said, before it enters the program.
-pub const fn said(held: StartWords, Spoken { table, next, lost }: Spoken) -> StartWords {
-    let [
-        number,
-        number_complement,
-        stage,
-        first,
-        second,
-        rate,
-        rate_complement,
-        read,
-        read_complement,
-        ..,
-    ] = held;
-    let spoken = (next as u32) << 16 | lost as u32;
-    [
-        number,
-        number_complement,
-        stage,
-        first,
-        second,
-        rate,
-        rate_complement,
-        read,
-        read_complement,
-        table,
-        spoken,
-        !(table ^ spoken),
-    ]
-}
-
-/// What [`said`] left; none where the bootstrap left nothing of this start.
-pub const fn spoken(held: StartWords) -> Option<Spoken> {
-    let [.., table, spoken, check] = held;
-    if check != !(table ^ spoken) {
-        return None;
-    }
-    let [high1, high0, low1, low0] = spoken.to_be_bytes();
-    Some(Spoken {
-        table,
-        next: u16::from_be_bytes([high1, high0]),
-        lost: u16::from_be_bytes([low1, low0]),
-    })
-}
-
-/// What this start found of the PSRAM's read point; none before its search ended.
-pub const fn psram_read(held: StartWords) -> Option<PsramRead> {
-    let [_, _, _, _, _, _, _, word, complement, ..] = held;
-    match read([word, complement]) {
-        Some(word) => Some(PsramRead::read(word)),
-        None => None,
-    }
-}
-
-/// The slow clock's rate in hertz as this start measured it; none before it did.
-pub const fn slow_clock_hertz(held: StartWords) -> Option<u32> {
-    let [_, _, _, _, _, rate, complement, ..] = held;
-    read([rate, complement])
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        Mark, PsramRead, Spoken, Start, StartWords, checked, found, measured, number, psram_read,
-        read, said, searched, slow_clock_hertz, spoken, started, stood,
-    };
+    use super::{Mark, PsramRead, Spoken, Start, StartWords, checked, read};
     use crate::boot_stage::BootStage;
 
     #[test]
     fn each_start_has_the_next_number_and_keeps_where_the_last_one_ended() {
-        let mut held: StartWords = [0; 12];
+        let mut held = StartWords::NONE;
         for (count, stage) in [
             (1, None),
             (2, Some(BootStage::RuntimeEntered)),
             (3, Some(BootStage::Psram)),
         ] {
-            held = started(held, stage, [count, 0]);
-            assert_eq!(number(held).map(Start::get), Some(count));
-            assert_eq!(found(held), stage);
-            assert_eq!(stood(held), [count, 0]);
+            held = held.started(stage, [count, 0]);
+            assert_eq!(held.number().map(Start::get), Some(count));
+            assert_eq!(held.found(), stage);
+            assert_eq!(held.stood(), [count, 0]);
         }
     }
 
     #[test]
     fn a_count_that_memory_does_not_hold_begins_anew() {
         let [seven, complement] = checked(7);
-        for torn in [
-            [0; 12],
-            [u32::MAX; 12],
-            [seven, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            [seven, complement ^ 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            [0, !0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        for number in [
+            [0; 2],
+            [u32::MAX; 2],
+            [seven, 0],
+            [seven, complement ^ 1],
+            [0, !0],
         ] {
-            assert_eq!(number(torn), None, "{torn:x?}");
-            assert_eq!(number(started(torn, None, [0; 2])), Some(Start::FIRST));
+            let torn = StartWords {
+                number,
+                ..StartWords::NONE
+            };
+            assert_eq!(torn.number(), None, "{torn:x?}");
+            assert_eq!(torn.started(None, [0; 2]).number(), Some(Start::FIRST));
         }
         assert_eq!(read(checked(0)), Some(0), "a word that is zero is one");
     }
@@ -384,15 +372,18 @@ mod tests {
     /// The rate that is read is this start's: the one before it left none behind.
     #[test]
     fn a_rate_is_the_start_s_that_measured_it() {
-        let first = started([0; 12], None, [1, 2]);
-        assert_eq!(slow_clock_hertz(first), None);
-        let told = measured(first, 152_286);
-        assert_eq!(slow_clock_hertz(told), Some(152_286));
-        assert_eq!(number(told), Some(Start::FIRST));
-        assert_eq!(stood(told), [1, 2]);
-        let next = started(told, Some(BootStage::Handoff), [0; 2]);
-        assert_eq!(slow_clock_hertz(next), None);
-        assert_eq!(found(measured(next, 1)), Some(BootStage::Handoff));
+        let first = StartWords::NONE.started(None, [1, 2]);
+        assert_eq!(first.slow_clock_hertz(), None);
+        let told = first.measured(152_286);
+        assert_eq!(told.slow_clock_hertz(), Some(152_286));
+        assert_eq!(told.number(), Some(Start::FIRST));
+        let mut torn = told;
+        torn.slow_clock[0] ^= 1;
+        assert_eq!(torn.slow_clock_hertz(), None, "a torn word");
+        assert_eq!(told.stood(), [1, 2]);
+        let next = told.started(Some(BootStage::Handoff), [0; 2]);
+        assert_eq!(next.slow_clock_hertz(), None);
+        assert_eq!(next.measured(1).found(), Some(BootStage::Handoff));
     }
 
     #[test]
@@ -420,8 +411,8 @@ mod tests {
     /// and the next start has none of it.
     #[test]
     fn a_read_point_is_the_start_s_that_searched_it() {
-        let measured = measured(started([0; 12], None, [1, 2]), 152_286);
-        assert_eq!(psram_read(measured), None);
+        let measured = StartWords::NONE.started(None, [1, 2]).measured(152_286);
+        assert_eq!(measured.psram_read(), None);
         for found in [
             PsramRead::At {
                 first: 7,
@@ -436,11 +427,11 @@ mod tests {
             },
             PsramRead::Nowhere { sensor: 0 },
         ] {
-            let told = searched(measured, found);
-            assert_eq!(psram_read(told), Some(found));
-            assert_eq!(slow_clock_hertz(told), Some(152_286));
-            assert_eq!((number(told), stood(told)), (Some(Start::FIRST), [1, 2]));
-            assert_eq!(psram_read(started(told, None, [0; 2])), None);
+            let told = measured.searched(found);
+            assert_eq!(told.psram_read(), Some(found));
+            assert_eq!(told.slow_clock_hertz(), Some(152_286));
+            assert_eq!((told.number(), told.stood()), (Some(Start::FIRST), [1, 2]));
+            assert_eq!(told.started(None, [0; 2]).psram_read(), None);
         }
     }
 
@@ -449,23 +440,28 @@ mod tests {
     #[test]
     fn what_was_said_is_the_start_s_that_said_it() {
         let found = PsramRead::Nowhere { sensor: 3 };
-        let held = searched(measured(started([0; 12], None, [1, 2]), 152_286), found);
-        assert_eq!(spoken(held), None);
+        let held = StartWords::NONE
+            .started(None, [1, 2])
+            .measured(152_286)
+            .searched(found);
+        assert_eq!(held.spoken(), None);
         let left = Spoken {
             table: 0x5e01_a9c3,
             next: 0x0102,
             lost: 7,
         };
-        let told = said(held, left);
-        assert_eq!(spoken(told), Some(left));
-        assert_eq!(psram_read(told), Some(found));
-        assert_eq!(slow_clock_hertz(told), Some(152_286));
-        assert_eq!((number(told), stood(told)), (Some(Start::FIRST), [1, 2]));
-        // What is measured later does not touch it.
-        assert_eq!(spoken(searched(measured(told, 1), found)), Some(left));
-        assert_eq!(spoken(started(told, None, [0; 2])), None);
-        let [rest @ .., check] = told;
-        let [a, b, c, d, e, f, g, h, i, j, k] = rest;
-        assert_eq!(spoken([a, b, c, d, e, f, g, h, i, j, k ^ 1, check]), None);
+        let told = held.said(left);
+        assert_eq!(told.spoken(), Some(left));
+        // Nothing else of the words changed, and what is measured later does not touch it.
+        let held_again = StartWords {
+            said: held.said,
+            ..told
+        };
+        assert_eq!(held_again, held);
+        assert_eq!(told.measured(1).searched(found).spoken(), Some(left));
+        assert_eq!(told.started(None, [0; 2]).spoken(), None);
+        let mut torn = told;
+        torn.said.lost ^= 1;
+        assert_eq!(torn.spoken(), None);
     }
 }
