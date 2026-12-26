@@ -64,7 +64,7 @@ right!(
 );
 right!(
     /// The controller's half of a run: what opens the gate
-    /// ([`ShutGate::open`](crate::ShutGate::open)), what lets an interface's data flow, whose
+    /// ([`ShutGate::open`](crate::ShutGate::open)), what lets the data flow, whose
     /// writes of keys, agreements and rules a stopped radio would lose, and what asks anything
     /// of the running radio. A confirmed start or retune gives one beside
     /// [`Running`], and nothing else makes one: a retune takes both, so
@@ -231,7 +231,8 @@ pub enum RetuneCause {
 /// A start's poll.
 #[derive(Debug)]
 pub enum StartPoll<'id> {
-    /// Still in progress: the port wakes its caller when it may go on, which no fact says.
+    /// Still in progress: the port wakes its caller when it may go on, which no fact says, or names
+    /// the instant ([`PortWake::deadline`](crate::PortWake::deadline)).
     Pending(Starting<'id>),
     /// The radio runs: the machine's half and the controller's.
     Running(Running<'id>, LiveRunning<'id>),
@@ -252,7 +253,8 @@ pub struct StartFailed<'id> {
 /// A retune's poll.
 #[derive(Debug)]
 pub enum RetunePoll<'id> {
-    /// Still in progress: the port wakes its caller when it may go on, which no fact says.
+    /// Still in progress: the port wakes its caller when it may go on, which no fact says, or names
+    /// the instant ([`PortWake::deadline`](crate::PortWake::deadline)).
     Pending(Retuning<'id>),
     /// The radio runs on the new channel: the machine's half and the
     /// controller's.
@@ -272,7 +274,8 @@ pub struct RetuneFailure<'id> {
 /// A stop's poll. A stop always ends.
 #[derive(Debug)]
 pub enum StopPoll<'id> {
-    /// Still in progress: the port wakes its caller when it may go on, which no fact says.
+    /// Still in progress: the port wakes its caller when it may go on, which no fact says, or names
+    /// the instant ([`PortWake::deadline`](crate::PortWake::deadline)).
     Pending(Stopping<'id>),
     /// The radio is stopped.
     Stopped(Stopped<'id>),

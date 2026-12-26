@@ -12,14 +12,15 @@ use super::radio::{Air, Leaves, Radio, Stay, Stays};
 use super::receive::{Links, Receive, Section, both};
 use super::room::{RoomOf, Roomed};
 use super::senders::{At, OwnAddresses, Senders};
-use super::station::StationLane;
+use super::station::{StationLane, StopPlace};
 use super::{
     Agreements, AgreementsRoom, BackoffSource, BufferedTraffic, Carriage, Carrying, DataEvent,
     DataPlane, Duration, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace,
     Hold, Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard,
     LinkProtection, NotLaid, NotRenumbered, OwnTurn, Peer, PlanRates, Query, QueueId,
     RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage, Sleep,
-    Starting, Told, VifRole, WmmUserPriority, either, here, more_than, withdraw_queue,
+    Starting, Told, VifRole, WmmUserPriority, either, here, more_than, withdraw_own,
+    withdraw_queue,
 };
 use super::{NamedBss, Readers};
 use crate::names::{self, Client, Member, PeerOf, PeerSet, QueueOf, Whose};
@@ -72,7 +73,6 @@ pub struct Part<
     /// Its own address, which changes while the radio is stopped alone, all the
     /// installation's together ([`Parts::addresses`]).
     pub(super) own: IndividualAddress,
-    pub(super) data: Data,
     /// The data plane: the BSS and each peer, with all that its link is.
     pub(super) plane: DataPlane<'r, P::Caps, Kept, I, COUNT>,
     /// The peers' pairwise key places, each with the write that waits for its
@@ -227,7 +227,6 @@ impl<
             part,
             Self {
                 own,
-                data: Data::Rested,
                 plane: DataPlane::new(peers, bss),
                 keys: PairwiseSlot::onto(pairwise, keys.each_mut(), |place, slot| {
                     Occupied::fill(place, PeerKey::new(slot))
@@ -330,7 +329,7 @@ impl<
     }
 }
 
-/// An interface's data.
+/// The engine's data, of every interface.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Data {
     /// It flows, of the interface at its own address.
@@ -351,11 +350,9 @@ pub enum LastPlace {
     Free,
 }
 
-/// A part, as a view of it is typed: how it names its peers, and what its data is.
+/// A part, as a view of it is typed: how it names its peers.
 pub trait Interface {
     type Peer: Copy;
-
-    fn data(&self) -> Data;
 }
 
 /// The parts of a radio that have the part `M`.
@@ -547,7 +544,7 @@ pub trait Parts<
         E: EventSink<DataEvent>;
 
     /// Write `peer`'s key that waits, once its air is quiet: what was written last. `None` when
-    /// none waits, its air is not quiet, or its interface's data does not flow.
+    /// none waits, its air is not quiet, or the data does not flow.
     fn write_key<E: EventSink<DataEvent>>(
         &mut self,
         peer: Peer<PEERS>,
@@ -591,8 +588,31 @@ pub trait Parts<
     /// End the group's link ([`GroupPeer::unlink`]).
     fn unlink_group<E: EventSink<DataEvent>>(&mut self, _port: &mut P, _events: &mut E) {}
 
-    /// The radio stopped: the group's places rest.
-    fn rest_group(&mut self, _stopped: &Stopped<'id>) {}
+    /// The data stops: the link of `peer` ends, the group's too, as [`super::Reach::unlink`] ends one
+    /// but for the peer's names at the network and in the queues.
+    fn ends_link<E: EventSink<DataEvent>>(
+        &mut self,
+        peer: Peer<PEERS>,
+        receive: &mut Receive<'_, 'id, P::Held, STAGING>,
+        port: &mut P,
+        events: &mut E,
+    );
+
+    /// The key of `peer` that waits does not come: its place, empty.
+    fn forget_key(&mut self, peer: Peer<PEERS>) -> Option<EmptyKeyRoom>;
+
+    /// The data stops, its links ended: what the interfaces wrote themselves is withdrawn, and what
+    /// their reorders retain and what waits for the network goes back.
+    fn stops(
+        &mut self,
+        receive: &mut Receive<'_, 'id, P::Held, STAGING>,
+        port: &mut P,
+        now: Instant,
+    );
+
+    /// The radio stopped: every place of the interfaces rests, the group's too, and what they wrote
+    /// themselves is withdrawn.
+    fn rests(&mut self, stopped: &Stopped<'id>, port: &mut P);
 
     /// The number of each draining TID whose list in the port is empty is named
     /// ([`super::NamePlace::Named`]).
@@ -741,6 +761,30 @@ macro_rules! of_one_part {
                 self,
                 peer,
                 |part, own| own.index().slot(&mut part.keys).take_home(),
+                |_ap, _group| None
+            )
+        }
+
+        fn ends_link<E: EventSink<DataEvent>>(
+            &mut self,
+            peer: Peer<$peers>,
+            receive: &mut Receive<'_, 'id, P::Held, STAGING>,
+            port: &mut P,
+            events: &mut E,
+        ) {
+            $at!(
+                self,
+                peer,
+                |part, own| part.ends_link(own, receive, port, events),
+                |_ap, group| group.unlink(QueueId::new(peer, GROUP_TID), port, events)
+            )
+        }
+
+        fn forget_key(&mut self, peer: Peer<$peers>) -> Option<EmptyKeyRoom> {
+            $at!(
+                self,
+                peer,
+                |part, own| own.index().slot(&mut part.keys).forget(),
                 |_ap, _group| None
             )
         }
@@ -1020,8 +1064,8 @@ macro_rules! of_one_part {
                 self,
                 peer,
                 |part, own| part.write_key(own, port, events),
-                |ap, group| {
-                    if ap.data != Data::Flowing || !quiet(port, peer) {
+                |_ap, group| {
+                    if !quiet(port, peer) {
                         return None;
                     }
                     group.write_key(port).map(|written| Keyed {
@@ -1076,12 +1120,6 @@ macro_rules! of_the_group {
             let $parts = self;
             let _ = $ap;
             $group.unlink(QueueId::new(names::group(), GROUP_TID), port, events);
-        }
-
-        fn rest_group(&mut self, stopped: &Stopped<'id>) {
-            let $parts = self;
-            let _ = $ap;
-            $group.rest(stopped);
         }
     };
 }
@@ -1179,7 +1217,9 @@ fn beat_of<
     frames: u16,
     now: Instant,
 ) {
-    let BssIs::Runs(bss) = &mut lane.bss else {
+    // One that stops writes no beacon more, though its TSF runs until its keys are gone.
+    let (BssIs::Runs(bss), StopPlace::Free | StopPlace::Waits(_)) = (&mut lane.bss, &lane.stop)
+    else {
         return;
     };
     let waits = |part: &Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
@@ -1274,6 +1314,19 @@ where
     }
 
     of_one_part!(alone, 1);
+
+    fn stops(
+        &mut self,
+        receive: &mut Receive<'_, 'id, P::Held, STAGING>,
+        port: &mut P,
+        now: Instant,
+    ) {
+        self.0.stops(receive, port, now);
+    }
+
+    fn rests(&mut self, stopped: &Stopped<'id>, port: &mut P) {
+        self.0.rests(stopped, port);
+    }
 
     fn links_now(&self) -> PeerSet<1> {
         self.0.links_now()
@@ -1372,10 +1425,8 @@ where
         let own = self.own();
         let part = &mut self.0;
         match own.whose(&section.view(&handle)) {
-            Some(readers) if part.data == Data::Flowing => {
-                receive.staged(section, part.links(), Length::ZERO, (handle, readers))
-            }
-            Some(_) | None => {
+            Some(readers) => receive.staged(section, part.links(), Length::ZERO, (handle, readers)),
+            None => {
                 receive.foreign(section, handle);
                 LastPlace::Free
             }
@@ -1439,6 +1490,20 @@ where
     }
 
     of_one_part!(member, PEERS);
+
+    fn stops(
+        &mut self,
+        receive: &mut Receive<'_, 'id, P::Held, STAGING>,
+        port: &mut P,
+        now: Instant,
+    ) {
+        self.0.stops(receive, port, now);
+    }
+
+    fn rests(&mut self, stopped: &Stopped<'id>, port: &mut P) {
+        self.0.rests(stopped, port);
+        self.1.rest(stopped);
+    }
 
     fn links_now(&self) -> PeerSet<PEERS> {
         self.0.links_now().or(group_now(&self.1))
@@ -1562,7 +1627,7 @@ where
         let own = self.own();
         let part = &mut self.0;
         match own.whose(&section.view(&handle)) {
-            Some(readers) if part.data == Data::Flowing && part.radio.air != Air::Away => {
+            Some(readers) if part.radio.air != Air::Away => {
                 if self.2.looked_for(&section.view(&handle), part.own) == Looked::ForANetwork {
                     section.read(handle);
                     return LastPlace::Free;
@@ -1671,6 +1736,22 @@ where
     }
 
     of_one_part!(whose, PEERS);
+
+    fn stops(
+        &mut self,
+        receive: &mut Receive<'_, 'id, P::Held, STAGING>,
+        port: &mut P,
+        now: Instant,
+    ) {
+        self.0.stops(receive, port, now);
+        self.1.stops(receive, port, now);
+    }
+
+    fn rests(&mut self, stopped: &Stopped<'id>, port: &mut P) {
+        self.0.rests(stopped, port);
+        self.1.rests(stopped, port);
+        self.2.rest(stopped);
+    }
 
     fn links_now(&self) -> PeerSet<PEERS> {
         let clients = self.1.links_now();
@@ -1844,21 +1925,15 @@ where
         let own = self.own();
         let (station, access_point, _, _, lane) = self;
         match own.whose(&section.view(&handle)) {
-            Some(readers @ (Readers::One(VifRole::Station) | Readers::Both))
-                if station.data == Data::Flowing =>
-            {
-                let readers = match (access_point.data, access_point.radio.air) {
-                    (Data::Flowing, Air::Here | Air::Rests) => readers,
-                    (Data::Flowing, Air::Away) | (Data::Stopped | Data::Rested, _) => {
-                        Readers::One(VifRole::Station)
-                    }
+            Some(readers @ (Readers::One(VifRole::Station) | Readers::Both)) => {
+                let readers = match access_point.radio.air {
+                    Air::Here | Air::Rests => readers,
+                    Air::Away => Readers::One(VifRole::Station),
                 };
                 let others = access_point.agreements.retained();
                 receive.staged(section, station.links(), others, (handle, readers))
             }
-            Some(Readers::One(VifRole::AccessPoint) | Readers::Both)
-                if access_point.data == Data::Flowing && access_point.radio.air != Air::Away =>
-            {
+            Some(Readers::One(VifRole::AccessPoint)) if access_point.radio.air != Air::Away => {
                 let view = section.view(&handle);
                 if lane.looked_for(&view, access_point.own) == Looked::ForANetwork {
                     section.read(handle);
@@ -1924,10 +1999,6 @@ impl<
 > Interface for Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
 {
     type Peer = PeerOf<I, COUNT>;
-
-    fn data(&self) -> Data {
-        self.data
-    }
 }
 
 impl<
@@ -2189,7 +2260,6 @@ impl<
     ) -> Links<'_, 'r, 'id, I, P::Caps, P::Held, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW> {
         let Self {
             own,
-            data,
             plane,
             keys,
             groups,
@@ -2201,7 +2271,6 @@ impl<
             senders: Senders {
                 at: At {
                     own: *own,
-                    data: *data,
                     bss: *names_bss,
                 },
                 plane,
@@ -2212,11 +2281,10 @@ impl<
         }
     }
 
-    /// Its own address, while its data flows.
-    pub(super) const fn flows_at(&self) -> At {
+    /// Its own address, as a round reads it.
+    pub(super) const fn at(&self) -> At {
         At {
             own: self.own,
-            data: self.data,
             bss: self.names_bss,
         }
     }
@@ -2228,7 +2296,7 @@ impl<
         receiver: Eui48,
         transmitter: Eui48,
     ) -> Option<(Peer<PEERS>, Carrying)> {
-        if !self.flows_at().addressed::<I>(receiver) {
+        if !self.at().addressed::<I>(receiver) {
             return None;
         }
         let (peer, _) = self.plane.at(transmitter)?;
@@ -2236,21 +2304,13 @@ impl<
         Some((peer.peer(), carrying))
     }
 
-    /// Since when the oldest hole of its agreements is open, while its data flows. An
-    /// agreement of a stopped one stands in the port until the radio's stop and orders nothing:
-    /// it has no hole to give up, no time to run out and nobody to reply to.
+    /// Since when the oldest hole of its agreements is open.
     fn hole(&self) -> Option<Instant> {
-        self.agreements
-            .hole()
-            .filter(|_| self.data == Data::Flowing)
+        self.agreements.hole()
     }
 
-    /// The first deadline of its agreements, while its data flows.
+    /// The first deadline of what waits by the clock.
     fn deadline(&self) -> Option<Instant> {
-        let agreements = self
-            .agreements
-            .deadline()
-            .filter(|_| self.data == Data::Flowing);
         let says = match self.says {
             Says::Yet(_, SaysHow { until, .. }) => Some(until),
             Says::Nothing | Says::Written | Says::Ended(_) => None,
@@ -2263,7 +2323,7 @@ impl<
                 Query::Waits(_, SaysHow { until, .. }) => Some(until),
                 Query::Nothing | Query::Written(..) | Query::Ended(_) => None,
             });
-        [agreements, self.written.until(), says]
+        [self.agreements.deadline(), self.written.until(), says]
             .into_iter()
             .flatten()
             .chain(given)
@@ -2276,15 +2336,77 @@ impl<
         self.agreements.hole_gives_way(now, &mut ());
     }
 
-    /// A round began: its agreements' waits, while its data flows.
+    /// A round began: its agreements' waits.
     fn tick<N, C, const PEERS: usize>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, PEERS>)
     where
         P: DataPlanePort<'id>,
         C: Told<'id, P::Lent, P::Meta, PEERS>,
     {
-        if self.data == Data::Flowing {
-            self.links().tick(section);
+        self.links().tick(section);
+    }
+
+    /// End `peer`'s link: what waits of it is withdrawn, and what it began in fragments goes on with
+    /// nothing. A chain on the air settles at its end, its frames leaving without a lesson.
+    pub(super) fn ends_link<
+        E: EventSink<DataEvent>,
+        const PEERS: usize,
+        const BYTES: usize,
+        const FRAMES: usize,
+    >(
+        &mut self,
+        peer: PeerOf<I, COUNT>,
+        receive: &mut Receive<'_, 'id, P::Held, STAGING>,
+        port: &mut P,
+        events: &mut E,
+    ) where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    {
+        if let Some(link) = self.plane.link_of(peer) {
+            receive.forget_fragments(self.own.get(), link.header.receiver());
         }
+        self.plane.stop(peer, port, events);
+        for tid in WmmUserPriority::ALL {
+            self.withdrawn(peer.queue(tid));
+        }
+    }
+
+    /// See [`Parts::stops`].
+    fn stops<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        receive: &mut Receive<'_, 'id, P::Held, STAGING>,
+        port: &mut P,
+        now: Instant,
+    ) where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    {
+        withdraw_own::<I, _, PEERS, _, _>(port);
+        self.own_withdrawn();
+        receive.stop(port, self.links(), now);
+    }
+
+    /// See [`Parts::rests`].
+    fn rests<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        stopped: &Stopped<'id>,
+        port: &mut P,
+    ) where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    {
+        withdraw_own::<I, _, PEERS, _, _>(port);
+        for key in &mut self.keys {
+            key.rest(stopped);
+        }
+        for group in &mut self.groups {
+            group.rest(stopped);
+        }
+        self.agreements.rest(stopped);
+        self.rule.rest(stopped);
+        // It starts on its channel, for everybody.
+        self.radio.air = Air::Here;
+        self.names_bss = NamedBss::None;
+        I::rests(&mut self.clock, stopped);
+        self.rest_lines();
+        self.plane.rest();
     }
 
     /// The names over the radio of the peers that have a link.
@@ -2598,7 +2720,7 @@ impl<
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
         self.look(port, now);
-        if self.data != Data::Flowing || !self.written.is_empty() {
+        if !self.written.is_empty() {
             return;
         }
         let last = self.served.index().get();
@@ -3088,7 +3210,6 @@ impl<
             let cut = matches!(fate, Fate::Unsent | Fate::CutShort);
             self.asked = if let Asked::Written(peer, ask) = self.asked
                 && cut
-                && self.data == Data::Flowing
                 && self.goes(peer) != Goes::All
                 && let Some(linked) = self.plane.linked_mut(peer)
                 && linked.kept.hold.tid() == Some(ask.tid)
@@ -3176,9 +3297,7 @@ impl<
             self.writes.remove(peer.index());
             return None;
         }
-        // Stopped data writes no key: the radio's stop ends the run's.
-        if self.data != Data::Flowing
-            || !quiet(port, peer.peer())
+        if !quiet(port, peer.peer())
             // Whoever it is for: it is one frame.
             || own_now(port, I::ROLE, |now| now.out.get() != 0)
         {
@@ -3322,9 +3441,6 @@ impl<
     where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
-        if self.data != Data::Flowing {
-            return;
-        }
         for peer in self.plane.links() {
             let Some(linked) = self.plane.linked_mut(peer) else {
                 continue;

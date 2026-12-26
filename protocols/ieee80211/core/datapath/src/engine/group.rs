@@ -22,6 +22,7 @@
 use core::mem::MaybeUninit;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
+use oer_portable_time_values::Duration;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
@@ -205,6 +206,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
                 ht: None,
                 windows: [None; 8],
                 management: FrameProtection::Unprotected,
+                sleeps: Duration::ZERO,
             },
             first: SequenceNumber::ZERO,
         };

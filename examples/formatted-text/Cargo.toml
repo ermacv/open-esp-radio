@@ -9,6 +9,7 @@ publish.workspace = true
 description = "An application whose own task formats text on the chip and calls through a trait object, its stack's size declared"
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-memory-placement = { path = "../../portable/memory/placement" }
 oer = { path = "../../oer", features = ["console"] }
 embedded-io-async = "0.7.0"
 

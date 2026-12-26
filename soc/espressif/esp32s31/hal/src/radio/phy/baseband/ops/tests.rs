@@ -124,7 +124,11 @@ mod adc_rate {
     use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 
     type Devices = PhyDevices<AsWritten>;
-    type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>>;
+    type Hardware<'h, 'a> = PhyHardware<
+        'h,
+        JournalPlacement<'a, Devices, Unmarked>,
+        crate::radio::domain::WithCalibration,
+    >;
 
     fn on_journal(log: &mut JournalLog<Devices>, run: impl FnOnce(&mut Hardware<'_, '_>)) {
         let memories = RadioMemories::new(log, 0);

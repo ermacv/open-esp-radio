@@ -1788,6 +1788,7 @@ version = "0.1.0"
 dependencies = [
  "embedded-io-async",
  "oer",
+ "oer-portable-memory-placement",
 ]
 
 [[package]]
@@ -3160,6 +3161,7 @@ version = "0.1.0"
 dependencies = [
  "embassy-futures",
  "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
  "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
@@ -3462,6 +3464,7 @@ dependencies = [
 name = "oer-protocols-network-contracts-ethernet"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-protocols-ieee802-wire",
  "oer-protocols-network-wire",
@@ -3542,6 +3545,7 @@ name = "oer-protocols-radio-contracts-installation"
 version = "0.1.0"
 dependencies = [
  "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
  "oer-portable-time-values",
  "oer-tools-test-ui-cases",
 ]
@@ -3842,6 +3846,7 @@ dependencies = [
  "oer-protocols-ieee80211-testing-model",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-contracts-installation",
+ "oer-protocols-radio-regulatory",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
@@ -3877,6 +3882,7 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-machine-model",
  "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-values",

@@ -6,21 +6,22 @@
 
 use crate::apart::{apart, poll_apart};
 use crate::image::Answer;
+use crate::own_run::micros_between;
 use crate::pair;
 use crate::phy::{
     self, FirstDac, Phy, Place, PowerReadings, PowerRecord, SessionTimer, WaitBook, counted,
     power_words_into, taken_down_words_into,
 };
-use crate::radio::{POLICY, SessionParts, micros_between};
+use crate::radio::{POLICY, SessionParts};
 use crate::restore::Restore as _;
 use core::cell::Cell;
 use core::future::Future;
 use core::mem::MaybeUninit;
-use core::pin::pin;
 use core::task::Poll;
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, Refusal};
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_hand_over::exchange::Answering;
+use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_portable_time_values::{Duration, Instant};
@@ -272,7 +273,8 @@ async fn either<A, B>(
     first: impl Future<Output = A>,
     other: impl Future<Output = B>,
 ) -> Came<A, B> {
-    let (mut first, mut other) = (pin!(first), pin!(other));
+    pinned!(mut first = first);
+    pinned!(mut other = other);
     core::future::poll_fn(|cx| match first.as_mut().poll(cx) {
         Poll::Ready(first) => Poll::Ready(Came::First(first)),
         Poll::Pending => other.as_mut().poll(cx).map(Came::Other),
@@ -376,8 +378,10 @@ pub(crate) async fn life<N: QueueNotify>(
             let _before = book.take();
             let began = timer.now();
             let settled = powered.settled(&timer).await;
-            let (registered, polls) =
-                counted(pin!(register(&mut *place, settled, NoopPhyObserver))).await;
+            let (registered, polls) = {
+                pinned!(register = register(&mut *place, settled, NoopPhyObserver));
+                counted(register).await
+            };
             kept.registered = (micros_between(began, timer.now()), polls);
             // The registration's waits are kept whether it completed or failed.
             book.registered();
@@ -495,7 +499,7 @@ pub(crate) async fn life<N: QueueNotify>(
                     // at this scope's end, after the registration's future.
                     let mut powered = sensor.power_on_for_registration(|| settle(&timer), &timer);
                     let settled = powered.settled(&timer).await;
-                    let register = pin!(register(&mut *place, settled, NoopPhyObserver));
+                    pinned!(register = register(&mut *place, settled, NoopPhyObserver));
                     let (ended, taken) = polled_at_most(register, polls).await;
                     (ended.is_some(), taken, cycles.sample())
                     // The registration's future is let go here, at its scope's

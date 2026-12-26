@@ -30,7 +30,7 @@ pub use radio_lifecycle::{
 #[cfg(test)]
 mod journal_tests;
 
-use oer_soc_espressif_esp32s31_hal::system::owner::{PhyInitializationAccess, SharedPhyAccess};
+use oer_soc_espressif_esp32s31_hal::system::owner::{CalibrationAccess, SharedPhyAccess};
 
 /// The maintaining owner's PHY grant-protect request.
 ///

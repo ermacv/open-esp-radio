@@ -512,6 +512,10 @@ fn association_retains_the_highest_common_advertised_legacy_rate() {
                 kind: ApAssociationKind::Association,
                 wmm: WmmInformation::Absent,
             },
+            listens: crate::management::ListenInterval::new(u16::from_le_bytes([
+                association[26],
+                association[27],
+            ])),
             security: ApAssociationSecurityObservation {
                 capability: crate::management::CapabilityInformation::from_bytes([
                     association[24],
@@ -935,12 +939,13 @@ fn each_kind_of_request_tells_whether_it_had_wmms_element() {
             for part in [current, &RATES, element] {
                 frame.extend_from_slice(part);
             }
-            let Some(ApManagementRequest::Association { asked, .. }) =
+            let Some(ApManagementRequest::Association { asked, listens, .. }) =
                 parse_ap_management_request(&TEST_ADVERTISEMENT, &frame, Eui48::new(access_point))
             else {
                 panic!("a request of {kind:?}");
             };
             assert_eq!(asked, ApAssociationAsked { kind, wmm });
+            assert_eq!(listens.get(), 10);
             let qos = match wmm {
                 WmmInformation::Present => crate::data::PeerQos::Qos,
                 WmmInformation::Absent => crate::data::PeerQos::NonQos,

@@ -9,6 +9,7 @@ description = "The Wi-Fi runtime: the pumps that carry the sans-IO cores' steps 
 readme = "README.md"
 
 [dependencies]
+oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-records-contracts-events = { path = "../../../portable/records/contracts/events" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }

@@ -1050,6 +1050,7 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
     (
         "protocols/network/contracts/ethernet",
         &[
+            "oer-portable-time-values",
             "oer-portable-values-bounded",
             "oer-protocols-ieee802-wire",
             "oer-protocols-network-wire",
@@ -1071,6 +1072,7 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
     (
         "protocols/network/runtime",
         &[
+            "oer-portable-memory-placement",
             "oer-portable-values-bounded",
             "oer-portable-time-contracts-clock",
             "oer-portable-records-contracts-events",

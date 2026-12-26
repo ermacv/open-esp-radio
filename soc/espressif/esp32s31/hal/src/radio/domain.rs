@@ -31,7 +31,7 @@ use crate::radio::coex::{CoexEventId, CoexPti, CoexPtiTable};
 use crate::{radio::phy::route::PhyRouteState, system::owner::PhyRegistrationEpoch};
 
 mod lent;
-pub use lent::{PhyHardware, PhyLoan};
+pub use lent::{PhyHardware, PhyLoan, WithCalibration, WithoutCalibration};
 mod phy_module;
 pub use phy_module::{Calibrating, Clocked, PhyModule};
 

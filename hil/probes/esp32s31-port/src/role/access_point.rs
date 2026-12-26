@@ -11,7 +11,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 
 use super::as_access_point::AGREEMENTS;
 pub(crate) use super::as_access_point::{
-    end_bss, flows, join, numbered, opens, refusals, renew, rests, start_bss, stops, unlink,
+    end_bss, join, numbered, opens, refusals, renew, start_bss, unlink,
 };
 use super::{BUDGET, CLIENTS, LENT, MSDU, On, RECEIVE, WINDOW, policy};
 use crate::memory::{BUFFERS, MPDU, ProbePort, STAGING};

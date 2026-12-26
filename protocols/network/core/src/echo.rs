@@ -11,6 +11,7 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use crate::block::Block;
+use crate::places::Waits;
 use crate::serial::Serial;
 
 /// Replies owed at once.
@@ -52,12 +53,15 @@ pub enum IcmpDrop {
     Unreachable,
     /// The interface's address changed before the reply went out.
     Readdressed,
+    /// The reply waited longer than the interface's [`Age`](crate::Age).
+    Expired,
 }
 
 /// One reply owed: the request's ICMP message, whose type it changes.
 #[derive(Debug)]
 pub(crate) struct Owed<'m, B, const SIZE: usize> {
     pub(crate) serial: Serial,
+    pub(crate) waits: Waits,
     pub(crate) block: Block<'m, B, SIZE>,
     /// The asker.
     pub(crate) to: Ipv4Address,
@@ -105,6 +109,35 @@ impl<'m, B, const SIZE: usize> Echoes<'m, B, SIZE> {
         *place = Some(owed);
         self.accepted = self.accepted.saturating_add(1);
         Ok(())
+    }
+
+    /// Take out each reply whose time is over at `now`: `patience` says how long one through its
+    /// neighbor may wait.
+    pub(crate) fn expire(
+        &mut self,
+        now: Instant,
+        patience: impl Fn(Ipv4Address) -> Duration,
+        mut expired: impl FnMut(Owed<'m, B, SIZE>),
+    ) {
+        for place in &mut self.owed {
+            if let Some(owed) = place
+                && owed.waits.until() <= now
+            {
+                owed.waits.patience = patience(owed.hop);
+            }
+            if let Some(owed) = place.take_if(|owed| owed.waits.until() <= now) {
+                expired(owed);
+            }
+        }
+    }
+
+    /// When the first reply's time is over, as far as it is known.
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        self.owed
+            .iter()
+            .flatten()
+            .map(|owed| owed.waits.until())
+            .min()
     }
 
     /// Whether no reply is owed.

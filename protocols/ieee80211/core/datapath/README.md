@@ -19,23 +19,25 @@ its own: every instant and every arena is its caller's. It holds today:
   data plane, the gate's place, the key places, the
   group places, the agreements' places and the rule's. The frames lie in
   the port's book (`EngineTx`), each with the engine's record (`Frame`).
-  Its state is a sum: the data is `Stopped` or flowing, and a peer is free
-  or linked with its link. A
-  controller acts through views of these places (`DataPlace`, `PeerPlace`,
+  Its state is a sum: the data of the whole engine rests, flows or is stopped, and a peer is free
+  or linked with its link. An interface has no such state: it begins by its controller's `Start`
+  or `Link` and ends by its `Stop`, while the other's data flows on. A
+  controller acts through views of these places (`EngineData`, `PeerPlace`,
   and on a linked peer `KeyPlace`), whose handles
   offer only the transitions their variant admits. The gate's view is the
   contract's (`GateNow`): `FlowingData::gate` lends it with the port to what
   the controller does under it (an opening, the closing's begin, a retune's
   request) and then makes the intake's pass itself. `RestedData::flows`
-  starts an interface's data; `FlowingData::stop` answers at once: every link of it ends,
-  what waits in the port of it is withdrawn, the buffers lent for it are
+  starts the data by the proof that the radio runs, and `Engine::interface` lends an interface's
+  while it flows; `FlowingEngine::stop` answers at once: every link ends,
+  what waits in the port is withdrawn, the buffers lent are
   disowned, what the reorder retains goes back, the data's key ends
   (no end is told: the stop is the end of the run's keys, a write that
   waited is dropped, and the port's key stays installed until the rest),
   and a chain on the air settles as it ends, its frames leaving without a lesson. While the
-  radio lives the engine takes what the port raises, whoever's data flows: what lands for
+  radio lives the engine takes what the port raises, whether its data flows or not: what lands for
   stopped data goes back, counted. `StoppedData::rest`
-  rests every place of the interface at the radio's stop, by its `Stopped`, lent: each
+  rests every place of the engine at the radio's stop, by its `Stopped`, lent: each
   chain the stop ended is settled, its frames lost with their fate
   unknown (`DataLoss::Indeterminate`), and every frame left is withdrawn
   (`DataLoss::LeftBehind`); the gate rests shut. The gate is the contract's
@@ -281,7 +283,7 @@ only EAPOL and management frames go through it.
 once, the pairwise one once nothing written under it is on the air, its
 frames refused from the asking on. A link made anew finds the places empty or
 being written, never installed, and data flows again only once the places
-rest at the radio's stop (`DataPlace::Rested`): no key outlives what it was
+rest at the radio's stop (`EngineData::Rested`): no key outlives what it was
 for. The crate's search of links and keys (`engine/tests/search_keys.rs`)
 holds it: the model port stamps each frame with the installation it was
 decrypted under, and nothing is delivered of another link's.
@@ -547,12 +549,13 @@ and agreements.
   peers are one set, so a peer waits for its turn among all of them; a buffer is free, and a
   held client gives one up, whoever asks. Both reorders retain in the port's one set of
   places: a unit in the last one makes the oldest hole of both give way.
-- **The stop of one interface's data leaves the other's as it was.** Its links end, what waits
-  of it for the network goes back from wherever it stands, and then the other's data has a
-  round and an intake, so the answer of the stop is its too. A chain of it on
-  the air settles as it ends, teaching nothing. Its keys and agreements stay in the port until
-  the radio's stop, at which each interface rests; until then no hole of it gives way for the
-  other, none of its deadlines wakes anybody and none of its keys is written.
+- **One interface stops whole, by its command `Stop`, and leaves the other's as it was.** What
+  the port holds of it goes in one order: the receive rule, so that nothing more comes; the
+  links, each with its agreements and its key, a key once no chain under it is on the air;
+  an access point's TSF, the last. What waits of it for the network goes back from wherever it
+  stands, a chain of it on the air settles as it ends, teaching nothing, and it sends no
+  beacon from the command on. The stop is told once nothing of the interface is left, and it
+  begins again on the same places, whatever chain of the other is on the air then.
 
 **The receive agreements of all peers are one store of the interface**,
 `upper-mac`'s `RxBlockAckStorage`: a station's one peer is its access point,

@@ -225,6 +225,7 @@ fn the_next_service_waits_for_the_blocks_of_the_last() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let owner = NetworkOwner::with_tcp(
             ended.retired.brand,
@@ -315,6 +316,7 @@ fn a_network_without_connections_is_of_the_same_type() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
         let storage: &mut NoConnections<'_, '_, _, SIZE> =

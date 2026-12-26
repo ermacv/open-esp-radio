@@ -7,6 +7,7 @@ use oer_portable_memory_dma::arena::{Handle, HandleSet};
 use oer_portable_memory_hand_over::{
     AffineSpscQueue, AffineSpscTrySendError, Answerer, Ask, Asked, Asker, Latch, Question,
 };
+use oer_portable_memory_placement::pinned;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::Rest as PortRest;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
@@ -68,8 +69,7 @@ fn keeper_future<'a>(
     async move {
         // The keeper's raise of the radio task: made here, from its own level
         // (made by its entry) and the pend its start carries.
-        let mut keeper =
-            core::pin::pin!(port::keep(start.take(), |pend| KeeperRaise::new(own, pend)));
+        pinned!(mut keeper = port::keep(start.take(), |pend| KeeperRaise::new(own, pend)));
         core::future::poll_fn(|cx| {
             let entered = stamps::entered(oer_portable_machine_riscv::cycle32);
             let polled = keeper.as_mut().poll(cx);

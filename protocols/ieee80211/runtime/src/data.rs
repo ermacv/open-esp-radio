@@ -39,9 +39,8 @@
 //! application's while it waits.
 
 use core::future::{pending, poll_fn};
-use core::pin::pin;
 use core::task::{Context, Poll};
-
+use oer_portable_memory_placement::pinned;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Instant;
@@ -139,7 +138,7 @@ where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
 {
     let deadline = wake_at(engine.deadline(), port.deadline());
-    let mut time = pin!(async {
+    pinned!(mut time = async {
         match deadline {
             Some(at) => timer.wait_until(at).await,
             None => pending().await,

@@ -71,7 +71,7 @@ fn access<B: Brand>(right: NetworkClaim<B>, server: Server<'static>) -> Access<B
     let (pool, brand) = claimed(right);
     NetworkOwner::new(
         brand,
-        Interface::serving(Eui48::new(LOCAL), ServingMtu::ETHERNET, server),
+        Interface::serving(Eui48::new(LOCAL), ServingMtu::ETHERNET, AGE, server),
         pool,
         Port::default(),
     )
@@ -1182,7 +1182,7 @@ fn the_next_core_goes_on_with_the_leases() {
         let server = retired.server.expect("the interface had one");
         let mut next: Access<_> = NetworkOwner::new(
             retired.brand,
-            Interface::serving(Eui48::new(LOCAL), ServingMtu::ETHERNET, server),
+            Interface::serving(Eui48::new(LOCAL), ServingMtu::ETHERNET, AGE, server),
             retired.pool,
             Port::default(),
         );

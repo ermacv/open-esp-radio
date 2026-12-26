@@ -32,7 +32,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (_clocks, shares) = chip.clocks.running();
     let mut console = console::device(&hart, console_usb, shares.console)?;
     let on_hart = hart.on_hart();
-    let app = pin!(async {
+    pinned!(app = async {
         let mut console = console.on(&on_hart, &timer).await;
         report::run(console.stream(), timer, last.cause()).await
     });

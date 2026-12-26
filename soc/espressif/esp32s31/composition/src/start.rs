@@ -22,7 +22,7 @@
 //!     let time = Time::start(chip.system_timer)?;
 //!     let waits = Waits::new();
 //!     let own = hart.waits(&waits, time.clock, alarm, time.alarm1);
-//!     let app = pin!(app(own.timer()));
+//!     pinned!(app = app(own.timer()));
 //!     let lines = chip.software_interrupts;
 //!     hart.run(own, chip.watchdogs.rtc, lines.line0, wake, lines.irq0, Root::new(app))
 //! }
@@ -31,10 +31,10 @@
 //! What a task needs that is larger than two words lies in `start`'s frame, and the
 //! task borrows it.
 
-use core::{marker::PhantomData, pin::pin};
+use core::marker::PhantomData;
 
 use oer_portable_machine_riscv::OnHart;
-use oer_portable_memory_placement::Right;
+use oer_portable_memory_placement::{Right, pinned};
 use oer_portable_records_diagnostics::{Name, name};
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
@@ -436,8 +436,10 @@ impl<T: Table> Hart0<T> {
         W: Entry<Table = T, Part = Wake0, Byte = LineEnable<0>>,
     {
         let timer = own.timer();
-        let feeding =
-            pin!(async { match feed_every(watchdog, &timer, RTC_WATCHDOG_FEED_PERIOD).await {} });
+        pinned!(
+            feeding =
+                async { match feed_every(watchdog, &timer, RTC_WATCHDOG_FEED_PERIOD).await {} }
+        );
         let (router, hart) = self.adopted.enable_interrupts();
         Executor::<Esp32s31, 0>::new(line).run(
             &hart,

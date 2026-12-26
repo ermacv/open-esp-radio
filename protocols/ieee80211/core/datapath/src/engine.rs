@@ -18,13 +18,14 @@
 //! octets for the installation's time. It holds every place of the
 //! contract for the installation's life: the data plane, the
 //! gate's, the keys', the groups', the receive agreements' and the rule's
-//! places. The data's state is stopped or flowing; a peer's entry is free, or linked with its link. Where a large value is built into a
+//! places. The data rests, flows or is stopped; a peer's entry is free, or linked with its link. Where a large value is built into a
 //! variant (a link at an association), the copy is marked at its site for
 //! the audit of copies and frames.
 //!
-//! The stop of an interface's data answers at once: its intake closes, every link of it ends,
-//! and what the port holds of an ended link on a free hardware queue is
-//! withdrawn. A chain still on the air settles as it ends, or as the radio's stop
+//! The data flows or not for the whole engine, as the radio runs: an interface beside another
+//! has no such state, and begins and ends by its controller's commands. The stop of the data
+//! answers at once: the intake closes, every link ends, and what the port holds of an ended link
+//! on a free hardware queue is withdrawn. A chain still on the air settles as it ends, or as the radio's stop
 //! ends it; at the radio's stop the places rest in place
 //! ([`StoppedData::rest`]), each chain the stop ended settled, its frames
 //! lost with their fate unknown, and every frame left withdrawn.
@@ -33,8 +34,10 @@
 //! acts on its variant: a transition is a method of the variant's handle,
 //! so it exists only where it may happen, and nothing outlives the step:
 //!
-//! - [`DataPlace`], of an interface: [`RestedData::flows`]; [`FlowingData::access_point`] of a
-//!   station and [`FlowingData::client`] of an access point, [`FlowingData::gate`], [`FlowingData::stop`]; [`StoppedData::rest`];
+//! - [`EngineData`], of the engine: [`RestedData::flows`]; [`FlowingEngine::interface`],
+//!   [`FlowingEngine::stop`]; [`StoppedData::rest`];
+//! - [`FlowingData`], of an interface ([`Engine::interface`]): [`FlowingData::access_point`] of a
+//!   station and [`FlowingData::client`] of an access point, [`FlowingData::gate`];
 //! - [`PeerPlace`]: `FreePeer::link`; [`LinkedPeer::unlink`],
 //!   [`LinkedPeer::hold`], [`LinkedPeer::release`], an access point's client's
 //!   `LinkedPeer::polled`,
@@ -108,7 +111,6 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
-use self::radio::Air;
 use crate::events::{DataEvent, DataLoss};
 use crate::heard::{Heard, Units};
 use crate::names;
@@ -724,6 +726,8 @@ pub struct Engine<
     gate: TransmitGate<'id>,
     /// The present stay of the radio on a channel.
     stay: Stay,
+    /// What the data of every interface is.
+    data: Data,
     /// The received units the engine holds for the network.
     receive: Receive<'r, 'id, P::Held, STAGING>,
     queues: Occupied<'r, TxQueues<PEERS>>,
@@ -1029,20 +1033,22 @@ impl<
     const STAGING: usize,
 > Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>
 {
-    /// The place of the data of the interface `M`: what it is now, and the transitions it
-    /// offers. An engine of one interface has one `M`; one of both names each
-    /// ([`EngineOfBoth::station`], [`EngineOfBoth::access_point`]).
-    pub fn data<M: Interface>(&mut self) -> DataPlace<'_, Self, M>
+    /// What the engine's data is now, and the transitions it offers.
+    pub const fn data(&mut self) -> EngineData<'_, Self> {
+        match self.data {
+            Data::Stopped => EngineData::Stopped(StoppedData(self)),
+            Data::Rested => EngineData::Rested(RestedData(self)),
+            Data::Flowing => EngineData::Flowing(FlowingEngine(self)),
+        }
+    }
+
+    /// The interface `M`, while the data flows. An engine of one interface has one `M`; one of both
+    /// names each ([`EngineOfBoth::station`], [`EngineOfBoth::access_point`]).
+    pub fn interface<M: Interface>(&mut self) -> Option<FlowingData<'_, Self, M>>
     where
         S: Has<M>,
     {
-        let is = self.parts.part().data();
-        let reach = Reach(self, PhantomData);
-        match is {
-            Data::Stopped => DataPlace::Stopped(StoppedData(reach)),
-            Data::Rested => DataPlace::Rested(RestedData(reach)),
-            Data::Flowing => DataPlace::Flowing(FlowingData(reach)),
-        }
+        (self.data == Data::Flowing).then_some(FlowingData(Reach(self, PhantomData)))
     }
 
     /// The receive refusals counted so far, for the crate's search.
@@ -1191,10 +1197,12 @@ where
     /// It is what stands now, whichever section ran last: a pump asks it as it goes to wait
     /// and keeps nothing.
     pub fn deadline(&self) -> Option<Instant> {
-        [self.receive.bound(), self.parts.deadline()]
-            .into_iter()
-            .flatten()
-            .min()
+        // Of stopped data nothing waits by the clock but what the radio's stop ends.
+        let parts = match self.data {
+            Data::Flowing => self.parts.deadline(),
+            Data::Stopped | Data::Rested => None,
+        };
+        [self.receive.bound(), parts].into_iter().flatten().min()
     }
 
     /// Take the network's answers, in their order: a frame it wrote is laid, a buffer it
@@ -1380,7 +1388,7 @@ where
             turn.network,
             turn.told,
             turn.now,
-            &mut self.parts,
+            (self.data, &mut self.parts),
         );
         self.sleeper_was(sleeper, turn.now);
         rounded
@@ -1522,6 +1530,10 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Option<Rest> {
+        // Stopped data writes no key: the radio's stop ends the run's.
+        if self.data != Data::Flowing {
+            return None;
+        }
         let mut rest: Option<Rest> = None;
         for peer in self.parts.key_writes().each().map(Peer::of_index) {
             let Some(Keyed { written, home }) = self.parts.write_key(peer, turn.port, turn.events)
@@ -1577,7 +1589,9 @@ where
         let mut budget = self.budget;
         let rest = loop {
             let frames = const { N::GROUP_FRAMES as u16 + 1 };
-            self.parts.beat(turn.port, &self.queues, frames, turn.now);
+            if self.data == Data::Flowing {
+                self.parts.beat(turn.port, &self.queues, frames, turn.now);
+            }
             let granted = loop {
                 self.answers(turn);
                 self.raises(turn);
@@ -1846,14 +1860,10 @@ where
         turn.network.left(named);
         self.0.queues.left(named);
         disown(named, turn.port);
-        self.forget_fragments(peer);
-        // A chain on the air settles at its end, its frames leaving without
-        // a lesson.
-        let part = self.part_mut();
-        part.plane.stop(peer, turn.port, turn.events);
-        for tid in WmmUserPriority::ALL {
-            part.withdrawn(peer.queue(tid));
-        }
+        let Engine { receive, parts, .. } = &mut *self.0;
+        parts
+            .part_mut()
+            .ends_link(peer, receive, turn.port, turn.events);
         self.0.sleeper_was(sleeper, turn.now);
     }
 
@@ -1881,9 +1891,9 @@ where
             sleep: Sleep::Awake,
             query: Query::Nothing,
         };
-        let station = link.data.header.receiver();
+        let (station, sleeps) = (link.data.header.receiver(), link.data.sleeps);
         self.part_mut().plane.link(peer, link, kept);
-        turn.network.linked(peer.peer(), station);
+        turn.network.linked(peer.peer(), station, sleeps);
         self.0.intake(turn)
     }
 
@@ -1976,8 +1986,8 @@ where
     fn forget_fragments(&mut self, peer: PeerOf<I, COUNT>) {
         let Engine { receive, parts, .. } = &mut *self.0;
         let part = parts.part();
-        if let (Some(own), Some(link)) = (part.flows_at().own(), part.plane.link_of(peer)) {
-            receive.forget_fragments(own, link.header.receiver());
+        if let Some(link) = part.plane.link_of(peer) {
+            receive.forget_fragments(part.own.get(), link.header.receiver());
         }
     }
 
@@ -2034,25 +2044,28 @@ where
     }
 }
 
-/// What the data is now: a view of the engine's own place, lent for the
-/// step.
-pub enum DataPlace<'a, E, M> {
-    /// The data is stopped: its places rest at the radio's stop.
-    Stopped(StoppedData<'a, E, M>),
-    /// The places rest: the data may flow. No key, agreement or link of an
+/// What the data of the engine is now: a view of its own place, lent for the step. It is one for
+/// every interface: an interface alone begins and ends by its controller's commands.
+pub enum EngineData<'a, E> {
+    /// The data is stopped: the places of the interfaces rest at the radio's stop.
+    Stopped(StoppedData<'a, E>),
+    /// The places rest: the data may flow. No rule, key, agreement or link of an
     /// earlier run is left.
-    Rested(RestedData<'a, E, M>),
-    /// The data flows: its peers and its gate.
-    Flowing(FlowingData<'a, E, M>),
+    Rested(RestedData<'a, E>),
+    /// The data flows.
+    Flowing(FlowingEngine<'a, E>),
 }
 
 /// The stopped data's handle.
-pub struct StoppedData<'a, E, M>(Reach<'a, E, M>);
+pub struct StoppedData<'a, E>(&'a mut E);
 
 /// The handle of data whose places rest.
-pub struct RestedData<'a, E, M>(Reach<'a, E, M>);
+pub struct RestedData<'a, E>(&'a mut E);
 
-/// The flowing data's handle.
+/// The handle of an engine whose data flows.
+pub struct FlowingEngine<'a, E>(&'a mut E);
+
+/// The handle of one interface of it.
 pub struct FlowingData<'a, E, M>(Reach<'a, E, M>);
 
 /// What a peer's place is now.
@@ -2377,7 +2390,7 @@ where
 
     /// The interface's receive rule: what of the air reaches it. It is the controller's to
     /// give; until it is set the hardware holds neither the interface's address nor a rule, and
-    /// receives nothing for it. The radio's stop ends it ([`StoppedData::rest`]).
+    /// receives nothing for it. The stop of its interface ends it, and the radio's ([`StoppedData::rest`]).
     pub fn rule(&mut self) -> ReceiveRule<'_, 'id, I> {
         let part = self.0.part_mut();
         let (own, bss) = (part.own, &mut part.names_bss);
@@ -2410,49 +2423,6 @@ where
         let answer = act(engine.gate.now(), turn.port);
         let places = engine.advance_places(turn);
         (answer, places.and(engine.intake(turn)))
-    }
-
-    /// Stop the interface's data, as its machine asks, at once: every
-    /// link of it ends, what is lent for it is nobody's and what the port holds of it
-    /// on a free hardware queue is withdrawn, what waits of it for the network
-    /// and what its reorder retains go back. Nothing waits for the air: a
-    /// chain on it settles as it ends, or as the radio's stop ends it; the gate
-    /// and a key's change that waits stay as they are. The places rest at
-    /// the radio's stop ([`StoppedData::rest`]).
-    ///
-    /// Then the radio has its round and its intake, so the answer is the other interface's
-    /// too: what it owed before stands in it.
-    pub fn stop<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
-        let Self(mut engine) = self;
-        for peer in PeerOf::every() {
-            if engine.part().plane.linked(peer).is_some() {
-                engine.unlink(peer, turn);
-            }
-        }
-        if I::ROLE == VifRole::AccessPoint {
-            engine.0.unlink_group(turn);
-        }
-        withdraw_own::<I, _, PEERS, _, _>(turn.port);
-        // A key that waits is not written any more.
-        for peer in PeerOf::<I, COUNT>::every() {
-            let home = peer.index().slot(&mut engine.part_mut().keys).forget();
-            engine.0.key_home(peer.peer(), home);
-        }
-        let Engine { receive, parts, .. } = &mut *engine.0;
-        let part = parts.part_mut();
-        part.own_withdrawn();
-        receive.stop(turn.port, part.links(), turn.now);
-        part.data = Data::Stopped;
-        engine.0.goes_on(turn)
     }
 }
 
@@ -2801,29 +2771,25 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
-    I: Commanding,
+    S,
     const PEERS: usize,
-    const COUNT: usize,
     const LENT: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
     const STAGING: usize,
-    const WINDOW: usize,
-> RestedData<'a, engine!(), part!()>
+> RestedData<'a, engine!()>
 {
-    /// The data of the interface flows, at its own address: the frames to it are read, at an
-    /// access point a stranger's too.
+    /// The data flows: the frames to each interface that has a rule are read, at its own address, at
+    /// an access point a stranger's too. An interface begins by its controller's command and hears
+    /// nothing before it.
     ///
     /// `_live` proves that the radio runs: what the data writes from here (a key, an agreement, a
     /// rule) reaches a MAC that holds it, until the data stops, which comes before the radio's stop.
-    pub fn flows(self, _live: &LiveRunning<'id>) -> FlowingData<'a, engine!(), part!()> {
-        let Self(mut engine) = self;
-        engine.part_mut().data = Data::Flowing;
-        FlowingData(engine)
+    pub fn flows(self, _live: &LiveRunning<'id>) -> FlowingEngine<'a, engine!()> {
+        let Self(engine) = self;
+        engine.data = Data::Flowing;
+        FlowingEngine(engine)
     }
 }
 
@@ -2832,27 +2798,87 @@ impl<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + Has<part!()>,
-    I: Commanding,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
     const PEERS: usize,
-    const COUNT: usize,
     const LENT: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
     const STAGING: usize,
-    const WINDOW: usize,
-> StoppedData<'a, engine!(), part!()>
+> FlowingEngine<'a, engine!()>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    /// The radio stopped: every place of the interface rests by the radio's `Stopped`,
+    /// The interface `M` ([`Engine::interface`]).
+    pub const fn interface<M: Interface>(&mut self) -> FlowingData<'_, engine!(), M>
+    where
+        S: Has<M>,
+    {
+        FlowingData(Reach(self.0, PhantomData))
+    }
+
+    /// Stop the data of every interface at once, before the radio stops: every link ends, what is
+    /// lent for it is nobody's and what the port holds of it on a free hardware queue is withdrawn,
+    /// what waits for the network and what the reorders retain go back. Nothing waits for the
+    /// air: a chain on it settles as it ends, or as the radio's stop ends it.
+    ///
+    /// Of the rules, the keys, the agreements and the TSF nothing is written: the radio's stop,
+    /// which comes next, ends them, and the places rest behind it ([`StoppedData::rest`]). An
+    /// interface that stops while the radio goes on stops whole, by its controller's command
+    /// ([`StationCommand::Stop`], [`BssCommand::Stop`]).
+    pub fn stop<
+        N: Network<P::Room, P::Lent, PEERS, MSDU>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id, P::Lent, P::Meta, PEERS>,
+        D: BackoffSource,
+    >(
+        self,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest {
+        let Self(engine) = self;
+        for peer in engine.parts.links_now().each().map(Peer::of_index) {
+            turn.network.left(peer);
+            engine.queues.left(peer);
+            disown(peer, turn.port);
+            let Engine { parts, receive, .. } = &mut *engine;
+            parts.ends_link(peer, receive, turn.port, turn.events);
+        }
+        // A key that waits is not written any more.
+        for peer in Peer::every() {
+            let home = engine.parts.forget_key(peer);
+            engine.key_home(peer, home);
+        }
+        let Engine { parts, receive, .. } = &mut *engine;
+        parts.stops(receive, turn.port, turn.now);
+        engine.data = Data::Stopped;
+        engine.goes_on(turn)
+    }
+}
+
+impl<
+    'a,
+    'r,
+    'id: 'r,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
+    const PEERS: usize,
+    const LENT: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const STAGING: usize,
+> StoppedData<'a, engine!()>
+where
+    P::Ack: Copy,
+    P::BlockAck: Copy,
+    P::Denial: Copy,
+{
+    /// The radio stopped: every place of every interface rests by the radio's `Stopped`,
     /// lent, in place. Each chain the stop ended is settled, its frames
-    /// lost with their fate unknown, and every frame the port holds of the interface is
+    /// lost with their fate unknown, and every frame the port holds is
     /// withdrawn ([`DataLoss::LeftBehind`]); a key's, a receive agreement's
     /// and the gate's places rest, the gate shut. Nothing is refused.
     pub fn rest<E: EventSink<DataEvent>>(
@@ -2861,36 +2887,16 @@ where
         port: &mut P,
         events: &mut E,
     ) {
-        let Self(mut engine) = self;
+        let Self(engine) = self;
         rest_chains::<P, E, PEERS, BYTES, FRAMES>(port, events);
-        for peer in PeerOf::<I, COUNT>::every() {
+        for peer in Peer::<PEERS>::every() {
             for tid in WmmUserPriority::ALL {
-                let _: Withdrawn = withdraw_queue(peer.queue(tid).id::<PEERS>(), port, events);
+                let _: Withdrawn = withdraw_queue(QueueId::new(peer, tid), port, events);
             }
         }
-        withdraw_own::<I, _, PEERS, _, _>(port);
-        if I::ROLE == VifRole::AccessPoint {
-            let _: Withdrawn =
-                withdraw_queue(QueueId::new(names::group(), GROUP_TID), port, events);
-            engine.0.parts.rest_group(stopped);
-        }
-        let places = engine.part_mut();
-        for key in &mut places.keys {
-            key.rest(stopped);
-        }
-        for group in &mut places.groups {
-            group.rest(stopped);
-        }
-        places.agreements.rest(stopped);
-        places.rule.rest(stopped);
-        // It starts on its channel, for everybody.
-        places.radio.air = Air::Here;
-        places.names_bss = NamedBss::None;
-        I::rests(&mut places.clock, stopped);
-        places.rest_lines();
-        places.plane.rest();
-        places.data = Data::Rested;
-        engine.0.gate.rest(stopped);
+        engine.parts.rests(stopped, port);
+        engine.data = Data::Rested;
+        engine.gate.rest(stopped);
     }
 }
 
@@ -3314,15 +3320,17 @@ impl<
         )
     }
 
-    /// The place of the access point's data.
+    /// The access point's interface, while the data flows.
     pub fn access_point(
         &mut self,
-    ) -> DataPlace<
-        '_,
-        Self,
-        Part<'r, 'id, P, AccessPointRole, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+    ) -> Option<
+        FlowingData<
+            '_,
+            Self,
+            Part<'r, 'id, P, AccessPointRole, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+        >,
     > {
-        self.data()
+        self.interface()
     }
 }
 
@@ -3471,26 +3479,30 @@ impl<
         )
     }
 
-    /// The place of the station's data.
+    /// The station's interface, while the data flows.
     pub fn station(
         &mut self,
-    ) -> DataPlace<
-        '_,
-        Self,
-        Part<'r, 'id, P, StationRole, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW>,
+    ) -> Option<
+        FlowingData<
+            '_,
+            Self,
+            Part<'r, 'id, P, StationRole, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW>,
+        >,
     > {
-        self.data()
+        self.interface()
     }
 
-    /// The place of the access point's data.
+    /// The access point's interface, while the data flows.
     pub fn access_point(
         &mut self,
-    ) -> DataPlace<
-        '_,
-        Self,
-        Part<'r, 'id, P, AccessPointRole, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+    ) -> Option<
+        FlowingData<
+            '_,
+            Self,
+            Part<'r, 'id, P, AccessPointRole, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+        >,
     > {
-        self.data()
+        self.interface()
     }
 }
 
@@ -3524,6 +3536,7 @@ impl<
             budget: if budget == 0 { 1 } else { budget },
             gate,
             stay: Stay::FIRST,
+            data: Data::Rested,
             receive: Receive::new(
                 receive,
                 (policy.late, policy.first),
@@ -3622,7 +3635,8 @@ where
     ) -> Rest {
         let Self(mut engine, _) = self;
         engine.part_mut().link(link);
-        turn.network.linked(names::group(), GROUP_ADDRESS);
+        turn.network
+            .linked(names::group(), GROUP_ADDRESS, Duration::ZERO);
         engine.0.intake(turn)
     }
 }
@@ -3725,7 +3739,7 @@ where
     now.waiting().get().saturating_add(now.lent.get())
 }
 
-/// Withdraw what waits in the own lists of the interface of role `I`: its data stops.
+/// Withdraw what waits in the own lists of the interface of role `I`: it stops.
 fn withdraw_own<
     'id,
     I: InterfaceRole,
@@ -3918,7 +3932,7 @@ impl<
         let mut key = std::format!(
             "{}|{}|{}|{:?} {}|",
             self.budget,
-            match part.data {
+            match self.data {
                 Data::Stopped => "stopped",
                 Data::Rested => "rested",
                 Data::Flowing => "flowing",
@@ -3978,7 +3992,7 @@ impl<
         let mut key = std::format!(
             "{}|{}|{}|{:?} {} {}|",
             self.budget,
-            match part.data {
+            match self.data {
                 Data::Stopped => "stopped",
                 Data::Rested => "rested",
                 Data::Flowing => "flowing",
@@ -4037,10 +4051,9 @@ impl<
     pub(crate) fn key(&self) -> std::string::String {
         let (station, access_point, group, ..) = &self.parts;
         std::format!(
-            "{}|{:?}|{:?}|{}|{:?} {}|{}|{}|{}",
+            "{}|{:?}|{}|{:?} {}|{}|{}|{}",
             self.budget,
-            station.data(),
-            access_point.data(),
+            self.data,
             self.receive.key(&[
                 station.agreements.deadline(),
                 access_point.agreements.deadline()

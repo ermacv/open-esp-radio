@@ -386,9 +386,14 @@ impl<
         }
     }
 
-    /// Advance to `now`; see [`Core::tick`].
+    /// Advance to `now`; see [`Core::tick`]. What waited too long ends.
     pub fn tick(&mut self, now: Instant, events: &mut impl EventSink<NetEvent>) {
         self.core.tick(now, &mut self.pool, events);
+        if self.core.oldest().is_some_and(|until| until <= now) {
+            let port = &self.port;
+            let sleeps = |station| port.sleeps(station);
+            self.core.expire(now, sleeps, &mut self.pool, events);
+        }
     }
 
     /// Tell the core the port's link at `now`; see [`Core::link`].

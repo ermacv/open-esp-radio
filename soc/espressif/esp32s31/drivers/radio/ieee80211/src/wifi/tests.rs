@@ -1,11 +1,10 @@
 //! The port whole, over the journal of register accesses: the conformance suite's cases of what it
 //! writes, reads and answers. The MAC's queues are the HAL's model, the ring is a script of what
-//! landed, and the radio's life, which the port does not have yet, is this file's: a start opens a
-//! modelled MAC, a stop halts it and resets its block.
+//! landed, and the radio's session ([`session`]) answers the port's questions over a modelled MAC.
 
 extern crate std;
 
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::Waker;
@@ -14,41 +13,33 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::vec::Vec;
 
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
+use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerPair};
+use oer_portable_machine_model::Direction;
 use oer_portable_memory_dma::arena::{ArenaPlace, Handle};
-use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, LatchRaise};
+use oer_portable_memory_hand_over::{AffineSpscQueue, AtomicWaker, Latch, LatchRaise};
 use oer_portable_memory_placement::OfOneTest;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    ChannelWidth, Contention, Delivery, Elsewhere, Exchange as _, FrameRoom as _, Joins, PortKey,
-    PortPools, Ppdu, RadioPort, RemainingLifetime, Retired, RetuneFailure, RetunePoll, Retuning,
-    Seal, Sent, SingleEnd, SingleResponse, StartFailed, StartFailure, StartPoll, StationReceive,
-    StopPoll, StopRight, TsfIs, TsfNow, TsfPlace, TxOutcome, TxResponse, UnitOffset,
+    ChannelWidth, Contention, Delivery, Elsewhere, Exchange as _, FrameRoom as _, Joins,
+    LiveRunning, PortKey, PortPools, Ppdu, RadioPort, RegulatedChannel, RemainingLifetime,
+    RetuneCause, RetuneFailure, RetunePoll, Running, Seal, Sent, SingleEnd, SingleResponse,
+    StartFailed, StartFailure, StartPoll, Starting, StationReceive, StopFrom, StopPoll, StopRight,
+    Stopped, SupportedChannel, TsfIs, TsfNow, TsfPlace, TxOutcome, TxResponse, UnitOffset,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{AccessPointModel, ModelCaps, StationModel};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
-use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, WifiOn};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEnabled;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::channel::model::{
-    BusyFor, MacActivityModel,
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEdge;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
+    MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacDelayEntropy, MacSlowClockCalibration,
+    MacSlowClockCalibrationSource, MacTxPowerSource, query_tx_power_table,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
-    MacParts, with_mac_parts,
-};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::tx_model::{
-    MacTransmitQueues, QueueIs,
-};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::tx_model::QueueIs;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
     MacInterruptSeen, MacInterruptSeenSet, WifiRxDmaRegisters,
-};
-use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
-    JournalPlacement, RadioMemories,
 };
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
     Down, Ends, FrameBytes, Served as KeptServed, Stop,
@@ -56,7 +47,9 @@ use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
 use oer_soc_espressif_family_radio_ieee80211_receive_list::Anomaly;
 
 use super::*;
-use crate::link::{Asks, SessionAsks};
+use session::{Log, Mac, Model, OfNow, Session};
+
+mod session;
 use crate::received::HEADER;
 use crate::server::TaskServer;
 use crate::transmit::CONTENDER_QUEUES;
@@ -75,20 +68,46 @@ const PLACE: usize = COUNT * SIZE;
 const LONG: usize = HEADER + 128;
 const DOWN: usize = STAGING + 2;
 
-type Model = MacTransmitQueues<MacActivityModel<AsWritten>>;
-type Log = JournalLog<Model, Unmarked>;
-type Mac = JournalPlacement<'static, Model, Unmarked>;
-
 /// The names of the port under test.
 struct Types<L>(core::marker::PhantomData<L>);
 
 impl<L: Layout> PortTypes for Types<L> {
     type Caps = ModelCaps;
     type Layout = L;
-    type Counter = &'static Log;
+    type Counter = OfNow;
     type Clock = &'static VirtualClock;
     type Mac = Mac;
     type Line = TestLine;
+    type Notify = AtomicWaker;
+    type Platform = Sources;
+}
+
+/// A platform that answers the same of everything.
+struct Sources;
+
+impl MacCoexPtiSource for Sources {
+    fn mac_coex_pti(&mut self, event: MacCoexEvent) -> MacCoexPti {
+        let table = oer_soc_espressif_esp32s31_hal::radio::coex::CoexPtiTable::VENDOR;
+        MacCoexPti::from(table.pti(event.coex_event()))
+    }
+}
+impl MacDelayEntropy for Sources {
+    fn mac_delay_random(&mut self) -> u32 {
+        3
+    }
+}
+impl MacSlowClockCalibrationSource for Sources {
+    fn mac_slow_clock_calibration(&mut self) -> MacSlowClockCalibration {
+        MacSlowClockCalibration::Unavailable
+    }
+}
+impl MacTxPowerSource for Sources {
+    fn mac_tx_power_pair(&mut self, _: TxPowerEntry) -> TxPowerPair {
+        TxPowerPair {
+            primary: 0,
+            alternate: 0,
+        }
+    }
 }
 
 /// The stores of the handler's line, each with the count of the MAC's accesses before it.
@@ -103,7 +122,7 @@ enum LineStore {
 /// The handler's line of the tests, closed.
 struct TestLine {
     stores: LineStores,
-    log: &'static Log,
+    session: Rc<Session>,
 }
 
 /// The line, open: let go, it closes.
@@ -111,7 +130,7 @@ struct TestOpen(Option<TestLine>);
 
 impl TestLine {
     fn store(&self, store: LineStore) {
-        let accesses = self.log.accesses().len();
+        let accesses = self.session.log().accesses().len();
         self.stores.borrow_mut().push((store, accesses));
     }
 }
@@ -162,6 +181,8 @@ struct TestRing<H: Dma> {
     arena: Arena<H::Brand, PLACE>,
     buffers: VecDeque<Handle<H::Brand>>,
     landing: Rc<RefCell<Landing>>,
+    session: Rc<Session>,
+    /// Of the MAC that was lent last.
     walker: WifiRxDmaRegisters<Mac>,
 }
 
@@ -175,13 +196,13 @@ fn header(octets: usize) -> [u8; HEADER] {
 }
 
 impl<H: Dma> KeeperRing for TestRing<H> {
-    type Enabled = ();
+    type Enabled = WalkerEnabled;
     type Edge = WalkerEdge;
     type Spares = HandleSet<H::Brand>;
     type Control = u32;
     const DESCRIPTORS: usize = RING;
 
-    fn stop(&mut self, (): ()) -> WalkerEdge {
+    fn stop(&mut self, _: WalkerEnabled) -> WalkerEdge {
         WalkerEdge::of_modelled_ring(&mut self.walker)
     }
 
@@ -231,68 +252,89 @@ impl<H: Dma> KeeperRing for TestRing<H> {
     }
 }
 
+/// It lies as it is while it is not published.
+impl<H: Dma> PublishedRing for TestRing<H> {
+    type Mac = Mac;
+    type Rest = Self;
+
+    fn walker(rest: &mut Self) -> &mut WifiRxDmaRegisters<Mac> {
+        rest.walker = rest.session.walker();
+        &mut rest.walker
+    }
+    fn publish<const LONGEST: usize, Q>(
+        rest: Self,
+        _: &mut OpenMac<Mac, Q>,
+    ) -> (Self, WalkerEnabled) {
+        (rest, WalkerEnabled::of_modelled_ring())
+    }
+    fn release(self, _: &ResetMac<Mac>) -> Self {
+        let mut landing = self.landing.borrow_mut();
+        landing.frames.clear();
+        landing.headers.clear();
+        landing.anomaly = false;
+        drop(landing);
+        self
+    }
+}
+
 type Server<H> = TaskServer<TestRing<H>, LONG>;
 type Side<H> = RxSide<'static, H, Server<H>, PLACE, LONG, DOWN, 1, STAGING>;
 type At<H> = <Side<H> as ReceiveSide>::Resting;
 
-/// What the radio's life holds while it is stopped, and what a test tells it.
-struct Life<H: Dma> {
-    /// The MAC's registers: a run's own, since the block's reset leaves nothing of the last.
-    log: &'static Log,
-    memories: RadioMemories,
-    /// Whether a stop keeps the registers, for a test that keeps the queues' model.
-    keeps: bool,
-    radio: Option<RadioDomain<Mac>>,
-    at: Option<At<H>>,
-    buffers: VecDeque<Handle<H::Brand>>,
-    powers: &'static TxPowerTable,
-    fails: bool,
-    held: bool,
-    waits: Option<Waker>,
-    /// What was done to the handler's line, over every run.
-    lines: LineStores,
-}
-
-impl<H: Dma> Life<H> {
-    fn registers() -> (&'static Log, RadioMemories) {
-        let activity = MacActivityModel::new(BusyFor::Time(Duration::from_micros(3)), AsWritten);
-        let mut log = Log::new(MacTransmitQueues::new(activity));
-        let memories = RadioMemories::new(&mut log, 0);
-        (Box::leak(Box::new(log)), memories)
-    }
-
-    /// Whether the life waits, whoever polled told when it goes on.
-    fn waits(&mut self, cx: &Context<'_>) -> bool {
-        if self.held {
-            self.waits = Some(cx.waker().clone());
-        }
-        self.held
-    }
-}
-
 /// The receive side, whose headers are told by the ring and not read below a buffer's floor, where
-/// the hardware alone writes. Beside it the radio's life.
+/// the hardware alone writes.
 struct Told<H: Dma> {
     side: Side<H>,
     landing: Rc<RefCell<Landing>>,
-    life: Life<H>,
+    /// Whether a stopped server's end is waited for.
+    lingers: Rc<Cell<bool>>,
 }
+
+/// The end of a server that lingers.
+type Lingers<H> = RefCell<Option<Ended<At<H>, TestRing<H>>>>;
 
 impl<H: Dma> ReceiveSide for Told<H> {
     type Ring = TestRing<H>;
     type Hart = ();
     type Resting = At<H>;
     type Serving = <Side<H> as ReceiveSide>::Serving;
+    type Stops = Lingers<H>;
     type Held = Held<H>;
     type Lent = Loan<H, PLACE>;
     const STAGING: usize = STAGING;
     const UNITS: RingUnits = <Side<H> as ReceiveSide>::UNITS;
 
-    fn start(&mut self, at: At<H>, ring: (TestRing<H>, ()), hart: &()) -> Self::Serving {
+    fn publish<Q>(
+        &self,
+        rest: TestRing<H>,
+        mac: &mut OpenMac<Mac, Q>,
+    ) -> (TestRing<H>, WalkerEnabled) {
+        self.side.publish(rest, mac)
+    }
+    fn start(&mut self, at: At<H>, ring: (TestRing<H>, WalkerEnabled), hart: &()) -> Self::Serving {
         self.side.start(at, ring, hart)
     }
-    async fn stop(&mut self, served: Self::Serving, hart: &()) -> Ended<At<H>, TestRing<H>> {
-        self.side.stop(served, hart).await
+    fn stop(
+        &mut self,
+        served: Self::Serving,
+        hart: &(),
+    ) -> Ending<Ended<At<H>, TestRing<H>>, Lingers<H>> {
+        match self.side.stop(served, hart) {
+            Ending::Ended(ended) if self.lingers.get() => Ending::Waits(RefCell::new(Some(ended))),
+            Ending::Ended(ended) => Ending::Ended(ended),
+            Ending::Waits(never) => match never {},
+        }
+    }
+    fn poll_ended(
+        &mut self,
+        stops: &Lingers<H>,
+        (): &(),
+        _: &mut Context<'_>,
+    ) -> Poll<Ended<At<H>, TestRing<H>>> {
+        match self.lingers.get() {
+            true => Poll::Pending,
+            false => stops.take().map_or(Poll::Pending, Poll::Ready),
+        }
     }
     fn at_reset(&mut self) {
         self.side.at_reset();
@@ -355,156 +397,16 @@ impl<H: Home<Brand: Brand<Window = DmaWindow>>> Dma for H {}
 /// The place of what each queue carries.
 type Air<'id> = TxAir<'id, ModelCaps, Chain<Queue>>;
 
-/// The radio's life of these tests over the port's own calls.
-impl<'id, H: Dma, L: Layout> RadioPort<'id> for TestPort<'_, 'id, H, L> {
-    type Channel = Channel;
-    type Released<'a>
-        = ()
-    where
-        Self: 'a;
-
-    fn start(&mut self, stopped: Stopped<'id>, channel: Channel, _: Instant) -> Starting<'id> {
-        self.channel = channel;
-        self.begin(stopped)
-    }
-
-    fn poll_start(
-        &mut self,
-        starting: Starting<'id>,
-        cx: &mut Context<'_>,
-        _: Instant,
-    ) -> Result<StartPoll<'id>, StartFailed<'id>> {
-        let life = &mut self.rx.life;
-        if life.waits(cx) {
-            return Ok(StartPoll::Pending(starting));
-        }
-        let parts = with_mac_parts(life.log, life.memories, |parts| parts)
-            .expect("each memory holds its block's window");
-        let MacParts {
-            radio,
-            access,
-            walker,
-            power: _,
-        } = parts;
-        if core::mem::take(&mut life.fails) {
-            let mac = ResetMac::for_journal(access);
-            self.needs.answered();
-            return Err(StartFailed {
-                stopped: self
-                    .rights
-                    .start_failed(starting, crate::life::NotRunning::Reset(&mac)),
-                cause: StartFailure::Mac,
-            });
-        }
-        life.radio = Some(radio);
-        let ring = TestRing {
-            arena: self.rx.side.arena,
-            buffers: core::mem::take(&mut life.buffers),
-            landing: Rc::clone(&self.rx.landing),
-            walker,
-        };
-        let begun = Begun {
-            mac: MacRun::start(
-                OpenMac::for_journal(access),
-                &WalkerEnabled::of_modelled_ring(),
-            ),
-            ring: (ring, ()),
-            at: life.at.take().expect("the server rests"),
-            line: TestLine {
-                stores: Rc::clone(&life.lines),
-                log: life.log,
-            },
-            powers: life.powers,
-            channel: self.channel,
-        };
-        let (running, live) = Port::start(self, starting, begun);
-        Ok(StartPoll::Running(running, live))
-    }
-
-    fn retune(
-        &mut self,
-        running: Running<'id>,
-        live: LiveRunning<'id>,
-        channel: Channel,
-        _: Instant,
-    ) -> Retuning<'id> {
-        self.channel = channel;
-        self.rights.retune(running, live)
-    }
-
-    fn poll_retune(
-        &mut self,
-        retuning: Retuning<'id>,
-        _: &mut Context<'_>,
-        _: Instant,
-    ) -> Result<RetunePoll<'id>, RetuneFailure<'id>> {
-        let (running, live) = self.rights.retuned(retuning);
-        Ok(RetunePoll::Running(running, live))
-    }
-
-    fn stop(&mut self, _: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id> {
-        Port::stop(self, from)
-    }
-
-    fn poll_stop(
-        &mut self,
-        stopping: Stopping<'id>,
-        cx: &mut Context<'_>,
-        _: Instant,
-    ) -> StopPoll<'id> {
-        if self.rx.life.waits(cx) {
-            return StopPoll::Pending(stopping);
-        }
-        let halted = match pin!(self.halt()).poll(cx) {
-            Poll::Ready(halted) => halted,
-            Poll::Pending => panic!("the port's own server ends at once"),
-        };
-        let life = &mut self.rx.life;
-        let (log, memories) = match life.keeps {
-            true => (life.log, life.memories),
-            false => Life::<H>::registers(),
-        };
-        let mac = match halted {
-            Some(Halted { mac, at, ring, .. }) => {
-                life.at = Some(at);
-                life.buffers = ring.buffers;
-                let mut landing = self.rx.landing.borrow_mut();
-                landing.frames.clear();
-                landing.headers.clear();
-                landing.anomaly = false;
-                let radio = life.radio.as_mut().expect("the MAC was lent by it");
-                WifiOn::for_journal(radio).reset_halted(mac, PhyChannelWidth::Mhz20)
-            }
-            None => {
-                let parts = with_mac_parts(log, memories, |parts| parts)
-                    .expect("each memory holds its block's window");
-                ResetMac::for_journal(parts.access)
-            }
-        };
-        (life.log, life.memories) = (log, memories);
-        StopPoll::Stopped(self.at_reset(stopping, &mac))
-    }
-
-    fn poll_units_home(&mut self, _: &mut Context<'_>) -> Poll<UnitsHome<'id>> {
-        self.units_home().map_or(Poll::Pending, Poll::Ready)
-    }
-
-    fn retire(&mut self, stopped: Stopped<'id>, units: UnitsHome<'id>) -> Retired<'id> {
-        self.rights.retire(stopped, units)
-    }
-
-    fn release(&mut self, retired: Retired<'id>, right: StopRight<'id>) {
-        self.rights.release(retired, right);
-    }
-}
-
 /// The port under the suite, with what its hardware does.
 struct Stand<'q, 'p, 'id, H: Dma, L: Layout> {
     port: Occupied<'q, TestPort<'p, 'id, H, L>>,
+    session: Rc<Session>,
+    /// What was done to the handler's line, over every run.
+    lines: LineStores,
+    lingers: Rc<Cell<bool>>,
     landing: Rc<RefCell<Landing>>,
     clock: &'static VirtualClock,
     handler: LatchRaise<MacInterruptSeenSet>,
-    asks: LatchRaise<Asks>,
     /// What may go wrong now.
     wrongs: Vec<Wrong>,
     /// Whether the air keeps its chains.
@@ -539,30 +441,36 @@ where
         let (places, places_rx) = Box::leak(Box::new(AffineSpscQueue::new())).split();
         assert!(places.try_send(Box::leak(Box::new([0; LONG]))).is_ok());
         let landing = Rc::<RefCell<Landing>>::default();
-        let (log, memories) = Life::<H>::registers();
+        let (session, link) = Session::new();
+        let (lines, lingers) = (LineStores::default(), Rc::<Cell<bool>>::default());
         let clock: &'static VirtualClock = Box::leak(Box::default());
-        let life = Life {
-            log,
-            memories,
-            keeps: false,
-            radio: None,
-            at: Some(Ends {
+        let rest = RestParts {
+            ring: TestRing {
+                arena,
+                buffers,
+                landing: Rc::clone(&landing),
+                walker: session.walker(),
+                session: Rc::clone(&session),
+            },
+            at: Ends {
                 down: down_tx,
                 spares,
                 places: places_rx,
-            }),
-            buffers,
-            powers: Box::leak(Box::new(TxPowerTable::new(
-                [oer_ip_espressif_wifi_mac_block::TxPowerPair {
-                    primary: 0,
-                    alternate: 0,
-                }; oer_ip_espressif_wifi_mac_block::TX_POWER_ENTRY_COUNT],
-            ))),
-            fails: false,
-            held: false,
-            waits: None,
-            lines: LineStores::default(),
+            },
+            line: TestLine {
+                stores: Rc::clone(&lines),
+                session: Rc::clone(&session),
+            },
         };
+        let cold = Cold {
+            platform: Sources,
+            mac: MacColdStartConfig {
+                station_address: [2, 0, 0, 0, 0, 1],
+                access_point_address: [2, 0, 0, 0, 0, 2],
+            },
+            ready_within: READY_WITHIN,
+        };
+        let powers = Box::leak(Box::new(query_tx_power_table(&mut Sources)));
         let side = RxSide::new::<FRAMES>(
             arena,
             Box::leak(Box::new(Staging::new())),
@@ -577,7 +485,6 @@ where
         );
         let (handler, seen) = Box::leak(Box::new(Latch::new())).split();
         let (_, fatal) = Box::leak(Box::new(AffineSpscQueue::new())).split();
-        let (asks, asked) = Box::leak(Box::new(Latch::new())).split();
         Self {
             port: Port::build(
                 place,
@@ -591,17 +498,21 @@ where
                     Told {
                         side,
                         landing: Rc::clone(&landing),
-                        life,
+                        lingers: Rc::clone(&lingers),
                     },
+                    rest,
                 ),
-                (MacSeen { seen, fatal }, StopNeeded::of(asked)),
-                (log, clock, ()),
-                channel(),
+                (cold, powers),
+                (MacSeen { seen, fatal }, link),
+                (session.counter(), clock, ()),
+                channel().channel(),
             ),
+            session,
+            lines,
+            lingers,
             landing,
             clock,
             handler,
-            asks,
             wrongs: [Wrong::Walk, Wrong::Fatal, Wrong::Phy].to_vec(),
             holds: false,
             on: Vec::new(),
@@ -611,13 +522,29 @@ where
     }
 }
 
-fn channel() -> Channel {
-    Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap()
+/// How long the MAC's ready edge may take.
+const READY_WITHIN: Duration = Duration::from_millis(1);
+
+fn channel() -> SupportedChannel<ModelCaps> {
+    numbered(6)
+}
+
+fn numbered(number: u8) -> SupportedChannel<ModelCaps> {
+    let channel = Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap();
+    let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
+        .permit(RegulatedChannel::from(channel))
+        .unwrap();
+    SupportedChannel::new(permitted).unwrap()
 }
 
 impl<H: Dma, L: Layout> Stand<'_, '_, '_, H, L> {
-    fn queues(&self) -> &'static MacTransmitQueues<MacActivityModel<AsWritten>> {
-        self.port.rx.life.log.answers()
+    fn queues(&self) -> &'static Model {
+        self.session.log().answers()
+    }
+
+    /// A run has the registers of the last, for a test that keeps the queues' model.
+    fn keeps_registers(&mut self) {
+        self.session.keeps.set(true);
     }
 
     /// What was started goes on the air, which ends it unless it is held.
@@ -695,7 +622,7 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'_, 'p, 'id, H
         self.air();
         &mut self.port
     }
-    fn channel(&self) -> Channel {
+    fn channel(&self) -> SupportedChannel<ModelCaps> {
         channel()
     }
     fn land(&mut self, bytes: &[u8]) {
@@ -719,23 +646,24 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'_, 'p, 'id, H
         match anomaly {
             Wrong::Walk => self.landing.borrow_mut().anomaly = true,
             Wrong::Fatal => self.handler.raise(MacInterruptSeen::FatalAssertion.set()),
-            Wrong::Phy => self.asks.raise(SessionAsks::Stop.set()),
+            Wrong::Phy => self.session.needs_stop(),
         }
     }
-    fn hold_busy(&mut self) {}
-    fn fail_start(&mut self) {
-        self.port.rx.life.fails = true;
+    fn hold_busy(&mut self) {
+        self.session.stays_busy();
     }
-    fn fail_retune(&mut self) {}
+    fn fail_start(&mut self) {
+        self.session.detuned.set(true);
+    }
+    fn fail_retune(&mut self) {
+        self.session.detuned.set(true);
+    }
     fn hold_life(&mut self) {
-        self.port.rx.life.held = true;
+        self.session.held.set(true);
     }
     fn release_life(&mut self) {
-        let life = &mut self.port.rx.life;
-        life.held = false;
-        if let Some(waker) = life.waits.take() {
-            waker.wake();
-        }
+        self.session.held.set(false);
+        self.session.answers();
     }
     fn wait_until(&mut self, _: Instant) {}
     fn hold_air(&mut self) {
@@ -815,10 +743,8 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'_, 'p, 'id, H
         usize::from(self.queues().is(queue) != QueueIs::Idle)
     }
     fn record(&self) -> Writes {
-        self.port
-            .rx
-            .life
-            .log
+        self.session
+            .log()
             .accesses()
             .into_iter()
             .filter(|access| access.direction == Direction::Write)
@@ -826,7 +752,7 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'_, 'p, 'id, H
             .collect()
     }
     fn state(&self) -> Vec<Vec<u32>> {
-        let memories = self.port.rx.life.log.memories();
+        let memories = self.session.log().memories();
         memories.into_iter().map(|(_, words)| words).collect()
     }
     fn interface_record<I: InterfaceRole>(&self) -> Vec<()> {
@@ -890,6 +816,8 @@ macro_rules! cases {
         }
     )*};
 }
+
+mod life;
 
 /// The rule of a station outside a BSS.
 fn scan() -> Option<StationReceive<ModelCaps>> {
@@ -990,7 +918,7 @@ cases! {
             &mut stand, rights, address(), StationReceive::OtherBssManagement);
     the_transmit_side_passes_the_suite: StationModel, "wifi_test_transmit",
         |stand, rights| {
-            stand.port.rx.life.keeps = true;
+            stand.keeps_registers();
             let queues = stand.queues();
             let seat = Seated::new(stand, rights);
             suite::transmit::every_case(&mut OverTheDevice::new(seat, queues));
@@ -1020,7 +948,7 @@ cases! {
             &mut stand, rights, STAGING, |stand| stand.landing.borrow().services);
     the_line_opens_last_and_closes_first: StationModel, "wifi_test_line",
         |stand, rights| {
-            stand.port.rx.life.keeps = true;
+            stand.keeps_registers();
             the_line_over_two_runs(stand, rights);
         };
     an_unclassifiable_frame_goes_back_at_its_staging: StationModel, "wifi_test_unread",
@@ -1036,10 +964,10 @@ fn the_line_over_two_runs<'id, H: Dma>(
     rights: suite::Rights<'id, StationModel>,
 ) {
     let mut seated = Seated::new(stand, rights);
-    let lines = Rc::clone(&seated.stand.port.rx.life.lines);
+    let lines = Rc::clone(&seated.stand.lines);
     let stores = || core::mem::take(&mut *lines.borrow_mut());
     for _ in 0..2 {
-        let log = seated.stand.port.rx.life.log;
+        let log = seated.stand.session.log();
         let started = log.accesses().len();
         assert_eq!(stores(), [(LineStore::Opened, started)]);
         let mut hears = |seen: MacInterruptSeen| {
@@ -1100,17 +1028,17 @@ cases! {
     the_access_points_tsf_counts_from_the_ports_clock: AccessPointModel<1>, "wifi_test_tsf",
         |stand, rights| {
             let mut cx = Context::from_waker(Waker::noop());
+            let log = stand.session.log();
             let port = &mut *stand.port;
             let stopped = rights.stopped.expect("the radio is stopped");
             let starting = RadioPort::start(port, stopped, channel(), Instant::EPOCH);
             let started = port.poll_start(starting, &mut cx, Instant::EPOCH);
             assert!(matches!(started, Ok(StartPoll::Running(..))));
-            let log = port.rx.life.log;
             stand.clock.advance(Duration::from_micros(1_234)).unwrap();
             let mut place = TsfPlace::new(rights.data.expect("the rights are home").tsf);
-            let (steps, memories) = Life::<AtHome>::registers();
-            let mut mac = with_mac_parts(steps, memories, |parts| parts.access)
-                .expect("each memory holds its block's window");
+            let (other, _) = Session::new();
+            let steps = other.log();
+            let mut mac = other.access();
             for _ in 0..2 {
                 let TsfNow::Stopped(stands) = place.now() else {
                     panic!("the TSF is stopped");

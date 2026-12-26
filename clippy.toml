@@ -488,7 +488,7 @@ allow-print-in-tests = true
 # Check runtime-accessible const functions as well as ordinary code.
 suppress-restriction-lint-in-const = false
 
-# The assertion macros, banned outside tests.
+# Banned outside tests: the assertion macros, and the library's pin.
 disallowed-macros = [
     "core::assert",
     "core::assert_eq",
@@ -498,6 +498,9 @@ disallowed-macros = [
     "core::debug_assert_ne",
     "core::assert_matches",
     "core::debug_assert_matches",
+    # State stays in its place (CLAUDE.md). A test pins as it likes.
+    { path = "core::pin::pin", reason = "since Rust 1.99 it makes the value beside its place and moves it in: `oer_portable_memory_placement::pinned!`" },
+    { path = "std::pin::pin", reason = "since Rust 1.99 it makes the value beside its place and moves it in: `oer_portable_memory_placement::pinned!`" },
 ]
 
 # A level is a guard (CLAUDE.md): a guard is never forgotten, and

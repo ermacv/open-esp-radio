@@ -27,7 +27,8 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 
 type Devices = PhyDevices<AsWritten>;
-type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>>;
+type Hardware<'h, 'a> =
+    PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>, crate::radio::domain::WithCalibration>;
 
 /// The models, the memory's addresses never written latching `unwritten`.
 fn devices(unwritten: u32) -> Devices {

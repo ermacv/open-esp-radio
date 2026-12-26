@@ -84,7 +84,7 @@ fn first_data_that_nobody_lets_go_goes_home() {
                     assert_eq!(held(engine), 3, "nor is what comes later kept");
                 }
                 _ => {
-                    let _ = ap_flowing(engine).stop(&mut around.turn());
+                    let _ = stop_data!(engine, &mut around.turn());
                 }
             }
             assert!(tags(&around).is_empty(), "{end}");

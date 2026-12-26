@@ -18,6 +18,11 @@ use oer::network::wire::ip::Dscp;
 use oer_portable_records_diagnostics::{Name, name};
 use oer_portable_time_values::Duration;
 
+/// The console reads what the network writes: what waits longer than this is for nobody.
+const AGE: oer::network::core::Age = match oer::network::core::Age::new(Duration::from_secs(5)) {
+    Some(age) => age,
+    None => panic!("it is some time"),
+};
 /// The echoes' port, over UDP and over TCP (RFC 862).
 pub const ECHO: u16 = 7;
 const BEST_EFFORT: Dscp = match Dscp::new(0) {
@@ -181,7 +186,7 @@ pub fn network<B: Brand, P: FramePort + FrameSource, C: ReadingClock>(
     let ((pool, brand), (tcp, holds)) =
         claim_with_tcp(right, &mut places.blocks, table, TERMS, secret);
     let (kept, pool) = Kept::<_, Shares, 1>::of(pool, holds);
-    let interface = Interface::dhcp(STATION, Mtu::ETHERNET, seed);
+    let interface = Interface::dhcp(STATION, Mtu::ETHERNET, AGE, seed);
     // Nobody stops this network: its image runs it for good.
     let (_stop, stop) = places.stop.write(StopLane::empty()).split();
     let (counts, reader) = places.counters.write(Counters::new()).split(clock);

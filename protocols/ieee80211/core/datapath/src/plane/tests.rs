@@ -94,6 +94,7 @@ fn link(protection: LinkProtection) -> DataLink<ModelCaps> {
             }),
             windows: [None; 8],
             management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+            sleeps: Duration::ZERO,
         },
     }
 }

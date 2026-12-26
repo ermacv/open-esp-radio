@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
-use oer_portable_time_values::Instant;
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_contracts_ethernet::{
@@ -391,6 +391,10 @@ const BUFFER: usize = 1514;
 impl FramePort for Medium {
     fn priority(_: Dscp) -> Priority {
         Priority::BEST_EFFORT
+    }
+
+    fn sleeps(&self, _: Eui48) -> Duration {
+        Duration::ZERO
     }
 
     fn raise(&mut self, _: Eui48, _: Priority) -> Way {

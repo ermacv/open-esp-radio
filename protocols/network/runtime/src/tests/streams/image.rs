@@ -68,6 +68,7 @@ fn open<B: Brand + 'static>(
         Eui48::new(LOCAL),
         Ipv4::new(Ipv4Address::new(address), 24, None).unwrap(),
         Mtu::ETHERNET,
+        AGE,
     );
     let (stop, stopping) = places.stop.write(StopLane::empty()).split();
     let (ends, seats) = Seats::open(kept, SeatStorage::place(&mut places.seats));

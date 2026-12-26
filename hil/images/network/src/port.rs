@@ -9,6 +9,7 @@ use oer::network::ethernet::{
 use oer::network::wire::ip::Dscp;
 use oer::network::{EthernetHeader, Eui48};
 use oer_portable_memory_hand_over::QueueNotify;
+use oer_portable_time_values::Duration;
 
 use crate::cable::Plug;
 
@@ -37,6 +38,10 @@ impl<W, P> HostPort<W, P> {
 impl<W: QueueNotify, P: QueueNotify> FramePort for HostPort<W, P> {
     fn priority(_: Dscp) -> Priority {
         Priority::BEST_EFFORT
+    }
+
+    fn sleeps(&self, _: Eui48) -> Duration {
+        Duration::ZERO
     }
 
     fn raise(&mut self, _: Eui48, _: Priority) -> Way {

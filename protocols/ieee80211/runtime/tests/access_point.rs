@@ -25,7 +25,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_datapath::engine::{
     AccessPointCommanded as _, BSS_COMMANDS, BssCommand, BssEnd, BssEndWord, BssFacts, BssKeys,
     BssSays, BssSwitch, BssTickets, BssWord, Client, ClientCommand, ClientEnd, ClientEndWord,
-    ClientWord, CopyPermit, DataPlace, Done, EngineOfAccessPoint, FragmentContext, FrameClass,
+    ClientWord, CopyPermit, Done, EngineData, EngineOfAccessPoint, FragmentContext, FrameClass,
     FrameEnd, FrameGoes, FrameOrder, FrameTo, GivenFrame, InterfacePolicy, LendPermit, Peer,
     PeerOf, QueryCommand, QueryEnd, QueryWord, Rates, ReceivePolicy, Rest, Room, SaysHow, Starts,
     Switches, Told, Turn,
@@ -145,7 +145,7 @@ impl Sends<ModelRoom, PEERS, MSDU> for Nobody {
     const BUFFERS: usize = usize::MAX;
     const GROUP_FRAMES: u8 = 0;
 
-    fn linked(&mut self, _: Peer<PEERS>, _: Eui48) {}
+    fn linked(&mut self, _: Peer<PEERS>, _: Eui48, _sleeps: Duration) {}
     fn left(&mut self, _: Peer<PEERS>) {}
     fn raised(&mut self) -> QueueSet<PEERS> {
         QueueSet::EMPTY
@@ -299,10 +299,11 @@ macro_rules! whole {
 /// The radio runs, `$live` its proof: the data flows and the gate opens.
 macro_rules! flows {
     ($engine:expr, $port:expr, $live:expr) => {{
-        let DataPlace::Rested(rested) = $engine.access_point() else {
+        let EngineData::Rested(rested) = $engine.data() else {
             panic!("the data rests");
         };
-        let ((), _) = rested.flows($live).gate(&mut turn!($port), |gate, port| {
+        let mut all = rested.flows($live);
+        let ((), _) = all.interface().gate(&mut turn!($port), |gate, port| {
             let GateNow::Shut(shut) = gate else {
                 panic!("the gate is shut");
             };
@@ -472,6 +473,7 @@ fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
             ht: None,
             windows: [None; 8],
             management: FrameProtection::Unprotected,
+            sleeps: Duration::ZERO,
         };
         access_point.send_client(ClientCommand {
             client,
@@ -669,6 +671,7 @@ fn config() -> ApConfig<ModelCaps> {
             handshake_later: Duration::from_secs(1),
             handshake_repeats: Index::constant::<3>(),
             inactivity: Duration::from_secs(300),
+            sleep: Duration::from_secs(3),
             frame: Duration::from_millis(500),
             answer: Duration::from_millis(4),
             sae: SaePolicy {
@@ -889,7 +892,7 @@ fn the_next_run_starts_behind_a_port_that_stopped_under_a_network() {
             assert!(beacons.map(|went| went.frames[0][0]).eq([0x80]));
             assert_eq!(port.state().access_point.tsf, Some(NOW));
 
-            let DataPlace::Flowing(data) = engine.access_point() else {
+            let EngineData::Flowing(data) = engine.data() else {
                 panic!("the data flows");
             };
             let _ = data.stop(&mut turn!(port));
@@ -898,7 +901,7 @@ fn the_next_run_starts_behind_a_port_that_stopped_under_a_network() {
                 panic!("the model stops at once");
             };
             assert_eq!(port.state().access_point.tsf, None);
-            let DataPlace::Stopped(data) = engine.access_point() else {
+            let EngineData::Stopped(data) = engine.data() else {
                 panic!("the data stopped");
             };
             data.rest(&stopped, &mut port, &mut ());
@@ -989,7 +992,7 @@ fn the_radio_moves_with_the_bss_that_announced_it() {
         }
         let on = permits(Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap()).unwrap();
         // The radio runs again, by the installation's machine, which takes the retune.
-        let DataPlace::Flowing(data) = engine.access_point() else {
+        let EngineData::Flowing(data) = engine.data() else {
             panic!("the data flows");
         };
         let _ = data.stop(&mut at!(NOW));
@@ -998,7 +1001,7 @@ fn the_radio_moves_with_the_bss_that_announced_it() {
         let StopPoll::Stopped(stopped) = port.poll_stop(stopping, &mut cx, NOW) else {
             panic!("the model stops at once");
         };
-        let DataPlace::Stopped(data) = engine.access_point() else {
+        let EngineData::Stopped(data) = engine.data() else {
             panic!("the data stopped");
         };
         data.rest(&stopped, &mut port, &mut ());

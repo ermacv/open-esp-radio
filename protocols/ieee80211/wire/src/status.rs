@@ -37,6 +37,8 @@ impl StatusCode {
     /// Invalid element: an element whose contents do not meet its
     /// specification.
     pub const INVALID_ELEMENT: Self = Self(40);
+    /// Association is denied because the Listen Interval is too large.
+    pub const DENIED_LISTEN_INTERVAL_TOO_LARGE: Self = Self(51);
     /// Invalid PMKID.
     pub const INVALID_PMKID: Self = Self(53);
     /// Anti-clogging token required.

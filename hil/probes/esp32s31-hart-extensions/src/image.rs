@@ -4,7 +4,7 @@
 //! timer; hart 1 looks for a case in a loop, with `mstatus.MIE` clear but
 //! inside the control case.
 
-use core::{convert::Infallible, pin::pin};
+use core::convert::Infallible;
 
 use oer_hil_services_hart_extensions::{self as service, Case, Ran, Record, Refusal, Request};
 use oer_portable_machine_riscv::OnHart;
@@ -12,7 +12,7 @@ use oer_portable_memory_hand_over::{
     WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
     exchange::{Answering, Asked, Asking, Exchange},
 };
-use oer_portable_memory_placement::{Next, Place};
+use oer_portable_memory_placement::{Next, Place, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
@@ -126,13 +126,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         observing: Observing,
         commanding: Ordering { order, end },
     };
-    let host = pin!(serve(&mut host));
+    pinned!(host = serve(&mut host));
     let owner = Owner {
         ordered,
         ran,
         timer: own.timer(),
     };
-    let owner = pin!(async { owner.run(asking).await });
+    pinned!(owner = async { owner.run(asking).await });
     hart.run(
         own,
         chip.watchdogs.rtc,

@@ -399,32 +399,80 @@ fn a_bss_goes_by_its_own_rates_from_its_start() {
 /// its facts back all the same, and another one starts.
 #[test]
 fn a_radio_that_stopped_under_a_bss_gives_its_facts_back() {
-    on(BeaconQueue::Apart, |engine, mut around| {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
+        let (engine, mut around, radio, mut right) =
+            super::access_point_with_radio(run, &mut slot, 8);
+        around.port.set_beacons(BeaconQueue::Apart);
+        for category in WmmAccessCategory::ALL {
+            around.port.set_air(category, Air::Ack);
+        }
         start(engine, &mut around, 1);
         settle(engine, &mut around);
-        let _ = ap_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = stop_data!(engine, &mut around.turn());
         assert_eq!(engine.deadline(), None);
+        around.live = None;
+        let mut seen = Seen::default();
+        let _: (_, _) =
+            crate::model::cycle(&mut around.port, radio, &mut right, |port, stopped| {
+                let EngineData::Stopped(data) = engine.data() else {
+                    panic!("the data is stopped");
+                };
+                data.rest(stopped, port, &mut seen);
+            });
         let _ = engine.bss(BssCommand::Stop(tickets().stop), &mut around.turn());
         let end = engine.bss_ended(&mut around.port).expect("the stop ended");
         assert!(matches!(end.part().1, BssEndWord::Stopped(Some(_))));
     });
 }
 
-/// A stop ends the beacons and the TSF, with one on the air told behind its end.
+/// A stop ends the beacons at once, and the TSF behind the one that is on the air, as the last of the
+/// interface.
 #[test]
 fn a_stop_ends_the_beacons() {
     on(BeaconQueue::Apart, |engine, mut around| {
         around.port.set_air_of(TxContender::Beacon, Air::Hold);
         start(engine, &mut around, 1);
         let _ = engine.bss(BssCommand::Stop(tickets().stop), &mut around.turn());
-        assert_eq!(around.port.state().access_point.tsf, None);
-        assert_eq!(engine.deadline(), None);
+        assert_eq!(engine.deadline(), None, "no other is due");
         assert!(engine.bss_ended(&mut around.port).is_none());
+        assert!(around.port.state().access_point.tsf.is_some());
         around.port.set_air_of(TxContender::Beacon, Air::Ack);
         settle(engine, &mut around);
+        let _ = engine.clients_follow(&mut around.turn());
+        assert_eq!(around.port.state().access_point.tsf, None);
         let end = engine.bss_ended(&mut around.port).expect("the stop ended");
         assert!(matches!(end.part().1, BssEndWord::Stopped(Some(_))));
         assert_eq!(around.port.published().len(), 1);
+    });
+}
+
+/// The stop waits for a client's chain on the air, and the TSF runs until then. The next target time
+/// passes meanwhile: no beacon is written for it.
+#[test]
+fn an_access_point_that_stops_beacons_no_more() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        start(engine, &mut around, 1);
+        settle(engine, &mut around);
+        around.port.set_air(BEST_EFFORT, Air::Hold);
+        around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
+        let _ = engine.offered(&mut around.turn());
+        let _ = engine.bss(BssCommand::Stop(tickets().stop), &mut around.turn());
+        around.pass(INTERVAL + 10);
+        let _ = engine.due(&mut around.turn());
+        settle(engine, &mut around);
+        assert!(engine.bss_ended(&mut around.port).is_none());
+        assert!(around.port.state().access_point.tsf.is_some());
+        let beacons = went(&around, 0)
+            .iter()
+            .filter(|kind| **kind == 0x80)
+            .count();
+        assert_eq!((beacons, around.port.published().len()), (1, 2));
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        settle(engine, &mut around);
+        let _ = engine.clients_follow(&mut around.turn());
+        assert_eq!(around.port.state().access_point.tsf, None);
+        assert!(engine.bss_ended(&mut around.port).is_some());
     });
 }
 

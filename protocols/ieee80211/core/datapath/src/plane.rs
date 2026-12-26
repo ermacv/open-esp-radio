@@ -340,6 +340,9 @@ pub struct PeerLink {
     /// Whether the association protects its individually addressed robust
     /// management frames.
     pub management: FrameProtection,
+    /// How long the peer may sleep before it takes a frame: a client's Listen Interval, zero for
+    /// an access point.
+    pub sleeps: Duration,
 }
 
 /// A station's link as its controller hands it over: its access point's, and

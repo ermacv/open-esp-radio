@@ -2,7 +2,7 @@
 //! console and the HIL agent, and the owner of the flash controllers'
 //! parts at rest, which the adoption hands the runtime. Each request runs on the boot hart.
 
-use core::{convert::Infallible, pin::pin};
+use core::convert::Infallible;
 use oer_hil_services_flash_reset::{
     self as service, FlashRead, MmuEntries, PageRead, Pulsed, RecordRead, Request, ShutRead,
     ShutRecordRead, Taken, WordsRead,
@@ -11,7 +11,7 @@ use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
 use oer_soc_espressif_family_interrupt_table::Leaves;
 
 use oer_portable_machine_riscv::OnHart;
-use oer_portable_memory_placement::Place;
+use oer_portable_memory_placement::{Place, pinned};
 use oer_portable_records_diagnostics::name;
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
@@ -80,7 +80,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             record,
         },
     };
-    let host = pin!(serve(&mut host));
+    pinned!(host = serve(&mut host));
     let lines = chip.software_interrupts;
     hart.run(
         own,

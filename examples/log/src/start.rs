@@ -1,6 +1,6 @@
 //! The application's start on the ESP32-S31, and the one module that names the chip.
 
-use core::{convert::Infallible, pin::pin};
+use core::convert::Infallible;
 
 use oer::esp32s31::host_link::{Image, Mount, SaysWell, boot_identity, serve};
 use oer::esp32s31::{
@@ -8,7 +8,7 @@ use oer::esp32s31::{
 };
 use oer::host_link::{LanePlace, Lanes, Level, Logs, NoRequests, Writer, image_keys, log, text};
 use oer::time::{Clock as _, Duration, Timer as _};
-use oer_portable_memory_placement::{Next, Place};
+use oer_portable_memory_placement::{Next, Place, pinned};
 
 /// The link's state: only its task touches it.
 static WRITER: Place<First, Writer> = Place::new(Writer::new());
@@ -53,29 +53,33 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let on_hart = hart.on_hart();
     let well = hart.well();
     let console_timer = own.timer();
-    let link = pin!(async {
-        let mut console = console.on(&on_hart, &console_timer).await;
-        let mount = Mount {
-            writer: WRITER.take(writer),
-            observer: &mut (),
-            commander: &mut (),
-            lanes: &mut lanes,
-        };
-        match serve::<NoRequests, _, _, _, _>(console.stream(), boot, IMAGE, mount).await {}
-    });
+    pinned!(
+        link = async {
+            let mut console = console.on(&on_hart, &console_timer).await;
+            let mount = Mount {
+                writer: WRITER.take(writer),
+                observer: &mut (),
+                commander: &mut (),
+                lanes: &mut lanes,
+            };
+            match serve::<NoRequests, _, _, _, _>(console.stream(), boot, IMAGE, mount).await {}
+        }
+    );
     let timer = own.timer();
-    let work = pin!(async {
-        let since = timer.now();
-        well.said();
-        loop {
-            let ran = timer.now().checked_duration_since(since);
-            let seconds = ran.map_or(0, Duration::whole_secs);
-            log!(lane, Info, "running for {} s", seconds);
-            if let Some(next) = timer.now().checked_add(Duration::from_secs(1)) {
-                timer.wait_until(next).await;
+    pinned!(
+        work = async {
+            let since = timer.now();
+            well.said();
+            loop {
+                let ran = timer.now().checked_duration_since(since);
+                let seconds = ran.map_or(0, Duration::whole_secs);
+                log!(lane, Info, "running for {} s", seconds);
+                if let Some(next) = timer.now().checked_add(Duration::from_secs(1)) {
+                    timer.wait_until(next).await;
+                }
             }
         }
-    });
+    );
     let lines = chip.software_interrupts;
     hart.run(
         own,

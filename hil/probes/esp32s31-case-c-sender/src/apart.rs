@@ -5,7 +5,7 @@
 /// PHY's deepest calls on the radio executor's interrupt stack.
 macro_rules! apart {
     ($future:expr) => {{
-        let mut future = core::pin::pin!($future);
+        oer_portable_memory_placement::pinned!(mut future = $future);
         core::future::poll_fn(|context| $crate::apart::poll_apart(future.as_mut(), context)).await
     }};
 }

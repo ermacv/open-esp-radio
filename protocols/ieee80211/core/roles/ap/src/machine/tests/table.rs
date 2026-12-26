@@ -570,3 +570,36 @@ fn time_ends_what_nobody_answers() {
         },
     );
 }
+
+/// The Listen Interval of an association request, behind its capabilities.
+fn listens(mut request: Vec<u8>, beacons: u16) -> Vec<u8> {
+    request[26..28].copy_from_slice(&beacons.to_le_bytes());
+    request
+}
+
+/// The policy lets a client sleep for twenty beacons: so many are taken, and one more is refused in
+/// every state, an association anew among them, with nothing of the client changed. The longest that
+/// the field can say, two hours, is one of those.
+#[test]
+fn a_client_that_would_sleep_too_long_is_refused_and_left_as_it_is() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
+    let mut client = Client::new(1);
+    bring(&mut bench, &mut client, "authenticated");
+    let request = listens(client.association(), 20);
+    assert_eq!(bench.hear(&request), "0: link made Ccmp, 0: association 0");
+    let link = bench.link.expect("the engine was told");
+    assert_eq!(link.sleeps, POLICY.sleep);
+    for beacons in [21, u16::MAX] {
+        check(
+            "association for too long a sleep",
+            refused("reply: association 51"),
+            |bench, client| bench.hear(&listens(client.association(), beacons)),
+        );
+        check(
+            "reassociation for too long a sleep",
+            refused("reply: reassociation 51"),
+            |bench, client| bench.hear(&listens(client.reassociation(), beacons)),
+        );
+    }
+}

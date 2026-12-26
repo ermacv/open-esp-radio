@@ -695,7 +695,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             Move::Stop => {
                 self.left.stops -= 1;
                 self.stopped = true;
-                let _ = station_flowing(&mut *self.engine).stop(&mut self.around.turn());
+                let _ = stop_data!(self.engine, &mut self.around.turn());
                 None
             }
             Move::Round => Some(self.engine.received(&mut self.around.turn())),
@@ -899,16 +899,16 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
     }
 
     fn refusals(&mut self) -> RxRefusals {
-        match self.engine.data() {
-            DataPlace::Flowing(flowing) => flowing.refusals(),
-            DataPlace::Stopped(_) | DataPlace::Rested(_) => RxRefusals::default(),
+        match self.engine.interface() {
+            Some(flowing) => flowing.refusals(),
+            None => RxRefusals::default(),
         }
     }
 
     fn windows_moved(&mut self) -> u16 {
-        match self.engine.data() {
-            DataPlace::Flowing(flowing) => flowing.windows_moved(),
-            DataPlace::Stopped(_) | DataPlace::Rested(_) => 0,
+        match self.engine.interface() {
+            Some(flowing) => flowing.windows_moved(),
+            None => 0,
         }
     }
 

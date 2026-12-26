@@ -17,6 +17,7 @@ use core::task::{Context, Poll, Waker};
 use crate::boundary::Sender;
 use embassy_futures::yield_now;
 use oer_portable_time_model::VirtualClock;
+use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_contracts_ethernet::{
@@ -44,6 +45,12 @@ use crate::{
     ReturnLane, Returner, Sent, Service, Socket, SocketClosed, SocketLanes, StopLane,
 };
 
+/// Longer than any of these tests: what a work's age does has tests of its own.
+pub(crate) const AGE: oer_protocols_network_core::Age =
+    match oer_protocols_network_core::Age::new(Duration::from_secs(86400)) {
+        Some(age) => age,
+        None => panic!("it is some time"),
+    };
 /// Passes of a test before it counts as spinning.
 const POLLS: usize = 100_000;
 const SIZE: usize = 256;
@@ -189,6 +196,10 @@ const BUFFER: usize = 1514;
 impl FramePort for WirePort {
     fn priority(_: Dscp) -> Priority {
         Priority::BEST_EFFORT
+    }
+
+    fn sleeps(&self, _: Eui48) -> Duration {
+        Duration::ZERO
     }
 
     fn raise(&mut self, _: Eui48, _: Priority) -> Way {
@@ -489,6 +500,7 @@ fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
         Eui48::new(LOCAL),
         Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
         Mtu::ETHERNET,
+        AGE,
     );
     let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
     bench_on(owner, wire)
@@ -1267,6 +1279,7 @@ fn a_refused_bind_changes_nothing_and_the_storage_serves_again() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
@@ -1440,6 +1453,7 @@ fn a_cancelled_run_leaves_every_owner_with_its_service() {
                 Eui48::new(LOCAL),
                 Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
                 Mtu::ETHERNET,
+                AGE,
             ),
             retired.pool,
             retired.port,
@@ -1563,6 +1577,7 @@ fn sockets_waiting_for_blocks_take_turns() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, 1, WirePort> =
             NetworkOwner::new(brand, interface, pool, WirePort::default());
@@ -1608,6 +1623,7 @@ fn three_sockets_waiting_for_two_blocks_all_take_turns() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let owner: NetworkOwner<'_, _, SIZE, 3, CREDITS, RECEIVED, 2, 2, WirePort> =
             NetworkOwner::new(brand, interface, pool, WirePort::default());
@@ -1676,6 +1692,7 @@ fn pair<'n, B: Brand + 'n>(
         Eui48::new(LOCAL),
         Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
         Mtu::ETHERNET,
+        AGE,
     );
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
@@ -1723,7 +1740,7 @@ fn a_group_past_its_limit_waits_with_blocks_free() {
 fn blocks_an_application_holds_are_never_evicted() {
     with_local_network(|right| {
         let evict = MemoryPolicy {
-            evict_after: Some(oer_portable_time_values::Duration::from_micros(1)),
+            evict_after: Some(Duration::from_micros(1)),
         };
         let (mut service, [mut first, mut second], _, stop) = pair(right, usize::MAX, evict);
         let clock = Box::leak(Box::new(VirtualClock::new()));
@@ -1736,11 +1753,7 @@ fn blocks_an_application_holds_are_never_evicted() {
             ];
             assert!(pin!(second.reserve()).poll(cx).is_pending());
             settle().await;
-            assert!(
-                clock
-                    .advance(oer_portable_time_values::Duration::from_secs(5))
-                    .is_ok()
-            );
+            assert!(clock.advance(Duration::from_secs(5)).is_ok());
             settle().await;
             assert!(
                 pin!(second.reserve()).poll(cx).is_pending(),
@@ -1786,7 +1799,7 @@ fn a_received_datagram_counts_toward_its_group() {
 fn pressure_takes_the_oldest_and_leaves_the_younger() {
     with_local_network(|right| {
         let evict = MemoryPolicy {
-            evict_after: Some(oer_portable_time_values::Duration::from_secs(1)),
+            evict_after: Some(Duration::from_secs(1)),
         };
         let (mut service, [mut first, mut second], wire, stop) = pair(right, usize::MAX, evict);
         let clock = Box::leak(Box::new(VirtualClock::new()));
@@ -1797,9 +1810,7 @@ fn pressure_takes_the_oldest_and_leaves_the_younger() {
             let older = first.reserve().await.unwrap();
             let older = first.send(peer(), older).ok().unwrap();
             settle().await;
-            clock
-                .advance(oer_portable_time_values::Duration::from_millis(600))
-                .unwrap();
+            clock.advance(Duration::from_millis(600)).unwrap();
             let younger = first.reserve().await.unwrap();
             let younger = first.send(peer(), younger).ok().unwrap();
             settle().await;
@@ -1825,7 +1836,7 @@ fn pressure_takes_the_oldest_and_leaves_the_younger() {
 fn a_group_evicts_nothing_of_its_own_for_itself() {
     with_local_network(|right| {
         let evict = MemoryPolicy {
-            evict_after: Some(oer_portable_time_values::Duration::from_micros(1)),
+            evict_after: Some(Duration::from_micros(1)),
         };
         let (mut service, [mut first, _second], wire, stop) = pair(right, usize::MAX, evict);
         let clock = Box::leak(Box::new(VirtualClock::new()));
@@ -1842,9 +1853,7 @@ fn a_group_evicts_nothing_of_its_own_for_itself() {
             let two = first.send(peer(), two).ok().unwrap();
             settle().await;
             assert!(pin!(first.reserve()).poll(cx).is_pending());
-            clock
-                .advance(oer_portable_time_values::Duration::from_secs(1))
-                .unwrap();
+            clock.advance(Duration::from_secs(1)).unwrap();
             settle().await;
             let (one, two) = (one.take().err().unwrap(), two.take().err().unwrap());
             stop.try_send(()).ok().unwrap();
@@ -1863,6 +1872,7 @@ fn pressure_spares_a_group_that_holds_less_however_old_its_work() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Full);
@@ -1870,7 +1880,7 @@ fn pressure_spares_a_group_that_holds_less_however_old_its_work() {
             NetworkOwner::new(brand, interface, pool, wire.clone());
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let evict = MemoryPolicy {
-            evict_after: Some(oer_portable_time_values::Duration::from_millis(100)),
+            evict_after: Some(Duration::from_millis(100)),
         };
         let mut service = Service::new(owner, evict, stopping);
         let dscp = Dscp::default();
@@ -1891,9 +1901,7 @@ fn pressure_spares_a_group_that_holds_less_however_old_its_work() {
             let oldest = few.reserve().await.unwrap();
             let oldest = few.send(peer(), oldest).ok().unwrap();
             settle().await;
-            clock
-                .advance(oer_portable_time_values::Duration::from_secs(1))
-                .unwrap();
+            clock.advance(Duration::from_secs(1)).unwrap();
             let [one, two] = [many.reserve().await.unwrap(), many.reserve().await.unwrap()];
             let one = many.send(peer(), one).ok().unwrap();
             let two = many.send(peer(), two).ok().unwrap();
@@ -1992,6 +2000,7 @@ fn a_dropped_socket_leaves_its_blocks_charged_until_they_return() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let wire = WirePort::default();
         let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, 2, WirePort> =
@@ -2054,6 +2063,7 @@ fn a_group_has_one_limit_however_many_sockets_it_has() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, 2, WirePort> =
             NetworkOwner::new(brand, interface, pool, WirePort::default());
@@ -2100,13 +2110,14 @@ fn before_the_service<'n, B: Brand + 'n>(
         Eui48::new(LOCAL),
         Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
         Mtu::ETHERNET,
+        AGE,
     );
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Full);
     let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let evict = MemoryPolicy {
-        evict_after: Some(oer_portable_time_values::Duration::from_millis(100)),
+        evict_after: Some(Duration::from_millis(100)),
     };
     let mut service = Service::new(owner, evict, stopping);
     let dscp = Dscp::default();
@@ -2140,9 +2151,7 @@ fn an_eviction_reaches_its_observer_in_the_turn_that_evicts() {
                 assert!(run.as_mut().poll(cx).is_pending());
             }
             assert!(pin!(waiter.reserve()).poll(cx).is_pending());
-            clock
-                .advance(oer_portable_time_values::Duration::from_millis(100))
-                .unwrap();
+            clock.advance(Duration::from_millis(100)).unwrap();
             // This turn takes the request and evicts at the pressure deadline.
             assert!(run.as_mut().poll(cx).is_pending());
         }
@@ -2191,9 +2200,7 @@ fn pressure_leaves_a_lighter_group_alone_when_the_heaviest_is_in_hands() {
             settle().await;
             assert!(pin!(waiter.reserve()).poll(cx).is_pending());
             settle().await;
-            clock
-                .advance(oer_portable_time_values::Duration::from_secs(5))
-                .unwrap();
+            clock.advance(Duration::from_secs(5)).unwrap();
             settle().await;
             let queued = queued.take().err().unwrap();
             assert!(
@@ -2284,6 +2291,7 @@ fn a_block_outlives_its_service_and_reaches_the_next() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
@@ -2333,6 +2341,7 @@ fn an_adopted_socket_brings_its_blocks_to_the_running_service() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
@@ -2393,6 +2402,7 @@ fn adopted_sockets_not_yet_dropped_go_on_to_the_next_service() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
         let (_, stopping) = Box::leak(Box::new(StopLane::empty())).split();
@@ -2469,6 +2479,7 @@ fn an_adopted_socket_goes_on_through_a_second_service() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
         let (_, stopping) = Box::leak(Box::new(StopLane::empty())).split();
@@ -2482,6 +2493,7 @@ fn an_adopted_socket_goes_on_through_a_second_service() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
@@ -2602,6 +2614,7 @@ fn a_receive_loan_stays_owed_across_a_retired_service() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
         let (mut ended, _, ()) = run(bench_on(owner, wire), async |_, _| {});
@@ -2642,6 +2655,7 @@ fn a_final_refusal_passes_the_turn_to_the_next_socket() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
@@ -2879,6 +2893,7 @@ fn a_new_service_starts_on_what_a_stopped_one_handed_on() {
                 Eui48::new(LOCAL),
                 Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
                 Mtu::ETHERNET,
+                AGE,
             ),
             retired.pool,
             retired.port,
@@ -3025,7 +3040,7 @@ fn a_lease_ends_in_the_service_s_own_wait_and_the_watch_tells() {
         let (pool, brand) = claim(right, memory);
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
-        let interface = Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, 3);
+        let interface = Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, AGE, 3);
         let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
         let mut bench = bench_on(owner, wire);
         let mut watch = bench
@@ -3069,10 +3084,7 @@ fn a_lease_ends_in_the_service_s_own_wait_and_the_watch_tells() {
         });
         // Renewals and rebinds went unanswered: the address went at its end, in
         // a wait the lease's own times woke.
-        assert_eq!(
-            ended_at,
-            obtained.saturating_add(oer_portable_time_values::Duration::from_secs(10))
-        );
+        assert_eq!(ended_at, obtained.saturating_add(Duration::from_secs(10)));
     });
 }
 

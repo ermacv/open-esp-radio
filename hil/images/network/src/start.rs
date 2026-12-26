@@ -1,6 +1,6 @@
 //! The image's start on the ESP32-S31, and the one module that names the chip.
 
-use core::{convert::Infallible, pin::pin};
+use core::convert::Infallible;
 
 use oer::esp32s31::{
     Chip, Controller, Cycles, Entropy, First, InterruptTable, Interrupts, Root, StartFault, Time,
@@ -9,7 +9,7 @@ use oer::esp32s31::{
 use oer::network::core::{ImageNetwork, NetworkClaim};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_ethernet::{Carrier, Request, Work, Worked};
-use oer_portable_memory_placement::{Next, Place, zeroed::zeroed};
+use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 
 use oer_hil_images_network::cable::Cable;
 use oer_hil_images_network::channel::{Channel, Notify};
@@ -74,38 +74,42 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     let mut asks = services::Asks(asks.here());
 
     let timer = own.timer();
-    let network = pin!(async {
-        service.run(&timer, &mut ()).await;
-        program_fault(chip.cores, place::ended())
-    });
-    let users = pin!(async {
-        let Ends { udp, tcp, counts } = ends;
-        echo::until_the_network_ends(
-            pin!(echo::datagrams(udp)),
-            pin!(echo::streams(tcp)),
-            pin!(echo::work(asked.here(), counts)),
-        )
-        .await;
-    });
+    pinned!(
+        network = async {
+            service.run(&timer, &mut ()).await;
+            program_fault(chip.cores, place::ended())
+        }
+    );
+    pinned!(
+        users = async {
+            let Ends { udp, tcp, counts } = ends;
+            pinned!(datagrams = echo::datagrams(udp));
+            pinned!(streams = echo::streams(tcp));
+            pinned!(work = echo::work(asked.here(), counts));
+            echo::until_the_network_ends(datagrams, streams, work).await;
+        }
+    );
     let console_timer = own.timer();
     // The future is pinned where it is made; the root holds a pointer to it,
     // and ends in `()` by its type, though `serve` never ends.
-    let host = pin!(async {
-        let mut console = console.on(&on_hart, &console_timer).await;
-        oer_hil_agent::serve::<Request, _, _, _, _>(
-            console.stream(),
-            boot,
-            &last,
-            services::IMAGE,
-            Mount {
-                writer: WRITER.take(writer),
-                observer: &mut carrier,
-                commander: &mut asks,
-                lanes: &mut oer_hil_agent::lanes::Lanes::none(),
-            },
-        )
-        .await;
-    });
+    pinned!(
+        host = async {
+            let mut console = console.on(&on_hart, &console_timer).await;
+            oer_hil_agent::serve::<Request, _, _, _, _>(
+                console.stream(),
+                boot,
+                &last,
+                services::IMAGE,
+                Mount {
+                    writer: WRITER.take(writer),
+                    observer: &mut carrier,
+                    commander: &mut asks,
+                    lanes: &mut oer_hil_agent::lanes::Lanes::none(),
+                },
+            )
+            .await;
+        }
+    );
     let lines = chip.software_interrupts;
     hart.run(
         own,

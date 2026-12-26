@@ -24,6 +24,10 @@ pub struct ApPolicyValues {
     pub handshake_repeats: Index<RSN_AP_REPLAY_WINDOW>,
     /// How long an authorized client may stay unheard.
     pub inactivity: Duration,
+    /// How long a client may sleep before it listens to a beacon, no longer than
+    /// [`Self::inactivity`]: what comes for it is kept for as long. An association that asks for a
+    /// longer Listen Interval is refused.
+    pub sleep: Duration,
     /// How long a frame of the access point's with no deadline of its own may wait for the air.
     pub frame: Duration,
     /// How long a Probe Response may: who looks for a network listens on a channel no longer.
@@ -35,32 +39,42 @@ pub struct ApPolicyValues {
     pub sa_query: SaQueryNumbers,
 }
 
-/// The application's numbers, checked: every time is nonzero.
+/// The application's numbers, checked: every time is nonzero, and a client is not given up while it
+/// sleeps for as long as it may.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApPolicy(ApPolicyValues);
 
-/// A time of the values is zero: they are no policy.
+/// Why values are no policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ApPolicyZeroTime;
+pub enum ApPolicyRefused {
+    /// A time of them is zero.
+    ZeroTime,
+    /// A client may sleep for longer than it may stay unheard.
+    SleepPastInactivity,
+}
 
 impl ApPolicy {
     /// The policy of `values`.
     ///
     /// # Errors
     ///
-    /// A time is zero.
-    pub const fn new(values: ApPolicyValues) -> Result<Self, ApPolicyZeroTime> {
+    /// [`ApPolicyRefused`].
+    pub const fn new(values: ApPolicyValues) -> Result<Self, ApPolicyRefused> {
         if values.association.is_zero()
             || values.handshake_first.is_zero()
             || values.handshake_later.is_zero()
             || values.inactivity.is_zero()
+            || values.sleep.is_zero()
             || values.frame.is_zero()
             || values.answer.is_zero()
             || values.sae.kept.is_zero()
             || values.sa_query.retry.is_zero()
             || values.sa_query.timeout.is_zero()
         {
-            return Err(ApPolicyZeroTime);
+            return Err(ApPolicyRefused::ZeroTime);
+        }
+        if values.sleep.as_micros() > values.inactivity.as_micros() {
+            return Err(ApPolicyRefused::SleepPastInactivity);
         }
         Ok(Self(values))
     }
@@ -76,27 +90,33 @@ mod tests {
     use super::*;
     use oer_protocols_ieee80211_core_security_rsn::sae::anti_clogging::SaeTokenPeriod;
 
+    const VALUES: ApPolicyValues = ApPolicyValues {
+        association: Duration::from_secs(1),
+        handshake_first: Duration::from_millis(1),
+        handshake_later: Duration::from_millis(2),
+        handshake_repeats: Index::constant::<3>(),
+        inactivity: Duration::from_secs(2),
+        sleep: Duration::from_secs(2),
+        frame: Duration::from_millis(3),
+        answer: Duration::from_millis(4),
+        sae: SaePolicy {
+            open: 0,
+            kept: Duration::from_secs(3),
+            token_period: match SaeTokenPeriod::new(Duration::from_secs(60)) {
+                Some(period) => period,
+                None => panic!("it is some time"),
+            },
+        },
+        sa_query: SaQueryNumbers {
+            retry: Duration::from_millis(1),
+            timeout: Duration::from_millis(2),
+            requests: core::num::NonZeroU8::MIN,
+        },
+    };
+
     #[test]
     fn a_policy_has_no_zero_time() {
-        let values = ApPolicyValues {
-            association: Duration::from_secs(1),
-            handshake_first: Duration::from_millis(1),
-            handshake_later: Duration::from_millis(2),
-            handshake_repeats: Index::constant::<3>(),
-            inactivity: Duration::from_secs(2),
-            frame: Duration::from_millis(3),
-            answer: Duration::from_millis(4),
-            sae: SaePolicy {
-                open: 0,
-                kept: Duration::from_secs(3),
-                token_period: SaeTokenPeriod::new(Duration::from_secs(60)).unwrap(),
-            },
-            sa_query: SaQueryNumbers {
-                retry: Duration::from_millis(1),
-                timeout: Duration::from_millis(2),
-                requests: core::num::NonZeroU8::MIN,
-            },
-        };
+        let values = VALUES;
         assert_eq!(
             ApPolicy::new(values).map(|policy| *policy.values()),
             Ok(values)
@@ -116,6 +136,10 @@ mod tests {
             },
             ApPolicyValues {
                 inactivity: Duration::ZERO,
+                ..values
+            },
+            ApPolicyValues {
+                sleep: Duration::ZERO,
                 ..values
             },
             ApPolicyValues {
@@ -148,7 +172,20 @@ mod tests {
                 ..values
             },
         ] {
-            assert_eq!(ApPolicy::new(zero), Err(ApPolicyZeroTime));
+            assert_eq!(ApPolicy::new(zero), Err(ApPolicyRefused::ZeroTime));
         }
+    }
+
+    /// A client that sleeps for as long as it may would be given up for its silence.
+    #[test]
+    fn a_client_may_sleep_no_longer_than_it_may_stay_unheard() {
+        let values = ApPolicyValues {
+            sleep: Duration::from_micros(2_000_001),
+            ..VALUES
+        };
+        assert_eq!(
+            ApPolicy::new(values),
+            Err(ApPolicyRefused::SleepPastInactivity)
+        );
     }
 }

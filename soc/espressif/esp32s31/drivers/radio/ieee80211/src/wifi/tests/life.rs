@@ -1,0 +1,396 @@
+//! The radio's life over the session of the tests: a stop from every position, every failure, and
+//! behind each end a start that writes what the first one wrote.
+
+use super::session::{Question, Went};
+use super::*;
+
+/// How a run ends, or a start that makes none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EndsBy {
+    /// The stop of a run.
+    Stop,
+    /// The start fails at its level.
+    FailedStart(StartFailure),
+    /// A stop while a start waits, in this position.
+    StopInStart(Waits),
+    /// A stop behind a move that failed at its level.
+    FailedMove(RetuneCause),
+    /// A stop while a move waits for its channel.
+    StopInMove,
+}
+
+/// What a start waits for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Waits {
+    Mac,
+    Edge,
+    Channel,
+}
+
+/// Each end that leaves the radio stopped with a next start.
+const ENDS: [EndsBy; 10] = [
+    EndsBy::Stop,
+    EndsBy::FailedStart(StartFailure::Radio),
+    EndsBy::FailedStart(StartFailure::Mac),
+    EndsBy::FailedStart(StartFailure::Channel),
+    EndsBy::StopInStart(Waits::Mac),
+    EndsBy::StopInStart(Waits::Edge),
+    EndsBy::StopInStart(Waits::Channel),
+    EndsBy::FailedMove(RetuneCause::Mac),
+    EndsBy::FailedMove(RetuneCause::Channel),
+    EndsBy::StopInMove,
+];
+
+const NOW: Instant = Instant::EPOCH;
+
+fn cx() -> Context<'static> {
+    Context::from_waker(Waker::noop())
+}
+
+/// The radio of a stand, with the rights that its life needs.
+struct Life<'s, 'q, 'p, 'id, H: Dma> {
+    stand: &'s mut Stand<'q, 'p, 'id, H, StationModel>,
+    right: StopRight<'id>,
+    stopped: Option<Stopped<'id>>,
+}
+
+impl<'s, 'q, 'p, 'id, H: Dma> Life<'s, 'q, 'p, 'id, H> {
+    fn new(
+        stand: &'s mut Stand<'q, 'p, 'id, H, StationModel>,
+        rights: suite::Rights<'id, StationModel>,
+    ) -> Self {
+        Self {
+            stand,
+            right: rights.right,
+            stopped: rights.stopped,
+        }
+    }
+
+    fn begins(&mut self) -> Starting<'id> {
+        let stopped = self.stopped.take().expect("the radio is stopped");
+        self.stand.port.start(stopped, channel(), NOW)
+    }
+
+    fn polls(
+        &mut self,
+        starting: Starting<'id>,
+        now: Instant,
+    ) -> Result<StartPoll<'id>, StartFailed<'id>> {
+        self.stand.port.poll_start(starting, &mut cx(), now)
+    }
+
+    /// A start to its run.
+    fn runs(&mut self) -> (Running<'id>, LiveRunning<'id>) {
+        let starting = self.begins();
+        let Ok(StartPoll::Running(running, live)) = self.polls(starting, NOW) else {
+            panic!("the start runs the radio");
+        };
+        (running, live)
+    }
+
+    /// A stop that nothing holds back.
+    fn stops(&mut self, from: StopFrom<'id>) {
+        let stopping = self.stand.port.stop(&mut self.right, from);
+        let StopPoll::Stopped(stopped) = self.stand.port.poll_stop(stopping, &mut cx(), NOW) else {
+            panic!("the stop ends");
+        };
+        self.stopped = Some(stopped);
+    }
+
+    /// A stop asked while `question` is not answered: it waits for the answer, then ends.
+    fn stops_behind(&mut self, from: StopFrom<'id>, question: Question) {
+        let stopping = self.stand.port.stop(&mut self.right, from);
+        let StopPoll::Pending(stopping) = self.stand.port.poll_stop(stopping, &mut cx(), NOW)
+        else {
+            panic!("the answer to {question:?} is waited for");
+        };
+        self.answers();
+        let StopPoll::Stopped(stopped) = self.stand.port.poll_stop(stopping, &mut cx(), NOW) else {
+            panic!("the stop ends behind the answer to {question:?}");
+        };
+        self.stopped = Some(stopped);
+    }
+
+    /// The session answers from now on.
+    fn answers(&self) {
+        self.stand.session.holds.set(None);
+        self.stand.session.answers();
+    }
+
+    /// A start that fails.
+    fn fails(&mut self) -> StartFailure {
+        let mut starting = self.begins();
+        let mut now = NOW;
+        loop {
+            match self.polls(starting, now) {
+                Ok(StartPoll::Running(..)) => panic!("the start fails"),
+                // Only the ready edge is waited for, by the port's own deadline.
+                Ok(StartPoll::Pending(again)) => {
+                    starting = again;
+                    now = self
+                        .stand
+                        .port
+                        .deadline()
+                        .expect("the port waits by the clock");
+                }
+                Err(StartFailed { stopped, cause }) => {
+                    self.stopped = Some(stopped);
+                    return cause;
+                }
+            }
+        }
+    }
+
+    /// One life of the radio that ends by `end`.
+    fn ends_by(&mut self, end: EndsBy) {
+        let session = Rc::clone(&self.stand.session);
+        match end {
+            EndsBy::Stop => {
+                let (running, _live) = self.runs();
+                self.stops(StopFrom::Running(running));
+            }
+            EndsBy::FailedStart(at) => {
+                match at {
+                    StartFailure::Radio => session.refuses.set(true),
+                    StartFailure::Mac => session.edge(false),
+                    StartFailure::Channel => session.detuned.set(true),
+                }
+                assert_eq!(self.fails(), at, "the level that failed is named");
+                session.edge(true);
+            }
+            EndsBy::StopInStart(waits) => {
+                match waits {
+                    Waits::Mac => session.holds.set(Some(Question::Mac)),
+                    Waits::Edge => session.edge(false),
+                    Waits::Channel => session.holds.set(Some(Question::Channel)),
+                }
+                let starting = self.begins();
+                let Ok(StartPoll::Pending(starting)) = self.polls(starting, NOW) else {
+                    panic!("the start waits for {waits:?}");
+                };
+                let from = StopFrom::Starting(starting);
+                match waits {
+                    Waits::Mac => self.stops_behind(from, Question::Mac),
+                    Waits::Channel => self.stops_behind(from, Question::Channel),
+                    // Its MAC is given up at once.
+                    Waits::Edge => self.stops(from),
+                }
+                session.edge(true);
+            }
+            EndsBy::FailedMove(at) => {
+                let (running, live) = self.runs();
+                match at {
+                    RetuneCause::Mac => session.stays_busy(),
+                    RetuneCause::Channel => session.detuned.set(true),
+                }
+                let port = &mut self.stand.port;
+                let retuning = port.retune(running, live, numbered(1), NOW);
+                let Err(RetuneFailure { failed, cause }) =
+                    port.poll_retune(retuning, &mut cx(), NOW)
+                else {
+                    panic!("the move fails at {at:?}");
+                };
+                assert_eq!(cause, at, "the level that failed is named");
+                assert_eq!(
+                    port.channel(),
+                    channel().channel(),
+                    "the channel it did not reach is not the port's"
+                );
+                self.stops(StopFrom::RetuneFailed(failed));
+            }
+            EndsBy::StopInMove => {
+                let (running, live) = self.runs();
+                session.holds.set(Some(Question::Channel));
+                let port = &mut self.stand.port;
+                let retuning = port.retune(running, live, numbered(1), NOW);
+                let Ok(RetunePoll::Pending(retuning)) = port.poll_retune(retuning, &mut cx(), NOW)
+                else {
+                    panic!("the move waits for its channel");
+                };
+                self.stops_behind(StopFrom::Retuning(retuning), Question::Channel);
+            }
+        }
+    }
+
+    /// The port holds what it held before its first start.
+    #[track_caller]
+    fn rests_whole(&self, behind: EndsBy) {
+        let port = &self.stand.port;
+        let Radio::Rests(rest) = &port.radio else {
+            panic!("{behind:?} leaves the radio at rest");
+        };
+        assert_eq!(
+            rest.ring.buffers.len(),
+            RING,
+            "{behind:?}: every buffer of the ring"
+        );
+        assert_eq!(
+            rest.at.spares.resting(),
+            STAGING + 1,
+            "{behind:?}: every spare"
+        );
+        assert!(port.tx.book.home().is_ok(), "{behind:?}: every room");
+        let lines = self.stand.lines.borrow();
+        let of = |store| lines.iter().filter(|line| line.0 == store).count();
+        assert_eq!(
+            of(LineStore::Opened),
+            of(LineStore::Closed),
+            "{behind:?}: the handler's line is closed"
+        );
+    }
+}
+
+/// What a run's start wrote, and what its stop: the journal of a run from its MAC's lending.
+fn a_run<H: Dma>(life: &mut Life<'_, '_, '_, '_, H>) -> (Writes, Writes) {
+    let session = Rc::clone(&life.stand.session);
+    let log = session.log();
+    let writes = |from: usize| -> Writes {
+        let made = log.accesses().split_off(from);
+        let writes = made
+            .into_iter()
+            .filter(|access| access.direction == Direction::Write);
+        writes
+            .map(|access| (access.offset.get(), access.value))
+            .collect()
+    };
+    let (running, _live) = life.runs();
+    let started = log.accesses().len();
+    life.stops(StopFrom::Running(running));
+    let all = writes(0);
+    let stop = writes(started);
+    (all[..all.len() - stop.len()].to_vec(), stop)
+}
+
+cases! {
+    // The first run is of a port that never ran; each other's is behind another end.
+    a_start_behind_each_end_is_as_the_first: StationModel, "wifi_life_ends", |stand, rights| {
+        let mut life = Life::new(&mut stand, rights);
+        let first = a_run(&mut life);
+        assert!(!first.0.is_empty() && !first.1.is_empty());
+        for end in ENDS {
+            life.ends_by(end);
+            life.rests_whole(end);
+            assert_eq!(a_run(&mut life), first, "the run behind {end:?}");
+        }
+    };
+    // Every two ends behind each other: what one leaves is not mended by the run between.
+    an_end_behind_each_other_leaves_the_same: StationModel, "wifi_life_pairs", |stand, rights| {
+        let mut life = Life::new(&mut stand, rights);
+        let first = a_run(&mut life);
+        for end in ENDS {
+            for next in ENDS {
+                life.ends_by(end);
+                life.ends_by(next);
+                life.rests_whole(next);
+            }
+            assert_eq!(a_run(&mut life), first, "the run behind {end:?} and another");
+        }
+    };
+    a_stop_waits_in_each_of_its_positions: StationModel, "wifi_life_stop", |stand, rights| {
+        let mut life = Life::new(&mut stand, rights);
+        let first = a_run(&mut life);
+        for question in [Question::Reset, Question::Home] {
+            let (running, _live) = life.runs();
+            life.stand.session.holds.set(Some(question));
+            life.stops_behind(StopFrom::Running(running), question);
+            life.rests_whole(EndsBy::Stop);
+            assert_eq!(a_run(&mut life), first, "the run behind {question:?}");
+        }
+        // The end of the ring's service, with the handler's line closed already.
+        let (running, _live) = life.runs();
+        life.stand.lingers.set(true);
+        let stopping = life.stand.port.stop(&mut life.right, StopFrom::Running(running));
+        assert_eq!(life.stand.lines.borrow().last().map(|line| line.0), Some(LineStore::Closed));
+        let before = life.stand.session.log().accesses().len();
+        let StopPoll::Pending(stopping) = life.stand.port.poll_stop(stopping, &mut cx(), NOW)
+        else {
+            panic!("the server's end is waited for");
+        };
+        assert_eq!(life.stand.session.log().accesses().len(), before, "the MAC is not halted yet");
+        life.stand.lingers.set(false);
+        let StopPoll::Stopped(stopped) = life.stand.port.poll_stop(stopping, &mut cx(), NOW)
+        else {
+            panic!("the stop ends");
+        };
+        life.stopped = Some(stopped);
+        life.rests_whole(EndsBy::Stop);
+        assert_eq!(a_run(&mut life), first, "the run behind a server that lingered");
+    };
+    // A start that fails at the MAC alone says so to the session, which ends the registration.
+    the_mac_comes_home_with_how_its_run_ended: StationModel, "wifi_life_home", |stand, rights| {
+        let mut life = Life::new(&mut stand, rights);
+        for end in ENDS {
+            life.stand.session.went.borrow_mut().clear();
+            life.ends_by(end);
+            let went: &[Went] = match end {
+                // It never came.
+                EndsBy::FailedStart(StartFailure::Radio) => &[],
+                EndsBy::FailedStart(StartFailure::Mac) => &[Went::NotReady],
+                _ => &[Went::Ended],
+            };
+            assert_eq!(life.stand.session.went.borrow().as_slice(), went, "{end:?}");
+        }
+    };
+    // Its next look is the port's deadline, 10 us behind the last; the last is at the bound.
+    the_ready_edge_is_looked_at_by_the_ports_deadline: StationModel, "wifi_life_edge",
+        |stand, rights| {
+            let mut life = Life::new(&mut stand, rights);
+            assert_eq!(life.stand.port.deadline(), None);
+            life.stand.session.edge(false);
+            let mut starting = life.begins();
+            let mut now = NOW;
+            for look in 1_u64..=100 {
+                let Ok(StartPoll::Pending(again)) = life.polls(starting, now) else {
+                    panic!("the edge did not come");
+                };
+                starting = again;
+                now = life.stand.port.deadline().expect("the next look");
+                assert_eq!(now, NOW.checked_add(Duration::from_micros(10 * look)).unwrap());
+            }
+            assert_eq!(now, NOW.checked_add(READY_WITHIN).unwrap());
+            assert!(matches!(
+                life.polls(starting, now),
+                Err(StartFailed { cause: StartFailure::Mac, .. })
+            ));
+            assert_eq!(life.stand.port.deadline(), None);
+        };
+    // The PHY tunes over a quiet MAC, which runs again behind the answer.
+    a_move_tunes_over_a_quiet_mac: StationModel, "wifi_life_move", |stand, rights| {
+        let mut life = Life::new(&mut stand, rights);
+        let (running, live) = life.runs();
+        let log = life.stand.session.log();
+        let control = |port: &TestPort<'_, '_, _, _>| match &port.radio {
+            Radio::Moving(..) => "moving",
+            Radio::Runs(_) => "runs",
+            _ => "other",
+        };
+        life.stand.session.holds.set(Some(Question::Channel));
+        let before = log.accesses().len();
+        let retuning = life.stand.port.retune(running, live, numbered(1), NOW);
+        assert!(log.accesses().len() > before, "the MAC was asked to stop");
+        let Ok(RetunePoll::Pending(retuning)) =
+            life.stand.port.poll_retune(retuning, &mut cx(), NOW)
+        else {
+            panic!("the channel is waited for");
+        };
+        assert_eq!(control(&life.stand.port), "moving");
+        assert_eq!(
+            life.stand.port.channel(),
+            channel().channel(),
+            "not there yet"
+        );
+        let quiet = log.accesses().len();
+        life.answers();
+        assert_eq!(log.accesses().len(), quiet, "nothing is written while the PHY tunes");
+        let Ok(RetunePoll::Running(running, _live)) =
+            life.stand.port.poll_retune(retuning, &mut cx(), NOW)
+        else {
+            panic!("the move ends");
+        };
+        assert_eq!(control(&life.stand.port), "runs");
+        assert!(log.accesses().len() > quiet, "the MAC runs again");
+        assert_eq!(life.stand.port.channel(), numbered(1).channel());
+        life.stops(StopFrom::Running(running));
+        life.rests_whole(EndsBy::Stop);
+    };
+}

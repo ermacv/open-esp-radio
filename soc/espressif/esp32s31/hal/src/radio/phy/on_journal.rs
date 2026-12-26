@@ -4,7 +4,7 @@
 
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog, Unmarked, compare_runs};
 
-use crate::radio::domain::PhyHardware;
+use crate::radio::domain::{PhyHardware, WithCalibration};
 use crate::radio::phy::registers::journal::JournalPlacement;
 use crate::radio::phy::registers::journal::RadioMemories;
 use crate::radio::phy::registers::journal::with_hardware;
@@ -21,7 +21,7 @@ pub(crate) type Devices = PhyDevices<AsWritten>;
 pub(crate) type Placement<'a, A = Devices> = JournalPlacement<'a, A, Unmarked>;
 
 /// A PHY over a journal whose reads `A` answers.
-pub(crate) type Hardware<'h, 'a, A = Devices> = PhyHardware<'h, Placement<'a, A>>;
+pub(crate) type Hardware<'h, 'a, A = Devices> = PhyHardware<'h, Placement<'a, A>, WithCalibration>;
 
 /// The models with every script at its default: PBUS idle at its first
 /// read, the Wi-Fi baseband enabled.

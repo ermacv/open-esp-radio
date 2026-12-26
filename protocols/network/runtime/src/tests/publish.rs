@@ -80,6 +80,7 @@ fn plan_bench_diagnosed<'n, B: Brand + 'n, D: crate::Diagnostics>(
         Eui48::new(LOCAL),
         Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
         Mtu::ETHERNET,
+        AGE,
     );
     plan_bench_on(right, interface, diagnostics)
 }

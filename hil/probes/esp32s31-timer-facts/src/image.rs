@@ -3,7 +3,7 @@
 //! Every case runs in the console's command on the boot hart's thread
 //! context, its trials with the hart's interrupts masked.
 
-use core::{convert::Infallible, pin::pin};
+use core::convert::Infallible;
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -16,7 +16,7 @@ use oer_hil_services_timer_facts::{
 };
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_machine_riscv::OnHart;
-use oer_portable_memory_placement::Place;
+use oer_portable_memory_placement::{Place, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
 use oer_portable_time_values::Duration;
@@ -150,7 +150,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             timer: own.timer(),
         },
     };
-    let host = pin!(serve(&mut host));
+    pinned!(host = serve(&mut host));
     let lines = chip.software_interrupts;
     hart.run(
         own,

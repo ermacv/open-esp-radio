@@ -487,7 +487,7 @@ fn a_stations_tids_wait_and_stop_each_for_itself() {
             Some((WmmUserPriority::UP0, SequenceNumber::ZERO)),
             "what is on the air and behind it is not its own"
         );
-        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = stop_data!(engine, &mut around.turn());
         assert_eq!(laid(&around), [1], "the chain on the air alone stays");
         assert_eq!(around.seen.0, [Event::Lost(DataLoss::LeftBehind)]);
     });

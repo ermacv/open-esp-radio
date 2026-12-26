@@ -493,7 +493,7 @@ fn a_stop_leaves_nothing_that_the_engine_wrote() {
         let _ = engine.round(&mut around.turn());
         hears(engine, &mut around, &asks(CLIENT_A, 0), meta());
         assert_eq!(lies(&around), 1);
-        let _ = ap_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = stop_data!(engine, &mut around.turn());
         assert_eq!(lies(&around), 0);
         assert_eq!(around.port.buffers_free().get(), MODEL_TX_BUFFERS);
     });

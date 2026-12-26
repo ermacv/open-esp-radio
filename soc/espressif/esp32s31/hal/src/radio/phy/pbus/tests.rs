@@ -51,7 +51,8 @@ fn settle<K: SettleCounter>(counter: &K) -> Settle<'_, K> {
 }
 
 type Devices = PhyDevices<AsWritten>;
-type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>>;
+type Hardware<'h, 'a> =
+    PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>, crate::radio::domain::WithCalibration>;
 
 /// The models: PBUS as `script` says, the Wi-Fi baseband as `baseband`.
 fn devices(script: PbusScript, baseband: WifiBaseband) -> Devices {
@@ -395,7 +396,8 @@ fn every_field_its_own(read: &oer_portable_machine_model::Read) -> u32 {
 }
 
 type Answer = fn(&oer_portable_machine_model::Read) -> u32;
-type Answered<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Answer, Unmarked>>;
+type Answered<'h, 'a> =
+    PhyHardware<'h, JournalPlacement<'a, Answer, Unmarked>, crate::radio::domain::WithCalibration>;
 
 #[test]
 fn each_point_reads_its_own_field() {

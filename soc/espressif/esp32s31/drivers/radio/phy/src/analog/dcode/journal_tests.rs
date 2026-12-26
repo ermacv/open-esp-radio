@@ -98,8 +98,11 @@ fn run(devices: Devices) -> Run {
 /// then written, and the two codes' reads.
 const CHANNEL_COMMANDS: usize = 10;
 
-type JournalHardware<'h, 'a> =
-    SensedHardware<'h, JournalPlacement<'a, Devices, oer_portable_machine_model::Unmarked>>;
+type JournalHardware<'h, 'a> = SensedHardware<
+    'h,
+    JournalPlacement<'a, Devices, oer_portable_machine_model::Unmarked>,
+    oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+>;
 
 /// The bus's observation wait of a command, as an expectation writes it:
 /// the vendor's busy poll, 20 µs.

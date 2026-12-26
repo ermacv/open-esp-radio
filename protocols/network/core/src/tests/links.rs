@@ -41,6 +41,10 @@ impl FramePort for Links {
         priority(dscp.class_selector())
     }
 
+    fn sleeps(&self, _: Eui48) -> Duration {
+        Duration::ZERO
+    }
+
     fn raise(&mut self, destination: Eui48, priority: Priority) -> Way {
         if self.down {
             return Way::Later;

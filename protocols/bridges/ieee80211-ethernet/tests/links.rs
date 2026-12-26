@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::Wake;
 
 use oer_portable_memory_hand_over::AtomicWaker;
+use oer_portable_time_values::Duration;
 use oer_protocols_bridges_ieee80211_ethernet as bridge;
 use oer_protocols_bridges_ieee80211_ethernet::{Interface, Lanes, Marks};
 use oer_protocols_ieee802_wire::Eui48;
@@ -122,8 +123,8 @@ fn an_access_points_network_has_a_way_for_each_link() {
     assert_eq!(port.raise(station(5), voice()), Way::Nowhere);
     assert_eq!(port.raise(Eui48::BROADCAST, voice()), Way::Later);
 
-    radio.linked(peer(2), Eui48::BROADCAST);
-    radio.linked(peer(1), station(5));
+    radio.linked(peer(2), Eui48::BROADCAST, Duration::ZERO);
+    radio.linked(peer(1), station(5), Duration::ZERO);
     assert!(look(port).is_ready());
     assert!(look(port).is_pending(), "the change was seen");
     let up = port.link();
@@ -134,7 +135,7 @@ fn an_access_points_network_has_a_way_for_each_link() {
     assert_eq!(port.raise(station(6), voice()), Way::Nowhere);
 
     // A client that comes or goes changes nothing of the interface's own link.
-    radio.linked(peer(0), station(6));
+    radio.linked(peer(0), station(6), Duration::ZERO);
     radio.left(peer(1));
     assert!(look(port).is_ready());
     assert_eq!(port.link(), up);
@@ -152,7 +153,7 @@ fn a_stations_network_waits_for_its_access_point() {
     let (radio, port) = ends(Interface::Station);
     assert_eq!(port.raise(station(9), voice()), Way::Later);
     assert_eq!(raised(radio), []);
-    radio.linked(peer(0), station(5));
+    radio.linked(peer(0), station(5), Duration::ZERO);
     assert!(look(port).is_ready());
     let first = port.link();
     for to in [station(9), Eui48::BROADCAST] {
@@ -160,7 +161,7 @@ fn a_stations_network_waits_for_its_access_point() {
     }
     assert_eq!(raised(radio), [(0, 6)]);
     radio.left(peer(0));
-    radio.linked(peer(0), station(5));
+    radio.linked(peer(0), station(5), Duration::ZERO);
     assert!(look(port).is_ready());
     assert_ne!(port.link().epoch, first.epoch);
 }
@@ -169,7 +170,7 @@ fn a_stations_network_waits_for_its_access_point() {
 #[test]
 fn what_waits_wakes_the_radio_once() {
     let (radio, port) = ends(Interface::Station);
-    radio.linked(peer(0), station(5));
+    radio.linked(peer(0), station(5), Duration::ZERO);
     let wakes = Arc::new(Wakes::default());
     let waker = Waker::from(wakes.clone());
     let mut cx = Context::from_waker(&waker);
@@ -191,13 +192,13 @@ fn what_waits_wakes_the_radio_once() {
 #[test]
 fn a_network_that_looks_late_learns_the_newest_link() {
     let (radio, port) = ends(Interface::AccessPoint);
-    radio.linked(peer(0), station(5));
+    radio.linked(peer(0), station(5), Duration::ZERO);
     assert!(look(port).is_ready());
     assert_eq!(raised(radio), []);
     assert!(way(port, station(5)).is_some());
     for last in 6..100 {
         radio.left(peer(0));
-        radio.linked(peer(0), station(last));
+        radio.linked(peer(0), station(last), Duration::ZERO);
     }
     assert_eq!(raised(radio), [], "it waited for the first");
     assert!(look(port).is_ready());
@@ -223,11 +224,31 @@ fn changes_of_links_take_no_room_of_the_units() {
     let room = Room::new(UNITS as u8, 0);
     assert_eq!(radio.room(peer(0)), room);
     for number in 0..PEERS as u8 {
-        radio.linked(peer(number), station(5 + number));
+        radio.linked(peer(number), station(5 + number), Duration::ZERO);
         assert_eq!(radio.room(peer(0)), room);
     }
     assert!(look(port).is_ready());
     assert_eq!(radio.room(peer(0)), room);
     assert_eq!(raised(radio), []);
     assert_eq!(radio.room(peer(0)), room);
+}
+
+/// How long a client may sleep comes with its link, and goes with it.
+#[test]
+fn a_client_sleeps_as_long_as_its_link_says() {
+    let (radio, port) = ends(Interface::AccessPoint);
+    let nap = Duration::from_millis(1_024);
+    radio.linked(peer(2), Eui48::BROADCAST, Duration::ZERO);
+    radio.linked(peer(1), station(5), nap);
+    radio.linked(peer(0), station(6), Duration::ZERO);
+    assert!(look(port).is_ready());
+    assert_eq!(port.sleeps(station(5)), nap);
+    for other in [station(6), station(7), Eui48::BROADCAST] {
+        assert_eq!(port.sleeps(other), Duration::ZERO);
+    }
+    // The radio hears that the links were read.
+    assert_eq!(raised(radio), []);
+    radio.left(peer(1));
+    assert!(look(port).is_ready());
+    assert_eq!(port.sleeps(station(5)), Duration::ZERO);
 }

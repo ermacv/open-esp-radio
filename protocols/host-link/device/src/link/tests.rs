@@ -2,6 +2,7 @@
 //! read by the receiver of its own side.
 
 use core::cell::{Cell, RefCell};
+use core::pin::pin;
 use core::task::{Context, Waker};
 use std::collections::VecDeque;
 use std::rc::Rc;
