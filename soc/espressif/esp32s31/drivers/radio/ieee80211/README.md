@@ -49,6 +49,10 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   into its MAC is none.
   A frame that the MAC opened is said to be an earlier key's from the removal of a key of its kind until
   a round, 31 ms behind it, reads the queue down to empty.
+- **What the port does at the most** (`capabilities::CAPS`) is stated once. An image makes its own set of it by
+  leaving out what it does not want (HE, 40 MHz, a rate) and by its buffers' figures; a port over a set
+  that names more does not build, and the error names the first such thing. A form that no run has shown
+  over the MAC's queues is not in it.
 - **The HE state** (`he`) goes to the MAC as the vendor writes it. The padding by constellation and a
   leave that takes the identifier back are not there.
 - **The port's life** (`life`) has two things. `Needs` joins those that ask for a

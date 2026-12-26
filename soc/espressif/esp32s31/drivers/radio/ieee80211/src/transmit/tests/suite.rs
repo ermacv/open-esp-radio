@@ -20,6 +20,8 @@ use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::tx_model::{Captured, Started};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain, Port};
 
+use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
+
 use super::*;
 
 /// The suite's buffers: as many as its cases lay at most.
@@ -103,9 +105,10 @@ struct Carried {
 /// What stands under the suite: a transmit side over this device.
 pub(crate) trait Seat<'id> {
     /// The transmit side.
-    type Port: TxPort<Queue, Record, Single<'id>, Burst<'id>, BYTES, FRAMES>;
-    /// Who checks the rates of its publications.
-    type Rates: PortRates<'id, Caps = ModelCaps>;
+    type Port: TxPort<Queue, Record, Single<'id, Self::Caps>, Burst<'id, Self::Caps>, BYTES, FRAMES>;
+    /// The set that its publications are checked against, and who checks their rates.
+    type Caps: Ieee80211Capabilities;
+    type Rates: PortRates<'id, Caps = Self::Caps>;
     fn port(&mut self) -> &mut Self::Port;
     fn rates(&self) -> &Self::Rates;
     /// The [`chain`] at `head`.
@@ -125,6 +128,7 @@ impl<'a, 'm, 'id, M: MacPlacement, B: Brand<Window = DmaWindow>> Seat<'id>
     for TheDevice<'a, 'm, 'id, M, B>
 {
     type Port = SuitePort<'a, 'm, 'id, M, B>;
+    type Caps = ModelCaps;
     type Rates = RatePort<'id>;
     fn port(&mut self) -> &mut Self::Port {
         &mut self.port
@@ -246,24 +250,24 @@ impl<'a, 'id, S: Seat<'id>, A> OverTheDevice<'a, 'id, S, A> {
 
 impl<'id, S: Seat<'id>, A> TxHarness<BYTES, FRAMES> for OverTheDevice<'_, 'id, S, A> {
     type Port = S::Port;
-    type Single = Single<'id>;
-    type Aggregate = Burst<'id>;
-    type Caps = ModelCaps;
+    type Single = Single<'id, S::Caps>;
+    type Aggregate = Burst<'id, S::Caps>;
+    type Caps = S::Caps;
 
     fn port(&mut self) -> &mut Self::Port {
         self.answered();
         self.seat.port()
     }
-    fn single(&self) -> Single<'id> {
+    fn single(&self) -> Single<'id, S::Caps> {
         single(self.seat.rates(), RATE, TxResponse::Ack, 1)
     }
-    fn asking(&self) -> Single<'id> {
+    fn asking(&self) -> Single<'id, S::Caps> {
         single(self.seat.rates(), RATE, TxResponse::BlockAck, 1)
     }
-    fn unsolicited(&self) -> Single<'id> {
+    fn unsolicited(&self) -> Single<'id, S::Caps> {
         single(self.seat.rates(), RATE, TxResponse::None, 1)
     }
-    fn aggregate(&self) -> Burst<'id> {
+    fn aggregate(&self) -> Burst<'id, S::Caps> {
         burst(
             self.seat.rates(),
             burst_rate(),
@@ -272,13 +276,13 @@ impl<'id, S: Seat<'id>, A> TxHarness<BYTES, FRAMES> for OverTheDevice<'_, 'id, S
         )
     }
     type Told = Ppdu<Protection, Protection>;
-    fn told(ppdu: &Ppdu<Single<'id>, Burst<'id>>) -> Self::Told {
+    fn told(ppdu: &Ppdu<Single<'id, S::Caps>, Burst<'id, S::Caps>>) -> Self::Told {
         match ppdu {
             Ppdu::Single(single) => Ppdu::Single(single.protection),
             Ppdu::Aggregate(burst) => Ppdu::Aggregate(burst.protection),
         }
     }
-    fn contention(&self) -> Contention<ModelCaps> {
+    fn contention(&self) -> Contention<S::Caps> {
         a_contention()
     }
     fn contended(&mut self) -> Vec<Contended> {

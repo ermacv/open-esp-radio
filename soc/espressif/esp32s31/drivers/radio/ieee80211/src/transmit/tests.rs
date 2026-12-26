@@ -108,8 +108,8 @@ pub(crate) fn installation<B: Brand<Window = DmaWindow>, const PLACE: usize, con
 type Chain = u8;
 
 /// A single's publication and an aggregate's.
-pub(crate) type Single<'id> = SinglePpdu<'id, ModelCaps>;
-pub(crate) type Burst<'id> = AggregatePpdu<'id, ModelCaps>;
+pub(crate) type Single<'id, K = ModelCaps> = SinglePpdu<'id, K>;
+pub(crate) type Burst<'id, K = ModelCaps> = AggregatePpdu<'id, K>;
 
 /// The port that checks the rates of these tests' publications.
 type RatePort<'id> = ModelPort<'id, StationModel, MODEL_PLACES, ()>;
@@ -155,12 +155,12 @@ fn protection(chain: Chain) -> Protection {
 }
 
 /// A single at `rate` that solicits `response`, chain `chain`'s.
-pub(crate) fn single<'id>(
-    port: &impl PortRates<'id, Caps = ModelCaps>,
+pub(crate) fn single<'id, K>(
+    port: &impl PortRates<'id, Caps = K>,
     rate: PhyRate,
     response: TxResponse,
     chain: Chain,
-) -> Single<'id> {
+) -> Single<'id, K> {
     SinglePpdu {
         rate: port
             .rate(rate)
@@ -172,12 +172,12 @@ pub(crate) fn single<'id>(
 }
 
 /// An aggregate at `rate` to a recipient of `spacing`, chain `chain`'s.
-fn burst<'id>(
-    port: &impl PortRates<'id, Caps = ModelCaps>,
+fn burst<'id, K>(
+    port: &impl PortRates<'id, Caps = K>,
     rate: PhyRate,
     spacing: MinimumMpduStartSpacing,
     chain: Chain,
-) -> Burst<'id> {
+) -> Burst<'id, K> {
     let rate = port.rate(rate).expect("the port sends it");
     let rate = port.ampdu_rate(rate).expect("the port aggregates at it");
     AggregatePpdu {
