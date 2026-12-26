@@ -11,13 +11,15 @@
 //! only: its callers turn selected records into admitted PHY rates, and the
 //! backend receives each attempt's rate.
 
+use core::cmp::Ordering;
 use core::num::{NonZeroU16, NonZeroU32};
 
 use crate::rate_record::{
-    BeamformingReportRate, RateCode, RateScheduleKind, RateScheduleRef, RecordIndex,
+    BeamformingReportRate, RateCode, RateScheduleKind, RateScheduleRecordState, RateScheduleRef,
+    RecordIndex,
 };
 use crate::rate_schedule::schedule_state;
-use oer_portable_time_values::Instant;
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{BlockAckSnr, LinkMetric, SnrSample};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
     AmpduUnavailable, BlockAckTally, MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer,
@@ -32,6 +34,16 @@ use {
         },
     },
 };
+
+impl RateScheduleState {
+    fn of(reference: RateScheduleRef, standing: Standing) -> Self {
+        Self {
+            reference,
+            retry_limit: schedule_state(reference).retry_limit,
+            standing,
+        }
+    }
+}
 
 /// Instruction-evidenced fields of one 12-byte rate schedule record.
 ///
@@ -198,17 +210,57 @@ impl Default for AckSnrFilter {
     }
 }
 
-/// Safe state mutated by the recovered `rcTxUpdatePer` transition.
+/// When something was done last, if it ever was.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Last {
+    Never,
+    At(Instant),
+}
+
+impl Last {
+    /// Whether more than `span` passed since; what never was is long ago.
+    fn is_past(self, span: Duration, now: Instant) -> bool {
+        match self {
+            Self::Never => true,
+            Self::At(at) => span < now.saturating_duration_since(at),
+        }
+    }
+}
+
+/// The share that the evaluations have found of the current record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Judged {
+    /// None since the record was taken.
+    Unjudged,
+    Share(SuccessShare),
+}
+
+/// The rate of frames sent alone: the vendor's controller of one peer.
+///
+/// What an exchange's end does to it is `rcTxUpdatePer` ([`Self::update_tx_per`]);
+/// what the ends together say is `rcUpdateRate` ([`Self::evaluate`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RateControlState {
     pub retry_pressure: u8,
-    pub weighted_retries: u32,
+    /// The exchanges since the last evaluation, and their transmissions, a
+    /// failed one counted for one more: the vendor's `rc+48` and `rc+44`.
+    pub exchanges: u32,
     pub transmissions: u32,
+    /// The ends since then (`rc+64`).
     pub completed: u32,
-    pub reevaluate_after_us: u32,
-    pub retry_state_1d: u8,
-    pub retry_state_1e: u8,
+    /// `rc+30`.
+    pub judged: Judged,
+    /// The evaluations made: a settled record is judged at every fourth.
+    pub evaluations: u32,
+    pub evaluated: Last,
+    pub raised: Last,
+    pub lowered: Last,
+    /// How long after a raise the next may come. The aggregates' walk has the
+    /// same wait (`rc+96`).
+    pub raise_after: Duration,
     pub current_schedule: RateScheduleState,
+    /// The fastest record the peer takes.
+    pub fastest: RecordIndex,
     /// The slowest record the walk reaches: the vendor's legacy table at its
     /// greatest index.
     pub floor_schedule: RateScheduleRef,
@@ -265,10 +317,9 @@ pub struct AmpduRateControlState {
     fastest: RecordIndex,
     attempted_mpdu: u32,
     acknowledged_mpdu: u32,
-    last_evaluation_us: u32,
-    last_lower_us: u32,
-    last_promote_us: u32,
-    promote_cooldown_us: u32,
+    evaluated: Last,
+    lowered: Last,
+    raised: Last,
     raw_success_ratio: SuccessShare,
     filtered_success_ratio: SuccessShare,
     evaluation_count: u32,
@@ -278,10 +329,9 @@ pub struct AmpduRateControlState {
 impl AmpduRateControlState {
     const COUNTER_RESCALE_LIMIT: u32 = 0x0200_0000;
     const EVALUATION_MPDU: u32 = 500;
-    const EVALUATION_US: u32 = 100_000;
-    const LOWER_HOLDOFF_US: u32 = 100_000;
-    const INITIAL_PROMOTE_COOLDOWN_US: u32 = 500_000;
-    const MAX_PROMOTE_COOLDOWN_US: u32 = 4_000_000;
+    /// `rcUpdateTxDoneAmpdu2+0x192`, `0x1869f`: evaluated past it.
+    const EVALUATION: Duration = Duration::from_micros(99_999);
+    const LOWER_HOLDOFF: Duration = Duration::from_micros(100_000);
     const VENDOR_AMPDU_FLOOR_INDEX: RecordIndex = RecordIndex::constant::<8>();
 
     const fn new(initial: RateScheduleRef, fastest: RecordIndex) -> Self {
@@ -290,10 +340,9 @@ impl AmpduRateControlState {
             fastest,
             attempted_mpdu: 0,
             acknowledged_mpdu: 0,
-            last_evaluation_us: 0,
-            last_lower_us: 0,
-            last_promote_us: 0,
-            promote_cooldown_us: Self::INITIAL_PROMOTE_COOLDOWN_US,
+            evaluated: Last::Never,
+            lowered: Last::Never,
+            raised: Last::Never,
             raw_success_ratio: SuccessShare::NONE,
             filtered_success_ratio: SuccessShare::NONE,
             evaluation_count: 0,
@@ -324,9 +373,8 @@ impl AmpduRateControlState {
     /// Consume one or more completed hardware A-MPDU attempts.
     ///
     /// Ratios use the blob's Q7 scale: 128 is a completely acknowledged
-    /// window. `now_us` is the same wrapping 32-bit microsecond domain read by
-    /// the vendor body from `0x2010d800`; the application may obtain it from
-    /// its already-owned monotonic timer.
+    /// window. `raise_after` is the wait that this walk shares with that of the
+    /// frames sent alone ([`RateControlState::raise_after`]).
     ///
     /// This ports the complete scalar window/filter/adjacent-rate suffix at
     /// `rcUpdateTxDoneAmpdu2+0xb0..+0x2e4`. The earlier vendor-result layout
@@ -334,9 +382,10 @@ impl AmpduRateControlState {
     /// state remain outside this value API.
     pub fn observe_block_ack(
         &mut self,
-        now_us: u32,
+        now: Instant,
         tally: BlockAckTally,
         filtered_ack_snr: Option<Snr>,
+        raise_after: &mut Duration,
     ) -> AmpduRateDecision {
         let positive = NonZeroU32::from(tally.attempted());
         let acknowledged_mpdu = u32::from(tally.acknowledged());
@@ -352,7 +401,7 @@ impl AmpduRateControlState {
         self.acknowledged_mpdu = self.acknowledged_mpdu.wrapping_add(acknowledged_mpdu);
 
         if self.attempted_mpdu < Self::EVALUATION_MPDU
-            && vendor_duration(now_us, self.last_evaluation_us) < Self::EVALUATION_US
+            && !self.evaluated.is_past(Self::EVALUATION, now)
         {
             return AmpduRateDecision::Accumulating;
         }
@@ -394,7 +443,7 @@ impl AmpduRateControlState {
 
         let raw_success_ratio = SuccessShare(raw);
         let filtered_success_ratio = SuccessShare(filtered);
-        self.last_evaluation_us = now_us;
+        self.evaluated = Last::At(now);
         self.raw_success_ratio = raw_success_ratio;
         self.filtered_success_ratio = filtered_success_ratio;
         self.evaluation_count = self.evaluation_count.wrapping_add(1);
@@ -403,19 +452,16 @@ impl AmpduRateControlState {
 
         if filtered_success_ratio < down_threshold && previous_filtered < down_threshold {
             if self.promotion_probe {
-                self.promote_cooldown_us = self
-                    .promote_cooldown_us
-                    .saturating_mul(2)
-                    .min(Self::MAX_PROMOTE_COOLDOWN_US);
+                trial_failed(raise_after);
             }
-            if vendor_duration(now_us, self.last_lower_us) > Self::LOWER_HOLDOFF_US
+            if self.lowered.is_past(Self::LOWER_HOLDOFF, now)
                 && self.current_schedule.index() < Self::VENDOR_AMPDU_FLOOR_INDEX
             {
                 let from = self.current_schedule;
                 if let Some(to) = crate::rate_schedule::slower(from) {
                     self.current_schedule = to;
-                    self.last_lower_us = now_us;
-                    self.clear_after_schedule_change();
+                    self.lowered = Last::At(now);
+                    self.clear_after_schedule_change(raise_after);
                     return AmpduRateDecision::Lower {
                         from,
                         to,
@@ -432,7 +478,7 @@ impl AmpduRateControlState {
 
         if self.promotion_probe {
             self.promotion_probe = false;
-            self.promote_cooldown_us = Self::INITIAL_PROMOTE_COOLDOWN_US;
+            *raise_after = RAISE_AFTER;
             return AmpduRateDecision::Retain {
                 raw_success_ratio,
                 filtered_success_ratio,
@@ -443,14 +489,14 @@ impl AmpduRateControlState {
         if self.fastest < self.current_schedule.index()
             && up_threshold < filtered_success_ratio
             && up_threshold < previous_filtered
-            && vendor_duration(now_us, self.last_promote_us) > self.promote_cooldown_us
+            && self.raised.is_past(*raise_after, now)
         {
             let from = self.current_schedule;
             if let Some(to) = crate::rate_schedule::faster(from) {
                 self.current_schedule = to;
-                self.last_promote_us = now_us;
+                self.raised = Last::At(now);
                 self.promotion_probe = true;
-                self.clear_after_schedule_change();
+                self.clear_after_schedule_change(raise_after);
                 return AmpduRateDecision::Promote {
                     from,
                     to,
@@ -466,8 +512,8 @@ impl AmpduRateControlState {
         }
     }
 
-    fn clear_after_schedule_change(&mut self) {
-        self.promote_cooldown_us = Self::INITIAL_PROMOTE_COOLDOWN_US;
+    fn clear_after_schedule_change(&mut self, raise_after: &mut Duration) {
+        *raise_after = RAISE_AFTER;
         self.attempted_mpdu = 0;
         self.acknowledged_mpdu = 0;
         self.raw_success_ratio = SuccessShare::NONE;
@@ -476,34 +522,41 @@ impl AmpduRateControlState {
     }
 }
 
-const fn vendor_duration(now: u32, previous: u32) -> u32 {
-    let duration = now.wrapping_sub(previous);
-    if now < previous {
-        duration.wrapping_sub(1)
-    } else {
-        duration
+/// The wait after a raise, while no trial has failed.
+const RAISE_AFTER: Duration = Duration::from_micros(500_000);
+/// A wait up to this is doubled by a trial that failed, so the longest is 4 s.
+///
+/// SOURCE(esp32s31): `libpp[trc.o]::rcUpdateRate+0x16a..+0x178`, and the same of
+/// the same word in `rcUpdateTxDoneAmpdu2+0x22c..+0x23a`: `0x3d08ff`.
+const DOUBLED_UP_TO: Duration = Duration::from_micros(3_999_999);
+
+/// A faster record was tried and is no better: the next trial waits twice as long.
+fn trial_failed(raise_after: &mut Duration) {
+    if *raise_after <= DOUBLED_UP_TO {
+        *raise_after = raise_after.saturating_mul(2);
     }
 }
 
 /// What the ACK's SNR has above the need of the rate, as the part of the share
 /// that a threshold gives back for it; nothing without a sample.
-const fn ampdu_rssi_margin(rate: RateCode, filtered_ack_snr: Option<Snr>) -> SuccessShare {
-    let mcs = match rate.get() {
-        code @ 0x10..=0x19 => code.saturating_sub(0x10),
-        code @ 0x1a..=0x23 => code.saturating_sub(0x1a),
+///
+/// SOURCE(esp32s31): complete `libpp[trc.o]::rssi_margin`, its table of 36 codes.
+const fn rssi_margin(rate: RateCode, filtered_ack_snr: Option<Snr>) -> SuccessShare {
+    let need = match rate.get() {
+        0x0b | 0x10 | 0x1a => 8,
+        0x0f => 9,
+        0x00 | 0x01 | 0x05 => 10,
+        0x02 | 0x06 | 0x0a | 0x11 | 0x1b => 11,
+        0x0e | 0x12 | 0x1c => 13,
+        0x03 | 0x07 => 14,
+        0x09 | 0x13 | 0x1d => 16,
+        0x0d | 0x14 | 0x1e => 21,
+        0x08 | 0x15 | 0x1f => 26,
+        0x0c | 0x16 | 0x20 => 29,
+        0x17 | 0x21 => 33,
+        0x18 | 0x22 => 36,
+        0x19 | 0x23 => 41,
         _ => return SuccessShare::NONE,
-    };
-    let need = match mcs {
-        0 => 8,
-        1 => 11,
-        2 => 13,
-        3 => 16,
-        4 => 21,
-        5 => 26,
-        6 => 29,
-        7 => 33,
-        8 => 36,
-        _ => 41,
     };
     let over = match filtered_ack_snr {
         Some(snr) => snr.vendor_octet().saturating_sub(need),
@@ -515,7 +568,7 @@ const fn ampdu_rssi_margin(rate: RateCode, filtered_ack_snr: Option<Snr>) -> Suc
 }
 
 const fn ampdu_up_threshold(rate: RateCode, filtered_ack_snr: Option<Snr>) -> SuccessShare {
-    let margin = ampdu_rssi_margin(rate, filtered_ack_snr);
+    let margin = rssi_margin(rate, filtered_ack_snr);
     match rate.get() {
         0x10..=0x12 => SuccessShare(111).less(margin),
         0x13 => SuccessShare(116).less(margin),
@@ -525,7 +578,7 @@ const fn ampdu_up_threshold(rate: RateCode, filtered_ack_snr: Option<Snr>) -> Su
 }
 
 const fn ampdu_down_threshold(rate: RateCode, filtered_ack_snr: Option<Snr>) -> SuccessShare {
-    let margin = ampdu_rssi_margin(rate, filtered_ack_snr);
+    let margin = rssi_margin(rate, filtered_ack_snr);
     match rate.get() {
         0x10 => SuccessShare(105).less(margin),
         0x11 => SuccessShare(106).less(margin),
@@ -538,17 +591,55 @@ const fn ampdu_down_threshold(rate: RateCode, filtered_ack_snr: Option<Snr>) -> 
     }
 }
 
+/// The aggregates' record of a link that has evaluated one, and when it did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Aggregates {
+    pub evaluated: Instant,
+    pub schedule: RateScheduleRef,
+}
+
 impl RateControlState {
     const COUNTER_RESCALE_LIMIT: u32 = 0x0200_0000;
-    const REEVALUATE_AFTER_US: u32 = 500_000;
+    /// An evaluation takes more ends than these, and more time than this has
+    /// to be over (`rcUpdateRate+0x2a..+0x46`: 99, and `0x1e847`).
+    const EVALUATION_ENDS: u32 = 99;
+    const EVALUATION: Duration = Duration::from_micros(124_999);
+    /// A record is lowered this long after it was raised or lowered
+    /// (`rcUpdateRate+0x186..+0x190`, `0x1e848`).
+    const LOWER_HOLDOFF: Duration = Duration::from_micros(125_000);
 
-    /// Apply the complete scalar state transition from the pinned
-    /// `libpp[trc.o]::rcTxUpdatePer` body.
+    /// The controller of a link that begins at `current`.
+    pub fn new(
+        current: RateScheduleRef,
+        fastest: RecordIndex,
+        floor_schedule: RateScheduleRef,
+    ) -> Self {
+        Self {
+            retry_pressure: 0,
+            exchanges: 0,
+            transmissions: 0,
+            completed: 0,
+            judged: Judged::Unjudged,
+            evaluations: 0,
+            evaluated: Last::Never,
+            raised: Last::Never,
+            lowered: Last::Never,
+            raise_after: RAISE_AFTER,
+            current_schedule: RateScheduleState::of(current, Standing::Settled),
+            fastest,
+            floor_schedule,
+        }
+    }
+
+    /// The end of an exchange with `retries` at `now`, by the scalar state
+    /// transition of the pinned `libpp[trc.o]::rcTxUpdatePer` body.
     ///
     /// Arithmetic intentionally follows the RISC-V body: the per-result
     /// penalty is truncated to a byte before it is accumulated, retry pressure
     /// is a wrapping byte, and large counters are halved together.
-    pub fn update_tx_per(&mut self, retries: u32) -> TxPerUpdate {
+    pub fn update_tx_per(&mut self, now: Instant, retries: u32) -> TxPerUpdate {
+        // `rcUpdateTxDone+0x24..+0x2a`.
+        self.completed = self.completed.wrapping_add(1);
         let limit = self.current_schedule.retry_limit;
         let penalty = match u8::try_from(retries) {
             // `rcTxUpdatePer+0x14`, `andi a5, a5, 255`.
@@ -556,12 +647,12 @@ impl RateControlState {
             _ => limit.wrapping_add(2),
         };
 
-        if self.transmissions.wrapping_add(1) >= Self::COUNTER_RESCALE_LIMIT {
+        if self.exchanges.wrapping_add(1) >= Self::COUNTER_RESCALE_LIMIT {
+            self.exchanges >>= 1;
             self.transmissions >>= 1;
-            self.weighted_retries >>= 1;
         }
-        self.transmissions = self.transmissions.wrapping_add(1);
-        self.weighted_retries = self.weighted_retries.wrapping_add(u32::from(penalty));
+        self.exchanges = self.exchanges.wrapping_add(1);
+        self.transmissions = self.transmissions.wrapping_add(u32::from(penalty));
 
         match retries {
             0..=2 => self.retry_pressure = 0,
@@ -575,25 +666,201 @@ impl RateControlState {
                 schedule: ScheduleSelection::Unchanged,
             };
         }
+        self.lower(now);
+        TxPerUpdate {
+            schedule: ScheduleSelection::Selected(self.current_schedule.reference),
+        }
+    }
 
-        // Exact scalar part of `rcClearCurSched`.
-        self.current_schedule.standing = Standing::Settled;
-        self.reevaluate_after_us = Self::REEVALUATE_AFTER_US;
+    /// What the ends since the last evaluation say of the record: `rcUpdateRate`.
+    ///
+    /// - An evaluation takes a hundred ends and an eighth of a second. While it is
+    ///   not due, the record is the aggregates' ([`Self::follow`]).
+    /// - The share of the transmissions that succeeded is averaged with the one
+    ///   before. The first of a record is held against a start value and moves
+    ///   nothing.
+    /// - **Up**, one record, as a trial: the share is good
+    ///   ([`Self::is_good`]) and the wait since the last raise is over.
+    /// - A trial is judged each time, and a settled record at every fourth
+    ///   evaluation: at its threshold a trial is settled; below it a trial's wait
+    ///   doubles, and the record goes **down** by one, unless it moved within the
+    ///   last eighth of a second.
+    ///
+    /// Where ours departs from the vendor:
+    ///
+    /// - It is asked at an exchange's end, and the vendor asks as he picks the
+    ///   next frame's schedule (`rcGetSched+0x4a`). Behind a pause the vendor's
+    ///   verdict has the pause in it, and ours was made before it.
+    /// - Each peer counts its own evaluations; the vendor has one count for all.
+    ///
+    /// SOURCE(esp32s31): complete `libpp[trc.o]::rcUpdateRate`, but for the two rates of
+    /// Espressif's Long Range and the flag `rc+135` that guards them, which no
+    /// link of ours has.
+    pub fn evaluate(
+        &mut self,
+        now: Instant,
+        filtered_ack_snr: Option<Snr>,
+        aggregates: Option<Aggregates>,
+    ) {
+        if self.completed <= Self::EVALUATION_ENDS || !self.evaluated.is_past(Self::EVALUATION, now)
+        {
+            if let Some(aggregates) = aggregates {
+                self.follow(aggregates);
+            }
+            return;
+        }
+        // `rcUpdateRate+0xd4..+0xfe`: at most 128, since an exchange has a
+        // transmission.
+        let parts = self
+            .exchanges
+            .wrapping_shl(7)
+            .checked_div(self.transmissions)
+            .unwrap_or(0);
+        let share = oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(parts).get();
+        self.evaluated = Last::At(now);
+        self.evaluations = self.evaluations.wrapping_add(1);
+        let state = schedule_state(self.current_schedule.reference);
+        match self.judged {
+            Judged::Unjudged => {
+                // `+0x1ba..+0x1e0`.
+                let start = oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
+                    u32::from(state.threshold.parts())
+                        .saturating_mul(3)
+                        .saturating_add(128)
+                        >> 2,
+                )
+                .get();
+                self.judged = Judged::Share(SuccessShare(if start < share {
+                    start.midpoint(share)
+                } else {
+                    start
+                }));
+            }
+            Judged::Share(before) => {
+                let share = SuccessShare(before.parts().midpoint(share));
+                self.judged = Judged::Share(share);
+                self.judge(now, share, state, filtered_ack_snr);
+            }
+        }
+        self.exchanges = 0;
         self.transmissions = 0;
-        self.weighted_retries = 0;
         self.completed = 0;
-        self.retry_state_1d = 0;
-        self.retry_state_1e = 0;
-        self.retry_pressure = 0;
+    }
 
-        // `rcLowerSched+0x14..+0x2c` and `+0x62`: the next record while its
-        // index is no greater than the maximum, or the legacy table's at the
-        // maximum. Both are of the floor's arena.
-        let schedule = ScheduleSelection::Selected(crate::rate_schedule::lowered_toward(
-            self.current_schedule.reference,
-            self.floor_schedule,
-        ));
-        TxPerUpdate { schedule }
+    /// Move the record by its `share`.
+    fn judge(
+        &mut self,
+        now: Instant,
+        share: SuccessShare,
+        state: RateScheduleRecordState,
+        filtered_ack_snr: Option<Snr>,
+    ) {
+        if is_good(state, share, filtered_ack_snr) && self.raised.is_past(self.raise_after, now) {
+            self.raise(now);
+            return;
+        }
+        let trial = self.current_schedule.standing == Standing::Trial;
+        if !trial && !self.evaluations.is_multiple_of(4) {
+            return;
+        }
+        // `+0x140..+0x160`: half of what a good signal gives back.
+        let margin = SuccessShare(rssi_margin(state.rate, filtered_ack_snr).parts() >> 1);
+        if share >= state.threshold.less(margin) {
+            if trial {
+                self.current_schedule.standing = Standing::Settled;
+                self.raise_after = RAISE_AFTER;
+            }
+            return;
+        }
+        if trial {
+            trial_failed(&mut self.raise_after);
+        }
+        if self.lowered.is_past(Self::LOWER_HOLDOFF, now)
+            && self.raised.is_past(Self::LOWER_HOLDOFF, now)
+        {
+            self.lower(now);
+        }
+    }
+
+    /// Take the aggregates' record, unless their evaluation lies within an eighth
+    /// of a second behind ours: theirs is of this link too, and newer or the only
+    /// one that goes on.
+    ///
+    /// SOURCE(esp32s31): `libpp[trc.o]::rcUpdateRate+0x4a..+0xd2`. The vendor subtracts the
+    /// two words, so an evaluation before ours counts as one long behind it.
+    fn follow(&mut self, aggregates: Aggregates) {
+        if let Last::At(ours) = self.evaluated
+            && let Some(behind) = aggregates.evaluated.checked_duration_since(ours)
+            && behind <= Self::EVALUATION
+        {
+            return;
+        }
+        let before = self.current_schedule.reference.index();
+        self.clear();
+        self.current_schedule = RateScheduleState::of(aggregates.schedule, Standing::Settled);
+        self.evaluated = Last::At(aggregates.evaluated);
+        let after = aggregates.schedule.index();
+        match before.cmp(&after) {
+            Ordering::Less => self.lowered = self.evaluated,
+            Ordering::Greater => self.raised = self.evaluated,
+            Ordering::Equal => {}
+        }
+    }
+
+    /// `rcUpSched`: the faster record as a trial, where the peer takes one. What
+    /// was counted is forgotten either way.
+    fn raise(&mut self, now: Instant) {
+        self.clear();
+        let current = self.current_schedule.reference;
+        if self.fastest < current.index()
+            && let Some(faster) = crate::rate_schedule::faster(current)
+        {
+            self.current_schedule = RateScheduleState::of(faster, Standing::Trial);
+            self.raised = Last::At(now);
+        }
+    }
+
+    /// `rcLowerSched+0x14..+0x2c` and `+0x62`: the next record while its index is
+    /// no greater than the maximum, or the legacy table's at the maximum. Both are
+    /// of the floor's arena.
+    fn lower(&mut self, now: Instant) {
+        self.clear();
+        self.current_schedule = RateScheduleState::of(
+            crate::rate_schedule::lowered_toward(
+                self.current_schedule.reference,
+                self.floor_schedule,
+            ),
+            Standing::Settled,
+        );
+        self.lowered = Last::At(now);
+    }
+
+    /// Exact scalar part of `rcClearCurSched`.
+    fn clear(&mut self) {
+        self.current_schedule.standing = Standing::Settled;
+        self.raise_after = RAISE_AFTER;
+        self.transmissions = 0;
+        self.exchanges = 0;
+        self.completed = 0;
+        self.judged = Judged::Unjudged;
+        self.retry_pressure = 0;
+    }
+}
+
+/// Whether `share` is good enough for a faster record.
+///
+/// SOURCE(esp32s31): complete `libpp[trc.o]::TRC_PER_IS_GOOD`.
+pub fn is_good(
+    state: RateScheduleRecordState,
+    share: SuccessShare,
+    filtered_ack_snr: Option<Snr>,
+) -> bool {
+    let margin = rssi_margin(state.rate, filtered_ack_snr);
+    let above = |parts: u8| SuccessShare(parts).less(margin).parts() < share.parts();
+    match state.threshold.parts() {
+        0 => above(90),
+        1..=64 => above(100),
+        threshold => above(100) && above(threshold.saturating_add(2)),
     }
 }
 
@@ -768,7 +1035,6 @@ impl StaRateControlAssociation {
         });
         let beamforming_report =
             beamforming_report_rate_for_metric(input.link_metric, input.he_low_metric_report);
-        let current = schedule_state(selection.current);
         let ampdu_runtime = selection
             .ampdu
             .map(|initial| AmpduRateControlState::new(initial, selection.fastest));
@@ -778,21 +1044,7 @@ impl StaRateControlAssociation {
             control_schedule: control_schedule(input.phy, input.p2p),
             beamforming_report,
             ack_snr: AckSnrFilter::new(),
-            runtime: RateControlState {
-                retry_pressure: 0,
-                weighted_retries: 0,
-                transmissions: 0,
-                completed: 0,
-                reevaluate_after_us: 0,
-                retry_state_1d: 0,
-                retry_state_1e: 0,
-                current_schedule: RateScheduleState {
-                    reference: selection.current,
-                    retry_limit: current.retry_limit,
-                    standing: Standing::Settled,
-                },
-                floor_schedule: selection.floor,
-            },
+            runtime: RateControlState::new(selection.current, selection.fastest, selection.floor),
             ampdu_runtime,
         }
     }
@@ -846,20 +1098,22 @@ impl StaRateControlAssociation {
         self.ack_snr.filtered()
     }
 
-    /// Apply one completed exchange's retry count to the owned PER state.
-    ///
-    /// A schedule transition is installed as a complete typed record; no
-    /// pointer or vendor-record offset escapes this owner.
-    pub fn update_tx_per(&mut self, retries: u32) -> TxPerUpdate {
-        let update = self.runtime.update_tx_per(retries);
-        if let ScheduleSelection::Selected(reference) = update.schedule {
-            let selected = schedule_state(reference);
-            self.runtime.current_schedule = RateScheduleState {
-                reference,
-                retry_limit: selected.retry_limit,
-                standing: Standing::Settled,
-            };
-        }
+    /// The end of an exchange sent alone, with its retries: what it does by itself,
+    /// and then what the ends together say ([`RateControlState::evaluate`]).
+    pub fn update_tx_per(&mut self, now: Instant, retries: u32) -> TxPerUpdate {
+        let update = self.runtime.update_tx_per(now, retries);
+        let aggregates = self
+            .ampdu_runtime
+            .as_ref()
+            .and_then(|walk| match walk.evaluated {
+                Last::At(evaluated) => Some(Aggregates {
+                    evaluated,
+                    schedule: walk.current_schedule,
+                }),
+                Last::Never => None,
+            });
+        self.runtime
+            .evaluate(now, self.ack_snr.filtered(), aggregates);
         update
     }
 
@@ -887,7 +1141,7 @@ impl StaRateControlAssociation {
     /// `libpp[lmac.o]::lmacProcessTxopQComplete` and `libpp[trc.o]::rcUpdateAckSnr`.
     pub fn observe_ampdu_block_ack(
         &mut self,
-        now_us: u32,
+        now: Instant,
         tally: BlockAckTally,
         ack: &impl BlockAckSnr,
     ) -> Result<AmpduRateDecision, AmpduUnavailable> {
@@ -898,7 +1152,12 @@ impl StaRateControlAssociation {
             SnrSample::Measured(sample) => self.ack_snr.update(Snr::new(sample)),
             SnrSample::Unmeasured => {}
         }
-        let decision = runtime.observe_block_ack(now_us, tally, self.ack_snr.filtered());
+        let decision = runtime.observe_block_ack(
+            now,
+            tally,
+            self.ack_snr.filtered(),
+            &mut self.runtime.raise_after,
+        );
         if matches!(
             decision,
             AmpduRateDecision::Promote { .. } | AmpduRateDecision::Lower { .. }
@@ -1440,14 +1699,20 @@ impl RateControl for EspressifRateControl {
         )
     }
 
-    fn observe_mpdu(&mut self, attempts: NonZeroU16, outcome: MpduOutcome, ack_snr_db: Option<i8>) {
+    fn observe_mpdu(
+        &mut self,
+        now: Instant,
+        attempts: NonZeroU16,
+        outcome: MpduOutcome,
+        ack_snr_db: Option<i8>,
+    ) {
         if outcome == MpduOutcome::Acknowledged
             && let Some(sample) = ack_snr_db
         {
             self.association.update_ack_snr(Snr::new(sample));
         }
         let retries = attempts.get() - 1;
-        self.association.update_tx_per(u32::from(retries));
+        self.association.update_tx_per(now, u32::from(retries));
     }
 
     fn observe_ampdu<B: BlockAckSnr>(
@@ -1457,15 +1722,9 @@ impl RateControl for EspressifRateControl {
         ack: &B,
     ) -> Result<(), AmpduUnavailable> {
         self.association
-            .observe_ampdu_block_ack(vendor_micros(now), tally, ack)
+            .observe_ampdu_block_ack(now, tally, ack)
             .map(|_| ())
     }
-}
-
-/// `now` in the vendor's wrapping 32-bit microsecond domain: its low 32
-/// bits, which the A-MPDU window state compares by wrapping difference.
-fn vendor_micros(now: Instant) -> u32 {
-    oer_portable_values_bounded::bits::U32::<32>::field_u64::<0>(now.as_micros()).get()
 }
 
 impl EspressifRateControl {

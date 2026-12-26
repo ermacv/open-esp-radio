@@ -12,7 +12,7 @@ depend on it, and portable code never does.
 | Module | Contents | Source |
 | --- | --- | --- |
 | `rate_schedule` | The nine rate-schedule arenas in their post-`rcAttach` state, the `rcGetRate` record walk, the `rcReachRetryLimit` publication budget and the `rcUpdatePhyMode` rate-to-record maps | `libpp.a[trc.o]` |
-| `rate_control` | The per-association rate control over those schedules: schedule selection at association (`StaRateControlAssociation`, `rcUpdatePhyMode`), the ordinary schedule lowered under retry pressure (`rcTxUpdatePer`), the independent A-MPDU schedule moved by BlockAck windows (`rcUpdateTxDoneAmpdu2`), the ACK-SNR filter and the beamforming report rate; values only; an aggregate's BlockAck evidence enters through `BlockAckSnr`, and one without an SNR sample leaves the ACK-SNR filter as it is, a reviewed difference from the vendor | `libpp.a[trc.o]`, `libpp.a[if_hwctrl.o]::ic_set_trc`, `libnet80211.a[wl_cnx.o]::ic_set_sta` |
+| `rate_control` | The per-association rate control over those schedules: schedule selection at association (`StaRateControlAssociation`, `rcUpdatePhyMode`), the ordinary schedule lowered under retry pressure (`rcTxUpdatePer`) and raised and lowered by its evaluation (`rcUpdateRate`), the independent A-MPDU schedule moved by BlockAck windows (`rcUpdateTxDoneAmpdu2`), the ACK-SNR filter and the beamforming report rate; values only; an aggregate's BlockAck evidence enters through `BlockAckSnr`, and one without an SNR sample leaves the ACK-SNR filter as it is, a reviewed difference from the vendor | `libpp.a[trc.o]`, `libpp.a[if_hwctrl.o]::ic_set_trc`, `libnet80211.a[wl_cnx.o]::ic_set_sta` |
 | `rate_record` | The opaque twelve-byte rate-schedule record (`RateScheduleRef`), its decoded values (`RateScheduleRecordState`), a record's place (`RecordIndex`), a vendor's rate code (`RateCode`) and the beamforming report's three profiles (`BeamformingReportRate`) | `libpp.a[trc.o]` |
 | `rate_code` | `wifi_phy_rate_t` codes of the records as portable `PhyRate`s, by schedule | `esp_wifi_types_generic.h` |
 | `retry_ladder` | The ordinary-MPDU retry ladder of legacy, HT and HE rates (`EspressifRetryLadder`, a portable `RateLadder`) | `libpp.a[trc.o]::{rcGetRate, rcUpdatePhyMode}` |
@@ -97,12 +97,26 @@ slot for a caller to poll.
 `SuccessShare` of 128 parts, and a threshold gives part of it back for a good signal; an
 SNR is an `Snr` in dB. **The vendor compares an SNR without its sign**, though he stores
 it with one: `Snr::vendor_octet` is the one place that does it here, so an SNR below
-zero gives the greatest margin, as in the vendor. The controllers' instants and spans
-are still microseconds of the vendor's 32-bit counter.
+zero gives the greatest margin, as in the vendor.
+
+## How the rate of a frame sent alone moves
+
+- **By one exchange**: retry pressure past six lowers the record (`rcTxUpdatePer`).
+- **By all of them together** (`RateControlState::evaluate`, the vendor's `rcUpdateRate`), once
+  a hundred ended and an eighth of a second passed. The share of the transmissions that
+  succeeded, averaged with the one before, raises the record as a trial, settles a trial, or
+  lowers it. After a raise the next waits half a second; a trial that fails doubles the wait, up
+  to four. The aggregates' walk has the same wait.
+- **After the aggregates**: while its own evaluation is not due, the record is the aggregates',
+  unless theirs lies within an eighth of a second behind ours.
+
+Two things are otherwise than the vendor's, by decision. Ours is evaluated as an exchange ends and
+the vendor's as the next frame is picked, so behind a pause ours is later by that one frame: the
+pair `rate-evaluated` of [`cargo vendor-run`](../../../../../../tools/vendor/run/README.md) shows it.
+And each peer counts its evaluations, of which every fourth judges a settled record, where the
+vendor has one count for all peers. A time that never was is none, and not the zero of a boot.
 
 ## Known defects
 
 - **A bad signal reads as a great one** where the ACK's SNR lies below zero: the vendor's
   comparison without the sign, kept in `Snr::vendor_octet`.
-- **The rate of frames sent alone only falls**: the vendor's evaluation that raises it
-  (`rcUpdateRate`) is not here, and `reevaluate_after_us` has no reader.

@@ -333,6 +333,7 @@ fn data_completions_adapt_the_rate_as_the_vendor_control_does() {
             &ack_timeout(8),
         );
         reference.observe_mpdu(
+            Instant::from_micros(0),
             NonZeroU16::new(8).unwrap(),
             MpduOutcome::Unacknowledged,
             None,
@@ -595,6 +596,7 @@ fn a_delivered_outcome_feeds_its_ack_snr_to_the_rate_control() {
             }),
         );
         reference.observe_mpdu(
+            Instant::from_micros(0),
             NonZeroU16::new(2).unwrap(),
             MpduOutcome::Acknowledged,
             Some(snr),

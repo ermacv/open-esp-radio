@@ -120,8 +120,8 @@ pub struct AmpduUnavailable;
 ///
 /// ```compile_fail,E0308
 /// use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
-/// fn empty<C: RateControl>(control: &mut C) {
-///     control.observe_mpdu(0, false, None);
+/// fn empty<C: RateControl>(control: &mut C, now: oer_portable_time_values::Instant) {
+///     control.observe_mpdu(now, 0, oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged, None);
 /// }
 /// ```
 ///
@@ -142,7 +142,7 @@ pub struct AmpduUnavailable;
 /// fn observe<C: RateControl>(control: &mut C, now: oer_portable_time_values::Instant)
 ///     -> Result<(), AmpduUnavailable>
 /// {
-///     control.observe_mpdu(NonZeroU16::MIN, MpduOutcome::Acknowledged, Some(30));
+///     control.observe_mpdu(now, NonZeroU16::MIN, MpduOutcome::Acknowledged, Some(30));
 ///     let tally = BlockAckTally::new(NonZeroU16::MIN, 1).unwrap();
 ///     control.observe_ampdu(now, tally, &Measured(30))
 /// }
@@ -162,9 +162,16 @@ pub trait RateControl: Sized {
     /// The rate of an A-MPDU's first attempt.
     fn ampdu_rate(&self) -> PhyRate;
 
-    /// A single data MPDU's exchange ended after `attempts` known MPDU transmissions,
-    /// with `outcome` and the ACK SNR of a valid sample.
-    fn observe_mpdu(&mut self, attempts: NonZeroU16, outcome: MpduOutcome, ack_snr_db: Option<i8>);
+    /// A single data MPDU's exchange ended at `now` after `attempts` known MPDU
+    /// transmissions, with `outcome` and the ACK SNR of a valid sample. A rate moves here
+    /// or in [`Self::observe_ampdu`] and nowhere else: being asked for one changes nothing.
+    fn observe_mpdu(
+        &mut self,
+        now: Instant,
+        attempts: NonZeroU16,
+        outcome: MpduOutcome,
+        ack_snr_db: Option<i8>,
+    );
 
     /// An A-MPDU exchange ended at `now` with checked counts and the
     /// backend's evidence `ack` of its BlockAck, which splits into an SNR

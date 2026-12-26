@@ -1,0 +1,444 @@
+//! The pair of `rcUpdateRate`: the vendor's evaluation of the rate of frames sent
+//! alone, against ours, `RateControlState::evaluate`.
+//!
+//! The vendor's controller is laid as memory, by the offsets its functions use, with
+//! the records of an HE link, whose `adaptive` octet they write. What the vendor does
+//! besides its state is left out by its calls ([`PAIR`]'s `answered`): the noise floor
+//! it reads for the sounding report's rate, and that rate, which ours chooses for
+//! itself.
+//!
+//! SOURCE: Blobray `function-records` of `rcUpdateRate`, `rcUpSched`, `rcLowerSched`,
+//! `rcClearCurSched`, `TRC_PER_IS_GOOD` and `rssi_margin` on `pin:esp32s31/libpp`.
+
+use oer_analysis_journal_run::planes::Mark;
+use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
+use oer_portable_machine_model::JournalLog;
+use oer_portable_time_values::{Duration, Instant};
+use oer_portable_values_address_space::{Address, Image as Space, Offset};
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::{
+    Aggregates, Judged, Last, RateControlState, RateScheduleState, Snr, Standing, SuccessShare,
+};
+use oer_soc_espressif_family_radio_ieee80211_policy::rate_record::{
+    RateScheduleKind, RateScheduleRef, RecordIndex,
+};
+use oer_soc_espressif_family_radio_ieee80211_policy::rate_schedule::{
+    rate_schedule, schedule_state,
+};
+
+use super::{Devices, Made, Pair, Start, Step, Structures};
+
+/// The vendor's clock, which is what every word reads: its microseconds as the next
+/// frame's schedule is picked.
+const NOW: u32 = 0x1000_0000;
+
+/// A controller of an HE link before its evaluation, and when it is evaluated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Case {
+    /// The record in use, and how it was come to.
+    index: u8,
+    standing: Standing,
+    /// The share found before, zero for none.
+    share: u8,
+    /// The ends since, with the transmissions they took.
+    ends: u32,
+    transmissions: u32,
+    snr: i8,
+    raise_after: u32,
+    /// How long before [`NOW`] each was, in microseconds.
+    evaluated: u32,
+    raised: u32,
+    lowered: u32,
+    /// The aggregates' record and their evaluation.
+    aggregates: Option<(u8, u32)>,
+    /// How long before [`NOW`] the last exchange ended.
+    pause: u32,
+}
+
+/// A hundred ends, each at its first transmission, on a record of the middle.
+const GOOD: Case = Case {
+    index: 5,
+    standing: Standing::Settled,
+    share: 120,
+    ends: 100,
+    transmissions: 100,
+    snr: 26,
+    raise_after: 500_000,
+    evaluated: 200_000,
+    raised: 900_000,
+    lowered: 900_000,
+    aggregates: None,
+    pause: 0,
+};
+/// Half of the transmissions lost, on a record that is tried.
+const BAD: Case = Case {
+    standing: Standing::Trial,
+    share: 60,
+    transmissions: 200,
+    raised: 200_000,
+    ..GOOD
+};
+
+const CASES: [Case; 20] = [
+    GOOD,
+    // The fastest already: what was found is forgotten all the same.
+    Case { index: 0, ..GOOD },
+    // The wait since the last raise is not over.
+    Case {
+        raised: 400_000,
+        ..GOOD
+    },
+    Case {
+        raised: 400_000,
+        standing: Standing::Trial,
+        raise_after: 2_000_000,
+        ..GOOD
+    },
+    // The first of a record, above and below its start value.
+    Case { share: 0, ..GOOD },
+    Case {
+        share: 0,
+        transmissions: 190,
+        ..GOOD
+    },
+    // Not due: too few ends, too little time.
+    Case { ends: 99, ..GOOD },
+    Case {
+        evaluated: 124_999,
+        ..GOOD
+    },
+    Case {
+        evaluated: 125_000,
+        ..GOOD
+    },
+    BAD,
+    // Raised a moment ago: it waits longer and stays.
+    Case {
+        raised: 125_000,
+        ..BAD
+    },
+    Case {
+        raised: 125_000,
+        raise_after: 4_000_000,
+        ..BAD
+    },
+    // A good signal gives some of the share back.
+    Case {
+        snr: 60,
+        share: 70,
+        transmissions: 160,
+        ..BAD
+    },
+    // A settled record below its threshold, at an evaluation that judges none.
+    Case {
+        standing: Standing::Settled,
+        ..BAD
+    },
+    // The aggregates' record: newer, a little behind, and before ours.
+    Case {
+        ends: 5,
+        aggregates: Some((2, 10_000)),
+        ..GOOD
+    },
+    Case {
+        ends: 5,
+        aggregates: Some((8, 100_000)),
+        ..GOOD
+    },
+    Case {
+        ends: 5,
+        aggregates: Some((8, 300_000)),
+        ..GOOD
+    },
+    // A pause behind the last end: ours was due as it ended,
+    Case {
+        pause: 50_000,
+        ..GOOD
+    },
+    // and was not, so that the vendor moves a frame earlier.
+    Case {
+        evaluated: 1_000_000,
+        raised: 2_000_000,
+        lowered: 2_000_000,
+        pause: 900_000,
+        ..GOOD
+    },
+    Case {
+        evaluated: 1_000_000,
+        raised: 950_000,
+        pause: 900_000,
+        ..BAD
+    },
+];
+
+/// The pair.
+pub const PAIR: Pair<Case> = Pair {
+    name: "rate-evaluated",
+    vendor: "rcUpdateRate",
+    ours: "oer_soc_espressif_family_radio_ieee80211_policy::rate_control::RateControlState::evaluate",
+    start: Start::MacInstalled,
+    arguments: |_| vec![(Reg::A0, CONTROLLER.get())],
+    structures: Some(Structures { given, left }),
+    pointers: super::mac_start::OPERATING_SYSTEM,
+    data: &[],
+    stack: |_| super::Unwritten::Refused,
+    answers: super::Answers::Left,
+    cases: &CASES,
+    fill: NOW,
+    models: super::mac_quiet::models,
+    run_ours,
+    answered: &[("read_hw_noisefloor", 0), ("trc_set_bf_report_rate", 0)],
+    differences: &["it is evaluated as an exchange ends, not as the next frame is picked"],
+    expected: super::Expected::Case(expected),
+};
+
+/// The vendor's controller, its table of records and the function that finds a rate's
+/// place in it.
+const CONTROLLER: Address<Space> = Address::new(0xfff8_0000);
+const RECORDS: Address<Space> = Address::new(0xfff7_0000);
+const PLACE_OF_RATE: Address<Space> = Address::new(0xfff6_0000);
+const RECORD_BYTES: u32 = 12;
+const LAST_RECORD: u8 = 13;
+/// The aggregates' state in which they are evaluated (`+16`).
+const AGGREGATES_RUN: u8 = 2;
+const AGGREGATES_REST: u8 = 4;
+
+/// What of the controller is compared, by its offset and its octets.
+const FIELDS: [(&str, u32, u32); 8] = [
+    ("the share", 30, 1),
+    ("the transmissions", 44, 4),
+    ("the exchanges", 48, 4),
+    ("lowered", 52, 4),
+    ("raised", 56, 4),
+    ("evaluated", 60, 4),
+    ("the ends", 64, 4),
+    ("the wait", 96, 4),
+];
+const INDEX: &str = "the record";
+const STANDING: &str = "its standing";
+
+fn record(index: u8) -> Option<RateScheduleRef> {
+    rate_schedule(
+        RateScheduleKind::Dot11Ax,
+        RecordIndex::try_from_byte(index)?,
+    )
+}
+
+const fn ago(micros: u32) -> u32 {
+    NOW.wrapping_sub(micros)
+}
+
+fn given(case: Case) -> Vec<Segment> {
+    let records: Vec<u8> = (0..16)
+        .filter_map(|index| {
+            let mut octets = *record(index)?.record();
+            if index == case.index && case.standing == Standing::Trial {
+                let [.., adaptive] = &mut octets;
+                *adaptive = 1;
+            }
+            Some(octets)
+        })
+        .flatten()
+        .collect();
+    let place = |index: u8| {
+        RECORDS
+            .get()
+            .wrapping_add(u32::from(index).wrapping_mul(RECORD_BYTES))
+    };
+    let (taken, state, evaluated) = match case.aggregates {
+        Some((index, evaluated)) => (index, AGGREGATES_RUN, ago(evaluated)),
+        None => (0, AGGREGATES_REST, 0),
+    };
+    let mut controller: Vec<(usize, Vec<u8>)> = vec![
+        (1, vec![case.snr.cast_unsigned()]),
+        (5, vec![LAST_RECORD]),
+        (16, vec![state]),
+        (30, vec![case.share]),
+    ];
+    for (offset, word) in [
+        (44, case.transmissions),
+        (48, case.ends),
+        (52, ago(case.lowered)),
+        (56, ago(case.raised)),
+        (60, ago(case.evaluated)),
+        (64, case.ends),
+        (80, evaluated),
+        (96, case.raise_after),
+        (100, place(case.index)),
+        (116, RECORDS.get()),
+        (120, PLACE_OF_RATE.get()),
+    ] {
+        controller.push((offset, word.to_le_bytes().to_vec()));
+    }
+    let controller: Vec<(usize, &[u8])> = controller
+        .iter()
+        .map(|(offset, octets)| (*offset, octets.as_slice()))
+        .collect();
+    // `addi a0, zero, taken; ret`.
+    let place_of_rate = [
+        &(u32::from(taken) << 20 | 0x513).to_le_bytes()[..],
+        &0x8082_u16.to_le_bytes(),
+    ]
+    .concat();
+    let mut segments = super::mac_start::operating_system();
+    segments.extend([
+        super::structure(CONTROLLER, &controller),
+        Segment::new(RECORDS, Contents::Data(records)),
+        Segment::new(PLACE_OF_RATE, Contents::Code(place_of_rate)),
+    ]);
+    segments
+}
+
+/// The steps of a controller: its record, how it was come to, and [`FIELDS`].
+fn steps(record: u8, trial: bool, fields: [u32; FIELDS.len()]) -> Vec<Step> {
+    let octet = |of, octet| Step::Left { of, octet };
+    let mut steps = vec![octet(INDEX, record), octet(STANDING, u8::from(trial))];
+    for ((of, _, length), word) in FIELDS.into_iter().zip(fields) {
+        let length = usize::try_from(length).unwrap_or(0);
+        steps.extend(
+            word.to_le_bytes()
+                .into_iter()
+                .take(length)
+                .map(|value| octet(of, value)),
+        );
+    }
+    steps
+}
+
+fn left(memory: &Memory) -> Vec<Step> {
+    let word = |at: Address<Space>, length: u32| {
+        let mut word = [0; 4];
+        let octets = memory.read(at, Offset::new(length)).unwrap_or_default();
+        for (to, from) in word.iter_mut().zip(octets) {
+            *to = from;
+        }
+        u32::from_le_bytes(word)
+    };
+    let field = |offset| Address::new(CONTROLLER.get().wrapping_add(offset));
+    let at = word(field(100), 4);
+    let record = at.wrapping_sub(RECORDS.get()) / RECORD_BYTES;
+    let adaptive = word(Address::new(at.wrapping_add(11)), 1);
+    steps(
+        u8::try_from(record).unwrap_or(u8::MAX),
+        adaptive & 1 != 0,
+        FIELDS.map(|(_, offset, length)| word(field(offset), length)),
+    )
+}
+
+/// Ours: the same controller, evaluated as its last exchange ended.
+fn run_ours<'c>(
+    case: Case,
+    _: &crate::ours::Counting<'c, Devices>,
+    log: &'c JournalLog<Devices, Mark>,
+    _: RadioMemories,
+) -> Result<Made, String> {
+    let at = |micros| Instant::from_micros(u64::from(micros));
+    let (current, floor) = record(case.index)
+        .zip(record(LAST_RECORD))
+        .ok_or("the link has the record")?;
+    let mut state = RateControlState {
+        judged: match case.share {
+            0 => Judged::Unjudged,
+            share => Judged::Share(SuccessShare::of_parts(share)),
+        },
+        exchanges: case.ends,
+        transmissions: case.transmissions,
+        completed: case.ends,
+        evaluated: Last::At(at(ago(case.evaluated))),
+        raised: Last::At(at(ago(case.raised))),
+        lowered: Last::At(at(ago(case.lowered))),
+        raise_after: Duration::from_micros(u64::from(case.raise_after)),
+        current_schedule: RateScheduleState {
+            reference: current,
+            retry_limit: schedule_state(current).retry_limit,
+            standing: case.standing,
+        },
+        ..RateControlState::new(current, RecordIndex::constant::<0>(), floor)
+    };
+    let aggregates = case.aggregates.and_then(|(index, evaluated)| {
+        Some(Aggregates {
+            evaluated: at(ago(evaluated)),
+            schedule: record(index)?,
+        })
+    });
+    state.evaluate(at(ago(case.pause)), Some(Snr::new(case.snr)), aggregates);
+    let micros = |last| match last {
+        Last::At(at) => u32::try_from(at.as_micros()).unwrap_or(0),
+        Last::Never => 0,
+    };
+    Ok(Made {
+        entries: log.entries().len(),
+        left: steps(
+            state.current_schedule.reference.index().to_u8(),
+            state.current_schedule.standing == Standing::Trial,
+            [
+                match state.judged {
+                    Judged::Unjudged => 0,
+                    Judged::Share(share) => u32::from(share.parts()),
+                },
+                state.transmissions,
+                state.exchanges,
+                micros(state.lowered),
+                micros(state.raised),
+                micros(state.evaluated),
+                state.completed,
+                state.raise_after.record_micros(),
+            ],
+        ),
+    })
+}
+
+/// How ours differs, computed from the vendor's steps: the vendor's, but
+///
+/// 1. **it is evaluated as an exchange ends** (`rcGetSched+0x4a` asks as the next frame is
+///    picked). So what the vendor dates [`NOW`] is dated by the last end, and an evaluation
+///    that was not due then is not made: ours is behind the vendor by the first frame
+///    past a pause, whose own end makes it. The engine asks for a frame's plan several
+///    times, and a question changes nothing (the architect's word, 2026-12-26).
+///
+/// The reads of the clock are the vendor's own way to the time that ours is given.
+fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
+    let ended = ago(case.pause);
+    if ended.wrapping_sub(ago(case.evaluated)) < 125_000 && case.pause != 0 {
+        return steps(
+            case.index,
+            case.standing == Standing::Trial,
+            [
+                u32::from(case.share),
+                case.transmissions,
+                case.ends,
+                ago(case.lowered),
+                ago(case.raised),
+                ago(case.evaluated),
+                case.ends,
+                case.raise_after,
+            ],
+        );
+    }
+    let left: Vec<Step> = vendor
+        .iter()
+        .copied()
+        .filter(|step| !matches!(step, Step::Access(_)))
+        .collect();
+    let mut expected = Vec::new();
+    for field in left.chunk_by(|one, two| of(one) == of(two)) {
+        let now = NOW.to_le_bytes();
+        let is_now = field.len() == now.len()
+            && field.iter().zip(now).all(
+                |(step, octet)| matches!(step, Step::Left { octet: held, .. } if *held == octet),
+            );
+        if is_now && let Some(of) = field.first().and_then(of) {
+            expected.extend(ended.to_le_bytes().map(|octet| Step::Left { of, octet }));
+        } else {
+            expected.extend_from_slice(field);
+        }
+    }
+    expected
+}
+
+const fn of(step: &Step) -> Option<&'static str> {
+    match step {
+        Step::Left { of, .. } => Some(of),
+        _ => None,
+    }
+}

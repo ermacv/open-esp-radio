@@ -23,6 +23,7 @@ const RATE_SCHEDULE_KINDS: [RateScheduleKind; 9] = [
     RateScheduleKind::P2pDot11N,
 ];
 
+use crate::rate_control::SuccessShare;
 use crate::rate_record::RateScheduleKind;
 use crate::rate_record::{
     RATE_SCHEDULE_RECORD_SIZE, RateCode, RateScheduleRecordState, RateScheduleRef, RecordIndex,
@@ -367,10 +368,11 @@ fn schedule_bytes(schedule: RateScheduleRef) -> &'static [u8; RATE_SCHEDULE_RECO
 }
 
 pub fn schedule_state(schedule: RateScheduleRef) -> RateScheduleRecordState {
-    let [rate, retry_limit, ..] = *schedule_bytes(schedule);
+    let [rate, retry_limit, _, _, _, _, _, _, _, threshold, _, _] = *schedule_bytes(schedule);
     RateScheduleRecordState {
         rate: RateCode::new(rate),
         retry_limit,
+        threshold: SuccessShare::of_parts(threshold),
         index: schedule.index(),
     }
 }
