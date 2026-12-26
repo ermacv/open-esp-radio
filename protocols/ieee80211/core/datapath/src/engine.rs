@@ -2816,7 +2816,10 @@ impl<
 {
     /// The data of the interface flows, at its own address: the frames to it are read, at an
     /// access point a stranger's too.
-    pub fn flows(self) -> FlowingData<'a, engine!(), part!()> {
+    ///
+    /// `_live` proves that the radio runs: what the data writes from here (a key, an agreement, a
+    /// rule) reaches a MAC that holds it, until the data stops, which comes before the radio's stop.
+    pub fn flows(self, _live: &LiveRunning<'id>) -> FlowingData<'a, engine!(), part!()> {
         let Self(mut engine) = self;
         engine.part_mut().data = Data::Flowing;
         FlowingData(engine)

@@ -64,7 +64,8 @@ right!(
 );
 right!(
     /// The controller's half of a run: what opens the gate
-    /// ([`ShutGate::open`](crate::ShutGate::open)) and what asks anything
+    /// ([`ShutGate::open`](crate::ShutGate::open)), what lets an interface's data flow, whose
+    /// writes of keys, agreements and rules a stopped radio would lose, and what asks anything
     /// of the running radio. A confirmed start or retune gives one beside
     /// [`Running`], and nothing else makes one: a retune takes both, so
     /// while a retune is asked, runs or failed the gate is not opened.

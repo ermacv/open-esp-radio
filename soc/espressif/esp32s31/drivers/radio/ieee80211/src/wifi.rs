@@ -669,7 +669,10 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
     }
 
     /// The running MAC, for a write of a link or an interface, with what the port keeps of them.
-    /// `None`: the radio is stopped, and the MAC holds nothing to write or to take back.
+    /// `None` has one meaning: the stop came first, and the reset it ends in takes every key,
+    /// agreement, rule and TSF with it, so there is nothing left to write. None comes before a
+    /// start: the data flows by the proof of a run (`LiveRunning`), and an installation stops it
+    /// before the port.
     fn writes(&mut self) -> Option<(&mut LinkWrites, WifiMacHal<'_, C::Mac>)> {
         match &mut self.radio {
             Radio::Runs { mac, .. } => Some((&mut self.writes, mac.access().wifi_mac_hal())),

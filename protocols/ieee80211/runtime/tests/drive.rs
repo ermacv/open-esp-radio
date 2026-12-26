@@ -54,7 +54,7 @@ impl<'id> Parties<'id, Port<'id>> for Party<'id> {
                 self.order = Some(order);
             }
             Tell::EndBinding => self.heard.push(Heard::EndBinding),
-            Tell::DataFlows | Tell::StopNetwork => {}
+            Tell::StopNetwork => {}
         }
     }
     fn ended(&mut self, ended: Ended<'id>) {

@@ -1324,7 +1324,7 @@ fn a_stop_ends_the_agreements_and_their_places_rest_free() {
         assert!(around.net.received.is_empty());
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
         let seen = &mut around.seen;
-        let (_running, _live) =
+        let (_running, live) =
             crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
                 let DataPlace::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
@@ -1336,7 +1336,7 @@ fn a_stop_ends_the_agreements_and_their_places_rest_free() {
         let DataPlace::Rested(data) = engine.data() else {
             panic!("the data is stopped");
         };
-        let _ = data.flows();
+        let _ = data.flows(&live);
         assert!(matches!(engine.data(), DataPlace::Flowing(_)));
     });
 }

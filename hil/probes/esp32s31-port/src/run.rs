@@ -497,7 +497,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         live: &oer_protocols_ieee80211_contracts_lower_mac::LiveRunning<'id>,
         now: Instant,
     ) {
-        role::flows(self.engine);
+        role::flows(self.engine, live);
         if let Some(owed) = role::opens(self.on(now), live) {
             self.owed = owed;
         }
