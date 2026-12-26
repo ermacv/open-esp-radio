@@ -242,9 +242,7 @@ fn an_aborted_publication_makes_its_attempt_s_cost_unknown() {
             aggregate_cost(Protection::None, PSDU, &aggregate),
             TxEstimate::Unknown
         );
-        let withdrawn: SingleOutcome<(), ()> = TxOutcome::Withdrawn(
-            oer_protocols_ieee80211_contracts_lower_mac::WithdrawCause::Disabled,
-        );
+        let withdrawn: SingleOutcome<(), ()> = TxOutcome::Withdrawn;
         assert_eq!(single_cost(&plan, PSDU, &withdrawn), TxEstimate::NONE);
     });
 }

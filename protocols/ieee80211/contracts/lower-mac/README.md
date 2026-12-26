@@ -215,9 +215,10 @@ the draw is asked at each start of the source the engine's turn lends
 (`Publish::lifetime`, shown the chain's frames): the largest remaining
 MSDU lifetime among them, in whole TU, at least one, at most the 500 TU a
 `SupportedEdca` admits (`RemainingLifetime`). A device whose hardware
-cuts a chain that waits too long on its queue cuts it at that time and
-gives its frames back kept; the engine drops the expired ones at the
-settlement. The category's TXOP limit stays in the link's set, the
+cuts a chain that waits too long on its queue cuts it at that time; a port
+takes back what its hardware does not cut. Either ends as `Withdrawn`:
+nothing went, so its frames stay with their numbers, no attempt is spent and
+the window stays; the engine drops the expired ones at the settlement. The category's TXOP limit stays in the link's set, the
 engine's. The device writes the values and keeps none.
 
 | Call | What it does | Its answer |
@@ -310,8 +311,8 @@ mint: shut, open, or closing. What it is lies there alone, and who acts on
 it is lent a view (`TransmitGate::now`). `ShutGate::open` is lent the
 proof that the radio runs (`tests/ui/open_by_a_foreign_run.rs`); a
 publication is lent the `OpenGate`; `OpenGate::begin_close` begins the
-closing, and `ClosingGate::poll` shuts the place once what is on the air
-ended: the data plane's one operation that is begun and polled. A closing
+closing, which takes back each chain that waits for the air (`Withdrawn`), and
+`ClosingGate::poll` shuts the place once what is on the air ended: the data plane's one operation that is begun and polled. A closing
 gate is not closed again and an open one not opened
 (`tests/ui/close_of_a_closing_gate.rs`, `open_of_a_gate_not_shut.rs`).
 

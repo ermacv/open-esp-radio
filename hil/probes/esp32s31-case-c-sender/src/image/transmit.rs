@@ -23,6 +23,7 @@ use oer_ip_espressif_wifi_mac_block::{
 };
 use oer_portable_memory_dma::arena::{Arena, Brand};
 use oer_portable_memory_placement::Occupied;
+use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::Length;
@@ -466,7 +467,7 @@ pub(super) fn begin<'p, 'id>(
 
 impl<'id> Sender<'_, 'id> {
     /// `f` with the port: the book and the device, lent for the call.
-    pub(super) fn with_port<K: SettleCounter, T>(
+    pub(super) fn with_port<K: SettleCounter + Clock, T>(
         &mut self,
         mut mac: MacTransmit<'_, Chip>,
         counter: &K,
@@ -610,6 +611,7 @@ impl<'id> Sender<'_, 'id> {
                 None => 1,
                 Some(TxAnomaly::Completion(_)) => 2,
                 Some(TxAnomaly::DetachStuck) => 3,
+                Some(TxAnomaly::NoEnd) => 5,
             },
         )
     }
@@ -626,7 +628,7 @@ impl<'id> Sender<'_, 'id> {
 
     /// The transmit half's take-down at the MAC's reset: every chain the
     /// reset ended settled, what rests withdrawn.
-    pub(super) fn retire(mut self, mac: &mut ResetMac, counter: &impl SettleCounter) {
+    pub(super) fn retire(mut self, mac: &mut ResetMac, counter: &(impl SettleCounter + Clock)) {
         self.air.ended_by_reset(mac);
         self.with_port(mac.retiring(), counter, |port| {
             for _ in 0..BUFFERS {
@@ -714,7 +716,7 @@ fn end<K>(outcome: SingleOutcome<K, NoDenial>) -> service::FrameEnd {
         TxOutcome::Ended(SingleEnd::ContentionLimit(_)) => service::FrameEnd::ContentionLimit,
         TxOutcome::Ended(SingleEnd::AirDenied { denial, .. }) => match denial {},
         TxOutcome::Expired { .. } => service::FrameEnd::Expired,
-        TxOutcome::Withdrawn(_) => service::FrameEnd::Withdrawn,
+        TxOutcome::Withdrawn => service::FrameEnd::Withdrawn,
         TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout) => {
             service::FrameEnd::HardwareTimeout
         }

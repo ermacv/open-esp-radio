@@ -1886,6 +1886,41 @@ fn an_aggregates_retry_spends_the_attempts_of_its_missed_frames() {
     });
 }
 
+/// An aggregate that loses its slot to another queue spends an attempt of each of its frames, goes
+/// again behind a wider window and unsent, so without the Retry bit, and is given up at its
+/// agreement's attempts (IEEE Std 802.11-2024, 10.23.2.12.1 and 10.23.2.2).
+#[test]
+fn an_aggregate_that_loses_its_slot_spends_an_attempt_of_each_frame() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
+            agree(peer, WmmUserPriority::UP0, 8, &mut around);
+        });
+        for id in 1..=2 {
+            around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
+        }
+        around.port.set_air(BEST_EFFORT, Air::Hold);
+        let _ = engine.offered(&mut around.turn());
+        for _ in 0..2 {
+            around.port.set_air(BEST_EFFORT, Air::Collides);
+            let _ = engine.transmitted(&mut around.turn());
+            around.port.set_air(BEST_EFFORT, Air::Hold);
+        }
+        let [first, second, request] = around.port.published() else {
+            panic!("two attempts, then the word of the window that moved")
+        };
+        assert_eq!((first.frames.len(), second.frames.len()), (2, 2));
+        assert_eq!(request.frames.len(), 1);
+        assert_eq!(request.frames[0][0], 0x84, "a BlockAckReq");
+        let mut fronts = first.frames.iter().chain(&second.frames);
+        assert!(fronts.all(|front| front[1] & 0x08 == 0));
+        assert!(first.backoff < second.backoff);
+        let lost = |event: &&Event| **event == Event::Lost(DataLoss::RetryLimit);
+        assert_eq!(around.seen.0.iter().filter(lost).count(), 2);
+    });
+}
+
 /// An aggregate of a link that ended keeps nothing for the next link: what
 /// it missed goes home, and the new link sends none of it.
 #[test]
@@ -2875,6 +2910,90 @@ fn a_frame_that_loses_its_slot_spends_an_attempt_unsent() {
     assert_eq!(collided, [(15, false), (31, false), (63, false)]);
     let unanswered = run_of([Air::Collides, Air::NoAck, Air::Collides]);
     assert_eq!(unanswered, [(15, false), (31, false), (63, true)]);
+}
+
+/// On a channel that is never free the port takes a frame back at the end of its lifetime, by its own
+/// clock a little before the engine's. The frame stays with what it had left, each publication has a
+/// TU at the least, so the queue does not turn without a pause, and it leaves as expired.
+#[test]
+fn a_frame_on_a_channel_that_is_never_free_expires() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
+        around.port.set_air(BEST_EFFORT, Air::Waits);
+        let _ = engine.offered(&mut around.turn());
+        const TU: u64 = 1_024;
+        let (began, mut rounds) = (around.micros, 0);
+        while !laid(&around).is_empty() {
+            rounds += 1;
+            assert!(rounds < 8, "it leaves");
+            assert_eq!(around.port.published().len(), rounds, "one a round");
+            let units = around.port.published().last().unwrap().lifetime;
+            let units = u64::from(units.time_units().get());
+            assert!(units >= 1);
+            around.pass(units * TU - 900);
+            around.port.set_air(BEST_EFFORT, Air::TakenBack);
+            let _ = engine.transmitted(&mut around.turn());
+            around.port.set_air(BEST_EFFORT, Air::Waits);
+        }
+        assert!(rounds > 1, "the port was the sooner");
+        assert_eq!(around.seen.0, [Event::Lost(DataLoss::Expired)]);
+        assert!(around.micros - began <= AP_LIFETIME.as_micros() + TU);
+        let published = around.port.published();
+        assert_eq!(published.len(), rounds);
+        assert!(
+            published
+                .iter()
+                .all(|went| went.frames == published[0].frames)
+        );
+        assert!(
+            published
+                .iter()
+                .all(|went| went.backoff == published[0].backoff)
+        );
+    });
+}
+
+/// A gate that closes over an aggregate which waits for the air shuts at its settlement. Its frames
+/// go again behind the opening as they were: their numbers, no Retry bit, the window where it was,
+/// and every attempt still theirs.
+#[test]
+fn an_aggregate_taken_back_by_a_closing_gate_goes_again_as_it_was() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
+            agree(peer, WmmUserPriority::UP0, 8, &mut around);
+        });
+        for id in 1..=2 {
+            around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
+        }
+        around.port.set_air(BEST_EFFORT, Air::Waits);
+        let _ = engine.offered(&mut around.turn());
+        let _ = close_gate!(station_flowing(&mut *engine), around);
+        let _ = engine.transmitted(&mut around.turn());
+        assert_eq!(engine.gate.is(), GateIs::Shut, "nothing is waited for");
+        assert_eq!(laid(&around).len(), 2);
+        let lost = |event: &Event| matches!(event, Event::Lost(_));
+        assert!(!around.seen.0.iter().any(lost), "{:?}", around.seen.0);
+        around.port.set_air(BEST_EFFORT, Air::Hold);
+        let _ = open_gate!(station_flowing(&mut *engine), around);
+        let _ = engine.round(&mut around.turn());
+        let [first, again] = around.port.published() else {
+            panic!("it goes again")
+        };
+        assert_eq!(first.frames.len(), 2);
+        assert_eq!(first.frames, again.frames);
+        assert_eq!(first.backoff, again.backoff);
+        // Its agreement gives two attempts, and none is spent.
+        for left in [2, 0] {
+            around.port.set_air(BEST_EFFORT, Air::NoAck);
+            let _ = engine.transmitted(&mut around.turn());
+            around.port.set_air(BEST_EFFORT, Air::Hold);
+            assert_eq!(laid(&around).len(), left);
+        }
+    });
 }
 
 /// An end with neither a transmission nor a collision leaves the contention window where it was

@@ -654,6 +654,7 @@ impl RateControl for Steadily {
             rate: match self.0.at.get() {
                 service::Rate::Ofdm24M => PhyRate::Legacy(LegacyRate::Ofdm24M),
                 service::Rate::HtMcs7 => PhyRate::Ht(HT),
+                service::Rate::Dsss1M => PhyRate::Legacy(LegacyRate::Dsss1M),
             },
             transmissions: self.0.attempts.get(),
             protection: Protection::None,
@@ -675,6 +676,13 @@ impl RateControl for Steadily {
 
     /// Every end counts here, that of a frame that was not on the air too.
     fn alone_settled<A: AckSnr, D>(&mut self, _: Instant, outcome: &SingleOutcome<A, D>) {
+        if let TxOutcome::Withdrawn = outcome {
+            // No end of the handler's is its own.
+            let mut settled = self.0.settled.get();
+            settled.withdrawn = settled.withdrawn.saturating_add(1);
+            self.0.settled.set(settled);
+            return;
+        }
         self.0.settles(|settled| match outcome {
             outcome if outcome.is_delivered() => &mut settled.acknowledged,
             TxOutcome::Ended(SingleEnd::ContentionLimit(None)) => &mut settled.collided,
