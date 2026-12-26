@@ -34,7 +34,6 @@
 extern crate std;
 
 use core::cell::Cell;
-use core::num::NonZeroU16;
 use core::task::{Context, Poll, Waker};
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
@@ -58,21 +57,20 @@ use oer_protocols_ieee80211_contracts_lower_mac::PLACES as PORT_PLACES;
 use oer_protocols_ieee80211_contracts_lower_mac::data::Sealed;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregateWent, Agreement, AgreementAt,
-    AgreementSlot, Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BlockAckReport,
-    ByCategory, ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Channel, ControlCommands,
-    Delivery, Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupAt, GroupSlot, HardwareIs,
-    HeSu, Ieee80211Capabilities, IndeterminateCause, InstalledGroup, InstalledPairwise,
-    InterfaceCounts, InterfaceLayout, InterfaceProtection, InterfaceRole, Joins, Laying,
-    LayingBlock, Layout, LayoutRights, LinkCommands, LongestAmpdu, LowerMacCapabilities, NoBuffer,
-    NotLaid, PairwiseAt, PairwiseSlot, PlaceSet, PortBase, PortKey, PortRates, PortWake, Ppdu,
-    Protection, Publish, Published, QueueNow, RadioLayout, RadioPort, RateSupport, ReceiveOff,
-    ReceivePort, Receiving, Released, Rest, Retired, RetuneCause, RetuneFailure, RetunePoll,
-    Retuning, RingUnits, RoomsHome, Running, RxHead, RxMeta, Seal, Sent, SentOf, Settlement,
-    Signal, SingleEnd, SingleOutcome, SinglePhy, SingleResponse, SingleWent, Staged, StagedPlaces,
-    StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll,
-    StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs, TsfRunning,
-    TsfStopped, TxContender, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole,
-    Waiting,
+    AgreementSlot, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BlockAckReport, ByCategory,
+    ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Channel, ControlCommands, Delivery, Facts,
+    FrameRoom, FrameSet, FrontLength, GatePort, GroupAt, GroupSlot, HardwareIs, HeSu,
+    Ieee80211Capabilities, IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceCounts,
+    InterfaceLayout, InterfaceProtection, InterfaceRole, Joins, Laying, LayingBlock, Layout,
+    LayoutRights, LinkCommands, LongestAmpdu, LowerMacCapabilities, NoBuffer, NotLaid, PairwiseAt,
+    PairwiseSlot, PlaceSet, PortBase, PortKey, PortRates, PortWake, Ppdu, Protection, Publish,
+    Published, QueueNow, RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving,
+    Released, Rest, Retired, RetuneCause, RetuneFailure, RetunePoll, Retuning, RingUnits,
+    RoomsHome, Running, RxHead, RxMeta, Seal, Sent, SentOf, Settlement, Signal, SingleEnd,
+    SingleOutcome, SinglePhy, SingleResponse, SingleWent, Staged, StagedPlaces, StartFailed,
+    StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped,
+    Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped,
+    TxContender, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole, Waiting,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
@@ -287,8 +285,8 @@ pub enum Air {
     Ack,
     /// The receiver does not.
     NoAck,
-    /// The queue times out: sent or not is not known.
-    Timeout,
+    /// The hardware refuses its key: sent or not is not known.
+    RefusesKey,
     /// The air denies it.
     Deny,
     /// Its protection exchange draws no CTS: its MPDU does not reach the
@@ -1833,7 +1831,6 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             if air.holds() {
                 continue;
             }
-            let on_air = on_air_at(&ppdu);
             chain.is = ChainIs::Ended(match ppdu {
                 Ppdu::Single(went) => {
                     let asked = self.lists.of(chain.from).next();
@@ -1858,7 +1855,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                     };
                     Sent::Single {
                         went,
-                        outcome: single_end(on_air, told, air, report),
+                        outcome: single_end(told, air, report),
                     }
                 }
                 Ppdu::Aggregate(went) => {
@@ -1873,7 +1870,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                     };
                     Sent::Aggregate {
                         went,
-                        outcome: aggregate_end(on_air, air, report),
+                        outcome: aggregate_end(air, report),
                     }
                 }
             });
@@ -2080,15 +2077,6 @@ fn going(ppdu: &WentAs) -> (Went, PhyRate, Vec<Protection>) {
     }
 }
 
-/// The air's record of the rate a chain went at.
-fn on_air_at(ppdu: &WentAs) -> OnAirAir {
-    let (_, rate, _) = going(ppdu);
-    OnAirAir {
-        transmissions: NonZeroU16::MIN,
-        rate,
-    }
-}
-
 /// The model's evidence of a response: it came, and nothing of its signal was measured.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ModelResponse;
@@ -2109,42 +2097,29 @@ impl BlockAckSnr for ModelResponse {
 /// received it. A BlockAckReq is answered by the BlockAck of `report`, and a frame that solicits
 /// one and is none by nobody.
 fn single_end(
-    on_air: OnAirAir,
     response: TxResponse,
     air: Air,
     report: Option<BlockAckReport>,
 ) -> SingleOutcome<ModelResponse, ()> {
-    match air {
-        Air::Ack if response == TxResponse::BlockAck => TxOutcome::Ended(match report {
-            Some(report) => SingleEnd::Delivered {
-                air: on_air,
-                response: SingleResponse::BlockAck {
-                    report,
-                    ack: ModelResponse,
-                },
-            },
-            None => SingleEnd::AckTimeout(on_air),
-        }),
+    TxOutcome::Ended(match air {
+        Air::Ack if response == TxResponse::BlockAck => match report {
+            Some(report) => SingleEnd::Delivered(SingleResponse::BlockAck {
+                report,
+                ack: ModelResponse,
+            }),
+            None => SingleEnd::AckTimeout,
+        },
         Air::Ack | Air::NoAck if response == TxResponse::None => {
-            TxOutcome::Ended(SingleEnd::Delivered {
-                air: on_air,
-                response: SingleResponse::Unsolicited,
-            })
+            SingleEnd::Delivered(SingleResponse::Unsolicited)
         }
-        Air::Timeout => TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout),
-        Air::Ack => TxOutcome::Ended(SingleEnd::Delivered {
-            air: on_air,
-            response: SingleResponse::Ack(ModelResponse),
-        }),
-        Air::NoAck => TxOutcome::Ended(SingleEnd::AckTimeout(on_air)),
-        Air::NoCts => TxOutcome::Ended(SingleEnd::CtsTimeout(None)),
-        Air::Collides => TxOutcome::Ended(SingleEnd::ContentionLimit(None)),
-        Air::TakenBack => TxOutcome::Withdrawn,
-        Air::Deny | Air::Hold | Air::Waits => TxOutcome::Ended(SingleEnd::AirDenied {
-            denial: (),
-            air: None,
-        }),
-    }
+        Air::Ack => SingleEnd::Delivered(SingleResponse::Ack(ModelResponse)),
+        Air::NoAck => SingleEnd::AckTimeout,
+        Air::NoCts => SingleEnd::CtsTimeout,
+        Air::Collides => SingleEnd::ContentionLimit,
+        Air::Deny | Air::Hold | Air::Waits => SingleEnd::AirDenied(()),
+        Air::RefusesKey => return TxOutcome::Indeterminate(IndeterminateCause::KeyRefused),
+        Air::TakenBack => return TxOutcome::Withdrawn,
+    })
 }
 
 /// What the peer's next BlockAck says.
@@ -2191,27 +2166,19 @@ fn block_ack<'f>(frames: impl Iterator<Item = &'f [u8]>, says: PeerSays) -> Bloc
 
 /// An aggregate's end at `air`, answered with `report` where the air
 /// answers.
-fn aggregate_end(
-    on_air: OnAirAir,
-    air: Air,
-    report: BlockAckReport,
-) -> AggregateOutcome<ModelResponse, ()> {
-    match air {
-        Air::Timeout => TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout),
-        Air::Ack => TxOutcome::Ended(AggregateEnd::Delivered {
-            air: on_air,
+fn aggregate_end(air: Air, report: BlockAckReport) -> AggregateOutcome<ModelResponse, ()> {
+    TxOutcome::Ended(match air {
+        Air::Ack => AggregateEnd::Delivered {
             report,
             ack: ModelResponse,
-        }),
-        Air::NoAck => TxOutcome::Ended(AggregateEnd::AckTimeout(on_air)),
-        Air::NoCts => TxOutcome::Ended(AggregateEnd::CtsTimeout(None)),
-        Air::Collides => TxOutcome::Ended(AggregateEnd::ContentionLimit(None)),
-        Air::TakenBack => TxOutcome::Withdrawn,
-        Air::Deny | Air::Hold | Air::Waits => TxOutcome::Ended(AggregateEnd::AirDenied {
-            denial: (),
-            air: None,
-        }),
-    }
+        },
+        Air::NoAck => AggregateEnd::AckTimeout,
+        Air::NoCts => AggregateEnd::CtsTimeout,
+        Air::Collides => AggregateEnd::ContentionLimit,
+        Air::Deny | Air::Hold | Air::Waits => AggregateEnd::AirDenied(()),
+        Air::RefusesKey => return TxOutcome::Indeterminate(IndeterminateCause::KeyRefused),
+        Air::TakenBack => return TxOutcome::Withdrawn,
+    })
 }
 
 impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortBase<'id>

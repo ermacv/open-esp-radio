@@ -78,7 +78,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
 - **A chain has one of three ends of the MAC's**: its completion; its lifetime over in its queue; or the
   slot lost to another queue of ours, of a lower hardware number. The last raises the queue's
   collision bit alone, and while it stands the queue sends nothing and has no timeout. The device
-  disables the queue, clears the bit and gives the chain back as `ContentionLimit(None)`, by which
+  disables the queue, clears the bit and gives the chain back as `ContentionLimit`, by which
   the engine counts an attempt and widens the window. The bank's cause of it is an event: it goes
   down at the handler's first clear, the queue's bit standing
   (`HW_WIFIMAC_TX_COLLISION_CAUSE_IS_AN_EVENT_20261226`).

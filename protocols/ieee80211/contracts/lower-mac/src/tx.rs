@@ -3,15 +3,10 @@
 //! A single MPDU's publication is one transmission at one stage
 //! ([`TxStage`]): its rate and its protection. Its retries are the
 //! engine's, by its plan ([`RetryPlan`]), which never crosses the port; its
-//! one [`TxOutcome`] reports how the transmission ended and at which rate
-//! it went. The header the caller encodes lives in a transmit buffer of the
-//! port; the body, such as a network frame's payload, travels by
-//! ownership as a [`TxBody`]. Whether the backend sends the body from its
-//! owner's memory or copies it into its own is the backend's choice, not
-//! the contract's.
+//! one [`TxOutcome`] reports how the transmission ended. At which rate
+//! it went its chain says ([`SingleWent`](crate::SingleWent),
+//! [`AggregateWent`](crate::AggregateWent)).
 
-use crate::FrameSet;
-use core::num::NonZeroU16;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
@@ -29,32 +24,6 @@ pub enum TxResponse {
     /// A BlockAckReq answered by a BlockAck, whose starting sequence and
     /// bitmap the completion reports.
     BlockAck,
-}
-
-/// The end of an MPDU that an attempt carries by ownership: a network
-/// frame's payload, which the caller does not copy.
-///
-/// The backend holds the body from the attempt's admission until the
-/// [`crate::LowerMacTerminal::TxCompleted`] carries it back. A `Sent` MPDU
-/// retains its body inside the returned buffer for retransmission;
-/// [`crate::TxBufferPool::renew`] returns both memory and body. A fresh
-/// returned MPDU gives its body back beside its memory, and each subframe of
-/// an aggregate holds its own. Dropping a body is how
-/// its owner learns it is no longer needed: a consumer that drops the
-/// completion event drops its bodies, and a backend that discards an
-/// attempt, as an uninstall does, drops them with it.
-pub trait TxBody {
-    /// The octets the MPDU ends with.
-    fn bytes(&self) -> &[u8];
-}
-
-/// No body: the body type of a backend part that takes attempts whose
-/// bodies its owner already placed, such as a driver behind a backend that
-/// copies them.
-impl TxBody for core::convert::Infallible {
-    fn bytes(&self) -> &[u8] {
-        match *self {}
-    }
 }
 
 /// Medium protection sent ahead of the PPDU in the same attempt.
@@ -95,27 +64,6 @@ pub enum TxPower {
     MaxDbm(oer_protocols_ieee80211_wire::power::Dbm),
 }
 
-/// One hardware publication observed by a retry planner. This is not a
-/// terminal of a port attempt: the backend carries its plan through to
-/// [`TxOutcome`].
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum TxStatus {
-    /// The PPDU went out and the solicited response, if any, arrived.
-    Success,
-    /// No ACK or BlockAck arrived.
-    AckTimeout,
-    /// The protection exchange drew no CTS.
-    CtsTimeout,
-    /// The attempt lost contention or collided before a response.
-    Collision,
-    /// Hardware timed out without a completion; the publication outcome
-    /// is unknown. This ends the attempt as Indeterminate, never a retry.
-    TimedOut,
-    /// Hardware refused the attempt's key; whether anything went out is
-    /// unknown. This ends the attempt as Indeterminate, never a retry.
-    KeyRefused,
-}
-
 /// The BlockAck the recipient answered an A-MPDU or BlockAckReq with.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct BlockAckReport {
@@ -141,8 +89,6 @@ impl BlockAckReport {
 /// Why a published MPDU's outcome cannot be established.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IndeterminateCause {
-    /// Hardware timed out and no completion arrived before detachment.
-    HardwareTimeout,
     /// Hardware refused the attempt's key.
     KeyRefused,
     /// The radio's stop ended the chain on the air: whether its frames
@@ -189,21 +135,11 @@ impl TxEstimate {
     }
 }
 
-/// The MPDU transmissions an attempt made, the first included, and the rate
-/// of the last of them. It exists only when at least one went out.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Air {
-    /// Exact MPDU transmission count; this is not a publication count.
-    pub transmissions: NonZeroU16,
-    /// The rate the last transmission went at.
-    pub rate: crate::PhyRate,
-}
-
 /// The SNR sample of a backend's ACK evidence, which its hardware may not
 /// report for every accepted response: a property of the backend, as
 /// [`SignalMetadata`](crate::SignalMetadata) is of its receive metadata. A
 /// policy that needs it requires this trait of
-/// [`PortTypes::AckEvidence`](crate::PortTypes::AckEvidence), and a backend
+/// [`TxTypes::Ack`](crate::TxTypes::Ack), and a backend
 /// without it does not build with that policy.
 pub trait AckSnr {
     /// The response's SNR sample.
@@ -212,7 +148,7 @@ pub trait AckSnr {
 
 /// The SNR sample of a backend's BlockAck evidence for an aggregate, which
 /// its hardware may not report for every accepted BlockAck: the evidence
-/// type ([`PortTypes::BlockAckEvidence`](crate::PortTypes::BlockAckEvidence))
+/// type ([`TxTypes::BlockAck`](crate::TxTypes::BlockAck))
 /// names why, and this trait splits it into a sample or none, with no
 /// default value.
 pub trait BlockAckSnr {
@@ -267,114 +203,69 @@ pub enum SingleResponse<A> {
 /// The known end of a single MPDU's one transmission, with the backend's
 /// response evidence `A` and lost-air evidence `D`.
 ///
-/// A delivery without a transmission is not representable. The response
-/// variant is the one the backend observed; which response the frame
-/// solicited is the frame's kind, which this outcome does not carry.
-///
-/// ```compile_fail,E0063
-/// use oer_protocols_ieee80211_contracts_lower_mac::{SingleEnd, SingleResponse};
-/// fn delivered() -> SingleEnd<(), ()> {
-///     SingleEnd::Delivered { response: SingleResponse::Unsolicited }
-/// }
-/// ```
-///
-/// ```
-/// use core::num::NonZeroU16;
-/// use oer_protocols_ieee80211_contracts_lower_mac::{Air, PhyRate, SingleEnd, SingleResponse};
-/// fn delivered(rate: PhyRate) -> SingleEnd<i8, ()> {
-///     let air = Air { transmissions: NonZeroU16::MIN, rate };
-///     SingleEnd::Delivered { air, response: SingleResponse::Ack(20) }
-/// }
-/// ```
+/// The response variant is the one the backend observed; which response the frame
+/// solicited is the frame's kind, which this outcome does not carry. Each end says of itself whether
+/// the MPDU was on the air: a delivery and an ACK timeout, once; the others, not.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SingleEnd<A, D> {
-    /// The solicited response arrived, or the frame solicited none.
-    Delivered {
-        /// The transmissions it took.
-        air: Air,
-        /// The response that ended it.
-        response: SingleResponse<A>,
-    },
-    /// The transmission drew no ACK or BlockAck.
-    AckTimeout(Air),
-    /// The protection exchange drew no CTS; `None` when the MPDU did not
-    /// reach the air.
-    CtsTimeout(Option<Air>),
-    /// Internal contention exhausted the backend's budget. No rate sample.
-    ContentionLimit(Option<Air>),
-    /// Coexistence denied the air, which the backend `D` tells apart. No
+    /// It went, and the solicited response arrived, or the frame solicited none: that response.
+    Delivered(SingleResponse<A>),
+    /// It went and drew no ACK or BlockAck.
+    AckTimeout,
+    /// Its protection exchange drew no CTS: the MPDU did not go. No rate sample.
+    CtsTimeout,
+    /// Another queue of the port had its slot, or its protection exchange failed: the MPDU did not
+    /// go. No rate sample.
+    ContentionLimit,
+    /// Coexistence denied the air, which the backend `D` tells apart: the MPDU did not go. No
     /// rate sample.
-    AirDenied {
-        /// The backend's evidence of the denial.
-        denial: D,
-        /// The transmissions made before it.
-        air: Option<Air>,
-    },
+    AirDenied(D),
 }
 
-/// The known end of an aggregate's plan, with the backend's BlockAck
+/// The known end of an aggregate's one transmission, with the backend's BlockAck
 /// evidence `B` and lost-air evidence `D`. A delivered aggregate always
 /// carries its BlockAck: an aggregate solicits one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AggregateEnd<B, D> {
     /// A BlockAck answered the aggregate.
     Delivered {
-        /// The transmissions it took.
-        air: Air,
         /// The BlockAck's sequence window.
         report: BlockAckReport,
         /// The backend's evidence of the BlockAck.
         ack: B,
     },
-    /// The plan exhausted its BlockAck response budget.
-    AckTimeout(Air),
-    /// The plan exhausted its protection response budget; `None` when no
-    /// MPDU of the attempt reached air.
-    CtsTimeout(Option<Air>),
-    /// Internal contention exhausted the backend's budget. No rate sample.
-    ContentionLimit(Option<Air>),
-    /// Coexistence denied the air. No rate sample.
-    AirDenied {
-        /// The backend's evidence of the denial.
-        denial: D,
-        /// The transmissions made before it.
-        air: Option<Air>,
-    },
+    /// It went and drew no BlockAck.
+    AckTimeout,
+    /// Its protection exchange drew no CTS: no MPDU of it went.
+    CtsTimeout,
+    /// Another queue of the port had its slot, or its protection exchange failed: no MPDU of it
+    /// went. No rate sample.
+    ContentionLimit,
+    /// Coexistence denied the air: no MPDU of it went. No rate sample.
+    AirDenied(D),
 }
 
 /// One rate observation of an ended single MPDU.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RateSample<'a, A> {
-    /// An ACK or a BlockAck answered the frame.
-    Acked {
-        /// The transmissions it took.
-        air: Air,
-        /// The backend's evidence of the response.
-        ack: &'a A,
-    },
+    /// An ACK or a BlockAck answered the frame: the backend's evidence of the response.
+    Acked(&'a A),
     /// The frame solicited no response and went out.
-    Unsolicited(Air),
-    /// The plan ended without its response.
-    Unanswered(Air),
+    Unsolicited,
+    /// It went, and no response came.
+    Unanswered,
 }
 
 impl<A, D> SingleEnd<A, D> {
-    /// The end's radio-rate observation: none for contention exhaustion,
-    /// lost air or a protection failure before any MPDU went out.
+    /// The end's radio-rate observation: none where the MPDU did not go.
     pub const fn rate_sample(&self) -> Option<RateSample<'_, A>> {
         match self {
-            Self::Delivered {
-                air,
-                response: SingleResponse::Unsolicited,
-            } => Some(RateSample::Unsolicited(*air)),
-            Self::Delivered {
-                air,
-                response: SingleResponse::Ack(ack) | SingleResponse::BlockAck { ack, .. },
-            } => Some(RateSample::Acked { air: *air, ack }),
-            Self::AckTimeout(air) | Self::CtsTimeout(Some(air)) => {
-                Some(RateSample::Unanswered(*air))
+            Self::Delivered(SingleResponse::Unsolicited) => Some(RateSample::Unsolicited),
+            Self::Delivered(SingleResponse::Ack(ack) | SingleResponse::BlockAck { ack, .. }) => {
+                Some(RateSample::Acked(ack))
             }
-            Self::CtsTimeout(None) | Self::ContentionLimit(_) | Self::AirDenied { .. } => None,
+            Self::AckTimeout => Some(RateSample::Unanswered),
+            Self::CtsTimeout | Self::ContentionLimit | Self::AirDenied(_) => None,
         }
     }
 }
@@ -382,27 +273,17 @@ impl<A, D> SingleEnd<A, D> {
 /// The sole terminal of an admitted operation, beside its owned resources;
 /// `E` is a single MPDU's [`SingleEnd`] or an aggregate's [`AggregateEnd`].
 ///
-/// A hardware timeout is final: the backend does not republish the MPDU.
-/// A completion already observed takes priority over the timeout. Only
-/// `Ended` claims an exact transmission count; rate selection ignores
-/// withdrawals, indeterminate outcomes, contention exhaustion and lost air.
-/// The next operation in the queue may proceed after every terminal.
+/// Rate selection ignores what was withdrawn, what is indeterminate and every end of an MPDU that did
+/// not go. The next operation in the queue may proceed after every terminal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TxOutcome<E> {
-    /// MSDUs aged before publication or retry.
-    /// All owners return, including live subframes for re-formation.
-    /// No attempt owned by hardware is aborted and no rate sample is made.
-    Expired {
-        /// Positions of expired MSDUs in the returned payload.
-        msdus: FrameSet,
-    },
     /// The port took it back as it waited for the air: its lifetime ended, or the gate closes. Nothing
     /// of it went, so it is no attempt and no collision: its frames stay with their numbers, and
     /// the contention window is where it was.
     Withdrawn,
-    /// The plan has a known result. Returned MPDUs are `Sent`.
+    /// The transmission has a known end.
     Ended(E),
-    /// Final unknown outcome. Returned MPDUs are `Sent`; Data retires them.
+    /// Whether it went is not known, and never will be: the engine retires its frames.
     Indeterminate(IndeterminateCause),
 }
 
@@ -416,13 +297,13 @@ impl<A, D> SingleOutcome<A, D> {
     pub const fn rate_sample(&self) -> Option<RateSample<'_, A>> {
         match self {
             Self::Ended(end) => end.rate_sample(),
-            Self::Expired { .. } | Self::Withdrawn | Self::Indeterminate(_) => None,
+            Self::Withdrawn | Self::Indeterminate(_) => None,
         }
     }
 
     /// Whether the frame was delivered.
     pub const fn is_delivered(&self) -> bool {
-        matches!(self, Self::Ended(SingleEnd::Delivered { .. }))
+        matches!(self, Self::Ended(SingleEnd::Delivered(_)))
     }
 }
 

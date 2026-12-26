@@ -77,10 +77,9 @@ pub use rx::{
     Aggregation, LinkMetric, RxCryptoStatus, RxEvidence, RxMeta, RxMetadata, SignalMetadata,
 };
 pub use tx::{
-    AckSnr, AggregateEnd, AggregateOutcome, Air, BlockAckReport, BlockAckSnr, IndeterminateCause,
+    AckSnr, AggregateEnd, AggregateOutcome, BlockAckReport, BlockAckSnr, IndeterminateCause,
     Protection, RETRY_STAGES, RateSample, RetryPlan, RetryStage, SingleEnd, SingleOutcome,
-    SingleResponse, Snr, SnrSample, TxBody, TxEstimate, TxOutcome, TxPower, TxResponse, TxStage,
-    TxStatus,
+    SingleResponse, Snr, SnrSample, TxEstimate, TxOutcome, TxPower, TxResponse, TxStage,
 };
 pub use types::{ArbiterAuthority, ArbiterPool};
 

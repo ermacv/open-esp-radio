@@ -21,9 +21,8 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, TxTypes};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, BlockAckReport, ChainKey, DataPlanePort, Delivery, FrameSet,
-    HardwareIs, Ieee80211Capabilities, PairwiseAt, PhyRate, PortBase, PortRates, Sent, SentOf,
-    Settlement, SingleEnd, SingleOutcome, SupportedEdca, TxContender, TxEstimate, TxOutcome,
-    TxPort, VifRole,
+    HardwareIs, Ieee80211Capabilities, PairwiseAt, PortBase, PortRates, Sent, SentOf, Settlement,
+    SingleEnd, SingleOutcome, SupportedEdca, TxContender, TxEstimate, TxOutcome, TxPort, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{self, Told};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
@@ -289,94 +288,34 @@ impl Default for Frame {
 /// What an aggregate's end says of the attempt of its frames.
 const fn aggregate_tried<B, D>(outcome: &AggregateOutcome<B, D>) -> Tried {
     match outcome {
-        TxOutcome::Ended(
-            AggregateEnd::Delivered { .. }
-            | AggregateEnd::AckTimeout(_)
-            | AggregateEnd::CtsTimeout(Some(_))
-            | AggregateEnd::ContentionLimit(Some(_))
-            | AggregateEnd::AirDenied { air: Some(_), .. },
-        )
+        TxOutcome::Ended(AggregateEnd::Delivered { .. } | AggregateEnd::AckTimeout)
         | TxOutcome::Indeterminate(_) => Tried::Sent,
-        TxOutcome::Ended(AggregateEnd::CtsTimeout(None) | AggregateEnd::ContentionLimit(None)) => {
-            Tried::OffAir
-        }
-        TxOutcome::Ended(AggregateEnd::AirDenied { air: None, .. })
-        | TxOutcome::Expired { .. }
-        | TxOutcome::Withdrawn => Tried::Not,
+        TxOutcome::Ended(AggregateEnd::CtsTimeout | AggregateEnd::ContentionLimit) => Tried::OffAir,
+        TxOutcome::Ended(AggregateEnd::AirDenied(_)) | TxOutcome::Withdrawn => Tried::Not,
     }
 }
 
 /// The same of a single's: its MPDU went on the air, or whether it went is not known.
 pub(crate) const fn single_tried<A, D>(outcome: &SingleOutcome<A, D>) -> Tried {
     match outcome {
-        TxOutcome::Ended(
-            SingleEnd::Delivered { .. }
-            | SingleEnd::AckTimeout(_)
-            | SingleEnd::CtsTimeout(Some(_))
-            | SingleEnd::ContentionLimit(Some(_))
-            | SingleEnd::AirDenied { air: Some(_), .. },
-        )
+        TxOutcome::Ended(SingleEnd::Delivered(_) | SingleEnd::AckTimeout)
         | TxOutcome::Indeterminate(_) => Tried::Sent,
-        TxOutcome::Ended(SingleEnd::CtsTimeout(None) | SingleEnd::ContentionLimit(None)) => {
-            Tried::OffAir
-        }
-        TxOutcome::Ended(SingleEnd::AirDenied { air: None, .. })
-        | TxOutcome::Expired { .. }
-        | TxOutcome::Withdrawn => Tried::Not,
+        TxOutcome::Ended(SingleEnd::CtsTimeout | SingleEnd::ContentionLimit) => Tried::OffAir,
+        TxOutcome::Ended(SingleEnd::AirDenied(_)) | TxOutcome::Withdrawn => Tried::Not,
     }
 }
 
-/// Whether a chain's end was a transmission or a collision: such a one alone moves the contention
-/// window.
+/// Whether the end of `sent` moves the contention window of its category: a transmission does, or a
+/// collision, and nothing else.
 ///
 /// SOURCE: IEEE Std 802.11-2024, 10.23.2.2: the window stays where a backoff is invoked with
 /// neither, reasons a), g) and h).
-const fn contends_anew<A, B, D>(outcome: &Outcome<'_, A, B, D>) -> bool {
-    match outcome {
-        Outcome::Single(outcome) => {
-            !matches!(single_tried(outcome), Tried::Not)
-                || matches!(outcome, TxOutcome::Ended(SingleEnd::ContentionLimit(_)))
-        }
-        Outcome::Aggregate(outcome) => {
-            !matches!(aggregate_tried(outcome), Tried::Not)
-                || matches!(outcome, TxOutcome::Ended(AggregateEnd::ContentionLimit(_)))
-        }
-    }
-}
-
-/// The outcome of a chain of either form.
-enum Outcome<'o, A, B, D> {
-    Single(&'o SingleOutcome<A, D>),
-    Aggregate(&'o AggregateOutcome<B, D>),
-}
-
-/// Whether the end of `sent` moves the contention window of its category ([`contends_anew`]).
 pub(crate) const fn moves_the_window<K, B, D>(sent: &Sent<K, B, D>) -> bool {
-    contends_anew(&match sent {
-        Sent::Single { outcome, .. } => Outcome::Single(outcome),
-        Sent::Aggregate { outcome, .. } => Outcome::Aggregate(outcome),
-    })
-}
-
-/// The rate an aggregate's last transmission went at.
-const fn aggregate_rate<B, D>(outcome: &AggregateOutcome<B, D>) -> Option<PhyRate> {
-    match outcome {
-        TxOutcome::Ended(
-            AggregateEnd::Delivered { air, .. }
-            | AggregateEnd::AckTimeout(air)
-            | AggregateEnd::CtsTimeout(Some(air))
-            | AggregateEnd::ContentionLimit(Some(air))
-            | AggregateEnd::AirDenied { air: Some(air), .. },
-        ) => Some(air.rate),
-        TxOutcome::Ended(
-            AggregateEnd::CtsTimeout(None)
-            | AggregateEnd::ContentionLimit(None)
-            | AggregateEnd::AirDenied { air: None, .. },
-        )
-        | TxOutcome::Expired { .. }
-        | TxOutcome::Withdrawn
-        | TxOutcome::Indeterminate(_) => None,
-    }
+    let tried = match sent {
+        Sent::Single { outcome, .. } => single_tried(outcome),
+        Sent::Aggregate { outcome, .. } => aggregate_tried(outcome),
+    };
+    !matches!(tried, Tried::Not)
 }
 
 /// Whether `record`'s MSDU, of a link whose data was let go at `let_go`, outlived `lifetime`,
@@ -803,10 +742,6 @@ where
                 outcome: TxOutcome::Indeterminate(_),
                 ..
             } => Some(DataLoss::Indeterminate),
-            Sent::Single {
-                outcome: TxOutcome::Expired { .. },
-                ..
-            } => Some(DataLoss::Expired),
             _ if expired(
                 record,
                 link.let_go,
@@ -915,9 +850,7 @@ where
         };
         let cost = match &sent {
             Sent::Single { went, outcome } => single_cost(went, tally.psdu.octets(), outcome),
-            Sent::Aggregate { went, outcome } => {
-                aggregate_cost(went.protection, tally.psdu.octets(), outcome)
-            }
+            Sent::Aggregate { went, outcome } => aggregate_cost(went, tally.psdu.octets(), outcome),
         };
         let current =
             matches!(settling, Settling::Running { .. }) && tally.chain_link == ChainLink::Current;
@@ -940,7 +873,7 @@ where
         let lesson = match sent {
             _ if !current => None,
             Sent::Single { outcome, .. } => Some(RateLesson::Single(outcome)),
-            Sent::Aggregate { outcome, .. } => {
+            Sent::Aggregate { went, outcome } => {
                 let answered = matches!(outcome, TxOutcome::Ended(AggregateEnd::Delivered { .. }));
                 let settled = AggregateSettled {
                     tid: queue.tid(),
@@ -951,7 +884,11 @@ where
                     dropped: tally.dropped,
                     holes: (tally.transmission == Transmission::First && answered)
                         .then_some(tally.missed),
-                    rate: aggregate_rate(&outcome),
+                    rate: matches!(
+                        outcome,
+                        TxOutcome::Ended(AggregateEnd::Delivered { .. } | AggregateEnd::AckTimeout)
+                    )
+                    .then_some(went.rate),
                 };
                 report(events, || DataEvent::AggregateSettled(settled));
                 if tally.not_told != 0 {
