@@ -182,6 +182,7 @@ fn the_parts_stand_in_the_records_order() {
             "runtime-indirect-sites.txt",
             "runtime-copies.txt",
             "runtime-futures.txt",
+            "runtime-generics.txt",
             "runtime-panics.txt",
             "placement.txt",
             "bootstrap-placement.txt",
@@ -210,6 +211,7 @@ fn copies() -> Part {
             entries: Vec::new(),
             roots: None,
             sites: Vec::new(),
+            paths: Vec::new(),
         },
     }
 }

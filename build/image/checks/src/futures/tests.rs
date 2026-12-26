@@ -496,6 +496,7 @@ fn a_copy_in_a_poll_is_a_value_returned_by_value_a_future_or_unnamed() {
             // Exactly the size listed.
             site(8, 1024),
         ],
+        paths: Vec::new(),
     };
     let poll = frame("app::outer::{closure#0}", "/root/src/app.rs:30");
     let chains = Chains(BTreeMap::from([

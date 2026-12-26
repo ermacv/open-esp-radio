@@ -254,6 +254,20 @@ listed one by one, the largest first and the variable ones last; the JSON
 carries both marks on every site. How often a site runs is not known statically:
 a mark says where it may repeat, and decides nothing.
 
+**On the longest path.** For each interrupt level, exception and task root the
+report names the copies on its longest path (`runtime-stretches.txt`, the path of
+the most instructions from the root's entry to its return), the most passed first:
+how often the path passes the copy, its size, its caller (a generic one by its
+definition) and its source line, and of the whole path the passes and the octets.
+Each loop is passed once, so a copy in a loop counts once; the longest path may
+hardly ever run. It says where to look with a board's figure beside it, and decides
+nothing.
+
+`runtime-generics.txt` (`oer_build_image_report::generics`) names each generic
+function of the runtime by its definition, the generic arguments left out, with the
+code of all its instances together and their number, the largest first. What the
+compiler inlined is in its caller's.
+
 **One thing of it is a check, `copies` (`copies::held`).** A copy of a constant
 size above the stack policy's `max_copy_bytes` (2048), in any function a root
 reaches, is refused with its size, its function, its source innermost first and
@@ -519,6 +533,10 @@ Each ELF contains:
   partial roots. Following #369,
   local analysis can yield partial facts; operation exhaustion is an error and
   is never reported as a successful partial summary.
+
+`cargo fw sizes` compares two parts of the runtime's analysis too: the copies on
+each root's longest path, by root, size, caller and source file (a line moves with
+any change above it), in passes; and the generic functions, in bytes and instances.
 
 `cargo fw sizes` reads two output directories; its thresholds and verdicts are
 documented in [the build README](../build/README.md#size-summaries-and-verdicts).

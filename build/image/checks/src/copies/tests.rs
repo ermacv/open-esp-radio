@@ -173,6 +173,48 @@ fn each_site_and_each_root_s_totals_name_the_roots_that_reach_it() {
 }
 
 #[test]
+fn a_root_s_longest_path_names_its_copies_and_how_often_it_passes_them() {
+    let (image, roots) = two_roots();
+    let sites = sites(&image, &[], Some(&roots));
+    let mut found = copies(&image, &sites, &Nowhere, Path::new("/root"), Some(&roots)).unwrap();
+    let entry = |name: &str| image.symbol(name).unwrap();
+    found.paths = paths(
+        &image,
+        &sites,
+        &[
+            ("hart0-P2".to_owned(), entry("irq_root")),
+            ("T0".to_owned(), entry("task_root")),
+            ("T1".to_owned(), entry("memmove")),
+        ],
+    );
+    let on_paths: Vec<(String, Option<u32>, String, u64)> = found
+        .on_paths()
+        .into_iter()
+        .map(|(copy, passes)| (copy.root.to_owned(), copy.bytes, copy.caller, passes))
+        .collect();
+    // The copy that no root reaches lies on no path.
+    assert_eq!(
+        on_paths,
+        [
+            ("T0".to_owned(), Some(640), "oer_driver::poll".to_owned(), 1),
+            (
+                "hart0-P2".to_owned(),
+                Some(1240),
+                "oer_station::poll_action".to_owned(),
+                1
+            ),
+        ]
+    );
+    let report = found.render();
+    assert!(
+        report.contains("\nhart0-P2: 1 passes, 1240 B of a known size"),
+        "{report}"
+    );
+    assert!(report.contains("\nT1: 0 passes, 0 B"), "{report}");
+    assert!(report.contains("\n1\t640\toer_driver::poll\t"), "{report}");
+}
+
+#[test]
 fn the_machine_readable_sites_hold_return_addresses_code_ranges_and_roots() {
     let (image, roots) = two_roots();
     let sites = sites(&image, &[], Some(&roots));
@@ -572,6 +614,7 @@ fn held_to_limits(sites: Vec<recorded::CopySite>) -> Result<()> {
             entries: Vec::new(),
             roots: Some(vec!["CPU0".into()]),
             sites,
+            paths: Vec::new(),
         },
         &Limits {
             any: 2_048,

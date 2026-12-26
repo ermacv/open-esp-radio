@@ -322,7 +322,7 @@ fn value_keys(part: &Part) -> Vec<String> {
 
 /// A source line's file: `path:line` without its line, which moves with
 /// any edit above it.
-fn file_of(line: &str) -> &str {
+pub(crate) fn file_of(line: &str) -> &str {
     match line.rsplit_once(':') {
         Some((file, number))
             if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) =>

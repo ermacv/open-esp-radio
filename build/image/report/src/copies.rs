@@ -27,6 +27,47 @@ pub struct Copies {
     /// The labels of the analysed roots; none when none were.
     pub roots: Option<Vec<String>>,
     pub sites: Vec<CopySite>,
+    /// The longest path of each root that has one (`runtime-stretches.txt`),
+    /// by the copies on it.
+    pub paths: Vec<CopyPath>,
+}
+
+/// The copies on one root's longest path, from its entry to its return, each
+/// loop passed once.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopyPath {
+    pub root: String,
+    pub passes: Vec<Pass>,
+}
+
+/// How often a longest path passes one site of [`Copies::sites`].
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pass {
+    pub site: u32,
+    pub passes: u64,
+}
+
+/// A copy on a root's longest path as two builds know it: its sites of one
+/// caller, size and source line together.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct PathCopy<'c> {
+    pub root: &'c str,
+    /// None where the size is not told.
+    pub bytes: Option<u32>,
+    /// The caller, a generic one by its definition alone.
+    pub caller: String,
+    /// The line the copy stands for, innermost, or nothing.
+    pub line: &'c str,
+}
+
+impl PathCopy<'_> {
+    /// Its size for a reader.
+    pub fn size(&self) -> String {
+        self.bytes
+            .map_or_else(|| "variable".to_owned(), |bytes| bytes.to_string())
+    }
 }
 
 /// A function's code range and name.
@@ -138,6 +179,73 @@ impl Totals {
 }
 
 impl Copies {
+    /// The copies on the longest paths, each with how many times its path
+    /// passes it.
+    pub fn on_paths(&self) -> BTreeMap<PathCopy<'_>, u64> {
+        let sites: BTreeMap<u32, &CopySite> =
+            self.sites.iter().map(|site| (site.site, site)).collect();
+        let mut found: BTreeMap<PathCopy<'_>, u64> = BTreeMap::new();
+        for path in &self.paths {
+            for &Pass { site, passes } in &path.passes {
+                let Some(site) = sites.get(&site) else {
+                    continue;
+                };
+                let count = found
+                    .entry(PathCopy {
+                        root: &path.root,
+                        bytes: site.bytes,
+                        caller: crate::generics::definition(&site.caller.name)
+                            .unwrap_or_else(|| site.caller.name.clone()),
+                        line: site.source.first().map_or("", String::as_str),
+                    })
+                    .or_default();
+                *count = count.saturating_add(passes);
+            }
+        }
+        found
+    }
+
+    /// The longest paths' part of the text report.
+    fn render_paths(&self, out: &mut String) {
+        push_line!(
+            out,
+            "\non the longest path of each root, each loop passed once (runtime-stretches.txt): how often the path passes a copy, not how often one runs"
+        );
+        let found = self.on_paths();
+        for path in &self.paths {
+            let mut rows: Vec<(&PathCopy<'_>, u64)> = found
+                .iter()
+                .filter(|(copy, _)| copy.root == path.root)
+                .map(|(copy, &passes)| (copy, passes))
+                .collect();
+            rows.sort_by(|a, b| {
+                b.1.cmp(&a.1)
+                    .then(b.0.bytes.cmp(&a.0.bytes))
+                    .then(a.0.cmp(b.0))
+            });
+            let passes = rows
+                .iter()
+                .fold(0_u64, |sum, (_, passes)| sum.saturating_add(*passes));
+            let octets = rows.iter().fold(0_u64, |sum, (copy, passes)| {
+                sum.saturating_add(u64::from(copy.bytes.unwrap_or(0)).saturating_mul(*passes))
+            });
+            push_line!(
+                out,
+                "{}: {passes} passes, {octets} B of a known size (passes, bytes, caller, source):",
+                path.root
+            );
+            for (copy, passes) in rows {
+                push_line!(
+                    out,
+                    "{passes}\t{}\t{}\t{}",
+                    copy.size(),
+                    copy.caller,
+                    copy.line
+                );
+            }
+        }
+    }
+
     /// The roots column of a site's line: the labels, `-` for none, `?`
     /// when the roots were not analysed.
     fn roots_column(&self, site: &CopySite) -> String {
@@ -287,6 +395,7 @@ impl Copies {
                 site.source.join(" <- "),
             );
         }
+        self.render_paths(&mut out);
         out
     }
 }
