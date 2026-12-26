@@ -239,11 +239,28 @@ pub trait BlockAckSnr {
     fn snr_sample(&self) -> SnrSample;
 }
 
+/// The signal of a response over the noise, in dB, as a signed octet holds it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(transparent)]
+pub struct Snr(i8);
+
+impl Snr {
+    /// `db` dB.
+    pub const fn new(db: i8) -> Self {
+        Self(db)
+    }
+
+    /// The dB.
+    pub const fn db(self) -> i8 {
+        self.0
+    }
+}
+
 /// Whether a response carried an SNR measurement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SnrSample {
-    /// The backend measured the response's SNR, in dB.
-    Measured(i8),
+    /// The backend measured the response's SNR.
+    Measured(Snr),
     /// The backend has no measurement of this response.
     Unmeasured,
 }
@@ -509,6 +526,16 @@ impl<R> RetryPlan<R> {
         Self {
             first,
             rest: core::array::from_fn(|_| None),
+        }
+    }
+
+    /// The plan of `first` and those of `rest` that there are, in order: as many
+    /// as a plan holds, so there is no refusal.
+    pub fn of(first: RetryStage<R>, rest: [Option<RetryStage<R>>; RETRY_STAGES - 1]) -> Self {
+        let mut stages = rest.into_iter().flatten();
+        Self {
+            first,
+            rest: core::array::from_fn(|_| stages.next()),
         }
     }
 

@@ -44,7 +44,6 @@ pub mod rate_code;
 pub mod rate_control;
 pub mod rate_record;
 pub mod rate_schedule;
-pub mod rate_selection;
 pub mod retry_ladder;
 
 pub use he_txop::EspressifHeTxopRtsBudget;

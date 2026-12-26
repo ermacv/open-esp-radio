@@ -11,25 +11,30 @@ decisions leave as values, and nothing waits.
 | --- | --- | --- |
 | `retry` | The limits of one MPDU's retries and the seam of its attempts' rates | `RetryLimits`, a `RateLadder` |
 | `ampdu` | The limits of an A-MPDU's retries | `AmpduRetryPolicy` |
-| `rate_control` | The first rate of a peer's MPDUs and A-MPDUs, one controller per peer (a station's access point, each station of an access point), learning from each exchange, starting from the `LinkMetric` (signal over the noise floor, required) of the frame that made the link | `RatePeer`, `MpduOutcome`, `BlockAckTally` |
-| `rate_selection` | The retry plan of each frame an interface sends, by what it is for (`FrameRates`: probe, control, data), learning from each terminal and from the association with its peer; `RateSelection` is the seam a service drives, over the port's receive metadata and ACK evidence | `RatePeer`, `SingleOutcome` |
+| `rate_control` | The rates of a peer's data: the whole retry plan of an MPDU sent alone, the rate of an A-MPDU and the profile of the peer's sounding reports, one controller per peer (a station's access point, each station of an access point), learning from each exchange, starting from the `LinkMetric` (signal over the noise floor, required) of the frame that made the link | `RatePeer`, the width that may go now, `SingleOutcome`, `AggregateOutcome` |
 | `protection` | RTS/CTS or CTS-to-self and the control-frame rate for each PPDU, as the port's `Protection`, with the BSS facts it reads (`BssProtection`, `BasicRates`) | `BssProtection`, dot11RTSThreshold, an `HeTxopRtsBudget` |
 | `block_ack` | What a `BlockAckReport` tells of the frames sent (`Told`), nothing of those before its start, and its bits of numbers that did not go (`EarlyBits`); agreement negotiation, the receive agreements of an interface's peers and their reordering | `BlockAckReport`, received ADDBA, DELBA and BlockAckReq frames |
-| `management` | The attempt budget of a management frame: seven for unicast (dot11ShortRetryLimit), one for broadcast | a legacy rate |
+| `management` | The attempt budget of a management frame: seven for unicast (dot11ShortRetryLimit), one for broadcast; and its rate (`management_rate`) | a legacy rate; the band and the BSS's `BasicRates` |
 | `phy_mode` | The PHY of one association, its format and width (`PhyMode`), and the decision a join takes before its request (`NegotiatedPhy`), whose elements it carries | `AssociationCapabilities` |
 
-`RateControl` observes a `NonZeroU16` transmission count with `MpduOutcome`
+`RateControl` is told a `NonZeroU16` transmission count with `MpduOutcome`
 for an ordinary MPDU, or a checked `BlockAckTally` for an aggregate. A tally
-cannot contain zero attempts or more acknowledgements than attempts. The
-controller returns `AmpduUnavailable` directly when it has no aggregate
-state, before changing its rate or ACK-SNR filter.
+cannot contain zero attempts or more acknowledgements than attempts. What of a
+settled outcome is such a lesson is read in one place, the contract's own
+`alone_settled` and `aggregate_settled`: an attempt that never went on the air, and an
+end that says nothing of the channel, teach nothing. Every controller
+takes both; a link without aggregates never has their lesson.
+
+A controller is asked with the width that may go now, because that is a fact of the moment: a link
+made at 40 MHz whose channel, or whose network's rules, leave it 20 is answered with the same MCS
+at 20 MHz. The record behind the answer stays, and so 40 MHz are back when the channel is.
 
 `RatePeer` retains the nonempty `NegotiatedLegacyRates` from both rate elements,
 including non-basic rates. This set bounds legacy data, control and retry
 fallback on every PHY. An association with no recognized legacy rate is
 refused; a non-HT `PhyMode` alone does not imply OFDM support.
 
-`rate_selection::management_rate(band, Option<&BasicRates>)` derives the
+`management::management_rate(band, Option<&BasicRates>)` derives the
 management/group rate above the driver: the lowest advertised basic rate
 the band admits. Without a known BSS it selects DSSS 1 Mb/s in 2.4 GHz or
 OFDM 6 Mb/s in 5 GHz. A supplied empty or incompatible set refuses TX;
@@ -102,9 +107,7 @@ sends best effort, and a category whose admission control is mandatory is closed
 station, which holds no admission, so the frame takes the canonical priority of the next
 lower open category. That priority names the frame's TID, its sequence space and its access
 category together. A changed ACM applies to the next MSDU; a numbered one keeps its TID.
-`rate_selection::RateSelection::learn` routes a terminal's sample to the
-record of its frame class (probe, control, data), only for a current link's
-completion that carries one. `monitor` selects the frames a monitor keeps
+`monitor` selects the frames a monitor keeps
 and revalidates a retained injection request; the channels it visits
 (`monitor/channels.rs`) are outside the build. These owners accept decoded wire
 values and retain no executor, HAL or chip dependency.

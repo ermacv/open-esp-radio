@@ -19,7 +19,6 @@ oer-portable-time-values = { path = "../../../../../../portable/time/values" }
 
 [dev-dependencies]
 oer-portable-time-contracts-clock = { path = "../../../../../../portable/time/contracts/clock" }
-oer-tools-test-ui-cases = { path = "../../../../../../tools/test/ui-cases" }
 
 [lints]
 workspace = true

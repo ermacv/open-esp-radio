@@ -1,4 +1,8 @@
-//! The transmission budget of a management frame.
+//! The transmission budget of a management frame, and its rate.
+
+mod rate;
+
+pub use rate::management_rate;
 
 use core::num::NonZeroU8;
 

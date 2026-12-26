@@ -12,27 +12,31 @@
 //! backend receives each attempt's rate.
 
 use core::cmp::Ordering;
+use core::marker::PhantomData;
+use core::mem::MaybeUninit;
 use core::num::{NonZeroU16, NonZeroU32};
 
 use crate::rate_record::{
-    BeamformingReportRate, RateCode, RateScheduleKind, RateScheduleRecordState, RateScheduleRef,
-    RecordIndex,
+    RateCode, RateScheduleKind, RateScheduleRecordState, RateScheduleRef, RecordIndex,
 };
-use crate::rate_schedule::schedule_state;
+use crate::rate_schedule::{schedule_attempts, schedule_state};
+use crate::retry_ladder::ordinary_retry_rate;
 use oer_portable_time_values::{Duration, Instant};
-use oer_protocols_ieee80211_contracts_lower_mac::{BlockAckSnr, LinkMetric, SnrSample};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    Band, Ieee80211Capabilities, LinkMetric, Protection, RateSupport, RetryPlan, RetryStage, Snr,
+    Width,
+};
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
-    AmpduUnavailable, BlockAckTally, MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer,
+    BlockAckTally, MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer, SoundingReport,
 };
-use {
-    oer_protocols_ieee80211_contracts_lower_mac::{PhyFormat, Width},
-    oer_protocols_ieee80211_wire::{
-        channel::ChannelWidth,
-        he::{HeDcmConstellation, HeMcsNssSupport},
-        phy::{
-            FecCoding, HeGiLtf, HeMcs, HeRate, HtMcs, HtRate, LegacyRate, PhyRate, PpduBandwidth,
-        },
+use oer_protocols_ieee80211_wire::{
+    channel::ChannelWidth,
+    he::{HeDcmConstellation, HeMcsNssSupport},
+    ht::HtPeerCapabilities,
+    phy::{
+        Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, HtGuardInterval, HtMcs, HtRate, LegacyRate,
+        PhyRate, PpduBandwidth,
     },
 };
 
@@ -68,23 +72,6 @@ pub enum Standing {
     Settled,
     /// A faster record that is tried.
     Trial,
-}
-
-/// The signal of a response over the noise, in dB.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(transparent)]
-pub struct Snr(i8);
-
-impl Snr {
-    /// `db` dB.
-    pub const fn new(db: i8) -> Self {
-        Self(db)
-    }
-
-    /// The dB.
-    pub const fn db(self) -> i8 {
-        self.0
-    }
 }
 
 /// A share of what was sent, in 128 parts: the vendor's Q7.
@@ -150,27 +137,27 @@ impl AckSnrFilter {
         }
         let filtered = match *self {
             // The vendor's midpoint without a sample before.
-            Self::Empty => Snr(0),
-            Self::Fed {
-                latest: Snr(latest),
-                filtered: Snr(filtered),
-            } => {
+            Self::Empty => Snr::new(0),
+            Self::Fed { latest, filtered } => {
+                let (latest, sample) = (latest.db(), sample.db());
                 // The floor of the mean (`rcUpdateAckSnr`, `srai a4, a5, 1`),
                 // which lies between the two.
                 let midpoint = (latest >> 1)
-                    .wrapping_add(sample.0 >> 1)
-                    .wrapping_add(latest & sample.0 & 1);
+                    .wrapping_add(sample >> 1)
+                    .wrapping_add(latest & sample & 1);
                 // A weighted mean of two octets is one: the vendor's byte store
                 // (`rcUpdateAckSnr`, `sb a5, 1(a0)`) loses nothing.
-                let mean = i32::from(filtered)
+                let mean = i32::from(filtered.db())
                     .saturating_mul(3)
                     .saturating_add(i32::from(midpoint))
                     / 4;
-                Snr(oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
-                    mean.cast_unsigned(),
+                Snr::new(
+                    oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
+                        mean.cast_unsigned(),
+                    )
+                    .get()
+                    .cast_signed(),
                 )
-                .get()
-                .cast_signed())
             }
         };
         *self = Self::Fed {
@@ -1013,12 +1000,12 @@ pub struct StaRateControlAssociationInput {
 pub struct StaRateControlAssociation {
     fallback: RateScheduleRef,
     schedule_count: u8,
-    control_schedule: RateScheduleRef,
-    beamforming_report: BeamformingReportRate,
+    report: SoundingReport,
     ack_snr: AckSnrFilter,
     runtime: RateControlState,
-    /// The A-MPDU walk of an HT or HE link; no other link has one.
-    ampdu_runtime: Option<AmpduRateControlState>,
+    /// The A-MPDU walk, which every link has. One that sends no aggregates never
+    /// moves it.
+    ampdu_runtime: AmpduRateControlState,
 }
 
 impl StaRateControlAssociation {
@@ -1030,30 +1017,19 @@ impl StaRateControlAssociation {
             peer_highest_rate: input.peer_highest_rate,
             long_range_rates: input.long_range_rates,
         });
-        let beamforming_report =
-            beamforming_report_rate_for_metric(input.link_metric, input.he_low_metric_report);
-        let ampdu_runtime = selection
-            .ampdu
-            .map(|initial| AmpduRateControlState::new(initial, selection.fastest));
+        let report = sounding_report(input.link_metric, input.he_low_metric_report);
         Self {
             fallback: selection.fallback,
             schedule_count: selection.schedule_count,
-            control_schedule: control_schedule(input.phy, input.p2p),
-            beamforming_report,
+            report,
             ack_snr: AckSnrFilter::new(),
             runtime: RateControlState::new(selection.current, selection.fastest, selection.floor),
-            ampdu_runtime,
+            ampdu_runtime: AmpduRateControlState::new(selection.ampdu, selection.fastest),
         }
     }
 
     pub const fn current_schedule(&self) -> RateScheduleRef {
         self.runtime.current_schedule.reference
-    }
-
-    /// Schedule record of every non-data frame this association sends:
-    /// management, BlockAck control, power-management Null and EAPOL.
-    pub const fn control_schedule(&self) -> RateScheduleRef {
-        self.control_schedule
     }
 
     pub const fn fallback_schedule(&self) -> RateScheduleRef {
@@ -1068,15 +1044,13 @@ impl StaRateControlAssociation {
         self.schedule_count
     }
 
-    pub const fn current_ampdu_schedule(&self) -> Option<RateScheduleRef> {
-        match &self.ampdu_runtime {
-            Some(runtime) => Some(runtime.current_schedule()),
-            None => None,
-        }
+    pub const fn current_ampdu_schedule(&self) -> RateScheduleRef {
+        self.ampdu_runtime.current_schedule()
     }
 
-    pub const fn beamforming_report(&self) -> BeamformingReportRate {
-        self.beamforming_report
+    /// The profile of the peer's sounding reports, chosen by the link's metric.
+    pub const fn report(&self) -> SoundingReport {
+        self.report
     }
 
     /// Update the running ACK-SNR estimate with one decoded successful result.
@@ -1099,23 +1073,19 @@ impl StaRateControlAssociation {
     /// and then what the ends together say ([`RateControlState::evaluate`]).
     pub fn update_tx_per(&mut self, now: Instant, retries: u32) -> TxPerUpdate {
         let update = self.runtime.update_tx_per(now, retries);
-        let aggregates = self
-            .ampdu_runtime
-            .as_ref()
-            .and_then(|walk| match walk.evaluated {
-                Last::At(evaluated) => Some(Aggregates {
-                    evaluated,
-                    schedule: walk.current_schedule,
-                }),
-                Last::Never => None,
-            });
+        let aggregates = match self.ampdu_runtime.evaluated {
+            Last::At(evaluated) => Some(Aggregates {
+                evaluated,
+                schedule: self.ampdu_runtime.current_schedule,
+            }),
+            Last::Never => None,
+        };
         self.runtime
             .evaluate(now, self.ack_snr.filtered(), aggregates);
         update
     }
 
-    /// Apply a checked aggregate observation, or return its unavailable
-    /// controller before changing ACK-SNR or rate state.
+    /// Apply a checked aggregate observation.
     ///
     /// An unmeasured BlockAck leaves the ACK-SNR filter as it is, and the
     /// window and rate decision run on the current filtered SNR. This is a
@@ -1140,16 +1110,12 @@ impl StaRateControlAssociation {
         &mut self,
         now: Instant,
         tally: BlockAckTally,
-        ack: &impl BlockAckSnr,
-    ) -> Result<AmpduRateDecision, AmpduUnavailable> {
-        let Some(runtime) = &mut self.ampdu_runtime else {
-            return Err(AmpduUnavailable);
-        };
-        match ack.snr_sample() {
-            SnrSample::Measured(sample) => self.ack_snr.update(Snr::new(sample)),
-            SnrSample::Unmeasured => {}
+        snr: Option<Snr>,
+    ) -> AmpduRateDecision {
+        if let Some(sample) = snr {
+            self.ack_snr.update(sample);
         }
-        let decision = runtime.observe_block_ack(
+        let decision = self.ampdu_runtime.observe_block_ack(
             now,
             tally,
             self.ack_snr.filtered(),
@@ -1162,11 +1128,11 @@ impl StaRateControlAssociation {
             // Exact scalar side effect of `rcClearCurAMPDUSched`.
             self.runtime.current_schedule.standing = Standing::Settled;
         }
-        Ok(decision)
+        decision
     }
 
-    pub const fn ampdu_runtime(&self) -> Option<&AmpduRateControlState> {
-        self.ampdu_runtime.as_ref()
+    pub const fn ampdu_runtime(&self) -> &AmpduRateControlState {
+        &self.ampdu_runtime
     }
 
     pub const fn runtime(&self) -> &RateControlState {
@@ -1196,9 +1162,9 @@ pub(crate) struct PhyModeSelection {
     pub fastest: RecordIndex,
     pub schedule_count: u8,
     pub index_map: RateIndexMap,
-    /// The initial A-MPDU record of HT and HE, whose rate derives the initial
-    /// A-MPDU limit.
-    pub ampdu: Option<RateScheduleRef>,
+    /// The initial A-MPDU record: of HT and HE the current one, or the vendor's
+    /// floor of it; of a format without aggregates the current one.
+    pub ampdu: RateScheduleRef,
 }
 
 // Constant schedules are constructed only from literal compile-time values.
@@ -1216,47 +1182,13 @@ macro_rules! literal_schedule {
     }};
 }
 
-/// Non-data schedule of an interface whose association has not selected
-/// one: `rc11BSchedTbl` record 3, 1 Mbit/s with a 32-publication budget.
-///
-/// SOURCE(esp32s31): `libpp[trc.o]::trc_init` stores this record at trc `+0x68`
-/// (and `+0x64`, `+0x6c`) of the interface's default trc, which every frame
-/// uses until `ic_set_sta` enables the association's own trc; station
-/// authentication and association frames therefore use it.
-pub const DEFAULT_CONTROL_SCHEDULE: RateScheduleRef =
-    literal_schedule!(RateScheduleKind::Dot11B, 3);
-
 /// The literal schedule records the selection names, checked at build.
 const LORA_0: RateScheduleRef = literal_schedule!(RateScheduleKind::Lora, 0);
 const LORA_1: RateScheduleRef = literal_schedule!(RateScheduleKind::Lora, 1);
 const P2P_DOT11G_7: RateScheduleRef = literal_schedule!(RateScheduleKind::P2pDot11G, 7);
 const BASIC_OFDM_0: RateScheduleRef = literal_schedule!(RateScheduleKind::BasicOfdm, 0);
-const DOT11B_3: RateScheduleRef = DEFAULT_CONTROL_SCHEDULE;
+const DOT11B_3: RateScheduleRef = literal_schedule!(RateScheduleKind::Dot11B, 3);
 const DOT11B_0: RateScheduleRef = literal_schedule!(RateScheduleKind::Dot11B, 0);
-
-/// Non-data schedule `rcUpdatePhyMode` stores at trc `+0x68`.
-///
-/// `rcGetSched` selects it for every frame that is not ordinary data
-/// (descriptor word 0 bit 3 clear or bit 25 set): management, BlockAck
-/// control, power-management Null and EAPOL, whose classification sets bit 25.
-///
-/// SOURCE(esp32s31): `libpp[trc.o]::rcUpdatePhyMode` and `libpp[trc.o]::rcGetSched`, and
-/// `libnet80211.a::ic_set_vif`, whose flag is set only by
-/// `esp_wifi_config_11b_rate`: an 802.11b-only association keeps
-/// `rc11BSchedTbl` record 3, 802.11g/n/ax use `Basic11BGSched`, the flagged
-/// 802.11g association uses `rcP2P11GSchedTbl` record 7 while flagged n/ax
-/// keep the `trc_init` record, and LoRa uses `rcLoRaSchedTbl`.
-const fn control_schedule(phy: StaRateControlPhy, peering: Peering) -> RateScheduleRef {
-    match (phy, peering.is_p2p()) {
-        (StaRateControlPhy::Dot11B, _) => DEFAULT_CONTROL_SCHEDULE,
-        (StaRateControlPhy::Lora, _) => LORA_0,
-        (StaRateControlPhy::Dot11G, true) => P2P_DOT11G_7,
-        (StaRateControlPhy::Ht | StaRateControlPhy::He, true) => DEFAULT_CONTROL_SCHEDULE,
-        (StaRateControlPhy::Dot11G | StaRateControlPhy::Ht | StaRateControlPhy::He, false) => {
-            BASIC_OFDM_0
-        }
-    }
-}
 
 // Both arms are independently checked literals: a runtime family choice
 // never creates a raw index that needs a fallback record.
@@ -1408,7 +1340,7 @@ pub(crate) fn select_phy_mode(input: PhyModeSelectionInput) -> PhyModeSelection 
                 },
                 6,
                 RateIndexMap::Dot11B,
-                None,
+                current,
             )
         }
         StaRateControlPhy::Dot11G => {
@@ -1445,7 +1377,7 @@ pub(crate) fn select_phy_mode(input: PhyModeSelectionInput) -> PhyModeSelection 
                 },
                 if input.p2p.is_p2p() { 8 } else { 13 },
                 RateIndexMap::Dot11G,
-                None,
+                current,
             )
         }
         StaRateControlPhy::Ht | StaRateControlPhy::He => {
@@ -1486,10 +1418,10 @@ pub(crate) fn select_phy_mode(input: PhyModeSelectionInput) -> PhyModeSelection 
                 } else {
                     RateIndexMap::Dot11N
                 },
-                Some(limit_schedule),
+                limit_schedule,
             )
         }
-        StaRateControlPhy::Lora => (LORA_0, LORA_0, LORA_1, 2, RateIndexMap::Lora, None),
+        StaRateControlPhy::Lora => (LORA_0, LORA_0, LORA_1, 2, RateIndexMap::Lora, LORA_0),
     };
 
     PhyModeSelection {
@@ -1508,25 +1440,26 @@ pub(crate) fn select_phy_mode(input: PhyModeSelectionInput) -> PhyModeSelection 
     }
 }
 
-/// The report's profile at a link's metric.
+/// The report's profile at a link's metric: mode one with code 16, mode two with
+/// code 16, DCM and the extended range, or mode zero with code 11.
 ///
 /// SOURCE(esp32s31): complete `libpp[trc.o]::trc_set_bf_report_rate`, as
 /// `rcLowerSched`, `rcUpSched` and `rcUpdatePhyMode` call it with the signed
 /// metric.
-pub const fn beamforming_report_rate_for_metric(
+pub const fn sounding_report(
     metric: LinkMetric,
     features: HeLowMetricReportFeatures,
-) -> BeamformingReportRate {
+) -> SoundingReport {
     // Record offsets 0x8f and 0x90: the DCM receive and the ER SU
     // permission.
     if metric.db() > 13 {
-        BeamformingReportRate::LowestIndex
+        SoundingReport::LowestIndex
     } else if matches!(features.dcm_receive, DcmReceive::Supported)
         && features.extended_range_single_user_permitted
     {
-        BeamformingReportRate::DcmExtendedRange
+        SoundingReport::DcmExtendedRange
     } else {
-        BeamformingReportRate::Ofdm6M
+        SoundingReport::Ofdm6M
     }
 }
 
@@ -1536,89 +1469,215 @@ pub const fn beamforming_report_rate_for_metric(
 /// station; an access point keeps one per associated station with it, a
 /// use of ours.
 ///
-/// A schedule's HT rate takes the link's width and, whatever guard interval
+/// A schedule's HT rate takes the width it is asked with, the link's at the
+/// most, and, whatever guard interval
 /// the schedule names, the short one wherever the peer supports it at that
 /// width and the long one otherwise; an HE rate
 /// takes 0.8 us with one HE-LTF where the peer supports it, two otherwise,
-/// and LDPC where the peer receives it. A schedule
+/// LDPC where the peer receives it and the port sends it, and no MCS above
+/// the port's. A schedule
 /// without a portable rate (the vendor's Long Range modes) sends at the
 /// vendor station's fallback: 54 Mb/s legacy, or HT MCS 7 with the long
 /// guard interval.
-pub struct EspressifRateControl {
+///
+/// The records were recovered from a chip without a 5 GHz band, where 1 Mb/s
+/// DSSS is not allowed: a port with one builds no controller, nor one without the
+/// DSSS, CCK and OFDM rates that every schedule ends with. HT, HE and LDPC a port
+/// may lack: no link has a format that it does not send.
+///
+/// ```compile_fail,E0080
+/// # use oer_portable_values_bounded::Set;
+/// # use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::EspressifRateControl;
+/// # use oer_protocols_ieee80211_contracts_lower_mac::*;
+/// # use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
+/// # use oer_protocols_ieee80211_core_upper_mac::rate_control::{RateControl, RatePeer};
+/// # const fn caps(bands: Set<Band>) -> LowerMacCapabilities {
+/// #     LowerMacCapabilities {
+/// #         bands, formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
+/// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ht_max_mcs: HtMcs::new(7),
+/// #             he_max_mcs: HeMcs::new(9), he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+/// #             he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE },
+/// #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE, max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
+/// #         tx_power_ceiling_min_dbm: None,
+/// #         individual_no_ack: PhyFormat::NonHt.set(),
+/// #         station_receive_filters: ReceiveRule::BSS_MEMBER,
+/// #         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
+/// #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(), rx_block_ack_max_window: None,
+/// #         rx_amsdu_in_ampdu: false,
+/// #         edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(), edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
+/// #         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
+/// #     }
+/// # }
+/// struct DualBand;
+/// impl Ieee80211Capabilities for DualBand {
+///     const CAPS: LowerMacCapabilities = caps(Band::Ghz2_4.set().union(Band::Ghz5.set()));
+/// }
+/// fn link(peer: &RatePeer, port: &RateSupport, metric: LinkMetric) {
+///     let mut slot = core::mem::MaybeUninit::uninit();
+///     let _controller = EspressifRateControl::<DualBand>::place(&mut slot, (), peer, port, metric);
+/// }
+/// # core::hint::black_box(link as fn(&RatePeer, &RateSupport, LinkMetric));
+/// ```
+///
+/// The same port without its 5 GHz band builds one:
+///
+/// ```
+/// # use oer_portable_values_bounded::Set;
+/// # use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::EspressifRateControl;
+/// # use oer_protocols_ieee80211_contracts_lower_mac::*;
+/// # use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
+/// # use oer_protocols_ieee80211_core_upper_mac::rate_control::{RateControl, RatePeer};
+/// # const fn caps(bands: Set<Band>) -> LowerMacCapabilities {
+/// #     LowerMacCapabilities {
+/// #         bands, formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
+/// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ht_max_mcs: HtMcs::new(7),
+/// #             he_max_mcs: HeMcs::new(9), he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+/// #             he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE },
+/// #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE, max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
+/// #         tx_power_ceiling_min_dbm: None,
+/// #         individual_no_ack: PhyFormat::NonHt.set(),
+/// #         station_receive_filters: ReceiveRule::BSS_MEMBER,
+/// #         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
+/// #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(), rx_block_ack_max_window: None,
+/// #         rx_amsdu_in_ampdu: false,
+/// #         edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(), edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
+/// #         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
+/// #     }
+/// # }
+/// struct SingleBand;
+/// impl Ieee80211Capabilities for SingleBand {
+///     const CAPS: LowerMacCapabilities = caps(Band::Ghz2_4.set());
+/// }
+/// fn link(peer: &RatePeer, port: &RateSupport, metric: LinkMetric) {
+///     let mut slot = core::mem::MaybeUninit::uninit();
+///     let _controller = EspressifRateControl::<SingleBand>::place(&mut slot, (), peer, port, metric);
+/// }
+/// # core::hint::black_box(link as fn(&RatePeer, &RateSupport, LinkMetric));
+/// ```
+pub struct EspressifRateControl<K> {
     association: StaRateControlAssociation,
     decode: RateDecode,
+    port: PhantomData<fn() -> K>,
+}
+
+/// What a port must carry for the vendor's records.
+struct Port<K>(PhantomData<fn() -> K>);
+
+impl<K: Ieee80211Capabilities> Port<K> {
+    const CHECKED: () = {
+        if K::CAPS.bands.includes(Band::Ghz5.set()) {
+            panic!("the vendor's rate records are recovered for 2.4 GHz only");
+        }
+        let rates = K::CAPS.rates;
+        if !(rates.dsss_cck.is_supported() && rates.ofdm.is_supported()) {
+            panic!("the vendor's records name DSSS/CCK and OFDM rates");
+        }
+        if let Some(mcs) = rates.ht_max_mcs
+            && mcs.index() < 7
+        {
+            panic!("the vendor's HT records name MCS 0-7");
+        }
+    };
 }
 
 /// What turns a schedule into a rate the association can send.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct RateDecode {
     legacy_rates: NegotiatedLegacyRates,
-    format: PhyFormat,
-    ht_bandwidth: PpduBandwidth,
-    ht_gi: oer_protocols_ieee80211_wire::phy::HtGuardInterval,
+    /// The link's width.
+    width: Width,
+    ht: Option<HtPeerCapabilities>,
     he_800ns_gi_ltf: HeGiLtf,
     he_ldpc: bool,
+    /// The highest HE MCS that the port sends.
+    he_most: Option<HeMcs>,
+}
+
+/// An HT rate's bandwidth and guard interval.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct HtForm {
+    bandwidth: PpduBandwidth,
+    guard: HtGuardInterval,
 }
 
 impl RateDecode {
-    fn rate(self, schedule: RateScheduleRef) -> PhyRate {
+    /// The form of an HT rate `width` wide at the most: never wider than the link.
+    fn ht_form(self, width: Width) -> HtForm {
+        let (bandwidth, channel) = match (self.width, width) {
+            (Width::Mhz40, Width::Mhz40) => (PpduBandwidth::Mhz40, ChannelWidth::Mhz40Above),
+            (Width::Mhz20, _) | (_, Width::Mhz20) => (PpduBandwidth::Mhz20, ChannelWidth::Mhz20),
+        };
+        let short = self
+            .ht
+            .is_some_and(|ht| ht.supports_short_guard_interval(channel));
+        HtForm {
+            bandwidth,
+            guard: if short {
+                HtGuardInterval::Short
+            } else {
+                HtGuardInterval::Normal
+            },
+        }
+    }
+
+    fn rate(self, schedule: RateScheduleRef, width: Width) -> PhyRate {
+        let form = self.ht_form(width);
         let code = schedule_state(schedule).rate;
-        match crate::rate_code::phy_rate(
-            schedule.kind(),
-            code,
-            self.ht_bandwidth,
-            self.he_800ns_gi_ltf,
-        ) {
+        let decoded =
+            crate::rate_code::phy_rate(schedule.kind(), code, form.bandwidth, self.he_800ns_gi_ltf);
+        match decoded {
             // A rate with no such form goes at the vendor station's
             // fallback, as one without a portable rate does.
-            Some(PhyRate::Ht(rate))
-                if rate.short_gi()
-                    != matches!(
-                        self.ht_gi,
-                        oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short
-                    ) =>
-            {
-                HtRate::new(rate.mcs(), rate.bandwidth(), self.ht_gi)
-                    .map_or_else(|| self.fallback(), PhyRate::Ht)
-            }
-            Some(PhyRate::He(rate)) if self.he_ldpc => HeRate::new(
-                rate.mcs(),
+            Some(PhyRate::Ht(rate)) => HtRate::new(rate.mcs(), form.bandwidth, form.guard)
+                .map_or_else(|| self.fallback(form), PhyRate::Ht),
+            Some(PhyRate::He(rate)) => HeRate::new(
+                match self.he_most {
+                    Some(most) if most.index() < rate.mcs().index() => most,
+                    Some(_) | None => rate.mcs(),
+                },
                 rate.spatial_streams(),
                 rate.bandwidth(),
                 rate.gi_ltf(),
-                FecCoding::Ldpc,
-                if rate.dcm() {
-                    oer_protocols_ieee80211_wire::phy::Dcm::Used
+                if self.he_ldpc {
+                    FecCoding::Ldpc
                 } else {
-                    oer_protocols_ieee80211_wire::phy::Dcm::NotUsed
+                    FecCoding::Bcc
                 },
+                if rate.dcm() { Dcm::Used } else { Dcm::NotUsed },
             )
-            .map_or_else(|| self.fallback(), PhyRate::He),
-            Some(PhyRate::Legacy(rate)) => PhyRate::Legacy(self.legacy_rates.constrain(rate)),
-            Some(rate) => rate,
-            None => self.fallback(),
+            .map_or_else(|| self.fallback(form), PhyRate::He),
+            Some(rate) => self.negotiated(rate),
+            None => self.fallback(form),
+        }
+    }
+
+    /// A rate of the ladder within what the link negotiated.
+    fn negotiated(self, rate: PhyRate) -> PhyRate {
+        match rate {
+            PhyRate::Legacy(rate) => PhyRate::Legacy(self.legacy_rates.constrain(rate)),
+            rate => rate,
         }
     }
 
     /// The vendor station's fallback: HT MCS 7 with the long guard interval
-    /// on an HT association, at its width, or the highest negotiated legacy
+    /// on an HT association, or the highest negotiated legacy
     /// rate no faster than 54 Mb/s.
-    fn fallback(self) -> PhyRate {
-        match HtRate::new(
+    fn fallback(self, form: HtForm) -> PhyRate {
+        let ht = HtRate::new(
             HtMcs::SINGLE_STREAM_MAX,
-            self.ht_bandwidth,
-            oer_protocols_ieee80211_wire::phy::HtGuardInterval::Normal,
-        ) {
-            Some(rate) if self.format != PhyFormat::NonHt => PhyRate::Ht(rate),
-            _ => PhyRate::Legacy(self.legacy_rates.constrain(LegacyRate::Ofdm54M)),
+            form.bandwidth,
+            HtGuardInterval::Normal,
+        );
+        match ht {
+            Some(rate) if self.ht.is_some() => PhyRate::Ht(rate),
+            _ => self.negotiated(PhyRate::Legacy(LegacyRate::Ofdm54M)),
         }
     }
 }
 
-impl RateControl for EspressifRateControl {
-    type Config = ();
-
-    fn for_peer((): (), peer: &RatePeer, link_metric: LinkMetric) -> Self {
+impl<K: Ieee80211Capabilities> EspressifRateControl<K> {
+    fn new(peer: &RatePeer, port: &RateSupport, link_metric: LinkMetric) -> Self {
+        let () = Port::<K>::CHECKED;
         let he = peer.format.he();
         let phy = match &peer.format {
             PeerFormat::NonHt if !peer.legacy_rates.has_ofdm() => StaRateControlPhy::Dot11B,
@@ -1653,87 +1712,101 @@ impl RateControl for EspressifRateControl {
                     .is_some_and(|he| he.state.extended_range_single_user_permitted()),
             },
         });
-        let mode = peer.format.mode();
-        let (ht_bandwidth, width) = if mode.width() == Width::Mhz40 {
-            (PpduBandwidth::Mhz40, ChannelWidth::Mhz40Above)
-        } else {
-            (PpduBandwidth::Mhz20, ChannelWidth::Mhz20)
-        };
         Self {
             association,
             decode: RateDecode {
                 legacy_rates: peer.legacy_rates,
-                format: mode.format(),
-                ht_bandwidth,
-                ht_gi: if peer
-                    .format
-                    .ht()
-                    .is_some_and(|ht| ht.supports_short_guard_interval(width))
-                {
-                    oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short
-                } else {
-                    oer_protocols_ieee80211_wire::phy::HtGuardInterval::Normal
-                },
+                width: peer.format.mode().width(),
+                ht: peer.format.ht().copied(),
                 he_800ns_gi_ltf: if he.is_some_and(|he| he.capabilities.supports_one_ltf_800ns_gi())
                 {
                     HeGiLtf::Ltf1xGi800Ns
                 } else {
                     HeGiLtf::Ltf2xGi800Ns
                 },
-                he_ldpc: he.is_some_and(|he| he.capabilities.supports_ldpc_coding_in_payload()),
+                he_ldpc: port.he_ldpc.is_supported()
+                    && he.is_some_and(|he| he.capabilities.supports_ldpc_coding_in_payload()),
+                he_most: port.he_max_mcs,
             },
+            port: PhantomData,
         }
     }
+}
 
-    fn mpdu_rate(&self) -> PhyRate {
-        self.decode.rate(self.association.current_schedule())
+impl<K: Ieee80211Capabilities> RateControl for EspressifRateControl<K> {
+    type Config = ();
+
+    fn place<'c>(
+        slot: &'c mut MaybeUninit<Self>,
+        (): (),
+        peer: &RatePeer,
+        port: &RateSupport,
+        link_metric: LinkMetric,
+    ) -> &'c mut Self {
+        slot.write(Self::new(peer, port, link_metric))
     }
 
-    fn ampdu_rate(&self) -> PhyRate {
-        self.decode.rate(
-            self.association
-                .current_ampdu_schedule()
-                .unwrap_or_else(|| self.association.current_schedule()),
+    /// The current record's rate, and down the vendor's retry ladder
+    /// ([`ordinary_retry_rate`]) by the record's own attempts. A rate the ladder has
+    /// no record of stays for all of them, as the vendor's retry state keeps it.
+    fn alone(&self, width: Width) -> RetryPlan<PhyRate> {
+        let schedule = self.association.current_schedule();
+        let initial = self.decode.rate(schedule, width);
+        let [first, second, third, fourth] = schedule_attempts(schedule);
+        let after = |failures, transmissions| RetryStage {
+            rate: ordinary_retry_rate(initial, failures)
+                .map_or(initial, |rate| self.decode.negotiated(rate)),
+            transmissions,
+            protection: Protection::None,
+        };
+        let behind_second = first.saturating_add(second.get());
+        let behind_third = behind_second.saturating_add(third.get());
+        RetryPlan::of(
+            RetryStage {
+                rate: initial,
+                transmissions: first,
+                protection: Protection::None,
+            },
+            [
+                Some(after(first.get(), second)),
+                Some(after(behind_second.get(), third)),
+                Some(after(behind_third.get(), fourth)),
+            ],
         )
     }
 
-    fn observe_mpdu(
+    fn aggregate(&self, width: Width) -> PhyRate {
+        self.decode
+            .rate(self.association.current_ampdu_schedule(), width)
+    }
+
+    fn report(&self) -> SoundingReport {
+        self.association.report()
+    }
+
+    fn alone_ended(
         &mut self,
         now: Instant,
         attempts: NonZeroU16,
         outcome: MpduOutcome,
-        ack_snr_db: Option<i8>,
+        snr: Option<Snr>,
     ) {
         if outcome == MpduOutcome::Acknowledged
-            && let Some(sample) = ack_snr_db
+            && let Some(sample) = snr
         {
-            self.association.update_ack_snr(Snr::new(sample));
+            self.association.update_ack_snr(sample);
         }
-        let retries = attempts.get() - 1;
+        // Not zero, so this is the retries' number.
+        let retries = attempts.get().saturating_sub(1);
         self.association.update_tx_per(now, u32::from(retries));
     }
 
-    fn observe_ampdu<B: BlockAckSnr>(
-        &mut self,
-        now: Instant,
-        tally: BlockAckTally,
-        ack: &B,
-    ) -> Result<(), AmpduUnavailable> {
-        self.association
-            .observe_ampdu_block_ack(now, tally, ack)
-            .map(|_| ())
+    fn aggregate_ended(&mut self, now: Instant, tally: BlockAckTally, snr: Option<Snr>) {
+        self.association.observe_ampdu_block_ack(now, tally, snr);
     }
 }
 
-impl EspressifRateControl {
-    /// Apply association admission to a control or retry schedule's rate.
-    pub(super) fn constrain_rate(&self, rate: PhyRate) -> PhyRate {
-        match rate {
-            PhyRate::Legacy(rate) => PhyRate::Legacy(self.decode.legacy_rates.constrain(rate)),
-            rate => rate,
-        }
-    }
-
+impl<K> EspressifRateControl<K> {
     /// The association's rate control, as the vendor holds it.
     pub const fn association(&self) -> &StaRateControlAssociation {
         &self.association

@@ -3,15 +3,19 @@
 //! Which rate a data frame is first sent at is decided above the lower-MAC
 //! port, for every role alike. [`RateControl`] is the seam: a station keeps
 //! one controller for its access point, an access point one per associated
-//! station; each asks its controller for the rate of a single MPDU and of an
-//! A-MPDU and reports every exchange's outcome to it. The controller is an
+//! station; each asks its controller for the plan of an MPDU sent alone and the rate of an
+//! A-MPDU, and gives it every exchange's outcome. The controller is an
 //! integrator's policy: the Espressif controller of
 //! `oer-soc-espressif-family-radio-ieee80211-policy::rate_control` adapts as the vendor does.
 
+use core::mem::MaybeUninit;
 use core::num::NonZeroU16;
 
 use oer_portable_time_values::Instant;
-use oer_protocols_ieee80211_contracts_lower_mac::{BlockAckSnr, LinkMetric};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AckSnr, AggregateEnd, AggregateOutcome, BlockAckSnr, LinkMetric, RateSample, RateSupport,
+    RetryPlan, SingleOutcome, Snr, SnrSample, TxOutcome, Width,
+};
 use {crate::phy_mode::PeerFormat, oer_protocols_ieee80211_wire::phy::PhyRate};
 
 mod legacy;
@@ -85,93 +89,144 @@ impl BlockAckTally {
     }
 }
 
-/// This peer's controller has no A-MPDU state to observe an exchange with.
+/// The profile that a peer's sounding reports go at.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AmpduUnavailable;
+pub enum SoundingReport {
+    /// A good link: the lowest index of a high-throughput format.
+    LowestIndex,
+    /// A bad link to a peer that takes both: HE with DCM, in the extended-range
+    /// format.
+    DcmExtendedRange,
+    /// A bad link otherwise: OFDM at 6 Mb/s.
+    Ofdm6M,
+}
 
-/// The rate control of one peer.
+/// The rates of the network's data to one linked peer: made with the link and ended
+/// with it.
+///
+/// - **Being asked changes nothing.** A rate moves at the end of an exchange and
+///   nowhere else.
+/// - **It is asked with the width that may go now**, which is a fact of the moment
+///   and none of the link: the channel and the network's rules may leave 20 MHz to a
+///   link made at 40. The answer has the same MCS at either.
+/// - **Every controller learns of aggregates**, that of a link without them too: such
+///   a link's lessons never come, and nothing has to refuse them.
+///
+/// What an end teaches is read here once, for every policy ([`Self::alone_settled`],
+/// [`Self::aggregate_settled`]).
 ///
 /// A zero-count observation cannot reach a controller:
 ///
-/// ```compile_fail,E0061
-/// use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
-/// fn empty<C: RateControl, B: oer_protocols_ieee80211_contracts_lower_mac::BlockAckSnr>(
+/// ```compile_fail,E0308
+/// use oer_protocols_ieee80211_core_upper_mac::rate_control::{MpduOutcome, RateControl};
+/// fn empty<C: RateControl>(
 ///     control: &mut C,
 ///     now: oer_portable_time_values::Instant,
-///     ack: &B,
 /// ) {
-///     control.observe_ampdu(now, 0, 0, ack);
+///     control.alone_ended(now, 0, MpduOutcome::Acknowledged, None);
 /// }
 /// ```
 ///
-/// Single-frame observations also require a nonzero transmission count:
-///
-/// ```compile_fail,E0308
-/// use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
-/// fn empty<C: RateControl>(control: &mut C, now: oer_portable_time_values::Instant) {
-///     control.observe_mpdu(now, 0, oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged, None);
-/// }
-/// ```
-///
-/// A caller carries checked counts and an explicit MPDU outcome:
+/// A caller carries checked counts and an explicit outcome:
 ///
 /// ```
 /// use core::num::NonZeroU16;
-/// use oer_protocols_ieee80211_contracts_lower_mac::{BlockAckSnr, SnrSample};
+/// use oer_protocols_ieee80211_contracts_lower_mac::Snr;
 /// use oer_protocols_ieee80211_core_upper_mac::rate_control::{
-///     AmpduUnavailable, BlockAckTally, MpduOutcome, RateControl,
+///     BlockAckTally, MpduOutcome, RateControl,
 /// };
-/// struct Measured(i8);
-/// impl BlockAckSnr for Measured {
-///     fn snr_sample(&self) -> SnrSample {
-///         SnrSample::Measured(self.0)
-///     }
-/// }
-/// fn observe<C: RateControl>(control: &mut C, now: oer_portable_time_values::Instant)
-///     -> Result<(), AmpduUnavailable>
-/// {
-///     control.observe_mpdu(now, NonZeroU16::MIN, MpduOutcome::Acknowledged, Some(30));
+/// fn observe<C: RateControl>(
+///     control: &mut C,
+///     now: oer_portable_time_values::Instant,
+/// ) {
+///     let snr = Some(Snr::new(30));
+///     control.alone_ended(now, NonZeroU16::MIN, MpduOutcome::Acknowledged, snr);
 ///     let tally = BlockAckTally::new(NonZeroU16::MIN, 1).unwrap();
-///     control.observe_ampdu(now, tally, &Measured(30))
+///     control.aggregate_ended(now, tally, snr);
 /// }
 /// ```
 pub trait RateControl: Sized {
     /// What the integrator configures every peer's controller with.
     type Config: Copy;
 
-    /// The controller of `peer`, whose signal over the noise floor was
-    /// `link_metric` in the frame that made the link (the station's
-    /// Association Response, or the access point's Association Request).
-    fn for_peer(config: Self::Config, peer: &RatePeer, link_metric: LinkMetric) -> Self;
+    /// The controller of `peer`, made in its place, over a port that sends `port`,
+    /// whose signal over the noise floor
+    /// was `link_metric` in the frame that made the link (the station's Association
+    /// Response, or the access point's Association Request).
+    fn place<'c>(
+        slot: &'c mut MaybeUninit<Self>,
+        config: Self::Config,
+        peer: &RatePeer,
+        port: &RateSupport,
+        link_metric: LinkMetric,
+    ) -> &'c mut Self;
 
-    /// The rate of a data MPDU's first attempt sent alone.
-    fn mpdu_rate(&self) -> PhyRate;
+    /// The plan of a data MPDU sent alone, `width` wide at the most.
+    fn alone(&self, width: Width) -> RetryPlan<PhyRate>;
 
-    /// The rate of an A-MPDU's first attempt.
-    fn ampdu_rate(&self) -> PhyRate;
+    /// The rate of an A-MPDU, `width` wide at the most.
+    fn aggregate(&self, width: Width) -> PhyRate;
 
-    /// A single data MPDU's exchange ended at `now` after `attempts` known MPDU
-    /// transmissions, with `outcome` and the ACK SNR of a valid sample. A rate moves here
-    /// or in [`Self::observe_ampdu`] and nowhere else: being asked for one changes nothing.
-    fn observe_mpdu(
+    /// The profile of the peer's sounding reports.
+    fn report(&self) -> SoundingReport;
+
+    /// A data MPDU's exchange ended at `now` after `attempts` transmissions, with
+    /// `outcome` and the response's SNR where it was measured.
+    fn alone_ended(
         &mut self,
         now: Instant,
         attempts: NonZeroU16,
         outcome: MpduOutcome,
-        ack_snr_db: Option<i8>,
+        snr: Option<Snr>,
     );
 
-    /// An A-MPDU exchange ended at `now` with checked counts and the
-    /// backend's evidence `ack` of its BlockAck, which splits into an SNR
-    /// sample or none: an unmeasured BlockAck feeds no SNR. A controller
-    /// without A-MPDU state returns [`AmpduUnavailable`] without changing
-    /// rate or SNR state; the caller receives this refusal directly.
-    fn observe_ampdu<B: BlockAckSnr>(
+    /// An A-MPDU's exchange ended at `now` with checked counts and its BlockAck's SNR
+    /// where it was measured.
+    fn aggregate_ended(&mut self, now: Instant, tally: BlockAckTally, snr: Option<Snr>);
+
+    /// What the settled `outcome` of an MPDU sent alone teaches. One that never went on
+    /// the air, or whose end is not known or says nothing of the channel, teaches nothing.
+    fn alone_settled<A: AckSnr, D>(&mut self, now: Instant, outcome: &SingleOutcome<A, D>) {
+        let (air, outcome, snr) = match outcome.rate_sample() {
+            Some(RateSample::Acked { air, ack }) => {
+                (air, MpduOutcome::Acknowledged, measured(ack.snr_sample()))
+            }
+            // A frame that solicited no response went out, which is all it asked for.
+            Some(RateSample::Unsolicited(air)) => (air, MpduOutcome::Acknowledged, None),
+            Some(RateSample::Unanswered(air)) => (air, MpduOutcome::Unacknowledged, None),
+            None => return,
+        };
+        self.alone_ended(now, air.transmissions, outcome, snr);
+    }
+
+    /// What the settled `outcome` of an A-MPDU teaches, `tally` its MPDUs that went and
+    /// those the BlockAck acknowledged, none without a BlockAck. One that never went on
+    /// the air teaches nothing.
+    fn aggregate_settled<B: BlockAckSnr, D>(
         &mut self,
         now: Instant,
         tally: BlockAckTally,
-        ack: &B,
-    ) -> Result<(), AmpduUnavailable>;
+        outcome: &AggregateOutcome<B, D>,
+    ) {
+        let snr = match outcome {
+            TxOutcome::Ended(AggregateEnd::Delivered { ack, .. }) => measured(ack.snr_sample()),
+            TxOutcome::Ended(AggregateEnd::AckTimeout(_) | AggregateEnd::CtsTimeout(Some(_))) => {
+                None
+            }
+            TxOutcome::Ended(_)
+            | TxOutcome::Expired { .. }
+            | TxOutcome::Withdrawn(_)
+            | TxOutcome::Indeterminate(_) => return,
+        };
+        self.aggregate_ended(now, tally, snr);
+    }
+}
+
+const fn measured(sample: SnrSample) -> Option<Snr> {
+    match sample {
+        SnrSample::Measured(snr) => Some(snr),
+        SnrSample::Unmeasured => None,
+    }
 }
 
 #[cfg(test)]

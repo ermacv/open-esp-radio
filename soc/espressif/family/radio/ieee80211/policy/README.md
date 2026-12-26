@@ -12,11 +12,10 @@ depend on it, and portable code never does.
 | Module | Contents | Source |
 | --- | --- | --- |
 | `rate_schedule` | The nine rate-schedule arenas in their post-`rcAttach` state, the `rcGetRate` record walk, the `rcReachRetryLimit` publication budget and the `rcUpdatePhyMode` rate-to-record maps | `libpp.a[trc.o]` |
-| `rate_control` | The per-association rate control over those schedules: schedule selection at association (`StaRateControlAssociation`, `rcUpdatePhyMode`), the ordinary schedule lowered under retry pressure (`rcTxUpdatePer`) and raised and lowered by its evaluation (`rcUpdateRate`), the independent A-MPDU schedule moved by BlockAck windows (`rcUpdateTxDoneAmpdu2`), the ACK-SNR filter and the beamforming report rate; values only; an aggregate's BlockAck evidence enters through `BlockAckSnr`, and one without an SNR sample leaves the ACK-SNR filter as it is, a reviewed difference from the vendor | `libpp.a[trc.o]`, `libpp.a[if_hwctrl.o]::ic_set_trc`, `libnet80211.a[wl_cnx.o]::ic_set_sta` |
-| `rate_record` | The opaque twelve-byte rate-schedule record (`RateScheduleRef`), its decoded values (`RateScheduleRecordState`), a record's place (`RecordIndex`), a vendor's rate code (`RateCode`) and the beamforming report's three profiles (`BeamformingReportRate`) | `libpp.a[trc.o]` |
+| `rate_control` | The per-association rate control over those schedules: schedule selection at association (`StaRateControlAssociation`, `rcUpdatePhyMode`), the ordinary schedule lowered under retry pressure (`rcTxUpdatePer`) and raised and lowered by its evaluation (`rcUpdateRate`), the independent A-MPDU schedule moved by BlockAck windows (`rcUpdateTxDoneAmpdu2`), the ACK-SNR filter and the profile of the peer's sounding reports; and `EspressifRateControl`, which is that behind the portable `RateControl`; values only; a BlockAck without an SNR sample leaves the ACK-SNR filter as it is, a reviewed difference from the vendor | `libpp.a[trc.o]`, its `rcGetRate` and `rcReachRetryLimit` for the retry plan, `libpp.a[if_hwctrl.o]::ic_set_trc`, `libnet80211.a[wl_cnx.o]::ic_set_sta` |
+| `rate_record` | The opaque twelve-byte rate-schedule record (`RateScheduleRef`), its decoded values (`RateScheduleRecordState`), a record's place (`RecordIndex`) and a vendor's rate code (`RateCode`) | `libpp.a[trc.o]` |
 | `rate_code` | `wifi_phy_rate_t` codes of the records as portable `PhyRate`s, by schedule | `esp_wifi_types_generic.h` |
 | `retry_ladder` | The ordinary-MPDU retry ladder of legacy, HT and HE rates (`EspressifRetryLadder`, a portable `RateLadder`) | `libpp.a[trc.o]::{rcGetRate, rcUpdatePhyMode}` |
-| `rate_selection` | The rates of every frame a station sends (`EspressifRateSelection`, a portable `RateSelection`): a probe once at 1 Mb/s, other non-data frames on the default control record until connected and on the association's after, data from the rate control down the retry ladder within its record's budget; builds only for a port without 5 GHz whose receive metadata measures the signal (`SignalMetadata`) and whose ACK evidence carries the SNR (`AckSnr`) | `libpp.a[trc.o]::{rcGetSched, rcGetRate, rcReachRetryLimit}`, the former S31 station path |
 | `lmac` | Short and long retry limits (32), ACK-timeout accounting, the RTS threshold (2346 octets), the A-MPDU MSDU lifetime and aging margin, the A-MPDU retry policy and the default contention per access category (`DefaultContention`) | `libpp.a[lmac.o]::{lmacInit, lmacInitAc, lmacProcessAckTimeout, lmacMSDUAged}`, `libpp.a[pp.o]::ppResortTxAMPDU` |
 | `he_txop` | The HE TXOP duration RTS byte budget (`EspressifHeTxopRtsBudget`, a portable `HeTxopRtsBudget`) | `libpp.a[if_hwctrl.o]::ic_set_he_rts_threshold_bytes_tab` |
 | `ccmp` | The CCMP transmit packet-number step of three | `libnet80211.a[ieee80211_crypto_ccmp.o]::ccmp_encap` |
@@ -30,14 +29,31 @@ libraries differ needs its own reviewed values before it uses them.
 
 The schedule walk, the retry ladder and the adaptive rate control (`trc`),
 which chooses a frame's first rate, live here, not in the portable package,
-because they are inseparable from the vendor schedule bytes. The rate
-control holds schedules; a portable station uses it through
-`EspressifRateControl`, the station's `StaRateControl` seam, which decodes its
-schedules through `rate_code`.
+because they are inseparable from the vendor schedule bytes.
+
+## A controller of each peer
+
+`EspressifRateControl<K>` is one linked peer's portable `RateControl` on a port of the
+capabilities `K`: made in its place with the link and ended with it. It answers for the network's
+data alone. A management frame, an EAPOL frame and a group's go by the standard's rule
+(`management::management_rate`), as they do for every policy, so the vendor's record for them
+(`rcGetSched`'s) is not here.
+
+- **The plan of a frame sent alone** is the vendor's: the current record's rate, then down the
+  retry ladder of that rate, by the record's four counts of attempts. That every record has
+  four counts above zero, which make its whole budget, is checked at the build, so a plan has
+  always its place and is never refused.
+- **The width is asked with**, and the record does not hold it: a rate goes at the width that may go
+  now, never wider than the link, with the guard interval that the peer takes at that width.
+- **Both walks are in every controller.** A format without aggregates starts theirs at its own
+  record, and nothing moves it.
+- **What the port sends bounds the answer**: LDPC goes where the peer receives it and the port sends
+  it, and no HE MCS above the port's goes. A port may lack HT, HE and LDPC. One with a 5 GHz band, or without
+  DSSS/CCK or OFDM, does not build: the records are recovered for 2.4 GHz and all end in those rates.
 
 The portable `RatePeer` supplies all negotiated legacy rates, including the
 extended element. A DSSS/CCK-only association selects the 11b schedule.
-Every legacy rate from control, data, retry and fallback is constrained to
+Every legacy rate from data, retry and fallback is constrained to
 that set: retain an admitted rate, otherwise choose the fastest admitted rate
 no faster than it, or the slowest member if all are faster. This preserves
 the publication budget and never adds OFDM to a B-only peer. HT/HE retain the
@@ -74,10 +90,6 @@ the retry ladder admits only MCS 0–7 or 0–9 before reversing their record
 indices to 1–8 or 1–10. These subtractions cannot wrap or saturate, and an
 unsupported starting rate cannot alias the highest-rate record.
 
-Retry selection either represents the complete record walk or refuses the
-plan when it needs more than four stages. Channel filtering preserves every
-accepted stage and its transmission count within that original capacity.
-
 The HE TXOP estimate keeps the vendor's single-precision operation order and
 16-bit table result. Its checked threshold and rate bound the intermediate
 integer arithmetic inside `i32`; the final halfword conversion is intentional
@@ -88,14 +100,12 @@ halfword is 65533. It must not be clamped to zero.
 Rate observations carry a nonzero MPDU count and an explicit ACK outcome, or
 a `BlockAckTally` whose acknowledgements cannot exceed its attempted MPDUs.
 Those proofs survive through the vendor window's division; observing a
-checked tally has no error path after mutation. An association without an
-A-MPDU controller returns `AmpduUnavailable` directly before changing its
-rate or ACK-SNR state. There is no separate refusal counter or pending error
-slot for a caller to poll.
+checked tally has no error path.
+
 **What a number is, its type says.** A rate as the vendor's schedules name it is a
 `RateCode`, whose meaning depends on the schedule's kind; a share of what was sent is a
 `SuccessShare` of 128 parts, and a threshold gives part of it back for a good signal; an
-SNR is an `Snr` in dB. **An SNR has its sign**, a
+SNR is the port contract's `Snr`, in dB. **An SNR has its sign**, a
 departure from the vendor by the owner's word: he stores a signed octet and compares it
 without its sign, so that -1 dB reads as 255 and a link that hears nothing keeps its rate. The pair
 `rate-good` of `cargo vendor-run` shows both.

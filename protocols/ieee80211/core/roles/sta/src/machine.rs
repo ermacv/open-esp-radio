@@ -102,9 +102,9 @@ use oer_protocols_ieee80211_core_security_rsn::{
         RsnStaHandshake, RsnStaKeyInstallRequest, RsnStaResponseDeadline, RsnStaResponseWait,
     },
 };
+use oer_protocols_ieee80211_core_upper_mac::management::management_rate;
 use oer_protocols_ieee80211_core_upper_mac::management::{broadcast, unicast};
 use oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission;
-use oer_protocols_ieee80211_core_upper_mac::rate_selection::management_rate;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::data::PeerQos;

@@ -835,8 +835,8 @@ window and owes a BlockAckReq. The debt lies in the window (`TxWindow`), marked 
 function that moves a window past a
 dropped frame, which a settlement, a withdrawal at publication and a key
 change (`DataPlane::rehead`) call; the engine writes it. The
-end's `RateLesson` teaches the rate selection, a single MPDU's response
-through the caller's ACK evidence, and `Ended::cost` is what the attempt
+end's `RateLesson` is what the peer's rate controller learns from (`RateControl::alone_settled`,
+`RateControl::aggregate_settled`), and `Ended::cost` is what the attempt
 cost.
 **What the engine writes itself** is owed by a state of its own, a reply by the receive
 agreements and a BlockAckReq by the plane's window, and no controller hears of it; an ADDBA

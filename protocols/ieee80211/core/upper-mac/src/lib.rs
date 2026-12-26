@@ -12,7 +12,7 @@
 //!   attempts walk;
 //! - [`ampdu`]: the limits of an A-MPDU's retries;
 //! - [`protection`]: RTS/CTS or CTS-to-self before each PPDU;
-//! - [`management`]: the transmission budget of a management frame;
+//! - [`management`]: the transmission budget of a management frame, and its rate;
 //! - [`phy_mode`]: the PHY mode of one association and the elements its
 //!   request carries;
 //! - [`rate_control`]: the seam of a peer's data rates, which learns from
@@ -25,9 +25,7 @@
 //! `oer-protocols-ieee80211-wire`.
 //!
 //! The package is sans-IO: completions and the radio time enter as values
-//! and decisions leave as values, and nothing waits. The station
-//! service in `oer-protocols-ieee80211-runtime` submits to the port and feeds its
-//! terminals into rate selection ([`rate_selection::RateSelection::learn`]). Vendor retry schedules, limits and
+//! and decisions leave as values, and nothing waits. Vendor retry schedules, limits and
 //! duration estimates are parameters a profile supplies, such as
 //! `oer-soc-espressif-family-radio-ieee80211-policy`.
 
@@ -40,7 +38,6 @@ pub mod phy_mode;
 pub mod protection;
 pub mod qos;
 pub mod rate_control;
-pub mod rate_selection;
 pub mod retry;
 pub mod sequence;
 
