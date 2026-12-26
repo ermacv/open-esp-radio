@@ -27,7 +27,11 @@ role.
 The machine is the one holder of the radio's rights (`Stopped`,
 `Starting`, `Running`, `Retuning`, `RetuneFailed`, `Stopping`, `Retired`)
 and of the stop's right, and of the data's rights while the data is
-stopped. A start tells the data it flows (`Tell::DataFlows`); an opened
+stopped. One event says that the radio runs: the end of the
+request that started or moved it, right behind the port's answer, which carries
+`LiveRunning`. Who receives that permit starts the data: it calls the
+engine's `flows(&live)` for each interface and opens the gate by the same
+proof. An opened
 radio (running, retuning, a failed retune) leaves its position only by a
 stop: the data is stopped first, at once, and the radio's stop is asked
 in the same step. A position holds
@@ -74,7 +78,7 @@ The crate's test is the model's search over the real machine
 machine built from each state of the model over forged rights
 (`life::forge`, the contract's `test-support` feature) and read back into
 one. The table it finds equals `tests/model-table.txt`, the output of
-`python3 -I design/installation-machine-model-run-halves.py --table` of the
+`python3 -I design/installation-machine-model-start-end.py --table` of the
 notes, line for line, and its states and ways at three wider bounds equal
 the model's.
 

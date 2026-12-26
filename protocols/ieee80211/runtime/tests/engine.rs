@@ -280,7 +280,6 @@ impl EventSink<DataEvent> for Events {
 /// What the installation machine told, by name.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Heard {
-    Flows,
     Started,
     Halted,
     Failed,
@@ -339,7 +338,6 @@ impl<'id> Parties<'id, Port<'id>> for Radio<'_, 'id> {
     fn tell(&mut self, tell: Tell<'id>) {
         match tell {
             Tell::EndTokens(order) => self.order = Some(order),
-            Tell::DataFlows => self.heard.push(Heard::Flows),
             Tell::EndBinding | Tell::StopNetwork => {}
         }
     }
@@ -561,7 +559,7 @@ fn running_on(
             };
             let run = Request::run(live, on, None);
             let _ = step(machine, Input::Request(run), &mut port, &mut radio);
-            assert_eq!(radio.heard, [Heard::Flows, Heard::Started]);
+            assert_eq!(radio.heard, [Heard::Started]);
             radio.runs(&mut port);
             body(machine, &mut port, &mut radio);
             drop(radio);

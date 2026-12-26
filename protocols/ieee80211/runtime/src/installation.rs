@@ -44,9 +44,13 @@ pub trait Parties<'id, P: RadioPort<'id>> {
     /// nothing is to be done for it.
     fn rest(&mut self, stopped: &Stopped<'id>, port: &mut P);
     /// A message to its party: the controller's tokens' end, the network's
-    /// stop, the binding's end, or the data plane's flow.
+    /// stop or the binding's end. None says that the radio runs: that is [`Self::ended`]'s, which
+    /// brings the proof.
     fn tell(&mut self, tell: Tell<'id>);
     /// The controller: the one end of its open request, or the release's.
+    ///
+    /// The end of a start brings the run's half (`LiveRunning`), and who receives it starts the
+    /// data: it calls the engine's `flows(&live)` and opens the gate by the same proof.
     fn ended(&mut self, ended: Ended<'id>);
     /// The controller: the run was interrupted, since the port needs a stop.
     fn interrupted(&mut self);
