@@ -474,7 +474,6 @@ const CLAIMS: &[(&str, usize, &str)] = &[
 /// only shrinks.
 const ERROR_STATES: &[(&str, usize, &str)] = &[
     ("soc/espressif/esp32s31/hal/src/system/cores.rs", 2, "764/4"),
-    ("protocols/ieee80211/core/arbiter/src/lib.rs", 1, "758/17"),
     (
         "protocols/ieee80211/core/roles/sta/src/machine/commands.rs",
         1,

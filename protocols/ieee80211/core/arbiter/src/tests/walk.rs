@@ -7,7 +7,9 @@
 //!   in order;
 //! - `A2`: each place comes back once for each lease, and a lease's start is told before its end;
 //! - `A3`: behind the actions of an instant the deadline is ahead of it, so nobody wakes for nothing;
-//! - `A4`: whatever came, the ends of what is out and the leases given back bring both places home.
+//! - `A4`: an absence is taken of every stay that was told to have started, also where the port went to
+//!   another channel and back, and of no other;
+//! - `A5`: whatever came, the ends of what is out and the leases given back bring both places home.
 
 use super::*;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
@@ -36,9 +38,9 @@ enum Bss {
 }
 
 /// A lease of the station's, or its place.
-enum Has<'id, P> {
+enum Has<P, L> {
     Place(P),
-    Asked(Lease<'id, Caps>, Told),
+    Asked(L, Told),
     /// It was given back, and its end is waited for.
     Gives(Told),
 }
@@ -47,6 +49,11 @@ enum Has<'id, P> {
 enum Told {
     Nothing,
     Started,
+}
+
+enum Primary<'id> {
+    Visit(Visit<'id, Caps>),
+    Stay(Stay<'id>),
 }
 
 /// The station's link, as it tells of it.
@@ -65,8 +72,8 @@ struct World<'id> {
     bss: Bss,
     announced: Option<(u8, Instant)>,
     order: Option<MoveOrder<Caps>>,
-    primary: Option<Has<'id, LeasePlace<'id>>>,
-    absence: Option<Has<'id, AbsencePlace<'id>>>,
+    primary: Option<Has<LeasePlace<'id>, Primary<'id>>>,
+    absence: Option<Has<AbsencePlace<'id>, Absence<'id>>>,
     ready: bool,
     link: Link,
     path: Vec<String>,
@@ -178,18 +185,19 @@ impl<'id> World<'id> {
 
     fn told(&mut self, notice: StationNotice<'id, Caps>) {
         match notice {
-            StationNotice::LeaseStarted(id) => {
+            StationNotice::LeaseStarted => {
                 self.reached.push("lease");
                 match &mut self.primary {
-                    Some(Has::Asked(lease, told @ Told::Nothing)) if lease.id() == id => {
+                    Some(
+                        Has::Asked(_, told @ Told::Nothing) | Has::Gives(told @ Told::Nothing),
+                    ) => {
                         *told = Told::Started;
                     }
-                    Some(Has::Gives(told @ Told::Nothing)) => *told = Told::Started,
                     _ => self.fails("A2 a start of no lease"),
                 }
             }
-            StationNotice::AbsenceStarted(id) => match &mut self.absence {
-                Some(Has::Asked(lease, told @ Told::Nothing)) if lease.id() == id => {
+            StationNotice::AbsenceStarted => match &mut self.absence {
+                Some(Has::Asked(_, told @ Told::Nothing) | Has::Gives(told @ Told::Nothing)) => {
                     *told = Told::Started;
                 }
                 _ => self.fails("A2 a start of no absence"),
@@ -221,16 +229,6 @@ impl<'id> World<'id> {
                 if to.channel().number() != self.home {
                     self.fails("A2 it moved elsewhere");
                 }
-                self.primary = match self.primary.take() {
-                    Some(Has::Asked(lease, told)) => {
-                        let Ok(lease) = self.arbiter.exchange(lease) else {
-                            self.fails("A2 a moved lease is not exchanged");
-                        };
-                        Some(Has::Asked(lease, told))
-                    }
-                    // It was given back meanwhile.
-                    has => has,
-                };
             }
             StationNotice::Leave(_) => {
                 self.reached.push("leave");
@@ -284,9 +282,83 @@ impl<'id> World<'id> {
         self.announced = None;
     }
 
+    fn gives_primary(&mut self) {
+        self.primary = self.primary.take().map(|has| match has {
+            Has::Asked(lease, told) => {
+                match lease {
+                    Primary::Visit(visit) => self.arbiter.visited(visit),
+                    Primary::Stay(stay) => self.arbiter.leave(stay),
+                }
+                Has::Gives(told)
+            }
+            has => has,
+        });
+    }
+
+    /// The station asks for an absence of the stay it has, whether that started or not.
+    fn goes_away(&mut self, other: u8) {
+        let Some(Has::Asked(Primary::Stay(home), told)) = &self.primary else {
+            return;
+        };
+        if other == self.home {
+            return;
+        }
+        let now = self.now();
+        self.absence = match self.absence.take() {
+            Some(Has::Place(place)) => {
+                let asked = self
+                    .arbiter
+                    .absence(now, channel(other), ms(10), home, place);
+                if asked.is_ok() != (*told == Told::Started) {
+                    self.fails("A4 an absence of a stay that runs, and of no other");
+                }
+                Some(match asked {
+                    Ok(lease) => {
+                        self.ready = false;
+                        Has::Asked(lease, Told::Nothing)
+                    }
+                    Err((NotThere, place)) => Has::Place(place),
+                })
+            }
+            has => has,
+        };
+    }
+
+    /// The upstream goes to `other` and back, and the port with it.
+    fn there_and_back(&mut self, other: u8) {
+        let home = self.home;
+        for (to, reached) in [(other, "there"), (home, "back")] {
+            let at = self.now().saturating_add(ms(1));
+            self.arbiter.upstream(
+                self.now(),
+                UpstreamFact::SwitchAnnounced {
+                    target: channel(to),
+                    mode: ChannelSwitchMode::Continue,
+                    at,
+                },
+            );
+            for _ in 0..6 {
+                self.drains();
+                if self.order.is_some() {
+                    self.answers(MoveDone::Moved);
+                    continue;
+                }
+                if let Some(due) = self.arbiter.poll_deadline() {
+                    self.now = self.now.max(due.as_micros());
+                }
+            }
+            if self.home != to {
+                return;
+            }
+            self.reached.push(reached);
+        }
+        self.drains();
+        self.goes_away(other);
+    }
+
     fn act(&mut self, numbers: &mut Numbers) {
         let other = [1, 6, 11][numbers.below(3) as usize];
-        let act = numbers.below(20);
+        let act = numbers.below(21);
         self.path
             .push(format!("{act} on {other} at {}, {:?}", self.now, self.bss));
         let now = self.now();
@@ -316,57 +388,60 @@ impl<'id> World<'id> {
                 Bss::Off | Bss::On(_) => {}
             },
             8 | 9 => {
-                let purpose = match numbers.below(3) {
-                    0 => Purpose::Connect,
-                    1 => Purpose::Scan { dwell: ms(10) },
-                    _ => Purpose::Search { dwell: ms(10) },
-                };
+                let purpose = numbers.below(3);
+                let on = channel(other);
                 self.primary = self.primary.take().map(|has| match has {
                     Has::Place(place) => {
-                        match self.arbiter.request(now, request(other, purpose), place) {
-                            Answer::Lease(lease) => Has::Asked(lease, Told::Nothing),
-                            Answer::Refused(_, place) => Has::Place(place),
+                        let asked = match purpose {
+                            0 => self
+                                .arbiter
+                                .join(now, on, place)
+                                .map(Primary::Stay)
+                                .map_err(|(_, place)| place),
+                            1 => self
+                                .arbiter
+                                .visit(now, on, Purpose::Scan, ms(10), place)
+                                .map(Primary::Visit)
+                                .map_err(|(_, place)| place),
+                            _ => self
+                                .arbiter
+                                .visit(now, on, Purpose::Search, ms(10), place)
+                                .map(Primary::Visit)
+                                .map_err(|(_, place)| place),
+                        };
+                        match asked {
+                            Ok(lease) => Has::Asked(lease, Told::Nothing),
+                            Err(place) => Has::Place(place),
                         }
                     }
                     has => has,
                 });
             }
-            10 | 11 => {
-                if let (Some(Has::Asked(home, Told::Started)), Some(Has::Place(_))) =
-                    (&self.primary, &self.absence)
-                    && other != self.home
-                    && let Some(Has::Place(place)) = self.absence.take()
-                {
-                    let answer = self
-                        .arbiter
-                        .request_absence(now, scan(other, 10), home, place);
-                    self.ready = false;
-                    self.absence = Some(match answer {
-                        AbsenceAnswer::Lease(lease) => Has::Asked(lease, Told::Nothing),
-                        AbsenceAnswer::Refused(_, place) => Has::Place(place),
-                    });
-                }
-            }
-            12 | 13 => {
+            10 | 11 => self.goes_away(other),
+            12 => {
                 if let Some(Has::Asked(lease, _)) = &self.absence {
                     self.ready = true;
-                    self.arbiter.ready(lease.id());
+                    self.arbiter.ready(lease);
                 }
             }
-            14 => {
-                self.link = Link::None;
-                self.primary = self.primary.take().map(|has| match has {
+            13 => {
+                self.absence = self.absence.take().map(|has| match has {
                     Has::Asked(lease, told) => {
-                        self.arbiter.release(lease);
+                        self.arbiter.stays(lease);
                         Has::Gives(told)
                     }
                     has => has,
                 });
             }
+            14 => {
+                self.link = Link::None;
+                self.gives_primary();
+            }
             15 => {
-                let there = matches!(&self.primary, Some(Has::Asked(lease, Told::Started))
-                    if lease.channel().channel().number() == self.home
-                        && lease.until().is_none());
+                let there = matches!(
+                    &self.primary,
+                    Some(Has::Asked(Primary::Stay(_), Told::Started))
+                );
                 if there && self.order.is_none() {
                     self.link = Link::Up;
                     self.arbiter
@@ -395,6 +470,7 @@ impl<'id> World<'id> {
                 self.arbiter.upstream(now, fact);
             }
             18 => self.arbiter.want_access_point(),
+            19 if self.link == Link::Up && other != self.home => self.there_and_back(other),
             _ if numbers.below(6) == 0 => {
                 if self.runs {
                     self.arbiter.ends(ArbiterEnd::PortFailed);
@@ -410,13 +486,7 @@ impl<'id> World<'id> {
 
     /// The leases go back and the radio does what it was asked: both places are home.
     fn comes_to_rest(&mut self) {
-        self.primary = self.primary.take().map(|has| match has {
-            Has::Asked(lease, told) => {
-                self.arbiter.release(lease);
-                Has::Gives(told)
-            }
-            has => has,
-        });
+        self.gives_primary();
         for _ in 0..12 {
             self.drains();
             if let (Some(Has::Place(_)), Some(Has::Place(_)), None) =
@@ -432,7 +502,7 @@ impl<'id> World<'id> {
                 self.now = self.now.max(due.as_micros());
             }
         }
-        self.fails("A4 a place does not come home");
+        self.fails("A5 a place does not come home");
     }
 }
 
@@ -478,6 +548,8 @@ fn what_the_arbiter_holds_in_every_order() {
         "absence over",
         "moved",
         "leave",
+        "there",
+        "back",
     ] {
         assert!(reached.contains_key(must), "nothing reached: {must}");
     }

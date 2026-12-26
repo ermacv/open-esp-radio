@@ -13,9 +13,9 @@ use crate::coordinator::{
     ApFollowPolicy, ApSchedule, ChannelCoordinator, CoordinatorAction, CoordinatorActions, JoinAway,
 };
 use crate::{
-    AbsencePlace, AbsenceRefusal, AccessPointCommand, AccessPointFact, ArbiterPolicy, CancelReason,
-    ChannelRequest, Lease, LeaseId, LeasePlace, LeaveReason, MoveDone, MoveOrder, Purpose, Refusal,
-    StationNotice, UpstreamFact,
+    AbsencePlace, AccessPointCommand, AccessPointFact, ArbiterPolicy, CancelReason, LeaseId,
+    LeasePlace, LeaveReason, MoveDone, MoveOrder, Purpose, Refusal, StationNotice, UpstreamFact,
+    Visit,
 };
 
 /// What the access point is owed: one command, or its stop with the start behind it.
@@ -130,33 +130,28 @@ pub(super) struct Span {
 }
 
 impl Span {
-    /// From `from` until `until` at the most, which both ways and the shortest listening leave.
-    fn new(from: Instant, until: Instant, policy: &ArbiterPolicy) -> Option<Self> {
-        let back = until.checked_sub(policy.way())?;
-        let latest = back
-            .checked_sub(policy.min_listen)?
-            .checked_sub(policy.way())?;
-        Some(Self {
+    /// Of `length` from `from` on, which has room for both ways, the shortest listening and a lead.
+    fn new(from: Instant, length: Duration, policy: &ArbiterPolicy) -> Self {
+        let until = from.saturating_add(length);
+        let back = before(until, policy.way());
+        let latest = before(back, policy.min_listen.saturating_add(policy.way()));
+        Self {
             from,
             latest,
             back,
             until,
-        })
+        }
     }
 
-    pub(super) const fn lease<'id, K, Path: PoolPath>(
+    pub(super) const fn absence<'id, Path: PoolPath>(
         &self,
         id: LeaseId<'id, Path>,
-        channel: SupportedChannel<K>,
-        access_point: Option<SupportedChannel<K>>,
-    ) -> Lease<'id, K, Path> {
-        Lease {
+    ) -> crate::Absence<'id, Path> {
+        crate::Absence {
             id,
-            channel,
             from: self.from,
-            until: Some(self.until),
-            back: Some(self.back),
-            access_point,
+            until: self.until,
+            back: self.back,
         }
     }
 
@@ -213,14 +208,12 @@ pub(super) enum PrimaryAt {
     Follows { from: Instant, deadline: Instant },
     /// A stay, whose move is ordered.
     Goes {
-        from: Instant,
         ends: Ends,
         /// `Ended` for one that nobody cancelled meanwhile.
         cancelled: EndsAs,
     },
     /// A stay: the port is there.
     Runs {
-        from: Instant,
         ends: Ends,
         followed: Followed,
         started: Says,
@@ -231,35 +224,6 @@ pub(super) enum PrimaryAt {
 }
 
 impl PrimaryAt {
-    pub(super) fn lease<'id, K, Path: PoolPath>(
-        &self,
-        id: LeaseId<'id, Path>,
-        channel: SupportedChannel<K>,
-        access_point: Option<SupportedChannel<K>>,
-    ) -> Lease<'id, K, Path> {
-        let (from, until) = match self {
-            Self::Away(span, _) => return span.lease(id, channel, access_point),
-            Self::Waits { from, ends }
-            | Self::Goes { from, ends, .. }
-            | Self::Runs { from, ends, .. } => (
-                *from,
-                match ends {
-                    Ends::At(until) => Some(*until),
-                    Ends::Never | Ends::Now => None,
-                },
-            ),
-            Self::Follows { from, .. } => (*from, None),
-        };
-        Lease {
-            id,
-            channel,
-            from,
-            until,
-            back: None,
-            access_point,
-        }
-    }
-
     const fn follow_ends(&self) -> FollowEnds {
         match self {
             Self::Follows { .. }
@@ -348,25 +312,22 @@ impl<'id, K, Path: PoolPath> Leases<'id, K, Path> {
         self.end_primary(EndsAs::Cancelled(reason))
     }
 
-    /// When the primary lease ends, while it runs under this name.
-    pub(super) fn runs_as(&self, lease: LeaseId<'id, Path>) -> Option<Ends> {
-        match &self.primary {
-            Primary::Leased(id, _, _, PrimaryAt::Runs { ends, .. }) if *id == lease => Some(*ends),
-            Primary::Free | Primary::Leased(..) | Primary::Ended(..) => None,
+    /// Whether the primary lease of this name runs, for which the port remains.
+    pub(super) fn runs(&self, lease: LeaseId<'id, Path>) -> bool {
+        matches!(&self.primary, Primary::Leased(id, _, _, PrimaryAt::Runs { .. }) if *id == lease)
+    }
+
+    /// The absence of this name is given back. One that is out ends by its time.
+    pub(super) fn stays(&mut self, lease: LeaseId<'id, Path>) {
+        if let Absence::Leased(id, _, _, _, AwayAt::NotReady | AwayAt::Ready) = &self.absence
+            && *id == lease
+        {
+            self.end_absence(EndsAs::Cancelled(CancelReason::Released));
         }
     }
 
     pub(super) fn release(&mut self, lease: LeaseId<'id, Path>) -> FollowEnds {
         let released = CancelReason::Released;
-        if let Absence::Leased(id, _, _, _, at) = &self.absence
-            && *id == lease
-        {
-            // One that is out ends by its time.
-            if matches!(at, AwayAt::NotReady | AwayAt::Ready) {
-                self.end_absence(EndsAs::Cancelled(released));
-            }
-            return FollowEnds::None;
-        }
         match &mut self.primary {
             Primary::Leased(id, _, _, at) if *id == lease => match at {
                 PrimaryAt::Waits { .. }
@@ -395,7 +356,7 @@ impl<'id, K, Path: PoolPath> Leases<'id, K, Path> {
 
     /// The next notice of a lease.
     pub(super) fn notice(&mut self) -> Option<StationNotice<'id, K, Path>> {
-        if let Primary::Leased(id, _, _, at) = &mut self.primary {
+        if let Primary::Leased(_, _, _, at) = &mut self.primary {
             let started = match at {
                 PrimaryAt::Runs { started, .. } | PrimaryAt::Away(_, AwayAt::Out(started, _)) => {
                     started.now()
@@ -406,13 +367,13 @@ impl<'id, K, Path: PoolPath> Leases<'id, K, Path> {
                 | PrimaryAt::Away(_, AwayAt::NotReady | AwayAt::Ready) => false,
             };
             if started {
-                return Some(StationNotice::LeaseStarted(*id));
+                return Some(StationNotice::LeaseStarted);
             }
         }
-        if let Absence::Leased(id, _, _, _, AwayAt::Out(started, _)) = &mut self.absence
+        if let Absence::Leased(_, _, _, _, AwayAt::Out(started, _)) = &mut self.absence
             && started.now()
         {
-            return Some(StationNotice::AbsenceStarted(*id));
+            return Some(StationNotice::AbsenceStarted);
         }
         match mem::replace(&mut self.absence, Absence::Free) {
             Absence::Ended(EndsAs::Ended, place) => {
@@ -600,19 +561,17 @@ impl<K: Ieee80211Capabilities> Working<K> {
     fn span(
         &mut self,
         earliest: Instant,
-        (channel, dwell): (SupportedChannel<K>, Option<Duration>),
+        (channel, dwell): (SupportedChannel<K>, Duration),
         policy: &ArbiterPolicy,
-    ) -> Option<(Instant, Span)> {
+    ) -> (Instant, Span) {
         let ways = policy.way().saturating_add(policy.way());
-        let length = dwell.map_or(policy.absence, |dwell| {
-            dwell
-                .max(policy.min_listen.saturating_add(policy.lead))
-                .saturating_add(ways)
-                .min(policy.absence)
-        });
+        let length = dwell
+            .max(policy.min_listen.saturating_add(policy.lead))
+            .saturating_add(ways)
+            .min(policy.absence);
         let (slot, from) = match self.coordinator.schedule() {
             Some(schedule) => {
-                let slot = crate::slot(schedule, earliest, policy.guard)?;
+                let slot = crate::slot(&schedule, earliest, policy.guard);
                 // As far from the next beacon as from the last.
                 let taken = length
                     .saturating_add(policy.guard)
@@ -620,62 +579,74 @@ impl<K: Ieee80211Capabilities> Working<K> {
                 let room = schedule.beacon_interval.span().saturating_sub(taken);
                 let place = self.places.next(channel);
                 let behind = stepped(place, room, length.saturating_sub(ways));
-                (slot, slot.checked_add(behind)?)
+                (slot, slot.saturating_add(behind))
             }
             None => (earliest, earliest),
         };
-        let span = Span::new(from, from.checked_add(length)?, policy)?;
-        Some((slot, span))
+        (slot, Span::new(from, length, policy))
     }
 
-    /// How a primary lease of `request` would go.
-    pub(super) fn grants(
+    /// How a visit goes.
+    pub(super) fn visits<'id, Path: PoolPath>(
         &mut self,
         now: Instant,
-        request: &ChannelRequest<K>,
+        id: LeaseId<'id, Path>,
+        (channel, purpose, dwell): (SupportedChannel<K>, Purpose, Duration),
         policy: &ArbiterPolicy,
-        owed: &mut Owed<K>,
-    ) -> Result<PrimaryAt, Refusal> {
-        let away = !self.home.channel().carries(request.channel.channel());
-        let dwell = match request.purpose {
-            Purpose::Connect => {
-                if away && let Some(schedule) = self.coordinator.schedule() {
-                    return self.joins_away(now, request.channel, schedule, owed);
-                }
-                None
-            }
-            Purpose::Scan { dwell } | Purpose::Search { dwell } => Some(dwell),
-        };
-        let earliest = match request.purpose {
-            Purpose::Search { .. } => self
+    ) -> (PrimaryAt, Visit<'id, K, Path>) {
+        let earliest = match purpose {
+            Purpose::Search => self
                 .coordinator
                 .next_search(policy.search)
                 .map_or(now, |next| next.max(now)),
-            Purpose::Scan { .. } | Purpose::Connect => now,
+            Purpose::Scan => now,
         };
-        let (at, slot) = if away && self.coordinator.schedule().is_some() {
-            let (slot, span) = self
-                .span(earliest, (request.channel, dwell), policy)
-                .ok_or(Refusal::ScheduleExhausted)?;
-            (PrimaryAt::Away(span, AwayAt::Ready), slot)
-        } else {
-            let ends = match dwell {
-                Some(dwell) => Ends::At(
-                    earliest
-                        .checked_add(policy.way())
-                        .and_then(|there| there.checked_add(dwell))
-                        .ok_or(Refusal::ScheduleExhausted)?,
-                ),
-                None => Ends::Never,
+        let access_point = self.beside();
+        let away = !self.home.channel().carries(channel.channel());
+        let (at, slot, visit) = if away && access_point.is_some() {
+            let (slot, span) = self.span(earliest, (channel, dwell), policy);
+            let visit = Visit {
+                id,
+                from: span.from,
+                until: span.until,
+                back: Some(span.back),
+                access_point,
             };
+            (PrimaryAt::Away(span, AwayAt::Ready), slot, visit)
+        } else {
             let from = earliest;
-            (PrimaryAt::Waits { from, ends }, from)
+            let until = from.saturating_add(policy.way()).saturating_add(dwell);
+            let visit = Visit {
+                id,
+                from,
+                until,
+                back: None,
+                access_point,
+            };
+            let ends = Ends::At(until);
+            (PrimaryAt::Waits { from, ends }, from, visit)
         };
         // The next one is counted from the interval of this one, wherever in it this one lies.
-        if let Purpose::Search { .. } = request.purpose {
+        if purpose == Purpose::Search {
             self.coordinator.searches(slot);
         }
-        Ok(at)
+        (at, visit)
+    }
+
+    /// How a join's stay goes, and from when on.
+    pub(super) fn joins(
+        &mut self,
+        now: Instant,
+        channel: SupportedChannel<K>,
+        owed: &mut Owed<K>,
+    ) -> Result<(PrimaryAt, Instant), Refusal> {
+        if !self.home.channel().carries(channel.channel())
+            && let Some(schedule) = self.coordinator.schedule()
+        {
+            return self.joins_away(now, channel, &schedule, owed);
+        }
+        let ends = Ends::Never;
+        Ok((PrimaryAt::Waits { from: now, ends }, now))
     }
 
     /// A join away from the channel of the access point that runs.
@@ -683,63 +654,40 @@ impl<K: Ieee80211Capabilities> Working<K> {
         &mut self,
         now: Instant,
         target: SupportedChannel<K>,
-        schedule: ApSchedule<K>,
+        schedule: &ApSchedule<K>,
         owed: &mut Owed<K>,
-    ) -> Result<PrimaryAt, Refusal> {
+    ) -> Result<(PrimaryAt, Instant), Refusal> {
         match self.coordinator.station_joining_away(target, now) {
             JoinAway::Follow { count } => {
-                let from = schedule
-                    .switch_at(now, count)
-                    .ok_or(Refusal::ScheduleExhausted)?;
-                let deadline = from
-                    .checked_add(schedule.beacon_interval.span())
-                    .ok_or(Refusal::ScheduleExhausted)?;
+                let from = schedule.switch_at(now, count);
+                let deadline = from.saturating_add(schedule.beacon_interval.span());
                 self.coordinator.follow_announced(now);
                 owed.access_point = ToAccessPoint::Announce(AccessPointCommand::Switch {
                     target,
                     mode: ChannelSwitchMode::Continue,
                     at: from,
                 });
-                Ok(PrimaryAt::Follows { from, deadline })
+                Ok((PrimaryAt::Follows { from, deadline }, from))
             }
             JoinAway::StopAccessPoint => {
                 self.stop_access_point(owed);
-                Ok(PrimaryAt::Waits {
-                    from: now,
-                    ends: Ends::Never,
-                })
+                let ends = Ends::Never;
+                Ok((PrimaryAt::Waits { from: now, ends }, now))
             }
             JoinAway::Refused => Err(Refusal::Unservable),
             JoinAway::TooSoon { retry_at } => Err(Refusal::TooSoon { retry_at }),
-            JoinAway::ScheduleExhausted => Err(Refusal::ScheduleExhausted),
         }
     }
 
-    /// The times of an absence from a primary lease that `ends` so.
+    /// The times of an absence from a stay.
     pub(super) fn absence(
         &mut self,
         now: Instant,
-        ChannelRequest { channel, purpose }: ChannelRequest<K>,
-        ends: Ends,
+        listens: (SupportedChannel<K>, Duration),
         policy: &ArbiterPolicy,
-    ) -> Result<Span, AbsenceRefusal> {
-        let dwell = match purpose {
-            Purpose::Scan { dwell } | Purpose::Search { dwell } => Some(dwell),
-            Purpose::Connect => None,
-        };
-        let span = now
-            .checked_add(policy.preparation)
-            .and_then(|earliest| self.span(earliest, (channel, dwell), policy))
-            .map(|(_, span)| span)
-            .ok_or(AbsenceRefusal::ScheduleExhausted)?;
-        match ends {
-            Ends::Never => Ok(span),
-            Ends::Now => Err(AbsenceRefusal::PrimaryEnds { at: now }),
-            Ends::At(at) if at >= span.until => Ok(span),
-            Ends::At(at) => Span::new(span.from, at, policy)
-                .filter(|span| span.from <= span.latest)
-                .ok_or(AbsenceRefusal::PrimaryEnds { at }),
-        }
+    ) -> Span {
+        self.span(now.saturating_add(policy.preparation), listens, policy)
+            .1
     }
 
     pub(super) fn want_access_point<Path: PoolPath>(
@@ -925,16 +873,11 @@ impl<K: Ieee80211Capabilities> Working<K> {
                         let ends = leases.end_primary(came(end));
                         self.follow_ends(ends);
                     }
-                    PrimaryAt::Goes {
-                        from,
-                        ends,
-                        cancelled,
-                    } => {
+                    PrimaryAt::Goes { ends, cancelled } => {
                         let to = *channel;
                         match (done, cancelled) {
                             (MoveDone::Moved, EndsAs::Ended) => {
                                 *at = PrimaryAt::Runs {
-                                    from,
                                     ends,
                                     followed: Followed::No,
                                     started: Says::Owed,
@@ -1004,7 +947,6 @@ impl<K: Ieee80211Capabilities> Working<K> {
             match at {
                 PrimaryAt::Follows { from, .. } if *channel == target => {
                     *at = PrimaryAt::Runs {
-                        from: *from,
                         ends: Ends::Never,
                         followed: Followed::Yes,
                         started: Says::Owed,
@@ -1166,7 +1108,6 @@ impl<K: Ieee80211Capabilities> Working<K> {
                 if self.home.channel().carries(channel.channel()) {
                     if now >= from {
                         *at = PrimaryAt::Runs {
-                            from,
                             ends,
                             followed: Followed::No,
                             started: Says::Owed,
@@ -1183,7 +1124,6 @@ impl<K: Ieee80211Capabilities> Working<K> {
                     Beside::AccessPoint => EndsAs::Cancelled(CancelReason::AccessPointRuns),
                     Beside::Nobody => {
                         *at = PrimaryAt::Goes {
-                            from,
                             ends,
                             cancelled: EndsAs::Ended,
                         };

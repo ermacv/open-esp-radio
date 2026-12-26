@@ -375,7 +375,9 @@ fn disabled_returns_both_deferred_frame_owners_at_finish() {
                 State::Leave(ref leave) if leave.step == LeaveStep::Disabled
             ));
             assert_eq!(world.frames.len(), before);
-            let _places = world.station.finish(StaDisconnectReason::Requested);
+            world
+                .station
+                .finish(StaDisconnectReason::Requested, world.arbiter);
             let DeferredEapol::Both { message3, group } = world.station.take_deferred() else {
                 panic!("disable must return both affine owners")
             };

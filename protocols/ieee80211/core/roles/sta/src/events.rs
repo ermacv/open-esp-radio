@@ -44,7 +44,7 @@ pub enum StaEvent {
 pub enum ConnectStep {
     /// Not connecting: idle, returning owners, leaving or reporting why not.
     Rest,
-    /// A scan visit asks for its channel.
+    /// A scan visit has yet to ask for its channel. One that asks at once is seen as granted.
     ScanAsk,
     /// The visit's lease is granted; the port moves at its start.
     ScanTune,

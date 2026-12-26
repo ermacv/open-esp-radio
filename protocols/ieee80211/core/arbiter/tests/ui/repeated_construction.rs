@@ -9,7 +9,7 @@ pub fn construct<'id, K: Ieee80211Capabilities>(
 ) -> Result<(), ArbiterPolicyError> {
     let policy = ArbiterPolicy::DEFAULT.checked()?;
     let [first, second] = rooms;
-    let (_arbiter, _place, _absence) = Arbiter::place(first, policy, authority);
+    let (_arbiter, _places) = Arbiter::place(first, policy, authority);
     let _ = &second;
     #[cfg(ui_reject)]
     let _second = Arbiter::place(second, policy, authority); // ui-error: E0382

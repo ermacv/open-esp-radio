@@ -253,9 +253,6 @@ pub enum JoinAway {
     /// [`ApFollowPolicy::min_follow_interval`] ago; the station may try
     /// again at `retry_at`.
     TooSoon { retry_at: Instant },
-    /// The follow holdoff ends outside representable monotonic time. It
-    /// cannot authorize another move or supply a shortened retry deadline.
-    ScheduleExhausted,
 }
 
 /// The access point's schedule, which counts and absences follow.
@@ -309,28 +306,27 @@ pub struct ApSchedule<K> {
 impl<K> ApSchedule<K> {
     /// When our BSS switches by the upstream's word of `at`, told at `now`, and what its clients do
     /// until then: at that instant, or behind the one beacon that has to say so, where none goes
-    /// before it. `None` when the clock cannot say it.
+    /// before it.
     fn follows(
-        self,
+        &self,
         now: Instant,
         (mode, at): (ChannelSwitchMode, Instant),
-    ) -> Option<(ChannelSwitchMode, Instant)> {
-        if crate::slot(self, now, Duration::ZERO)? < at {
-            return Some((mode, at));
+    ) -> (ChannelSwitchMode, Instant) {
+        if crate::slot(self, now, Duration::ZERO) < at {
+            return (mode, at);
         }
-        let behind_one = self.switch_at(now, NonZeroU8::MIN)?;
-        Some((ChannelSwitchMode::StopTransmitting, behind_one))
+        let behind_one = self.switch_at(now, NonZeroU8::MIN);
+        (ChannelSwitchMode::StopTransmitting, behind_one)
     }
 
     /// When a switch announced at `now` in the next `count` beacons is
-    /// due: at the TBTT after the last of them. None means no representable
-    /// future TBTT; callers must refuse the schedule rather than approximate it.
-    pub fn switch_at(self, now: Instant, count: NonZeroU8) -> Option<Instant> {
+    /// due: at the TBTT after the last of them.
+    pub fn switch_at(&self, now: Instant, count: NonZeroU8) -> Instant {
         let offset = self
             .beacon_interval
             .span::<Monotonic>()
-            .checked_mul(u64::from(count.get()))?;
-        crate::slot(self, now, Duration::ZERO)?.checked_add(offset)
+            .saturating_mul(u64::from(count.get()));
+        crate::slot(self, now, Duration::ZERO).saturating_add(offset)
     }
 }
 
@@ -483,9 +479,7 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
             };
         }
         if let Some(last) = self.last_follow {
-            let Some(retry_at) = last.checked_add(self.follow_interval) else {
-                return JoinAway::ScheduleExhausted;
-            };
+            let retry_at = last.saturating_add(self.follow_interval);
             if now < retry_at {
                 return JoinAway::TooSoon { retry_at };
             }
@@ -704,9 +698,7 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
                 leave => CoordinatorActions::one(leave),
             };
         }
-        let Some((mode, at)) = schedule.follows(now, (mode, at)) else {
-            return CoordinatorActions::none();
-        };
+        let (mode, at) = schedule.follows(now, (mode, at));
         self.port_goes(target, at);
         CoordinatorActions::one(CoordinatorAction::Switch { target, mode, at })
     }
@@ -823,14 +815,11 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
         }
         // The access point moves first. The station's lease, owned by the
         // arbiter, admits the join once that move finishes.
-        match schedule.switch_at(now, self.policy.announce_count) {
-            Some(at) => CoordinatorActions::one(CoordinatorAction::Switch {
-                target: channel,
-                mode: ChannelSwitchMode::Continue,
-                at,
-            }),
-            None => CoordinatorActions::none(),
-        }
+        CoordinatorActions::one(CoordinatorAction::Switch {
+            target: channel,
+            mode: ChannelSwitchMode::Continue,
+            at: schedule.switch_at(now, self.policy.announce_count),
+        })
     }
 
     /// When the [`UpstreamLossPolicy`] acts on the upstream lost while the
