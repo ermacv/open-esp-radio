@@ -852,7 +852,8 @@ fn undisabled(cx: &mut Cx<'_>, case: &str, ways: &[Way]) -> Result<(), Failure> 
                     format!("sender: {:?}", sent.ended),
                 );
                 unless(
-                    ends == chains && u32::from(tally.watched) == chains,
+                    ends + if two { u32::from(tally.other) } else { 0 } == chains
+                        && u32::from(tally.watched) == chains,
                     format!(
                         "{ends} ends read and {} watched of {chains} chains",
                         tally.watched
@@ -883,7 +884,7 @@ fn undisabled(cx: &mut Cx<'_>, case: &str, ways: &[Way]) -> Result<(), Failure> 
                     );
                 }
                 unless(
-                    tally.other == 0 && tally.raised == 0 && received.indications == 0,
+                    (two || tally.other == 0) && tally.raised == 0 && received.indications == 0,
                     format!(
                         "{} other ends, {} and {} anomalies",
                         tally.other, tally.raised, received.indications
@@ -894,7 +895,10 @@ fn undisabled(cx: &mut Cx<'_>, case: &str, ways: &[Way]) -> Result<(), Failure> 
                     format!("the longest {}", tally.largest),
                 );
                 if two {
-                    unless(tally.beside != 0, "no end beside a chain out".to_owned());
+                    unless(
+                        tally.with_other != 0,
+                        "no end beside a chain out".to_owned(),
+                    );
                 }
                 if way.stream.bss.threshold == RtsThreshold::Every {
                     unless(

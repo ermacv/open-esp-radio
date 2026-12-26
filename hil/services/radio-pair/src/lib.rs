@@ -1358,6 +1358,11 @@ pub struct StreamTally {
     pub risen: u32,
     /// Those of `watched` whose other queue still stood VALID.
     pub beside: u16,
+    /// Those whose other queue had its chain out, and those beside which it stood VALID or rose.
+    pub with_other: u16,
+    pub meanwhile: u16,
+    /// Publications after which both queues had a chain out.
+    pub both: u16,
 }
 
 impl StreamTally {
@@ -1384,6 +1389,9 @@ impl StreamTally {
         changed: 0,
         risen: 0,
         beside: 0,
+        with_other: 0,
+        meanwhile: 0,
+        both: 0,
     };
 }
 
@@ -1436,7 +1444,7 @@ pub struct BlockAckSeen {
 }
 
 /// The BlockAcks a [`Streamed`] names: a stream's first ones.
-pub const BLOCK_ACKS: usize = 20;
+pub const BLOCK_ACKS: usize = 19;
 
 /// The answer to [`Stream`]: how it ended, and what it came to until then.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

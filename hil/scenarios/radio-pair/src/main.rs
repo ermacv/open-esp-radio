@@ -135,7 +135,11 @@ const SMALL_RING: [Case; 3] = [
 
 /// The cases of the decided geometry, the receiver built with
 /// `buffers-1664`: the figures and the streams.
-const DECIDED: [Case; 24] = [
+const DECIDED: [Case; 25] = [
+    Case {
+        name: "without-disable-64",
+        run: stream::without_disable_64,
+    },
     Case {
         name: "paddings",
         run: he_state::paddings,
@@ -238,16 +242,10 @@ const DECIDED: [Case; 24] = [
 
 /// The case of the sender built with `buffers-64`, beside a receiver of the
 /// decided geometry.
-const COUNT: [Case; 2] = [
-    Case {
-        name: "without-disable-64",
-        run: stream::without_disable_64,
-    },
-    Case {
-        name: "stream-he-count",
-        run: stream::he_count,
-    },
-];
+const COUNT: [Case; 1] = [Case {
+    name: "stream-he-count",
+    run: stream::he_count,
+}];
 
 /// The case of both boards built for a channel of 40 MHz (`ht40`).
 const HT40: [Case; 2] = [

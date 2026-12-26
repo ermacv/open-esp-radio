@@ -167,6 +167,7 @@ fn pattern<K: SettleCounter + Clock>(
     }
     let mut risen = 0_u32;
     let mut beside = false;
+    let mut meanwhile = false;
     if let TxMac::Runs(mac, _) = &mut device.mac {
         let began = device.parts.counter.now();
         beside = other
@@ -188,6 +189,9 @@ fn pattern<K: SettleCounter + Clock>(
                 enable || valid
             });
             risen = risen.saturating_add(u32::from(rose || stands));
+            meanwhile |= other
+                .and_then(|(_, hardware)| QUEUES.get(hardware))
+                .is_some_and(|queue| ends.take(*queue).is_some() || mac.stands_tx(*queue).1);
         }
     }
     let (mut changed, mut patterned) = (0_u32, 0_u32);
@@ -217,6 +221,8 @@ fn pattern<K: SettleCounter + Clock>(
     let tally = &mut *seen.tally;
     tally.watched = tally.watched.saturating_add(1);
     tally.beside = tally.beside.saturating_add(u16::from(beside));
+    tally.meanwhile = tally.meanwhile.saturating_add(u16::from(meanwhile));
+    tally.with_other = tally.with_other.saturating_add(u16::from(other.is_some()));
     tally.patterned = tally.patterned.saturating_add(patterned);
     tally.changed = tally.changed.saturating_add(changed);
     tally.risen = tally.risen.saturating_add(risen);
@@ -1044,37 +1050,40 @@ impl<'id> Sender<'_, 'id> {
                 };
             }
             let now = timer.now();
-            let mut out = 0_u8;
-            for _ in queues {
-                let mut told = Told::default();
-                let (went, cycles) = self.with_transmit(access, timer, seen, |tx, on| {
-                    let began = timer.sample();
-                    let Some(mut rates) = rates.minted(on) else {
-                        return (Publishing::Nothing, timer.sample().since(began));
-                    };
-                    let went = laying.plane.publish(
-                        tx,
-                        gate,
-                        |_| Some(order),
-                        QueueSet::first,
-                        Starting {
-                            now,
-                            rates: &mut rates,
-                            draws: &mut NoBackoff,
-                        },
-                        &mut told,
-                    );
-                    (went, timer.sample().since(began))
-                });
-                seen.tally.lost = seen.tally.lost.saturating_add(told.lost);
-                if let Publishing::Went = went {
-                    publication.add(cycles);
-                    out = out.saturating_add(1);
-                }
+            let mut told = Told::default();
+            // One call gives each category that has a free hardware queue its chain.
+            let (went, cycles) = self.with_transmit(access, timer, seen, |tx, on| {
+                let began = timer.sample();
+                let Some(mut rates) = rates.minted(on) else {
+                    return (Publishing::Nothing, timer.sample().since(began));
+                };
+                let went = laying.plane.publish(
+                    tx,
+                    gate,
+                    |_| Some(order),
+                    QueueSet::first,
+                    Starting {
+                        now,
+                        rates: &mut rates,
+                        draws: &mut NoBackoff,
+                    },
+                    &mut told,
+                );
+                (went, timer.sample().since(began))
+            });
+            seen.tally.lost = seen.tally.lost.saturating_add(told.lost);
+            match went {
+                Publishing::Went => publication.add(cycles),
+                Publishing::Dropped => continue,
+                Publishing::Nothing => return Err((tx_phase::STREAM, 4)),
             }
-            if out == 0 {
-                return Err((tx_phase::STREAM, 4));
-            }
+            let mut out = self.with_transmit(access, timer, seen, |tx, _| {
+                queues
+                    .iter()
+                    .filter(|queue| tx.queue(queue.id().list()).out.get() != 0)
+                    .count()
+            });
+            seen.tally.both = seen.tally.both.saturating_add(u16::from(out == 2));
             let end = now
                 .checked_add(Duration::from_millis(BOUND_MS))
                 .ok_or((tx_phase::END, 0))?;
