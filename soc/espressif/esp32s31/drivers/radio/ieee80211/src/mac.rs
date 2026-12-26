@@ -212,12 +212,12 @@ pub fn mac_hand_over<S, P>(
     )
 }
 
-/// What the port's task is pended for: the ends of a chain that the transmit device takes, and
-/// each way an entry leaves its line closed. A collision of two queues is none of them: the
-/// bank's enable holds its cause closed, and the device has no such end.
+/// What the port's task is pended for: the ends of a chain that the transmit device takes, a lost
+/// collision of two queues among them, and each way an entry leaves its line closed.
 const PORTS: MacInterruptSeenSet = MacInterruptSeen::TxComplete
     .set()
     .union(MacInterruptSeen::TxTimeout.set())
+    .union(MacInterruptSeen::TxQueueCollision.set())
     .union(LEFT);
 
 /// How an entry says that its line is closed, which the port answers ([`Needs::look`]).

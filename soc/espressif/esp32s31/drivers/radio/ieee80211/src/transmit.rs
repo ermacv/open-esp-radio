@@ -212,8 +212,9 @@ fn aborted<'id, Caps>(ppdu: OnQueue<'id, Caps>) -> TxSent<'id, Caps> {
     }
 }
 
-/// The end of `ppdu` whose lifetime ran out in its queue before the air took
-/// it: contention kept it.
+/// The end of `ppdu` that the air did not take, its lifetime over in its queue or another queue
+/// of ours first in its slot: contention kept it. Behind such a collision the engine draws the
+/// next backoff from a wider window (IEEE Std 802.11-2024, 10.23.2.4).
 fn kept_by_contention<'id, Caps>(ppdu: OnQueue<'id, Caps>) -> TxSent<'id, Caps> {
     match ppdu {
         Ppdu::Single(plan) => Sent::Single {
@@ -1180,6 +1181,14 @@ where
                 }
                 view.becomes(Air::Free);
                 Some(Settled { chain, sent })
+            }
+            (&Air::Sending { chain, ppdu }, EndedBy::Mac(MacTxEnd::Collided(collided), mac)) => {
+                mac.take_collided_tx(collided);
+                view.becomes(Air::Free);
+                Some(Settled {
+                    chain,
+                    sent: kept_by_contention(ppdu),
+                })
             }
             (&Air::Sending { chain, ppdu }, EndedBy::Mac(MacTxEnd::TimedOut(timed_out), mac)) => {
                 match mac.abort_tx_queue(timed_out, view.parts.counter, |_aborted| ()) {

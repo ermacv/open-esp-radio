@@ -333,7 +333,7 @@ const ADDRESS_CHECK: u32 = 0x8000_0000;
 /// 3. **The bank opens behind the preparation**, once the core's gates are open, for the causes
 ///    that our handler serves: of the mask that the vendor stores at its end ours leaves out
 ///    [`WITHOUT_A_HANDLER`]. Before it both banks are closed and cleared. SOURCE: the owner's word,
-///    2026-12-24, for the causes; `POLICY_STATION_TX_COLLISION_MASK` for the queues' collision;
+///    2026-12-24, for the causes;
 ///    `HW_WIFIMAC_INTERRUPT_CLEAR_AT_ONCE_20261225` for the clears.
 ///    **The second bank stays closed**, where `hal_he_init` opens the BSS color's collision, which
 ///    would raise the first bank's source and enter a handler that does not know it. SOURCE: the
@@ -477,9 +477,8 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
 /// The BSS color's collision, the second bank's one named cause.
 const COLOR_COLLISION: u32 = 1 << 12;
 
-/// The causes of the first bank that no handler of ours serves: bits 6, 11, 23, 27 and 28, and the
-/// collision of two queues, 8.
-const WITHOUT_A_HANDLER: u32 = 1 << 6 | 1 << 8 | 1 << 11 | 1 << 23 | 1 << 27 | 1 << 28;
+/// The causes of the first bank that no handler of ours serves: bits 6, 11, 23, 27 and 28.
+const WITHOUT_A_HANDLER: u32 = 1 << 6 | 1 << 11 | 1 << 23 | 1 << 27 | 1 << 28;
 
 /// Append the change of `bits` of the word at `offset` to `value`, over what the
 /// steps so far left in it.

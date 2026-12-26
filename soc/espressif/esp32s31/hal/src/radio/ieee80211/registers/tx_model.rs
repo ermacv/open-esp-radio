@@ -1,6 +1,6 @@
 //! The MAC's four transmit queues as a device model for the journal of
 //! register accesses. The model is told of the writes to each queue's
-//! control word, to the completion acknowledge and to the timeout clear,
+//! control word, to the completion acknowledge and to the clears of the timeout and the collision,
 //! and it answers their reads. Every other word of `WIFI_MAC` reads as
 //! written. A written field is read through the PAC's host placement over
 //! a copy of the block. A read-only field is placed by its generated mask
@@ -23,6 +23,9 @@
 //!   comes from a run (`HW_WIFIMAC_TX_COMPLETE_CLEAR_READS_ZERO_20261221`).
 //! - Every write that clears a queue's ENABLE is counted
 //!   ([`MacTransmitQueues::disables`]).
+//! - A queue that collides ([`MacTransmitQueues::collide`]) sends nothing while its bit stands, and
+//!   goes on with its chain when the bit alone is cleared
+//!   (`HW_WIFIMAC_TX_TIE_OF_TWO_QUEUES_20261225`).
 //! - A queue the test sticks ([`MacTransmitQueues::stick`]) reads ENABLE and
 //!   VALID set whatever is written.
 
@@ -102,6 +105,8 @@ struct Queue {
     completion: Cell<bool>,
     /// The timeout edge raised and not cleared.
     timeout: Cell<bool>,
+    /// The collision raised and not cleared.
+    collision: Cell<bool>,
     /// ENABLE and VALID read set whatever is written.
     stuck: Cell<bool>,
     /// The publications counted.
@@ -171,7 +176,7 @@ impl<A> MacTransmitQueues<A> {
     /// The air takes `queue`'s published chain.
     pub fn take_on_air(&self, queue: MacTxQueueIndex) {
         let queue = self.queue(queue);
-        if queue.is.get() == QueueIs::Published {
+        if queue.is.get() == QueueIs::Published && !queue.collision.get() {
             queue.is.set(QueueIs::OnAir);
         }
     }
@@ -201,6 +206,14 @@ impl<A> MacTransmitQueues<A> {
         }
     }
 
+    /// `queue`'s published chain loses its slot to another queue's.
+    pub fn collide(&self, queue: MacTxQueueIndex) {
+        let queue = self.queue(queue);
+        if queue.is.get() == QueueIs::Published {
+            queue.collision.set(true);
+        }
+    }
+
     /// `queue`'s timeout edge rises.
     pub fn time_out(&self, queue: MacTxQueueIndex) {
         self.queue(queue).timeout.set(true);
@@ -212,6 +225,7 @@ impl<A> MacTransmitQueues<A> {
             queue.is.set(QueueIs::Idle);
             queue.completion.set(false);
             queue.timeout.set(false);
+            queue.collision.set(false);
             queue.next.set(None);
         }
     }
@@ -236,6 +250,11 @@ impl<A> MacTransmitQueues<A> {
             for (queue, mask) in each_queue(TIMEOUT_CLEAR_MASKS) {
                 if write.value & mask != 0 {
                     self.queue(queue).timeout.set(false);
+                }
+            }
+            for (queue, mask) in each_queue(COLLISION_CLEAR_MASKS) {
+                if write.value & mask != 0 {
+                    self.queue(queue).collision.set(false);
                 }
             }
             return;
@@ -291,8 +310,11 @@ impl<A> MacTransmitQueues<A> {
             return Some(self.place(read.written(), COMPLETE_CLEAR_MASKS, |_| false));
         }
         if word == offset!(queue_state::OFFSET).get() / 4 {
-            return Some(self.place(read.written(), TIMEOUT_STATE_MASKS, |queue| {
+            let timeouts = self.place(read.written(), TIMEOUT_STATE_MASKS, |queue| {
                 queue.timeout.get()
+            });
+            return Some(self.place(timeouts, COLLISION_STATE_MASKS, |queue| {
+                queue.collision.get()
             }));
         }
         if let Some(queue) = result_queue(read.offset.get()) {
@@ -413,6 +435,19 @@ const TIMEOUT_CLEAR_MASKS: [u32; 4] = [
     queue_state_clear::TIMEOUT_QUEUE_1_MASK,
     queue_state_clear::TIMEOUT_QUEUE_2_MASK,
     queue_state_clear::TIMEOUT_QUEUE_3_MASK,
+];
+
+const COLLISION_STATE_MASKS: [u32; 4] = [
+    queue_state::COLLISION_QUEUE_0_MASK,
+    queue_state::COLLISION_QUEUE_1_MASK,
+    queue_state::COLLISION_QUEUE_2_MASK,
+    queue_state::COLLISION_QUEUE_3_MASK,
+];
+const COLLISION_CLEAR_MASKS: [u32; 4] = [
+    queue_state_clear::COLLISION_QUEUE_0_MASK,
+    queue_state_clear::COLLISION_QUEUE_1_MASK,
+    queue_state_clear::COLLISION_QUEUE_2_MASK,
+    queue_state_clear::COLLISION_QUEUE_3_MASK,
 ];
 
 const QUEUES: [MacTxQueueIndex; 4] = [
