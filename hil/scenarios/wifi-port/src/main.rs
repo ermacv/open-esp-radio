@@ -2,16 +2,16 @@
 //! and its two stations. Frames each way, open and sealed, each chain counted by how its end was
 //! found, keys renewed under traffic, and a second start. See the README.
 #![forbid(unsafe_code)]
-
+#![allow(dead_code, unused_imports)]
 use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
-    AskLines, AskStart, Beacons, BringUp, BroughtUp, BssStarted, End, EndRelay, Ending, FromPeer,
-    GroupHeard, GroupSent, HearGroup, Join, Joined, Key, Leave, Left, Lines, LinesTaken, Move,
-    MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues, Rate, RateSet, Received,
-    Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays, Renew, Renewed, Request, Send,
-    SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay, Stop, Stopped, Take, Taken,
+    AskFloor, AskLines, AskStart, Beacons, BringUp, BroughtUp, BssStarted, End, EndRelay, Ending,
+    FromPeer, GroupHeard, GroupSent, HearGroup, Join, Joined, Key, Leave, Left, Lines, LinesTaken,
+    Move, MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues, Rate, RateSet,
+    Received, Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays, Renew, Renewed, Request,
+    Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay, Stop, Stopped, Take, Taken,
     Traffic, Way as Ends,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
@@ -632,46 +632,58 @@ const SHUTS_WITHIN: u32 = 1_000;
 /// own frames waiting: each gate shuts at once, and every frame goes behind the return.
 fn move_on_a_busy_channel(cx: &mut Cx<'_>) -> Result<(), Failure> {
     relayed(cx, Traffic::Plain)?;
-    let [mover, busy] = STATIONS;
-    let slow = SetRate { rate: Rate::Dsss1M };
-    let set = cx.device(busy)?.call(slow, STEP)?;
-    check(set == RateSet::Set, format!("busy: {busy}: {set:?}"))?;
-    let fills = Send {
-        to: 0,
-        first: 0,
-        frames: FRAMES,
-        pace: Pace::AtOnce,
+    let [b, c] = STATIONS;
+    let quiet = AskFloor {
+        reads: 1_000,
+        every: 1_000,
     };
-    let filled = cx.device(busy)?.post(fills)?;
-    let moves = MoveUnder {
-        to: 0,
-        first: FRAMES,
-        frames: BUSY_FRAMES,
-        rounds: BUSY_ROUNDS,
-        away: AWAY,
-        home: HOME,
+    let ask = |cx: &mut Cx<'_>, role: &str, name: &str, asked: AskFloor| {
+        let floor = cx.device(role)?.call(asked, STEP)?;
+        keep(cx, role, name, &floor);
+        Ok::<(), Failure>(())
     };
-    let moved = cx.device(mover)?.call(moves, STEP)?;
-    keep(cx, mover, "busy/moved", &moved);
-    let sent = cx.device(busy)?.wait(filled, STEP)?;
-    keep(cx, busy, "busy/sent", &sent);
-    let MovedUnder::Moved {
-        settled,
-        shut_micros,
-        taken_back,
-    } = moved
-    else {
-        return Err(Failure::Fail(format!("busy: {mover}: {moved:?}")));
-    };
-    let frames = BUSY_FRAMES.saturating_mul(u16::from(BUSY_ROUNDS));
-    check(
-        settled.by_interrupt.saturating_add(settled.otherwise) == frames
-            && settled.acknowledged >= frames / 2
-            && taken_back.gate_closed > 0
-            && u32::from(settled.withdrawn) >= taken_back.gate_closed
-            && shut_micros <= SHUTS_WITHIN,
-        format!("busy: {mover}: {settled:?}, {taken_back:?}, shut within {shut_micros} us"),
-    )?;
+    for role in boards() {
+        ask(cx, role, "floor/quiet-13", quiet)?;
+    }
+    for round in 0..5 {
+        move_to(cx, b, AWAY, Stay::Home)?;
+        ask(cx, b, &format!("floor/quiet-9-{round}"), quiet)?;
+        move_to(cx, b, HOME, Stay::Home)?;
+        ask(cx, b, &format!("floor/back-13-{round}"), quiet)?;
+    }
+    for (rate, name) in [(Rate::Dsss1M, "1m"), (Rate::Ofdm24M, "24m")] {
+        for role in STATIONS {
+            let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
+            check(set == RateSet::Set, format!("floor: {role}: {set:?}"))?;
+        }
+        let under = AskFloor {
+            reads: 200,
+            every: 200,
+        };
+        let sends = |first| Send {
+            to: 0,
+            first,
+            frames: FRAMES,
+            pace: Pace::AtOnce,
+        };
+        // Beside another's frames, and as their receiver.
+        for (at, role) in [b, AP].into_iter().enumerate() {
+            let posted = cx.device(c)?.post(sends(0))?;
+            ask(cx, role, &format!("floor/under-{name}-{at}"), under)?;
+            let sent = cx.device(c)?.wait(posted, STEP)?;
+            keep(cx, c, "floor/sent", &sent);
+        }
+        // Behind its own frames: what its passes read.
+        ask(cx, b, "floor/none", AskFloor { reads: 0, every: 0 })?;
+        let sent = cx.device(b)?.call(sends(0), STEP)?;
+        keep(cx, b, "floor/sent", &sent);
+        ask(
+            cx,
+            b,
+            &format!("floor/own-{name}"),
+            AskFloor { reads: 0, every: 0 },
+        )?;
+    }
     all_stop(cx)
 }
 

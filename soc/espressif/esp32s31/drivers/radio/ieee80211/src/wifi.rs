@@ -931,6 +931,12 @@ impl<
     const QUEUES: usize,
 > Port<'_, 'id, C, TxSide<'_, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
 {
+    /// MEASURE: the noise floor's register, in quarters of a dBm; none of a stopped radio.
+    pub fn noise_floor(&mut self) -> Option<i32> {
+        self.writes()
+            .map(|(_, mac)| mac.read_noise_floor_quarters())
+    }
+
     /// How often a chain of the run ended without a completion's word, each cause apart: a
     /// diagnostic.
     pub fn transmit_counts(&self) -> TxCounts {

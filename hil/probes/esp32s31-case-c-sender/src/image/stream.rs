@@ -129,6 +129,16 @@ fn seen(seen: &mut Seen<'_>, sent: TxSent) -> TxSent {
             };
             Sent::Single { went, outcome }
         }
+        Sent::Aggregate {
+            went,
+            outcome: TxOutcome::Withdrawn,
+        } => {
+            add(&mut tally.taken_back);
+            Sent::Aggregate {
+                went,
+                outcome: TxOutcome::Withdrawn,
+            }
+        }
         Sent::Aggregate { went, outcome } => {
             add(&mut tally.aggregates);
             let outcome = match outcome {
@@ -663,6 +673,8 @@ impl<'id> Sender<'_, 'id> {
         }
         // Whether the disturbed stream's withdrawal is still to come.
         let mut disturb = request.disturb;
+        // MEASURE: every other aggregate is taken back as it waits.
+        let mut take = matches!(request.ppdu, StreamPpdu::Aggregates { .. });
         loop {
             let most = match disturb {
                 Disturb::WithdrawAndKeep => request.frames.min(FIRST_CHAIN),
@@ -708,6 +720,12 @@ impl<'id> Sender<'_, 'id> {
                 // Every frame that waited had outlived its lifetime.
                 Publishing::Dropped => continue,
                 Publishing::Nothing => return Err((tx_phase::STREAM, 4)),
+            }
+            if matches!(request.ppdu, StreamPpdu::Aggregates { .. }) {
+                if take {
+                    self.air.gate_closes();
+                }
+                take = !take;
             }
             if disturb == Disturb::WithdrawAndKeep {
                 // Its chain is on the air, or just ended. What waits behind

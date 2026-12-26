@@ -206,6 +206,11 @@ impl<M: MacPlacement> WifiMacHal<'_, M> {
         self.pac_mut().mac.close_promiscuous_receive();
     }
 
+    /// MEASURE.
+    pub fn read_noise_floor_quarters(&self) -> i32 {
+        self.pac().read_noise_floor_quarter_db()
+    }
+
     /// Read the calibrated baseband noise-floor observation used by link
     /// policy. This exposes the measured value, not the underlying register
     /// owner or encoding.

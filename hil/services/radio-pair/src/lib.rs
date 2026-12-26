@@ -1315,6 +1315,8 @@ pub enum Disturb {
 pub struct StreamTally {
     /// The MSDUs laid.
     pub laid: u16,
+    /// MEASURE: the aggregates taken back as they waited.
+    pub taken_back: u16,
     /// The frames withdrawn before they went.
     pub withdrawn: u16,
     /// The chains that went as one MPDU, and as an A-MPDU.
@@ -1342,6 +1344,7 @@ impl StreamTally {
     /// Nothing yet.
     pub const NONE: Self = Self {
         laid: 0,
+        taken_back: 0,
         withdrawn: 0,
         singles: 0,
         aggregates: 0,

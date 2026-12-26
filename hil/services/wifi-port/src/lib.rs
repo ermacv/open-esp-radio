@@ -62,6 +62,8 @@ oer_protocols_host_link_wire::messages! {
     topic Renewed = "port/renewed";
     endpoint Leave = "port/leave" => Left;
     topic Left = "port/left";
+    endpoint AskFloor = "port/ask-floor" => Floor;
+    topic Floor = "port/floor";
     endpoint MoveUnder = "port/move-under" => MovedUnder;
     topic MovedUnder = "port/moved-under";
     endpoint Send = "port/send" => Sent;
@@ -634,6 +636,39 @@ pub enum Moved {
     Refused(Refusal),
 }
 
+/// MEASURE: read the noise floor `reads` times, `every` microseconds apart, or answer what the passes
+/// of the pump and the moves read since the last answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskFloor {
+    pub reads: u16,
+    pub every: u32,
+}
+
+/// The readings, each in quarters of a dB.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Readings {
+    pub count: u32,
+    pub least: i16,
+    pub most: i16,
+    pub sum: i32,
+    /// The first ones.
+    pub first: [i16; 24],
+}
+
+/// The answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Floor {
+    Read {
+        /// Now, by the clock.
+        now: Readings,
+        /// At each pass of the pump since the last answer.
+        passes: Readings,
+        /// Behind the last retune, 100 us apart, before its gate opened.
+        moved: Readings,
+    },
+    Refused(Refusal),
+}
+
 /// Leave the channel and come back again and again, each time while half of the frames of a round wait
 /// or are on the air, and send the rest behind the return.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -788,6 +823,7 @@ oer_protocols_host_link_device::service! {
         Renew(Renew) => command renew,
         Leave(Leave) => command leave,
         MoveUnder(MoveUnder) => command move_under,
+        AskFloor(AskFloor) => command ask_floor,
         Send(Send) => command send,
         SetRate(SetRate) => command set_rate,
         Relay(Relay) => command relay,

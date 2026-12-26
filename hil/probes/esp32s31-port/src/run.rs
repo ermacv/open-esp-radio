@@ -231,6 +231,8 @@ async fn engine_over<'id, 'w>(
         identity: *identity,
         owed: Owed::Event,
         refusals: RxRefusals::default(),
+        passes: service::Readings::default(),
+        moved: service::Readings::default(),
         lines,
     };
     let timer = RadioTimer::new(waits, *cycles);
@@ -251,6 +253,8 @@ struct Radio<'a, 'r, 'e, 'p, 'id> {
     owed: Owed,
     /// The engine's refusals as they were taken last.
     refusals: RxRefusals,
+    passes: service::Readings,
+    moved: service::Readings,
     lines: &'a mut Lines,
 }
 
@@ -353,6 +357,7 @@ async fn live<'id, 'w>(
                         run = left;
                         Answer::MovedUnder(moved)
                     }
+                    Command::AskFloor(asked) => Answer::Floor(radio.floor(asked, timer).await),
                     Command::SetRate(asked) => {
                         radio.ends.rates.at.set(asked.rate);
                         Answer::RateSet(RateSet::Set)
@@ -561,6 +566,15 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             };
             let _turned = self.pass(timer, pending()).await;
         };
+        self.moved = service::Readings::default();
+        for _ in 0..200 {
+            if let Some(floor) = self.port.noise_floor() {
+                note(&mut self.moved, floor);
+            }
+            timer
+                .wait_until(timer.now().saturating_add(Duration::from_micros(100)))
+                .await;
+        }
         let now = timer.now();
         if let EngineGate::Shut(gate) = self.engine.gate_now() {
             let (_arrived, owed) = gate.arrives(&arrival, &running, self.port, now);
@@ -620,6 +634,9 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     /// The sections that have work of what `came`.
     fn turn(&mut self, came: Came, timer: &RadioTimer<'_>) {
         self.ends.net.received.needs_stop |= came.port.needs_stop.is_raised();
+        if let Some(floor) = self.port.noise_floor() {
+            note(&mut self.passes, floor);
+        }
         self.ends.rates.section(ends());
         let mut turn = self.ends.turn(self.port, timer.now());
         self.owed = data::turn(self.engine, self.owed, came, &mut turn);
@@ -917,6 +934,27 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
     }
 
+    /// MEASURE: the noise floor now, at the passes and behind the last move.
+    async fn floor(&mut self, asked: service::AskFloor, timer: &RadioTimer<'_>) -> service::Floor {
+        let mut now = service::Readings::default();
+        for _ in 0..asked.reads {
+            if let Some(floor) = self.port.noise_floor() {
+                note(&mut now, floor);
+            }
+            let next = timer
+                .now()
+                .saturating_add(Duration::from_micros(asked.every.into()));
+            while timer.now() < next {
+                let _passed = self.pass(timer, timer.wait_until(next)).await;
+            }
+        }
+        service::Floor::Read {
+            now,
+            passes: core::mem::take(&mut self.passes),
+            moved: core::mem::take(&mut self.moved),
+        }
+    }
+
     /// End the link of peer `at`: the frames of the chain that is out.
     fn unlink(&mut self, at: u8, now: Instant) -> Result<u32, Refusal> {
         let out = self
@@ -1066,6 +1104,25 @@ async fn failed(mut commands: &mut Work<Command, Answer, RadioNotify>) -> ! {
     }
 }
 
+/// MEASURE: one reading more.
+fn note(to: &mut service::Readings, quarters: i32) {
+    let value = i16::try_from(quarters).unwrap_or(i16::MIN);
+    if to.count == 0 {
+        to.least = value;
+        to.most = value;
+    }
+    to.least = to.least.min(value);
+    to.most = to.most.max(value);
+    to.sum = to.sum.saturating_add(quarters);
+    if let Some(slot) = usize::try_from(to.count)
+        .ok()
+        .and_then(|at| to.first.get_mut(at))
+    {
+        *slot = value;
+    }
+    to.count = to.count.saturating_add(1);
+}
+
 /// Two counts as one.
 const fn sum(one: &Settled, other: &Settled) -> Settled {
     Settled {
@@ -1099,6 +1156,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::Stop(_) => Answer::Stopped(Stopped::Refused(refusal)),
         Command::Move(_) => Answer::Moved(Moved::Refused(refusal)),
         Command::MoveUnder(_) => Answer::MovedUnder(MovedUnder::Refused(refusal)),
+        Command::AskFloor(_) => Answer::Floor(service::Floor::Refused(refusal)),
         Command::Reinstall(_) => Answer::Reinstalled(Reinstalled::Refused(refusal)),
         Command::End(_) => Answer::Ending(Ending::Refused(refusal)),
     }
