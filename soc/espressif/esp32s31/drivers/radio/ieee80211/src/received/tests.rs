@@ -266,7 +266,7 @@ fn a_frame_has_its_level_the_noise_and_the_one_over_the_other() {
                 meta.common().noise_floor_dbm,
                 RxEvidence::HardwareObserved(Dbm::new(noise))
             );
-            assert_eq!(meta.link_metric().db(), level.wrapping_sub(noise));
+            assert_eq!(meta.link_metric().snr().db(), level.wrapping_sub(noise));
         }
         levels.insert(level);
     }

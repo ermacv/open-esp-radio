@@ -517,7 +517,7 @@ fn associated_he_owner_keeps_low_metric_feature_gates_explicit() {
 #[test]
 fn a_link_s_metric_is_the_vendor_s_signed_byte_subtraction() {
     use oer_protocols_ieee80211_wire::power::Dbm;
-    let metric = |rssi, floor| LinkMetric::new(Dbm::new(rssi), Dbm::new(floor)).db();
+    let metric = |rssi, floor| LinkMetric::new(Dbm::new(rssi), Dbm::new(floor)).snr().db();
     assert_eq!(metric(-30, -96), 66);
     assert_eq!(metric(100, -100), -56);
 }

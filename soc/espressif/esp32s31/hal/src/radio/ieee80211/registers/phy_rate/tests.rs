@@ -1,20 +1,23 @@
 //! The Wi-Fi-owned PHY words over host memory.
 
-use super::{NoiseFloor, decode_noise_floor_quarter_db};
+use oer_portable_values_bounded::bits::U32;
+
+use super::NoiseFloor;
 use crate::radio::ieee80211::registers::HostWords;
 
+/// The vendor's two roundings of each code, by division: down to a quarter, then to the nearest dBm.
 #[test]
-fn noise_floor_decodes_like_the_rom_and_the_blob() {
-    // Code 0x000 is -0x1000 sixteenths of a dB.
-    assert_eq!(decode_noise_floor_quarter_db(0), -0x400);
-    assert_eq!(decode_noise_floor_quarter_db(0xfff), -1);
-    let dbm = |quarter_db| NoiseFloor::of_quarter_db(quarter_db).dbm();
-    assert_eq!(dbm(-370), -92);
-    assert_eq!(dbm(-384), -96);
-    // To the nearest: a half goes up.
-    assert_eq!((dbm(-363), dbm(-362)), (-91, -90));
-    // The field's least is under what an octet holds, and never a high floor.
-    assert_eq!((dbm(-512), dbm(-0x400)), (i8::MIN, i8::MIN));
+fn every_code_of_the_noise_floor_is_rounded_as_the_rom_and_the_blob_do() {
+    let dbm = |code| NoiseFloor::of_code(U32::new(code).unwrap()).dbm();
+    for code in 0..0x1000_u32 {
+        let quarters = (i64::from(code) - 0x1000).div_euclid(4);
+        let whole = (quarters + 2).div_euclid(4);
+        assert_eq!(i64::from(dbm(code)), whole.max(-128), "{code:#x}");
+    }
+    // -96 and -92 dBm, and the last code below zero, which rounds to it.
+    assert_eq!([0xa00, 0xa40, 0xfff].map(dbm), [-96, -92, 0]);
+    // On both sides of a half, which goes up.
+    assert_eq!([0xa57, 0xa58].map(dbm), [-91, -90]);
 }
 
 #[test]
@@ -50,11 +53,13 @@ fn low_rate_path_switches_all_three_edges() {
     assert_eq!(memory, HostWords::filled(0));
 }
 
+/// The floor is the field's, whatever stands in the word above it.
 #[test]
-fn noise_floor_snapshot_reads_the_measurement_code() {
-    let memory = HostWords::filled(u32::MAX);
-    let mut memory = memory;
-    let owners = memory.owners();
-    assert_eq!(owners.registers.noise_floor_snapshot(), (0xfff, -1));
-    assert_eq!(owners.registers.noise_floor().dbm(), 0);
+fn the_noise_floor_is_read_of_its_field_alone() {
+    for (above, dbm) in [(0xffff_f000, -96), (0, -96)] {
+        let mut memory = HostWords::filled(above | 0xa00);
+        assert_eq!(memory.owners().registers.noise_floor().dbm(), dbm);
+    }
+    let mut memory = HostWords::filled(u32::MAX);
+    assert_eq!(memory.owners().registers.noise_floor().dbm(), 0);
 }
