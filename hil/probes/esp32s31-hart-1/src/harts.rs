@@ -3,6 +3,7 @@
 
 use core::{
     future::{Future, poll_fn},
+    pin::Pin,
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
     task::{Context, Poll},
 };
@@ -359,8 +360,11 @@ pub async fn beside(
 pub struct Late;
 
 /// Wait for `first`, but no longer than until `deadline`.
-pub async fn before(first: impl Future<Output = ()>, timer: &impl Timer, deadline: Instant) {
-    pinned!(mut first = first);
+pub async fn before(
+    mut first: Pin<&mut impl Future<Output = ()>>,
+    timer: &impl Timer,
+    deadline: Instant,
+) {
     pinned!(mut late = timer.wait_until(deadline));
     poll_fn(|cx| {
         if first.as_mut().poll(cx).is_ready() {
@@ -378,7 +382,10 @@ async fn within<Q, A>(
     timer: &impl Timer,
     deadline: Instant,
 ) -> Result<Given<'static, Q, A, Told, Told>, Late> {
-    before(asked.arrived(), timer, deadline).await;
+    {
+        pinned!(arrived = asked.arrived());
+        before(arrived, timer, deadline).await;
+    }
     asked.try_answered().map_err(|_in_work| Late)
 }
 
@@ -534,12 +541,10 @@ impl Askings {
         let from = timer.now().saturating_add(Duration::from_millis(2));
         let other = beside.ask(Ask::This(Beside::Wait(asked, from)));
         let mut mine = None;
-        before(
-            async { mine = Some(waits::wait(timer, asked, from).await) },
-            timer,
-            deadline,
-        )
-        .await;
+        {
+            pinned!(waited = async { mine = Some(waits::wait(timer, asked, from).await) });
+            before(waited, timer, deadline).await;
+        }
         let (was, beside) = within(other, timer, deadline).await?;
         let (Some(hart0), Was::Waited(hart1)) = (mine, was) else {
             return Err(Late);

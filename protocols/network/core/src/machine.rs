@@ -1314,6 +1314,7 @@ impl<
     /// The core of `brand`, whose connections are `tcp`'s. An interface whose
     /// address DHCP leases has none until a server grants one, and its client
     /// starts at the first link up.
+    #[inline(always)]
     pub fn with_tcp(brand: CoreBrand<B>, interface: Interface<S>, tcp: X) -> Self {
         const { Self::FITS };
         let Interface {
@@ -1336,7 +1337,7 @@ impl<
             station,
             neighbors: Neighbors::new(),
             replies: heapless::Vec::new(),
-            sockets: [const { Socket::new() }; SOCKETS],
+            sockets: core::array::from_fn(|_| Socket::new()),
             cursor: 0,
             identification: 0,
             #[cfg(test)]

@@ -27,7 +27,7 @@ use crate::brand::{Brand, NetworkClaim};
 use crate::machine::Remote;
 use crate::serial::{Serial, Serials};
 use crate::tcp::connection::{
-    Arrival, Cut, Delivery, Last, Opening, PeerSyn, Reaction, Resting, Room, State, Stores,
+    Arrival, Cut, Delivery, Last, Open, Opening, PeerSyn, Reaction, Resting, Room, State, Stores,
 };
 use crate::tcp::flight::Flight;
 use crate::tcp::send::Given;
@@ -202,7 +202,7 @@ impl<
                 cells: Deque::new(),
             });
             place.write(Place {
-                standing: Standing::VACANT,
+                standing: Standing::vacant(),
                 stores: Stores::new(&mut rings.given, rings.flight.view_mut(), &mut rings.cells),
             })
         }));
@@ -1189,14 +1189,14 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
         let half = take_out(&mut *self.halves, at).ok_or(Told::OpeningDropped)?;
         place.stores.send.begin(half.opening.first(), pool);
         place.stores.acknowledged = 0;
-        let open = half.opening.settles(arrival, syn, &mut place.stores, pool);
+        let settled = half.opening.settles(arrival, syn, &mut place.stores, pool);
         place.standing = Standing::Running(Running {
             serial: serials.next(),
             pair,
             through,
             options,
             holder: Holder::Listener(listener),
-            state: State::Open(open),
+            state: State::Open(Open::of(settled)),
         });
         self.waits.retain(|wait| wait.pair != pair);
         self.opens = self.opens.wrapping_add(1);
@@ -1260,10 +1260,15 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
 
 impl Standing {
     /// Nobody's: as after a connection of a core that is gone.
-    const VACANT: Self = Self::Ended {
-        ending: Ending::Retired,
-        told: EndTold::Yes,
-    };
+    /// No constant: one is copied whole into its place, with the octets of a connection that
+    /// is not there.
+    #[inline(always)]
+    const fn vacant() -> Self {
+        Self::Ended {
+            ending: Ending::Retired,
+            told: EndTold::Yes,
+        }
+    }
 
     const fn is_free(&self) -> bool {
         matches!(

@@ -956,7 +956,7 @@ impl<
         place.write(Self {
             owner: NetworkOwner::with_tcp(brand, interface, pool, port, tcp),
             seats,
-            bound: [const { None }; SOCKETS],
+            bound: core::array::from_fn(|_| None),
             stop,
             life: Life::Serves,
             next_block: 0,

@@ -278,6 +278,7 @@ impl Finds {
 }
 
 impl Sending {
+    #[inline(always)]
     pub(crate) const fn new(now: Instant, settled: &Settled) -> Self {
         Self {
             fin: Fin::NotAsked,
