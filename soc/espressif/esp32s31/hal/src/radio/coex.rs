@@ -18,7 +18,7 @@ use crate::radio::modem::{
 };
 
 /// The event priority table every Espressif chip
-/// shares; the domain keeps one table as shared state.
+/// shares: a constant.
 pub use oer_soc_espressif_family_radio_coex::{
     COEX_EVENT_COUNT, CoexEventId, CoexPti, CoexPtiTable,
 };

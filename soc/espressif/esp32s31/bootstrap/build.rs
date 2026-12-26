@@ -1,8 +1,4 @@
-#![expect(
-    clippy::disallowed_macros,
-    clippy::expect_used,
-    reason = "the rows no step rewrites"
-)]
+#![expect(clippy::disallowed_macros, clippy::expect_used, reason = "761/4")]
 fn main() {
     let (facts, files) = oer_build_chip_facts::tracked::facts("esp32s31").expect("S31 facts");
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");

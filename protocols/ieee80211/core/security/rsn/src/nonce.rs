@@ -12,7 +12,7 @@ pub struct SNonceSource(ChaCha20);
 
 impl SNonceSource {
     /// `fill` must supply 256 bits of fresh cryptographic entropy. It is
-    /// called exactly once, before the hardware owner moves to P2. Its
+    /// called exactly once. Its
     /// error returns unchanged, and no stream exists without a seed.
     pub fn from_entropy<E>(fill: impl FnOnce(&mut [u8; 32]) -> Result<(), E>) -> Result<Self, E> {
         let mut seed = Zeroizing::new([0; 32]);
