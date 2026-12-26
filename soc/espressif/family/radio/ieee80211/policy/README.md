@@ -106,8 +106,10 @@ without its sign, so that -1 dB reads as 255 and a link that hears nothing keeps
 - **By all of them together** (`RateControlState::evaluate`, the vendor's `rcUpdateRate`), once
   a hundred ended and an eighth of a second passed. The share of the transmissions that
   succeeded, averaged with the one before, raises the record as a trial, settles a trial, or
-  lowers it. After a raise the next waits half a second; a trial that fails doubles the wait, up
-  to four. The aggregates' walk has the same wait.
+  lowers it. After a raise the next waits half a second. A trial that fails
+  doubles the wait, up to four seconds, **where the record cannot be lowered yet**, within an eighth
+  of a second of its last move; where it is lowered in the same evaluation, the wait is half a
+  second again, as the vendor's. The aggregates' walk has the same wait.
 - **After the aggregates**: while its own evaluation is not due, the record is the aggregates',
   unless theirs lies within an eighth of a second behind ours.
 

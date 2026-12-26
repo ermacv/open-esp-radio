@@ -1598,8 +1598,7 @@ fn a_station_alone_scans_joins_an_open_network_and_leaves_it() {
                     )
                     .unwrap(),
                     channel: 6,
-                    phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::NonHt
-                        .mode(),
+                    phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::NON_HT,
                 }),
                 Seen::Upstream(UpstreamFact::Connected(channel(6))),
             ]
@@ -1609,8 +1608,8 @@ fn a_station_alone_scans_joins_an_open_network_and_leaves_it() {
         // the metadata its response arrived with.
         let peer = world.station.peer().unwrap();
         assert_eq!(
-            peer.associated.phy,
-            oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::NonHt.mode()
+            peer.associated.format.mode(),
+            oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::NON_HT
         );
         assert_eq!(peer.response, meta);
 
@@ -2721,8 +2720,7 @@ fn a_station_joins_a_wpa2_network_through_the_four_way_handshake() {
                         )
                         .unwrap(),
                         channel: 6,
-                        phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::NonHt
-                            .mode(),
+                        phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::NON_HT,
                     }),
                     Seen::Upstream(UpstreamFact::Connected(channel(6))),
                 ]
@@ -4915,48 +4913,53 @@ fn ht_access_point(operation_width: Option<ChannelWidth>) -> ScanRecord {
 
 #[test]
 fn a_40_mhz_join_tunes_the_secondary_the_access_point_names() {
+    use oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode;
     let scanned = wide(13, ChannelWidth::Mhz20);
     let below = wide(13, ChannelWidth::Mhz40Below);
     let offered = ht_access_point(Some(ChannelWidth::Mhz40Below));
     let ht40 = request::<WideCaps>(PHY_NON_HT_AND_HT, Width::Mhz40);
-    let ht = |width| NegotiatedPhy::Ht { width };
+    let decided = |request: &_, access_point: &_, wide: &[_]| {
+        negotiate(request, test_he_power(), access_point, wide, scanned)
+            .map(|(channel, phy)| (channel, phy.mode()))
+    };
     assert_eq!(
-        negotiate(&ht40, test_he_power(), &offered, &[below], scanned),
-        Some((below, ht(Width::Mhz40)))
+        decided(&ht40, &offered, &[below]),
+        Ok((below, PhyMode::ht(Width::Mhz40)))
     );
     // Without the permitted 40 MHz channel of that secondary, or with an
     // access point at 20 MHz, the join stays on the scanned channel at HT20.
     let above = wide(9, ChannelWidth::Mhz40Above);
     assert_eq!(
-        negotiate(&ht40, test_he_power(), &offered, &[above], scanned),
-        Some((scanned, ht(Width::Mhz20)))
+        decided(&ht40, &offered, &[above]),
+        Ok((scanned, PhyMode::ht(Width::Mhz20)))
     );
     let narrow = ht_access_point(Some(ChannelWidth::Mhz20));
     assert_eq!(
-        negotiate(&ht40, test_he_power(), &narrow, &[below], scanned),
-        Some((scanned, ht(Width::Mhz20)))
+        decided(&ht40, &narrow, &[below]),
+        Ok((scanned, PhyMode::ht(Width::Mhz20)))
     );
     // An access point without HT is non-HT.
     assert_eq!(
-        negotiate(
-            &ht40,
-            test_he_power(),
-            &ht_access_point(None),
-            &[below],
-            scanned
-        ),
-        Some((scanned, NegotiatedPhy::NonHt))
+        decided(&ht40, &ht_access_point(None), &[below]),
+        Ok((scanned, PhyMode::NON_HT))
     );
     // A request of 20 MHz keeps the scanned channel.
     assert_eq!(
-        negotiate(
+        decided(
             &request(PHY_NON_HT_AND_HT, Width::Mhz20),
-            test_he_power(),
             &offered,
-            &[below],
-            scanned
+            &[below]
         ),
-        Some((scanned, ht(Width::Mhz20)))
+        Ok((scanned, PhyMode::ht(Width::Mhz20)))
+    );
+    // An HT Capabilities element without a one-stream MCS is none.
+    let mut empty = offered;
+    let mut element = *offered.ht_capability_ie_bytes().unwrap();
+    element[5] = 0;
+    empty.set_ht_capability_ie(Some(element));
+    assert_eq!(
+        decided(&ht40, &empty, &[below]),
+        Ok((scanned, PhyMode::NON_HT))
     );
 }
 
@@ -5020,32 +5023,29 @@ mod sae;
 #[test]
 fn block_ack_agreements_need_both_qos_and_an_ht_format() {
     use oer_protocols_ieee80211_contracts_lower_mac::Width;
-    use oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy;
+    use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
     installed(|mint| {
         let mut world = connected_world(mint);
         let State::Connected(connected) = &mut world.station.state else {
             panic!("connected")
         };
-        let ht = NegotiatedPhy::Ht {
+        let element = [&[45, 26, 0, 0, 0, 0xff][..], &[0; 22]].concat();
+        let ht = PeerFormat::Ht {
             width: Width::Mhz20,
-        }
-        .mode();
-        for (qos, phy, expected) in [
+            ht: oer_protocols_ieee80211_wire::ht::ht_peer_capabilities(&element).unwrap(),
+        };
+        for (qos, format, expected) in [
             (PeerQos::Qos, ht, BlockAckAdmission::Admitted),
             (PeerQos::NonQos, ht, BlockAckAdmission::Refused),
-            (
-                PeerQos::Qos,
-                NegotiatedPhy::NonHt.mode(),
-                BlockAckAdmission::Refused,
-            ),
+            (PeerQos::Qos, PeerFormat::NonHt, BlockAckAdmission::Refused),
             (
                 PeerQos::NonQos,
-                NegotiatedPhy::NonHt.mode(),
+                PeerFormat::NonHt,
                 BlockAckAdmission::Refused,
             ),
         ] {
             connected.qos = qos;
-            connected.peer.associated.phy = phy;
+            connected.peer.associated.format = format;
             assert_eq!(super::block_ack_admission(connected), expected);
         }
     });

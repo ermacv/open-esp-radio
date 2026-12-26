@@ -5,24 +5,34 @@ use oer_portable_values_bounded::Set;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Ieee80211Capabilities, PhyFormat, SupportedChannel, Width,
 };
-use oer_protocols_ieee80211_core_upper_mac::phy_mode::{NegotiatedPhy, PhyMode};
+use oer_protocols_ieee80211_core_upper_mac::phy_mode::{HePeer, NegotiatedPhy, PeerFormat};
 use oer_protocols_ieee80211_core_upper_mac::protection::{BasicRates, BssProtection};
 use oer_protocols_ieee80211_wire::phy::PhyRate;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
-/// Whether `access_point` admits an HE association: it advertises HT
-/// Capabilities, HE Capabilities with HE-MCS 0..9 both ways on one stream
-/// and an HE Operation element that parses.
-pub fn he_admitted(access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord) -> bool {
-    access_point.ht_capability_ie_bytes().is_some()
-        && oer_protocols_ieee80211_wire::he::parse_he_capabilities(
-            access_point.he_capability_ie_bytes(),
-        )
+/// Whether `access_point` offers HE as a station needs it: HE Capabilities with
+/// HE-MCS 0..9 both ways on one stream and an HE Operation element that parses.
+fn he_offered(access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord) -> bool {
+    oer_protocols_ieee80211_wire::he::parse_he_capabilities(access_point.he_capability_ie_bytes())
         .is_ok_and(|capability| capability.supports_bidirectional_mcs9())
         && oer_protocols_ieee80211_wire::he::parse_he_operation(
             access_point.he_operation_ie_bytes(),
         )
         .is_ok()
+}
+
+/// Why no PHY was negotiated with an access point.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NotNegotiated {
+    /// It offers no format the request admits.
+    NoAdmittedFormat,
+    /// It offers HE and lacks HT Capabilities with a one-stream MCS, which every HE
+    /// station of its band has: its elements contradict each other, and no other
+    /// format is taken in place of HE.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 4.3.16: in the 2.4 GHz band an HE STA is also
+    /// an HT STA.
+    HeWithoutHtCapabilities,
 }
 
 /// The power elements an HE Association Request carries on one channel:
@@ -131,35 +141,43 @@ impl<K> StaPhyRequest<K> {
 }
 
 /// The PHY and channel a join of `access_point`, scanned on `scanned`,
-/// takes under `request`, decided from its scan record before any frame;
-/// `None` when it offers no format the request admits.
+/// takes under `request`, decided from its scan record before any frame.
 ///
 /// The format first: HE where the request admits it and the access point
-/// admits HE ([`he_admitted`]), at 20 MHz on `scanned`, with the station's
+/// offers it, at 20 MHz on `scanned`, with the station's
 /// `he_power`; else HT where both
 /// admit it, at 40 MHz on the one of `wide` whose primary is `scanned`'s
 /// and whose secondary the access point's HT elements name, when the
 /// request's widest width and the widths HT is offered at allow it, else
-/// at 20 MHz; else non-HT where the request admits it.
+/// at 20 MHz; else non-HT where the request admits it. An HT Capabilities element
+/// that does not parse, or names no one-stream MCS, is none.
+///
+/// # Errors
+///
+/// [`NotNegotiated`].
 pub fn negotiate<K: Ieee80211Capabilities>(
     request: &StaPhyRequest<K>,
     he_power: StaHePower,
     access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
     wide: &[SupportedChannel<K>],
     scanned: SupportedChannel<K>,
-) -> Option<(SupportedChannel<K>, NegotiatedPhy)> {
+) -> Result<(SupportedChannel<K>, NegotiatedPhy), NotNegotiated> {
     use oer_protocols_ieee80211_wire::{channel::ChannelWidth, scan::HtSecondaryChannel};
     let formats = request.formats();
-    if formats.contains(PhyFormat::He) && he_admitted(access_point) {
-        return Some((
+    let peer = access_point.ht_peer_capabilities();
+    if formats.contains(PhyFormat::He) && he_offered(access_point) {
+        return Ok((
             scanned,
             NegotiatedPhy::He {
+                peer: peer.ok_or(NotNegotiated::HeWithoutHtCapabilities)?,
                 power_capability: he_power.power_capability,
                 he_ul_mu_power: he_power.ul_mu_power,
             },
         ));
     }
-    if formats.contains(PhyFormat::Ht) && access_point.ht_capability_ie_bytes().is_some() {
+    if formats.contains(PhyFormat::Ht)
+        && let Some(peer) = peer
+    {
         let primary = scanned.channel();
         let wide = (request.widest == Width::Mhz40 && K::CAPS.formats.ht.contains(Width::Mhz40))
             .then(|| access_point.secondary_channel(primary.number()))
@@ -176,17 +194,19 @@ pub fn negotiate<K: Ieee80211Capabilities>(
                         && channel.width() == width
                 })
             });
-        return Some(match wide {
+        return Ok(match wide {
             Some(channel) => (
                 channel,
                 NegotiatedPhy::Ht {
                     width: Width::Mhz40,
+                    peer,
                 },
             ),
             None => (
                 scanned,
                 NegotiatedPhy::Ht {
                     width: Width::Mhz20,
+                    peer,
                 },
             ),
         });
@@ -194,6 +214,7 @@ pub fn negotiate<K: Ieee80211Capabilities>(
     formats
         .contains(PhyFormat::NonHt)
         .then_some((scanned, NegotiatedPhy::NonHt))
+        .ok_or(NotNegotiated::NoAdmittedFormat)
 }
 
 /// The ERP protection one frame's ERP elements ask for: the station's one
@@ -222,26 +243,13 @@ pub fn erp_protection(
     }
 }
 
-/// What an associated station knows of its access point: the PHY it
-/// associated with and the peer facts its transmitter follows, from the
+/// What an associated station knows of its access point: what it receives in the
+/// format of the link and the facts its transmitter follows, from the
 /// access point's scan record and its Association Response.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaAssociatedPeer {
-    pub phy: PhyMode,
+    pub format: PeerFormat,
     pub legacy_rates: oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates,
-    pub ht_capabilities: Option<oer_protocols_ieee80211_wire::ht::HtPeerCapabilities>,
-    /// The A-MPDU Parameters field of the access point's HT Capabilities:
-    /// its maximum A-MPDU length exponent and minimum MPDU start spacing;
-    /// zero without HT Capabilities.
-    pub ht_ampdu_parameters: u8,
-    pub he_capabilities: Option<oer_protocols_ieee80211_wire::he::HeCapabilities>,
-    /// The HE state of an HE association.
-    pub he_peer_state: Option<oer_protocols_ieee80211_wire::he::HePeerState>,
-    /// The BSS color of the access point's HE Operation, zero without one.
-    pub he_bss_color: oer_protocols_ieee80211_wire::he::BssColor,
-    /// What the station's MAC follows of an HE association: its peer
-    /// state, the AID and the access point's minimum MPDU start spacing.
-    pub he_association: Option<oer_protocols_ieee80211_contracts_lower_mac::HeAssociation>,
     /// The protection facts of the BSS the transmitter's planner applies.
     pub protection: oer_protocols_ieee80211_core_upper_mac::protection::BssProtection,
     /// The EDCA parameters the station's interface contends with: those
@@ -307,11 +315,8 @@ impl StaAssociatedPeer {
         &self,
     ) -> oer_protocols_ieee80211_core_upper_mac::rate_control::RatePeer {
         oer_protocols_ieee80211_core_upper_mac::rate_control::RatePeer {
-            phy: self.phy,
             legacy_rates: self.legacy_rates,
-            ht_capabilities: self.ht_capabilities,
-            he_capabilities: self.he_capabilities,
-            he_peer_state: self.he_peer_state,
+            format: self.format,
         }
     }
 
@@ -333,24 +338,22 @@ impl StaAssociatedPeer {
         access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
         erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
         response: &oer_protocols_ieee80211_wire::station::AssociationResponse,
-        phy: PhyMode,
+        phy: NegotiatedPhy,
         channel: SupportedChannel<K>,
     ) -> Result<Self, StaAssociatedPeerError> {
         use oer_protocols_ieee80211_wire::{
             extensions::wmm::WmmParameterSet,
             he::{HePacketPadding, parse_he_capabilities, parse_he_operation, parse_he_peer_state},
+            ht::HtAmpduParameters,
             protection::HtProtectionMode,
         };
         if response.status_code != StatusCode::SUCCESS {
             return Err(StaAssociatedPeerError::Rejected(response.status_code));
         }
-        // The A-MPDU Parameters field of the access point's HT Capabilities
-        // (kept whole: payload byte two is element byte four).
-        let ht_ampdu_parameters = access_point
-            .ht_capability_ie_bytes()
-            .map_or(0, |capability| capability[4]);
-        let (he_capabilities, he_peer_state, he_bss_color) =
-            if phy.format() == oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He {
+        let format = match phy {
+            NegotiatedPhy::NonHt => PeerFormat::NonHt,
+            NegotiatedPhy::Ht { width, peer } => PeerFormat::Ht { width, ht: peer },
+            NegotiatedPhy::He { peer, .. } => {
                 let he = &response.he;
                 if he.unusable() {
                     return Err(StaAssociatedPeerError::HeElementsUnusable);
@@ -364,40 +367,30 @@ impl StaAssociatedPeer {
                 if !capabilities.supports_bidirectional_mcs9() {
                     return Err(StaAssociatedPeerError::HeUnsupported);
                 }
-                let bss_color = parse_he_operation(operation)
-                    .map_err(StaAssociatedPeerError::HeOperation)?
-                    .effective_bss_color();
+                parse_he_operation(operation).map_err(StaAssociatedPeerError::HeOperation)?;
                 let state = parse_he_peer_state(capability, operation)
                     .map_err(StaAssociatedPeerError::HePeer)?;
-                (Some(capabilities), Some(state), bss_color)
-            } else {
-                (
-                    parse_he_capabilities(access_point.he_capability_ie_bytes()).ok(),
-                    None,
-                    parse_he_operation(access_point.he_operation_ie_bytes()).map_or(
-                        oer_protocols_ieee80211_wire::he::BssColor::ZERO,
-                        |operation| operation.effective_bss_color(),
-                    ),
-                )
-            };
-        // SOURCE(esp32s31): complete pinned `libnet80211.a[wl_cnx.o]::ic_set_sta`
-        // +0x140..0x150 passes the peer's A-MPDU Parameters bits 4:2 (its
-        // Minimum MPDU Start Spacing, IEEE Std 802.11-2020, 9.4.2.55.3) and
-        // the AID to `hal_he_set_mmss_and_aid`.
-        let he_association = match he_peer_state {
-            Some(state) => Some(
-                oer_protocols_ieee80211_contracts_lower_mac::HeAssociation::new(
+                // SOURCE(esp32s31): complete pinned `libnet80211.a[wl_cnx.o]::ic_set_sta`
+                // +0x140..0x150 passes the peer's A-MPDU Parameters bits 4:2 (its
+                // Minimum MPDU Start Spacing, IEEE Std 802.11-2020, 9.4.2.55.3) and
+                // the AID to `hal_he_set_mmss_and_aid`.
+                let association = oer_protocols_ieee80211_contracts_lower_mac::HeAssociation::new(
                     &state,
                     response.association_id,
-                    oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([
-                        ht_ampdu_parameters,
-                    ])
-                    .spacing(),
+                    HtAmpduParameters::from_bytes([peer.ampdu_parameters()]).spacing(),
                 )
-                .map_err(StaAssociatedPeerError::HeAssociation)?,
-            ),
-            None => None,
+                .map_err(StaAssociatedPeerError::HeAssociation)?;
+                PeerFormat::He {
+                    ht: peer,
+                    he: HePeer {
+                        capabilities,
+                        state,
+                        association,
+                    },
+                }
+            }
         };
+        let he_peer_state = format.he().map(|he| he.state);
         let edca = match response
             .wmm_parameters
             .or_else(|| access_point.wmm_parameters())
@@ -408,7 +401,7 @@ impl StaAssociatedPeer {
         };
         let sent = |rate| K::CAPS.supports_rate(PhyRate::Legacy(rate), channel.channel());
         Ok(Self {
-            phy,
+            format,
             legacy_rates:
                 oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                     access_point.supported_rates_bytes(),
@@ -416,12 +409,6 @@ impl StaAssociatedPeer {
                 )
                 .and_then(|rates| rates.carried(sent))
                 .ok_or(StaAssociatedPeerError::NoCommonRate)?,
-            ht_capabilities: access_point.ht_peer_capabilities(),
-            ht_ampdu_parameters,
-            he_capabilities,
-            he_peer_state,
-            he_bss_color,
-            he_association,
             protection: BssProtection {
                 erp,
                 ht: HtProtectionMode::from_operation_ie(access_point.ht_operation_ie_bytes()),

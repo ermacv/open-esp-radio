@@ -143,13 +143,16 @@ is made, in a const item where it is a constant. An empty set, or HE at a
 width the chip does not offer, does not build (`tests/ui/phy_request.rs`).
 The format is decided once, when the candidate is chosen from the scan
 (`association::negotiate`): the highest format the request admits and the
-access point offers, HE first (`association::he_admitted`: HT Capabilities,
-HE-MCS 0..9 both ways on one stream and an HE Operation that parses), then
-HT, then non-HT; and only then the width, 40 MHz where the request's
+access point offers, HE first (HE-MCS 0..9 both ways on one stream and an
+HE Operation that parses), then HT (HT Capabilities that parse, with a
+one-stream MCS), then non-HT; and only then the width, 40 MHz where the request's
 ceiling, HT's widths and the access point's secondary channel allow it. An
 access point offering no admitted format is no candidate: if no access
 point of the network offers one, the join ends with `NoAdmittedFormat`
-before any frame. The decision (`NegotiatedPhy`) goes with the join to the
+before any frame. One that offers HE where the request admits it and has no
+such HT Capabilities is no candidate either, in no other format (IEEE Std
+802.11-2024, 4.3.16: in the 2.4 GHz band an HE STA is also an HT STA), and
+where no other is left the join ends with `HeWithoutHtCapabilities`. The decision (`NegotiatedPhy`) goes with the join to the
 request's encoder, which cannot refuse it. The HE Power Capability and HE
 UL-MU power elements are the scanned channel's (`ScanChannel::he_power`):
 the composition computes one value a channel from its transmit ceiling when

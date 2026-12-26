@@ -12,32 +12,20 @@ use core::num::NonZeroU16;
 
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{BlockAckSnr, LinkMetric};
-use {
-    crate::phy_mode::PhyMode,
-    oer_protocols_ieee80211_wire::{
-        he::{HeCapabilities, HePeerState},
-        ht::HtPeerCapabilities,
-        phy::PhyRate,
-    },
-};
+use {crate::phy_mode::PeerFormat, oer_protocols_ieee80211_wire::phy::PhyRate};
 
 mod legacy;
 pub use legacy::NegotiatedLegacyRates;
 
-/// What a controller knows of the peer it sends to: the PHY mode of the
-/// link and the peer's receive capabilities.
+/// What a controller knows of the peer it sends to: its legacy rates, and what it
+/// receives in the format of the link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RatePeer {
-    /// The mode the link runs in: the peers' common format and width.
-    pub phy: PhyMode,
     /// Every supported non-HT rate of the association, including non-basic
     /// rates and the Extended Supported Rates element. Control and retry
     /// fallback must remain within this nonempty set even on an HT/HE link.
     pub legacy_rates: NegotiatedLegacyRates,
-    pub ht_capabilities: Option<HtPeerCapabilities>,
-    pub he_capabilities: Option<HeCapabilities>,
-    /// The HE state of an HE link.
-    pub he_peer_state: Option<HePeerState>,
+    pub format: PeerFormat,
 }
 
 /// Whether the peer acknowledged an MPDU whose transmission count is known.

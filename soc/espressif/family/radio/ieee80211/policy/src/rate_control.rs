@@ -21,6 +21,7 @@ use crate::rate_record::{
 use crate::rate_schedule::schedule_state;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{BlockAckSnr, LinkMetric, SnrSample};
+use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
     AmpduUnavailable, BlockAckTally, MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer,
 };
@@ -28,7 +29,7 @@ use {
     oer_protocols_ieee80211_contracts_lower_mac::{PhyFormat, Width},
     oer_protocols_ieee80211_wire::{
         channel::ChannelWidth,
-        he::{HeCapabilities, HeDcmConstellation, HeMcsNssSupport, HePeerState},
+        he::{HeDcmConstellation, HeMcsNssSupport},
         phy::{
             FecCoding, HeGiLtf, HeMcs, HeRate, HtMcs, HtRate, LegacyRate, PhyRate, PpduBandwidth,
         },
@@ -1617,18 +1618,17 @@ impl RateControl for EspressifRateControl {
     type Config = ();
 
     fn for_peer((): (), peer: &RatePeer, link_metric: LinkMetric) -> Self {
-        let he = peer.he_capabilities;
-        let phy = match peer.phy.format() {
-            PhyFormat::NonHt if !peer.legacy_rates.has_ofdm() => StaRateControlPhy::Dot11B,
-            PhyFormat::NonHt => StaRateControlPhy::Dot11G,
-            PhyFormat::Ht => StaRateControlPhy::Ht,
-            PhyFormat::He => StaRateControlPhy::He,
+        let he = peer.format.he();
+        let phy = match &peer.format {
+            PeerFormat::NonHt if !peer.legacy_rates.has_ofdm() => StaRateControlPhy::Dot11B,
+            PeerFormat::NonHt => StaRateControlPhy::Dot11G,
+            PeerFormat::Ht { .. } => StaRateControlPhy::Ht,
+            PeerFormat::He { .. } => StaRateControlPhy::He,
         };
         // As the vendor station: an HE peer's maximum one-stream MCS, capped
         // at MCS 9.
         let peer_highest_rate = he
-            .filter(|_| peer.phy.format() == PhyFormat::He)
-            .and_then(|capability| match capability.receive_nss1() {
+            .and_then(|he| match he.capabilities.receive_nss1() {
                 HeMcsNssSupport::Mcs0To7 => HeMcs::new(7),
                 HeMcsNssSupport::Mcs0To9 | HeMcsNssSupport::Mcs0To11 => HeMcs::new(9),
                 HeMcsNssSupport::NotSupported => None,
@@ -1641,19 +1641,19 @@ impl RateControl for EspressifRateControl {
             peer_highest_rate,
             long_range_rates: LongRangeRates::Absent,
             he_low_metric_report: HeLowMetricReportFeatures {
-                dcm_receive: if he.is_some_and(|capability| {
-                    capability.dcm_receive() != HeDcmConstellation::NotSupported
+                dcm_receive: if he.is_some_and(|he| {
+                    he.capabilities.dcm_receive() != HeDcmConstellation::NotSupported
                 }) {
                     DcmReceive::Supported
                 } else {
                     DcmReceive::Unsupported
                 },
-                extended_range_single_user_permitted: peer
-                    .he_peer_state
-                    .is_some_and(HePeerState::extended_range_single_user_permitted),
+                extended_range_single_user_permitted: he
+                    .is_some_and(|he| he.state.extended_range_single_user_permitted()),
             },
         });
-        let (ht_bandwidth, width) = if peer.phy.width() == Width::Mhz40 {
+        let mode = peer.format.mode();
+        let (ht_bandwidth, width) = if mode.width() == Width::Mhz40 {
             (PpduBandwidth::Mhz40, ChannelWidth::Mhz40Above)
         } else {
             (PpduBandwidth::Mhz20, ChannelWidth::Mhz20)
@@ -1662,22 +1662,24 @@ impl RateControl for EspressifRateControl {
             association,
             decode: RateDecode {
                 legacy_rates: peer.legacy_rates,
-                format: peer.phy.format(),
+                format: mode.format(),
                 ht_bandwidth,
                 ht_gi: if peer
-                    .ht_capabilities
-                    .is_some_and(|capability| capability.supports_short_guard_interval(width))
+                    .format
+                    .ht()
+                    .is_some_and(|ht| ht.supports_short_guard_interval(width))
                 {
                     oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short
                 } else {
                     oer_protocols_ieee80211_wire::phy::HtGuardInterval::Normal
                 },
-                he_800ns_gi_ltf: if he.is_some_and(HeCapabilities::supports_one_ltf_800ns_gi) {
+                he_800ns_gi_ltf: if he.is_some_and(|he| he.capabilities.supports_one_ltf_800ns_gi())
+                {
                     HeGiLtf::Ltf1xGi800Ns
                 } else {
                     HeGiLtf::Ltf2xGi800Ns
                 },
-                he_ldpc: he.is_some_and(HeCapabilities::supports_ldpc_coding_in_payload),
+                he_ldpc: he.is_some_and(|he| he.capabilities.supports_ldpc_coding_in_payload()),
             },
         }
     }
