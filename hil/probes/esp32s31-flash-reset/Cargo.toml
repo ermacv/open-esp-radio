@@ -13,7 +13,6 @@ build = "build.rs"
 oer-hil-services-flash-reset = { path = "../../services/flash-reset" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive"] }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
-oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
 oer-portable-memory-hot = { path = "../../../portable/memory/hot" }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }

@@ -34,7 +34,6 @@ oer-os-command-line = { path = "../../os/command-line" }
 clap = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
-oer-portable-records-diagnostics = { path = "../../portable/records/diagnostics" }
 oer-os-files = { path = "../../os/files", features = ["test-support"] }
 
 [lints]

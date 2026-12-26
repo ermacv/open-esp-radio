@@ -1,4 +1,5 @@
-//! One numeric fault envelope. Storage, election and reset belong to the platform.
+//! The record of a fault, as retained memory holds it: one numeric envelope for every kind of
+//! end. Its cell and the election of who writes it are `retained_fault`'s.
 //! No old-layout decoder is provided. Integrity detects damaged bytes; it does
 //! not guarantee retention or an atomic commit across a loss of power.
 //!
@@ -54,18 +55,14 @@ impl Class {
     }
 }
 
-/// Diagnostic namespaces; reason numbers are local to a namespace.
+/// Who a record is of; a reason's number is its domain's own. A number that named a domain once
+/// (4, 5, 9 to 11, 14) names no other: an older image's record may hold it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum Domain {
     Runtime = 1,
     Panic = 2,
     InvalidHart = 3,
-    Phy = 4,
-    Wifi = 5,
-    Hil = 9,
-    RxChain = 10,
-    Postmortem = 11,
     CpuException = 12,
     /// A start that refused, by its reason.
     Boot = 13,
@@ -114,7 +111,7 @@ pub struct Record {
     hart: u32,
     context: u32,
     /// The number of the start it was made in; zero where none was known.
-    start: u32,
+    made_in: u32,
     payload: [u8; PAYLOAD_BYTES],
     checksum: u32,
 }
@@ -135,7 +132,7 @@ impl Record {
         reason: 0,
         hart: 0,
         context: 0,
-        start: 0,
+        made_in: 0,
         payload: [0; PAYLOAD_BYTES],
         checksum: 0,
     };
@@ -188,7 +185,7 @@ impl Record {
         self.reason = head.reason;
         self.hart = head.hart;
         self.context = head.context;
-        self.start = head.start;
+        self.made_in = head.start;
         // The octets past the record's are zero, so no earlier supplement is this record's.
         self.payload = [0; PAYLOAD_BYTES];
         lay(&mut self.payload);
@@ -208,7 +205,7 @@ impl Record {
             self.reason,
             self.hart,
             self.context,
-            self.start,
+            self.made_in,
         ]
         .iter()
         .fold(SUM, |sum, word| fold(sum, &word.to_le_bytes()));
@@ -237,7 +234,7 @@ impl Record {
             reason: self.reason,
             hart: self.hart,
             context: self.context,
-            start: self.start,
+            start: self.made_in,
             payload,
             supplement: self.payload.get(beside(length)..).and_then(supplement_of),
         })
@@ -421,7 +418,7 @@ mod tests {
     fn reboot_peek_output_refusal_and_success() {
         let head = Head {
             class: Class::UnexpectedHardware,
-            domain: Domain::Phy,
+            domain: Domain::Runtime,
             reason: 11,
             hart: u32::MAX,
             context: 3,
@@ -446,7 +443,7 @@ mod tests {
     fn a_record_names_its_start_and_its_checksum_covers_the_number() {
         let mut kept = written(Head { start: 41, ..PANIC }, [7]);
         assert_eq!(kept.peek().unwrap().start, 41);
-        kept.start = 42;
+        kept.made_in = 42;
         assert_eq!(kept.peek().unwrap_err(), Error::Corrupt);
     }
 

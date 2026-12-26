@@ -18,7 +18,6 @@ use oer_portable_memory_hand_over::{
     AtomicWaker, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
 };
 use oer_portable_memory_placement::{Next, Place, pinned};
-use oer_portable_records_diagnostics::name;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _, counted_at};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
@@ -40,6 +39,7 @@ use oer_soc_espressif_esp32s31_hal::{
 use oer_soc_espressif_family_contracts_layout::starts::{checked, read};
 use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
+use oer_soc_espressif_family_platform_runtime::name;
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];

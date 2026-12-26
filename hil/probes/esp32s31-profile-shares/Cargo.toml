@@ -18,7 +18,6 @@ oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-protocols-host-link-device = { path = "../../../protocols/host-link/device" }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
-oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/settle" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }

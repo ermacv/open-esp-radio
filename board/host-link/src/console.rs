@@ -1,5 +1,5 @@
-//! The one reader of what a device says on its console, from its first octet: the ROM's text, the
-//! early records in lines and the frames of both images, in the order they came. `cargo fw run`,
+//! The one reader of what a device says on its console, from its first octet: the ROM's text
+//! and the frames of both images, in the order they came. `cargo fw run`,
 //! `cargo fw monitor`, the replay of a kept console and the stand's link all read by it.
 
 use oer_protocols_host_link_wire::{
@@ -53,11 +53,7 @@ impl Console {
                 match piece {
                     Piece::Frame(frame) => {
                         framed = true;
-                        let reset = self.order == Order::Reset;
                         let arrival = self.order.take(frame.head);
-                        if matches!(arrival, Arrival::Started { .. }) && !reset {
-                            self.beside.unanchor();
-                        }
                         each(Came::Frame(arrival, &frame));
                         self.program.frame(arrival, &frame, &mut |noted| {
                             each(Came::Noted(noted));
@@ -86,8 +82,6 @@ impl Console {
         for line in beside.drain(..) {
             let what = match line {
                 Beside::Text(text) => What::Text(text),
-                Beside::Record(text) => What::Record(text),
-                Beside::Flaw(text) => What::Flaw(text),
                 Beside::Reset(text) => {
                     self.order.reset();
                     self.program = Program::default();

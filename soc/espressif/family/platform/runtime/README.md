@@ -159,7 +159,7 @@ record it writes is not torn by a second reset; the RTC watchdog is the last res
 that finds its own hart's claim, or the claim of a hart that halted (`fatal_halt`), resets
 at once and records nothing. The winning claim stands until the reset.
 
-Every staged fault slot uses `oer-portable-records-diagnostics::fault::Record`, layout version 3:
+Every staged fault slot uses `fault_record::Record`, layout version 3:
 nine numeric header words (completion, version, payload length, registry class,
 domain, reason, captured hart or an unavailable sentinel, context, and the number of the
 start it was made in), 280

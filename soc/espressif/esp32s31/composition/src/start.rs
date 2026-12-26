@@ -35,7 +35,6 @@ use core::marker::PhantomData;
 
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::{Right, pinned};
-use oer_portable_records_diagnostics::{Name, name};
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
@@ -67,6 +66,7 @@ use oer_soc_espressif_family_platform_runtime::{
     Adopted, Entered, Handoff, adoption, diagnostics, fatal, last, panic, stacks::isr_stack_bytes,
     starts,
 };
+use oer_soc_espressif_family_platform_runtime::{Name, name};
 
 pub use oer_soc_espressif_family_platform_runtime::{
     last::{Before, End, Reason},

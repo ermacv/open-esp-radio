@@ -1,113 +1,69 @@
+use oer_protocols_host_link_line::{Description, Entry, Texts};
+use oer_protocols_host_link_wire::{
+    Head, Lane, Level, Log, PLACE, Sent, Stage, Stamp, Table, Text, Turn, write_sent,
+};
+
 use super::*;
-use oer_portable_records_diagnostics::{Console, PreviousPanic};
 
-fn write(bytes: &mut Vec<u8>) -> impl FnMut(&[u8]) -> std::result::Result<(), ()> + '_ {
-    |chunk| {
-        bytes.extend_from_slice(chunk);
-        Ok(())
-    }
-}
-
-/// The line an application ends its run by.
-fn passed() -> oer_portable_records_diagnostics::Line {
-    oer_portable_records_diagnostics::typed_line!("OER-RESULT: pass example")
+/// The frame `number` of a start, of whose image the first is.
+fn frame(number: u16) -> Vec<u8> {
+    let sent = match number {
+        0 => Sent::Stage(Stage::Program {
+            turn: Turn::First,
+            table: Table(9),
+            bootstrap: None,
+        }),
+        _ => Sent::Log(Log {
+            lane: Lane(0),
+            at: Stamp(1),
+            text: Text::placed(1),
+            values: &[],
+        }),
+    };
+    let mut place = [0; PLACE];
+    let head = Head { start: 1, number };
+    write_sent(&mut place, head, &sent).unwrap().to_vec()
 }
 
 /// What a replay shows of `bytes`, and whether it is whole.
 fn replayed(bytes: &[u8]) -> (String, bool) {
-    let mut output = Vec::new();
+    let line = Entry::Line(Description {
+        level: Level::Info,
+        file: "src/main.rs",
+        line: 1,
+        format: "OER-RESULT: pass example",
+    });
+    let entries = [(Text::placed(1), line)];
     let held = Held {
-        texts: &[],
-        looked: "no file",
+        texts: &[Texts {
+            name: Table(9),
+            entries: &entries,
+        }],
+        looked: "a/texts.json",
     };
+    let mut output = Vec::new();
     let whole = show(&mut std::io::Cursor::new(bytes), &held, &mut output).is_ok();
     (String::from_utf8(output).unwrap(), whole)
-}
-
-fn rendered(bytes: &[u8]) -> String {
-    let (text, whole) = replayed(bytes);
-    assert!(whole, "{text}");
-    text
-}
-
-#[test]
-fn boot_failure_notes_remain_complete_console_lines() {
-    let mut bytes = Vec::new();
-    Console::new(write(&mut bytes))
-        .note(&oer_portable_records_diagnostics::Note::fatal_fail(
-            0,
-            oer_portable_records_diagnostics::name!("refused"),
-        ))
-        .unwrap();
-    assert_eq!(
-        rendered(&bytes).trim(),
-        "OPEN_RADIO_HIL runtime=FAIL boot=previous hart=0 reason=refused"
-    );
-}
-
-#[test]
-fn human_panic_text_preserves_static_formatted_empty_and_interrupt_fields() {
-    let mut bytes = Vec::new();
-    {
-        let mut console = Console::new(write(&mut bytes));
-        let mut panic = PreviousPanic {
-            hart: 0,
-            in_interrupt: false,
-            interrupted_pc: None,
-            file: "src/main.rs",
-            line: 42,
-            column: 7,
-            message: Some("test panic"),
-        };
-        console.previous_panic(&panic).unwrap();
-        panic.message = None;
-        console.previous_panic(&panic).unwrap();
-        panic.message = Some("");
-        console.previous_panic(&panic).unwrap();
-        panic.hart = 1;
-        panic.in_interrupt = true;
-        panic.interrupted_pc = Some(0x500123ab);
-        console.previous_panic(&panic).unwrap();
-    }
-    let lines = rendered(&bytes)
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        lines,
-        [
-            "OER-PANIC previous src/main.rs:42:7 on hart 0: test panic",
-            "OER-PANIC previous src/main.rs:42:7 on hart 0 (formatted message not kept)",
-            "OER-PANIC previous src/main.rs:42:7 on hart 0: ",
-            "OER-PANIC previous src/main.rs:42:7 on hart 1 in an interrupt of 0x500123ab: ",
-        ]
-    );
 }
 
 /// A loss is told with all that came, and is the replay's end too: a verdict behind it hides
 /// nothing.
 #[test]
 fn a_verdict_does_not_hide_that_something_before_it_is_lost() {
-    let mut records = Vec::new();
-    let mut console = Console::new(|chunk: &[u8]| {
-        records.extend_from_slice(chunk);
-        Ok::<_, ()>(())
-    });
-    for _ in 0..2 {
-        console.note(&passed().note()).unwrap();
-    }
-    let second = records.len() / 2;
-    let (first, second) = records.split_at(second);
-    let reset = b"rst:0x1 (POWERON),boot:0x7f\r\n";
-    let whole = [&reset[..], first, second].concat();
-    assert_eq!(
-        rendered(&whole),
-        "rst:0x1 (POWERON),boot:0x7f\nOER-RESULT: pass example\nOER-RESULT: pass example\n"
-    );
-    let (text, is_whole) = replayed(&[&reset[..], second].concat());
-    assert!(
-        !is_whole && text.contains("OER-RESULT: pass example"),
-        "{text}"
-    );
+    const SHOWN: &str = "    0.000001 start    info  OER-RESULT: pass example\n";
+    let reset = b"rst:0x1 (POWERON),boot:0x7f\r\n".to_vec();
+    let whole = [reset.clone(), frame(0), frame(1), frame(2)].concat();
+    let (text, is_whole) = replayed(&whole);
+    assert!(is_whole);
+    assert_eq!(text, format!("rst:0x1 (POWERON),boot:0x7f\n{SHOWN}{SHOWN}"));
+    let (text, is_whole) = replayed(&[reset, frame(0), frame(2)].concat());
+    assert!(!is_whole && text.ends_with(SHOWN), "{text}");
+}
+
+/// The octets of a kept console come in no particular pieces, and its end may cut a line short.
+#[test]
+fn a_kept_console_is_shown_to_its_last_octet() {
+    let (text, is_whole) = replayed(b"ESP-ROM:abc\r\nentry 0x4ff");
+    assert!(is_whole);
+    assert_eq!(text, "ESP-ROM:abc\nentry 0x4ff\n");
 }

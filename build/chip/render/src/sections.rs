@@ -215,6 +215,16 @@ struct Forms {
     tail: bool,
 }
 
+/// The octets that both links keep for the bootstrap's words of a start (`start-words.rs`), which
+/// the layout crate compares with the words.
+pub fn start_words() -> String {
+    format!(
+        "/// What the links keep below the boot's stage word.\n\
+         const START_WORDS_BYTES: usize = {};\n",
+        oer_build_chip_boot_chain::second_stage::START_BYTES
+    )
+}
+
 /// The layout crate's `section!` (`sections.rs`, which its recipe
 /// renders): an arm for
 /// each input section name an output of either image places, matched by

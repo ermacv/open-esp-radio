@@ -21,7 +21,6 @@ oer-protocols-host-link-device = { path = "../../../protocols/host-link/device" 
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "expose-field"] }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
-oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/settle" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }

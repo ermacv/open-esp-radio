@@ -26,20 +26,12 @@ pub enum FaultReason {
 }
 
 impl FaultReason {
-    pub const fn class(self) -> oer_portable_records_diagnostics::fault::Class {
+    pub const fn class(self) -> crate::fault_record::Class {
         match self {
-            Self::CounterLatchStuck => {
-                oer_portable_records_diagnostics::fault::Class::UnexpectedHardware
-            }
-            Self::SecondaryLaunch => {
-                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
-            }
-            Self::SecondaryEarlyFault => {
-                oer_portable_records_diagnostics::fault::Class::UnexpectedHardware
-            }
-            Self::WakerCrossedHarts => {
-                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
-            }
+            Self::CounterLatchStuck => crate::fault_record::Class::UnexpectedHardware,
+            Self::SecondaryLaunch => crate::fault_record::Class::ConfigurationBoot,
+            Self::SecondaryEarlyFault => crate::fault_record::Class::UnexpectedHardware,
+            Self::WakerCrossedHarts => crate::fault_record::Class::SoftwareInvariant,
         }
     }
 
@@ -84,17 +76,17 @@ mod tests {
             (
                 FaultReason::SecondaryLaunch,
                 "SecondaryLaunch",
-                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot,
+                crate::fault_record::Class::ConfigurationBoot,
             ),
             (
                 FaultReason::CounterLatchStuck,
                 "CounterLatchStuck",
-                oer_portable_records_diagnostics::fault::Class::UnexpectedHardware,
+                crate::fault_record::Class::UnexpectedHardware,
             ),
             (
                 FaultReason::WakerCrossedHarts,
                 "WakerCrossedHarts",
-                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant,
+                crate::fault_record::Class::SoftwareInvariant,
             ),
         ] {
             assert_eq!(FaultReason::from_code(reason as u32), Some(reason));

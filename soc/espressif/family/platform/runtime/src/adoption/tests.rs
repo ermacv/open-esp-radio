@@ -134,8 +134,8 @@ fn context_failure_returns_the_original_observation_without_replaying_initializa
 
 #[test]
 fn early_reset_and_retained_output_survives_context_admission_failure() {
+    use crate::fault_record::{Class, Domain, Head, Record};
     use core::cell::RefCell;
-    use oer_portable_records_diagnostics::fault::{Class, Domain, Head, Record};
 
     let log = Log::new();
     let output = RefCell::new(Vec::new());
@@ -148,10 +148,7 @@ fn early_reset_and_retained_output_survives_context_admission_failure() {
         context: 0,
         start: 0,
     };
-    previous.write_text(
-        head,
-        oer_portable_records_diagnostics::name!("previous boot failure"),
-    );
+    previous.write_text(head, crate::name!("previous boot failure"));
     let result = complete::<Chip<'_>, NoBindings>(
         log.owners(),
         support::arm,

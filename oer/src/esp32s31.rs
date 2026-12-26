@@ -19,6 +19,8 @@ pub use oer_soc_espressif_esp32s31_composition::{
 pub use oer_soc_espressif_esp32s31_interrupt_table::{InterruptTable, Interrupts};
 /// One of the futures the executor runs, and the place of its tasks' deadlines.
 pub use oer_soc_espressif_family_platform_executor::{Root, Waits};
+/// The name of an end that a program or its start comes to, known where it compiles.
+pub use oer_soc_espressif_family_platform_runtime::{Name, name};
 
 /// The USB Serial/JTAG console.
 #[cfg(feature = "console")]

@@ -48,6 +48,10 @@ pub mod adoption;
 #[doc(hidden)]
 pub mod boot_stage;
 pub mod diagnostics;
+pub mod fault_record;
+#[doc(hidden)]
+pub mod name;
+pub use name::Name;
 #[cfg(chip_vectors)]
 pub mod fatal;
 #[expect(
@@ -118,13 +122,13 @@ pub enum BootError {
 
 impl BootError {
     /// The boot-failure reason carried by the image's diagnostic record.
-    pub const fn name(self) -> oer_portable_records_diagnostics::Name<32> {
+    pub const fn name(self) -> crate::Name<32> {
         match self {
             Self::NoInterruptStack { .. } => {
-                oer_portable_records_diagnostics::name!("interrupt-stack"; 32)
+                crate::name!("interrupt-stack"; 32)
             }
             Self::InvalidStackGuard { .. } => {
-                oer_portable_records_diagnostics::name!("interrupt-stack-guard"; 32)
+                crate::name!("interrupt-stack-guard"; 32)
             }
         }
     }

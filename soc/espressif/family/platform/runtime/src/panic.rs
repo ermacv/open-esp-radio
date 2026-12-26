@@ -7,13 +7,13 @@ pub use fault::FaultReason;
 use oer_protocols_host_link_line::{EarlyLine, Hex, Octets, early_line};
 use oer_soc_espressif_family_contracts_platform::{EarlyLog, Written};
 const INVALID_HART: u32 = 2;
+#[cfg(any(test, target_arch = "riscv32"))]
+use crate::fault_record::{Class, Head};
+use crate::fault_record::{Domain, Record, View};
 use crate::{
     adoption::Refused,
     trap::{PreviousException, previous_exception},
 };
-#[cfg(any(test, target_arch = "riscv32"))]
-use oer_portable_records_diagnostics::fault::{Class, Head};
-use oer_portable_records_diagnostics::fault::{Domain, Record, View};
 /// Bytes of the location's file path kept: its end, which names the file.
 pub const FILE_BYTES: usize = 48;
 /// Bytes of a static panic message kept: its start.
@@ -469,7 +469,7 @@ fn message_head(message: &str) -> &[u8] {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use oer_portable_records_diagnostics::fault::Whole;
+    use crate::fault_record::Whole;
 
     /// The record of a panic of `hart` outside an interrupt, made in start `start`.
     pub(crate) fn record(hart: u32, start: u32, details: &PanicDetails<'_>) -> Record {

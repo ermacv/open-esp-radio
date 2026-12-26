@@ -92,8 +92,8 @@ SRAM before the image can be encoded. It is never a reported-only failure.
 ## Boards
 
 `run`, `monitor` and `decode-console` show what a board says by one reader
-([`oer-board-host-link`](../../board/host-link/README.md)): the ROM's text, the early records,
-which come as `OER-DIAG:01…` lines, and the frames of the bootstrap and of the program. What did
+([`oer-board-host-link`](../../board/host-link/README.md)): the ROM's text and the frames of
+the bootstrap and of the program. What did
 not come or came damaged is a line of its own; no blank line is shown.
 
 `run` ends at an `OER-RESULT:` line, which a panic's message cannot stand for. A pass behind a loss
@@ -110,14 +110,6 @@ its name, and without it a line is numbers. `--level` asks each boot to let its 
 that level. A program whose log waits to be asked says nothing until then, so name the image or a level
 to join it. **A plain terminal shows the lines of the ROM and of the second stage, and noise between
 them.**
-
-The [codec](../../portable/records/diagnostics/README.md) checks the version,
-record type, lengths, UTF-8 and CRC. The host checks sequence from zero,
-including the final verdict, so missing, duplicated or reordered records
-cannot pass a run. A ROM reset line starts a new sequence, and a console that was opened again
-takes it up from the first record it hears. `monitor`
-reports decode errors and keeps reading; `run` and offline replay fail.
-HIL images retain their existing envelopes and console path.
 
 Boards and hubs come from the owner's stand file,
 `~/.config/open-esp-radio/stand.toml` (or `OER_STAND_FILE`, mode 0600),

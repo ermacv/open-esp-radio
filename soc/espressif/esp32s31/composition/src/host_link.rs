@@ -1,11 +1,11 @@
 //! The host link over the chip's USB console: the one mount of a program's services and of its
 //! log's lanes ([`oer_protocols_host_link_device`]).
 
-use oer_portable_records_diagnostics::{Name, name};
 use oer_protocols_host_link_device::lanes::Lanes;
 use oer_protocols_host_link_device::link::{self, Identity, Writer};
 use oer_protocols_host_link_device::serve::{Run, Serve};
 use oer_protocols_host_link_wire::{Before, Table, base::ImageKeySet};
+use oer_soc_espressif_family_platform_runtime::{Name, name};
 use oer_soc_espressif_family_platform_runtime::{layout, starts};
 
 use crate::console::Console;

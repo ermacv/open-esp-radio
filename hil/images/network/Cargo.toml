@@ -11,7 +11,6 @@ description = "The HIL image of a network whose Ethernet frames come over the HI
 oer = { path = "../../../oer", features = ["network"] }
 oer-hil-services-ethernet = { path = "../../services/ethernet" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
-oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../portable/time/values" }

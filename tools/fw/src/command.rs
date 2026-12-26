@@ -603,46 +603,64 @@ mod tests {
             Some(Verdict::Fail)
         );
         assert_eq!(verdict("OER-RESULT: maybe"), None);
-        assert_eq!(verdict("OER_BOOT bootstrap=INIT"), None);
+        assert_eq!(verdict("ESP-ROM:abc"), None);
     }
 
-    /// The verdicts of the console's octets `bytes`.
-    fn verdicts(bytes: &[u8]) -> Vec<Verdict> {
-        let held = Held {
-            texts: &[],
-            looked: "no file",
+    /// The verdict of the line `format` of an image, with the octets `values`.
+    fn of_a_line(format: &str, values: &[u8]) -> Option<Verdict> {
+        use oer_protocols_host_link_line::{Description, Entry, Texts};
+        use oer_protocols_host_link_wire::{
+            Head, Lane, Level, Log, PLACE, Sent, Stage, Stamp, Table, Text, Turn, write_sent,
         };
-        let lines = Monitor::new(None).take(bytes).lines;
-        assert!(!lines.is_empty());
-        let verdicts = lines.iter().filter_map(|heard| heard_verdict(heard, &held));
-        verdicts.collect()
+        let sent = [
+            Sent::Stage(Stage::Program {
+                turn: Turn::First,
+                table: Table(9),
+                bootstrap: None,
+            }),
+            Sent::Log(Log {
+                lane: Lane(0),
+                at: Stamp(1),
+                text: Text::placed(1),
+                values,
+            }),
+        ];
+        let octets: Vec<u8> = (0..)
+            .zip(&sent)
+            .flat_map(|(number, sent)| {
+                let mut place = [0; PLACE];
+                let head = Head { start: 1, number };
+                write_sent(&mut place, head, sent).unwrap().to_vec()
+            })
+            .collect();
+        let line = Entry::Line(Description {
+            level: Level::Info,
+            file: "src/main.rs",
+            line: 1,
+            format,
+        });
+        let entries = [(Text::placed(1), line)];
+        let held = Held {
+            texts: &[Texts {
+                name: Table(9),
+                entries: &entries,
+            }],
+            looked: "a/texts.json",
+        };
+        let lines = Monitor::new(None).take(&octets).lines;
+        assert_eq!(lines.len(), 1);
+        heard_verdict(&lines[0], &held)
     }
 
     #[test]
     fn a_panic_s_message_is_no_verdict_and_a_line_of_the_image_is() {
-        let (mut panic, mut line) = (Vec::new(), Vec::new());
-        oer_portable_records_diagnostics::Console::new(|chunk: &[u8]| {
-            panic.extend_from_slice(chunk);
-            Ok::<_, ()>(())
-        })
-        .previous_panic(&oer_portable_records_diagnostics::PreviousPanic {
-            hart: 0,
-            in_interrupt: false,
-            interrupted_pc: None,
-            file: "src/main.rs",
-            line: 1,
-            column: 1,
-            message: Some("OER-RESULT: pass example"),
-        })
-        .unwrap();
-        oer_portable_records_diagnostics::Console::new(|chunk: &[u8]| {
-            line.extend_from_slice(chunk);
-            Ok::<_, ()>(())
-        })
-        .note(&oer_portable_records_diagnostics::typed_line!("OER-RESULT: pass example").note())
-        .unwrap();
-        assert_eq!(verdicts(&panic), []);
-        assert_eq!(verdicts(&line), [Verdict::Pass]);
+        // Octets: their kind, and how many they are.
+        let message = [&[13, 16][..], b"OER-RESULT: pass"].concat();
+        assert_eq!(of_a_line("start ended by a panic: {}", &message), None);
+        assert_eq!(
+            of_a_line("OER-RESULT: pass example", &[]),
+            Some(Verdict::Pass)
+        );
     }
 
     #[test]

@@ -16,7 +16,6 @@ oer-protocols-host-link-wire = { path = "../../host-link/wire" }
 
 [dev-dependencies]
 embassy-futures = "0.1.2"
-oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 
 [lints]
 workspace = true

@@ -3,8 +3,8 @@
 use core::convert::Infallible;
 
 use oer::esp32s31::{
-    Chip, Controller, Cycles, Entropy, First, InterruptTable, Interrupts, Root, StartFault, Time,
-    Waits, console, program_fault,
+    Chip, Controller, Cycles, Entropy, First, InterruptTable, Interrupts, Name, Root, StartFault,
+    Time, Waits, console, name, program_fault,
 };
 use oer::network::core::{ImageNetwork, NetworkClaim};
 use oer_hil_agent::{Mount, Writer};
@@ -13,7 +13,7 @@ use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 
 use oer_hil_images_network::cable::Cable;
 use oer_hil_images_network::channel::{Channel, Notify};
-use oer_hil_images_network::place::{self, Ends, Made, NotPlaced, Places, SEED};
+use oer_hil_images_network::place::{self, Ends, Made, NoNetwork, NotPlaced, Places, SEED};
 use oer_hil_images_network::port::HostPort;
 use oer_hil_images_network::{echo, services};
 
@@ -66,7 +66,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
         Cycles,
         SEED,
     )
-    .map_err(NotPlaced::reason)?;
+    .map_err(|refused| reason(NoNetwork::NotPlaced(refused)))?;
     let (_clocks, shares) = chip.clocks.running();
     let mut console = console::device(&hart, chip.console, console_usb, shares.console);
     let on_hart = hart.on_hart();
@@ -77,7 +77,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     pinned!(
         network = async {
             service.run(&timer, &mut ()).await;
-            program_fault(chip.cores, place::ended())
+            program_fault(chip.cores, reason(NoNetwork::Stopped))
         }
     );
     pinned!(
@@ -119,4 +119,13 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
         lines.irq0,
         (Root::new(network), (Root::new(users), Root::new(host))),
     )
+}
+
+/// The name of the image's end, by which the next start tells it.
+const fn reason(ended: NoNetwork) -> Name<32> {
+    match ended {
+        NoNetwork::NotPlaced(NotPlaced::Listen) => name!("network-listen"; 32),
+        NoNetwork::NotPlaced(NotPlaced::Bind) => name!("network-bind"; 32),
+        NoNetwork::Stopped => name!("network-stopped"; 32),
+    }
 }

@@ -15,11 +15,11 @@
 //! ever. That start has the watchdog and makes the reset before it does anything else.
 
 #[cfg(target_arch = "riscv32")]
+use crate::Name;
+#[cfg(target_arch = "riscv32")]
 use crate::last::Said;
 #[cfg(target_arch = "riscv32")]
 use crate::retained_fault::{Ends, Taken, holding};
-#[cfg(target_arch = "riscv32")]
-use oer_portable_records_diagnostics::Name;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_platform::{AwaitWatchdog, InvalidHart, Platform};
 

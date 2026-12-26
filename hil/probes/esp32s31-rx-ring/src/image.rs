@@ -30,7 +30,6 @@ use oer_portable_machine_riscv::HartCycles;
 use oer_portable_memory_dma::arena::{Arena, Handle};
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
 use oer_portable_memory_placement::{Next, Place, Rights, pinned};
-use oer_portable_records_diagnostics::name;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_portable_time_values::{Duration, Instant};
@@ -65,6 +64,7 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_family_interrupt_table::{Line, Open};
 use oer_soc_espressif_family_platform_executor::{LevelLine, LevelNotify, Root, Waits};
+use oer_soc_espressif_family_platform_runtime::name;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper as keeper;
 
 /// The ring: sixteen descriptors; the arena's other sixteen buffers
