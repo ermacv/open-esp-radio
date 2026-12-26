@@ -382,7 +382,9 @@ pub struct SemanticSummary {
 ///    through a call and through a store whose address is not known. This rests
 ///    on the compiler in two ways:
 ///    - an address made of an object is never taken below that object's start,
-///      by the function, by its callee or by whoever else holds it;
+///      by the function, by its callee or by whoever else holds it, and the
+///      function makes the start of each object that it gives away or reaches
+///      by a number that is not known: it does not count down from the end;
 ///    - at the bottom of the frame lie the arguments a call passes on the
 ///      stack, which the psABI lets the callee change. The compiler does not
 ///      read them back as its own: a word it asks again after the call is none
@@ -390,8 +392,8 @@ pub struct SemanticSummary {
 ///
 ///    A function whose own instructions do not show both ends of this has no
 ///    such word: one that moves `sp` behind its first call or by what is no
-///    constant, stores `sp`, or makes an address of it by more than adding a
-///    constant.
+///    constant, stores `sp`, makes an address of it by more than adding a
+///    constant, or has a pointer to its frame's top.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CallAbi {
