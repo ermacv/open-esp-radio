@@ -9,13 +9,14 @@ with a DHCP server and one address to lease, and it talks to the echoes of
 | --- | --- |
 | `leases-an-address` | a device just reset takes the lease, and a datagram comes back from its address |
 | `echoes-datagrams` | twenty datagrams of each of 1, 64, 512, 1 024 and 1 472 octets come back as they were |
-| `keeps-a-burst` | ten datagrams given before any answer is taken come back in their order: four answers fill the wire, four wait as commands and two in their blocks |
+| `keeps-a-burst` | fourteen datagrams given before any answer is taken come back in their order: five to eight answers are on their way, for the credit there is, and the last of them has its place on the wire until the next look; three fill the rest of the wire, four wait as commands and two in their blocks |
 | `answers-pings` | echo requests with 0, 1, 56 and 1 472 octets are answered with the same (RFC 1122, 3.2.2.6) |
 | `echoes-a-stream` | 60 000 octets, more than both windows, come back in order over TCP, and both sides end the connection |
 
 Each case measures its round trips, and what the device's network counted meanwhile: its
 turns, the frames it built and the cycles of each stage. Times are the wire's more than the
-network's: a frame takes up to three questions of the console each way.
+network's: a frame is up to three questions of the console on its way there, and as many events
+of a stream on its way back.
 
 The cases and the host are the library of this package, so that the image's tests run them
 against the image's own composition in memory, and

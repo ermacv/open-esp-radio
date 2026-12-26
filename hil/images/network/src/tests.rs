@@ -5,14 +5,16 @@ use core::future::Future;
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll, Waker};
 use std::boxed::Box;
+use std::collections::VecDeque;
 use std::string::String;
+use std::vec::Vec;
 
 use oer::network::core::{ImageNetwork, NetworkClaim};
 use oer::network::runtime::{Reading, ReadingClock, Said};
 use oer_hil_scenarios_network::cases::{Burst, Datagrams, Leases, Pings, Stream};
-use oer_hil_scenarios_network::{Case, Device, with_host};
+use oer_hil_scenarios_network::{Case, Device, ON_THE_WAY, with_host};
 use oer_hil_services_ethernet::{
-    Carrier, Commander as _, Give, Given, Observer as _, Take, Taken, Work, Worked,
+    Carrier, Commander as _, Frames, Give, Given, Observer as _, Part, Work, Worked,
 };
 use oer_portable_memory_placement::zeroed::zeroed;
 use oer_portable_memory_placement::{Rights, Test};
@@ -42,6 +44,9 @@ impl ReadingClock for Ticking {
 /// The image's tasks beside its console's, polled by the test.
 struct InMemory<'a> {
     carrier: Carrier<Host<Notify, Notify>>,
+    /// The parts that came and that the host did not look at, and how many more may.
+    came: VecDeque<Vec<u8>>,
+    credit: u16,
     asks: Asks<Notify, Notify>,
     tasks: [Pin<&'a mut dyn Future<Output = ()>>; 2],
     clock: &'static VirtualClock,
@@ -53,6 +58,26 @@ impl InMemory<'_> {
         // More passes than any task yields between two waits.
         for _ in 0..64 {
             run_each(&mut self.tasks);
+            self.tell();
+        }
+    }
+
+    /// A new host opens the stream of frames.
+    fn open(&mut self) {
+        let _opened = self.carrier.frames(Frames);
+        self.came.clear();
+        self.credit = ON_THE_WAY.get();
+    }
+
+    /// What the console says of the frames: a part while there is credit.
+    fn tell(&mut self) {
+        let mut cx = Context::from_waker(Waker::noop());
+        while self.credit > 0 && self.carrier.poll_part(&mut cx).is_ready() {
+            let Some(part) = self.carrier.next_part() else {
+                break;
+            };
+            self.came.push_back(postcard::to_stdvec(&part).unwrap());
+            self.credit -= 1;
         }
     }
 }
@@ -74,9 +99,13 @@ impl Device for InMemory<'_> {
         Ok(given)
     }
 
-    fn take<T>(&mut self, told: impl FnOnce(Taken<'_>) -> T) -> Result<T, String> {
+    fn part<T>(&mut self, told: impl FnOnce(Part<'_>) -> T) -> Result<Option<T>, String> {
         self.run();
-        Ok(told(self.carrier.take(Take)))
+        let Some(part) = self.came.pop_front() else {
+            return Ok(None);
+        };
+        self.credit += 1;
+        Ok(Some(told(postcard::from_bytes(&part).unwrap())))
     }
 
     fn work(&mut self) -> Result<Worked, String> {
@@ -150,12 +179,16 @@ fn in_memory_with<R>(
         )
         .await;
     });
-    test(&mut InMemory {
+    let mut image = InMemory {
         carrier,
+        came: VecDeque::new(),
+        credit: 0,
         asks,
         tasks: [serve, echoes],
         clock,
-    })
+    };
+    image.open();
+    test(&mut image)
 }
 
 fn passes<C: for<'a> Case<InMemory<'a>>>(case: &C) {
@@ -197,11 +230,12 @@ fn the_image_echoes_datagrams_of_every_length() {
     });
 }
 
-/// Ten datagrams before any answer is taken: the wire has room for four, the
-/// socket for four commands, and two blocks are left.
+/// Seventeen datagrams before any answer is taken: eight answers may be on their way, and the last
+/// has its place on the wire until the next look, which has room for three beside it; the socket
+/// has room for four commands, and two blocks are left.
 #[test]
 fn the_image_keeps_a_burst() {
-    passes(&Burst { datagrams: 10 });
+    passes(&Burst { datagrams: 17 });
 }
 
 /// The scenario tells a wrong octet from a right one.
@@ -243,6 +277,7 @@ fn the_image_takes_one_host_after_another() {
     in_memory(|image| {
         with_host(image, &Leases).unwrap();
         for _ in 0..3 {
+            image.open();
             with_host(image, &Stream { octets: 5000 }).unwrap();
         }
     });

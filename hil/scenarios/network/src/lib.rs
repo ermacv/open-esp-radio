@@ -10,4 +10,4 @@ pub mod board;
 pub mod cases;
 mod host;
 
-pub use host::{ADDRESS, Case, Device, Host, with_host};
+pub use host::{ADDRESS, Case, Device, Host, ON_THE_WAY, with_host};

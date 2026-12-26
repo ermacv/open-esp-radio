@@ -19,7 +19,7 @@ use oer_protocols_host_link_wire::{
 
 use super::*;
 use crate::lanes::{LanePlace, Lanes, Logs, Said};
-use crate::serve::{Answer, Trap};
+use crate::serve::{Answer, Place, Trap};
 use crate::service::NoRequests;
 use crate::test_messages::{
     Get, Octets, Probe, ProbeArmed, ProbeMode, Put, Switch, Switched, Trigger, Triggered,
@@ -97,6 +97,8 @@ fn asked<M: Message>(boot: u64, request: u16, body: &M) -> Vec<u8> {
 struct Host {
     to_device: Rc<RefCell<VecDeque<Vec<u8>>>>,
     from_device: Rc<RefCell<Vec<u8>>>,
+    /// Whether each write takes a time, in which the host may say something.
+    slow: Rc<Cell<bool>>,
 }
 
 impl Host {
@@ -142,7 +144,10 @@ impl Host {
             }
             Sent::Log(log) => format!("{number} log {} {:?}", log.lane.0, log.values),
             Sent::Lost(lost) => format!("{number} lost {} {}", lost.lane.0, lost.lines),
-            other => format!("{number} {other:?}"),
+            Sent::Event(event) => {
+                format!("{number} event {} {:?}", event.request.0, event.payload)
+            }
+            other @ Sent::Stage(_) => format!("{number} {other:?}"),
         })
     }
 
@@ -189,6 +194,9 @@ impl Transport for Stream {
 
     async fn send(&mut self, bytes: &[u8]) {
         self.0.from_device.borrow_mut().extend_from_slice(bytes);
+        if self.0.slow.get() {
+            embassy_futures::yield_now().await;
+        }
     }
 
     fn take_before(&mut self) -> Before {
@@ -602,7 +610,26 @@ struct Unanswerable;
 
 impl Serve<()> for Unanswerable {
     type Command = Infallible;
-    fn serve<'f>(asked: &Request<'_>, (): &mut (), frame: Frame<'f>) -> Served<'f, Infallible> {
+    type Streams = ();
+    const STREAMS: usize = 0;
+    fn credit((): &mut (), _: oer_protocols_host_link_wire::Credit) {}
+    fn poll_streams((): &mut (), (): &mut (), _: &mut Context<'_>) -> Poll<()> {
+        Poll::Pending
+    }
+    fn say<'f>(
+        _: usize,
+        (): &mut (),
+        (): &mut (),
+        place: Place<'f>,
+    ) -> Result<Written<'f>, Place<'f>> {
+        Err(place)
+    }
+    fn serve<'f>(
+        asked: &Request<'_>,
+        (): &mut (),
+        (): &mut (),
+        frame: Frame<'f>,
+    ) -> Served<'f, Infallible> {
         // Longer than a frame, or no message at all.
         let long = Octets(&[0; PLACE]);
         Served::Observed(match asked.request.0 {
@@ -761,9 +788,10 @@ fn a_request_is_answered_only_once_the_frame_and_its_trailer_are_written() {
         let mut observer = ();
         let mut rest = request.as_slice();
         let mut lanes = Lanes::none();
-        let fed = pin!(feed::<NoRequests, ()>(
+        let mut observing = Observes::<NoRequests, ()>::new(&mut observer);
+        let fed = pin!(feed(
             &mut writer,
-            &mut observer,
+            &mut observing,
             &mut output,
             &identity,
             &told,
@@ -855,3 +883,5 @@ fn a_lane_speaks_once_the_host_asks_it() {
     assert!(!gate.get(), "the command is still in work");
     assert_eq!(host.frames()[2], "2 log 1 []");
 }
+
+mod streams;

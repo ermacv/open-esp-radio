@@ -2,11 +2,12 @@
 //! waiting for their answers and the counters.
 //!
 //! An answer or a refusal goes to the slot of the request that it names. The
-//! boot's Hello is the boot's, which the link holds. Everything else
+//! boot's Hello is the boot's, which the link holds. An event goes to the stream that it names,
+//! behind the answer that opened it. Everything else
 //! (a late answer to a forgotten request, anything the device sent unasked) is counted as
 //! unawaited and dropped: the link keeps nothing nobody waits for.
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, num::NonZeroU16};
 
 use oer_protocols_host_link_wire::{Arrival, Broken, Frame, RejectReason, RequestNumber, Sent};
 use zeroize::Zeroizing;
@@ -37,6 +38,31 @@ struct Slot {
     said: Option<Said>,
 }
 
+/// A stream that a caller opened, and what it gave.
+struct Streaming {
+    request: RequestNumber,
+    /// The events that may come still.
+    credit: u16,
+    stands: Stands,
+}
+
+/// Where a stream stands.
+enum Stands {
+    /// Its answer did not come. An event before that is of an opening before, whose request may
+    /// have had the same number: a host that is gone counted its requests from one as well.
+    Asked,
+    Open(VecDeque<Zeroizing<Vec<u8>>>),
+    /// Behind these events so many frames did not come.
+    Ended(VecDeque<Zeroizing<Vec<u8>>>, NonZeroU16),
+}
+
+/// What a stream has for who opened it.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum Streamed {
+    Event(Zeroizing<Vec<u8>>),
+    Gap(NonZeroU16),
+}
+
 /// Who runs, for who asked a boot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Runs {
@@ -58,6 +84,7 @@ pub(crate) struct State {
     running: Option<Running>,
     past: VecDeque<BootStats>,
     pending: Vec<Slot>,
+    streams: Vec<Streaming>,
     /// The boots seen.
     boots: u32,
     /// The Hellos heard, of any boot.
@@ -184,6 +211,11 @@ impl State {
                     running.stats.missing =
                         running.stats.missing.saturating_add(missed.get().into());
                 }
+                for stream in &mut self.streams {
+                    if let Stands::Open(events) = &mut stream.stands {
+                        stream.stands = Stands::Ended(std::mem::take(events), missed);
+                    }
+                }
             }
             // It says nothing new.
             Arrival::Again => {
@@ -218,11 +250,16 @@ impl State {
             Sent::Refusal(refusal) => (refusal.request, Said::Refusal(refusal.reason)),
             // They are shown and answer nothing.
             Sent::Stage(_) | Sent::Log(_) | Sent::Lost(_) => return,
-            Sent::Event(_) => {
-                self.unawaited();
+            Sent::Event(event) => {
+                self.event(event.request, event.payload);
                 return;
             }
         };
+        if matches!(said, Said::Answer(_))
+            && let Some(stream) = self.stream(request)
+        {
+            stream.stands = Stands::Open(VecDeque::new());
+        }
         let slot = self
             .pending
             .iter_mut()
@@ -231,6 +268,69 @@ impl State {
             Some(slot) => slot.said = Some(said),
             None => self.unawaited(),
         }
+    }
+
+    fn stream(&mut self, request: RequestNumber) -> Option<&mut Streaming> {
+        self.streams
+            .iter_mut()
+            .find(|stream| stream.request == request)
+    }
+
+    /// Takes the event `payload` of the stream that `request` opened.
+    fn event(&mut self, request: RequestNumber, payload: &[u8]) {
+        let Some(Streaming {
+            credit,
+            stands: Stands::Open(events),
+            ..
+        }) = self.stream(request)
+        else {
+            self.unawaited();
+            return;
+        };
+        match credit.checked_sub(1) {
+            Some(left) => {
+                *credit = left;
+                events.push_back(Zeroizing::new(payload.to_vec()));
+            }
+            None => self.fail(LinkError::Protocol(format!(
+                "the device sent an event of request {} past its credit",
+                request.0
+            ))),
+        }
+    }
+
+    /// Keep the events of the stream that `request` opens, up to `credit` of them.
+    pub(crate) fn follow(&mut self, request: RequestNumber, credit: u16) {
+        self.streams.push(Streaming {
+            request,
+            credit,
+            stands: Stands::Asked,
+        });
+    }
+
+    /// So many more events of the stream may come: they are given to the device next.
+    pub(crate) fn give(&mut self, request: RequestNumber, more: u16) {
+        if let Some(stream) = self.stream(request) {
+            stream.credit = stream.credit.saturating_add(more);
+        }
+    }
+
+    /// The next event of the stream that `request` opened, and behind the last one the gap that
+    /// ended it.
+    pub(crate) fn next(&mut self, request: RequestNumber) -> Option<Streamed> {
+        match &mut self.stream(request)?.stands {
+            Stands::Asked => None,
+            Stands::Open(events) => events.pop_front().map(Streamed::Event),
+            Stands::Ended(events, missed) => {
+                let gap = Streamed::Gap(*missed);
+                Some(events.pop_front().map_or(gap, Streamed::Event))
+            }
+        }
+    }
+
+    /// Nobody takes the events of the stream any more: a later one is unawaited.
+    pub(crate) fn leave(&mut self, request: RequestNumber) {
+        self.streams.retain(|stream| stream.request != request);
     }
 
     fn unawaited(&mut self) {

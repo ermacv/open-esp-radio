@@ -14,6 +14,7 @@ messages! {
     endpoint Blob = "test/blob" => Pong;
     endpoint Get = "test/get" => Octets<'a>;
     topic Octets<'p> = "test/octets";
+    stream Open = "test/open" => Pong, Octets<'a>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, postcard_schema::Schema)]
@@ -27,6 +28,10 @@ struct Blob([[u8; 25]; 8]);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, postcard_schema::Schema)]
 struct Get;
+
+/// Opens a stream.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, postcard_schema::Schema)]
+struct Open;
 
 /// A response that borrows its octets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, postcard_schema::Schema)]
@@ -449,4 +454,154 @@ fn a_posted_request_s_response_waits_while_other_messages_arrive() {
     assert_eq!(link.health().running.unwrap().unawaited, 1);
     assert_eq!(link.wait(&boot, posted, Duration::ZERO), Ok(Pong(10)));
     drop(server.join().unwrap());
+}
+
+const WINDOW: std::num::NonZeroU16 = std::num::NonZeroU16::new(4).unwrap();
+
+/// The octets of the events that `link` has of `stream`, until none waits; and the error that
+/// ended it.
+fn events(
+    link: &crate::Link,
+    boot: &crate::Boot,
+    stream: &mut crate::Stream<Open>,
+) -> (Vec<Vec<u8>>, Option<CallError>) {
+    let mut events = Vec::new();
+    loop {
+        match link.next(boot, stream, Duration::ZERO) {
+            Ok(Some(event)) => events.push(event.read::<Octets<'_>>().unwrap().0.to_vec()),
+            Ok(None) => return (events, None),
+            Err(error) => return (events, Some(error)),
+        }
+    }
+}
+
+/// The device has a stream open for a host that is gone, whose request had the same number. What
+/// it still says of that comes before the answer, and is no event of this one's.
+#[test]
+fn an_event_before_the_answer_that_opens_its_stream_is_not_of_it() {
+    let (mut device, link) = Device::new(7);
+    device.hello(HELLO);
+    let boot = link.boot(TIMEOUT).unwrap();
+    let server = thread::spawn(move || {
+        let request = device.expect_request();
+        assert_eq!(request.key, Open::KEY);
+        device.event(request.request_id, &Octets(b"another's"));
+        device.send(request.request_id, &Pong(1));
+        device.event(request.request_id, &Octets(b"ours"));
+        // The answer to this is behind the event.
+        pong(&mut device);
+        device
+    });
+    let (answer, mut stream) = link.open(&boot, Open, WINDOW, TIMEOUT).unwrap();
+    assert_eq!(answer, Pong(1));
+    link.call(&boot, Ping(0), TIMEOUT).unwrap();
+    assert_eq!(
+        events(&link, &boot, &mut stream),
+        (vec![b"ours".to_vec()], None)
+    );
+    let _device = server.join().unwrap();
+    assert_eq!(link.health().running.unwrap().unawaited, 1);
+}
+
+/// No more events may be on their way than the window; the credit is given again as they are
+/// taken.
+#[test]
+fn a_stream_has_credit_for_its_window_and_again_as_events_are_taken() {
+    let (mut device, link) = Device::new(7);
+    device.hello(HELLO);
+    let boot = link.boot(TIMEOUT).unwrap();
+    let server = thread::spawn(move || {
+        let request = device.expect_request().request_id;
+        device.send(request, &Pong(1));
+        assert_eq!(device.expect_credit(), (request, 4));
+        for number in 0..4 {
+            device.event(request, &Octets(&[number]));
+        }
+        pong(&mut device);
+        assert_eq!(device.expect_credit(), (request, 2));
+        assert_eq!(device.expect_credit(), (request, 2));
+        for number in 4..8 {
+            device.event(request, &Octets(&[number]));
+        }
+        device
+    });
+    let (_, mut stream) = link.open(&boot, Open, WINDOW, TIMEOUT).unwrap();
+    link.call(&boot, Ping(0), TIMEOUT).unwrap();
+    let (four, None) = events(&link, &boot, &mut stream) else {
+        panic!("the stream goes on");
+    };
+    assert_eq!(four, [[0], [1], [2], [3]]);
+    let _device = server.join().unwrap();
+    for number in 4..8 {
+        let event = link.next(&boot, &mut stream, TIMEOUT).unwrap().unwrap();
+        assert_eq!(event.read(), Ok(Octets(&[number])));
+    }
+}
+
+/// An event past the credit is the device's defect, and ends the link: whoever counts on the
+/// bound of what is on its way would be wrong.
+#[test]
+fn an_event_past_its_credit_ends_the_link() {
+    let (mut device, link) = Device::new(7);
+    device.hello(HELLO);
+    let boot = link.boot(TIMEOUT).unwrap();
+    let server = thread::spawn(move || {
+        let request = device.expect_request().request_id;
+        device.send(request, &Pong(1));
+        let _ping = device.expect_request();
+        for number in 0..5 {
+            device.event(request, &Octets(&[number]));
+        }
+        device
+    });
+    let (_, _stream) = link.open(&boot, Open, WINDOW, TIMEOUT).unwrap();
+    let Err(CallError::Link(LinkError::Protocol(why))) = link.call(&boot, Ping(0), TIMEOUT) else {
+        panic!("a fifth event of four");
+    };
+    assert!(why.contains("past its credit"), "{why}");
+    let _device = server.join().unwrap();
+}
+
+/// One of the frames that did not come may have been an event: the stream has ended behind what
+/// came before them, and nothing that comes later is taken for it.
+#[test]
+fn a_gap_ends_a_stream_behind_the_events_before_it() {
+    let (mut device, link) = Device::new(7);
+    device.hello(HELLO);
+    let boot = link.boot(TIMEOUT).unwrap();
+    let server = thread::spawn(move || {
+        let request = device.expect_request().request_id;
+        device.send(request, &Pong(1));
+        device.event(request, &Octets(b"before"));
+        device.sequence += 2;
+        device.event(request, &Octets(b"behind"));
+        pong(&mut device);
+        device
+    });
+    let (_, mut stream) = link.open(&boot, Open, WINDOW, TIMEOUT).unwrap();
+    link.call(&boot, Ping(0), TIMEOUT).unwrap();
+    let (before, ended) = events(&link, &boot, &mut stream);
+    assert_eq!(before, [b"before"]);
+    assert_eq!(ended, Some(CallError::Gap { missed: 2 }));
+    let _device = server.join().unwrap();
+}
+
+/// Who opened a stream and let it go is told nothing more of it.
+#[test]
+fn an_event_of_a_stream_that_was_let_go_is_unawaited() {
+    let (mut device, link) = Device::new(7);
+    device.hello(HELLO);
+    let boot = link.boot(TIMEOUT).unwrap();
+    let server = thread::spawn(move || {
+        let request = device.expect_request().request_id;
+        device.send(request, &Pong(1));
+        let ping = device.expect_request().request_id;
+        device.event(request, &Octets(b"late"));
+        device.send(ping, &Pong(0));
+        device
+    });
+    drop(link.open(&boot, Open, WINDOW, TIMEOUT).unwrap());
+    link.call(&boot, Ping(0), TIMEOUT).unwrap();
+    let _device = server.join().unwrap();
+    assert_eq!(link.health().running.unwrap().unawaited, 1);
 }

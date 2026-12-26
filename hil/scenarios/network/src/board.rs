@@ -3,9 +3,9 @@
 use std::time::{Duration, Instant};
 
 use crate::cases::{Burst, Datagrams, Leases, Pings, Stream};
-use crate::{Case, Device, with_host};
-use oer_hil_host_harness::{Cx, Failure, Group, Main, Scenario};
-use oer_hil_services_ethernet::{Give, Given, Take, Taken, Work, Worked};
+use crate::{Case, Device, ON_THE_WAY, with_host};
+use oer_hil_host_harness::{Cx, Failure, Group, Main, Scenario, Stream as Events};
+use oer_hil_services_ethernet::{Frames, Give, Given, Opened, Part, Work, Worked};
 use oer_protocols_host_link_wire::Service as _;
 use serde_json::json;
 
@@ -34,6 +34,8 @@ const CASES: [oer_hil_host_harness::Case; 5] = [
 
 /// Every request is answered at once, in the console's step.
 const ANSWER: Duration = Duration::from_secs(2);
+/// How long the host waits for a frame where nothing is under way.
+const REST: Duration = Duration::from_millis(1);
 
 /// The program of scenario `name`: the five cases against `image`.
 pub fn main(name: &'static str, image: &'static str) -> Main {
@@ -44,6 +46,9 @@ pub fn main(name: &'static str, image: &'static str) -> Main {
 /// The board, over the HIL link.
 struct Board<'a, 'c> {
     cx: &'a mut Cx<'c>,
+    frames: Events<Frames>,
+    /// How long the next look at the frames waits for one.
+    within: Duration,
     begun: Instant,
 }
 
@@ -54,8 +59,9 @@ impl Device for Board<'_, '_> {
         self.cx.call(part, ANSWER)
     }
 
-    fn take<T>(&mut self, told: impl FnOnce(Taken<'_>) -> T) -> Result<T, Failure> {
-        self.cx.call_told(Take, ANSWER, told)
+    fn part<T>(&mut self, told: impl FnOnce(Part<'_>) -> T) -> Result<Option<T>, Failure> {
+        let within = std::mem::replace(&mut self.within, Duration::ZERO);
+        self.cx.next(&mut self.frames, within, told)
     }
 
     fn work(&mut self) -> Result<Worked, Failure> {
@@ -68,7 +74,7 @@ impl Device for Board<'_, '_> {
     }
 
     fn rest(&mut self) {
-        // Asking the device is the wait: a question takes a round trip.
+        self.within = REST;
     }
 
     fn broke(&self, what: String) -> Failure {
@@ -84,8 +90,11 @@ where
 {
     // What was counted before is another case's.
     let _before = cx.call(Work, ANSWER)?;
+    let (Opened, frames) = cx.open(Frames, ON_THE_WAY, ANSWER)?;
     let mut board = Board {
         cx,
+        frames,
+        within: Duration::ZERO,
         begun: Instant::now(),
     };
     let measured = with_host(&mut board, case)?;
@@ -146,7 +155,9 @@ fn datagrams(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 fn burst(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    on_the_board(cx, "burst", &Burst { datagrams: 10 })
+    // The credit comes back by halves of the window, so five answers at the least may be on their
+    // way, and nine more have a place on the device.
+    on_the_board(cx, "burst", &Burst { datagrams: 14 })
 }
 
 fn pings(cx: &mut Cx<'_>) -> Result<(), Failure> {

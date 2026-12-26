@@ -21,6 +21,13 @@ answers (`Program`), and two values split once at its composition: what observes
   program's own `serve::Run`. It owns its request, since another may come where that lay. It is
   awaited beside the read of the stream; one is in work at a time, and a second is refused busy.
 
+- A **stream** (`stream`) is opened by an observation, whose handler says too whether it is open
+  now (`serve::Opened`). Its events go while the host has given credit for them. Two methods more
+  are its: whether there is an event, and the event, **lent from where it lies** and written into
+  the frame as an answer is. A stream that is opened again begins anew, and the credit of the
+  opening before is gone. It has no closing: who gives no more credit gets no more. An event that
+  fits no frame closes its stream, and is counted.
+
 A program implements the traits; a missing or extra method does not compile. A handler that cannot
 answer still returns its endpoint's response type. Several services are mounted together as
 `service::Either`, with a tuple of observing and a tuple of commanding values; nothing is `dyn`.
@@ -36,7 +43,8 @@ Its state is a `Writer` that the program places once and lends: the place of the
 place of its own, their number and what the link's health reports. It has one holder, and takes no
 lock and no critical section.
 
-It says Hello first. **Unasked it says nothing else but the lines that its lanes let through.** It
+It says Hello first. **Unasked it says nothing else but the lines that its lanes let through**, and
+of the streams that a host opened what it gave credit for. It
 answers by itself who the program is (`GetHello`), its keys, the health of the link, and what a lane
 is asked to let through (`SetLevels`). An answer is serialized once, from where it lies,
 into its frame (`serve::Frame::write`). A command that gives no answer (`serve::Unanswered`), or an
@@ -63,8 +71,9 @@ log!(lane, Info, "ipv4 {}/{}", Ipv4(address), prefix);
 - **A line that its lane does not let through is not made**: it costs one read. How a lane begins says
   the program (`Logs::FromTheStart` down to a level, or `Logs::WhenAsked`), and the host changes it
   while the program runs. A program that is measured waits to be asked.
-- **What the host asks goes first.** Between two of its requests the link says one lane's next line, the
-  lanes in turn, so an answer waits for one line and the word of its loss at the most.
+- **What the host asks goes first**, then the lanes, then the streams. Between two of its requests the
+  link says one lane's next line or one stream's next event, the lanes in turn and the streams in
+  turn, so an answer waits for one event, or for one line and the word of its loss, at the most.
 - The line has the time of its writer's clock; the lanes are not sorted among each other.
 
 What a line costs is measured by the case `lines` of the scenario

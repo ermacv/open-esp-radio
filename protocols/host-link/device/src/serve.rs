@@ -11,10 +11,11 @@
 
 use core::convert::Infallible;
 use core::future::Future;
+use core::task::{Context, Poll};
 
 use oer_protocols_host_link_wire::{
-    Full, Head, Hello, Message, PLACE, Refusal, RejectReason, Request, RequestNumber, Sent,
-    write_answer, write_sent,
+    Credit, Full, Head, Hello, Message, PLACE, Refusal, RejectReason, Request, RequestNumber, Sent,
+    write_answer, write_event, write_sent,
 };
 
 use crate::service::{Either, NoRequests};
@@ -108,6 +109,14 @@ impl Frames {
         }
     }
 
+    /// The place of the next frame, of the start `start`.
+    pub(crate) const fn place(&mut self, start: u8) -> Place<'_> {
+        Place {
+            frames: self,
+            start,
+        }
+    }
+
     /// The next frame, of the start `start`: who the program is.
     pub(crate) fn hello(&mut self, start: u8, hello: Hello) -> Written<'_> {
         self.saying(start, &Sent::Hello(hello))
@@ -168,6 +177,103 @@ impl<'f> Frame<'f> {
     }
 }
 
+/// What opening a stream came to: the answer, and whether events follow it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Opened<A> {
+    Stream(A),
+    /// The stream stays closed, and one that was open is closed.
+    Nothing(A),
+}
+
+/// A stream as its link knows it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Stream {
+    #[default]
+    Closed,
+    Open {
+        /// The request that opened it.
+        request: RequestNumber,
+        /// How many more of its events may go.
+        credit: u16,
+    },
+}
+
+impl Stream {
+    /// `request` opened it, or not, as `opened` says. The answer. The credit of the opening
+    /// before is gone.
+    #[doc(hidden)]
+    pub fn opened<A>(&mut self, request: RequestNumber, opened: Opened<A>) -> A {
+        match opened {
+            Opened::Stream(answer) => {
+                *self = Self::Open { request, credit: 0 };
+                answer
+            }
+            Opened::Nothing(answer) => {
+                *self = Self::Closed;
+                answer
+            }
+        }
+    }
+
+    /// The host gave `more`. One for an opening before this is for nothing.
+    #[doc(hidden)]
+    pub fn credit(&mut self, more: Credit) {
+        if let Self::Open { request, credit } = self
+            && *request == more.request
+        {
+            *credit = credit.saturating_add(more.events);
+        }
+    }
+
+    /// Whether an event of it may go.
+    #[doc(hidden)]
+    pub const fn may_say(&self) -> bool {
+        matches!(self, Self::Open { credit: 1.., .. })
+    }
+
+    /// Say the event that `next` gives, if one may go and there is one.
+    #[doc(hidden)]
+    pub fn say<'f, M: Message>(
+        &mut self,
+        place: Place<'f>,
+        next: impl FnOnce() -> Option<M>,
+    ) -> Result<Written<'f>, Place<'f>> {
+        let Self::Open {
+            request,
+            credit: credit @ 1..,
+        } = self
+        else {
+            return Err(place);
+        };
+        let Some(event) = next() else {
+            return Err(place);
+        };
+        let written = place.write(*request, &event);
+        if written.0.is_ok() {
+            *credit = credit.saturating_sub(1);
+        } else {
+            // It fits no frame, and would fit none again.
+            *self = Self::Closed;
+        }
+        Ok(written)
+    }
+}
+
+/// The place of the link's next frame, for an event of whichever stream has one.
+pub struct Place<'f> {
+    frames: &'f mut Frames,
+    start: u8,
+}
+
+impl<'f> Place<'f> {
+    /// Serializes `event`, of the stream that `request` opened, from where it lies.
+    fn write<M: Message>(self, request: RequestNumber, event: &M) -> Written<'f> {
+        self.frames.make(self.start, |place, head| {
+            write_event(place, head, request, event)
+        })
+    }
+}
+
 /// An answer's frame, or that it could not be made.
 pub struct Written<'f>(pub(crate) Result<&'f [u8], Full>);
 
@@ -215,13 +321,41 @@ pub type Ran<A, T> = Result<(A, After<T>), Unanswered>;
 pub trait Serve<O> {
     /// The set's commands.
     type Command;
+    /// The set's streams, as the link keeps them: closed at first.
+    type Streams: Default;
+    /// How many there are.
+    const STREAMS: usize;
     /// Answers the observation that `asked` is in `frame`, or gives the command, which owns
     /// what it needs of `asked`: another request may come where this one lies.
     fn serve<'f>(
         asked: &Request<'_>,
         observer: &mut O,
+        streams: &mut Self::Streams,
         frame: Frame<'f>,
     ) -> Served<'f, Self::Command>;
+
+    /// The host gave `credit` for one of its streams.
+    fn credit(streams: &mut Self::Streams, credit: Credit);
+
+    /// Ready once one of the streams has an event that may go. Each that may say something is
+    /// polled, since each wakes by itself.
+    fn poll_streams(
+        streams: &mut Self::Streams,
+        observer: &mut O,
+        cx: &mut Context<'_>,
+    ) -> Poll<()>;
+
+    /// The next event of the stream `at`, one of [`Self::STREAMS`], in the frame at `place`; the
+    /// place again where that one has nothing to say.
+    ///
+    /// # Errors
+    /// `place`, for another stream's event.
+    fn say<'f>(
+        at: usize,
+        streams: &mut Self::Streams,
+        observer: &mut O,
+        place: Place<'f>,
+    ) -> Result<Written<'f>, Place<'f>>;
 }
 
 /// A command, run on the commanding value `C`.
@@ -233,8 +367,27 @@ pub trait Run<C> {
 
 impl<O> Serve<O> for NoRequests {
     type Command = Infallible;
-    fn serve<'f>(_: &Request<'_>, _: &mut O, frame: Frame<'f>) -> Served<'f, Infallible> {
+    type Streams = ();
+    const STREAMS: usize = 0;
+    fn serve<'f>(
+        _: &Request<'_>,
+        _: &mut O,
+        (): &mut (),
+        frame: Frame<'f>,
+    ) -> Served<'f, Infallible> {
         Served::Unserved(frame)
+    }
+    fn credit((): &mut (), _: Credit) {}
+    fn poll_streams((): &mut (), _: &mut O, _: &mut Context<'_>) -> Poll<()> {
+        Poll::Pending
+    }
+    fn say<'f>(
+        _: usize,
+        (): &mut (),
+        _: &mut O,
+        place: Place<'f>,
+    ) -> Result<Written<'f>, Place<'f>> {
+        Err(place)
     }
 }
 
@@ -248,22 +401,49 @@ impl<C> Run<C> for Infallible {
 
 impl<O1, O2, A: Serve<O1>, B: Serve<O2>> Serve<(O1, O2)> for Either<A, B> {
     type Command = Either<A::Command, B::Command>;
+    type Streams = (A::Streams, B::Streams);
+    const STREAMS: usize = A::STREAMS.saturating_add(B::STREAMS);
     fn serve<'f>(
         asked: &Request<'_>,
         observer: &mut (O1, O2),
+        streams: &mut Self::Streams,
         frame: Frame<'f>,
     ) -> Served<'f, Self::Command> {
-        let frame = match A::serve(asked, &mut observer.0, frame) {
+        let frame = match A::serve(asked, &mut observer.0, &mut streams.0, frame) {
             Served::Observed(written) => return Served::Observed(written),
             Served::Command(command) => return Served::Command(Either::First(command)),
             Served::Undecoded(frame) => return Served::Undecoded(frame),
             Served::Unserved(frame) => frame,
         };
-        match B::serve(asked, &mut observer.1, frame) {
+        match B::serve(asked, &mut observer.1, &mut streams.1, frame) {
             Served::Observed(written) => Served::Observed(written),
             Served::Command(command) => Served::Command(Either::Second(command)),
             Served::Undecoded(frame) => Served::Undecoded(frame),
             Served::Unserved(frame) => Served::Unserved(frame),
+        }
+    }
+    fn credit(streams: &mut Self::Streams, credit: Credit) {
+        A::credit(&mut streams.0, credit);
+        B::credit(&mut streams.1, credit);
+    }
+    fn poll_streams(
+        streams: &mut Self::Streams,
+        observer: &mut (O1, O2),
+        cx: &mut Context<'_>,
+    ) -> Poll<()> {
+        let first = A::poll_streams(&mut streams.0, &mut observer.0, cx);
+        let second = B::poll_streams(&mut streams.1, &mut observer.1, cx);
+        if first.is_ready() { first } else { second }
+    }
+    fn say<'f>(
+        at: usize,
+        streams: &mut Self::Streams,
+        observer: &mut (O1, O2),
+        place: Place<'f>,
+    ) -> Result<Written<'f>, Place<'f>> {
+        match at.checked_sub(A::STREAMS) {
+            None => A::say(at, &mut streams.0, &mut observer.0, place),
+            Some(at) => B::say(at, &mut streams.1, &mut observer.1, place),
         }
     }
 }

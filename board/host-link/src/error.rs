@@ -45,6 +45,9 @@ pub enum CallError {
     Payload { path: &'static str },
     /// The request did not leave the host: sending it again is safe.
     NotSent(NotSent),
+    /// So many frames of the device did not come while its stream was open, and an event may
+    /// have been one: the stream has ended.
+    Gap { missed: u16 },
     /// The link failed after the request was queued: its outcome is
     /// unknown.
     Link(LinkError),
@@ -87,6 +90,12 @@ impl std::fmt::Display for CallError {
                 formatter,
                 "{path}: the response does not decode as its type"
             ),
+            Self::Gap { missed } => {
+                write!(
+                    formatter,
+                    "{missed} frames did not come in the midst of a stream"
+                )
+            }
             Self::NotSent(reason) => write!(formatter, "the request was not sent: {reason:?}"),
             Self::Link(error) => error.fmt(formatter),
         }

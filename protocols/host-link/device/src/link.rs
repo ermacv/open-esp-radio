@@ -15,14 +15,17 @@
 //! as internal and counted. What follows a command's write ([`After`]) is done here, after the
 //! write: a trap ends the run.
 //!
-//! The device says nothing unasked but its Hello and the lines that its lanes let through
-//! ([`Lanes`](crate::lanes::Lanes)): each behind what the host asks, and none in the middle of a frame. The link formats
+//! The device says nothing unasked but its Hello, the lines that its lanes let through
+//! ([`Lanes`](crate::lanes::Lanes)), and the events of the streams that the host opened and gave
+//! credit for ([`Stream`]). An answer goes first, then a line, then an event, one frame at a
+//! time, so an answer waits for one of them at the most; the streams speak in turn. The link formats
 //! no text. It goes on in the sequence of its carrier's early writer, and tells what that one
 //! lost. A run ends by a trap a command asked for, or never.
 
 use core::{
     convert::Infallible,
     future::{Future, poll_fn},
+    task::{Context, Poll},
 };
 use embassy_futures::select::{Either, Either3, select, select3};
 use oer_portable_memory_placement::pinned;
@@ -35,6 +38,8 @@ use oer_protocols_host_link_wire::{
 };
 
 use crate::lanes::{Due, LogLanes};
+#[cfg(doc)]
+use crate::serve::Stream;
 use crate::serve::{After, Frame, Frames, Ran, Run, Serve, Served, Unanswered, Written};
 
 /// The link's octets both ways, as its carrier brings them, in order. Neither call refuses: a
@@ -171,6 +176,47 @@ async fn refuse(
     }
 }
 
+/// What observes for the program, and the streams that it serves.
+struct Observes<'o, R: Serve<O>, O> {
+    observer: &'o mut O,
+    streams: R::Streams,
+    /// The stream that is looked at first: the one behind the last that said something.
+    turn: usize,
+}
+
+impl<'o, R: Serve<O>, O> Observes<'o, R, O> {
+    fn new(observer: &'o mut O) -> Self {
+        Self {
+            observer,
+            streams: R::Streams::default(),
+            turn: 0,
+        }
+    }
+
+    /// Ready once a line of `lanes` or an event waits.
+    fn poll_unasked(&mut self, lanes: &mut impl LogLanes, cx: &mut Context<'_>) -> Poll<()> {
+        // Both are polled: each has registrations of its own.
+        let line = lanes.poll_ready(cx);
+        let event = R::poll_streams(&mut self.streams, self.observer, cx);
+        if line.is_ready() { line } else { event }
+    }
+
+    /// The frame of the next event, of one stream after the other.
+    fn event<'f>(&mut self, frames: &'f mut Frames, start: u8) -> Option<Written<'f>> {
+        let mut place = frames.place(start);
+        for at in (self.turn..R::STREAMS).chain(0..self.turn) {
+            match R::say(at, &mut self.streams, self.observer, place) {
+                Ok(written) => {
+                    self.turn = at.saturating_add(1);
+                    return Some(written);
+                }
+                Err(again) => place = again,
+            }
+        }
+        None
+    }
+}
+
 /// What the octets taken so far came to.
 enum Taken<'f, C> {
     /// Every octet was taken.
@@ -234,7 +280,7 @@ fn base<'f>(
 /// a request ends here, and only its answer's frame is left of it for the wait that sends it.
 fn take<'f, R: Serve<O>, O>(
     writer: &'f mut Writer,
-    observer: &mut O,
+    observing: &mut Observes<'_, R, O>,
     identity: &Identity<'_>,
     lanes: &mut impl LogLanes,
     rest: &mut &[u8],
@@ -258,10 +304,16 @@ fn take<'f, R: Serve<O>, O>(
             }
         };
         count(&mut counts.rx_frames);
-        let Ok(Asked::Request(asked)) = frame.asked() else {
-            // Nobody subscribed to anything, so a credit is for nothing.
-            count(&mut counts.rx_undecoded);
-            continue;
+        let asked = match frame.asked() {
+            Ok(Asked::Request(asked)) => asked,
+            Ok(Asked::Credit(credit)) => {
+                R::credit(&mut observing.streams, credit);
+                continue;
+            }
+            Err(_) => {
+                count(&mut counts.rx_undecoded);
+                continue;
+            }
         };
         let number = asked.request;
         let answer = frames.answering(identity.start, number);
@@ -275,14 +327,16 @@ fn take<'f, R: Serve<O>, O>(
             }
             Served::Undecoded(answer) => (answer, RejectReason::InvalidConfiguration),
             Served::Command(never) => match never {},
-            Served::Unserved(answer) => match R::serve(&asked, observer, answer) {
-                Served::Observed(written) => {
-                    return Taken::Answered(written, Then::Answered(number));
+            Served::Unserved(answer) => {
+                match R::serve(&asked, observing.observer, &mut observing.streams, answer) {
+                    Served::Observed(written) => {
+                        return Taken::Answered(written, Then::Answered(number));
+                    }
+                    Served::Command(command) => return Taken::Command(number, command),
+                    Served::Undecoded(answer) => (answer, RejectReason::InvalidConfiguration),
+                    Served::Unserved(answer) => (answer, RejectReason::Unsupported),
                 }
-                Served::Command(command) => return Taken::Command(number, command),
-                Served::Undecoded(answer) => (answer, RejectReason::InvalidConfiguration),
-                Served::Unserved(answer) => (answer, RejectReason::Unsupported),
-            },
+            }
         };
         let (answer, reason) = answer;
         if reason == RejectReason::InvalidConfiguration {
@@ -297,7 +351,7 @@ fn take<'f, R: Serve<O>, O>(
 /// first command ends it, and `rest` is what follows it.
 async fn feed<R: Serve<O>, O>(
     writer: &mut Writer,
-    observer: &mut O,
+    observing: &mut Observes<'_, R, O>,
     tx: &mut impl Transport,
     identity: &Identity<'_>,
     program: &impl Program,
@@ -305,7 +359,7 @@ async fn feed<R: Serve<O>, O>(
     rest: &mut &[u8],
 ) -> Option<(RequestNumber, R::Command)> {
     loop {
-        let (delivery, then) = match take::<R, O>(writer, observer, identity, lanes, rest) {
+        let (delivery, then) = match take(writer, observing, identity, lanes, rest) {
             Taken::All => return None,
             Taken::Command(request, command) => return Some((request, command)),
             Taken::Answered(written, then) => {
@@ -329,7 +383,7 @@ async fn feed<R: Serve<O>, O>(
 /// Feeds `rest` whole while a command is in work: another is refused busy.
 async fn feed_busy<R: Serve<O>, O>(
     writer: &mut Writer,
-    observer: &mut O,
+    observing: &mut Observes<'_, R, O>,
     tx: &mut impl Transport,
     identity: &Identity<'_>,
     program: &impl Program,
@@ -338,7 +392,7 @@ async fn feed_busy<R: Serve<O>, O>(
 ) {
     loop {
         // Of a command that is refused its number is enough.
-        let refused = feed::<R, O>(writer, observer, tx, identity, program, lanes, &mut rest)
+        let refused = feed(writer, observing, tx, identity, program, lanes, &mut rest)
             .await
             .map(|(request, _)| request);
         let Some(request) = refused else { return };
@@ -346,9 +400,21 @@ async fn feed_busy<R: Serve<O>, O>(
     }
 }
 
-/// Says what one lane has: the lines that it lost, and the line behind them.
-async fn tell(writer: &mut Writer, tx: &mut impl Transport, start: u8, lanes: &mut impl LogLanes) {
+/// Says what one lane has, the lines that it lost and the line behind them; where none has any,
+/// the next event of one stream.
+async fn tell<R: Serve<O>, O>(
+    writer: &mut Writer,
+    observing: &mut Observes<'_, R, O>,
+    tx: &mut impl Transport,
+    start: u8,
+    lanes: &mut impl LogLanes,
+) {
     let Some(Due { lane, lost, line }) = lanes.next() else {
+        let Writer { frames, counts, .. } = writer;
+        if let Some(written) = observing.event(frames, start) {
+            // One that could not be made is counted there, and its stream is closed.
+            let (Delivery::Whole | Delivery::Unmade) = send(counts, tx, written).await;
+        }
         return;
     };
     if lost != 0 {
@@ -419,6 +485,7 @@ where
             Delivery::Whole | Delivery::Unmade => {}
         }
     }
+    let mut observing = Observes::<R, O>::new(observer);
     let mut chunk = [0_u8; RX_CHUNK];
     // The bytes of the last read not yet fed.
     let mut unfed: &[u8] = &[];
@@ -427,20 +494,25 @@ where
         let (request, command) = loop {
             if unfed.is_empty() {
                 unfed = loop {
-                    // The host's octets first: no answer waits behind more than one line.
-                    match select(
-                        endpoint.receive(&mut chunk),
-                        poll_fn(|cx| lanes.poll_ready(cx)),
-                    )
-                    .await
-                    {
+                    // The host's octets first: no answer waits behind more than one line or
+                    // event.
+                    let unasked = poll_fn(|cx| observing.poll_unasked(lanes, cx));
+                    match select(endpoint.receive(&mut chunk), unasked).await {
                         Either::First(bytes) => break bytes,
-                        Either::Second(()) => tell(writer, endpoint, start, lanes).await,
+                        Either::Second(()) => {
+                            tell(writer, &mut observing, endpoint, start, lanes).await;
+                        }
                     }
                 };
             }
-            if let Some(command) = feed::<R, O>(
-                writer, observer, endpoint, identity, program, lanes, &mut unfed,
+            if let Some(command) = feed(
+                writer,
+                &mut observing,
+                endpoint,
+                identity,
+                program,
+                lanes,
+                &mut unfed,
             )
             .await
             {
@@ -453,19 +525,24 @@ where
         let made = {
             pinned!(mut work = command.run(commander));
             loop {
-                feed_busy::<R, O>(writer, observer, endpoint, identity, program, lanes, unfed)
-                    .await;
-                unfed = &[];
-                match select3(
-                    work.as_mut(),
-                    endpoint.receive(&mut chunk),
-                    poll_fn(|cx| lanes.poll_ready(cx)),
+                feed_busy(
+                    writer,
+                    &mut observing,
+                    endpoint,
+                    identity,
+                    program,
+                    lanes,
+                    unfed,
                 )
-                .await
-                {
+                .await;
+                unfed = &[];
+                let unasked = poll_fn(|cx| observing.poll_unasked(lanes, cx));
+                match select3(work.as_mut(), endpoint.receive(&mut chunk), unasked).await {
                     Either3::First(ran) => break made(ran, &mut writer.frames, start, request),
                     Either3::Second(bytes) => unfed = bytes,
-                    Either3::Third(()) => tell(writer, endpoint, start, lanes).await,
+                    Either3::Third(()) => {
+                        tell(writer, &mut observing, endpoint, start, lanes).await;
+                    }
                 }
             }
         };

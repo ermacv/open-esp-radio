@@ -97,7 +97,7 @@ found no room; what the way lost shows as a gap in the frames' numbers.
 
 ### Event
 
-The subscription (2) and the payload.
+The number of the request that opened its stream (2), and the payload.
 
 ### Request
 
@@ -106,15 +106,15 @@ request of another boot. The one request that may name none, by a zero, is `base
 
 ### Credit
 
-The subscription (2), and how many more of its events may come (2).
+The number of the request that opened a stream (2), and how many more of its events may come (2).
 
 ## A message
 
 What a request asks and an answer tells is a `Message` in postcard's encoding, 560 octets at the
 most. Its key is a hash of its path and its whole schema, so two builds give it the same key exactly
 where they encode it the same way: a changed message is another key, and a change of meaning alone
-takes a new path. `messages!` declares a module's messages, which of them are asked (`Endpoint`) and
-what answers each. An answer has no key: the host knows by the request what it is.
+takes a new path. `messages!` declares a module's messages, which of them are asked (`Endpoint`), what
+answers each, and which open a stream (`Opens`) of what events. An answer has no key: the host knows by the request what it is.
 
 A message may borrow its octets, from where they lie as it is sent and from the frame as it is
 read.

@@ -1,10 +1,11 @@
 //! The evidence of the boot, which every image under a test serves beside its services.
 
 use core::marker::PhantomData;
+use core::task::{Context, Poll};
 
 use oer_protocols_hil_protocol::GetBootStatus;
-use oer_protocols_host_link_device::serve::{Frame, Serve, Served};
-use oer_protocols_host_link_wire::Request;
+use oer_protocols_host_link_device::serve::{Frame, Place, Serve, Served, Written};
+use oer_protocols_host_link_wire::{Credit, Request};
 
 oer_protocols_host_link_device::service! {
     /// What a boot observed about itself and about the one before it.
@@ -24,18 +25,42 @@ pub struct Observers<'a, B, O> {
 
 impl<B: Boot, O, R: Serve<O>> Serve<Observers<'_, B, O>> for Beside<R> {
     type Command = R::Command;
+    type Streams = R::Streams;
+    const STREAMS: usize = R::STREAMS;
 
     fn serve<'f>(
         asked: &Request<'_>,
         observers: &mut Observers<'_, B, O>,
+        streams: &mut R::Streams,
         frame: Frame<'f>,
     ) -> Served<'f, Self::Command> {
-        match Evidence::serve(asked, &mut observers.boot, frame) {
+        match Evidence::serve(asked, &mut observers.boot, &mut [], frame) {
             Served::Observed(written) => Served::Observed(written),
             Served::Command(never) => match never {},
             Served::Undecoded(frame) => Served::Undecoded(frame),
-            Served::Unserved(frame) => R::serve(asked, observers.own, frame),
+            Served::Unserved(frame) => R::serve(asked, observers.own, streams, frame),
         }
+    }
+
+    fn credit(streams: &mut R::Streams, credit: Credit) {
+        R::credit(streams, credit);
+    }
+
+    fn poll_streams(
+        streams: &mut R::Streams,
+        observers: &mut Observers<'_, B, O>,
+        cx: &mut Context<'_>,
+    ) -> Poll<()> {
+        R::poll_streams(streams, observers.own, cx)
+    }
+
+    fn say<'f>(
+        at: usize,
+        streams: &mut R::Streams,
+        observers: &mut Observers<'_, B, O>,
+        place: Place<'f>,
+    ) -> Result<Written<'f>, Place<'f>> {
+        R::say(at, streams, observers.own, place)
     }
 }
 

@@ -16,14 +16,18 @@ pub enum Either<A, B> {
 /// **observation** is answered at once: a method of the observing value, called in the link's
 /// step that heard the request, whose answer goes from where it lies into the frame. A
 /// **command** is answered later: an `async` method of the commanding value, which the link
-/// awaits beside its read of the stream; one is in work at a time.
+/// awaits beside its read of the stream; one is in work at a time. A **stream** is opened by an
+/// observation, and three methods of the observing value are its: the opening, which says too
+/// whether the stream is open now ([`Opened`](crate::serve::Opened)); whether there is an event;
+/// and the event, which goes from where it lies into the frame. It is asked for one only while
+/// the host has given credit.
 ///
 /// ```ignore
 /// oer_protocols_host_link_device::service! {
 ///     /// The wire's ends.
 ///     pub enum Request (observer = Observer, commands = Command, commander = Commander) {
 ///         Give(Give<'_>) => observe give,
-///         Take(Take) => observe take,
+///         Frames(Frames) => stream frames (poll_part, next_part),
 ///         Work(Work) => command work,
 ///     }
 /// }
@@ -80,7 +84,7 @@ macro_rules! service {
             @split
             [$(#[$meta])*] [$vis] [$name] [$observer] [$commands]
             [$($commander)?] [$($traps)?]
-            [] [] [] ; $($body)*
+            [] [] [] [] ; $($body)*
         }
     };
 }
@@ -90,23 +94,37 @@ macro_rules! service {
 macro_rules! __service {
     (
         @split $meta:tt $vis:tt $name:tt $observer:tt $commands:tt $commander:tt
-        $traps:tt [$($all:tt)*] [$($observe:tt)*] [$($command:tt)*] ;
+        $traps:tt [$($all:tt)*] [$($observe:tt)*] [$($stream:tt)*] [$($command:tt)*] ;
         $variant:ident($ty:ty) => observe $method:ident $(, $($rest:tt)*)?
     ) => {
         $crate::__service! {
             @split $meta $vis $name $observer $commands $commander $traps
-            [$($all)* ($ty)] [$($observe)* ($method $ty)] [$($command)*] ;
+            [$($all)* ($ty)] [$($observe)* ($method $ty)] [$($stream)*] [$($command)*] ;
             $($($rest)*)?
         }
     };
     (
         @split $meta:tt $vis:tt $name:tt $observer:tt $commands:tt $commander:tt
-        $traps:tt [$($all:tt)*] [$($observe:tt)*] [$($command:tt)*] ;
+        $traps:tt [$($all:tt)*] [$($observe:tt)*] [$($stream:tt)*] [$($command:tt)*] ;
+        $variant:ident($ty:ty) => stream $method:ident ($poll:ident, $next:ident)
+        $(, $($rest:tt)*)?
+    ) => {
+        $crate::__service! {
+            @split $meta $vis $name $observer $commands $commander $traps
+            [$($all)* ($ty)] [$($observe)*] [$($stream)* ($method $poll $next $ty)]
+            [$($command)*] ;
+            $($($rest)*)?
+        }
+    };
+    (
+        @split $meta:tt $vis:tt $name:tt $observer:tt $commands:tt $commander:tt
+        $traps:tt [$($all:tt)*] [$($observe:tt)*] [$($stream:tt)*] [$($command:tt)*] ;
         $variant:ident($ty:ty) => command $method:ident $(, $($rest:tt)*)?
     ) => {
         $crate::__service! {
             @split $meta $vis $name $observer $commands $commander $traps
-            [$($all)* ($ty)] [$($observe)*] [$($command)* ($variant $method $ty)] ;
+            [$($all)* ($ty)] [$($observe)*] [$($stream)*]
+            [$($command)* ($variant $method $ty)] ;
             $($($rest)*)?
         }
     };
@@ -115,6 +133,7 @@ macro_rules! __service {
         [$commands:ident] [$($commander:ident)?] $traps:tt
         [$(($ty:ty))*]
         [$(($om:ident $oty:ty))*]
+        [$(($sm:ident $spoll:ident $snext:ident $sty:ty))*]
         [$(($cv:ident $cm:ident $cty:ty))*] ;
     ) => {
         $(#[$meta])*
@@ -129,13 +148,19 @@ macro_rules! __service {
                         as $crate::oer_protocols_host_link_wire::Message
                     >::KEY,
                 )*
+                $(
+                    <
+                        <$sty as $crate::oer_protocols_host_link_wire::Opens>::Event<'static>
+                        as $crate::oer_protocols_host_link_wire::Message
+                    >::KEY,
+                )*
             ];
             const REQUESTS: &'static [$crate::oer_protocols_host_link_wire::Key] = &[
                 $(<$ty as $crate::oer_protocols_host_link_wire::Message>::KEY,)*
             ];
         }
 
-        /// What answers the service's observations, at once.
+        /// What answers the service's observations, at once, and gives its streams' events.
         $vis trait $observer {
             $(
                 fn $om(
@@ -143,9 +168,27 @@ macro_rules! __service {
                     request: $oty,
                 ) -> <$oty as $crate::oer_protocols_host_link_wire::Endpoint>::Response<'_>;
             )*
+            $(
+                /// Opens the stream, anew if it is open.
+                fn $sm(
+                    &mut self,
+                    request: $sty,
+                ) -> $crate::serve::Opened<
+                    <$sty as $crate::oer_protocols_host_link_wire::Endpoint>::Response<'_>,
+                >;
+                /// Ready while the open stream has an event; if not, `cx` hears of one.
+                fn $spoll(&mut self, cx: &mut ::core::task::Context<'_>) -> ::core::task::Poll<()>;
+                /// The next event of the open stream, from where it lies; none while there is
+                /// none.
+                fn $snext(
+                    &mut self,
+                ) -> ::core::option::Option<
+                    <$sty as $crate::oer_protocols_host_link_wire::Opens>::Event<'_>,
+                >;
+            )*
         }
 
-        $crate::__nothing_observes! { [$($om)*] $observer }
+        $crate::__nothing_observes! { [$($om)* $($sm)*] $observer }
 
         /// The service's commands, with their requests.
         $vis enum $commands {
@@ -154,17 +197,30 @@ macro_rules! __service {
 
         impl<O: $observer> $crate::serve::Serve<O> for $name {
             type Command = $commands;
+            type Streams = [$crate::serve::Stream; $crate::__count!($($sm)*)];
+            const STREAMS: usize = $crate::__count!($($sm)*);
             fn serve<'f>(
                 asked: &$crate::oer_protocols_host_link_wire::Request<'_>,
                 observer: &mut O,
+                streams: &mut Self::Streams,
                 frame: $crate::serve::Frame<'f>,
             ) -> $crate::serve::Served<'f, $commands> {
-                let _ = &observer;
+                let _ = (&observer, &streams);
                 $(if asked.key == <$oty as $crate::oer_protocols_host_link_wire::Message>::KEY {
                     return match $crate::oer_protocols_host_link_wire::read::<$oty>(asked.payload)
                     {
                         Ok(request) => $crate::serve::Served::Observed(
                             frame.write(&observer.$om(request)),
+                        ),
+                        Err(_) => $crate::serve::Served::Undecoded(frame),
+                    };
+                })*
+                let [$($sm),*] = streams;
+                $(if asked.key == <$sty as $crate::oer_protocols_host_link_wire::Message>::KEY {
+                    return match $crate::oer_protocols_host_link_wire::read::<$sty>(asked.payload)
+                    {
+                        Ok(request) => $crate::serve::Served::Observed(
+                            frame.write(&$sm.opened(asked.request, observer.$sm(request))),
                         ),
                         Err(_) => $crate::serve::Served::Undecoded(frame),
                     };
@@ -178,12 +234,77 @@ macro_rules! __service {
                 })*
                 $crate::serve::Served::Unserved(frame)
             }
+            fn credit(
+                streams: &mut Self::Streams,
+                credit: $crate::oer_protocols_host_link_wire::Credit,
+            ) {
+                for stream in streams {
+                    stream.credit(credit);
+                }
+            }
+            fn poll_streams(
+                streams: &mut Self::Streams,
+                observer: &mut O,
+                cx: &mut ::core::task::Context<'_>,
+            ) -> ::core::task::Poll<()> {
+                let _ = (&observer, &cx);
+                let [$($sm),*] = streams;
+                let ready: [bool; $crate::__count!($($sm)*)] =
+                    [$($sm.may_say() && observer.$spoll(cx).is_ready()),*];
+                if ready.contains(&true) {
+                    ::core::task::Poll::Ready(())
+                } else {
+                    ::core::task::Poll::Pending
+                }
+            }
+            fn say<'f>(
+                at: usize,
+                streams: &mut Self::Streams,
+                observer: &mut O,
+                place: $crate::serve::Place<'f>,
+            ) -> ::core::result::Result<$crate::serve::Written<'f>, $crate::serve::Place<'f>> {
+                let _ = (&observer, at);
+                let [$($sm),*] = streams;
+                $crate::__say! { at place observer [$(($sm $snext))*] }
+            }
         }
 
         $crate::__commander! {
             [$($commander)?] [$vis] [$commands] $traps
             [$(($cv $cm $cty))*]
         }
+    };
+}
+
+/// The event of the stream that stands at `at`: the streams are counted off, one after another.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __say {
+    ($at:ident $place:ident $observer:ident []) => {
+        ::core::result::Result::Err($place)
+    };
+    ($at:ident $place:ident $observer:ident [($sm:ident $snext:ident) $($rest:tt)*]) => {
+        match $at.checked_sub(1) {
+            None => $sm.say($place, || $observer.$snext()),
+            Some(_at) => $crate::__say! { _at $place $observer [$($rest)*] },
+        }
+    };
+}
+
+/// How many names there are.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __count {
+    ($($name:ident)*) => {
+        <[()]>::len(&[$($crate::__unit!($name)),*])
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __unit {
+    ($name:ident) => {
+        ()
     };
 }
 

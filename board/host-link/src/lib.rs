@@ -28,6 +28,7 @@
 #![forbid(unsafe_code)]
 
 use std::{
+    num::NonZeroU16,
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicU16, Ordering},
@@ -41,11 +42,11 @@ use std::{
 use oer_os_clock::{WaitClock, span};
 use oer_portable_time_values::Instant;
 use oer_protocols_host_link_wire::{
-    Broken, Endpoint, Full, Head, Hello, Message, PLACE, RequestNumber, Whole, base::GetHello,
-    read, write_request,
+    Asked, Broken, Credit, Endpoint, Full, Head, Hello, Message, Opens, PLACE, RequestNumber,
+    Whole, base::GetHello, read, write_asked, write_request,
 };
 use serde::Deserialize;
-use state::{Runs, Said, State};
+use state::{Runs, Said, State, Streamed};
 use zeroize::Zeroizing;
 
 mod beside;
@@ -221,7 +222,26 @@ impl<E: Whole> Posted<E> {
     }
 }
 
-/// An answer's message as it came, for one that borrows its octets.
+/// A stream that [`Link::open`] opened. [`Link::next`] gives its events; once this is dropped,
+/// what still comes of it is unawaited.
+#[must_use = "a stream's events are taken by Link::next"]
+pub struct Stream<E: Opens> {
+    request: RequestNumber,
+    /// The most events that may be on their way.
+    window: NonZeroU16,
+    /// The events taken that no credit was given for again.
+    owed: u16,
+    shared: Arc<Shared>,
+    events: core::marker::PhantomData<fn() -> E>,
+}
+
+impl<E: Opens> Drop for Stream<E> {
+    fn drop(&mut self) {
+        self.shared.lock().leave(self.request);
+    }
+}
+
+/// An answer's or an event's message as it came, for one that borrows its octets.
 pub struct Told(Zeroizing<Vec<u8>>);
 
 impl Told {
@@ -453,6 +473,86 @@ impl Link {
         whole::<E>(&result?)
     }
 
+    /// Ask `request` of `boot`, whose answer opens a stream, and give it credit for `window`
+    /// events; as they are taken the credit is given again, so no more are kept here. Whether the
+    /// stream is open the answer says.
+    ///
+    /// # Errors
+    /// As [`Link::call`].
+    pub fn open<E: Opens + Whole>(
+        &self,
+        boot: &Boot,
+        request: E,
+        window: NonZeroU16,
+        timeout: Duration,
+    ) -> Result<(E::Response<'static>, Stream<E>), CallError> {
+        let number = self.number();
+        let stream = Stream {
+            request: number,
+            window,
+            owed: 0,
+            shared: Arc::clone(&self.shared),
+            events: core::marker::PhantomData,
+        };
+        {
+            let mut state = self.shared.lock();
+            if !state.expect(number) {
+                return Err(CallError::NotSent(NotSent::PendingFull));
+            }
+            state.follow(number, window.get());
+        }
+        let answer = self
+            .send(Some(boot), number, &request)
+            // It arrives behind the opening, in the order of the line.
+            .and_then(|()| self.credit(boot, number, window.get()))
+            .and_then(|()| self.answer(boot, number, timeout));
+        self.shared.lock().forget(number);
+        Ok((whole::<E>(&answer?)?, stream))
+    }
+
+    /// The next event of `stream`, which `boot` gives; none where none came `within`.
+    ///
+    /// # Errors
+    /// The stream has ended: [`CallError::Gap`] behind the last event before the gap, or as
+    /// [`Link::call`].
+    pub fn next<E: Opens>(
+        &self,
+        boot: &Boot,
+        stream: &mut Stream<E>,
+        within: Duration,
+    ) -> Result<Option<Told>, CallError> {
+        let waiting = self.waiting();
+        let deadline = waiting.clock.now().saturating_add(span(within));
+        let request = stream.request;
+        let next = self.until(&waiting, boot, request, deadline, |state| {
+            state.next(request).map(|came| match came {
+                Streamed::Event(payload) => Ok(payload),
+                Streamed::Gap(missed) => Err(CallError::Gap {
+                    missed: missed.get(),
+                }),
+            })
+        });
+        let event = match next {
+            Ok(event) => event,
+            Err(CallError::Unconfirmed { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        stream.owed = stream.owed.saturating_add(1);
+        // By halves of the window: a credit an event would be as many frames again.
+        if stream.owed >= stream.window.get().div_ceil(2) {
+            let more = std::mem::take(&mut stream.owed);
+            self.shared.lock().give(request, more);
+            self.credit(boot, request, more)?;
+        }
+        Ok(Some(Told(event)))
+    }
+
+    /// Give `boot` credit for `events` more of the stream that `request` opened.
+    fn credit(&self, boot: &Boot, request: RequestNumber, events: u16) -> Result<(), CallError> {
+        let credit = Asked::Credit(Credit { request, events });
+        self.queue(boot.start, |place, head| write_asked(place, head, &credit))
+    }
+
     /// Wait up to `slice` for the response to `posted`, for a caller that has
     /// work between its waits; without one the request stays posted.
     ///
@@ -568,19 +668,31 @@ impl Link {
         request: RequestNumber,
         message: &M,
     ) -> Result<(), CallError> {
+        let start = boot.map_or(0, |boot| boot.start);
+        let boot = boot.map_or(0, |boot| boot.boot_id);
+        self.queue(start, |place, head| {
+            write_request(place, head, boot, request, message)
+        })
+    }
+
+    /// Queue the next frame, which `make` makes, to the start `start`.
+    fn queue(
+        &self,
+        start: u8,
+        make: impl FnOnce(&mut [u8], Head) -> Result<&[u8], Full>,
+    ) -> Result<(), CallError> {
         // The frames leave in the order of their numbers: the queue is entered under the lock.
         let mut number = self
             .next_frame
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let head = Head {
-            start: boot.map_or(0, |boot| boot.start),
+            start,
             number: *number,
         };
-        let boot = boot.map_or(0, |boot| boot.boot_id);
         let mut place = Zeroizing::new([0; PLACE]);
         let frame = Zeroizing::new(
-            write_request(place.as_mut_slice(), head, boot, request, message)
+            make(place.as_mut_slice(), head)
                 .map_err(|Full| CallError::NotSent(NotSent::Encode))?
                 .to_vec(),
         );

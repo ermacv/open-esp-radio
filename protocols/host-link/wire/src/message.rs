@@ -71,6 +71,12 @@ pub trait Endpoint: Message {
     type Response<'a>: Message;
 }
 
+/// An endpoint whose answer opens a stream: its events follow while the host has given credit
+/// for them ([`Credit`](crate::Credit)).
+pub trait Opens: Endpoint {
+    type Event<'a>: Message;
+}
+
 /// An endpoint whose answer borrows nothing, so that who asks can have it by value.
 pub trait Whole: Endpoint<Response<'static>: DeserializeOwned> {}
 impl<E: Endpoint<Response<'static>: DeserializeOwned>> Whole for E {}
@@ -106,20 +112,24 @@ pub trait Service {
 /// messages! {
 ///     endpoint Take = "ethernet/take" => Taken<'a>;
 ///     topic Taken<'a> = "ethernet/taken";
+///     stream Frames = "ethernet/frames" => Opened, Part<'a>;
+///     topic Opened = "ethernet/opened";
+///     topic Part<'a> = "ethernet/part";
 /// }
 /// ```
 ///
-/// An endpoint and a topic name an existing type: an endpoint is a request
-/// the host sends, a topic what the device answers it with. One that borrows
+/// An endpoint, a stream and a topic name an existing type: an endpoint is a request
+/// the host sends, a topic what the device answers it with, a stream an endpoint whose
+/// answer opens it, with what each of its events is behind the answer. One that borrows
 /// its octets names their lifetime, and an answer's is `'a`.
 #[macro_export]
 macro_rules! messages {
     ($(
         $(#[$meta:meta])* $kind:ident $name:ident $(<$life:lifetime>)? = $path:literal
-        $(=> $response:ty)?;
+        $(=> $response:ty $(, $event:ty)?)?;
     )*) => {
         $($crate::__message!(
-            $(#[$meta])* $kind $name $(<$life>)? = $path $(=> $response)?
+            $(#[$meta])* $kind $name $(<$life>)? = $path $(=> $response $(, $event)?)?
         );)*
 
         /// The keys of this module's messages, in declaration order.
@@ -149,6 +159,18 @@ macro_rules! __message {
         $(#[$meta])*
         impl $(<$life>)? $crate::Endpoint for $name $(<$life>)? {
             type Response<'a> = $response;
+        }
+    };
+    (
+        $(#[$meta:meta])* stream $name:ident $(<$life:lifetime>)? = $path:literal
+        => $response:ty, $event:ty
+    ) => {
+        $crate::__message!(
+            $(#[$meta])* endpoint $name $(<$life>)? = $path => $response
+        );
+        $(#[$meta])*
+        impl $(<$life>)? $crate::Opens for $name $(<$life>)? {
+            type Event<'a> = $event;
         }
     };
     ($(#[$meta:meta])* topic $name:ident $(<$life:lifetime>)? = $path:literal) => {

@@ -1,13 +1,16 @@
 #![no_std]
 #![forbid(unsafe_code)]
 //! The HIL Ethernet service: a wire between the host and a network of the
-//! device. The host gives the device whole frames and takes the device's, each
+//! device. The host gives the device whole frames and is told the device's by a stream, each
 //! in parts that fit a message, and asks what the network counted.
 //!
 //! The messages are shared by the image, which serves them through [`Request`]
 //! and [`Carrier`], and the host scenario, which is the other end of the wire.
 
+use core::task::{Context, Poll};
+
 use oer_portable_values_bounded::{Length, copy};
+use oer_protocols_host_link_device::serve;
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
@@ -19,8 +22,9 @@ pub const PART: usize = 512;
 oer_protocols_host_link_wire::messages! {
     endpoint Give<'p> = "ethernet/give" => Given;
     topic Given = "ethernet/given";
-    endpoint Take = "ethernet/take" => Taken<'a>;
-    topic Taken<'p> = "ethernet/taken";
+    stream Frames = "ethernet/frames" => Opened, Part<'a>;
+    topic Opened = "ethernet/opened";
+    topic Part<'p> = "ethernet/part";
     endpoint Work = "ethernet/work" => Worked;
     topic Worked = "ethernet/worked";
 }
@@ -63,13 +67,14 @@ pub enum Given {
     TooLong,
 }
 
-/// Ask for the next part of the device's oldest frame.
+/// Open the stream of the device's frames: each event is a [`Part`], a frame's behind one another
+/// and the frames in their order. A frame that was not told whole is told again from its first.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Take;
+pub struct Frames;
 
-/// The answer to [`Take`]: none if the device has no frame that was not taken.
+/// The answer to [`Frames`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Taken<'p>(#[serde(borrow)] pub Option<Part<'p>>);
+pub struct Opened;
 
 /// Ask what the device's network counted since this was asked last.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -103,7 +108,7 @@ oer_protocols_host_link_device::service! {
     /// The Ethernet service's requests.
     pub enum Request (observer = Observer, commands = Command, commander = Commander) {
         Give(Give<'_>) => observe give,
-        Take(Take) => observe take,
+        Frames(Frames) => stream frames (poll_part, next_part),
         Work(Work) => command work,
     }
 }
@@ -187,7 +192,10 @@ pub trait Wire {
     /// The network's oldest frame, the same until it is taken.
     fn going(&mut self) -> Option<&Frame>;
 
-    /// The host has all of [`Self::going`], and has asked for the next.
+    /// Ready if [`Self::going`] has a frame; if not, `cx` hears of one.
+    fn poll_going(&mut self, cx: &mut Context<'_>) -> Poll<()>;
+
+    /// All of [`Self::going`] was told.
     fn taken(&mut self);
 }
 
@@ -198,13 +206,13 @@ pub struct Carrier<W> {
     told: Told,
 }
 
-/// What the host has of the device's oldest frame.
+/// What the stream told of the device's oldest frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Told {
     /// So many of its octets.
     Part(Length<MAX_FRAME>),
-    /// All of it. It stays until the host asks for the next, since the last answer is told from
-    /// where the frame lies.
+    /// All of it. Its place goes home at the next look, since the last part is told from where
+    /// the frame lies.
     Whole,
 }
 
@@ -213,6 +221,16 @@ impl<W: Wire> Carrier<W> {
         Self {
             wire,
             told: Told::Part(Length::ZERO),
+        }
+    }
+}
+
+impl<W: Wire> Carrier<W> {
+    /// Let the frame go that was told whole.
+    fn let_go(&mut self) {
+        if self.told == Told::Whole {
+            self.wire.taken();
+            self.told = Told::Part(Length::ZERO);
         }
     }
 }
@@ -243,26 +261,30 @@ impl<W: Wire> Observer for Carrier<W> {
         Given::Taken
     }
 
-    fn take(&mut self, Take: Take) -> Taken<'_> {
-        let told = match self.told {
-            Told::Part(told) => told,
-            Told::Whole => {
-                self.wire.taken();
-                Length::ZERO
-            }
-        };
+    fn frames(&mut self, Frames: Frames) -> serve::Opened<Opened> {
+        self.let_go();
         self.told = Told::Part(Length::ZERO);
-        let Some(going) = self.wire.going() else {
-            return Taken(None);
+        serve::Opened::Stream(Opened)
+    }
+
+    fn poll_part(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        self.let_go();
+        self.wire.poll_going(cx)
+    }
+
+    fn next_part(&mut self) -> Option<Part<'_>> {
+        self.let_go();
+        let Told::Part(told) = self.told else {
+            return None;
         };
-        let part = going.part(told.get());
+        let part = self.wire.going()?.part(told.get());
         self.told = match part.rest {
             Rest::Follows => Told::Part(
                 Length::new(told.get().saturating_add(part.octets.len())).unwrap_or(Length::ZERO),
             ),
             Rest::None => Told::Whole,
         };
-        Taken(Some(part))
+        Some(part)
     }
 }
 

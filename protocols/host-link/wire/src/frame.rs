@@ -4,7 +4,7 @@ use cobs::CobsEncoder;
 use crc::{CRC_32_ISCSI, Crc, Digest, Table as Steps};
 use oer_portable_values_bounded::bits::U8;
 
-use crate::body::{Answer, Asked, Kind, Request, RequestNumber, Sent};
+use crate::body::{Answer, Asked, Event, Kind, Request, RequestNumber, Sent};
 use crate::message::Message;
 
 pub(crate) const CRC32C: Crc<u32> = Crc::<u32>::new(&CRC_32_ISCSI);
@@ -164,6 +164,30 @@ pub fn write_answer<'p, M: Message>(
     let mut whole = Ok(());
     let frame = write(place, Kind::Answer, head, |octets| {
         Sent::Answer(answer).put(octets);
+        whole = postcard::serialize_with_flavor(message, Payload(octets));
+    })?;
+    whole.map_err(|_| Full).map(|()| frame)
+}
+
+/// Make the frame of an event of the stream that `request` opened: `message` goes from where it
+/// lies into the frame.
+///
+/// # Errors
+///
+/// As [`write_answer`].
+pub fn write_event<'p, M: Message>(
+    place: &'p mut [u8],
+    head: Head,
+    request: RequestNumber,
+    message: &M,
+) -> Result<&'p [u8], Full> {
+    let event = Event {
+        request,
+        payload: &[],
+    };
+    let mut whole = Ok(());
+    let frame = write(place, Kind::Event, head, |octets| {
+        Sent::Event(event).put(octets);
         whole = postcard::serialize_with_flavor(message, Payload(octets));
     })?;
     whole.map_err(|_| Full).map(|()| frame)

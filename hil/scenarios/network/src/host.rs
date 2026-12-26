@@ -2,9 +2,10 @@
 
 use std::collections::VecDeque;
 use std::mem::MaybeUninit;
+use std::num::NonZeroU16;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use oer_hil_services_ethernet::{Give, Given, Rest, Taken, Worked, parts};
+use oer_hil_services_ethernet::{Give, Given, Part, Rest, Worked, parts};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_contracts_ethernet::{
@@ -32,13 +33,16 @@ pub(crate) const STATION: Eui48 = Eui48::new([2, 0, 0, 0, 0, 0xFE]);
 /// A block holds a frame's packet.
 pub const SIZE: usize = 1536;
 const POOL: usize = 48;
-/// Datagrams the host hears in one pass: more than the device keeps for it.
-const RECEIVED: usize = 16;
+/// Datagrams the host hears in one pass: more than the device keeps for it, and what is on its
+/// way.
+const RECEIVED: usize = 32;
+/// The most parts of the device's frames that may be on their way.
+pub const ON_THE_WAY: NonZeroU16 = NonZeroU16::new(8).unwrap();
 /// Our window, in blocks.
 pub const WINDOW: usize = 8;
 const GIVEN: usize = 8;
 
-/// The other end of the wire, and the time both live in.
+/// The other end of the wire, whose stream of frames is open, and the time both live in.
 pub trait Device {
     /// Why it did not answer.
     type Failure;
@@ -46,9 +50,11 @@ pub trait Device {
     /// # Errors
     /// It did not answer.
     fn give(&mut self, part: Give<'_>) -> Result<Given, Self::Failure>;
+    /// The next part of its frames that came; none while none did.
+    ///
     /// # Errors
-    /// It did not answer.
-    fn take<T>(&mut self, told: impl FnOnce(Taken<'_>) -> T) -> Result<T, Self::Failure>;
+    /// Its stream has ended.
+    fn part<T>(&mut self, told: impl FnOnce(Part<'_>) -> T) -> Result<Option<T>, Self::Failure>;
     /// What its network counted since this was asked last.
     ///
     /// # Errors
@@ -141,6 +147,8 @@ pub struct Host<'d, 's, B, D> {
     device: &'d mut D,
     pub net: Core<'s, B>,
     written: Receiver<Vec<u8>>,
+    /// What came of the device's next frame.
+    coming: Vec<u8>,
     /// Frames for the device, oldest first.
     out: VecDeque<Vec<u8>>,
     /// Frames the case asked for by itself ([`Self::frames`]).
@@ -190,6 +198,7 @@ pub fn with_host<D: Device, C: Case<D>>(
             device,
             net,
             written,
+            coming: Vec::new(),
             out: VecDeque::new(),
             heard: Vec::new(),
             given: 0,
@@ -319,7 +328,7 @@ impl<'s, B: Brand + 's, D: Device> Host<'_, 's, B, D> {
         self.write(now);
         let mut moved = Moved::Nothing;
         self.give(&mut moved)?;
-        while let Some(frame) = take(self.device)? {
+        while let Some(frame) = take(self.device, &mut self.coming)? {
             self.taken = self.taken.wrapping_add(1);
             self.net.input(now, &frame, &mut ());
             self.heard.push(frame);
@@ -387,23 +396,21 @@ fn give<D: Device>(device: &mut D, frame: &[u8]) -> Result<Went, D::Failure> {
     Ok(Went::Whole)
 }
 
-/// The device's next frame.
-fn take<D: Device>(device: &mut D) -> Result<Option<Vec<u8>>, D::Failure> {
-    let mut frame = Vec::new();
+/// The device's next frame, once all its parts came; `coming` has those that did.
+fn take<D: Device>(device: &mut D, coming: &mut Vec<u8>) -> Result<Option<Vec<u8>>, D::Failure> {
     loop {
-        let rest = device.take(|told| match told {
-            Taken(None) if frame.is_empty() => Ok(None),
-            Taken(Some(part)) if usize::from(part.before) == frame.len() => {
-                frame.extend_from_slice(part.octets);
-                Ok(Some(part.rest))
+        let rest = device.part(|part| {
+            if usize::from(part.before) != coming.len() {
+                return Err(format!("behind {} octets came {part:?}", coming.len()));
             }
-            other => Err(format!("behind {} octets came {other:?}", frame.len())),
+            coming.extend_from_slice(part.octets);
+            Ok(part.rest)
         })?;
         match rest {
-            Ok(None) => return Ok(None),
-            Ok(Some(Rest::None)) => return Ok(Some(frame)),
-            Ok(Some(Rest::Follows)) => {}
-            Err(broken) => return Err(device.broke(broken)),
+            None => return Ok(None),
+            Some(Ok(Rest::None)) => return Ok(Some(std::mem::take(coming))),
+            Some(Ok(Rest::Follows)) => {}
+            Some(Err(broken)) => return Err(device.broke(broken)),
         }
     }
 }
