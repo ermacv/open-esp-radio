@@ -88,13 +88,8 @@ pub enum HtOperationSaid {
 impl HtOperationSaid {
     /// Of the element's first two octets of information, behind its primary channel.
     const fn of(operation: u8, protection: u8) -> Self {
-        let info = HtOperationInfo::from_bytes([operation]);
         Self::Operates {
-            width: match (info.width40(), info.secondary()) {
-                (true, 1) => ChannelWidth::Mhz40Above,
-                (true, 3) => ChannelWidth::Mhz40Below,
-                _ => ChannelWidth::Mhz20,
-            },
+            width: HtOperationInfo::from_bytes([operation]).width(),
             protection: HtProtectionMode::from_field(protection),
         }
     }

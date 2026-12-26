@@ -4,18 +4,24 @@ use super::{
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{
+    channel::{Channel, ChannelWidth},
     ht::{HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN},
     scan::{
         EXTENDED_RATES_CAPACITY, HE_CAPABILITY_IE_CAPACITY, HE_OPERATION_IE_CAPACITY,
-        HtSecondaryChannel, RSN_IE_CAPACITY, RSNXE_CAPACITY, ScanFrame, ScanRecord,
-        ScanRecordError, WMM_IE_CAPACITY, he_default_packet_extension_duration,
-        he_extended_range_single_user_disabled, parse_management,
+        RSN_IE_CAPACITY, RSNXE_CAPACITY, ScanFrame, ScanRecord, ScanRecordError, WMM_IE_CAPACITY,
+        he_default_packet_extension_duration, he_extended_range_single_user_disabled,
+        parse_management,
     },
 };
 
 /// An empty table of `N` networks.
 pub(crate) fn empty<const N: usize>() -> ScanTable<'static, N> {
     ScanTable::new(std::boxed::Box::leak(std::boxed::Box::new(ScanRoom::EMPTY)))
+}
+
+/// A channel of 2.4 GHz.
+fn channel(number: u8, width: ChannelWidth) -> Channel {
+    Channel::ghz2_4(number, width).unwrap()
 }
 
 #[test]
@@ -505,16 +511,22 @@ fn ht40_geometry_requires_matching_capability_and_operation() {
     operation[0..4].copy_from_slice(&[61, 22, 6, 0x05]);
     record.set_ht_capability_ie(Some(capability));
     record.set_ht_operation_ie(Some(operation));
-    assert_eq!(record.secondary_channel(6), Some(HtSecondaryChannel::Above));
+    assert_eq!(
+        record.wide_channel(channel(6, ChannelWidth::Mhz20)),
+        Some(channel(6, ChannelWidth::Mhz40Above))
+    );
     // The operation must name the channel the station takes the BSS to be on.
-    assert_eq!(record.secondary_channel(7), None);
+    assert_eq!(record.wide_channel(channel(7, ChannelWidth::Mhz20)), None);
 
     operation[3] = 0x07;
     record.set_ht_operation_ie(Some(operation));
-    assert_eq!(record.secondary_channel(6), Some(HtSecondaryChannel::Below));
+    assert_eq!(
+        record.wide_channel(channel(6, ChannelWidth::Mhz20)),
+        Some(channel(6, ChannelWidth::Mhz40Below))
+    );
     capability[2] = 0;
     record.set_ht_capability_ie(Some(capability));
-    assert_eq!(record.secondary_channel(6), None);
+    assert_eq!(record.wide_channel(channel(6, ChannelWidth::Mhz20)), None);
 }
 
 #[test]
@@ -741,7 +753,7 @@ fn read_record(record: &ScanRecord) {
     let _ = record.ht_operation_ie_bytes();
     let _ = record.supports_ht_short_guard_interval_20mhz();
     let _ = record.supports_ht_short_guard_interval_40mhz();
-    let _ = record.secondary_channel(6);
+    let _ = record.wide_channel(channel(6, ChannelWidth::Mhz20));
     let _ = record.he_capability_ie_bytes();
     let _ = he_default_packet_extension_duration(record.he_operation_ie_bytes());
     let _ = he_extended_range_single_user_disabled(record.he_operation_ie_bytes());
@@ -859,7 +871,10 @@ fn a_rich_frame_keeps_every_retained_element() {
             .eq([0x02])
     );
     assert!(record.supports_ht_duplicate_mcs32());
-    assert_eq!(record.secondary_channel(6), Some(HtSecondaryChannel::Above));
+    assert_eq!(
+        record.wide_channel(channel(6, ChannelWidth::Mhz20)),
+        Some(channel(6, ChannelWidth::Mhz40Above))
+    );
     assert_eq!(record.rsn_ie_bytes().len(), 22);
     // Mixed WPA/WPA2 advertisements match no exact mode.
     assert!(!crate::security::matches_security(

@@ -112,27 +112,6 @@ impl BssProtection {
     };
 }
 
-/// Local dot11RTSThreshold in PSDU bytes.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct RtsLengthThreshold(u16);
-
-impl RtsLengthThreshold {
-    /// Construct the local dot11RTSThreshold in PSDU octets.
-    pub const fn new(bytes: u16) -> Self {
-        Self(bytes)
-    }
-
-    /// Threshold in PSDU octets.
-    pub const fn bytes(self) -> u16 {
-        self.0
-    }
-
-    /// Whether `psdu` is longer.
-    pub(super) const fn exceeded_by(self, psdu: PsduOctets) -> bool {
-        psdu.get() > self.0 as u32
-    }
-}
-
 /// Who a PPDU is for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TxReceiver {
