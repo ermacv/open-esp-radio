@@ -11,7 +11,10 @@
 //! is named: properties that hold of the worlds visited say nothing of those the world
 //! never offered.
 
-use super::both::{BothEngine, Layout, OWN, both, ends, flowing, linked, to_own, went};
+use super::both::{
+    BothEngine, Layout, OWN, both, ends, flowing, has_stopped, linked, start_access_point,
+    start_station, stop_one, to_own, went,
+};
 use super::receive::{addba, data, meta, qos_data};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -50,13 +53,13 @@ impl Side {
     }
 }
 
-/// Stop the data of `$side`.
+/// Stop the interface of `$side`, by its command.
 macro_rules! stop {
     ($world:expr, $side:expr) => {{
         let around = &mut $world.around;
         let _ = match $side {
-            Station => flowing!($world.engine, station).stop(&mut around.turn()),
-            AccessPoint => flowing!($world.engine, access_point).stop(&mut around.turn()),
+            Station => stop_one!($world.engine, around, station),
+            AccessPoint => stop_one!($world.engine, around, access_point),
         };
     }};
 }
@@ -123,6 +126,8 @@ mod air {
     const LOSSES: u8 = 1;
     /// Holds of the client.
     const HOLDS: u8 = 1;
+    /// The times that an interface which stopped begins again.
+    const STARTS: u8 = 1;
     /// The most chains of the other interface that a peer which asks sees begin: the
     /// publication laid ahead of it, and one that levels them.
     const PATIENCE: u32 = 2;
@@ -136,6 +141,8 @@ mod air {
         Hold,
         Release,
         Stop(Side),
+        /// The interface, whose stop has ended, begins again on its places.
+        Starts(Side),
     }
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -152,9 +159,13 @@ mod air {
         StoppedLaid(Side),
         /// It stopped as something of it waited at the network.
         StoppedWaiting(Side),
+        /// It began again with the other's chain on the air, and a chain of it went since.
+        BeganAgainBesideAChain(Side),
     }
 
-    pub(super) const MUST: [Fact; 9] = [
+    pub(super) const MUST: [Fact; 11] = [
+        Fact::BeganAgainBesideAChain(Station),
+        Fact::BeganAgainBesideAChain(AccessPoint),
         Fact::InTurns,
         Fact::PastAMissedOne,
         Fact::PastASleeper,
@@ -176,6 +187,12 @@ mod air {
         holds: u8,
         held: bool,
         stopped: BTreeSet<Side>,
+        /// Those of them whose stop was told as ended.
+        ended: BTreeSet<Side>,
+        /// The times that an interface may begin again.
+        starts: u8,
+        /// The interfaces that began again beside a chain of the other's, and sent nothing since.
+        began: BTreeSet<Side>,
         /// The chains of the other each side saw since it asks.
         passed: BTreeMap<Side, u32>,
         /// The chains seen so far, and the interface whose stopped chain is out.
@@ -222,6 +239,9 @@ mod air {
         fn moves(&self) -> Vec<Move> {
             let mut moves = Vec::new();
             for side in SIDES {
+                if self.ended.contains(&side) && self.starts > 0 {
+                    moves.push(Move::Starts(side));
+                }
                 if self.stopped.contains(&side) {
                     continue;
                 }
@@ -292,8 +312,54 @@ mod air {
                     });
                 }
                 Move::Stop(side) => self.stop(side),
+                Move::Starts(side) => self.starts_again(side),
             }
+            self.ends_told();
             self.check();
+        }
+
+        /// The stops that ended: each once nothing of its interface is on the air, and no later.
+        fn ends_told(&mut self) {
+            for side in SIDES {
+                if !self.stopped.contains(&side) || self.ended.contains(&side) {
+                    continue;
+                }
+                let around = &mut self.around;
+                let ended = match side {
+                    Station => has_stopped!(self.engine, around, station),
+                    AccessPoint => has_stopped!(self.engine, around, access_point),
+                };
+                if ended == (self.on_air() == Some(side)) {
+                    self.problems
+                        .push("B6 a stop ended beside its chain, or not at once behind it");
+                }
+                if ended {
+                    self.ended.insert(side);
+                }
+            }
+        }
+
+        /// The interface of `side` begins again, whatever the other does meanwhile.
+        fn starts_again(&mut self, side: Side) {
+            self.starts -= 1;
+            let other = side.other();
+            if self.on_air() == Some(other) {
+                self.began.insert(side);
+            }
+            let before = (self.laid(other), self.waiting(other), self.on_air());
+            match side {
+                Station => start_station(&mut *self.engine, &mut self.around),
+                AccessPoint => {
+                    start_access_point(&mut *self.engine, &mut self.around);
+                    self.held = false;
+                }
+            }
+            self.stopped.remove(&side);
+            self.ended.remove(&side);
+            if before != (self.laid(other), self.waiting(other), self.on_air()) {
+                self.problems
+                    .push("B7 a start moved something of the other's");
+            }
         }
 
         fn stop(&mut self, side: Side) {
@@ -346,6 +412,9 @@ mod air {
                 if sides.eq([side.other(), side]) {
                     self.reached.push(Fact::InTurns);
                 }
+                if self.began.remove(&side) {
+                    self.reached.push(Fact::BeganAgainBesideAChain(side));
+                }
                 self.passed.insert(side, 0);
                 *self.passed.get_mut(&side.other()).unwrap() += 1;
             }
@@ -367,8 +436,11 @@ mod air {
 
         fn key(&self) -> String {
             std::format!(
-                "{:?}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}",
+                "{:?}|{:?} {} {:?}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}",
                 self.offered,
+                self.ended,
+                self.starts,
+                self.began,
                 self.losses,
                 self.holds,
                 self.held,
@@ -398,6 +470,9 @@ mod air {
                 holds: HOLDS,
                 held: false,
                 stopped: BTreeSet::new(),
+                ended: BTreeSet::new(),
+                starts: STARTS,
+                began: BTreeSet::new(),
                 passed: SIDES.map(|side| (side, 0)).into(),
                 chains: 0,
                 out_at_stop: None,
@@ -594,6 +669,13 @@ mod ring {
         fn apply(&mut self, action: Move) {
             let refused = self.engine.rx_refusals();
             let holes = SIDES.map(|side| (side, self.retained(side)));
+            let held = match action {
+                Move::Stop(side) => {
+                    let of_it = |tag: &&u32| Side::of(**tag) == side;
+                    self.placed().iter().filter(of_it).count()
+                }
+                _ => 0,
+            };
             match action {
                 Move::Lands(side, number) => {
                     let frame = qos_data(number % 10, u8::try_from(tag(side, number)).unwrap());
@@ -632,6 +714,7 @@ mod ring {
             }
             self.read();
             self.check(action, &holes, refused);
+            self.counts(action, refused, u16::try_from(held).unwrap());
         }
 
         fn stop(&mut self, side: Side) {
@@ -687,23 +770,30 @@ mod ring {
             }
         }
 
-        fn check(&mut self, action: Move, before: &[(Side, Vec<u32>); 2], refused: RxRefusals) {
-            if self.around.port.held_places().len() >= P {
-                self.problems.push("R2 a round closed with no place free");
-            }
-            let refusals = self.engine.rx_refusals();
-            let stopped = |side| self.stopped.contains(&side);
-            let foreign = match action {
-                Move::Lands(side, _) => stopped(side),
-                Move::LandsNobodys => true,
-                Move::Room | Move::Gap | Move::Stop(_) => false,
-            };
-            if refusals.foreign != refused.foreign + u16::from(foreign) {
+        /// What went to nobody is counted: a frame that was for no interface, and the `held` units
+        /// that a stopped interface had. A frame that comes for that one later is of no linked peer:
+        /// it goes back, and nothing counts it.
+        fn counts(&mut self, action: Move, before: RxRefusals, held: u16) {
+            let now = self.engine.rx_refusals();
+            let foreign = u16::from(action == Move::LandsNobodys);
+            if now.foreign != before.foreign + foreign {
                 self.problems
                     .push("R4 a frame that was for nobody is miscounted");
             }
-            if foreign {
+            let of_a_stop = |of: RxRefusals| of.no_link + of.link_held;
+            if of_a_stop(now) != of_a_stop(before) + held {
+                self.problems
+                    .push("R5 a stop's units are not each counted once");
+            }
+            if foreign > 0 || matches!(action, Move::Lands(side, _) if self.stopped.contains(&side))
+            {
                 self.reached.push(Fact::Foreign);
+            }
+        }
+
+        fn check(&mut self, action: Move, before: &[(Side, Vec<u32>); 2], refused: RxRefusals) {
+            if self.around.port.held_places().len() >= P {
+                self.problems.push("R2 a round closed with no place free");
             }
             let waits = self.waiting();
             if SIDES
@@ -740,7 +830,7 @@ mod ring {
             // A window that went on waits for another hole, from now: it let go of what it
             // retained, or its hole's own frame came and was not refused as an old one.
             let retained: Vec<u32> = SIDES.iter().flat_map(|side| self.retained(*side)).collect();
-            let old = refusals.reorder != refused.reorder;
+            let old = self.engine.rx_refusals().reorder != refused.reorder;
             let now = self.around.micros;
             for peer in SIDES
                 .iter()
@@ -840,7 +930,7 @@ mod ring {
 /// the air and all its frames.
 fn shares_the_air(offers: u32) {
     let of = |path: &[air::Move]| air::replay(offers, path);
-    search("both, the air", 50_000, &air::MUST, of);
+    search("both, the air", 120_000, &air::MUST, of);
 }
 
 #[test]

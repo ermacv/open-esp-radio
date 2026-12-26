@@ -4,10 +4,9 @@
 //! - [`Needs`] joins those that ask for a stop (the ring's server, the transmit device, the
 //!   session, the MAC's handler, which left its line closed) into the contract's one signal
 //!   ([`Facts::needs_stop`](oer_protocols_ieee80211_contracts_lower_mac::Facts::needs_stop)).
-//! - [`Rights`] makes the contract's rights. The radio is said to be stopped for the MAC at its
-//!   reset, which is lent to the call, or at a failed start by the session's word that none came.
+//! - [`Rights`] makes the contract's rights. The radio is said to be stopped by the proof that it is
+//!   down ([`Down`]): the MAC was at its reset, or the session had none.
 
-use oer_portable_memory_hand_over::QueueNotify;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     LiveRunning, PortKey, Retired, RetuneFailed, Retuning, Running, Signal, Starting, StopFrom,
     StopRight, Stopped, Stopping, UnitsHome,
@@ -21,7 +20,7 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::BuffersHome;
 
 use crate::{
     MacSeen,
-    link::{Ask, Lent, NeedsMac, NoRadio, StopNeeded},
+    link::{NoRadio, StopNeeded},
     staged::PlacesHome,
     transmit::TxIndication,
 };
@@ -150,68 +149,54 @@ impl TxIndication for Needs {
     }
 }
 
-/// The session's answer that it has no MAC. It is made of the answer to a question alone, where
-/// the question is asked ([`ask_mac`]).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NoMac {
-    why: NoRadio,
-}
-
-impl NoMac {
-    /// What of the radio failed.
-    pub const fn why(self) -> NoRadio {
-        self.why
-    }
-}
-
-/// Ask the session for the MAC by `ask`, which comes back with the answer.
-pub async fn ask_mac<N: QueueNotify, M: MacPlacement>(
-    ask: Ask<NeedsMac, Lent<M>, N>,
-) -> (Ask<NeedsMac, Lent<M>, N>, Result<ResetMac<M>, NoMac>) {
-    let (answer, ask) = ask.ask(NeedsMac).answered().await;
-    (ask, answer.map_err(|why| NoMac { why }))
-}
-
-/// Why a start that failed leaves the radio stopped.
-pub enum NotRunning<'m, M: MacPlacement> {
-    /// The session had no MAC to lend: nothing began.
-    NoMac(NoMac),
-    /// The MAC is at its reset.
-    Reset(&'m ResetMac<M>),
-}
-
-/// The port's key to the contract's rights. The radio is stopped where the MAC is at its reset
-/// or never came, and no other call here says so.
+/// The proof that the radio is down: its MAC was at its reset, or never came. It is made where the
+/// port has the one or the other, and shown once the MAC is home.
 ///
 /// A halted MAC is not at its reset:
 ///
 /// ```compile_fail,E0308
-/// use oer_protocols_ieee80211_contracts_lower_mac::{Stopped, Stopping};
-/// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::life::Rights;
+/// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::life::Down;
 /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::HaltedMac;
-/// fn ended<'id>(rights: &Rights<'id>, stopping: Stopping<'id>, mac: &HaltedMac) -> Stopped<'id> {
-///     rights.stopped(stopping, mac)
+/// fn down(mac: &HaltedMac) -> Down {
+///     Down::by_reset(mac)
 /// }
 /// ```
 ///
-/// and the key under it is out of reach:
+/// and one at its reset is:
+///
+/// ```
+/// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::life::Down;
+/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
+/// fn down(mac: &ResetMac) -> Down {
+///     Down::by_reset(mac)
+/// }
+/// ```
+#[derive(Debug)]
+#[must_use = "it says that the radio is stopped"]
+pub struct Down(());
+
+impl Down {
+    /// The MAC is at its reset.
+    pub const fn by_reset<M: MacPlacement>(_mac: &ResetMac<M>) -> Self {
+        Self(())
+    }
+
+    /// The session had no MAC to lend, by its answer: nothing began.
+    pub(crate) const fn no_mac(_none: NoRadio) -> Self {
+        Self(())
+    }
+}
+
+/// The port's key to the contract's rights. The radio is stopped by the proof that it is down
+/// ([`Down`]), and no other call here says so.
+///
+/// The key under it is out of reach:
 ///
 /// ```compile_fail,E0616
 /// use oer_protocols_ieee80211_contracts_lower_mac::{Stopped, Stopping};
 /// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::life::Rights;
 /// fn ended<'id>(rights: &Rights<'id>, stopping: Stopping<'id>) -> Stopped<'id> {
 ///     rights.key.stopped(stopping)
-/// }
-/// ```
-///
-/// With the MAC at its reset it builds:
-///
-/// ```
-/// use oer_protocols_ieee80211_contracts_lower_mac::{Stopped, Stopping};
-/// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::life::Rights;
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
-/// fn ended<'id>(rights: &Rights<'id>, stopping: Stopping<'id>, mac: &ResetMac) -> Stopped<'id> {
-///     rights.stopped(stopping, mac)
 /// }
 /// ```
 #[derive(Debug)]
@@ -235,15 +220,10 @@ impl<'id> Rights<'id> {
         self.key.started(starting)
     }
 
-    /// A start failed, and the radio is stopped by what `because` shows.
-    pub fn start_failed<M: MacPlacement>(
-        &self,
-        starting: Starting<'id>,
-        because: NotRunning<'_, M>,
-    ) -> Stopped<'id> {
-        match because {
-            NotRunning::NoMac(_) | NotRunning::Reset(_) => self.key.start_failed(starting),
-        }
+    /// A start failed, and the radio is down.
+    pub fn start_failed(&self, starting: Starting<'id>, down: Down) -> Stopped<'id> {
+        let Down(()) = down;
+        self.key.start_failed(starting)
     }
 
     /// A retune began.
@@ -266,12 +246,9 @@ impl<'id> Rights<'id> {
         self.key.stop(from)
     }
 
-    /// A stop is confirmed: the MAC is at its reset.
-    pub const fn stopped<M: MacPlacement>(
-        &self,
-        stopping: Stopping<'id>,
-        _mac: &ResetMac<M>,
-    ) -> Stopped<'id> {
+    /// A stop is confirmed: the radio is down.
+    pub fn stopped(&self, stopping: Stopping<'id>, down: Down) -> Stopped<'id> {
+        let Down(()) = down;
         self.key.stopped(stopping)
     }
 

@@ -11,7 +11,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RxMetadata, StartPoll, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    CopyPermit, DataPlace, EmptyLinkRoom, EngineOfStation, FlowingData, FragmentContext,
+    CopyPermit, EmptyLinkRoom, EngineData, EngineOfStation, FlowingData, FragmentContext,
     InterfacePolicy, LendPermit, Part, Peer as At, PeerPlace, Rates, ReceivePolicy, Rest, Room,
     RxRefusals, StationCommanded, Told, Turn,
 };
@@ -290,10 +290,7 @@ macro_rules! turn {
 fn flowing<'a, 'r, 'm>(
     engine: &'a mut StationEngine<'r, 'm>,
 ) -> FlowingData<'a, StationEngine<'r, 'm>, StationPart<'r, 'm>> {
-    match engine.data() {
-        DataPlace::Flowing(flowing) => flowing,
-        DataPlace::Stopped(_) | DataPlace::Rested(_) => panic!("the data flows"),
-    }
+    engine.interface().expect("the data flows")
 }
 
 impl<'m> Meeting<'_, 'm> {
@@ -516,7 +513,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
                 install.gate,
                 &mut [] as &mut [FragmentContext; 0],
             );
-            let DataPlace::Rested(data) = engine.data() else {
+            let EngineData::Rested(data) = engine.data() else {
                 panic!("a new engine's data rests");
             };
             let _ = data.flows(&live);

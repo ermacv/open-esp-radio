@@ -85,7 +85,7 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use super::part::{LastPlace, Parts};
 use super::senders::{Checks, Hears, KeyName, RxPeer, Sender, Senders};
-use super::{Agreements, Carrying, EnginePort, FrameOf, NamedBss, Peer, Readers, Rest, Told};
+use super::{Agreements, Carrying, Data, EnginePort, FrameOf, NamedBss, Peer, Readers, Rest, Told};
 use crate::heard::{Class, Heard, Units};
 use crate::lent::{LentData, Msdus, Span};
 use crate::names::PeerOf;
@@ -598,7 +598,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         network: &mut N,
         told: &mut C,
         now: Instant,
-        parts: &mut S,
+        (data, parts): (Data, &mut S),
     ) -> Rounded
     where
         P: EnginePort<'id, PEERS, BYTES, FRAMES, Held = H>,
@@ -665,9 +665,13 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         while let Some(unit) = section.round.staged() {
             staged = staged.saturating_add(1);
             // It comes taken, and is released unless it is kept.
-            match parts.staged(self, &mut section, unit) {
-                LastPlace::Taken => parts.hole_gives_way(now),
-                LastPlace::Free => {}
+            match data {
+                Data::Flowing => match parts.staged(self, &mut section, unit) {
+                    LastPlace::Taken => parts.hole_gives_way(now),
+                    LastPlace::Free => {}
+                },
+                // Nothing is anyone's while the data does not flow.
+                Data::Stopped | Data::Rested => self.foreign(&mut section, unit),
             }
             // What the unit released, itself among them: a round leaves
             // nothing that was released to the next.
@@ -677,7 +681,9 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         // just landed, and an agreement that was idle too long by the one that shows it is not.
         // One service is not the ring: a hole's frame that lies deeper, behind more units than
         // the port staged, comes late, and no busy ring holds a hole open for it.
-        parts.tick(&mut section);
+        if data == Data::Flowing {
+            parts.tick(&mut section);
+        }
         parts.ready(self, &mut section);
         let after = section.after;
         // What the ring holds yet is the port's to say: its receive fact stands.

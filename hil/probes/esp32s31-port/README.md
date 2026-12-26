@@ -35,8 +35,9 @@ The MAC's handler is the port's own over events that the probe counts as they ar
 hardware queue, so a chain settled behind its own interrupt when the handler had counted as many ends
 as there were chains. The product holds no counter for it.
 
-The start and the stop of the PHY and the MAC beside the port are the pair probes' stand-in
-(`../esp32s31-case-c-sender/src/radio.rs`), until the port has its own.
+The probe starts and stops the radio by the port's contract alone (`RadioPort`), its pump running
+meanwhile. It shares with the pair's probes the split of the radio between the session and the
+port, and what a cold start asks of the platform (`../esp32s31-case-c-sender/src/radio.rs`).
 
 ## How it ends
 

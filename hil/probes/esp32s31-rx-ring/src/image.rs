@@ -17,10 +17,9 @@
 use crate::apart::apart;
 use crate::case_c::{CASES, Case, byte, word_padded};
 use crate::own_run::{Done, phase, stop_after_edge};
+use crate::own_run::{Questions, StartWaits, begin};
 use crate::pair;
-use crate::radio::{
-    Cold, Failure, Identity, PortParts, Questions, RadioTimer, StartWaits, TaskTimer, begin, split,
-};
+use crate::radio::{Cold, Failure, Identity, PortParts, RadioTimer, TaskTimer, split};
 use crate::session::{Ask, Told};
 use core::convert::Infallible;
 use core::mem::MaybeUninit;
@@ -678,11 +677,11 @@ impl Pace {
         }
         rounds.most = rounds.most.max(took);
         match self.last.replace(now) {
-            None => rounds.first_micros = crate::radio::micros_between(self.opened, now),
+            None => rounds.first_micros = crate::own_run::micros_between(self.opened, now),
             Some(last) => {
                 rounds.longest_gap_micros = rounds
                     .longest_gap_micros
-                    .max(crate::radio::micros_between(last, now));
+                    .max(crate::own_run::micros_between(last, now));
             }
         }
     }
@@ -2118,7 +2117,7 @@ struct RingUp<'e> {
     /// The line of the MAC's handler.
     line: Open<'e, WifiIrq, 0>,
     reader: crate::receive::StateReader,
-    run: crate::radio::MacRun<NoTransmit>,
+    run: crate::own_run::MacRun<NoTransmit>,
 }
 
 /// The port's start: the MAC of the session, its cold preparation and its first
@@ -2200,7 +2199,7 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
         edge,
         record,
         outcome,
-    } = kept.receive.stop(running, kept.own.hart()).await;
+    } = kept.receive.stopped(running, kept.own.hart()).await;
     let words = taken_back(&run.readings().taken_back_words());
     let (mut ring, answerer) = ring.into_parts();
     // The ring as the run left it, before the reset: after an anomaly no service
@@ -2615,7 +2614,7 @@ async fn moved(up: &mut RingUp<'_>, kept: &mut Kept<'_>) -> Result<service::Move
     let _up = quiet.resume();
     Ok(service::Moved::Moved {
         quiet_cycles,
-        deaf_micros: crate::radio::micros_between(began, kept.timer.now()),
+        deaf_micros: crate::own_run::micros_between(began, kept.timer.now()),
     })
 }
 

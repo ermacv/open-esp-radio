@@ -5,9 +5,9 @@ macro_rules! commands {
     () => {
         use oer_hil_services_wifi_port::{Join, Protection, Refusal, Renew};
         use oer_portable_values_bounded::Index;
-        use oer_protocols_ieee80211_contracts_lower_mac::{InterfaceProtection, Stopped};
+        use oer_protocols_ieee80211_contracts_lower_mac::InterfaceProtection;
         use oer_protocols_ieee80211_core_datapath::engine::{
-            DataPlace, KeyPlace, Peer, PeerPlace, ReceiveRule, Rest,
+            KeyPlace, Peer, PeerPlace, ReceiveRule, Rest,
         };
         use oer_protocols_ieee80211_wire::security::Spp;
 
@@ -16,10 +16,7 @@ macro_rules! commands {
         fn flowing<'a, 'r, 'e, 'p, 'id>(
             engine: &'a mut Engine<'r, 'e, 'p, 'id>,
         ) -> Option<Flowing<'a, 'r, 'e, 'p, 'id>> {
-            match engine.data::<Part<'r, 'e, 'p, 'id>>() {
-                DataPlace::Flowing(data) => Some(data),
-                DataPlace::Rested(_) | DataPlace::Stopped(_) => None,
-            }
+            engine.interface::<Part<'r, 'e, 'p, 'id>>()
         }
 
         /// The place in which a key came is back, once the engine wrote that key. There is one for
@@ -42,28 +39,6 @@ macro_rules! commands {
         /// The radio's name of the interface's peer `at`.
         pub(crate) fn numbered(at: u8) -> Result<Peer<PEERS>, Refusal> {
             Ok(named(at)?.peer())
-        }
-
-        /// The interface's data flows.
-        pub(crate) fn flows<'r, 'e, 'p, 'id>(
-            engine: &mut Engine<'r, 'e, 'p, 'id>,
-            live: &oer_protocols_ieee80211_contracts_lower_mac::LiveRunning<'id>,
-        ) {
-            if let DataPlace::Rested(rested) = engine.data::<Part<'r, 'e, 'p, 'id>>() {
-                let _flowing = rested.flows(live);
-            }
-        }
-
-        /// The interface's data stops, before the radio does.
-        pub(crate) fn stops(on: On<'_, '_, '_, '_, '_>) -> Option<Rest> {
-            Some(flowing(on.engine)?.stop(&mut on.ends.turn(on.port, on.now)))
-        }
-
-        /// The radio stopped: the places of the interface's data rest.
-        pub(crate) fn rests<'r, 'e, 'p, 'id>(on: On<'_, 'r, 'e, 'p, 'id>, stopped: &Stopped<'id>) {
-            if let DataPlace::Stopped(data) = on.engine.data::<Part<'r, 'e, 'p, 'id>>() {
-                data.rest(stopped, on.port, &mut on.ends.losses);
-            }
         }
 
         /// Link a peer of the interface whose address is `own`, its key written when it has one.

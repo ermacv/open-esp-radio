@@ -24,7 +24,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     SupportedChannel, TxPort as _,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, DataPlace, EngineOfStation, FragmentContext, InterfacePolicy, NewLink, Part,
+    Carrying, EngineData, EngineOfStation, FragmentContext, InterfacePolicy, NewLink, Part,
     PeerPlace, Rates, ReceivePolicy, ReceiveRule, Rest, StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, UnitDesk, UnitTicket};
@@ -236,7 +236,7 @@ macro_rules! turn {
 /// The station has its access point's link.
 macro_rules! links {
     ($engine:expr, $radio:expr, $port:expr, $rates:expr) => {{
-        let DataPlace::Flowing(mut data) = $engine.data::<Station<'_, '_>>() else {
+        let Some(mut data) = $engine.interface::<Station<'_, '_>>() else {
             panic!("the data flows");
         };
         let PeerPlace::Free(place) = data.access_point() else {
@@ -250,7 +250,7 @@ macro_rules! links {
 /// The access point's link ends.
 macro_rules! unlinks {
     ($engine:expr, $radio:expr, $port:expr, $rates:expr) => {{
-        let DataPlace::Flowing(mut data) = $engine.data::<Station<'_, '_>>() else {
+        let Some(mut data) = $engine.interface::<Station<'_, '_>>() else {
             panic!("the data flows");
         };
         let PeerPlace::Linked(place) = data.access_point() else {
@@ -423,19 +423,19 @@ macro_rules! on_radio {
                     Interface::Station,
                 );
 
-                let DataPlace::Rested(rested) = $engine.data::<Station<'_, '_>>() else {
+                let EngineData::Rested(rested) = $engine.data() else {
                     panic!("the data rests");
                 };
-                let ((), _) =
-                    rested
-                        .flows(&live)
-                        .gate(&mut turn!($radio, $model, $rates), |gate, port| {
-                            let GateNow::Shut(shut) = gate else {
-                                panic!("the gate is shut");
-                            };
-                            let _open = shut.open(port, &live);
-                        });
-                let DataPlace::Flowing(mut data) = $engine.data::<Station<'_, '_>>() else {
+                let ((), _) = rested.flows(&live).interface::<Station<'_, '_>>().gate(
+                    &mut turn!($radio, $model, $rates),
+                    |gate, port| {
+                        let GateNow::Shut(shut) = gate else {
+                            panic!("the gate is shut");
+                        };
+                        let _open = shut.open(port, &live);
+                    },
+                );
+                let Some(mut data) = $engine.interface::<Station<'_, '_>>() else {
                     panic!("the data flows");
                 };
                 let ReceiveRule::Off(off) = data.rule() else {

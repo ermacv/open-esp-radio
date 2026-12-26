@@ -10,12 +10,13 @@
 //! - what the interfaces wrote ([`LinkWrites`]), what asks for a stop ([`Needs`]) and the
 //!   contract's rights ([`Rights`]).
 //!
-//! What a run has beside them is the one state of the port: the MAC's run, its handler's line open,
-//! the ring served. Whoever starts the radio builds it and gives it whole ([`Port::start`]), and has
-//! its parts back at the halt ([`Port::halt`]); the MAC's reset, which the port is shown
-//! ([`Port::at_reset`]), ends what the run left in the port. The contract's
-//! [`RadioPort`](oer_protocols_ieee80211_contracts_lower_mac::RadioPort) is not implemented: its
-//! starts and stops are begun and polled, and these three are what they come to.
+//! - what each cold start takes of the platform ([`Cold`]), and its questions to the radio's session
+//!   ([`PortLink`]).
+//!
+//! What the radio's life has beside them is the one state of the port ([`radio`]), from the ring's
+//! parts at rest to the run: it starts, moves and stops the radio itself
+//! ([`RadioPort`](oer_protocols_ieee80211_contracts_lower_mac::RadioPort)), over the session's four
+//! answers.
 //!
 //! Of a stopped radio every call is answered too: buffers are lent and laid, chains that the reset
 //! ended are settled, and a write into the MAC is none, since its reset left it with no key, no
@@ -25,37 +26,37 @@
 //! comes home and the session each pend it, and a level's task looks at its facts at every entry.
 //! So a poll registers no waker.
 
-use core::future::Future;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use core::task::{Context, Poll};
 
 use oer_ip_espressif_wifi_mac_block::{MacAckSnr, TxPowerTable};
 use oer_portable_memory_dma::arena::{Arena, Brand, HandleSet, Held, Home, Loan};
+use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_portable_time_values::Instant;
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregatePpdu, Agreement, AgreementSlot, ChainKey, ControlCommands, Facts, FrontLength,
     GatePort, GroupSlot, HardwareIs, Ieee80211Capabilities, InstalledGroup, InstalledPairwise,
-    InterfaceProtection, InterfaceRole, Laying, LayingBlock, Layout, LinkCommands, LiveRunning,
-    NoBuffer, NotLaid, PLACES, PairwiseSlot, PlaceSet, PortBase, PortRates, PortWake, Publish,
-    Published, QueueNow, ReceiveOff, ReceivePort, Receiving, Rest, RingUnits, Running,
-    RxCryptoStatus, RxHead, RxHeader, RxMeta, SentOf, Settlement, Signal, SinglePpdu, Staged,
-    StagedPlaces, Starting, StopFrom, Stopped, Stopping, SupportedBlockAck, Taken, TsfRunning,
-    TsfStopped, TxContender, TxPort, TxQueuePlace, TxTypes, UnitsHome, ValueCommand, Waiting,
-    data::Sealed,
+    InterfaceProtection, InterfaceRole, Laying, LayingBlock, Layout, LinkCommands, NoBuffer,
+    NotLaid, PLACES, PairwiseSlot, PlaceSet, PortBase, PortRates, PortWake, Publish, Published,
+    QueueNow, ReceiveOff, ReceivePort, Receiving, Rest, RingUnits, RxCryptoStatus, RxHead,
+    RxHeader, RxMeta, SentOf, Settlement, Signal, SinglePpdu, Staged, StagedPlaces,
+    SupportedBlockAck, Taken, TsfRunning, TsfStopped, TxContender, TxPort, TxQueuePlace, TxTypes,
+    ValueCommand, Waiting, data::Sealed,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, channel::Channel};
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
-    client::{HaltedMac, ResetMac},
-    dma::receive::WalkerEdge,
+    client::{OpenMac, ResetMac},
+    dma::receive::WalkerEnabled,
     dma::transmit::{TxInstallation, TxRoom},
+    init::{MacColdSources, MacColdStartConfig},
     mac::WifiMacHal,
     registers::MacPlacement,
 };
@@ -63,12 +64,16 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
     Block, Book, BuffersHome, Chain, Port as BookPort, Room,
 };
 
+pub mod radio;
+
+use radio::{LastRun, Radio, RestParts, Runs};
+
 use crate::{
-    ClosedLine, KeeperRing, MacSeen, OpenLine, PortEnds, Receive, he,
+    ClosedLine, KeeperRing, MacSeen, OpenLine, PortEnds, PublishedRing, Receive, he,
     life::{LineIs, Needs, Rights},
-    link::StopNeeded,
-    run::MacRun,
-    server::{Ended, RingServer},
+    link::{PortLink, Questions, StopNeeded},
+    run::NothingOut,
+    server::{Ended, Ending, RingServer},
     staged::{Asked, PlacesHome, Reception, Staging, Up},
     transmit::{NoDenial, TX_QUEUES, TxAir, TxDevice, TxLaid, TxMac, TxParts},
     writes::{self, LinkWrites},
@@ -266,13 +271,15 @@ impl<
 /// names that say no geometry.
 pub trait ReceiveSide {
     /// The ring served.
-    type Ring: KeeperRing<Edge = WalkerEdge>;
+    type Ring: PublishedRing;
     /// The proof that the port runs where the server's operations may.
     type Hart;
     /// The server at rest.
     type Resting;
     /// The server at work.
     type Serving;
+    /// Its stop under way.
+    type Stops;
     /// The owner of a taken unit's buffer: it borrows nothing.
     type Held: 'static;
     /// A unit lent to the network.
@@ -282,11 +289,17 @@ pub trait ReceiveSide {
     /// The most units that may have landed and that no round staged.
     const UNITS: RingUnits;
 
+    /// [`PublishedRing::publish`], for the units that the long places hold.
+    fn publish<Q>(
+        &self,
+        rest: <Self::Ring as PublishedRing>::Rest,
+        mac: &mut OpenMac<<Self::Ring as PublishedRing>::Mac, Q>,
+    ) -> (Self::Ring, WalkerEnabled);
     /// [`Receive::start`].
     fn start(
         &mut self,
         at: Self::Resting,
-        ring: (Self::Ring, <Self::Ring as KeeperRing>::Enabled),
+        ring: (Self::Ring, WalkerEnabled),
         hart: &Self::Hart,
     ) -> Self::Serving;
     /// [`Receive::stop`].
@@ -294,7 +307,14 @@ pub trait ReceiveSide {
         &mut self,
         served: Self::Serving,
         hart: &Self::Hart,
-    ) -> impl Future<Output = Ended<Self::Resting, Self::Ring>>;
+    ) -> Ending<Ended<Self::Resting, Self::Ring>, Self::Stops>;
+    /// [`Receive::poll_ended`].
+    fn poll_ended(
+        &mut self,
+        stops: &Self::Stops,
+        hart: &Self::Hart,
+        cx: &mut Context<'_>,
+    ) -> Poll<Ended<Self::Resting, Self::Ring>>;
     /// [`Staging::stop`].
     fn at_reset(&mut self);
     /// [`Receive::needs_stop`].
@@ -339,7 +359,7 @@ pub enum Emptied {
 
 impl<
     H: Home,
-    V: RingServer<L, DOWN, LONG, Ring: KeeperRing<Spares = HandleSet<H::Brand>, Edge = WalkerEdge>>,
+    V: RingServer<L, DOWN, LONG, Ring: PublishedRing<Spares = HandleSet<H::Brand>>>,
     const BYTES: usize,
     const L: usize,
     const DOWN: usize,
@@ -351,6 +371,7 @@ impl<
     type Hart = V::Hart;
     type Resting = V::Resting;
     type Serving = V::Serving;
+    type Stops = V::Stops;
     type Held = Held<H>;
     type Lent = Loan<H, BYTES>;
     const STAGING: usize = STAGING;
@@ -366,17 +387,38 @@ impl<
         }
     };
 
+    fn publish<Q>(
+        &self,
+        rest: <V::Ring as PublishedRing>::Rest,
+        mac: &mut OpenMac<<V::Ring as PublishedRing>::Mac, Q>,
+    ) -> (V::Ring, WalkerEnabled) {
+        <V::Ring as PublishedRing>::publish::<L, _>(rest, mac)
+    }
+
     fn start(
         &mut self,
         at: V::Resting,
-        (ring, walker): (V::Ring, <V::Ring as KeeperRing>::Enabled),
+        (ring, walker): (V::Ring, WalkerEnabled),
         hart: &V::Hart,
     ) -> V::Serving {
         self.receive.start(at, ring, walker, hart)
     }
 
-    async fn stop(&mut self, served: V::Serving, hart: &V::Hart) -> Ended<V::Resting, V::Ring> {
-        self.receive.stop(served, hart).await
+    fn stop(
+        &mut self,
+        served: V::Serving,
+        hart: &V::Hart,
+    ) -> Ending<Ended<V::Resting, V::Ring>, V::Stops> {
+        self.receive.stop(served, hart)
+    }
+
+    fn poll_ended(
+        &mut self,
+        stops: &V::Stops,
+        hart: &V::Hart,
+        cx: &mut Context<'_>,
+    ) -> Poll<Ended<V::Resting, V::Ring>> {
+        self.receive.poll_ended(stops, hart, cx)
     }
 
     fn at_reset(&mut self) {
@@ -469,61 +511,33 @@ pub trait PortTypes {
     /// when the access point's TSF was zero.
     type Clock: Clock;
     /// Where its registers lie.
-    type Mac: MacPlacement;
+    type Mac: MacPlacement + 'static;
+    /// What the session pends the port's task by.
+    type Notify: QueueNotify + 'static;
+    /// What a cold start of the MAC asks of the platform.
+    type Platform: MacColdSources;
     /// The line of the MAC's handler, closed.
     type Line: ClosedLine;
 }
 
-/// The radio, as the port has it.
-enum Radio<'e, C: PortTypes, W: ReceiveSide> {
-    /// It is stopped: the MAC is at its reset, on its way there or away.
-    Stopped,
-    /// It runs.
-    Runs {
-        /// The handler's line, open but behind an entry that closed it. It goes first where a run is
-        /// let go: the line closes before the power bank's mask.
-        line: <C::Line as ClosedLine>::Open,
-        mac: MacRun<C::Mac>,
-        served: W::Serving,
-        powers: &'e TxPowerTable,
-    },
-}
-
-/// What a run is started with: everything that whoever starts the radio made of the MAC.
-pub struct Begun<'e, C: PortTypes, W: ReceiveSide> {
-    /// The MAC's run, its receive released.
-    pub mac: MacRun<C::Mac>,
-    /// The published ring, and its walker enabled.
-    pub ring: (W::Ring, <W::Ring as KeeperRing>::Enabled),
-    /// The ring's server at rest.
-    pub at: W::Resting,
-    /// The line of the MAC's handler, closed.
-    pub line: C::Line,
-    /// The powers of the PHY's calibration.
-    pub powers: &'e TxPowerTable,
-    /// The channel tuned.
-    pub channel: Channel,
-}
-
-/// What a halted run gives back.
-pub struct Halted<C: PortTypes, W: ReceiveSide> {
-    /// The MAC, for its block's reset.
-    pub mac: HaltedMac<C::Mac>,
-    /// The line of the MAC's handler, closed.
-    pub line: C::Line,
-    /// The ring's server at rest, the ring and what was served; the walker's edge is spent.
-    pub at: W::Resting,
-    /// The ring, for its release over the MAC at its reset.
-    pub ring: W::Ring,
-    /// What was served.
-    pub record: crate::KeeperRecord,
-    /// How the service ended.
-    pub outcome: crate::KeeperOutcome<<W::Ring as KeeperRing>::Control>,
+/// What each cold start of the MAC takes, held for the port's life.
+pub struct Cold<P> {
+    /// What the platform and the PHY answer it.
+    pub platform: P,
+    /// Its addresses.
+    pub mac: MacColdStartConfig,
+    /// How long its ready edge may take from the request; the vendor waits forever.
+    pub ready_within: Duration,
 }
 
 /// The port of one installation `'id`, over the transmit side `T` ([`TxSide`]) and the receive
 /// side `W` ([`RxSide`]).
 pub struct Port<'e, 'id, C: PortTypes, T, W: ReceiveSide> {
+    asks: Questions<C::Notify, C::Mac>,
+    cold: Cold<C::Platform>,
+    /// The powers of the PHY's calibration.
+    powers: &'e TxPowerTable,
+    last: LastRun<W::Ring>,
     rights: Rights<'id>,
     tx: T,
     rx: W,
@@ -538,25 +552,31 @@ pub struct Port<'e, 'id, C: PortTypes, T, W: ReceiveSide> {
     channel: Channel,
     /// The instant at which the round that is open began.
     round: Instant,
-    radio: Radio<'e, C, W>,
+    radio: Radio<C, W>,
 }
 
 impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
     /// The port of a stopped radio, built in `place`, where it stays for its installation's life:
-    /// over the installation's `rights` and its parts, what the MAC's handler latches, the
-    /// session's indication, the settles' counter, the clock and the proof of the hart that it runs
-    /// on.
+    /// over the installation's `rights` and its parts, what a start takes (`rest`), what each cold
+    /// start asks and the powers of the PHY's calibration, what the MAC's handler latches and the
+    /// session's link, the settles' counter, the clock and the proof of the hart that it runs on.
     /// `channel` is what it answers before its first start.
     pub fn build<'p>(
         place: &'p mut MaybeUninit<Self>,
         rights: Rights<'id>,
-        (tx, rx): (T, W),
-        (seen, session): (MacSeen, StopNeeded),
+        (tx, rx, rest): (T, W, RestParts<C, W>),
+        (cold, powers): (Cold<C::Platform>, &'e TxPowerTable),
+        (seen, session): (MacSeen, PortLink<C::Notify, C::Mac>),
         (counter, clock, hart): (C::Counter, C::Clock, W::Hart),
         channel: Channel,
     ) -> Occupied<'p, Self> {
         crate::transmit::entries::serves::<C::Layout>();
+        let (asks, session) = session.questions();
         let port = Self {
+            asks,
+            cold,
+            powers,
+            last: LastRun::before_any(),
             rights,
             tx,
             rx,
@@ -569,103 +589,14 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
             hart,
             channel,
             round: Instant::EPOCH,
-            radio: Radio::Stopped,
+            radio: Radio::Rests(rest),
         };
         Occupied::fill(place, port)
     }
 
-    /// A start begins, before the session is asked for the MAC: what an ended run indicated is let
-    /// go.
-    pub fn begin(&mut self, stopped: Stopped<'id>) -> Starting<'id> {
-        self.needs.begin(&mut self.seen, &mut self.session);
-        self.rights.start(stopped)
-    }
-
-    /// The radio runs, as `begun`: the ring is served, then the handler's line opens. Refuses
-    /// nothing.
-    pub fn start(
-        &mut self,
-        starting: Starting<'id>,
-        begun: Begun<'e, C, W>,
-    ) -> (Running<'id>, LiveRunning<'id>) {
-        let Begun {
-            mac,
-            ring,
-            at,
-            line,
-            powers,
-            channel,
-        } = begun;
-        self.writes = LinkWrites::new();
-        self.channel = channel;
-        let served = self.rx.start(at, ring, &self.hart);
-        let line = self.seen.listen(line);
-        self.radio = Radio::Runs {
-            mac,
-            line,
-            served,
-            powers,
-        };
-        self.rights.started(starting)
-    }
-
-    /// A stop begins: what asked for it has its answer.
-    pub fn stop(&mut self, from: StopFrom<'id>) -> Stopping<'id> {
-        self.needs.answered();
-        self.rights.stop(from)
-    }
-
-    /// Halt the radio: the handler's line closed first, the ring's service ended and what it sent
-    /// down brought home, then the MAC halted, its banks closed. The chains on the air end with the
-    /// block's reset ([`Self::at_reset`]). `None`: no run was started.
-    pub async fn halt(&mut self) -> Option<Halted<C, W>> {
-        let Radio::Runs {
-            mac, line, served, ..
-        } = core::mem::replace(&mut self.radio, Radio::Stopped)
-        else {
-            return None;
-        };
-        let line = line.close();
-        let Ended {
-            at,
-            ring,
-            edge,
-            record,
-            outcome,
-        } = self.rx.stop(served, &self.hart).await;
-        let mac = mac.halt(&line, edge, &self.counter);
-        Some(Halted {
-            mac,
-            line,
-            at,
-            ring,
-            record,
-            outcome,
-        })
-    }
-
-    /// The MAC's block was reset, which ended every chain and took every key, rule and agreement:
-    /// the radio is stopped. What was staged and not read goes back, and the places of dropped
-    /// units are free.
-    pub fn at_reset(&mut self, stopping: Stopping<'id>, mac: &ResetMac<C::Mac>) -> Stopped<'id>
-    where
-        T: TransmitSide,
-    {
-        self.tx.ended_by_reset(mac);
-        self.rx.at_reset();
-        self.writes = LinkWrites::new();
-        self.rights.stopped(stopping, mac)
-    }
-
-    /// Whether every unit and every transmit buffer is home. Asked of a stopped radio, behind the
-    /// last round: what it takes home it tells to none.
-    pub fn units_home(&mut self) -> Option<UnitsHome<'id>>
-    where
-        T: TransmitSide,
-    {
-        let places = self.rx.home().ok()?;
-        let buffers = self.tx.home().ok()?;
-        Some(self.rights.units_home(buffers, places))
+    /// What was served in the last run that ended, and how.
+    pub const fn last_run(&self) -> &LastRun<W::Ring> {
+        &self.last
     }
 
     /// The running MAC, for a write of a link or an interface, with what the port keeps of them.
@@ -674,10 +605,8 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
     /// start: the data flows by the proof of a run (`LiveRunning`), and an installation stops it
     /// before the port.
     fn writes(&mut self) -> Option<(&mut LinkWrites, WifiMacHal<'_, C::Mac>)> {
-        match &mut self.radio {
-            Radio::Runs { mac, .. } => Some((&mut self.writes, mac.access().wifi_mac_hal())),
-            Radio::Stopped => None,
-        }
+        let runs = self.radio.runs()?;
+        Some((&mut self.writes, runs.mac.access().wifi_mac_hal()))
     }
 }
 
@@ -688,7 +617,7 @@ pub trait TransmitSide {
     /// [`Book::home`].
     fn home(&self) -> Result<BuffersHome<'_>, usize>;
     /// [`TxAir::nothing_out`], as the closing of the gate asks it.
-    fn nothing_out(&self) -> Poll<()>;
+    fn nothing_out(&self) -> Poll<NothingOut<'_>>;
 }
 
 impl<
@@ -713,9 +642,9 @@ where
         self.book.home().map_err(Length::get)
     }
 
-    fn nothing_out(&self) -> Poll<()> {
+    fn nothing_out(&self) -> Poll<NothingOut<'_>> {
         match self.air.nothing_out() {
-            Ok(_) => Poll::Ready(()),
+            Ok(out) => Poll::Ready(out),
             Err(_) => Poll::Pending,
         }
     }
@@ -758,7 +687,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide> GatePort<'id> for Port<
     fn begin_close(&mut self, _: Sealed, _: Instant) {}
 
     fn poll_close(&mut self, _: Sealed, _: Instant) -> Poll<()> {
-        self.tx.nothing_out()
+        self.tx.nothing_out().map(|_out| ())
     }
 }
 
@@ -893,10 +822,7 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'e, 'id
     }
 
     fn round_service(&mut self, _: &Sealed) -> StagedPlaces {
-        let served = match &mut self.radio {
-            Radio::Runs { served, .. } => Some(served),
-            Radio::Stopped => None,
-        };
+        let served = self.radio.runs().map(|runs| &mut runs.served);
         let heard = Heard {
             writes: &self.writes,
             channel: self.channel,
@@ -929,10 +855,7 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'e, 'id
     }
 
     fn round_close(&mut self, _: &Sealed, back: PlaceSet) -> Rest {
-        let served = match &self.radio {
-            Radio::Runs { served, .. } => Some(served),
-            Radio::Stopped => None,
-        };
+        let served = self.radio.run().map(|runs| &runs.served);
         self.rx.close(served, back, &self.hart)
     }
 }
@@ -998,15 +921,16 @@ impl<
             needs,
             counter,
             radio,
+            powers,
             ..
         } = self;
         let mut queues;
-        let mac = match radio {
-            Radio::Runs { mac, powers, .. } => {
-                queues = mac.open().transmit();
+        let mac = match radio.runs() {
+            Some(runs) => {
+                queues = runs.mac.open().transmit();
                 TxMac::Runs(&mut queues, powers)
             }
-            Radio::Stopped => TxMac::Stopped,
+            None => TxMac::Stopped,
         };
         call(&mut BookPort {
             book,
@@ -1167,22 +1091,23 @@ where
     /// The facts. What rises pends the task's line, so nothing of `cx` is registered.
     fn poll_facts(&mut self, _: &mut Context<'_>, _: Instant) -> Facts {
         let tx = self.transmit(|port| port.device.has_ended());
-        let (rx, ring) = match &mut self.radio {
-            Radio::Runs { served, .. } => {
+        let (rx, ring) = match self.radio.runs() {
+            Some(Runs { served, .. }) => {
                 (self.rx.has_work(Some(served)), self.rx.needs_stop(served))
             }
-            Radio::Stopped => (self.rx.has_work(None), Signal::Quiet),
+            None => (self.rx.has_work(None), Signal::Quiet),
         };
         let (needs_stop, is) = self.needs.look(ring, &mut self.seen, &mut self.session);
-        if let (Radio::Runs { line, .. }, LineIs::ToOpen) = (&self.radio, is) {
-            line.again();
+        if let (Some(runs), LineIs::ToOpen) = (self.radio.run(), is) {
+            runs.line.again();
         }
         Facts { tx, rx, needs_stop }
     }
 
-    /// Nothing that the port waits for comes by the clock.
+    /// The next look at the ready edge of a MAC that starts: nothing else that the port waits for
+    /// comes by the clock. The start's own poll moves it.
     fn deadline(&self) -> Option<Instant> {
-        None
+        self.radio.deadline()
     }
 }
 

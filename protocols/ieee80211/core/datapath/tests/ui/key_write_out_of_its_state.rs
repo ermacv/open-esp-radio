@@ -2,7 +2,7 @@
 use oer_protocols_ieee80211_core_datapath::queues::{TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    DataPlace, EngineOfStation, NewKey, KeyPlace, PeerPlace,
+    EngineOfStation, NewKey, KeyPlace, PeerPlace,
 };
 use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, ModelPort, StationModel};
 
@@ -12,7 +12,7 @@ pub type StationEngine<'r, 'id> =
 // A key goes into an empty place alone, a removal is an installed key's, and
 // a place whose write waits for the air offers neither.
 pub fn writes(engine: &mut StationEngine<'_, '_>, new: NewKey) {
-    if let DataPlace::Flowing(mut data) = engine.data()
+    if let Some(mut data) = engine.interface()
         && let PeerPlace::Linked(mut peer) = data.access_point()
     {
         match peer.key() {

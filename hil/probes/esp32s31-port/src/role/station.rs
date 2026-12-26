@@ -8,9 +8,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{InterfaceRights, Station, Tran
 use oer_protocols_ieee80211_core_datapath::engine::{EngineOfStation, Rest, RoomOf, StationLayout};
 
 use super::as_station::{AGREEMENTS, GROUPS};
-pub(crate) use super::as_station::{
-    flows, join, numbered, opens, probe, probed, refusals, renew, rests, stops, unlink,
-};
+pub(crate) use super::as_station::{join, numbered, opens, probe, probed, refusals, renew, unlink};
 use super::{BUDGET, LENT, MSDU, On, RECEIVE, WINDOW, policy};
 use crate::memory::{BUFFERS, MPDU, ProbePort, STAGING};
 use crate::radio::Identity;

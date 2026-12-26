@@ -161,13 +161,11 @@ fn start(cx: &mut Cx<'_>, role: &str) -> Result<Own, Failure> {
             access_point,
             port_octets,
             engine_octets,
-            lent_micros,
-            channel_micros,
+            start_micros,
         } => {
             keep(cx, role, "port-octets", &port_octets);
             keep(cx, role, "engine-octets", &engine_octets);
-            keep(cx, role, "lent-micros", &lent_micros);
-            keep(cx, role, "channel-micros", &channel_micros);
+            keep(cx, role, "start-micros", &start_micros);
             Ok(Own {
                 station,
                 access_point,

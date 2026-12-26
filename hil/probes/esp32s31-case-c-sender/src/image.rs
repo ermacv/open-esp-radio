@@ -6,10 +6,9 @@
 //! (`amsdu`) or cell E's (`ccmp`).
 use crate::apart::apart;
 use crate::own_run::{Done, Stopped, phase, stop_after_edge};
+use crate::own_run::{Questions, begin};
 use crate::pair;
-use crate::radio::{
-    Cold, Failure, Identity, PortParts, Questions, RadioTimer, TaskTimer, begin, split,
-};
+use crate::radio::{Cold, Failure, Identity, PortParts, RadioTimer, TaskTimer, split};
 use core::convert::Infallible;
 use core::future::Future as _;
 use core::mem::MaybeUninit;
@@ -1165,7 +1164,7 @@ async fn serving<'e, 'id>(
                                 // The first few are told, all are counted.
                                 let _told = unheard.push(service::Unheard {
                                     frame,
-                                    micros: crate::radio::micros_between(began, timer.now()),
+                                    micros: crate::own_run::micros_between(began, timer.now()),
                                     end,
                                 });
                             }

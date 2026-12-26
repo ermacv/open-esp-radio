@@ -6,12 +6,13 @@
 
 use crate::apart::{apart, poll_apart};
 use crate::image::Answer;
+use crate::own_run::micros_between;
 use crate::pair;
 use crate::phy::{
     self, FirstDac, Phy, Place, PowerReadings, PowerRecord, SessionTimer, WaitBook, counted,
     power_words_into, taken_down_words_into,
 };
-use crate::radio::{POLICY, SessionParts, micros_between};
+use crate::radio::{POLICY, SessionParts};
 use crate::restore::Restore as _;
 use core::cell::Cell;
 use core::future::Future;

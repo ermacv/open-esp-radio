@@ -30,9 +30,12 @@ use oer_hil_services_wifi_port::{Key, Protection};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::{LiveRunning, Stopped};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
-    engine::{EmptyKeyRoom, InterfacePolicy, KeyRoom, NewKey, PeerPlace, ReceivePolicy},
+    engine::{
+        EmptyKeyRoom, EngineData, InterfacePolicy, KeyRoom, NewKey, PeerPlace, ReceivePolicy, Rest,
+    },
     plane::{BssData, NewLink, PeerLink},
 };
 use oer_protocols_ieee80211_core_upper_mac::{block_ack::BankShare, ccmp::CcmpPacketNumberStep};
@@ -91,16 +94,25 @@ pub(crate) struct On<'a, 'r, 'e, 'p, 'id> {
     pub(crate) now: Instant,
 }
 
-#[cfg(feature = "both")]
-impl<'r, 'e, 'p, 'id> On<'_, 'r, 'e, 'p, 'id> {
-    /// The same, for one interface before the other.
-    const fn again(&mut self) -> On<'_, 'r, 'e, 'p, 'id> {
-        On {
-            engine: self.engine,
-            ends: self.ends,
-            port: self.port,
-            now: self.now,
-        }
+/// The radio runs: the data flows, whatever interfaces the board has.
+pub(crate) fn flows<'id>(engine: &mut Engine<'_, '_, '_, 'id>, live: &LiveRunning<'id>) {
+    if let EngineData::Rested(rested) = engine.data() {
+        let _flowing = rested.flows(live);
+    }
+}
+
+/// The data stops, before the radio does.
+pub(crate) fn stops(on: On<'_, '_, '_, '_, '_>) -> Option<Rest> {
+    match on.engine.data() {
+        EngineData::Flowing(data) => Some(data.stop(&mut on.ends.turn(on.port, on.now))),
+        EngineData::Rested(_) | EngineData::Stopped(_) => None,
+    }
+}
+
+/// The radio stopped: the places of the data rest.
+pub(crate) fn rests<'id>(on: On<'_, '_, '_, '_, 'id>, stopped: &Stopped<'id>) {
+    if let EngineData::Stopped(data) = on.engine.data() {
+        data.rest(stopped, on.port, &mut on.ends.losses);
     }
 }
 

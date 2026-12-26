@@ -23,7 +23,7 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 
 use super::keys::PeerKey;
 use super::part::BothAddresses;
-use super::{Carriage, Carrying, Data, GroupKey, Kept, NamedBss, Readers, Retrieval, Sleep};
+use super::{Carriage, Carrying, GroupKey, Kept, NamedBss, Readers, Retrieval, Sleep};
 use crate::names::PeerOf;
 use crate::plane::{AsksAgain, DataPlane, Linked, TxWindow, is_here};
 
@@ -265,35 +265,28 @@ fn is_public(header: &RxHeader, octets: &[u8]) -> bool {
         .is_some_and(|category| ActionCategory::new(*category) == ActionCategory::PUBLIC)
 }
 
-/// An interface at its own address, as a round reads it: nothing is anyone's while its data
-/// does not flow.
+/// An interface at its own address, as a round reads it.
 #[derive(Clone, Copy)]
 pub(super) struct At {
     pub(super) own: IndividualAddress,
-    pub(super) data: Data,
     /// The BSS that a station's receive rule names.
     pub(super) bss: NamedBss,
 }
 
 impl At {
-    /// The interface's own address, while its data flows.
-    pub(super) const fn own(self) -> Option<Eui48> {
-        match self.data {
-            Data::Flowing => Some(self.own.get()),
-            Data::Stopped | Data::Rested => None,
-        }
+    /// The interface's own address.
+    pub(super) const fn own(self) -> Eui48 {
+        self.own.get()
     }
 
     /// Whether a data frame to `receiver` is one to an interface of role `I`: to its own
     /// address, and to a station also a group's.
     pub(super) fn addressed<I: InterfaceRole>(self, receiver: Eui48) -> bool {
-        self.own().is_some_and(|own| {
-            receiver == own
-                || match I::ROLE {
-                    VifRole::Station => IndividualAddress::new(receiver).is_none(),
-                    VifRole::AccessPoint => false,
-                }
-        })
+        receiver == self.own()
+            || match I::ROLE {
+                VifRole::Station => IndividualAddress::new(receiver).is_none(),
+                VifRole::AccessPoint => false,
+            }
     }
 }
 
@@ -335,7 +328,7 @@ where
         receiver: Eui48,
         transmitter: Eui48,
     ) -> Option<Sender<'_, 'r, 'id, I, COUNT, GROUPS>> {
-        let own = self.at.own()?;
+        let own = self.at.own();
         if !self.at.addressed::<I>(receiver) {
             return None;
         }
@@ -356,7 +349,7 @@ where
         if I::ROLE == VifRole::Station {
             return None;
         }
-        let own = self.at.own()?;
+        let own = self.at.own();
         let header = match view.head {
             RxHead::Frame(header) => header,
             RxHead::Control(_) => {

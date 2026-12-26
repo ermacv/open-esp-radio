@@ -319,7 +319,7 @@ fn a_start_gives_units_a_stop_ends_in_its_pend_s_entry_and_a_second_start_runs_a
     assert_eq!(fixture.port.went_up(&running, &()), Rest::Signal);
     fixture.log.borrow_mut().clear();
     let stopped = finish(
-        fixture.port.stop(running, &()),
+        fixture.port.stopped(running, &()),
         "the stop's pend makes the entry that reads the order",
     );
     assert_eq!(
@@ -347,7 +347,7 @@ fn a_stop_brings_home_what_nobody_read() {
     let units = ring(&fixture);
     let running = fixture.port.start(fixture.at, units, Enabled, &());
     assert_eq!(fixture.port.ends.spares.0.borrow().len(), 2, "two are down");
-    let _stopped = finish(fixture.port.stop(running, &()), "stopped");
+    let _stopped = finish(fixture.port.stopped(running, &()), "stopped");
     assert_eq!(
         fixture.port.ends.spares.0.borrow().len(),
         4,
@@ -370,7 +370,7 @@ fn a_stop_after_an_anomaly_gives_its_outcome_and_takes_the_indication() {
         );
     }
     let stopped = finish(
-        fixture.port.stop(running, &()),
+        fixture.port.stopped(running, &()),
         "a stop after an anomaly ends in its pend's entry too",
     );
     assert_eq!(
@@ -457,7 +457,7 @@ fn the_ports_task_serves_its_ring_between_a_start_and_a_stop() {
         assert_eq!(give_back(&port), 2);
         assert_eq!(port.went_up(&running, &()), Rest::Signal, "none is");
         assert_eq!(port.needs_stop(&mut running), Signal::Quiet);
-        let stopped = finish(port.stop(running, &()), "it waits for nobody");
+        let stopped = finish(port.stopped(running, &()), "it waits for nobody");
         assert_eq!(
             *fixture.log.borrow(),
             [Event::Served, Event::Served, Event::Edge],
@@ -498,7 +498,7 @@ fn the_ports_task_serves_nothing_after_an_anomaly() {
         assert_eq!(port.needs_stop(&mut running), Signal::Raised);
         assert_eq!(port.went_up(&running, &()), Rest::Signal);
     }
-    let stopped = finish(port.stop(running, &()), "it waits for nobody");
+    let stopped = finish(port.stopped(running, &()), "it waits for nobody");
     assert_eq!(
         stopped.outcome,
         KeeperOutcome::AfterAnomaly(Anomaly::Length { word: 0xbad })
