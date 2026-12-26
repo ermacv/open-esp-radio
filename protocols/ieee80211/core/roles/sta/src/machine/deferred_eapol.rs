@@ -32,51 +32,39 @@ use oer_protocols_ieee80211_core_security_rsn::supplicant::RsnGroupKeyFrame;
 type VerifiedFrame = RsnGroupKeyFrame<DEFAULT_EAPOL_FRAME_CAPACITY>;
 
 /// The sole deferred, authenticated pairwise Message 3. It cannot grant PTK
-/// installation authority, be copied, or be fabricated from unchecked bytes.
-#[must_use = "process this frame at the TX terminal or return it in the retired resource bank"]
-pub struct PendingM3 {
+/// installation authority.
+pub(super) struct PendingM3 {
     pub(super) request: VerifiedFrame,
     pub(super) protection: EapolProtection,
 }
 
 /// The sole deferred, authenticated Group Message 1.
-#[must_use = "process this frame at the TX terminal or return it in the retired resource bank"]
-pub struct PendingGroupM1 {
+pub(super) struct PendingGroupM1 {
     pub(super) request: VerifiedFrame,
 }
 
 impl PendingM3 {
     /// The replay counter authenticated with this frame's MIC.
-    pub fn replay_counter(&self) -> u64 {
+    fn replay_counter(&self) -> u64 {
         self.request.replay_counter().get()
-    }
-
-    /// Return the original verified EAPOL frame with no installation effect.
-    pub fn into_frame(self) -> oer_protocols_ieee80211_core_security_rsn::OwnedEapolFrame {
-        self.request.into_frame()
     }
 }
 
 impl PendingGroupM1 {
     /// The replay counter authenticated with this frame's MIC.
-    pub fn replay_counter(&self) -> u64 {
+    fn replay_counter(&self) -> u64 {
         self.request.replay_counter().get()
-    }
-
-    /// Return the original verified EAPOL frame with no installation effect.
-    pub fn into_frame(self) -> oer_protocols_ieee80211_core_security_rsn::OwnedEapolFrame {
-        self.request.into_frame()
     }
 }
 
 /// All possible occupants of the two distinct deferred-frame places. The
 /// variants own the frames; there is no separate presence flag or optional
-/// frame to get out of step with the exchange state.
+/// frame to get out of step with the exchange state. They end with their link.
 #[expect(
     clippy::large_enum_variant,
     reason = "the two affine frame places are bounded and owned in place without allocation"
 )]
-pub enum DeferredEapol {
+pub(super) enum DeferredEapol {
     Empty,
     Message3(PendingM3),
     GroupMessage1(PendingGroupM1),

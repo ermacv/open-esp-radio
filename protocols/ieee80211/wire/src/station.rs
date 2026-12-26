@@ -64,9 +64,10 @@ mod management;
 mod security;
 
 pub use association::{
-    AssociationCapabilities, AssociationPhyElements, AssociationRequest, AssociationRequestError,
-    AssociationResponse, HeUlMuPowerCapability, HeUlMuPowerCapabilityError, HtCapabilityElements,
-    ResponseHeElements, StaPowerCapability, StaPowerCapabilityError, parse_association_response,
+    ASSOCIATION_REQUEST_CAPACITY, AssociationCapabilities, AssociationPhyElements,
+    AssociationRequest, AssociationRequestError, AssociationResponse, HeUlMuPowerCapability,
+    HeUlMuPowerCapabilityError, HtCapabilityElements, ResponseHeElements, StaPowerCapability,
+    StaPowerCapabilityError, parse_association_response,
 };
 pub use data::{
     StaOpenDataFrame, StaProtectedAmsduFrame, StaProtectedDataFrame,

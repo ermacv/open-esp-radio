@@ -2,6 +2,7 @@
 
 use core::num::NonZeroU8;
 
+use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource, draw};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_security_rsn::{
@@ -21,6 +22,8 @@ use oer_protocols_ieee80211_wire::{
     management::MANAGEMENT_HEADER_LEN,
     management_protection::SaQuery,
 };
+
+use super::StaDisconnectReason;
 
 /// The station's SA Query: the vendor's 200 ms retry timer, its one-shot
 /// 1024 ms timeout, and the ten Requests after which a retry ends the
@@ -134,16 +137,23 @@ impl ManagementProtection {
         }
     }
 
-    pub(super) fn start_query(
+    /// Ask the access point about the association, with a transaction of `random`.
+    ///
+    /// # Errors
+    ///
+    /// The link ends for this: `random` gave none, or the answer's deadline does not fit the clock.
+    pub(super) fn start_query<R: RandomSource>(
         &mut self,
         now: Instant,
-        nonce: impl FnOnce() -> [u8; 32],
-    ) -> Result<(), SaQueryDeadlineOverflow> {
+        random: &mut R,
+    ) -> Result<(), StaDisconnectReason> {
         // A disconnect during a running procedure is ignored, as the vendor
         // ignores it.
         if let Query::Idle = self.query {
-            let [a, b, c, d, ..] = nonce();
-            let query = RunningSaQuery::begin(now, [a, b, c, d], &SA_QUERY)?;
+            let transaction =
+                draw(random).map_err(|RandomRefused| StaDisconnectReason::NoRandom)?;
+            let query = RunningSaQuery::begin(now, transaction, &SA_QUERY)
+                .map_err(|SaQueryDeadlineOverflow| StaDisconnectReason::DeadlineOverflow)?;
             self.request = Some(query.transaction());
             self.query = Query::Running(query);
         }

@@ -1055,3 +1055,62 @@ fn an_association_request_writes_its_fixed_fields_and_its_length() {
     assert!(output[length..].iter().all(|octet| *octet == 0xa5));
     assert_ne!(output[length - 1], 0xa5);
 }
+
+/// The longest request there is, of each element at its longest, is as long as its capacity says, and
+/// one octet less has no room for it.
+#[test]
+fn the_longest_association_request_has_its_capacity() {
+    use crate::power::Dbm;
+    let mut record = crate::scan::ScanRecord::new(
+        crate::address::Bssid::new(
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
+        )
+        .unwrap(),
+    );
+    record.set_ssid(&[b'a'; 32]).unwrap();
+    record.set_supported_rates(&[0x82; 8]).unwrap();
+    record.set_extended_supported_rates(&[0x0c; 16]).unwrap();
+    let protection = crate::security::ManagementProtection::Required;
+    let security = SelectedRsn::rsn(
+        rsn_association(
+            AssociationAkm::Sae(SaePwe::HashToElement),
+            Spp::Negotiated,
+            protection,
+        ),
+        crate::security::rsn::RsnCapabilities::from_bytes(capabilities(protection).to_le_bytes()),
+        Some(h2e()),
+        GroupManagementSuite::Named,
+    )
+    .with_pmkid(Pmkid::from_octets([0x5a; 16]))
+    .unwrap();
+    let elements = AssociationCapabilities {
+        ht: HtCapabilityElements {
+            mhz20: [0; 28],
+            mhz40: [0; 28],
+        },
+        ht_with_he: [0; 28],
+        he: [0; 24],
+        he_extended: Some([0; 14]),
+        wmm: [0; 9],
+    };
+    let request = AssociationRequest {
+        source: crate::address::OwnAddress::new(
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
+        ),
+        access_point: &record,
+        sequence_number: seq(2),
+        listen_interval: crate::management::ListenInterval::new(10),
+        phy: AssociationPhyElements::He {
+            ht_capability: &elements.ht_with_he,
+            he_capability: &elements.he,
+            power_capability: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
+            he_ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([0; 10]).unwrap(),
+        },
+        security: &security,
+    };
+    let mut output = [0; ASSOCIATION_REQUEST_CAPACITY];
+    let length = request.encode(&mut output, &elements).unwrap().len();
+    assert_eq!(length, ASSOCIATION_REQUEST_CAPACITY);
+    let short = &mut output[..ASSOCIATION_REQUEST_CAPACITY - 1];
+    assert!(request.encode(short, &elements).is_err());
+}

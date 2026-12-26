@@ -739,10 +739,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "758/17",
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.profile",
-        "758/17",
-    ),
-    (
         "protocols/ieee80211/core/roles/sta/src/machine/management.rs::ManagementProtection.group",
         "758/17",
     ),

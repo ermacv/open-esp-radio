@@ -132,9 +132,12 @@ pub struct AssociationCapabilities {
     pub he: [u8; 24],
     /// The Extended Capabilities element an HE request carries after its
     /// WMM element; `None` sends none.
-    pub he_extended: Option<[u8; 14]>,
+    pub he_extended: Option<[u8; EXTENDED_CAPABILITIES_LEN]>,
     pub wmm: [u8; 9],
 }
+
+/// The Extended Capabilities element of an HE request.
+const EXTENDED_CAPABILITIES_LEN: usize = 14;
 
 /// A station's HT Capabilities element for each channel width it requests
 /// HT at: the element's Supported Channel Width Set and short guard
@@ -177,6 +180,42 @@ pub struct AssociationRequest<'a> {
     /// The security elements this station selected for the access point.
     pub security: &'a SelectedRsn,
 }
+
+/// The longest Association Request that [`AssociationRequest::encode`] writes, without its FCS: each
+/// element that it may have, at its longest.
+pub const ASSOCIATION_REQUEST_CAPACITY: usize = {
+    const ELEMENT_HEADER_LEN: usize = 2;
+    let AssociationCapabilities {
+        ht_with_he,
+        he,
+        wmm,
+        ..
+    } = AssociationCapabilities {
+        ht: HtCapabilityElements {
+            mhz20: [0; 28],
+            mhz40: [0; 28],
+        },
+        ht_with_he: [0; 28],
+        he: [0; 24],
+        he_extended: None,
+        wmm: [0; 9],
+    };
+    MANAGEMENT_HEADER_LEN
+        + ASSOCIATION_FIXED_BODY_LEN
+        + ELEMENT_HEADER_LEN
+        + MAX_SSID_LEN
+        // The rates stand in two elements.
+        + ELEMENT_HEADER_LEN
+        + ELEMENT_HEADER_LEN
+        + MAX_SUPPORTED_RATES_LEN
+        + super::SELECTED_SECURITY_IES_CAPACITY
+        + super::POWER_CAPABILITY_IE_LEN
+        + ht_with_he.len()
+        + he.len()
+        + super::HE_UL_MU_POWER_CAPABILITY_IE_LEN
+        + wmm.len()
+        + EXTENDED_CAPABILITIES_LEN
+};
 
 impl AssociationRequest<'_> {
     pub fn encode<'o>(

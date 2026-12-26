@@ -235,9 +235,9 @@ fn a_refused_message4_mic_ends_the_handshake_and_installs_nothing() {
         world
             .deliver(at(34), &eapol_frame(message3.as_bytes()), meta())
             .unwrap();
-        world.station.config.callbacks.blocks.refuse = true;
+        world.aes.refuse = true;
         world.run(at(36));
-        world.station.config.callbacks.blocks.refuse = false;
+        world.aes.refuse = false;
         world.run(at(37));
         assert!(!world.station.is_connected());
         assert_eq!(world.eapol.len(), eapol, "no Message 4 goes");
@@ -480,7 +480,7 @@ fn a_slow_engine_is_not_told_as_a_silent_access_point() {
             world.input(now, StaInput::Tick);
             world.run(now);
             let completion = held(&mut world);
-            world.input(now, StaInput::Computed(completion));
+            world.computed(now, completion);
             world.run(now);
         }
         let (_, confirm) = outgoing_authentication(world.frames.last().unwrap(), 3, 2);
@@ -559,7 +559,7 @@ fn a_new_attempt_waits_for_the_operation_of_the_one_given_up() {
                     .all(|frame| frame[0] & 0xfc == 0x40)
             );
             world.curve = CurveEngine::Runs(Curve::default());
-            world.input(at(9_001), StaInput::Computed(late));
+            world.computed(at(9_001), late);
             world.run(at(9_001));
             assert_eq!(world.station.curve, CurveUse::None);
             let CurveEngine::Runs(curve) = &world.curve else {
@@ -601,7 +601,7 @@ fn an_access_point_that_confirms_with_its_commit_is_joined() {
             if holds {
                 let completion = held(&mut world);
                 world.curve = CurveEngine::Runs(Curve::default());
-                world.input(at(31), StaInput::Computed(completion));
+                world.computed(at(31), completion);
                 world.run(at(31));
             }
             let before = world.frames.len();

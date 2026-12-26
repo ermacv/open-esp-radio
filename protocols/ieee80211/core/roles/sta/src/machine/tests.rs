@@ -116,7 +116,7 @@ fn engine_key() -> EngineKey {
 struct Block(Vec<u8>);
 
 /// The octets of a block.
-const BLOCK: usize = 512;
+const BLOCK: usize = STA_FRAME_CAPACITY;
 
 impl FrameRoom for Block {
     fn front(&self) -> oer_protocols_ieee80211_contracts_lower_mac::FrontLength {
@@ -186,18 +186,30 @@ impl<'id> StaTypes for Types<'id> {
 const SNONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
     oer_protocols_ieee80211_wire::eapol::Nonce::new([3; 32]);
 
-struct Callbacks {
-    nonce_calls: usize,
-    blocks: CountingBlocks,
+/// The source of the station's nonces.
+struct Draws {
+    draws: usize,
+    gives: Gives,
 }
-impl StaCallbacks for Callbacks {
-    type AesEngine = CountingBlocks;
-    fn nonce(&mut self) -> [u8; 32] {
-        self.nonce_calls += 1;
-        *SNONCE.octets()
-    }
-    fn aes_engine(&mut self) -> &mut CountingBlocks {
-        &mut self.blocks
+
+/// What a source gives.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Gives {
+    /// [`SNONCE`]'s octets.
+    Octets,
+    Zeros,
+    Nothing,
+}
+
+impl RandomSource for Draws {
+    fn fill(&mut self, octets: &mut [u8]) -> Result<(), RandomRefused> {
+        self.draws += 1;
+        match self.gives {
+            Gives::Octets => octets.fill(SNONCE.octets()[0]),
+            Gives::Zeros => octets.fill(0),
+            Gives::Nothing => return Err(RandomRefused),
+        }
+        Ok(())
     }
 }
 
@@ -478,7 +490,7 @@ const LIFETIME: Duration = Duration::from_millis(200);
 struct World<'id, const G: usize = 2> {
     /// The port's holds and the world's owed steps (see [`Switch`]).
     switches: Switches,
-    station: Occupied<'id, Station<'id, 'id, Types<'id>, Caps, Callbacks>>,
+    station: Occupied<'id, Station<'id, 'id, Types<'id>, Caps>>,
     /// What the station's calls reported.
     losses: Losses,
     arbiter: &'id mut Arbiter<'id, Caps, TestArbiterPath<'id>>,
@@ -524,6 +536,8 @@ struct World<'id, const G: usize = 2> {
     /// The packet numbers the link drew for the station's protected frames.
     packet_numbers: Vec<u64>,
     curve: CurveEngine,
+    aes: CountingBlocks,
+    random: Draws,
 }
 
 /// What of the station's is on its way to the access point.
@@ -560,10 +574,10 @@ enum LinkSeen {
 
 /// A station with room for `G` group keys and no profile yet.
 fn build_station<'id, const G: usize>(
-    config: StaConfig<Caps, Callbacks>,
+    config: StaConfig<Caps>,
     resources: StationResources<'id, Types<'id>, Caps>,
 ) -> (
-    Occupied<'id, Station<'id, 'id, Types<'id>, Caps, Callbacks>>,
+    Occupied<'id, Station<'id, 'id, Types<'id>, Caps>>,
     StaCommandCredits<'id, TestConfigurationPath<'id>>,
 ) {
     let room = std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit()));
@@ -630,10 +644,10 @@ impl<'id> World<'id> {
         mint: Mint<'id, TestPools>,
         skipped_absences: u8,
         build: impl FnOnce(
-            StaConfig<Caps, Callbacks>,
+            StaConfig<Caps>,
             StationResources<'id, Types<'id>, Caps>,
         ) -> (
-            Occupied<'id, Station<'id, 'id, Types<'id>, Caps, Callbacks>>,
+            Occupied<'id, Station<'id, 'id, Types<'id>, Caps>>,
             StaCommandCredits<'id, TestConfigurationPath<'id>>,
         ),
     ) -> World<'id, G> {
@@ -646,10 +660,10 @@ impl<'id> World<'id> {
         skipped_absences: u8,
         policy: ArbiterPolicy,
         build: impl FnOnce(
-            StaConfig<Caps, Callbacks>,
+            StaConfig<Caps>,
             StationResources<'id, Types<'id>, Caps>,
         ) -> (
-            Occupied<'id, Station<'id, 'id, Types<'id>, Caps, Callbacks>>,
+            Occupied<'id, Station<'id, 'id, Types<'id>, Caps>>,
             StaCommandCredits<'id, TestConfigurationPath<'id>>,
         ),
     ) -> World<'id, G> {
@@ -675,13 +689,6 @@ impl<'id> World<'id> {
             listen_interval: StationListenInterval::new(10).unwrap(),
             tx_block_ack: None,
             frame_lifetime: LIFETIME,
-            callbacks: Callbacks {
-                nonce_calls: 0,
-                blocks: CountingBlocks {
-                    loads: 0,
-                    refuse: false,
-                },
-            },
         };
         let resources = StationResources {
             places,
@@ -690,6 +697,14 @@ impl<'id> World<'id> {
         let (station, command_credits) = build(config, resources);
         World {
             station,
+            aes: CountingBlocks {
+                loads: 0,
+                refuse: false,
+            },
+            random: Draws {
+                draws: 0,
+                gives: Gives::Octets,
+            },
             losses: Losses::default(),
             command_credits: CommandCredits::new(command_credits),
             arbiter,
@@ -803,10 +818,15 @@ impl<'id> CommandCredits<'id> {
 macro_rules! poll {
     ($world:ident, $now:expr) => {{
         loop {
-            match $world
-                .station
-                .poll_action($now, $world.arbiter, &mut $world.losses)
-            {
+            match $world.station.poll_action(
+                $now,
+                $world.arbiter,
+                StaLent {
+                    aes: &mut $world.aes,
+                    random: &mut $world.random,
+                },
+                &mut $world.losses,
+            ) {
                 Some(StaAction::Command(
                     command @ (StationCommand::Link(..)
                     | StationCommand::Unlink(_)
@@ -869,7 +889,7 @@ impl<'id, const G: usize> World<'id, G> {
     /// A frame of `purpose` is with the engine: until its end the station has no block.
     fn out(&mut self, purpose: TxPurpose) -> GivenFrame<Block> {
         let order = management_order(GOING, FrameProtection::Unprotected);
-        let (mut context, _) = self.station.transition();
+        let (mut context, _) = self.station.transition().unwrap();
         let Ok(StationCommand::Frame(_, frame)) =
             context.encode(purpose, order, |octets| octets.get_mut(..24))
         else {
@@ -889,6 +909,19 @@ impl<'id, const G: usize> World<'id, G> {
             panic!("the station has its block");
         };
         block.0.truncate(length);
+    }
+
+    /// The station's block is whole again.
+    fn new_block(&mut self) {
+        let Courier::Holds(permits) = &mut self.station.courier else {
+            panic!("the station has its permits");
+        };
+        let oer_protocols_ieee80211_core_datapath::engine::Permit::Home((_, block)) =
+            &mut permits.frame
+        else {
+            panic!("the station has its block");
+        };
+        block.0.resize(BLOCK, 0);
     }
 
     fn command(
@@ -1172,18 +1205,24 @@ impl<'id, const G: usize> World<'id, G> {
                     }
                 }
             }
-            while let Some(action) = self
-                .station
-                .poll_action(now, self.arbiter, &mut self.losses)
-            {
+            while let Some(action) = self.station.poll_action(
+                now,
+                self.arbiter,
+                StaLent {
+                    aes: &mut self.aes,
+                    random: &mut self.random,
+                },
+                &mut self.losses,
+            ) {
                 acted = true;
                 if let StaAction::Compute(operation) = action {
                     match &mut self.curve {
                         CurveEngine::Runs(curve) => {
                             let completion = curve.run(operation);
-                            self.station.input(
+                            self.station.computed(
                                 now,
-                                StaInput::Computed(completion),
+                                completion,
+                                &mut self.random,
                                 &mut self.losses,
                             );
                         }
@@ -1324,7 +1363,7 @@ impl<'id, const G: usize> World<'id, G> {
 
     /// The key-data unwraps the station ran, in its steps.
     fn unwraps(&self) -> usize {
-        self.station.config.callbacks.blocks.loads
+        self.aes.loads
     }
 
     /// The port stops: the key operations and the configuration out end
@@ -1364,8 +1403,22 @@ impl<'id, const G: usize> World<'id, G> {
         frame: &[u8],
         meta: RxMeta,
     ) -> Result<(), StaRxError<oer_portable_crypto_contracts_engine::block::EngineStopped>> {
+        self.station.receive(
+            now,
+            frame,
+            Measured(meta),
+            StaLent {
+                aes: &mut self.aes,
+                random: &mut self.random,
+            },
+            &mut self.losses,
+        )
+    }
+
+    /// The operation that was out ended.
+    fn computed(&mut self, now: Instant, completion: Completion<StationAsker>) {
         self.station
-            .receive(now, frame, Measured(meta), &mut self.losses)
+            .computed(now, completion, &mut self.random, &mut self.losses);
     }
 
     fn end_transmissions(&mut self, now: Instant) {
@@ -2807,9 +2860,6 @@ fn a_bss_closing_every_access_category_ends_the_handshake_with_its_own_reason() 
         assert!(seen.contains(&Seen::Notify(StaNotice::Disconnected(
             StaDisconnectReason::NoAdmittedAccessCategory
         ))));
-        assert!(!seen.contains(&Seen::Notify(StaNotice::Disconnected(
-            StaDisconnectReason::Encode
-        ))));
     });
 }
 
@@ -3798,7 +3848,7 @@ fn every_encoder_waits_for_the_block_and_orders_its_frame() {
             let ptk = any_ptk();
             let message4 = RsnSigned::message4_of(&ptk, ReplayCounter::new(1));
             let encode = |world: &mut World<'_>| {
-                let (mut context, _) = world.station.transition();
+                let (mut context, _) = world.station.transition().unwrap();
                 let given = match encoding {
                     0..=3 => context
                         .encode_eapol(
@@ -3820,6 +3870,7 @@ fn every_encoder_waits_for_the_block_and_orders_its_frame() {
                             ),
                             GOING,
                             TxPurpose::HandshakeResponse,
+                            &mut world.aes,
                         )
                         .ok(),
                     4 => context.encode_probe(0, GOING.1, TxPurpose::Probe).ok(),
@@ -3913,7 +3964,7 @@ fn a_lease_terminal_during_leave_preserves_deauthentication_and_configuration() 
             world.command(at(50), 2, StaCommand::Disconnect).unwrap();
             // The lease terminal races the existing Leave, before the key
             // removals or the deauthentication have been taken as actions.
-            let (mut context, state) = world.station.transition();
+            let (mut context, state) = world.station.transition().unwrap();
             let change = context.lease_ended(state, super::LeaseEnd::Ended);
             state.apply(change);
             world.run(at(50));
@@ -4250,29 +4301,6 @@ fn a_repeated_m3_can_replace_group_material_without_reinstalling_the_ptk() {
     exercise::<2>();
 }
 
-#[test]
-fn a_probe_that_does_not_encode_ends_the_scan() {
-    installed(|mint| {
-        let mut world = World::new(mint, 3);
-        world.command(at(0), 1, StaCommand::Connect).unwrap();
-        let State::Scan(scan) = &mut world.station.state else {
-            panic!("scan");
-        };
-        scan.step = ScanStep::NeedProbe { until: at(1_000) };
-        // No frame fits the station's buffer now.
-        world.block_of(0);
-        assert!(matches!(
-            poll!(world, at(0)),
-            Some(StaAction::Command(StationCommand::Stop(_)))
-        ));
-        let state = &world.station.state;
-        let State::Leave(leave) = state else {
-            panic!("permanent encoding failure leaves");
-        };
-        assert_eq!(leave.reason, StaDisconnectReason::Encode);
-    });
-}
-
 /// The service's stop and the next run: the link back, the arbiter and the
 /// station finished, the places through the stopped arbiter, and the
 /// station restarted in place with its outputs taken.
@@ -4311,7 +4339,7 @@ fn restarted<'id, const G: usize>(mut world: World<'id, G>) -> World<'id, G> {
     let Ok(rested) = world.station.rested() else {
         panic!("everything came back");
     };
-    drop(rested.restart(permits));
+    rested.restart(permits);
     world
 }
 
@@ -4649,13 +4677,14 @@ fn eapol_under_a_closed_voice_category_contends_as_video_in_tid_five() {
         let voice = closed(&[WmmAccessCategory::Voice]);
         let fifth = WmmUserPriority::new(5).unwrap();
         for qos in [PeerQos::Qos, PeerQos::NonQos] {
-            let (mut context, _) = world.station.transition();
+            let (mut context, _) = world.station.transition().unwrap();
             let given = context.encode_eapol(
                 (the_bssid(), qos),
                 voice,
                 (EapolProtection::Pairwise, &message4),
                 GOING,
                 TxPurpose::Connected(Sending::GroupResponse),
+                &mut world.aes,
             );
             let Ok(StationCommand::Frame(_, frame)) = given else {
                 panic!("EAPOL has a category");
@@ -4663,11 +4692,11 @@ fn eapol_under_a_closed_voice_category_contends_as_video_in_tid_five() {
             assert_eq!(frame.order().class, FrameClass::Eapol(fifth, qos));
             world.end_transmission(at(50), frame, FrameEnd::Delivered);
         }
-        let (mut context, _) = world.station.transition();
+        let (mut context, _) = world.station.transition().unwrap();
         let purpose = TxPurpose::HandshakeResponse;
         let bss = (the_bssid(), PeerQos::Qos);
         let open = (EapolProtection::Open, &message4);
-        let given = context.encode_eapol(bss, voice, open, GOING, purpose);
+        let given = context.encode_eapol(bss, voice, open, GOING, purpose, &mut world.aes);
         let Ok(StationCommand::Frame(_, went)) = given else {
             panic!("EAPOL has a category");
         };
@@ -4675,9 +4704,16 @@ fn eapol_under_a_closed_voice_category_contends_as_video_in_tid_five() {
         world.end_transmission(at(60), went, FrameEnd::Delivered);
 
         // A BSS that closes every category leaves EAPOL none, and the block stays.
-        let (mut context, _) = world.station.transition();
+        let (mut context, _) = world.station.transition().unwrap();
         assert!(matches!(
-            context.encode_eapol(bss, closed(&WmmAccessCategory::ALL), open, GOING, purpose),
+            context.encode_eapol(
+                bss,
+                closed(&WmmAccessCategory::ALL),
+                open,
+                GOING,
+                purpose,
+                &mut world.aes
+            ),
             Err(EapolUnsent::NoAdmittedAccessCategory)
         ));
         assert!(world.station.courier.has_block());
@@ -4685,14 +4721,9 @@ fn eapol_under_a_closed_voice_category_contends_as_video_in_tid_five() {
             EapolUnsent::NoAdmittedAccessCategory.disconnect_reason(),
             Some(StaDisconnectReason::NoAdmittedAccessCategory)
         );
-        assert_eq!(
-            EapolUnsent::NotGiven(NotGiven::Encode).disconnect_reason(),
-            Some(StaDisconnectReason::Encode)
-        );
-        assert_eq!(
-            EapolUnsent::NotGiven(NotGiven::Out).disconnect_reason(),
-            None
-        );
+        for goes_on in [NotGiven::NotMade, NotGiven::Out] {
+            assert_eq!(EapolUnsent::NotGiven(goes_on).disconnect_reason(), None);
+        }
     });
 }
 
@@ -4850,6 +4881,7 @@ mod deadlines;
 mod engine;
 mod he_join;
 mod key_unwrap;
+mod lent;
 mod link;
 mod management;
 mod profile;

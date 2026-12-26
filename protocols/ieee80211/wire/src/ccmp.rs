@@ -172,6 +172,17 @@ impl GroupKeyId {
         }
     }
 
+    /// This identifier's entry of a table with one for each.
+    pub const fn select_mut<T>(self, table: &mut [T; 4]) -> &mut T {
+        let [zero, one, two, three] = table;
+        match self.0 {
+            GroupIndex::Zero => zero,
+            GroupIndex::One => one,
+            GroupIndex::Two => two,
+            GroupIndex::Three => three,
+        }
+    }
+
     /// The identifier, as a CCMP header names it.
     pub const fn key_id(self) -> CcmpKeyId {
         CcmpKeyId(self.wire())

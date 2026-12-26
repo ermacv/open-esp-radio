@@ -21,7 +21,8 @@ use crate::epoch::LinkEpoch;
 /// ([`StaFinalOutput::Permits`](super::StaFinalOutput::Permits)).
 pub struct StationPermits<T: StaTypes, K: 'static> {
     pub tickets: StationTickets<T::Ticket>,
-    /// The block that the port lent for the first frame.
+    /// The block that the port lent for the first frame. Each has room for
+    /// [`STA_FRAME_CAPACITY`](super::STA_FRAME_CAPACITY) octets.
     pub block: T::Block,
     pub link: EmptyLinkRoom<K>,
     pub pairwise: EmptyKeyRoom,
@@ -147,7 +148,7 @@ impl<T: StaTypes, K> Courier<T, K> {
         tag: StaTxTag,
         order: FrameOrder,
         write: impl FnOnce(&mut [u8]) -> Option<&mut [u8]>,
-    ) -> Result<Option<Command<T, K>>, NotEncoded> {
+    ) -> Result<Option<Command<T, K>>, NotMade> {
         let Some(has) = self.permits_mut() else {
             return Ok(None);
         };
@@ -158,7 +159,7 @@ impl<T: StaTypes, K> Courier<T, K> {
             Ok(given) => Ok(Some(StationCommand::Frame(ticket, given))),
             Err(block) => {
                 let _: Option<StaTxTag> = has.frame.back((ticket, block));
-                Err(NotEncoded)
+                Err(NotMade)
             }
         }
     }
@@ -393,6 +394,6 @@ pub(super) type Command<T, K> = StationCommand<<T as StaTypes>::Ticket, <T as St
 /// The end of one.
 pub(super) type End<T, K> = StationEnd<<T as StaTypes>::Ticket, <T as StaTypes>::Block, K>;
 
-/// The station could not encode a frame.
+/// A frame was not made: its writer wrote none that its block holds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct NotEncoded;
+pub(super) struct NotMade;

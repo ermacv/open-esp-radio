@@ -7,18 +7,21 @@ use oer_protocols_ieee80211_wire::security::rsn::Akm;
 #[test]
 fn sa_query_requests_fresh_entropy_only_for_a_new_procedure() {
     let mut management = ManagementProtection::new();
-    let calls = core::cell::Cell::new(0);
-    let start = |management: &mut ManagementProtection| {
-        management
-            .start_query(at(50), || {
-                calls.set(calls.get() + 1);
-                *SNONCE.octets()
-            })
-            .unwrap();
+    let mut random = Draws {
+        draws: 0,
+        gives: Gives::Nothing,
     };
-    start(&mut management);
-    start(&mut management);
-    assert_eq!(calls.get(), 1);
+    // Without a number none begins, and the next that is asked for draws again.
+    assert_eq!(
+        management.start_query(at(50), &mut random),
+        Err(StaDisconnectReason::NoRandom)
+    );
+    assert!(management.pending(at(50)).is_none());
+    random.gives = Gives::Octets;
+    for _ in 0..2 {
+        management.start_query(at(50), &mut random).unwrap();
+        assert_eq!(random.draws, 2);
+    }
     let Some(oer_protocols_ieee80211_wire::management_protection::SaQuery::Request { transaction }) =
         management.pending(at(50))
     else {
@@ -27,8 +30,8 @@ fn sa_query_requests_fresh_entropy_only_for_a_new_procedure() {
     management.received_query(
         oer_protocols_ieee80211_wire::management_protection::SaQuery::Response { transaction },
     );
-    start(&mut management);
-    assert_eq!(calls.get(), 2);
+    management.start_query(at(50), &mut random).unwrap();
+    assert_eq!(random.draws, 3);
 }
 
 // Generated with Python cryptography AES-CMAC.
@@ -245,12 +248,12 @@ fn a_refused_engine_drops_a_group_disconnect_without_advancing_its_replay_state(
     installed(|mint| {
         let (mut world, _, _) = connected(mint);
         let valid = wire(GROUP_DEAUTH);
-        let loads = world.station.config.callbacks.blocks.loads;
-        world.station.config.callbacks.blocks.refuse = true;
+        let loads = world.aes.loads;
+        world.aes.refuse = true;
         world.receive_verified(at(40), &valid);
         assert!(world.station.is_connected(), "a refused BIP key");
-        assert_eq!(world.station.config.callbacks.blocks.loads, loads + 1);
-        world.station.config.callbacks.blocks.refuse = false;
+        assert_eq!(world.aes.loads, loads + 1);
+        world.aes.refuse = false;
         world.receive(at(50), &valid);
         assert!(
             !world.station.is_connected(),

@@ -76,7 +76,7 @@ fn a_profile_is_refused_while_connecting_or_connected_and_comes_back_whole() {
         assert_eq!(refused.reason, CommandRefusal::AlreadyConnected);
         // The station still joins the network it connected to.
         assert_eq!(world.station.policy(), Some(StaSecurityPolicy::Open));
-        assert_eq!(world.station.transition().0.ssid(), SSID);
+        assert_eq!(world.station.profile.as_ref().unwrap().ssid, SSID);
     });
 }
 
@@ -92,7 +92,7 @@ fn after_a_disconnect_a_new_profile_names_the_next_network() {
             .set_profile(wpa2_profile(b"protected", [3; 32]))
             .unwrap();
         assert_eq!(world.station.policy(), Some(StaSecurityPolicy::Wpa2Psk));
-        assert_eq!(world.station.transition().0.ssid(), b"protected");
+        assert_eq!(world.station.profile.as_ref().unwrap().ssid, b"protected");
         // The open network's beacon no longer names the profile's network.
         let seen = scan_beacon(&mut world, 100);
         assert!(
@@ -125,7 +125,7 @@ fn a_connection_ended_by_disconnect_connects_again_with_the_kept_profile() {
         world.command(at(50), 3, StaCommand::Connect).unwrap();
         world.run(at(50));
         assert!(matches!(world.station.state, State::Scan(_)));
-        assert_eq!(world.station.transition().0.ssid(), SSID);
+        assert_eq!(world.station.profile.as_ref().unwrap().ssid, SSID);
     });
 }
 

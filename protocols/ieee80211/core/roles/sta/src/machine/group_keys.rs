@@ -6,26 +6,36 @@ use oer_protocols_ieee80211_core_datapath::engine::GroupWord;
 
 use super::{Ccmp128Key, CcmpPacketNumber, GroupKeyId, KeyRsc, NoGroupKey};
 
-/// The key IDs a frame can name.
-const IDS: usize = 4;
-
-/// The key that was told last under its ID.
-struct Told {
-    key_id: GroupKeyId,
-    material: Ccmp128Key,
-    /// The highest packet number that the access point told with it.
-    received: CcmpPacketNumber,
+/// The key that was told last under an ID.
+enum Slot {
+    Nothing,
+    Told {
+        material: Ccmp128Key,
+        /// The highest packet number that the access point told with it.
+        received: CcmpPacketNumber,
+    },
 }
 
-/// The keys that were told on this link, one of an ID.
+/// The keys that were told on this link, a place for each ID that a frame can name.
 ///
 /// One that the engine removed since, for a newer key was heard, is here yet: told again it is not
 /// installed again, which would let what was received under it be received again.
-pub(super) struct GroupKeys(heapless::Vec<Told, IDS>);
+pub(super) struct GroupKeys([Slot; 4]);
+
+/// The IDs, in the order of their places.
+const IDS: [GroupKeyId; 4] = {
+    use oer_portable_values_bounded::bits::U8;
+    [
+        GroupKeyId::of(U8::constant::<0>()),
+        GroupKeyId::of(U8::constant::<1>()),
+        GroupKeyId::of(U8::constant::<2>()),
+        GroupKeyId::of(U8::constant::<3>()),
+    ]
+};
 
 impl GroupKeys {
     pub(super) const fn new() -> Self {
-        Self(heapless::Vec::new())
+        Self([const { Slot::Nothing }; 4])
     }
 
     /// What the engine is to be told of the key `material` under `key_id`, which came with the
@@ -46,13 +56,16 @@ impl GroupKeys {
         material: &Ccmp128Key,
         received: KeyRsc,
     ) -> Result<Option<GroupWord>, NoGroupKey> {
-        let known = self
-            .0
-            .iter()
-            .find(|told| told.material.as_bytes() == material.as_bytes());
+        let known = self.0.iter().zip(IDS).find_map(|(slot, id)| match slot {
+            Slot::Told {
+                material: told,
+                received,
+            } if told.is(material) => Some((id, *received)),
+            Slot::Told { .. } | Slot::Nothing => None,
+        });
         match (known, received) {
-            (Some(told), Ok(received)) if told.received < received => {
-                Ok(Some(GroupWord::Raise(told.key_id, received)))
+            (Some((id, told)), Ok(received)) if told < received => {
+                Ok(Some(GroupWord::Raise(id, received)))
             }
             (Some(_), _) => Ok(None),
             (None, Ok(received)) => Ok(Some(GroupWord::Key(
@@ -67,27 +80,22 @@ impl GroupKeys {
     /// `word` goes to the engine.
     pub(super) fn told(&mut self, word: &GroupWord) {
         match word {
-            GroupWord::Raise(key_id, received) => {
-                for told in self.0.iter_mut().filter(|told| told.key_id == *key_id) {
-                    told.received = *received;
-                }
-            }
+            GroupWord::Raise(key_id, number) => match key_id.select_mut(&mut self.0) {
+                Slot::Told { received, .. } => *received = *number,
+                Slot::Nothing => {}
+            },
             GroupWord::Key(key_id, material, received) => {
-                self.0.retain(|told| told.key_id != *key_id);
-                let told = Told {
-                    key_id: *key_id,
+                *key_id.select_mut(&mut self.0) = Slot::Told {
                     material: Ccmp128Key::new(material.as_bytes()),
                     received: *received,
                 };
-                // A place for each ID, and one of an ID: it has one.
-                let (Ok(()) | Err(_)) = self.0.push(told);
             }
         }
     }
 
     /// The link or the port's run ended.
     pub(super) fn rest(&mut self) {
-        self.0.clear();
+        self.0 = [const { Slot::Nothing }; 4];
     }
 }
 
