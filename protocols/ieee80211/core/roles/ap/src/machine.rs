@@ -1122,6 +1122,7 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
             ApManagementRequest::Association {
                 peer,
                 asked,
+                listens,
                 security,
                 legacy_rate,
                 ht_capabilities,
@@ -1135,6 +1136,7 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
                         Some(ht) => ClientFormat::Ht(ht),
                     },
                     qos: asked.wmm.qos(),
+                    sleeps: door.network.beacon_interval.listened(listens),
                 });
                 door.receive_association(now, peer, asked, &security, facts, lent.random)
             }
@@ -1513,6 +1515,7 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                     },
                     windows: [None; 8],
                     management: make.management,
+                    sleeps: make.facts.sleeps,
                 };
                 make.went();
                 Owed::word(desk.courier.link(client, link))

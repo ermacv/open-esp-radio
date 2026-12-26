@@ -152,6 +152,8 @@ pub enum ApManagementRequest<'a> {
     Association {
         peer: IndividualAddress,
         asked: ApAssociationAsked,
+        /// How seldom it wakes to listen to beacons, in power save.
+        listens: crate::management::ListenInterval,
         security: ApAssociationSecurityObservation<'a>,
         /// The highest legacy rate the peer and this AP's advertisement
         /// share; `None` without one.
@@ -392,7 +394,8 @@ pub fn parse_ap_management_request<'a>(
             let mut reader = oer_portable_values_wire::Reader::new(management_body);
             let capabilities =
                 crate::management::CapabilityInformation::from_bytes(reader.read().ok()?);
-            let _listen_interval: [u8; 2] = reader.read().ok()?;
+            let listens =
+                crate::management::ListenIntervalField::from_bytes(reader.read().ok()?).interval();
             if kind == ApAssociationKind::Reassociation {
                 // The access point the client is associated with now, which
                 // no decision reads (IEEE Std 802.11-2020, 9.3.3.7).
@@ -409,6 +412,7 @@ pub fn parse_ap_management_request<'a>(
             Some(ApManagementRequest::Association {
                 peer,
                 asked: ApAssociationAsked { kind, wmm },
+                listens,
                 security: association_security_observation(information_elements, capabilities),
                 legacy_rate: shared_legacy_rate(profile, information_elements, preamble),
                 ht_capabilities,

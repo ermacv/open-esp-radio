@@ -1891,9 +1891,9 @@ where
             sleep: Sleep::Awake,
             query: Query::Nothing,
         };
-        let station = link.data.header.receiver();
+        let (station, sleeps) = (link.data.header.receiver(), link.data.sleeps);
         self.part_mut().plane.link(peer, link, kept);
-        turn.network.linked(peer.peer(), station);
+        turn.network.linked(peer.peer(), station, sleeps);
         self.0.intake(turn)
     }
 
@@ -3635,7 +3635,8 @@ where
     ) -> Rest {
         let Self(mut engine, _) = self;
         engine.part_mut().link(link);
-        turn.network.linked(names::group(), GROUP_ADDRESS);
+        turn.network
+            .linked(names::group(), GROUP_ADDRESS, Duration::ZERO);
         engine.0.intake(turn)
     }
 }

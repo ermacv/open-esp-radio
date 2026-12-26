@@ -95,6 +95,7 @@ fn paced<'n, B: Brand + 'n>(
         Eui48::new(LOCAL),
         Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
         Mtu::ETHERNET,
+        AGE,
     );
     let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();

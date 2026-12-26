@@ -773,6 +773,11 @@ fn an_open_network_authorizes_by_the_response_and_writes_no_key() {
         bench.hear(&client.association()),
         "0: link made Open, 0: association 0, then its data"
     );
+    // It listens to every tenth beacon of 100 time units.
+    assert_eq!(
+        bench.link.map(|link| link.sleeps),
+        Some(Duration::from_micros(10 * 100 * 1024))
+    );
     assert_eq!(bench.ended(Delivered), "0: joined");
     bench.ap.stop().unwrap();
     assert_eq!(bench.steps(), "0: disassociation 2, then more");

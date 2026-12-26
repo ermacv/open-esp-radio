@@ -11,6 +11,7 @@ use std::{boxed::Box, vec::Vec};
 
 use loom::thread;
 use oer_portable_memory_hand_over::AtomicWaker;
+use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::network::Sends as _;
@@ -58,7 +59,7 @@ fn ends() -> (&'static mut Radio, &'static mut Port) {
     let places = (placed(MaybeUninit::uninit()), placed(MaybeUninit::uninit()));
     let (radio, port) = lanes.split(placed(Marks::new()), places, Interface::Station);
     rest(radio, port);
-    radio.linked(peer(), STATION);
+    radio.linked(peer(), STATION, Duration::ZERO);
     let mut cx = Context::from_waker(Waker::noop());
     assert!(port.register(&mut cx).is_ready());
     waits(port);
@@ -100,7 +101,7 @@ fn what_waits_for_a_new_link_is_never_lost() {
         let (radio, port) = ends();
         let before = port.link().epoch;
         radio.left(peer());
-        radio.linked(peer(), STATION);
+        radio.linked(peer(), STATION, Duration::ZERO);
         let network = thread::spawn(move || {
             loop {
                 run(poll_fn(|cx| port.register(cx)));

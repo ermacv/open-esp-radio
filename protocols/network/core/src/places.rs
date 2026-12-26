@@ -11,7 +11,7 @@
 //! A chain holds place numbers; who reads one checks the generation against
 //! its own right, a [`CommandId`](crate::CommandId).
 
-use oer_portable_time_values::Instant;
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use crate::block::{Block, Pool};
@@ -37,11 +37,28 @@ impl Protection {
     }
 }
 
+/// How long a work has waited, and may.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Waits {
+    /// When it was accepted.
+    pub(crate) since: Instant,
+    /// The interface's [`Age`](crate::Age), or longer: how long its neighbor sleeps, once it was
+    /// asked.
+    pub(crate) patience: Duration,
+}
+
+impl Waits {
+    /// When its time is over.
+    pub(crate) fn until(&self) -> Instant {
+        self.since.saturating_add(self.patience)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Sending<'m, B, const SIZE: usize> {
     pub(crate) remote: Remote,
     pub(crate) block: Block<'m, B, SIZE>,
-    pub(crate) since: Instant,
+    pub(crate) waits: Waits,
     /// The neighbor it goes through; broadcast has none. Its station address
     /// is read when the frame is built, so a change reaches a waiting datagram.
     pub(crate) hop: Option<Ipv4Address>,
@@ -53,6 +70,7 @@ pub(crate) struct Sending<'m, B, const SIZE: usize> {
 pub(crate) struct Declared<T> {
     pub(crate) remote: Remote,
     pub(crate) length: usize,
+    pub(crate) waits: Waits,
     /// As [`Sending::hop`].
     pub(crate) hop: Option<Ipv4Address>,
     /// Its producer's tag, from its declaration until its result is given:
@@ -78,6 +96,16 @@ impl<B, const SIZE: usize, T> Run<'_, B, SIZE, T> {
     pub(crate) const fn hop(&self) -> Option<Ipv4Address> {
         match self {
             Self::Sending(Sending { hop, .. }) | Self::Declared(Declared { hop, .. }) => *hop,
+            Self::Finished(_) | Self::Ended { .. } => None,
+        }
+    }
+
+    /// How long running work may wait.
+    pub(crate) const fn waits(&self) -> Option<&Waits> {
+        match self {
+            Self::Sending(Sending { waits, .. }) | Self::Declared(Declared { waits, .. }) => {
+                Some(waits)
+            }
             Self::Finished(_) | Self::Ended { .. } => None,
         }
     }
@@ -572,6 +600,21 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
         }
     }
 
+    /// Running work in `number` may wait for `patience` since it was accepted.
+    pub(crate) fn be_patient(&mut self, number: PlaceNumber, patience: Duration) {
+        if let Some(Place {
+            state:
+                PlaceState::Occupied(Occupied {
+                    run: Run::Sending(Sending { waits, .. }) | Run::Declared(Declared { waits, .. }),
+                    ..
+                }),
+            ..
+        }) = self.get_mut(number)
+        {
+            waits.patience = patience;
+        }
+    }
+
     /// End declared work in `number` as `outcome`: it holds no block.
     pub(crate) fn end_declared(&mut self, number: PlaceNumber, outcome: Outcome) -> Protection {
         let Some(Run::Declared(declared)) = self.get(number).and_then(Place::run) else {
@@ -857,6 +900,10 @@ mod tests {
                 port: 9,
             },
             length: 1,
+            waits: Waits {
+                since: Instant::from_micros(0),
+                patience: Duration::from_secs(1),
+            },
             hop: None,
             tag,
         })

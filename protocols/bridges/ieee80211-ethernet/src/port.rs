@@ -4,6 +4,7 @@ use core::mem::MaybeUninit;
 use core::task::{Context, Poll};
 
 use oer_portable_memory_hand_over::{QueueNotify, WakingSpscReceiver, WakingSpscSender};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::ethernet::HEADER_LEN;
@@ -20,7 +21,7 @@ use oer_protocols_network_contracts_ethernet::{
 };
 use oer_protocols_network_wire::ip::Dscp;
 
-use crate::lanes::{Down, Interface, Marking, PRIORITIES, Peers, Unheard, at};
+use crate::lanes::{Down, Interface, Marking, PRIORITIES, Peers, Station, Unheard, at};
 use crate::qos;
 
 /// The reading ends of the two lanes that go down: the words in their order, and the units.
@@ -42,7 +43,7 @@ type Downward<
 /// A peer's link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Link {
-    station: Eui48,
+    station: Station,
     /// Its number among the changes that this end read: another link of the peer has another.
     number: u32,
 }
@@ -162,7 +163,7 @@ impl<
     fn bearer(&self) -> Option<Link> {
         self.links.iter().flatten().copied().find(|link| {
             matches!(
-                self.reaches(link.station),
+                self.reaches(link.station.address),
                 Reaches::Everyone | Reaches::Groups
             )
         })
@@ -186,7 +187,7 @@ impl<
         while self.front.is_lane() {
             match self.lane.try_receive() {
                 None => return,
-                Some(Down::Link { peer, station }) => self.linked(peer, station),
+                Some(Down::Link { peer, to }) => self.linked(peer, to),
                 Some(Down::Grant(grant)) => {
                     let link = grant.peer().index().read(&self.links);
                     self.keep(Came { grant, link });
@@ -213,7 +214,7 @@ impl<
     }
 
     /// The link of `peer` is to `station` from here on.
-    fn linked(&mut self, peer: Peer<PEERS>, station: Option<Eui48>) {
+    fn linked(&mut self, peer: Peer<PEERS>, station: Option<Station>) {
         self.changes = self.changes.wrapping_add(1);
         let number = self.changes;
         *peer.index().slot(&mut self.links) = station.map(|station| Link { station, number });
@@ -272,7 +273,7 @@ impl<
 
     fn raise(&mut self, destination: Eui48, priority: Priority) -> Way {
         let link = Peer::<PEERS>::every().find_map(|peer| {
-            let reaches = self.reaches(peer.index().read(&self.links)?.station);
+            let reaches = self.reaches(peer.index().read(&self.links)?.station.address);
             reaches.has(destination).then_some((peer, reaches))
         });
         let Some((peer, reaches)) = link else {
@@ -313,7 +314,7 @@ impl<
             };
             let (this, asked) = (Peers::one(grant.peer()), grant.priorities());
             let of = Asked {
-                reaches: self.reaches(now.station),
+                reaches: self.reaches(now.station.address),
                 priorities: qos::priorities(grant.priorities()),
             };
             // The buffer cleared the engine's bits, and "more" sets them again.
@@ -340,6 +341,15 @@ impl<
             }
             return Lent::One;
         }
+    }
+
+    /// A frame to a group goes over the group's link, which never sleeps.
+    fn sleeps(&self, station: Eui48) -> Duration {
+        let links = self.links.iter().flatten();
+        let mut to_it = links.filter(|link| self.reaches(link.station.address).has(station));
+        to_it
+            .next()
+            .map_or(Duration::ZERO, |link| link.station.sleeps)
     }
 
     fn flush(&mut self) {

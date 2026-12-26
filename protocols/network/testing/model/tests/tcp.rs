@@ -28,6 +28,12 @@ use smoltcp::wire::{EthernetAddress, HardwareAddress, IpCidr};
 #[path = "tcp/datagrams.rs"]
 mod datagrams;
 
+/// Longer than any of these tests: what a work's age does has tests of its own.
+const AGE: oer_protocols_network_core::Age =
+    match oer_protocols_network_core::Age::new(Duration::from_secs(86400)) {
+        Some(age) => age,
+        None => panic!("it is some time"),
+    };
 const SIZE: usize = 1536;
 const POOL: usize = 24;
 const OURS: [u8; 6] = [2, 0, 0, 0, 0, 1];
@@ -104,6 +110,10 @@ struct Port {
 impl FramePort for Port {
     fn priority(_: Dscp) -> Priority {
         Priority::BEST_EFFORT
+    }
+
+    fn sleeps(&self, _: Eui48) -> Duration {
+        Duration::ZERO
     }
 
     fn raise(&mut self, _: Eui48, _: Priority) -> oer_protocols_network_contracts_ethernet::Way {
@@ -232,6 +242,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
             Eui48::new(OURS),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let went = Rc::new(RefCell::new(Vec::new()));
         let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 1, 2, POOL, _, (), _, _> =

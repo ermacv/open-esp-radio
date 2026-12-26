@@ -53,6 +53,7 @@ fn flow<'n, B: Brand + 'n>(
         Eui48::new(LOCAL),
         Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
         Mtu::ETHERNET,
+        AGE,
     );
     let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
@@ -516,6 +517,7 @@ fn ready_work_the_port_has_no_room_for_leaves_the_service_waiting() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
         let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();

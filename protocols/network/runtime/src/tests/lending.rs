@@ -3,6 +3,7 @@
 
 extern crate std;
 
+use crate::tests::AGE;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 use std::boxed::Box;
@@ -102,6 +103,7 @@ fn lending_diagnosed<'n, B: Brand + 'n, D: crate::Diagnostics>(
         Eui48::new(LOCAL),
         Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
         Mtu::ETHERNET,
+        AGE,
     );
     let wire = WirePort::default();
     {
@@ -345,6 +347,7 @@ fn a_late_return_reaches_the_next_service_that_adopted_the_socket() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
         let (next_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
@@ -385,6 +388,7 @@ fn a_credit_the_account_cannot_hold_refuses_the_bind_and_returns_the_storage() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let owner = NetworkOwner::new(brand, interface, pool, WirePort::default());
         let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();

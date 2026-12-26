@@ -392,7 +392,14 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Net<Grant<ModelRoom, 
     const BUFFERS: usize = usize::MAX;
     const GROUP_FRAMES: u8 = GROUP_FRAMES;
 
-    fn linked(&mut self, peer: Peer<PEERS>, station: Eui48) {
+    fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration) {
+        // Only the address that one test gives to an access point and to a client is of either.
+        let naps = match station.octets() {
+            ACCESS_POINT_ADDRESS => sleeps,
+            [0xff, ..] => Duration::ZERO,
+            _ => CLIENT_NAP,
+        };
+        assert_eq!(sleeps, naps, "the link says how long its peer may sleep");
         self.changes(peer.to_u8());
         self.fresh.push(peer.to_u8());
         self.links.push((peer.to_u8(), station.octets()));
@@ -861,6 +868,7 @@ pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<Mode
                 ht: Some(ht_limits()),
                 windows: [None; 8],
                 management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+                sleeps: Duration::ZERO,
             },
             first: SequenceNumber::ZERO,
         },
@@ -883,6 +891,9 @@ pub(super) fn lives(lifetime: Duration) -> SupportedEdca<ModelCaps> {
     .expect("the standard's contention fits the model")
 }
 
+/// How long a client of these tests may sleep.
+const CLIENT_NAP: Duration = Duration::from_millis(1_024);
+
 /// An access point's open link to `client`.
 pub(super) fn client_link(client: [u8; 6]) -> NewLink {
     NewLink {
@@ -897,6 +908,7 @@ pub(super) fn client_link(client: [u8; 6]) -> NewLink {
             ht: Some(ht_limits()),
             windows: [None; 8],
             management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+            sleeps: CLIENT_NAP,
         },
         first: SequenceNumber::ZERO,
     }

@@ -77,6 +77,12 @@ impl BeaconInterval {
         NonZeroU64::from(self.0).saturating_mul(MICROS)
     }
 
+    /// How long a station of `listens` may sleep: so many of these intervals.
+    pub fn listened<D>(self, listens: crate::management::ListenInterval) -> DomainDuration<D> {
+        // The product is below 2^42: it does not saturate.
+        DomainDuration::from_micros(self.micros().get().saturating_mul(listens.get().into()))
+    }
+
     /// The interval as a span of the domain `D`: the TSF's, or that of a
     /// clock the target beacon transmission times are followed on.
     pub fn span<D>(self) -> DomainDuration<D> {

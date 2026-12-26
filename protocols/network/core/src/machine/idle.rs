@@ -18,6 +18,7 @@ fn an_owed_neighbor_request_alone_keeps_the_core_from_idle() {
             Eui48::new([2, 0, 0, 0, 0, 1]),
             Ipv4::new(Ipv4Address::new([192, 0, 2, 1]), 24, None).unwrap(),
             Mtu::ETHERNET,
+            crate::tests::AGE,
         );
         let mut core = Core::<'_, _, 64, 1, 1, 1, 2>::new(brand, interface);
         let now = Instant::from_micros(0);

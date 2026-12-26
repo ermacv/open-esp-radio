@@ -30,6 +30,12 @@ use oer_protocols_network_wire::ip::Dscp;
 #[path = "scenarios/work.rs"]
 mod work;
 
+/// Longer than any of these tests: what a work's age does has tests of its own.
+const AGE: oer_protocols_network_core::Age =
+    match oer_protocols_network_core::Age::new(Duration::from_secs(86400)) {
+        Some(age) => age,
+        None => panic!("it is some time"),
+    };
 const SIZE: usize = 1200;
 const SOCKETS: usize = 4;
 const CREDITS: usize = 4;
@@ -83,6 +89,7 @@ fn interface() -> Interface {
         Eui48::new(LOCAL),
         Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
         Mtu::ETHERNET,
+        AGE,
     )
 }
 

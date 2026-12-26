@@ -9,7 +9,7 @@ use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::IpProtocol;
 
 use oer_portable_records_contracts_events::{EventSink, report};
-use oer_portable_time_values::Instant;
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Length, copy};
 use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::ethernet::{self, EthernetHeader};
@@ -38,6 +38,7 @@ use crate::neighbor::{Holds, Learned, Look, NeighborIndex, Neighbors};
 use crate::payload::Payload;
 use crate::places::{
     Declared, Occupied, Place, PlaceNumber, PlaceState, Places, Protection, Run, Sending, Vacant,
+    Waits,
 };
 use crate::serial::{Serial, Serials};
 use crate::tcp::connection::Works;
@@ -654,6 +655,9 @@ pub enum Outcome {
     /// The interface's address changed or went before the port took it: it
     /// was accepted for another address, and did not go out.
     Readdressed,
+    /// It waited for its [`Age`](crate::Age) and no buffer of the port came for it. It did not go
+    /// out.
+    Expired,
 }
 
 /// Why accepted work was taken back.
@@ -1625,12 +1629,13 @@ impl<
         block: Block<'m, B, SIZE>,
     ) -> Result<CommandId<B>, SendRefused<'m, B, SIZE>> {
         let length = block.octets().len();
+        let waits = self.waits(now);
         match self.admit(now, socket, remote, length) {
             Ok(admitted) => Ok(self.place(socket, admitted, |hop| {
                 Run::Sending(Sending {
                     remote,
                     block,
-                    since: now,
+                    waits,
                     hop,
                 })
             })),
@@ -1656,11 +1661,13 @@ impl<
         length: usize,
         tag: T,
     ) -> Result<WorkId, SendRefusal> {
+        let waits = self.waits(now);
         let admitted = self.admit(now, socket, remote, length)?;
         let command = self.place(socket, admitted, |hop| {
             Run::Declared(Declared {
                 remote,
                 length,
+                waits,
                 hop,
                 tag,
             })
@@ -1910,7 +1917,7 @@ impl<
                         (Some(Run::Sending(sending)), Some(serial)) => Some(Queued {
                             flow,
                             group: sending.block.group(),
-                            since: sending.since,
+                            since: sending.waits.since,
                             place,
                             serial,
                             brand,
@@ -2586,6 +2593,7 @@ impl<
         }
         let owed = Owed {
             serial: self.next_serial(),
+            waits: self.waits(now),
             block,
             to: source,
             hop,
@@ -2710,7 +2718,112 @@ impl<
         self.forget_unneeded();
     }
 
-    /// When [`Self::tick`] has work: a request's time, the end of the life
+    /// How long a work accepted at `now` may wait.
+    const fn waits(&self, now: Instant) -> Waits {
+        Waits {
+            since: now,
+            patience: self.station.age.get(),
+        }
+    }
+
+    /// End what waited too long ([`Age`](crate::Age)) at `now`. `sleeps` says of a station for how
+    /// long it may sleep before it takes a frame ([`FramePort::sleeps`]), and is asked of a work
+    /// alone whose age is over.
+    ///
+    /// Rare, and apart from the turn's own path.
+    ///
+    /// [`FramePort::sleeps`]: oer_protocols_network_contracts_ethernet::FramePort::sleeps
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn expire<const BLOCKS: usize>(
+        &mut self,
+        now: Instant,
+        sleeps: impl Fn(Eui48) -> Duration,
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        events: &mut impl EventSink<NetEvent>,
+    ) {
+        let age = self.station.age.get();
+        let neighbors = &self.neighbors;
+        // A broadcast, and a neighbor that is not known, wait for nobody who sleeps.
+        let patience = |hop: Option<Ipv4Address>| {
+            let known = hop.and_then(|hop| neighbors.find(now, hop));
+            known.map_or(age, |found| age.max(sleeps(found.hardware)))
+        };
+        let mut ended = Protection::NoneHeld;
+        for socket in &mut self.sockets {
+            let mut next = socket.places.first_running();
+            while let Some(number) = next {
+                let Some((place, behind)) = socket.places.running_at(number) else {
+                    break;
+                };
+                next = behind;
+                let Some(run) = place.run() else { continue };
+                let Some(waits) = run.waits().copied() else {
+                    continue;
+                };
+                if waits.until() > now {
+                    if waits.patience == age {
+                        // Every work behind it was accepted later.
+                        break;
+                    }
+                    continue;
+                }
+                let patient = Waits {
+                    patience: patience(run.hop()),
+                    ..waits
+                };
+                if patient.until() > now {
+                    socket.places.be_patient(number, patient.patience);
+                    continue;
+                }
+                let held = if matches!(run, Run::Declared(_)) {
+                    socket.places.end_declared(number, Outcome::Expired)
+                } else {
+                    socket.places.end(number, Outcome::Expired, pool)
+                };
+                if held == Protection::Ended {
+                    ended = held;
+                }
+            }
+        }
+        self.echoes.expire(
+            now,
+            |hop| patience(Some(hop)),
+            |owed| {
+                pool.give(owed.block);
+                report(events, || NetEvent::Icmp(IcmpDrop::Expired));
+            },
+        );
+        if ended == Protection::Ended {
+            self.neighbors_moved();
+        }
+        self.forget_unneeded();
+    }
+
+    /// When the first work's time is over, as far as it is known ([`Self::expire`]).
+    ///
+    /// A socket's works run in the order they were accepted, so the first of them that waits for
+    /// nobody who sleeps is the first of those: the look ends there.
+    pub(crate) fn oldest(&self) -> Option<Instant> {
+        let age = self.station.age.get();
+        let works = self.sockets.iter().filter_map(|socket| {
+            let mut first = None;
+            for (_, place) in socket.places.running() {
+                let Some(waits) = place.run().and_then(Run::waits) else {
+                    continue;
+                };
+                let until = waits.until();
+                first = Some(first.map_or(until, |first: Instant| first.min(until)));
+                if waits.patience == age {
+                    break;
+                }
+            }
+            first
+        });
+        works.chain(self.echoes.deadline()).min()
+    }
+
+    /// When [`Self::tick`] or [`Self::expire`] has work: a work's age, a request's time, the end of the life
     /// of a neighbor a datagram, a reply or a connection's segment needs, a
     /// DHCP time, or a connection's. Nothing else
     /// makes demand appear.
@@ -2723,7 +2836,10 @@ impl<
         let client = self.address.client().and_then(Client::deadline);
         let server = self.address.server().and_then(|server| server.deadline());
         let tcp = self.tcp.deadline();
-        [neighbors, client, server, tcp].into_iter().flatten().min()
+        [neighbors, client, server, tcp, self.oldest()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// Whether certainly no work is ready, as [`Self::demands`] would find

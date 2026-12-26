@@ -2,6 +2,7 @@
 
 extern crate std;
 
+use crate::tests::AGE;
 use std::vec::Vec;
 
 use oer_protocols_network_wire::tcp::{
@@ -666,7 +667,7 @@ fn a_connection_asks_for_its_neighbor_as_it_begins() {
 /// a port, and stays.
 #[test]
 fn a_listener_outlives_its_address() {
-    let leased = Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, 7);
+    let leased = Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, AGE, 7);
     bench_on(leased, |b| {
         let listener = b.listens();
         b.leases(1, MessageType::Ack, OUR_IP);

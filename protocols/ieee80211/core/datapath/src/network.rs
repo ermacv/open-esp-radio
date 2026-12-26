@@ -40,6 +40,7 @@
 
 use core::marker::PhantomData;
 
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee802_wire::ethernet::HEADER_LEN as ETHERNET_HEADER_LEN;
@@ -119,7 +120,11 @@ pub trait Sends<B, const PEERS: usize, const MSDU: usize> {
     /// frame to a group address goes. The network raises what waits for it.
     ///
     /// An intake runs behind it before this peer changes again.
-    fn linked(&mut self, peer: Peer<PEERS>, station: Eui48);
+    ///
+    /// The peer may sleep for as long as `sleeps` before it takes a frame, and what waits for it is
+    /// not given up sooner (IEEE Std 802.11-2024, 11.2.3.10): a client's Listen Interval, zero for
+    /// an access point and for the group.
+    fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration);
 
     /// `peer`'s link ended. What waits for it is the network's to end, and a frame
     /// written in a buffer granted before is laid nowhere.

@@ -5,6 +5,7 @@ use core::mem::MaybeUninit;
 use core::task::{Context, Poll};
 
 use oer_portable_memory_hand_over::{QueueNotify, WakingSpscReceiver, WakingSpscSender};
+use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_datapath::engine::{CopyPermit, LendPermit, Peer, Room};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
@@ -13,7 +14,7 @@ use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
-use crate::lanes::{Down, Marked, PRIORITIES, Peers, Unheard, at};
+use crate::lanes::{Down, Marked, PRIORITIES, Peers, Station, Unheard, at};
 
 /// The writing ends of the two lanes that go down: the words in their order, and the units.
 type Downward<
@@ -39,7 +40,7 @@ enum Told {
     /// The last change is in the lane.
     InLane,
     /// A change is in the lane, and this one goes behind it.
-    Behind(Option<Eui48>),
+    Behind(Option<Station>),
 }
 
 /// Whether the engine asked for room and was given none, with nothing given since.
@@ -157,7 +158,7 @@ impl<
     }
 
     /// The link of `peer` changed.
-    fn change(&mut self, peer: Peer<PEERS>, station: Option<Eui48>) {
+    fn change(&mut self, peer: Peer<PEERS>, station: Option<Station>) {
         match peer.index().read(&self.links) {
             Told::All => self.tell(peer, station),
             Told::InLane | Told::Behind(_) => {
@@ -167,9 +168,9 @@ impl<
     }
 
     /// Put the change in the lane, where `peer` has none.
-    fn tell(&mut self, peer: Peer<PEERS>, station: Option<Eui48>) {
+    fn tell(&mut self, peer: Peer<PEERS>, station: Option<Station>) {
         *peer.index().slot(&mut self.links) = Told::InLane;
-        self.send(Down::Link { peer, station });
+        self.send(Down::Link { peer, to: station });
     }
 
     /// The lane has a cell for whatever is sent: see [`crate::lanes`].
@@ -232,8 +233,14 @@ impl<
     const BUFFERS: usize = BUFFERS;
     const GROUP_FRAMES: u8 = GROUP;
 
-    fn linked(&mut self, peer: Peer<PEERS>, station: Eui48) {
-        self.change(peer, Some(station));
+    fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration) {
+        self.change(
+            peer,
+            Some(Station {
+                address: station,
+                sleeps,
+            }),
+        );
     }
 
     fn left(&mut self, peer: Peer<PEERS>) {
