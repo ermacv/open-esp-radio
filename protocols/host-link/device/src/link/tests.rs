@@ -788,11 +788,10 @@ fn a_request_is_answered_only_once_the_frame_and_its_trailer_are_written() {
         let mut observer = ();
         let mut rest = request.as_slice();
         let mut lanes = Lanes::none();
-        let mut streams = ();
-        let fed = pin!(feed::<NoRequests, ()>(
+        let mut observing = Observes::<NoRequests, ()>::new(&mut observer);
+        let fed = pin!(feed(
             &mut writer,
-            &mut observer,
-            &mut streams,
+            &mut observing,
             &mut output,
             &identity,
             &told,
