@@ -10,6 +10,8 @@ use crate::{
     Future, PacMacInterruptEventRegisters, PacMacPowerInterruptRegisters, RadioPhyRegisters,
 };
 
+use oer_ip_espressif_wifi_mac_block::Open;
+
 use crate::radio::ieee80211::registers::{Chip, MacPlacement, WifiRadioRegisters};
 use crate::radio::phy::registers::{RadioPhyParts, RadioPlacement};
 use crate::radio::phy::{baseband::ops as bb_ops, route::PhyRouteState};
@@ -513,20 +515,29 @@ pub(crate) fn analog_bus_mut<A: SharedPhyAccess + ?Sized>(
 ///     drop((first, second));
 /// }
 /// ```
-pub struct RadioAccess<M: MacPlacement = Chip> {
-    pub(crate) registers: WifiRadioRegisters<M>,
+pub struct RadioAccess<M: MacPlacement = Chip, S = Open<<M as MacPlacement>::Mac>> {
+    pub(crate) registers: WifiRadioRegisters<M, S>,
 }
 
-impl<M: MacPlacement> RadioAccess<M> {
-    pub(crate) const fn from_clocked(registers: WifiRadioRegisters<M>) -> Self {
+impl<M: MacPlacement, S> RadioAccess<M, S> {
+    pub(crate) const fn from_clocked(registers: WifiRadioRegisters<M, S>) -> Self {
         Self { registers }
     }
 
     /// The registers alone.
-    pub(crate) fn into_registers(self) -> WifiRadioRegisters<M> {
+    pub(crate) fn into_registers(self) -> WifiRadioRegisters<M, S> {
         self.registers
     }
 
+    /// The same registers with the MAC in the state `into` brings it to.
+    pub(crate) fn bring<T>(self, into: impl FnOnce(S) -> T) -> RadioAccess<M, T> {
+        RadioAccess {
+            registers: self.registers.bring(into),
+        }
+    }
+}
+
+impl<M: MacPlacement> RadioAccess<M> {
     pub fn wifi_mac_hal(&mut self) -> wifi_mac::WifiMacHal<'_, M> {
         wifi_mac::WifiMacHal::from_mac(&mut self.registers)
     }
@@ -548,7 +559,7 @@ impl RadioAccess {
         let (_shared, partitions) = crate::system::root::RadioHardware::for_host_test()
             .split(crate::system::root::host_place());
         let (mac, _rx_dma) = partitions.wifi.into_parts();
-        Self::from_clocked(mac)
+        Self::from_clocked(mac.bring(|mac| Open::of_modelled(mac.into_modelled())))
     }
 
     /// Replace the station TSF through this unique owner. A live HAL borrow

@@ -48,6 +48,7 @@ pub use receive_statistics::{
     DecodeErrorStatistics, DecodeErrorStatisticsDelta, HangStatistics, HangStatisticsDelta,
     PrimaryStatistics, PrimaryStatisticsDelta, ReceiveStatistics,
 };
+pub use stop::MAC_STOP_HOLD;
 pub use transmit::{
     MAC_TX_ABORT_SETTLE, MacAckSnr, MacAifsn, MacBackoff, MacDsssPreamble, MacHeApepLength,
     MacHeDcm, MacHeMcs, MacHeRate, MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters,
@@ -89,7 +90,7 @@ macro_rules! divisions {
             Mac<oer_portable_machine_mmio::hook::Hooked<'a, H>>
         {
             /// The MAC over `memory` of a test's hook.
-            fn hooked(hook: &'a H, memory: H::Memory) -> Self {
+            pub(crate) fn hooked(hook: &'a H, memory: H::Memory) -> Self {
                 Self {
                     $($name: registers::$division::new(
                         oer_portable_machine_mmio::Block::hooked(hook, memory)

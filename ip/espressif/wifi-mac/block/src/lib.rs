@@ -1,5 +1,4 @@
 #![no_std]
-#![forbid(unsafe_code)]
 
 //! Espressif's Wi-Fi MAC. The unit names no chip: a chip's register model
 //! makes its instance a type, binds the clocks, the reset and the interrupt it
@@ -26,10 +25,14 @@ pub mod registers {
 }
 
 mod mac;
+pub mod receive;
+mod state;
+
+pub use state::{AtReset, Halted, Open, Prepared, Unreset};
 
 pub use mac::{
     ColdPriorities, ColdStart, DecodeErrorStatistics, DecodeErrorStatisticsDelta, DelaySlot,
-    HangStatistics, HangStatisticsDelta, MAC_TX_ABORT_SETTLE, MINIMUM_TX_POWER_DBM,
+    HangStatistics, HangStatisticsDelta, MAC_STOP_HOLD, MAC_TX_ABORT_SETTLE, MINIMUM_TX_POWER_DBM,
     MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW, Mac, MacAckSnr, MacAifsn, MacAssociationId,
     MacBackoff, MacBeamformingReportRate, MacCcmpKeyIdentity, MacCryptoInterface, MacDsssPreamble,
     MacHeApepLength, MacHeAssociation, MacHeBssColor, MacHeDcm, MacHeDefaultPacketExtension,

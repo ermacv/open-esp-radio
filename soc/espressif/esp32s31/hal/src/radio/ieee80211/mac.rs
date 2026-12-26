@@ -26,6 +26,8 @@ use oer_ip_espressif_wifi_mac_block::{
 use oer_portable_time_contracts_settle::SettleLimit;
 use oer_portable_values_bounded::bits::U32;
 
+use oer_ip_espressif_wifi_mac_block::MAC_STOP_HOLD;
+
 use crate::radio::ieee80211::registers::{Chip, MacPlacement, StaTbttSchedule, WifiRadioRegisters};
 
 /// Complete identity of one hardware MAC interface.
@@ -35,14 +37,6 @@ pub struct MacInterfaceIdentity {
     pub address: [u8; 6],
     pub bssid: [u8; 6],
 }
-
-/// How long the MAC's stop request is held before the block's reset, or
-/// before its activity is read.
-///
-/// SOURCE: complete pinned `libpp.a[hal_mac.o]::hal_mac_deinit`, its wait
-/// after the stop request; run 230/3a (the vendor's order: the walker's
-/// edge, the stop request and 20 µs, then `RST_WIFIMAC`).
-pub const MAC_STOP_HOLD: SettleLimit = SettleLimit::constant::<20>();
 
 /// How long the MAC's activity is read for the MAC to go idle, after the
 /// request's own hold: several times the longest seen.
@@ -134,22 +128,6 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
     pub(crate) fn resume(&mut self) {
         self.registers.mac.release_stop_without_power_save();
         self.registers.select_wifi_no_power_save_regdma_link();
-    }
-
-    /// The MAC's stop request after the walker's edge, held for
-    /// [`MAC_STOP_HOLD`] on `counter`. Nothing is read: no activity field
-    /// decides the stop, whose end is the block's reset.
-    pub(crate) fn request_stop<K: oer_portable_time_contracts_settle::SettleCounter + ?Sized>(
-        &mut self,
-        edge: crate::radio::ieee80211::dma::receive::WalkerEdge,
-        counter: &K,
-    ) {
-        let crate::radio::ieee80211::dma::receive::WalkerEdge { .. } = edge;
-        self.registers.mac.request_stop_without_power_save();
-        oer_portable_time_contracts_settle::hold(oer_portable_time_contracts_settle::Settle::new(
-            MAC_STOP_HOLD,
-            counter,
-        ));
     }
 
     /// Start the station's TBTT schedule, as the vendor's power manager does at each beacon that

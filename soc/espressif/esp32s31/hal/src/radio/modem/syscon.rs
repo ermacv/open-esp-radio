@@ -215,9 +215,13 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
         super::ops::enable_wifi_mac_clocks(&mut self.peripherals.modem_syscon_clocks);
     }
 
-    #[doc(hidden)]
-    pub(crate) fn set_wifi_mac_reset(&mut self, reset: Reset) {
-        super::ops::set_wifi_mac_reset(&mut self.peripherals.modem_syscon_resets, reset);
+    /// The line that holds the Wi-Fi MAC's block in its reset, lent.
+    ///
+    /// SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS, S31_MODEM_SYSCON_STRUCT.
+    pub(crate) fn wifi_mac_reset_line(
+        &mut self,
+    ) -> crate::radio::ieee80211::registers::MacResetLine<'_, P::ModemSyscon> {
+        self.peripherals.modem_syscon_resets.lend().wifi_mac
     }
 
     pub fn clear_cold_start_wifi_control(&mut self) {

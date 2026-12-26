@@ -1,12 +1,14 @@
 //! A descriptor publishes the typed addresses it is given.
 
-use crate::layouts::{DmaRef, DmaWindowAddress, WifiRxDmaDescriptor};
+use oer_portable_memory_dma::{DmaRef, DmaWindowAddress};
 
-use crate::radio::ieee80211::dma::descriptor::{RxDescriptor, rx_armed_word};
+use super::{RxDescriptor, rx_armed_word};
+use crate::receive::tests::Memory;
+use crate::registers::layouts::WifiRxDmaDescriptor;
 
 #[test]
 fn a_descriptor_publishes_its_three_words() {
-    let layout = WifiRxDmaDescriptor::zeroed();
+    let layout = WifiRxDmaDescriptor::<Memory>::zeroed();
     let descriptor = RxDescriptor::of(&layout);
     let armed = rx_armed_word(1664).expect("fits");
     let buffer = DmaWindowAddress::model(0x2f00_1000);
@@ -15,8 +17,8 @@ fn a_descriptor_publishes_its_three_words() {
     assert_eq!(
         (
             descriptor.word0(),
-            descriptor.buffer_address(),
-            descriptor.next_address()
+            layout.buffer().read().address(),
+            layout.next().read().address()
         ),
         (armed, 0x2f00_1000, 0x2f00_2000)
     );

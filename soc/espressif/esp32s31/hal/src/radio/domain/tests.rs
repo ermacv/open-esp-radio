@@ -127,40 +127,50 @@ fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
     let _parts = radio.into_parts();
 }
 
+/// The pulse is the first two writes, one word held and let go; what the domain keeps in the block
+/// follows it, and nothing goes before it.
 #[test]
 fn the_mac_block_reset_pulses_before_it_writes_back() {
-    #[derive(Debug, PartialEq)]
-    enum Write {
-        Reset(oer_soc_espressif_esp32s31_pac::dictionaries::Reset),
-        WriteBack(crate::radio::phy::frequency::PhyChannelWidth),
-    }
-    struct Port(std::vec::Vec<Write>);
-    impl super::MacBlockResetPort for Port {
-        fn set_wifi_mac_reset(
-            &mut self,
-            reset: oer_soc_espressif_esp32s31_pac::dictionaries::Reset,
-        ) {
-            self.0.push(Write::Reset(reset));
-        }
-        fn write_back_wifi_mac_foreign_words(
-            &mut self,
-            width: crate::radio::phy::frequency::PhyChannelWidth,
-        ) {
-            self.0.push(Write::WriteBack(width));
-        }
-    }
-    let mut port = Port(std::vec::Vec::new());
-    super::reset_wifi_mac_block(
-        &mut port,
-        crate::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryBelow,
-    );
+    use crate::radio::phy::registers::journal::{RadioMemories, with_domain};
+    use oer_ip_espressif_wifi_mac_block::registers::resets;
+    use oer_portable_machine_mmio::ResetLine;
+    use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
+    use oer_soc_espressif_esp32s31_testing_models::regions;
+
+    let mut log = JournalLog::<AsWritten, Unmarked>::new(AsWritten);
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    let pulsed = with_domain(log, memories, |mut domain| {
+        domain.reset_wifi_mac_block(
+            crate::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryBelow,
+            |line| {
+                assert!(log.accesses().is_empty());
+                ResetLine::<resets::Mac>::assert(line);
+                ResetLine::<resets::Mac>::release(line);
+                log.accesses().len()
+            },
+        )
+    })
+    .expect("each memory holds its block's window");
+    let made = log.accesses();
+    let writes = |accesses: &[oer_portable_machine_model::Access]| {
+        accesses
+            .iter()
+            .filter(|access| access.direction == Direction::Write)
+            .map(|access| (access.region, access.value))
+            .collect::<std::vec::Vec<_>>()
+    };
+    let (pulse, back) = made.split_at(pulsed);
     assert_eq!(
-        port.0,
+        writes(pulse),
         [
-            Write::Reset(oer_soc_espressif_esp32s31_pac::dictionaries::Reset::Asserted),
-            Write::Reset(oer_soc_espressif_esp32s31_pac::dictionaries::Reset::Released),
-            Write::WriteBack(crate::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryBelow)
+            (regions::modem_syscon::REGION, 0x200),
+            (regions::modem_syscon::REGION, 0)
         ]
+    );
+    assert!(
+        !writes(back).is_empty(),
+        "the domain's words are written back"
     );
 }
 

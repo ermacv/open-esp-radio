@@ -7301,6 +7301,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "RX_DESCRIPTOR_BASE"
 offset = 0x84
+store-without-read = { sources = ["BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX"] }
 reset = { value = 0x800000 }
 description = "Complete first-descriptor address. The ROM and blob leaves publish the unmasked 32-bit pointer when installing a cold or repaired frontier; the selected high-address window separately completes the hardware last/next descriptor observations."
 

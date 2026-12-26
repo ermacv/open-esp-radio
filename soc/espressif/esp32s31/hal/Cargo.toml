@@ -87,6 +87,7 @@ oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 # What `test-support` gives the crate's own tests: a package's tests build
 # alone, not through a feature another package unifies into the workspace.
+oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block", features = ["test-support"] }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv", features = ["test-support"] }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma", features = ["test-support"] }

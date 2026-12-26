@@ -6,9 +6,15 @@ extern crate std;
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked, compare_runs};
 use oer_portable_time_values::Duration;
 
-use super::{MAC_STOP_HOLD, WifiMacHal};
+use oer_ip_espressif_wifi_mac_block::{
+    MAC_STOP_HOLD,
+    receive::WalkerEdge,
+    registers::{resets, rx_control::WalkerEnable},
+};
+use oer_portable_machine_mmio::{Fence, ResetLine};
+
+use super::WifiMacHal;
 use crate::radio::ieee80211::client::{HaltedMac, OpenMac, WifiOn};
-use crate::radio::ieee80211::dma::receive::WalkerEdge;
 use crate::radio::ieee80211::registers::channel::model::{BusyFor, MacActivityModel};
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac, with_mac_parts};
 use crate::radio::phy::frequency::PhyChannelWidth;
@@ -154,18 +160,24 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     let MacParts {
                         mut radio,
                         mut access,
-                        mut walker,
+                        walker,
                         ..
                     } = parts;
-                    walker.clear_mac_rx_walker_enable();
-                    walker.order_device_accesses();
+                    let mut walker = walker.into_modelled();
+                    walker.modify_rx_control(|w| {
+                        w.set_walker_enable(WalkerEnable::Disabled);
+                    });
+                    walker.order(Fence::All);
                     access.registers.stop_station_tbtt();
                     access.registers.stop_station_tsf();
                     access.registers.stop_softap_tsf();
                     access.registers.mac.close_interrupts();
                     access.registers.mac.request_stop_without_power_save();
                     held(log, 20);
-                    radio.reset_wifi_mac_block(width);
+                    radio.reset_wifi_mac_block(width, |line| {
+                        ResetLine::<resets::Mac>::assert(line);
+                        ResetLine::<resets::Mac>::release(line);
+                    });
                     access.registers.mac.erase_key_table();
                 })
                 .expect("each memory holds its block's window");
@@ -173,32 +185,4 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
         );
         assert_eq!(parted, None, "{busy:?}");
     }
-}
-
-/// The walker's cursor over the journal: LAST, a fence, NEXT, a fence.
-#[test]
-fn the_cursor_reads_its_two_words_in_order() {
-    use crate::radio::ieee80211::registers::rx::walker::{held::Operations, of};
-    use oer_portable_machine_mmio::Fence;
-    use oer_portable_machine_model::Entry;
-
-    let mut log = Log::new(busy_for(0));
-    let memories = RadioMemories::new(&mut log, 0);
-    let words = with_mac_parts(&log, memories, |mut parts| {
-        let _ = parts.walker.mac_rx_last_descriptor_low();
-        let _ = parts.walker.mac_rx_next_descriptor();
-        let alone = log.entries();
-        let _ = of(&mut parts.walker).cursor();
-        (alone, log.entries())
-    })
-    .expect("each memory holds its block's window");
-    let (alone, whole) = words;
-    let fence = Entry::Fence(Fence::All);
-    let [last, next] = alone.as_slice() else {
-        panic!("two reads: {alone:?}");
-    };
-    assert_eq!(
-        whole.get(2..),
-        Some([*last, fence, *next, fence].as_slice())
-    );
 }

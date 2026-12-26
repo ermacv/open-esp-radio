@@ -38,11 +38,11 @@ use oer_portable_memory_dma::{
 use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::{Index, Length};
 
-use super::{FLOOR, FRAME_AT};
 use crate::layouts::{
     DmaRef, DmaWindow, WifiTxDmaDescriptor, WifiTxDmaDescriptorBuffer, WifiTxDmaDescriptorControl,
     WifiTxDmaDescriptorNext, WifiTxMetadataEntry, WifiTxMetadataEntryMut,
 };
+use oer_ip_espressif_wifi_mac_block::receive::{FLOOR, FRAME_AT};
 
 #[cfg(test)]
 mod tests;

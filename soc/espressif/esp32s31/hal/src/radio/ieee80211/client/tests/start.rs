@@ -14,8 +14,10 @@ use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::{
     ColdPriorities, ColdStart, DelaySlot, Pti, TxPowerIndex, TxPowerPair, TxPowerTable,
-    registers::cold_handshake_control,
+    receive::{RxRingParts, RxTable},
+    registers::{RxDma, cold_handshake_control, rx_control::WalkerEnable, rx_descriptor_base},
 };
+use oer_portable_machine_mmio::{Fence, Placement, Reaches};
 use oer_portable_machine_model::{JournalLog, Read, Unmarked, compare_runs};
 use oer_portable_memory_dma::DmaRef;
 use oer_portable_memory_dma::arena::{Arena, ArenaPlace, Brand, Handle};
@@ -23,11 +25,9 @@ use oer_portable_memory_dma::placed::SharedPlaced;
 use oer_portable_memory_placement::OfOneTest;
 use oer_portable_values_bounded::bits::U32;
 
-use super::{BYTES, LONGEST, RING, TABLE_BASE};
 use crate::layouts::DmaWindow;
 use crate::radio::coex::CoexPti;
 use crate::radio::ieee80211::client::ResetMac;
-use crate::radio::ieee80211::dma::receive::{RxRing, RxRingParts, RxTable};
 use crate::radio::ieee80211::init::{
     MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy,
     MacSlowClockCalibration, MacSlowClockCalibrationSource, Started,
@@ -35,6 +35,14 @@ use crate::radio::ieee80211::init::{
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts, words};
 use crate::radio::phy::registers::journal::RadioMemories;
 use crate::types::{MacInterface, MacRtcCalibration, PhyLowRate};
+
+const SIZE: usize = 128;
+const RING: usize = 4;
+const BYTES: usize = 8 * SIZE;
+/// The longest unit the ring is sized for: every descriptor but the tail and the one held.
+const LONGEST: usize = (RING - 2) * SIZE;
+/// The table's model address, apart from the arena's.
+const TABLE_BASE: u32 = oer_portable_memory_dma::placed::host_base::<DmaWindow>() + 0x1_0000;
 
 type Answer = fn(&Read) -> u32;
 type Log = JournalLog<Answer, Unmarked>;
@@ -125,9 +133,37 @@ fn product<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfO
         ring,
     };
     let mut place = MaybeUninit::uninit();
-    let (mut ring, start) = RxRing::publish_cold::<LONGEST, _>(&mut place, parts, &mut open);
+    let (mut ring, start) = open.publish_ring::<LONGEST, _, _, _, _>(&mut place, parts);
     let enabled = ring.enable_walker(start);
     open.start_receive(&enabled);
+}
+
+/// The walker's enable, written by the generated accessor.
+fn walker_enable<P: Placement>(walker: &mut RxDma<P>, enable: WalkerEnable) {
+    walker.modify_rx_control(|w| {
+        w.set_walker_enable(enable);
+    });
+}
+
+/// `mac_rxbuf_init`: its four words, a fence, and the whole BASE, a fence behind it.
+fn walker_published<P: Reaches<DmaWindow>>(walker: &mut RxDma<P>) {
+    walker.modify_rx_descriptor_upper_limit(|w| {
+        w.set_offset(U32::constant::<0x7_ffff>());
+    });
+    walker.modify_rx_descriptor_lower_limit(|w| {
+        w.set_offset(U32::constant::<4>());
+    });
+    walker.modify_rx_descriptor_high_window::<DmaWindow>(|w| {
+        w.set_address_high_prefix();
+    });
+    walker.modify_word_007c_opaque(|w| {
+        w.set_rx_control_buffer_offset(0);
+    });
+    walker.order(Fence::All);
+    walker.store_rx_descriptor_base::<DmaWindow>(rx_descriptor_base::Whole {
+        address: DmaRef::model(TABLE_BASE),
+    });
+    walker.order(Fence::All);
 }
 
 /// The same, operation by operation.
@@ -138,20 +174,19 @@ fn product<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfO
 /// and the walker's first clear are this HAL's.
 fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     let MacParts {
-        mut access,
-        mut walker,
-        ..
+        mut access, walker, ..
     } = parts;
+    let mut walker = walker.into_modelled();
     let registers = &mut access.registers;
-    walker.clear_mac_rx_walker_enable();
-    walker.order_device_accesses();
+    walker_enable(&mut walker, WalkerEnable::Disabled);
+    walker.order(Fence::All);
     registers.mac.request_cold_start();
     assert_eq!(registers.mac.cold_start(), ColdStart::Ready);
     registers.mac.hold();
     registers.mac.init_txrx_prefix();
     registers.mac.init_txrx_callbacks(DelaySlot::from_random(3));
     registers.mac.init_txrx_suffix();
-    walker.clear_mac_rx_walker_enable();
+    walker_enable(&mut walker, WalkerEnable::Disabled);
     registers.mac.init_receive_policies();
     registers.mac.init_he_prefix();
     registers.mac.init_he_suffix();
@@ -161,7 +196,9 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     registers.mac.initialize_crypto_bypass();
     registers.mac.init_antenna();
     registers.mac.init_tail();
-    walker.enable_mac_rx_hw_beacon_reload();
+    walker.modify_rx_control(|w| {
+        w.set_rxbuf_reload_use_hw_beacon_enable();
+    });
     registers.start_timer_update_by_slow_clock(MacRtcCalibration::from_osi_value(0x1_2345));
     let [one, two, three, four] = [
         Pti::from_bits(U32::constant::<1>()),
@@ -188,20 +225,41 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     registers.mac.open_core();
     // The ring's cold publication: BASE is its first descriptor, written once
     // the descriptors are in memory.
-    walker.initialize_mac_rx_buffer_prefix();
-    walker.order_device_accesses();
-    walker.write_mac_rx_descriptor_base(DmaRef::model(TABLE_BASE));
-    walker.order_device_accesses();
+    walker_published(&mut walker);
     // The walker's start, then the MAC's release.
-    walker.order_device_accesses();
-    walker.publish_mac_rx_walker_enable();
-    walker.order_device_accesses();
+    walker.order(Fence::All);
+    walker_enable(&mut walker, WalkerEnable::Enabled);
+    walker.order(Fence::All);
     registers.mac.release_stop_without_power_save();
     registers.select_wifi_no_power_save_regdma_link();
     // The product's MAC is let go with its run here: its timers are stopped.
     registers.stop_station_tbtt();
     registers.stop_station_tsf();
     registers.stop_softap_tsf();
+}
+
+/// The tests' own placement: a static of the test's image, never published.
+macro_rules! test_static {
+    (static $name:ident: $ty:ty = zeroed in $section:literal, for $right:ty;) => {
+        static $name: oer_portable_memory_dma::placed::DmaStatic<$right, $ty> =
+            // SAFETY: the test publishes no address of it to any hardware.
+            unsafe { oer_portable_memory_dma::placed::DmaStatic::placed() };
+    };
+}
+
+/// One run a brand: a brand's place is claimed once.
+macro_rules! brand {
+    ($name:ident) => {
+        #[expect(unsafe_code, reason = "the tests' placement")]
+        mod $name {
+            oer_portable_memory_placement::own_series! { pub(crate) Series; }
+            oer_portable_memory_dma::arena! {
+                pub(crate) Rx: window crate::layouts::DmaWindow, count 8, size 128, floor 56,
+                    placed by test_static in ".dma.bss.receive_test",
+                        for oer_portable_memory_placement::Own<Series>;
+            }
+        }
+    };
 }
 
 brand!(over_zeros);

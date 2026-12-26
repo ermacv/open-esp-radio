@@ -31,7 +31,7 @@ use super::{
 };
 
 /// The walker's anomaly as the ring's order reports it.
-type RingAnomaly = Anomaly<crate::layouts::WifiRxDmaDescriptorControl>;
+type RingAnomaly = Anomaly<WifiRxDmaDescriptorControl>;
 
 /// One service with the old view's shape: `f` walks, then the walk ends.
 fn serve<B, K, R>(
@@ -40,7 +40,7 @@ fn serve<B, K, R>(
     f: impl FnOnce(&mut Walk<'_, RING, Atoms<'_, B, BYTES, RING, ModelWalker, K>>) -> R,
 ) -> Result<R, (RingAnomaly, R)>
 where
-    B: Brand<Window = DmaWindow>,
+    B: Brand<Window = Memory>,
     K: SettleCounter + ?Sized,
 {
     let mut service = ring.service(counter);
@@ -66,7 +66,7 @@ fn lend<B, K>(
     spare: Handle<B>,
 ) -> Handle<B>
 where
-    B: Brand<Window = DmaWindow>,
+    B: Brand<Window = Memory>,
     K: SettleCounter + ?Sized,
 {
     match unit.exchange() {
@@ -74,13 +74,30 @@ where
         Err((blocked, _)) => panic!("{blocked:?}"),
     }
 }
-use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor};
-use crate::radio::ieee80211::client::{OpenMac, ResetMac};
-use crate::radio::ieee80211::dma::descriptor::{RxDescriptor, rx_landed_word};
-use crate::radio::ieee80211::registers::{HostMemory, HostWords};
-use crate::system::owner::RadioAccess;
+use super::descriptor::{RxDescriptor, rx_landed_word};
+use super::walker::held::{Held, Key, Operations};
+use crate::registers::layouts::{WifiRxDmaDescriptor, WifiRxDmaDescriptorControl};
+use crate::{AtReset, Mac, Open};
+use oer_portable_machine_mmio::{Addresses, At, Instance, hook::Hooked};
+use oer_portable_machine_model::{JournalLog, Read, Region, Unmarked};
+use oer_portable_memory_dma::{DmaRef, DmaWindow};
+use oer_portable_values_address_space::Address;
 
-use crate::radio::ieee80211::registers::rx::walker::held::{Held, Key, Operations};
+/// The memory the tests' ring lies in.
+pub(crate) struct Memory;
+
+impl DmaWindow for Memory {
+    const RANGE: core::ops::Range<u32> = 0x2f00_0000..0x2f08_0000;
+}
+
+/// A journal of the MAC's words, each as written.
+pub(crate) type Log = JournalLog<fn(&Read) -> u32, Unmarked>;
+
+/// The block's region in the journal.
+pub(crate) fn region() -> Region {
+    Region::new("WIFI_MAC", Address::new(0x1000), crate::registers::SIZE)
+        .expect("the block's region")
+}
 
 /// The walker's registers as the ring uses them: what it was told, and the
 /// cursor each read reports (the last one again when none is queued); or,
@@ -102,18 +119,18 @@ pub(crate) struct ModelWalker {
     inert: usize,
 }
 
-impl Walker for ModelWalker {
-    type Placement = HostMemory<'static>;
+impl Walker<Memory> for ModelWalker {
+    type Placement = Placed;
 }
 
-impl Held for ModelWalker {
+impl Held<Memory> for ModelWalker {
     type Operations = Self;
     fn operations(&mut self, Key { _private: () }: Key) -> &mut Self {
         self
     }
 }
 
-impl Operations for ModelWalker {
+impl Operations<Memory> for ModelWalker {
     fn cursor(&mut self) -> (u32, u32) {
         if let Some(links) = &self.links {
             return links.cursor();
@@ -126,7 +143,7 @@ impl Operations for ModelWalker {
     fn initialize_prefix(&mut self) {
         self.prefix = true;
     }
-    fn write_base(&mut self, head: DmaRef<WifiRxDmaDescriptor>) {
+    fn write_base(&mut self, head: DmaRef<WifiRxDmaDescriptor<Memory>>) {
         self.base = Some(head.address().get());
         if let Some(links) = &mut self.links
             && links.next.is_none()
@@ -179,7 +196,7 @@ impl Operations for ModelWalker {
 /// HW_RX_ADDRESSED_TAIL_REFUSED_20261127).
 pub(crate) struct Links {
     /// The hardware's own way to the descriptors the ring's table holds.
-    descriptors: core::ptr::NonNull<RxDescriptors<RING>>,
+    descriptors: core::ptr::NonNull<RxDescriptors<Memory, RING>>,
     base: u32,
     last: Option<usize>,
     next: Option<usize>,
@@ -207,7 +224,7 @@ enum Landed {
 
 impl Links {
     /// The descriptors, as the walker reaches them beside the ring's table.
-    fn descriptors(&self) -> &RxDescriptors<RING> {
+    fn descriptors(&self) -> &RxDescriptors<Memory, RING> {
         #[expect(unsafe_code, reason = "the test is the hardware")]
         // SAFETY: the table's descriptors lie in a static for the test's
         // length; the walker's model reads and writes them only through
@@ -221,7 +238,10 @@ impl Links {
         self.base + 12 * index as u32
     }
     fn index(&self, address: u32) -> Option<usize> {
-        crate::radio::ieee80211::dma::descriptor::descriptor_ring_index(address, self.base, RING)
+        {
+            let bytes = u32::try_from(WifiRxDmaDescriptor::<Memory>::SIZE).unwrap();
+            (0..RING).find(|index| address == self.base + *index as u32 * bytes)
+        }
     }
     fn link(&self, index: usize) -> Option<usize> {
         match RxDescriptor::of(&self.descriptors()[index]).next_address() {
@@ -331,7 +351,7 @@ macro_rules! test_static {
 const TABLE_BASE: u32 = ARENA_BASE + 0x1_0000;
 
 /// Where the host model places the arena, as each placed static.
-const ARENA_BASE: u32 = oer_portable_memory_dma::placed::host_base::<DmaWindow>();
+const ARENA_BASE: u32 = oer_portable_memory_dma::placed::host_base::<Memory>();
 
 const SIZE: usize = 128;
 const RING: usize = 4;
@@ -345,7 +365,7 @@ macro_rules! brand {
         mod $name {
             oer_portable_memory_placement::own_series! { pub(crate) Series; }
             oer_portable_memory_dma::arena! {
-                pub(crate) Rx: window crate::layouts::DmaWindow, count 8, size 128, floor 56,
+                pub(crate) Rx: window crate::receive::tests::Memory, count 8, size 128, floor 56,
                     placed by test_static in ".dma.bss.receive_test",
                         for oer_portable_memory_placement::Own<Series>;
             }
@@ -355,9 +375,9 @@ macro_rules! brand {
 
 type Ring<B> = RxRing<B, BYTES, RING, ModelWalker>;
 
-impl<B: Brand<Window = DmaWindow>> Ring<B> {
+impl<B: Brand<Window = Memory>> Ring<B> {
     /// The descriptor `index`, for the test that is its hardware.
-    fn descriptor(&self, index: usize) -> RxDescriptor<'_> {
+    fn descriptor(&self, index: usize) -> RxDescriptor<'_, Memory> {
         RxDescriptor::of(&self.table.descriptors[index])
     }
 }
@@ -365,21 +385,24 @@ impl<B: Brand<Window = DmaWindow>> Ring<B> {
 /// The ring over its own brand, built cold, with the spares the arena has
 /// beyond the ring, the walker's start and the first byte of the
 /// arena's place.
-struct Bench<B: Brand<Window = DmaWindow> + 'static> {
+struct Bench<B: Brand<Window = Memory> + 'static> {
     ring: Occupied<'static, Ring<B>>,
-    start: Option<WalkerStart>,
+    start: Option<WalkerStart<Placed>>,
     spares: Vec<Handle<B>>,
     place: *mut u8,
 }
 
+/// The placement of the model walker's MAC.
+type Placed = Hooked<'static, Log>;
+
 /// The registers of a MAC of the model walker's placement.
-fn mac() -> RadioAccess<HostMemory<'static>> {
-    let words = Box::leak(Box::new(HostWords::filled(0)));
-    RadioAccess::from_clocked(words.owners().registers)
+fn mac() -> Mac<Placed> {
+    let mut log = Log::new(Read::written);
+    let memory = log.block(region(), 0);
+    Mac::hooked(Box::leak(Box::new(log)), memory)
 }
 
-fn bench<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfOneTest>>() -> Bench<B>
-{
+fn bench<B: Brand<Window = Memory, Place = ArenaPlace<B, BYTES>, Right: OfOneTest>>() -> Bench<B> {
     let (arena, fresh) = Arena::<B, BYTES>::claim(B::Right::right());
     let mut fresh: Vec<_> = fresh.collect();
     let spares = fresh.split_off(RING);
@@ -394,7 +417,7 @@ fn bench<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfOne
         ring,
     };
     let (ring, start) =
-        RxRing::publish_cold::<LONGEST, _>(place, parts, &mut OpenMac::for_journal(mac()));
+        RxRing::publish_cold::<LONGEST>(place, parts, &mut Open::of_modelled(mac()));
     Bench {
         ring,
         start: Some(start),
@@ -403,14 +426,14 @@ fn bench<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfOne
     }
 }
 
-impl<B: Brand<Window = DmaWindow> + 'static> Bench<B> {
+impl<B: Brand<Window = Memory> + 'static> Bench<B> {
     /// Descriptor `index`'s DMA address.
     fn descriptor_address(&self, index: usize) -> u32 {
         self.ring.table.base() + 12 * index as u32
     }
 
     /// The walker started, once.
-    fn enable(&mut self) -> WalkerEnabled {
+    fn enable(&mut self) -> WalkerEnabled<Placed> {
         let start = self.start.take().unwrap();
         self.ring.enable_walker(start)
     }
@@ -472,7 +495,7 @@ impl<B: Brand<Window = DmaWindow> + 'static> Bench<B> {
         (start == tail.advance(2)).then(|| tail.advance(1).get())
     }
 
-    fn arm_word(&self) -> crate::layouts::WifiRxDmaDescriptorControl {
+    fn arm_word(&self) -> WifiRxDmaDescriptorControl {
         RxRing::<B, BYTES, RING, ModelWalker>::ARMED
     }
 }
@@ -678,7 +701,7 @@ fn a_chain_is_copied_from_its_unit_s_first_octet_and_re_armed_after() {
     #[expect(unsafe_code, reason = "the test is the hardware")]
     // SAFETY: the descriptors lie in a static for the test's length and are
     // read only through their volatile words.
-    let table: &RxDescriptors<RING> = unsafe { table.as_ref() };
+    let table: &RxDescriptors<Memory, RING> = unsafe { table.as_ref() };
     let clock = VirtualCounter::new(0, 0);
     let copied = serve(&mut bench.ring, &clock, |view| match view.next_unit() {
         Some(Offered::Chain(chain)) => {
@@ -784,7 +807,7 @@ type Served<B> = Result<Option<Handle<B>>, (RingAnomaly, Option<Handle<B>>)>;
 
 /// Serve one view in which the keeper lends the first single unit, or
 /// copies nothing: what it was handed.
-fn lend_first<B: Brand<Window = DmaWindow> + 'static>(
+fn lend_first<B: Brand<Window = Memory> + 'static>(
     bench: &mut Bench<B>,
     clock: &impl SettleCounter,
 ) -> Served<B> {
@@ -893,13 +916,13 @@ fn a_stopped_ring_s_release_gives_every_buffer_back_and_publishes_again() {
     .unwrap();
     let edge = bench.ring.stop_walker(enabled);
     assert!(!bench.ring.walker.enabled, "the walker's edge");
-    let crate::radio::ieee80211::dma::receive::WalkerEdge { .. } = edge;
+    let super::WalkerEdge { .. } = edge;
     let Bench {
         mut ring, spares, ..
     } = bench;
     // The block's reset sets the enable again.
     ring.walker.enabled = true;
-    let (parts, place) = RxRing::release(ring, &ResetMac::for_journal(mac()));
+    let (parts, place) = RxRing::release(ring, &AtReset::of_modelled(mac()));
     assert!(!parts.walker.enabled, "off before a buffer is anyone's");
     assert_eq!(
         parts
@@ -916,12 +939,12 @@ fn a_stopped_ring_s_release_gives_every_buffer_back_and_publishes_again() {
         "the lent unit is out, every other buffer back"
     );
     let (again, _start) =
-        RxRing::publish_cold::<LONGEST, _>(place, parts, &mut OpenMac::for_journal(mac()));
+        RxRing::publish_cold::<LONGEST>(place, parts, &mut Open::of_modelled(mac()));
     let buffers: Vec<u32> = again
         .table
         .descriptors
         .iter()
-        .map(|layout| RxDescriptor::of(layout).buffer_address())
+        .map(|layout| layout.buffer().read().address())
         .collect();
     assert_eq!(
         buffers,
@@ -1038,7 +1061,7 @@ fn a_chain_shows_its_continuations_words_as_the_walker_left_them() {
 
 /// Serve the ring, copying every unit in place up to `take` units (all with
 /// `None`), the next one dropped: the units given.
-fn serve_copying<B: Brand<Window = DmaWindow> + 'static>(
+fn serve_copying<B: Brand<Window = Memory> + 'static>(
     bench: &mut Bench<B>,
     take: Option<usize>,
 ) -> usize {
@@ -1050,7 +1073,7 @@ fn serve_copying<B: Brand<Window = DmaWindow> + 'static>(
 
 /// As [`serve_copying`], the anomaly with the units given. The counter moves
 /// 5 cycles at every sample, so a settle that never holds ends.
-fn serve_copying_or_anomaly<B: Brand<Window = DmaWindow> + 'static>(
+fn serve_copying_or_anomaly<B: Brand<Window = Memory> + 'static>(
     bench: &mut Bench<B>,
     take: Option<usize>,
 ) -> Result<usize, (RingAnomaly, usize)> {
@@ -1234,7 +1257,7 @@ fn after_every_service_the_walker_s_way_on_reaches_every_armed_descriptor() {
 }
 
 /// A ring written whole, its tail too, by frames nobody acknowledges.
-fn written_whole<B: Brand<Window = DmaWindow> + 'static>(bench: &mut Bench<B>) {
+fn written_whole<B: Brand<Window = Memory> + 'static>(bench: &mut Bench<B>) {
     bench.follow_links();
     let _enabled = bench.enable();
     for _ in 0..RING - 1 {
@@ -1280,13 +1303,24 @@ fn a_view_s_doorbell_never_accepted_stops_at_the_anomaly_with_last_withheld() {
     assert!(!bench.links().armed(RING - 2), "LAST not re-armed");
 }
 
+/// An instance whose registers no test touches: the ring as an image has it.
+struct Placeless;
+
+impl Instance for Placeless {
+    const BASE: usize = 0x2010_4000;
+}
+
+impl Addresses for Placeless {
+    type Memory = Memory;
+}
+
 /// The ring's parts, the ring and its place cross to another task by their
 /// type: the table holds its descriptors exclusively.
 #[test]
 fn the_ring_s_parts_the_ring_and_its_place_are_send() {
     fn send<T: Send>() {}
-    type Walker = crate::radio::ieee80211::registers::WifiRxDmaRegisters;
-    send::<RxTable<RING>>();
+    type Walker = super::ReceiveWalker<At<Placeless>>;
+    send::<RxTable<Memory, RING>>();
     send::<super::RxRingParts<cold::Rx, BYTES, RING, Walker>>();
     send::<RxRing<cold::Rx, BYTES, RING, Walker>>();
     send::<Occupied<'static, RxRing<cold::Rx, BYTES, RING, Walker>>>();
@@ -1297,10 +1331,8 @@ fn the_ring_s_parts_the_ring_and_its_place_are_send() {
 /// drops the ring, and so must give no memory away. Its release alone does.
 #[test]
 fn a_ring_let_go_gives_no_memory_away() {
-    type Walker = crate::radio::ieee80211::registers::WifiRxDmaRegisters;
+    type Walker = super::ReceiveWalker<At<Placeless>>;
     assert!(!core::mem::needs_drop::<
         RxRing<cold::Rx, BYTES, RING, Walker>,
     >());
 }
-
-mod start;
