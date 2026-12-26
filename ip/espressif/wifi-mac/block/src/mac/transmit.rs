@@ -1592,6 +1592,44 @@ impl<P: Placement> Mac<P> {
         P: Reaches<M>,
     {
         let MacTxTimedOut { queue } = timed_out;
+        self.stop_waiting(queue, counter, aborted)
+    }
+
+    /// Take `queue` back though its timeout's edge has not risen: the sequence of
+    /// [`Self::abort_mac_tx`]. The caller's own state is the proof that the queue holds a chain. One
+    /// that the MAC already took, its VALID clear, is on the air, and nothing is written for it.
+    pub fn take_back_mac_tx<
+        M: DmaWindow,
+        K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
+    >(
+        &mut self,
+        queue: MacTxQueueIndex,
+        counter: &K,
+    ) -> MacTxAbortOutcome<()>
+    where
+        P: Reaches<M>,
+    {
+        if !queue::queue_valid(&self.tx_queue_control, queue) {
+            return MacTxAbortOutcome::OnAir;
+        }
+        self.stop_waiting(queue, counter, |_aborted| ())
+    }
+
+    /// [`Self::abort_mac_tx`] of `queue`.
+    fn stop_waiting<
+        'registers,
+        M: DmaWindow,
+        K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
+        R,
+    >(
+        &'registers mut self,
+        queue: MacTxQueueIndex,
+        counter: &K,
+        aborted: impl FnOnce(MacTxQueueAborted<'registers>) -> R,
+    ) -> MacTxAbortOutcome<R>
+    where
+        P: Reaches<M>,
+    {
         let common = &mut self.tx_common;
         let queue_control = &mut self.tx_queue_control;
         queue::set_cca_force(common, U32::constant::<3>());
@@ -1607,10 +1645,16 @@ impl<P: Placement> Mac<P> {
         if was_valid {
             queue::disable_queue::<M, P>(queue_control, queue);
         }
-        // Sampled after the disable: an edge rising until then would
+        // Sampled after the disable: an edge or a collision rising until then would
         // otherwise stay for the queue's next publication.
-        if queue::timeout_pending(common, queue) {
+        let [collided, timed_out] = queue::not_sent(common);
+        if timed_out.includes(queue.set()) {
             queue::acknowledge_timeout(common, queue);
+        }
+        if was_valid && collided.includes(queue.set()) {
+            // The bit cleared before the disable would send the chain.
+            common.order(Fence::All);
+            queue::acknowledge_collision(common, queue);
         }
         common.order(Fence::All);
         if was_valid {

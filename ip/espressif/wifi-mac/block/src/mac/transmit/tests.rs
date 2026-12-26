@@ -475,14 +475,8 @@ fn a_collided_queue_is_disabled_before_its_bit_goes() {
             |mac| {
                 queue::disable_queue::<Memory, _>(&mut mac.tx_queue_control, queue);
                 mac.tx_queue_control.order(Fence::All);
-                let clears = &mut mac.tx_common;
-                match queue {
-                    MacTxQueueIndex::Zero => clears.trigger_queue_state_clear_collision_queue_0(),
-                    MacTxQueueIndex::One => clears.trigger_queue_state_clear_collision_queue_1(),
-                    MacTxQueueIndex::Two => clears.trigger_queue_state_clear_collision_queue_2(),
-                    MacTxQueueIndex::Three => clears.trigger_queue_state_clear_collision_queue_3(),
-                }
-                clears.order(Fence::All);
+                acknowledge_collision_of(mac, queue);
+                mac.tx_common.order(Fence::All);
             },
         );
     }
@@ -620,8 +614,18 @@ fn aborted_as(mac: &mut Registers<'_>, queue: MacTxQueueIndex, valid: bool) {
     mac.tx_common.read_queue_state();
 }
 
-/// Over words of ones the queue is valid and its timeout's edge is up; over
-/// zeros it is neither.
+fn acknowledge_collision_of(mac: &mut Registers<'_>, queue: MacTxQueueIndex) {
+    let clears = &mut mac.tx_common;
+    match queue {
+        MacTxQueueIndex::Zero => clears.trigger_queue_state_clear_collision_queue_0(),
+        MacTxQueueIndex::One => clears.trigger_queue_state_clear_collision_queue_1(),
+        MacTxQueueIndex::Two => clears.trigger_queue_state_clear_collision_queue_2(),
+        MacTxQueueIndex::Three => clears.trigger_queue_state_clear_collision_queue_3(),
+    }
+}
+
+/// Over words of ones the queue is valid, and its timeout's edge and its collision are up: the
+/// collision goes behind the disable. Over zeros it is none of them.
 #[test]
 fn an_abort_settles_and_disables_a_queue_that_is_still_valid() {
     for queue in MacTxQueueIndex::ALL {
@@ -660,6 +664,41 @@ fn an_abort_settles_and_disables_a_queue_that_is_still_valid() {
                     MacTxQueueIndex::Three => common.trigger_queue_state_clear_timeout_queue_3(),
                 }
                 common.order(Fence::All);
+                acknowledge_collision_of(mac, queue);
+                mac.tx_common.order(Fence::All);
+            },
+        );
+    }
+}
+
+/// A queue taken back without its edge: as an abort where it waits still, and one read where the
+/// MAC has its chain.
+#[test]
+fn a_queue_is_taken_back_without_its_edge_while_it_waits() {
+    for queue in MacTxQueueIndex::ALL {
+        let take = |mac: &mut Registers<'_>| {
+            mac.take_back_mac_tx::<Memory, _>(queue, &TickingClock::default())
+        };
+        assert_eq!(read(u32::MAX, take), MacTxAbortOutcome::Aborted(()));
+        assert_eq!(read(0, take), MacTxAbortOutcome::OnAir);
+        same_answered(
+            |_| u32::MAX,
+            |mac| {
+                take(mac);
+            },
+            |mac| {
+                mac.tx_queue_control.read_control_n(queue.bank());
+                let edge = MacTxTimedOut { queue };
+                mac.abort_mac_tx::<Memory, _, _>(edge, &TickingClock::default(), |_aborted| ());
+            },
+        );
+        same_answered(
+            |_| 0,
+            |mac| {
+                take(mac);
+            },
+            |mac| {
+                mac.tx_queue_control.read_control_n(queue.bank());
             },
         );
     }

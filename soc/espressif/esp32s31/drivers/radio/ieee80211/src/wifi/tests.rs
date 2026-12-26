@@ -449,7 +449,7 @@ struct Stand<'p, 'id, H: Dma, L: Layout> {
     /// What may go wrong now.
     wrongs: Vec<Wrong>,
     /// Whether the air keeps its chains.
-    holds: bool,
+    holds: Holds,
     /// The queues whose chains are on the air.
     on: Vec<oer_ip_espressif_wifi_mac_block::MacTxQueueIndex>,
     rooms: Vec<Room<TxRoom<H::Brand, PLACE, TX_BYTES>, FRAMES>>,
@@ -579,12 +579,23 @@ impl<'p, 'id, H: Dma, L: Layout + 'static> Stand<'p, 'id, H, L> {
             clock,
             handler,
             wrongs: [Wrong::Walk, Wrong::Fatal, Wrong::Phy].to_vec(),
-            holds: false,
+            holds: Holds::Nothing,
             on: Vec::new(),
             rooms: Vec::new(),
             blocks: Vec::new(),
         }
     }
+}
+
+/// What the air does with a started chain.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Holds {
+    /// It goes and ends.
+    Nothing,
+    /// It goes and does not end.
+    Air,
+    /// It waits.
+    Medium,
 }
 
 /// How long the MAC's ready edge may take.
@@ -616,10 +627,12 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
     fn air(&mut self) {
         let queues = self.queues();
         for started in queues.started() {
-            queues.take_on_air(started.queue);
-            self.on.push(started.queue);
+            if self.holds != Holds::Medium {
+                queues.take_on_air(started.queue);
+                self.on.push(started.queue);
+            }
         }
-        if !self.holds {
+        if self.holds == Holds::Nothing {
             for queue in self.on.drain(..) {
                 queues.end(queue);
             }
@@ -732,10 +745,13 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
     }
     fn wait_until(&mut self, _: Instant) {}
     fn hold_air(&mut self) {
-        self.holds = true;
+        self.holds = Holds::Air;
+    }
+    fn hold_medium(&mut self) {
+        self.holds = Holds::Medium;
     }
     fn release_air(&mut self) {
-        self.holds = false;
+        self.holds = Holds::Nothing;
     }
     fn send<I: InterfaceRole>(&mut self, category: WmmAccessCategory) {
         let room = self
@@ -772,6 +788,10 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
                         outcome: TxOutcome::Indeterminate(_),
                         ..
                     } => suite::Acknowledged::Unknown,
+                    Sent::Single {
+                        outcome: TxOutcome::Withdrawn,
+                        ..
+                    } => suite::Acknowledged::Withdrawn,
                     _ => suite::Acknowledged::No,
                 },
             )
@@ -1010,6 +1030,10 @@ cases! {
         |stand, rights| suite::a_second_run_is_as_the_first(&mut stand, rights);
     a_stop_ends_everything_on_the_air: StationModel, "wifi_test_air",
         |stand, rights| suite::a_stop_ends_everything_on_the_air(&mut stand, rights);
+    a_closing_gate_takes_back_what_waits_for_the_air: StationModel, "wifi_test_waiting",
+        |stand, rights| {
+            suite::a_closing_gate_takes_back_what_waits_for_the_air(&mut stand, rights);
+        };
     the_gates_closing_waits_for_the_air: StationModel, "wifi_test_gate",
         |stand, rights| suite::the_gates_closing_waits_for_the_air(&mut stand, rights);
     a_retune_begins_under_a_gate_the_port_shut: StationModel, "wifi_test_retune",
@@ -1172,6 +1196,34 @@ cases! {
                     writes_of(steps, || mac.wifi_mac_hal().stop_access_point_tsf()),
                 );
             }
+        };
+}
+
+cases! {
+    // Nobody wakes the port for a chain that the MAC says nothing of: it names the instant itself,
+    // and says the fact at it.
+    a_chain_that_only_waits_is_found_by_the_ports_clock: StationModel, "wifi_test_bound",
+        |stand, rights| {
+            let mut cx = Context::from_waker(Waker::noop());
+            let stopped = rights.stopped.expect("the radio is stopped");
+            let port = &mut stand.port;
+            let starting = RadioPort::start(port, stopped, channel(), Instant::EPOCH);
+            let started = port.poll_start(starting, &mut cx, Instant::EPOCH);
+            assert!(matches!(started, Ok(StartPoll::Running(..))));
+            suite::Harness::hold_medium(&mut stand);
+            suite::Harness::send::<oer_protocols_ieee80211_contracts_lower_mac::owner::Station>(&mut stand, WmmAccessCategory::BestEffort);
+            let due = stand.port.deadline().expect("the chain is bound");
+            let before = stand.port.poll_facts(&mut cx, stand.clock.now());
+            assert_eq!(before.tx, Signal::Quiet);
+            let left = due.checked_duration_since(stand.clock.now()).expect("it is ahead");
+            stand.clock.advance(left).unwrap();
+            let at = stand.port.poll_facts(&mut cx, stand.clock.now());
+            assert_eq!((at.tx, at.needs_stop), (Signal::Raised, Signal::Quiet));
+            assert_eq!(
+                suite::Harness::settle(&mut stand),
+                Some((WmmAccessCategory::BestEffort, suite::Acknowledged::Withdrawn))
+            );
+            assert_eq!(stand.port.deadline(), None);
         };
 }
 

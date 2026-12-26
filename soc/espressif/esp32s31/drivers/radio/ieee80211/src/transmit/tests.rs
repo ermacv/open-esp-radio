@@ -14,7 +14,9 @@ use oer_portable_memory_dma::{
     placed::Placed,
 };
 use oer_portable_memory_placement::{OfOneTest, zeroed::ZeroedStatic};
+use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, EdcaParameterSet, GroupAt, PairwiseAt, PortRates, Protection, SupportedEdca,
 };
@@ -237,7 +239,25 @@ impl TxIndication for Raised {
 
 /// A counter of one cycle a microsecond that moves one at every sample.
 #[derive(Default)]
-struct Ticking(core::cell::Cell<u32>);
+struct Ticking(core::cell::Cell<u32>, core::cell::Cell<u64>);
+
+impl Ticking {
+    /// The clock of the bounds goes on by `span`.
+    fn pass(&self, span: Duration) {
+        self.1.set(self.1.get() + span.as_micros());
+    }
+
+    /// The clock is at `at`.
+    fn pass_to(&self, at: Instant) {
+        self.1.set(at.as_micros());
+    }
+}
+
+impl Clock for Ticking {
+    fn now(&self) -> Instant {
+        Instant::from_micros(self.1.get())
+    }
+}
 
 impl SettleCounter for Ticking {
     type Counter = Self;
@@ -614,10 +634,7 @@ fn an_anomaly_does_not_hide_the_other_queues_ends() {
         };
         assert!(is_acked(outcome));
         assert_eq!(bench.raised.0, 1);
-        assert_eq!(
-            bench.end(),
-            Ending::Settled(2, TxOutcome::Ended(SingleEnd::ContentionLimit(None)))
-        );
+        assert_eq!(bench.end(), Ending::Settled(2, TxOutcome::Withdrawn));
         assert_eq!(bench.end(), Ending::Nothing, "the first is held");
     });
 }
@@ -725,6 +742,7 @@ fn each_completion_reads_as_its_dictionarys_end() {
         ("CTS timeout", status(2, 0), cts),
         ("RTS error, collision", status(1, 1), collision),
         ("RTS error, key", status(1, 0xc0), key),
+        ("RTS error, unnamed", status(1, 0x40), collision),
         ("TX error 0: CTS timeout", status(4, 0), cts),
         ("TX error 1: collision", status(4, 1), collision),
         ("TX error 2: ACK timeout", status(4, 2), ack_timeout),
@@ -757,7 +775,6 @@ fn what_the_hardware_must_not_give_raises_one_indication_and_holds_the_chain() {
         ("status 6", status(6, 0)),
         ("TX error 16: refused before the air", status(4, 16)),
         ("TX error 24: refused before the air", status(4, 24)),
-        ("RTS error, unnamed", status(1, 0x40)),
     ] {
         bench(&mut stock, |bench| {
             bench.send::<Station>(QUEUE, FIRST, Some(KEY), TxResponse::Ack, 9);
@@ -863,17 +880,132 @@ fn a_single_sent_without_its_block_ack_is_not_answered() {
 }
 
 #[test]
-fn a_timeout_edge_before_the_air_took_the_chain_ends_it_kept_by_contention() {
+fn a_timeout_edge_before_the_air_took_the_chain_takes_it_back() {
     bench!(|bench| {
         bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 4);
         bench.queues.time_out(MODEL_QUEUE);
         let Ending::Settled(4, outcome) = bench.end() else {
             panic!("the abort ends it")
         };
-        assert_eq!(outcome, TxOutcome::Ended(SingleEnd::ContentionLimit(None)));
+        assert_eq!(outcome, TxOutcome::Withdrawn);
         assert_eq!(bench.queues.is(MODEL_QUEUE), QueueIs::Idle, "disabled");
         assert_eq!(bench.raised.0, 0);
     });
+}
+
+/// Whether a chain ended, as the port's transmit fact says it.
+fn has_ended<M: MacPlacement, B: Brand<Window = DmaWindow>>(
+    bench: &mut Bench<'_, '_, '_, M, B>,
+) -> bool {
+    bench.device().has_ended() == Signal::Raised
+}
+
+/// A chain that waits and whose queue raises no edge is taken back at its lifetime and a TU, no
+/// sooner: the port names that instant, and says the fact at it.
+#[test]
+fn a_chain_without_an_edge_is_taken_back_at_its_bound() {
+    bench!(|bench| {
+        bench.counter.pass(Duration::from_millis(7));
+        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 4);
+        let (_, lifetime) = contention();
+        let whole = u64::from(lifetime.time_units().get() + 1) * 1_024;
+        let due = bench
+            .counter
+            .now()
+            .saturating_add(Duration::from_micros(whole));
+        assert_eq!(bench.air.deadline(), Some(due));
+        bench.counter.pass(Duration::from_micros(whole - 1));
+        assert!(!has_ended(bench));
+        assert_eq!(bench.end(), Ending::Nothing);
+        bench.counter.pass(Duration::from_micros(1));
+        assert!(has_ended(bench));
+        assert_eq!(bench.end(), Ending::Settled(4, TxOutcome::Withdrawn));
+        assert_eq!(bench.queues.is(MODEL_QUEUE), QueueIs::Idle, "disabled");
+        assert_eq!(bench.air.deadline(), None);
+        let missed = TxCounts {
+            edge_missed: 1,
+            ..TxCounts::default()
+        };
+        assert_eq!(bench.air.counts(), missed);
+        assert_eq!(bench.raised.0, 0);
+    });
+}
+
+/// The gate closes over a chain that waits, one on the air and one that has its end: the first
+/// comes back at once, the second has its end from the air, and the third is told as it went.
+#[test]
+fn a_closing_gate_takes_back_what_waits_alone() {
+    bench!(|bench| {
+        let queues = [QUEUE, Index::constant::<1>(), Index::constant::<2>()];
+        for (chain, queue) in (0..).zip(queues) {
+            let buffer = queue.read(&Index::<COUNT>::array());
+            bench.send::<Station>(queue, buffer, None, TxResponse::Ack, chain);
+        }
+        bench.queues.take_on_air(MacTxQueueIndex::One);
+        bench.queues.take_on_air(MacTxQueueIndex::Two);
+        bench.queues.end(MacTxQueueIndex::Two);
+        bench.air.gate_closes();
+        assert!(has_ended(bench));
+        let Ending::Settled(2, outcome) = bench.end() else {
+            panic!("the MAC's own end is the first")
+        };
+        assert!(is_acked(outcome));
+        assert_eq!(bench.end(), Ending::Settled(0, TxOutcome::Withdrawn));
+        assert_eq!(bench.end(), Ending::Unsettled, "the second is on the air");
+        assert_eq!(bench.end(), Ending::Nothing, "and is asked once");
+        assert!(!has_ended(bench));
+        bench.queues.end(MacTxQueueIndex::One);
+        let Ending::Settled(1, outcome) = bench.end() else {
+            panic!("it has its end")
+        };
+        assert!(is_acked(outcome));
+        let closed = TxCounts {
+            gate_closed: 1,
+            ..TxCounts::default()
+        };
+        assert_eq!(bench.air.counts(), closed);
+        assert_eq!(bench.raised.0, 0);
+    });
+}
+
+/// A chain found on the air has its end from there. Without one in the longest exchange there is,
+/// however often it was looked at, the hardware did what it must not: the radio is stopped.
+#[test]
+fn a_chain_on_the_air_without_an_end_stops_the_radio() {
+    let mut stock = stock!(4);
+    for ends in [true, false] {
+        bench(&mut stock, |bench| {
+            bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 4);
+            bench.queues.take_on_air(MODEL_QUEUE);
+            let due = bench.air.deadline().expect("it is bound");
+            bench.counter.pass_to(due);
+            assert_eq!(bench.end(), Ending::Unsettled);
+            let due = bench.air.deadline().expect("it is bound still");
+            bench.counter.pass(Duration::from_millis(5));
+            bench.queues.time_out(MODEL_QUEUE);
+            assert_eq!(bench.end(), Ending::Unsettled);
+            assert_eq!(bench.air.deadline(), Some(due), "an edge moves nothing");
+            bench.counter.pass_to(due);
+            if ends {
+                bench.queues.end(MODEL_QUEUE);
+                assert!(matches!(bench.end(), Ending::Settled(4, _)));
+                assert_eq!(bench.raised.0, 0);
+                return;
+            }
+            assert_eq!(bench.end(), Ending::Unsettled);
+            assert_eq!(bench.raised.0, 1);
+            let record = TxAnomalyRecord {
+                queue: QUEUE,
+                observed: TxAnomaly::NoEnd,
+            };
+            assert_eq!(bench.air.anomaly(), Some(record));
+            assert_eq!(bench.air.deadline(), None, "the reset's from now on");
+            assert_eq!(bench.end(), Ending::Nothing);
+            bench.air.ended_by_reset(bench.reset);
+            let cut = TxOutcome::Indeterminate(IndeterminateCause::Aborted);
+            assert_eq!(bench.end(), Ending::Settled(4, cut));
+        });
+    }
 }
 
 #[test]
@@ -884,7 +1016,7 @@ fn a_timed_out_chain_settles_without_a_detach_after_its_abort() {
         bench.queues.time_out(MODEL_QUEUE);
         assert!(matches!(
             bench.end(),
-            Ending::Settled(4, TxOutcome::Ended(SingleEnd::ContentionLimit(None)))
+            Ending::Settled(4, TxOutcome::Withdrawn)
         ));
         assert_eq!(
             bench.queues.disables(MODEL_QUEUE) - before,
@@ -1306,10 +1438,7 @@ fn an_aggregate_ends_as_its_queue_says() {
 
         send(bench, 2);
         bench.queues.time_out(MODEL_QUEUE);
-        assert_eq!(
-            bench.end(),
-            Ending::Aggregate(2, TxOutcome::Ended(AggregateEnd::ContentionLimit(None)))
-        );
+        assert_eq!(bench.end(), Ending::Aggregate(2, TxOutcome::Withdrawn));
         assert_eq!(bench.air_is(QUEUE), AirIs::Free);
 
         send(bench, 3);

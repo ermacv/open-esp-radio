@@ -466,7 +466,7 @@ pub(super) fn begin<'p, 'id>(
 
 impl<'id> Sender<'_, 'id> {
     /// `f` with the port: the book and the device, lent for the call.
-    pub(super) fn with_port<K: SettleCounter, T>(
+    pub(super) fn with_port<K: SettleCounter + Clock, T>(
         &mut self,
         mut mac: MacTransmit<'_, Chip>,
         counter: &K,
