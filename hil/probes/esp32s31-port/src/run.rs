@@ -11,8 +11,9 @@ use core::{
 
 use oer_hil_services_wifi_port::{
     self as service, BroughtUp, BssStarted, Command, Ending, GroupHeard, GroupSent, Join, Joined,
-    Leave, Left, Level, LinesTaken, Moved, MovedUnder, Pace, Probed, Queues, RateSet, Received, Refusal,
-    Reinstalled, Relayed, Relays, Renew, Renewed, Sent, Settled, Stay, Stopped, Taken, TakenBack,
+    Leave, Left, Level, LinesTaken, Moved, MovedUnder, Pace, Probed, Queues, RateSet, Received,
+    Refusal, Reinstalled, Relayed, Relays, Renew, Renewed, Sent, Settled, Stay, Stopped, Taken,
+    TakenBack,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::exchange::Reply;

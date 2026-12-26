@@ -1173,7 +1173,12 @@ where
             ),
         };
         mac.start_chain_tx(queue, parts.installation, head, program);
-        const { bound::fits(BYTES) };
+        const {
+            let longest = TxPsdu::<BYTES>::of(Length::constant::<BYTES>(), TxMic::Ccmp128);
+            if !bound::fits(octets(longest)) {
+                panic!("a chain on the air has its end within the bound");
+            }
+        }
         let bound = Bound::of_started(view.parts.counter.now(), lifetime);
         view.becomes(Air::Sending { chain, ppdu, bound });
     }

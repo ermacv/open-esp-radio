@@ -611,6 +611,7 @@ impl<'id> Sender<'_, 'id> {
                 None => 1,
                 Some(TxAnomaly::Completion(_)) => 2,
                 Some(TxAnomaly::DetachStuck) => 3,
+                Some(TxAnomaly::NoEnd) => 5,
             },
         )
     }
@@ -627,7 +628,7 @@ impl<'id> Sender<'_, 'id> {
 
     /// The transmit half's take-down at the MAC's reset: every chain the
     /// reset ended settled, what rests withdrawn.
-    pub(super) fn retire(mut self, mac: &mut ResetMac, counter: &impl SettleCounter) {
+    pub(super) fn retire(mut self, mac: &mut ResetMac, counter: &(impl SettleCounter + Clock)) {
         self.air.ended_by_reset(mac);
         self.with_port(mac.retiring(), counter, |port| {
             for _ in 0..BUFFERS {

@@ -1,6 +1,5 @@
 //! How long a started chain may be without its end: every bound, and the clock they are judged by.
 
-use oer_ip_espressif_wifi_mac_block::TX_TAIL_BYTES;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_contracts_settle::{Ask, SettleCounter, SettleLimit};
 use oer_portable_time_values::{Duration, Instant};
@@ -81,10 +80,10 @@ const fn at_the_slowest(octets: PsduOctets) -> Duration {
     }
 }
 
-/// The longest exchange of a device whose buffers hold an MPDU of `mpdu` octets, each control frame
+/// The longest exchange of a device whose longest PSDU has `psdu` octets, each control frame
 /// at the slowest rate too.
-const fn longest_exchange(mpdu: usize) -> Duration {
-    let single = at_the_slowest(PsduOctets::new(mpdu.saturating_add(TX_TAIL_BYTES) as u32));
+const fn longest_exchange(psdu: PsduOctets) -> Duration {
+    let single = at_the_slowest(psdu);
     let ppdu = if single.as_micros() > HE_SU_MAX_TXTIME.as_micros() {
         single
     } else {
@@ -98,11 +97,9 @@ const fn longest_exchange(mpdu: usize) -> Duration {
         .saturating_add(SIFS)
 }
 
-/// The check that the exchange of a buffer's longest MPDU ends within [`LONGEST_EXCHANGE`].
-pub(super) const fn fits(mpdu: usize) {
-    if longest_exchange(mpdu).as_micros() >= LONGEST_EXCHANGE.as_micros() {
-        panic!("a chain on the air has its end within the bound");
-    }
+/// Whether the exchange of a PSDU of `psdu` ends within [`LONGEST_EXCHANGE`].
+pub(super) const fn fits(psdu: PsduOctets) -> bool {
+    longest_exchange(psdu).as_micros() < LONGEST_EXCHANGE.as_micros()
 }
 
 /// The time of the device: the counter that the abort's settle is held on, and the clock of its

@@ -3,6 +3,8 @@
 //! gate closes. One pair is of a queue that waits for the air still, the other of one whose chain
 //! the MAC has.
 //!
+//! Each expectation is of its case: a whole run does not say of a call whether the queue waited.
+//!
 //! What the vendor does with the frame of the chain (its buffers, their recycling, its instances'
 //! counters) is no part of them: the instance is given without a frame.
 
@@ -42,7 +44,7 @@ pub const ON_AIR: Pair<Of> = Pair {
     name: "chain-on-air",
     fill: 0,
     differences: &["nothing is written over a chain that is on the air"],
-    expected: super::Expected::Call(on_air),
+    expected: super::Expected::Case(on_air),
     ..BASE
 };
 
@@ -132,6 +134,6 @@ fn waits(Of(queue): Of, vendor: &[Step]) -> Vec<Step> {
 /// channel off and clears VALID, which is clear, and leaves the queue as it was. Ours reads that it
 /// is and leaves the chain its end. SOURCE: the pinned `libpp.a`, `lmacStopTransmit`: the disable
 /// (+0x60) is behind the branch of VALID (+0x5a).
-fn on_air(vendor: &[Step]) -> Vec<Step> {
+fn on_air(_: Of, vendor: &[Step]) -> Vec<Step> {
     asked(vendor).into_iter().collect()
 }
