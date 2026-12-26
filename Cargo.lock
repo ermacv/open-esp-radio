@@ -3229,9 +3229,7 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
- "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
- "oer-protocols-ieee80211-core-upper-mac",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-contracts-installation",
  "oer-protocols-radio-regulatory",

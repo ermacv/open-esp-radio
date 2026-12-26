@@ -2,11 +2,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::let_underscore_untyped))]
 
-//! Wi-Fi virtual-interface topology and shared-channel arbitration.
-//!
-//! [`configuration`] validates the requested station, access-point and
-//! monitor topology against backend capabilities. [`interface`] defines VIF
-//! identities and their bindings to a radio's channel context.
+//! The channel that a station and an access point share: who has the radio where, and when.
 //!
 //! Only the arbiter says when the radio changes its channel. It orders one move at a time
 //! ([`MoveOrder`]) and has its end back ([`Arbiter::moved`]); how the radio goes, behind a gate that
@@ -64,9 +60,7 @@
 extern crate std;
 
 pub mod channel;
-pub mod configuration;
 pub mod coordinator;
-pub mod interface;
 
 mod working;
 
@@ -425,31 +419,15 @@ pub enum StationNotice<
 }
 
 /// What the arbiter tells the access point.
-/// Semantic AP transmission policy reported to the application.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SwitchMode {
-    Continue,
-    StopTransmitting,
-}
-impl From<ChannelSwitchMode> for SwitchMode {
-    fn from(value: ChannelSwitchMode) -> Self {
-        match value {
-            ChannelSwitchMode::Continue => Self::Continue,
-            ChannelSwitchMode::StopTransmitting => Self::StopTransmitting,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AccessPointCommand<K> {
-    /// Announce a switch to `target` in the next `count` beacons.
-    AnnounceSwitch {
-        /// The channel.
+    /// Switch to `target` at the first target time that is not before `at`, and say so in each
+    /// beacon until then. [`AccessPointFact::Switches`] or [`AccessPointFact::TooLate`] answers it.
+    Switch {
         target: SupportedChannel<K>,
         /// What its peers do until the switch.
-        mode: SwitchMode,
-        /// The beacons left.
-        count: u8,
+        mode: ChannelSwitchMode,
+        at: Instant,
     },
     /// Start on the channel.
     Start(SupportedChannel<K>),
@@ -477,6 +455,8 @@ pub enum AccessPointFact<K> {
         target: SupportedChannel<K>,
         at: Instant,
     },
+    /// No beacon was left to announce the switch that it was told of.
+    TooLate,
 }
 
 /// What the station reports of its upstream.
@@ -804,18 +784,14 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
         let Some(number) = self.next_id else {
             return AbsenceAnswer::Refused(AbsenceRefusal::IdentityExhausted, place);
         };
-        match run.absence(now, request.purpose, ends, &self.policy) {
+        let channel = request.channel;
+        match run.absence(now, request, ends, &self.policy) {
             Ok(span) => {
                 self.next_id = number.checked_add(1);
                 let id = LeaseId(number, PhantomData);
-                self.leases.absence = working::Absence::Leased(
-                    id,
-                    request.channel,
-                    place,
-                    span,
-                    working::AwayAt::NotReady,
-                );
-                AbsenceAnswer::Lease(span.lease(id, request.channel, run.beside()))
+                self.leases.absence =
+                    working::Absence::Leased(id, channel, place, span, working::AwayAt::NotReady);
+                AbsenceAnswer::Lease(span.lease(id, channel, run.beside()))
             }
             Err(refusal) => AbsenceAnswer::Refused(refusal, place),
         }

@@ -1,25 +1,5 @@
 use super::*;
 
-const CAPABILITIES: MacServiceCapabilities = MacServiceCapabilities {
-    interfaces: MacInterfaceCapabilities {
-        standalone_monitor: crate::Support::Unsupported,
-        monitor_with_interfaces: crate::Support::Unsupported,
-        raw_monitor_tap: crate::Support::Unsupported,
-        normalized_monitor_tap: crate::Support::Unsupported,
-        protocol_validated_monitor_tap: crate::Support::Unsupported,
-    },
-    channel_contexts: 1,
-};
-
-#[test]
-fn implemented_monitor_taps_are_explicit() {
-    assert!(
-        !CAPABILITIES
-            .interfaces
-            .supports_monitor_tap(crate::MonitorTapPoint::Raw)
-    );
-}
-
 #[test]
 fn receive_metadata_keeps_absence_and_provenance_distinct() {
     let staged = MacRxMetadata {

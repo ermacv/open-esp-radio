@@ -1,42 +1,7 @@
-//! What the arbiter reads of a MAC service, and a monitor's receive metadata.
+//! A monitor's receive metadata.
 
 use crate::{Aggregation, RxCryptoStatus, RxEvidence};
 use oer_protocols_ieee80211_wire::{channel::Channel, phy::PhyRate};
-
-/// The monitor taps the complete driver implements today. The interfaces a
-/// port serves are its layouts' types, not a value here.
-///
-/// This advertises source-owned service, not latent hardware ability.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacInterfaceCapabilities {
-    /// A monitor tap can own the radio without a protocol VIF.
-    pub standalone_monitor: crate::Support,
-    /// A monitor tap can remain active while a protocol VIF runs.
-    pub monitor_with_interfaces: crate::Support,
-    pub raw_monitor_tap: crate::Support,
-    pub normalized_monitor_tap: crate::Support,
-    pub protocol_validated_monitor_tap: crate::Support,
-}
-
-impl MacInterfaceCapabilities {
-    pub const fn supports_monitor_tap(self, point: crate::MonitorTapPoint) -> bool {
-        match point {
-            crate::MonitorTapPoint::Raw => self.raw_monitor_tap.is_supported(),
-            crate::MonitorTapPoint::Normalized => self.normalized_monitor_tap.is_supported(),
-            crate::MonitorTapPoint::ProtocolValidated => {
-                self.protocol_validated_monitor_tap.is_supported()
-            }
-        }
-    }
-}
-
-/// Complete portable description of one MAC service implementation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacServiceCapabilities {
-    pub interfaces: MacInterfaceCapabilities,
-    /// Simultaneously active radio channel contexts.
-    pub channel_contexts: u8,
-}
 
 /// Portable metadata carried with one received MPDU.
 ///

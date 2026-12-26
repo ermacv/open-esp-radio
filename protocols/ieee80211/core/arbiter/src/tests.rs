@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::coordinator::ApFollowPolicy;
+use core::num::NonZeroU8;
 use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
 use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
 use oer_protocols_ieee80211_contracts_lower_mac::Width;
@@ -220,11 +221,11 @@ fn connected<'id>(
     (arbiter, home, absence)
 }
 
-fn announces(target: u8, count: u8) -> AccessPointCommand<Caps> {
-    AccessPointCommand::AnnounceSwitch {
+fn switches(target: u8, at: Instant) -> AccessPointCommand<Caps> {
+    AccessPointCommand::Switch {
         target: channel(target),
-        mode: SwitchMode::Continue,
-        count,
+        mode: ChannelSwitchMode::Continue,
+        at,
     }
 }
 
@@ -337,6 +338,51 @@ fn beside_an_access_point_a_scan_is_an_absence_behind_its_beacon() {
         ));
         assert_eq!(arbiter.channel(), Some(channel(1)));
     });
+}
+
+/// Each channel is heard at every phase of the interval but our own beacon's, whatever the number of
+/// channels: an absence a channel a round, and in ten rounds the listening of each lies behind the last
+/// one's without a gap. None is out as our next beacon is due.
+#[test]
+fn the_absences_step_over_the_interval_for_each_channel() {
+    const ROUNDS: usize = 10;
+    for channels in 1..=12_u8 {
+        installed(|mint| {
+            let (arbiter, mut place, _) = alone(mint);
+            runs(arbiter, 1);
+            let mut heard = std::vec![Vec::new(); usize::from(channels)];
+            let mut now = at(0);
+            for _ in 0..ROUNDS {
+                for (number, heard) in (2..).zip(&mut heard) {
+                    let there = lease(arbiter.request(now, scan(number, 10), place));
+                    let phase = |at: Instant| (at.as_micros() - 50_000) % 102_400;
+                    let (from, back) = (phase(there.from()), phase(there.back().unwrap()));
+                    let home = phase(there.until().unwrap());
+                    assert!(from < back && back < home, "home before our next beacon");
+                    // Behind the way there, 3 ms.
+                    heard.push((from + 3_000, back));
+                    now = there.until().unwrap();
+                    arbiter.release(there);
+                    let ArbiterAction::Station(StationNotice::LeaseCancelled(_, back)) =
+                        one(arbiter, now)
+                    else {
+                        panic!("it did not begin");
+                    };
+                    place = back;
+                }
+            }
+            for mut heard in heard {
+                heard.sort_unstable();
+                let mut until = heard[0].1;
+                for (from, back) in &heard {
+                    assert!(*from <= until, "{channels} channels, a gap: {heard:?}");
+                    until = until.max(*back);
+                }
+                // From the guard and the way there on, to the way home before our beacon.
+                assert_eq!((heard[0].0, until), (5_000, 102_400 - 5_000));
+            }
+        });
+    }
 }
 
 /// Every end of a move leaves the arbiter at work: a move that did not begin cancels its lease, and
@@ -581,7 +627,7 @@ fn an_upstream_switch_moves_the_port_with_the_access_points_word() {
             );
             let said = one(arbiter, at(10));
             assert!(
-                matches!(said, ArbiterAction::AccessPoint(command) if command == announces(6, 3))
+                matches!(said, ArbiterAction::AccessPoint(command) if command == switches(6, at(260)))
             );
             assert_eq!(arbiter.poll_deadline(), None, "its word is waited for");
             arbiter.access_point(AccessPointFact::Switches {
@@ -618,31 +664,6 @@ fn an_upstream_switch_moves_the_port_with_the_access_points_word() {
     }
 }
 
-/// The deadline is what brings the arbiter back to it, and the access point is told once.
-#[test]
-fn an_upstream_switch_beyond_a_beacons_count_wakes_the_arbiter_when_it_can_be_said() {
-    installed(|mint| {
-        let (arbiter, _home, _) = connected(mint);
-        runs(arbiter, 1);
-        arbiter.upstream(
-            at(10),
-            UpstreamFact::SwitchAnnounced {
-                target: channel(6),
-                mode: ChannelSwitchMode::Continue,
-                at: tbtt(299, 1),
-            },
-        );
-        assert!(actions(arbiter, at(10)).is_empty());
-        let due = arbiter.poll_deadline().unwrap();
-        assert_eq!(due, tbtt(44, 0).saturating_add(Duration::from_micros(1)));
-        let said = one(arbiter, due);
-        assert!(
-            matches!(said, ArbiterAction::AccessPoint(command) if command == announces(6, 255))
-        );
-        assert_eq!(arbiter.poll_deadline(), None);
-    });
-}
-
 /// A switch that comes while our access point starts is said once it runs.
 #[test]
 fn an_upstream_switch_waits_for_an_access_point_that_starts() {
@@ -664,10 +685,10 @@ fn an_upstream_switch_waits_for_an_access_point_that_starts() {
         assert!(actions(arbiter, at(10)).is_empty());
         assert_eq!(arbiter.poll_deadline(), None);
         runs(arbiter, 1);
-        let due = arbiter.poll_deadline().unwrap();
-        assert_eq!(due, at(50));
-        let said = one(arbiter, due);
-        assert!(matches!(said, ArbiterAction::AccessPoint(command) if command == announces(6, 3)));
+        let said = one(arbiter, at(20));
+        assert!(
+            matches!(said, ArbiterAction::AccessPoint(command) if command == switches(6, at(260)))
+        );
     });
 }
 
@@ -685,7 +706,7 @@ fn a_join_elsewhere_starts_with_the_access_points_move() {
             let join = lease(arbiter.request(now, connect(to), place));
             let said = one(arbiter, now);
             assert!(
-                matches!(said, ArbiterAction::AccessPoint(command) if command == announces(to, 5))
+                matches!(said, ArbiterAction::AccessPoint(command) if command == switches(to, join.from()))
             );
             arbiter.access_point(AccessPointFact::Switches {
                 target: channel(to),
@@ -851,7 +872,8 @@ fn a_lost_upstream_is_searched_for_then_the_access_point_stops() {
         for _ in 0..5 {
             let search = request(6, Purpose::Search { dwell: ms(10) });
             let there = lease(arbiter.request(now, search, place));
-            spans.push(there.from());
+            // Which of our intervals it lies in.
+            spans.push((there.from().as_micros() - 50_000) / 102_400);
             now = arbiter.poll_deadline().unwrap();
             assert_eq!(actions(arbiter, now).len(), 2);
             arbiter.moved(MoveDone::Moved);
@@ -860,10 +882,7 @@ fn a_lost_upstream_is_searched_for_then_the_access_point_stops() {
             };
             place = back;
         }
-        assert_eq!(
-            spans,
-            [tbtt(0, 2), tbtt(1, 2), tbtt(2, 2), tbtt(3, 2), tbtt(13, 2)]
-        );
+        assert_eq!(spans, [0, 1, 2, 3, 13]);
         let due = arbiter.poll_deadline().unwrap();
         assert_eq!(due, at(30_010));
         assert!(matches!(
@@ -924,7 +943,9 @@ fn an_upstream_found_elsewhere_is_announced_once() {
             arbiter.upstream(now, UpstreamFact::Found(channel(6)));
         }
         let said = one(arbiter, at(30));
-        assert!(matches!(said, ArbiterAction::AccessPoint(command) if command == announces(6, 5)));
+        assert!(
+            matches!(said, ArbiterAction::AccessPoint(command) if command == switches(6, tbtt(5, 0)))
+        );
     });
 }
 
@@ -1142,7 +1163,7 @@ fn beacon_slots_match_the_tbtt_grid_and_guard_without_iteration() {
         let expected = (0..200).map(|n| tbtt(n, 2)).find(|&at| at >= earliest);
         assert_eq!(slot(schedule, earliest, Duration::from_millis(2)), expected);
         assert_eq!(
-            schedule.switch_at(earliest, 0),
+            crate::slot(schedule, earliest, Duration::ZERO),
             slot(schedule, earliest, Duration::ZERO)
         );
     }
@@ -1174,5 +1195,5 @@ fn beacon_slots_match_the_tbtt_grid_and_guard_without_iteration() {
         ..schedule
     };
     assert_eq!(slot(schedule, at(0), Duration::from_micros(1)), None);
-    assert_eq!(schedule.switch_at(at(0), 1), None);
+    assert_eq!(schedule.switch_at(at(0), NonZeroU8::MIN), None);
 }

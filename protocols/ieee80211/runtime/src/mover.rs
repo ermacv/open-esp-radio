@@ -1,12 +1,12 @@
-//! [`walk`]: the carrier of the machine that walks a move of the radio, over the engine's gate.
+//! `walk`: the carrier of the machine that walks a move of the radio, over the engine's gate.
 //!
 //! It asks the gate, closes it and opens it at once, by the proof that the installation's machine lends.
 //! What rests goes back to its caller: the retune,
 //! which [`crate::installation::drive`] carries, whose end comes back as an input, and the move's
 //! end.
 //!
-//! While a move is under way its caller gives it a turn behind each pass over the data
-//! ([`crate::data::turn`]), which is what shuts a closing gate, and at the instant of its rest.
+//! [`crate::radio::pass`] alone calls it: a move has its turn behind each pass over the data, which is
+//! what shuts a closing gate, and at the instant of its rest.
 
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_core_datapath::engine::{Engine, EngineGate, EnginePort, Parts, Rest};
@@ -15,7 +15,7 @@ use oer_protocols_ieee80211_core_installation::mover::{Input, Mover, Rests, Step
 
 /// Carry one step of `mover` out over `engine`, from `input` at `now`, to where it rests; and the
 /// round that the engine is owed behind it.
-pub fn walk<
+pub(crate) fn walk<
     'r,
     'id: 'r,
     C: Copy,

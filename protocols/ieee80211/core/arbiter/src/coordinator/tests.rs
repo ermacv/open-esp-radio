@@ -80,10 +80,10 @@ fn the_access_point_announces_the_upstream_s_move_in_the_beacons_that_fit_before
             ChannelSwitchMode::Continue,
             switch_at
         )),
-        [CoordinatorAction::AnnounceSwitch {
+        [CoordinatorAction::Switch {
             target: ghz2_4(11),
             mode: ChannelSwitchMode::Continue,
-            count: 3,
+            at: switch_at,
         }]
     );
     assert!(
@@ -105,10 +105,10 @@ fn a_move_before_the_access_point_s_next_beacon_stops_its_peers_for_one_beacon()
             ChannelSwitchMode::Continue,
             at(FIRST_TBTT - 1)
         )),
-        [CoordinatorAction::AnnounceSwitch {
+        [CoordinatorAction::Switch {
             target: ghz2_4(1),
             mode: ChannelSwitchMode::StopTransmitting,
-            count: 1,
+            at: at(FIRST_TBTT + INTERVAL.as_micros()),
         }]
     );
 }
@@ -240,10 +240,10 @@ fn a_channel_that_needs_radar_detection_is_never_served_even_in_an_allowed_band(
             ChannelSwitchMode::Continue,
             at(FIRST_TBTT + 5 * INTERVAL.as_micros())
         )),
-        [CoordinatorAction::AnnounceSwitch {
+        [CoordinatorAction::Switch {
             target: ghz5(149),
             mode: ChannelSwitchMode::Continue,
-            count: 5,
+            at: at(FIRST_TBTT + 5 * INTERVAL.as_micros()),
         }]
     );
     // Channel 100 shares its air with radar: the policy keeps the access
@@ -264,11 +264,11 @@ fn a_lost_upstream_found_elsewhere_moves_the_access_point_first() {
     let mut coordinator = running(ApFollowPolicy::DEFAULT, ghz2_4(6));
     coordinator.upstream_lost(at(FIRST_TBTT));
     assert_eq!(
-        actions(coordinator.upstream_found(ghz2_4(11))),
-        [CoordinatorAction::AnnounceSwitch {
+        actions(coordinator.upstream_found(at(FIRST_TBTT), ghz2_4(11))),
+        [CoordinatorAction::Switch {
             target: ghz2_4(11),
             mode: ChannelSwitchMode::Continue,
-            count: 5,
+            at: at(FIRST_TBTT + 5 * INTERVAL.as_micros()),
         }]
     );
     assert!(
@@ -304,7 +304,7 @@ fn a_lost_upstream_found_elsewhere_moves_the_access_point_first() {
     coordinator.upstream_lost(at(FIRST_TBTT));
     assert!(
         coordinator
-            .upstream_found(ghz2_4(11))
+            .upstream_found(at(FIRST_TBTT), ghz2_4(11))
             .into_iter()
             .next()
             .is_none()
@@ -324,7 +324,7 @@ fn the_loss_policy_is_due_its_after_past_the_loss_only_while_the_access_point_ru
         lost.checked_add(Duration::from_secs(30))
     );
     // Found again before then: the policy no longer runs.
-    let found = actions(coordinator.upstream_found(ghz2_4(6)));
+    let found = actions(coordinator.upstream_found(at(FIRST_TBTT), ghz2_4(6)));
     assert!(found.is_empty());
     assert_eq!(coordinator.upstream_loss_due(policy), None);
     // A refused join keeps the original loss instant.
@@ -403,9 +403,10 @@ fn a_rescan_that_joins_the_upstream_starts_the_access_point_on_its_new_channel()
 
 #[test]
 fn every_nonzero_follow_count_reaches_both_move_paths_unchanged() {
-    for count in 1..=u8::MAX {
+    for beacons in 1..=u8::MAX {
+        let count = NonZeroU8::new(beacons).unwrap();
         let policy = ApFollowPolicy {
-            announce_count: NonZeroU8::new(count).unwrap(),
+            announce_count: count,
             ..ApFollowPolicy::DEFAULT
         };
         let mut coordinator = running(policy, ghz2_4(6));
@@ -415,66 +416,37 @@ fn every_nonzero_follow_count_reaches_both_move_paths_unchanged() {
         );
         coordinator.upstream_lost(at(FIRST_TBTT));
         assert_eq!(
-            actions(coordinator.upstream_found(ghz2_4(11))),
-            [CoordinatorAction::AnnounceSwitch {
+            actions(coordinator.upstream_found(at(FIRST_TBTT), ghz2_4(11))),
+            [CoordinatorAction::Switch {
                 target: ghz2_4(11),
                 mode: ChannelSwitchMode::Continue,
-                count,
+                at: at(FIRST_TBTT + u64::from(beacons) * INTERVAL.as_micros()),
             }]
         );
     }
 }
 
 #[test]
-fn a_switch_further_ahead_than_a_beacon_counts_is_said_once_it_can_be_counted() {
+fn a_switch_that_was_told_too_late_is_told_anew_behind_one_beacon() {
     let mut coordinator = running(ApFollowPolicy::DEFAULT, ghz2_4(6));
-    // 300 of our beacons go before it.
-    let switch_at = FIRST_TBTT + 299 * INTERVAL.as_micros() + 1;
-    let said = |coordinator: &mut ChannelCoordinator<Caps>, now| {
+    let told = |coordinator: &mut ChannelCoordinator<Caps>, now| {
         actions(coordinator.upstream_leaves(at(now)))
     };
-    assert!(
-        actions(coordinator.upstream_switch_announced(
-            at(0),
-            ghz2_4(11),
-            ChannelSwitchMode::Continue,
-            at(switch_at)
-        ))
-        .is_empty()
-    );
-    // The 45th has gone, and 255 are left. No beacon's schedule was told since.
-    let gone = FIRST_TBTT + 44 * INTERVAL.as_micros();
-    assert_eq!(coordinator.upstream_leaves_at(), Some(at(gone + 1)));
-    assert!(said(&mut coordinator, gone).is_empty());
-    assert_eq!(
-        said(&mut coordinator, gone + 1),
-        [CoordinatorAction::AnnounceSwitch {
-            target: ghz2_4(11),
-            mode: ChannelSwitchMode::Continue,
-            count: 255,
-        }]
-    );
-    assert_eq!(coordinator.upstream_leaves_at(), None);
-    assert!(said(&mut coordinator, gone + 2).is_empty());
-}
-
-#[test]
-fn a_switch_that_was_put_off_moves_the_port_once_the_access_point_is_gone() {
-    let mut coordinator = running(ApFollowPolicy::DEFAULT, ghz2_4(6));
-    let switch_at = at(FIRST_TBTT + 400 * INTERVAL.as_micros());
-    let put_off = coordinator.upstream_switch_announced(
+    let first = coordinator.upstream_switch_announced(
         at(0),
         ghz2_4(11),
         ChannelSwitchMode::Continue,
-        switch_at,
+        at(FIRST_TBTT + 1),
     );
-    assert!(actions(put_off).is_empty());
-    coordinator.access_point_stopped();
+    assert_eq!(actions(first).len(), 1);
+    assert!(told(&mut coordinator, FIRST_TBTT).is_empty());
+    coordinator.switch_was_late();
     assert_eq!(
-        actions(coordinator.upstream_leaves(coordinator.upstream_leaves_at().unwrap())),
-        [CoordinatorAction::Retune {
-            channel: ghz2_4(11),
-            at: switch_at,
+        told(&mut coordinator, FIRST_TBTT + 1),
+        [CoordinatorAction::Switch {
+            target: ghz2_4(11),
+            mode: ChannelSwitchMode::StopTransmitting,
+            at: at(FIRST_TBTT + 2 * INTERVAL.as_micros()),
         }]
     );
 }

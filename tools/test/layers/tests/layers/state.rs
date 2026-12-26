@@ -687,22 +687,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "correct: the diagnostic of the last anomaly, absent before the first; assigned, never taken, and no transition reads it",
     ),
     (
-        "protocols/ieee80211/core/arbiter/src/configuration.rs::WifiConfig.access_point",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/configuration.rs::WifiConfig.monitor",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/configuration.rs::WifiPlan.access_point",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/configuration.rs::WifiPlan.monitor",
-        "758/17",
-    ),
-    (
         "protocols/ieee80211/core/arbiter/src/coordinator.rs::ChannelCoordinator.last_follow",
         "758/17",
     ),

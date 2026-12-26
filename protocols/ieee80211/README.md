@@ -43,8 +43,7 @@ and the runtime's `drive` carries its steps out on the port.
 | `wire/src/qos.rs` | User priorities and access categories |
 | `core/upper-mac/src/qos.rs` | Admission-control downgrade of an access category |
 | `core/upper-mac/src/monitor.rs` | The frames a monitor keeps |
-| `core/arbiter/src/interface.rs` | Virtual-interface identities and their channel-context bindings |
-| `core/arbiter/src/configuration.rs` | The requested owner topology against a backend's service description |
+| `core/arbiter/src/working.rs` | The leases of the station's and the one move of the radio that is out |
 | `core/roles/sta/src/port.rs` | The station's tokens on a lower-MAC port and its numbered pairwise key |
 | `wire/src/channel.rs` | Validated 2.4/5 GHz channels and 20/40 MHz geometry |
 | `contracts/lower-mac/src/regulated.rs` | The regulatory view of a channel: the frequencies it occupies (`RegulatedChannel`) |
@@ -83,8 +82,7 @@ beacon or Association Response carries neither a DSSS Parameter Set nor ERP,
 and a beacon refuses a 5 GHz advertisement containing a DSSS rate. Chip AP
 profiles supply their own advertisement values.
 
-[`core/arbiter`](core/arbiter/README.md) owns one radio's VIF identities and
-capability-checked station, AP and monitor topology, and decides the channel
+[`core/arbiter`](core/arbiter/README.md) decides the channel
 of a port shared by a station and an access point. The upstream BSS chooses it; the AP follows
 within `ApFollowPolicy`, or `ApUnservable` selects which role stops. The
 coordinator turns upstream channel switches into AP announcements and one

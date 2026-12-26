@@ -1,22 +1,8 @@
-# IEEE 802.11 topology and channel arbiter
+# IEEE 802.11 channel arbiter
 
-`oer-protocols-ieee80211-core-arbiter` owns one radio's virtual-interface topology and
-arbitrates the channel its station and access point share. It is sans-IO,
-forbids unsafe code and neither waits nor performs I/O.
-
-`interface` defines `VifId`, `VirtualInterface`, `VifChannelBinding` and
-`BoundVirtualInterface`. VIF identity is distinct from `ChannelContextId`:
-the station and access point have separate VIFs even when they share one
-physical tuning context.
-
-`configuration` validates a requested `WifiConfig` against the backend's
-complete `MacServiceCapabilities`. It checks interface addresses, role and
-monitor support, assigns deterministic VIF IDs and binds them to the primary
-channel context. `WifiPlan` retains the checked station, AP and monitor
-configuration; `standalone_monitor` narrows it to an exclusive monitor plan.
-Credentials, scan policy, DMA storage and executor resources belong to the
-service or composition. Monitor filters remain upper-MAC policy. ESP-NOW's
-exclusive station-address plan is at the tag `legacy-unbuilt-2026-12-08`.
+`oer-protocols-ieee80211-core-arbiter` arbitrates the channel that a station and an access point of
+one radio share. It is sans-IO, forbids unsafe code and neither waits nor performs I/O. Which roles a radio has
+is the type of its composition.
 
 Only the arbiter says when the radio changes its channel. It gives one order at a time (`MoveOrder`) and has its end
 back: `Arbiter::moved` in a run that goes on, `Arbiter::ends` with the run. How the radio goes, behind which gate and
@@ -95,10 +81,17 @@ policy deadline. An access point that the policies stopped starts again once it 
 is where the upstream is: the way back of a failed scan, or a switch that the port follows, comes first.
 The coordinator cannot be copied into another owner.
 
-An upstream's switch may lie further ahead than our beacons can count, as its interval may be
-longer than ours and a count is one octet. The access point is then told once 255 of its beacons
-are left, and until then `poll_deadline` names that instant. A link that is lost before takes it
-along; an access point that stops before leaves the port to move with the upstream.
+The access point is told of a switch by its instant (`AccessPointCommand::Switch`, which has what
+`AccessPoint::switch` takes): its target times and the count that its beacons say are the engine's, which says
+nothing of a switch that is further ahead than one octet counts. A switch before which no beacon goes is put behind one
+that says that the clients are to be silent. Where the access point finds that it is too late all the same
+(`AccessPointFact::TooLate`), it is told anew. One that starts meanwhile is told once it runs.
+
+**The absences beside an access point step across its interval.** Another network's beacon comes at one phase of our interval
+for as long as its interval is ours or a multiple. The place of an absence moves once a round over the channels, by no more than
+what one absence listens, so after as many rounds as places each channel was heard at every phase but that of our
+own beacon with the guard and one way on either side of it. With the default policy and a dwell of 10 ms that is
+nine rounds.
 
 Beacon schedules carry the wire's `tsf::BeaconInterval`, a count of time units
 that is never zero.

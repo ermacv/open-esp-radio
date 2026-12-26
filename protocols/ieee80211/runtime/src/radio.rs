@@ -2,7 +2,7 @@
 //! whole goes down (run, move, halt, release), and what each came to goes up, with the end of every
 //! run.
 //!
-//! [`serve`] is that end's part of a pass. It carries what the
+//! [`pass`] is the level's one call: a pass over the data and that end's part behind it. It carries what the
 //! [`Keeper`] decides to the installation's machine
 //! ([`drive`]) and to the one that walks a move ([`walk`]), and brings what they answer back to it. At
 //! the end of a start it lets the data flow and opens the gate, by the proof that the end lends, before
@@ -32,6 +32,7 @@ use oer_protocols_ieee80211_core_installation::keeper::{
 use oer_protocols_ieee80211_core_installation::mover::{self, Mover, Rests};
 use oer_protocols_ieee80211_core_installation::{Ended, Input, Order, Tell, Waited};
 
+use crate::data;
 use crate::installation::{MachineOf, Parties, drive};
 use crate::mover::walk;
 
@@ -75,20 +76,17 @@ pub struct Level<'a, 'place, 'lane, 'id, P: RadioPort<'id>> {
     pub lane: &'a mut RadioEnd<'place, 'lane, P::Channel>,
 }
 
-/// Why the level serves its lane.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Came {
-    /// A pass over the data was made, a command was sent, somebody woke, or an instant came.
-    Turn,
-    /// The port needs a stop.
-    NeedsStop,
+/// What came to the level: what the pass over the data takes, and the installation's own.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Came {
+    pub data: data::Came,
     /// The network stopped, as a release asked.
-    NetworkStopped,
+    pub network_stopped: Signal,
 }
 
 /// The parties of an installation that are neither the engine nor the controller.
 pub trait Beside {
-    /// The network is to stop: [`Came::NetworkStopped`] says that it did.
+    /// The network is to stop: [`Came::network_stopped`] says that it did.
     fn stop_network(&mut self);
     /// This port's binding is to end, and gives back the received units that it holds.
     fn end_binding(&mut self);
@@ -104,7 +102,7 @@ pub struct Others<B, F, G> {
     pub room: G,
 }
 
-/// What serving the lane leaves.
+/// What a pass leaves.
 #[must_use = "what it leaves to do is its caller's, and a released installation's scope returns by its right"]
 #[derive(Debug)]
 pub struct Served<'id> {
@@ -116,6 +114,22 @@ pub struct Served<'id> {
     pub controller: Signal,
     /// The installation is released.
     pub released: Option<Released<'id>>,
+}
+
+impl Served<'_> {
+    /// What both leave, `next` behind this.
+    fn then(self, next: Self) -> Self {
+        Self {
+            // Each looks at the move anew.
+            until: next.until,
+            data: self.data.and(next.data),
+            controller: match self.controller {
+                Signal::Raised => Signal::Raised,
+                Signal::Quiet => next.controller,
+            },
+            released: self.released.or(next.released),
+        }
+    }
 }
 
 /// The engine as a party of the installation's machine, and what the machine told in one step: it
@@ -243,13 +257,16 @@ enum Next<'id, C> {
     Lane,
 }
 
-/// The radio's part of a pass, behind [`crate::data::turn`]: what `came` goes to the installation's
-/// machine, a move under way has its turn, and then every command that lies in the lane is taken, as
-/// long as the radio is at rest between them.
+/// A pass of the radio's level: the installation's machine has the port's indication, each section of
+/// the data that has work is called ([`data::turn`]), and then the machine, a move that is under way and
+/// the lane have their turn. `owed` is what the last pass and the roles' commands left the data to do.
 ///
-/// Longest run: a stop of the data and of the radio, or a start, and a command a ticket: none comes
-/// again before its end was read.
-pub fn serve<
+/// The move has its turn here and nowhere else, so none is passed over: a closing gate is shut by what
+/// the pass over the data settled, and nobody else would look.
+///
+/// Longest run: that of [`data::turn`], a stop of the data and of the radio, or a start, and a command
+/// a ticket: none comes again before its end was read.
+pub fn pass<
     'r,
     'id: 'r,
     'lane,
@@ -268,6 +285,64 @@ pub fn serve<
 >(
     level: &mut Level<'_, '_, 'lane, 'id, P>,
     came: Came,
+    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
+    owed: Rest,
+    turn: &mut Turn<'_, P, X>,
+    others: &mut Others<B, F, G>,
+    cx: &mut Context<'_>,
+) -> Served<'id>
+where
+    P: EnginePort<'id, PEERS, BYTES, FRAMES> + RadioPort<'id>,
+    P::Channel: Copy,
+    P::Ack: Copy,
+    P::BlockAck: Copy,
+    P::Denial: Copy,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + GivesBack,
+    X: Surrounds<'id, P, PEERS, MSDU>,
+    B: Beside,
+    F: FnMut(S::End),
+    G: FnMut(S::Room),
+{
+    let mut first = Served {
+        until: None,
+        data: owed,
+        controller: Signal::Quiet,
+        released: None,
+    };
+    for (signal, input) in [
+        (came.data.port.needs_stop, Input::NeedsStop),
+        (came.network_stopped, Input::NetworkStopped),
+    ] {
+        if signal.is_raised() {
+            first = first.then(serve(level, input, engine, turn, others, cx));
+        }
+    }
+    // From the indication on the port's facts are of a radio that stops.
+    first.data = data::turn(engine, first.data, came.data, turn);
+    first.then(serve(level, Input::Turn, engine, turn, others, cx))
+}
+
+/// What came goes to the installation's machine as `input`, a move under way has its turn, and then every
+/// command that lies in the lane is taken, as long as the radio is at rest between them.
+fn serve<
+    'r,
+    'id: 'r,
+    'lane,
+    P,
+    S,
+    X,
+    B,
+    F,
+    G,
+    const PEERS: usize,
+    const LENT: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const STAGING: usize,
+>(
+    level: &mut Level<'_, '_, 'lane, 'id, P>,
+    input: Input<'id, P::Channel>,
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     turn: &mut Turn<'_, P, X>,
     others: &mut Others<B, F, G>,
@@ -298,12 +373,7 @@ where
         ends.raise(ticket, word);
         controller = Signal::Raised;
     };
-    let came = match came {
-        Came::Turn => Input::Turn,
-        Came::NeedsStop => Input::NeedsStop,
-        Came::NetworkStopped => Input::NetworkStopped,
-    };
-    for first in [Next::Machine(came), Next::Mover(mover::Input::Turn)] {
+    for first in [Next::Machine(input), Next::Mover(mover::Input::Turn)] {
         let mut next = first;
         loop {
             let does = match next {

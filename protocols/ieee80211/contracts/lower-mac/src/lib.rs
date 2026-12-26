@@ -102,7 +102,7 @@ pub mod edca;
 )]
 pub mod monitor;
 
-pub use contract::{MacInterfaceCapabilities, MacRxMetadata, MacServiceCapabilities};
+pub use contract::MacRxMetadata;
 pub use edca::{EdcaAcParameters, EdcaParameterSet};
 pub use monitor::{
     ChannelContextId, MonitorFrame, MonitorInjectionBindingError, MonitorInjectionChannelBinding,

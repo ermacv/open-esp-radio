@@ -46,13 +46,13 @@ takes those that came back, `give` sends a unit up. The controller's end (`Contr
 that it was read, which lets its buffer go home. Both controllers of a radio with two interfaces read
 one lane.
 
-`mover::walk` carries one step of the [machine that walks a move of the
+Within it `mover::walk` carries one step of the [machine that walks a move of the
 radio](../core/installation/README.md#a-move-of-the-radio) over the engine's gate: it closes and opens it at
 once, and hands the retune and each end to its caller.
 
-`radio` is the lane of the radio as a whole, a `Circulation` of two tickets, and its two ends. `serve`,
-behind each pass over the data, gives what came to the installation's machine and to a move under way,
-then takes the commands, as the [keeper](../core/installation/README.md#the-radios-end-of-the-controllers-lane)
+`radio` is the lane of the radio as a whole, a `Circulation` of two tickets, and its two ends. `pass` is
+a pass of the level that serves it: the port's indication, the sections of the data that have work, and
+behind them the installation's machine and a move under way have their turn. Then it takes the commands, as the [keeper](../core/installation/README.md#the-radios-end-of-the-controllers-lane)
 decides, and gives the ends up. It is the party of the engine to `installation::drive`: at a start's end it
 lets the data flow and opens the gate, and only then the controller is told. The network, the binding and
 who takes what the engine gives back at its end are its caller's (`Others`). No image serves one yet.
