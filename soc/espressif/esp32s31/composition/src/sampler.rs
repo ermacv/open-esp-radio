@@ -20,7 +20,9 @@
 //!   and a queue of one holds it;
 //! - the **stop**, which names its session and which the handler finds at its
 //!   next tick;
-//! - the **samples**, of which the task takes what waits. One that finds the
+//! - the **samples**, of which the task takes what waits. The handler wakes it
+//!   at the [`BATCH`]th that waits and at the session's end, and at no other
+//!   tick: a wake is dearer than a tick. One that finds the
 //!   queue full is left out and counted: it is not left out at random, as a
 //!   full queue means a busy hart, so an account with many missed gives no
 //!   shares.
@@ -97,6 +99,9 @@ pub struct Sample {
     /// The tick above the level's octet.
     mark: u32,
 }
+
+/// How many samples wait as the task is woken for them.
+pub const BATCH: usize = 32;
 
 /// The number of a tick in its session. A session ends with the last.
 type TickNumber = U32<24>;
@@ -207,6 +212,11 @@ pub type Ends<'q, A, const N: usize> = (Sampler<'q, A, N>, Idle<A>, Handler<'q, 
 
 impl<A: Alarm, const N: usize> Queues<A, N> {
     pub const fn new() -> Self {
+        const {
+            if N < BATCH {
+                panic!("the samples that wake the task find room");
+            }
+        }
         Self {
             sessions: AffineSpscQueue::new(),
             stops: AffineSpscQueue::new(),
@@ -255,6 +265,15 @@ enum Running<A> {
     Session(Session<A>),
 }
 
+/// Whether the task has a reason to look.
+#[must_use = "the task is woken for what waits"]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Tells {
+    Nothing,
+    /// The [`BATCH`]th sample waits, or the session ended.
+    Waits,
+}
+
 /// The interrupt handler's end.
 pub struct Handler<'q, A, const N: usize> {
     running: Running<A>,
@@ -268,12 +287,12 @@ impl<A: Alarm, const N: usize> Handler<'_, A, N> {
     /// The timer's event, which interrupted the hart at `at`: send the due
     /// tick's sample and move the alarm on; or, when a stop waits, send none,
     /// stop the timer and hand the session back.
-    pub fn tick(&mut self, at: Interrupted) {
+    pub fn tick(&mut self, at: Interrupted) -> Tells {
         if let (Running::No, Ok(session)) = (&self.running, self.sessions.try_receive()) {
             self.running = Running::Session(session);
         }
         let Running::Session(session) = &mut self.running else {
-            return;
+            return Tells::Nothing;
         };
         // One of an earlier session, which ran out as it was asked, is read
         // here and stops nothing.
@@ -283,7 +302,11 @@ impl<A: Alarm, const N: usize> Handler<'_, A, N> {
         }
         if !asked {
             if session.report(at, &self.samples).is_ok() {
-                return;
+                // The task cannot run beside its handler, so each count is met once.
+                return match self.samples.len() {
+                    BATCH => Tells::Waits,
+                    _ => Tells::Nothing,
+                };
             }
             session.end = End::RanOut;
         }
@@ -296,6 +319,7 @@ impl<A: Alarm, const N: usize> Handler<'_, A, N> {
         {
             self.running = Running::Session(session);
         }
+        Tells::Waits
     }
 }
 
@@ -411,8 +435,18 @@ impl<A: Alarm, const N: usize> Sampler<'_, A, N> {
         }
     }
 
+    /// How many samples wait.
+    pub fn waits(&self) -> usize {
+        self.samples.len()
+    }
+
+    /// Whether [`BATCH`] samples wait or a session ended, which the handler wakes the task for.
+    pub fn is_due(&self) -> bool {
+        self.samples.len() >= BATCH || !self.ended.is_empty()
+    }
+
     /// The next sample that waits.
-    pub fn sample(&mut self) -> Option<Sample> {
+    pub fn sample(&self) -> Option<Sample> {
         self.samples.try_receive().ok()
     }
 
@@ -451,11 +485,12 @@ impl<A: Alarm, const N: usize> Sampler<'_, A, N> {
 }
 
 #[cfg(target_arch = "riscv32")]
-pub use chip::{Opened, SamplerTimer, Storage, Timer, Timer0, Timer1};
+pub use chip::{Due, Opened, SamplerTimer, Signal, Storage, Timer, Timer0, Timer1};
 
 #[cfg(target_arch = "riscv32")]
 mod chip {
-    use super::{Alarm, Handler, Idle, Interrupted, Queues, Sampler, TargetRefused};
+    use super::{Alarm, Handler, Idle, Interrupted, Queues, Sampler, TargetRefused, Tells};
+    use crate::Esp32s31;
     use oer_portable_machine_riscv::OnHart;
     use oer_portable_memory_placement::ClaimCell;
     use oer_portable_time_values::Duration;
@@ -464,8 +499,10 @@ mod chip {
         Timg1Timer1Parts, Timg1Timer1Program,
     };
     use oer_soc_espressif_family_interrupt_table::{
-        Controller, Entry, InterruptSources, Leaves, LineByte, Router, Table,
+        Controller, Entry, InterruptSource, InterruptSources, Leaves, LineByte, Router, Table,
+        signal::{FromHandler, IrqSignal, SignalExecutor},
     };
+    use oer_soc_espressif_family_platform_executor::Executor;
     use static_cell::ConstStaticCell;
 
     /// The timer a sampler ticks on: its parts, program and interrupt part.
@@ -473,6 +510,9 @@ mod chip {
         type Parts;
         type Program: 'static;
         type Interrupt: InterruptSources + Send + 'static;
+        /// The executor of the hart that it samples, on which the task that takes the samples
+        /// runs.
+        type Executor: SignalExecutor;
         /// The program and interrupt parts, the timer stopped and a stale
         /// event discarded.
         fn quiet(parts: Self::Parts) -> (Self::Program, Self::Interrupt);
@@ -490,6 +530,7 @@ mod chip {
         type Parts = Timg1AlarmParts;
         type Program = Timg1AlarmProgram;
         type Interrupt = Timg1AlarmInterrupt;
+        type Executor = Executor<Esp32s31, 0>;
         fn quiet(parts: Timg1AlarmParts) -> (Timg1AlarmProgram, Timg1AlarmInterrupt) {
             let Timg1AlarmParts {
                 mut program,
@@ -527,6 +568,7 @@ mod chip {
         type Parts = Timg1Timer1Parts;
         type Program = Timg1Timer1Program;
         type Interrupt = Timg1Timer1Interrupt;
+        type Executor = Executor<Esp32s31, 1>;
         fn quiet(parts: Timg1Timer1Parts) -> (Timg1Timer1Program, Timg1Timer1Interrupt) {
             let Timg1Timer1Parts {
                 mut program,
@@ -582,9 +624,25 @@ mod chip {
         }
     }
 
-    /// What [`Storage::init`] gives: the sampler and the right to its first
-    /// session.
-    pub type Opened<T, const N: usize> = (Sampler<'static, Timer<T>, N>, Idle<Timer<T>>);
+    oer_portable_values_bounded::members! {
+        /// The one fact of the sampler's signal.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub enum Due {
+            /// Samples wait or a session ended ([`Sampler::is_due`]).
+            Waits,
+        }
+    }
+
+    /// The signal of a sampler on `T`, which its handler raises.
+    pub type Signal<T> = IrqSignal<<T as SamplerTimer>::Executor, Due>;
+
+    /// What [`Storage::init`] gives: the sampler, the right to its first
+    /// session, and the signal that tells its task to look.
+    pub type Opened<T, const N: usize> = (
+        Sampler<'static, Timer<T>, N>,
+        Idle<Timer<T>>,
+        &'static Signal<T>,
+    );
 
     type ChipHandler<T, const N: usize> = Handler<'static, Timer<T>, N>;
 
@@ -594,13 +652,21 @@ mod chip {
     pub struct Storage<const N: usize, T: SamplerTimer = Timer0> {
         queues: ConstStaticCell<Queues<Timer<T>, N>>,
         handler: ClaimCell<ChipHandler<T, N>>,
+        signal: Signal<T>,
     }
 
     impl<const N: usize, T: SamplerTimer> Storage<N, T> {
-        pub const fn new() -> Self {
+        /// Its handler is the entry `I`, and the executor's wake entry is `W`.
+        pub const fn new<I, W>() -> Self
+        where
+            I: Entry<Part = T::Interrupt>,
+            W: Entry,
+            W::Part: InterruptSource,
+        {
             Self {
                 queues: ConstStaticCell::new(Queues::new()),
                 handler: ClaimCell::new(),
+                signal: IrqSignal::new::<FromHandler<I>, W>(),
             }
         }
 
@@ -626,11 +692,11 @@ mod chip {
             if self.handler.install(handler).is_err() {
                 return None;
             }
-            Some((sampler, idle))
+            Some((sampler, idle, &self.signal))
         }
 
         /// The interrupt: the image's table entry calls it with its part.
-        pub fn interrupt(&self, part: &mut T::Interrupt) -> Leaves {
+        pub fn interrupt(&'static self, part: &mut T::Interrupt) -> Leaves {
             // SOURCE: RISC-V CLIC specification 3f8ee744, "mcause" (`mpil`
             // in bits 23:16), and the staged entry (`vectors.s`), which
             // restores `mepc` and `mcause` only on exit: with no level
@@ -649,15 +715,13 @@ mod chip {
             };
             if T::acknowledge(part) {
                 // Before the handler is installed no session runs.
-                self.handler.visit(|handler| handler.tick(at));
+                self.handler.visit(|handler| {
+                    if handler.tick(at) == Tells::Waits {
+                        self.signal.raise(Due::Waits.set());
+                    }
+                });
             }
             Leaves::Over
-        }
-    }
-
-    impl<const N: usize, T: SamplerTimer> Default for Storage<N, T> {
-        fn default() -> Self {
-            Self::new()
         }
     }
 }

@@ -20,7 +20,9 @@ pub enum Either<A, B> {
 /// observation, and three methods of the observing value are its: the opening, which says too
 /// whether the stream is open now ([`Opened`](crate::serve::Opened)); whether there is an event;
 /// and the event, which goes from where it lies into the frame. It is asked for one only while
-/// the host has given credit.
+/// the host has given credit. Where the event is to be made of what lies in a queue, the
+/// observing value names a type of its own for it, `stream start (poll_ticks, next_ticks: Ticks)`,
+/// which is the same message by its key.
 ///
 /// ```ignore
 /// oer_protocols_host_link_device::service! {
@@ -106,12 +108,12 @@ macro_rules! __service {
     (
         @split $meta:tt $vis:tt $name:tt $observer:tt $commands:tt $commander:tt
         $traps:tt [$($all:tt)*] [$($observe:tt)*] [$($stream:tt)*] [$($command:tt)*] ;
-        $variant:ident($ty:ty) => stream $method:ident ($poll:ident, $next:ident)
+        $variant:ident($ty:ty) => stream $method:ident ($poll:ident, $next:ident $(: $event:ident)?)
         $(, $($rest:tt)*)?
     ) => {
         $crate::__service! {
             @split $meta $vis $name $observer $commands $commander $traps
-            [$($all)* ($ty)] [$($observe)*] [$($stream)* ($method $poll $next $ty)]
+            [$($all)* ($ty)] [$($observe)*] [$($stream)* ($method $poll [$next $($event)?] $ty)]
             [$($command)*] ;
             $($($rest)*)?
         }
@@ -133,7 +135,7 @@ macro_rules! __service {
         [$commands:ident] [$($commander:ident)?] $traps:tt
         [$(($ty:ty))*]
         [$(($om:ident $oty:ty))*]
-        [$(($sm:ident $spoll:ident $snext:ident $sty:ty))*]
+        [$(($sm:ident $spoll:ident $snext:tt $sty:ty))*]
         [$(($cv:ident $cm:ident $cty:ty))*] ;
     ) => {
         $(#[$meta])*
@@ -178,13 +180,7 @@ macro_rules! __service {
                 >;
                 /// Ready while the open stream has an event; if not, `cx` hears of one.
                 fn $spoll(&mut self, cx: &mut ::core::task::Context<'_>) -> ::core::task::Poll<()>;
-                /// The next event of the open stream, from where it lies; none while there is
-                /// none.
-                fn $snext(
-                    &mut self,
-                ) -> ::core::option::Option<
-                    <$sty as $crate::oer_protocols_host_link_wire::Opens>::Event<'_>,
-                >;
+                $crate::__next_event! { $snext $sty }
             )*
         }
 
@@ -265,7 +261,7 @@ macro_rules! __service {
             ) -> ::core::result::Result<$crate::serve::Written<'f>, $crate::serve::Place<'f>> {
                 let _ = (&observer, at);
                 let [$($sm),*] = streams;
-                $crate::__say! { at place observer [$(($sm $snext))*] }
+                $crate::__say! { at place observer [$(($sm $snext $sty))*] }
             }
         }
 
@@ -283,11 +279,35 @@ macro_rules! __say {
     ($at:ident $place:ident $observer:ident []) => {
         ::core::result::Result::Err($place)
     };
-    ($at:ident $place:ident $observer:ident [($sm:ident $snext:ident) $($rest:tt)*]) => {
+    ($at:ident $place:ident $observer:ident [($sm:ident [$snext:ident $($event:ident)?] $sty:ty) $($rest:tt)*]) => {
         match $at.checked_sub(1) {
-            None => $sm.say($place, || $observer.$snext()),
+            None => $sm.say::<$sty, _>($place, || $observer.$snext()),
             Some(_at) => $crate::__say! { _at $place $observer [$($rest)*] },
         }
+    };
+}
+
+/// The method that gives a stream's next event, and the event's type where the observing value
+/// names one of its own.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __next_event {
+    ([$next:ident] $ty:ty) => {
+        /// The next event of the open stream, from where it lies; none while there is none.
+        fn $next(
+            &mut self,
+        ) -> ::core::option::Option<
+            <$ty as $crate::oer_protocols_host_link_wire::Opens>::Event<'_>,
+        >;
+    };
+    ([$next:ident $event:ident] $ty:ty) => {
+        /// The stream's event as it is written here: the same message, whose octets it may take
+        /// from their place only as they are written.
+        type $event<'e>: $crate::oer_protocols_host_link_wire::Message
+        where
+            Self: 'e;
+        /// The next event of the open stream; none while there is none.
+        fn $next(&mut self) -> ::core::option::Option<Self::$event<'_>>;
     };
 }
 

@@ -51,7 +51,7 @@ fn on_usb(part: &mut ConsoleInterrupt) -> Leaves {
 const SAMPLES: usize = 341;
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
-    static SAMPLER: Storage<SAMPLES, Timer0> = Storage::new(), in critical_data "sampler";
+    static SAMPLER: Storage<SAMPLES, Timer0> = Storage::new::<SampleToken, WakeToken>(), in critical_data "sampler";
 }
 
 /// The sampler's handler.

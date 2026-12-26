@@ -2491,6 +2491,7 @@ version = "0.1.0"
 dependencies = [
  "heapless",
  "oer-portable-time-values",
+ "oer-portable-values-bounded",
  "oer-protocols-host-link-device",
  "oer-protocols-host-link-wire",
  "postcard",
