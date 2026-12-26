@@ -8,7 +8,12 @@
 //! the network sees it, a port that lends its buffers, on the application's. Between them lie
 //! [`Lanes`], whose place the composition gives. [`qos`] says which user priority a packet has.
 
+#[cfg(all(test, feature = "loom"))]
+extern crate std;
+
 mod lanes;
+#[cfg(all(test, feature = "loom"))]
+mod model;
 mod port;
 pub mod qos;
 mod radio;

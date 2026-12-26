@@ -15,15 +15,19 @@
 //! **Up go** the answers, a lane with a cell a buffer, and [`Marks`]: what waits for a peer, and
 //! whose change was read. A mark is a bit, so it finds room however often it is made.
 
+use core::mem::MaybeUninit;
 use core::task::Context;
 
 use oer_portable_memory_hand_over::{
     Latch, LatchRaise, LatchSet, LatchTake, QueueNotify, WakingSpscQueue,
 };
+use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::bits::U32;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant};
+use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
 use crate::{Port, Radio};
 
@@ -60,16 +64,16 @@ impl QueueNotify for Unheard {
     fn notify(&self) {}
 }
 
-/// Bits of peers, or of user priorities.
+/// A set of peers.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Bits(u32);
+pub(crate) struct Peers(u32);
 
-impl Bits {
+impl Peers {
     pub(crate) const NONE: Self = Self(0);
 
-    /// The bit of `number`, which is below 32: a peer's ([`Marks`] checks it) or a priority's.
-    pub(crate) const fn one(number: u8) -> Self {
-        Self(1_u32.wrapping_shl(number as u32))
+    /// `peer` alone, whose number is below 32 ([`Marks`] checks it).
+    pub(crate) const fn one<const PEERS: usize>(peer: Peer<PEERS>) -> Self {
+        Self(1_u32.wrapping_shl(peer.to_u8() as u32))
     }
 
     pub(crate) const fn and(self, other: Self) -> Self {
@@ -80,16 +84,22 @@ impl Bits {
         Self(self.0 & !other.0)
     }
 
-    pub(crate) const fn has(self, number: u8) -> bool {
-        self.0 & Self::one(number).0 != 0
+    pub(crate) const fn has<const PEERS: usize>(self, peer: Peer<PEERS>) -> bool {
+        self.0 & Self::one(peer).0 != 0
     }
 
-    pub(crate) const fn is_none(self) -> bool {
-        self.0 == 0
+    /// Each of them: a step a member, whatever the places for peers are.
+    pub(crate) fn each<const PEERS: usize>(self) -> impl Iterator<Item = Peer<PEERS>> {
+        let mut left = self.0;
+        core::iter::from_fn(move || {
+            let lowest = u8::try_from(left.trailing_zeros()).ok()?;
+            left &= left.wrapping_sub(1);
+            Peer::new(lowest)
+        })
     }
 }
 
-impl LatchSet for Bits {
+impl LatchSet for Peers {
     fn word(self) -> u32 {
         self.0
     }
@@ -99,64 +109,61 @@ impl LatchSet for Bits {
     }
 }
 
-/// The marks that the network's end makes: which priorities wait for each peer, for which peers
-/// some do, and whose change of link was read.
-pub struct Marks<const PEERS: usize> {
-    waits: [Latch<Bits>; PEERS],
-    peers: Latch<Bits>,
-    read: Latch<Bits>,
+/// How many user priorities there are.
+pub(crate) const PRIORITIES: usize = WmmUserPriority::ALL.len();
+
+/// The place of `priority` in a table by priorities.
+pub(crate) const fn at(priority: WmmUserPriority) -> Index<PRIORITIES> {
+    Index::of_number(U32::<3>::field::<0>(priority.value() as u32))
+}
+
+/// The marks that the network's end makes: for which peers something of each priority waits, and
+/// whose change of link was read.
+///
+/// **Their order.** The network marks what waits for a link behind the mark that it read the
+/// link, and the radio takes them the other way round. So with a mark of a new link it has the
+/// news that this link was read.
+pub struct Marks {
+    waits: [Latch<Peers>; PRIORITIES],
+    read: Latch<Peers>,
 }
 
 /// The radio's ends of them.
-pub(crate) struct Marked<const PEERS: usize> {
-    pub(crate) waits: [LatchTake<Bits>; PEERS],
-    pub(crate) peers: LatchTake<Bits>,
-    pub(crate) read: LatchTake<Bits>,
+pub(crate) struct Marked {
+    pub(crate) waits: [LatchTake<Peers>; PRIORITIES],
+    pub(crate) read: LatchTake<Peers>,
 }
 
 /// The network's.
-pub(crate) struct Marking<const PEERS: usize> {
-    pub(crate) waits: [LatchRaise<Bits>; PEERS],
-    pub(crate) peers: LatchRaise<Bits>,
-    pub(crate) read: LatchRaise<Bits>,
+pub(crate) struct Marking {
+    pub(crate) waits: [LatchRaise<Peers>; PRIORITIES],
+    pub(crate) read: LatchRaise<Peers>,
 }
 
-impl<const PEERS: usize> Marks<PEERS> {
+impl Marks {
     /// None is made.
     #[must_use]
     pub const fn new() -> Self {
-        const {
-            if PEERS > 32 {
-                panic!("a peer is a bit of one word");
-            }
-        }
         Self {
-            waits: [const { Latch::new() }; PEERS],
-            peers: Latch::new(),
+            waits: [const { Latch::new() }; PRIORITIES],
             read: Latch::new(),
         }
     }
 
-    fn split(&'static mut self) -> (Marked<PEERS>, Marking<PEERS>) {
-        let (raised, taken) = Latch::split_each(&mut self.waits);
-        let (raise_peers, peers) = self.peers.split();
+    fn split(&'static mut self) -> (Marked, Marking) {
+        let (raise_waits, waits) = Latch::split_each(&mut self.waits);
         let (raise_read, read) = self.read.split();
         (
-            Marked {
-                waits: taken,
-                peers,
-                read,
-            },
+            Marked { waits, read },
             Marking {
-                waits: raised,
-                peers: raise_peers,
+                waits: raise_waits,
                 read: raise_read,
             },
         )
     }
 }
 
-impl<const PEERS: usize> Default for Marks<PEERS> {
+impl Default for Marks {
     fn default() -> Self {
         Self::new()
     }
@@ -185,23 +192,8 @@ pub struct Lanes<
     marked: N,
 }
 
-/// The radio's end, and the network's.
-type Ends<
-    'p,
-    B,
-    L,
-    const PEERS: usize,
-    const MSDU: usize,
-    const BUFFERS: usize,
-    const UNITS: usize,
-    const LANE: usize,
-    N,
-    M,
-    const GROUP: u8,
-> = (
-    Radio<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP>,
-    Port<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M>,
-);
+/// The places of the two ends, the radio's and the network's, for as long as the lanes are lent.
+pub type Places<'p, R, P> = (&'p mut MaybeUninit<R>, &'p mut MaybeUninit<P>);
 
 impl<
     B,
@@ -220,6 +212,9 @@ impl<
     #[must_use]
     pub const fn new(network: M, answers: N, room: N, marked: N) -> Self {
         const {
+            if PEERS > 32 {
+                panic!("a peer is a bit of one word");
+            }
             if LANE != BUFFERS.saturating_add(PEERS).saturating_add(UNITS) {
                 panic!("the lane has a cell a buffer, one a peer and one a unit");
             }
@@ -236,20 +231,29 @@ impl<
     }
 
     /// The two ends, for `interface`, whose network keeps `GROUP` frames to a group at the most
-    /// (none of a station's).
+    /// (none of a station's). Each is made in its place, where it stays: what crosses to its task
+    /// is the reference.
     pub fn split<'p, const GROUP: u8>(
         &'p mut self,
-        marks: &'static mut Marks<PEERS>,
+        marks: &'static mut Marks,
+        (radio, port): Places<
+            'p,
+            Radio<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP>,
+            Port<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M>,
+        >,
         interface: Interface,
-    ) -> Ends<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP> {
+    ) -> (
+        &'p mut Radio<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP>,
+        &'p mut Port<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M>,
+    ) {
         let (send, receive) = self.down.split();
         let (answer, answers) = self.answers.split();
         let (give, units) = self.units.split();
         let (marked, marking) = marks.split();
         let tells = &self.marked;
         (
-            Radio::new((send, give), answers, (marked, tells)),
-            Port::new((receive, units), answer, (marking, tells), interface),
+            Radio::place(radio, (send, give), answers, (marked, tells)),
+            Port::place(port, (receive, units), answer, (marking, tells), interface),
         )
     }
 }

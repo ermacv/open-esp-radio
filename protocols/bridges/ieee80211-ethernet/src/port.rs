@@ -1,9 +1,11 @@
 //! The network's end: the engine, as a port that lends its buffers.
 
+use core::mem::MaybeUninit;
 use core::task::{Context, Poll};
 
 use oer_portable_memory_hand_over::{QueueNotify, WakingSpscReceiver, WakingSpscSender};
-use oer_portable_values_bounded::Length;
+use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::ethernet::HEADER_LEN;
 use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
 use oer_protocols_ieee80211_contracts_lower_mac::FrameRoom;
@@ -18,7 +20,7 @@ use oer_protocols_network_contracts_ethernet::{
 };
 use oer_protocols_network_wire::ip::Dscp;
 
-use crate::lanes::{Bits, Down, Interface, Marking, Unheard};
+use crate::lanes::{Down, Interface, Marking, PRIORITIES, Peers, Unheard, at};
 use crate::qos;
 
 /// The reading ends of the two lanes that go down: the words in their order, and the units.
@@ -96,15 +98,15 @@ pub struct Port<
     lane: WakingSpscReceiver<'p, Down<B, PEERS, MSDU>, LANE, M, Unheard>,
     answers: WakingSpscSender<'p, network::Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
     units: WakingSpscReceiver<'p, LentData<L, PEERS>, UNITS, Unheard, N>,
-    marks: Marking<PEERS>,
+    marks: Marking,
     marked: &'p N,
     interface: Interface,
     links: [Option<Link>; PEERS],
     /// The changes of links that this end read.
     changes: u32,
     seen: Links,
-    /// What the engine was told of and lent no buffer for since.
-    raised: [Bits; PEERS],
+    /// What the engine was told of and lent no buffer for since, by priority.
+    raised: [Peers; PRIORITIES],
     /// The buffers that lay in the lane before [`Self::front`], and are not lent on yet.
     came: heapless::Deque<Came<B, PEERS, MSDU>, BUFFERS>,
     front: Front<L, PEERS>,
@@ -123,13 +125,15 @@ impl<
     M,
 > Port<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M>
 {
-    pub(crate) fn new(
+    /// The end, made in `place`, where it stays.
+    pub(crate) fn place(
+        place: &'p mut MaybeUninit<Self>,
         (lane, units): Downward<'p, B, L, PEERS, MSDU, UNITS, LANE, N, M>,
         answers: WakingSpscSender<'p, network::Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
-        (marks, marked): (Marking<PEERS>, &'p N),
+        (marks, marked): (Marking, &'p N),
         interface: Interface,
-    ) -> Self {
-        Self {
+    ) -> &'p mut Self {
+        place.write(Self {
             lane,
             answers,
             units,
@@ -139,10 +143,10 @@ impl<
             links: [None; PEERS],
             changes: 0,
             seen: Links::AsSeen,
-            raised: [Bits::NONE; PEERS],
+            raised: [Peers::NONE; PRIORITIES],
             came: heapless::Deque::new(),
             front: Front::Lane,
-        }
+        })
     }
 
     /// Whom a link to `station` reaches.
@@ -214,10 +218,13 @@ impl<
         self.changes = self.changes.wrapping_add(1);
         let number = self.changes;
         *peer.index().slot(&mut self.links) = station.map(|station| Link { station, number });
-        *peer.index().slot(&mut self.raised) = Bits::NONE;
+        let this = Peers::one(peer);
+        for raised in &mut self.raised {
+            *raised = raised.without(this);
+        }
         // What waited for a link that ended has no way now, and is told so by the next turn.
         self.seen = Links::Changed;
-        self.marks.read.raise(Bits::one(peer.to_u8()));
+        self.marks.read.raise(this);
         self.marked.notify();
     }
 
@@ -277,14 +284,12 @@ impl<
                 }
             };
         };
-        let raised = peer.index().slot(&mut self.raised);
-        let number = priority.number().get();
-        if !raised.has(number) {
-            *raised = raised.and(Bits::one(number));
-            peer.index()
-                .entry(&self.marks.waits)
-                .raise(Bits::one(number));
-            self.marks.peers.raise(Bits::one(peer.to_u8()));
+        let of = Index::of_number(U32::<3>::field::<0>(priority.number().get().into()));
+        let raised = of.slot(&mut self.raised);
+        if !raised.has(peer) {
+            let this = Peers::one(peer);
+            *raised = raised.and(this);
+            of.entry(&self.marks.waits).raise(this);
             self.marked.notify();
         }
         Way::Raised(Asked {
@@ -307,23 +312,25 @@ impl<
                 self.unused(grant);
                 continue;
             };
-            let asked = grant
-                .priorities()
-                .each()
-                .fold(Bits::NONE, |all, one| all.and(Bits::one(one.value())));
+            let (this, asked) = (Peers::one(grant.peer()), grant.priorities());
             let of = Asked {
                 reaches: self.reaches(now.station),
                 priorities: qos::priorities(grant.priorities()),
             };
-            let raised = index.slot(&mut self.raised);
             // The buffer cleared the engine's bits, and "more" sets them again.
-            *raised = raised.without(asked);
+            for priority in asked.each() {
+                let raised = at(priority).slot(&mut self.raised);
+                *raised = raised.without(this);
+            }
             match write(of, &mut Slot::new(grant.frame(), None)) {
                 Answer::Unused => self.unused(grant),
                 Answer::Written { frame, more } => {
                     let more = match more {
                         More::Yes => {
-                            *raised = raised.and(asked);
+                            for priority in asked.each() {
+                                let raised = at(priority).slot(&mut self.raised);
+                                *raised = raised.and(this);
+                            }
                             network::More::Yes
                         }
                         More::No => network::More::No,

@@ -12,6 +12,9 @@ other: this crate joins the two, and a composition builds it.
 | `Lanes`, `Marks` | what lies between them, in places that the composition gives, with the wakes that it names: it knows on which harts and levels the two ends lie |
 | `qos` | the user priority of a packet |
 
+Each end is made in a place of the composition's and stays there (`Lanes::split`); its task has the
+reference, and the network's service takes that for its port.
+
 One pair of ends is one interface, a station's or an access point's.
 
 ## Sending
@@ -45,6 +48,18 @@ the lane, and the newest waits at the radio's end.
 
 `BUFFERS` is the number of buffers that the engine lends at once, its `LENT`, or more: the bridge says
 it as `Sends::BUFFERS`, and an engine that lends more does not build with it.
+
+## Two harts
+
+The ends may lie on two harts. The marks are a word of peers for each priority, and one of the peers
+whose change of link was read. The network marks what waits behind the change that it read, the
+radio takes the marks the other way round, and a mark once taken is never dropped: it is held while
+a change of its peer's link is unread. `src/model.rs` runs this order over the schedules of two
+threads:
+
+```console
+cargo test --release -p oer-protocols-bridges-ieee80211-ethernet --features loom --lib
+```
 
 ## Ends
 

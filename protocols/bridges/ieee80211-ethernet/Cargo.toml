@@ -8,8 +8,14 @@ repository.workspace = true
 description = "The network's port over the IEEE 802.11 data engine: their lanes, and the map of priorities"
 readme = "README.md"
 
+[features]
+# The marks over the schedules that loom makes, on the atomics of the hand-over's own check:
+# `cargo test -p oer-protocols-bridges-ieee80211-ethernet --features loom --release --lib`.
+loom = ["dep:loom", "oer-portable-memory-hand-over/loom"]
+
 [dependencies]
 heapless = "0.9.3"
+loom = { version = "0.7", optional = true, features = ["futures"] }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }

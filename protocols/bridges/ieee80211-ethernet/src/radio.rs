@@ -1,6 +1,7 @@
 //! The radio's end: the network, as the engine sees it.
 
 use core::cell::Cell;
+use core::mem::MaybeUninit;
 use core::task::{Context, Poll};
 
 use oer_portable_memory_hand_over::{QueueNotify, WakingSpscReceiver, WakingSpscSender};
@@ -13,7 +14,7 @@ use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
-use crate::lanes::{Bits, Down, Marked, Unheard};
+use crate::lanes::{Down, Marked, PRIORITIES, Peers, Unheard, at};
 
 /// The writing ends of the two lanes that go down: the words in their order, and the units.
 type Downward<
@@ -69,10 +70,11 @@ pub struct Radio<
     lane: WakingSpscSender<'p, Down<B, PEERS, MSDU>, LANE, M, Unheard>,
     answers: WakingSpscReceiver<'p, Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
     units: WakingSpscSender<'p, LentData<L, PEERS>, UNITS, Unheard, N>,
-    marks: Marked<PEERS>,
+    marks: Marked,
     marked: &'p N,
-    /// What waits, taken from the marks and not yet by the engine.
-    waits: [Bits; PEERS],
+    /// What waits by priority, taken from the marks and not yet by the engine: never dropped, but
+    /// held while a change of the peer's link is not read.
+    waits: [Peers; PRIORITIES],
     links: [Told; PEERS],
     asked: Cell<Asked>,
 }
@@ -91,21 +93,23 @@ impl<
     const GROUP: u8,
 > Radio<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP>
 {
-    pub(crate) fn new(
+    /// The end, made in `place`, where it stays.
+    pub(crate) fn place(
+        place: &'p mut MaybeUninit<Self>,
         (lane, units): Downward<'p, B, L, PEERS, MSDU, UNITS, LANE, N, M>,
         answers: WakingSpscReceiver<'p, Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
-        (marks, marked): (Marked<PEERS>, &'p N),
-    ) -> Self {
-        Self {
+        (marks, marked): (Marked, &'p N),
+    ) -> &'p mut Self {
+        place.write(Self {
             lane,
             answers,
             units,
             marks,
             marked,
-            waits: [Bits::NONE; PEERS],
+            waits: [Peers::NONE; PRIORITIES],
             links: [Told::All; PEERS],
             asked: Cell::new(Asked::Nothing),
-        }
+        })
     }
 
     /// Ready if the network raised something or answered; if not, `cx` hears of it. It stands until
@@ -114,10 +118,11 @@ impl<
         let answered = self.answers.poll_ready(cx);
         self.marked.register(cx);
         self.look();
-        if self.waits.iter().all(|waits| waits.is_none()) {
-            answered
-        } else {
+        let goes = |waits: &Peers| waits.each().any(|peer| self.is_read(peer));
+        if self.waits.iter().any(goes) {
             Poll::Ready(())
+        } else {
+            answered
         }
     }
 
@@ -131,36 +136,29 @@ impl<
     }
 
     /// Look at the marks.
+    ///
+    /// What waits is taken first ([`Marks`](crate::Marks)). A mark of the link before may be held
+    /// with one of the new: a bit too many, for which the engine lends a buffer that comes back
+    /// unused.
     fn look(&mut self) {
-        // In this order: whoever read a change marks what waits behind that, so what waits for the
-        // new link is seen with the change read.
-        let peers = self.marks.peers.take();
-        let read = self.marks.read.take();
-        if peers.is_none() && read.is_none() {
-            return;
+        for (waits, marks) in self.waits.iter_mut().zip(&mut self.marks.waits) {
+            *waits = waits.and(marks.take());
         }
-        for peer in Peer::<PEERS>::every() {
-            let index = peer.index();
-            if read.has(peer.to_u8()) {
-                match index.read(&self.links) {
-                    Told::Behind(station) => self.tell(peer, station),
-                    Told::InLane | Told::All => *index.slot(&mut self.links) = Told::All,
-                }
-            }
-            if peers.has(peer.to_u8()) {
-                let waits = index.slot(&mut self.marks.waits).take();
-                // What was marked before the last change was read waits for the link before it.
-                if index.read(&self.links) == Told::All {
-                    let all = index.slot(&mut self.waits);
-                    *all = all.and(waits);
-                }
+        for peer in self.marks.read.take().each() {
+            match peer.index().read(&self.links) {
+                Told::Behind(station) => self.tell(peer, station),
+                Told::InLane | Told::All => *peer.index().slot(&mut self.links) = Told::All,
             }
         }
     }
 
+    /// Whether the network has read the last change of `peer`'s link.
+    fn is_read(&self, peer: Peer<PEERS>) -> bool {
+        peer.index().read(&self.links) == Told::All
+    }
+
     /// The link of `peer` changed.
     fn change(&mut self, peer: Peer<PEERS>, station: Option<Eui48>) {
-        *peer.index().slot(&mut self.waits) = Bits::NONE;
         match peer.index().read(&self.links) {
             Told::All => self.tell(peer, station),
             Told::InLane | Told::Behind(_) => {
@@ -246,13 +244,14 @@ impl<
     fn raised(&mut self) -> QueueSet<PEERS> {
         self.look();
         let mut raised = QueueSet::EMPTY;
-        for peer in Peer::every() {
-            let waits = core::mem::take(peer.index().slot(&mut self.waits));
-            for priority in WmmUserPriority::ALL {
-                if waits.has(priority.value()) {
-                    raised.insert(QueueId::new(peer, priority));
-                }
+        for priority in WmmUserPriority::ALL {
+            let waits = at(priority).read(&self.waits);
+            let mut goes = Peers::NONE;
+            for peer in waits.each().filter(|peer| self.is_read(*peer)) {
+                raised.insert(QueueId::new(peer, priority));
+                goes = goes.and(Peers::one(peer));
             }
+            *at(priority).slot(&mut self.waits) = waits.without(goes);
         }
         raised
     }

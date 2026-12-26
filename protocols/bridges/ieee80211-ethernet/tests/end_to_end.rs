@@ -108,7 +108,7 @@ type Port<'p> =
 
 const SIZE: usize = 1472;
 const BLOCKS: usize = 16;
-type Net<'n, 'p, B> = Service<'n, 'n, B, SIZE, 2, 4, 4, 2, BLOCKS, 8, 4, Port<'p>>;
+type Net<'n, 'p, B> = Service<'n, 'n, B, SIZE, 2, 4, 4, 2, BLOCKS, 8, 4, &'p mut Port<'p>>;
 
 const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const ACCESS_POINT: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -223,7 +223,7 @@ macro_rules! turn {
     ($radio:expr, $port:expr, $rates:expr) => {
         Turn {
             port: &mut $port,
-            network: &mut $radio,
+            network: &mut *$radio,
             rates: &mut $rates,
             events: &mut (),
             told: &mut Controller(UnitDesk::new::<0, 2>([()], Shares::constant::<1, 1, 1>())),
@@ -265,7 +265,7 @@ macro_rules! pass {
     ($engine:expr, $radio:expr, $port:expr, $rates:expr, $cx:expr) => {{
         let mut owed = Rest::Event;
         loop {
-            let came = Came::poll(&mut $port, &mut Wakes(&mut $radio), $cx, NOW);
+            let came = Came::poll(&mut $port, &mut Wakes(&mut *$radio), $cx, NOW);
             if came.is_empty() && owed == Rest::Event {
                 break;
             }
@@ -416,8 +416,12 @@ macro_rules! on_radio {
                     AtomicWaker::new(),
                     AtomicWaker::new(),
                 );
-                let (mut $radio, $port) =
-                    lanes.split::<0>(Box::leak(Box::new(Marks::new())), Interface::Station);
+                let mut places = (MaybeUninit::uninit(), MaybeUninit::uninit());
+                let ($radio, $port) = lanes.split::<0>(
+                    Box::leak(Box::new(Marks::new())),
+                    (&mut places.0, &mut places.1),
+                    Interface::Station,
+                );
 
                 let DataPlace::Rested(rested) = $engine.data::<Station<'_, '_>>() else {
                     panic!("the data rests");
@@ -626,7 +630,7 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
             }
             if meanwhile == Meanwhile::Stopped {
                 assert!(model.buffers_free().get() < free);
-                let mut port = service.retire().retired.port;
+                let port = service.retire().retired.port;
                 assert!(port.poll_unused(&mut cx).is_pending());
                 assert!(radio_woken.take(), "the radio hears of its buffers");
                 pass!(engine, radio, model, rates, &mut cx);
@@ -697,11 +701,10 @@ fn take<'p>(port: &mut Port<'p>) -> Option<(u8, Holding, Taken<bridge::Kept<Mode
 #[test]
 fn a_buffer_of_a_link_that_ended_gets_no_frame() {
     on_radio!(|engine, radio, port, model, rates| {
-        let mut port = port;
         let free = model.buffers_free().get();
         let mut cx = Context::from_waker(Waker::noop());
         links!(engine, radio, model, rates);
-        assert!(look(&mut port).is_ready());
+        assert!(look(port).is_ready());
         for ended in [false, true] {
             assert!(matches!(
                 port.raise(Eui48::BROADCAST, Priority::BEST_EFFORT),
@@ -714,7 +717,7 @@ fn a_buffer_of_a_link_that_ended_gets_no_frame() {
                 links!(engine, radio, model, rates);
                 // The network reads both changes with the buffer still in its port.
                 for _ in 0..2 {
-                    assert!(look(&mut port).is_ready());
+                    assert!(look(port).is_ready());
                     pass!(engine, radio, model, rates, &mut cx);
                 }
                 assert_eq!(port.link().state, LinkState::Up);
@@ -729,12 +732,53 @@ fn a_buffer_of_a_link_that_ended_gets_no_frame() {
     });
 }
 
+/// The network says "more" over a link that has just ended, and reads neither its end nor the link
+/// that begins. The engine takes the word for the new link and lends for it: that buffer is no
+/// link's that the network knows, and comes back.
+#[test]
+fn a_buffer_for_a_link_that_the_network_has_not_read_comes_back() {
+    on_radio!(|engine, radio, port, model, rates| {
+        let free = model.buffers_free().get();
+        let mut cx = Context::from_waker(Waker::noop());
+        links!(engine, radio, model, rates);
+        assert!(look(port).is_ready());
+        let _way = port.raise(Eui48::BROADCAST, Priority::BEST_EFFORT);
+        pass!(engine, radio, model, rates, &mut cx);
+        assert!(look(port).is_ready(), "the buffer is the port's");
+        unlinks!(engine, radio, model, rates);
+        let lent = port.lend(|asked, slot| match write(asked, slot) {
+            FrameAnswer::Written { frame, .. } => FrameAnswer::Written {
+                frame,
+                more: More::Yes,
+            },
+            unused @ FrameAnswer::Unused => unused,
+        });
+        assert_eq!(lent, Lent::One);
+        port.flush();
+        links!(engine, radio, model, rates);
+        assert_eq!(model.buffers_free().get(), free - 1, "one for the new link");
+        for _ in 0..2 {
+            assert_eq!(port.lend(write), Lent::None);
+            pass!(engine, radio, model, rates, &mut cx);
+        }
+        assert_eq!(model.buffers_free().get(), free);
+        assert!(model.published().is_empty(), "nothing goes over either");
+        // What waits is raised for the link that is there now.
+        assert!(look(port).is_ready());
+        let _way = port.raise(Eui48::BROADCAST, Priority::BEST_EFFORT);
+        pass!(engine, radio, model, rates, &mut cx);
+        assert_eq!(port.lend(write), Lent::One);
+        port.flush();
+        pass!(engine, radio, model, rates, &mut cx);
+        assert_eq!(model.published().len(), 1);
+    });
+}
+
 /// Three units come where two have a cell. The network keeps what it reads, so none comes home,
 /// and the radio hears of the cell all the same.
 #[test]
 fn a_freed_cell_wakes_a_radio_whose_unit_waits() {
     on_radio!(|engine, radio, port, model, rates| {
-        let mut port = port;
         let (woken, waker) = Woken::new();
         let mut cx = Context::from_waker(&waker);
         links!(engine, radio, model, rates);
@@ -743,13 +787,13 @@ fn a_freed_cell_wakes_a_radio_whose_unit_waits() {
             model.land(&unit, RxMeta::unavailable(channel()));
         }
         pass!(engine, radio, model, rates, &mut cx);
-        let first = take(&mut port).unwrap();
+        let first = take(port).unwrap();
         assert!(matches!(first, (1, Holding::Lendable, Taken::Kept(_))));
         assert!(woken.take());
         pass!(engine, radio, model, rates, &mut cx);
-        let rest = [take(&mut port).unwrap(), take(&mut port).unwrap()];
+        let rest = [take(port).unwrap(), take(port).unwrap()];
         assert_eq!([rest[0].0, rest[1].0], [2, 3]);
-        assert!(take(&mut port).is_none());
+        assert!(take(port).is_none());
         // Nothing waits any more: a cell that is freed wakes nobody.
         woken.take();
         assert_eq!(model.places_held(), 3);
@@ -761,10 +805,9 @@ fn a_freed_cell_wakes_a_radio_whose_unit_waits() {
 #[test]
 fn a_buffer_keeps_its_place_among_the_units() {
     on_radio!(|engine, radio, port, model, rates| {
-        let mut port = port;
         let mut cx = Context::from_waker(Waker::noop());
         links!(engine, radio, model, rates);
-        assert!(look(&mut port).is_ready());
+        assert!(look(port).is_ready());
         for (number, first) in [(1, "the unit"), (2, "the buffer")] {
             let unit = from_the_air(number, 0x0806, &[vec![1; 40]]);
             if first == "the unit" {
@@ -775,17 +818,17 @@ fn a_buffer_keeps_its_place_among_the_units() {
             pass!(engine, radio, model, rates, &mut cx);
             if first == "the unit" {
                 assert_eq!(port.lend(write), Lent::None);
-                assert!(look(&mut port).is_ready(), "a unit is there");
-                assert!(take(&mut port).is_some());
+                assert!(look(port).is_ready(), "a unit is there");
+                assert!(take(port).is_some());
                 assert_eq!(port.lend(write), Lent::One);
             } else {
                 model.land(&unit, RxMeta::unavailable(channel()));
                 pass!(engine, radio, model, rates, &mut cx);
-                assert!(take(&mut port).is_some());
-                assert!(look(&mut port).is_ready(), "a buffer is there");
+                assert!(take(port).is_some());
+                assert!(look(port).is_ready(), "a buffer is there");
                 assert_eq!(port.lend(write), Lent::One);
             }
-            assert!(look(&mut port).is_pending());
+            assert!(look(port).is_pending());
             port.flush();
             pass!(engine, radio, model, rates, &mut cx);
         }
@@ -798,7 +841,6 @@ fn a_buffer_keeps_its_place_among_the_units() {
 #[test]
 fn a_unit_of_several_goes_home_behind_its_last() {
     on_radio!(|engine, radio, port, model, rates| {
-        let mut port = port;
         let mut cx = Context::from_waker(Waker::noop());
         links!(engine, radio, model, rates);
         let unit = from_the_air(1, 0x0806, &[vec![1; 40], vec![2; 41], vec![3; 42]]);
@@ -806,12 +848,12 @@ fn a_unit_of_several_goes_home_behind_its_last() {
         pass!(engine, radio, model, rates, &mut cx);
         for number in 1..=3 {
             assert_eq!(model.places_held(), 1);
-            let shown = take(&mut port).unwrap();
+            let shown = take(port).unwrap();
             assert!(matches!(shown, (_, Holding::Copied(_), Taken::Read)));
             assert_eq!(shown.0, number);
             pass!(engine, radio, model, rates, &mut cx);
         }
         assert_eq!(model.places_held(), 0);
-        assert!(take(&mut port).is_none());
+        assert!(take(port).is_none());
     });
 }
