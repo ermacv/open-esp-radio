@@ -9,9 +9,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     FrontLength, GateNow, InterfaceProtection, InterfaceRole, Joins, Laying, LayoutRights,
     OnChannel, PairwiseAt, PhyRate, PortPools, PortRates, Ppdu, Protection, Publish, Published,
     RadioPort, ReceiveOff, ReceiveRule, RegulatedChannel, Round, RuleNow, RulePlace, Running,
-    RxMeta, Seal, Sent, Settlement, SingleEnd, SinglePpdu, SingleResponse, StartPoll, Station,
-    StationReceive, StopFrom, StopPoll, StopRight, Stopped, SupportedChannel, SupportedFilter,
-    TxOutcome, TxPort, TxResponse, TxStage,
+    RxMeta, Seal, Sent, Settlement, SingleAt, SingleEnd, SinglePpdu, SingleResponse, StartPoll,
+    Station, StationReceive, StopFrom, StopPoll, StopRight, Stopped, SupportedChannel,
+    SupportedFilter, TxOutcome, TxPort,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
@@ -98,11 +98,8 @@ impl<'c, R> Publish<'c, R, ModelCaps> for One<'_, 'c> {
         _head: &R,
         _next: Option<&R>,
     ) -> Option<Ppdu<SinglePpdu<'c, ModelCaps>, AggregatePpdu<'c, ModelCaps>>> {
-        let stage = TxStage {
-            rate: self.0.legacy(LegacyRate::Ofdm6M),
-            response: TxResponse::Ack,
-        };
-        Some(Ppdu::Single(stage.in_bss(BssColor::ZERO)))
+        let single = SingleAt::Acked(self.0.legacy(LegacyRate::Ofdm6M).any());
+        Some(Ppdu::Single(single.in_bss(BssColor::ZERO)))
     }
 
     fn joins(&mut self, _next: &R) -> Joins {

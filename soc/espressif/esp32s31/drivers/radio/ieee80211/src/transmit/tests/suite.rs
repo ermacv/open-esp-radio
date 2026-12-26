@@ -367,14 +367,14 @@ fn the_device_passes_the_suite() {
 }
 
 /// A publication of the head alone.
-struct Alone<'c>(Single<'c>);
+struct Alone<'c>(OfOne<'c>);
 
 impl<'c> Publish<'c, Record, ModelCaps> for Alone<'c> {
     fn first(
         &mut self,
         _head: &Record,
         _next: Option<&Record>,
-    ) -> Option<Ppdu<Single<'c>, Burst<'c>>> {
+    ) -> Option<Ppdu<OfOne<'c>, Burst<'c>>> {
         Some(Ppdu::Single(self.0))
     }
     fn joins(&mut self, _next: &Record) -> Joins {
@@ -427,7 +427,7 @@ fn each_category_leaves_on_its_own_queue() {
             });
             assert_eq!(laid, Ok(()));
             let published = harness.on_channel(|port, on| {
-                let mut alone = Alone(single(on, RATE, TxResponse::Ack));
+                let mut alone = Alone(acked(on, RATE));
                 port.publish(category, &mut alone)
             });
             assert_eq!(published, Published::Sent);

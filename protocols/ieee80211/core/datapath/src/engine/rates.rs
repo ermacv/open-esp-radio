@@ -5,14 +5,14 @@
 //! of the publication they are for, so no rate that was checked on one channel goes on another.
 
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Channel, Ieee80211Capabilities, OnChannel, PortRate, RetryPlan, RetryStage, Width,
+    Channel, Ieee80211Capabilities, OnChannel, RetryPlan, RetryStage, Width,
 };
 use oer_protocols_ieee80211_core_upper_mac::protection::Widest;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 use oer_protocols_ieee80211_wire::channel::ChannelWidth;
 
 use super::Kept;
-use crate::plane::{AggregateRates, PlanRates, PpduPlan};
+use crate::plane::{AggregateRates, DataPlan, PlanRates, PpduPlan};
 
 /// How wide a PPDU may go on `channel` where it may be `widest`. How wide the peer receives is its
 /// controller's to know.
@@ -48,16 +48,18 @@ impl<'c, K: Ieee80211Capabilities, Pace: RateControl, const PEERS: usize>
         kept: &Kept<Pace>,
         _plan: PpduPlan<PEERS>,
         widest: Widest,
-    ) -> RetryPlan<PortRate<'c, K>> {
-        kept.rates
+    ) -> DataPlan<'c, K> {
+        let plan = kept
+            .rates
             .alone(self.width(widest))
             .filter_map(|rate| self.0.rate(rate))
             .unwrap_or_else(|| {
                 RetryPlan::new(RetryStage {
-                    rate: self.0.legacy(kept.slowest),
+                    rate: self.0.legacy(kept.slowest).any(),
                     transmissions: core::num::NonZeroU8::MIN,
                 })
-            })
+            });
+        DataPlan::Peer(plan)
     }
 
     fn aggregate(

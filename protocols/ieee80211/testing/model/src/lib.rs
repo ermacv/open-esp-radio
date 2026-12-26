@@ -66,7 +66,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     PairwiseSlot, PlaceSet, PortBase, PortKey, PortRates, PortWake, Ppdu, Protection, Publish,
     Published, QueueNow, RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving,
     Released, Rest, Retired, RetuneCause, RetuneFailure, RetunePoll, Retuning, RingUnits,
-    RoomsHome, Running, RxHead, RxMeta, Seal, Sent, SentOf, Settlement, Signal, SingleEnd,
+    RoomsHome, Running, RxHead, RxMeta, Seal, Sent, SentOf, Settlement, Signal, Single, SingleEnd,
     SingleOutcome, SinglePhy, SingleResponse, SingleWent, Staged, StagedPlaces, StartFailed,
     StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped,
     Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped,
@@ -77,8 +77,8 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{
     BlockAckWindow, parse_compressed_block_ack_request,
 };
 use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, GroupKeyId};
-use oer_protocols_ieee80211_wire::frame::DecodedHeader;
 use oer_protocols_ieee80211_wire::frame::sequence_control;
+use oer_protocols_ieee80211_wire::frame::{DecodedHeader, MacHeader, QosAckPolicy};
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -145,7 +145,6 @@ pub const MODEL_CAPABILITIES: LowerMacCapabilities = LowerMacCapabilities {
         MODEL_MAX_MPDU,
     >(),
     tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-    individual_no_ack: PhyFormat::NonHt.set(),
     station_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::OtherBssManagement.set()),
     access_point_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::ProbeRequests.set()),
     rx_block_ack_max_tid: Tid::constant::<7>(),
@@ -1836,7 +1835,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                     // The bits of the window from its start, as the lever names an aggregate's
                     // frames by their positions.
                     let report = asked
-                        .filter(|_| went.response == TxResponse::BlockAck)
+                        .filter(|_| matches!(went.single, Single::BlockAckReq(_)))
                         .and_then(|frame| parse_compressed_block_ack_request(&frame.mpdu))
                         .map(|request| {
                             let bits = match core::mem::take(&mut self.says) {
@@ -1847,7 +1846,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                             BlockAckReport::new(request.starting_sequence, bits)
                         });
                     let report = report.filter(|_| fault != Some(Fault::BlockAckAsAck));
-                    let told = match (fault, went.response) {
+                    let told = match (fault, went.single.response()) {
                         (Some(Fault::BlockAckAsAck), TxResponse::BlockAck) => TxResponse::Ack,
                         (Some(Fault::UnsolicitedTimesOut), TxResponse::None) => TxResponse::Ack,
                         (_, response) => response,
@@ -2063,11 +2062,23 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         self.places.iter().filter(|place| !place.holds()).count()
     }
 }
+/// Whether `mpdu`, if it is QoS Data, tells its receiver what `ppdu` awaits of it: Normal Ack, which in
+/// an aggregate asks for the BlockAck, or No Ack (IEEE Std 802.11-2020, 9.2.4.5.4).
+fn says_what_is_awaited(mpdu: &[u8], ppdu: &WentAs) -> bool {
+    let policy = match ppdu {
+        Ppdu::Single(went) if matches!(went.single, Single::Unanswered(_)) => QosAckPolicy::NoAck,
+        Ppdu::Single(_) | Ppdu::Aggregate(_) => QosAckPolicy::Normal,
+    };
+    MacHeader::decode(mpdu)
+        .and_then(|header| header.qos())
+        .is_none_or(|qos| qos.ack_policy() == policy.field())
+}
+
 /// The rate a publication goes at and the protection it goes behind: an
-/// aggregate's, or a single's stage.
+/// aggregate's, or a single's.
 fn going(ppdu: &WentAs) -> (Went, PhyRate, Protection) {
     match ppdu {
-        Ppdu::Single(stage) => (Went::Single, stage.rate, stage.protection),
+        Ppdu::Single(went) => (Went::Single, went.single.rate(), went.protection),
         Ppdu::Aggregate(aggregate) => (Went::Aggregate, aggregate.rate, aggregate.protection),
     }
 }
@@ -2614,10 +2625,11 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         };
         let (single, rate, _) = going(&went);
         let color = match ppdu {
-            Ppdu::Single(stage) => match stage.rate.phy() {
+            Ppdu::Single(Single::Acked(rate)) => match rate.phy() {
                 SinglePhy::He(HeSu { color, .. }) => Some(color),
                 SinglePhy::Legacy(_) | SinglePhy::Ht(_) => None,
             },
+            Ppdu::Single(Single::Unanswered(_) | Single::BlockAckReq(_)) => None,
             Ppdu::Aggregate(aggregate) => match aggregate.rate.phy() {
                 AmpduPhy::He(HeSu { color, .. }) => Some(color),
                 AmpduPhy::Ht(_) => None,
@@ -2665,6 +2677,13 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
                     self.counts.numbers_twice = self.counts.numbers_twice.saturating_add(1);
                 }
             }
+        }
+        for frame in list.iter().take(count.get()) {
+            assert!(
+                says_what_is_awaited(&frame.mpdu, &went),
+                "a QoS frame says another Ack Policy than its publication awaits: {went:?}, {:x?}",
+                frame.mpdu
+            );
         }
         self.published.push(Publication {
             single,

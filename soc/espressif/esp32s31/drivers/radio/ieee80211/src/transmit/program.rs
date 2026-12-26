@@ -28,8 +28,8 @@ use oer_ip_espressif_wifi_mac_block::registers::{he_su_signal_a1::GiLtf, pti::Tx
 use oer_ip_espressif_wifi_mac_block::{TxPowerPair, TxPowerTable};
 use oer_portable_values_bounded::bits::U32;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregatePpdu, AmpduPhy, HeSu, Ieee80211Capabilities, Protection, SinglePhy, SinglePpdu,
-    TxResponse, Width,
+    AggregatePpdu, AmpduPhy, HeSu, Ieee80211Capabilities, Protection, Single, SinglePhy,
+    SinglePpdu, Width,
 };
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::he::BssColor;
@@ -47,22 +47,26 @@ pub(super) fn single<K: Ieee80211Capabilities, const BYTES: usize>(
     settings: MacTxQueueSettings,
     powers: &TxPowerTable,
 ) -> MacTxProgram {
-    match ppdu.rate.phy() {
-        SinglePhy::Legacy(rate) => {
-            let rate = legacy(rate);
-            MacTxProgram::Legacy(MacLegacyTxProgram::new(MacLegacyTxParameters {
-                control: control(protection, legacy_control(rate), powers),
-                rate,
-                length: MacLegacyLength::of_psdu(psdu),
-                data_power: powers.at(rate.power_entry()).primary,
-                response: match ppdu.response {
-                    TxResponse::None => MacLegacyTxResponse::None,
-                    TxResponse::Ack => MacLegacyTxResponse::Ack,
-                    TxResponse::BlockAck => MacLegacyTxResponse::BlockAck,
-                },
-                queue: settings,
-            }))
-        }
+    let legacy = |rate, response| {
+        let rate = legacy(rate);
+        MacTxProgram::Legacy(MacLegacyTxProgram::new(MacLegacyTxParameters {
+            control: control(protection, legacy_control(rate), powers),
+            rate,
+            length: MacLegacyLength::of_psdu(psdu),
+            data_power: powers.at(rate.power_entry()).primary,
+            response,
+            queue: settings,
+        }))
+    };
+    // An HT or an HE PPDU of one frame awaits its ACK: whether one may go awaiting nothing is not known
+    // (`PLCP_FORMAT` of the block's facts).
+    let rate = match ppdu {
+        Single::Unanswered(rate) => return legacy(rate.get(), MacLegacyTxResponse::None),
+        Single::BlockAckReq(rate) => return legacy(rate.get(), MacLegacyTxResponse::BlockAck),
+        Single::Acked(rate) => rate,
+    };
+    match rate.phy() {
+        SinglePhy::Legacy(rate) => legacy(rate, MacLegacyTxResponse::Ack),
         SinglePhy::Ht(rate) => ht(
             HtRates::<K>::mac(rate),
             MacHtTxFormat::SingleMpdu,
@@ -90,10 +94,10 @@ const NO_NEXT: MacMinimumMpduLength = MacMinimumMpduLength::octets(U32::ZERO);
 
 /// The container a single of `ppdu`'s format is sent in, which its frame's
 /// entry names: an HE single is an S-MPDU.
-pub(super) const fn container(ppdu: SinglePhy) -> TxContainer {
+pub(super) fn container<K>(ppdu: SinglePpdu<'_, K>) -> TxContainer {
     match ppdu {
-        SinglePhy::Legacy(_) | SinglePhy::Ht(_) => TxContainer::Mpdu,
-        SinglePhy::He(_) => TxContainer::HeSingleMpdu,
+        Single::Acked(rate) if matches!(rate.phy(), SinglePhy::He(_)) => TxContainer::HeSingleMpdu,
+        Single::Unanswered(_) | Single::BlockAckReq(_) | Single::Acked(_) => TxContainer::Mpdu,
     }
 }
 

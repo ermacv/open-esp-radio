@@ -29,8 +29,8 @@ use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent}
 use oer_protocols_ieee80211_core_datapath::names::QueueOf;
 use oer_protocols_ieee80211_core_datapath::numbers::{KeyNumbers, KeySerial};
 use oer_protocols_ieee80211_core_datapath::plane::{
-    AggregateRates, BssData, DataPlane, Form, HtLimits, NewLink, Order, PeerLink, PlanRates,
-    PlaneRoom, PpduPlan, Publishing, Starting, TxWindow,
+    AggregateRates, BssData, DataPlan, DataPlane, Form, HtLimits, NewLink, Order, PeerLink,
+    PlanRates, PlaneRoom, PpduPlan, Publishing, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::NextWindow;
@@ -374,16 +374,11 @@ struct Minted<'a, 'c> {
 }
 
 impl<'c> PlanRates<'c, Caps, (), 1> for Minted<'_, 'c> {
-    fn single(
-        &mut self,
-        _kept: &(),
-        _plan: PpduPlan<1>,
-        _widest: Widest,
-    ) -> RetryPlan<PortRate<'c, Caps>> {
-        RetryPlan::new(RetryStage {
+    fn single(&mut self, _kept: &(), _plan: PpduPlan<1>, _widest: Widest) -> DataPlan<'c, Caps> {
+        DataPlan::Peer(RetryPlan::new(RetryStage {
             rate: self.single,
             transmissions: ATTEMPTS,
-        })
+        }))
     }
 
     fn aggregate(

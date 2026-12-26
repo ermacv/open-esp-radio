@@ -20,7 +20,7 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::PhyRate;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, Channel, ChannelWidth, EdcaParameterSet, GroupAt, Ieee80211Capabilities,
-    OnChannel, PairwiseAt, Protection, SupportedEdca,
+    OnChannel, PairwiseAt, Protection, SingleAt, SupportedEdca,
 };
 use oer_protocols_ieee80211_testing_model::ModelCaps;
 use oer_protocols_ieee80211_wire::he::BssColor;
@@ -110,7 +110,7 @@ pub(crate) fn installation<B: Brand<Window = DmaWindow>, const PLACE: usize, con
 type Chain = u8;
 
 /// A single's publication and an aggregate's.
-type Single<'c> = SinglePpdu<'c, ModelCaps>;
+type OfOne<'c> = SinglePpdu<'c, ModelCaps>;
 type Burst<'c> = AggregatePpdu<'c, ModelCaps>;
 
 /// Run `act` with the mint of a channel of 40 MHz, which carries every rate that these tests send at.
@@ -161,16 +161,15 @@ fn protection(chain: Chain) -> Protection {
     }
 }
 
-/// A single at `rate` that solicits `response`.
-fn single<'c>(on: &OnChannel<'c, ModelCaps>, rate: PhyRate, response: TxResponse) -> Single<'c> {
-    SinglePpdu {
-        rate: on
-            .rate(rate)
-            .expect("the port sends it")
-            .in_bss(BssColor::ZERO),
-        response,
-    }
+/// A single at `rate` that its ACK answers.
+fn acked<'c>(on: &OnChannel<'c, ModelCaps>, rate: PhyRate) -> OfOne<'c> {
+    SingleAt::Acked(on.rate(rate).expect("the port sends it")).in_bss(BssColor::ZERO)
 }
+
+/// What the tests send alone, by what answers it.
+type Sends = Single<LegacyRate, LegacyRate>;
+const ACKED: Sends = Single::Acked(LegacyRate::Ofdm6M);
+const UNANSWERED: Sends = Single::Unanswered(LegacyRate::Ofdm6M);
 
 /// An aggregate at `rate` to a recipient of `spacing`.
 fn burst<'c>(
@@ -330,18 +329,19 @@ impl<'m, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, M, B> {
     }
 
     /// Lay an MPDU of 24 octets of `byte` in `buffer` for `I`, sealed by `key`,
-    /// link it as a single soliciting `response` and start it on
+    /// link it as the single `sends` and start it on
     /// `queue` as chain `chain`.
     fn send<I: InterfaceRole>(
         &mut self,
         queue: Index<TX_QUEUES>,
         buffer: Index<COUNT>,
         key: Option<ChainKey>,
-        response: TxResponse,
+        sends: Sends,
         chain: Chain,
     ) {
         minting(|on| {
-            let ppdu = single(on, RATE, response);
+            let ppdu = sends.map(|rate| on.legacy(rate), |rate| on.legacy(rate).any());
+            let ppdu = ppdu.in_bss(BssColor::ZERO);
             self.send_ppdu::<I>(queue, buffer, key, ppdu, chain);
         });
     }
@@ -352,7 +352,7 @@ impl<'m, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, M, B> {
         queue: Index<TX_QUEUES>,
         buffer: Index<COUNT>,
         key: Option<ChainKey>,
-        ppdu: Single<'_>,
+        ppdu: OfOne<'_>,
         chain: Chain,
     ) {
         let (contention, lifetime) = contention();
@@ -475,7 +475,7 @@ impl<'m, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, M, B> {
         match sent {
             Sent::Single { went, outcome } => {
                 assert_eq!(went.protection, protection(chain), "its own chain's");
-                (Ending::Settled(chain, outcome), Some(went.rate))
+                (Ending::Settled(chain, outcome), Some(went.single.rate()))
             }
             Sent::Aggregate { went, outcome } => {
                 assert_eq!(went.protection, protection(chain), "its own chain's");
@@ -551,7 +551,7 @@ const MODEL_QUEUE: MacTxQueueIndex = MacTxQueueIndex::Zero;
 #[test]
 fn an_acked_single_is_delivered_once_at_its_publications_rate_and_frees_its_queue() {
     bench!(|bench| {
-        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 7);
+        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 7);
         assert_eq!(bench.queues.is(MODEL_QUEUE), QueueIs::Published);
         assert_eq!(bench.air_is(QUEUE), AirIs::Sending(7));
         assert_eq!(bench.end(), Ending::Nothing, "no completion, no edge");
@@ -590,7 +590,7 @@ fn asking_what_ended_reads_two_words_for_all_the_queues() {
         assert_eq!(bench.reads(), before, "no chain out: the MAC is not asked");
         for (chain, queue) in (0..).zip(Index::<TX_QUEUES>::every()) {
             let buffer = queue.read(&Index::<COUNT>::array());
-            bench.send::<Station>(queue, buffer, None, TxResponse::Ack, chain);
+            bench.send::<Station>(queue, buffer, None, ACKED, chain);
         }
         let before = bench.reads();
         assert_eq!(bench.end(), Ending::Nothing);
@@ -607,7 +607,7 @@ fn an_anomaly_does_not_hide_the_other_queues_ends() {
         let queues = [QUEUE, Index::constant::<1>(), Index::constant::<2>()];
         for (chain, queue) in (0..).zip(queues) {
             let buffer = queue.read(&Index::<COUNT>::array());
-            bench.send::<Station>(queue, buffer, None, TxResponse::Ack, chain);
+            bench.send::<Station>(queue, buffer, None, ACKED, chain);
         }
         let refused = status(4, 16);
         bench.queues.take_on_air(MODEL_QUEUE);
@@ -632,9 +632,9 @@ fn an_anomaly_does_not_hide_the_other_queues_ends() {
 fn a_chain_that_lost_its_slot_to_another_queue_comes_back_unsent() {
     bench!(|bench| {
         let (winner, loser) = (QUEUE, Index::constant::<2>());
-        bench.send::<Station>(winner, FIRST, None, TxResponse::Ack, 1);
+        bench.send::<Station>(winner, FIRST, None, ACKED, 1);
         let second = loser.read(&Index::<COUNT>::array());
-        bench.send::<Station>(loser, second, None, TxResponse::Ack, 2);
+        bench.send::<Station>(loser, second, None, ACKED, 2);
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.collide(MacTxQueueIndex::Two);
         assert_eq!(
@@ -648,7 +648,7 @@ fn a_chain_that_lost_its_slot_to_another_queue_comes_back_unsent() {
         assert_eq!(bench.queues.is(MODEL_QUEUE), QueueIs::OnAir);
         assert_eq!(bench.raised.0, 0, "no anomaly");
         // The queue takes the next chain, which goes.
-        bench.send::<Station>(loser, second, None, TxResponse::Ack, 3);
+        bench.send::<Station>(loser, second, None, ACKED, 3);
         bench.queues.take_on_air(MacTxQueueIndex::Two);
         bench.queues.end(MacTxQueueIndex::Two);
         let Ending::Settled(3, outcome) = bench.end() else {
@@ -664,7 +664,7 @@ fn a_chain_that_lost_its_slot_to_another_queue_comes_back_unsent() {
 #[test]
 fn an_end_read_and_not_settled_is_given_again() {
     bench!(|bench| {
-        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 8);
+        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 8);
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end(MODEL_QUEUE);
         for _ in 0..2 {
@@ -680,7 +680,7 @@ fn an_end_read_and_not_settled_is_given_again() {
 #[test]
 fn a_frame_soliciting_nothing_is_delivered_unsolicited() {
     bench!(|bench| {
-        bench.send::<AccessPoint>(QUEUE, FIRST, None, TxResponse::None, 1);
+        bench.send::<AccessPoint>(QUEUE, FIRST, None, UNANSWERED, 1);
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end(MODEL_QUEUE);
         let Ending::Settled(1, outcome) = bench.end() else {
@@ -704,7 +704,7 @@ fn ended_with<B: Brand<Window = DmaWindow>>(
     code: (U32<4>, U32<8>),
 ) -> (Ending, usize) {
     bench(stock, |bench| {
-        bench.send::<Station>(QUEUE, FIRST, Some(KEY), TxResponse::Ack, 3);
+        bench.send::<Station>(QUEUE, FIRST, Some(KEY), ACKED, 3);
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end_with(MODEL_QUEUE, code.0, code.1);
         (bench.end(), bench.raised.0)
@@ -758,7 +758,7 @@ fn what_the_hardware_must_not_give_raises_one_indication_and_holds_the_chain() {
         ("TX error 24: refused before the air", status(4, 24)),
     ] {
         bench(&mut stock, |bench| {
-            bench.send::<Station>(QUEUE, FIRST, Some(KEY), TxResponse::Ack, 9);
+            bench.send::<Station>(QUEUE, FIRST, Some(KEY), ACKED, 9);
             bench.queues.take_on_air(MODEL_QUEUE);
             bench.queues.end_with(MODEL_QUEUE, code.0, code.1);
             assert_eq!(bench.end(), Ending::Unsettled, "{name}: nothing settles");
@@ -802,8 +802,8 @@ fn the_diagnostic_is_the_last_anomaly_and_decides_nothing() {
     bench!(|bench| {
         let second = Index::<TX_QUEUES>::constant::<1>();
         assert_eq!(bench.air.anomaly(), None);
-        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 1);
-        bench.send::<Station>(second, Index::constant::<1>(), None, TxResponse::Ack, 2);
+        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 1);
+        bench.send::<Station>(second, Index::constant::<1>(), None, ACKED, 2);
         let refused = status(4, 16);
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end_with(MODEL_QUEUE, refused.0, refused.1);
@@ -858,7 +858,7 @@ fn a_single_sent_without_its_block_ack_is_not_answered() {
 #[test]
 fn a_timeout_edge_before_the_air_took_the_chain_takes_it_back() {
     bench!(|bench| {
-        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 4);
+        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 4);
         bench.queues.time_out(MODEL_QUEUE);
         let Ending::Settled(4, outcome) = bench.end() else {
             panic!("the abort ends it")
@@ -882,7 +882,7 @@ fn has_ended<M: MacPlacement, B: Brand<Window = DmaWindow>>(
 fn a_chain_without_an_edge_is_taken_back_at_its_bound() {
     bench!(|bench| {
         bench.counter.pass(Duration::from_millis(7));
-        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 4);
+        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 4);
         let (_, lifetime) = contention();
         let whole = u64::from(lifetime.time_units().get() + 1) * 1_024;
         let due = bench
@@ -915,7 +915,7 @@ fn a_closing_gate_takes_back_what_waits_alone() {
         let queues = [QUEUE, Index::constant::<1>(), Index::constant::<2>()];
         for (chain, queue) in (0..).zip(queues) {
             let buffer = queue.read(&Index::<COUNT>::array());
-            bench.send::<Station>(queue, buffer, None, TxResponse::Ack, chain);
+            bench.send::<Station>(queue, buffer, None, ACKED, chain);
         }
         bench.queues.take_on_air(MacTxQueueIndex::One);
         bench.queues.take_on_air(MacTxQueueIndex::Two);
@@ -951,7 +951,7 @@ fn a_chain_on_the_air_without_an_end_stops_the_radio() {
     let mut stock = stock!(4);
     for ends in [true, false] {
         bench(&mut stock, |bench| {
-            bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 4);
+            bench.send::<Station>(QUEUE, FIRST, None, ACKED, 4);
             bench.queues.take_on_air(MODEL_QUEUE);
             let due = bench.air.deadline().expect("it is bound");
             bench.counter.pass_to(due);
@@ -987,7 +987,7 @@ fn a_chain_on_the_air_without_an_end_stops_the_radio() {
 #[test]
 fn a_timed_out_chain_settles_without_a_detach_after_its_abort() {
     bench!(|bench| {
-        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 4);
+        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 4);
         let before = bench.queues.disables(MODEL_QUEUE);
         bench.queues.time_out(MODEL_QUEUE);
         assert!(matches!(
@@ -1000,7 +1000,7 @@ fn a_timed_out_chain_settles_without_a_detach_after_its_abort() {
             "the abort's disable alone: the settlement detaches nothing"
         );
         // A completed chain is detached at its settlement: one disable.
-        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 5);
+        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 5);
         let before = bench.queues.disables(MODEL_QUEUE);
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end(MODEL_QUEUE);
@@ -1012,7 +1012,7 @@ fn a_timed_out_chain_settles_without_a_detach_after_its_abort() {
 #[test]
 fn a_timeout_edge_once_the_air_took_the_chain_leaves_it_to_its_completion() {
     bench!(|bench| {
-        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 5);
+        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 5);
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.time_out(MODEL_QUEUE);
         assert_eq!(bench.end(), Ending::Unsettled, "on the air");
@@ -1029,7 +1029,7 @@ fn a_timeout_edge_once_the_air_took_the_chain_leaves_it_to_its_completion() {
 #[test]
 fn a_detach_that_leaves_the_queue_enabled_raises_one_indication_and_holds_the_chain() {
     bench!(|bench| {
-        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 6);
+        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 6);
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end(MODEL_QUEUE);
         bench.queues.stick(MODEL_QUEUE);
@@ -1060,7 +1060,7 @@ fn a_detach_that_leaves_the_queue_enabled_raises_one_indication_and_holds_the_ch
 fn nothing_is_out_only_when_no_queue_holds_a_chain() {
     bench!(|bench| {
         assert!(bench.air.nothing_out().is_ok());
-        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 7);
+        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 7);
         let out = bench.air.nothing_out().err().expect("the chain is out");
         for (queue, is) in Index::<TX_QUEUES>::every().zip(out.queues) {
             assert_eq!(is == QueueOut::Chain, queue == QUEUE, "{queue:?}");
@@ -1077,8 +1077,8 @@ fn nothing_is_out_only_when_no_queue_holds_a_chain() {
 fn the_reset_ends_every_chain_not_settled_aborted() {
     bench!(|bench| {
         let second = Index::<TX_QUEUES>::constant::<1>();
-        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 1);
-        bench.send::<Station>(second, Index::constant::<1>(), None, TxResponse::Ack, 2);
+        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 1);
+        bench.send::<Station>(second, Index::constant::<1>(), None, ACKED, 2);
         bench.queues.take_on_air(MacTxQueueIndex::One);
         bench.queues.end(MacTxQueueIndex::One);
         // The second's end is seen and not settled: the MAC alone holds it,
@@ -1131,7 +1131,7 @@ fn a_start_programs_the_heads_interface_its_keys_entry_and_the_publications_valu
         // The words' other fields are what a chain before left in them: one and the same before
         // each that is compared.
         let before = |bench: &mut Bench<'_, '_, _, _>| {
-            bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 1);
+            bench.send::<Station>(QUEUE, FIRST, None, ACKED, 1);
             end(bench);
         };
         let mut words = Vec::new();
@@ -1146,16 +1146,16 @@ fn a_start_programs_the_heads_interface_its_keys_entry_and_the_publications_valu
             before(bench);
             let written = bench.written(|bench| match role {
                 VifRole::Station => {
-                    bench.send::<Station>(QUEUE, FIRST, key, TxResponse::Ack, 1);
+                    bench.send::<Station>(QUEUE, FIRST, key, ACKED, 1);
                 }
                 VifRole::AccessPoint => {
-                    bench.send::<AccessPoint>(QUEUE, FIRST, key, TxResponse::Ack, 1);
+                    bench.send::<AccessPoint>(QUEUE, FIRST, key, ACKED, 1);
                 }
             });
             end(bench);
             let psdu = TxPsdu::<BYTES>::of(Length::constant::<24>(), mic(sealed(key)));
             let program = minting(|on| {
-                let ppdu = single(on, RATE, TxResponse::Ack);
+                let ppdu = acked(on, RATE);
                 program::single(
                     ppdu,
                     psdu,
@@ -1188,7 +1188,7 @@ fn a_singles_entry_names_its_formats_container() {
     bench!(|bench| {
         for (chain, rate, s_mpdu) in [(1, he_rate(), true), (2, RATE, false)] {
             minting(|on| {
-                let ppdu = single(on, rate, TxResponse::Ack);
+                let ppdu = acked(on, rate);
                 bench.send_ppdu::<Station>(QUEUE, FIRST, None, ppdu, chain);
             });
             assert_eq!(bench.frame(FIRST), (0, 0, s_mpdu, None), "{rate:?}");
@@ -1284,7 +1284,7 @@ fn a_stopped_radios_device_settles_and_starts_nothing() {
                 .map(|settled| settled.chain);
             (said, free, settled)
         };
-        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 7);
+        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 7);
         assert_eq!(bench.device().has_ended(), Signal::Quiet, "on its way");
         bench.air.ended_by_reset(bench.reset);
         let before = bench.log.accesses().len();
@@ -1304,7 +1304,7 @@ fn an_ended_chain_is_said_until_it_is_settled() {
             0,
             "with nothing on the air the MAC is not asked"
         );
-        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 7);
+        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 7);
         bench.queues.take_on_air(MODEL_QUEUE);
         assert_eq!(bench.device().has_ended(), Signal::Quiet);
         bench.queues.end(MODEL_QUEUE);
@@ -1339,7 +1339,7 @@ fn an_aggregates_length_holds_the_mic_the_mac_appends() {
 fn a_waiting_frame_is_lent_at_its_length_while_a_chain_is_on_the_air() {
     bench!(|bench| {
         let second = Index::constant::<1>();
-        bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 7);
+        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 7);
         bench.queues.take_on_air(MODEL_QUEUE);
         let laid = {
             let length = Length::constant::<30>();
@@ -1396,7 +1396,7 @@ fn a_kept_frame_is_linked_anew_without_the_delimiters_and_the_link_it_had() {
         let (contention, lifetime) = contention();
         bench.linked(QUEUE, |rooms, free| {
             minting(|on| {
-                let alone = single(on, RATE, TxResponse::Ack);
+                let alone = acked(on, RATE);
                 free.link_single(given(rooms, last), &alone).start(
                     3,
                     protection(3),
@@ -1453,7 +1453,7 @@ fn an_aggregate_ends_as_its_queue_says() {
 fn an_aggregate_that_lost_its_slot_to_another_queue_comes_back_unsent() {
     bench!(|bench| {
         let (winner, loser) = (QUEUE, Index::constant::<2>());
-        bench.send::<Station>(winner, FIRST, None, TxResponse::Ack, 1);
+        bench.send::<Station>(winner, FIRST, None, ACKED, 1);
         let frames = [(Index::constant::<1>(), 24), (Index::constant::<2>(), 24)];
         bench.send_aggregate::<Station, 2>(loser, frames, None, SPACING, 2);
         bench.queues.take_on_air(MODEL_QUEUE);

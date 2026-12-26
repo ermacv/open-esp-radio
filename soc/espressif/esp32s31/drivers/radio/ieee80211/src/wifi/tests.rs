@@ -9,7 +9,7 @@ use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::Waker;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregatePpdu, PortRates, Protection, SinglePpdu, TxStage,
+    AggregatePpdu, PortRates, Protection, SingleAt, SinglePpdu,
 };
 use oer_protocols_ieee80211_wire::he::BssColor;
 use std::boxed::Box;
@@ -34,8 +34,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     PortPools, Ppdu, RadioPort, RegulatedChannel, RemainingLifetime, RetuneCause, RetuneFailure,
     RetunePoll, Round, RuleNow, RulePlace, Running, Seal, Sent, SignalMetadata, SingleEnd,
     SingleResponse, StartFailed, StartFailure, StartPoll, Starting, StationReceive, StopFrom,
-    StopPoll, StopRight, Stopped, SupportedChannel, TsfIs, TsfNow, TsfPlace, TxOutcome, TxResponse,
-    UnitOffset, life::left_as_it_stands,
+    StopPoll, StopRight, Stopped, SupportedChannel, TsfIs, TsfNow, TsfPlace, TxOutcome, UnitOffset,
+    life::left_as_it_stands,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{AccessPointModel, StationModel};
@@ -825,11 +825,8 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
         });
         assert_eq!(laid, Ok(()));
         let published = self.port.on_channel(|port, on| {
-            let stage = TxStage {
-                rate: on.rate(RATE).expect("the port sends it"),
-                response: TxResponse::Ack,
-            };
-            port.publish(category, &mut One(stage.in_bss(BssColor::ZERO)))
+            let single = SingleAt::Acked(on.rate(RATE).expect("the port sends it"));
+            port.publish(category, &mut One(single.in_bss(BssColor::ZERO)))
         });
         assert_eq!(published, Published::Sent);
         self.air();

@@ -8,8 +8,8 @@ use std::vec::Vec;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AckSnr, AggregateEnd, AggregateOutcome, AmpduCapabilities, Band, BlockAckReport, BlockAckSnr,
     FormatWidths, HeAssociation, Ieee80211Capabilities, IndeterminateCause, LinkMetric,
-    LowerMacCapabilities, MpduOctets, PhyFormat, RateSupport, ReceiveRule, RetryPlan,
-    SingleResponse, SnrSample, Support, TxOutcome, Width,
+    LowerMacCapabilities, MpduOctets, RateSupport, ReceiveRule, RetryPlan, SingleResponse,
+    SnrSample, Support, TxOutcome, Width,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::{HePeer, PeerFormat};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
@@ -58,7 +58,6 @@ impl Ieee80211Capabilities for Caps {
         ampdu: AmpduCapabilities::NONE,
         max_mpdu_length: MpduOctets::constant::<2304>(),
         tx_power_ceiling_min_dbm: None,
-        individual_no_ack: PhyFormat::NonHt.set(),
         station_receive_filters: ReceiveRule::BSS_MEMBER,
         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(),

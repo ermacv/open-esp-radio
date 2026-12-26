@@ -71,14 +71,14 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN as ETHERNET_HEADER_LEN};
-use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
+use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, AggregatePpdu, AmpduRate, BackoffSource, ByCategory, ChainKey, Contention,
     EdcaParameterSet, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
-    ManagementTxPlan, NotLaid, OpenGate, PortRate, Ppdu, Protection, Publish, Published,
-    RemainingLifetime, RetryPlan, Seal, SinglePpdu, Station, SupportedEdca, TxResponse, TxStage,
-    VifRole, Waiting, WindowExponent,
+    LegacyPortRate, ManagementTxPlan, NotLaid, OpenGate, PortRate, Ppdu, Protection, Publish,
+    Published, RemainingLifetime, RetryPlan, Seal, SingleAt, SinglePpdu, Station, SupportedEdca,
+    TxResponse, VifRole, Waiting, WindowExponent,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{EarlyBits, Told};
 use oer_protocols_ieee80211_core_upper_mac::protection::{
@@ -990,6 +990,32 @@ impl<const PEERS: usize> PpduPlan<PEERS> {
     }
 }
 
+/// The retry plan of a data MPDU that goes alone, by whom it goes to. Who is one device acknowledges
+/// each of its frames. A group does not, and answers no RTS (IEEE Std 802.11-2020, 10.3.6).
+pub enum DataPlan<'c, K> {
+    /// To a group: at non-HT rates.
+    Group(RetryPlan<LegacyPortRate<'c, K>>),
+    /// To one peer.
+    Peer(RetryPlan<PortRate<'c, K>>),
+}
+
+impl<'c, K> DataPlan<'c, K> {
+    /// The next transmission of a frame after `tries`; `None` when the plan has no more. All its
+    /// attempts are counted against the plan. The stage goes by those alone in which the frame
+    /// was on the air: an RTS that found no answer, or a slot that another queue took, says nothing
+    /// of the rate.
+    fn next(&self, tries: Tries) -> Option<SingleAt<'c, K>> {
+        fn rate<R: Copy>(plan: &RetryPlan<R>, tries: Tries) -> Option<R> {
+            plan.rate_at(tries.sent())
+                .filter(|_| u16::from(tries.singles()) < plan.transmissions())
+        }
+        match self {
+            Self::Group(plan) => rate(plan, tries).map(SingleAt::Unanswered),
+            Self::Peer(plan) => rate(plan, tries).map(SingleAt::Acked),
+        }
+    }
+}
+
 /// The rates of the plane's publications, asked by the kind the plane
 /// planned: a single MPDU's retry plan, whose stage the frame's single
 /// transmissions pick, asked at each publication, or an
@@ -998,13 +1024,8 @@ impl<const PEERS: usize> PpduPlan<PEERS> {
 /// ([`PortRates::on_channel`](oer_protocols_ieee80211_contracts_lower_mac::PortRates::on_channel)).
 pub trait PlanRates<'c, K, X, const PEERS: usize> {
     /// The plan of a single MPDU of `plan`, no wider than `widest`: a linked peer has a rate that the channel
-    /// carries, so there is always one.
-    fn single(
-        &mut self,
-        kept: &X,
-        plan: PpduPlan<PEERS>,
-        widest: Widest,
-    ) -> RetryPlan<PortRate<'c, K>>;
+    /// carries, so there is always one. It says whether the data is a group's.
+    fn single(&mut self, kept: &X, plan: PpduPlan<PEERS>, widest: Widest) -> DataPlan<'c, K>;
     /// The rates of an aggregate of `plan`, no wider than `widest`; `None` when the policy sends no
     /// aggregate now, and the list's head goes as a single MPDU.
     ///
@@ -2024,10 +2045,10 @@ impl<K: Ieee80211Capabilities> Contending<'_, K> {
 /// the frame's own time settles it.
 pub(crate) fn alone<K>(
     policy: ProtectionPolicy,
-    stage: TxStage<PortRate<'_, K>>,
+    stage: SingleAt<'_, K>,
     psdu: PsduOctets,
 ) -> (Ahead, Protection) {
-    let (rate, response) = (stage.rate.get(), stage.response);
+    let (rate, response) = (stage.plain().rate(), stage.response());
     let ahead = policy.select(ProtectedPpdu {
         rate,
         receiver: TxReceiver::of(response),
@@ -2248,22 +2269,10 @@ where
         // The plan is asked at each publication: the head's singles pick its
         // stage of the plan as it is now. A plan shorter now than the head's
         // single transmissions has spent them, and the head is withdrawn.
-        // Who is one device acknowledges each of its frames. A group does not, and answers no
-        // RTS (IEEE Std 802.11-2020, 10.3.6).
-        let individual = IndividualAddress::new(link.header.receiver()).is_some();
-        let response = if individual {
-            TxResponse::Ack
-        } else {
-            TxResponse::None
-        };
-        // All its attempts are counted against the plan. The stage goes by those alone in which the
-        // frame was on the air: an RTS that found no answer, or a slot that another queue took,
-        // says nothing of the rate.
         let tries = head.tries();
         let stage = no_wider_than_behind(bss.widest, |widest| {
             let plan = self.rates.single(kept, PpduPlan::data(queue), widest);
-            let left = u16::from(tries.singles()) < plan.transmissions();
-            let stage = plan.stage_at(tries.sent(), response).filter(|_| left)?;
+            let stage = plan.next(tries)?;
             let (ahead, protection) = alone(policy, stage, head.psdu);
             Some(((stage, protection), ahead))
         });

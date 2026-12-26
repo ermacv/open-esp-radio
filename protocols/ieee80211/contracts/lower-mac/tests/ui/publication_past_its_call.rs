@@ -1,6 +1,6 @@
 #![no_std]
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    PhyRate, PortRates, Protection, SinglePpdu, SingleWent, TxResponse, TxStage,
+    PhyRate, PortRates, Protection, SingleAt, SinglePpdu, SingleWent,
 };
 use oer_protocols_ieee80211_wire::he::BssColor;
 // A publication is of its call too; what went of it, as plain values, stays.
@@ -15,11 +15,7 @@ pub fn publishes<'id, P: PortRates<'id>>(
 ) {
     port.on_channel(|_, on| {
         if let Some(rate) = on.rate(rate) { // ui-error: E0521
-            let stage = TxStage {
-                rate,
-                response: TxResponse::Ack,
-            };
-            let plan = stage.in_bss(BssColor::ZERO);
+            let plan = SingleAt::Acked(rate).in_bss(BssColor::ZERO);
             chain.went = Some(plan.went(Protection::None));
             #[cfg(ui_reject)]
             {

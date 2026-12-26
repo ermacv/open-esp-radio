@@ -19,7 +19,7 @@ use core::num::NonZeroU16;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
-use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, TxResponse, TxTypes};
+use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Single, TxTypes};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, BlockAckReport, ChainKey, DataPlanePort, Delivery, FrameSet,
     HardwareIs, Ieee80211Capabilities, PairwiseAt, PortBase, PortRates, Sent, SentOf, Settlement,
@@ -884,7 +884,7 @@ where
             Sent::Single { .. } if !matches!(tally.given, Came::Nothing) => None,
             Sent::Single { went, outcome } => {
                 // A group's says nothing of a peer.
-                if went.response != TxResponse::None {
+                if !matches!(went.single, Single::Unanswered(_)) {
                     let (tid, end) = (queue.tid(), alone_end(&outcome));
                     report(events, || DataEvent::AloneSettled { tid, end });
                 }
