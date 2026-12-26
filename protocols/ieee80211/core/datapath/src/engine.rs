@@ -2080,11 +2080,7 @@ impl<
         };
         let next_beacon = parts.radio_is(leaves, *stay, now);
         let _: OpenGate<'_, 'id> = gate.open(port, running);
-        let arrived = Arrived {
-            stay: *stay,
-            next_beacon,
-        };
-        (arrived, Rest::Round)
+        (Arrived { next_beacon }, Rest::Round)
     }
 }
 
@@ -3856,7 +3852,9 @@ use keys::{KeyIs, Keyed};
 use part::{AccessPointParts, Both, Data, Has, Interface, StationParts, disown};
 pub use part::{BothAddresses, Part, Parts, SaysHow};
 pub use permit::Permit;
-pub use radio::{Announced, Arrival, Arrived, FrameGoes, Leaves, Stay, Stays};
+pub(crate) use radio::LiesFor;
+use radio::Stay;
+pub use radio::{Announced, Arrival, Arrived, FrameGoes, Leaves, Stays};
 pub use receive::{CopyPermit, LendPermit, Room, RxRefusal, RxRefusals};
 use receive::{Receive, ReceiveRoom, Ring, Rounded};
 use room::EngineRoom;

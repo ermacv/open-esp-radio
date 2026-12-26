@@ -707,59 +707,11 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "758/17",
     ),
     (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::AbsenceTerminal.then_leave",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::Arbiter.absence",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::Arbiter.cycle",
-        "758/17",
-    ),
-    (
         "protocols/ieee80211/core/arbiter/src/lib.rs::Arbiter.next_id",
         "758/17",
     ),
     (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::Arbiter.primary",
-        "758/17",
-    ),
-    (
         "protocols/ieee80211/core/arbiter/src/lib.rs::Lease.access_point",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.absence_end",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.absence_started",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.announce",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.leave",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.moved",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.primary_end",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.primary_started",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.start",
         "758/17",
     ),
     (
@@ -768,10 +720,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs::StationPlaceReturns.lease",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::StoppedArbiter.next_id",
         "758/17",
     ),
     (

@@ -35,7 +35,7 @@ use super::EnginePort;
 use super::access_point::{BssRoom, BssSwitch, Switches};
 use super::given::{Class, Goes};
 use super::part::Part;
-use super::radio::{Air, Announced, FrameGoes, Stays};
+use super::radio::{Air, Announced, LiesFor, Stays};
 use crate::own::{BEACON_LINE, Fate, GivenLines, PROBE_LINE};
 
 /// What a BSS says of itself in its beacons and to those who look for a network.
@@ -490,7 +490,7 @@ where
             plan: ManagementTxPlan::new(self.plane.bss().own.rate(), attempts),
             until,
             // One that was written before the radio moved says what was true there.
-            on: FrameGoes::In(self.radio.stay),
+            on: LiesFor::Stay(self.radio.stay),
         };
         match self.lay(
             port,

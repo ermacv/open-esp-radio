@@ -1136,7 +1136,7 @@ fn a_station_goes_away_and_the_radio_comes_home() {
         port.set_air(BEST_EFFORT, Air::Ack);
         let _ = radio.pass(port, Rest::Event);
         let rests = moves(mover, mover::Input::Turn, machine, port, radio);
-        let Rests::Away { back, .. } = rests else {
+        let Rests::Away { back } = rests else {
             panic!("the station is away: {rests:?}");
         };
         assert_eq!(tuned(port).last(), Some(&permitted(6).channel()));

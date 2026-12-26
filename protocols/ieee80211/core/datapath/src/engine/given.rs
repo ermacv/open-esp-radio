@@ -17,7 +17,7 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use super::keys::KeyIs;
 use super::part::{Asked, Data, Part, empty};
 use super::station::{Agreed, FrameClass, GivenFrame, SEQUENCE_CONTROL, Then, Unsent};
-use super::{DataEvent, EnginePort, EventSink, FrameGoes, Hold};
+use super::{DataEvent, EnginePort, EventSink, Hold, LiesFor};
 use crate::names::PeerOf;
 use crate::numbers::Drawn;
 use crate::own::{
@@ -71,7 +71,7 @@ where
             sealed: order.sealed,
             plan: order.plan,
             until: order.until,
-            on: order.goes,
+            on: LiesFor::Order(order.goes),
         };
         match self.lay(port, (block, length), goes, (at.widen(), peer), now) {
             Ok(()) => Ok(then),
@@ -297,7 +297,7 @@ pub(super) struct Goes {
     pub(super) sealed: FrameProtection,
     pub(super) plan: ManagementTxPlan,
     pub(super) until: Instant,
-    pub(super) on: FrameGoes,
+    pub(super) on: LiesFor,
 }
 
 /// Write the numbers of the MPDU `mpdu`, whose MAC header is `header` octets: its Sequence Number,

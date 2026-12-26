@@ -3221,7 +3221,8 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             }
             StationNotice::Leave(reason) => {
                 let reason_code = match reason {
-                    LeaveReason::Stopped | LeaveReason::PortFailed => None,
+                    // Behind a move that did not come about the access point is elsewhere.
+                    LeaveReason::Stopped | LeaveReason::PortFailed | LeaveReason::NotMoved => None,
                     LeaveReason::Unservable | LeaveReason::AnotherBand => {
                         Some(ReasonCode::DEAUTH_LEAVING)
                     }
@@ -3347,7 +3348,12 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             }
             (State::Connected(connected), done) => self.confirming_step(connected, now, done),
             (State::Scan(scan), Done::Configured) if scan.step == ScanStep::AwaitConfigured => {
-                match now.checked_add(self.config.dwell) {
+                // An absence has its own time, the radio's way there in it.
+                let back = match &*self.lease {
+                    Held::Lease(lease) => lease.back(),
+                    Held::None | Held::Released(_) => None,
+                };
+                match back.or_else(|| now.checked_add(self.config.dwell)) {
                     Some(until) => {
                         scan.step = ScanStep::NeedProbe { until };
                         Change::Keep
@@ -5138,6 +5144,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 InterfaceProtection::Ccmp128(rsn.spp)
             });
         let absence_id = self.absence.as_ref().map(Lease::id);
+        let back = self.absence.as_ref().and_then(Lease::back);
         let mut owed = None;
         let mut says = None;
         if let Some(background) = &mut connected.background {
@@ -5188,7 +5195,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     owed = self.probe(
                         &mut connected.transmission,
                         background.visit,
-                        now.saturating_add(self.config.dwell),
+                        back.unwrap_or_else(|| now.saturating_add(self.config.dwell)),
                     )?;
                     if owed.is_some() {
                         BackgroundStep::Listen
@@ -5799,10 +5806,8 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         purpose: TxPurpose,
     ) -> Result<Command<T, K>, NotGiven> {
         // Each visit is of a channel that the configuration has.
-        let rate = self
-            .channel(visit)
-            .and_then(before_link)
-            .ok_or(NotGiven::NoRate)?;
+        let channel = self.channel(visit).ok_or(NotGiven::NoRate)?;
+        let rate = before_link(channel).ok_or(NotGiven::NoRate)?;
         let rates = self.config.supported_rates;
         let address = self.config.address.get();
         let ssid = self
@@ -5815,7 +5820,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             sealed: FrameProtection::Unprotected,
             plan: broadcast(rate),
             until,
-            goes: FrameGoes::Home,
+            goes: FrameGoes::On(channel.channel()),
         };
         self.encode(purpose, order, |output| {
             ProbeRequest {

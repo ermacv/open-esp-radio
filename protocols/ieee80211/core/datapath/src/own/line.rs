@@ -2,7 +2,7 @@
 //! interface's controller. One frame of it lies in the port at a time. How the frame goes and until
 //! when lies here, and its record in the port names it.
 
-use crate::engine::FrameGoes;
+use crate::engine::LiesFor;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -147,7 +147,7 @@ pub struct Manner {
     /// From this moment on it does not go; none for a frame that goes as long as it is needed.
     pub(crate) until: Option<Instant>,
     /// On which channel.
-    pub(crate) goes: FrameGoes,
+    pub(crate) goes: LiesFor,
 }
 
 impl Manner {

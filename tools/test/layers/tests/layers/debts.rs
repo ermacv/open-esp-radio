@@ -636,7 +636,7 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
 /// list only shrinks.
 ///
 /// It knows words. A quarantine by meaning has none of them and stands here
-/// nowhere: the arbiter's `FailedArbiter` and `IncompleteArbiter`, a spent `LaunchPermit`.
+/// nowhere: a spent `LaunchPermit`.
 const KEPT_OUT: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/executor/src/given.rs",

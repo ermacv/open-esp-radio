@@ -23,7 +23,7 @@ pub(super) const OPEN: FrameProtection = FrameProtection::Unprotected;
 const SEALED: FrameProtection = FrameProtection::Protected;
 const EAPOL: FrameClass = FrameClass::Eapol(WmmUserPriority::UP6, PeerQos::Qos);
 /// Of a frame that waits long.
-const LONG: Instant = Instant::from_micros(1_000_000);
+pub(super) const LONG: Instant = Instant::from_micros(1_000_000);
 pub(super) const A: Client<2> = Client::<2>::new(0).unwrap();
 pub(super) const B: Client<2> = Client::<2>::new(1).unwrap();
 

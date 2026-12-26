@@ -276,12 +276,7 @@ impl<'id> World<'id> {
                         if runs {
                             self.gate = Gate::Open;
                         }
-                        ask.shut(|_, _| {
-                            runs.then_some(Arrived {
-                                stay: Stay::FIRST,
-                                next_beacon: None,
-                            })
-                        })
+                        ask.shut(|_, _| runs.then_some(Arrived { next_beacon: None }))
                     }
                     Step::Rests(rests) => break rests,
                 };
@@ -317,7 +312,7 @@ impl<'id> World<'id> {
                 }
                 self.holds = Holds::Port(LiveRuns { brand }, to);
             }
-            Rests::Away { back, .. } => {
+            Rests::Away { back } => {
                 self.reached.push("away");
                 self.away = true;
                 if self.channel != THERE || self.gate != Gate::Open {

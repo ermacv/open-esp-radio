@@ -1,11 +1,11 @@
 #![no_std]
-use oer_protocols_ieee80211_core_arbiter::{AbsencePlace, Arbiter, ChannelRequest, Lease, NoReservation};
+use oer_protocols_ieee80211_core_arbiter::{AbsencePlace, Arbiter, ChannelRequest, Lease};
 use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
 use oer_protocols_radio_contracts_installation::{Child, Root};
 use oer_portable_time_values::Instant;
 
 pub fn request<'id, K: Ieee80211Capabilities>(
-    arbiter: &mut Arbiter<'id, K, NoReservation, Child<Root<oer_protocols_radio_contracts_installation::LocalId<'id>>, 0>>,
+    arbiter: &mut Arbiter<'id, K, Child<Root<oer_protocols_radio_contracts_installation::LocalId<'id>>, 0>>,
     home: &Lease<'id, K, Child<Root<oer_protocols_radio_contracts_installation::LocalId<'id>>, 0>>,
     now: Instant,
     request: ChannelRequest<K>,

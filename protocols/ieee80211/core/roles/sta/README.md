@@ -27,7 +27,7 @@ observations and names the exact absence refusal, cancelled-absence limit or
 link-ending reason. Correlation is caller data and confers no authority.
 
 After the port's stop, `Station::finish` ends the run in place: every
-accepted request ends, the station's channel places go back to the arbiter
+accepted request ends, the station's idle channel places come out
 (`StationPlaceReturns`) and the station owes no configuration, key removal or
 frame to the stopped port. The port's stop is the end of the run's keys,
 its receive rule and its values (HE, EDCA, BSS colour back as before the
@@ -36,8 +36,8 @@ has no end, its configuration and its HE association. A frame out at the finish 
 its end arrives, across a restart; an operation of the curve engine is not
 the port's, and its completion still comes too. `Station::poll_output` then gives the requests'
 ends and the one lifecycle notice, and `Station::take_deferred` the frames
-its RSN deferred. The stopped arbiter consumes the places and the cancelled
-lease returns, then hands out the complete `StationPlaces`;
+its RSN deferred. The places of its leases come back with the arbiter's notices of the run's end, and
+`StationPlaceReturns::whole` gives both;
 `Station::restart` takes them, keeps the profile and resets the rest in
 place: the restarted station is idle, as the first run, and takes a Connect
 at once.

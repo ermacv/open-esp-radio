@@ -10,10 +10,11 @@
 
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_wire::ap::profile::ApChannel;
+use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_ieee80211_wire::tsf::Tbtt;
 
 /// One stay of the radio on a channel, from an opening of the gate behind a move to the closing for
-/// the next. The engine makes it, and tells it with the arrival ([`Arrived`]).
+/// the next. It is the engine's alone, for what it writes itself.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Stay(u32);
 
@@ -33,9 +34,19 @@ pub enum FrameGoes {
     /// On its interface's: while that is away it waits, until its time.
     #[default]
     Home,
-    /// In this stay alone, wherever that is: a probe, or what is said to an access point of another
-    /// channel. Behind it the frame is over.
-    In(Stay),
+    /// While the radio stands on this channel, for whomever it came there: a probe, or what is said
+    /// to an access point of another channel. Until then it waits, and ends by its time, so it goes on
+    /// no other one, whatever became of the move that it was laid for.
+    On(Channel),
+}
+
+/// What a frame that lies is for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LiesFor {
+    /// What its order says.
+    Order(FrameGoes),
+    /// This stay alone, of what the engine wrote by what was true in it. Behind it the frame is over.
+    Stay(Stay),
 }
 
 /// Where the radio is for an interface.
@@ -66,18 +77,19 @@ impl Radio {
     };
 
     /// Whether a frame that goes so is over: its stay is.
-    pub(super) fn is_over(self, goes: FrameGoes) -> bool {
+    pub(super) fn is_over(self, goes: LiesFor) -> bool {
         match goes {
-            FrameGoes::Home => false,
-            FrameGoes::In(stay) => stay != self.stay,
+            LiesFor::Order(_) => false,
+            LiesFor::Stay(stay) => stay != self.stay,
         }
     }
 
-    /// Whether one that is not over goes now.
-    pub(super) const fn lets(self, goes: FrameGoes) -> bool {
+    /// Whether one that is not over goes now, over a port that runs on the channel `on`.
+    pub(super) fn lets(self, goes: LiesFor, on: Channel) -> bool {
         match goes {
-            FrameGoes::Home => matches!(self.air, Air::Here),
-            FrameGoes::In(_) => true,
+            LiesFor::Order(FrameGoes::Home) => self.air == Air::Here,
+            LiesFor::Order(FrameGoes::On(channel)) => on.carries(channel),
+            LiesFor::Stay(_) => true,
         }
     }
 }
@@ -129,8 +141,6 @@ pub enum Stays {
 /// What the opening of the gate behind a move told.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Arrived {
-    /// The stay that began.
-    pub stay: Stay,
     /// The next target time of a BSS that runs and is on its channel.
     pub next_beacon: Option<Instant>,
 }

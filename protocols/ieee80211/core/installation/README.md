@@ -112,7 +112,7 @@ and its retune is a request of the machine above.
   installation machine stops the radio.
 - **A turn is owed to a move under way** behind each pass over the data, which is what shuts a closing
   gate, and at the instant of its rest.
-- **No image orders one yet.** The arbiter's own `CloseGate`, `Retune` and `OpenGate` stand until it does.
+- **The [arbiter](../arbiter/README.md) says which move, and when.** No image orders one yet.
 
 Its test (`src/mover/tests.rs`) is a search of every order of time, the air's end, the retune's end,
 `GiveUp`, somebody else's hand on the gate and turns without a reason. The runtime's tests walk an absence
