@@ -7,6 +7,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
 
 - **The keeper** (`keep`) is a level task's future: the task of its own
   level, between the MAC handler above it and the port's task below it.
+  - Its future lies in the place of its level's task, which awaits it to its end.
   - It is started with the published ring in its place, its walker enabled
     by the port's start.
   - Each entry serves the ring once through `oer-soc-espressif-family-radio-ieee80211-receive-keeper`'s
@@ -34,15 +35,17 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
 - **The port's receive side** (`Receive`) starts the ring's server with
   the published ring, the acceptance point; its stop ends the service and brings home what was
   still down, unread. It refuses nothing.
-- **The port** (`wifi::Port`) is one type over the parts below for the installation's life, and what
+- **The port** (`wifi::Port`) is one type for an installation's life: its rights and its transmit
+  side, over the parts below (`wifi::PortParts`), which stay in a place of their own and serve one
+  installation behind the other. It is what
   the engine is given: the contract's `DataPlanePort`, `PortRates` and `TxPort`, for both roles, and
-  its task's `PortWake`. It is built in the place where it stays (`build`). Its one state is the radio's
+  its task's `PortWake`. Its one state lies among the parts and is the radio's
   life, from the ring's parts at rest to the run: the MAC, the line of its handler open, the ring
   served. It starts, moves and stops the radio itself by the contract's `RadioPort` (`wifi::radio`,
   whose table names each position and what it waits for): the session's answers and the end of the
   ring's service pend its task, and the next look at a starting MAC's ready edge is its deadline.
   Behind every end it holds what it held before its first start, and the next start writes what
-  that one wrote. A run opens with no receive rule: what an interface receives is its rule's. A stopped radio answers every call: a write
+  that one wrote, an installation's release in between or not. A run opens with no receive rule: what an interface receives is its rule's. A stopped radio answers every call: a write
   into its MAC is none.
   A frame that the MAC opened is said to be an earlier key's from the removal of a key of its kind until
   a round, 31 ms behind it, reads the queue down to empty.

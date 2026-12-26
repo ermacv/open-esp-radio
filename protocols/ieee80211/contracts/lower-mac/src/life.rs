@@ -93,6 +93,13 @@ right!(
     /// The installation is retired: what a release takes.
     Retired
 );
+right!(
+    /// The installation is released: its radio is stopped, its memory home, and no right of it is
+    /// left. Its scope returns with it
+    /// ([`branded`](oer_protocols_radio_contracts_installation::branded)), and what the port was
+    /// made over serves the next.
+    Released
+);
 
 /// Where a stop begins: a start in progress, or an opened radio (running,
 /// a retune in progress or failed).
@@ -188,9 +195,10 @@ impl<'id> PortKey<'id> {
 
     /// The installation is released: the retirement's and the stop's
     /// rights end here.
-    pub const fn release(&self, retired: Retired<'id>, right: StopRight<'id>) {
-        let Retired { brand: _ } = retired;
+    pub const fn release(&self, retired: Retired<'id>, right: StopRight<'id>) -> Released<'id> {
+        let Retired { brand } = retired;
         let StopRight { brand: _ } = right;
+        Released { brand }
     }
 }
 
@@ -204,6 +212,21 @@ pub const fn forge<'id>() -> (PortKey<'id>, Stopped<'id>, StopRight<'id>) {
         Stopped { brand: PhantomData },
         StopRight { brand: PhantomData },
     )
+}
+
+/// An installation of the layout `L` that `install` leaves as it stands, with no release: for the
+/// tests, never a product build. A product's ends by its release or never
+/// ([`branded`](oer_protocols_radio_contracts_installation::branded)).
+#[cfg(any(test, feature = "test-support"))]
+pub fn left_as_it_stands<L: crate::Layout, R>(
+    install: impl for<'id> AsyncFnOnce(
+        oer_protocols_radio_contracts_installation::Mint<'id, PortPools<L>>,
+    ) -> R,
+) -> impl core::future::Future<Output = R> {
+    oer_protocols_radio_contracts_installation::branded::<PortPools<L>, _>(async |mint, _grant| {
+        let answer = install(mint).await;
+        (Released { brand: PhantomData }, answer)
+    })
 }
 
 /// Which level a start failed at, in the order they come up. What was observed is in the
@@ -315,6 +338,7 @@ pub(crate) mod sealed {
 
 impl<D: crate::Layout> PoolSet for PortPools<D> {
     type Pools<'id, Path: PoolPath> = Install<'id, D::Rights<'id>>;
+    type End<'id> = Released<'id>;
 
     fn build<'id, Path: PoolPath>(_builder: PoolBuilder<'id, Path>) -> Self::Pools<'id, Path> {
         Install {
@@ -341,11 +365,6 @@ pub trait PortBase<'id> {
 pub trait RadioPort<'id>: PortBase<'id> {
     /// The channel a start or a retune is given.
     type Channel: Copy;
-    /// What a release gives back: the hardware the installation held.
-    type Released<'a>
-    where
-        Self: 'a;
-
     /// Begin a start of the stopped radio on `channel`.
     fn start(
         &mut self,
@@ -419,7 +438,7 @@ pub trait RadioPort<'id>: PortBase<'id> {
     fn retire(&mut self, stopped: Stopped<'id>, units: UnitsHome<'id>) -> Retired<'id>;
 
     /// Release the retired installation, with the stop's right.
-    fn release(&mut self, retired: Retired<'id>, right: StopRight<'id>) -> Self::Released<'_>;
+    fn release(&mut self, retired: Retired<'id>, right: StopRight<'id>) -> Released<'id>;
 }
 
 /// The rates a port sends on the channel it runs on: what a rate policy and a controller

@@ -15,6 +15,7 @@ use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, bits::U8};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, BackoffDraw, BackoffSource, Channel, ChannelWidth,
     EdcaParameterSet, GateNow, LiveRunning, ManagementTxPlan, PhyRate, PortPools, PortRate,
@@ -91,7 +92,7 @@ use oer_protocols_ieee80211_wire::security::rsn::Akm;
 use oer_protocols_ieee80211_wire::security::{BssSecurityElements, LinkProtection};
 use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
-use oer_protocols_radio_contracts_installation::{Mint, branded};
+use oer_protocols_radio_contracts_installation::Mint;
 
 const CLIENTS: usize = 2;
 const PEERS: usize = CLIENTS + 1;
@@ -343,8 +344,8 @@ macro_rules! on_lanes {
         let (mut bss, mut clients, mut queries) =
             (BssLane::new(), ClientLane::new(), QueryLane::new());
         let (bss, clients, queries) = (&mut bss, &mut clients, &mut queries);
-        let test = pin!(branded(
-            async |mint: Mint<'_, PortPools<Layout>>, _grant| {
+        let test = pin!(left_as_it_stands(
+            async |mint: Mint<'_, PortPools<Layout>>| {
                 let install = mint.into_pools();
                 let mut $port = Port::new(install.key, on);
                 let mut cx = Context::from_waker(Waker::noop());

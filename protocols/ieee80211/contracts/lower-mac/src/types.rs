@@ -10,6 +10,7 @@ pub struct ArbiterPool;
 
 impl oer_protocols_radio_contracts_installation::PoolSet for ArbiterPool {
     type Pools<'id, Path: PoolPath> = ArbiterAuthority<'id, Path>;
+    type End<'id> = ();
 
     fn build<'id, Path: PoolPath>(
         _builder: oer_protocols_radio_contracts_installation::PoolBuilder<'id, Path>,

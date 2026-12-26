@@ -3,6 +3,7 @@
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregatePpdu, ChainKey, Channel, ChannelWidth, Contention, Delivery, FrameSet,
     FrontLength, GateNow, InterfaceProtection, InterfaceRole, Joins, Laying, LayoutRights,
@@ -22,7 +23,7 @@ use oer_protocols_ieee80211_testing_model::{
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtRate, LegacyRate, PpduBandwidth};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
-use oer_protocols_radio_contracts_installation::{Mint, branded};
+use oer_protocols_radio_contracts_installation::Mint;
 
 const ANOMALIES: [Anomaly; 5] = [
     Anomaly::MacFatal,
@@ -320,7 +321,7 @@ fn installed_as<L: Served>(body: impl for<'id> FnOnce(Model<'id, L>, suite::Righ
 fn installed_past_the_rules<L: Served>(
     body: impl for<'id> FnOnce(Model<'id, L>, suite::Rights<'id, L>),
 ) {
-    let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<L>>, _grant| {
+    let future = core::pin::pin!(left_as_it_stands(async |mint: Mint<'_, PortPools<L>>| {
         let install = mint.into_pools();
         let port = ModelPort::new(install.key, channel(1));
         let model = Model {
@@ -894,8 +895,8 @@ fn the_state_key_changes_with_the_hardware() {
 /// A port of `PLACES` staging places of a fresh installation of the
 /// model's station, running, to `body`.
 fn port_of<const PLACES: usize>(body: impl for<'id> FnOnce(ModelPort<'id, StationModel, PLACES>)) {
-    let future = core::pin::pin!(branded(
-        async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
+    let future = core::pin::pin!(left_as_it_stands(
+        async |mint: Mint<'_, PortPools<StationModel>>| {
             let install = mint.into_pools();
             let mut port = ModelPort::new(install.key, channel(1));
             let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
@@ -1048,8 +1049,8 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
 /// Run `body` with the model's transmit side, its radio running, and the
 /// station's rights.
 fn transmitting(body: impl for<'id> FnOnce(&mut TxModel<'id>, LayoutRights<'id, StationModel>)) {
-    let future = core::pin::pin!(branded(
-        async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
+    let future = core::pin::pin!(left_as_it_stands(
+        async |mint: Mint<'_, PortPools<StationModel>>| {
             let install = mint.into_pools();
             let mut port = ModelPort::new(install.key, channel(1));
             let mut cx = core::task::Context::from_waker(core::task::Waker::noop());

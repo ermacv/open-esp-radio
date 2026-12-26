@@ -27,6 +27,7 @@ oer-protocols-network-contracts-ethernet = { path = "../../network/contracts/eth
 oer-protocols-network-wire = { path = "../../network/wire" }
 
 [dev-dependencies]
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../../ieee80211/contracts/lower-mac", features = ["test-support"] }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-records-contracts-events = { path = "../../../portable/records/contracts/events" }
 oer-portable-time-model = { path = "../../../portable/time/model" }

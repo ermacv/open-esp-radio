@@ -35,11 +35,11 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     InterfaceLayout, InterfaceProtection, InterfaceRights, InterfaceRole, KeyIs, KeyNow, KeyPlace,
     KeyStays, KeyWritten, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning, NewGroup,
     NewPairwise, PairwiseSlot, PortBase, PortWake, RadioLayout, RadioPort, ReceivePort,
-    ReceiveRule, Rest, RetuneCause, RetuneFailure, RetunePoll, Retuning, Round, RuleIs, RuleNow,
-    RulePlace, Running, RxCryptoStatus, RxEvidence, RxHead, RxMetadata, Signal, StartFailed,
-    StartPoll, Starting, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight,
-    Stopped, Stopping, SupportedFilter, TransmitGate, TsfIs, TsfNow, TsfPlace, UnitHandle,
-    ValueCommand,
+    ReceiveRule, Released, Rest, RetuneCause, RetuneFailure, RetunePoll, Retuning, Round, RuleIs,
+    RuleNow, RulePlace, Running, RxCryptoStatus, RxEvidence, RxHead, RxMetadata, Signal,
+    StartFailed, StartPoll, Starting, Station, StationHe, StationReceive, StopFrom, StopPoll,
+    StopRight, Stopped, Stopping, SupportedFilter, TransmitGate, TsfIs, TsfNow, TsfPlace,
+    UnitHandle, ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::CcmpKeyId;
@@ -708,7 +708,48 @@ pub fn every_right_is_in_exactly_one_place<'id, H, const G: usize, const A: usiz
     let (running, live) = run(harness, &mut rights);
     data_run(harness, &mut rights, &live);
     stop(harness, &mut rights, running);
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
+}
+
+/// An installation from its first start to its release, and what the hardware was asked to program in
+/// its run. It begins as one over a port that nobody used: no frame is handed before its rule asks for
+/// one, and every staging place is free. It ends with everything standing at its stop: its rule, its
+/// key, a unit that nobody read and one whose place nobody gave back. Two of them, one behind the
+/// other over one hardware, answer alike: the port hands the second nothing of the first.
+pub fn an_installation_whole<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) -> (H::Record, Released<'id>)
+where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let (running, live) = run(harness, &mut rights);
+    data_run(harness, &mut rights, &live);
+    harness.land(&data_mpdu(20));
+    let mut round = Round::open(harness.port(), NOW);
+    assert!(round.staged().is_none(), "no rule asks for a frame yet");
+    let _ = round.close();
+    let mut listening = listen(harness, &mut rights);
+    let [pairwise] = listening.pairwise;
+    let peer = IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 2])).unwrap();
+    let mut key = KeyPlace::new(pairwise, None);
+    install_key(harness.port(), &mut key, peer, 1);
+    assert_eq!(
+        places_free(harness),
+        <H::Port as ReceivePort<'id>>::STAGING,
+        "an installation begins with every staging place"
+    );
+    harness.land(&data_mpdu(30));
+    let mut round = Round::open(harness.port(), NOW);
+    drop(lendable(round.staged().expect("the ring held a unit")));
+    let _ = round.close();
+    harness.land(&data_mpdu(40));
+    let record = harness.record();
+    stop(harness, &mut rights, running);
+    key.rest(rights.stopped.as_ref().expect("the radio is stopped"), None);
+    listening.pairwise = [home_slot(key)];
+    listening.rest(&mut rights);
+    (record, retire_whole(harness, rights))
 }
 
 /// The rights of `rights` back in their array, all of them.
@@ -721,7 +762,7 @@ fn home<T, const N: usize>(rights: Vec<T>, what: &str) -> [T; N] {
 
 /// Retire and release a stopped installation: every right is home, the
 /// gate shut, the units home.
-fn retire_whole<'id, H, L: Layout>(harness: &mut H, rights: Rights<'id, L>)
+fn retire_whole<'id, H, L: Layout>(harness: &mut H, rights: Rights<'id, L>) -> Released<'id>
 where
     H: Harness<'id, L>,
 {
@@ -749,7 +790,7 @@ where
     let retired = harness
         .port()
         .retire(stopped.expect("the radio is stopped"), units);
-    let _released = harness.port().release(retired, right);
+    harness.port().release(retired, right)
 }
 
 /// **The receive rule is a right**: the station's rule is set with its
@@ -813,7 +854,7 @@ pub fn the_receive_rule_is_a_right<'id, H, const G: usize, const A: usize>(
         ..station
     });
     stop(harness, &mut rights, running);
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// **A client's key goes alone**: an access point's pairwise key places,
@@ -877,7 +918,7 @@ pub fn a_clients_key_goes_alone<'id, H, const P: usize, const G: usize, const A:
         ..access_point
     });
     stop(harness, &mut rights, running);
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// The station's and the access point's settings of the case below: their
@@ -1139,7 +1180,7 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
         },
     ));
     stop(harness, &mut rights, running);
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// **3. A second run is as the first**: what the hardware programs in a run
@@ -1226,7 +1267,7 @@ pub fn a_stop_ends_everything_on_the_air<'id, H, const G: usize, const A: usize>
     let stopped = rights.stopped.as_ref().expect("the radio is stopped");
     rights.gate.rest(stopped);
     assert_eq!(rights.gate.is(), GateIs::Shut, "the open gate rests shut");
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// **The gate's closing waits for the air**: while a chain is on the air,
@@ -1273,7 +1314,7 @@ pub fn the_gates_closing_waits_for_the_air<'id, H, const G: usize, const A: usiz
     };
     assert_eq!(rights.gate.is(), GateIs::Shut);
     stop(harness, &mut rights, running);
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// **A retune begins under a gate the port shut**: the gate's closing is
@@ -1320,7 +1361,7 @@ pub fn a_retune_begins_under_a_gate_the_port_shut<'id, H, const G: usize, const 
     open_gate(harness, &mut rights.gate, &live);
     close_gate(harness, &mut rights.gate);
     stop(harness, &mut rights, running);
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// **A stop takes every place in any state**: a pairwise key, a group key,
@@ -1408,7 +1449,7 @@ pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: us
             receive: receiving.into_off().expect("the rule's place is at rest"),
         });
     }
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// **5. The indication**: an anomaly raises "the port needs a stop" in the
@@ -1549,7 +1590,7 @@ pub fn what_rises_wakes_whoever_polled_last<'id, H, const G: usize, const A: usi
             .gate
             .rest(rights.stopped.as_ref().expect("the radio is stopped"));
     }
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// **A start, a move and a stop wake before they go on**: each answers "not yet" while the
@@ -1626,7 +1667,7 @@ pub fn a_start_a_move_and_a_stop_wake_before_they_go_on<'id, H, const G: usize, 
         },
     );
     rights.stopped = Some(stop_ends(harness, stopping));
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// **A deadline that is past does not stand**: polled at the instant that it names, the port
@@ -1664,7 +1705,7 @@ pub fn a_deadline_ends_as_it_comes<'id, H, const G: usize, const A: usize>(
         }
     }
     stop(harness, &mut rights, running);
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// The most units and chains that [`what_an_anomaly_leaves_is_given_or_quiet`] has out.
@@ -1757,7 +1798,7 @@ pub fn what_an_anomaly_leaves_is_given_or_quiet<'id, H, const G: usize, const A:
             .gate
             .rest(rights.stopped.as_ref().expect("the radio is stopped"));
     }
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// Where a stop begins, for the case below.
@@ -1834,7 +1875,7 @@ pub fn a_stop_begins_from_each_of_its_places<'id, H, const G: usize, const A: us
         assert_eq!(harness.record(), first, "the run behind it is as the first");
         stop(harness, &mut rights, running);
     }
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// **The hardware holds what a port is given**: two peers, two keys, two Key IDs, two TIDs, two
@@ -1947,7 +1988,7 @@ pub fn the_hardware_holds_what_it_is_given<'id, H, const G: usize, const A: usiz
         receive,
     });
     stop(harness, &mut rights, running);
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// A management or data frame of `control` with the three addresses `to`.
@@ -2032,7 +2073,7 @@ pub fn a_round_is_handed_what_a_rule_admits<'id, H, const G: usize, const A: usi
     }
     stop(harness, &mut rights, running);
     listening.rest(&mut rights);
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// **The ring holds no more than the port says**: with every staging place taken and units
@@ -2064,7 +2105,7 @@ pub fn the_ring_holds_no_more_than_the_port_says<'id, H, const G: usize, const A
     );
     stop(harness, &mut rights, running);
     listening.rest(&mut rights);
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// **A run hands nothing of the last one's**: units in the ring and a frame that runs as the
@@ -2104,7 +2145,7 @@ pub fn a_run_hands_nothing_of_the_last_ones<'id, H, const G: usize, const A: usi
     assert_eq!(places_free(harness), <H::Port as ReceivePort<'id>>::STAGING);
     stop(harness, &mut rights, running);
     listening.rest(&mut rights);
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// What the port says of its receive side.
@@ -2221,7 +2262,7 @@ pub fn the_transmit_fact_stands_until_the_settlement<'id, H, const G: usize, con
     rights
         .gate
         .rest(rights.stopped.as_ref().expect("the radio is stopped"));
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// A unit of the ring's, which can be lent.
@@ -2334,7 +2375,7 @@ pub fn what_lands_is_handed_as_it_landed<'id, H, const G: usize, const A: usize>
     let _ = round.close();
     stop(harness, &mut rights, running);
     listening.rest(&mut rights);
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// **6. A unit is in one of** the ring, a staging place (staged, taken or
@@ -2413,7 +2454,7 @@ pub fn a_dropped_unit_keeps_its_place_until_the_stop<'id, H, const G: usize, con
     assert_eq!(places_free(harness), staging, "the stop freed the place");
     stop(harness, &mut rights, running);
     listening.rest(&mut rights);
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// **A buffer being written keeps the memory out**: a transmit buffer lent in a run is
@@ -2438,7 +2479,7 @@ pub fn a_buffer_being_written_keeps_the_memory_out<'id, H, const G: usize, const
         );
         harness.written();
     }
-    retire_whole(harness, rights);
+    let _released = retire_whole(harness, rights);
 }
 
 /// A transmit buffer that a harness lends.

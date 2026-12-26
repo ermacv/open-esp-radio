@@ -10,6 +10,7 @@ struct Part<Path>(core::marker::PhantomData<fn() -> Path>);
 
 impl PoolSet for Named {
     type Pools<'id, Path: PoolPath> = Part<Path>;
+    type End<'id> = ();
 
     fn build<'id, Path: PoolPath>(_builder: PoolBuilder<'id, Path>) -> Self::Pools<'id, Path> {
         Part(core::marker::PhantomData)

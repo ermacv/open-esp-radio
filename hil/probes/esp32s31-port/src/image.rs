@@ -168,19 +168,16 @@ fn radio_run<'a>(start: Given<'a, RadioStart>, own: OwnLevel) -> RadioRun<'a> {
         let mut start = start.take();
         let timer = LevelTimer::new(start.clock);
         pinned!(
-            body = oer_protocols_radio_contracts_installation::branded(
-                async |mint, _grant| -> Infallible {
-                    pinned!(
-                        served = run::serve(
-                            mint,
-                            (&mut start.around, &mut start.lines, own.hart()),
-                            start.memory,
-                            &timer,
-                        )
-                    );
-                    served.await
-                }
-            )
+            body = async {
+                pinned!(
+                    served = run::serve(
+                        (&mut start.around, &mut start.lines, own.hart()),
+                        start.memory,
+                        &timer,
+                    )
+                );
+                served.await
+            }
         );
         level::drive(&timer, &mut start.alarm, body).await
     }
@@ -203,6 +200,7 @@ pub(crate) enum Answer {
     Taken(service::Taken),
     Lines(service::LinesTaken),
     Stopped(service::Stopped),
+    Reinstalled(service::Reinstalled),
     Ending(service::Ending),
 }
 
@@ -227,6 +225,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Taken(answer) => frame.write(answer),
             Self::Lines(answer) => frame.write(answer),
             Self::Stopped(answer) => frame.write(answer),
+            Self::Reinstalled(answer) => frame.write(answer),
             Self::Ending(answer) => frame.write(answer),
         }
     }

@@ -10,8 +10,8 @@
 //! lends.
 //!
 //! A begun start, retune or stop is polled in the same turn: the port's
-//! answer to the poll is the machine's. A release's hardware stays with the
-//! binding that holds the port.
+//! answer to the poll is the machine's. A release's right goes to the controller
+//! with its end ([`Ended::Released`]), and the installation's scope returns with it.
 //!
 //! The data's stop answers at once, and the radio's stop is asked in the
 //! same step. The data's places stay with the data for the installation's
@@ -133,10 +133,7 @@ pub fn drive<'id, P: RadioPort<'id>>(
             },
             Step::Retire(stopped, units, resume) => resume.answer(port.retire(stopped, units)),
             Step::Release(retired, right, releasing) => {
-                // What the binding needs to give the radio up is the port's:
-                // the binding holds the port and reaches it there.
-                let _released = port.release(retired, right);
-                releasing.answer()
+                releasing.answer(port.release(retired, right))
             }
             Step::Released(ended, rest) => {
                 parties.ended(ended);

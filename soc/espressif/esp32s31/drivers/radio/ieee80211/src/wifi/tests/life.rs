@@ -48,15 +48,15 @@ fn cx() -> Context<'static> {
 }
 
 /// The radio of a stand, with the rights that its life needs.
-struct Life<'s, 'q, 'p, 'id, H: Dma> {
-    stand: &'s mut Stand<'q, 'p, 'id, H, StationModel>,
+struct Life<'s, 'p, 'id, H: Dma> {
+    stand: &'s mut Stand<'p, 'id, H, StationModel>,
     right: StopRight<'id>,
     stopped: Option<Stopped<'id>>,
 }
 
-impl<'s, 'q, 'p, 'id, H: Dma> Life<'s, 'q, 'p, 'id, H> {
+impl<'s, 'p, 'id, H: Dma> Life<'s, 'p, 'id, H> {
     fn new(
-        stand: &'s mut Stand<'q, 'p, 'id, H, StationModel>,
+        stand: &'s mut Stand<'p, 'id, H, StationModel>,
         rights: suite::Rights<'id, StationModel>,
     ) -> Self {
         Self {
@@ -216,7 +216,7 @@ impl<'s, 'q, 'p, 'id, H: Dma> Life<'s, 'q, 'p, 'id, H> {
     #[track_caller]
     fn rests_whole(&self, behind: EndsBy) {
         let port = &self.stand.port;
-        let Radio::Rests(rest) = &port.radio else {
+        let Radio::Rests(rest) = &port.parts.radio else {
             panic!("{behind:?} leaves the radio at rest");
         };
         assert_eq!(
@@ -241,7 +241,7 @@ impl<'s, 'q, 'p, 'id, H: Dma> Life<'s, 'q, 'p, 'id, H> {
 }
 
 /// What a run's start wrote, and what its stop: the journal of a run from its MAC's lending.
-fn a_run<H: Dma>(life: &mut Life<'_, '_, '_, '_, H>) -> (Writes, Writes) {
+fn a_run<H: Dma>(life: &mut Life<'_, '_, '_, H>) -> (Writes, Writes) {
     let session = Rc::clone(&life.stand.session);
     let log = session.log();
     let writes = |from: usize| -> Writes {
@@ -359,7 +359,7 @@ cases! {
         let mut life = Life::new(&mut stand, rights);
         let (running, live) = life.runs();
         let log = life.stand.session.log();
-        let control = |port: &TestPort<'_, '_, _, _>| match &port.radio {
+        let control = |port: &TestPort<'_, '_, _, _>| match &port.parts.radio {
             Radio::Moving(..) => "moving",
             Radio::Runs(_) => "runs",
             _ => "other",

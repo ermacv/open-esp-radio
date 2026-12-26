@@ -444,8 +444,9 @@ where
     pub timer: &'r T,
 }
 
-/// The radio's whole life. Its task never ends, and nothing drops it: a future
-/// of it let go in a run takes the levels down and loses the port's MAC.
+/// The radio's whole life. Its future lies in the place of its task, which awaits
+/// it for good: nothing drops it. Whoever wants the radio back asks for it by
+/// [`Release`], which is answered with everything down and the MAC at home.
 pub async fn session<T, P, M, N, R, O>(
     radio: Radio<'_, '_, T, P>,
     wifi: WifiOff<M>,

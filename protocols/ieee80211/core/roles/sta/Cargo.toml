@@ -32,6 +32,7 @@ oer-protocols-radio-contracts-installation = { path = "../../../../radio/contrac
 oer-protocols-radio-regulatory = { path = "../../../../radio/regulatory" }
 
 [dev-dependencies]
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../contracts/lower-mac", features = ["test-support"] }
 oer-portable-crypto-modes = { path = "../../../../../portable/crypto/modes" }
 oer-portable-crypto-software-aes = { path = "../../../../../portable/crypto/software/aes" }
 oer-portable-crypto-software-curve = { path = "../../../../../portable/crypto/software/curve" }
