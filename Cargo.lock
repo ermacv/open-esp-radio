@@ -1946,6 +1946,7 @@ dependencies = [
  "oer-hil-agent",
  "oer-hil-services-radio-pair",
  "oer-ip-espressif-wifi-mac-block",
+ "oer-ip-espressif-wifi-mac-receive-order",
  "oer-portable-crypto-software-aes",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
@@ -1981,7 +1982,6 @@ dependencies = [
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
- "oer-soc-espressif-family-radio-ieee80211-receive-list",
  "oer-soc-espressif-family-radio-ieee80211-transmit-book",
  "static_cell",
 ]
@@ -2197,6 +2197,7 @@ dependencies = [
  "oer-hil-agent",
  "oer-hil-services-radio-pair",
  "oer-ip-espressif-wifi-mac-block",
+ "oer-ip-espressif-wifi-mac-receive-order",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
@@ -2227,7 +2228,6 @@ dependencies = [
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
  "oer-soc-espressif-family-radio-ieee80211-receive-keeper",
- "oer-soc-espressif-family-radio-ieee80211-receive-list",
  "static_cell",
 ]
 
@@ -2652,6 +2652,23 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+]
+
+[[package]]
+name = "oer-ip-espressif-wifi-mac-model"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-wifi-mac-receive-order",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
+name = "oer-ip-espressif-wifi-mac-receive-order"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-wifi-mac-model",
+ "oer-portable-values-bounded",
+ "static_assertions",
 ]
 
 [[package]]
@@ -3815,6 +3832,7 @@ name = "oer-soc-espressif-esp32s31-drivers-radio-ieee80211"
 version = "0.1.0"
 dependencies = [
  "oer-ip-espressif-wifi-mac-block",
+ "oer-ip-espressif-wifi-mac-receive-order",
  "oer-portable-machine-model",
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
@@ -3841,7 +3859,6 @@ dependencies = [
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-radio-ieee80211-receive-keeper",
- "oer-soc-espressif-family-radio-ieee80211-receive-list",
  "oer-soc-espressif-family-radio-ieee80211-transmit-book",
 ]
 
@@ -3931,6 +3948,7 @@ dependencies = [
  "oer-ip-espressif-tsens-block",
  "oer-ip-espressif-usb-serial-jtag-block",
  "oer-ip-espressif-wifi-mac-block",
+ "oer-ip-espressif-wifi-mac-receive-order",
  "oer-portable-bus-byte-registers",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
@@ -3972,7 +3990,6 @@ dependencies = [
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-radio-coex",
- "oer-soc-espressif-family-radio-ieee80211-receive-list",
  "oer-soc-espressif-family-radio-modem-clock",
  "oer-soc-espressif-family-radio-phy",
  "oer-soc-espressif-family-radio-power",
@@ -4474,18 +4491,11 @@ dependencies = [
 name = "oer-soc-espressif-family-radio-ieee80211-receive-keeper"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-wifi-mac-model",
+ "oer-ip-espressif-wifi-mac-receive-order",
  "oer-portable-memory-dma",
  "oer-portable-memory-hand-over",
  "oer-portable-values-bounded",
- "oer-soc-espressif-family-radio-ieee80211-receive-list",
-]
-
-[[package]]
-name = "oer-soc-espressif-family-radio-ieee80211-receive-list"
-version = "0.1.0"
-dependencies = [
- "oer-portable-values-bounded",
- "static_assertions",
 ]
 
 [[package]]

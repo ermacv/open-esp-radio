@@ -20,7 +20,7 @@
 //!
 //! The ring's order (which units the walker completed, the tail, `LAST`
 //! withheld, the doorbell, the lengths the walker must not write) is
-//! `oer-soc-espressif-family-radio-ieee80211-receive-list`'s: the ring holds its state
+//! `oer-ip-espressif-wifi-mac-receive-order`'s: the ring holds its state
 //! ([`ReceiveList`]) and lends it with its atoms, which implement the order's
 //! [`Port`], for one service ([`RxRing::service`]). An atom decides nothing:
 //! each does the write it names, and the exchange and the re-arm take the
@@ -37,11 +37,11 @@ use oer_portable_memory_dma::{
 use oer_portable_memory_placement::{Occupied, Sole};
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, Unsettled, settle};
 
-use oer_portable_values_bounded::Index;
-use oer_soc_espressif_family_radio_ieee80211_receive_list::{
+use oer_ip_espressif_wifi_mac_receive_order::{
     Completed, Cursor, Exchangeable, Geometry, Left, Pointer, Port, Rearmable, ReceiveList, Rung,
     Stray, Walk, Word,
 };
+use oer_portable_values_bounded::Index;
 
 use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl};
 use crate::radio::ieee80211::client::{OpenMac, ResetMac};
@@ -596,7 +596,7 @@ where
             reason = "the receive ring's release proof: a completed unit"
         )]
         // SAFETY: `unit` is made only by the order's exchange
-        // (`oer-soc-espressif-family-radio-ieee80211-receive-list`), from a cursor read of this
+        // (`oer-ip-espressif-wifi-mac-receive-order`), from a cursor read of this
         // service: the descriptor lies at or before the `LAST` the walker
         // reported then, and is neither the descriptor `NEXT` names nor `LAST`
         // with `NEXT` zero. So the walker completed it and moved on, and its

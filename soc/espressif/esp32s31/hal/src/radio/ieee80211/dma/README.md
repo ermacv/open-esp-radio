@@ -54,7 +54,7 @@ the walker's registers. `publish_cold` arms and links the ring and writes
 BASE = d0, its head, in its place (`HW_RX_BASE_HEAD_20261122`): no
 descriptor is outside the rotation, so the first frame is the ring's first
 unit; `enable_walker` starts the walker.
-The ring's order is `oer-soc-espressif-family-radio-ieee80211-receive-list`'s: the ring holds
+The ring's order is `oer-ip-espressif-wifi-mac-receive-order`'s: the ring holds
 its state (`ReceiveList`: the oldest descriptor not consumed and the tail) and
 lends it with its atoms for one service (`service(clock).walk()`). The walk
 reads the cursor once and offers the completed units up to that `LAST`, in

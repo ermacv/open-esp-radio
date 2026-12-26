@@ -2,6 +2,7 @@
 //! of line 20 (P3), the queues and latches between it and the radio task,
 //! and the types the driver crate's operations run over.
 
+use oer_ip_espressif_wifi_mac_receive_order::{Cursor, Pointer, Stray};
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::{Handle, HandleSet};
 use oer_portable_memory_hand_over::{
@@ -22,7 +23,6 @@ use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, TaskControl};
 use oer_soc_espressif_family_interrupt_table::Pend;
 use oer_soc_espressif_family_platform_executor::{LevelLine, LevelRaise, OwnLevel, Resting};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place};
-use oer_soc_espressif_family_radio_ieee80211_receive_list::{Cursor, Pointer, Stray};
 
 use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, WakeToken, WifiIrq};
 
@@ -470,7 +470,7 @@ pub(crate) fn record_of(
     outcome: KeeperOutcome<WifiRxDmaDescriptorControl>,
 ) -> oer_hil_services_radio_pair::KeeperRecord {
     use oer_hil_services_radio_pair::AnomalySeen;
-    use oer_soc_espressif_family_radio_ieee80211_receive_list::{Anomaly, LastLost};
+    use oer_ip_espressif_wifi_mac_receive_order::{Anomaly, LastLost};
     oer_hil_services_radio_pair::KeeperRecord {
         entries: record.entries,
         rebound: record.rebound,

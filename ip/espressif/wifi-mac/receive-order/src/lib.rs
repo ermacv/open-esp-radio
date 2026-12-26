@@ -25,15 +25,10 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-#[cfg(any(test, feature = "test-support"))]
-extern crate std;
-
 use core::marker::PhantomData;
 
 use oer_portable_values_bounded::Index;
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod model;
 #[cfg(test)]
 mod tests;
 
@@ -406,7 +401,7 @@ impl<const N: usize> ReceiveList<N> {
     /// (`HW_RX_UNFIT_FRAME_LEAVES_LIST_20261129`).
     ///
     /// ```
-    /// # use oer_soc_espressif_family_radio_ieee80211_receive_list::*;
+    /// # use oer_ip_espressif_wifi_mac_receive_order::*;
     /// struct Ring;
     /// impl Geometry for Ring {
     ///     const BUFFER_BYTES: usize = 256;
@@ -418,7 +413,7 @@ impl<const N: usize> ReceiveList<N> {
     /// A unit longer than the ring holds is refused:
     ///
     /// ```compile_fail,E0080
-    /// # use oer_soc_espressif_family_radio_ieee80211_receive_list::*;
+    /// # use oer_ip_espressif_wifi_mac_receive_order::*;
     /// struct Ring;
     /// impl Geometry for Ring {
     ///     const BUFFER_BYTES: usize = 256;
@@ -429,7 +424,7 @@ impl<const N: usize> ReceiveList<N> {
     /// A list has three descriptors at least:
     ///
     /// ```compile_fail,E0080
-    /// # use oer_soc_espressif_family_radio_ieee80211_receive_list::*;
+    /// # use oer_ip_espressif_wifi_mac_receive_order::*;
     /// struct Ring;
     /// impl Geometry for Ring {
     ///     const BUFFER_BYTES: usize = 256;
@@ -733,12 +728,6 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
             Some(anomaly) => Err(anomaly),
             None => Ok(()),
         }
-    }
-
-    /// The port, for the tests to change its behaviour mid-walk.
-    #[cfg(test)]
-    pub(crate) fn port_for_tests(&mut self) -> &mut P {
-        self.port
     }
 
     /// The doorbell for what was re-armed since the walk last rang it, and

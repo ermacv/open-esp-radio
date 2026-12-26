@@ -26,12 +26,15 @@
 //! What it does not model: timing, BASE on a running walker, the MAC's own
 //! drops, a frame under the No Ack policy.
 
-use oer_portable_values_bounded::Index;
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
 use std::{cell::RefCell, collections::BTreeSet, vec::Vec};
 
-use crate::{
+use oer_ip_espressif_wifi_mac_receive_order::{
     Completed, Cursor, Exchangeable, Geometry, Left, Pointer, Port, Rearmable, Rung, Word,
 };
+use oer_portable_values_bounded::Index;
 
 /// A buffer's identity: the frame it last held, if any.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -107,6 +110,9 @@ pub struct Model<const N: usize> {
     pub reads_last: Option<Pointer<N>>,
     /// The same of `NEXT`.
     pub reads_next: Option<Pointer<N>>,
+    /// What the two are from the cursor's second read on: a cursor lost in the
+    /// middle of a service.
+    pub then_reads: Option<(Option<Pointer<N>>, Option<Pointer<N>>)>,
     /// A frame that arrives between the next cursor's two reads.
     pub between: Option<(usize, Air)>,
     /// The descriptors whose control words the order read, since
@@ -142,6 +148,7 @@ impl<const N: usize> Model<N> {
             last: None,
             reads_last: None,
             reads_next: None,
+            then_reads: None,
             between: None,
             asked: RefCell::default(),
             next: Some(0),
@@ -273,6 +280,9 @@ impl<const N: usize> Port<N> for Model<N> {
             self.air(bytes, air);
         }
         let next = self.reads_next.unwrap_or(pointer(self.next));
+        if let Some(then) = self.then_reads.take() {
+            (self.reads_last, self.reads_next) = then;
+        }
         Cursor { last, next }
     }
 

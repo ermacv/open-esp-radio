@@ -904,7 +904,7 @@ fn the_edge_rules_see_optional_target_and_aliased_dependencies_and_judge_by_path
     let members = [
         member(
             "soc/espressif/family/radio/ieee80211/receive-list",
-            "oer-soc-espressif-family-radio-ieee80211-receive-list",
+            "oer-ip-espressif-wifi-mac-receive-order",
             Built::Library,
             &[],
         ),

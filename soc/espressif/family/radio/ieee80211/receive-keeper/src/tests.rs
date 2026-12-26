@@ -1,15 +1,13 @@
 //! The keeper over the order and the walker that follows links
-//! (`oer_soc_espressif_family_radio_ieee80211_receive_list::model`): what it takes from
+//! (`oer_ip_espressif_wifi_mac_model`): what it takes from
 //! each place, what it sends down, and which units it asks about.
 
 use std::{cell::RefCell, collections::VecDeque, vec::Vec};
 
+use oer_ip_espressif_wifi_mac_model::{Air, Buffer, FLOOR, Fate, Model, SIZE};
+use oer_ip_espressif_wifi_mac_receive_order::{Pointer, RebindBlocked, ReceiveList};
 use oer_portable_memory_hand_over::AffineSpscQueue;
 use oer_portable_values_bounded::Index;
-use oer_soc_espressif_family_radio_ieee80211_receive_list::{
-    Pointer, RebindBlocked, ReceiveList,
-    model::{Air, Buffer, FLOOR, Fate, Model, SIZE},
-};
 
 use super::*;
 

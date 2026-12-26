@@ -21,7 +21,7 @@ use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_model::VirtualCounter;
 use oer_portable_values_bounded::Index;
 
-use oer_soc_espressif_family_radio_ieee80211_receive_list::{
+use oer_ip_espressif_wifi_mac_receive_order::{
     Anomaly, Cursor, LastLost, Offered, Pointer, SingleUnit, Stray, Walk,
 };
 

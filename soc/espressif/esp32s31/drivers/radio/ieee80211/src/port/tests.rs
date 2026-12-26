@@ -10,12 +10,12 @@ use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
+use oer_ip_espressif_wifi_mac_receive_order::Anomaly;
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
 use oer_protocols_ieee80211_contracts_lower_mac::{Rest, Signal};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
     Down, Ends, FrameBytes, Place, Served, Spares, Stop,
 };
-use oer_soc_espressif_family_radio_ieee80211_receive_list::Anomaly;
 
 use crate::{
     Indication, KeeperEnd, KeeperOutcome, KeeperRing, KeeperStart, Orders, PortEnds, Receive,

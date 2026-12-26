@@ -40,12 +40,12 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_ip_espressif_wifi_mac_receive_order::Anomaly;
 use oer_portable_memory_hand_over::{AffineSpscReceiver, AffineSpscSender, LatchRaise, LatchTake};
 use oer_soc_espressif_family_contracts_platform::LevelRun;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
     Down, Ends, Place, Served, Spares, Stop,
 };
-use oer_soc_espressif_family_radio_ieee80211_receive_list::Anomaly;
 
 pub mod capabilities;
 pub mod he;
