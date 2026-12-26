@@ -4,7 +4,6 @@
 
 use core::{
     convert::Infallible,
-    pin::pin,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -18,7 +17,7 @@ use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
     AtomicWaker, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
 };
-use oer_portable_memory_placement::{Next, Place};
+use oer_portable_memory_placement::{Next, Place, pinned};
 use oer_portable_records_diagnostics::name;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _, counted_at};
 use oer_portable_time_values::Duration;
@@ -183,7 +182,9 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         writer: WRITER.take(writer),
         asking,
     };
-    let host = pin!(served(&mut device, &on_hart, &mut host, &mut left, &timer,));
+    pinned!(
+        host = async { match served(&mut device, &on_hart, &mut host, &mut left, &timer).await {} }
+    );
     let lines = chip.software_interrupts;
     // Its word outlives a software reset (`HW_S31_SOFTWARE_LINE_OUTLIVES_RESET_20261224`):
     // raised by the last program, it would trap this one too.
@@ -191,7 +192,7 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
     hart.router()
         .bind(trap, lines.irq2)
         .open_for_good(&hart.on_hart());
-    let end = pin!(async { end(asked, timer, chip.cores, lines.line2).await });
+    pinned!(end = async { end(asked, timer, chip.cores, lines.line2).await });
     hart.run(
         own,
         chip.watchdogs.rtc,
@@ -218,7 +219,7 @@ async fn served(
     host: &mut Host,
     left: &mut WakingSpscReceiver<'static, Leave, 1, Notify, Notify>,
     timer: &Timer<'_>,
-) {
+) -> ! {
     loop {
         // The guard ends with this block.
         let leave = {
@@ -230,23 +231,27 @@ async fn served(
             };
             let mut observer = Observing;
             let mut lanes = oer_hil_agent::lanes::Lanes::none();
-            let serve = pin!(oer_hil_agent::serve::<Request, _, _, _, _>(
-                console.stream(),
-                host.boot,
-                &host.last,
-                IMAGE,
-                Mount {
-                    writer: &mut *host.writer,
-                    observer: &mut observer,
-                    commander: &mut host.asking,
-                    lanes: &mut lanes
-                },
-            ));
-            let leave = pin!(async {
-                let leave = received(left).await;
-                settled(timer).await;
-                leave
-            });
+            pinned!(
+                serve = oer_hil_agent::serve::<Request, _, _, _, _>(
+                    console.stream(),
+                    host.boot,
+                    &host.last,
+                    IMAGE,
+                    Mount {
+                        writer: &mut *host.writer,
+                        observer: &mut observer,
+                        commander: &mut host.asking,
+                        lanes: &mut lanes
+                    },
+                )
+            );
+            pinned!(
+                leave = async {
+                    let leave = received(left).await;
+                    settled(timer).await;
+                    leave
+                }
+            );
             // The agent waits for the host's next request by then: a read let go has taken
             // nothing.
             let Either::Second(leave) = select(serve, leave).await;

@@ -260,6 +260,9 @@ write it.
   drops the value there, or `vacate` hands it out undropped.
 - `placement::Ground`: octets that are nobody's to read. Borrowed whole, large and
   aligned enough by a check at build, they are the empty place of any type.
+- `placement::pinned!`: a local whose name its pin takes, so no code can move the
+  value or reach it but through the pin. The value's expression stands outside the
+  block.
 - `placement::ZeroedStatic`: a value of zero bytes in memory the boot zeroes,
   claimed once.
 - `placement::retained`: a record a reset may leave behind. Its bytes may be any,

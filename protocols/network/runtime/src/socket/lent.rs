@@ -483,7 +483,7 @@ mod tests {
             let socket = &mut ends.socket;
             let cx = &mut core::task::Context::from_waker(core::task::Waker::noop());
             let order = order(|| {
-                let mut receive = core::pin::pin!(socket.receive());
+                oer_portable_memory_placement::pinned!(mut receive = socket.receive());
                 match receive.as_mut().poll(cx) {
                     core::task::Poll::Ready(received) => received.ok(),
                     core::task::Poll::Pending => None,

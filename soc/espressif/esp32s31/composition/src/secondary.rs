@@ -17,7 +17,7 @@
 //! fn second(hart: &mut OnHart1<'_, Second>, (alarm, parts): Lent) -> Lent {
 //!     let waits = Waits::new();
 //!     let own = alarm.waits(&waits);
-//!     let work = pin!(work(own.timer(), parts));
+//!     pinned!(work = work(own.timer(), parts));
 //!     let alarm = hart.run(own, Root::new(work));
 //!     (alarm, parts)
 //! }

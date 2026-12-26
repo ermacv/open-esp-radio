@@ -5,7 +5,6 @@
 use core::{
     future::{pending, poll_fn},
     mem::MaybeUninit,
-    pin::pin,
     task::{Context, Poll, Waker},
 };
 
@@ -16,7 +15,7 @@ use oer_hil_services_wifi_port::{
 };
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_machine_riscv::OnHart;
-use oer_portable_memory_placement::Ground;
+use oer_portable_memory_placement::{Ground, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::TxPort as _;
@@ -112,24 +111,26 @@ pub(crate) async fn serve<'id>(
         installation,
         air: Air::build(air.lay()),
     };
-    pin!(over(
-        mint,
-        (tx, rx),
-        (seen, link),
-        (around, lines, hart),
-        Start {
-            ring,
-            at,
-            powers,
-            ground,
-            port,
-            net,
-            key,
-            words,
-        },
-        waits
-    ))
-    .await
+    pinned!(
+        run = over(
+            mint,
+            (tx, rx),
+            (seen, link),
+            (around, lines, hart),
+            Start {
+                ring,
+                at,
+                powers,
+                ground,
+                port,
+                net,
+                key,
+                words,
+            },
+            waits
+        )
+    );
+    run.await
 }
 
 /// The memory of a start, and the engine's.
@@ -213,15 +214,17 @@ async fn over<'id>(
         (*cycles, *clock, ()),
         channel.channel(),
     );
-    pin!(engine_over(
-        &mut port,
-        (data, gate, stopped, right),
-        (ground, (net, key_room), words),
-        (work, lines, (*identity, *cycles)),
-        channel,
-        waits
-    ))
-    .await
+    pinned!(
+        run = engine_over(
+            &mut port,
+            (data, gate, stopped, right),
+            (ground, (net, key_room), words),
+            (work, lines, (*identity, *cycles)),
+            channel,
+            waits
+        )
+    );
+    run.await
 }
 
 /// The channel of both boards, as the domain permits it.
@@ -277,7 +280,8 @@ async fn engine_over<'id>(
         lines,
     };
     let timer = RadioTimer::new(waits, cycles);
-    pin!(live(&mut radio, (stopped, right), work, channel, &timer)).await
+    pinned!(run = live(&mut radio, (stopped, right), work, channel, &timer));
+    run.await
 }
 
 /// The port and the engine, each in its place, and what is lent to a section.
@@ -521,8 +525,8 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     async fn pass(&mut self, timer: &RadioTimer<'_>, asked: impl Future<Output = ()>) -> Passed {
         let came = {
             let net = &mut *self.ends.net;
-            let mut came = pin!(data::wait(self.engine, self.port, net, self.owed, timer));
-            let mut asked = pin!(asked);
+            pinned!(mut came = data::wait(self.engine, self.port, net, self.owed, timer));
+            pinned!(mut asked = asked);
             poll_fn(|cx| {
                 if asked.as_mut().poll(cx).is_ready() {
                     return Poll::Ready(None);

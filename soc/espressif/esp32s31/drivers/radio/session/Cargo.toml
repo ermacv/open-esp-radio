@@ -10,6 +10,7 @@ description = "The ESP32-S31 radio's session: the PHY's registration, Wi-Fi's le
 readme = "README.md"
 
 [dependencies]
+oer-portable-memory-placement = { path = "../../../../../../portable/memory/placement" }
 oer-portable-time-contracts-clock = { path = "../../../../../../portable/time/contracts/clock" }
 oer-portable-memory-hand-over = { path = "../../../../../../portable/memory/hand-over" }
 oer-portable-time-contracts-settle = { path = "../../../../../../portable/time/contracts/settle" }

@@ -2,10 +2,9 @@
 //! has for them, and ends with them.
 
 use core::mem::{MaybeUninit, replace};
-use core::pin::pin;
 use core::task::{Context, Poll};
-
 use heapless::Vec;
+use oer_portable_memory_placement::pinned;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
 use oer_protocols_network_contracts_ethernet::FramePort;
@@ -1150,9 +1149,18 @@ impl<'m, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: u
 
     /// Whether something was said; `cx` hears the next.
     fn poll(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        let up = pin!(self.up.ready()).poll(cx);
-        let read = pin!(self.read.ready()).poll(cx);
-        let last = pin!(self.last.ready()).poll(cx);
+        let up = {
+            pinned!(up = self.up.ready());
+            up.poll(cx)
+        };
+        let read = {
+            pinned!(read = self.read.ready());
+            read.poll(cx)
+        };
+        let last = {
+            pinned!(last = self.last.ready());
+            last.poll(cx)
+        };
         either(up, either(read, last))
     }
 }

@@ -3,11 +3,9 @@
 
 use core::{
     future::{Future, poll_fn},
-    pin::pin,
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
     task::{Context, Poll},
 };
-
 use oer_hil_services_hart_1::{
     Arbitration, COPIED, COPY_READS, Clocked, Copied, Copy, Crossed, Harts, Lies, Miss, Missed,
     Other, ReadBy, Strayed, Wait, Waited, WaitsBy, Walk, WalkBy, Walked, Whole, Wrote,
@@ -17,6 +15,7 @@ use oer_portable_memory_hand_over::{
     AtomicWaker, QueueNotify,
     exchange::{Answering, Asked, Asking, Exchange, Given},
 };
+use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_counter::Ticks;
@@ -361,8 +360,8 @@ pub struct Late;
 
 /// Wait for `first`, but no longer than until `deadline`.
 pub async fn before(first: impl Future<Output = ()>, timer: &impl Timer, deadline: Instant) {
-    let mut first = pin!(first);
-    let mut late = pin!(timer.wait_until(deadline));
+    pinned!(mut first = first);
+    pinned!(mut late = timer.wait_until(deadline));
     poll_fn(|cx| {
         if first.as_mut().poll(cx).is_ready() {
             Poll::Ready(())
@@ -410,8 +409,8 @@ impl Askings {
         let began = timer.now();
         let asked = job.ask(Ask::This(Job::Ask(rounds)));
         let (run0, down) = {
-            let mut asking = pin!(ask(down, rounds, timer));
-            let mut late = pin!(timer.wait_until(deadline));
+            pinned!(mut asking = ask(down, rounds, timer));
+            pinned!(mut late = timer.wait_until(deadline));
             poll_fn(|cx| match asking.as_mut().poll(cx) {
                 Poll::Ready(asked) => Poll::Ready(Ok(asked)),
                 Poll::Pending => late.as_mut().poll(cx).map(|()| Err(Late)),

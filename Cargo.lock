@@ -1788,6 +1788,7 @@ version = "0.1.0"
 dependencies = [
  "embedded-io-async",
  "oer",
+ "oer-portable-memory-placement",
 ]
 
 [[package]]
@@ -3160,6 +3161,7 @@ version = "0.1.0"
 dependencies = [
  "embassy-futures",
  "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
  "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
@@ -3544,6 +3546,7 @@ name = "oer-protocols-radio-contracts-installation"
 version = "0.1.0"
 dependencies = [
  "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
  "oer-portable-time-values",
  "oer-tools-test-ui-cases",
 ]
@@ -3880,6 +3883,7 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-machine-model",
  "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-values",

@@ -23,12 +23,11 @@ use crate::radio::{Cold, Failure, Identity, PortParts, RadioTimer, TaskTimer, sp
 use crate::session::{Ask, Told};
 use core::convert::Infallible;
 use core::mem::MaybeUninit;
-use core::pin::pin;
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_memory_dma::arena::{Arena, Handle};
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
-use oer_portable_memory_placement::{Next, Place, Rights};
+use oer_portable_memory_placement::{Next, Place, Rights, pinned};
 use oer_portable_records_diagnostics::name;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_contracts_settle::SettleCounter as _;
@@ -525,37 +524,43 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     };
     let timer = own.timer();
     // The radio's session, a root of its own that never ends.
-    let session = pin!(async {
-        // Pinned where it is made: a life's future is never moved.
-        let life = pin!(crate::session::life(
-            session,
-            &mut session_link,
-            &mut inbox,
-            last.cause().code().get(),
-            (&timer, time.clock),
-        ));
-        match life.await {}
-    });
+    pinned!(
+        session = async {
+            // Pinned where it is made: a life's future is never moved.
+            pinned!(
+                life = crate::session::life(
+                    session,
+                    &mut session_link,
+                    &mut inbox,
+                    last.cause().code().get(),
+                    (&timer, time.clock),
+                )
+            );
+            match life.await {}
+        }
+    );
     // The console, which hands each request to the radio level's worker through the mailbox and
     // writes the worker's answers. Its future is pinned where it is made; the root holds a
     // pointer to it, and ends in `()` by its type, though `serve` never ends.
     let console_timer = own.timer();
-    let host = pin!(async {
-        let mut console = console.on(&console_hart, &console_timer).await;
-        oer_hil_agent::serve::<ReceiverRequest, _, _, _, _>(
-            console.stream(),
-            boot,
-            &last,
-            IMAGE,
-            oer_hil_agent::Mount {
-                writer,
-                observer: &mut observing,
-                commander: &mut owner,
-                lanes: &mut oer_hil_agent::lanes::Lanes::none(),
-            },
-        )
-        .await;
-    });
+    pinned!(
+        host = async {
+            let mut console = console.on(&console_hart, &console_timer).await;
+            oer_hil_agent::serve::<ReceiverRequest, _, _, _, _>(
+                console.stream(),
+                boot,
+                &last,
+                IMAGE,
+                oer_hil_agent::Mount {
+                    writer,
+                    observer: &mut observing,
+                    commander: &mut owner,
+                    lanes: &mut oer_hil_agent::lanes::Lanes::none(),
+                },
+            )
+            .await;
+        }
+    );
     hart.run(
         own,
         chip.watchdogs.rtc,
@@ -1209,7 +1214,7 @@ fn came(units: &mut service::StreamUnits, header: &[u8; FRAME_AT]) {
 /// The radio task's next entry, or `end` on its timer, whichever is first:
 /// the wait asked of the timer once, and the task's next poll ends it.
 async fn entry_or(timer: &RadioTimer<'_>, end: Instant) {
-    let mut due = core::pin::pin!(timer.wait_until(end));
+    pinned!(mut due = timer.wait_until(end));
     let mut asked = false;
     core::future::poll_fn(|cx| {
         if due.as_mut().poll(cx).is_ready() || asked {
@@ -1302,10 +1307,8 @@ async fn level_wait(
         match request.withdraw {
             service::Withdraw::Alone => timer.wait_until(full).await,
             service::Withdraw::Kept => {
-                let (mut first, mut last) = (
-                    core::pin::pin!(timer.wait_until(half)),
-                    core::pin::pin!(timer.wait_until(full)),
-                );
+                pinned!(mut first = timer.wait_until(half));
+                pinned!(mut last = timer.wait_until(full));
                 core::future::poll_fn(|cx| {
                     let first = first.as_mut().poll(cx);
                     match (first, last.as_mut().poll(cx)) {
@@ -1319,7 +1322,7 @@ async fn level_wait(
             }
             service::Withdraw::Dropped => {
                 {
-                    let mut first = core::pin::pin!(timer.wait_until(half));
+                    pinned!(mut first = timer.wait_until(half));
                     // Asked in this entry; the next entry lets it go.
                     let mut asked = false;
                     core::future::poll_fn(|cx| {
@@ -1838,20 +1841,21 @@ fn session_future<'a>(
             ring,
             work,
         } = {
-            let body = core::pin::pin!(worker(
-                start.parts,
-                start.questions,
-                start.ring,
-                start.work,
-                &timer,
-                own
-            ));
-            let mut driven =
-                core::pin::pin!(oer_soc_espressif_family_platform_executor::level::drive(
+            pinned!(
+                body = worker(
+                    start.parts,
+                    start.questions,
+                    start.ring,
+                    start.work,
                     &timer,
-                    &mut start.alarm,
-                    body,
-                ));
+                    own
+                )
+            );
+            pinned!(mut driven = oer_soc_espressif_family_platform_executor::level::drive(
+                &timer,
+                &mut start.alarm,
+                body,
+            ));
             core::future::poll_fn(|cx| {
                 POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 driven.as_mut().poll(cx)
@@ -2406,8 +2410,8 @@ async fn running<'x>(
     };
     loop {
         let came = {
-            let mut asked = core::pin::pin!(commands.arrived());
-            let mut needed = core::pin::pin!(kept.questions.stop_needed());
+            pinned!(mut asked = commands.arrived());
+            pinned!(mut needed = kept.questions.stop_needed());
             core::future::poll_fn(|cx| {
                 if needed.as_mut().poll(cx).is_ready() {
                     return core::task::Poll::Ready(Came::StopNeeded);

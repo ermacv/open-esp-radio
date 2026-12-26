@@ -4,7 +4,6 @@
 use core::{
     convert::Infallible,
     mem::MaybeUninit,
-    pin::pin,
     sync::atomic::{AtomicU32, Ordering},
 };
 
@@ -14,7 +13,7 @@ use oer_portable_memory_hand_over::{
     AffineSpscQueue, AtomicWaker, Latch, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
     exchange::Exchange,
 };
-use oer_portable_memory_placement::{Next, Place};
+use oer_portable_memory_placement::{Next, Place, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::Duration;
 use oer_protocols_host_link_line::text;
@@ -168,17 +167,21 @@ fn radio_run<'a>(start: Given<'a, RadioStart>, own: OwnLevel) -> RadioRun<'a> {
         // Kept whole where it lies between the waits.
         let mut start = start.take();
         let timer = LevelTimer::new(start.clock);
-        let body = pin!(oer_protocols_radio_contracts_installation::branded(
-            async |mint, _grant| -> Infallible {
-                pin!(run::serve(
-                    mint,
-                    (&mut start.around, &mut start.lines, own.hart()),
-                    start.memory,
-                    &timer,
-                ))
-                .await
-            }
-        ));
+        pinned!(
+            body = oer_protocols_radio_contracts_installation::branded(
+                async |mint, _grant| -> Infallible {
+                    pinned!(
+                        served = run::serve(
+                            mint,
+                            (&mut start.around, &mut start.lines, own.hart()),
+                            start.memory,
+                            &timer,
+                        )
+                    );
+                    served.await
+                }
+            )
+        );
         level::drive(&timer, &mut start.alarm, body).await
     }
 }
@@ -461,8 +464,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     );
     // Nobody asks for the radio back: it is this program's for its life.
     let (_asking, mut released) = RELEASE.take(release).split();
-    let radio = pin!(async {
-        match session::session(
+    pinned!(
+        radio = async {
+            match session::session(
             session::Radio {
                 place: phy,
                 sensor:
@@ -479,31 +483,34 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             NoopPhyObserver,
         )
         .await {}
-    });
+        }
+    );
     let (ends, asked) = ENDINGS.take(endings).split();
     let mut owner = Owner {
         commands: Commands::new(asks),
         ends,
     };
     let ends_timer = own.timer();
-    let ending = pin!(async { end(asked, ends_timer, chip.cores).await });
+    pinned!(ending = async { end(asked, ends_timer, chip.cores).await });
     let console_timer = own.timer();
-    let host = pin!(async {
-        let mut console = console.on(&on_hart, &console_timer).await;
-        oer_hil_agent::serve::<Request, _, _, _, _>(
-            console.stream(),
-            boot,
-            &last,
-            IMAGE,
-            oer_hil_agent::Mount {
-                writer: WRITER.take(writer),
-                observer: &mut Observing { started },
-                commander: &mut owner,
-                lanes: &mut lanes,
-            },
-        )
-        .await;
-    });
+    pinned!(
+        host = async {
+            let mut console = console.on(&on_hart, &console_timer).await;
+            oer_hil_agent::serve::<Request, _, _, _, _>(
+                console.stream(),
+                boot,
+                &last,
+                IMAGE,
+                oer_hil_agent::Mount {
+                    writer: WRITER.take(writer),
+                    observer: &mut Observing { started },
+                    commander: &mut owner,
+                    lanes: &mut lanes,
+                },
+            )
+            .await;
+        }
+    );
     let lines = chip.software_interrupts;
     hart.run(
         own,

@@ -16,6 +16,7 @@
 //! drops the value, and its vacating gives the value and the empty place back.
 //! [`Ground`] is octets that name no type: the empty place of one value after another,
 //! whose types no static can name.
+//! [`pinned!`] lays a value in a local and pins it there.
 //!
 //! Memory the hardware reads or writes is `portable/memory/dma`'s, a hand-over
 //! between contexts `portable/memory/hand-over`'s.
@@ -24,6 +25,7 @@ mod claim_cell;
 mod ground;
 mod occupied;
 mod once_value;
+mod pinned;
 pub mod retained;
 mod right;
 pub mod zeroed;

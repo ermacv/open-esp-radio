@@ -47,7 +47,7 @@ fails it, and so does a stale entry.
 | Decisions are values | Lints: `else_if_without_else`, `match_wildcard_for_single_variants` | build |
 | | `layers/` `contracts_answer_no_bare_yes_or_no`: a trait method of `protocols/` and `soc/` that answers `bool`, listed in `BOOL_TRAIT_METHODS` | build |
 | | A free or inherent function another module calls that answers `bool` or a bare variant | review |
-| State stays in its place | Lints: `large_types_passed_by_value`, `trivially_copy_pass_by_ref`; the lifetime lints `unused_lifetimes`, `redundant_lifetimes`, `elided_lifetimes_in_paths`, `explicit_outlives_requirements` | build |
+| State stays in its place | Lints: `large_types_passed_by_value`, `trivially_copy_pass_by_ref`; `disallowed_macros` over the library's `pin!`, which moves what it pins; the lifetime lints `unused_lifetimes`, `redundant_lifetimes`, `elided_lifetimes_in_paths`, `explicit_outlives_requirements` | build |
 | | The image's check `frames`, without which no image goes on a board: no recorded function's frame is above `max_move_bytes` (4096) but by a reviewed exception of the stack policy | build |
 | | The image's check `copies`, without which no image goes on a board: no copy of a constant size above `max_copy_bytes` (2048) in a function a root reaches, nor above `max_interrupt_copy_bytes` (512) in one a hart's interrupt stack reaches ([image checks](../build/image/checks/README.md)) | build |
 | | The image's check `futures`, without which no image goes on a board: no future holds more than `max_future_own_bytes` (512) of its own across a wait, the futures nested in it not counted | build |
@@ -78,7 +78,7 @@ fails it, and so does a stale entry.
 | | `layers/`: the HAL's list of production code that decides only shrinks | build |
 | | That the composition owns a device, that a field has one writer, and whose a policy's number is | review |
 | Runtime panics | Lints: `unwrap_used`, `expect_used`, `panic`, `unreachable`, `indexing_slicing`, `string_slice`, `arithmetic_side_effects`, `todo`, `unimplemented` | build |
-| | Lints: `disallowed_macros`, `disallowed_methods` and `disallowed_types`, over the catalogue of `clippy.toml` (the assertions, the methods that panic, the types an image does not name) | build |
+| | Lints: `disallowed_macros`, `disallowed_methods` and `disallowed_types`, over the catalogue of `clippy.toml` (the assertions, the library's `pin!`, the methods that panic, the types an image does not name) | build |
 | | A shift by the width or more, and an index of a map: no lint sees them | review |
 | | The body of an exported macro, which Clippy does not read where it expands: such a body calls a function of its own crate | review |
 | | `clippy.toml` bans what panics in a library: the core methods of its catalogue, and `embassy_futures::join`, whose `take_output` does | build |

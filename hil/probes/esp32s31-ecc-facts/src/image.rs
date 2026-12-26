@@ -3,12 +3,12 @@
 //! command on the boot hart's thread context, and the sampler, above all
 //! levels, says where the time goes when a run asks for a profile.
 
-use core::{convert::Infallible, pin::pin};
+use core::convert::Infallible;
 
 use oer_hil_services_ecc_facts::{self as service, Request};
 use oer_hil_services_profile::sampler as profile;
 use oer_portable_machine_riscv::OnHart;
-use oer_portable_memory_placement::Place;
+use oer_portable_memory_placement::{Place, pinned};
 use oer_portable_records_diagnostics::{Name, name};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
 use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
@@ -122,7 +122,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         observing: (oer_hil_agent::profile::served(sampler), Observing),
         commanding: (NoCommand, Owner(bench)),
     };
-    let host = pin!(serve(&mut host));
+    pinned!(host = serve(&mut host));
     let lines = chip.software_interrupts;
     hart.run(
         own,

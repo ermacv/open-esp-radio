@@ -9,6 +9,7 @@ publish = false
 description = "The device's half of the link between a program and its host: who answers the host's requests, and how"
 
 [dependencies]
+oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }

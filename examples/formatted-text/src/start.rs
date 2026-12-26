@@ -1,6 +1,7 @@
 //! The application's start on the ESP32-S31, and the one module that names the chip.
 
-use core::{convert::Infallible, pin::pin};
+use core::convert::Infallible;
+use oer_portable_memory_placement::pinned;
 
 use oer::esp32s31::{Chip, InterruptTable, Interrupts, Root, StartFault, Time, Waits, console};
 
@@ -29,10 +30,12 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let on_hart = hart.on_hart();
     let well = hart.well();
     let timer = own.timer();
-    let report = pin!(async {
-        let mut console = console.on(&on_hart, &timer).await;
-        report::run(console.stream(), timer, reset, || well.said()).await
-    });
+    pinned!(
+        report = async {
+            let mut console = console.on(&on_hart, &timer).await;
+            report::run(console.stream(), timer, reset, || well.said()).await
+        }
+    );
     let lines = chip.software_interrupts;
     hart.run(
         own,

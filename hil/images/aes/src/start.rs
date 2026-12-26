@@ -1,6 +1,6 @@
 //! The image's start on the ESP32-S31, and the one module that names the chip.
 
-use core::{convert::Infallible, pin::pin};
+use core::convert::Infallible;
 
 use oer::esp32s31::{
     Chip, Controller, Entropy, First, InterruptTable, Interrupts, Root, StartFault, Time, Waits,
@@ -9,7 +9,7 @@ use oer::esp32s31::{
 };
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_aes::{Engine, EngineObservation, Request};
-use oer_portable_memory_placement::Place;
+use oer_portable_memory_placement::{Place, pinned};
 
 use crate::services;
 
@@ -60,22 +60,24 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     let console_timer = own.timer();
     // The future is pinned where it is made; the root holds a pointer to it,
     // and ends in `()` by its type, though `serve` never ends.
-    let host = pin!(async {
-        let mut console = console.on(&on_hart, &console_timer).await;
-        oer_hil_agent::serve::<Request, _, _, _, _>(
-            console.stream(),
-            boot,
-            &last,
-            services::IMAGE,
-            Mount {
-                writer: WRITER.take(writer),
-                observer: &mut observer,
-                commander: &mut commander,
-                lanes: &mut oer_hil_agent::lanes::Lanes::none(),
-            },
-        )
-        .await;
-    });
+    pinned!(
+        host = async {
+            let mut console = console.on(&on_hart, &console_timer).await;
+            oer_hil_agent::serve::<Request, _, _, _, _>(
+                console.stream(),
+                boot,
+                &last,
+                services::IMAGE,
+                Mount {
+                    writer: WRITER.take(writer),
+                    observer: &mut observer,
+                    commander: &mut commander,
+                    lanes: &mut oer_hil_agent::lanes::Lanes::none(),
+                },
+            )
+            .await;
+        }
+    );
     let lines = chip.software_interrupts;
     hart.run(
         own,
