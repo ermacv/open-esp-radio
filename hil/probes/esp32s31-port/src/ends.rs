@@ -94,7 +94,7 @@ impl Beside {
 }
 
 impl<'id> Ends<'id> {
-    pub(crate) fn new(own: Identity, rates: [PortRate<'id, Caps>; 2], beside: Beside) -> Self {
+    pub(crate) fn new(own: Identity, rates: [PortRate<'id, Caps>; 3], beside: Beside) -> Self {
         let Beside { net, key, words } = beside;
         Self {
             net,
@@ -552,7 +552,7 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
 /// One rate, the attempts of a frame, and the chains counted.
 pub(crate) struct Steady<'id> {
     /// The rates of [`service::Rate`], in its order.
-    rates: [PortRate<'id, Caps>; 2],
+    rates: [PortRate<'id, Caps>; 3],
     /// The one that the frames go at.
     pub(crate) at: service::Rate,
     pub(crate) attempts: NonZeroU8,
@@ -591,10 +591,11 @@ impl<'id> Rates<'id, Caps> for Steady<'id> {
         &mut self,
         _plan: PpduPlan<PEERS>,
     ) -> RetryPlan<PortRate<'id, Caps>> {
-        let [ofdm, ht] = self.rates;
+        let [ofdm, ht, dsss] = self.rates;
         let rate = match self.at {
             service::Rate::Ofdm24M => ofdm,
             service::Rate::HtMcs7 => ht,
+            service::Rate::Dsss1M => dsss,
         };
         RetryPlan::new(RetryStage {
             rate,
@@ -616,6 +617,10 @@ impl<'id> Rates<'id, Caps> for Steady<'id> {
         lesson: RateLesson<A, B, D>,
         _now: Instant,
     ) {
+        if let RateLesson::Single(TxOutcome::Withdrawn) = lesson {
+            self.settled.withdrawn = self.settled.withdrawn.saturating_add(1);
+            return;
+        }
         self.chains = self.chains.wrapping_add(1);
         // The chains of one hardware queue go one behind another, and each has one end: this one's
         // was counted when as many ends were as there are chains. Of two queues two ends may be in

@@ -77,7 +77,7 @@ use crate::{
     run::NothingOut,
     server::{Ended, Ending, RingServer},
     staged::{Asked, PlacesHome, Reception, Staging, Up},
-    transmit::{NoDenial, TX_QUEUES, TxAir, TxDevice, TxLaid, TxMac, TxParts, TxTime},
+    transmit::{NoDenial, TX_QUEUES, TxAir, TxCounts, TxDevice, TxLaid, TxMac, TxParts, TxTime},
     writes::{self, LinkWrites},
 };
 
@@ -933,6 +933,12 @@ impl<
     const QUEUES: usize,
 > Port<'_, 'id, C, TxSide<'_, 'id, C::Caps, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
 {
+    /// How often a chain of the run ended without a completion's word, each cause apart: a
+    /// diagnostic.
+    pub fn transmit_counts(&self) -> TxCounts {
+        self.tx.air.counts()
+    }
+
     /// `call` with the book and the device: over the MAC's queues while the radio runs, with none
     /// while it is stopped.
     fn transmit<A>(
