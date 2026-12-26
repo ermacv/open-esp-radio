@@ -45,6 +45,11 @@ impl TimeUnits {
         self.0
     }
 
+    /// One time unit, in the domain `D`.
+    pub const fn one<D>() -> NonZeroDomainDuration<D> {
+        NonZeroDomainDuration::constant::<MICROS_PER_TIME_UNIT>()
+    }
+
     /// The span of the domain `D` these units last: every count fits, as
     /// `u16::MAX * 1024` is below `2^26`.
     pub const fn span<D>(self) -> DomainDuration<D> {

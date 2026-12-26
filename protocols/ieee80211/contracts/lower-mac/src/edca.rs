@@ -4,6 +4,7 @@
 
 use oer_protocols_ieee80211_wire::extensions::wmm::{WmmAcParameters, WmmParameterSet};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
+use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 
 use crate::ByCategory;
 
@@ -29,7 +30,9 @@ impl EdcaParameterSet {
     // SOURCE: IEEE Std 802.11-2024, Annex C, the default of dot11EDCATableMSDULifetime, a station's,
     // and of dot11QAPEDCATableMSDULifetime, an access point's.
     pub const DEFAULT_MSDU_LIFETIME: oer_portable_time_values::Duration =
-        oer_portable_time_values::Duration::from_micros(500 * 1024);
+        Self::LONGEST_MSDU_LIFETIME.span();
+    /// The same as it is told, in time units.
+    pub const LONGEST_MSDU_LIFETIME: TimeUnits = TimeUnits::new(500);
 
     /// Non-AP defaults before a BSS is known.
     // SOURCE: `WmmParameterSet::WMM_DEFAULT`'s.
