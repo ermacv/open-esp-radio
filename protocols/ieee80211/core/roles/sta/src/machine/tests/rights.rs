@@ -308,30 +308,45 @@ fn a_finished_station_has_its_places_on_both_sides_of_the_runs_end() {
                 world
                     .station
                     .finish(StaDisconnectReason::Requested, world.arbiter);
-                let out = match stage {
-                    At::Idle => None,
+                let (lease, absence) = match stage {
+                    At::Idle => (PlaceAt::Home, PlaceAt::Home),
                     At::Granted | At::Visits | At::Goes | At::AwayForAVisit | At::Connected => {
-                        Some(NotRested::Lease)
+                        (PlaceAt::Out, PlaceAt::Home)
                     }
-                    At::NotReady | At::Away => Some(NotRested::LeaseAndAbsence),
+                    At::NotReady | At::Away => (PlaceAt::Out, PlaceAt::Out),
                 };
-                assert_eq!(world.station.rested().err(), out, "{stage:?} {behind}");
+                let places = |world: &mut World<'_>| match world.station.rested() {
+                    Err(NotRested::Out(out)) => (out.lease, out.absence),
+                    // Its permits are not given yet.
+                    Ok(_) | Err(NotRested::Runs) => panic!("{stage:?} {behind}"),
+                };
+                assert_eq!(places(&mut world), (lease, absence), "{stage:?} {behind}");
                 notices(&mut world, now, false);
                 // What is out comes home with its move, or with the run.
                 let waits = !behind && matches!(stage, At::Goes | At::AwayForAVisit | At::Away);
-                assert_eq!(
-                    world.station.rested().err(),
-                    out.filter(|_| waits),
-                    "{stage:?} {behind}"
-                );
+                let then = if waits {
+                    (lease, absence)
+                } else {
+                    (PlaceAt::Home, PlaceAt::Home)
+                };
+                assert_eq!(places(&mut world), then, "{stage:?} {behind}");
                 world.arbiter.ends(ArbiterEnd::Stopped);
                 notices(&mut world, now, false);
                 assert!(world.arbiter.poll_action(now).is_none());
-                while world.station.poll_output().is_some() {}
+                for frame in core::mem::take(&mut world.submitted) {
+                    world.end_transmission(now, frame, FrameEnd::NotAcknowledged);
+                }
+                let mut given = None;
+                while let Some(output) = world.station.poll_output() {
+                    if let StaFinalOutput::Permits(permits) = output {
+                        given = Some(permits);
+                    }
+                }
+                let given = given.expect("no command is on its way");
                 let Ok(rested) = world.station.rested() else {
                     panic!("both are home");
                 };
-                let _last = rested.restart(permits());
+                let _last = rested.restart(given);
                 assert!(matches!(world.station.state, State::Idle));
                 assert_eq!(world.station.rested().err(), Some(NotRested::Runs));
                 world.arbiter.begins(channel(1));

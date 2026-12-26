@@ -66,7 +66,7 @@ pub(super) struct Permits<T: StaTypes, K: 'static> {
     release: Permit<Ticket<kind::Release, T>, ()>,
     /// Of which connection's the rule is: an end of an earlier one's completes no step of the
     /// present one.
-    receive: Permit<Ticket<kind::Receive, T>, Option<LinkEpoch>>,
+    receive: Permit<Ticket<kind::Receive, T>, LinkEpoch>,
     he: Permit<Ticket<kind::He, T>, ()>,
     is: Permit<Ticket<kind::Is, T>, StationIs>,
     stop: Permit<Ticket<kind::Stop, T>, ()>,
@@ -243,7 +243,7 @@ impl<T: StaTypes, K> Courier<T, K> {
     /// Set the interface's receive rule for the connection `epoch`.
     pub(super) fn receive(
         &mut self,
-        epoch: Option<LinkEpoch>,
+        epoch: LinkEpoch,
         rule: StationReceive<K>,
         protection: InterfaceProtection,
     ) -> Option<Command<T, K>> {
@@ -294,6 +294,28 @@ impl<T: StaTypes, K> Courier<T, K> {
         }
     }
 
+    /// Where everything is.
+    pub(super) const fn whereabouts(&self) -> PermitsAt {
+        match self {
+            Self::Empty => PermitsAt::Given,
+            Self::Holds(Permits {
+                frame: Permit::Home(_),
+                ask: Permit::Home(_),
+                agreement: Permit::Home(_),
+                link: Permit::Home(_),
+                unlink: Permit::Home(_),
+                release: Permit::Home(_),
+                receive: Permit::Home(_),
+                he: Permit::Home(_),
+                is: Permit::Home(_),
+                stop: Permit::Home(_),
+                pairwise: Permit::Home(_),
+                group: Permit::Home(_),
+            }) => PermitsAt::Owed,
+            Self::Holds(_) => PermitsAt::Out,
+        }
+    }
+
     /// Everything, once nothing is on its way.
     pub(super) fn give(&mut self) -> Option<StationPermits<T, K>> {
         match core::mem::replace(self, Self::Empty) {
@@ -336,6 +358,19 @@ impl<T: StaTypes, K> Courier<T, K> {
     }
 }
 
+/// Where the permits of a finished station are.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PermitsAt {
+    /// The station gave them ([`StaFinalOutput::Permits`](super::StaFinalOutput::Permits)), the last
+    /// thing that it owed of its run.
+    Given,
+    /// The station has them all: [`Station::poll_output`](super::Station::poll_output) gives them, behind
+    /// what else it owes.
+    Owed,
+    /// A command is on its way: its end brings them ([`StaInput::Ended`](super::StaInput::Ended)).
+    Out,
+}
+
 /// What a command of the station's came to, for the machine.
 pub(super) enum Ended {
     Frame(StaTxTag, FrameEnd),
@@ -343,7 +378,7 @@ pub(super) enum Ended {
     /// The link ended, and its keys with it.
     Unlinked,
     /// The receive rule for this connection is set.
-    Receives(Option<LinkEpoch>),
+    Receives(LinkEpoch),
     /// The access point was told so far where the station is.
     Is(StationIs, FrameEnd),
     /// The interface is empty.

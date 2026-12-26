@@ -40,10 +40,11 @@ its RSN deferred.
 
 The finish may lie before the arbiter's end of the run or behind it. A lease whose end is not told yet is
 the arbiter's until its notice, and the notice goes to the finished station as to every other
-(`StaInput::Arbiter`), which keeps the place. `Station::rested` gives the station that is finished and has
-both its places home, or says what is out; only what it gives has `restart`, which keeps the profile
-and resets the rest in place: the restarted station is idle, as the first run, and takes a Connect
-at once.
+(`StaInput::Arbiter`), which keeps the place. The permits of its commands are the last output, once no
+command is on its way. `Station::rested` gives the station that is finished, has both its places home and
+gave its permits, or names all that is out and what brings it (`StillOut`); only what it gives has
+`restart`, which takes the permits, keeps the profile and resets the rest in place: the restarted station
+is idle, as the first run, and takes a Connect at once.
 
 The station keeps no diagnostic counters and holds no sink. The calls that
 can lose or drop something (`Station::input`, `receive` and `poll_action`) take the caller's `&mut impl EventSink<StaEvent>`.
@@ -177,10 +178,11 @@ starts (the 4-way handshake's frames included) an HE20 association sets
 `StationHe::He`. The leave of an HE BSS sets `Off` before it leaves the
 interface empty. The port's stop ends the HE association; a restart runs on
 the next installation, whose MAC starts without one.
-Authentication frame tags also retain the attempt ordinal beside their link
-epoch. A retry waits for the earlier attempt's frame to end; that end, or its
-refusal, cannot end the retry or arm the retry's response timer. RX may still
-complete the current exchange before its frame's end arrives.
+Open System authentication (`join::authentication::StaOpenAuthentication`) and the association change in
+the join's place, as the SAE exchange does. A retry waits for the earlier attempt's frame to end: the
+station has one block for its frames. So the end of a request, or its refusal, is of the request that is
+out, and where none is it says nothing. An answer may still complete the authentication before its
+request's end arrives.
 
 Open links and pre-key authentication use MAC's disconnect parser. A PMF
 association takes a frame to the station alone by the port's evidence (`Integrity`): the MAC opened
@@ -391,9 +393,8 @@ Request and the first handshake's messages until their exchange's deadline, and 
 a farewell among them, for `StaConfig::frame_lifetime`.
 
 Authentication and Association ask for the block before beginning a request;
-Authentication's retry becomes an active exchange only then, and a beacon,
-Probe Response or Authentication Response while it waits cannot finish an
-exchange that has not begun.
+a beacon, Probe Response or Authentication Response while Authentication's
+request waits for it cannot finish an exchange that has not begun.
 Association starts its deadline when entered, before its first
 transmission; its overdue retry time does not cause repeated polling. Every
 four-way handshake step retains the same response deadline while waiting for
@@ -649,17 +650,12 @@ Module tests exercise stale handshake and rule ends and what is said of a group 
 
 **Types and ownership**
 
-- **Placeholder and flag state:** the `Option` `epoch` on `Station`, bools
-  and `Option`s in `Connected`.
 - **`Commands::complete`** does nothing unless the cell is `Pending`; command
   credits prevent a second request from overwriting that cell or its terminal.
 - **`machine.rs::Owed` variants carry no proof**; `Compute` re-reads the join's
   exchange and the credential behind a `_ =>` arm.
-- **Authentication attempts matched by number:**
-  `machine.rs::TxPurpose::Authentication { attempt: u16 }`, with
-  `join/authentication.rs::begin_attempt` using `saturating_add`.
-- **Low:** catch-all `_ =>` / `state => state` arms in `machine.rs`
-  (including `_ => AuthenticationFailed`); `machine/management.rs::receive`
+- **Low:** catch-all `_ =>` / `state => state` arms in `machine.rs`;
+  `machine/management.rs::receive`
   masks raw frame-control bits and silently ignores a frame over 96 bytes;
   `SaQueryStep::Unanswered` is discarded; raw `u16` reason codes (no reason 17
   for an M3 RSN mismatch; `leave_handshake` derives a local reason from the

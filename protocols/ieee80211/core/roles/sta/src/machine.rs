@@ -174,8 +174,8 @@ pub use commands::{
     StaCommandCredit, StaCommandCredits, StaCommandOutcome, StaCommandPermission,
     StaCommandRefused, StaCommandTerminal, StaRequest,
 };
-pub use courier::StationPermits;
 use courier::{Brings, Command, Courier, Ended, NotEncoded, With};
+pub use courier::{PermitsAt, StationPermits};
 pub use deferred_eapol::{DeferredEapol, PendingGroupM1, PendingM3};
 use group_keys::GroupKeys;
 use management::{ManagementEvent, ManagementProtection};
@@ -187,7 +187,7 @@ use crate::join::{
     association::{
         StaAssociationEvent, StaAssociationFailure, StaAssociationPoll, StaAssociationRuntime,
     },
-    authentication::{StaAuthenticationEvent, StaAuthenticationExchange, StaAuthenticationRuntime},
+    authentication::{StaAuthenticationEvent, StaAuthenticationFailure, StaOpenAuthentication},
 };
 
 /// A refusal before admission, delivered by the service to the owning machine.
@@ -343,7 +343,7 @@ struct StaTxTag {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TxPurpose {
     Probe,
-    Authentication { attempt: u16 },
+    Authentication,
     SaeAuthentication,
     Association,
     HandshakeResponse,
@@ -619,8 +619,7 @@ pub struct Station<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbac
     commands: Commands<'id, T::ConfigurationPath>,
     scan: ScanTable<'r, SCAN_CAPACITY>,
     pmksa: Occupied<'r, StaPmksaCache>,
-    /// The connection attempt that owns new frames.
-    epoch: Option<LinkEpoch>,
+    /// The last connection attempt is the one that owns new frames ([`connection`]).
     epochs: LinkEpochs,
     /// Who holds the connected link.
     link: LinkCustody<K>,
@@ -715,7 +714,8 @@ impl<K> Copy for LinkCustody<K> {}
 pub enum StaFinalOutput<'id, T: StaTypes, K: 'static> {
     CommandCompleted(StaCommandTerminal<'id, T::ConfigurationPath>),
     Notify(StaNotice),
-    /// What its commands to the engine go with, once each came back: [`Station::restart`] takes it.
+    /// What its commands to the engine go with, once each came back. It is the last output, and
+    /// [`Rested::restart`] takes it.
     Permits(StationPermits<T, K>),
 }
 
@@ -731,33 +731,43 @@ struct Finished {
 pub enum NotRested {
     /// It is not finished ([`Station::finish`]).
     Runs,
-    /// Its primary lease is not over yet.
-    Lease,
-    /// Its absence is not over yet.
-    Absence,
-    LeaseAndAbsence,
+    Out(StillOut),
 }
 
-/// A finished station whose places are home ([`Station::rested`]).
+/// Where the things are without which a finished station does not restart, one of them at least not
+/// where it is to be.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StillOut {
+    pub lease: PlaceAt,
+    pub absence: PlaceAt,
+    pub permits: PermitsAt,
+}
+
+/// Where a place of the arbiter's is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PlaceAt {
+    Home,
+    /// The arbiter's notice brings it ([`StaInput::Arbiter`]).
+    Out,
+}
+
+/// A finished station whose places are home and which gave its permits, and so everything that its run
+/// owed before them ([`Station::rested`]).
 pub struct Rested<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>(
     &'s mut Station<'r, 'id, T, K, C>,
 );
 
 impl<T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Rested<'_, '_, '_, T, K, C> {
     /// Start the next run in place, with the station's permits: idle, as the first run, with nothing of
-    /// the last run's keys or configuration to undo. It gives back the frames that its RSN deferred and
-    /// a notice that its last run did not hand out.
-    pub fn restart(self, permits: StationPermits<T, K>) -> (DeferredEapol, Option<StaNotice>) {
+    /// the last run's keys or configuration to undo. It gives back the frames that its RSN deferred, if
+    /// nobody took them ([`Station::take_deferred`]).
+    pub fn restart(self, permits: StationPermits<T, K>) -> DeferredEapol {
         let Self(station) = self;
-        station.courier = Courier::new(permits);
         let deferred = station.take_deferred();
-        let notice = match &mut station.state {
-            State::Finished(finished) => finished.notice.give(),
-            _ => None,
-        };
+        station.courier = Courier::new(permits);
         station.state = State::Idle;
         station.scan.clear();
-        (deferred, notice)
+        deferred
     }
 }
 
@@ -775,13 +785,11 @@ enum FinalNotice {
 impl FinalNotice {
     /// The notice still owed, which is then given.
     fn give(&mut self) -> Option<StaNotice> {
-        match core::mem::replace(self, Self::Given) {
-            Self::Owed(notice) => Some(notice),
-            other => {
-                *self = other;
-                None
-            }
-        }
+        let Self::Owed(notice) = *self else {
+            return None;
+        };
+        *self = Self::Given;
+        Some(notice)
     }
 }
 
@@ -845,6 +853,7 @@ enum Change<T: StaTypes, K> {
     Confirm {
         response: EapolResponse,
         supplicant: RsnConnectedSupplicant,
+        management: Option<ManagementProtection>,
         brings: Brings,
     },
 }
@@ -859,7 +868,7 @@ struct NewConnection<T: StaTypes, K> {
     peer: Peer<T::RxMeta>,
     /// The EDCA set in force, checked where it entered.
     edca: SupportedEdca<K>,
-    confirmation: Option<RsnStaResponseDeadline>,
+    standing: Standing,
 }
 impl<T: StaTypes, K> State<T, K> {
     fn take_deferred(&mut self) -> DeferredEapol {
@@ -879,12 +888,12 @@ impl<T: StaTypes, K> State<T, K> {
         &mut self,
         response: EapolResponse,
         supplicant: RsnConnectedSupplicant,
+        management: Option<ManagementProtection>,
         brings: Brings,
     ) {
         let Self::Handshake(handshake) = self else {
             return;
         };
-        let management = handshake.management.take();
         let (pmk, spp) = (handshake.pmk.duplicate(), handshake.spp);
         let new = NewConnection {
             bssid: handshake.bssid,
@@ -894,7 +903,7 @@ impl<T: StaTypes, K> State<T, K> {
             qos: handshake.qos,
             peer: handshake.peer,
             edca: handshake.edca,
-            confirmation: Some(handshake.deadline),
+            standing: Standing::Confirms(handshake.deadline),
         };
         self.establish(new);
         if let Self::Connected(connected) = self {
@@ -907,7 +916,6 @@ impl<T: StaTypes, K> State<T, K> {
                 rekey: Rekey::None,
                 brings,
                 deferred: DeferredEapol::Empty,
-                fault: None,
             });
         }
     }
@@ -942,7 +950,6 @@ impl<T: StaTypes, K> State<T, K> {
                     rsn,
                     channel,
                     phy,
-                    he_set: false,
                     step: JoinStep::NeedLease,
                 });
             }
@@ -955,12 +962,11 @@ impl<T: StaTypes, K> State<T, K> {
                     qos: new.qos,
                     peer: new.peer,
                     edca: new.edca,
-                    supplicant: Some(new.supplicant),
+                    supplicant: new.supplicant,
                     spp: new.spp,
                     pmk: new.pmk,
                     deadline: new.deadline,
                     step: HandshakeStep::Await,
-                    management: None,
                 })
             }
             Change::Report(reason) => *self = Self::Report(reason),
@@ -968,8 +974,9 @@ impl<T: StaTypes, K> State<T, K> {
             Change::Confirm {
                 response,
                 supplicant,
+                management,
                 brings,
-            } => self.confirm(response, supplicant, brings),
+            } => self.confirm(response, supplicant, management, brings),
             Change::Establish(new) => self.establish(new),
         }
     }
@@ -992,35 +999,28 @@ impl<T: StaTypes, K> State<T, K> {
             association_id: new.association_id,
             qos: new.qos,
             peer: new.peer,
-            confirmation: new.confirmation,
-            report: if new.confirmation.is_none() {
-                Owing::Owed
-            } else {
-                Owing::Clear
-            },
+            standing: new.standing,
             bss: bss_data(&new.peer, (new.edca, new.rate)),
             power: PowerSaveView::Awake,
             wake: Owing::Clear,
             transmission: Transmission::Free,
             background: None,
-            connected_notice: if new.confirmation.is_none() {
-                Owing::Owed
-            } else {
-                Owing::Clear
-            },
             tx_block_ack: TxAgreements::Unstarted,
             rsn: None,
         });
     }
 }
 
-fn current_epoch<T: StaTypes, K>(
-    state: &State<T, K>,
-    epoch: Option<LinkEpoch>,
-) -> Option<LinkEpoch> {
+/// The connection attempt that `state` is of, the last of `epochs`: the end of a frame of any other
+/// changes nothing.
+const fn connection<T: StaTypes, K>(state: &State<T, K>, epochs: &LinkEpochs) -> Option<LinkEpoch> {
     match state {
-        State::Idle | State::Leave(_) | State::Report(_) => None,
-        _ => epoch,
+        State::Idle | State::Report(_) | State::Finished(_) => None,
+        State::Scan(_)
+        | State::Join(_)
+        | State::Handshake(_)
+        | State::Connected(_)
+        | State::Leave(_) => Some(epochs.current()),
     }
 }
 
@@ -1113,9 +1113,6 @@ struct Join<T: StaTypes, K> {
     /// The PHY the join associates with, on `channel`, decided once from the
     /// access point's scan record with what its request carries.
     phy: NegotiatedPhy,
-    /// Whether the join set the port's HE state before authentication: the
-    /// HE BSS of an HE20 join, `Off` for another.
-    he_set: bool,
     step: JoinStep<T::RxMeta, K>,
 }
 
@@ -1129,33 +1126,37 @@ enum JoinStep<M, K> {
     /// the station asks again at this instant.
     RetryAt(Instant),
     AwaitStart,
+    /// The port's HE state is to be set before authentication: the HE BSS of an HE20 join, `Off`
+    /// for another.
+    NeedHe,
     NeedConfigure,
     AwaitConfigured,
-    Authenticate(Authenticate),
+    /// The key is what an association behind it goes on with.
+    Authenticate(StaOpenAuthentication, AssociationKey),
     /// The SAE exchange: what it computes, sends and awaits is its own.
     Sae(StaSaeAuthentication),
     Associate(StaAssociationRuntime, AssociationKey),
-    /// An HE20 association to install in the port, after its notice and
-    /// before the link's data.
-    SetHe {
-        association_id: AidField,
-        peer: Peer<M>,
-        edca: SupportedEdca<K>,
-        key: AssociationKey,
-    },
-    /// The association, its EDCA set checked where it entered.
-    NotifyAssociated {
-        association_id: AidField,
-        peer: Peer<M>,
-        edca: SupportedEdca<K>,
-        key: AssociationKey,
-    },
-    StartLink {
-        association_id: AidField,
-        peer: Peer<M>,
-        edca: SupportedEdca<K>,
-        key: AssociationKey,
-    },
+    /// The access point took the station.
+    Associated(Association<M, K>, AssociationOwes),
+}
+
+/// An association that was granted, its EDCA set checked where it entered.
+struct Association<M, K> {
+    association_id: AidField,
+    peer: Peer<M>,
+    edca: SupportedEdca<K>,
+    key: AssociationKey,
+}
+
+/// What an association that was granted owes next, in this order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AssociationOwes {
+    /// The word that it is there.
+    Notice,
+    /// Its HE association, of one that is HE.
+    He,
+    /// Its link: the handshake, or an open connection.
+    Link,
 }
 
 /// The access point as the association made it: what it negotiated, and
@@ -1175,24 +1176,14 @@ enum AssociationKey {
     Protected(Pmk),
 }
 
-enum Authenticate {
-    NeedSend(StaAuthenticationRuntime, AssociationKey),
-    Exchange {
-        runtime: StaAuthenticationExchange,
-        stage: AuthStage,
-        key: AssociationKey,
-    },
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum AuthStage {
-    AwaitSent {
-        attempt: u16,
-        response_timeout: Duration,
-    },
-    AwaitResponse {
-        until: Instant,
-    },
+impl AssociationKey {
+    /// A second owner of the same key, for the step that follows the one that has it.
+    fn duplicate(&self) -> Self {
+        match self {
+            Self::Open => Self::Open,
+            Self::Protected(pmk) => Self::Protected(pmk.duplicate()),
+        }
+    }
 }
 
 /// The WPA2 four-way handshake with the joined access point.
@@ -1223,22 +1214,16 @@ struct Handshake<T: StaTypes, K> {
     peer: Peer<T::RxMeta>,
     /// The EDCA set in force, checked where it entered.
     edca: SupportedEdca<K>,
-    supplicant: Option<RsnStaHandshake>,
+    supplicant: RsnStaHandshake,
     spp: oer_protocols_ieee80211_wire::security::Spp,
     pmk: Pmk,
     /// The deadline of the message the station waits for.
     deadline: RsnStaResponseDeadline,
     step: HandshakeStep,
-    management: Option<ManagementProtection>,
-}
-
-impl<T: StaTypes, K> Handshake<T, K> {
-    fn supplicant(&mut self) -> Option<&mut RsnStaHandshake> {
-        self.supplicant.as_mut()
-    }
 }
 
 /// The handshake's step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum HandshakeStep {
     /// Waiting for the access point's next message.
     Await,
@@ -1246,13 +1231,11 @@ enum HandshakeStep {
     Send,
     /// Message 2's terminal.
     AwaitSent,
-    /// The keys of Message 3, which go to the engine with Message 4.
-    Install(RsnStaKeyInstallRequest, EapolProtection),
 }
 
 /// The connected station.
 struct Connected<T: StaTypes, K> {
-    confirmation: Option<RsnStaResponseDeadline>,
+    standing: Standing,
     bssid: Bssid,
     channel: SupportedChannel<K>,
     /// The rate of the station's own frames, which every station of the BSS receives.
@@ -1262,8 +1245,6 @@ struct Connected<T: StaTypes, K> {
     qos: PeerQos,
     /// The access point as the association made it.
     peer: Peer<T::RxMeta>,
-    /// The arbiter has yet to hear that the station is connected.
-    report: Owing,
     /// The network's rules of the air: the association's, and what its beacons announced since.
     /// The engine is told each change ([`StationCommand::Link`]).
     bss: BssData<K>,
@@ -1275,16 +1256,35 @@ struct Connected<T: StaTypes, K> {
     transmission: Transmission,
     /// The background scan, if one runs.
     background: Option<Background>,
-    /// The application has yet to hear the station connected.
-    connected_notice: Owing,
     /// Whether the transmit Block Ack originator started this association.
     tx_block_ack: TxAgreements,
     /// The supplicant of a protected link and its group key's handshake.
     rsn: Option<ConnectedRsn>,
 }
 
-/// Whether the connected station still owes something: a notice, a fact
-/// or a frame.
+/// How far a connection stands.
+#[derive(Clone, Copy)]
+enum Standing {
+    /// The keys are there, and the first Message 4 is to be delivered by then.
+    Confirms(RsnStaResponseDeadline),
+    /// It stands. The application has yet to hear of it, and then the arbiter.
+    Tells,
+    /// The arbiter has yet to hear of it.
+    Reports,
+    Stands,
+}
+
+impl<T: StaTypes, K> Connected<T, K> {
+    /// Whether the station is connected: nothing of its handshake is awaited.
+    const fn stands(&self) -> bool {
+        match self.standing {
+            Standing::Confirms(_) => false,
+            Standing::Tells | Standing::Reports | Standing::Stands => true,
+        }
+    }
+}
+
+/// Whether the connected station still owes a frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Owing {
     Owed,
@@ -1412,7 +1412,7 @@ fn data_link_up<T: StaTypes, K>(
     connected: &Connected<T, K>,
     absence: &AbsenceRight<'_, T::ArbiterPath>,
 ) -> bool {
-    connected.confirmation.is_none() && absence.is_home() && !connected.power.asleep()
+    connected.stands() && absence.is_home() && !connected.power.asleep()
 }
 
 /// The network's rules of the air as the association of `peer` found them, with the EDCA set in
@@ -1511,8 +1511,6 @@ fn link_data<M: SignalMetadata, K: Ieee80211Capabilities>(
 
 /// A protected link's supplicant and its group key's handshake.
 struct ConnectedRsn {
-    /// First local failure; no further link work is admitted before leaving.
-    fault: Option<StaDisconnectReason>,
     management: Option<ManagementProtection>,
     supplicant: RsnConnectedSupplicant,
     /// What a renewed pairwise key is derived from.
@@ -1551,35 +1549,13 @@ impl ConnectedRsn {
     }
 
     #[inline(never)]
-    fn receive<C: StaCallbacks>(
-        &mut self,
-        eapol: OwnedEapolFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
-        protection: EapolProtection,
-        now: Instant,
-        callbacks: &mut C,
-    ) -> Result<(), StaRxError<AesStop<C>>> {
-        if self.fault.is_some() {
-            return Ok(());
-        }
-        match self.receive_eapol(eapol, protection, now, callbacks) {
-            Err(error) => match connected_rsn_fault(error) {
-                Some(reason) => {
-                    self.fault = Some(reason);
-                    Ok(())
-                }
-                None => Err(error.into()),
-            },
-            Ok(()) => Ok(()),
-        }
-    }
-
     fn receive_eapol<C: StaCallbacks>(
         &mut self,
         eapol: OwnedEapolFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
         protection: EapolProtection,
         now: Instant,
         callbacks: &mut C,
-    ) -> Result<(), RsnConnectedSupplicantError<AesStop<C>>> {
+    ) -> Result<(), EapolRefused<AesStop<C>>> {
         use oer_protocols_ieee80211_core_security_rsn::EapolKeyMessage;
         let message = eapol
             .key_frame()
@@ -1598,8 +1574,7 @@ impl ConnectedRsn {
             (EapolKeyMessage::PairwiseMessage3, _) => {
                 match self.supplicant.on_message3(eapol, callbacks.aes_engine()) {
                     Ok(RsnConnectedMessage3::Renewed(keys)) => {
-                        self.renewed(keys, now);
-                        return Ok(());
+                        return self.renewed(keys, now).map_err(EapolRefused::Ends);
                     }
                     Ok(RsnConnectedMessage3::Again(request)) => Ok(request),
                     Err(error) => Err(error),
@@ -1620,18 +1595,14 @@ impl ConnectedRsn {
                 if request.replay_counter() <= current {
                     Err(RsnConnectedSupplicantError::StaleReplayCounter)
                 } else {
-                    let (deferred, result) = if message == EapolKeyMessage::PairwiseMessage3 {
-                        core::mem::replace(&mut self.deferred, DeferredEapol::Empty).message3(
-                            PendingM3 {
-                                request,
-                                protection,
-                            },
-                        )
+                    let result = if message == EapolKeyMessage::PairwiseMessage3 {
+                        self.deferred.message3(PendingM3 {
+                            request,
+                            protection,
+                        })
                     } else {
-                        core::mem::replace(&mut self.deferred, DeferredEapol::Empty)
-                            .group(PendingGroupM1 { request })
+                        self.deferred.group(PendingGroupM1 { request })
                     };
-                    self.deferred = deferred;
                     if result.is_ok()
                         && message == EapolKeyMessage::PairwiseMessage3
                         && self.pairwise.owed()
@@ -1644,24 +1615,30 @@ impl ConnectedRsn {
             }
         };
         // A refusal returns to the caller, which counts it.
-        if let Err(error) = result
-            && let Some(reason) = connected_rsn_fault(error)
-        {
-            self.fault = Some(reason);
-            return Err(error);
+        match result.map_err(EapolRefused::from) {
+            Err(ends @ EapolRefused::Ends(_)) => Err(ends),
+            result => {
+                self.advance_deferred();
+                result
+            }
         }
-        self.advance_deferred();
-        result
     }
 
     /// The keys of a renewal's Message 3, verified at `now`: what the station
     /// still owed of an earlier handshake is obsolete, since the access point
     /// now takes what the new PTK authenticates.
-    fn renewed(&mut self, keys: RsnPairwiseRenewal, now: Instant) {
+    ///
+    /// # Errors
+    ///
+    /// The link ends for this: the renewal's deadline does not fit the clock.
+    fn renewed(
+        &mut self,
+        keys: RsnPairwiseRenewal,
+        now: Instant,
+    ) -> Result<(), StaDisconnectReason> {
         let Some(deadline) = RsnStaResponseDeadline::start(RsnStaResponseWait::Message3, now)
         else {
-            self.fault = Some(StaDisconnectReason::DeadlineOverflow);
-            return;
+            return Err(StaDisconnectReason::DeadlineOverflow);
         };
         self.deferred = DeferredEapol::Empty;
         if self.pairwise.owed() {
@@ -1672,6 +1649,7 @@ impl ConnectedRsn {
             answer: RenewalAnswer::Owed,
             deadline,
         });
+        Ok(())
     }
 
     /// The time by which the renewal's Message 4 is to be delivered.
@@ -1723,35 +1701,9 @@ impl ConnectedRsn {
         {
             return;
         }
-        let (request, protection, rest) =
-            match core::mem::replace(&mut self.deferred, DeferredEapol::Empty) {
-                DeferredEapol::Empty => return,
-                DeferredEapol::Message3(PendingM3 {
-                    request,
-                    protection,
-                }) => (request, protection, DeferredEapol::Empty),
-                DeferredEapol::Both {
-                    message3,
-                    group: PendingGroupM1 { request },
-                } if request.replay_counter().get() < message3.replay_counter() => (
-                    request,
-                    EapolProtection::Pairwise,
-                    DeferredEapol::Message3(message3),
-                ),
-                DeferredEapol::Both {
-                    message3:
-                        PendingM3 {
-                            request,
-                            protection,
-                        },
-                    group,
-                } => (request, protection, DeferredEapol::GroupMessage1(group)),
-                DeferredEapol::GroupMessage1(PendingGroupM1 { request }) => {
-                    (request, EapolProtection::Pairwise, DeferredEapol::Empty)
-                }
-            };
-        self.deferred = rest;
-        self.rekey = Rekey::Unwrap(request, protection);
+        if let Some((request, protection)) = self.deferred.next() {
+            self.rekey = Rekey::Unwrap(request, protection);
+        }
     }
 
     /// Unwrap the key data of an authenticated frame over `engine` and
@@ -1839,6 +1791,20 @@ impl<C: StaCallbacks> RandomSource for Nonces<'_, C> {
             *octet = random;
         }
         Ok(())
+    }
+}
+
+/// What a connected station does with an EAPOL frame that it does not take.
+enum EapolRefused<S> {
+    /// It drops the frame, and its caller counts it.
+    Drops(RsnConnectedSupplicantError<S>),
+    /// The link ends for this.
+    Ends(StaDisconnectReason),
+}
+
+impl<S: Copy> From<RsnConnectedSupplicantError<S>> for EapolRefused<S> {
+    fn from(error: RsnConnectedSupplicantError<S>) -> Self {
+        connected_rsn_fault(error).map_or(Self::Drops(error), Self::Ends)
     }
 }
 
@@ -2230,7 +2196,6 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
         self.state = State::Finished(Finished { deferred, notice });
         self.absence.give_back(arbiter);
         self.lease.give_back(arbiter);
-        self.epoch = None;
         // The stop rested every key place and the receive rule, and left
         // the values as before the start.
         self.keys.rest();
@@ -2290,20 +2255,35 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
         }
     }
 
-    /// The finished station with both its places home, which alone restarts.
+    /// The finished station with both its places home and its permits given, which alone restarts.
     ///
     /// # Errors
     ///
-    /// The station runs, or what is out: the arbiter's notice brings it ([`StaInput::Arbiter`]).
+    /// The station runs, or what is out, and what brings it.
     pub fn rested(&mut self) -> Result<Rested<'_, 'r, 'id, T, K, C>, NotRested> {
         let State::Finished(_) = &self.state else {
             return Err(NotRested::Runs);
         };
-        match (&self.lease, &self.absence) {
-            (LeaseRight::Home(_), AbsenceRight::Home(_)) => Ok(Rested(self)),
-            (_, AbsenceRight::Home(_)) => Err(NotRested::Lease),
-            (LeaseRight::Home(_), _) => Err(NotRested::Absence),
-            (_, _) => Err(NotRested::LeaseAndAbsence),
+        let still = StillOut {
+            lease: match &self.lease {
+                LeaseRight::Home(_) => PlaceAt::Home,
+                LeaseRight::Visits(_) | LeaseRight::Stays(_) | LeaseRight::Returning => {
+                    PlaceAt::Out
+                }
+            },
+            absence: match &self.absence {
+                AbsenceRight::Home(_) => PlaceAt::Home,
+                AbsenceRight::Away(_) | AbsenceRight::Returning => PlaceAt::Out,
+            },
+            permits: self.courier.whereabouts(),
+        };
+        match still {
+            StillOut {
+                lease: PlaceAt::Home,
+                absence: PlaceAt::Home,
+                permits: PermitsAt::Given,
+            } => Ok(Rested(self)),
+            _ => Err(NotRested::Out(still)),
         }
     }
 
@@ -2348,7 +2328,6 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
                     commands,
                     scan: ScanTable::new(scan),
                     pmksa: Occupied::fill(pmksa, StaPmksaCache::new()),
-                    epoch: None,
                     epochs: LinkEpochs::new(),
                     link: LinkCustody::None,
                     he: false,
@@ -2362,7 +2341,7 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
     /// Whether the station is connected.
     pub const fn is_connected(&self) -> bool {
         match &self.state {
-            State::Connected(connected) => connected.confirmation.is_none(),
+            State::Connected(connected) => connected.stands(),
             _ => false,
         }
     }
@@ -2480,9 +2459,7 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
                 Some(CommandRefusal::NoProfile)
             }
             (StaCommand::Connect, State::Idle) => None,
-            (StaCommand::Connect, State::Connected(connected))
-                if connected.confirmation.is_none() =>
-            {
+            (StaCommand::Connect, State::Connected(connected)) if connected.stands() => {
                 Some(CommandRefusal::AlreadyConnected)
             }
             (StaCommand::Connect, _) => Some(CommandRefusal::Transitioning),
@@ -2492,11 +2469,7 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
             ) => None,
             (StaCommand::Disconnect, State::Idle) => Some(CommandRefusal::NotConnected),
             (StaCommand::Disconnect, _) => Some(CommandRefusal::Transitioning),
-            (StaCommand::BackgroundScan, State::Connected(connected))
-                if connected.confirmation.is_none() =>
-            {
-                None
-            }
+            (StaCommand::BackgroundScan, State::Connected(connected)) if connected.stands() => None,
             (StaCommand::BackgroundScan, _) => Some(CommandRefusal::NotConnected),
         };
         if let Some(reason) = reason {
@@ -2522,7 +2495,7 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
         self.complete_commands();
         let reason = match &self.state {
             State::Idle => None,
-            State::Connected(connected) if connected.confirmation.is_none() => {
+            State::Connected(connected) if connected.stands() => {
                 Some(CommandRefusal::AlreadyConnected)
             }
             _ => Some(CommandRefusal::Transitioning),
@@ -2539,16 +2512,14 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
     /// Record terminal outcomes before a later input can change their state.
     fn complete_commands(&mut self) {
         match &self.state {
-            State::Connected(connected) if connected.confirmation.is_none() => {
-                self.commands.complete(
-                    StaCommand::Connect,
-                    StaCommandOutcome::Connected {
-                        bssid: connected.bssid,
-                        channel: connected.channel.channel().number(),
-                        phy: connected.peer.associated.format.mode(),
-                    },
-                )
-            }
+            State::Connected(connected) if connected.stands() => self.commands.complete(
+                StaCommand::Connect,
+                StaCommandOutcome::Connected {
+                    bssid: connected.bssid,
+                    channel: connected.channel.channel().number(),
+                    phy: connected.peer.associated.format.mode(),
+                },
+            ),
             State::Leave(leave) => self.commands.complete(
                 StaCommand::BackgroundScan,
                 StaCommandOutcome::BackgroundScan {
@@ -2695,13 +2666,9 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
     pub fn poll_deadline(&self) -> Option<Instant> {
         match &self.state {
             State::Join(Join {
-                step:
-                    JoinStep::Authenticate(Authenticate::Exchange {
-                        stage: AuthStage::AwaitResponse { until },
-                        ..
-                    }),
+                step: JoinStep::Authenticate(authentication, _),
                 ..
-            }) => Some(*until),
+            }) => authentication.next_deadline(),
             State::Join(Join {
                 step: JoinStep::Associate(runtime, _),
                 ..
@@ -2728,7 +2695,7 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
             }) => Some(*until),
             State::Handshake(Handshake { deadline, .. }) => Some(deadline.deadline()),
             State::Connected(connected) => {
-                if let Some(deadline) = connected.confirmation {
+                if let Standing::Confirms(deadline) = connected.standing {
                     return Some(deadline.deadline());
                 }
                 let background =
@@ -2814,7 +2781,6 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
                 commands: &mut self.commands,
                 scan: &mut self.scan,
                 pmksa: &mut self.pmksa,
-                epoch: &mut self.epoch,
                 epochs: &mut self.epochs,
                 link: &mut self.link,
                 he: &mut self.he,
@@ -2838,8 +2804,6 @@ struct TransitionContext<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: 
     commands: &'s mut Commands<'id, T::ConfigurationPath>,
     scan: &'s mut ScanTable<'r, SCAN_CAPACITY>,
     pmksa: &'s mut StaPmksaCache,
-    /// The connection attempt that owns new TX operations.
-    epoch: &'s mut Option<LinkEpoch>,
     epochs: &'s mut LinkEpochs,
     /// Who holds the connected link.
     link: &'s mut LinkCustody<K>,
@@ -2931,14 +2895,12 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 match join.step {
                     JoinStep::NeedLease | JoinStep::RetryAt(_) => ConnectStep::JoinAsk,
                     JoinStep::AwaitStart => ConnectStep::JoinTune,
-                    JoinStep::NeedConfigure | JoinStep::AwaitConfigured => {
+                    JoinStep::NeedHe | JoinStep::NeedConfigure | JoinStep::AwaitConfigured => {
                         ConnectStep::JoinConfigure
                     }
-                    JoinStep::Authenticate(_) | JoinStep::Sae(_) => ConnectStep::Authenticate,
+                    JoinStep::Authenticate(..) | JoinStep::Sae(_) => ConnectStep::Authenticate,
                     JoinStep::Associate(..) => ConnectStep::Associate,
-                    JoinStep::SetHe { .. }
-                    | JoinStep::NotifyAssociated { .. }
-                    | JoinStep::StartLink { .. } => ConnectStep::StartLink,
+                    JoinStep::Associated(..) => ConnectStep::StartLink,
                 },
                 Some(join.channel.channel().number()),
             ),
@@ -2965,7 +2927,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     if tag.purpose == TxPurpose::Deauthentication(Ends::Link) {
                         self.unlinked();
                     }
-                    if Some(tag.epoch) != *self.epoch {
+                    if Some(tag.epoch) != connection(state, self.epochs) {
                         return;
                     }
                     if tag.purpose == TxPurpose::Probe {
@@ -2977,7 +2939,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     }
                 }
                 Some(Ended::Asked((epoch, tid), end)) => {
-                    if Some(epoch) == *self.epoch
+                    if Some(epoch) == connection(state, self.epochs)
                         && end != FrameEnd::Delivered
                         && let Some(tx) = self.config.tx_block_ack.as_mut()
                     {
@@ -2990,7 +2952,10 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     return;
                 }
                 Some(Ended::Receives(epoch)) => {
-                    if epoch != current_epoch(state, *self.epoch) {
+                    // A leave waits for no rule: it ends them all.
+                    if Some(epoch) != connection(state, self.epochs)
+                        || matches!(state, State::Leave(_))
+                    {
                         return;
                     }
                     Done::Configured
@@ -3018,7 +2983,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     fn absence_over(&mut self, state: &mut State<T, K>, end: LeaseEnd) {
         let limit = self.config.skipped_absences;
         let connected = match state {
-            State::Connected(connected) if connected.confirmation.is_none() => connected,
+            State::Connected(connected) if connected.stands() => connected,
             _ => return,
         };
         let Some(background) = &mut connected.background else {
@@ -3053,7 +3018,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         let change = match notice {
             StationNotice::AbsenceStarted => {
                 if let State::Connected(connected) = &mut *state
-                    && connected.confirmation.is_none()
+                    && connected.stands()
                     && let Some(background) = &mut connected.background
                     && background.step == BackgroundStep::AwaitStart
                 {
@@ -3078,7 +3043,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         scan.step = ScanStep::NeedConfigure;
                     }
                     State::Join(join) if matches!(join.step, JoinStep::AwaitStart) => {
-                        join.step = JoinStep::NeedConfigure;
+                        join.step = JoinStep::NeedHe;
                     }
                     _ => {}
                 }
@@ -3094,7 +3059,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             }
             StationNotice::Moved(channel) => {
                 if let State::Connected(connected) = &mut *state
-                    && connected.confirmation.is_none()
+                    && connected.stands()
                 {
                     connected.channel = channel;
                 }
@@ -3120,7 +3085,8 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             bssid: handshake.bssid,
                             rate: handshake.rate,
                             reason_code,
-                            protection: protection_of(handshake.management.as_ref()),
+                            // It has no key yet to go under.
+                            protection: FrameProtection::Unprotected,
                         }),
                     ),
                     State::Join(_) | State::Scan(_) => {
@@ -3183,7 +3149,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         }
         match (state, done) {
             (State::Idle | State::Report(_), Done::Command(StaCommand::Connect)) => {
-                (*self.epoch) = Some(self.epochs.begin());
+                self.epochs.begin();
                 self.scan.clear();
                 self.visit(0, 0, None)
             }
@@ -3201,7 +3167,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 leave_unkeyed(StaDisconnectReason::Requested)
             }
             (State::Connected(connected), Done::Command(StaCommand::BackgroundScan))
-                if connected.confirmation.is_none() && connected.background.is_none() =>
+                if connected.stands() && connected.background.is_none() =>
             {
                 if now.checked_add(self.config.dwell).is_none() {
                     self.commands.complete(
@@ -3243,7 +3209,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             (State::Handshake(handshake), Done::Command(StaCommand::Disconnect)) => {
                 leave_handshake(handshake, ReasonCode::DEAUTH_LEAVING)
             }
-            (State::Handshake(handshake), done) => match (&handshake.step, done) {
+            (State::Handshake(handshake), done) => match (handshake.step, done) {
                 (
                     HandshakeStep::AwaitSent,
                     Done::Frame {
@@ -3307,9 +3273,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 StaDisconnectReason::TransmitRefused(reason),
                 None,
             ),
-            (State::Connected(connected), TxPurpose::HandshakeLast)
-                if connected.confirmation.is_some() =>
-            {
+            (State::Connected(connected), TxPurpose::HandshakeLast) if !connected.stands() => {
                 leave_connected(
                     connected,
                     StaDisconnectReason::HandshakeFailed,
@@ -3320,17 +3284,13 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 State::Handshake(handshake),
                 TxPurpose::HandshakeResponse | TxPurpose::HandshakeLast,
             ) => leave_handshake(handshake, ReasonCode::UNSPECIFIED),
-            (State::Join(join), TxPurpose::Authentication { attempt }) => {
-                if matches!(join.step,
-                    JoinStep::Authenticate(Authenticate::Exchange {
-                        stage: AuthStage::AwaitSent { attempt: current, .. }, ..
-                    }) if current == attempt
-                ) {
+            (State::Join(join), TxPurpose::Authentication) => match &join.step {
+                JoinStep::Authenticate(authentication, _) if authentication.request_out() => {
                     leave_unkeyed(StaDisconnectReason::TransmitRefused(reason))
-                } else {
-                    Change::Keep
                 }
-            }
+                // It is of an attempt that is over.
+                _ => Change::Keep,
+            },
             (State::Join(_), TxPurpose::SaeAuthentication | TxPurpose::Association) => {
                 leave_unkeyed(StaDisconnectReason::TransmitRefused(reason))
             }
@@ -3338,7 +3298,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 leave_unkeyed(StaDisconnectReason::TransmitRefused(reason))
             }
             (State::Connected(connected), purpose @ TxPurpose::Connected(_))
-                if connected.confirmation.is_none() =>
+                if connected.stands() =>
             {
                 self.connected_step(
                     connected,
@@ -3369,7 +3329,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         now: Instant,
         done: Done,
     ) -> Change<T, K> {
-        let Some(deadline) = connected.confirmation else {
+        let Standing::Confirms(deadline) = connected.standing else {
             return self.connected_step(connected, now, done);
         };
         match done {
@@ -3398,9 +3358,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     },
                 );
                 if matches!(change, Change::Keep) && end == FrameEnd::Delivered {
-                    connected.confirmation = None;
-                    connected.connected_notice = Owing::Owed;
-                    connected.report = Owing::Owed;
+                    connected.standing = Standing::Tells;
                 }
                 change
             }
@@ -3446,9 +3404,6 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         now: Instant,
         done: Done,
     ) -> Result<(), StaDisconnectReason> {
-        if let Some(reason) = connected.rsn.as_ref().and_then(|rsn| rsn.fault) {
-            return Err(reason);
-        }
         if let Done::Is(is, end) = done {
             self.said(connected, is, null_outcome(end));
             self.background_done(connected);
@@ -3723,10 +3678,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 }
             }
         };
-        Ok(JoinStep::Authenticate(Authenticate::NeedSend(
-            StaAuthenticationRuntime::new(self.config.address, bssid),
-            key,
-        )))
+        Ok(JoinStep::Authenticate(StaOpenAuthentication::new(), key))
     }
 
     fn sae_event(
@@ -3735,8 +3687,8 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         event: StaSaeEvent,
         now: Instant,
     ) -> Change<T, K> {
-        join.step = match event {
-            StaSaeEvent::Going => return Change::Keep,
+        match event {
+            StaSaeEvent::Going => Change::Keep,
             StaSaeEvent::Authenticated(keys) => {
                 let bssid = join.access_point.bssid;
                 let Some(profile) = self.profile.as_ref() else {
@@ -3748,93 +3700,95 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     keys.pmk.duplicate(),
                     keys.pmkid,
                 ));
-                let runtime = match StaAssociationRuntime::new(
-                    self.config.address,
-                    bssid,
-                    oer_protocols_ieee80211_wire::security::LinkProtection::Ccmp,
-                    now,
-                ) {
-                    Ok(runtime) => runtime,
-                    Err(_) => return leave_unkeyed(StaDisconnectReason::DeadlineOverflow),
-                };
-                JoinStep::Associate(runtime, AssociationKey::Protected(keys.pmk))
+                self.associates(join, AssociationKey::Protected(keys.pmk), now)
             }
-            StaSaeEvent::Failed(reason) => return leave_unkeyed(StaDisconnectReason::Sae(reason)),
-        };
-        Change::Keep
+            StaSaeEvent::Failed(reason) => leave_unkeyed(StaDisconnectReason::Sae(reason)),
+        }
     }
 
-    fn join_step(&mut self, join: &mut Join<T, K>, now: Instant, done: Done) -> Change<T, K> {
-        // The exchange changes where it lies.
-        if let (JoinStep::Sae(authentication), Done::Tick) = (&mut join.step, &done) {
-            let event = authentication.on_deadline(now);
-            return self.sae_event(join, event, now);
+    /// The join goes on with its association, under `key`.
+    fn associates(&self, join: &mut Join<T, K>, key: AssociationKey, now: Instant) -> Change<T, K> {
+        let protection = match &key {
+            AssociationKey::Open => oer_protocols_ieee80211_wire::security::LinkProtection::Open,
+            AssociationKey::Protected(_) => {
+                oer_protocols_ieee80211_wire::security::LinkProtection::Ccmp
+            }
+        };
+        let bssid = join.access_point.bssid;
+        match StaAssociationRuntime::new(self.config.address, bssid, protection, now) {
+            Ok(runtime) => {
+                join.step = JoinStep::Associate(runtime, key);
+                Change::Keep
+            }
+            Err(_) => leave_unkeyed(StaDisconnectReason::DeadlineOverflow),
         }
-        join.step = match (
-            core::mem::replace(&mut join.step, JoinStep::NeedLease),
-            done,
-        ) {
+    }
+
+    /// The join behind what its Open System authentication came to.
+    fn authentication_event(
+        &self,
+        join: &mut Join<T, K>,
+        event: StaAuthenticationEvent,
+        now: Instant,
+    ) -> Change<T, K> {
+        match event {
+            StaAuthenticationEvent::Going => Change::Keep,
+            StaAuthenticationEvent::Authenticated => {
+                let JoinStep::Authenticate(_, key) = &join.step else {
+                    return Change::Keep;
+                };
+                let key = key.duplicate();
+                self.associates(join, key, now)
+            }
+            StaAuthenticationEvent::Failed(StaAuthenticationFailure::DeadlineOverflow) => {
+                leave_unkeyed(StaDisconnectReason::DeadlineOverflow)
+            }
+            StaAuthenticationEvent::Failed(
+                StaAuthenticationFailure::Timeout
+                | StaAuthenticationFailure::PeerDisconnect(_)
+                | StaAuthenticationFailure::Rejected { .. },
+            ) => leave_unkeyed(StaDisconnectReason::AuthenticationFailed),
+        }
+    }
+
+    /// The join behind `done`. Each step changes where it lies.
+    fn join_step(&mut self, join: &mut Join<T, K>, now: Instant, done: Done) -> Change<T, K> {
+        match (&mut join.step, done) {
+            (JoinStep::Sae(authentication), Done::Tick) => {
+                let event = authentication.on_deadline(now);
+                self.sae_event(join, event, now)
+            }
             (JoinStep::AwaitConfigured, Done::Configured) => {
                 match self.begin_authentication(join) {
-                    Ok(step) => step,
-                    Err(reason) => return leave_unkeyed(reason),
+                    Ok(step) => {
+                        join.step = step;
+                        Change::Keep
+                    }
+                    Err(reason) => leave_unkeyed(reason),
                 }
             }
             (
-                JoinStep::Authenticate(Authenticate::Exchange {
-                    runtime,
-                    mut stage,
-                    key,
-                }),
-                done,
+                JoinStep::Authenticate(authentication, _),
+                Done::Frame {
+                    purpose: TxPurpose::Authentication,
+                    end,
+                },
             ) => {
-                let timed_out = match (stage, done) {
-                    (
-                        AuthStage::AwaitSent {
-                            attempt,
-                            response_timeout,
-                        },
-                        Done::Frame {
-                            purpose: TxPurpose::Authentication { attempt: returned },
-                            end: FrameEnd::Delivered,
-                        },
-                    ) if attempt == returned => {
-                        let Some(until) = now.checked_add(response_timeout) else {
-                            return leave_unkeyed(StaDisconnectReason::DeadlineOverflow);
-                        };
-                        stage = AuthStage::AwaitResponse { until };
-                        false
-                    }
-                    (
-                        AuthStage::AwaitSent { attempt, .. },
-                        Done::Frame {
-                            purpose: TxPurpose::Authentication { attempt: returned },
-                            ..
-                        },
-                    ) if attempt == returned => true,
-                    (AuthStage::AwaitResponse { until }, Done::Tick) => now >= until,
-                    _ => false,
-                };
-                let auth = if timed_out {
-                    match runtime.response_timed_out() {
-                        StaAuthenticationEvent::Retry { runtime, .. } => {
-                            Authenticate::NeedSend(runtime, key)
-                        }
-                        _ => return leave_unkeyed(StaDisconnectReason::AuthenticationFailed),
-                    }
+                let event = if end == FrameEnd::Delivered {
+                    authentication.request_heard(now)
                 } else {
-                    Authenticate::Exchange {
-                        runtime,
-                        stage,
-                        key,
-                    }
+                    authentication.request_unheard()
                 };
-                JoinStep::Authenticate(auth)
+                self.authentication_event(join, event, now)
             }
-            (step, _) => step,
-        };
-        Change::Keep
+            (JoinStep::Authenticate(authentication, _), Done::Tick) => {
+                let event = authentication.on_deadline(now);
+                self.authentication_event(join, event, now)
+            }
+            _ => Change::Keep,
+        }
     }
+
     #[inline(never)]
     fn receive_frame(
         &mut self,
@@ -3878,7 +3832,15 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 }
                 State::Connected(connected) => match connected.rsn.as_mut() {
                     Some(rsn) => {
-                        rsn.receive(packet, protection, now, &mut self.config.callbacks)?;
+                        let callbacks = &mut self.config.callbacks;
+                        match rsn.receive_eapol(packet, protection, now, callbacks) {
+                            Ok(()) => {}
+                            Err(EapolRefused::Drops(error)) => return Err(error.into()),
+                            Err(EapolRefused::Ends(reason)) => {
+                                let change = leave_connected(connected, reason, fault_code(reason));
+                                self.change(state, change);
+                            }
+                        }
                     }
                     None => return Err(RxDropReason::Protection.into()),
                 },
@@ -3927,136 +3889,44 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 Change::Keep
             }
             State::Join(join) => {
-                if let JoinStep::Sae(authentication) = &mut join.step {
-                    // The exchange changes where it lies.
-                    let event = authentication.observe_management_frame(frame, now);
-                    let change = self.sae_event(join, event, now);
-                    self.change(state, change);
-                    return;
-                }
-                match core::mem::replace(&mut join.step, JoinStep::NeedLease) {
-                    JoinStep::Authenticate(Authenticate::NeedSend(runtime, key)) => {
-                        join.step = JoinStep::Authenticate(Authenticate::NeedSend(runtime, key));
-                        Change::Keep
+                // Each step changes where it lies.
+                let bssid = join.access_point.bssid;
+                match &mut join.step {
+                    JoinStep::Sae(authentication) => {
+                        let event = authentication.observe_management_frame(frame, now);
+                        self.sae_event(join, event, now)
                     }
-                    JoinStep::Authenticate(Authenticate::Exchange {
-                        runtime,
-                        stage,
-                        key,
-                    }) => match runtime.observe_management_frame(frame) {
-                        StaAuthenticationEvent::Authenticated { .. } => {
-                            match StaAssociationRuntime::new(
-                                self.config.address,
-                                join.access_point.bssid,
-                                self.link_protection(),
-                                now,
-                            ) {
-                                Ok(runtime) => {
-                                    join.step = JoinStep::Associate(runtime, key);
-                                    Change::Keep
-                                }
-                                Err(_) => leave_unkeyed(StaDisconnectReason::DeadlineOverflow),
-                            }
-                        }
-                        StaAuthenticationEvent::Retry { runtime, .. } => {
-                            join.step =
-                                JoinStep::Authenticate(Authenticate::NeedSend(runtime, key));
-                            Change::Keep
-                        }
-                        StaAuthenticationEvent::Failed { .. } => {
-                            leave_unkeyed(StaDisconnectReason::AuthenticationFailed)
-                        }
-                        StaAuthenticationEvent::Irrelevant(runtime) => {
-                            join.step = JoinStep::Authenticate(Authenticate::Exchange {
-                                runtime,
-                                stage,
-                                key,
-                            });
-                            Change::Keep
-                        }
-                    },
+                    JoinStep::Authenticate(authentication, _) => {
+                        let local = self.config.address;
+                        let event = authentication.observe_management_frame(frame, local, bssid);
+                        self.authentication_event(join, event, now)
+                    }
                     JoinStep::Associate(runtime, key) => {
                         match runtime.observe_management_frame(frame, now) {
-                            StaAssociationEvent::Associated { response, .. } => {
-                                match StaAssociatedPeer::derive(
-                                    &join.access_point,
-                                    join.erp,
-                                    &response,
-                                    join.phy,
-                                    join.channel,
-                                ) {
-                                    Ok(associated) => {
-                                        // The access point's EDCA set enters
-                                        // here, its windows limited to the
-                                        // interface's, and is refused here:
-                                        // the interface contends by no other.
-                                        match SupportedEdca::received(associated.edca) {
-                                            Some(edca) => {
-                                                join.step = JoinStep::NotifyAssociated {
-                                                    association_id: response.association_id,
-                                                    key,
-                                                    // The rate selection starts
-                                                    // from the response's
-                                                    // metadata.
-                                                    peer: Peer {
-                                                        associated,
-                                                        response: meta,
-                                                    },
-                                                    edca,
-                                                };
-                                                Change::Keep
-                                            }
-                                            None => {
-                                                leave_unkeyed(StaDisconnectReason::UnsupportedEdca)
-                                            }
-                                        }
-                                    }
-                                    Err(error) => leave_unkeyed(if error.he() {
-                                        StaDisconnectReason::HeNotGranted
-                                    } else {
-                                        StaDisconnectReason::AssociationFailed
-                                    }),
-                                }
-                            }
-                            StaAssociationEvent::Failed { failure, .. } => {
+                            StaAssociationEvent::Going => Change::Keep,
+                            StaAssociationEvent::Failed { failure } => {
                                 leave_unkeyed(association_failure(failure))
                             }
-                            StaAssociationEvent::Irrelevant(runtime) => {
-                                join.step = JoinStep::Associate(runtime, key);
-                                Change::Keep
+                            StaAssociationEvent::Associated { response } => {
+                                let key = key.duplicate();
+                                associated(join, &response, meta, key)
                             }
                         }
                     }
-                    step => {
-                        join.step = step;
-                        Change::Keep
-                    }
+                    JoinStep::NeedLease
+                    | JoinStep::RetryAt(_)
+                    | JoinStep::AwaitStart
+                    | JoinStep::NeedHe
+                    | JoinStep::NeedConfigure
+                    | JoinStep::AwaitConfigured
+                    | JoinStep::Associated(..) => Change::Keep,
                 }
             }
             State::Handshake(handshake) => {
-                let protected = match handshake.supplicant() {
-                    Some(supplicant) => supplicant.group_management().is_some(),
-                    None => {
-                        let change = leave_handshake(handshake, ReasonCode::UNSPECIFIED);
-                        self.change(state, change);
-                        return;
-                    }
-                };
-                let disconnect = if protected {
-                    handshake.management.as_mut().and_then(|management| {
-                        match management.receive(
-                            self.config.callbacks.aes_engine(),
-                            Integrity::of(meta.common().crypto),
-                            frame,
-                            self.config.address,
-                            handshake.bssid,
-                        ) {
-                            Some(ManagementEvent::Disconnect(reason)) => Some(reason),
-                            _ => None,
-                        }
-                    })
-                } else {
-                    peer_disconnect(frame, self.config.address, handshake.bssid)
+                // One of a protected association is to come under its key, which is not there yet.
+                let disconnect = match handshake.supplicant.group_management() {
+                    Some(_) => None,
+                    None => peer_disconnect(frame, self.config.address, handshake.bssid),
                 };
                 match disconnect {
                     Some(reason_code) => {
@@ -4191,7 +4061,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         (rule, protection): (StationReceive<K>, InterfaceProtection),
     ) -> Option<Owed<T, K>> {
         self.courier
-            .receive(*self.epoch, rule, protection)
+            .receive(self.epochs.current(), rule, protection)
             .map(Owed::Command)
     }
 
@@ -4211,13 +4081,10 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         events: &mut impl EventSink<StaEvent>,
     ) -> ActionStep<T, K> {
         match state {
-            State::Report(reason) => {
-                (*self.epoch) = None;
-                (
-                    Change::Idle,
-                    ActionProgress::Action(Owed::Notify(StaNotice::Disconnected(*reason))),
-                )
-            }
+            State::Report(reason) => (
+                Change::Idle,
+                ActionProgress::Action(Owed::Notify(StaNotice::Disconnected(*reason))),
+            ),
             State::Scan(scan) => {
                 if matches!(
                     scan.step,
@@ -4288,7 +4155,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             State::Join(join) => self.owe_join(join, now, arbiter),
             State::Handshake(handshake) => self.owe_handshake(handshake),
             State::Connected(connected) => {
-                let purpose = if connected.confirmation.is_some() {
+                let purpose = if !connected.stands() {
                     TxPurpose::HandshakeLast
                 } else {
                     TxPurpose::Connected(Sending::PairwiseResponse)
@@ -4363,7 +4230,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         Some(Owed::Command(transmit))
                     }
                     Err(NotGiven::Out) => None,
-                    Err(NotGiven::Encode | NotGiven::NoConnection | NotGiven::NoRate) => {
+                    Err(NotGiven::Encode | NotGiven::NoRate) => {
                         leave.step = if protected {
                             LeaveStep::EndLink(None)
                         } else {
@@ -4418,50 +4285,50 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             return Change::Keep;
         }
         // Message 3's key data is unwrapped here, in the step that takes it.
-        let Some(supplicant) = handshake.supplicant.as_mut() else {
-            return leave_handshake(handshake, ReasonCode::UNSPECIFIED);
-        };
-        let received =
-            supplicant.on_eapol(eapol, &handshake.pmk, self.config.callbacks.aes_engine());
-        let action = match received {
-            Ok(action) => action,
+        let engine = self.config.callbacks.aes_engine();
+        let received = handshake.supplicant.on_eapol(eapol, &handshake.pmk, engine);
+        match received {
+            Ok(RsnStaEapol::Answer) => {
+                // The first Message 1 begins the wait for Message 3. One that comes again, which
+                // anybody can send, does not move its end.
+                if handshake.deadline.wait() == RsnStaResponseWait::Message1 {
+                    let Some(deadline) =
+                        RsnStaResponseDeadline::start(RsnStaResponseWait::Message3, now)
+                    else {
+                        return leave_handshake_because(
+                            handshake,
+                            StaDisconnectReason::DeadlineOverflow,
+                            ReasonCode::UNSPECIFIED,
+                        );
+                    };
+                    handshake.deadline = deadline;
+                }
+                handshake.step = HandshakeStep::Send;
+                Change::Keep
+            }
+            Ok(RsnStaEapol::Install(request)) => self.install_first(handshake, request, protection),
+            // The handshake ended: the role takes down what it installed.
+            Ok(RsnStaEapol::End(_)) => leave_handshake(handshake, ReasonCode::UNSPECIFIED),
+            // A peer frame the handshake refuses changes nothing.
+            Ok(RsnStaEapol::None) | Err(RsnStaError::Rejected(_)) => Change::Keep,
             Err(RsnStaError::RetainedSecurityIes(error)) => {
-                return leave_keyed(StaDisconnectReason::RetainedSecurityIes(error), None);
+                leave_keyed(StaDisconnectReason::RetainedSecurityIes(error), None)
             }
             Err(RsnStaError::InvalidFrame(error)) => {
-                return leave_keyed(StaDisconnectReason::InvalidEapol(error), None);
+                leave_keyed(StaDisconnectReason::InvalidEapol(error), None)
             }
-            // A peer frame the handshake refuses changes nothing.
-            Err(RsnStaError::Rejected(_)) => RsnStaEapol::None,
-            Err(RsnStaError::Engine(_)) => {
-                return leave_handshake(handshake, ReasonCode::UNSPECIFIED);
-            }
-        };
-        handshake_ready(handshake, now, action, protection)
+            Err(RsnStaError::Engine(_)) => leave_handshake(handshake, ReasonCode::UNSPECIFIED),
+        }
     }
 
     /// The action the handshake owes.
     #[inline(never)]
     fn owe_handshake(&mut self, handshake: &mut Handshake<T, K>) -> ActionStep<T, K> {
-        match core::mem::replace(&mut handshake.step, HandshakeStep::Await) {
-            HandshakeStep::Send => {}
-            HandshakeStep::Install(request, protection) => {
-                return (
-                    self.install_first(handshake, request, protection),
-                    ActionProgress::Transition,
-                );
-            }
-            step @ (HandshakeStep::Await | HandshakeStep::AwaitSent) => {
-                handshake.step = step;
-                return (Change::Keep, ActionProgress::Wait);
-            }
+        if handshake.step != HandshakeStep::Send {
+            return (Change::Keep, ActionProgress::Wait);
         }
         // None is owed of a handshake that no Message 1 began.
-        let Some(message) = handshake
-            .supplicant
-            .as_ref()
-            .and_then(RsnStaHandshake::message2)
-        else {
+        let Some(message) = handshake.supplicant.message2() else {
             return (Change::Keep, ActionProgress::Wait);
         };
         let sent = self.encode_eapol(
@@ -4494,10 +4361,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 leave_handshake(handshake, ReasonCode::UNSPECIFIED),
                 ActionProgress::Transition,
             ),
-            None => {
-                handshake.step = HandshakeStep::Send;
-                (Change::Keep, ActionProgress::Wait)
-            }
+            None => (Change::Keep, ActionProgress::Wait),
         }
     }
 
@@ -4505,17 +4369,10 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     #[inline(never)]
     fn install_first(
         &mut self,
-        handshake: &mut Handshake<T, K>,
+        handshake: &Handshake<T, K>,
         request: RsnStaKeyInstallRequest,
         protection: EapolProtection,
     ) -> Change<T, K> {
-        let Some(supplicant) = handshake.supplicant() else {
-            return leave_handshake(handshake, ReasonCode::UNSPECIFIED);
-        };
-        let protected = supplicant.group_management().is_some();
-        if protected && handshake.management.is_none() {
-            handshake.management = Some(ManagementProtection::new());
-        }
         let (pairwise, request) = request.into_parts();
         let Ok(group) = self.group_word(request.group()) else {
             return leave_handshake(handshake, ReasonCode::UNSPECIFIED);
@@ -4524,20 +4381,24 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             link_key: Some(new_key(handshake.bssid, pairwise.into_key())),
             group_word: group,
         };
-        if let (Some(management), Some(igtk)) = (&mut handshake.management, request.igtk()) {
-            management.install_igtk(igtk);
-        }
-        // The handshake becomes the connected supplicant: it leaves its slot.
-        let Some(supplicant) = handshake.supplicant.take() else {
-            return leave_handshake(handshake, ReasonCode::UNSPECIFIED);
-        };
-        match supplicant.complete::<AesStop<C>>(request.installed()) {
+        let management = handshake.supplicant.group_management().map(|_| {
+            let mut management = ManagementProtection::new();
+            if let Some(igtk) = request.igtk() {
+                management.install_igtk(igtk);
+            }
+            management
+        });
+        match handshake
+            .supplicant
+            .complete::<AesStop<C>>(request.installed())
+        {
             Ok(connected) => Change::Confirm {
                 response: EapolResponse {
                     answer: connected.message4,
                     protection,
                 },
                 supplicant: connected.supplicant,
+                management,
                 brings,
             },
             // The handshake ended, and its keys go nowhere.
@@ -4573,7 +4434,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             until,
             goes: FrameGoes::Home,
         };
-        let epoch = self.epoch.ok_or(NotGiven::NoConnection)?;
+        let epoch = self.epochs.current();
         let tag = StaTxTag { epoch, purpose };
         let engine = self.config.callbacks.aes_engine();
         let mut signed = Ok(());
@@ -4635,12 +4496,6 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         pairwise_purpose: TxPurpose,
         events: &mut impl EventSink<StaEvent>,
     ) -> ActionStep<T, K> {
-        if let Some(reason) = connected.rsn.as_ref().and_then(|rsn| rsn.fault) {
-            return (
-                leave_connected(connected, reason, fault_code(reason)),
-                ActionProgress::Transition,
-            );
-        }
         if connected
             .rsn
             .as_ref()
@@ -4656,8 +4511,8 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 ActionProgress::Transition,
             );
         }
-        if connected.connected_notice == Owing::Owed {
-            connected.connected_notice = Owing::Clear;
+        if let Standing::Tells = connected.standing {
+            connected.standing = Standing::Reports;
             let notice = StaNotice::Connected {
                 bssid: connected.bssid,
                 channel: connected.channel.channel().number(),
@@ -4665,8 +4520,8 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             };
             return (Change::Keep, ActionProgress::Action(Owed::Notify(notice)));
         }
-        if connected.report == Owing::Owed {
-            connected.report = Owing::Clear;
+        if let Standing::Reports = connected.standing {
+            connected.standing = Standing::Stands;
             arbiter.upstream(now, UpstreamFact::Connected(connected.channel));
         }
         // Each source in its own place, in order: an empty one moves no
@@ -4679,9 +4534,10 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             ),
         };
         // The first handshake's last message goes until its answer is over.
-        let until = connected
-            .confirmation
-            .map_or_else(|| self.lasts(now), |deadline| deadline.deadline());
+        let until = match connected.standing {
+            Standing::Confirms(deadline) => deadline.deadline(),
+            Standing::Tells | Standing::Reports | Standing::Stands => self.lasts(now),
+        };
         if let Some(action) = self.owe_sa_query(connected, now) {
             return owed(connected, action);
         }
@@ -4757,7 +4613,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         let tid = match tx.poll(now, room)? {
             TxBlockAckOwed::Delba { tid } => tid,
             TxBlockAckOwed::Negotiate { tid } => {
-                let epoch = (*self.epoch)?;
+                let epoch = self.epochs.current();
                 let Ok(request) = tx.begin(tid, now) else {
                     // Its attempt is spent; the next waits the interval.
                     tx.request_failed(tid, now);
@@ -4799,7 +4655,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         if connected.transmission != Transmission::Free || !self.link_up(connected.power) {
             return None;
         }
-        let awaits = connected.confirmation;
+        let standing = connected.standing;
         let rsn = connected.rsn.as_mut()?;
         let (protection, message) = match rsn.pairwise {
             PairwiseResponse::Message2 => (EapolProtection::Pairwise, rsn.supplicant.message2()?),
@@ -4819,28 +4675,27 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             Ok(answer) => {
                 rsn.pairwise = PairwiseResponse::AwaitSent;
                 connected.transmission = Transmission::Busy;
-                Some(Ok(self.behind_keys(answer, &mut rsn.brings, awaits)))
+                Some(Ok(self.behind_keys(answer, &mut rsn.brings, standing)))
             }
             Err(unsent) => unsent.disconnect_reason().map(Err),
         }
     }
 
     /// `answer` behind the keys that the engine has yet to get. The delivery of the first Message 4,
-    /// which a new connection `awaits`, lets the link's data go.
+    /// which a new connection waits for, lets the link's data go.
     fn behind_keys(
         &mut self,
         answer: Command<T, K>,
         brings: &mut Brings,
-        awaits: Option<RsnStaResponseDeadline>,
+        standing: Standing,
     ) -> Owed<T, K> {
         let brings = core::mem::take(brings);
         self.keys.told(&brings);
         Owed::Command(self.courier.with(
             answer,
-            if awaits.is_some() {
-                With::BeforeAndReleases(brings)
-            } else {
-                With::Before(brings)
+            match standing {
+                Standing::Confirms(_) => With::BeforeAndReleases(brings),
+                Standing::Tells | Standing::Reports | Standing::Stands => With::Before(brings),
             },
         ))
     }
@@ -4868,15 +4723,12 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         // the next of the two deferred frames.
         loop {
             let rsn = connected.rsn.as_mut()?;
-            // Only these states owe anything; the others, the connected
-            // link's every turn, stay where they are.
-            if !matches!(
-                rsn.rekey,
-                Rekey::Unwrap(..) | Rekey::Install(..) | Rekey::Send(..)
-            ) {
-                return None;
+            // What waits for work of the station's is taken out, and no work is left in its place. The
+            // others, the connected link's every turn, stay where they are.
+            if !matches!(rsn.rekey, Rekey::Unwrap(..) | Rekey::Install(..)) {
+                break;
             }
-            let (rekey, owed) = match core::mem::replace(&mut rsn.rekey, Rekey::None) {
+            match core::mem::replace(&mut rsn.rekey, Rekey::None) {
                 // The key data is unwrapped here, in the step; its install
                 // follows in the next turn of this loop.
                 Rekey::Unwrap(frame, protection) => {
@@ -4888,50 +4740,43 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     ) {
                         return Some(Err(reason));
                     }
-                    continue;
                 }
                 Rekey::Install(request, protection) => match self.group_word(request.group()) {
-                    Ok(group) => {
-                        rsn.complete_install(request, protection, group);
-                        continue;
-                    }
-                    Err(_) => return Some(Err(StaDisconnectReason::HandshakeFailed)),
+                    Ok(group) => rsn.complete_install(request, protection, group),
+                    Err(NoGroupKey) => return Some(Err(StaDisconnectReason::HandshakeFailed)),
                 },
-                Rekey::Send(response)
-                    if (connected.transmission == Transmission::Free)
-                        && self.link_up(connected.power) =>
-                {
-                    let message = rsn.supplicant.answer(response.answer);
-                    let purpose = match response.answer {
-                        RsnStaAnswer::Message4(_) => pairwise_purpose,
-                        RsnStaAnswer::GroupMessage2(_) => {
-                            TxPurpose::Connected(Sending::GroupResponse)
-                        }
-                    };
-                    let admission = AcAdmission::from_edca(connected.peer.associated.edca);
-                    match self.encode_eapol(
-                        (connected.bssid, connected.qos),
-                        admission,
-                        (response.protection, &message),
-                        (connected.rate, until),
-                        purpose,
-                    ) {
-                        Ok(answer) => {
-                            connected.transmission = Transmission::Busy;
-                            let awaits = connected.confirmation;
-                            let answer = self.behind_keys(answer, &mut rsn.brings, awaits);
-                            (Rekey::AwaitSent, Some(answer))
-                        }
-                        Err(unsent) => match unsent.disconnect_reason() {
-                            Some(reason) => return Some(Err(reason)),
-                            None => (Rekey::Send(response), None),
-                        },
-                    }
+                rekey @ (Rekey::None | Rekey::Send(_) | Rekey::AwaitSent | Rekey::Renewal(_)) => {
+                    rsn.rekey = rekey;
                 }
-                rekey => (rekey, None),
-            };
-            rsn.rekey = rekey;
-            return owed.map(Ok);
+            }
+        }
+        let rsn = connected.rsn.as_mut()?;
+        let Rekey::Send(response) = rsn.rekey else {
+            return None;
+        };
+        if connected.transmission != Transmission::Free || !self.link_up(connected.power) {
+            return None;
+        }
+        let message = rsn.supplicant.answer(response.answer);
+        let purpose = match response.answer {
+            RsnStaAnswer::Message4(_) => pairwise_purpose,
+            RsnStaAnswer::GroupMessage2(_) => TxPurpose::Connected(Sending::GroupResponse),
+        };
+        let admission = AcAdmission::from_edca(connected.peer.associated.edca);
+        match self.encode_eapol(
+            (connected.bssid, connected.qos),
+            admission,
+            (response.protection, &message),
+            (connected.rate, until),
+            purpose,
+        ) {
+            Ok(answer) => {
+                connected.transmission = Transmission::Busy;
+                rsn.rekey = Rekey::AwaitSent;
+                let standing = connected.standing;
+                Some(Ok(self.behind_keys(answer, &mut rsn.brings, standing)))
+            }
+            Err(unsent) => unsent.disconnect_reason().map(Err),
         }
     }
 
@@ -5204,8 +5049,8 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             event => return (self.sae_event(join, event, now), ActionProgress::Transition),
         }
         if authentication.owes_frame() {
-            if let Err(not) = self.may_give() {
-                return not.reason().map_or(wait, leave);
+            if !self.courier.has_block() {
+                return wait;
             }
             let transmission = match authentication.transmission(now) {
                 Some(Ok(transmission)) => transmission,
@@ -5292,11 +5137,12 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             join.step = step;
             return (Change::Keep, ActionProgress::Wait);
         }
-        let (step, owed) = match core::mem::replace(&mut join.step, JoinStep::NeedLease) {
+        // Each step changes where it lies, once what it owes is given.
+        let owed = match &mut join.step {
             // Before authentication, as the vendor station's connect does
             // (`libnet80211.a[wl_cnx.o]::cnx_connect_to_bss`): an HE20 join's
             // HE BSS with the color the scan heard, `Off` for any other.
-            JoinStep::NeedConfigure if !join.he_set => {
+            JoinStep::NeedHe => {
                 use oer_protocols_ieee80211_contracts_lower_mac::HeBssColor;
                 let he = if matches!(join.phy, NegotiatedPhy::He { .. }) {
                     match oer_protocols_ieee80211_wire::he::parse_he_operation(
@@ -5319,28 +5165,26 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 };
                 let command = self.courier.he(he);
                 if command.is_some() {
-                    join.he_set = true;
                     *self.he = matches!(he, StationHe::Bss(_));
+                    join.step = JoinStep::NeedConfigure;
                 }
-                (JoinStep::NeedConfigure, command.map(Owed::Command))
+                command.map(Owed::Command)
             }
-            JoinStep::NeedConfigure if self.courier.may_receive() => {
+            JoinStep::NeedConfigure => {
                 let protection = match join.rsn.security() {
                     AssociationSecurity::Open => InterfaceProtection::Open,
                     AssociationSecurity::Rsn(rsn) => InterfaceProtection::Ccmp128(rsn.spp),
                 };
                 let receive = bss_rules(join.access_point.bssid, Rules::<K>::MEMBER, protection);
-                (JoinStep::AwaitConfigured, self.configure(receive))
-            }
-            JoinStep::Authenticate(Authenticate::NeedSend(runtime, key)) => {
-                if let Err(not) = self.may_give() {
-                    let Some(reason) = not.reason() else {
-                        join.step = JoinStep::Authenticate(Authenticate::NeedSend(runtime, key));
-                        return (Change::Keep, ActionProgress::Wait);
-                    };
-                    return (leave_unkeyed(reason), ActionProgress::Transition);
+                let command = self.configure(receive);
+                if command.is_some() {
+                    join.step = JoinStep::AwaitConfigured;
                 }
-                let (runtime, attempt) = runtime.begin_attempt();
+                command
+            }
+            JoinStep::Authenticate(authentication, _)
+                if authentication.owes_request() && self.courier.has_block() =>
+            {
                 let bssid = join.access_point.bssid;
                 let source = self.config.address;
                 let Some(rate) = before_link(join.channel) else {
@@ -5349,12 +5193,9 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         ActionProgress::Transition,
                     );
                 };
-                let until = now.saturating_add(attempt.response_timeout);
-                let purpose = TxPurpose::Authentication {
-                    attempt: attempt.ordinal,
-                };
+                let until = now.saturating_add(crate::join::STA_RESPONSE_TIMEOUT);
                 let order = management_order((rate, until), FrameProtection::Unprotected);
-                let given = self.encode(purpose, order, |frame| {
+                let given = self.encode(TxPurpose::Authentication, order, |frame| {
                     OpenAuthenticationRequest {
                         source,
                         bssid,
@@ -5363,41 +5204,31 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     .encode(frame)
                     .ok()
                 });
-                let owed = match given {
-                    Ok(command) => Some(Owed::Command(command)),
+                match given {
+                    Ok(command) => {
+                        authentication.request_goes();
+                        Some(Owed::Command(command))
+                    }
                     Err(not) => match not.reason() {
                         Some(reason) => {
                             return (leave_unkeyed(reason), ActionProgress::Transition);
                         }
                         None => None,
                     },
-                };
-                let auth = Authenticate::Exchange {
-                    runtime,
-                    key,
-                    stage: AuthStage::AwaitSent {
-                        attempt: attempt.ordinal,
-                        response_timeout: attempt.response_timeout,
-                    },
-                };
-                (JoinStep::Authenticate(auth), owed)
+                }
             }
-            JoinStep::Associate(runtime, key) => {
+            JoinStep::Associate(runtime, _) => {
                 if now >= runtime.response_deadline() {
                     return (
                         leave_unkeyed(StaDisconnectReason::AssociationFailed),
                         ActionProgress::Transition,
                     );
                 }
-                if let Err(not) = self.may_give() {
-                    let Some(reason) = not.reason() else {
-                        join.step = JoinStep::Associate(runtime, key);
-                        return (Change::Keep, ActionProgress::Wait);
-                    };
-                    return (leave_unkeyed(reason), ActionProgress::Transition);
+                if !self.courier.has_block() {
+                    return (Change::Keep, ActionProgress::Wait);
                 }
                 match runtime.poll(now) {
-                    StaAssociationPoll::Transmit { runtime, .. } => {
+                    StaAssociationPoll::Transmit(_) => {
                         let capabilities = self.config.association;
                         let phy = join.phy.elements(capabilities);
                         let address = self.config.address;
@@ -5427,7 +5258,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             .encode(frame, capabilities)
                             .ok()
                         });
-                        let owed = match given {
+                        match given {
                             Ok(command) => Some(Owed::Command(command)),
                             Err(not) => match not.reason() {
                                 Some(reason) => {
@@ -5435,11 +5266,10 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                                 }
                                 None => None,
                             },
-                        };
-                        (JoinStep::Associate(runtime, key), owed)
+                        }
                     }
-                    StaAssociationPoll::Idle(runtime) => (JoinStep::Associate(runtime, key), None),
-                    StaAssociationPoll::Failed { failure, .. } => {
+                    StaAssociationPoll::Idle => None,
+                    StaAssociationPoll::Failed { failure } => {
                         return (
                             leave_unkeyed(association_failure(failure)),
                             ActionProgress::Transition,
@@ -5447,89 +5277,53 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     }
                 }
             }
-            // The next state owes its first action at once.
-            JoinStep::NotifyAssociated {
-                association_id,
-                peer,
-                edca,
-                key,
-            } => (
-                if peer.associated.format.he().is_some() {
-                    JoinStep::SetHe {
-                        association_id,
-                        peer,
-                        edca,
-                        key,
-                    }
-                } else {
-                    JoinStep::StartLink {
-                        association_id,
-                        peer,
-                        edca,
-                        key,
-                    }
-                },
-                Some(Owed::Associated(peer)),
-            ),
-            JoinStep::SetHe {
-                association_id,
-                peer,
-                edca,
-                key,
-            } => {
-                let he = peer
-                    .associated
-                    .format
-                    .he()
-                    .map_or(StationHe::Off, |he| StationHe::He(he.association));
-                match self.courier.he(he) {
-                    Some(command) => (
-                        JoinStep::StartLink {
-                            association_id,
-                            peer,
-                            edca,
-                            key,
-                        },
-                        Some(Owed::Command(command)),
-                    ),
-                    None => (
-                        JoinStep::SetHe {
-                            association_id,
-                            peer,
-                            edca,
-                            key,
-                        },
-                        None,
-                    ),
+            JoinStep::Associated(association, owes) => match *owes {
+                AssociationOwes::Notice => {
+                    *owes = match association.peer.associated.format.he() {
+                        Some(_) => AssociationOwes::He,
+                        None => AssociationOwes::Link,
+                    };
+                    Some(Owed::Associated(association.peer))
                 }
-            }
-            JoinStep::StartLink {
-                association_id,
-                peer,
-                edca,
-                key,
-            } => {
-                let state = self.joined(join, association_id, peer, edca, key, now);
-                return (state, ActionProgress::Transition);
-            }
-            step => (step, None),
+                AssociationOwes::He => {
+                    let format = &association.peer.associated.format;
+                    let he = format
+                        .he()
+                        .map_or(StationHe::Off, |he| StationHe::He(he.association));
+                    let command = self.courier.he(he);
+                    if command.is_some() {
+                        *owes = AssociationOwes::Link;
+                    }
+                    command.map(Owed::Command)
+                }
+                AssociationOwes::Link => {
+                    let change = self.joined(join, now);
+                    return (change, ActionProgress::Transition);
+                }
+            },
+            JoinStep::NeedLease
+            | JoinStep::RetryAt(_)
+            | JoinStep::AwaitStart
+            | JoinStep::AwaitConfigured
+            | JoinStep::Authenticate(..)
+            | JoinStep::Sae(_) => None,
         };
-        join.step = step;
         (Change::Keep, owed.into())
     }
 
     /// The associated station: its handshake, or, on an open network,
     /// connected.
     #[inline(never)]
-    fn joined(
-        &mut self,
-        join: &mut Join<T, K>,
-        association_id: AidField,
-        peer: Peer<T::RxMeta>,
-        edca: SupportedEdca<K>,
-        key: AssociationKey,
-        now: Instant,
-    ) -> Change<T, K> {
+    fn joined(&mut self, join: &Join<T, K>, now: Instant) -> Change<T, K> {
+        let JoinStep::Associated(association, _) = &join.step else {
+            return Change::Keep;
+        };
+        let &Association {
+            association_id,
+            peer,
+            edca,
+            ref key,
+        } = association;
         let bssid = join.access_point.bssid;
         let channel = join.channel;
         // Its management frames and the engine's go at a rate that every station of the BSS has.
@@ -5544,7 +5338,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         };
         // A protected network's link is protected from the first moment:
         // open data has no way through it before its key.
-        let protection = match &key {
+        let protection = match key {
             AssociationKey::Protected(_) => {
                 oer_protocols_ieee80211_wire::security::LinkProtection::Ccmp
             }
@@ -5558,7 +5352,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         );
         let tx = self.config.tx_block_ack.as_ref();
         let pmk = match key {
-            AssociationKey::Protected(pmk) => pmk,
+            AssociationKey::Protected(pmk) => pmk.duplicate(),
             AssociationKey::Open => {
                 *self.link = LinkCustody::Made(link_data(
                     header,
@@ -5575,7 +5369,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     qos,
                     peer,
                     edca,
-                    confirmation: None,
+                    standing: Standing::Tells,
                 });
             }
         };
@@ -5638,16 +5432,6 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         }
     }
 
-    /// Whether a frame may be given now: a frame that takes a step of its exchange asks first.
-    fn may_give(&self) -> Result<(), NotGiven> {
-        self.epoch.ok_or(NotGiven::NoConnection)?;
-        if self.courier.has_block() {
-            Ok(())
-        } else {
-            Err(NotGiven::Out)
-        }
-    }
-
     /// Until when a frame lasts that has no deadline of its own.
     fn lasts(&self, now: Instant) -> Instant {
         now.saturating_add(self.config.frame_lifetime)
@@ -5661,7 +5445,7 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         order: FrameOrder,
         write: impl FnOnce(&mut [u8]) -> Option<&mut [u8]>,
     ) -> Result<Command<T, K>, NotGiven> {
-        let epoch = self.epoch.ok_or(NotGiven::NoConnection)?;
+        let epoch = self.epochs.current();
         let tag = StaTxTag { epoch, purpose };
         match self.courier.frame(tag, order, write) {
             Ok(Some(command)) => Ok(command),
@@ -5847,46 +5631,6 @@ fn leave_keyed<T: StaTypes, K>(
     }
 }
 /// The handshake's state after the supplicant's resolved effect.
-fn handshake_ready<T: StaTypes, K, S>(
-    handshake: &mut Handshake<T, K>,
-    now: Instant,
-    action: RsnStaEapol<S>,
-    protection: EapolProtection,
-) -> Change<T, K> {
-    match action {
-        RsnStaEapol::Answer => {
-            // The first Message 1 begins the wait for Message 3. One that comes again, which
-            // anybody can send, does not move its end.
-            if handshake.deadline.wait() == RsnStaResponseWait::Message1 {
-                let Some(deadline) =
-                    RsnStaResponseDeadline::start(RsnStaResponseWait::Message3, now)
-                else {
-                    return leave_keyed(
-                        StaDisconnectReason::DeadlineOverflow,
-                        Some(Deauthentication {
-                            bssid: handshake.bssid,
-                            rate: handshake.rate,
-                            reason_code: ReasonCode::UNSPECIFIED,
-                            protection: FrameProtection::Unprotected,
-                        }),
-                    );
-                };
-                handshake.deadline = deadline;
-            }
-            handshake.step = HandshakeStep::Send;
-        }
-        RsnStaEapol::Install(request) => {
-            handshake.step = HandshakeStep::Install(request, protection);
-        }
-        // The handshake ended: the role takes down what it installed.
-        RsnStaEapol::End(_) => {
-            return leave_handshake(handshake, ReasonCode::UNSPECIFIED);
-        }
-        RsnStaEapol::None => {}
-    }
-    Change::Keep
-}
-
 fn leave_handshake<T: StaTypes, K>(
     handshake: &Handshake<T, K>,
     reason_code: ReasonCode,
@@ -5898,6 +5642,50 @@ fn leave_handshake<T: StaTypes, K>(
     };
     leave_handshake_because(handshake, reason, reason_code)
 }
+/// The join whose access point took the station with `response`, which came with `meta`.
+fn associated<T: StaTypes, K: Ieee80211Capabilities>(
+    join: &mut Join<T, K>,
+    response: &oer_protocols_ieee80211_wire::station::AssociationResponse,
+    meta: T::RxMeta,
+    key: AssociationKey,
+) -> Change<T, K> {
+    let associated = match StaAssociatedPeer::derive(
+        &join.access_point,
+        join.erp,
+        response,
+        join.phy,
+        join.channel,
+    ) {
+        Ok(associated) => associated,
+        Err(error) => {
+            return leave_unkeyed(if error.he() {
+                StaDisconnectReason::HeNotGranted
+            } else {
+                StaDisconnectReason::AssociationFailed
+            });
+        }
+    };
+    // The access point's EDCA set enters here, its windows limited to the interface's, and is
+    // refused here: the interface contends by no other.
+    let Some(edca) = SupportedEdca::received(associated.edca) else {
+        return leave_unkeyed(StaDisconnectReason::UnsupportedEdca);
+    };
+    join.step = JoinStep::Associated(
+        Association {
+            association_id: response.association_id,
+            // The rate selection starts from the response's metadata.
+            peer: Peer {
+                associated,
+                response: meta,
+            },
+            edca,
+            key,
+        },
+        AssociationOwes::Notice,
+    );
+    Change::Keep
+}
+
 /// Leave a handshake for `reason`, deauthenticating with `reason_code`.
 fn leave_handshake_because<T: StaTypes, K>(
     handshake: &Handshake<T, K>,
@@ -5910,7 +5698,8 @@ fn leave_handshake_because<T: StaTypes, K>(
             bssid: handshake.bssid,
             rate: handshake.rate,
             reason_code,
-            protection: protection_of(handshake.management.as_ref()),
+            // It has no key yet to go under.
+            protection: FrameProtection::Unprotected,
         }),
     )
 }
@@ -5940,7 +5729,6 @@ fn leave_disabled<T: StaTypes, K>(_connected: &Connected<T, K>) -> Change<T, K> 
 /// Why a frame was not handed out.
 #[derive(Debug)]
 enum NotGiven {
-    NoConnection,
     /// Another frame is on its way: the station's one block comes with its end.
     Out,
     /// The frame did not encode.
@@ -5955,9 +5743,6 @@ impl NotGiven {
         match self {
             Self::Out => None,
             Self::Encode => Some(StaDisconnectReason::Encode),
-            Self::NoConnection => {
-                Some(StaDisconnectReason::TransmitRefused(TxRefusal::LinkChanged))
-            }
             Self::NoRate => Some(StaDisconnectReason::TransmitRefused(TxRefusal::NoRate)),
         }
     }
