@@ -127,8 +127,6 @@ impl Receives<ModelLent, 1> for Net {
 impl Sends<ModelRoom, 1, MSDU> for Net {
     /// Its queue grows.
     const BUFFERS: usize = usize::MAX;
-    /// A station's frames to a group go to its access point.
-    const GROUP_FRAMES: u8 = 0;
 
     fn linked(&mut self, _peer: At<1>, _station: Eui48, _sleeps: Duration) {
         self.linked = true;

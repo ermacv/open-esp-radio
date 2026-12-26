@@ -3,6 +3,7 @@
 
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Index;
+use oer_protocols_ieee80211_core_datapath::engine::GroupWindow;
 use oer_protocols_ieee80211_core_security_rsn::authenticator::RSN_AP_REPLAY_WINDOW;
 use oer_protocols_ieee80211_core_security_rsn::sa_query::SaQueryNumbers;
 use oer_protocols_ieee80211_core_security_rsn::sae::responder::SaePolicy;
@@ -32,6 +33,8 @@ pub struct ApPolicyValues {
     pub frame: Duration,
     /// How long a Probe Response may: who looks for a network listens on a channel no longer.
     pub answer: Duration,
+    /// The most frames to everybody that go behind one DTIM beacon: the group's share of the air.
+    pub group_window: GroupWindow,
     /// The numbers of the SAE exchanges of a WPA3 network.
     pub sae: SaePolicy,
     /// The numbers of the SA Query a WPA3 network asks its client by, when
@@ -99,6 +102,7 @@ mod tests {
         sleep: Duration::from_secs(2),
         frame: Duration::from_millis(3),
         answer: Duration::from_millis(4),
+        group_window: GroupWindow::new(core::num::NonZeroU8::MIN),
         sae: SaePolicy {
             open: 0,
             kept: Duration::from_secs(3),

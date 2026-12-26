@@ -97,6 +97,7 @@ fn a_start_tells_the_engine_of_the_network() {
         let (facts, keys) = bench.starting.as_ref().unwrap();
         // The lowest basic rate of the advertisement.
         assert_eq!(facts.group_rate, PhyRate::Legacy(LegacyRate::Dsss1M));
+        assert_eq!(facts.window, POLICY.group_window);
         assert_eq!(facts.bss.own.rate(), LegacyRate::Dsss1M);
         let policy = match keys {
             BssKeys::Open => ApSecurityPolicy::Open,

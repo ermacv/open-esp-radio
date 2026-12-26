@@ -14,7 +14,7 @@
 //! - `G5`: what a beacon would say of the group is what is there;
 //! - `G6`: nothing that may go waits beside a free queue with no answer outstanding.
 
-use super::group::{ALL, beacon, beacon_of_a_shallow_store, install, link, offer, traffic};
+use super::group::{ALL, beacon, beacon_of_a_short_window, install, link, offer, traffic};
 use super::receive::{meta, uplink};
 use super::search_both::{Visit, search};
 use super::sleep::{Beside, Two, ends, polls, says};
@@ -90,14 +90,14 @@ struct Bounds {
     beacons: u8,
     /// Frames to the group that the port ends before the air.
     denials: u8,
-    /// The frames to the group that the network's store holds.
-    store: u32,
+    /// The frames to the group that a window takes.
+    window: u32,
 }
 
 /// A stream to the group and beacons, beside a client's voice.
 const STREAM: Bounds = Bounds {
     denials: 0,
-    store: GROUP_FRAMES as u32,
+    window: GROUP_WINDOW as u32,
     group: 3,
     a: false,
     b: WmmUserPriority::UP6,
@@ -112,12 +112,15 @@ const STREAM_WIDE: Bounds = Bounds {
 };
 
 /// The same with a window that is shorter than the stream.
-const SHALLOW: Bounds = Bounds { store: 1, ..STREAM };
+const SHALLOW: Bounds = Bounds {
+    window: 2,
+    ..STREAM
+};
 
 /// A sleeper with an MSDU of its own, in one category with the other client and the group.
 const POLLS: Bounds = Bounds {
     denials: 0,
-    store: GROUP_FRAMES as u32,
+    window: GROUP_WINDOW as u32,
     group: 1,
     a: true,
     b: WmmUserPriority::UP0,
@@ -150,7 +153,7 @@ struct World<'w, 'id> {
     open: bool,
     /// The last frame to the group that was published said so.
     last: bool,
-    /// The frames that went in the window, whose bound is the store and the one ahead.
+    /// The frames that went in the window, whose bound is the window.
     in_window: u32,
     read: usize,
     /// The next frame to the group, and the last packet number of one.
@@ -299,7 +302,7 @@ impl World<'_, '_> {
                 if self.open && self.last {
                     // Nobody heard it, nor that it was the last: the window has room for it
                     // yet, and for no other.
-                    self.in_window = self.left.store;
+                    self.in_window = self.left.window - 1;
                     self.reached.push(Fact::TheLastWentAgain);
                 }
                 ends(self.engine, &mut self.around, BEST_EFFORT, Air::Deny);
@@ -315,13 +318,13 @@ impl World<'_, '_> {
                     }
                     // A frame on its way that said it is the last is the window's.
                     self.in_window = if self.group_on_air() && self.last {
-                        self.left.store + 1
+                        self.left.window
                     } else {
                         0
                     };
                     self.open = true;
-                    if self.left.store == 1 {
-                        beacon_of_a_shallow_store(self.engine, &mut self.around);
+                    if self.left.window == 2 {
+                        beacon_of_a_short_window(self.engine, &mut self.around);
                     } else {
                         beacon(self.engine, &mut self.around);
                     }
@@ -404,7 +407,7 @@ impl World<'_, '_> {
             }
             (self.next, self.number, self.last) = (id + 1, frame[24], !more);
             self.in_window += u32::from(self.open);
-            let fits = self.in_window <= self.left.store;
+            let fits = self.in_window < self.left.window;
             if self.open && more_of_the_group && !fits {
                 self.reached.push(Fact::EndedByItsCount);
             }
@@ -546,7 +549,7 @@ fn search_every_order_of_a_stream_to_the_group_at_the_wide_bounds() {
 /// The same with a window shorter than the stream: it ends by its count, and what is left goes
 /// behind the next beacon.
 #[test]
-fn search_every_order_of_a_stream_past_a_shallow_store() {
+fn search_every_order_of_a_stream_past_a_short_window() {
     let must = [
         Fact::WaitedForASleeper,
         Fact::WentBehindABeacon,
@@ -556,7 +559,7 @@ fn search_every_order_of_a_stream_past_a_shallow_store() {
         Fact::CameBehindTheLast,
     ];
     let of = |path: &[Move]| replay(SHALLOW, path);
-    search("a stream past a shallow store", 60_000, &must, of);
+    search("a stream past a short window", 60_000, &must, of);
 }
 
 /// The same beside a client that polls for an MSDU of its own.

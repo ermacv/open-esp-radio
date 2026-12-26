@@ -100,20 +100,6 @@ pub trait Sends<B, const PEERS: usize, const MSDU: usize> {
     /// build ([`Holds`]).
     const BUFFERS: usize;
 
-    /// How many frames to an access point's group one window takes beside the one ahead: the group's
-    /// share of the air, its access point's to choose. None of a station's network, whose access
-    /// point takes them.
-    ///
-    /// The engine reads it for the window after a DTIM beacon, in which the group's frames go before
-    /// the clients'. **It bounds nothing that waits here**: what is more than a window takes waits in
-    /// the network for the next one, and is bounded there as every frame is.
-    ///
-    /// A full frame at 1 Mbit/s takes some 12.8 ms with its access, and a beacon interval has
-    /// 102.4 ms. With a DTIM in every beacon each window may be full: with three it takes half of
-    /// the interval, with seven all of it, and the clients get nothing. A faster lowest basic
-    /// rate and a longer DTIM period make the share less in proportion.
-    const GROUP_FRAMES: u8;
-
     /// `peer` has a link from now on, to `station`: an access point's client, or the
     /// station's access point, to which everything goes whatever its destination; or an
     /// access point's group, whose `station` is the broadcast address and to which every

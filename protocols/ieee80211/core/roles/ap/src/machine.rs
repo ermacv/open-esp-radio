@@ -1486,6 +1486,7 @@ impl<const CLIENTS: usize> Network<CLIENTS> {
                 filter: Rules::<K>::BSS,
             },
             group_rate: PhyRate::Legacy(self.rate),
+            window: config.policy.values().group_window,
             says: BssSays {
                 advertisement: config.advertisement,
                 ssid: self.ssid,

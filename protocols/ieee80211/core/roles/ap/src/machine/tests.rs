@@ -159,6 +159,9 @@ const POLICY: ApPolicyValues = ApPolicyValues {
     sleep: Duration::from_micros(20 * 100 * 1024),
     frame: Duration::from_millis(500),
     answer: Duration::from_millis(4),
+    group_window: oer_protocols_ieee80211_core_datapath::engine::GroupWindow::new(
+        core::num::NonZeroU8::new(4).unwrap(),
+    ),
     sae: SaePolicy {
         open: 2,
         kept: Duration::from_secs(15),

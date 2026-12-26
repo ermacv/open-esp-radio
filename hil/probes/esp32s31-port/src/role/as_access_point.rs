@@ -11,7 +11,8 @@ use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
     engine::{
         AccessPointCommanded as _, AccessPointEnd, BSS_COMMANDS, BssCommand, BssEnd, BssFacts,
-        BssKeys, BssSays, BssTickets, Carrying, FlowingData, FreePeer, NotStarted, Starts,
+        BssKeys, BssSays, BssTickets, Carrying, FlowingData, FreePeer, GroupWindow, NotStarted,
+        Starts,
     },
     names::Client,
     plane::BssData,
@@ -144,6 +145,8 @@ pub(crate) fn start_bss(on: On<'_, '_, '_, '_, '_>, group: Protection) -> Result
         bss: BssData::unknown(),
         rule: receives,
         group_rate: PhyRate::Legacy(LegacyRate::Ofdm24M),
+        // One frame, and the one ahead of it.
+        window: const { GroupWindow::new(core::num::NonZeroU8::new(2).unwrap()) },
         says,
     };
     let start = BssTickets::of([(); BSS_COMMANDS]).start;

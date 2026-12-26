@@ -7,7 +7,7 @@ use oer_protocols_ieee80211_testing_model::{ModelLent, ModelRoom};
 
 const LENT: usize = 4;
 type Net<const BUFFERS: usize, const LANE: usize> =
-    Radio<'static, ModelRoom, ModelLent, NoPlace, 1, 1500, BUFFERS, 2, 1, LANE, AtomicWaker, AtomicWaker, 0>;
+    Radio<'static, ModelRoom, ModelLent, NoPlace, 1, 1500, BUFFERS, 2, 1, LANE, AtomicWaker, AtomicWaker>;
 
 // The network has a cell for each buffer that the engine has out at once.
 #[cfg(not(ui_reject))]

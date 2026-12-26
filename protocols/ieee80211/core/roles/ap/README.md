@@ -169,6 +169,7 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 | `sae` | tokens from 2 open exchanges on, an exchange kept 15 s, a token's key 60 s | ESP-IDF `components/wpa_supplicant/src/ap/ap_config.h`, `SAE_ANTI_CLOGGING_THRESHOLD`; the node's 15 s above; `src/ap/comeback_token.c` |
 | `sa_query` | 200 ms, 1 024 ms, 10 Requests | `libnet80211.a[ieee80211_hostap.o]::ap_try_sa_query_process` |
 | `answer` | none; how long a Probe Response waits for the air | |
+| `group_window` | 4 frames: half of the air at 1 Mbit/s with a DTIM in each beacon; the figures stand at `GroupWindow` | |
 | `frame` | none; how long a frame without a deadline of its own waits for the air | |
 | `sleep` | not looked for; how long a client may sleep, `inactivity` at the most. One that asks for longer is refused with status 51 | |
 | `inactivity` | 300 s | `hostap_handle_timer_process` +0xd8..0x13c |

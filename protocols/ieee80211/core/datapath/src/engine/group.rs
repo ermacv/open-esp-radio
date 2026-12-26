@@ -20,6 +20,7 @@
 //!   Message 3 tells a client that joins ([`LinkedGroup::last_number`]).
 
 use core::mem::MaybeUninit;
+use core::num::NonZeroU8;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Duration;
@@ -103,6 +104,30 @@ struct Kept<'id, K> {
     window: Window,
 }
 
+/// The most frames to the group that go in one window behind a DTIM beacon, before the clients': the
+/// group's share of the air, its access point's to choose.
+///
+/// It bounds nothing that waits: what is more than a window takes waits in the network for the next one,
+/// and is bounded there as every frame is.
+///
+/// A full frame at 1 Mbit/s takes some 12.8 ms with its access, and a beacon interval has 102.4 ms. With a
+/// DTIM in every beacon each window may be full: with four frames it takes half of the interval, with eight
+/// all of it, and the clients get nothing. A faster lowest basic rate and a longer DTIM period make the
+/// share less in proportion.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GroupWindow(NonZeroU8);
+
+impl GroupWindow {
+    /// So many.
+    pub const fn new(frames: NonZeroU8) -> Self {
+        Self(frames)
+    }
+
+    const fn frames(self) -> u8 {
+        self.0.get()
+    }
+}
+
 /// Whether the group's frames go behind the last DTIM beacon.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Window {
@@ -110,7 +135,7 @@ enum Window {
     /// So many frames may go in it still: what waited at the beacon is no more, and nothing
     /// follows a frame that said so.
     Open {
-        left: u16,
+        left: u8,
     },
 }
 
@@ -277,7 +302,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
         }
     }
 
-    /// A DTIM beacon that announced the group went at `now`: `frames` go behind it, at most.
+    /// A DTIM beacon that announced the group went at `now`: so many as `window` says go behind it, at most.
     ///
     /// A frame that was on its way already may have gone behind it too, and the port does not say
     /// which went first. If it says that no more follows, it is the window's one: whoever sleeps
@@ -286,7 +311,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
         &mut self,
         queue: QueueId<PEERS>,
         port: &P,
-        frames: u16,
+        window: GroupWindow,
         now: Instant,
     ) where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
@@ -296,7 +321,7 @@ impl<'id, P: PortBase<'id>, const GROUPS: usize> GroupPeer<'id, P, GROUPS> {
             let left = match linked.kept.window {
                 // So it said, of a window that is over or was none.
                 Window::Shut | Window::Open { left: 0 } if on_its_way => 0,
-                Window::Shut | Window::Open { .. } => frames,
+                Window::Shut | Window::Open { .. } => window.frames(),
             };
             linked.kept.window = Window::Open { left };
             linked.goes_from(now);

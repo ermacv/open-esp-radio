@@ -166,7 +166,6 @@ impl Receives<ModelLent, 1> for Net {
 impl Sends<ModelRoom, 1, MSDU> for Net {
     /// Its queue grows.
     const BUFFERS: usize = usize::MAX;
-    const GROUP_FRAMES: u8 = 0;
 
     fn linked(&mut self, _peer: Peer<1>, _station: Eui48, _sleeps: Duration) {}
     fn left(&mut self, _peer: Peer<1>) {}
