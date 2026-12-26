@@ -16,13 +16,14 @@ use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_wire::ampdu::SubframeDistance;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::security::Spp;
 
 use crate::life::{PortBase, PortRates, RadioPort};
 use crate::receive::ReceivePort;
 use crate::{
-    AggregateRate, InterfaceRole, MinimumSubframe, Protection, SingleRate, StationHe,
+    AggregateRate, InterfaceRole, MinimumSubframe, PhyRate, Protection, SingleRate, StationHe,
     SupportedBlockAck, TxStage, TxTypes,
 };
 
@@ -344,6 +345,9 @@ pub use slots::{
     KeyWritten, NewGroup, NewPairwise, OpenGate, RuleIs, RuleNow, RuleOff, RulePlace, RuleSet,
     ShutGate, TransmitGate, TsfIs, TsfNow, TsfPlace, TsfRuns, TsfStands,
 };
+/// A single as it went: the one transmission's rate, protection and solicited response.
+pub type SingleWent = TxStage<PhyRate>;
+
 /// A single's publication: the one transmission's rate, protection and
 /// solicited response.
 pub type SinglePpdu<'id, K> = TxStage<SingleRate<'id, K>>;
@@ -360,6 +364,29 @@ pub struct AggregatePpdu<'id, K> {
     pub minimum: MinimumSubframe<K>,
     /// The control exchange that protects the aggregate, as the upper MAC's
     /// policy decided it this publication.
+    pub protection: Protection,
+}
+
+impl<K> AggregatePpdu<'_, K> {
+    /// The aggregate as it went, which the port keeps with its chain and tells at its end. It is no
+    /// publication, and nothing makes one of it.
+    pub const fn went(&self) -> AggregateWent {
+        AggregateWent {
+            rate: self.rate.get(),
+            minimum: self.minimum.distance(),
+            protection: self.protection,
+        }
+    }
+}
+
+/// An aggregate as it went.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AggregateWent {
+    /// Its rate.
+    pub rate: PhyRate,
+    /// The least octets from one subframe's start to the next's.
+    pub minimum: SubframeDistance,
+    /// The control exchange that protected it.
     pub protection: Protection,
 }
 

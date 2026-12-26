@@ -40,7 +40,7 @@ The book implements the engine's side of the port contract
   the frames the device linked);
 - **settle** asks the device which chain ended, one the stop ended among
   them, and settles it; one with nothing to settle yet hides no other:
-  the device gives the chain's value back with the
+  the device gives the chain's value back with what went of the
   publication it was linked with and its end, of one kind by type (`Sent`:
   a single's end, or an aggregate's with its BlockAck's report), and the
   book answers the engine's settlement with the queue and the

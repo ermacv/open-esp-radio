@@ -1,6 +1,6 @@
 //! The transmit side as the engine sees it: its calls, with
-//! the engine's logical queue `Q`, its record `R` and its publications, a
-//! single's `S` and an aggregate's `A`.
+//! the engine's logical queue `Q`, its record `R` and its publications, at rates of the
+//! port's capabilities `K`.
 //!
 //! The buffers, their book and the hardware queues are the port's side.
 //! The engine is lent a buffer for a queue's next frame ([`TxPort::lend`]). Whoever
@@ -11,9 +11,9 @@
 //! index and holds no list of what it was lent: the port knows for which queue each
 //! buffer is out. A record is the engine's: the port carries it and gives it back,
 //! and never reads it.
-//! A publication is the engine's too: the port gives it to its hardware as
-//! the rate and the format of the PPDU, carries it with the chain and gives
-//! it back with the chain's end, so that the engine keeps nothing of what
+//! A publication is the engine's too, and of the call it is given in: the port gives it to its
+//! hardware as the rate and the format of the PPDU. What went of it, as plain values, the port
+//! carries with the chain and tells at the chain's end, so that the engine keeps nothing of what
 //! is on the air.
 
 use oer_portable_values_bounded::{Index, Length};
@@ -22,7 +22,8 @@ use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 
 use crate::{
-    AggregateOutcome, ByCategory, ChainLength, GroupAt, InterfaceRole, PairwiseAt, SingleOutcome,
+    AggregateOutcome, AggregatePpdu, AggregateWent, ByCategory, ChainLength, GroupAt,
+    Ieee80211Capabilities, InterfaceRole, PairwiseAt, SingleOutcome, SinglePpdu, SingleWent,
 };
 
 /// A logical queue of the engine: the frames of one lie in one list, in the
@@ -262,15 +263,20 @@ pub enum Published<R> {
 /// The engine's publication of one queue's head, asked of the records in
 /// their order: the head's chooses the PPDU, each next one of an aggregate
 /// whether it joins, and the queue's category its contention, of a port
-/// whose capabilities are `K`.
+/// whose capabilities are `K`. Its rates are of the call `'c`
+/// ([`PortRates::on_channel`](crate::PortRates::on_channel)), and the port keeps none of them.
 ///
 /// **A chain is of one seal.** The port compares the seals its frames were laid with
 /// ([`Laying::seal`]) and offers only those of the head's: a frame of another ends the chain
 /// before it, and the publication is not asked about it.
-pub trait Publish<R, S, A, K> {
+pub trait Publish<'c, R, K> {
     /// The PPDU the frame of `head` begins, `next` the record of the frame
     /// after it in its queue, if one is laid with the same seal; `None`: nothing goes.
-    fn first(&mut self, head: &R, next: Option<&R>) -> Option<Ppdu<S, A>>;
+    fn first(
+        &mut self,
+        head: &R,
+        next: Option<&R>,
+    ) -> Option<Ppdu<SinglePpdu<'c, K>, AggregatePpdu<'c, K>>>;
     /// Whether the frame of `next`, after those that joined, joins the
     /// aggregate.
     fn joins(&mut self, next: &R) -> Joins;
@@ -305,15 +311,15 @@ pub enum Delivery {
     Kept,
 }
 
-/// An ended chain as it went: its publication and what the hardware
+/// An ended chain as it went, and what the hardware
 /// observed of its end, a single's evidence `K` or an aggregate's `B`, the
 /// air's denial `D`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Sent<S, A, K, B, D> {
+pub enum Sent<K, B, D> {
     /// A single MPDU went.
     Single {
-        /// Its publication.
-        plan: S,
+        /// What went.
+        went: SingleWent,
         /// How it ended.
         outcome: SingleOutcome<K, D>,
     },
@@ -321,8 +327,8 @@ pub enum Sent<S, A, K, B, D> {
     /// reads from the BlockAck's report by their sequence numbers, which
     /// its records hold.
     Aggregate {
-        /// Its publication.
-        plan: A,
+        /// What went.
+        went: AggregateWent,
         /// How it ended.
         outcome: AggregateOutcome<B, D>,
     },
@@ -395,21 +401,24 @@ pub trait TxTypes {
 }
 
 /// An ended chain of the port `P`, as [`TxPort::settle`] tells it.
-pub type SentOf<P, S, A> =
-    Sent<S, A, <P as TxTypes>::Ack, <P as TxTypes>::BlockAck, <P as TxTypes>::Denial>;
+pub type SentOf<P> = Sent<<P as TxTypes>::Ack, <P as TxTypes>::BlockAck, <P as TxTypes>::Denial>;
 
 /// The transmit side of a port: frames of the engine's logical queues `Q`,
 /// each with the engine's record `R`, in `FRAMES` buffers of `BYTES` bytes,
-/// sent as the engine's publications, a single's `S` or an aggregate's
-/// `A`.
+/// sent as the engine's publications at rates of the port's capabilities `K`.
 ///
 /// The radio's stop ends each chain on the air, its outcome
 /// [`Indeterminate`](crate::TxOutcome::Indeterminate) with
 /// [`Aborted`](crate::IndeterminateCause::Aborted), and drops no frame: the
 /// engine settles those chains and withdraws what rests, and so accounts
 /// for every frame it laid.
-pub trait TxPort<Q: TxQueue, R: Copy, S: Copy, A: Copy, const BYTES: usize, const FRAMES: usize>:
-    TxTypes
+pub trait TxPort<
+    Q: TxQueue,
+    R: Copy,
+    K: Ieee80211Capabilities,
+    const BYTES: usize,
+    const FRAMES: usize,
+>: TxTypes
 {
     /// Lend a free buffer for the next frame of `queue`, whose front is `front`
     /// long. It counts for the queue ([`QueueNow::lent`]) until it comes back.
@@ -485,11 +494,7 @@ pub trait TxPort<Q: TxQueue, R: Copy, S: Copy, A: Copy, const BYTES: usize, cons
     /// while it joins, in their order.
     /// The chain starts with the contention the publication gives it, asked
     /// once as it starts.
-    fn publish<K: crate::Ieee80211Capabilities>(
-        &mut self,
-        queue: Q,
-        publication: &mut impl Publish<R, S, A, K>,
-    ) -> Published<R>;
+    fn publish<'c>(&mut self, queue: Q, publication: &mut impl Publish<'c, R, K>) -> Published<R>;
 
     /// Settle one ended chain, of any hardware queue: `ended` is given the
     /// logical queue it went from, the chain as it went, and makes the
@@ -497,10 +502,7 @@ pub trait TxPort<Q: TxQueue, R: Copy, S: Copy, A: Copy, const BYTES: usize, cons
     /// that leaves goes with its record, one kept stays at
     /// its queue's front, marked Retry. The settlement comes back; `None`
     /// while no chain ended, and `ended` is not called.
-    fn settle<T: Settlement<R>>(
-        &mut self,
-        ended: impl FnOnce(Q, SentOf<Self, S, A>) -> T,
-    ) -> Option<T>;
+    fn settle<T: Settlement<R>>(&mut self, ended: impl FnOnce(Q, SentOf<Self>) -> T) -> Option<T>;
 
     /// The frames `queue` holds and those of its chain out, at once and
     /// changing nothing.

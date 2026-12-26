@@ -756,7 +756,7 @@ is checked at compile time.
 `DataPlane::publish` asks the port, for each access category whose air is
 free, to publish one of its lists that wait, the one its caller chooses: the
 engine's choice is that of its queues, the least air used
-(`TxQueues::least_air`). The PPDU is as the caller's rate plan gives it
+(`TxQueues::least_air`). The PPDU is as the rate plan gives it
 (`Publishing::Went`, or `Dropped` when none went and a frame that waited was
 dropped, or `Nothing`): the head's record names it, an A-MPDU under the TID's
 agreement when its peer's rate controller gives it a rate and the record after the
@@ -781,8 +781,8 @@ made with the link, of what the link was told with it (`LinkRates`: the peer's r
 its signal in the frame that made the link), and ends with it, so a new link knows nothing of the last
 one. An end of a peer's data teaches the controller of its own link; one of a link that ended teaches
 nobody. It answers plain rates for a width, and the engine asks with that of the channel that the port
-stands on and has the port mint the answer before each publication (`engine/rates.rs`): so a link of
-40 MHz whose channel becomes 20 goes at the same MCS on it. A stage of a plan that the channel does
+stands on and mints the answer in the call of each publication (`PortRates::on_channel`, `engine/rates.rs`): so a link of
+40 MHz whose channel becomes 20 goes at the same MCS on it, a frame that waited over the move too. A stage of a plan that the channel does
 not carry falls out. **A single always has a plan**: where no stage is left it goes at the slowest
 legacy rate that both sides have, and a linked peer has one that the channel
 carries, or its association was refused, by the station
@@ -790,7 +790,9 @@ carries, or its association was refused, by the station
 `DENIED_RATES`). A queue that could not go would hold its category, as the one with the least
 air. The
 plan is asked at each publication and each settlement, never kept: the
-frame's single transmissions pick its stage of the plan as it is now. A frame withdrawn at a
+frame's single attempts in which it was on the air pick its stage of the plan as it is now. One whose RTS
+nobody answered, or whose slot another queue took, says nothing of the rate: it counts against the plan's
+transmissions, and the frame stays at its stage. A frame withdrawn at a
 publication under its TID's agreement moves the window past it, to the
 number after its own: every number of the TID before the head's left the
 port settled, since a TID's frames lie in one list in order and no

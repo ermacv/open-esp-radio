@@ -41,7 +41,6 @@ use oer_protocols_ieee80211_core_datapath::{
 };
 use oer_protocols_ieee80211_core_upper_mac::{
     block_ack::BankShare,
-    ccmp::CcmpPacketNumberStep,
     phy_mode::PeerFormat,
     rate_control::{NegotiatedLegacyRates, RatePeer},
 };
@@ -157,7 +156,6 @@ fn new_key(room: EmptyKeyRoom, peer: IndividualAddress, named: Key) -> KeyRoom {
         NewKey {
             peer,
             key: Ccmp128Key::new(&key(named)),
-            step: CcmpPacketNumberStep::ONE,
         },
     )
 }

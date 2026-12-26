@@ -27,7 +27,7 @@ The contract is cut by plane, so that a core is bound on what it uses:
 | --- | --- | --- |
 | `PortBase` | `life` | the types alone: `Caps`, `Layout` |
 | `RadioPort` | `life` | the radio's life |
-| `PortRates` | `life` | the channel the port runs on, and the rates it sends and aggregates at there |
+| `PortRates` | `life` | the channel the port runs on, and its mint for one call: the rates it sends and aggregates at there (`OnChannel`) |
 | `TxTypes`, `TxPort` | `transmit` | the transmit side: the frames laid, published, settled, withdrawn and written again under another key |
 | `GatePort` | `data` | the gate |
 | `ReceivePort` | `receive` | receive as a round, and how many units may land in front of it (`RING`) |
@@ -187,24 +187,30 @@ the deadline (`poll_facts`, `deadline`): the instant at which the facts are poll
 though nothing woke, so that what the port waits for by the clock is a fact as any
 other. A fact is a level: a poll takes nothing of it, it stands until the call that takes
 what it says, and none stands that no call can take. "The port needs a stop" falls as the stop
-is asked. The rates the port sends and aggregates at, checked once and branded by the
-installation, are `PortRates`' (`rate` gives a `PortRate`, `ampdu_rate` an
-`AmpduRate`): the data engine mints by it what a peer's rate controller answers.
+is asked. 
+**A rate is of the channel that it was asked on.** `PortRates::on_channel` lends the channel's mint
+(`OnChannel`) to one call, and what it mints is of that call by its type: `rate` checks a rate against
+the capabilities and the channel (`PortRate`), `ampdu_rate` whether the port aggregates at it
+(`AmpduRate`), and `legacy` takes the legacy rate of a control, a management or a group's frame, which it
+does not refuse: that the port tunes to 2.4 GHz alone and sends every legacy rate there is a proof of
+the build. The channel does not change inside the call, since what changes it takes a right that the
+call is not given. So a rate, a plan and a publication are made anew each time a chain goes, and
+nothing that waits keeps one (`tests/ui/rate_past_its_call.rs`, `publication_past_its_call.rs`).
 
 ## The transmit side
 
-`TxPort<Q, R, S, A, BYTES, FRAMES>` (module `transmit`) is the transmit
+`TxPort<Q, R, K, BYTES, FRAMES>` (module `transmit`) is the transmit
 side as the engine sees it: frames of the engine's logical queues `Q`,
 each a list of its own (`TxQueue`, which names by what its chains contend, and
 through it the hardware queue), each frame with the engine's record `R`, in the port's `FRAMES` buffers of
-`BYTES` octets, sent as the engine's publications, a single's `S` or an
-aggregate's `A`. The buffers, their book and the hardware queues are the
+`BYTES` octets, sent as the engine's publications at rates of the port's
+capabilities `K`. The buffers, their book and the hardware queues are the
 port's (`oer-soc-espressif-family-radio-ieee80211-transmit-book`): the engine sees
 no index or view, and of a buffer only that it was lent one. A record is the engine's: the port
 carries it, gives it back and never reads it. A publication is the
-engine's too: the port gives it to its hardware as the rate and the format
-of the PPDU, carries it with the chain and gives it back at the chain's
-end, so the engine keeps nothing of what is on the air. A chain that
+engine's too, and of its call (`Publish<'c, ..>`): the port gives it to its hardware as the rate and the format
+of the PPDU. What went of it, as plain values (`SinglePpdu::went`, `AggregatePpdu::went`), the port
+carries with the chain and tells at the chain's end, and nothing makes a publication of them. So the engine keeps nothing of what is on the air. A chain that
 starts contends as its publication says, asked once before the start
 (`Publish::contention`): a beacon's by its own rule (`Contention::BEACON`), any other's by its category's AIFSN and the backoff drawn in its category's window (`Contention`, module
 `contention`). The window is the engine's: it starts at ECWmin, doubles

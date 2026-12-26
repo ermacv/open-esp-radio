@@ -57,22 +57,22 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::PLACES as PORT_PLACES;
 use oer_protocols_ieee80211_contracts_lower_mac::data::Sealed;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementAt,
+    AccessPoint, AggregateEnd, AggregateOutcome, AggregateWent, Agreement, AgreementAt,
     AgreementSlot, Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BlockAckReport,
-    ByCategory, ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Channel, ChannelWidth,
-    ControlCommands, Delivery, Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupAt,
-    GroupSlot, HardwareIs, HeSu, Ieee80211Capabilities, IndeterminateCause, InstalledGroup,
-    InstalledPairwise, InterfaceCounts, InterfaceLayout, InterfaceProtection, InterfaceRole, Joins,
-    Laying, LayingBlock, Layout, LayoutRights, LinkCommands, LongestAmpdu, LowerMacCapabilities,
-    NoBuffer, NotLaid, PairwiseAt, PairwiseSlot, PlaceSet, PortBase, PortKey, PortPools, PortRates,
-    PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout, RadioPort, RateSupport,
-    ReceiveOff, ReceivePort, Receiving, RegulatedChannel, Released, Rest, Retired, RetuneCause,
-    RetuneFailure, RetunePoll, Retuning, RingUnits, RoomsHome, Running, RxHead, RxMeta, Seal, Sent,
-    SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu, SingleResponse,
-    Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe,
-    StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, Taken,
-    TsfIs, TsfRunning, TsfStopped, TxContender, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome,
-    ValueCommand, VifRole, Waiting,
+    ByCategory, ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Channel, ControlCommands,
+    Delivery, Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupAt, GroupSlot, HardwareIs,
+    HeSu, Ieee80211Capabilities, IndeterminateCause, InstalledGroup, InstalledPairwise,
+    InterfaceCounts, InterfaceLayout, InterfaceProtection, InterfaceRole, Joins, Laying,
+    LayingBlock, Layout, LayoutRights, LinkCommands, LongestAmpdu, LowerMacCapabilities, NoBuffer,
+    NotLaid, PairwiseAt, PairwiseSlot, PlaceSet, PortBase, PortKey, PortRates, PortWake, Ppdu,
+    Protection, Publish, Published, QueueNow, RadioLayout, RadioPort, RateSupport, ReceiveOff,
+    ReceivePort, Receiving, Released, Rest, Retired, RetuneCause, RetuneFailure, RetunePoll,
+    Retuning, RingUnits, RoomsHome, Running, RxHead, RxMeta, Seal, Sent, SentOf, Settlement,
+    Signal, SingleEnd, SingleOutcome, SinglePhy, SingleResponse, SingleWent, Staged, StagedPlaces,
+    StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll,
+    StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs, TsfRunning,
+    TsfStopped, TxContender, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole,
+    Waiting,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
@@ -84,8 +84,6 @@ use oer_protocols_ieee80211_wire::frame::sequence_control;
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_protocols_radio_contracts_installation::branded;
-use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 
 /// The longest MPDU the model carries.
 pub const MODEL_MAX_MPDU: usize = 2304;
@@ -128,7 +126,7 @@ const MODEL_AMPDU: AmpduCapabilities = AmpduCapabilities {
 
 /// What the model serves.
 pub const MODEL_CAPABILITIES: LowerMacCapabilities = LowerMacCapabilities {
-    bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
+    bands: Band::Ghz2_4.set(),
     formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths {
         non_ht: Width::Mhz20.set(),
         ht: Width::Mhz20.set().union(Width::Mhz40.set()),
@@ -218,11 +216,8 @@ pub type StationAccessPointModel<const PAIRWISE: usize> = RadioLayout<(
 /// The model's rights of the layout `L`.
 pub type ModelRights<'id, L> = LayoutRights<'id, L>;
 
-/// A single's publication on the model: its retry plan at the model's
-/// rates.
-pub type ModelSingle<'id> = SinglePpdu<'id, ModelCaps>;
-/// An aggregate's publication on the model.
-pub type ModelAggregate<'id> = AggregatePpdu<'id, ModelCaps>;
+/// What of a publication a chain keeps.
+type WentAs = Ppdu<SingleWent, AggregateWent>;
 
 mod served {
     /// The layouts the model serves, of this crate alone.
@@ -839,15 +834,15 @@ impl<Q: TxQueue, R> Lists<Q, R> {
 /// Where a chain is: on the air with its publication, or ended with what
 /// the hardware observed of it.
 #[derive(Clone, Copy)]
-enum ChainIs<S, A> {
-    OnAir(Ppdu<S, A>),
-    Ended(Sent<S, A, ModelResponse, ModelResponse, ()>),
+enum ChainIs {
+    OnAir(WentAs),
+    Ended(Sent<ModelResponse, ModelResponse, ()>),
 }
 
 /// A chain on one of the model's hardware queues: the first `count`
 /// frames of its logical queue's list.
 #[derive(Clone, Copy)]
-struct Chain<Q, S, A> {
+struct Chain<Q> {
     /// The queue whose list it went from.
     from: Q,
     /// The hardware queue it went on.
@@ -855,7 +850,7 @@ struct Chain<Q, S, A> {
     count: ChainLength,
     /// The key that sealed it.
     sealed: Option<SealedUnder>,
-    is: ChainIs<S, A>,
+    is: ChainIs,
     /// It settled already: the fault gives it twice.
     again: bool,
 }
@@ -980,7 +975,7 @@ pub enum Fault {
     SettlesTwice,
     /// An ended chain goes from its queue and is told to nobody.
     SettlementLost,
-    /// Each chain out comes back with the plan that was published last.
+    /// Each chain out tells what went of the publication that was the last.
     LastPlanForAll,
     /// A rewrite lends the frames of the chain that is out.
     RewriteLendsTheChain,
@@ -1174,7 +1169,7 @@ pub struct ModelPort<
     /// The buffers lent.
     lent: Lent<Q>,
     /// The chains on the hardware queues, in the order they went.
-    chains: Vec<Chain<Q, ModelSingle<'id>, ModelAggregate<'id>>>,
+    chains: Vec<Chain<Q>>,
     fault: Option<Fault>,
     /// The air of each queue.
     airs: ByContender<Air>,
@@ -1256,29 +1251,6 @@ enum KeyOf {
     Pairwise(IndividualAddress),
     /// The group's of this key ID.
     Group(GroupKeyId),
-}
-
-/// Run `body` over the port of a fresh installation, which is not started:
-/// what the port answers of its capabilities, the rates of a publication
-/// among it, for a test or a comparison of what a chip does with one.
-/// It waits for nothing. `None` when the regulatory table does not permit
-/// channel 1 at 40 MHz.
-pub async fn with_port<R>(
-    body: impl for<'id> FnOnce(&ModelPort<'id, StationModel, MODEL_PLACES, ()>) -> R,
-) -> Option<R> {
-    let domain = RegulatoryDomain::of(Country::new(*b"DE").ok()?)?;
-    let channel = RegulatedChannel::from(Channel::ghz2_4(1, ChannelWidth::Mhz40Above).ok()?);
-    let channel = SupportedChannel::new(domain.permit(channel).ok()?)?;
-    let answered = branded::<PortPools<StationModel>, _>(async |mint, _grant| {
-        let mut install = mint.into_pools();
-        let mut port = ModelPort::new(install.key, channel);
-        let answer = body(&port);
-        let units = core::future::poll_fn(|cx| port.poll_units_home(cx)).await;
-        let retired = port.retire(install.stopped, units);
-        let rooms = install.gate.rooms_home(retired);
-        (port.release(rooms, install.right), answer)
-    });
-    Some(answered.await)
 }
 
 impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACES, R, Q> {
@@ -1850,12 +1822,12 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             }
             let on_air = on_air_at(&ppdu);
             chain.is = ChainIs::Ended(match ppdu {
-                Ppdu::Single(plan) => {
+                Ppdu::Single(went) => {
                     let asked = self.lists.of(chain.from).next();
                     // The bits of the window from its start, as the lever names an aggregate's
                     // frames by their positions.
                     let report = asked
-                        .filter(|_| plan.response == TxResponse::BlockAck)
+                        .filter(|_| went.response == TxResponse::BlockAck)
                         .and_then(|frame| parse_compressed_block_ack_request(&frame.mpdu))
                         .map(|request| {
                             let bits = match core::mem::take(&mut self.says) {
@@ -1866,17 +1838,17 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                             BlockAckReport::new(request.starting_sequence, bits)
                         });
                     let report = report.filter(|_| fault != Some(Fault::BlockAckAsAck));
-                    let told = match (fault, plan.response) {
+                    let told = match (fault, went.response) {
                         (Some(Fault::BlockAckAsAck), TxResponse::BlockAck) => TxResponse::Ack,
                         (Some(Fault::UnsolicitedTimesOut), TxResponse::None) => TxResponse::Ack,
                         (_, response) => response,
                     };
                     Sent::Single {
-                        plan,
+                        went,
                         outcome: single_end(on_air, told, air, report),
                     }
                 }
-                Ppdu::Aggregate(plan) => {
+                Ppdu::Aggregate(went) => {
                     let frames = self.lists.of(chain.from).take(chain.count.get());
                     let report = block_ack(
                         frames.map(|frame| frame.mpdu.as_slice()),
@@ -1887,7 +1859,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                         (_, air) => air,
                     };
                     Sent::Aggregate {
-                        plan,
+                        went,
                         outcome: aggregate_end(on_air, air, report),
                     }
                 }
@@ -1968,12 +1940,12 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             };
             let aborted = TxOutcome::Indeterminate(IndeterminateCause::Aborted);
             chain.is = ChainIs::Ended(match ppdu {
-                Ppdu::Single(plan) => Sent::Single {
-                    plan,
+                Ppdu::Single(went) => Sent::Single {
+                    went,
                     outcome: aborted,
                 },
-                Ppdu::Aggregate(plan) => Sent::Aggregate {
-                    plan,
+                Ppdu::Aggregate(went) => Sent::Aggregate {
+                    went,
                     outcome: TxOutcome::Indeterminate(IndeterminateCause::Aborted),
                 },
             });
@@ -1992,10 +1964,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     }
 
     /// The chain out of `contender`'s hardware queue.
-    fn out_of(
-        &self,
-        contender: TxContender,
-    ) -> Option<&Chain<Q, ModelSingle<'id>, ModelAggregate<'id>>> {
+    fn out_of(&self, contender: TxContender) -> Option<&Chain<Q>> {
         let hardware = self.hardware(contender);
         self.chains
             .iter()
@@ -2066,19 +2035,19 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
 }
 /// The rate a publication goes at and the protection it goes behind: an
 /// aggregate's, or a single's stage.
-fn going(ppdu: &Ppdu<ModelSingle<'_>, ModelAggregate<'_>>) -> (Went, PhyRate, Vec<Protection>) {
+fn going(ppdu: &WentAs) -> (Went, PhyRate, Vec<Protection>) {
     match ppdu {
-        Ppdu::Single(stage) => (Went::Single, stage.rate.get(), std::vec![stage.protection]),
+        Ppdu::Single(stage) => (Went::Single, stage.rate, std::vec![stage.protection]),
         Ppdu::Aggregate(aggregate) => (
             Went::Aggregate,
-            aggregate.rate.get(),
+            aggregate.rate,
             std::vec![aggregate.protection],
         ),
     }
 }
 
 /// The air's record of the rate a chain went at.
-fn on_air_at(ppdu: &Ppdu<ModelSingle<'_>, ModelAggregate<'_>>) -> OnAirAir {
+fn on_air_at(ppdu: &WentAs) -> OnAirAir {
     let (_, rate, _) = going(ppdu);
     OnAirAir {
         transmissions: NonZeroU16::MIN,
@@ -2493,8 +2462,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> TxTypes
 }
 
 impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
-    TxPort<Q, R, ModelSingle<'id>, ModelAggregate<'id>, MODEL_TX_BYTES, MODEL_TX_BUFFERS>
-    for ModelPort<'id, L, PLACES, R, Q>
+    TxPort<Q, R, ModelCaps, MODEL_TX_BYTES, MODEL_TX_BUFFERS> for ModelPort<'id, L, PLACES, R, Q>
 {
     fn lend(&mut self, queue: Q, front: FrontLength) -> Result<ModelRoom, NoBuffer> {
         self.call();
@@ -2587,10 +2555,10 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         }
     }
 
-    fn publish<K: Ieee80211Capabilities>(
+    fn publish<'c>(
         &mut self,
         queue: Q,
-        publication: &mut impl Publish<R, ModelSingle<'id>, ModelAggregate<'id>, K>,
+        publication: &mut impl Publish<'c, R, ModelCaps>,
     ) -> Published<R> {
         // A publication answers no chain: a chain ends at the next
         // settlement or service, after the time its air took.
@@ -2638,7 +2606,11 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
                 count
             }
         };
-        let (single, rate, protection) = going(&ppdu);
+        let went = match &ppdu {
+            Ppdu::Single(plan) => Ppdu::Single(plan.went()),
+            Ppdu::Aggregate(plan) => Ppdu::Aggregate(plan.went()),
+        };
+        let (single, rate, protection) = going(&went);
         let color = match ppdu {
             Ppdu::Single(stage) => match stage.rate.phy() {
                 SinglePhy::He(HeSu { color, .. }) => Some(color),
@@ -2710,7 +2682,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         if self.has(Fault::LastPlanForAll) {
             for chain in &mut self.chains {
                 if let ChainIs::OnAir(plan) = &mut chain.is {
-                    *plan = ppdu;
+                    *plan = went;
                 }
             }
         }
@@ -2719,16 +2691,13 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             on: self.on(contender),
             count,
             sealed,
-            is: ChainIs::OnAir(ppdu),
+            is: ChainIs::OnAir(went),
             again: false,
         });
         Published::Sent
     }
 
-    fn settle<T: Settlement<R>>(
-        &mut self,
-        ended: impl FnOnce(Q, SentOf<Self, ModelSingle<'id>, ModelAggregate<'id>>) -> T,
-    ) -> Option<T> {
+    fn settle<T: Settlement<R>>(&mut self, ended: impl FnOnce(Q, SentOf<Self>) -> T) -> Option<T> {
         self.call();
         self.answer();
         let (at, sent) = self

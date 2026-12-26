@@ -16,11 +16,10 @@ use oer_portable_memory_dma::{
 use oer_portable_memory_placement::{OfOneTest, zeroed::ZeroedStatic};
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, EdcaParameterSet, GroupAt, PairwiseAt, PortRates, Protection, SupportedEdca,
+    BackoffDraw, Channel, ChannelWidth, EdcaParameterSet, GroupAt, Ieee80211Capabilities,
+    OnChannel, PairwiseAt, Protection, SupportedEdca,
 };
-use oer_protocols_ieee80211_testing_model::{
-    MODEL_PLACES, ModelCaps, ModelPort, StationModel, with_port,
-};
+use oer_protocols_ieee80211_testing_model::ModelCaps;
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{
@@ -108,19 +107,24 @@ pub(crate) fn installation<B: Brand<Window = DmaWindow>, const PLACE: usize, con
 type Chain = u8;
 
 /// A single's publication and an aggregate's.
-pub(crate) type Single<'id, K = ModelCaps> = SinglePpdu<'id, K>;
-pub(crate) type Burst<'id, K = ModelCaps> = AggregatePpdu<'id, K>;
+type Single<'c> = SinglePpdu<'c, ModelCaps>;
+type Burst<'c> = AggregatePpdu<'c, ModelCaps>;
 
-/// The port that checks the rates of these tests' publications.
-type RatePort<'id> = ModelPort<'id, StationModel, MODEL_PLACES, ()>;
+/// Run `act` with the mint of a channel of 40 MHz, which carries every rate that these tests send at.
+pub(crate) fn minting<K: Ieee80211Capabilities, R>(
+    act: impl for<'c> FnOnce(&OnChannel<'c, K>) -> R,
+) -> R {
+    let channel = Channel::ghz2_4(1, ChannelWidth::Mhz40Above).expect("a channel of the band");
+    OnChannel::model(channel, act)
+}
 
 /// The device of these tests.
-type Lent<'a, 'm, 'id, M, B> =
-    TxDevice<'a, 'm, 'id, M, ModelCaps, Ticking, Raised, Chain, B, PLACE, COUNT, BYTES>;
+type Lent<'a, 'm, M, B> =
+    TxDevice<'a, 'm, M, ModelCaps, Ticking, Raised, Chain, B, PLACE, COUNT, BYTES>;
 
 /// A free queue's view of these tests.
-type Unlinked<'d, 'a, 'm, 'id, M, B> =
-    TxFree<'d, 'a, 'm, 'id, M, ModelCaps, Ticking, Raised, Chain, B, PLACE, COUNT, BYTES>;
+type Unlinked<'d, 'a, 'm, M, B> =
+    TxFree<'d, 'a, 'm, M, Ticking, Raised, Chain, B, PLACE, COUNT, BYTES>;
 
 /// The frame laid at `at` as the book gives it, its room lent.
 fn given<B: Brand>(
@@ -155,14 +159,14 @@ fn protection(chain: Chain) -> Protection {
 }
 
 /// A single at `rate` that solicits `response`, chain `chain`'s.
-pub(crate) fn single<'id, K>(
-    port: &impl PortRates<'id, Caps = K>,
+fn single<'c>(
+    on: &OnChannel<'c, ModelCaps>,
     rate: PhyRate,
     response: TxResponse,
     chain: Chain,
-) -> Single<'id, K> {
+) -> Single<'c> {
     SinglePpdu {
-        rate: port
+        rate: on
             .rate(rate)
             .expect("the port sends it")
             .in_bss(BssColor::ZERO),
@@ -172,14 +176,14 @@ pub(crate) fn single<'id, K>(
 }
 
 /// An aggregate at `rate` to a recipient of `spacing`, chain `chain`'s.
-fn burst<'id, K>(
-    port: &impl PortRates<'id, Caps = K>,
+fn burst<'c>(
+    on: &OnChannel<'c, ModelCaps>,
     rate: PhyRate,
     spacing: MinimumMpduStartSpacing,
     chain: Chain,
-) -> Burst<'id, K> {
-    let rate = port.rate(rate).expect("the port sends it");
-    let rate = port.ampdu_rate(rate).expect("the port aggregates at it");
+) -> Burst<'c> {
+    let rate = on.rate(rate).expect("the port sends it");
+    let rate = on.ampdu_rate(rate).expect("the port aggregates at it");
     AggregatePpdu {
         rate: rate.in_bss(BssColor::ZERO),
         minimum: rate.minimum_subframe(spacing),
@@ -267,8 +271,7 @@ fn contention() -> (Contention<ModelCaps>, RemainingLifetime) {
 }
 
 /// What a test is lent: the model of the queues and the device's parts.
-struct Bench<'a, 'm, 'id, M: MacPlacement, B: Brand<Window = DmaWindow>> {
-    port: &'a RatePort<'id>,
+struct Bench<'a, 'm, M: MacPlacement, B: Brand<Window = DmaWindow>> {
     log: &'a JournalLog<MacTransmitQueues<AsWritten>>,
     queues: &'a MacTransmitQueues<AsWritten>,
     mac: &'a mut MacTransmit<'m, M>,
@@ -277,15 +280,15 @@ struct Bench<'a, 'm, 'id, M: MacPlacement, B: Brand<Window = DmaWindow>> {
     installation: &'a mut TxInstallation<B, PLACE, COUNT, BYTES>,
     /// The room of each place's frame, at the place's index.
     rooms: &'a mut Vec<TxRoom<B, PLACE, BYTES>>,
-    air: &'a mut TxAir<'id, ModelCaps, Chain>,
+    air: &'a mut TxAir<Chain>,
     powers: &'a TxPowerTable,
     counter: &'a Ticking,
     raised: &'a mut Raised,
 }
 
-impl<'m, 'id, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, 'id, M, B> {
+impl<'m, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, M, B> {
     /// The device, lent for one call.
-    fn device(&mut self) -> Lent<'_, 'm, 'id, M, B> {
+    fn device(&mut self) -> Lent<'_, 'm, M, B> {
         TxDevice {
             mac: TxMac::Runs(&mut *self.mac, self.powers),
             parts: TxParts {
@@ -294,6 +297,7 @@ impl<'m, 'id, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, 'id, 
                 counter: self.counter,
                 indication: &mut *self.raised,
             },
+            sends: PhantomData,
         }
     }
 
@@ -323,8 +327,10 @@ impl<'m, 'id, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, 'id, 
         response: TxResponse,
         chain: Chain,
     ) {
-        let ppdu = single(self.port, RATE, response, chain);
-        self.send_ppdu::<I>(queue, buffer, key, ppdu, chain);
+        minting(|on| {
+            let ppdu = single(on, RATE, response, chain);
+            self.send_ppdu::<I>(queue, buffer, key, ppdu, chain);
+        });
     }
 
     /// [`send`](Self::send) of the publication `ppdu`.
@@ -333,7 +339,7 @@ impl<'m, 'id, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, 'id, 
         queue: Index<TX_QUEUES>,
         buffer: Index<COUNT>,
         key: Option<ChainKey>,
-        ppdu: Single<'id>,
+        ppdu: Single<'_>,
         chain: Chain,
     ) {
         let (contention, lifetime) = contention();
@@ -373,16 +379,18 @@ impl<'m, 'id, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, 'id, 
         spacing: MinimumMpduStartSpacing,
         chain: Chain,
     ) {
-        let ppdu = burst(self.port, burst_rate(), spacing, chain);
         let (contention, lifetime) = contention();
         let after = |at: usize| frames.get(at + 1).map(|(at, _)| *at);
         self.linked(queue, |rooms, free| {
-            let mut linking = free.link_aggregate(given(rooms, frames[0]), after(0), &ppdu);
-            for (at, frame) in frames.into_iter().enumerate().skip(1) {
-                linking.frame(given(rooms, frame), after(at));
-            }
-            let linked = linking.linked();
-            linked.start(chain, key, contention, lifetime);
+            minting(|on| {
+                let ppdu = burst(on, burst_rate(), spacing, chain);
+                let mut linking = free.link_aggregate(given(rooms, frames[0]), after(0), &ppdu);
+                for (at, frame) in frames.into_iter().enumerate().skip(1) {
+                    linking.frame(given(rooms, frame), after(at));
+                }
+                let linked = linking.linked();
+                linked.start(chain, key, contention, lifetime);
+            });
         });
     }
 
@@ -390,7 +398,7 @@ impl<'m, 'id, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, 'id, 
     fn linked(
         &mut self,
         queue: Index<TX_QUEUES>,
-        run: impl FnOnce(&mut [TxRoom<B, PLACE, BYTES>], Unlinked<'_, '_, 'm, 'id, M, B>),
+        run: impl FnOnce(&mut [TxRoom<B, PLACE, BYTES>], Unlinked<'_, '_, 'm, M, B>),
     ) {
         let mut rooms = core::mem::take(self.rooms);
         let mut device = self.device();
@@ -437,7 +445,7 @@ impl<'m, 'id, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, 'id, 
         device.air_is(queue)
     }
 
-    /// Settle a chain that ended: it comes back with the plan it went with.
+    /// Settle a chain that ended: it tells what went of its own.
     fn end(&mut self) -> Ending {
         let mut device = self.device();
         let Some(ended) = device.ended() else {
@@ -447,12 +455,12 @@ impl<'m, 'id, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, 'id, 
             return Ending::Unsettled;
         };
         match sent {
-            Sent::Single { plan, outcome } => {
-                assert_eq!(plan.protection, protection(chain), "its own chain's");
+            Sent::Single { went, outcome } => {
+                assert_eq!(went.protection, protection(chain), "its own chain's");
                 Ending::Settled(chain, outcome)
             }
-            Sent::Aggregate { plan, outcome } => {
-                assert_eq!(plan.protection, protection(chain), "its own chain's");
+            Sent::Aggregate { went, outcome } => {
+                assert_eq!(went.protection, protection(chain), "its own chain's");
                 Ending::Aggregate(chain, outcome)
             }
         }
@@ -474,21 +482,7 @@ enum Ending {
 /// place is retired at the MAC's reset after `run`.
 fn bench<B: Brand<Window = DmaWindow>, R>(
     stock: &mut Stock<B, PLACE>,
-    run: impl for<'id> FnOnce(&mut Bench<'_, '_, 'id, Journal<'_>, B>) -> R,
-) -> R {
-    let asked = core::pin::pin!(with_port(|port| bench_over(port, stock, run)));
-    let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-    match core::future::Future::poll(asked, &mut cx) {
-        core::task::Poll::Ready(Some(answer)) => answer,
-        _ => panic!("the model's port answers at once"),
-    }
-}
-
-/// [`bench`] whose publications' rates `port` checks.
-fn bench_over<'id, B: Brand<Window = DmaWindow>, R>(
-    port: &RatePort<'id>,
-    stock: &mut Stock<B, PLACE>,
-    run: impl FnOnce(&mut Bench<'_, '_, 'id, Journal<'_>, B>) -> R,
+    run: impl FnOnce(&mut Bench<'_, '_, Journal<'_>, B>) -> R,
 ) -> R {
     let mut log = JournalLog::new(MacTransmitQueues::new(AsWritten));
     let memories = RadioMemories::new(&mut log, 0);
@@ -511,7 +505,6 @@ fn bench_over<'id, B: Brand<Window = DmaWindow>, R>(
         let counter = Ticking::default();
         let mut raised = Raised::default();
         let result = run(&mut Bench {
-            port,
             log,
             queues: log.answers(),
             mac: &mut mac,
@@ -1015,15 +1008,14 @@ fn a_start_programs_the_heads_interface_its_keys_entry_and_the_publications_valu
     let first = ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST));
     let group = ChainKey::Group(GroupAt::at(Index::<2>::constant::<1>()));
     bench!(|bench| {
-        let ppdu = single(bench.port, RATE, TxResponse::Ack, 1);
-        let end = |bench: &mut Bench<'_, '_, '_, _, _>| {
+        let end = |bench: &mut Bench<'_, '_, _, _>| {
             bench.queues.take_on_air(MODEL_QUEUE);
             bench.queues.end(MODEL_QUEUE);
             assert!(matches!(bench.end(), Ending::Settled(1, _)));
         };
         // The words' other fields are what a chain before left in them: one and the same before
         // each that is compared.
-        let before = |bench: &mut Bench<'_, '_, '_, _, _>| {
+        let before = |bench: &mut Bench<'_, '_, _, _>| {
             bench.send::<Station>(QUEUE, FIRST, None, TxResponse::Ack, 1);
             end(bench);
         };
@@ -1038,13 +1030,19 @@ fn a_start_programs_the_heads_interface_its_keys_entry_and_the_publications_valu
         ] {
             before(bench);
             let written = bench.written(|bench| match role {
-                VifRole::Station => bench.send_ppdu::<Station>(QUEUE, FIRST, key, ppdu, 1),
-                VifRole::AccessPoint => bench.send_ppdu::<AccessPoint>(QUEUE, FIRST, key, ppdu, 1),
+                VifRole::Station => {
+                    bench.send::<Station>(QUEUE, FIRST, key, TxResponse::Ack, 1);
+                }
+                VifRole::AccessPoint => {
+                    bench.send::<AccessPoint>(QUEUE, FIRST, key, TxResponse::Ack, 1);
+                }
             });
             end(bench);
             let psdu = TxPsdu::<BYTES>::of(Length::constant::<24>(), mic(sealed(key)));
-            let program =
-                program::single(&ppdu, psdu, settings(interface(role), entry), bench.powers);
+            let program = minting(|on| {
+                let ppdu = single(on, RATE, TxResponse::Ack, 1);
+                program::single(&ppdu, psdu, settings(interface(role), entry), bench.powers)
+            });
             before(bench);
             let expected = bench.written(|bench| {
                 bench
@@ -1068,8 +1066,10 @@ fn a_start_programs_the_heads_interface_its_keys_entry_and_the_publications_valu
 fn a_singles_entry_names_its_formats_container() {
     bench!(|bench| {
         for (chain, rate, s_mpdu) in [(1, he_rate(), true), (2, RATE, false)] {
-            let ppdu = single(bench.port, rate, TxResponse::Ack, chain);
-            bench.send_ppdu::<Station>(QUEUE, FIRST, None, ppdu, chain);
+            minting(|on| {
+                let ppdu = single(on, rate, TxResponse::Ack, chain);
+                bench.send_ppdu::<Station>(QUEUE, FIRST, None, ppdu, chain);
+            });
             assert_eq!(bench.frame(FIRST), (0, 0, s_mpdu, None), "{rate:?}");
             bench.queues.take_on_air(MODEL_QUEUE);
             bench.queues.end(MODEL_QUEUE);
@@ -1096,7 +1096,7 @@ fn an_aggregate_is_linked_in_the_books_order_and_told_whole_to_its_program() {
     bench!(|bench| {
         let [a, b, c] = [2, 0, 3].map(|at| Index::<COUNT>::new(at).expect("a buffer"));
         let frames = [(a, 30), (b, 57), (c, 24)];
-        let send = |bench: &mut Bench<'_, '_, '_, _, _>| {
+        let send = |bench: &mut Bench<'_, '_, _, _>| {
             bench.send_aggregate::<AccessPoint, 3>(QUEUE, frames, None, SPACING, 9);
         };
         send(bench);
@@ -1113,14 +1113,14 @@ fn an_aggregate_is_linked_in_the_books_order_and_told_whole_to_its_program() {
 /// The chain `chain` on [`QUEUE`] ended and sent again by `send`: the start
 /// writes what the program of an aggregate of `octets` and `count` frames
 /// does, headed by the buffer, the interface and the key's entry of `head`.
-fn assert_programmed<'id, M: MacPlacement, B: Brand<Window = DmaWindow>>(
-    bench: &mut Bench<'_, '_, 'id, M, B>,
-    send: impl Fn(&mut Bench<'_, '_, 'id, M, B>),
+fn assert_programmed<M: MacPlacement, B: Brand<Window = DmaWindow>>(
+    bench: &mut Bench<'_, '_, M, B>,
+    send: impl Fn(&mut Bench<'_, '_, M, B>),
     (head, interface, entry): (Index<COUNT>, MacInterface, usize),
     (octets, count): (u32, usize),
     chain: Chain,
 ) {
-    let end = |bench: &mut Bench<'_, '_, 'id, M, B>| {
+    let end = |bench: &mut Bench<'_, '_, M, B>| {
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end(MODEL_QUEUE);
         assert!(matches!(bench.end(), Ending::Aggregate(ended, _) if ended == chain));
@@ -1131,15 +1131,15 @@ fn assert_programmed<'id, M: MacPlacement, B: Brand<Window = DmaWindow>>(
     let (contention, lifetime) = contention();
     let rest = Length::<{ COUNT - 1 }>::new(count - 1).expect("the buffers hold them");
     let key = MacKeyEntryIndex::new(entry).expect("an entry of the table");
-    let program = program::aggregate(
-        &burst(bench.port, burst_rate(), SPACING, chain),
-        Ampdu {
-            octets: PsduOctets::new(octets),
-            count: MacTxDescriptorCount::of_head_and(rest),
-        },
-        settings(contention, lifetime, interface, key),
-        bench.powers,
-    );
+    let ampdu = Ampdu {
+        octets: PsduOctets::new(octets),
+        count: MacTxDescriptorCount::of_head_and(rest),
+    };
+    let program = minting(|on| {
+        let ppdu = burst(on, burst_rate(), SPACING, chain);
+        let settings = settings(contention, lifetime, interface, key);
+        program::aggregate(&ppdu, ampdu, settings, bench.powers)
+    });
     let expected = bench.written(|bench| {
         bench
             .mac
@@ -1153,7 +1153,7 @@ fn assert_programmed<'id, M: MacPlacement, B: Brand<Window = DmaWindow>>(
 #[test]
 fn a_stopped_radios_device_settles_and_starts_nothing() {
     bench!(|bench| {
-        let stopped = |bench: &mut Bench<'_, '_, '_, _, _>| {
+        let stopped = |bench: &mut Bench<'_, '_, _, _>| {
             let mut device = bench.device();
             device.mac = TxMac::Stopped;
             let said = device.has_ended();
@@ -1202,7 +1202,7 @@ fn an_ended_chain_is_said_until_it_is_settled() {
 fn an_aggregates_length_holds_the_mic_the_mac_appends() {
     bench!(|bench| {
         let second = Index::constant::<1>();
-        let send = |bench: &mut Bench<'_, '_, '_, _, _>| {
+        let send = |bench: &mut Bench<'_, '_, _, _>| {
             let frames = [(FIRST, 44), (second, 44)];
             bench.send_aggregate::<Station, 2>(QUEUE, frames, Some(KEY), SPACING, 1);
         };
@@ -1257,7 +1257,7 @@ fn a_kept_frame_is_linked_anew_without_the_delimiters_and_the_link_it_had() {
                 (at, bench.lay::<Station>(at, None, length))
             })
         };
-        let end = |bench: &mut Bench<'_, '_, '_, _, _>, chain| {
+        let end = |bench: &mut Bench<'_, '_, _, _>, chain| {
             bench.queues.take_on_air(MODEL_QUEUE);
             bench.queues.end(MODEL_QUEUE);
             assert!(matches!(bench.end(), Ending::Aggregate(ended, _) if ended == chain));
@@ -1273,11 +1273,13 @@ fn a_kept_frame_is_linked_anew_without_the_delimiters_and_the_link_it_had() {
         assert_eq!(bench.frame(FIRST), (0, 0, false, None));
         end(bench, 2);
 
-        let alone = single(bench.port, RATE, TxResponse::Ack, 3);
         let (contention, lifetime) = contention();
         bench.linked(QUEUE, |rooms, free| {
-            free.link_single(given(rooms, last), &alone)
-                .start(3, None, contention, lifetime);
+            minting(|on| {
+                let alone = single(on, RATE, TxResponse::Ack, 3);
+                free.link_single(given(rooms, last), &alone)
+                    .start(3, None, contention, lifetime);
+            });
         });
         assert_eq!(bench.frame(second), (0, 0, false, None));
     });
@@ -1289,7 +1291,7 @@ fn a_kept_frame_is_linked_anew_without_the_delimiters_and_the_link_it_had() {
 fn an_aggregate_ends_as_its_queue_says() {
     bench!(|bench| {
         let frames = [(FIRST, 24), (Index::constant::<1>(), 24)];
-        let send = |bench: &mut Bench<'_, '_, '_, _, _>, chain| {
+        let send = |bench: &mut Bench<'_, '_, _, _>, chain| {
             bench.send_aggregate::<Station, 2>(QUEUE, frames, None, SPACING, chain);
         };
         send(bench, 1);

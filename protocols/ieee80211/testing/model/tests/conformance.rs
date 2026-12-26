@@ -7,18 +7,17 @@ use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregatePpdu, ChainKey, Channel, ChannelWidth, Contention, Delivery, FrameSet,
     FrontLength, GateNow, InterfaceProtection, InterfaceRole, Joins, Laying, LayoutRights,
-    PairwiseAt, PhyRate, PortPools, PortRates, Ppdu, Protection, Publish, Published, RadioPort,
-    ReceiveOff, ReceiveRule, RegulatedChannel, Round, RuleNow, RulePlace, Running, RxMeta, Seal,
-    Sent, Settlement, SingleEnd, SingleResponse, StartPoll, Station, StationReceive, StopFrom,
-    StopPoll, StopRight, Stopped, SupportedChannel, SupportedFilter, TxOutcome, TxPort, TxResponse,
-    TxStage,
+    OnChannel, PairwiseAt, PhyRate, PortPools, PortRates, Ppdu, Protection, Publish, Published,
+    RadioPort, ReceiveOff, ReceiveRule, RegulatedChannel, Round, RuleNow, RulePlace, Running,
+    RxMeta, Seal, Sent, Settlement, SingleEnd, SinglePpdu, SingleResponse, StartPoll, Station,
+    StationReceive, StopFrom, StopPoll, StopRight, Stopped, SupportedChannel, SupportedFilter,
+    TxOutcome, TxPort, TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, Air, Anomaly, Fault, HardwareState, InterfaceState, MODEL_PLACES,
-    MODEL_SHORT_AMPDU_MCS, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelAggregate, ModelBlock, ModelCaps,
-    ModelPort, ModelRoom, ModelSingle, Programmed, Served, Stamp, StationAccessPointModel,
-    StationModel, Switched,
+    MODEL_SHORT_AMPDU_MCS, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelBlock, ModelCaps, ModelPort,
+    ModelRoom, Programmed, Served, Stamp, StationAccessPointModel, StationModel, Switched,
 };
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtRate, LegacyRate, PpduBandwidth};
@@ -51,47 +50,34 @@ fn channel(number: u8) -> SupportedChannel<ModelCaps> {
     .unwrap()
 }
 
-/// A single at 6 Mb/s, sent once.
-fn single<'id, L: Served, R>(port: &ModelPort<'id, L, MODEL_PLACES, R>) -> ModelSingle<'id> {
-    let rate = port
-        .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
-        .expect("the model sends 6 Mb/s");
-    TxStage {
-        rate: rate.in_bss(BssColor::ZERO),
-        protection: Protection::None,
-        response: TxResponse::Ack,
-    }
-}
-
-/// An aggregate at the model's short HT rate.
-fn aggregate<'id, L: Served, R>(port: &ModelPort<'id, L, MODEL_PLACES, R>) -> ModelAggregate<'id> {
-    let rate = PhyRate::Ht(
+/// The model's short HT rate.
+fn short() -> PhyRate {
+    PhyRate::Ht(
         HtRate::new(
             MODEL_SHORT_AMPDU_MCS,
             PpduBandwidth::Mhz20,
             HtGuardInterval::Normal,
         )
         .unwrap(),
-    );
-    let rate = port.rate(rate).expect("the model sends the HT rate");
-    let rate = port
-        .ampdu_rate(rate)
-        .expect("the model aggregates at the HT rate");
-    AggregatePpdu {
-        rate: rate.in_bss(BssColor::ZERO),
-        minimum: rate
-            .minimum_subframe(oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::Us16),
-        protection: Protection::None,
-    }
+    )
 }
 
-/// A publication of one single, and the key it names when it is sealed.
-struct One<S>(S, ChainKey);
+/// A publication of one single at 6 Mb/s, and the key it names when it is sealed.
+struct One<'a, 'c>(&'a OnChannel<'c, ModelCaps>, ChainKey);
+
+/// Publish the head of `category` alone, under `key` when it is sealed.
+fn publish_one<L: Served, R: Copy>(
+    port: &mut ModelPort<'_, L, MODEL_PLACES, R>,
+    category: WmmAccessCategory,
+    key: ChainKey,
+) -> Published<R> {
+    port.on_channel(|port, on| port.publish(category, &mut One(on, key)))
+}
 
 /// The first pairwise place of an interface.
 const FIRST_KEY: ChainKey = ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST));
 
-impl<R, S: Copy, A> Publish<R, S, A, ModelCaps> for One<S> {
+impl<'c, R> Publish<'c, R, ModelCaps> for One<'_, 'c> {
     fn contention(&mut self) -> Contention<ModelCaps> {
         suite::transmit::a_contention()
     }
@@ -107,8 +93,17 @@ impl<R, S: Copy, A> Publish<R, S, A, ModelCaps> for One<S> {
         suite::transmit::a_lifetime()
     }
 
-    fn first(&mut self, _head: &R, _next: Option<&R>) -> Option<Ppdu<S, A>> {
-        Some(Ppdu::Single(self.0))
+    fn first(
+        &mut self,
+        _head: &R,
+        _next: Option<&R>,
+    ) -> Option<Ppdu<SinglePpdu<'c, ModelCaps>, AggregatePpdu<'c, ModelCaps>>> {
+        let stage = TxStage {
+            rate: self.0.legacy(LegacyRate::Ofdm6M),
+            protection: Protection::None,
+            response: TxResponse::Ack,
+        };
+        Some(Ppdu::Single(stage.in_bss(BssColor::ZERO)))
     }
 
     fn joins(&mut self, _next: &R) -> Joins {
@@ -138,7 +133,7 @@ impl<R> Settlement<R> for Leave {
 }
 
 /// Whether the chain `sent` tells of was acknowledged.
-fn acknowledged<S, A, K, B, D>(sent: &Sent<S, A, K, B, D>) -> suite::Acknowledged {
+fn acknowledged<K, B, D>(sent: &Sent<K, B, D>) -> suite::Acknowledged {
     if let Sent::Single {
         outcome: TxOutcome::Indeterminate(_),
         ..
@@ -245,9 +240,8 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     }
     fn send<I: InterfaceRole>(&mut self, category: WmmAccessCategory) {
         lay_one::<I, _, _>(&mut self.port, category, Seal::Open, 0);
-        let mut one = One(single(&self.port), FIRST_KEY);
         assert_eq!(
-            self.port.publish(category, &mut one),
+            publish_one(&mut self.port, category, FIRST_KEY),
             Published::Sent,
             "the frame goes"
         );
@@ -930,42 +924,19 @@ struct TxModel<'id> {
 
 impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxModel<'id> {
     type Port = TxPortOf<'id>;
-    type Single = ModelSingle<'id>;
-    type Aggregate = ModelAggregate<'id>;
     type Caps = ModelCaps;
 
     fn port(&mut self) -> &mut Self::Port {
         &mut self.port
     }
-    fn single(&self) -> Self::Single {
-        single(&self.port)
+    fn on_channel<R>(
+        &mut self,
+        call: impl for<'c> FnOnce(&mut Self::Port, &OnChannel<'c, ModelCaps>) -> R,
+    ) -> R {
+        self.port.on_channel(call)
     }
-    fn asking(&self) -> Self::Single {
-        TxStage {
-            response: TxResponse::BlockAck,
-            ..single(&self.port)
-        }
-    }
-    fn unsolicited(&self) -> Self::Single {
-        TxStage {
-            response: TxResponse::None,
-            ..single(&self.port)
-        }
-    }
-    fn aggregate(&self) -> Self::Aggregate {
-        aggregate(&self.port)
-    }
-    /// The rate, the protection and an aggregate's minimum subframe.
-    type Told = (PhyRate, Protection, Option<u32>);
-    fn told(ppdu: &Ppdu<Self::Single, Self::Aggregate>) -> Self::Told {
-        match ppdu {
-            Ppdu::Single(stage) => (stage.rate.get(), stage.protection, None),
-            Ppdu::Aggregate(aggregate) => (
-                aggregate.rate.get(),
-                aggregate.protection,
-                Some(aggregate.minimum.distance().get()),
-            ),
-        }
+    fn aggregate_rate(&self) -> PhyRate {
+        short()
     }
     fn contention(&self) -> Contention<ModelCaps> {
         suite::transmit::a_contention()
@@ -1103,9 +1074,8 @@ fn send_one(model: &mut TxModel<'_>, category: WmmAccessCategory, key: Option<Ch
     let record = suite::transmit::Record::laid(7);
     let seal = key.map_or(Seal::Open, |_| Seal::Ccmp128);
     lay_one::<Station, _, _>(&mut model.port, category, seal, record);
-    let mut one = One(single(&model.port), key.unwrap_or(FIRST_KEY));
     assert_eq!(
-        model.port.publish(category, &mut one),
+        publish_one(&mut model.port, category, key.unwrap_or(FIRST_KEY)),
         Published::Sent,
         "the frame goes"
     );
@@ -1345,9 +1315,8 @@ fn a_packet_number_of_two_frames_is_counted() {
                         })
                     });
             assert_eq!(laid, Ok(()));
-            let mut one = One(single(&model.port), FIRST_KEY);
             assert_eq!(
-                model.port.publish(WmmAccessCategory::Voice, &mut one),
+                publish_one(&mut model.port, WmmAccessCategory::Voice, FIRST_KEY),
                 Published::Sent
             );
             assert_eq!(settle_one(model), Some(WmmAccessCategory::Voice));
@@ -1581,7 +1550,7 @@ fails! { transmit:
     an_ended_chain_fails_when_nobody_is_told: SettlementLost,
         "each chain settles once, under its queue and of its frame", each_ended_chain_settles_once;
     two_chains_fail_when_both_have_the_last_plan: LastPlanForAll,
-        "the single comes back with its own plan", two_chains_out_each_settle_with_their_own_plan;
+        "the single tells what went of its own", two_chains_out_each_settle_with_their_own_plan;
     a_withdrawal_fails_when_it_takes_the_newest: NewestWithdrawn,
         "the oldest of those that wait", a_withdrawal_takes_the_oldest_that_waits;
     a_rewrite_fails_when_it_lends_the_chains_own: RewriteLendsTheChain,

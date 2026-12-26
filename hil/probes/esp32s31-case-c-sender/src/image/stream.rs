@@ -6,8 +6,8 @@
 use super::installed::Layout;
 use super::rates::{Caps, ampdu_air, single_air};
 use super::transmit::{
-    Addresses, AggregatePlan, BUFFERS, BYTES, FRAME, KEY, ProbePort, Record, Sender, SinglePlan,
-    TxBuffer, edca, install_key, remove_key, tx_phase,
+    Addresses, BUFFERS, BYTES, FRAME, KEY, ProbePort, Record, Sender, TxBuffer, edca, install_key,
+    remove_key, tx_phase,
 };
 use super::{Duration, Failure, Timer, service, wait_micros};
 use core::marker::PhantomData;
@@ -17,11 +17,11 @@ use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport, FrameRoom, FrontLength,
-    HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid,
-    OpenGate, PortBase, PortRate, PortRates, Protection, Publish, Published, QueueNow, RetryPlan,
-    RetryStage, Sent, SentOf, Settlement, SingleEnd, Station, SupportedEdca, TxContender,
-    TxOutcome, TxPort, TxTypes, Waiting,
+    AggregateEnd, BackoffDraw, BackoffSource, BlockAckReport, FrameRoom, FrontLength, HardwareIs,
+    InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid, OnChannel, OpenGate, PhyRate, PortBase,
+    PortRate, PortRates, Protection, Publish, Published, QueueNow, RetryPlan, RetryStage, Sent,
+    SentOf, Settlement, SingleEnd, Station, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes,
+    Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -33,7 +33,6 @@ use oer_protocols_ieee80211_core_datapath::plane::{
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::NextWindow;
-use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::management::unicast;
 use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
@@ -96,7 +95,7 @@ struct Seen<'s> {
 
 /// What the plane is told of an end `sent`, and the end counted: the one
 /// answer to disturb loses its oldest acknowledged frame.
-fn seen<'id>(seen: &mut Seen<'_>, sent: TxSent<'id, Caps>) -> TxSent<'id, Caps> {
+fn seen(seen: &mut Seen<'_>, sent: TxSent) -> TxSent {
     let Seen {
         tally,
         disturb,
@@ -105,7 +104,7 @@ fn seen<'id>(seen: &mut Seen<'_>, sent: TxSent<'id, Caps>) -> TxSent<'id, Caps> 
     let add = |count: &mut u16| *count = count.saturating_add(1);
     *block_ack = None;
     match sent {
-        Sent::Single { plan, outcome } => {
+        Sent::Single { went, outcome } => {
             add(&mut tally.singles);
             let outcome = match outcome {
                 TxOutcome::Ended(SingleEnd::Delivered { air, .. })
@@ -127,9 +126,9 @@ fn seen<'id>(seen: &mut Seen<'_>, sent: TxSent<'id, Caps>) -> TxSent<'id, Caps> 
                     outcome
                 }
             };
-            Sent::Single { plan, outcome }
+            Sent::Single { went, outcome }
         }
-        Sent::Aggregate { plan, outcome } => {
+        Sent::Aggregate { went, outcome } => {
             add(&mut tally.aggregates);
             let outcome = match outcome {
                 TxOutcome::Ended(AggregateEnd::Delivered { air, report, ack }) => {
@@ -156,7 +155,7 @@ fn seen<'id>(seen: &mut Seen<'_>, sent: TxSent<'id, Caps>) -> TxSent<'id, Caps> 
                     outcome
                 }
             };
-            Sent::Aggregate { plan, outcome }
+            Sent::Aggregate { went, outcome }
         }
     }
 }
@@ -164,9 +163,9 @@ fn seen<'id>(seen: &mut Seen<'_>, sent: TxSent<'id, Caps>) -> TxSent<'id, Caps> 
 /// The plane's transmit side: the book and the device, lent for a call, and
 /// what their ends came to.
 struct Transmit<'t, 's, 'p, 'a, 'm, 'id, K: SettleCounter> {
-    port: &'t mut ProbePort<'p, 'a, 'm, 'id, K>,
+    port: &'t mut ProbePort<'p, 'a, 'm, K>,
     seen: &'t mut Seen<'s>,
-    brand: PhantomData<PortRate<'id, Caps>>,
+    brand: PhantomData<fn(&'id ()) -> &'id ()>,
 }
 
 impl<'id, K: SettleCounter> PortBase<'id> for Transmit<'_, '_, '_, '_, '_, 'id, K> {
@@ -182,8 +181,7 @@ impl<K: SettleCounter> TxTypes for Transmit<'_, '_, '_, '_, '_, '_, K> {
     type Denial = NoDenial;
 }
 
-impl<'id, K: SettleCounter>
-    TxPort<TxList<1>, Record, SinglePlan<'id>, AggregatePlan<'id>, BYTES, BUFFERS>
+impl<'id, K: SettleCounter> TxPort<TxList<1>, Record, Caps, BYTES, BUFFERS>
     for Transmit<'_, '_, '_, '_, '_, 'id, K>
 {
     fn lend(&mut self, queue: TxList<1>, front: FrontLength) -> Result<Self::Room, NoBuffer> {
@@ -232,17 +230,17 @@ impl<'id, K: SettleCounter>
         self.port.disown(queue);
     }
 
-    fn publish<C: Ieee80211Capabilities>(
+    fn publish<'c>(
         &mut self,
         queue: TxList<1>,
-        publication: &mut impl Publish<Record, SinglePlan<'id>, AggregatePlan<'id>, C>,
+        publication: &mut impl Publish<'c, Record, Caps>,
     ) -> Published<Record> {
         self.port.publish(queue, publication)
     }
 
     fn settle<T: Settlement<Record>>(
         &mut self,
-        ended: impl FnOnce(TxList<1>, SentOf<Self, SinglePlan<'id>, AggregatePlan<'id>>) -> T,
+        ended: impl FnOnce(TxList<1>, SentOf<Self>) -> T,
     ) -> Option<T> {
         let Self { port, seen: at, .. } = self;
         port.settle(|queue, sent| ended(queue, seen(at, sent)))
@@ -324,13 +322,42 @@ impl Source<'_> {
 }
 
 /// The stream's rates: one of each kind.
-struct Rates<'id> {
-    single: PortRate<'id, Caps>,
-    aggregate: Option<AmpduRate<'id, Caps>>,
+#[derive(Clone, Copy)]
+struct Rates {
+    single: PhyRate,
+    aggregate: Option<PhyRate>,
 }
 
-impl<'id> PlanRates<'id, Caps, 1> for Rates<'id> {
-    fn single(&mut self, _plan: PpduPlan<1>) -> RetryPlan<PortRate<'id, Caps>> {
+impl Rates {
+    /// Whether the channel of `on` carries them.
+    fn carried(self, on: &OnChannel<'_, Caps>) -> bool {
+        on.rate(self.single).is_some()
+            && self.aggregate.is_none_or(|rate| {
+                let rate = on.rate(rate).and_then(|rate| on.ampdu_rate(rate));
+                rate.is_some()
+            })
+    }
+
+    /// Those of one publication; `None` when the channel does not carry the single's.
+    fn minted<'a, 'c>(self, on: &'a OnChannel<'c, Caps>) -> Option<Minted<'a, 'c>> {
+        let single = on.rate(self.single)?;
+        Some(Minted {
+            single,
+            of: self,
+            on,
+        })
+    }
+}
+
+/// The rates of one publication.
+struct Minted<'a, 'c> {
+    single: PortRate<'c, Caps>,
+    of: Rates,
+    on: &'a OnChannel<'c, Caps>,
+}
+
+impl<'c> PlanRates<'c, Caps, 1> for Minted<'_, 'c> {
+    fn single(&mut self, _plan: PpduPlan<1>) -> RetryPlan<PortRate<'c, Caps>> {
         RetryPlan::new(RetryStage {
             rate: self.single,
             transmissions: ATTEMPTS,
@@ -338,8 +365,10 @@ impl<'id> PlanRates<'id, Caps, 1> for Rates<'id> {
         })
     }
 
-    fn aggregate(&mut self, _plan: PpduPlan<1>) -> Option<AggregateRates<'id, Caps>> {
-        self.aggregate.map(|rate| AggregateRates { rate })
+    fn aggregate(&mut self, _plan: PpduPlan<1>) -> Option<AggregateRates<'c, Caps>> {
+        let rate = self.on.rate(self.of.aggregate?)?;
+        let rate = self.on.ampdu_rate(rate)?;
+        Some(AggregateRates { rate })
     }
 }
 
@@ -515,10 +544,10 @@ impl<'id> Sender<'_, 'id> {
 
     /// `request`'s link and rates.
     fn planned(
-        &self,
+        &mut self,
         to: &Addresses,
         request: &service::Stream,
-    ) -> Result<(Linked, Rates<'id>), service::Refusal> {
+    ) -> Result<(Linked, Rates), service::Refusal> {
         let link = linked(to, request)?;
         // A frame of an aggregating stream with none to join it goes alone.
         let (single, aggregate) = match request.ppdu {
@@ -531,20 +560,16 @@ impl<'id> Sender<'_, 'id> {
                 Some(rate),
             ),
         };
-        let port = &self.radio;
-        let single = single_air(single)
-            .and_then(|rate| port.rate(rate))
-            .ok_or(service::Refusal::NoSuchRate)?;
+        let single = single_air(single).ok_or(service::Refusal::NoSuchRate)?;
         let aggregate = match aggregate {
             None => None,
-            Some(rate) => Some(
-                ampdu_air(rate)
-                    .and_then(|rate| port.rate(rate))
-                    .and_then(|rate| port.ampdu_rate(rate))
-                    .ok_or(service::Refusal::NoSuchRate)?,
-            ),
+            Some(rate) => Some(ampdu_air(rate).ok_or(service::Refusal::NoSuchRate)?),
         };
-        Ok((link, Rates { single, aggregate }))
+        let rates = Rates { single, aggregate };
+        if !self.radio.on_channel(|_, on| rates.carried(on)) {
+            return Err(service::Refusal::NoSuchRate);
+        }
+        Ok((link, rates))
     }
 
     /// `f` with the plane's transmit side.
@@ -553,14 +578,15 @@ impl<'id> Sender<'_, 'id> {
         access: &mut OpenMac,
         counter: &K,
         seen: &mut Seen<'_>,
-        f: impl FnOnce(&mut Transmit<'_, '_, '_, '_, '_, 'id, K>) -> T,
+        f: impl for<'c> FnOnce(&mut Transmit<'_, '_, '_, '_, '_, 'id, K>, &OnChannel<'c, Caps>) -> T,
     ) -> T {
-        self.with_port(access.transmit(), counter, |port| {
-            f(&mut Transmit {
+        self.with_port(access.transmit(), counter, |port, on| {
+            let mut transmit = Transmit {
                 port,
                 seen,
                 brand: PhantomData,
-            })
+            };
+            f(&mut transmit, on)
         })
     }
 
@@ -571,7 +597,7 @@ impl<'id> Sender<'_, 'id> {
         access: &mut OpenMac,
         timer: &(impl Timer + SettleCounter),
         (to, request, msdu): (&Addresses, &service::Stream, &mut Msdu),
-        (link, mut rates, gate): (Linked, Rates<'id>, &OpenGate<'_, 'id>),
+        (link, rates, gate): (Linked, Rates, &OpenGate<'_, 'id>),
         streamed: &mut Streamed,
     ) -> Result<(), Failure> {
         let Linked {
@@ -600,10 +626,7 @@ impl<'id> Sender<'_, 'id> {
             .ok_or((tx_phase::STREAM, 1))?;
         let key = match request.cipher {
             StreamCipher::Open => None,
-            StreamCipher::Ccmp128 => Some(KeyNumbers::of_new_key(
-                KeySerial::BEFORE_ANY,
-                CcmpPacketNumberStep::ONE,
-            )),
+            StreamCipher::Ccmp128 => Some(KeyNumbers::of_new_key(KeySerial::BEFORE_ANY)),
         };
         // Everything of the stream goes, under the one key.
         let order = Order {
@@ -646,7 +669,7 @@ impl<'id> Sender<'_, 'id> {
                 Disturb::Nothing => request.frames,
             };
             self.lay(access, timer, &mut seen, &mut laying, most)?;
-            let waiting = self.with_transmit(access, timer, &mut seen, |tx| {
+            let waiting = self.with_transmit(access, timer, &mut seen, |tx, _| {
                 tx.queue(queue.id().list()).waiting().get()
             });
             if waiting == 0 {
@@ -659,8 +682,12 @@ impl<'id> Sender<'_, 'id> {
             let newest = start.wrapping_add(seen.tally.laid.saturating_sub(1));
             let mut told = Told::default();
             let now = timer.now();
-            let (went, cycles) = self.with_transmit(access, timer, &mut seen, |tx| {
+            let (went, cycles) = self.with_transmit(access, timer, &mut seen, |tx, on| {
                 let began = timer.sample();
+                // The channel is the one on which the stream was planned.
+                let Some(mut rates) = rates.minted(on) else {
+                    return (Publishing::Nothing, timer.sample().since(began));
+                };
                 let went = laying.plane.publish(
                     tx,
                     gate,
@@ -687,7 +714,7 @@ impl<'id> Sender<'_, 'id> {
                 // an aggregate fills the buffers, so the next frame is laid
                 // into the one the withdrawal gave.
                 self.lay(access, timer, &mut seen, &mut laying, request.frames)?;
-                self.with_transmit(access, timer, &mut seen, |tx| {
+                self.with_transmit(access, timer, &mut seen, |tx, _| {
                     tx.withdraw(queue.id().list())
                 })
                 .ok_or((tx_phase::STREAM, 3))?;
@@ -701,10 +728,10 @@ impl<'id> Sender<'_, 'id> {
             let mut told = Told::default();
             let window = loop {
                 let now = timer.now();
-                let ended = self.with_transmit(access, timer, &mut seen, |tx| {
+                let ended = self.with_transmit(access, timer, &mut seen, |tx, _| {
                     laying
                         .plane
-                        .completed(tx, now, &mut rates, &mut told)
+                        .completed(tx, now, |_| u16::from(ATTEMPTS.get()), &mut told)
                         .map(|ended| ended.window)
                 });
                 if let Some(window) = ended {
@@ -757,7 +784,7 @@ impl<'id> Sender<'_, 'id> {
     ) -> Result<(), Failure> {
         while seen.tally.laid < most {
             let now = timer.now();
-            let (took, cycles) = self.with_transmit(access, timer, seen, |tx| {
+            let (took, cycles) = self.with_transmit(access, timer, seen, |tx, _| {
                 let began = timer.sample();
                 let took = laying.lay(tx, now);
                 (took, timer.sample().since(began))

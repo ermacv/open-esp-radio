@@ -138,15 +138,14 @@ pub(crate) type RxParts = RxSide<'static, Lent, Server, PLACE, LONG_OCTETS, DOWN
 type Queue = TxList<PEERS>;
 /// The port's lists: the engine's.
 const QUEUES: usize = Queue::COUNT;
-pub(crate) type TxParts<'p, 'id> =
-    TxSide<'p, 'id, Caps, Queue, Frame, PortBuffers, PLACE, BUFFERS, MPDU, QUEUES>;
-pub(crate) type Air<'id> = TxAir<'id, Caps, Chain<Queue>>;
+pub(crate) type TxParts<'p> = TxSide<'p, Queue, Frame, PortBuffers, PLACE, BUFFERS, MPDU, QUEUES>;
+pub(crate) type Air = TxAir<Chain<Queue>>;
 /// A frame's room.
 pub(crate) type TxBuffer = TxRoom<PortBuffers, PLACE, MPDU>;
 pub(crate) type TxBook = Book<Queue, Frame, TxBuffer, TxLaid<MPDU>, BUFFERS, TX_QUEUES, QUEUES>;
 /// The port's parts, which every installation's port borrows.
 pub(crate) type ProbeParts<'e> = PortParts<Types<'e>, RxParts>;
-pub(crate) type ProbePort<'e, 'p, 'id> = Port<'p, 'id, Types<'e>, TxParts<'p, 'id>, RxParts>;
+pub(crate) type ProbePort<'e, 'p, 'id> = Port<'p, 'id, Types<'e>, TxParts<'p>, RxParts>;
 
 /// What the port is made over.
 pub(crate) struct Types<'e>(PhantomData<&'e ()>);
@@ -226,7 +225,7 @@ pub(crate) const PORT_OCTETS: usize = size_of::<ProbeParts<'static>>();
 type OfAirGround = Next<OfPortGround>;
 /// Where what each queue carries lies.
 static AIR: Place<OfAirGround, Ground<AIR_OCTETS>> = Place::new(zeroed());
-pub(crate) const AIR_OCTETS: usize = size_of::<Air<'static>>();
+pub(crate) const AIR_OCTETS: usize = size_of::<Air>();
 /// The network that the engine serves, and what its links' rates go by.
 static NET: Place<OfNet, MaybeUninit<(Net, Steady)>> = Place::new(MaybeUninit::uninit());
 /// The place in which a pairwise key crosses to the engine.

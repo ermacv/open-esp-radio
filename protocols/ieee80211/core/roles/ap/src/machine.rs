@@ -63,7 +63,6 @@ use oer_protocols_ieee80211_core_security_rsn::{
         ResponderAsker, SaeCounts, SaeDrop, SaeLent, SaeReceived, SaeReply, SaeResponder, SaeRoom,
     },
 };
-use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::management::management_rate;
 use oer_protocols_ieee80211_core_upper_mac::management::unicast;
 use oer_protocols_ieee80211_core_upper_mac::protection::{BasicRates, BssProtection};
@@ -92,7 +91,7 @@ use oer_protocols_ieee80211_wire::ht::HtAmpduParameters;
 use oer_protocols_ieee80211_wire::management::{
     AssociationId, AuthenticationTransaction, ReasonCodeField,
 };
-use oer_protocols_ieee80211_wire::phy::{DsssPreamble, LegacyRate, PhyRate};
+use oer_protocols_ieee80211_wire::phy::{DsssPreamble, LegacyRate};
 use oer_protocols_ieee80211_wire::protection::{
     ApBssProtection, ErpInformation, ErpProtection, HtOperationProtection, HtProtectionMode,
 };
@@ -1490,7 +1489,7 @@ impl<const CLIENTS: usize> Network<CLIENTS> {
             rule: AccessPointReceive {
                 filter: Rules::<K>::BSS,
             },
-            group_rate: PhyRate::Legacy(self.rate),
+            group_rate: self.rate,
             window: config.policy.values().group_window,
             says: BssSays {
                 advertisement: config.advertisement,
@@ -1607,11 +1606,7 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                 let made = made.map(|made| match key {
                     Some(key) => {
                         *sending.key = Pairwise::Given;
-                        let key = NewKey {
-                            peer: address,
-                            key,
-                            step: CcmpPacketNumberStep::ONE,
-                        };
+                        let key = NewKey { peer: address, key };
                         made.behind(desk.courier.key(client, key))
                     }
                     None => made,

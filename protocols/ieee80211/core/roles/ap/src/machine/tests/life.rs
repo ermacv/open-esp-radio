@@ -96,7 +96,7 @@ fn a_start_tells_the_engine_of_the_network() {
         assert_eq!(bench.steps(), "bss starts");
         let (facts, keys) = bench.starting.as_ref().unwrap();
         // The lowest basic rate of the advertisement.
-        assert_eq!(facts.group_rate, PhyRate::Legacy(LegacyRate::Dsss1M));
+        assert_eq!(facts.group_rate, LegacyRate::Dsss1M);
         assert_eq!(facts.window, POLICY.group_window);
         assert_eq!(facts.bss.own.rate(), LegacyRate::Dsss1M);
         let policy = match keys {
@@ -130,7 +130,7 @@ fn a_refused_start_is_told_and_another_may_follow() {
     bench.ap.set_profile(&profile(wpa2(), 1)).unwrap();
     for (starts, told) in [
         (NotStarted::Stopped, "not started Stopped"),
-        (NotStarted::NoRate, "not started NoRate"),
+        (NotStarted::Runs, "not started Runs"),
     ] {
         bench.ap.start(&mut bench.random).unwrap();
         assert_eq!(bench.steps(), "bss starts");
@@ -567,7 +567,7 @@ fn a_stop_during_the_start_waits_for_it() {
     bench.ap.stop().unwrap();
     assert_eq!(bench.steps(), "stopped");
     // A start that came to nothing leaves nothing either.
-    for (starts, then) in [(Ok(()), "bss stops"), (Err(NotStarted::NoRate), "stopped")] {
+    for (starts, then) in [(Ok(()), "bss stops"), (Err(NotStarted::Stopped), "stopped")] {
         bench.ap.start(&mut bench.random).unwrap();
         assert_eq!(bench.steps(), "bss starts");
         bench.ap.stop().unwrap();

@@ -30,7 +30,7 @@
 //! agreement when the rate selection gives it a rate and the record after
 //! it joins within the time the category's TXOP limit leaves at that rate,
 //! else one transmission of a
-//! single MPDU at the stage of its plan that its single transmissions
+//! single MPDU at the stage of its plan that its transmissions alone on the air
 //! pick; each next record joins while it is inside the window and within the
 //! bound: a list is one TID's of one link, since a link's end takes every
 //! frame that waits. A head whose MSDU outlived its access
@@ -59,9 +59,9 @@ use crate::numbers::{Drawn, KeyNumbers, KeySerial, LinkNumbers};
 use crate::own::{self, Came, Fate, Going, OwnId};
 use crate::queues::{QueueId, QueueSet, TxList};
 use crate::record::{
-    AggregatePlan, Attempt, Believes, Ended, EngineTx, Frame, Holds, LinkSerial, Miss, NextWindow,
-    OwnReads, PacketNumberOf, Settled, Settling, SinglePlan, Tries, Under, WasOnAir, What, engaged,
-    expired, publish_chosen, settle_one, withdraw_sent, withdraw_waiting,
+    Attempt, Believes, Ended, EngineTx, Frame, Holds, LinkSerial, Miss, NextWindow, OwnReads,
+    PacketNumberOf, Settled, Settling, Tries, Under, WasOnAir, What, engaged, expired,
+    publish_chosen, settle_one, withdraw_sent, withdraw_waiting,
 };
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -76,8 +76,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, AggregatePpdu, AmpduRate, BackoffSource, ByCategory, ChainKey, Contention,
     EdcaParameterSet, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
     ManagementTxPlan, NotLaid, OpenGate, PortRate, Ppdu, Protection, Publish, Published,
-    RemainingLifetime, RetryPlan, Seal, SingleOutcome, Station, SupportedEdca, TxResponse, VifRole,
-    Waiting, WindowExponent,
+    RemainingLifetime, RetryPlan, Seal, SingleOutcome, SinglePpdu, Station, SupportedEdca,
+    TxResponse, VifRole, Waiting, WindowExponent,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{EarlyBits, Told};
 use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
@@ -654,6 +654,7 @@ impl<X> Linked<X> {
     /// `air` of its interface, or withdraw a head that is not to go any more.
     pub(crate) fn publish_head<
         'id,
+        'c,
         P,
         K: Ieee80211Capabilities,
         R,
@@ -667,13 +668,13 @@ impl<X> Linked<X> {
         port: &mut P,
         air: Air<'_, K>,
         queue: QueueId<PEERS>,
-        (Order { form, key }, given): (Order, Option<&mut Given<'id, K>>),
+        (Order { form, key }, given): (Order, Option<&mut Given<'c, K>>),
         starting: &mut Starting<'_, R, D>,
         events: &mut E,
     ) -> Attempt
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES, Caps = K>,
-        R: PlanRates<'id, K, PEERS>,
+        R: PlanRates<'c, K, PEERS>,
         E: EventSink<DataEvent>,
         D: BackoffSource,
     {
@@ -961,13 +962,14 @@ impl<const PEERS: usize> PpduPlan<PEERS> {
 
 /// The rates of the plane's publications, asked by the kind the plane
 /// planned: a single MPDU's retry plan, whose stage the frame's single
-/// transmissions pick, asked at each publication and settlement, or an
+/// transmissions pick, asked at each publication, or an
 /// aggregate's rate. Each answers its own kind, so no answer is of a
-/// kind the plane did not ask.
-pub trait PlanRates<'id, K, const PEERS: usize> {
+/// kind the plane did not ask. Its rates are of the call `'c` in which the publication goes
+/// ([`PortRates::on_channel`](oer_protocols_ieee80211_contracts_lower_mac::PortRates::on_channel)).
+pub trait PlanRates<'c, K, const PEERS: usize> {
     /// The plan of a single MPDU of `plan`: a linked peer has a rate that the channel
     /// carries, so there is always one.
-    fn single(&mut self, plan: PpduPlan<PEERS>) -> RetryPlan<PortRate<'id, K>>;
+    fn single(&mut self, plan: PpduPlan<PEERS>) -> RetryPlan<PortRate<'c, K>>;
     /// The rates of an aggregate of `plan`; `None` when the policy sends no
     /// aggregate now, and the list's head goes as a single MPDU.
     ///
@@ -975,13 +977,13 @@ pub trait PlanRates<'id, K, const PEERS: usize> {
     /// the rate sends in the aggregate's time, and the head goes as a single
     /// MPDU then. So a policy changes nothing by being asked: it learns of
     /// an aggregate at its end.
-    fn aggregate(&mut self, plan: PpduPlan<PEERS>) -> Option<AggregateRates<'id, K>>;
+    fn aggregate(&mut self, plan: PpduPlan<PEERS>) -> Option<AggregateRates<'c, K>>;
 }
 
 /// An aggregate's rates, as the peer's controller answers them.
-pub struct AggregateRates<'id, K> {
+pub struct AggregateRates<'c, K> {
     /// The aggregate's rate.
-    pub rate: AmpduRate<'id, K>,
+    pub rate: AmpduRate<'c, K>,
 }
 
 /// What one chain's end teaches the peer's rate controller, in the outcome form it
@@ -1578,6 +1580,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// first whether more waits.
     pub(crate) fn attempt<
         'id,
+        'c,
         P,
         R,
         E,
@@ -1590,13 +1593,13 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         port: &mut P,
         _gate: &OpenGate<'_, 'id>,
         queue: QueueOf<I, COUNT>,
-        (order, given): (Order, Option<&mut Given<'id, K>>),
+        (order, given): (Order, Option<&mut Given<'c, K>>),
         starting: &mut Starting<'_, R, D>,
         events: &mut E,
     ) -> Attempt
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES, Caps = K>,
-        R: PlanRates<'id, K, PEERS>,
+        R: PlanRates<'c, K, PEERS>,
         E: EventSink<DataEvent>,
         D: BackoffSource,
     {
@@ -1746,7 +1749,7 @@ impl<K: Ieee80211Capabilities, X> DataPlane<'_, K, X, Station, 1> {
     /// `goes` gives an order for, `choose` names the one that goes. Whether a chain went
     /// ([`Publishing`]). The interface is its radio's only one: of several, the engine
     /// chooses.
-    pub fn publish<'id, P, R, E, D, const BYTES: usize, const FRAMES: usize>(
+    pub fn publish<'id, 'c, P, R, E, D, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         gate: &OpenGate<'_, 'id>,
@@ -1757,7 +1760,7 @@ impl<K: Ieee80211Capabilities, X> DataPlane<'_, K, X, Station, 1> {
     ) -> Publishing
     where
         P: EngineTx<'id, 1, BYTES, FRAMES, Caps = K>,
-        R: PlanRates<'id, K, 1>,
+        R: PlanRates<'c, K, 1>,
         E: EventSink<DataEvent>,
         D: BackoffSource,
     {
@@ -1777,13 +1780,13 @@ impl<K: Ieee80211Capabilities, X> DataPlane<'_, K, X, Station, 1> {
     /// Settle the first chain the port ended, at `now`: its tally, its
     /// window moved, and a BlockAckReq owed when it dropped a frame under
     /// the TID's agreement. `None` while no chain ended.
-    /// A kept single's end is the plan `rates` gives now: lost once its
-    /// attempts reach the plan's transmissions. The interface is its radio's only one.
-    pub fn completed<'id, P, R, E, const BYTES: usize, const FRAMES: usize>(
+    /// A kept single's end is the plan as it is now: lost once its
+    /// attempts reach the `transmissions` that the plan has. The interface is its radio's only one.
+    pub fn completed<'id, P, T, E, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         now: Instant,
-        rates: &mut R,
+        transmissions: T,
         events: &mut E,
     ) -> Option<Ended<P::Ack, P::BlockAck, P::Denial, 1>>
     where
@@ -1791,14 +1794,14 @@ impl<K: Ieee80211Capabilities, X> DataPlane<'_, K, X, Station, 1> {
         P::Ack: Copy,
         P::BlockAck: Copy,
         P::Denial: Copy,
-        R: PlanRates<'id, K, 1>,
+        T: FnMut(PpduPlan<1>) -> u16,
         E: EventSink<DataEvent>,
     {
         let ended = settle_one(
             port,
             |_| self.settling(now),
             |queue, record| self.current(QueueOf::alone(queue), record),
-            |plan| transmissions(rates, plan),
+            transmissions,
             OwnReads {
                 settling: |_| self.settling(now),
                 // Its caller writes nothing of its own.
@@ -1812,14 +1815,6 @@ impl<K: Ieee80211Capabilities, X> DataPlane<'_, K, X, Station, 1> {
         self.settled(QueueOf::alone(ended.queue), &ended, port, events);
         Some(ended)
     }
-}
-
-/// The transmissions that `rates` gives a single MPDU of `plan` now.
-pub(crate) fn transmissions<'id, K, R: PlanRates<'id, K, PEERS>, const PEERS: usize>(
-    rates: &mut R,
-    plan: PpduPlan<PEERS>,
-) -> u16 {
-    rates.single(plan).transmissions()
 }
 
 /// The radio stopped, every chain on the air ended by its stop: each is
@@ -1856,8 +1851,8 @@ pub(crate) fn rest_chains<'id, P, E, const PEERS: usize, const BYTES: usize, con
 
 /// The frame of the controller's that lies behind the data of a queue, and what a publication of
 /// that queue does of it.
-pub(crate) struct Given<'id, K> {
-    pub(crate) going: Going<'id, K>,
+pub(crate) struct Given<'c, K> {
+    pub(crate) going: Going<'c, K>,
     pub(crate) came: Came,
 }
 
@@ -1896,7 +1891,7 @@ impl Head {
 
 /// The publication of one TID, asked by the port of its list's records
 /// ([`Publish`]).
-struct Publication<'p, 'r, 'id, K, X, R, D, const PEERS: usize> {
+struct Publication<'p, 'r, 'c, K, X, R, D, const PEERS: usize> {
     bss: &'p BssData<K>,
     linked: &'p Linked<X>,
     queue: QueueId<PEERS>,
@@ -1905,14 +1900,14 @@ struct Publication<'p, 'r, 'id, K, X, R, D, const PEERS: usize> {
     /// The installation of the link's key now.
     key: Option<KeySerial>,
     /// How the frame that the controller has in this queue goes.
-    going: Option<&'p Going<'id, K>>,
+    going: Option<&'p Going<'c, K>>,
     now: Instant,
     head: Head,
     /// What a chain of the category contends by.
     contention: Contending<'p, K>,
     /// The source the start's backoff is drawn of.
     draws: &'r mut D,
-    brand: PhantomData<fn(&'id ()) -> K>,
+    brand: PhantomData<fn(&'c ()) -> K>,
 }
 
 /// An access category's contention as its next start reads it: the link's
@@ -2010,12 +2005,11 @@ impl Joining {
     }
 }
 
-impl<'id, K, X, R, D, const PEERS: usize>
-    Publish<Frame, SinglePlan<'id, K>, AggregatePlan<'id, K>, K>
-    for Publication<'_, '_, 'id, K, X, R, D, PEERS>
+impl<'c, K, X, R, D, const PEERS: usize> Publish<'c, Frame, K>
+    for Publication<'_, '_, 'c, K, X, R, D, PEERS>
 where
     K: Ieee80211Capabilities,
-    R: PlanRates<'id, K, PEERS>,
+    R: PlanRates<'c, K, PEERS>,
     D: BackoffSource,
 {
     fn contention(&mut self) -> Contention<K> {
@@ -2040,7 +2034,7 @@ where
         &mut self,
         head: &Frame,
         next: Option<&Frame>,
-    ) -> Option<Ppdu<SinglePlan<'id, K>, AggregatePlan<'id, K>>> {
+    ) -> Option<Ppdu<SinglePpdu<'c, K>, AggregatePpdu<'c, K>>> {
         let (bss, queue) = (self.bss, self.queue);
         let (link, tid) = (&self.linked.link, queue.tid());
         if self.form == Form::Given && matches!(head.what, What::Msdu(_)) {
@@ -2150,19 +2144,21 @@ where
         } else {
             TxResponse::None
         };
-        let Some(stage) = self
-            .rates
-            .single(PpduPlan {
-                queue,
-                kind: PpduKind::Single,
-            })
-            .stage_at(head.tries().singles(), response)
-        else {
+        // All its attempts are counted against the plan. The stage goes by those alone in which the
+        // frame was on the air: an RTS that found no answer, or a slot that another queue took,
+        // says nothing of the rate.
+        let tries = head.tries();
+        let plan = self.rates.single(PpduPlan {
+            queue,
+            kind: PpduKind::Single,
+        });
+        let left = u16::from(tries.singles()) < plan.transmissions();
+        let Some(stage) = plan.stage_at(tries.sent(), response).filter(|_| left) else {
             self.head = Head::RetryLimit(head.sequence);
             return None;
         };
         self.head = Head::Alone(head.sequence);
-        Some(Ppdu::Single(SinglePlan {
+        Some(Ppdu::Single(SinglePpdu {
             protection: match response {
                 TxResponse::None => Protection::None,
                 _ => policy.every_he_txop_protection(stage.rate.get()),

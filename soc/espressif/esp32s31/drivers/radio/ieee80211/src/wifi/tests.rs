@@ -8,6 +8,10 @@ use core::cell::{Cell, RefCell};
 use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::Waker;
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AggregatePpdu, PortRates, Protection, SinglePpdu, TxStage,
+};
+use oer_protocols_ieee80211_wire::he::BssColor;
 use std::boxed::Box;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -56,7 +60,7 @@ use crate::received::HEADER;
 use crate::server::TaskServer;
 use crate::transmit::CONTENDER_QUEUES;
 use crate::transmit::tests::suite::{self as device, FRAMES, OverTheDevice, Queue, Seat};
-use crate::transmit::tests::{BYTES as TX_BYTES, KEY, RATE, Single, single};
+use crate::transmit::tests::{BYTES as TX_BYTES, KEY, RATE};
 use suite::transmit::Record;
 
 const SIZE: usize = 192;
@@ -410,17 +414,16 @@ impl<H: Dma> ReceiveSide for Told<H> {
     }
 }
 
-type Transmit<'p, 'id, B> = TxSide<'p, 'id, Caps, Queue, Record, B, PLACE, FRAMES, TX_BYTES, 4>;
+type Transmit<'p, B> = TxSide<'p, Queue, Record, B, PLACE, FRAMES, TX_BYTES, 4>;
 type TestParts<H, L> = PortParts<Types<L>, Told<H>>;
-type TestPort<'p, 'id, H, L> =
-    Port<'p, 'id, Types<L>, Transmit<'p, 'id, <H as Home>::Brand>, Told<H>>;
+type TestPort<'p, 'id, H, L> = Port<'p, 'id, Types<L>, Transmit<'p, <H as Home>::Brand>, Told<H>>;
 
 /// The home of an arena in the MAC's window.
 trait Dma: Home<Brand: Brand<Window = DmaWindow>> {}
 impl<H: Home<Brand: Brand<Window = DmaWindow>>> Dma for H {}
 
 /// The place of what each queue carries.
-type Air<'id> = TxAir<'id, Caps, Chain<Queue>>;
+type Air = TxAir<Chain<Queue>>;
 
 /// What outlives an installation: the port's parts, the buffers' side of its transmit path, and the
 /// hardware under them.
@@ -549,11 +552,7 @@ where
 
 impl<'p, 'id, H: Dma, L: Layout + 'static> Stand<'p, 'id, H, L> {
     /// The port of the installation of `key` over `bench`.
-    fn over(
-        key: PortKey<'id>,
-        bench: &'p mut Bench<H, L>,
-        air: &'p mut MaybeUninit<Air<'id>>,
-    ) -> Self {
+    fn over(key: PortKey<'id>, bench: &'p mut Bench<H, L>, air: &'p mut MaybeUninit<Air>) -> Self {
         let Bench {
             parts,
             book,
@@ -628,10 +627,14 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
 }
 
 /// A publication of one single, as it is.
-struct One<'id>(Single<'id, Caps>);
+struct One<'c>(SinglePpdu<'c, Caps>);
 
-impl<'id, A> Publish<Record, Single<'id, Caps>, A, Caps> for One<'id> {
-    fn first(&mut self, _: &Record, _: Option<&Record>) -> Option<Ppdu<Single<'id, Caps>, A>> {
+impl<'c> Publish<'c, Record, Caps> for One<'c> {
+    fn first(
+        &mut self,
+        _: &Record,
+        _: Option<&Record>,
+    ) -> Option<Ppdu<SinglePpdu<'c, Caps>, AggregatePpdu<'c, Caps>>> {
         Some(Ppdu::Single(self.0))
     }
     fn joins(&mut self, _: &Record) -> Joins {
@@ -750,8 +753,15 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
             })
         });
         assert_eq!(laid, Ok(()));
-        let mut one = One(single(&self.port, RATE, TxResponse::Ack, 1));
-        assert_eq!(self.port.publish(category, &mut one), Published::Sent);
+        let published = self.port.on_channel(|port, on| {
+            let stage = TxStage {
+                rate: on.rate(RATE).expect("the port sends it"),
+                protection: Protection::None,
+                response: TxResponse::Ack,
+            };
+            port.publish(category, &mut One(stage.in_bss(BssColor::ZERO)))
+        });
+        assert_eq!(published, Published::Sent);
         self.air();
     }
     fn settle(&mut self) -> Option<(WmmAccessCategory, suite::Acknowledged)> {
@@ -843,7 +853,7 @@ fn at_once<R>(installation: impl Future<Output = R>) -> R {
 fn seated<'p, 'id, H: Dma, L: Layout + 'static>(
     mint: Mint<'id, PortPools<L>>,
     bench: &'p mut Bench<H, L>,
-    air: &'p mut MaybeUninit<Air<'id>>,
+    air: &'p mut MaybeUninit<Air>,
 ) -> (Stand<'p, 'id, H, L>, suite::Rights<'id, L>) {
     let install = mint.into_pools();
     let rights = suite::Rights {
@@ -972,15 +982,11 @@ impl<'p, 'id, H: Dma> Seated<'p, 'id, H> {
     }
 }
 
-impl<'p, 'id, H: Dma> Seat<'id> for Seated<'p, 'id, H> {
+impl<'p, 'id, H: Dma> Seat for Seated<'p, 'id, H> {
     type Caps = Caps;
     type Port = TestPort<'p, 'id, H, StationModel>;
-    type Rates = Self::Port;
     fn port(&mut self) -> &mut Self::Port {
         &mut self.stand.port
-    }
-    fn rates(&self) -> &Self::Port {
-        &self.stand.port
     }
     fn chain(&self, head: u32) -> Vec<Vec<u8>> {
         let tx = &self.stand.port.tx;
@@ -1227,18 +1233,7 @@ fn an_engine_runs_on_the_port() {
         'p,
         'id,
         Types<StationModel>,
-        TxSide<
-            'p,
-            'id,
-            Caps,
-            TxList<PEERS>,
-            Frame,
-            <H as Home>::Brand,
-            PLACE,
-            FRAMES,
-            TX_BYTES,
-            QUEUES,
-        >,
+        TxSide<'p, TxList<PEERS>, Frame, <H as Home>::Brand, PLACE, FRAMES, TX_BYTES, QUEUES>,
         Told<H>,
     >;
     /// The receive window leaves a staging place free.

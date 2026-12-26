@@ -477,6 +477,18 @@ impl<'t, K> TxStage<crate::PortRate<'t, K>> {
     }
 }
 
+impl<K> crate::SinglePpdu<'_, K> {
+    /// The single as it went, which the port keeps with its chain and tells at its end. It is no
+    /// publication, and nothing makes one of it.
+    pub const fn went(&self) -> crate::SingleWent {
+        TxStage {
+            rate: self.rate.get(),
+            protection: self.protection,
+            response: self.response,
+        }
+    }
+}
+
 /// One stage of a retry plan: a rate, the transmissions at it and their
 /// protection.
 #[derive(Debug)]

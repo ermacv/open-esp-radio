@@ -12,7 +12,7 @@ use super::beacons::Beat;
 use super::group::{GROUP_CATEGORY, GROUP_TID, GroupPeer, Sleeper, WindowIs};
 use super::keys::{EmptyKeyRoom, KeyAir, KeyRoom, Keyed, PeerKey};
 use super::radio::{Air, Leaves, Radio, Stay, Stays};
-use super::rates::{Minted, width_now};
+use super::rates::{Minted, width_on};
 use super::receive::{Links, Receive, Section, both};
 use super::room::{RoomOf, Roomed};
 use super::senders::{At, OwnAddresses, Senders};
@@ -45,9 +45,9 @@ use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, DataPlanePort, GroupSlot, HardwareIs, InterfaceRole, ManagementTxPlan, OpenGate,
-    PairwiseSlot, PhyRate, PortBase, PortRates, QueueNow, ReceivePort, Station, Stopped,
-    TxContender, TxTypes, UnitHandle, Waiting,
+    AccessPoint, DataPlanePort, GroupSlot, HardwareIs, InterfaceRole, ManagementTxPlan, OnChannel,
+    OpenGate, PairwiseSlot, PortBase, QueueNow, ReceivePort, Station, Stopped, TxContender,
+    TxTypes, UnitHandle, Waiting,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxLane};
 use oer_protocols_ieee80211_wire::beacon::ApWaiting;
@@ -952,25 +952,23 @@ macro_rules! of_one_part {
                     let queue = own.queue(queue.tid());
                     let key = own.index().entry(&part.keys).installed();
                     let order = Order { form, key };
-                    let mut given = part.goes_behind(port, queue);
-                    let Some(mut rates) = part.minted(own, port) else {
-                        return Attempt::Waits;
-                    };
-                    let did = part.plane.attempt(
-                        port,
-                        gate,
-                        queue,
-                        (order, given.as_mut()),
-                        &mut Starting {
+                    let (did, came) = port.on_channel(|port, on| {
+                        let mut given = part.goes_behind(on, queue);
+                        let Some(mut rates) = part.minted(own, on) else {
+                            return (Attempt::Waits, Came::Nothing);
+                        };
+                        let mut starting = Starting {
                             now: starting.now,
                             rates: &mut rates,
                             draws: &mut *starting.draws,
-                        },
-                        events,
-                    );
-                    if let Some(given) = given {
-                        part.own_came(given.came);
-                    }
+                        };
+                        let order = (order, given.as_mut());
+                        let did =
+                            part.plane
+                                .attempt(port, gate, queue, order, &mut starting, events);
+                        (did, given.map_or(Came::Nothing, |given| given.came))
+                    });
+                    part.own_came(came);
                     match (form, &did) {
                         (Form::Alone(_), Attempt::Went) => {
                             part.poll_is(own, Retrieval::Sent(queue.tid()));
@@ -1003,7 +1001,7 @@ macro_rules! of_one_part {
         where
             E: EventSink<DataEvent>,
         {
-            let width = width_now(port);
+            let width = width_on(port.channel());
             let parts = &*self;
             let settled = settle_one(
                 port,
@@ -1168,8 +1166,8 @@ fn the_group<const PEERS: usize>() -> PeerSet<PEERS> {
 }
 
 /// The group's place, while it is linked.
-fn group_now<'id, P: PortBase<'id>, const GROUPS: usize, const PEERS: usize>(
-    group: &GroupPeer<'id, P, GROUPS>,
+fn group_now<const GROUPS: usize, const PEERS: usize>(
+    group: &GroupPeer<'_, GROUPS>,
 ) -> PeerSet<PEERS> {
     match group.link_of() {
         Some(_) => the_group(),
@@ -1203,7 +1201,7 @@ fn radio_is_of<
     const FRAMES: usize,
 >(
     access_point: &mut Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
-    of_the_group: &mut GroupPeer<'id, P, GROUPS>,
+    of_the_group: &mut GroupPeer<'id, GROUPS>,
     lane: &mut AccessPointLane<'r, T, P::Block, P::Caps, CLIENTS>,
     (leaves, stay): (Option<&Leaves>, Stay),
     now: Instant,
@@ -1237,7 +1235,7 @@ fn beat_of<
     const FRAMES: usize,
 >(
     access_point: &mut Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
-    of_the_group: &mut GroupPeer<'id, P, GROUPS>,
+    of_the_group: &mut GroupPeer<'id, GROUPS>,
     lane: &mut AccessPointLane<'r, T, P::Block, P::Caps, CLIENTS>,
     port: &mut P,
     queues: &TxQueues<PEERS>,
@@ -1309,7 +1307,7 @@ pub type AccessPointParts<
     T = (),
 > = (
     Occupied<'r, Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>,
-    Occupied<'r, GroupPeer<'id, P, GROUPS>>,
+    Occupied<'r, GroupPeer<'id, GROUPS>>,
     Occupied<
         'r,
         AccessPointLane<'r, T, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps, CLIENTS>,
@@ -1706,7 +1704,7 @@ pub type Both<
         Part<'r, 'id, P, Station, Pace, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW>,
     >,
     Occupied<'r, Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>,
-    Occupied<'r, GroupPeer<'id, P, GROUPS>>,
+    Occupied<'r, GroupPeer<'id, GROUPS>>,
     StationLane<T, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
     Occupied<
         'r,
@@ -2058,14 +2056,14 @@ impl<
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> Has<GroupPeer<'id, P, GROUPS>>
+> Has<GroupPeer<'id, GROUPS>>
     for AccessPointParts<'r, 'id, P, Pace, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 {
-    fn part(&self) -> &GroupPeer<'id, P, GROUPS> {
+    fn part(&self) -> &GroupPeer<'id, GROUPS> {
         &self.1
     }
 
-    fn part_mut(&mut self) -> &mut GroupPeer<'id, P, GROUPS> {
+    fn part_mut(&mut self) -> &mut GroupPeer<'id, GROUPS> {
         &mut self.1
     }
 }
@@ -2084,7 +2082,7 @@ impl<
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> Has<GroupPeer<'id, P, GROUPS>>
+> Has<GroupPeer<'id, GROUPS>>
     for Both<
         'r,
         'id,
@@ -2101,11 +2099,11 @@ impl<
         A,
     >
 {
-    fn part(&self) -> &GroupPeer<'id, P, GROUPS> {
+    fn part(&self) -> &GroupPeer<'id, GROUPS> {
         &self.2
     }
 
-    fn part_mut(&mut self) -> &mut GroupPeer<'id, P, GROUPS> {
+    fn part_mut(&mut self) -> &mut GroupPeer<'id, GROUPS> {
         &mut self.2
     }
 }
@@ -2291,13 +2289,15 @@ impl<
     const WINDOW: usize,
 > Part<'r, 'id, P, I, Pace, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
 {
-    /// The rates of `peer`'s next publication; `None` without a link.
-    fn minted(&self, peer: PeerOf<I, COUNT>, port: &P) -> Option<Minted<'id, P::Caps>>
-    where
-        P: PortRates<'id>,
-    {
+    /// The rates of `peer`'s next publication, of the call of `on`; `None` without a link.
+    fn minted<'c>(
+        &self,
+        peer: PeerOf<I, COUNT>,
+        on: &OnChannel<'c, P::Caps>,
+    ) -> Option<Minted<'c, P::Caps>> {
         let kept = &self.plane.linked(peer)?.kept;
-        Minted::of(port, &kept.rates, kept.slowest)
+        let width = width_on(on.channel());
+        Some(Minted::of(on, width, &kept.rates, kept.slowest))
     }
 
     /// How often a frame of `peer`'s goes alone, by its controller's plan `width` wide.
@@ -2826,10 +2826,6 @@ impl<
         if let (Owed::Query(_), Query::Waits(_, how)) = (&owed, query) {
             (manner.plan, manner.until) = (how.plan, Some(how.until));
         }
-        // Without its rate it would leave the port as it came to its head.
-        if port.rate(PhyRate::Legacy(manner.plan.rate())).is_none() {
-            return;
-        }
         let Some((linked, own)) = self.plane.numbered(peer) else {
             return;
         };
@@ -3060,12 +3056,12 @@ impl<
         gives
     }
 
-    /// The controller's frame behind the data of `queue`, as it goes now; none while its rate is
-    /// none of the channel's.
-    fn goes_behind(&self, port: &P, queue: QueueOf<I, COUNT>) -> Option<Given<'id, P::Caps>>
-    where
-        P: PortRates<'id>,
-    {
+    /// The controller's frame behind the data of `queue`, as it goes on the channel of `on`.
+    fn goes_behind<'c>(
+        &self,
+        on: &OnChannel<'c, P::Caps>,
+        queue: QueueOf<I, COUNT>,
+    ) -> Option<Given<'c, P::Caps>> {
         let lane = Lane::Tid(Self::place_of(queue.peer()), queue.tid());
         let lying = self
             .given
@@ -3075,7 +3071,7 @@ impl<
             .filter(|lying| lying.lane == lane)
             .reduce(Lying::first)?;
         Some(Given {
-            going: Going::new(port, lying.id, lying.manner)?,
+            going: Going::new(on, lying.id, lying.manner),
             came: Came::Nothing,
         })
     }
@@ -3201,17 +3197,17 @@ impl<
             self.say_more(port, contender, more);
         }
         let installed = |peer: PeerOf<I, COUNT>| peer.index().entry(&self.keys).installed();
-        let going = |line: &Line| {
-            let lying = line.lies()?;
-            Going::new(port, lying.id, lying.manner)
-        };
-        let going: [_; 1 + LINES] = {
-            let mut lines = self.lines();
-            core::array::from_fn(|_| lines.next().and_then(going))
-        };
-        let came = self
-            .plane
-            .attempt_own(port, gate, contender, (&going, installed), starting);
+        let came = port.on_channel(|port, on| {
+            let going: [_; 1 + LINES] = {
+                let mut lines = self.lines().map(Line::lies);
+                core::array::from_fn(|_| {
+                    let lying = lines.next().flatten()?;
+                    Some(Going::new(on, lying.id, lying.manner))
+                })
+            };
+            self.plane
+                .attempt_own(port, gate, contender, (&going, installed), starting)
+        });
         self.own_came(came);
         match came {
             Came::Went(_) => Publishing::Went,

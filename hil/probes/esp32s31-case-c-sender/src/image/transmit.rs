@@ -15,6 +15,7 @@
 use super::installed::ProbeRadio;
 use super::rates::{Caps, air};
 use super::{Duration, Failure, Timer, service, wait_micros};
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::{
@@ -30,11 +31,11 @@ use oer_portable_values_bounded::bits::{U8, U32};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Backoff, BackoffDraw, BlockAckReport, ByCategory, ByContender, ChainKey, ChainLength,
-    Contention, Delivery, EdcaParameterSet, FrameRoom, GroupAt, IndeterminateCause, Joins, Laying,
-    PairwiseAt, PhyRate, PortRates, Ppdu, Protection, Publish, Published, RemainingLifetime, Seal,
-    Sent, Settlement, SingleEnd, SingleOutcome, SingleResponse, SupportedEdca, TxOutcome, TxPort,
-    TxResponse, TxStage, VifRole,
+    AggregatePpdu, Backoff, BackoffDraw, BlockAckReport, ByCategory, ByContender, ChainKey,
+    ChainLength, Contention, Delivery, EdcaParameterSet, FrameRoom, GroupAt, IndeterminateCause,
+    Joins, Laying, OnChannel, PairwiseAt, PortRates, Ppdu, Protection, Publish, Published,
+    RemainingLifetime, Seal, Sent, Settlement, SingleEnd, SingleOutcome, SinglePpdu,
+    SingleResponse, SupportedEdca, TxOutcome, TxPort, TxResponse, TxStage, VifRole,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, TxList};
 use oer_protocols_ieee80211_core_datapath::record;
@@ -42,6 +43,7 @@ use oer_protocols_ieee80211_wire::block_ack::frame::encode_block_ack_request;
 use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
 use oer_protocols_ieee80211_wire::frame::set_retry_bit;
 use oer_protocols_ieee80211_wire::he::BssColor;
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
@@ -148,10 +150,6 @@ enum Keep {
 
 /// A frame's record in the book: the data plane's.
 pub(super) type Record = record::Frame;
-/// The plans of the book's publications: the data plane's.
-pub(super) type SinglePlan<'id> = record::SinglePlan<'id, Caps>;
-/// An aggregate's.
-pub(super) type AggregatePlan<'id> = record::AggregatePlan<'id, Caps>;
 
 /// The one told of an anomaly: the count of its raises.
 #[derive(Default)]
@@ -164,14 +162,14 @@ impl TxIndication for Raised {
 }
 
 /// One frame's publication: its plan, alone.
-struct Publication<'id>(SinglePlan<'id>);
+struct Publication<'c>(SinglePpdu<'c, Caps>);
 
-impl<'id> Publish<Record, SinglePlan<'id>, AggregatePlan<'id>, Caps> for Publication<'id> {
+impl<'c> Publish<'c, Record, Caps> for Publication<'c> {
     fn first(
         &mut self,
         _head: &Record,
         _next: Option<&Record>,
-    ) -> Option<Ppdu<SinglePlan<'id>, AggregatePlan<'id>>> {
+    ) -> Option<Ppdu<SinglePpdu<'c, Caps>, AggregatePpdu<'c, Caps>>> {
         Some(Ppdu::Single(self.0))
     }
 
@@ -204,19 +202,19 @@ const PLACE: usize = BUFFERS * SenderTx::SIZE;
 /// A buffer's room.
 pub(super) type TxBuffer = TxRoom<SenderTx, PLACE, BYTES>;
 type Installation = TxInstallation<SenderTx, PLACE, BUFFERS, BYTES>;
-/// The device's place: the plans it holds are of the installation `'id`.
-pub(super) type Air<'id> = TxAir<'id, Caps, Chain<Queue>>;
+/// The device's place.
+pub(super) type Air = TxAir<Chain<Queue>>;
 /// The book's queues are the engine's: a TID each.
 type Queue = TxList<1>;
 const TX_LISTS: usize = Queue::COUNT;
 /// The queue every frame waits in, but a stream's.
 const LIST: Queue = QueueId::of_tid(PRIORITY).list();
 type TxBook = Book<Queue, Record, TxBuffer, TxLaid<BYTES>, BUFFERS, TX_QUEUES, TX_LISTS>;
-type Device<'a, 'm, 'id, K> =
-    TxDevice<'a, 'm, 'id, Chip, Caps, K, Raised, Chain<Queue>, SenderTx, PLACE, BUFFERS, BYTES>;
+type Device<'a, 'm, K> =
+    TxDevice<'a, 'm, Chip, Caps, K, Raised, Chain<Queue>, SenderTx, PLACE, BUFFERS, BYTES>;
 /// The book and the device, lent together for a call.
-pub(super) type ProbePort<'p, 'a, 'm, 'id, K> =
-    Port<'p, Queue, Record, Device<'a, 'm, 'id, K>, BUFFERS, TX_QUEUES, TX_LISTS>;
+pub(super) type ProbePort<'p, 'a, 'm, K> =
+    Port<'p, Queue, Record, Device<'a, 'm, K>, BUFFERS, TX_QUEUES, TX_LISTS>;
 
 #[cfg(not(feature = "buffers-64"))]
 oer_portable_memory_dma::arena! {
@@ -373,10 +371,10 @@ struct Ended {
 /// The transmit half, held for the run: the installation, the device's
 /// place, the book, the power table and the copy of what was laid.
 pub(super) struct Sender<'p, 'id> {
-    /// The installation's port: the plans' rates are its.
+    /// The installation's port, whose channel mints each publication's rate.
     pub(super) radio: ProbeRadio<'id>,
     installation: Occupied<'static, Installation>,
-    air: Occupied<'p, Air<'id>>,
+    air: Occupied<'p, Air>,
     book: &'static mut TxBook,
     powers: &'static TxPowerTable,
     laid: &'static mut Laid,
@@ -443,7 +441,7 @@ pub(super) fn claim(
 pub(super) fn begin<'p, 'id>(
     claimed: Claimed,
     radio: ProbeRadio<'id>,
-    air: &'p mut MaybeUninit<Air<'id>>,
+    air: &'p mut MaybeUninit<Air>,
 ) -> Sender<'p, 'id> {
     let Claimed {
         installation,
@@ -465,12 +463,12 @@ pub(super) fn begin<'p, 'id>(
 }
 
 impl<'id> Sender<'_, 'id> {
-    /// `f` with the port: the book and the device, lent for the call.
+    /// `f` with the port, the book and the device, lent for the call, and the mint of its channel.
     pub(super) fn with_port<K: SettleCounter, T>(
         &mut self,
         mut mac: MacTransmit<'_, Chip>,
         counter: &K,
-        f: impl FnOnce(&mut ProbePort<'_, '_, '_, 'id, K>) -> T,
+        f: impl for<'c> FnOnce(&mut ProbePort<'_, '_, '_, K>, &OnChannel<'c, Caps>) -> T,
     ) -> T {
         let mut device = TxDevice {
             mac: TxMac::Runs(&mut mac, self.powers),
@@ -480,11 +478,13 @@ impl<'id> Sender<'_, 'id> {
                 counter,
                 indication: &mut self.raised,
             },
+            sends: PhantomData,
         };
-        f(&mut Port {
+        let mut port = Port {
             book: &mut *self.book,
             device: &mut device,
-        })
+        };
+        self.radio.on_channel(|_, on| f(&mut port, on))
     }
 
     /// The frame `frame` describes, each octet `byte(offset)`, laid and
@@ -506,17 +506,12 @@ impl<'id> Sender<'_, 'id> {
             bytes,
         } = frame;
         let stage = TxStage {
-            rate: self
-                .radio
-                .rate(PhyRate::Legacy(air(plan.rate)))
-                .ok_or((tx_phase::FRAME, 2))?
-                // No frame of the probe's own is HE's.
-                .in_bss(BssColor::ZERO),
+            rate: air(plan.rate),
             protection: Protection::None,
             response: plan.response,
         };
         let length = Length::<BYTES>::new(length).map_err(|_| (tx_phase::FRAME, 0))?;
-        let laid = self.with_port(access.transmit(), timer, |port| {
+        let laid = self.with_port(access.transmit(), timer, |port, _| {
             // The probe writes the whole MPDU as a payload, behind no front.
             let mut room = port
                 .lend(LIST, Length::ZERO)
@@ -567,10 +562,16 @@ impl<'id> Sender<'_, 'id> {
         access: &mut OpenMac,
         timer: &(impl Timer + SettleCounter),
         frame: u16,
-        (stage, keep, bytes): (SinglePlan<'id>, Keep, Compared),
+        (stage, keep, bytes): (TxStage<LegacyRate>, Keep, Compared),
     ) -> Result<(service::FrameEnd, Option<BlockAckReport>), Failure> {
-        match self.with_port(access.transmit(), timer, |port| {
-            port.publish::<Caps>(LIST, &mut Publication(stage))
+        match self.with_port(access.transmit(), timer, |port, on| {
+            let stage = TxStage {
+                rate: on.legacy(stage.rate),
+                protection: stage.protection,
+                response: stage.response,
+            };
+            // No frame of the probe's own is HE's.
+            port.publish(LIST, &mut Publication(stage.in_bss(BssColor::ZERO)))
         }) {
             Published::Sent => {}
             Published::Nothing => return Err((tx_phase::START, 1)),
@@ -582,7 +583,7 @@ impl<'id> Sender<'_, 'id> {
             .checked_add(Duration::from_millis(BOUND_MS))
             .ok_or((tx_phase::END, 0))?;
         loop {
-            let settled = self.with_port(access.transmit(), timer, |port| {
+            let settled = self.with_port(access.transmit(), timer, |port, _| {
                 port.settle(|_, sent| Settling::new(sent, keep))
             });
             if let Some(settled) = settled {
@@ -628,7 +629,7 @@ impl<'id> Sender<'_, 'id> {
     /// reset ended settled, what rests withdrawn.
     pub(super) fn retire(mut self, mac: &mut ResetMac, counter: &impl SettleCounter) {
         self.air.ended_by_reset(mac);
-        self.with_port(mac.retiring(), counter, |port| {
+        self.with_port(mac.retiring(), counter, |port, _| {
             for _ in 0..BUFFERS {
                 if port
                     .settle(|_, sent| Settling::new(sent, Keep::Never))
@@ -660,7 +661,7 @@ struct Settling {
 }
 
 impl Settling {
-    fn new(sent: TxSent<'_, Caps>, keep: Keep) -> Self {
+    fn new(sent: TxSent, keep: Keep) -> Self {
         Self {
             report: match &sent {
                 Sent::Single {

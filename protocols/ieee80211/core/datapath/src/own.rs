@@ -18,10 +18,10 @@ use core::marker::PhantomData;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffSource, ChainKey, Contention, Delivery, FrameRoom, Ieee80211Capabilities, InterfaceRole,
-    Joins, LayingBlock, ManagementTxPlan, OpenGate, PhyRate, PortRate, PortRates, Ppdu, Protection,
-    Publish, Published, RemainingLifetime, RetryPlan, RetryStage, Seal, Sent, Settlement,
-    SingleOutcome, TxContender, TxOutcome, TxResponse, TxStage, VifRole,
+    AggregatePpdu, BackoffSource, ChainKey, Contention, Delivery, FrameRoom, Ieee80211Capabilities,
+    InterfaceRole, Joins, LayingBlock, ManagementTxPlan, OnChannel, OpenGate, PortRate, Ppdu,
+    Protection, Publish, Published, RemainingLifetime, Seal, Sent, Settlement, SingleOutcome,
+    SinglePpdu, TxContender, TxOutcome, TxResponse, TxStage, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxBlockAckReply};
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
@@ -48,8 +48,8 @@ use crate::numbers::{Drawn, KeyNumbers, KeySerial};
 use crate::plane::{Contending, DataPlane, FCS_LEN, Linked};
 use crate::queues::TxList;
 use crate::record::{
-    AggregatePlan, EngineTx, Frame, NextWindow, PacketNumberOf, SentPlans, Settling, SinglePlan,
-    Tries, What, moves_the_window, single_tried,
+    EngineTx, Frame, NextWindow, PacketNumberOf, Settling, Tries, What, moves_the_window,
+    single_tried,
 };
 
 mod line;
@@ -161,10 +161,10 @@ impl Fate {
 }
 
 /// The end of a chain of an interface's own list: of one frame.
-pub(crate) struct OwnEnd<'a, 'id, Caps, C, K, B, D> {
+pub(crate) struct OwnEnd<'a, Caps, C, K, B, D> {
     role: VifRole,
     contender: TxContender,
-    sent: SentPlans<'id, Caps, K, B, D>,
+    sent: Sent<K, B, D>,
     settling: Settling<'a, Caps>,
     /// How a record's frame goes, while it is not given up.
     manner: C,
@@ -219,10 +219,10 @@ pub struct OwnEnded {
     pub(crate) window: NextWindow,
 }
 
-impl<'a, 'id, Caps, C, K, B, D> OwnEnd<'a, 'id, Caps, C, K, B, D> {
+impl<'a, Caps, C, K, B, D> OwnEnd<'a, Caps, C, K, B, D> {
     pub(crate) const fn new(
         (role, contender): (VifRole, TxContender),
-        sent: SentPlans<'id, Caps, K, B, D>,
+        sent: Sent<K, B, D>,
         settling: Settling<'a, Caps>,
         manner: C,
     ) -> Self {
@@ -251,7 +251,7 @@ impl<'a, 'id, Caps, C, K, B, D> OwnEnd<'a, 'id, Caps, C, K, B, D> {
     }
 }
 
-impl<Caps, C: Fn(&Frame) -> Option<Manner>, K, B, D> OwnEnd<'_, '_, Caps, C, K, B, D> {
+impl<Caps, C: Fn(&Frame) -> Option<Manner>, K, B, D> OwnEnd<'_, Caps, C, K, B, D> {
     fn settle(&mut self, record: &mut Frame) -> Came {
         // Nothing else lies in such a list, and each frame of it goes alone.
         let What::Own(id, _) = record.what else {
@@ -270,7 +270,7 @@ impl<Caps, C: Fn(&Frame) -> Option<Manner>, K, B, D> OwnEnd<'_, '_, Caps, C, K, 
 }
 
 impl<Caps, C: Fn(&Frame) -> Option<Manner>, K, B, D> Settlement<Frame>
-    for OwnEnd<'_, '_, Caps, C, K, B, D>
+    for OwnEnd<'_, Caps, C, K, B, D>
 {
     fn frame(&mut self, record: &mut Frame) -> Delivery {
         self.came = self.settle(record);
@@ -495,23 +495,18 @@ pub(crate) fn renumber(record: &mut Frame, mpdu: &mut [u8], drawn: Drawn) {
     }
 }
 
-/// How a frame of a line goes now: its rate is one that the channel carries.
-pub(crate) struct Going<'id, K> {
+/// How a frame of a line goes in the call `'c`.
+pub(crate) struct Going<'c, K> {
     pub(crate) id: OwnId,
-    rate: PortRate<'id, K>,
+    rate: PortRate<'c, K>,
     manner: Manner,
 }
 
-impl<'id, K: Ieee80211Capabilities> Going<'id, K> {
-    /// The frame `id`, which goes as `manner` says; `None` when the channel does not carry its
-    /// rate.
-    pub(crate) fn new<P: PortRates<'id, Caps = K>>(
-        port: &P,
-        id: OwnId,
-        manner: Manner,
-    ) -> Option<Self> {
-        let rate = port.rate(PhyRate::Legacy(manner.plan.rate()))?;
-        Some(Self { id, rate, manner })
+impl<'c, K: Ieee80211Capabilities> Going<'c, K> {
+    /// The frame `id`, which goes as `manner` says, on the channel of `on`.
+    pub(crate) fn new(on: &OnChannel<'c, K>, id: OwnId, manner: Manner) -> Self {
+        let rate = on.legacy(manner.plan.rate());
+        Self { id, rate, manner }
     }
 
     /// The one of `going` that `record` is of.
@@ -523,16 +518,12 @@ impl<'id, K: Ieee80211Capabilities> Going<'id, K> {
     }
 
     /// Its next transmission after `attempts`; `None` when it is not to go any more at `now`.
-    pub(crate) fn stage(&self, attempts: u8, now: Instant) -> Option<TxStage<PortRate<'id, K>>> {
-        if self.manner.over(attempts, now) {
-            return None;
-        }
-        RetryPlan::new(RetryStage {
+    pub(crate) fn stage(&self, attempts: u8, now: Instant) -> Option<TxStage<PortRate<'c, K>>> {
+        (!self.manner.over(attempts, now)).then_some(TxStage {
             rate: self.rate,
-            transmissions: core::num::NonZeroU8::new(self.manner.plan.attempts())?,
             protection: Protection::None,
+            response: self.manner.response,
         })
-        .stage_at(attempts, self.manner.response)
     }
 
     /// The time that a frame with a time of its own has left at `now`.
@@ -566,18 +557,18 @@ enum Contends<'p, K> {
 }
 
 /// The publication of an interface's own list, asked by the port of its head's record.
-struct Publication<'p, 'r, 'id, K, D, Q> {
+struct Publication<'p, 'r, 'c, K, D, Q> {
     /// Whether the key whose packet number a frame has is installed.
     keyed: Q,
     /// The frames of the interface's lines, as they go now.
-    going: &'p [Option<Going<'id, K>>],
+    going: &'p [Option<Going<'c, K>>],
     /// The head, once the port asked of it.
     head: Head,
     color: BssColor,
     now: Instant,
     contention: Contends<'p, K>,
     draws: &'r mut D,
-    brand: PhantomData<fn(&'id ()) -> K>,
+    brand: PhantomData<fn(&'c ()) -> K>,
 }
 
 /// What a publication's head turned out to be.
@@ -590,15 +581,14 @@ enum Head {
     Over,
 }
 
-impl<'id, K: Ieee80211Capabilities, D: BackoffSource, Q: Fn(&Frame) -> bool>
-    Publish<Frame, SinglePlan<'id, K>, AggregatePlan<'id, K>, K>
-    for Publication<'_, '_, 'id, K, D, Q>
+impl<'c, K: Ieee80211Capabilities, D: BackoffSource, Q: Fn(&Frame) -> bool> Publish<'c, Frame, K>
+    for Publication<'_, '_, 'c, K, D, Q>
 {
     fn first(
         &mut self,
         head: &Frame,
         _next: Option<&Frame>,
-    ) -> Option<Ppdu<SinglePlan<'id, K>, AggregatePlan<'id, K>>> {
+    ) -> Option<Ppdu<SinglePpdu<'c, K>, AggregatePpdu<'c, K>>> {
         self.head = Head::Over;
         // As data: under the key whose packet number it has, or not at all.
         let going = Going::of(self.going, head).filter(|_| (self.keyed)(head))?;
@@ -646,6 +636,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// that may go; `installed` is the key that a peer has now.
     pub(crate) fn attempt_own<
         'id,
+        'c,
         P,
         D,
         const PEERS: usize,
@@ -657,7 +648,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         _gate: &OpenGate<'_, 'id>,
         contender: TxContender,
         (going, installed): (
-            &[Option<Going<'id, K>>],
+            &[Option<Going<'c, K>>],
             impl Fn(PeerOf<I, COUNT>) -> Option<KeySerial>,
         ),
         starting: &mut Turns<'_, D>,

@@ -20,10 +20,10 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, TxTypes};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AggregateOutcome, AggregatePpdu, BlockAckReport, ChainKey, DataPlanePort,
-    Delivery, FrameSet, HardwareIs, Ieee80211Capabilities, PairwiseAt, PhyRate, PortBase,
-    PortRates, Sent, SentOf, Settlement, SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca,
-    TxContender, TxEstimate, TxOutcome, TxPort, VifRole,
+    AggregateEnd, AggregateOutcome, BlockAckReport, ChainKey, DataPlanePort, Delivery, FrameSet,
+    HardwareIs, Ieee80211Capabilities, PairwiseAt, PhyRate, PortBase, PortRates, Sent, SentOf,
+    Settlement, SingleEnd, SingleOutcome, SupportedEdca, TxContender, TxEstimate, TxOutcome,
+    TxPort, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{self, Told};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
@@ -35,43 +35,19 @@ use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
 use crate::cost::{aggregate_cost, single_cost};
 
-/// The plan of a single MPDU the engine publishes: the one transmission's
-/// stage, which its retry plan gives by the frame's attempts.
-pub type SinglePlan<'id, K> = SinglePpdu<'id, K>;
-
-/// The plan of an A-MPDU the engine publishes.
-pub type AggregatePlan<'id, K> = AggregatePpdu<'id, K>;
-
 /// The transmit side of an engine's port: its capabilities and its book
 /// over buffers of `BYTES` octets, `FRAMES` of them, a list a TID of
-/// each of its `PEERS` and one an interface ([`TxList`]), the engine's record beside each frame and
-/// the engine's plans in each chain. The data plane lays, publishes,
+/// each of its `PEERS` and one an interface ([`TxList`]), and the engine's record beside each frame. The data plane lays, publishes,
 /// settles and withdraws through it alone.
 pub trait EngineTx<'id, const PEERS: usize, const BYTES: usize, const FRAMES: usize>:
-    PortBase<'id>
-    + TxPort<
-        TxList<PEERS>,
-        Frame,
-        SinglePlan<'id, <Self as PortBase<'id>>::Caps>,
-        AggregatePlan<'id, <Self as PortBase<'id>>::Caps>,
-        BYTES,
-        FRAMES,
-    >
+    PortBase<'id> + TxPort<TxList<PEERS>, Frame, <Self as PortBase<'id>>::Caps, BYTES, FRAMES>
 {
 }
 
 impl<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>
     EngineTx<'id, PEERS, BYTES, FRAMES> for P
 where
-    P: PortBase<'id>
-        + TxPort<
-            TxList<PEERS>,
-            Frame,
-            SinglePlan<'id, <P as PortBase<'id>>::Caps>,
-            AggregatePlan<'id, <P as PortBase<'id>>::Caps>,
-            BYTES,
-            FRAMES,
-        >,
+    P: PortBase<'id> + TxPort<TxList<PEERS>, Frame, <P as PortBase<'id>>::Caps, BYTES, FRAMES>,
 {
 }
 
@@ -181,10 +157,13 @@ pub(crate) struct Tries {
     /// `AggregateRetry::attempts`. A miss of a client that fell asleep is none of the counts
     /// ([`Miss::Excused`]).
     aggregates: u8,
-    /// Its attempts as a single MPDU: counted against its plan's transmissions, and
-    /// the index of its plan's stage. A member that leaves the aggregates starts its plan
-    /// from the first stage.
-    singles: u8,
+    /// Its attempts as a single MPDU in which it was on the air: they choose its plan's stage, so a
+    /// slower rate follows only what the channel lost. A member that leaves the aggregates starts
+    /// its plan from the first stage.
+    sent: u8,
+    /// Those in which it was not. With the others they are counted against its plan's
+    /// transmissions.
+    off_air: u8,
 }
 
 /// Whether a frame may have reached a receiver.
@@ -211,7 +190,8 @@ impl Tries {
     pub(crate) const NONE: Self = Self {
         seen: Seen::ByNobody,
         aggregates: 0,
-        singles: 0,
+        sent: 0,
+        off_air: 0,
     };
 
     /// Whether the frame may have reached a receiver.
@@ -221,15 +201,27 @@ impl Tries {
 
     /// The attempts as a single MPDU.
     pub(crate) const fn singles(self) -> u8 {
-        self.singles
+        self.sent.saturating_add(self.off_air)
+    }
+
+    /// Those of them in which the frame was on the air.
+    pub(crate) const fn sent(self) -> u8 {
+        self.sent
     }
 
     /// The same after one more attempt of the frame alone, `counts` of them.
     #[must_use]
     pub(crate) const fn single(self, tried: Tried, counts: u8) -> Self {
-        let counted = Self {
-            singles: self.singles.saturating_add(counts),
-            ..self
+        let counted = match tried {
+            Tried::Not => self,
+            Tried::OffAir => Self {
+                off_air: self.off_air.saturating_add(counts),
+                ..self
+            },
+            Tried::Sent => Self {
+                sent: self.sent.saturating_add(counts),
+                ..self
+            },
         };
         self.after(tried, counted)
     }
@@ -359,7 +351,7 @@ enum Outcome<'o, A, B, D> {
 }
 
 /// Whether the end of `sent` moves the contention window of its category ([`contends_anew`]).
-pub(crate) const fn moves_the_window<Caps, K, B, D>(sent: &SentPlans<'_, Caps, K, B, D>) -> bool {
+pub(crate) const fn moves_the_window<K, B, D>(sent: &Sent<K, B, D>) -> bool {
     contends_anew(&match sent {
         Sent::Single { outcome, .. } => Outcome::Single(outcome),
         Sent::Aggregate { outcome, .. } => Outcome::Aggregate(outcome),
@@ -483,10 +475,10 @@ pub(crate) enum Miss {
 /// A chain's end as both forms settle it: its frames' fates, asked frame
 /// by frame by the port ([`Settlement`]), told to the events, and the
 /// tally the engine charges and teaches after.
-pub(crate) struct ChainEnd<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize> {
+pub(crate) struct ChainEnd<'a, Caps, E, C, T, K, B, D, const PEERS: usize> {
     /// The queue the chain went from.
     queue: QueueId<PEERS>,
-    sent: SentPlans<'id, Caps, K, B, D>,
+    sent: Sent<K, B, D>,
     settling: Settling<'a, Caps>,
     /// The link of a record, while it still holds.
     current: C,
@@ -616,15 +608,13 @@ impl Moves {
     }
 }
 
-impl<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize>
-    ChainEnd<'a, 'id, Caps, E, C, T, K, B, D, PEERS>
-{
+impl<'a, Caps, E, C, T, K, B, D, const PEERS: usize> ChainEnd<'a, Caps, E, C, T, K, B, D, PEERS> {
     /// The end of `sent`, settled as `settling` says: `current` tells a
     /// record of a link that still holds, `budget` the transmissions of a
     /// single's plan.
     pub(crate) fn new(
         queue: QueueId<PEERS>,
-        sent: SentPlans<'id, Caps, K, B, D>,
+        sent: Sent<K, B, D>,
         settling: Settling<'a, Caps>,
         current: C,
         budget: T,
@@ -643,7 +633,7 @@ impl<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize>
 }
 
 impl<'a, Caps, E, C, T, K, B, D, const PEERS: usize> Settlement<Frame>
-    for ChainEnd<'a, '_, Caps, E, C, T, K, B, D, PEERS>
+    for ChainEnd<'a, Caps, E, C, T, K, B, D, PEERS>
 where
     Caps: Ieee80211Capabilities,
     E: EventSink<DataEvent>,
@@ -686,7 +676,7 @@ enum BufferIs {
     Lost,
 }
 
-impl<'a, Caps, E, C, T, K, B, D, const PEERS: usize> ChainEnd<'a, '_, Caps, E, C, T, K, B, D, PEERS>
+impl<'a, Caps, E, C, T, K, B, D, const PEERS: usize> ChainEnd<'a, Caps, E, C, T, K, B, D, PEERS>
 where
     Caps: Ieee80211Capabilities,
     E: EventSink<DataEvent>,
@@ -703,11 +693,8 @@ where
             (Sent::Single { .. }, _) => Psdu::Single(record.psdu),
             // The chain's frames in its order, at the minimum it went with:
             // the length its publication counted.
-            (Sent::Aggregate { plan, .. }, Psdu::Aggregate(length)) => {
-                Psdu::Aggregate(length.with(
-                    length.empty_delimiters(plan.minimum.distance()),
-                    record.psdu,
-                ))
+            (Sent::Aggregate { went, .. }, Psdu::Aggregate(length)) => {
+                Psdu::Aggregate(length.with(length.empty_delimiters(went.minimum), record.psdu))
             }
             (Sent::Aggregate { .. }, Psdu::Nothing | Psdu::Single(_)) => {
                 Psdu::Aggregate(AmpduLength::of_head(record.psdu))
@@ -834,7 +821,7 @@ where
                 Some(DataLoss::Expired)
             }
             // A single's plan: its transmissions ran out.
-            Sent::Single { .. } => (u16::from(tries.singles)
+            Sent::Single { .. } => (u16::from(tries.singles())
                 >= (self.budget)(PpduPlan::data(self.queue)))
             .then_some(DataLoss::RetryLimit),
             Sent::Aggregate { .. } => link
@@ -905,7 +892,7 @@ pub struct Ended<K, B, D, const PEERS: usize> {
     pub(crate) given: Came,
 }
 
-impl<Caps, E, C, T, K, B, D, const PEERS: usize> ChainEnd<'_, '_, Caps, E, C, T, K, B, D, PEERS>
+impl<Caps, E, C, T, K, B, D, const PEERS: usize> ChainEnd<'_, Caps, E, C, T, K, B, D, PEERS>
 where
     E: EventSink<DataEvent>,
     K: Copy,
@@ -931,9 +918,9 @@ where
             NextWindow::Least
         };
         let cost = match &sent {
-            Sent::Single { plan, outcome } => single_cost(plan, tally.psdu.octets(), outcome),
-            Sent::Aggregate { plan, outcome } => {
-                aggregate_cost(plan.protection, tally.psdu.octets(), outcome)
+            Sent::Single { went, outcome } => single_cost(went, tally.psdu.octets(), outcome),
+            Sent::Aggregate { went, outcome } => {
+                aggregate_cost(went.protection, tally.psdu.octets(), outcome)
             }
         };
         let current =
@@ -1004,11 +991,6 @@ where
         }
     }
 }
-
-/// A chain's end with the engine's own plans: the single's retry plan its
-/// cost reads.
-pub(crate) type SentPlans<'id, Caps, K, B, D> =
-    Sent<SinglePlan<'id, Caps>, AggregatePlan<'id, Caps>, K, B, D>;
 
 /// A chain's end, of either kind of list.
 enum End<A, B> {
@@ -1097,24 +1079,22 @@ where
         settling: own_settling,
         manner,
     } = own;
-    let end = port.settle(
-        |list, sent: SentOf<P, SinglePlan<'id, P::Caps>, AggregatePlan<'id, P::Caps>>| match list {
-            TxList::Data(queue) => End::Data(ChainEnd::new(
-                queue,
-                sent,
-                settling(queue),
-                current,
-                budget,
-                events,
-            )),
-            TxList::Own(role, contender) => End::Own(OwnEnd::new(
-                (role, contender),
-                sent,
-                own_settling(role),
-                move |record: &Frame| manner(role, record),
-            )),
-        },
-    )?;
+    let end = port.settle(|list, sent: SentOf<P>| match list {
+        TxList::Data(queue) => End::Data(ChainEnd::new(
+            queue,
+            sent,
+            settling(queue),
+            current,
+            budget,
+            events,
+        )),
+        TxList::Own(role, contender) => End::Own(OwnEnd::new(
+            (role, contender),
+            sent,
+            own_settling(role),
+            move |record: &Frame| manner(role, record),
+        )),
+    })?;
     Some(match end {
         End::Data(end) => Settled::Data(end.ended()),
         End::Own(end) => Settled::Own(end.ended()),

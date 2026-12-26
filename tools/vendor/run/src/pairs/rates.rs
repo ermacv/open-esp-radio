@@ -1,14 +1,13 @@
-//! The contract's rates for our side of a pair: a publication's rate is
-//! minted by a port's side that gives rates alone (`PortRates`), so a pair that publishes one
-//! makes the smallest that mints: a marker on a channel of 40 MHz, of no installation.
-
+//! The contract's rates for our side of a pair: a publication's rate is minted by a port's channel
+//! for the call it is published in. A pair that publishes one has the mint of a channel of 40 MHz,
+//! of no installation.
 use core::marker::PhantomData;
 
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station as Role;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduCapabilities, AmpduLengthTable, Band, ChainLength, Channel, FormatWidths,
-    Ieee80211Capabilities, InterfaceLayout, LongestAmpdu, LowerMacCapabilities, PhyFormat,
-    PortBase, PortRates, RadioLayout, RateSupport, ReceiveRule, Support, Width,
+    Ieee80211Capabilities, InterfaceLayout, LongestAmpdu, LowerMacCapabilities, OnChannel,
+    PhyFormat, PortBase, PortRates, RadioLayout, RateSupport, ReceiveRule, Support, Width,
 };
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit;
@@ -57,9 +56,6 @@ impl Ieee80211Capabilities for Minted {
     };
 }
 
-/// The port's layout: one station.
-type Station = RadioLayout<(InterfaceLayout<Role, 1, 1, 1>,)>;
-
 /// Channel 1 with 5 above it, on which every rate of [`Minted`] goes.
 const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(1, ChannelWidth::Mhz40Above) {
     Ok(channel) => channel,
@@ -70,12 +66,15 @@ const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(1, ChannelWidth::Mhz40Ab
 static LENGTHS: AmpduLengthTable =
     AmpduLengthTable::uniform(Some(LongestAmpdu::constant::<65_535>()));
 
-/// What mints the rates, a marker: it has no installation and no radio.
-pub struct Minting<'id>(PhantomData<fn(&'id ()) -> &'id ()>);
+/// The port's layout: one station.
+type Station = RadioLayout<(InterfaceLayout<Role, 1, 1, 1>,)>;
 
-/// What `body` makes of rates under a brand of their own.
-pub fn with_port<R>(body: impl for<'id> FnOnce(&Minting<'id>) -> R) -> R {
-    body(&Minting(PhantomData))
+/// What mints the rates, a marker: it has no installation and no radio.
+struct Minting<'id>(PhantomData<fn(&'id ()) -> &'id ()>);
+
+/// What `body` makes of the rates that the channel mints.
+pub fn minting<R>(body: impl for<'c> FnOnce(&OnChannel<'c, Minted>) -> R) -> R {
+    Minting(PhantomData).on_channel(|_, on| body(on))
 }
 
 impl<'id> PortBase<'id> for Minting<'id> {

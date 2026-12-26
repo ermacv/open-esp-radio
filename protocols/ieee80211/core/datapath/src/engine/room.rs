@@ -13,7 +13,6 @@
 use core::mem::MaybeUninit;
 
 use oer_portable_memory_placement::Occupied;
-use oer_protocols_ieee80211_contracts_lower_mac::PortBase;
 
 use super::group::GroupPeer;
 use super::receive::ReceiveRoom;
@@ -81,7 +80,7 @@ impl<T, B, K: 'static> Roomed for StationLane<T, B, K> {
 }
 
 /// It has no table, and a place of its own.
-impl<'id, P: PortBase<'id>, const GROUPS: usize> Roomed for GroupPeer<'id, P, GROUPS> {
+impl<'id, const GROUPS: usize> Roomed for GroupPeer<'id, GROUPS> {
     type Room = MaybeUninit<Self>;
     const EMPTY: Self::Room = MaybeUninit::uninit();
 }

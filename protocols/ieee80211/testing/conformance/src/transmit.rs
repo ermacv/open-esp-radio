@@ -18,10 +18,16 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Published, QueueNow, RemainingLifetime, Seal, Sent, Settlement, SingleEnd, SingleResponse,
     Station, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes, Waiting,
 };
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AggregatePpdu, OnChannel, PhyRate, Protection, SinglePpdu, TxResponse, TxStage,
+};
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     encode_block_ack_request, parse_compressed_block_ack_request,
 };
 use oer_protocols_ieee80211_wire::frame::{sequence_control, write_sequence_control};
+use oer_protocols_ieee80211_wire::he::BssColor;
+use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
@@ -46,28 +52,19 @@ impl Record {
 /// hardware: the records are the suite's.
 pub trait TxHarness<const BYTES: usize, const FRAMES: usize> {
     /// The port, of `FRAMES` buffers.
-    type Port: TxPort<WmmAccessCategory, Record, Self::Single, Self::Aggregate, BYTES, FRAMES>;
-    /// A single's publication the port takes.
-    type Single: Copy;
-    /// An aggregate's publication the port takes.
-    type Aggregate: Copy;
-    /// The capabilities the port's contention is of.
+    type Port: TxPort<WmmAccessCategory, Record, Self::Caps, BYTES, FRAMES>;
+    /// The port's capabilities.
     type Caps: Ieee80211Capabilities;
 
     /// The port.
     fn port(&mut self) -> &mut Self::Port;
-    /// A single's publication.
-    fn single(&self) -> Self::Single;
-    /// The same of one that solicits no response, as a frame to a group.
-    fn unsolicited(&self) -> Self::Single;
-    /// The same of one that solicits a BlockAck, as a BlockAckReq.
-    fn asking(&self) -> Self::Single;
-    /// An aggregate's publication.
-    fn aggregate(&self) -> Self::Aggregate;
-    /// What tells one publication from another.
-    type Told: core::fmt::Debug + PartialEq;
-    /// What tells `ppdu` from another publication.
-    fn told(ppdu: &Ppdu<Self::Single, Self::Aggregate>) -> Self::Told;
+    /// Run `call` over the port with the mint of its channel.
+    fn on_channel<R>(
+        &mut self,
+        call: impl for<'c> FnOnce(&mut Self::Port, &OnChannel<'c, Self::Caps>) -> R,
+    ) -> R;
+    /// The rate the aggregates go at: one the port aggregates at on its channel.
+    fn aggregate_rate(&self) -> PhyRate;
     /// A contention a publication gives the port.
     fn contention(&self) -> Contention<Self::Caps>;
     /// The contentions the chains started with since the last call, in
@@ -305,7 +302,11 @@ const SUITE_CAPS: port::LowerMacCapabilities = port::LowerMacCapabilities {
         he_ldpc: port::Support::Unsupported,
         spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE,
     },
-    ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE,
+    ampdu: port::AmpduCapabilities {
+        formats: port::PhyFormat::Ht.set(),
+        max_subframes: port::ChainLength::constant::<64>(),
+        max_length: &port::AmpduLengthTable::uniform(Some(port::LongestAmpdu::constant::<6_500>())),
+    },
     max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
     tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
     individual_no_ack: port::PhyFormat::NonHt.set(),
@@ -345,8 +346,23 @@ pub fn a_lifetime() -> RemainingLifetime {
         )
 }
 
-struct Choice<S, A, K> {
-    ppdu: Option<Ppdu<S, A>>,
+/// What a case publishes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Goes {
+    /// A single that solicits an ACK.
+    Single,
+    /// One that solicits no response, as a frame to a group.
+    Unsolicited,
+    /// One that solicits a BlockAck, as a BlockAckReq.
+    Asking,
+    Aggregate,
+}
+
+/// The rate of every single: 6 Mb/s, that of a BlockAckReq too.
+const SINGLE: PhyRate = PhyRate::Legacy(LegacyRate::Ofdm6M);
+
+struct Choice<K> {
+    ppdu: Option<Goes>,
     joins: Vec<u8>,
     asked: Vec<u8>,
     next: Vec<Option<u8>>,
@@ -359,8 +375,8 @@ struct Choice<S, A, K> {
     keyed: Vec<u8>,
 }
 
-impl<S: Copy, A: Copy, K> Choice<S, A, K> {
-    fn new(ppdu: Option<Ppdu<S, A>>, joins: &[u8], contention: Contention<K>) -> Self {
+impl<K> Choice<K> {
+    fn new(ppdu: Option<Goes>, joins: &[u8], contention: Contention<K>) -> Self {
         Self {
             ppdu,
             joins: joins.to_vec(),
@@ -374,10 +390,34 @@ impl<S: Copy, A: Copy, K> Choice<S, A, K> {
     }
 }
 
-impl<S: Copy, A: Copy, K> Publish<Record, S, A, K> for Choice<S, A, K> {
+/// A case's choice in the call that mints its rates.
+struct Minting<'a, 'c, K> {
+    choice: &'a mut Choice<K>,
+    on: &'a OnChannel<'c, K>,
+    aggregate: PhyRate,
+}
+
+/// Publish the head of `queue` as `choice` says.
+fn publish<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
+    harness: &mut H,
+    queue: WmmAccessCategory,
+    choice: &mut Choice<H::Caps>,
+) -> Published<Record> {
+    let aggregate = harness.aggregate_rate();
+    harness.on_channel(|port, on| {
+        let mut minting = Minting {
+            choice,
+            on,
+            aggregate,
+        };
+        port.publish(queue, &mut minting)
+    })
+}
+
+impl<'c, K: Ieee80211Capabilities> Publish<'c, Record, K> for Minting<'_, 'c, K> {
     fn contention(&mut self) -> Contention<K> {
-        self.contended = self.contended.saturating_add(1);
-        self.contention
+        self.choice.contended = self.choice.contended.saturating_add(1);
+        self.choice.contention
     }
 
     fn lifetime<'r>(
@@ -385,7 +425,7 @@ impl<S: Copy, A: Copy, K> Publish<Record, S, A, K> for Choice<S, A, K> {
         head: &'r Record,
         rest: impl Iterator<Item = &'r Record>,
     ) -> RemainingLifetime {
-        self.lived.push(
+        self.choice.lived.push(
             core::iter::once(head)
                 .chain(rest)
                 .map(|record| record.tag)
@@ -394,15 +434,46 @@ impl<S: Copy, A: Copy, K> Publish<Record, S, A, K> for Choice<S, A, K> {
         a_lifetime()
     }
 
-    fn first(&mut self, head: &Record, next: Option<&Record>) -> Option<Ppdu<S, A>> {
-        self.asked.push(head.tag);
-        self.next.push(next.map(|record| record.tag));
-        self.ppdu
+    fn first(
+        &mut self,
+        head: &Record,
+        next: Option<&Record>,
+    ) -> Option<Ppdu<SinglePpdu<'c, K>, AggregatePpdu<'c, K>>> {
+        self.choice.asked.push(head.tag);
+        self.choice.next.push(next.map(|record| record.tag));
+        let rate = |rate| {
+            self.on
+                .rate(rate)
+                .expect("the port sends the suite's rates")
+        };
+        let single = |response| {
+            let stage = TxStage {
+                rate: rate(SINGLE),
+                protection: Protection::None,
+                response,
+            };
+            Ppdu::Single(stage.in_bss(BssColor::ZERO))
+        };
+        let aggregate = || {
+            let rate = self.on.ampdu_rate(rate(self.aggregate));
+            let rate = rate.expect("the port aggregates at the harness's rate");
+            Ppdu::Aggregate(AggregatePpdu {
+                rate: rate.in_bss(BssColor::ZERO),
+                minimum: rate.minimum_subframe(MinimumMpduStartSpacing::Us16),
+                protection: Protection::None,
+            })
+        };
+        Some(match self.choice.ppdu? {
+            Goes::Single => single(TxResponse::Ack),
+            Goes::Unsolicited => single(TxResponse::None),
+            Goes::Asking => single(TxResponse::BlockAck),
+            Goes::Aggregate => aggregate(),
+        })
     }
 
     fn joins(&mut self, next: &Record) -> Joins {
-        self.asked.push(next.tag);
-        if self.joins.contains(&next.tag) {
+        self.choice.asked.push(next.tag);
+        if self.choice.joins.contains(&next.tag) {
             Joins::Yes
         } else {
             Joins::No
@@ -410,7 +481,7 @@ impl<S: Copy, A: Copy, K> Publish<Record, S, A, K> for Choice<S, A, K> {
     }
 
     fn key(&mut self, head: &Record) -> ChainKey {
-        self.keyed.push(head.tag);
+        self.choice.keyed.push(head.tag);
         key_of(head.tag)
     }
 }
@@ -450,9 +521,7 @@ enum Response {
 }
 
 impl Settle {
-    fn of<S, A, K, B, D>(
-        keep: &[u8],
-    ) -> impl FnOnce(WmmAccessCategory, Sent<S, A, K, B, D>) -> Self {
+    fn of<K, B, D>(keep: &[u8]) -> impl FnOnce(WmmAccessCategory, Sent<K, B, D>) -> Self {
         let keep = keep.to_vec();
         move |category, sent| {
             let response = match &sent {
@@ -593,11 +662,10 @@ pub fn a_frame_goes_as_it_was_laid<
     harness.answer(Ac::BestEffort, Answer::Ack);
     lay(harness, Ac::BestEffort, 7, 40).expect("a buffer is free");
     lay(harness, Ac::BestEffort, 8, 60).expect("a buffer is free");
-    let single = harness.single();
     drop(harness.contended());
-    let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
+    let mut choice = Choice::new(Some(Goes::Single), &[], harness.contention());
     assert_eq!(
-        harness.port().publish(Ac::BestEffort, &mut choice),
+        publish(harness, Ac::BestEffort, &mut choice),
         Published::Sent
     );
     assert_eq!(choice.contended, 1, "a start asks its contention once");
@@ -629,9 +697,9 @@ pub fn a_frame_goes_as_it_was_laid<
         (1, 0, HardwareIs::Free),
         "it left its queue"
     );
-    let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
+    let mut choice = Choice::new(Some(Goes::Single), &[], harness.contention());
     assert_eq!(
-        harness.port().publish(Ac::BestEffort, &mut choice),
+        publish(harness, Ac::BestEffort, &mut choice),
         Published::Sent
     );
     assert_eq!(harness.went(), [[mpdu(8, 60)]], "the next goes next");
@@ -659,9 +727,8 @@ pub fn a_lending_refuses_without_a_buffer<
         None,
         "every buffer holds a frame"
     );
-    let single = harness.single();
-    let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
-    let _ = harness.port().publish(Ac::Background, &mut choice);
+    let mut choice = Choice::new(Some(Goes::Single), &[], harness.contention());
+    let _ = publish(harness, Ac::Background, &mut choice);
     drop(harness.went());
     assert_eq!(settle_all(harness, &[]).len(), 1);
     lay(harness, Ac::Background, 0xfe, 24).expect("the settled frame's buffer is free again");
@@ -696,20 +763,16 @@ pub fn a_buffer_lent_comes_back_once<
     assert_eq!(lent(harness, Ac::Video), (2, 0));
     assert_eq!(lent(harness, Ac::Voice), (1, 0));
     assert_eq!(harness.port().rooms_out().get(), 3, "of every queue");
-    let single = harness.single();
-    let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
+    let mut choice = Choice::new(Some(Goes::Single), &[], harness.contention());
     assert_eq!(
-        harness.port().publish(Ac::Video, &mut choice),
+        publish(harness, Ac::Video, &mut choice),
         Published::Nothing,
         "a buffer lent is no frame"
     );
     assert_eq!(lay_in(harness, second, 2, 31), Some(Ac::Video));
     assert_eq!(lent(harness, Ac::Video), (1, 1));
     // The one that came back goes; the other's payload is written meanwhile.
-    assert_eq!(
-        harness.port().publish(Ac::Video, &mut choice),
-        Published::Sent
-    );
+    assert_eq!(publish(harness, Ac::Video, &mut choice), Published::Sent);
     assert_eq!(harness.went(), [[mpdu(2, 31)]]);
     assert_eq!(lay_in(harness, first, 1, 30), Some(Ac::Video));
     assert_eq!(lay_in(harness, other, 3, 32), Some(Ac::Voice));
@@ -793,10 +856,9 @@ pub fn a_publication_asks_the_head_then_each_next<
 ) {
     use WmmAccessCategory as Ac;
     harness.answer(Ac::Video, Answer::Ack);
-    let mut choice =
-        Choice::<H::Single, H::Aggregate, H::Caps>::new(None, &[], harness.contention());
+    let mut choice = Choice::<H::Caps>::new(None, &[], harness.contention());
     assert_eq!(
-        harness.port().publish(Ac::Video, &mut choice),
+        publish(harness, Ac::Video, &mut choice),
         Published::Nothing,
         "an empty queue sends nothing"
     );
@@ -808,10 +870,9 @@ pub fn a_publication_asks_the_head_then_each_next<
     for tag in 1..=5 {
         lay(harness, Ac::Video, tag, 30 + usize::from(tag)).expect("a buffer is free");
     }
-    let mut declined =
-        Choice::<H::Single, H::Aggregate, H::Caps>::new(None, &[], harness.contention());
+    let mut declined = Choice::<H::Caps>::new(None, &[], harness.contention());
     assert_eq!(
-        harness.port().publish(Ac::Video, &mut declined),
+        publish(harness, Ac::Video, &mut declined),
         Published::Nothing,
         "a declined head sends nothing"
     );
@@ -823,17 +884,9 @@ pub fn a_publication_asks_the_head_then_each_next<
         "a declined head asks no lifetime"
     );
     assert!(harness.went().is_empty());
-    let aggregate = harness.aggregate();
     // Two and three join; four does not, and five, which would, is not asked after it.
-    let mut choice = Choice::new(
-        Some(Ppdu::Aggregate(aggregate)),
-        &[2, 3, 5],
-        harness.contention(),
-    );
-    assert_eq!(
-        harness.port().publish(Ac::Video, &mut choice),
-        Published::Sent
-    );
+    let mut choice = Choice::new(Some(Goes::Aggregate), &[2, 3, 5], harness.contention());
+    assert_eq!(publish(harness, Ac::Video, &mut choice), Published::Sent);
     assert_eq!(
         choice.asked,
         [1, 2, 3, 4],
@@ -858,10 +911,9 @@ pub fn a_publication_asks_the_head_then_each_next<
         [1, 2, 3],
         "every frame of it was acknowledged, by its number"
     );
-    let single = harness.single();
     for tag in [4, 5] {
-        let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
-        let _ = harness.port().publish(Ac::Video, &mut choice);
+        let mut choice = Choice::new(Some(Goes::Single), &[], harness.contention());
+        let _ = publish(harness, Ac::Video, &mut choice);
         assert_eq!(
             harness.went(),
             [[mpdu(tag, 30 + usize::from(tag))]],
@@ -886,15 +938,11 @@ pub fn a_busy_queue_gives_nothing<
     harness.hold(Ac::Voice);
     lay(harness, Ac::Voice, 1, 24).expect("a buffer is free");
     lay(harness, Ac::Voice, 2, 24).expect("a buffer is free");
-    let single = harness.single();
-    let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
+    let mut choice = Choice::new(Some(Goes::Single), &[], harness.contention());
+    assert_eq!(publish(harness, Ac::Voice, &mut choice), Published::Sent);
+    let mut again = Choice::new(Some(Goes::Single), &[], harness.contention());
     assert_eq!(
-        harness.port().publish(Ac::Voice, &mut choice),
-        Published::Sent
-    );
-    let mut again = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
-    assert_eq!(
-        harness.port().publish(Ac::Voice, &mut again),
+        publish(harness, Ac::Voice, &mut again),
         Published::Busy,
         "a queue with a chain on the air publishes nothing"
     );
@@ -920,9 +968,9 @@ pub fn a_busy_queue_gives_nothing<
     if let Some(other) = other {
         harness.answer(other, Answer::Ack);
         lay(harness, other, 3, 24).expect("a buffer is free");
-        let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
+        let mut choice = Choice::new(Some(Goes::Single), &[], harness.contention());
         assert_eq!(
-            harness.port().publish(other, &mut choice),
+            publish(harness, other, &mut choice),
             Published::Sent,
             "another hardware queue publishes"
         );
@@ -954,7 +1002,6 @@ pub fn each_ended_chain_settles_once<
 ) {
     use WmmAccessCategory as Ac;
     let categories = [Ac::Background, Ac::Video];
-    let single = harness.single();
     let mut named: Vec<(WmmAccessCategory, Vec<u8>)> = Vec::new();
     let settle = |harness: &mut H, named: &mut Vec<_>| {
         for settle in settle_all(harness, &[]) {
@@ -964,16 +1011,13 @@ pub fn each_ended_chain_settles_once<
     for (tag, category) in (1..).zip(categories) {
         harness.answer(category, Answer::Ack);
         lay(harness, category, tag, 24).expect("a buffer is free");
-        let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
+        let mut choice = Choice::new(Some(Goes::Single), &[], harness.contention());
         // Two categories that share a hardware queue go one after the
         // other: the second waits for the first's settlement.
-        if harness.port().publish(category, &mut choice) == Published::Busy {
+        if publish(harness, category, &mut choice) == Published::Busy {
             settle(harness, &mut named);
-            let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
-            assert_eq!(
-                harness.port().publish(category, &mut choice),
-                Published::Sent
-            );
+            let mut choice = Choice::new(Some(Goes::Single), &[], harness.contention());
+            assert_eq!(publish(harness, category, &mut choice), Published::Sent);
         }
     }
     settle(harness, &mut named);
@@ -990,14 +1034,13 @@ pub fn each_ended_chain_settles_once<
     drop(harness.went());
 }
 
-/// A settlement every frame leaves, which keeps the category and the
-/// publication its chain came back with.
-struct Back<S, A> {
+/// A settlement every frame leaves, which keeps the category and what its chain says it went as.
+struct Back {
     category: WmmAccessCategory,
-    ppdu: Ppdu<S, A>,
+    went: (Goes, PhyRate),
 }
 
-impl<S, A> Settlement<Record> for Back<S, A> {
+impl Settlement<Record> for Back {
     fn frame(&mut self, _record: &mut Record) -> Delivery {
         Delivery::Leaves
     }
@@ -1007,26 +1050,25 @@ impl<S, A> Settlement<Record> for Back<S, A> {
     fn retry(&mut self, _record: &Record, _mpdu: &mut [u8]) {}
 }
 
-/// Settle the one ended chain: its category and what tells the publication
-/// it came back with.
+/// Settle the one ended chain: its category and what it says it went as.
 fn settle_back<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     harness: &mut H,
-) -> Option<(WmmAccessCategory, H::Told)> {
+) -> Option<(WmmAccessCategory, (Goes, PhyRate))> {
     harness
         .port()
         .settle(|category, sent| Back {
             category,
-            ppdu: match sent {
-                Sent::Single { plan, .. } => Ppdu::Single(plan),
-                Sent::Aggregate { plan, .. } => Ppdu::Aggregate(plan),
+            went: match sent {
+                Sent::Single { went, .. } => (Goes::Single, went.rate),
+                Sent::Aggregate { went, .. } => (Goes::Aggregate, went.rate),
             },
         })
-        .map(|back| (back.category, H::told(&back.ppdu)))
+        .map(|back| (back.category, back.went))
 }
 
 /// **Two chains out each settle with their own plan**: a single and an
 /// aggregate go on two hardware queues and end in the other order; each
-/// settles with the category and the publication it went with. A port of
+/// settles with the category it went from and what went of it. A port of
 /// one hardware queue has no two chains out.
 pub fn two_chains_out_each_settle_with_their_own_plan<
     const BYTES: usize,
@@ -1039,32 +1081,31 @@ pub fn two_chains_out_each_settle_with_their_own_plan<
     if harness.hardware(Ac::Voice) == harness.hardware(Ac::Video) {
         return;
     }
-    let single = Ppdu::Single(harness.single());
-    let aggregate = Ppdu::Aggregate(harness.aggregate());
-    for (tags, category, ppdu) in [([1, 2], Ac::Voice, single), ([3, 4], Ac::Video, aggregate)] {
+    let rate = harness.aggregate_rate();
+    for (tags, category, ppdu) in [
+        ([1, 2], Ac::Voice, Goes::Single),
+        ([3, 4], Ac::Video, Goes::Aggregate),
+    ] {
         harness.hold(category);
         for tag in tags {
             lay(harness, category, tag, 24).expect("a buffer is free");
         }
         let mut choice = Choice::new(Some(ppdu), &tags[1..], harness.contention());
-        assert_eq!(
-            harness.port().publish(category, &mut choice),
-            Published::Sent
-        );
+        assert_eq!(publish(harness, category, &mut choice), Published::Sent);
     }
     assert_eq!(settle_back(harness), None, "both are on the air");
     harness.answer(Ac::Video, Answer::Ack);
     assert_eq!(
         settle_back(harness),
-        Some((Ac::Video, H::told(&aggregate))),
-        "the aggregate comes back with its own plan"
+        Some((Ac::Video, (Goes::Aggregate, rate))),
+        "the aggregate tells what went of its own"
     );
     assert_eq!(settle_back(harness), None, "the first is on the air");
     harness.answer(Ac::Voice, Answer::Ack);
     assert_eq!(
         settle_back(harness),
-        Some((Ac::Voice, H::told(&single))),
-        "the single comes back with its own plan"
+        Some((Ac::Voice, (Goes::Single, SINGLE))),
+        "the single tells what went of its own"
     );
     assert_eq!(settle_back(harness), None, "each settles once");
     drop(harness.went());
@@ -1087,14 +1128,9 @@ pub fn a_kept_frame_stays_at_the_front_as_rewritten<
     for tag in 1..=3 {
         lay(harness, Ac::BestEffort, tag, 50).expect("a buffer is free");
     }
-    let aggregate = harness.aggregate();
-    let mut choice = Choice::new(
-        Some(Ppdu::Aggregate(aggregate)),
-        &[2, 3],
-        harness.contention(),
-    );
+    let mut choice = Choice::new(Some(Goes::Aggregate), &[2, 3], harness.contention());
     assert_eq!(
-        harness.port().publish(Ac::BestEffort, &mut choice),
+        publish(harness, Ac::BestEffort, &mut choice),
         Published::Sent
     );
     drop(harness.went());
@@ -1118,9 +1154,9 @@ pub fn a_kept_frame_stays_at_the_front_as_rewritten<
         Record::laid(2),
         "a frame comes to its first settlement as it was laid"
     );
-    let mut choice = Choice::new(Some(Ppdu::Aggregate(aggregate)), &[4], harness.contention());
+    let mut choice = Choice::new(Some(Goes::Aggregate), &[4], harness.contention());
     assert_eq!(
-        harness.port().publish(Ac::BestEffort, &mut choice),
+        publish(harness, Ac::BestEffort, &mut choice),
         Published::Sent
     );
     assert_eq!(
@@ -1216,10 +1252,9 @@ pub fn a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air<
     lay(harness, Ac::Voice, 5, 45).expect("a buffer is free");
     harness.hold(Ac::BestEffort);
     drop(harness.went());
-    let aggregate = harness.aggregate();
-    let mut choice = Choice::new(Some(Ppdu::Aggregate(aggregate)), &[2], harness.contention());
+    let mut choice = Choice::new(Some(Goes::Aggregate), &[2], harness.contention());
     assert_eq!(
-        harness.port().publish(Ac::BestEffort, &mut choice),
+        publish(harness, Ac::BestEffort, &mut choice),
         Published::Sent
     );
     assert_eq!(
@@ -1246,13 +1281,9 @@ pub fn a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air<
         rewrite(harness, Ac::BestEffort),
         [(2, 42), (3, 43), (4, 44)]
     );
-    let mut choice = Choice::new(
-        Some(Ppdu::Aggregate(aggregate)),
-        &[3, 4],
-        harness.contention(),
-    );
+    let mut choice = Choice::new(Some(Goes::Aggregate), &[3, 4], harness.contention());
     assert_eq!(
-        harness.port().publish(Ac::BestEffort, &mut choice),
+        publish(harness, Ac::BestEffort, &mut choice),
         Published::Sent
     );
     let mut kept = marked(2);
@@ -1266,12 +1297,8 @@ pub fn a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air<
         "each record is the one that its rewrites wrote"
     );
     harness.answer(Ac::Voice, Answer::Ack);
-    let single = harness.single();
-    let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
-    assert_eq!(
-        harness.port().publish(Ac::Voice, &mut choice),
-        Published::Sent
-    );
+    let mut choice = Choice::new(Some(Goes::Single), &[], harness.contention());
+    assert_eq!(publish(harness, Ac::Voice, &mut choice), Published::Sent);
     assert_eq!(harness.went(), [[marked(5)]]);
     drop(settle_all(harness, &[]));
 }
@@ -1314,12 +1341,8 @@ pub fn a_read_counts_the_frames_and_names_the_air<
         (3, 0, HardwareIs::Free),
         "a read changes nothing"
     );
-    let single = harness.single();
-    let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
-    assert_eq!(
-        harness.port().publish(Ac::Voice, &mut choice),
-        Published::Sent
-    );
+    let mut choice = Choice::new(Some(Goes::Single), &[], harness.contention());
+    assert_eq!(publish(harness, Ac::Voice, &mut choice), Published::Sent);
     assert_eq!(
         now(harness, Ac::Voice),
         (3, 1, HardwareIs::Out),
@@ -1372,12 +1395,8 @@ pub fn a_stop_ends_the_air_and_drops_nothing<
         lay(harness, Ac::Voice, tag, 24).expect("a buffer is free");
     }
     lay(harness, Ac::Video, 4, 24).expect("a buffer is free");
-    let single = harness.single();
-    let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
-    assert_eq!(
-        harness.port().publish(Ac::Voice, &mut choice),
-        Published::Sent
-    );
+    let mut choice = Choice::new(Some(Goes::Single), &[], harness.contention());
+    assert_eq!(publish(harness, Ac::Voice, &mut choice), Published::Sent);
     harness.stop();
     drop(harness.went());
     assert_eq!(
@@ -1437,12 +1456,8 @@ pub fn an_unanswered_chain_acknowledges_nothing<
     harness.answer(Ac::Video, Answer::Nothing);
     lay(harness, Ac::Video, 1, 24).expect("a buffer is free");
     lay(harness, Ac::Video, 2, 24).expect("a buffer is free");
-    let aggregate = harness.aggregate();
-    let mut choice = Choice::new(Some(Ppdu::Aggregate(aggregate)), &[2], harness.contention());
-    assert_eq!(
-        harness.port().publish(Ac::Video, &mut choice),
-        Published::Sent
-    );
+    let mut choice = Choice::new(Some(Goes::Aggregate), &[2], harness.contention());
+    assert_eq!(publish(harness, Ac::Video, &mut choice), Published::Sent);
     let settled = settle_all(harness, &[]);
     assert_eq!(settled.len(), 1);
     assert_eq!(settled[0].acknowledged(), [], "nothing was acknowledged");
@@ -1463,18 +1478,21 @@ pub fn a_frame_that_solicits_nothing_ends_as_delivered<
     harness: &mut H,
 ) {
     use WmmAccessCategory as Ac;
-    let (unsolicited, solicited) = (harness.unsolicited(), harness.single());
-    for (single, answer, response) in [
-        (unsolicited, Answer::Nothing, Some(Response::Unsolicited)),
-        (unsolicited, Answer::Ack, Some(Response::Unsolicited)),
-        (solicited, Answer::Nothing, None),
-        (solicited, Answer::Ack, Some(Response::Solicited)),
+    for (goes, answer, response) in [
+        (
+            Goes::Unsolicited,
+            Answer::Nothing,
+            Some(Response::Unsolicited),
+        ),
+        (Goes::Unsolicited, Answer::Ack, Some(Response::Unsolicited)),
+        (Goes::Single, Answer::Nothing, None),
+        (Goes::Single, Answer::Ack, Some(Response::Solicited)),
     ] {
         harness.answer(Ac::BestEffort, answer);
         lay(harness, Ac::BestEffort, 1, 24).expect("a buffer is free");
-        let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
+        let mut choice = Choice::new(Some(goes), &[], harness.contention());
         assert_eq!(
-            harness.port().publish(Ac::BestEffort, &mut choice),
+            publish(harness, Ac::BestEffort, &mut choice),
             Published::Sent
         );
         let settled = settle_all(harness, &[]);
@@ -1541,10 +1559,9 @@ pub fn a_block_is_lent_for_no_queue_and_laid_in_one<
     drop(harness.went());
     harness.answer(Ac::BestEffort, Answer::Ack);
     for tag in [1, 2] {
-        let single = harness.single();
-        let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
+        let mut choice = Choice::new(Some(Goes::Single), &[], harness.contention());
         assert_eq!(
-            harness.port().publish(Ac::BestEffort, &mut choice),
+            publish(harness, Ac::BestEffort, &mut choice),
             Published::Sent
         );
         assert_eq!(choice.asked, [tag], "in the order of the lays");
@@ -1588,11 +1605,7 @@ pub fn a_chain_is_of_one_seal<
     }
     drop(harness.went());
     harness.answer(Ac::BestEffort, Answer::Ack);
-    let ppdus = [
-        Ppdu::Aggregate(harness.aggregate()),
-        Ppdu::Single(harness.single()),
-        Ppdu::Single(harness.single()),
-    ];
+    let ppdus = [Goes::Aggregate, Goes::Single, Goes::Single];
     // The frames of each chain, the tag shown after its head, and whose key was asked.
     let chains: [(&[u8], Option<u8>, &[u8]); 3] = [
         (&[1, 2], Some(2), &[1]),
@@ -1602,7 +1615,7 @@ pub fn a_chain_is_of_one_seal<
     for (ppdu, (frames, next, keyed)) in ppdus.into_iter().zip(chains) {
         let mut choice = Choice::new(Some(ppdu), &[1, 2, 3, 4], harness.contention());
         assert_eq!(
-            harness.port().publish(Ac::BestEffort, &mut choice),
+            publish(harness, Ac::BestEffort, &mut choice),
             Published::Sent
         );
         assert_eq!(choice.asked, frames, "those of the head's seal alone");
@@ -1653,12 +1666,9 @@ pub fn a_single_that_asks_for_a_block_ack_is_told_it<
         if let Some(bits) = bits {
             harness.acknowledge(FrameSet::from_bits(bits));
         }
-        let asking = Ppdu::Single(harness.asking());
+        let asking = Goes::Asking;
         let mut choice = Choice::new(Some(asking), &[], harness.contention());
-        assert_eq!(
-            harness.port().publish(Ac::Voice, &mut choice),
-            Published::Sent
-        );
+        assert_eq!(publish(harness, Ac::Voice, &mut choice), Published::Sent);
         let settled = settle_all(harness, &[]);
         assert_eq!(settled.len(), 1);
         assert_eq!(

@@ -105,25 +105,17 @@ fn replay_admission_borrows_one_owner_and_cancel_does_not_advance_it() {
 }
 
 #[test]
-fn transmit_packet_numbers_advance_by_their_step_from_a_new_key() {
-    let mut ordinary = CcmpTxPacketNumber::of_new_key(CcmpPacketNumberStep::ONE);
+fn transmit_packet_numbers_advance_by_one_from_a_new_key() {
+    let mut ordinary = CcmpTxPacketNumber::of_new_key();
     assert_eq!(ordinary.last(), CcmpPacketNumber::ZERO);
     assert_eq!(ordinary.allocate(), Ok(CcmpPacketNumber::new(1).unwrap()));
     assert_eq!(ordinary.allocate(), Ok(CcmpPacketNumber::new(2).unwrap()));
-
-    let mut stepped = CcmpTxPacketNumber::of_new_key(CcmpPacketNumberStep::new(3).unwrap());
-    assert_eq!(stepped.allocate(), Ok(CcmpPacketNumber::new(3).unwrap()));
-    assert_eq!(stepped.allocate(), Ok(CcmpPacketNumber::new(6).unwrap()));
-    assert_eq!(stepped.last(), CcmpPacketNumber::new(6).unwrap());
-    assert!(CcmpPacketNumberStep::new(0).is_none());
 }
 
 #[test]
 fn transmit_packet_numbers_stop_at_the_48_bit_limit_without_wrapping() {
-    let step = CcmpPacketNumberStep::new(3).unwrap();
     let mut allocator = CcmpTxPacketNumber::continuing_after(
-        step,
-        CcmpPacketNumber::new(CCMP_PACKET_NUMBER_MAX - 3).unwrap(),
+        CcmpPacketNumber::new(CCMP_PACKET_NUMBER_MAX - 1).unwrap(),
     );
     assert_eq!(
         allocator.allocate(),
@@ -137,25 +129,18 @@ fn transmit_packet_numbers_stop_at_the_48_bit_limit_without_wrapping() {
         allocator.last(),
         CcmpPacketNumber::new(CCMP_PACKET_NUMBER_MAX).unwrap()
     );
-    let mut near = CcmpTxPacketNumber::continuing_after(
-        step,
-        CcmpPacketNumber::new(CCMP_PACKET_NUMBER_MAX - 2).unwrap(),
-    );
-    assert_eq!(near.allocate(), Err(CcmpTxPacketNumberError::Exhausted));
 }
 
 #[test]
 fn availability_reads_the_next_allocation_without_drawing_it() {
-    let step = CcmpPacketNumberStep::new(3).unwrap();
     let mut allocator = CcmpTxPacketNumber::continuing_after(
-        step,
-        CcmpPacketNumber::new(CCMP_PACKET_NUMBER_MAX - 3).unwrap(),
+        CcmpPacketNumber::new(CCMP_PACKET_NUMBER_MAX - 1).unwrap(),
     );
     assert!(allocator.available());
     assert!(allocator.available(), "a read draws nothing");
     assert_eq!(
         allocator.last(),
-        CcmpPacketNumber::new(CCMP_PACKET_NUMBER_MAX - 3).unwrap()
+        CcmpPacketNumber::new(CCMP_PACKET_NUMBER_MAX - 1).unwrap()
     );
     assert!(allocator.allocate().is_ok());
     assert!(

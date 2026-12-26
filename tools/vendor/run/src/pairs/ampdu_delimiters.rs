@@ -9,6 +9,7 @@
 //! `function-records` of `ppProcTxSecFrame` on `pin:esp32s31/rom` for every
 //! offset below.
 
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
@@ -26,9 +27,7 @@ use oer_portable_memory_placement::{OfOneTest as _, Own, own_series, zeroed::Zer
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
-use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregatePpdu, PhyRate, PortRates as _, Protection, Seal,
-};
+use oer_protocols_ieee80211_contracts_lower_mac::{AggregatePpdu, PhyRate, Protection, Seal};
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtMcs, HtRate, PpduBandwidth};
@@ -47,7 +46,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Device as _, Free as _, Laid};
 
-use super::rates::{Minted, with_port};
+use super::rates::{Minted, minting};
 use super::{Devices, Made, Pair, Start, Step, Structures, structure};
 
 /// One case: the rate the aggregate is sent at, the recipient's minimum
@@ -299,11 +298,11 @@ fn run_ours<'c>(
     log: &'c JournalLog<Devices, Mark>,
     memories: oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
 ) -> Result<Made, String> {
-    let entry = with_port(|port| {
+    let entry = minting(|on| {
         let rate = case.rate.wire().ok_or("no such rate")?;
-        let rate = port
+        let rate = on
             .rate(PhyRate::Ht(rate))
-            .and_then(|rate| port.ampdu_rate(rate))
+            .and_then(|rate| on.ampdu_rate(rate))
             .ok_or("the port does not aggregate at the rate")?;
         let ppdu = AggregatePpdu {
             rate: rate.in_bss(BssColor::ZERO),
@@ -328,9 +327,9 @@ fn run_ours<'c>(
 
 /// The entry of a frame of `psdu` octets linked as the first of the two of
 /// `ppdu`.
-fn link<'c, 'id>(
+fn link<'c>(
     psdu: u16,
-    ppdu: &AggregatePpdu<'id, Minted>,
+    ppdu: &AggregatePpdu<'_, Minted>,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
     memories: oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
@@ -345,7 +344,7 @@ fn link<'c, 'id>(
     let mut installation = MaybeUninit::uninit();
     let mut installation = TxInstallation::claim(&mut installation, *arena, table);
     let mut air = MaybeUninit::uninit();
-    let mut air = TxAir::<'id, Minted, u8>::build(&mut air);
+    let mut air = TxAir::<u8>::build(&mut air);
     let powers = TxPowerTable::new(
         [TxPowerPair {
             primary: TxPowerIndex::new(0),
@@ -366,6 +365,7 @@ fn link<'c, 'id>(
                 counter,
                 indication: &mut Unraised,
             },
+            sends: PhantomData::<fn() -> Minted>,
         };
         let [head, next] = [Index::<FRAMES>::constant::<0>(), Index::constant::<1>()];
         let laid = device.lay::<Station>(head, first, Seal::Open, mpdu);

@@ -21,10 +21,9 @@ use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ChainLength, EdcaParameterSet, FrameSet, PairwiseAt, Protection, RetryStage, SupportedEdca,
 };
-use oer_protocols_ieee80211_contracts_lower_mac::{HardwareIs, PortRates, TxPort, VifRole};
+use oer_protocols_ieee80211_contracts_lower_mac::{HardwareIs, TxPort, VifRole};
 use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RateSupport, Snr, Width};
 use oer_protocols_ieee80211_contracts_lower_mac::{ReceivePort, RetryPlan, TxTypes};
-use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
     BlockAckTally, MpduOutcome, NegotiatedLegacyRates, RatePeer, SoundingReport,
@@ -1310,7 +1309,6 @@ fn key_of(peer: [u8; 6], byte: u8) -> KeyRoom {
     let key = NewKey {
         peer: IndividualAddress::new(Eui48::new(peer)).unwrap(),
         key: oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[byte; 16]),
-        step: CcmpPacketNumberStep::ONE,
     };
     Occupied::fill(leaked(), key)
 }
@@ -3013,6 +3011,41 @@ fn an_access_points_second_transmission_takes_its_plan_s_second_stage() {
         assert!(laid(&around).is_empty());
         assert!(around.seen.0.contains(&Event::Lost(DataLoss::RetryLimit)));
     });
+}
+
+/// An attempt in which the frame was not on the air, its RTS without an answer or its slot another
+/// queue's, says nothing of its rate: the next one goes at the same stage. It counts against the
+/// plan all the same (IEEE Std 802.11-2024, 10.23.2.12.1).
+#[test]
+fn an_attempt_off_the_air_counts_and_keeps_the_stage() {
+    let (fast, slow) = (SINGLE, PhyRate::Legacy(LegacyRate::Ofdm6M));
+    for (airs, rates) in [
+        ([Air::NoCts, Air::NoAck, Air::NoAck], [fast, fast, slow]),
+        ([Air::NoAck, Air::Collides, Air::NoAck], [fast, slow, slow]),
+        ([Air::Collides, Air::NoCts, Air::Collides], [fast; 3]),
+    ] {
+        running::<AccessPointModel<2>, _>(|run| {
+            let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+            let (engine, mut around) = access_point(run, &mut slot, 4);
+            let second = RetryStage {
+                rate: slow,
+                transmissions: NonZeroU8::new(2).unwrap(),
+                protection: Protection::None,
+            };
+            plans(engine, once(fast).then(second).ok().unwrap());
+            around.port.set_air(BEST_EFFORT, Air::Hold);
+            around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
+            let _ = engine.offered(&mut around.turn());
+            for air in airs {
+                around.port.set_air(BEST_EFFORT, air);
+                let _ = engine.transmitted(&mut around.turn());
+                around.port.set_air(BEST_EFFORT, Air::Hold);
+            }
+            let went = around.port.published().iter().map(|went| went.rate);
+            assert_eq!(went.collect::<Vec<_>>(), rates, "{airs:?}");
+            assert_eq!(around.seen.0, [Event::Lost(DataLoss::RetryLimit)]);
+        });
+    }
 }
 
 /// An access point's head that outlived its MSDU lifetime while nothing

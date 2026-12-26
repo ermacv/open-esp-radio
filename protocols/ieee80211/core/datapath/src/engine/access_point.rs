@@ -18,17 +18,17 @@
 
 use core::mem::MaybeUninit;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
 
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, AccessPointReceive, InterfaceProtection, InterfaceRole, PhyRate, ReceivePort,
-    Received, RxHead, TsfIs, TsfNow, TsfRuns, TsfStands,
+    AccessPoint, AccessPointReceive, InterfaceProtection, InterfaceRole, ReceivePort, Received,
+    RxHead, TsfIs, TsfNow, TsfRuns, TsfStands,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_wire::ap::profile::ApChannel;
 use oer_protocols_ieee80211_wire::ap::{ApManagementRequest, parse_ap_management_request};
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
@@ -66,7 +66,6 @@ pub enum BssKeys {
         spp: Spp,
         key_id: GroupKeyId,
         key: BssKeyRoom,
-        step: CcmpPacketNumberStep,
     },
 }
 
@@ -99,7 +98,7 @@ pub struct BssFacts<K> {
     pub rule: AccessPointReceive<K>,
     /// The rate of the frames to the group, a basic one, which every client receives (IEEE Std
     /// 802.11-2024, 10.6.5.3).
-    pub group_rate: PhyRate,
+    pub group_rate: LegacyRate,
     /// The group's share of the air.
     pub window: super::GroupWindow,
     /// What it says of itself.
@@ -130,8 +129,6 @@ pub enum Starts<K: 'static> {
 pub enum NotStarted {
     /// The data does not flow.
     Stopped,
-    /// The channel does not carry the group's rate.
-    NoRate,
     /// The last one was not stopped.
     Runs,
 }
@@ -765,7 +762,7 @@ macro_rules! step {
         where
             S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
                 + Has<Clients<'r, 'id, P, Pace, CLIENTS, AGREEMENTS, STAGING, WINDOW>>
-                + Has<GroupPeer<'id, P, GROUPS>>
+                + Has<GroupPeer<'id, GROUPS>>
                 + HasClientLane<'r, T, P::Block, P::Caps, CLIENTS>,
             P::Ack: Copy,
             P::BlockAck: Copy,
@@ -896,9 +893,6 @@ step! {
         if let BssIs::Runs(_) = engine.parts.lane().bss {
             return refused(NotStarted::Runs, facts);
         }
-        let Some(rate) = turn.port.rate(facts.group_rate) else {
-            return refused(NotStarted::NoRate, facts);
-        };
         let (protection, sealed) = match keys {
             BssKeys::Open => (LinkProtection::Open, InterfaceProtection::Open),
             BssKeys::Ccmp128 { spp, .. } => {
@@ -918,15 +912,15 @@ step! {
             let link = NewGroupLink {
                 access_point,
                 protection,
-                rate,
+                rate: facts.group_rate,
             };
             rest = rest.and(free.link(link, turn));
         }
-        if let BssKeys::Ccmp128 { key_id, key, step, .. } = keys
+        if let BssKeys::Ccmp128 { key_id, key, .. } = keys
             && let GroupPlaceNow::Linked(mut group) = data.group::<GROUPS>()
             && let GroupTxKeyPlace::Empty(empty) = group.key()
         {
-            rest = rest.and(empty.install((*key_id, key), *step, turn));
+            rest = rest.and(empty.install((*key_id, key), turn));
         }
         let bss = Bss::new(facts);
         let access_point = clients!(engine);
@@ -978,7 +972,7 @@ step! {
             }
             (ClientWord::Unlink, _) => (ClientPlace::Unlinks(ticket), true),
             (ClientWord::Reads, _) => {
-                let group = <S as Has<GroupPeer<'id, P, GROUPS>>>::part(&engine.parts).last_number();
+                let group = <S as Has<GroupPeer<'id, GROUPS>>>::part(&engine.parts).last_number();
                 let heard = clients!(engine).last_heard(client);
                 let reads = heard.map(|heard| ClientReading { heard, group });
                 (ClientPlace::Reads(ticket, reads), false)
@@ -1210,7 +1204,7 @@ macro_rules! ends {
         ) -> $Back
         where
             S: Has<Clients<'r, 'id, P, Pace, CLIENTS, AGREEMENTS, STAGING, WINDOW>>
-                + Has<GroupPeer<'id, P, GROUPS>>
+                + Has<GroupPeer<'id, GROUPS>>
                 + HasClientLane<'r, T, P::Block, P::Caps, CLIENTS>,
         $body
     )*};
@@ -1275,7 +1269,7 @@ ends! {
         let quiet = |peer| on_air(port, AccessPoint::ROLE, peer) == OnAir::Nothing;
         let empty = Client::<CLIENTS>::every()
             .all(|client| access_point.unlinked(client) && quiet(client.peer::<PEERS>()));
-        let of_the_group = <S as Has<GroupPeer<'id, P, GROUPS>>>::part(&engine.parts);
+        let of_the_group = <S as Has<GroupPeer<'id, GROUPS>>>::part(&engine.parts);
         empty
             && of_the_group.link_of().is_none()
             && of_the_group.key_is() == GroupKeyIs::Empty

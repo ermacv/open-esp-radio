@@ -1190,11 +1190,10 @@ pub(super) fn group_before_a_sleeper<'id>(
     engine: &mut BothEngine<'_, 'id>,
     around: &mut Around<'id, Layout>,
 ) {
-    let rate = PhyRate::Legacy(LegacyRate::Ofdm6M);
     let link = NewGroupLink {
         access_point: IndividualAddress::new(Eui48::new(OWN)).unwrap(),
         protection: LinkProtection::Open,
-        rate: around.port.rate(rate).unwrap(),
+        rate: LegacyRate::Ofdm6M,
     };
     {
         let mut data = flowing!(engine, access_point);

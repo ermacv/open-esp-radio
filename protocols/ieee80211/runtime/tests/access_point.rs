@@ -412,7 +412,7 @@ fn facts() -> Occupied<'static, BssFacts<ModelCaps>> {
         rule: AccessPointReceive {
             filter: SupportedFilter::new(ReceiveRule::OwnUnicast.set()).unwrap(),
         },
-        group_rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
+        group_rate: LegacyRate::Ofdm6M,
         window: oer_protocols_ieee80211_core_datapath::engine::GroupWindow::new(
             core::num::NonZeroU8::new(4).unwrap(),
         ),

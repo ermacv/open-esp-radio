@@ -119,6 +119,35 @@ fn a_link_keeps_its_mcs_on_a_narrower_channel() {
     });
 }
 
+/// A frame that missed at 40 MHz waits over the move to a channel of 20: its rate is asked anew as
+/// it goes again, and no rate of the last channel goes on this one.
+#[test]
+fn a_frame_that_waited_over_a_move_goes_at_a_rate_of_the_new_channel() {
+    on_clients(|engine, mut around| {
+        let two = RetryStage {
+            transmissions: NonZeroU8::new(2).unwrap(),
+            ..*once(ht()).first()
+        };
+        plans(engine, RetryPlan::new(two));
+        as_wide_as(engine, &mut around, ChannelWidth::Mhz40Above);
+        around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
+        let _ = engine.offered(&mut around.turn());
+        // The gate closes over the chain, whose miss leaves the frame in the port.
+        let _ = close_gate!(ap_flowing(&mut *engine), around);
+        around.port.set_air(BEST_EFFORT, Air::NoAck);
+        let _ = engine.transmitted(&mut around.turn());
+        assert_eq!(engine.gate.is(), GateIs::Shut);
+        assert_eq!(laid(&around), [1], "it waits");
+        tuned_to(
+            &mut around,
+            Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap(),
+        );
+        let _ = open_gate!(ap_flowing(&mut *engine), around);
+        let went = around.port.published().iter().map(|went| went.rate);
+        assert_eq!(went.collect::<Vec<_>>(), [wide(ht()), ht()]);
+    });
+}
+
 /// A controller that names no rate of the present channel does not stop its peer's data: it goes
 /// at the slowest rate that both sides have.
 #[test]
