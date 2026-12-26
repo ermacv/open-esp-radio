@@ -104,11 +104,11 @@ pub fn matches_security(record: &ScanRecord, mode: LinkProtection) -> bool {
 /// access point's does (IEEE Std 802.11-2024, 12.6.3); the vendor supplicant leaves the default
 /// out always.
 ///
-/// MFPR under SAE is a departure from Wi-Fi Alliance WPA3 Specification 4.0,
-/// 2.3 (WPA3-Personal Transition Mode), for a station that takes PSK too
-/// ([`StaSecurityPolicy::Wpa2Personal`]): there MFPC alone is set, whatever
-/// AKM is chosen. The vendor's station sets both. Only an access point that is
-/// capable is asked so, and SAE needs the protection all the same.
+/// DEPARTURE: Wi-Fi Alliance WPA3 Specification 4.0, 2.3 (WPA3-Personal Transition
+/// Mode), has a station that takes PSK too ([`StaSecurityPolicy::Wpa2Personal`])
+/// set MFPC alone, whatever AKM is chosen. Under SAE ours sets MFPR as well, as the
+/// vendor's does. Only an access point that is capable is asked so, and SAE needs
+/// the protection all the same.
 ///
 /// SOURCE(esp32s31): complete pinned `libnet80211.a[ieee80211_input.o]::
 /// ieee80211_parse_rsn` (AKM switch table `CSWTCH.75`, PMF flag

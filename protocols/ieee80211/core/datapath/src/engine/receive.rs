@@ -1625,9 +1625,8 @@ fn numbered<M>(view: &Received<'_, M>, header: &RxHeader) -> Result<Option<Numbe
 /// of an agreement, whose Sequence Number is not authenticated (IEEE Std
 /// 802.11-2020, 12.5.3.3.3).
 ///
-/// **A departure**: the filter of duplicates has the frames of a block ack agreement too, where they
-/// are to stay out of it (IEEE Std 802.11-2024, 10.3.2.14.3, table 10-6, RC9 and
-/// RR4). It catches two repeats
+/// DEPARTURE: IEEE Std 802.11-2024, 10.3.2.14.3, table 10-6 (RC9 and RR4), keeps the frames of a
+/// block ack agreement out of the filter of duplicates. Ours has them too. It catches two repeats
 /// that nothing else does: one of a frame that was taken under the key before this one, whose new
 /// packet number is no repeat, and one of the last frame before an agreement began or after it
 /// ended, which its window does not know. A frame of the agreement that is no repeat never meets it:

@@ -514,9 +514,9 @@ impl State {
                     return Heeded::Stray;
                 };
                 match trouble {
-                    // A departure from RFC 9293, 3.9.2.2 (SHLD-26), which ends a
-                    // connection by the first: RFC 5927, 5.2 has a synchronized
-                    // one go on, as a forged message costs nothing.
+                    // DEPARTURE: RFC 9293, 3.9.2.2 (SHLD-26) ends a connection by the
+                    // first. A synchronized one goes on here, as RFC 5927, 5.2 has
+                    // it: a forged message costs nothing.
                     Trouble::Refused | Trouble::Lost => sending.denied(),
                     Trouble::Narrow(size) => {
                         let size = size.get().max(LEAST_SEGMENT);
@@ -670,9 +670,9 @@ impl Opening {
             sequence: self.number,
             acknowledgement,
             window: syn_window(self.room.most).field(WindowScale::NONE),
-            // Neither ECN (SHLD-8) nor timestamps (SHLD-4, by RFC
-            // 6191) are offered: departures from RFC 9293, 3.8.2 and
-            // 3.6.1. Timestamps would take 12 octets of each segment,
+            // DEPARTURE: RFC 9293, 3.8.2 and 3.6.1, asks for ECN (SHLD-8)
+            // and for timestamps (SHLD-4, by RFC 6191). Neither is offered.
+            // Timestamps would take 12 octets of each segment,
             // and what they guard against, numbers that wrap within
             // an old segment's life, takes 275 s at 125 Mbit/s. ECN
             // is left for a change of its own: both halves and the IP
@@ -1245,10 +1245,12 @@ impl Open {
     /// segments of it wait; else within the composition's delay.
     ///
     /// All that one turn reads is one acknowledgement, and up to three past a
-    /// gap. A departure from RFC 9293, 3.8.6.3 (SHLD-19), which has one for
-    /// each second segment: MUST-58 and MUST-59 have every segment that waits
-    /// read first, and an aggregate of thirty-two would take the air for
-    /// sixteen answers.
+    /// gap.
+    ///
+    /// DEPARTURE: RFC 9293, 3.8.6.3 (SHLD-19), has one for each second segment.
+    /// Here one speaks for all that a turn read: MUST-58 and MUST-59 have every
+    /// segment that waits read first, and an aggregate of thirty-two would take
+    /// the air for sixteen answers.
     fn owes_for<B, const SIZE: usize>(
         &mut self,
         entered: Entered,
