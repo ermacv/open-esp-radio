@@ -215,7 +215,7 @@ pub trait RateControl: Sized {
             }
             TxOutcome::Ended(_)
             | TxOutcome::Expired { .. }
-            | TxOutcome::Withdrawn(_)
+            | TxOutcome::Withdrawn
             | TxOutcome::Indeterminate(_) => return,
         };
         self.aggregate_ended(now, tally, snr);

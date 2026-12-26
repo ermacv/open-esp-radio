@@ -303,7 +303,7 @@ const fn aggregate_tried<B, D>(outcome: &AggregateOutcome<B, D>) -> Tried {
         }
         TxOutcome::Ended(AggregateEnd::AirDenied { air: None, .. })
         | TxOutcome::Expired { .. }
-        | TxOutcome::Withdrawn(_) => Tried::Not,
+        | TxOutcome::Withdrawn => Tried::Not,
     }
 }
 
@@ -323,7 +323,7 @@ pub(crate) const fn single_tried<A, D>(outcome: &SingleOutcome<A, D>) -> Tried {
         }
         TxOutcome::Ended(SingleEnd::AirDenied { air: None, .. })
         | TxOutcome::Expired { .. }
-        | TxOutcome::Withdrawn(_) => Tried::Not,
+        | TxOutcome::Withdrawn => Tried::Not,
     }
 }
 
@@ -375,7 +375,7 @@ const fn aggregate_rate<B, D>(outcome: &AggregateOutcome<B, D>) -> Option<PhyRat
             | AggregateEnd::AirDenied { air: None, .. },
         )
         | TxOutcome::Expired { .. }
-        | TxOutcome::Withdrawn(_)
+        | TxOutcome::Withdrawn
         | TxOutcome::Indeterminate(_) => None,
     }
 }
@@ -809,10 +809,6 @@ where
                 outcome: TxOutcome::Indeterminate(_),
                 ..
             } => Some(DataLoss::Indeterminate),
-            Sent::Single {
-                outcome: TxOutcome::Withdrawn(_),
-                ..
-            } => Some(DataLoss::LeftBehind),
             Sent::Single {
                 outcome: TxOutcome::Expired { .. },
                 ..

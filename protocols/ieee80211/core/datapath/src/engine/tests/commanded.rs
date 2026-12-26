@@ -243,6 +243,45 @@ fn a_frame_that_waits_ends_by_its_time() {
     });
 }
 
+/// A frame that a closing gate takes back lies in its list, goes again behind the opening with both
+/// its attempts, and one whose time is over by then ends.
+#[test]
+fn a_frame_taken_back_by_a_closing_gate_goes_again_in_its_time() {
+    for late in [false, true] {
+        on_open(|engine, mut around| {
+            let block = around.port.lend_block().unwrap();
+            let order = order(FrameClass::Management, OPEN);
+            around.port.set_air(VOICE, Air::Waits);
+            let _ = give(engine, &mut around, block, order, 1);
+            shut(engine, &mut around);
+            if late {
+                around.micros = order.until.as_micros();
+            }
+            let _ = engine.transmitted(&mut around.turn());
+            assert_eq!(engine.gate.is(), GateIs::Shut);
+            if late {
+                let _ = engine.due(&mut around.turn());
+                let over = FrameEnd::NotSent(Unsent::Over);
+                assert_eq!(ends(engine, &mut around).0, [End::Frame(over)]);
+                assert_eq!(sent(&around).len(), 1);
+                return;
+            }
+            assert!(ends(engine, &mut around).0.is_empty(), "it waits");
+            around.port.set_air(VOICE, Air::Hold);
+            let _ = open_gate!(station_flowing(&mut *engine), around);
+            let _ = engine.round(&mut around.turn());
+            answers(engine, &mut around, VOICE, Air::NoAck);
+            assert!(ends(engine, &mut around).0.is_empty(), "one attempt spent");
+            answers(engine, &mut around, VOICE, Air::NoAck);
+            let unheard = [End::Frame(FrameEnd::NotAcknowledged)];
+            assert_eq!(ends(engine, &mut around).0, unheard);
+            let went = sent(&around);
+            let marks: Vec<_> = went.iter().map(|mpdu| mpdu[1] & 8).collect();
+            assert_eq!(marks, [0, 0, 8]);
+        });
+    }
+}
+
 /// A frame ends by its time behind a reply of the engine's that waits in the same list: the reply
 /// gives way, and is owed still.
 #[test]

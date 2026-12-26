@@ -714,7 +714,7 @@ fn end<K>(outcome: SingleOutcome<K, NoDenial>) -> service::FrameEnd {
         TxOutcome::Ended(SingleEnd::ContentionLimit(_)) => service::FrameEnd::ContentionLimit,
         TxOutcome::Ended(SingleEnd::AirDenied { denial, .. }) => match denial {},
         TxOutcome::Expired { .. } => service::FrameEnd::Expired,
-        TxOutcome::Withdrawn(_) => service::FrameEnd::Withdrawn,
+        TxOutcome::Withdrawn => service::FrameEnd::Withdrawn,
         TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout) => {
             service::FrameEnd::HardwareTimeout
         }
