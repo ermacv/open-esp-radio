@@ -222,30 +222,37 @@ fn highest_he(control: &Control) -> (Option<u8>, Option<u8>) {
 #[test]
 fn a_peer_of_he_mcs_0_to_7_is_sent_none_above_it() {
     let peer = he_link_of(he_peer_of([0xfc, 0xff]));
-    let mut control = control(&peer, metric(60));
-    // Where the link begins.
-    assert_eq!(highest_he(&control), (Some(7), Some(7)));
     let clean = Evidence::Measured(60);
-    let mut now = 1_000_000;
-    // Down on a channel that loses all, and up again on a clean one, twice.
-    for _ in 0..2 {
-        for _ in 0..40 {
-            now += 150_000;
-            control.aggregate_settled(at(now), tally(500, 0), &block_acked(clean));
-            control.alone_settled(at(now), &unanswered(8));
-        }
-        let (alone, aggregate) = highest_he(&control);
-        assert!(alone < Some(7) && aggregate < Some(7), "both fell");
-        for turn in 0..20_000 {
-            now += 2_000;
-            control.alone_settled(at(now), &acked(1, clean));
-            if turn % 100 == 0 {
-                control.aggregate_settled(at(now), tally(500, 500), &block_acked(clean));
+    // The rate of frames sent alone follows the aggregates' where there are any, and
+    // rises by itself where there are none.
+    for aggregates in [true, false] {
+        let mut control = control(&peer, metric(60));
+        // Where the link begins.
+        assert_eq!(highest_he(&control), (Some(7), Some(7)));
+        let mut now = 1_000_000;
+        // Down on a channel that loses all, and up again on a clean one, twice.
+        for _ in 0..2 {
+            for _ in 0..40 {
+                now += 150_000;
+                if aggregates {
+                    control.aggregate_settled(at(now), tally(500, 0), &block_acked(clean));
+                }
+                control.alone_settled(at(now), &unanswered(8));
             }
             let (alone, aggregate) = highest_he(&control);
-            assert!(alone <= Some(7) && aggregate <= Some(7));
+            assert!(alone < Some(7), "it fell");
+            assert_eq!(aggregate < Some(7), aggregates);
+            for turn in 0..20_000 {
+                now += 2_000;
+                control.alone_settled(at(now), &acked(1, clean));
+                if aggregates && turn % 100 == 0 {
+                    control.aggregate_settled(at(now), tally(500, 500), &block_acked(clean));
+                }
+                let (alone, aggregate) = highest_he(&control);
+                assert!(alone <= Some(7) && aggregate <= Some(7));
+            }
+            assert_eq!(highest_he(&control), (Some(7), Some(7)), "it rose");
         }
-        assert_eq!(highest_he(&control), (Some(7), Some(7)), "both rose");
     }
 }
 
