@@ -614,8 +614,12 @@ fn build(chip: &Chip<'_>, image: SectionImage, rows: &[&Row], index: usize) -> R
                 .get(..index)
                 .and_then(|before| before.iter().rev().find(|other| other.region == row.region))
                 .ok_or_else(|| format!("`{}` follows no section of its region", row.name))?;
+            // One step past the segment before: a segment that ends on a page
+            // is lengthened into the next one by the packer, whose own page
+            // the next segment then is not.
             Place::At(
                 Expr::end(&previous.name)
+                    .plus(number(chip.layout.alignments.image_segment_bytes))
                     .align(number(chip.layout.mmu_page_bytes))
                     .plus(number(chip.layout.image_segment_header_bytes)),
             )
