@@ -366,6 +366,9 @@ pub struct TxCounts {
     pub ends: u32,
     pub enable_stood: u32,
     pub valid_stood: u32,
+    /// MEASURE: the cycles of the last detach, and of two samples with nothing between.
+    pub span_detach: u32,
+    pub span_empty: u32,
 }
 
 impl<C: Copy> TxAir<C> {
@@ -1328,8 +1331,27 @@ where
                     counts.enable_stood = counts.enable_stood.wrapping_add(u32::from(enable));
                     counts.valid_stood = counts.valid_stood.wrapping_add(u32::from(valid));
                 }
-                #[cfg(not(any(feature = "measure-reads", feature = "measure-nothing")))]
-                if mac.detach_completed_tx(queue).is_err() {
+                #[cfg(feature = "measure-span")]
+                let stuck = {
+                    let counter = view.parts.counter;
+                    let first = counter.sample();
+                    let second = counter.sample();
+                    let stuck = mac.detach_completed_tx(queue).is_err();
+                    let third = counter.sample();
+                    let counts = &mut view.parts.air.counts;
+                    counts.span_empty = second.since(first).count();
+                    counts.span_detach = third.since(second).count();
+                    stuck
+                };
+                #[cfg(not(feature = "measure-span"))]
+                let stuck = {
+                    #[cfg(not(any(feature = "measure-reads", feature = "measure-nothing")))]
+                    let stuck = mac.detach_completed_tx(queue).is_err();
+                    #[cfg(any(feature = "measure-reads", feature = "measure-nothing"))]
+                    let stuck = false;
+                    stuck
+                };
+                if stuck {
                     view.held_until_reset(chain, sent, TxAnomaly::DetachStuck);
                     return None;
                 }

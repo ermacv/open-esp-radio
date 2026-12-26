@@ -332,7 +332,24 @@ impl<'id, K: SettleCounter + Clock> TxPort<TxList<1>, Record, Caps, BYTES, BUFFE
         let settled = port.settle(|queue, sent| ended(queue, seen(at, sent)));
         let span = counter.sample().since(began);
         if settled.is_some() {
+            #[cfg(not(feature = "measure-span"))]
             at.settlement.add(span);
+            #[cfg(feature = "measure-span")]
+            {
+                // The detach alone in place of the settlement; `ends` sums the empty spans.
+                let _ = span;
+                let counts = port.device.parts.air.counts();
+                let (spans, cycles) = (&mut *at.settlement, counts.span_detach);
+                spans.least = if spans.count == 0 {
+                    cycles
+                } else {
+                    spans.least.min(cycles)
+                };
+                spans.most = spans.most.max(cycles);
+                spans.count = spans.count.saturating_add(1);
+                spans.sum = spans.sum.saturating_add(cycles);
+                at.tally.ends = at.tally.ends.saturating_add(counts.span_empty);
+            }
             #[cfg(feature = "measure-facts")]
             pattern(port, at);
         }
