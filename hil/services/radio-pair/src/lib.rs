@@ -2515,6 +2515,8 @@ pub enum TsfIs {
         /// The slow clock's word and its enable.
         period: u32,
         updates: bool,
+        /// The slow clock's rate as this start's bootstrap handed it on.
+        rate: u32,
     },
     Refused(Refusal),
 }

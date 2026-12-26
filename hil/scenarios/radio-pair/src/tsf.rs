@@ -19,12 +19,13 @@ pub(crate) fn tsf(cx: &mut Cx<'_>) -> Result<(), Failure> {
             after,
             period,
             updates,
+            rate,
         } = cx.device(RECEIVER)?.call(request, STEP)?
         else {
             return Err(Failure::Fail("the TSF is refused".into()));
         };
         println!(
-            "tsf period {period} updates {updates} at {before}: access point {}..{}, station {}..{}",
+            "tsf period {period} updates {updates} rate {rate} at {before}: access point {}..{}, station {}..{}",
             before.wrapping_sub(access_point).cast_signed(),
             between.wrapping_sub(access_point).cast_signed(),
             between.wrapping_sub(station).cast_signed(),
@@ -38,6 +39,7 @@ pub(crate) fn tsf(cx: &mut Cx<'_>) -> Result<(), Failure> {
             after,
             period.into(),
             updates.into(),
+            rate.into(),
         ]);
         Ok(())
     };

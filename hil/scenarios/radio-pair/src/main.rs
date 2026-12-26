@@ -378,7 +378,14 @@ const RESTORE: [Case; 1] = [Case {
 }];
 
 /// The scenario's cases by the build they are for.
-const GROUPS: [oer_hil_host_harness::Group; 8] = [
+/// MEASURE
+const ZERO: [Case; 1] = [Case {
+    name: "tsf",
+    run: tsf::tsf,
+}];
+
+const GROUPS: [oer_hil_host_harness::Group; 9] = [
+    oer_hil_host_harness::Group::for_role(RECEIVER, &["zero-period"], &ZERO),
     oer_hil_host_harness::Group::for_role(RECEIVER, &[], &CASES)
         .behind(&[("take-down", "cold-snapshots"), ("peer", "bring-up")]),
     oer_hil_host_harness::Group::for_role(RECEIVER, &["small-ring"], &SMALL_RING),

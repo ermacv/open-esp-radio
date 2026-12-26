@@ -2603,6 +2603,8 @@ async fn running<'x>(
                     after,
                     period,
                     updates,
+                    rate: oer_soc_espressif_family_platform_runtime::starts::slow_clock()
+                        .map_or(0, |rate| rate.get()),
                 })
             }
             ReceiverCommand::ResetWords(_) => answer(id, || {
