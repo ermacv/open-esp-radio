@@ -58,7 +58,7 @@ Two ends:
 | `oer-protocols-network-testing-model` (`protocols/network/testing/model`) | a host model of one shared medium with several peers, and the scenarios over the real stack (its [README](../protocols/network/testing/model/README.md)) | product code; no product package depends on it |
 | `oer-protocols-network-contracts-ethernet` (`protocols/network/contracts/ethernet`) | the core's port: `FramePort`, which lends the buffer that a frame is written in, `FrameSource`, which shows a received one where it lies, and the link's state | queues, allocator, executor, hardware |
 | `oer-protocols-network-wire` (`protocols/network/wire`) | VLAN, IPv4, IPv6 and UDP header fields, TCP headers and options, IPv4 and IPv6 addresses; it depends on `oer-portable-values-wire` and the IEEE 802 wire alone | decisions about a packet, IEEE 802.11 formats |
-| `oer-protocols-bridges-ieee80211-ethernet` (`protocols/bridges/ieee80211-ethernet`) | the requested WMM user priority of an outgoing frame from its VLAN PCP or IP DSCP | the final priority, which the station decides from its link |
+| `oer-protocols-bridges-ieee80211-ethernet` (`protocols/bridges/ieee80211-ethernet`) | the network's port over the data engine: the lanes between the two, whom a frame reaches, and the user priority of an IP DSCP (its [README](../protocols/bridges/ieee80211-ethernet/README.md)) | the final priority and whose turn it is, which the engine decides; its places and wakes, which the composition gives |
 | the radio's side, which nothing composes today | VIF/peer generations, power-save eligibility, rate and retry state, BA sessions, DMA descriptors, physical credits, terminal TX receipts | sockets |
 
 ## Copies of a frame's octets

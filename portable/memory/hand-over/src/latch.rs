@@ -64,6 +64,17 @@ impl<S> Latch<S> {
         let latch: &'static Self = self;
         (LatchRaise { latch }, LatchTake { latch })
     }
+
+    /// The raiser's ends of a table of latches, and the reader's.
+    pub fn split_each<const N: usize>(
+        latches: &'static mut [Self; N],
+    ) -> ([LatchRaise<S>; N], [LatchTake<S>; N]) {
+        let latches: &'static [Self; N] = latches;
+        (
+            latches.each_ref().map(|latch| LatchRaise { latch }),
+            latches.each_ref().map(|latch| LatchTake { latch }),
+        )
+    }
 }
 
 /// The raiser's end of a latch. Neither `Copy` nor `Clone`: one raiser.

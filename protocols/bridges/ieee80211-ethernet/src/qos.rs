@@ -1,21 +1,13 @@
-//! Which user priority an outgoing Ethernet frame requests: its outer VLAN
-//! Priority Code Point, else its IP DSCP through the station-safe mapping of
-//! RFC 8325. The station decides the final priority from its link.
+//! Which user priority a packet has: its DSCP through the station-safe mapping of RFC 8325.
 //!
-//! The mapping is a policy, not an authorization: an application's marking
-//! can request Voice (EF, VOICE-ADMIT or PCP 6/7). An explicit outer PCP
-//! takes precedence over an encapsulated DSCP. The classifier never invents
-//! priority from transport ports or payload bytes.
+//! The mapping is a policy, not an authorization: an application's marking can request Voice (EF,
+//! VOICE-ADMIT). The engine decides the final priority from the link and its admission control.
 
-use oer_protocols_ieee802_wire::EtherType;
-use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
-use oer_protocols_network_wire::ip::{Dscp, Ipv4Header, Ipv6Header};
-use oer_protocols_network_wire::vlan::VlanTag;
-
-/// Widely deployed default mapping based on the three DSCP MSBs.
-pub const fn default_user_priority(dscp: Dscp) -> WmmUserPriority {
-    user_priority_of_code(dscp.class_selector())
-}
+use oer_portable_values_bounded::bits::U8;
+use oer_protocols_ieee80211_core_datapath::network;
+use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_network_contracts_ethernet::{Priorities, Priority};
+use oer_protocols_network_wire::ip::Dscp;
 
 /// RFC 8325 station-safe DSCP mapping.
 ///
@@ -40,88 +32,44 @@ pub const fn station_user_priority(dscp: Dscp) -> WmmUserPriority {
     }
 }
 
-/// Header field which selected one network frame's WMM class.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum WmmClassificationSource {
-    /// A valid frame without a VLAN tag or an IP header.
-    #[default]
-    Unmarked,
-    /// A frame whose VLAN or IP header the codec refused.
-    Malformed,
-    /// The outer IEEE 802.1Q/802.1ad priority-code-point field.
-    Ieee8021d(WmmUserPriority),
-    /// IPv4 or IPv6 DSCP mapped with the station-safe policy.
-    Dscp(Dscp),
+/// A user priority in the network's words: IEEE Std 802.11-2024, 10.2.3.2, takes the eight of
+/// IEEE Std 802.1Q as they are.
+pub(crate) const fn priority(of: WmmUserPriority) -> Priority {
+    Priority::new(U8::field::<0>(of.value()))
 }
 
-/// Complete portable WMM classification for one network frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WmmTrafficClass {
-    pub user_priority: WmmUserPriority,
-    pub access_category: WmmAccessCategory,
-    pub source: WmmClassificationSource,
-}
-
-impl WmmTrafficClass {
-    pub const fn from_user_priority(
-        user_priority: WmmUserPriority,
-        source: WmmClassificationSource,
-    ) -> Self {
-        Self {
-            user_priority,
-            access_category: user_priority.access_category(),
-            source,
-        }
-    }
-
-    const fn best_effort(source: WmmClassificationSource) -> Self {
-        Self::from_user_priority(WmmUserPriority::UP0, source)
-    }
-}
-
-/// Classify an Ethernet frame, given as its EtherType and the payload after its header, from an outer 802.1D PCP or an
-/// IP DSCP.
-///
-/// A valid frame of another type is `Unmarked`, one the codec refuses is
-/// `Malformed`; both request best effort.
-pub fn classify_wmm(ether_type: EtherType, payload: &[u8]) -> WmmTrafficClass {
-    use WmmClassificationSource::{Malformed, Unmarked};
-    if ether_type.is_vlan_tag() {
-        let Ok((tag, _)) = VlanTag::parse(payload) else {
-            return WmmTrafficClass::best_effort(Malformed);
-        };
-        let user_priority = user_priority_of_code(tag.tci.pcp());
-        // The explicit outer PCP is authoritative even when it is zero.
-        return WmmTrafficClass::from_user_priority(
-            user_priority,
-            WmmClassificationSource::Ieee8021d(user_priority),
-        );
-    }
-    let dscp = match ether_type {
-        EtherType::IPV4 => match Ipv4Header::parse(payload) {
-            Ok(ip) => ip.dscp(),
-            Err(_) => return WmmTrafficClass::best_effort(Malformed),
-        },
-        EtherType::IPV6 => match Ipv6Header::parse(payload) {
-            Ok(ip) => ip.dscp(),
-            Err(_) => return WmmTrafficClass::best_effort(Malformed),
-        },
-        _ => return WmmTrafficClass::best_effort(Unmarked),
-    };
-    WmmTrafficClass::from_user_priority(
-        station_user_priority(dscp),
-        WmmClassificationSource::Dscp(dscp),
-    )
-}
-
-/// The user priority of a three-bit priority code; a wider value selects
-/// UP7.
-const fn user_priority_of_code(code: u8) -> WmmUserPriority {
-    match WmmUserPriority::new(code) {
-        Some(priority) => priority,
-        None => WmmUserPriority::UP7,
-    }
+/// The engine's set in the network's words.
+pub(crate) fn priorities(of: network::Priorities) -> Priorities {
+    of.each()
+        .fold(Priorities::NONE, |set, one| set.with(priority(one)))
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn station_dscp_mapping_bleaches_unassigned_and_network_control_values() {
+        let cases = [
+            (0, 0),
+            (1, 1),
+            (8, 1),
+            (10, 0),
+            (18, 3),
+            (24, 4),
+            (34, 4),
+            (40, 5),
+            (44, 6),
+            (46, 6),
+            (48, 0),
+            (56, 0),
+            (63, 0),
+        ];
+        for (dscp, priority) in cases {
+            assert_eq!(
+                station_user_priority(Dscp::new(dscp).unwrap()).value(),
+                priority
+            );
+        }
+    }
+}

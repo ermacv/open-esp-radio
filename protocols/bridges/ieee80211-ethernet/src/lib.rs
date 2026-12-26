@@ -1,15 +1,18 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! The bridge between Ethernet II frames and IEEE 802.11 MSDUs.
+//! The bridge between an Ethernet network and the IEEE 802.11 data engine: neither knows the
+//! other, and this crate has an end for each.
 //!
-//! It classifies an outgoing frame's requested user priority from its VLAN
-//! and IP fields. Each format stays its codec's: Ethernet, VLAN and IP fields
-//! are `oer-protocols-network-wire`'s, the priority values `oer-protocols-ieee80211-wire`'s. An
-//! IEEE 802.11 protocol crate reaches network fields only through this
-//! crate.
+//! [`Radio`] is the network as the engine sees it, on the radio's level; [`Port`] is the engine as
+//! the network sees it, a port that lends its buffers, on the application's. Between them lie
+//! [`Lanes`], whose place the composition gives. [`qos`] says which user priority a packet has.
 
-#[cfg(test)]
-extern crate std;
-
+mod lanes;
+mod port;
 pub mod qos;
+mod radio;
+
+pub use lanes::{Interface, Lanes, Marks};
+pub use port::{Kept, Port};
+pub use radio::Radio;

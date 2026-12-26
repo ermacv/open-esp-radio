@@ -5,13 +5,33 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Ethernet II to IEEE 802.11 MSDU bridging and WMM classification over both codecs"
+description = "The network's port over the IEEE 802.11 data engine: their lanes, and the map of priorities"
 readme = "README.md"
 
 [dependencies]
+heapless = "0.9.3"
+oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../../ieee80211/contracts/lower-mac" }
+oer-protocols-ieee80211-core-datapath = { path = "../../ieee80211/core/datapath" }
 oer-protocols-ieee80211-wire = { path = "../../ieee80211/wire" }
+oer-protocols-network-contracts-ethernet = { path = "../../network/contracts/ethernet" }
 oer-protocols-network-wire = { path = "../../network/wire" }
+
+[dev-dependencies]
+oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
+oer-portable-records-contracts-events = { path = "../../../portable/records/contracts/events" }
+oer-portable-time-model = { path = "../../../portable/time/model" }
+oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-protocols-ieee80211-core-installation = { path = "../../ieee80211/core/installation" }
+oer-protocols-ieee80211-core-upper-mac = { path = "../../ieee80211/core/upper-mac" }
+oer-protocols-ieee80211-runtime = { path = "../../ieee80211/runtime" }
+oer-protocols-ieee80211-testing-model = { path = "../../ieee80211/testing/model" }
+oer-protocols-network-core = { path = "../../network/core" }
+oer-protocols-network-runtime = { path = "../../network/runtime" }
+oer-protocols-radio-contracts-installation = { path = "../../radio/contracts/installation" }
+oer-protocols-radio-regulatory = { path = "../../radio/regulatory", features = ["test-support"] }
 
 [lints]
 workspace = true

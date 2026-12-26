@@ -249,7 +249,7 @@ impl<const PEERS: usize> Peer<PEERS> {
     }
 
     /// Its index in a table of the peers.
-    pub(crate) const fn index(self) -> Index<PEERS> {
+    pub const fn index(self) -> Index<PEERS> {
         self.0
     }
 
