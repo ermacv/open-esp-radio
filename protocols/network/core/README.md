@@ -25,8 +25,8 @@ is told whether more waits that the same buffer could have held.
 
 **What waits ends.** A datagram and an echo reply have an age, a policy value of the interface's
 (`Age`, given with it and without a default), from their acceptance on. One for a neighbor that
-sleeps longer waits as long as that: the port says how long (`FramePort::sleeps`), and is asked once
-an age is over. Behind it the work ends `Outcome::Expired`, or the reply is dropped
+sleeps waits as long as that besides, for it can go once the neighbor has woken: the port says how long
+(`FramePort::sleeps`), and is asked once an age is over. Behind it the work ends `Outcome::Expired`, or the reply is dropped
 (`IcmpDrop::Expired`), whatever it waited for: a link that is down, a priority that admission control
 never opens, a queue ahead. `poll_deadline` names the first of these times. A connection's bytes have
 no age, since their bound is the connection's own (`user_timeout`).

@@ -2744,10 +2744,12 @@ impl<
     ) {
         let age = self.station.age.get();
         let neighbors = &self.neighbors;
-        // A broadcast, and a neighbor that is not known, wait for nobody who sleeps.
+        // The age begins as a sleeper wakes: what was accepted right behind its last beacon would
+        // else end with the beacon that tells it. A broadcast, and a neighbor that is not known,
+        // wait for nobody who sleeps.
         let patience = |hop: Option<Ipv4Address>| {
             let known = hop.and_then(|hop| neighbors.find(now, hop));
-            known.map_or(age, |found| age.max(sleeps(found.hardware)))
+            known.map_or(age, |found| age.saturating_add(sleeps(found.hardware)))
         };
         let mut ended = Protection::NoneHeld;
         for socket in &mut self.sockets {

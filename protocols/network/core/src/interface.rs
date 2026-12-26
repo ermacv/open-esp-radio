@@ -24,7 +24,8 @@ pub(crate) struct Station {
 /// How long a datagram or an echo reply may wait for a buffer of the port, since it was accepted: a
 /// policy of the composition's, one an interface.
 ///
-/// One for a neighbor that sleeps longer ([`FramePort::sleeps`]) waits as long as that. Behind it
+/// One for a neighbor that sleeps waits as long as that besides ([`FramePort::sleeps`]), for its
+/// buffer can come once the neighbor has woken. Behind it
 /// it ends [`Outcome::Expired`], whatever it waited for: a link that is down, a priority that the
 /// port never lends for, a queue ahead of it. An access point's is longer than the time between two
 /// of its DTIM beacons, which a frame to a group waits for.

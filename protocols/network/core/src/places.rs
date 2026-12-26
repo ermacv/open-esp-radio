@@ -42,7 +42,7 @@ impl Protection {
 pub(crate) struct Waits {
     /// When it was accepted.
     pub(crate) since: Instant,
-    /// The interface's [`Age`](crate::Age), or longer: how long its neighbor sleeps, once it was
+    /// The interface's [`Age`](crate::Age), and how long its neighbor sleeps besides, once it was
     /// asked.
     pub(crate) patience: Duration,
 }

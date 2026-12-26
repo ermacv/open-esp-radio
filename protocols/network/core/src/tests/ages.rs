@@ -1,5 +1,5 @@
 //! What waits ends: a datagram and an echo reply have an age, and one for a neighbor that sleeps
-//! longer waits as long as that. The port of these tests lends nothing until it is told.
+//! waits as long as that besides. The port of these tests lends nothing until it is told.
 
 use super::*;
 use crate::{Age, IcmpDrop};
@@ -174,10 +174,11 @@ fn a_datagram_of_a_priority_that_never_opens_ends_by_its_age() {
     });
 }
 
-/// A client that sleeps gets as long as it sleeps, and the next to somebody else no longer than
+/// A client that sleeps gets as long as it sleeps and the age behind it, so that what came right
+/// behind its beacon can go once it woke; the next to somebody else gets no longer than
 /// the interface's age, though it was accepted behind.
 #[test]
-fn a_datagram_for_a_sleeping_client_waits_as_long_as_it_sleeps() {
+fn a_datagram_for_a_sleeping_client_waits_until_it_woke_and_its_age() {
     world(|net| {
         let voice = net.open(5000, dscp(46)).unwrap();
         net.port_mut().naps = true;
@@ -190,14 +191,16 @@ fn a_datagram_for_a_sleeping_client_waits_as_long_as_it_sleeps() {
         net.tick(seconds(12), &mut ());
         assert_eq!(finished(net.take_result(other)), Outcome::Expired);
         let asked = net.port().asked.get();
-        net.tick(seconds(20), &mut ());
+        // It wakes at 26, and has its age to be sent the frame.
+        net.tick(seconds(26), &mut ());
+        let sleeper = running(net.take_result(sleeper));
         assert_eq!(
             net.port().asked.get(),
             asked,
             "it is asked when a time is over"
         );
-        assert_eq!(net.poll_deadline(), Some(seconds(26)));
-        net.tick(seconds(26), &mut ());
+        assert_eq!(net.poll_deadline(), Some(seconds(36)));
+        net.tick(seconds(36), &mut ());
         assert_eq!(finished(net.take_result(sleeper)), Outcome::Expired);
     });
 }
