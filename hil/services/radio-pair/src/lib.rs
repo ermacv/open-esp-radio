@@ -1436,7 +1436,7 @@ pub struct BlockAckSeen {
 }
 
 /// The BlockAcks a [`Streamed`] names: a stream's first ones.
-pub const BLOCK_ACKS: usize = 22;
+pub const BLOCK_ACKS: usize = 20;
 
 /// The answer to [`Stream`]: how it ended, and what it came to until then.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
