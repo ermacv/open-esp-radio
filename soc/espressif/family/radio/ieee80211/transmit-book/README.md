@@ -35,8 +35,8 @@ The book implements the engine's side of the port contract
   another ends the chain unasked. A sealed chain's key is asked of the head's record as it
   starts; an open chain starts without one. The device links the frames by index as they come and starts the
   chain with the book's value of it (`Chain`: its queue and its count),
-  which it carries as a generic parameter it cannot make, and with the contention and the lifetime the publication gives
-  once before the start (`Publish::contention`, `Publish::lifetime` of
+  which it carries as a generic parameter it cannot make, and with the protection, the contention and the lifetime the publication gives
+  once before the start (`Publish::protection`, `Publish::contention`, `Publish::lifetime` of
   the frames the device linked);
 - **settle** asks the device which chain ended, one the stop ended among
   them, and settles it; one with nothing to settle yet hides no other:

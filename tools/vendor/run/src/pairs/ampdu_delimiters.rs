@@ -27,7 +27,7 @@ use oer_portable_memory_placement::{OfOneTest as _, Own, own_series, zeroed::Zer
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
-use oer_protocols_ieee80211_contracts_lower_mac::{AggregatePpdu, PhyRate, Protection, Seal};
+use oer_protocols_ieee80211_contracts_lower_mac::{AggregatePpdu, PhyRate, Seal};
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtMcs, HtRate, PpduBandwidth};
@@ -307,7 +307,6 @@ fn run_ours<'c>(
         let ppdu = AggregatePpdu {
             rate: rate.in_bss(BssColor::ZERO),
             minimum: rate.minimum_subframe(case.spacing.wire()),
-            protection: Protection::None,
         };
         link(case.psdu, &ppdu, counter, log, memories)
     })?;

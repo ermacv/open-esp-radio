@@ -48,7 +48,9 @@ use oer_ip_espressif_wifi_mac_block::{
     MacTxCompletionStatus, MacTxDescriptorCount, MacTxDetail, MacTxEnd, MacTxKey, MacTxPtiCount,
     MacTxQueueIndex, MacTxQueueSettings, MacTxTimeout, Pti, TxMic, TxPsdu,
 };
-use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Snr, SnrSample};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AckSnr, BlockAckSnr, Protection, Snr, SnrSample,
+};
 
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_memory_dma::arena::Brand;
@@ -1095,6 +1097,7 @@ where
     fn start<Edca: Ieee80211Capabilities>(
         self,
         chain: C,
+        protection: Protection,
         key: Option<ChainKey>,
         contention: Contention<Edca>,
         lifetime: RemainingLifetime,
@@ -1113,12 +1116,12 @@ where
         let settings = settings(contention, lifetime, interface(role), key);
         let (program, ppdu) = match linked {
             Ppdu::Single((plan, psdu)) => (
-                program::single(&plan, psdu, settings, powers),
-                Ppdu::Single(plan.went()),
+                program::single(plan, psdu, protection, settings, powers),
+                Ppdu::Single(plan.went(protection)),
             ),
             Ppdu::Aggregate((plan, ampdu)) => (
-                program::aggregate(&plan, ampdu, settings, powers),
-                Ppdu::Aggregate(plan.went()),
+                program::aggregate(&plan, ampdu, protection, settings, powers),
+                Ppdu::Aggregate(plan.went(protection)),
             ),
         };
         mac.start_chain_tx(queue, parts.installation, head, program);

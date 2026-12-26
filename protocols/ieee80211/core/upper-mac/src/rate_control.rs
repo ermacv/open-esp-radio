@@ -224,7 +224,7 @@ const fn measured(sample: SnrSample) -> Option<Snr> {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-use oer_protocols_ieee80211_contracts_lower_mac::{Protection, RetryStage};
+use oer_protocols_ieee80211_contracts_lower_mac::RetryStage;
 
 /// The controller of a test that has no question about rates: everything goes at the rate it was
 /// made with, once.
@@ -255,7 +255,6 @@ impl RateControl for OneRate {
         RetryPlan::new(RetryStage {
             rate: self.0,
             transmissions: core::num::NonZeroU8::MIN,
-            protection: Protection::None,
         })
     }
 

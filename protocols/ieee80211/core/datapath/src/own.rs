@@ -24,6 +24,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     SinglePpdu, TxContender, TxOutcome, TxResponse, TxStage, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxBlockAckReply};
+use oer_protocols_ieee80211_core_upper_mac::protection::ProtectionPolicy;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
@@ -45,7 +46,7 @@ use oer_protocols_ieee80211_wire::station_power_save::{
 use crate::engine::{FrameGoes, LiesFor, Turns};
 use crate::names::PeerOf;
 use crate::numbers::{Drawn, KeyNumbers, KeySerial};
-use crate::plane::{Contending, DataPlane, FCS_LEN, Linked};
+use crate::plane::{Contending, DataPlane, FCS_LEN, Linked, alone};
 use crate::queues::TxList;
 use crate::record::{
     EngineTx, Frame, NextWindow, PacketNumberOf, Settling, Tries, What, moves_the_window,
@@ -522,7 +523,6 @@ impl<'c, K: Ieee80211Capabilities> Going<'c, K> {
     pub(crate) fn stage(&self, attempts: u8, now: Instant) -> Option<TxStage<PortRate<'c, K>>> {
         (!self.manner.over(attempts, now)).then_some(TxStage {
             rate: self.rate,
-            protection: Protection::None,
             response: self.manner.response,
         })
     }
@@ -559,6 +559,7 @@ enum Contends<'p, K> {
 
 /// The publication of an interface's own list, asked by the port of its head's record.
 struct Publication<'p, 'r, 'c, K, D, Q> {
+    policy: ProtectionPolicy,
     /// Whether the key whose packet number a frame has is installed.
     keyed: Q,
     /// The frames of the interface's lines, as they go now.
@@ -577,7 +578,8 @@ struct Publication<'p, 'r, 'c, K, D, Q> {
 enum Head {
     /// The port asked of none.
     Unasked,
-    Goes(OwnId),
+    /// It goes behind this.
+    Goes(OwnId, Protection),
     /// It is not to go any more, and is withdrawn.
     Over,
 }
@@ -594,12 +596,21 @@ impl<'c, K: Ieee80211Capabilities, D: BackoffSource, Q: Fn(&Frame) -> bool> Publ
         // As data: under the key whose packet number it has, or not at all.
         let going = Going::of(self.going, head).filter(|_| (self.keyed)(head))?;
         let stage = going.stage(head.tries().singles(), self.now)?;
-        self.head = Head::Goes(going.id);
+        let (_, protection) = alone(self.policy, stage, head.psdu);
+        self.head = Head::Goes(going.id, protection);
         Some(Ppdu::Single(stage.in_bss(self.color)))
     }
 
     fn joins(&mut self, _next: &Frame) -> Joins {
         Joins::No
+    }
+
+    fn protection(&mut self) -> Protection {
+        match self.head {
+            Head::Goes(_, protection) => protection,
+            // The port asks it of a chain that goes.
+            Head::Unasked | Head::Over => Protection::None,
+        }
     }
 
     fn key(&mut self, head: &Frame) -> ChainKey {
@@ -666,6 +677,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
                 .is_some_and(|(peer, _)| installed(peer) == Some(key)),
         };
         let mut publication = Publication {
+            policy: self.policy(),
             keyed,
             going,
             head: Head::Unasked,
@@ -680,7 +692,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         };
         let published = port.publish(list, &mut publication);
         match (published, publication.head) {
-            (Published::Sent, Head::Goes(id)) => Came::Went(id),
+            (Published::Sent, Head::Goes(id, _)) => Came::Went(id),
             (Published::Lost(record), _) => left(&record),
             (Published::Nothing, Head::Over) => port
                 .withdraw(list)

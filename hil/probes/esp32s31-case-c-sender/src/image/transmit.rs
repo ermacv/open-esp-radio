@@ -178,6 +178,9 @@ impl<'c> Publish<'c, Record, Caps> for Publication<'c> {
         Joins::No
     }
 
+    fn protection(&mut self) -> Protection {
+        Protection::None
+    }
     fn key(&mut self, _head: &Record) -> ChainKey {
         KEY
     }
@@ -508,7 +511,6 @@ impl<'id> Sender<'_, 'id> {
         } = frame;
         let stage = TxStage {
             rate: air(plan.rate),
-            protection: Protection::None,
             response: plan.response,
         };
         let length = Length::<BYTES>::new(length).map_err(|_| (tx_phase::FRAME, 0))?;
@@ -568,7 +570,6 @@ impl<'id> Sender<'_, 'id> {
         match self.with_port(access.transmit(), timer, |port, on| {
             let stage = TxStage {
                 rate: on.legacy(stage.rate),
-                protection: stage.protection,
                 response: stage.response,
             };
             // No frame of the probe's own is HE's.

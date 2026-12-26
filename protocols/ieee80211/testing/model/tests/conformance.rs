@@ -100,7 +100,6 @@ impl<'c, R> Publish<'c, R, ModelCaps> for One<'_, 'c> {
     ) -> Option<Ppdu<SinglePpdu<'c, ModelCaps>, AggregatePpdu<'c, ModelCaps>>> {
         let stage = TxStage {
             rate: self.0.legacy(LegacyRate::Ofdm6M),
-            protection: Protection::None,
             response: TxResponse::Ack,
         };
         Some(Ppdu::Single(stage.in_bss(BssColor::ZERO)))
@@ -108,6 +107,10 @@ impl<'c, R> Publish<'c, R, ModelCaps> for One<'_, 'c> {
 
     fn joins(&mut self, _next: &R) -> Joins {
         Joins::No
+    }
+
+    fn protection(&mut self) -> Protection {
+        Protection::None
     }
 
     fn key(&mut self, _head: &R) -> ChainKey {

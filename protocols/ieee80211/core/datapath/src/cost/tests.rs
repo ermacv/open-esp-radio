@@ -2,9 +2,12 @@
 
 use super::*;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateWent, IndeterminateCause, Protection, SingleResponse, TxResponse, TxStage,
+    AggregateWent, IndeterminateCause, Protection, SingleResponse, SingleWent, TxResponse,
 };
 use oer_protocols_ieee80211_wire::ampdu::SubframeDistance;
+use oer_protocols_ieee80211_wire::phy::{
+    Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, PpduBandwidth, SpatialStreams,
+};
 
 /// TXTIME by hand, IEEE Std 802.11-2020 15.4.3 and 17.4.3: DSSS long
 /// preamble 192 us and 8 us an octet at 1 Mb/s; 6 Mb/s OFDM 20 us preamble,
@@ -41,20 +44,17 @@ fn a_response_is_its_sifs_and_its_frame_at_the_declared_rate() {
         oer_protocols_ieee80211_wire::phy::DsssPreamble::Long,
     ));
     let ofdm = legacy(LegacyRate::Ofdm54M);
-    let micros = |rate, response| response_air(rate, response).map(Duration::as_micros);
-    assert_eq!(micros(dsss, TxResponse::Ack), Some(10 + ACK_AT_1M));
-    assert_eq!(micros(ofdm, TxResponse::Ack), Some(10 + ACK_AT_6M));
-    assert_eq!(
-        micros(ofdm, TxResponse::BlockAck),
-        Some(10 + BLOCK_ACK_AT_6M)
-    );
-    assert_eq!(micros(ofdm, TxResponse::None), Some(0));
+    let micros = |rate, response| response_air(rate, response).as_micros();
+    assert_eq!(micros(dsss, TxResponse::Ack), 10 + ACK_AT_1M);
+    assert_eq!(micros(ofdm, TxResponse::Ack), 10 + ACK_AT_6M);
+    assert_eq!(micros(ofdm, TxResponse::BlockAck), 10 + BLOCK_ACK_AT_6M);
+    assert_eq!(micros(ofdm, TxResponse::None), 0);
 }
 
 #[test]
 fn a_publication_costs_its_own_ppdu_and_response_only() {
     let rate = legacy(LegacyRate::Ofdm24M);
-    let plan = TxStage {
+    let plan = SingleWent {
         rate,
         protection: Protection::None,
         response: TxResponse::Ack,
@@ -74,7 +74,7 @@ fn a_publication_the_model_cannot_time_is_unknown() {
     // At 1 Mb/s a PSDU of `u32::MAX` octets leaves a `u32` of
     // microseconds.
     let slow = legacy(LegacyRate::Dsss1M);
-    let plan = TxStage {
+    let plan = SingleWent {
         rate: slow,
         protection: Protection::None,
         response: TxResponse::Ack,
@@ -99,7 +99,7 @@ fn a_publication_the_model_cannot_time_is_unknown() {
 #[test]
 fn a_publication_that_never_reached_the_air_costs_nothing() {
     let rate = legacy(LegacyRate::Ofdm24M);
-    let plan = TxStage {
+    let plan = SingleWent {
         rate,
         protection: Protection::None,
         response: TxResponse::Ack,
@@ -124,7 +124,7 @@ fn an_exchange_that_draws_no_cts_is_charged() {
     const RTS_AT_6M: u64 = 20 + 4 * (16 + 20 * 8 + 6_u64).div_ceil(24) + 6;
     const EXCHANGE: u64 = RTS_AT_6M + 10 + ACK_AT_6M + 10;
     let rate = legacy(LegacyRate::Ofdm24M);
-    let plan = |protection| TxStage {
+    let plan = |protection| SingleWent {
         rate,
         protection,
         response: TxResponse::Ack,
@@ -213,7 +213,7 @@ fn an_aggregate_has_what_its_txop_leaves_of_the_exchange_around_it() {
 #[test]
 fn an_aborted_publication_makes_its_attempt_s_cost_unknown() {
     let rate = legacy(LegacyRate::Ofdm24M);
-    let plan = TxStage {
+    let plan = SingleWent {
         rate,
         protection: Protection::None,
         response: TxResponse::Ack,
@@ -240,4 +240,45 @@ fn an_aggregate_costs_its_transmission_with_its_block_ack() {
         aggregate_cost(&aggregate(rate, Protection::None), PSDU, &outcome),
         TxEstimate::Estimated(Duration::from_micros(ppdu(96) + 10 + BLOCK_ACK_AT_6M))
     );
+}
+
+/// An exchange that lasts exactly as long as the threshold reaches it, and one that a microsecond
+/// more would still hold does not (IEEE Std 802.11-2024, 26.2.1): against its time counted forward,
+/// of each format, with an ACK and with a BlockAck.
+#[test]
+fn an_exchange_reaches_a_threshold_as_long_as_itself() {
+    let he = |mcs| {
+        PhyRate::He(
+            HeRate::new(
+                HeMcs::new(mcs).unwrap(),
+                SpatialStreams::ONE,
+                PpduBandwidth::Mhz20,
+                HeGiLtf::Ltf2xGi800Ns,
+                FecCoding::Bcc,
+                Dcm::NotUsed,
+            )
+            .unwrap(),
+        )
+    };
+    let legacy = PhyRate::Legacy;
+    let rates = [
+        legacy(LegacyRate::Dsss1M),
+        legacy(LegacyRate::Ofdm6M),
+        he(0),
+        he(9),
+    ];
+    for rate in rates {
+        for octets in [14, 100, 1_538, 6_000] {
+            let psdu = PsduOctets::new(octets);
+            for response in [TxResponse::Ack, TxResponse::BlockAck] {
+                let lasts = transmission_air(rate, psdu, response).unwrap();
+                let step = Duration::from_micros(1);
+                let of = |threshold| txop(rate, psdu, response, threshold);
+                assert_eq!(of(lasts), Txop::Reaches, "{rate:?} {octets}");
+                assert_eq!(of(lasts.saturating_sub(step)), Txop::Reaches);
+                assert_eq!(of(lasts.saturating_add(step)), Txop::Shorter);
+                assert_eq!(of(step), Txop::Reaches, "no PPDU ends so soon");
+            }
+        }
+    }
 }

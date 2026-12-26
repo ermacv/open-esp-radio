@@ -8,6 +8,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use core::task::{Context, Poll, Waker};
+use oer_protocols_ieee80211_core_upper_mac::protection::{RtsThreshold, Widest};
 
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::{Duration, Instant};
@@ -266,7 +267,12 @@ impl<'d, C> Free<BUFFERS, C, ModelCaps> for FreeView<'d, C> {
         frame: Laid<'_, Vec<u8>, (), BUFFERS>,
         plan: &SinglePpdu<'c, ModelCaps>,
     ) -> LinkedView<'d, C> {
-        LinkedView(self.0, self.1, vec![frame.at], Ppdu::Single(plan.went()))
+        LinkedView(
+            self.0,
+            self.1,
+            vec![frame.at],
+            Ppdu::Single(plan.went(Protection::None)),
+        )
     }
 
     fn link_aggregate<'c>(
@@ -275,7 +281,12 @@ impl<'d, C> Free<BUFFERS, C, ModelCaps> for FreeView<'d, C> {
         _next: Option<Index<BUFFERS>>,
         plan: &AggregatePpdu<'c, ModelCaps>,
     ) -> LinkedView<'d, C> {
-        LinkedView(self.0, self.1, vec![first.at], Ppdu::Aggregate(plan.went()))
+        LinkedView(
+            self.0,
+            self.1,
+            vec![first.at],
+            Ppdu::Aggregate(plan.went(Protection::None)),
+        )
     }
 }
 
@@ -297,11 +308,16 @@ impl<'d, C> Linked<C> for LinkedView<'d, C> {
     fn start<K: Ieee80211Capabilities>(
         self,
         chain: C,
+        protection: Protection,
         _key: Option<ChainKey>,
         _contention: Contention<K>,
         lifetime: RemainingLifetime,
     ) {
         let Self(model, hardware, frames, ppdu) = self;
+        let ppdu = match ppdu {
+            Ppdu::Single(went) => Ppdu::Single(SingleWent { protection, ..went }),
+            Ppdu::Aggregate(went) => Ppdu::Aggregate(AggregateWent { protection, ..went }),
+        };
         let sent = frames.iter().map(|at| model.frame(*at)).collect();
         model.sent.push(sent);
         model.lifetimes.push(lifetime.time_units().get());
@@ -456,16 +472,25 @@ struct Rates<'c> {
     aggregate: AmpduRate<'c, ModelCaps>,
 }
 
-impl<'c> PlanRates<'c, ModelCaps, 1> for Rates<'c> {
-    fn single(&mut self, _plan: PpduPlan<1>) -> RetryPlan<PortRate<'c, ModelCaps>> {
+impl<'c> PlanRates<'c, ModelCaps, (), 1> for Rates<'c> {
+    fn single(
+        &mut self,
+        _kept: &(),
+        _plan: PpduPlan<1>,
+        _widest: Widest,
+    ) -> RetryPlan<PortRate<'c, ModelCaps>> {
         RetryPlan::new(RetryStage {
             rate: self.single,
             transmissions: NonZeroU8::MIN,
-            protection: Protection::None,
         })
     }
 
-    fn aggregate(&mut self, _plan: PpduPlan<1>) -> Option<AggregateRates<'c, ModelCaps>> {
+    fn aggregate(
+        &mut self,
+        _kept: &(),
+        _plan: PpduPlan<1>,
+        _widest: Widest,
+    ) -> Option<AggregateRates<'c, ModelCaps>> {
         Some(AggregateRates {
             rate: self.aggregate,
         })
@@ -656,7 +681,7 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
             };
             let (bss, link) = link();
             let mut peers = PlaneRoom::EMPTY;
-            let mut plane = DataPlane::new(&mut peers, bss);
+            let mut plane = DataPlane::new(&mut peers, bss, RtsThreshold::Off);
             plane.link(OF_PEER.peer(), link, ());
             plane.agreement(
                 OF_PEER,

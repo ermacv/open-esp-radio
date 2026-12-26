@@ -81,11 +81,10 @@ fn single_at(rate: PhyRate, protection: Protection, response: TxResponse) -> Mac
     minting::<ModelCaps, _>(|on| {
         let ppdu = SinglePpdu {
             rate: on.rate(rate).unwrap().in_bss(BssColor::new(37).unwrap()),
-            protection,
             response,
         };
         let psdu = TxPsdu::<64>::of(Length::constant::<24>(), TxMic::Ccmp128);
-        single::<ModelCaps, 64>(&ppdu, psdu, SETTINGS, &powers())
+        single::<ModelCaps, 64>(ppdu, psdu, protection, SETTINGS, &powers())
     })
 }
 
@@ -97,13 +96,12 @@ fn aggregate_at(rate: PhyRate, protection: Protection) -> MacTxProgram {
         let ppdu = AggregatePpdu {
             rate: rate.in_bss(BssColor::new(37).unwrap()),
             minimum: rate.minimum_subframe(MinimumMpduStartSpacing::Us8),
-            protection,
         };
         let ampdu = Ampdu {
             octets: PsduOctets::new(1_000),
             count: THREE,
         };
-        aggregate(&ppdu, ampdu, SETTINGS, &powers())
+        aggregate(&ppdu, ampdu, protection, SETTINGS, &powers())
     })
 }
 

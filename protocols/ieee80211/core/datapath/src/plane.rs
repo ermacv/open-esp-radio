@@ -51,7 +51,7 @@
 
 use super::AggregateRetry;
 use crate::aggregate::PpduLimit;
-use crate::cost::aggregate_air;
+use crate::cost::{self, aggregate_air};
 use crate::engine::Peer;
 use crate::events::{DataEvent, DataLoss, Overstated};
 use crate::names::{PeerOf, PeerSet, QueueOf};
@@ -77,10 +77,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     EdcaParameterSet, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
     ManagementTxPlan, NotLaid, OpenGate, PortRate, Ppdu, Protection, Publish, Published,
     RemainingLifetime, RetryPlan, Seal, SingleOutcome, SinglePpdu, Station, SupportedEdca,
-    TxResponse, VifRole, Waiting, WindowExponent,
+    TxResponse, TxStage, VifRole, Waiting, WindowExponent,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{EarlyBits, Told};
-use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
+use oer_protocols_ieee80211_core_upper_mac::protection::{
+    Ahead, BssProtection, ProtectedPpdu, ProtectionPolicy, RtsThreshold, TxPsdu, TxReceiver, Widest,
+};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::RatePeer;
 use oer_protocols_ieee80211_core_upper_mac::sequence::{SequenceCounter, SequenceSpace};
 use oer_protocols_ieee80211_core_upper_mac::{
@@ -90,7 +92,7 @@ use oer_protocols_ieee80211_wire::ampdu::{AmpduLength, PsduOctets, SubframeDista
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::frame::{set_more_data, set_sequence_number};
 use oer_protocols_ieee80211_wire::he::BssColor;
-use oer_protocols_ieee80211_wire::phy::LegacyRate;
+use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 use oer_protocols_ieee80211_wire::{
@@ -312,9 +314,8 @@ pub struct BssData<K> {
     /// and TXOP limit, the categories it closes, and how long an MSDU of each
     /// lives. `K` applies every record of it.
     pub edca: SupportedEdca<K>,
-    /// The protection facts of the BSS; the publications follow its HE TXOP
-    /// Duration RTS Threshold
-    /// ([`ProtectionPolicy::every_he_txop_protection`](oer_protocols_ieee80211_core_upper_mac::ProtectionPolicy::every_he_txop_protection)).
+    /// The protection that the BSS asks: what goes ahead of a chain hangs on it
+    /// ([`ProtectionPolicy::select`]).
     pub protection: BssProtection,
     /// The color its HE PPDUs carry: the BSS's while it uses one, else
     /// [`BssColor::ZERO`].
@@ -674,7 +675,7 @@ impl<X> Linked<X> {
     ) -> Attempt
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES, Caps = K>,
-        R: PlanRates<'c, K, PEERS>,
+        R: PlanRates<'c, K, X, PEERS>,
         E: EventSink<DataEvent>,
         D: BackoffSource,
     {
@@ -687,6 +688,7 @@ impl<X> Linked<X> {
         };
         let mut publication = Publication {
             bss: air.bss,
+            policy: air.policy,
             linked: self,
             queue,
             rates,
@@ -715,7 +717,7 @@ impl<X> Linked<X> {
                 if let Some(last) = head.last() {
                     *self.given.at_mut(category) = last;
                 }
-                if let Head::Given(id, _) = head {
+                if let Head::Given(id, ..) = head {
                     tell(Came::Went(id));
                 }
                 return Attempt::Went;
@@ -737,7 +739,7 @@ impl<X> Linked<X> {
             Head::Expired(sequence) => (DataLoss::Expired, sequence),
             Head::RetryLimit(sequence) => (DataLoss::RetryLimit, sequence),
             Head::OfAnotherKey(sequence) => (DataLoss::LeftBehind, sequence),
-            Head::Asked | Head::Alone(_) | Head::Joining(_) | Head::Given(..) => {
+            Head::Asked | Head::Alone(..) | Head::Joining(_) | Head::Given(..) => {
                 return Attempt::Waits;
             }
         };
@@ -882,6 +884,7 @@ fn window_head<X>(linked: &Linked<X>, tid: WmmUserPriority) -> Option<SequenceNu
 /// What a chain contends by: its interface's BSS, and the contention window of its category.
 pub(crate) struct Air<'a, K> {
     bss: &'a BssData<K>,
+    policy: ProtectionPolicy,
     window: WindowExponent<K>,
 }
 
@@ -963,21 +966,31 @@ impl<const PEERS: usize> PpduPlan<PEERS> {
 /// The rates of the plane's publications, asked by the kind the plane
 /// planned: a single MPDU's retry plan, whose stage the frame's single
 /// transmissions pick, asked at each publication, or an
-/// aggregate's rate. Each answers its own kind, so no answer is of a
-/// kind the plane did not ask. Its rates are of the call `'c` in which the publication goes
+/// aggregate's rate, of the peer whose link keeps `X`. Each answers its own kind, so no answer
+/// is of a kind the plane did not ask. Its rates are of the call `'c` in which the publication goes
 /// ([`PortRates::on_channel`](oer_protocols_ieee80211_contracts_lower_mac::PortRates::on_channel)).
-pub trait PlanRates<'c, K, const PEERS: usize> {
-    /// The plan of a single MPDU of `plan`: a linked peer has a rate that the channel
+pub trait PlanRates<'c, K, X, const PEERS: usize> {
+    /// The plan of a single MPDU of `plan`, no wider than `widest`: a linked peer has a rate that the channel
     /// carries, so there is always one.
-    fn single(&mut self, plan: PpduPlan<PEERS>) -> RetryPlan<PortRate<'c, K>>;
-    /// The rates of an aggregate of `plan`; `None` when the policy sends no
+    fn single(
+        &mut self,
+        kept: &X,
+        plan: PpduPlan<PEERS>,
+        widest: Widest,
+    ) -> RetryPlan<PortRate<'c, K>>;
+    /// The rates of an aggregate of `plan`, no wider than `widest`; `None` when the policy sends no
     /// aggregate now, and the list's head goes as a single MPDU.
     ///
     /// The answer may stay unused: the frame after the head may not fit what
     /// the rate sends in the aggregate's time, and the head goes as a single
-    /// MPDU then. So a policy changes nothing by being asked: it learns of
+    /// MPDU then, or what goes ahead of it may not let it be so wide, and it is asked again. So a policy changes nothing by being asked: it learns of
     /// an aggregate at its end.
-    fn aggregate(&mut self, plan: PpduPlan<PEERS>) -> Option<AggregateRates<'c, K>>;
+    fn aggregate(
+        &mut self,
+        kept: &X,
+        plan: PpduPlan<PEERS>,
+        widest: Widest,
+    ) -> Option<AggregateRates<'c, K>>;
 }
 
 /// An aggregate's rates, as the peer's controller answers them.
@@ -1061,6 +1074,8 @@ impl Publishing {
 /// port holds the frames.
 pub struct DataPlane<'r, K, X, I, const COUNT: usize> {
     bss: BssData<K>,
+    /// The interface's dot11RTSThreshold.
+    rts: RtsThreshold,
     /// Each access category's contention window, the exponent its next start
     /// draws in (IEEE Std 802.11-2020, 10.23.2.2): of the interface, whoever
     /// the chain goes to.
@@ -1090,8 +1105,13 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
 {
     /// The plane of `bss`, no peer linked, its table made in `room`. Each access category's window
     /// starts at its ECWmin.
-    pub fn new(PlaneRoom(room): &'r mut PlaneRoom<X, COUNT>, bss: BssData<K>) -> Self {
+    pub fn new(
+        PlaneRoom(room): &'r mut PlaneRoom<X, COUNT>,
+        bss: BssData<K>,
+        rts: RtsThreshold,
+    ) -> Self {
         Self {
+            rts,
             windows: ByCategory::from_fn(|category| bss.edca.least(category)),
             bss,
             generation: LinkSerial::BEFORE_ANY,
@@ -1264,6 +1284,11 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// The BSS the interface's chains contend by.
     pub(crate) const fn bss(&self) -> &BssData<K> {
         &self.bss
+    }
+
+    /// What goes ahead of the interface's chains.
+    pub(crate) const fn policy(&self) -> ProtectionPolicy {
+        ProtectionPolicy::new(self.bss.protection, self.rts)
     }
 
     /// The contention of the interface's next chain in `category`.
@@ -1599,7 +1624,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     ) -> Attempt
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES, Caps = K>,
-        R: PlanRates<'c, K, PEERS>,
+        R: PlanRates<'c, K, X, PEERS>,
         E: EventSink<DataEvent>,
         D: BackoffSource,
     {
@@ -1608,6 +1633,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         };
         let air = Air {
             bss: &self.bss,
+            policy: ProtectionPolicy::new(self.bss.protection, self.rts),
             window: *self.windows.at(queue.category()),
         };
         if let Form::Alone(more) = order.form {
@@ -1628,6 +1654,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     pub(crate) fn air(&self, category: WmmAccessCategory) -> Air<'_, K> {
         Air {
             bss: &self.bss,
+            policy: self.policy(),
             window: *self.windows.at(category),
         }
     }
@@ -1760,7 +1787,7 @@ impl<K: Ieee80211Capabilities, X> DataPlane<'_, K, X, Station, 1> {
     ) -> Publishing
     where
         P: EngineTx<'id, 1, BYTES, FRAMES, Caps = K>,
-        R: PlanRates<'c, K, 1>,
+        R: PlanRates<'c, K, X, 1>,
         E: EventSink<DataEvent>,
         D: BackoffSource,
     {
@@ -1870,10 +1897,10 @@ enum Head {
     /// The head, of this number, is sealed and has no packet number of the key installed now:
     /// nothing goes, and it is withdrawn.
     OfAnotherKey(SequenceNumber),
-    /// The head is the controller's, and goes alone.
-    Given(OwnId, SequenceNumber),
-    /// The head goes alone.
-    Alone(SequenceNumber),
+    /// The head is the controller's, and goes alone behind this.
+    Given(OwnId, SequenceNumber, Protection),
+    /// The head goes alone behind this.
+    Alone(SequenceNumber, Protection),
     /// The head began an aggregate, whose frames join it.
     Joining(Joining),
 }
@@ -1882,7 +1909,7 @@ impl Head {
     /// The last number of the chain; none where the head does not go.
     const fn last(&self) -> Option<SequenceNumber> {
         match self {
-            Self::Given(_, sequence) | Self::Alone(sequence) => Some(*sequence),
+            Self::Given(_, sequence, _) | Self::Alone(sequence, _) => Some(*sequence),
             Self::Joining(joining) => Some(joining.last),
             Self::Asked | Self::Expired(_) | Self::RetryLimit(_) | Self::OfAnotherKey(_) => None,
         }
@@ -1893,6 +1920,7 @@ impl Head {
 /// ([`Publish`]).
 struct Publication<'p, 'r, 'c, K, X, R, D, const PEERS: usize> {
     bss: &'p BssData<K>,
+    policy: ProtectionPolicy,
     linked: &'p Linked<X>,
     queue: QueueId<PEERS>,
     rates: &'r mut R,
@@ -1959,10 +1987,43 @@ impl<K: Ieee80211Capabilities> Contending<'_, K> {
     }
 }
 
+/// What goes ahead of a frame of `psdu` that goes alone at `stage`: as `policy` selects it, and as
+/// the frame's own time settles it.
+pub(crate) fn alone<K>(
+    policy: ProtectionPolicy,
+    stage: TxStage<PortRate<'_, K>>,
+    psdu: PsduOctets,
+) -> (Ahead, Protection) {
+    let (rate, response) = (stage.rate.get(), stage.response);
+    let ahead = policy.select(ProtectedPpdu {
+        rate,
+        receiver: TxReceiver::of(response),
+        psdu: TxPsdu::Mpdu(psdu),
+    });
+    let protection = ahead.protection(|threshold| cost::txop(rate, psdu, response, threshold));
+    (ahead, protection)
+}
+
+/// What `ask` answers of a PPDU as wide as the channel, or of one of 20 MHz where nothing wider may
+/// go behind what goes ahead of it. The second is asked anew: at 20 MHz the network may ask for
+/// less.
+fn no_wider_than_behind<T>(
+    mut ask: impl FnMut(Widest) -> Option<(T, Ahead)>,
+) -> Option<(T, Ahead)> {
+    let (what, ahead) = ask(Widest::Channel)?;
+    match ahead.behind() {
+        Widest::Channel => Some((what, ahead)),
+        Widest::Mhz20 => ask(Widest::Mhz20),
+    }
+}
+
 /// An aggregate's frames as they join: the bound and window they join under,
 /// and what joined. They are the list's, so of the head's TID and link.
 #[derive(Clone, Copy, Debug)]
 struct Joining {
+    /// The rate it goes at, and what goes ahead of it.
+    rate: PhyRate,
+    ahead: Ahead,
     /// Whose packet number the head has.
     number: PacketNumberOf,
     window: TxWindow,
@@ -1993,6 +2054,18 @@ impl Joining {
         (length.octets() <= self.limit.octets()).then_some(length)
     }
 
+    /// What goes ahead of the aggregate as long as it is now.
+    fn protection(&self) -> Protection {
+        self.ahead.protection(|threshold| {
+            cost::txop(
+                self.rate,
+                self.length.octets(),
+                TxResponse::BlockAck,
+                threshold,
+            )
+        })
+    }
+
     /// `record` joins when it fits: counted.
     fn join(&mut self, record: &Frame) -> Joins {
         let Some(length) = self.with(record) else {
@@ -2009,7 +2082,7 @@ impl<'c, K, X, R, D, const PEERS: usize> Publish<'c, Frame, K>
     for Publication<'_, '_, 'c, K, X, R, D, PEERS>
 where
     K: Ieee80211Capabilities,
-    R: PlanRates<'c, K, PEERS>,
+    R: PlanRates<'c, K, X, PEERS>,
     D: BackoffSource,
 {
     fn contention(&mut self) -> Contention<K> {
@@ -2062,7 +2135,10 @@ where
                 .filter(|going| going.id == id)
                 .and_then(|going| going.stage(tries.singles(), self.now));
             self.head = match &stage {
-                Some(_) => Head::Given(id, head.sequence),
+                Some(stage) => {
+                    let (_, protection) = alone(self.policy, *stage, head.psdu);
+                    Head::Given(id, head.sequence, protection)
+                }
                 None => Head::Expired(head.sequence),
             };
             return stage.map(|stage| Ppdu::Single(stage.in_bss(bss.color)));
@@ -2076,13 +2152,7 @@ where
             self.head = Head::Expired(head.sequence);
             return None;
         }
-        // Every individually addressed HE PPDU of a BSS that advertises an
-        // HE TXOP Duration RTS Threshold goes behind RTS/CTS, its retries
-        // and an aggregate alike: the plane estimates no TXOP duration.
-        let mut policy = oer_protocols_ieee80211_core_upper_mac::ProtectionPolicy::new(
-            oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold::Off,
-        );
-        policy.install_bss(bss.protection);
+        let (policy, kept) = (self.policy, &self.linked.kept);
         let next = match self.form {
             Form::Fits => next,
             Form::Alone(_) | Form::Given => None,
@@ -2096,13 +2166,20 @@ where
         if let (Some(window), Some(ht), Some(next)) = (*tid.select(&link.windows), link.ht, next)
             && !window.ahead(next.sequence)
             && !window.doubts(head.sequence)
-            && let Some(AggregateRates { rate }) = self.rates.aggregate(PpduPlan {
-                queue,
-                kind: PpduKind::Aggregate,
+            && let Some((AggregateRates { rate }, ahead)) = no_wider_than_behind(|widest| {
+                let kind = PpduKind::Aggregate;
+                let rates = self
+                    .rates
+                    .aggregate(kept, PpduPlan { queue, kind }, widest)?;
+                let ahead = policy.select(ProtectedPpdu {
+                    rate: rates.rate.rate().get(),
+                    receiver: TxReceiver::Individual,
+                    psdu: TxPsdu::Ampdu,
+                });
+                Some((rates, ahead))
             })
         {
             let phy = rate.rate().get();
-            let protection = policy.every_he_txop_protection(phy);
             let minimum = rate.minimum_subframe(ht.spacing);
             let txop = bss
                 .edca
@@ -2111,13 +2188,15 @@ where
                 .access_category(tid.access_category())
                 .txop_limit;
             let joining = Joining {
+                rate: phy,
+                ahead,
                 number: head.number,
                 window,
                 limit: PpduLimit::new(
                     K::CAPS.ampdu.max_subframes,
                     rate.longest().min(ht.max_length),
                     phy,
-                    aggregate_air(phy, protection, txop),
+                    aggregate_air(phy, ahead.longest(), txop),
                 ),
                 minimum: minimum.distance(),
                 count: 1,
@@ -2129,7 +2208,6 @@ where
                 return Some(Ppdu::Aggregate(AggregatePpdu {
                     rate: rate.in_bss(bss.color),
                     minimum,
-                    protection,
                 }));
             }
         }
@@ -2148,30 +2226,37 @@ where
         // frame was on the air: an RTS that found no answer, or a slot that another queue took,
         // says nothing of the rate.
         let tries = head.tries();
-        let plan = self.rates.single(PpduPlan {
-            queue,
-            kind: PpduKind::Single,
+        let stage = no_wider_than_behind(|widest| {
+            let plan = self.rates.single(kept, PpduPlan::data(queue), widest);
+            let left = u16::from(tries.singles()) < plan.transmissions();
+            let stage = plan.stage_at(tries.sent(), response).filter(|_| left)?;
+            let (ahead, protection) = alone(policy, stage, head.psdu);
+            Some(((stage, protection), ahead))
         });
-        let left = u16::from(tries.singles()) < plan.transmissions();
-        let Some(stage) = plan.stage_at(tries.sent(), response).filter(|_| left) else {
+        let Some(((stage, protection), _)) = stage else {
             self.head = Head::RetryLimit(head.sequence);
             return None;
         };
-        self.head = Head::Alone(head.sequence);
-        Some(Ppdu::Single(SinglePpdu {
-            protection: match response {
-                TxResponse::None => Protection::None,
-                _ => policy.every_he_txop_protection(stage.rate.get()),
-            },
-            ..stage.in_bss(bss.color)
-        }))
+        self.head = Head::Alone(head.sequence, protection);
+        Some(Ppdu::Single(stage.in_bss(bss.color)))
+    }
+
+    fn protection(&mut self) -> Protection {
+        match &self.head {
+            Head::Alone(_, protection) | Head::Given(_, _, protection) => *protection,
+            Head::Joining(joining) => joining.protection(),
+            // The port asks it of a chain that goes.
+            Head::Asked | Head::Expired(_) | Head::RetryLimit(_) | Head::OfAnotherKey(_) => {
+                Protection::None
+            }
+        }
     }
 
     fn joins(&mut self, next: &Frame) -> Joins {
         match &mut self.head {
             Head::Joining(joining) => joining.join(next),
             Head::Asked
-            | Head::Alone(_)
+            | Head::Alone(..)
             | Head::Expired(_)
             | Head::RetryLimit(_)
             | Head::OfAnotherKey(_)

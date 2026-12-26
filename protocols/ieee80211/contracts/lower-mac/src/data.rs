@@ -24,7 +24,7 @@ use crate::life::{PortBase, PortRates, RadioPort};
 use crate::receive::ReceivePort;
 use crate::{
     AggregateRate, InterfaceRole, MinimumSubframe, PhyRate, Protection, SingleRate, StationHe,
-    SupportedBlockAck, TxStage, TxTypes,
+    SupportedBlockAck, TxResponse, TxStage, TxTypes,
 };
 
 /// The brand of one installation, invariant in `'id`.
@@ -345,11 +345,18 @@ pub use slots::{
     KeyWritten, NewGroup, NewPairwise, OpenGate, RuleIs, RuleNow, RuleOff, RulePlace, RuleSet,
     ShutGate, TransmitGate, TsfIs, TsfNow, TsfPlace, TsfRuns, TsfStands,
 };
-/// A single as it went: the one transmission's rate, protection and solicited response.
-pub type SingleWent = TxStage<PhyRate>;
+/// A single as it went.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SingleWent {
+    /// The transmission's rate.
+    pub rate: PhyRate,
+    /// The control exchange that went ahead of it.
+    pub protection: Protection,
+    /// The response it solicited.
+    pub response: TxResponse,
+}
 
-/// A single's publication: the one transmission's rate, protection and
-/// solicited response.
+/// A single's publication: the one transmission's rate and solicited response.
 pub type SinglePpdu<'id, K> = TxStage<SingleRate<'id, K>>;
 
 /// An aggregate's publication.
@@ -362,19 +369,16 @@ pub struct AggregatePpdu<'id, K> {
     /// after every subframe but the last, counted by the same
     /// [`AmpduLength`](oer_protocols_ieee80211_wire::ampdu::AmpduLength).
     pub minimum: MinimumSubframe<K>,
-    /// The control exchange that protects the aggregate, as the upper MAC's
-    /// policy decided it this publication.
-    pub protection: Protection,
 }
 
 impl<K> AggregatePpdu<'_, K> {
-    /// The aggregate as it went, which the port keeps with its chain and tells at its end. It is no
+    /// The aggregate as it went behind `protection`, which the port keeps with its chain and tells at its end. It is no
     /// publication, and nothing makes one of it.
-    pub const fn went(&self) -> AggregateWent {
+    pub const fn went(&self, protection: Protection) -> AggregateWent {
         AggregateWent {
             rate: self.rate.get(),
             minimum: self.minimum.distance(),
-            protection: self.protection,
+            protection,
         }
     }
 }

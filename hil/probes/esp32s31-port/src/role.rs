@@ -6,6 +6,7 @@ compile_error!("a board is an access point alone or both, not each");
 
 mod commands;
 use commands::{commands, radio};
+use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 
 #[cfg(feature = "access-point")]
 mod access_point;
@@ -86,6 +87,7 @@ const RECEIVE: ReceivePolicy = ReceivePolicy {
 fn policy(steady: &'static Steady) -> InterfacePolicy<Caps, &'static Steady> {
     InterfacePolicy {
         bss: BssData::unknown(),
+        rts: RtsThreshold::Off,
         agreements: BankShare::new(1),
         rates: steady,
     }

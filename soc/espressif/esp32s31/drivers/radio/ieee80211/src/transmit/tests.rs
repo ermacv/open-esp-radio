@@ -161,36 +161,28 @@ fn protection(chain: Chain) -> Protection {
     }
 }
 
-/// A single at `rate` that solicits `response`, chain `chain`'s.
-fn single<'c>(
-    on: &OnChannel<'c, ModelCaps>,
-    rate: PhyRate,
-    response: TxResponse,
-    chain: Chain,
-) -> Single<'c> {
+/// A single at `rate` that solicits `response`.
+fn single<'c>(on: &OnChannel<'c, ModelCaps>, rate: PhyRate, response: TxResponse) -> Single<'c> {
     SinglePpdu {
         rate: on
             .rate(rate)
             .expect("the port sends it")
             .in_bss(BssColor::ZERO),
-        protection: protection(chain),
         response,
     }
 }
 
-/// An aggregate at `rate` to a recipient of `spacing`, chain `chain`'s.
+/// An aggregate at `rate` to a recipient of `spacing`.
 fn burst<'c>(
     on: &OnChannel<'c, ModelCaps>,
     rate: PhyRate,
     spacing: MinimumMpduStartSpacing,
-    chain: Chain,
 ) -> Burst<'c> {
     let rate = on.rate(rate).expect("the port sends it");
     let rate = on.ampdu_rate(rate).expect("the port aggregates at it");
     AggregatePpdu {
         rate: rate.in_bss(BssColor::ZERO),
         minimum: rate.minimum_subframe(spacing),
-        protection: protection(chain),
     }
 }
 
@@ -349,7 +341,7 @@ impl<'m, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, M, B> {
         chain: Chain,
     ) {
         minting(|on| {
-            let ppdu = single(on, RATE, response, chain);
+            let ppdu = single(on, RATE, response);
             self.send_ppdu::<I>(queue, buffer, key, ppdu, chain);
         });
     }
@@ -368,7 +360,7 @@ impl<'m, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, M, B> {
         self.linked(queue, |rooms, free| {
             let frame = given(rooms, (buffer, laid));
             let linked = free.link_single(frame, &ppdu);
-            linked.start(chain, key, contention, lifetime);
+            linked.start(chain, protection(chain), key, contention, lifetime);
         });
     }
 
@@ -404,13 +396,13 @@ impl<'m, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, M, B> {
         let after = |at: usize| frames.get(at + 1).map(|(at, _)| *at);
         self.linked(queue, |rooms, free| {
             minting(|on| {
-                let ppdu = burst(on, burst_rate(), spacing, chain);
+                let ppdu = burst(on, burst_rate(), spacing);
                 let mut linking = free.link_aggregate(given(rooms, frames[0]), after(0), &ppdu);
                 for (at, frame) in frames.into_iter().enumerate().skip(1) {
                     linking.frame(given(rooms, frame), after(at));
                 }
                 let linked = linking.linked();
-                linked.start(chain, key, contention, lifetime);
+                linked.start(chain, protection(chain), key, contention, lifetime);
             });
         });
     }
@@ -1163,8 +1155,14 @@ fn a_start_programs_the_heads_interface_its_keys_entry_and_the_publications_valu
             end(bench);
             let psdu = TxPsdu::<BYTES>::of(Length::constant::<24>(), mic(sealed(key)));
             let program = minting(|on| {
-                let ppdu = single(on, RATE, TxResponse::Ack, 1);
-                program::single(&ppdu, psdu, settings(interface(role), entry), bench.powers)
+                let ppdu = single(on, RATE, TxResponse::Ack);
+                program::single(
+                    ppdu,
+                    psdu,
+                    protection(1),
+                    settings(interface(role), entry),
+                    bench.powers,
+                )
             });
             before(bench);
             let expected = bench.written(|bench| {
@@ -1190,7 +1188,7 @@ fn a_singles_entry_names_its_formats_container() {
     bench!(|bench| {
         for (chain, rate, s_mpdu) in [(1, he_rate(), true), (2, RATE, false)] {
             minting(|on| {
-                let ppdu = single(on, rate, TxResponse::Ack, chain);
+                let ppdu = single(on, rate, TxResponse::Ack);
                 bench.send_ppdu::<Station>(QUEUE, FIRST, None, ppdu, chain);
             });
             assert_eq!(bench.frame(FIRST), (0, 0, s_mpdu, None), "{rate:?}");
@@ -1258,9 +1256,9 @@ fn assert_programmed<M: MacPlacement, B: Brand<Window = DmaWindow>>(
         count: MacTxDescriptorCount::of_head_and(rest),
     };
     let program = minting(|on| {
-        let ppdu = burst(on, burst_rate(), SPACING, chain);
+        let ppdu = burst(on, burst_rate(), SPACING);
         let settings = settings(contention, lifetime, interface, key);
-        program::aggregate(&ppdu, ampdu, settings, bench.powers)
+        program::aggregate(&ppdu, ampdu, protection(chain), settings, bench.powers)
     });
     let expected = bench.written(|bench| {
         bench
@@ -1398,9 +1396,14 @@ fn a_kept_frame_is_linked_anew_without_the_delimiters_and_the_link_it_had() {
         let (contention, lifetime) = contention();
         bench.linked(QUEUE, |rooms, free| {
             minting(|on| {
-                let alone = single(on, RATE, TxResponse::Ack, 3);
-                free.link_single(given(rooms, last), &alone)
-                    .start(3, None, contention, lifetime);
+                let alone = single(on, RATE, TxResponse::Ack);
+                free.link_single(given(rooms, last), &alone).start(
+                    3,
+                    protection(3),
+                    None,
+                    contention,
+                    lifetime,
+                );
             });
         });
         assert_eq!(bench.frame(second), (0, 0, false, None));

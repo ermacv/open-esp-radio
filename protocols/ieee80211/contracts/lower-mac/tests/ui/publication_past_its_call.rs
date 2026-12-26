@@ -17,11 +17,10 @@ pub fn publishes<'id, P: PortRates<'id>>(
         if let Some(rate) = on.rate(rate) { // ui-error: E0521
             let stage = TxStage {
                 rate,
-                protection: Protection::None,
                 response: TxResponse::Ack,
             };
             let plan = stage.in_bss(BssColor::ZERO);
-            chain.went = Some(plan.went());
+            chain.went = Some(plan.went(Protection::None));
             #[cfg(ui_reject)]
             {
                 chain.plan = Some(plan); // ui-error: E0521
