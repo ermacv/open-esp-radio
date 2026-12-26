@@ -78,7 +78,7 @@ pub use rx::{
 };
 pub use tx::{
     AckSnr, AggregateEnd, AggregateOutcome, BlockAckReport, BlockAckSnr, IndeterminateCause,
-    Protection, RETRY_STAGES, RetryPlan, RetryStage, SingleEnd, SingleOutcome, SingleResponse, Snr,
+    Protection, RETRY_STAGES, RetryPlan, RetryStage, SingleEnd, SingleOutcome, SingleResponse,
     SnrSample, TxEstimate, TxOutcome, TxPower, TxResponse, TxStage,
 };
 pub use types::{ArbiterAuthority, ArbiterPool};

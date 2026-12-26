@@ -1281,7 +1281,7 @@ cases! {
                 let mut round = Round::open(&mut stand.port, Instant::EPOCH);
                 let unit = round.staged().expect("the beacon is handed");
                 let meta = *round.unit(&unit).meta;
-                assert_eq!(u32::from(meta.link_metric().db().unsigned_abs()), floor);
+                assert_eq!(u32::from(meta.link_metric().snr().db().unsigned_abs()), floor);
                 round.release(unit);
                 let _ = round.close();
             }

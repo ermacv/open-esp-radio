@@ -17,8 +17,8 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, BackoffDraw, BackoffSource, BlockAckSnr, LinkMetric, PhyRate, RateSupport,
-    Received as Heard, RetryPlan, RetryStage, RxEvidence, RxHead, Signal, SignalMetadata, Snr,
-    VifRole, Width,
+    Received as Heard, RetryPlan, RetryStage, RxEvidence, RxHead, Signal, SignalMetadata, VifRole,
+    Width,
 };
 use oer_protocols_ieee80211_core_datapath::{
     engine::{CopyPermit, EmptyKeyRoom, FrameOf, LendPermit, Peer, Readers, Room, Told, Turn},
@@ -37,6 +37,7 @@ use oer_protocols_ieee80211_wire::block_ack::{
     frame::{BlockAckWindow, BufferSize},
     parse_block_ack_action,
 };
+use oer_protocols_ieee80211_wire::power::Snr;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 use oer_protocols_ieee80211_wire::{
     data::MsduParts,
@@ -881,7 +882,7 @@ impl Controller {
                         | RxEvidence::ProtocolValidated(rate) => Some(rate.nominal_kbps()),
                         RxEvidence::Unavailable => None,
                     };
-                    let over = frame.meta.link_metric().db();
+                    let over = frame.meta.link_metric().snr().db();
                     self.beacons.heard(micros, over, kbps);
                 }
             }

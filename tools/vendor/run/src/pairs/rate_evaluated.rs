@@ -16,7 +16,7 @@ use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_portable_machine_model::JournalLog;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
-use oer_protocols_ieee80211_contracts_lower_mac::Snr;
+use oer_protocols_ieee80211_wire::power::Snr;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::{
     Aggregates, Judged, Last, RateControlState, RateScheduleState, Standing, SuccessShare,

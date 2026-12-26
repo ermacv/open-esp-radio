@@ -3,8 +3,9 @@
 //! no controller.
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AckSnr, AggregateOutcome, BlockAckSnr, Snr, SnrSample,
+    AckSnr, AggregateOutcome, BlockAckSnr, SnrSample,
 };
+use oer_protocols_ieee80211_wire::power::Snr;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{AloneLeft, BlockAckTally, RateControl};
 
 /// Evidence that splits into an SNR sample or none.

@@ -4,16 +4,9 @@
 //! Only Wi-Fi touches these words, so they belong to the Wi-Fi register set
 //! and need no shared radio lease.
 
-use super::{MacPlacement, WifiRadioRegisters};
+use oer_portable_values_bounded::bits::U32;
 
-/// The signed quarter-dB noise floor of the measurement's twelve-bit code.
-///
-/// SOURCE: complete rev0 ROM `phy_read_hw_noisefloor` subtracts `0x1000`
-/// from the twelve-bit field unconditionally and shifts by two.
-pub(crate) const fn decode_noise_floor_quarter_db(raw_low_twelve: u16) -> i32 {
-    let signed_sixteenth_db = raw_low_twelve as i32 - 0x1000;
-    signed_sixteenth_db >> 2
-}
+use super::{MacPlacement, WifiRadioRegisters};
 
 /// The power of the noise at the receiver, as the baseband estimates it.
 ///
@@ -24,13 +17,18 @@ pub(crate) const fn decode_noise_floor_quarter_db(raw_low_twelve: u16) -> i32 {
 pub struct NoiseFloor(i8);
 
 impl NoiseFloor {
-    /// The floor of a quarter-dB result, to the nearest whole dBm. A result under
-    /// what a signed octet holds, which no receiver has, is its least.
+    /// The floor of the measurement's `code`, sixteenths of a dB below 0 dBm, to a
+    /// whole dBm by the vendor's two steps: down to a quarter, then to the nearest.
+    /// A floor under what a signed octet holds, which no receiver has, is its least.
     ///
-    /// SOURCE: complete `libpp[wdev.o]::wDev_GetNoiseFloor` consumes the
-    /// quarter-dB ROM result, adds two, shifts by two and stores a byte.
-    pub(crate) const fn of_quarter_db(quarter_db: i32) -> Self {
-        let dbm = quarter_db.saturating_add(2) >> 2;
+    /// SOURCE: complete rev0 ROM `phy_read_hw_noisefloor` subtracts `0x1000` from
+    /// the twelve-bit field unconditionally and shifts by two; complete
+    /// `libpp[wdev.o]::wDev_GetNoiseFloor` consumes that result, adds two, shifts by
+    /// two and stores a byte.
+    const fn of_code(code: U32<12>) -> Self {
+        let sixteenths = code.get().cast_signed().saturating_sub(0x1000);
+        let quarters = sixteenths >> 2;
+        let dbm = quarters.saturating_add(2) >> 2;
         Self(if dbm < i8::MIN as i32 {
             i8::MIN
         } else {
@@ -77,28 +75,11 @@ impl<M: MacPlacement, S> WifiRadioRegisters<M, S> {
     /// first arithmetic divide by four; the vendor's rate control
     /// (`libpp[trc.o]::rcUpSched`, `libpp[trc.o]::rcLowerSched`) reads it so as it decides.
     pub fn noise_floor(&self) -> NoiseFloor {
-        NoiseFloor::of_quarter_db(self.read_noise_floor_quarter_db())
-    }
-
-    /// Read the exact signed quarter-dB result returned by complete rev0 ROM
-    /// `phy_read_hw_noisefloor`.
-    pub fn read_noise_floor_quarter_db(&self) -> i32 {
-        decode_noise_floor_quarter_db(self.noise_floor_code())
-    }
-
-    /// The same non-destructive field read as rate control, with its native code retained.
-    pub fn noise_floor_snapshot(&self) -> (u16, i32) {
-        let raw = self.noise_floor_code();
-        (raw, decode_noise_floor_quarter_db(raw))
-    }
-
-    /// The measurement's signed sixteenth-dB twelve-bit code.
-    fn noise_floor_code(&self) -> u16 {
-        (self
-            .baseband
-            .read_noise_floor_measurement()
-            .signed_sixteenth_db_code())
-        .to_u16()
+        NoiseFloor::of_code(
+            self.baseband
+                .read_noise_floor_measurement()
+                .signed_sixteenth_db_code(),
+        )
     }
 }
 
