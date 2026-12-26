@@ -45,9 +45,9 @@ impl MacRxNextDescriptorObservation {
 /// **A departure from the vendor**, whose two words are the whole of the chip's internal SRAM, from
 /// its fifth octet. The owner's word, 2026-12-26; the pair `mac-start` names it. The walker takes a
 /// descriptor or a buffer that starts within. Outside it stands and tells nothing, and a transmit
-/// buffer above the upper one is not sent, without a word of it; a chain below the lower one ends in a
-/// completion that it may not have. Whether the lower one holds a transmit descriptor or its buffer
-/// was not told apart.
+/// buffer above the upper one is not sent, without a word of it; a chain whose
+/// descriptors lay below the lower one, the ring with them, ended in a completion that it may not
+/// have. What of the transmission the lower one holds, a descriptor or a buffer, was not told apart.
 ///
 /// **What they do not hold: a buffer's end.** The walker is asked a buffer's start alone, so into the
 /// last buffer it may write past the upper limit: that a descriptor's length is its buffer's stays

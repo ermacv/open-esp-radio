@@ -10881,7 +10881,7 @@ description = "Bits 19:0 of the last address."
 [[registers]]
 name = "RX_DESCRIPTOR_LOWER_LIMIT"
 offset = 0xc6c
-description = "The first offset the walker may load a descriptor from (HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225). It holds a transmission too: with the transmit descriptors below it a chain ends in a completion that it may not have. The buffer and the descriptor were not told apart there (HW_WIFIMAC_LIMITS_ROUND_THE_DMA_MEMORY_20261226). mac_rxbuf_init writes four before the base, so a null lies under it. SOURCE: BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125."
+description = "The first offset the walker may load a descriptor from (HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225). With the transmit descriptors and the receive ring below it a chain ended in a completion that it may not have; the buffer, the descriptor and the ring were not told apart there (HW_WIFIMAC_LIMITS_ROUND_THE_DMA_MEMORY_20261226). mac_rxbuf_init writes four before the base, so a null lies under it. SOURCE: BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125."
 
 [[registers.fields]]
 name = "OFFSET"
