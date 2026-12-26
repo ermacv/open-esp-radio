@@ -13,6 +13,7 @@ use super::{Duration, Failure, Timer, service, wait_micros};
 use core::marker::PhantomData;
 use core::num::NonZeroU8;
 use oer_portable_records_contracts_events::EventSink;
+use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -162,18 +163,18 @@ fn seen(seen: &mut Seen<'_>, sent: TxSent) -> TxSent {
 
 /// The plane's transmit side: the book and the device, lent for a call, and
 /// what their ends came to.
-struct Transmit<'t, 's, 'p, 'a, 'm, 'id, K: SettleCounter> {
+struct Transmit<'t, 's, 'p, 'a, 'm, 'id, K: SettleCounter + Clock> {
     port: &'t mut ProbePort<'p, 'a, 'm, K>,
     seen: &'t mut Seen<'s>,
     brand: PhantomData<fn(&'id ()) -> &'id ()>,
 }
 
-impl<'id, K: SettleCounter> PortBase<'id> for Transmit<'_, '_, '_, '_, '_, 'id, K> {
+impl<'id, K: SettleCounter + Clock> PortBase<'id> for Transmit<'_, '_, '_, '_, '_, 'id, K> {
     type Caps = Caps;
     type Layout = Layout;
 }
 
-impl<K: SettleCounter> TxTypes for Transmit<'_, '_, '_, '_, '_, '_, K> {
+impl<K: SettleCounter + Clock> TxTypes for Transmit<'_, '_, '_, '_, '_, '_, K> {
     type Room = Room<TxBuffer, BUFFERS>;
     type Block = Block<TxBuffer, BUFFERS>;
     type Ack = ResponseSnr;
@@ -181,7 +182,7 @@ impl<K: SettleCounter> TxTypes for Transmit<'_, '_, '_, '_, '_, '_, K> {
     type Denial = NoDenial;
 }
 
-impl<'id, K: SettleCounter> TxPort<TxList<1>, Record, Caps, BYTES, BUFFERS>
+impl<'id, K: SettleCounter + Clock> TxPort<TxList<1>, Record, Caps, BYTES, BUFFERS>
     for Transmit<'_, '_, '_, '_, '_, 'id, K>
 {
     fn lend(&mut self, queue: TxList<1>, front: FrontLength) -> Result<Self::Room, NoBuffer> {
@@ -285,7 +286,7 @@ enum Took {
 
 impl Source<'_> {
     /// The next MSDU: a buffer is lent, the frame is copied there and laid.
-    fn lay<K: SettleCounter>(
+    fn lay<K: SettleCounter + Clock>(
         &mut self,
         tx: &mut Transmit<'_, '_, '_, '_, '_, '_, K>,
         now: oer_portable_time_values::Instant,
@@ -573,7 +574,7 @@ impl<'id> Sender<'_, 'id> {
     }
 
     /// `f` with the plane's transmit side.
-    fn with_transmit<K: SettleCounter, T>(
+    fn with_transmit<K: SettleCounter + Clock, T>(
         &mut self,
         access: &mut OpenMac,
         counter: &K,

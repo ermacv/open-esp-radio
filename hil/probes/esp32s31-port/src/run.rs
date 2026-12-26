@@ -11,8 +11,9 @@ use core::{
 
 use oer_hil_services_wifi_port::{
     self as service, BroughtUp, BssStarted, Command, Ending, GroupHeard, GroupSent, Join, Joined,
-    Leave, Left, Level, LinesTaken, Moved, Pace, Probed, Queues, RateSet, Received, Refusal,
-    Reinstalled, Relayed, Relays, Renew, Renewed, Sent, Settled, Stay, Stopped, Taken,
+    Leave, Left, Level, LinesTaken, Moved, MovedUnder, Pace, Probed, Queues, RateSet, Received,
+    Refusal, Reinstalled, Relayed, Relays, Renew, Renewed, Sent, Settled, Stay, Stopped, Taken,
+    TakenBack,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::exchange::Reply;
@@ -346,6 +347,11 @@ async fn live<'id, 'w>(
                         let (moved, left) = radio.moves(run, asked, timer).await;
                         run = left;
                         Answer::Moved(moved)
+                    }
+                    Command::MoveUnder(asked) => {
+                        let (moved, left) = radio.moves_under(run, asked, timer).await;
+                        run = left;
+                        Answer::MovedUnder(moved)
                     }
                     Command::SetRate(asked) => {
                         radio.ends.rates.at.set(asked.rate);
@@ -839,6 +845,78 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
     }
 
+    /// The radio away and back in each round while half of its frames are to go.
+    async fn moves_under(
+        &mut self,
+        mut run: OnAir<'id>,
+        asked: service::MoveUnder,
+        timer: &RadioTimer<'_>,
+    ) -> (MovedUnder, OnAir<'id>) {
+        let mut all = Settled::default();
+        let mut longest = 0;
+        for round in 0..u16::from(asked.rounds) {
+            let send = service::Send {
+                to: asked.to,
+                first: asked.first.wrapping_add(round.wrapping_mul(asked.frames)),
+                frames: asked.frames,
+                pace: Pace::AtOnce,
+            };
+            match self.settling(&send, asked.frames / 2, timer).await {
+                Ok(Settling::Settled(_)) => {}
+                Ok(Settling::Hung(_) | Settling::NeedsStop(_)) => return (MovedUnder::Hung, run),
+                Err(refusal) => return (MovedUnder::Refused(refusal), run),
+            }
+            for (to, stay) in [(asked.away, Stay::Away), (asked.home, Stay::Back)] {
+                let (moved, left) = self.moves(run, service::Move { to, stay }, timer).await;
+                run = left;
+                match (moved, stay) {
+                    (Moved::Moved { shut_micros, .. }, Stay::Away) => {
+                        longest = shut_micros.max(longest);
+                    }
+                    (Moved::Moved { .. }, Stay::Home | Stay::Back) => {}
+                    (Moved::Refused(refusal), _) => return (MovedUnder::Refused(refusal), run),
+                    (Moved::Hung | Moved::Failed, _) => return (MovedUnder::Hung, run),
+                }
+            }
+            match self.settled(asked.frames, timer).await {
+                Some(settled) => all = sum(&all, &settled),
+                None => return (MovedUnder::Hung, run),
+            }
+        }
+        let counts = self.port.transmit_counts();
+        let moved = MovedUnder::Moved {
+            settled: all,
+            shut_micros: longest,
+            taken_back: TakenBack {
+                timed_out: counts.timed_out,
+                edge_missed: counts.edge_missed,
+                gate_closed: counts.gate_closed,
+                rts_unnamed: counts.rts_unnamed,
+            },
+        };
+        (moved, run)
+    }
+
+    /// Pass until `chains` settled since the last [`Self::settling`] began; `None`: not within the
+    /// bound.
+    async fn settled(&mut self, chains: u16, timer: &RadioTimer<'_>) -> Option<Settled> {
+        let until = timer.now().checked_add(BOUND)?;
+        loop {
+            let settled = Settled {
+                lost: self.ends.losses.0,
+                ..self.ends.rates.settled.get()
+            };
+            if settled.by_interrupt.saturating_add(settled.otherwise) >= chains {
+                return Some(settled);
+            }
+            if timer.now() >= until {
+                self.ends.net.withdraw();
+                return None;
+            }
+            let _passed = self.pass(timer, timer.wait_until(until)).await;
+        }
+    }
+
     /// End the link of peer `at`: the frames of the chain that is out.
     fn unlink(&mut self, at: u8, now: Instant) -> Result<u32, Refusal> {
         let out = self
@@ -988,6 +1066,19 @@ async fn failed(mut commands: &mut Work<Command, Answer, RadioNotify>) -> ! {
     }
 }
 
+/// Two counts as one.
+const fn sum(one: &Settled, other: &Settled) -> Settled {
+    Settled {
+        by_interrupt: one.by_interrupt.saturating_add(other.by_interrupt),
+        otherwise: one.otherwise.saturating_add(other.otherwise),
+        acknowledged: one.acknowledged.saturating_add(other.acknowledged),
+        unanswered: one.unanswered.saturating_add(other.unanswered),
+        collided: one.collided.saturating_add(other.collided),
+        withdrawn: one.withdrawn.saturating_add(other.withdrawn),
+        lost: one.lost.saturating_add(other.lost),
+    }
+}
+
 /// `command`'s answer that nothing was done for `refusal`.
 const fn refused(command: &Command, refusal: Refusal) -> Answer {
     match command {
@@ -1007,6 +1098,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::AskLines(_) => Answer::Lines(LinesTaken::Refused(refusal)),
         Command::Stop(_) => Answer::Stopped(Stopped::Refused(refusal)),
         Command::Move(_) => Answer::Moved(Moved::Refused(refusal)),
+        Command::MoveUnder(_) => Answer::MovedUnder(MovedUnder::Refused(refusal)),
         Command::Reinstall(_) => Answer::Reinstalled(Reinstalled::Refused(refusal)),
         Command::End(_) => Answer::Ending(Ending::Refused(refusal)),
     }

@@ -199,12 +199,14 @@ pub(crate) fn came<A, D>(
     let unheard = Fate::unheard(tries);
     match outcome {
         outcome if outcome.is_delivered() => Came::Left(id, Fate::Answered),
-        TxOutcome::Ended(_) if manner.is_some_and(|manner| !manner.over(tries.singles(), now)) => {
+        TxOutcome::Ended(_) | TxOutcome::Withdrawn
+            if manner.is_some_and(|manner| !manner.over(tries.singles(), now)) =>
+        {
             Came::Stays(id, tries)
         }
         TxOutcome::Ended(_)
         | TxOutcome::Indeterminate(_)
-        | TxOutcome::Withdrawn(_)
+        | TxOutcome::Withdrawn
         | TxOutcome::Expired { .. } => Came::Left(id, unheard),
     }
 }

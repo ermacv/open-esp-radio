@@ -409,7 +409,8 @@ pub trait GatePort<'id>: PortBase<'id> {
     /// The gate was opened: from now chains go.
     fn gate_opened(&mut self, token: Sealed);
 
-    /// Begin closing the gate: nothing new goes from now.
+    /// Begin closing the gate: nothing new goes from now. Each chain that waits for the air is taken
+    /// back: it ends as [`Withdrawn`](crate::TxOutcome::Withdrawn) at once.
     fn begin_close(&mut self, token: Sealed, now: Instant);
 
     /// Poll the gate's closing: ready once what is on the air ended.

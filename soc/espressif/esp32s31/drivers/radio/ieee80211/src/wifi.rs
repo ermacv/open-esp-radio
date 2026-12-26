@@ -78,7 +78,7 @@ use crate::{
     run::NothingOut,
     server::{Ended, Ending, RingServer},
     staged::{Asked, PlacesHome, Reception, Staging, Up},
-    transmit::{NoDenial, TX_QUEUES, TxAir, TxDevice, TxLaid, TxMac, TxParts},
+    transmit::{NoDenial, TX_QUEUES, TxAir, TxCounts, TxDevice, TxLaid, TxMac, TxParts, TxTime},
     writes::{self, LinkWrites},
 };
 
@@ -638,6 +638,8 @@ pub trait TransmitSide {
     fn ended_by_reset<M: MacPlacement>(&mut self, mac: &ResetMac<M>);
     /// [`Book::home`].
     fn home(&self) -> Result<BuffersHome<'_>, usize>;
+    /// [`TxAir::gate_closes`].
+    fn gate_closes(&mut self);
     /// [`TxAir::nothing_out`], as the closing of the gate asks it.
     fn nothing_out(&self) -> Poll<NothingOut<'_>>;
 }
@@ -661,6 +663,10 @@ where
 
     fn home(&self) -> Result<BuffersHome<'_>, usize> {
         self.book.home().map_err(Length::get)
+    }
+
+    fn gate_closes(&mut self) {
+        self.air.gate_closes();
     }
 
     fn nothing_out(&self) -> Poll<NothingOut<'_>> {
@@ -700,12 +706,14 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> PortRates<'id> for Port<'_, 'id, C, T
     }
 }
 
-/// The gate's state is its place's: the port has nothing to write for it, and what is on the air is
-/// its queues' to say.
+/// The gate's state is its place's: the port has nothing to write for it, and what waits for the air or
+/// is on it is its queues' to say.
 impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide> GatePort<'id> for Port<'_, 'id, C, T, W> {
     fn gate_opened(&mut self, _: Sealed) {}
 
-    fn begin_close(&mut self, _: Sealed, _: Instant) {}
+    fn begin_close(&mut self, _: Sealed, _: Instant) {
+        self.tx.gate_closes();
+    }
 
     fn poll_close(&mut self, _: Sealed, _: Instant) -> Poll<()> {
         self.tx.nothing_out().map(|_out| ())
@@ -901,7 +909,7 @@ type Device<'a, 'm, C, Q, B, const PLACE: usize, const N: usize, const BYTES: us
     'm,
     <C as PortTypes>::Mac,
     <C as PortTypes>::Caps,
-    <C as PortTypes>::Counter,
+    TxTime<'a, <C as PortTypes>::Counter, <C as PortTypes>::Clock>,
     Needs,
     Chain<Q>,
     B,
@@ -923,6 +931,12 @@ impl<
     const QUEUES: usize,
 > Port<'_, 'id, C, TxSide<'_, Q, R, B, PLACE, N, BYTES, QUEUES>, W>
 {
+    /// How often a chain of the run ended without a completion's word, each cause apart: a
+    /// diagnostic.
+    pub fn transmit_counts(&self) -> TxCounts {
+        self.tx.air.counts()
+    }
+
     /// `call` with the book and the device: over the MAC's queues while the radio runs, with none
     /// while it is stopped.
     fn transmit<A>(
@@ -940,6 +954,7 @@ impl<
                 PortParts {
                     needs,
                     counter,
+                    clock,
                     radio,
                     powers,
                     ..
@@ -954,6 +969,7 @@ impl<
             }
             None => TxMac::Stopped,
         };
+        let time = TxTime { counter, clock };
         call(&mut BookPort {
             book,
             device: &mut TxDevice {
@@ -961,7 +977,7 @@ impl<
                 parts: TxParts {
                     installation,
                     air,
-                    counter,
+                    counter: &time,
                     indication: needs,
                 },
                 sends: PhantomData,
@@ -1128,10 +1144,11 @@ where
         Facts { tx, rx, needs_stop }
     }
 
-    /// The next look at the ready edge of a MAC that starts: nothing else that the port waits for
-    /// comes by the clock. The start's own poll moves it.
+    /// The next look at the ready edge of a MAC that starts, which the start's own poll moves, or the
+    /// nearest bound of a chain that has no end yet.
     fn deadline(&self) -> Option<Instant> {
-        self.parts.radio.deadline()
+        let start = self.parts.radio.deadline();
+        start.into_iter().chain(self.tx.air.deadline()).min()
     }
 }
 

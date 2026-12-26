@@ -185,7 +185,7 @@ pub fn single_cost<A, D>(
         TxOutcome::Ended(SingleEnd::CtsTimeout(air)) => {
             went(*air).add(unanswered(stage.protection))
         }
-        TxOutcome::Expired { .. } | TxOutcome::Withdrawn(_) => TxEstimate::NONE,
+        TxOutcome::Expired { .. } | TxOutcome::Withdrawn => TxEstimate::NONE,
         TxOutcome::Indeterminate(_) => TxEstimate::Unknown,
     }
 }
@@ -215,7 +215,7 @@ pub fn aggregate_cost<B, D>(
             AggregateEnd::ContentionLimit(air) | AggregateEnd::AirDenied { air, .. },
         ) => went(*air),
         TxOutcome::Ended(AggregateEnd::CtsTimeout(air)) => went(*air).add(unanswered(protection)),
-        TxOutcome::Expired { .. } | TxOutcome::Withdrawn(_) => TxEstimate::NONE,
+        TxOutcome::Expired { .. } | TxOutcome::Withdrawn => TxEstimate::NONE,
         TxOutcome::Indeterminate(_) => TxEstimate::Unknown,
     }
 }

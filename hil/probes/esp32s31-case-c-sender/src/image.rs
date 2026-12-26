@@ -1171,9 +1171,8 @@ async fn serving<'e, 'id>(
                             }
                             // Given back by the hardware's timeout: the
                             // burst goes on with the next frame.
-                            reclaimed = reclaimed.saturating_add(u16::from(
-                                end == service::FrameEnd::ContentionLimit,
-                            ));
+                            reclaimed = reclaimed
+                                .saturating_add(u16::from(end == service::FrameEnd::Withdrawn));
                         }
                         Err(failed) => {
                             failure = Some(failed);

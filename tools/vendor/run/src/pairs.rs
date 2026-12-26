@@ -33,6 +33,7 @@ use crate::ours::Counting;
 
 pub mod ampdu_delimiters;
 pub mod bt_tx_pwctrl;
+pub mod chain_taken_back;
 pub mod dis_hw_set_freq;
 pub mod he_ampdu_length;
 pub mod key_end;
@@ -688,6 +689,8 @@ pub enum Paired {
     /// `hal_mac_deinit`, the MAC asked to stop around a move of the channel,
     /// against our quiet.
     MacQuiet,
+    ChainTakenBack,
+    ChainOnAir,
     /// `hal_init`, the MAC's cold start in one call, against our preparation.
     MacStart,
     /// `hal_init_tx_pwr`, the powers of the channel the MAC was moved to, against ours, which its
@@ -719,7 +722,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -729,6 +732,8 @@ impl Paired {
         Self::AmpduDelimiters,
         Self::HeAmpduLength,
         Self::MacQuiet,
+        Self::ChainTakenBack,
+        Self::ChainOnAir,
         Self::MacStart,
         Self::MovePowers,
         Self::MacStop,
@@ -755,6 +760,8 @@ impl Paired {
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.name,
             Self::HeAmpduLength => he_ampdu_length::PAIR.name,
             Self::MacQuiet => mac_quiet::PAIR.name,
+            Self::ChainTakenBack => chain_taken_back::WAITS.name,
+            Self::ChainOnAir => chain_taken_back::ON_AIR.name,
             Self::MacStart => mac_start::PAIR.name,
             Self::MovePowers => move_powers::PAIR.name,
             Self::MacStop => mac_stop::PAIR.name,
@@ -782,6 +789,8 @@ impl Paired {
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.vendor,
             Self::HeAmpduLength => he_ampdu_length::PAIR.vendor,
             Self::MacQuiet => mac_quiet::PAIR.vendor,
+            Self::ChainTakenBack => chain_taken_back::WAITS.vendor,
+            Self::ChainOnAir => chain_taken_back::ON_AIR.vendor,
             Self::MacStart => mac_start::PAIR.vendor,
             Self::MovePowers => move_powers::PAIR.vendor,
             Self::MacStop => mac_stop::PAIR.vendor,
@@ -809,6 +818,8 @@ impl Paired {
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.standing(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.standing(),
             Self::MacQuiet => mac_quiet::PAIR.standing(),
+            Self::ChainTakenBack => chain_taken_back::WAITS.standing(),
+            Self::ChainOnAir => chain_taken_back::ON_AIR.standing(),
             Self::MacStart => mac_start::PAIR.standing(),
             Self::MovePowers => move_powers::PAIR.standing(),
             Self::MacStop => mac_stop::PAIR.standing(),
@@ -836,6 +847,8 @@ impl Paired {
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.differences.len(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.differences.len(),
             Self::MacQuiet => mac_quiet::PAIR.differences.len(),
+            Self::ChainTakenBack => chain_taken_back::WAITS.differences.len(),
+            Self::ChainOnAir => chain_taken_back::ON_AIR.differences.len(),
             Self::MacStart => mac_start::PAIR.differences.len(),
             Self::MovePowers => move_powers::PAIR.differences.len(),
             Self::MacStop => mac_stop::PAIR.differences.len(),
@@ -863,6 +876,8 @@ impl Paired {
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.start,
             Self::HeAmpduLength => he_ampdu_length::PAIR.start,
             Self::MacQuiet => mac_quiet::PAIR.start,
+            Self::ChainTakenBack => chain_taken_back::WAITS.start,
+            Self::ChainOnAir => chain_taken_back::ON_AIR.start,
             Self::MacStart => mac_start::PAIR.start,
             Self::MovePowers => move_powers::PAIR.start,
             Self::MacStop => mac_stop::PAIR.start,
@@ -918,6 +933,14 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::MacQuiet => report(&mac_quiet::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::ChainTakenBack => {
+                report(&chain_taken_back::WAITS, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
+            Self::ChainOnAir => report(&chain_taken_back::ON_AIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::MacStart => report(&mac_start::PAIR, image, functions, hold, |case| {

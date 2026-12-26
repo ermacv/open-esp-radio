@@ -298,6 +298,17 @@ pub enum Air {
     Collides,
     /// It stays on the air until the air is set again.
     Hold,
+    /// It waits for the medium until the air is set again, or a closing gate takes it back.
+    Waits,
+    /// Its lifetime ends as it waits: the port takes it back.
+    TakenBack,
+}
+
+impl Air {
+    /// Whether a chain has no end by it.
+    const fn holds(self) -> bool {
+        matches!(self, Self::Hold | Self::Waits)
+    }
 }
 
 /// An anomaly a backend may indicate: the place that saw it gives nothing
@@ -937,6 +948,8 @@ pub enum Fault {
     ClosingNeverEnds,
     /// A closing gate shuts while a chain is on the air.
     GateShutsOverAir,
+    /// A closing gate waits for a chain that waits for the medium.
+    ClosingLeavesTheWaiting,
     /// A closing ends and leaves the port's own gate open.
     GateStaysOpen,
     /// A stop leaves what the hardware holds of each interface.
@@ -1543,7 +1556,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     pub fn set_air_of(&mut self, contender: TxContender, air: Air) {
         let on = self.hardware(contender);
         *self.airs.at_mut(on) = air;
-        if air != Air::Hold && self.chains.iter().any(|chain| chain.on == on) {
+        if !air.holds() && self.chains.iter().any(|chain| chain.on == on) {
             self.waits.wake();
         }
     }
@@ -1817,7 +1830,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                 continue;
             };
             let air = *self.airs.at(chain.on);
-            if air == Air::Hold {
+            if air.holds() {
                 continue;
             }
             let on_air = on_air_at(&ppdu);
@@ -1864,6 +1877,27 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                     }
                 }
             });
+        }
+    }
+
+    /// Each chain that waits for the medium ends unsent.
+    fn take_back_the_waiting(&mut self) {
+        for chain in &mut self.chains {
+            if let ChainIs::OnAir(ppdu) = chain.is
+                && *self.airs.at(chain.on) == Air::Waits
+            {
+                chain.is = ChainIs::Ended(match ppdu {
+                    Ppdu::Single(went) => Sent::Single {
+                        went,
+                        outcome: TxOutcome::Withdrawn,
+                    },
+                    Ppdu::Aggregate(went) => Sent::Aggregate {
+                        went,
+                        outcome: TxOutcome::Withdrawn,
+                    },
+                });
+                self.waits.wake();
+            }
         }
     }
 
@@ -2105,7 +2139,8 @@ fn single_end(
         Air::NoAck => TxOutcome::Ended(SingleEnd::AckTimeout(on_air)),
         Air::NoCts => TxOutcome::Ended(SingleEnd::CtsTimeout(None)),
         Air::Collides => TxOutcome::Ended(SingleEnd::ContentionLimit(None)),
-        Air::Deny | Air::Hold => TxOutcome::Ended(SingleEnd::AirDenied {
+        Air::TakenBack => TxOutcome::Withdrawn,
+        Air::Deny | Air::Hold | Air::Waits => TxOutcome::Ended(SingleEnd::AirDenied {
             denial: (),
             air: None,
         }),
@@ -2171,7 +2206,8 @@ fn aggregate_end(
         Air::NoAck => TxOutcome::Ended(AggregateEnd::AckTimeout(on_air)),
         Air::NoCts => TxOutcome::Ended(AggregateEnd::CtsTimeout(None)),
         Air::Collides => TxOutcome::Ended(AggregateEnd::ContentionLimit(None)),
-        Air::Deny | Air::Hold => TxOutcome::Ended(AggregateEnd::AirDenied {
+        Air::TakenBack => TxOutcome::Withdrawn,
+        Air::Deny | Air::Hold | Air::Waits => TxOutcome::Ended(AggregateEnd::AirDenied {
             denial: (),
             air: None,
         }),
@@ -2433,6 +2469,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> GatePort<'id>
     fn begin_close(&mut self, _token: Sealed, _now: Instant) {
         self.call();
         self.counts.closings = self.counts.closings.saturating_add(1);
+        if !self.has(Fault::ClosingLeavesTheWaiting) {
+            self.take_back_the_waiting();
+        }
     }
 
     fn poll_close(&mut self, _token: Sealed, _now: Instant) -> Poll<()> {

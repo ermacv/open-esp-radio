@@ -145,6 +145,17 @@ fn acknowledged<K, B, D>(sent: &Sent<K, B, D>) -> suite::Acknowledged {
     {
         return suite::Acknowledged::Unknown;
     }
+    if let Sent::Single {
+        outcome: TxOutcome::Withdrawn,
+        ..
+    }
+    | Sent::Aggregate {
+        outcome: TxOutcome::Withdrawn,
+        ..
+    } = sent
+    {
+        return suite::Acknowledged::Withdrawn;
+    }
     let yes = match sent {
         Sent::Single { outcome, .. } => matches!(
             outcome,
@@ -231,6 +242,11 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     fn hold_air(&mut self) {
         for category in WmmAccessCategory::ALL {
             self.port.set_air(category, Air::Hold);
+        }
+    }
+    fn hold_medium(&mut self) {
+        for category in WmmAccessCategory::ALL {
+            self.port.set_air(category, Air::Waits);
         }
     }
     fn release_air(&mut self) {
@@ -568,6 +584,13 @@ fn an_unclassifiable_frame_goes_back_at_its_staging() {
 #[test]
 fn the_gates_closing_waits_for_the_air() {
     installed(|mut model, rights| suite::the_gates_closing_waits_for_the_air(&mut model, rights));
+}
+
+#[test]
+fn a_closing_gate_takes_back_what_waits_for_the_air() {
+    installed(|mut model, rights| {
+        suite::a_closing_gate_takes_back_what_waits_for_the_air(&mut model, rights)
+    });
 }
 
 #[test]
@@ -1494,6 +1517,9 @@ fails! { life:
     the_gates_closing_fails_when_it_shuts_over_the_air: GateShutsOverAir,
         "a poll while the chain is on the air shuts no gate",
         |model, rights| suite::the_gates_closing_waits_for_the_air(model, rights);
+    the_gates_closing_fails_when_it_leaves_what_waits: ClosingLeavesTheWaiting,
+        "the closing takes the waiting chain back",
+        |model, rights| suite::a_closing_gate_takes_back_what_waits_for_the_air(model, rights);
     a_retune_fails_when_the_closing_leaves_the_gate_open: GateStaysOpen,
         "no retune and no opening while the port's gate is open",
         |model, rights| suite::a_retune_begins_under_a_gate_the_port_shut(model, rights);

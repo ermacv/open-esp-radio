@@ -80,7 +80,7 @@ pub use tx::{
     AckSnr, AggregateEnd, AggregateOutcome, Air, BlockAckReport, BlockAckSnr, IndeterminateCause,
     Protection, RETRY_STAGES, RateSample, RetryPlan, RetryStage, SingleEnd, SingleOutcome,
     SingleResponse, Snr, SnrSample, TxBody, TxEstimate, TxOutcome, TxPower, TxResponse, TxStage,
-    TxStatus, WithdrawCause,
+    TxStatus,
 };
 pub use types::{ArbiterAuthority, ArbiterPool};
 

@@ -9,9 +9,10 @@ use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
     AskLines, AskStart, Beacons, BringUp, BroughtUp, BssStarted, End, EndRelay, Ending, FromPeer,
     GroupHeard, GroupSent, HearGroup, Join, Joined, Key, Leave, Left, Lines, LinesTaken, Move,
-    Moved, Pace, Probe, Probed, Protection, Queues, Rate, RateSet, Received, Refusal, Reinstall,
-    Reinstalled, Relay, Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent, SetRate,
-    Settled, StartBss, Started, Stay, Stop, Stopped, Take, Taken, Traffic, Way as Ends,
+    MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues, Rate, RateSet, Received,
+    Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays, Renew, Renewed, Request, Send,
+    SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay, Stop, Stopped, Take, Taken,
+    Traffic, Way as Ends,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -27,7 +28,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 14] = [
+const CASES: [Case; 15] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -67,6 +68,10 @@ const CASES: [Case; 14] = [
     Case {
         name: "two-queues",
         run: two_queues,
+    },
+    Case {
+        name: "move-on-a-busy-channel",
+        run: move_on_a_busy_channel,
     },
     Case {
         name: "lines",
@@ -612,6 +617,61 @@ fn move_under_a_stream(cx: &mut Cx<'_>) -> Result<(), Failure> {
 fn two_queues(cx: &mut Cx<'_>) -> Result<(), Failure> {
     relayed(cx, Traffic::Qos)?;
     relay_at(cx, Rate::Ofdm24M, "two-queues", Beside::TwoQueues)?;
+    all_stop(cx)
+}
+
+/// The rounds of [`move_on_a_busy_channel`], and the frames of each.
+const BUSY_ROUNDS: u8 = 10;
+const BUSY_FRAMES: u16 = 12;
+/// The longest that a gate may take to shut there, in microseconds. What waits is taken back in some
+/// 20 us, and what is on the air is one frame of the station's at 24 Mb/s with its answer, 0.2 ms;
+/// the frame of the other station that it would have waited for takes 2.1 ms.
+const SHUTS_WITHIN: u32 = 1_000;
+
+/// One station fills the channel with slow frames while the other leaves it again and again with its
+/// own frames waiting: each gate shuts at once, and every frame goes behind the return.
+fn move_on_a_busy_channel(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    relayed(cx, Traffic::Plain)?;
+    let [mover, busy] = STATIONS;
+    let slow = SetRate { rate: Rate::Dsss1M };
+    let set = cx.device(busy)?.call(slow, STEP)?;
+    check(set == RateSet::Set, format!("busy: {busy}: {set:?}"))?;
+    let fills = Send {
+        to: 0,
+        first: 0,
+        frames: FRAMES,
+        pace: Pace::AtOnce,
+    };
+    let filled = cx.device(busy)?.post(fills)?;
+    let moves = MoveUnder {
+        to: 0,
+        first: FRAMES,
+        frames: BUSY_FRAMES,
+        rounds: BUSY_ROUNDS,
+        away: AWAY,
+        home: HOME,
+    };
+    let moved = cx.device(mover)?.call(moves, STEP)?;
+    keep(cx, mover, "busy/moved", &moved);
+    let sent = cx.device(busy)?.wait(filled, STEP)?;
+    keep(cx, busy, "busy/sent", &sent);
+    let MovedUnder::Moved {
+        settled,
+        shut_micros,
+        taken_back,
+    } = moved
+    else {
+        return Err(Failure::Fail(format!("busy: {mover}: {moved:?}")));
+    };
+    let frames = BUSY_FRAMES.saturating_mul(u16::from(BUSY_ROUNDS));
+    check(
+        settled.by_interrupt.saturating_add(settled.otherwise) == frames
+            && settled.acknowledged >= frames / 2
+            && taken_back.gate_closed > 0
+            && u32::from(settled.withdrawn) >= taken_back.gate_closed
+            && shut_micros <= SHUTS_WITHIN,
+        format!("busy: {mover}: {settled:?}, {taken_back:?}, shut within {shut_micros} us"),
+    )?;
     all_stop(cx)
 }
 
