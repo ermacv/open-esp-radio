@@ -9,6 +9,7 @@ use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use std::collections::VecDeque;
 
+use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, generation};
 use oer_portable_memory_placement::{Ground, Occupied};
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Clock;
@@ -17,6 +18,7 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::ethernet::HEADER_LEN as ETHERNET;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::life::Released;
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow, InterfaceProtection, PhyRate,
@@ -40,6 +42,10 @@ use oer_protocols_ieee80211_core_datapath::plane::{
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
+use oer_protocols_ieee80211_core_installation::keeper::{
+    Keeper, NotMoved, RADIO_TICKETS, RadioAnswer, RadioCommand, RadioEndWord, RadioEnded,
+    RadioTickets, RadioWord,
+};
 use oer_protocols_ieee80211_core_installation::mover::{
     self, Move, MoveEnd, Mover, Rests, Stands, Window,
 };
@@ -50,6 +56,9 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_runtime::data::{self, Came, NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_runtime::installation::{MachineOf, Parties, drive};
 use oer_protocols_ieee80211_runtime::mover::walk;
+use oer_protocols_ieee80211_runtime::radio::{
+    self, Beside, ControllerEnd, Level, Others, RadioEnd, RadioTicket,
+};
 use oer_protocols_ieee80211_testing_model::{
     Air, Anomaly, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
     ModelCaps, ModelLent, ModelPort, ModelRoom, Programmed, StationModel,
@@ -1249,5 +1258,290 @@ fn a_move_over_an_interrupted_run_opens_no_gate() {
         let halt = Request::halt(Live::Running(permit), None);
         let _ = step(machine, Input::Request(halt), port, radio);
         assert_eq!(radio.heard.last(), Some(&Heard::Halted));
+    });
+}
+
+/// The parties beside the engine and the controller: nobody has anything to end.
+struct Idle;
+
+impl Beside for Idle {
+    fn stop_network(&mut self) {}
+    fn end_binding(&mut self) {}
+    fn held(&mut self, _: Waited) {}
+}
+
+type LaneChannel = SupportedChannel<ModelCaps>;
+
+/// A radio's level that serves its lane, and the controller at the other end of it.
+struct Lane<'a, 'e, 'place, 'lane, 'id> {
+    level: Level<'a, 'place, 'lane, 'id, Port<'id>>,
+    controller: ControllerEnd<'place, 'lane, LaneChannel>,
+    port: &'a mut Port<'id>,
+    radio: Radio<'e, 'id>,
+    until: Option<Instant>,
+    released: Option<Released<'id>>,
+}
+
+/// What came up, by its word.
+type CameUp<'lane> = Vec<RadioEnded<RadioTicket<'lane>>>;
+
+impl<'lane, 'id> Lane<'_, '_, '_, 'lane, 'id> {
+    /// One look into the lane.
+    fn serve(&mut self, came: radio::Came) {
+        let mut others = Others {
+            parties: Idle,
+            end: |_| {},
+            room: |_| {},
+        };
+        let served = radio::serve(
+            &mut self.level,
+            came,
+            &mut *self.radio.engine,
+            lent!(self.radio, self.port),
+            &mut others,
+            &mut cx(),
+        );
+        self.until = served.until;
+        self.released = self.released.take().or(served.released);
+        let _ = self.radio.pass(self.port, served.data);
+    }
+
+    /// `came`, and as many passes as a gate over a quiet air needs: what the controller reads then.
+    fn passes(&mut self, came: radio::Came) -> CameUp<'lane> {
+        self.serve(came);
+        for _ in 0..4 {
+            self.serve(radio::Came::Turn);
+        }
+        std::iter::from_fn(|| self.controller.take()).collect()
+    }
+
+    fn asked(&mut self, command: RadioCommand<RadioTicket<'lane>, LaneChannel>) -> CameUp<'lane> {
+        self.controller.send(command);
+        self.passes(radio::Came::Turn)
+    }
+
+    fn runs(&mut self, tickets: RadioTickets<RadioTicket<'lane>>) -> RadioTicket<'lane> {
+        let RadioTickets { asks, runs } = tickets;
+        let on = permitted(1);
+        let run = RadioCommand::Run { asks, runs, on };
+        let Ok([RadioEnded::Answer(asks, RadioAnswer::Started)]) =
+            <[_; 1]>::try_from(self.asked(run))
+        else {
+            panic!("the radio runs");
+        };
+        assert!(matches!(self.radio.engine.gate_now(), EngineGate::Open(_)));
+        assert!(matches!(self.radio.engine.data(), EngineData::Flowing(_)));
+        asks
+    }
+}
+
+/// The run's end in front of the answer that `is`: both tickets.
+fn over<'lane>(
+    came: CameUp<'lane>,
+    is: impl FnOnce(RadioAnswer) -> bool,
+) -> RadioTickets<RadioTicket<'lane>> {
+    let Ok([RadioEnded::RunOver(runs), RadioEnded::Answer(asks, answer)]) =
+        <[_; 2]>::try_from(came)
+    else {
+        panic!("the run is over, and what ended it is told");
+    };
+    assert!(is(answer), "{answer:?}");
+    RadioTickets { asks, runs }
+}
+
+/// A stopped radio with its lane, for `body`, which brings the two tickets home. The lane is whole
+/// behind it.
+fn on_the_lane(
+    body: impl for<'lane, 'id> FnOnce(
+        &mut Lane<'_, '_, '_, 'lane, 'id>,
+        RadioTickets<RadioTicket<'lane>>,
+    ) -> RadioTickets<RadioTicket<'lane>>,
+) {
+    let mut ground = EngineGround::new();
+    let mut circulation = Circulation::<RadioWord<LaneChannel>, RadioEndWord, RADIO_TICKETS>::new();
+    let circulation = &mut circulation;
+    let future = pin!(left_as_it_stands(
+        async |mint: Mint<'_, PortPools<StationModel>>| {
+            let install = mint.into_pools();
+            let mut port = Port::new(install.key, permitted(1));
+            for category in WmmAccessCategory::ALL {
+                port.set_air(category, Air::Ack);
+            }
+            let rate = port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap();
+            let engine = StationEngine::place(
+                ground.lay(),
+                8,
+                ReceivePolicy {
+                    late: LATE,
+                    first: Duration::from_millis(60),
+                    gap: Duration::from_millis(100),
+                    reassembly: Duration::from_millis(500),
+                },
+                (
+                    address(OWN),
+                    InterfacePolicy {
+                        bss: BssData::unknown(),
+                        agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                    },
+                ),
+                install.data,
+                install.gate,
+                &mut [] as &mut [FragmentContext; 0],
+            );
+            let (mut machine, mut mover) = (MaybeUninit::uninit(), MaybeUninit::uninit());
+            let (machine, live) =
+                MachineOf::<Port<'_>>::place(&mut machine, install.stopped, install.right);
+            let radio = Radio {
+                engine,
+                net: Net::default(),
+                rates: OneRate(rate),
+                events: Events::default(),
+                told: Controller::default(),
+                now: Instant::from_micros(1),
+                order: None,
+                permit: None,
+                heard: Vec::new(),
+                fails: false,
+            };
+            generation(async |grant| {
+                let Circulating {
+                    send,
+                    receive,
+                    raise,
+                    take,
+                    tickets,
+                } = circulation.split(grant);
+                let mut keeper = MaybeUninit::uninit();
+                let mut end = RadioEnd {
+                    commands: receive,
+                    ends: raise,
+                };
+                let mut lane = Lane {
+                    level: Level {
+                        keeper: Keeper::place(&mut keeper, live),
+                        mover: StationMover::place(&mut mover),
+                        machine,
+                        lane: &mut end,
+                    },
+                    controller: ControllerEnd {
+                        commands: send,
+                        ends: take,
+                    },
+                    port: &mut port,
+                    radio,
+                    until: None,
+                    released: None,
+                };
+                let tickets = body(&mut lane, RadioTickets::of(tickets));
+                let Lane { controller, .. } = lane;
+                let _whole = Circulation::reunite(
+                    Ends {
+                        send: controller.commands,
+                        receive: end.commands,
+                        take: controller.ends,
+                    },
+                    tickets.into_lane(),
+                );
+            })
+            .await;
+        }
+    ));
+    let Poll::Ready(()) = core::future::Future::poll(future, &mut cx()) else {
+        panic!("the test waits for nothing");
+    };
+}
+
+/// The port needs a stop in the middle of an absence: both tickets are home long before the absence
+/// would be over, and the radio runs again by them. Then it halts and the installation goes.
+#[test]
+fn a_run_that_ends_in_an_absence_brings_both_tickets_home_at_once() {
+    on_the_lane(|lane, tickets| {
+        let RadioTickets { asks, runs } = tickets;
+        // No run is there to move.
+        let away = |now| Move::Station {
+            to: permitted(6),
+            window: Window {
+                not_before: now,
+                not_after: Instant::from_micros(500),
+            },
+            back: Instant::from_micros(5_000),
+        };
+        let now = lane.radio.now;
+        let mut came = lane.asked(RadioCommand::Move(asks, away(now)));
+        let Some(RadioEnded::Answer(asks, RadioAnswer::NotMoved(NotMoved::NoRun))) = came.pop()
+        else {
+            panic!("there is no run");
+        };
+        let asks = lane.runs(RadioTickets { asks, runs });
+
+        assert!(lane.asked(RadioCommand::Move(asks, away(now))).is_empty());
+        assert_eq!(lane.until, Some(Instant::from_micros(5_000)));
+        assert_eq!(tuned(lane.port).last(), Some(&permitted(6).channel()));
+        lane.port.raise(Anomaly::MacFatal);
+        let interrupted = NotMoved::Failed(Unreached::Interrupted);
+        let tickets = over(lane.passes(radio::Came::NeedsStop), |answer| {
+            answer == RadioAnswer::NotMoved(interrupted)
+        });
+        assert!(lane.until.is_none());
+        assert!(matches!(lane.radio.engine.data(), EngineData::Rested(_)));
+
+        let asks = lane.runs(tickets);
+        assert_eq!(tuned(lane.port).last(), Some(&channel()));
+        let tickets = over(lane.asked(RadioCommand::Halt(asks)), |answer| {
+            answer == RadioAnswer::Halted
+        });
+        let RadioTickets { asks, runs } = tickets;
+        let mut came = lane.asked(RadioCommand::Release(asks, Network::Stays));
+        let Some(RadioEnded::Answer(asks, RadioAnswer::Released)) = came.pop() else {
+            panic!("the installation is released");
+        };
+        assert!(lane.released.is_some());
+        RadioTickets { asks, runs }
+    });
+}
+
+/// A run that ends by itself with nothing asked gives its own ticket back alone, and a move whose
+/// retune fails both. An absence that nothing disturbs is told once the radio is home.
+#[test]
+fn each_end_of_a_run_is_told_once_and_a_move_as_it_is_home() {
+    on_the_lane(|lane, tickets| {
+        let asks = lane.runs(tickets);
+        let away = Move::Station {
+            to: permitted(6),
+            window: Window {
+                not_before: lane.radio.now,
+                not_after: Instant::from_micros(500),
+            },
+            back: Instant::from_micros(5_000),
+        };
+        assert!(lane.asked(RadioCommand::Move(asks, away)).is_empty());
+        lane.radio.now = Instant::from_micros(5_000);
+        let mut came = lane.passes(radio::Came::Turn);
+        let Some(RadioEnded::Answer(asks, RadioAnswer::Moved { next_beacon: None })) = came.pop()
+        else {
+            panic!("the radio is home");
+        };
+        assert_eq!(tuned(lane.port).last(), Some(&channel()));
+
+        lane.port.raise(Anomaly::MacFatal);
+        let mut came = lane.passes(radio::Came::NeedsStop);
+        let Some(RadioEnded::RunOver(runs)) = came.pop() else {
+            panic!("the run is over");
+        };
+        assert!(came.is_empty());
+
+        let asks = lane.runs(RadioTickets { asks, runs });
+        lane.port.fail_retune();
+        let home = Move::Home {
+            to: permitted(6),
+            window: Window {
+                not_before: lane.radio.now,
+                not_after: lane.radio.now,
+            },
+        };
+        let failed = NotMoved::Failed(Unreached::RetuneFailed(RetuneCause::Channel));
+        over(lane.asked(RadioCommand::Move(asks, home)), |answer| {
+            answer == RadioAnswer::NotMoved(failed)
+        })
     });
 }

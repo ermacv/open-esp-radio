@@ -161,8 +161,6 @@ pub enum Input<'id, C> {
     Order(Move<C>, Stands<'id, C>),
     /// Look again: something of the engine moved, or the instant came that the last step named.
     Turn,
-    /// An absence is to end now: what the station went for is done, or home is wanted.
-    Back,
     /// The move is to end where it is, since the radio's stop follows.
     GiveUp,
     /// A request of the installation machine ended ([`crate::Ended::Request`]).
@@ -301,10 +299,6 @@ impl<'id, C: Copy> Mover<'id, C> {
                 self.go(now)
             }
             Input::Turn => self.go(now),
-            Input::Back => {
-                self.back(now);
-                self.go(now)
-            }
             Input::GiveUp => self.give_up(),
             Input::Ended(end, permit) => self.ended(end, permit, now),
         }
@@ -365,27 +359,6 @@ impl<'id, C: Copy> Mover<'id, C> {
             },
             at @ (At::Idle | At::Shuts { .. } | At::Retunes { .. } | At::Opens { .. }) => at,
         };
-    }
-
-    /// An absence, under way or ordered, ends now.
-    fn back(&mut self, now: Instant) {
-        let back = match &mut self.at {
-            At::Away { back, .. } => back,
-            At::Shuts {
-                leg: Leg::There(Move::Station { back, .. }),
-                ..
-            }
-            | At::Retunes {
-                leg: Leg::There(Move::Station { back, .. }),
-                ..
-            }
-            | At::Opens {
-                opens: Opens::There(Move::Station { back, .. }),
-                ..
-            } => back,
-            At::Idle | At::Shuts { .. } | At::Retunes { .. } | At::Opens { .. } => return,
-        };
-        *back = now.min(*back);
     }
 
     /// The move does not begin, or did not.

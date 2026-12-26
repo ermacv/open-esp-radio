@@ -75,7 +75,6 @@ enum Act {
     Tuned,
     /// The retune fails, or the port needs a stop.
     Fails,
-    Back,
     GiveUp,
     /// Somebody else closes the gate.
     Closes,
@@ -177,7 +176,7 @@ impl<'id> World<'id> {
                 acts.push(Act::Over);
             }
             if self.words > 0 {
-                acts.extend([Act::Back, Act::GiveUp]);
+                acts.push(Act::GiveUp);
             }
         }
         acts
@@ -214,10 +213,6 @@ impl<'id> World<'id> {
                 return;
             }
             Act::Turn => Input::Turn,
-            Act::Back => {
-                self.words -= 1;
-                Input::Back
-            }
             Act::GiveUp => {
                 self.words -= 1;
                 Input::GiveUp

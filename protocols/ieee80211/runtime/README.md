@@ -50,10 +50,18 @@ one lane.
 radio](../core/installation/README.md#a-move-of-the-radio) over the engine's gate: it closes and opens it at
 once, and hands the retune and each end to its caller.
 
+`radio` is the lane of the radio as a whole, a `Circulation` of two tickets, and its two ends. `serve`,
+behind each pass over the data, gives what came to the installation's machine and to a move under way,
+then takes the commands, as the [keeper](../core/installation/README.md#the-radios-end-of-the-controllers-lane)
+decides, and gives the ends up. It is the party of the engine to `installation::drive`: at a start's end it
+lets the data flow and opens the gate, and only then the controller is told. The network, the binding and
+who takes what the engine gives back at its end are its caller's (`Others`). No image serves one yet.
+
 Its tests run over the reference model. `tests/drive.rs`: a release's memory step waits for the
 network's units. `tests/engine.rs`, over the data engine: one source ready calls one section; a
 deadline that stands is not lost by a later section; the machine stops the engine's data and lays
 its places to rest, twice alike; a buffer that the network holds comes home after the data
-stopped. `tests/station.rs`: a command comes back with its ticket over data that rests, and the lane
+stopped; a run that the port ends in the middle of an absence brings both tickets of the radio's lane
+home at once. `tests/station.rs`: a command comes back with its ticket over data that rests, and the lane
 ends whole. `tests/heard.rs`: a unit goes up in its order, and its ticket is home again only once the
 radio looked.

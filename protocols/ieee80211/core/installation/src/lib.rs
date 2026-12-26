@@ -41,6 +41,7 @@
 //! is given up and its request ends; a running radio's run is interrupted,
 //! the controller is told, the data stops and then the radio.
 
+pub mod keeper;
 pub mod mover;
 #[cfg(test)]
 mod tests;
