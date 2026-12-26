@@ -38,6 +38,7 @@ use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_values::Instant;
+use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{
     Answers, Home, Lent, NeedsMac, NoRadio, RunLink, SessionLink, TuneFailed, Tuned,
 };
@@ -58,9 +59,11 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::RadioPlacement;
 
 mod channel;
 mod policy;
+mod powers;
 
 pub use channel::phy_channel;
 pub use policy::{Policy, Thresholds};
+pub use powers::PhyTargets;
 
 #[cfg(test)]
 mod tests;
@@ -377,13 +380,14 @@ where
     Ok(outcome)
 }
 
-/// The channel tuned. The MAC is quiet, or its core not open.
+/// The channel tuned, and the PHY's cap on the powers there. The MAC is quiet, or its core not
+/// open.
 fn tune<T, P, O>(
     phy: &mut Phy<'_, '_, T, P>,
     channel: oer_soc_espressif_esp32s31_drivers_radio_phy::ChannelRequest,
     sensor: Settled<'_, '_, P, T>,
     mut observer: O,
-) -> Result<(), PhyFault>
+) -> Result<Option<QuarterDbm>, PhyFault>
 where
     T: Timer + SettleCounter + WaitTally,
     P: RadioPlacement,
@@ -392,8 +396,8 @@ where
     let Rf::Open(open) = phy.rf() else {
         return Err(PhyFault);
     };
-    let _open = open.select_channel(sensor, channel, &mut observer)?;
-    Ok(())
+    let open = open.select_channel(sensor, channel, &mut observer)?;
+    Ok(open.channel_power_cap())
 }
 
 /// The width the MAC's block is written back for: the tuned channel's. A PHY

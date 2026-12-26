@@ -6,9 +6,10 @@
 
 use core::mem::MaybeUninit;
 
-use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerPair};
 use oer_portable_memory_placement::Occupied;
-use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
+use oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel;
+use oer_protocols_ieee80211_wire::channel::{Channel, Ghz2_4Channel};
+use oer_protocols_radio_regulatory::{Country, Mbm, Permitted, PowerLimits, RegulatoryDomain};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyTxTargetPowerProfile,
     owner::{ChipPhy, PhyStateRight},
@@ -20,7 +21,7 @@ use oer_soc_espressif_esp32s31_hal::{
         client::WifiOff,
         init::{
             MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy,
-            MacSlowClockCalibration, MacSlowClockCalibrationSource, MacTxPowerSource,
+            MacSlowClockCalibration, MacSlowClockCalibrationSource,
         },
         registers::WifiRxDmaRegisters,
     },
@@ -42,11 +43,6 @@ pub(crate) type RadioTimer<'t> = oer_soc_espressif_esp32s31_drivers_radio_phy::w
     TaskTimer,
     oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
 >;
-
-/// A failure: its phase and its index.
-pub(crate) type Failure = (u32, u32);
-/// No domain permits the channel.
-const CEILING: Failure = (19, 0);
 
 /// The radio split for its two tasks: what the session owns, everything off.
 pub struct SessionParts {
@@ -128,7 +124,6 @@ pub(crate) fn split(
 /// the tag `legacy-wifi-2026-11-20`.
 pub(crate) struct Sources {
     pti: [MacCoexPti; 4],
-    pub(crate) tx_power: PhyTxTargetPowerProfile,
     delay_random: u32,
 }
 
@@ -156,83 +151,49 @@ impl MacSlowClockCalibrationSource for Sources {
     }
 }
 
-impl MacTxPowerSource for Sources {
-    fn mac_tx_power_pair(&mut self, entry: TxPowerEntry) -> TxPowerPair {
-        // The MAC's per-rate table is built once, at the MAC's cold start,
-        // before any channel is tuned, and no image tunes channel 14 with
-        // its option on: no channel's cap applies. A caller that switches to
-        // channel 14 with the option on rebuilds the table with the PHY's
-        // `channel_power_cap`, as the vendor's `ieee80211_update_channel`
-        // calls `hal_init_tx_pwr` after each switch.
-        let pair = self.tx_power.pair(
-            entry,
-            oer_soc_espressif_esp32s31_drivers_radio_phy::PhyChannelPowerCap::None,
-        );
-        TxPowerPair {
-            primary: pair.primary,
-            alternate: pair.alternate,
-        }
-    }
-}
-
 /// How long the MAC's ready edge may take; the vendor waits forever.
 pub(crate) const READY_WITHIN: oer_portable_time_values::Duration =
     oer_portable_time_values::Duration::from_millis(1);
 
-/// What each cold start of the MAC takes.
-pub(crate) struct Cold {
-    pub(crate) sources: Sources,
-    pub(crate) mac: MacColdStartConfig,
+/// What every cold start of the MAC takes of the platform, and its addresses: data alone.
+pub(crate) fn cold(identity: Identity) -> (Sources, MacColdStartConfig) {
+    let events = [
+        MacCoexEvent::Event1,
+        MacCoexEvent::Event3,
+        MacCoexEvent::Event10,
+        MacCoexEvent::Event15,
+    ];
+    let sources = Sources {
+        pti: events.map(|event| {
+            MacCoexPti::from(
+                oer_soc_espressif_esp32s31_hal::radio::coex::CoexPtiTable::VENDOR
+                    .pti(event.coex_event()),
+            )
+        }),
+        delay_random: identity.seed,
+    };
+    let mac = MacColdStartConfig {
+        station_address: identity.station,
+        access_point_address: identity.ap,
+    };
+    (sources, mac)
 }
 
-impl Cold {
-    /// The inputs of every cold start: data alone, no register is touched. The
-    /// failure of a channel no domain permits.
-    pub(crate) fn of(identity: Identity) -> Result<Self, Failure> {
-        let ceiling = Country::new(*b"DE")
-            .ok()
-            .and_then(RegulatoryDomain::of)
-            .and_then(|domain| {
-                domain
-                    .permit(
-                        oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(
-                            crate::channel::CHANNEL,
-                        ),
-                    )
-                    .ok()
-            })
-            .map(|permitted| {
-                permitted.tx_ceiling(board::wifi_power_limits(
-                    i32::from(PhyTxTargetPowerProfile::PRODUCTION.highest_quarter_dbm())
-                        .saturating_mul(25),
-                    Some(1000),
-                ))
-            })
-            .ok_or(CEILING)?;
-        // The probe's own targets (`crate::transmit_targets`), under the ceiling.
-        let tx_power = crate::transmit_targets().with_maximum_quarter_dbm(ceiling.quarter_dbm());
-        let events = [
-            MacCoexEvent::Event1,
-            MacCoexEvent::Event3,
-            MacCoexEvent::Event10,
-            MacCoexEvent::Event15,
-        ];
-        let sources = Sources {
-            pti: events.map(|event| {
-                MacCoexPti::from(
-                    oer_soc_espressif_esp32s31_hal::radio::coex::CoexPtiTable::VENDOR
-                        .pti(event.coex_event()),
-                )
-            }),
-            tx_power,
-            delay_random: identity.seed,
-        };
-        let mac = MacColdStartConfig {
-            station_address: identity.station,
-            access_point_address: identity.ap,
-        };
-        Ok(Self { sources, mac })
-    }
+/// The most that the probes send at, the stand's choice: 10 dBm.
+const STAND_CAP: Mbm = Mbm::new(1000);
+
+/// What besides the domain bounds the powers: the board's antenna, the most that the PHY tunes to
+/// and the stand's cap.
+pub(crate) fn power_limits() -> PowerLimits {
+    let most = PhyTxTargetPowerProfile::PRODUCTION.highest().mbm();
+    board::wifi_power_limits(most, Some(STAND_CAP))
+}
+
+/// `channel` as the domain of the stand permits it.
+pub(crate) fn permitted(channel: Ghz2_4Channel) -> Option<Permitted<RegulatedChannel>> {
+    RegulatoryDomain::of(Country::new(*b"DE").ok()?)?
+        .permit(RegulatedChannel::from(Channel::from(channel)))
+        .ok()
 }
 
 /// The addresses and the entropy of the session, its data for its life.

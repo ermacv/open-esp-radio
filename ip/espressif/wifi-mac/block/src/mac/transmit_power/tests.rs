@@ -12,9 +12,9 @@ fn table(primary: impl Fn(i8) -> i8) -> TxPowerTable {
     let mut at = 0;
     TxPowerTable::new([(); TX_POWER_ENTRY_COUNT].map(|()| {
         let pair = TxPowerPair {
-            primary: primary(at),
+            primary: TxPowerIndex::new(primary(at)),
             // Nothing of the cold start takes it.
-            alternate: -1,
+            alternate: TxPowerIndex::new(-1),
         };
         at += 1;
         pair
@@ -155,19 +155,19 @@ fn an_ru_s_power_is_what_its_byte_has_above_its_step() {
 /// SOURCE(esp32s31): complete `hal_mac_set_tb_max_pwr`, its two jump tables.
 #[test]
 fn an_ru_s_power_goes_to_its_encoding_s_own_field() {
-    const POWER: U32<6> = U32::constant::<0x2b>();
+    const POWER: TxPowerIndex = TxPowerIndex::new(0x2b);
     let places = (0..=8).chain(37..=40).chain([53, 54]).zip(0..);
     for (encoding, at) in places {
         let of = PartialRu::from_trigger_encoding(encoding).expect("an RU of 20 MHz");
         same(
-            |mac| mac.set_partial_ru_power(of, TxPowerIndex::new(POWER)),
+            |mac| mac.set_partial_ru_power(of, POWER),
             |mac| ru(mac, at / 5, (at % 5) as u32, 0x2b),
         );
     }
     let whole = PartialRu::from_trigger_encoding(61).expect("the RU of 20 MHz");
     assert_eq!(whole, PartialRu::Tones242);
     same(
-        |mac| mac.set_partial_ru_power(whole, TxPowerIndex::new(POWER)),
+        |mac| mac.set_partial_ru_power(whole, POWER),
         |mac| tail(mac, 0x2b),
     );
     for encoding in 0..=u8::MAX {
@@ -186,14 +186,24 @@ fn a_rate_s_entry_is_its_code_s_or_its_mcs_s() {
     assert_eq!(
         at(TxPowerEntry::of_legacy(Index::constant::<15>())),
         TxPowerPair {
-            primary: 15,
-            alternate: -1
+            primary: TxPowerIndex::new(15),
+            alternate: TxPowerIndex::new(-1)
         }
     );
-    assert_eq!(at(TxPowerEntry::of_mcs(Index::constant::<0>())).primary, 16);
-    assert_eq!(at(TxPowerEntry::of_mcs(Index::constant::<9>())).primary, 25);
+    assert_eq!(
+        at(TxPowerEntry::of_mcs(Index::constant::<0>()))
+            .primary
+            .get(),
+        16
+    );
+    assert_eq!(
+        at(TxPowerEntry::of_mcs(Index::constant::<9>()))
+            .primary
+            .get(),
+        25
+    );
     for (entry, place) in TxPowerEntry::every().into_iter().zip(0..) {
         assert_eq!(entry.index().get(), place);
-        assert_eq!(at(entry).primary, entry.index().to_u8().cast_signed());
+        assert_eq!(at(entry).primary.get(), entry.index().to_u8().cast_signed());
     }
 }

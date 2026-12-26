@@ -14,7 +14,9 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Memory, Reg, Segment};
-use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerPair, TxPowerTable};
+use oer_ip_espressif_wifi_mac_block::{
+    TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair, TxPowerTable,
+};
 use oer_portable_machine_model::{AsWritten, JournalLog};
 use oer_portable_memory_dma::{
     arena::{Arena, Brand as _},
@@ -346,8 +348,8 @@ fn link<'c, 'id>(
     let mut air = TxAir::<'id, Minted, u8>::build(&mut air);
     let powers = TxPowerTable::new(
         [TxPowerPair {
-            primary: 0,
-            alternate: 0,
+            primary: TxPowerIndex::new(0),
+            alternate: TxPowerIndex::new(0),
         }; TX_POWER_ENTRY_COUNT],
     );
     let mpdu = usize::from(psdu)

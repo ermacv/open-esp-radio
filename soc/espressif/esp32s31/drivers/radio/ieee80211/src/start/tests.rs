@@ -2,7 +2,6 @@ use core::cell::Cell;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 
-use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerPair};
 use oer_portable_machine_model::{Answers, JournalLog, Read, Unmarked, Write};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::SkipClock;
@@ -11,7 +10,7 @@ use oer_soc_espressif_esp32s31_hal::radio::{
     ieee80211::{
         init::{
             MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacDelayEntropy, MacSlowClockCalibration,
-            MacSlowClockCalibrationSource, MacTxPowerSource,
+            MacSlowClockCalibrationSource,
         },
         registers::journal::{MacParts, with_mac_parts, words},
     },
@@ -59,14 +58,6 @@ impl MacDelayEntropy for Sources {
 impl MacSlowClockCalibrationSource for Sources {
     fn mac_slow_clock_calibration(&mut self) -> MacSlowClockCalibration {
         MacSlowClockCalibration::Unavailable
-    }
-}
-impl MacTxPowerSource for Sources {
-    fn mac_tx_power_pair(&mut self, _: TxPowerEntry) -> TxPowerPair {
-        TxPowerPair {
-            primary: 40,
-            alternate: 40,
-        }
     }
 }
 

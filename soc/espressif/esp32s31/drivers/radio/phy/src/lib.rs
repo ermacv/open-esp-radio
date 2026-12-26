@@ -158,7 +158,7 @@ pub use target_port::{
 };
 pub use tx::calibration::PhyTxCalibrationParameters;
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
-pub use tx::power::{PhyChannelPowerCap, PhyTxTargetPowerPair, PhyTxTargetPowerProfile};
+pub use tx::power::PhyTxTargetPowerProfile;
 pub use {
     analog::{
         dcode::PhyDcodeOutcome,

@@ -12,7 +12,7 @@ use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_bounded::{Index, Set};
 
 use super::values::{MacHeBssColor, MacTxPtiCount, MacTxQueueIndex, interface_bssid_select};
-use super::{HangStatistics, Mac, Pti, TxPowerEntry};
+use super::{HangStatistics, Mac, Pti, TxPowerEntry, TxPowerIndex};
 use crate::registers::{
     control,
     control_n::{self, PlcpFormat},
@@ -38,17 +38,17 @@ mod queue;
 
 pub use quantities::{
     MacAifsn, MacBackoff, MacHeApepLength, MacHeDcm, MacHeSpatialReuse, MacHtLength,
-    MacLegacyLength, MacMinimumMpduLength, MacTxDescriptorCount, MacTxKey, MacTxPowerCode,
-    MacTxTimeout, TX_CCMP_MIC_BYTES, TX_FCS_BYTES, TX_TAIL_BYTES, TxMic, TxPsdu,
+    MacLegacyLength, MacMinimumMpduLength, MacTxDescriptorCount, MacTxKey, MacTxTimeout,
+    TX_CCMP_MIC_BYTES, TX_FCS_BYTES, TX_TAIL_BYTES, TxMic, TxPsdu,
 };
 
 /// The four power codes of an ordinary queue.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacTxPowerCodes {
-    pub data_primary: MacTxPowerCode,
-    pub data_alternate: MacTxPowerCode,
-    pub rts_primary: MacTxPowerCode,
-    pub rts_alternate: MacTxPowerCode,
+    pub data_primary: TxPowerIndex,
+    pub data_alternate: TxPowerIndex,
+    pub rts_primary: TxPowerIndex,
+    pub rts_alternate: TxPowerIndex,
 }
 
 /// Read-only state of one ordinary hardware TX queue: a sequence of reads, not
@@ -301,8 +301,8 @@ impl MacTxProtection {
 pub struct MacTxControlFrame {
     pub protection: MacTxProtection,
     pub rate: MacLegacyRate,
-    pub power_primary: MacTxPowerCode,
-    pub power_alternate: MacTxPowerCode,
+    pub power_primary: TxPowerIndex,
+    pub power_alternate: TxPowerIndex,
 }
 
 /// Response the MAC awaits after one legacy PPDU, published as the PLCP0
@@ -360,7 +360,7 @@ pub struct MacLegacyTxParameters {
     pub control: MacTxControlFrame,
     pub rate: MacLegacyRate,
     pub length: MacLegacyLength,
-    pub data_power: MacTxPowerCode,
+    pub data_power: TxPowerIndex,
     pub response: MacLegacyTxResponse,
     pub queue: MacTxQueueSettings,
 }
@@ -495,8 +495,8 @@ pub struct MacHtTxParameters {
     pub rate: MacHtRate,
     pub format: MacHtTxFormat,
     pub length: MacHtLength,
-    pub data_power_primary: MacTxPowerCode,
-    pub data_power_alternate: MacTxPowerCode,
+    pub data_power_primary: TxPowerIndex,
+    pub data_power_alternate: TxPowerIndex,
     pub minimum_mpdu_length: MacMinimumMpduLength,
     pub txop: Txop,
     pub queue: MacTxQueueSettings,
@@ -618,8 +618,8 @@ pub struct MacHeTxParameters {
     pub bss_color: MacHeBssColor,
     pub spatial_reuse: MacHeSpatialReuse,
     pub software_he_control: Option<u32>,
-    pub data_power_primary: MacTxPowerCode,
-    pub data_power_alternate: MacTxPowerCode,
+    pub data_power_primary: TxPowerIndex,
+    pub data_power_alternate: TxPowerIndex,
     pub minimum_mpdu_length: MacMinimumMpduLength,
     pub queue: MacTxQueueSettings,
 }
@@ -908,10 +908,10 @@ impl<P: Placement> Mac<P> {
         let common = &self.tx_common;
         MacOrdinaryTxQueueSnapshot {
             power_codes: MacTxPowerCodes {
-                data_primary: MacTxPowerCode::new(power.data_primary()),
-                data_alternate: MacTxPowerCode::new(power.data_alternate()),
-                rts_primary: MacTxPowerCode::new(power.rts_primary()),
-                rts_alternate: MacTxPowerCode::new(power.rts_alternate()),
+                data_primary: TxPowerIndex::of_code(power.data_primary()),
+                data_alternate: TxPowerIndex::of_code(power.data_alternate()),
+                rts_primary: TxPowerIndex::of_code(power.rts_primary()),
+                rts_alternate: TxPowerIndex::of_code(power.rts_alternate()),
             },
             mac_active_state: self.control.read_control().active_state(),
             hang: self.hang_statistics(),
@@ -1074,17 +1074,17 @@ impl<P: Placement> Mac<P> {
     fn publish_power(
         &mut self,
         queue: MacTxQueueIndex,
-        data_primary: MacTxPowerCode,
-        data_alternate: MacTxPowerCode,
+        data_primary: TxPowerIndex,
+        data_alternate: TxPowerIndex,
         control: MacTxControlFrame,
     ) {
         self.tx_queue_vector.store_power(
             queue.bank(),
             power::Whole {
-                data_primary: data_primary.get(),
-                data_alternate: data_alternate.get(),
-                rts_primary: control.power_primary.get(),
-                rts_alternate: control.power_alternate.get(),
+                data_primary: data_primary.code(),
+                data_alternate: data_alternate.code(),
+                rts_primary: control.power_primary.code(),
+                rts_alternate: control.power_alternate.code(),
             },
         );
     }
@@ -1163,7 +1163,7 @@ impl<P: Placement> Mac<P> {
         self.publish_power(
             queue,
             parameters.data_power,
-            MacTxPowerCode::new(0),
+            TxPowerIndex::of_code(0),
             parameters.control,
         );
         self.publish_packet_pti(queue, parameters.queue);

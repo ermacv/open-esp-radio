@@ -18,6 +18,7 @@ oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
 oer-soc-espressif-esp32s31-drivers-temperature-sensor = { path = "../../temperature-sensor" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../../ip/i2c-ana-mst/block" }
 oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
+oer-protocols-radio-regulatory = { path = "../../../../../../protocols/radio/regulatory" }
 
 [dev-dependencies]
 oer-portable-time-model = { path = "../../../../../../portable/time/model" }

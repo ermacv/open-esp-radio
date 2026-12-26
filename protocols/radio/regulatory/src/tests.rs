@@ -13,19 +13,19 @@ const RULES: &[Rule] = &[
     Rule::new(
         FrequencySpan::new(2_400_000, 2_483_500).unwrap(),
         40_000,
-        2000,
+        Mbm::new(2000),
         Set::EMPTY,
     ),
     Rule::new(
         FrequencySpan::new(5_150_000, 5_250_000).unwrap(),
         80_000,
-        2300,
+        Mbm::new(2300),
         RuleFlag::NoIr.set(),
     ),
     Rule::new(
         FrequencySpan::new(5_250_000, 5_350_000).unwrap(),
         80_000,
-        2000,
+        Mbm::new(2000),
         RuleFlag::Dfs.set(),
     ),
 ];
@@ -35,9 +35,9 @@ fn domain() -> RegulatoryDomain {
 }
 
 const NO_LIMITS: PowerLimits = PowerLimits {
-    antenna_gain_mbm: 0,
-    chip_maximum_mbm: i32::MAX,
-    owner_cap_mbm: None,
+    antenna_gain: MilliBel::new(0),
+    chip_maximum: Mbm::new(i32::MAX),
+    owner_cap: None,
 };
 
 #[test]
@@ -53,13 +53,13 @@ fn domain_rejects_unsorted_and_overlapping_rules() {
         Rule::new(
             FrequencySpan::new(2_400_000, 2_450_000).unwrap(),
             40_000,
-            2000,
+            Mbm::new(2000),
             Set::EMPTY,
         ),
         Rule::new(
             FrequencySpan::new(2_440_000, 2_483_500).unwrap(),
             40_000,
-            2000,
+            Mbm::new(2000),
             Set::EMPTY,
         ),
     ];
@@ -67,13 +67,13 @@ fn domain_rejects_unsorted_and_overlapping_rules() {
         Rule::new(
             FrequencySpan::new(5_150_000, 5_250_000).unwrap(),
             80_000,
-            2000,
+            Mbm::new(2000),
             Set::EMPTY,
         ),
         Rule::new(
             FrequencySpan::new(2_400_000, 2_483_500).unwrap(),
             40_000,
-            2000,
+            Mbm::new(2000),
             Set::EMPTY,
         ),
     ];
@@ -92,7 +92,7 @@ fn domain_rejects_unsorted_and_overlapping_rules() {
 fn permits_a_channel_inside_a_rule_with_its_ceiling() {
     let permitted = domain().permit(Span(2_427_000, 2_447_000)).unwrap();
     assert_eq!(permitted.initiate(), Initiate::Allowed);
-    assert_eq!(permitted.eirp_limit_mbm(), 2000);
+    assert_eq!(permitted.eirp_limit().get(), 2000);
 }
 
 #[test]
@@ -140,19 +140,19 @@ fn a_channel_across_touching_rules_takes_the_least_ceiling_and_every_flag() {
         Rule::new(
             FrequencySpan::new(2_400_000, 2_440_000).unwrap(),
             40_000,
-            2000,
+            Mbm::new(2000),
             Set::EMPTY,
         ),
         Rule::new(
             FrequencySpan::new(2_440_000, 2_483_500).unwrap(),
             40_000,
-            1000,
+            Mbm::new(1000),
             RuleFlag::NoIr.set(),
         ),
     ];
     let touching = RegulatoryDomain::new(Country::new(*b"XX").unwrap(), &TOUCHING).unwrap();
     let permitted = touching.permit(Span(2_430_000, 2_450_000)).unwrap();
-    assert_eq!(permitted.eirp_limit_mbm(), 1000);
+    assert_eq!(permitted.eirp_limit().get(), 1000);
     assert_eq!(permitted.initiate(), Initiate::PassiveOnly);
 }
 
@@ -162,13 +162,13 @@ fn a_gap_between_rules_refuses() {
         Rule::new(
             FrequencySpan::new(2_400_000, 2_440_000).unwrap(),
             40_000,
-            2000,
+            Mbm::new(2000),
             Set::EMPTY,
         ),
         Rule::new(
             FrequencySpan::new(2_441_000, 2_483_500).unwrap(),
             40_000,
-            2000,
+            Mbm::new(2000),
             Set::EMPTY,
         ),
     ];
@@ -182,36 +182,36 @@ fn a_gap_between_rules_refuses() {
 #[test]
 fn ceiling_is_the_least_of_domain_less_antenna_chip_and_owner_cap() {
     let permitted = domain().permit(Span(2_427_000, 2_447_000)).unwrap();
-    assert_eq!(permitted.tx_ceiling(NO_LIMITS).mbm(), 2000);
+    assert_eq!(permitted.tx_ceiling(NO_LIMITS).get(), 2000);
     let board = PowerLimits {
-        antenna_gain_mbm: 300,
+        antenna_gain: MilliBel::new(300),
         ..NO_LIMITS
     };
-    assert_eq!(permitted.tx_ceiling(board).mbm(), 1700);
+    assert_eq!(permitted.tx_ceiling(board).get(), 1700);
     let chip = PowerLimits {
-        chip_maximum_mbm: 1500,
+        chip_maximum: Mbm::new(1500),
         ..board
     };
-    assert_eq!(permitted.tx_ceiling(chip).mbm(), 1500);
+    assert_eq!(permitted.tx_ceiling(chip).get(), 1500);
     let capped = PowerLimits {
-        owner_cap_mbm: Some(1000),
+        owner_cap: Some(Mbm::new(1000)),
         ..chip
     };
-    assert_eq!(permitted.tx_ceiling(capped).mbm(), 1000);
+    assert_eq!(permitted.tx_ceiling(capped).get(), 1000);
     let loose_cap = PowerLimits {
-        owner_cap_mbm: Some(1900),
+        owner_cap: Some(Mbm::new(1900)),
         ..chip
     };
-    assert_eq!(permitted.tx_ceiling(loose_cap).mbm(), 1500);
+    assert_eq!(permitted.tx_ceiling(loose_cap).get(), 1500);
 }
 
 #[test]
 fn ceiling_rounds_down_to_the_unit() {
-    assert_eq!(TxCeiling(1799).quarter_dbm(), 71);
-    assert_eq!(TxCeiling(1799).dbm(), 17);
-    assert_eq!(TxCeiling(-1).quarter_dbm(), -1);
-    assert_eq!(TxCeiling(100_000).quarter_dbm(), i8::MAX);
-    assert_eq!(TxCeiling(-100_000).dbm(), i8::MIN);
+    assert_eq!(Mbm::new(1799).quarter_dbm().get(), 71);
+    assert_eq!(Mbm::new(1799).dbm(), 17);
+    assert_eq!(Mbm::new(-1).quarter_dbm().get(), -1);
+    assert_eq!(Mbm::new(100_000).quarter_dbm().get(), i8::MAX);
+    assert_eq!(Mbm::new(-100_000).dbm(), i8::MIN);
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn indoor_only_rules_are_reported() {
     static INDOOR: [Rule; 1] = [Rule::new(
         FrequencySpan::new(5_150_000, 5_250_000).unwrap(),
         80_000,
-        2300,
+        Mbm::new(2300),
         RuleFlag::NoOutdoor.set(),
     )];
     let indoor = RegulatoryDomain::new(Country::new(*b"XX").unwrap(), &INDOOR).unwrap();
@@ -246,7 +246,7 @@ fn germany_permits_the_2_4_ghz_channels_one_to_thirteen_and_not_fourteen() {
             .permit(Span(centre - 10_000, centre + 10_000))
             .unwrap();
         assert_eq!(permitted.initiate(), Initiate::Allowed);
-        assert_eq!(permitted.eirp_limit_mbm(), 2000);
+        assert_eq!(permitted.eirp_limit().get(), 2000);
     }
     assert_eq!(
         germany.permit(Span(2_473_000, 2_495_000)).unwrap_err(),
@@ -284,7 +284,7 @@ fn a_hopping_radio_is_bounded_by_the_width_of_one_hop() {
     }
     // The 83.5 MHz band exceeds the 40 MHz rule, one 2 MHz hop does not.
     let permitted = domain().permit(Hopper).unwrap();
-    assert_eq!(permitted.eirp_limit_mbm(), 2000);
+    assert_eq!(permitted.eirp_limit().get(), 2000);
     assert_eq!(
         domain().permit(Span(2_400_000, 2_483_500)).unwrap_err(),
         Refused::Bandwidth
@@ -304,9 +304,24 @@ fn span_width_covers_the_entire_u32_domain_without_overflow() {
 #[test]
 fn overlap_reports_the_later_rules_index_after_a_valid_prefix() {
     const MANY: &[Rule] = &[
-        Rule::new(FrequencySpan::new(0, 1).unwrap(), 1, 0, Set::EMPTY),
-        Rule::new(FrequencySpan::new(1, 2).unwrap(), 1, 0, Set::EMPTY),
-        Rule::new(FrequencySpan::new(1, 3).unwrap(), 1, 0, Set::EMPTY),
+        Rule::new(
+            FrequencySpan::new(0, 1).unwrap(),
+            1,
+            Mbm::new(0),
+            Set::EMPTY,
+        ),
+        Rule::new(
+            FrequencySpan::new(1, 2).unwrap(),
+            1,
+            Mbm::new(0),
+            Set::EMPTY,
+        ),
+        Rule::new(
+            FrequencySpan::new(1, 3).unwrap(),
+            1,
+            Mbm::new(0),
+            Set::EMPTY,
+        ),
     ];
     assert_eq!(
         RegulatoryDomain::new(Country::new(*b"XX").unwrap(), MANY),
@@ -322,8 +337,8 @@ fn power_rounding_matches_euclidean_division_at_boundaries() {
         .chain(i32::MAX - 200..=i32::MAX)
     {
         let expected = |unit| mbm.div_euclid(unit).clamp(i8::MIN.into(), i8::MAX.into()) as i8;
-        assert_eq!(TxCeiling(mbm).quarter_dbm(), expected(25), "{mbm}");
-        assert_eq!(TxCeiling(mbm).dbm(), expected(100), "{mbm}");
+        assert_eq!(Mbm::new(mbm).quarter_dbm().get(), expected(25), "{mbm}");
+        assert_eq!(Mbm::new(mbm).dbm(), expected(100), "{mbm}");
     }
 }
 

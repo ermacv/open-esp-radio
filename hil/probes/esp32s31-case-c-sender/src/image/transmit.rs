@@ -15,12 +15,11 @@
 use super::installed::ProbeRadio;
 use super::rates::{Caps, air};
 use super::{Duration, Failure, Timer, service, wait_micros};
-use crate::radio::Sources;
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::{
-    MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher, MacTxPowerCode, MacTxQueueIndex,
-    MacTxQueueOwnership, TX_TAIL_BYTES, registers::dictionaries::SppAmsdu,
+    MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher, MacTxQueueIndex,
+    MacTxQueueOwnership, TX_TAIL_BYTES, TxPowerIndex, registers::dictionaries::SppAmsdu,
 };
 use oer_portable_memory_dma::arena::{Arena, Brand};
 use oer_portable_memory_placement::Occupied;
@@ -56,7 +55,6 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::{
     longest_mpdu,
     transmit::{TX_ENTRY_BYTES, TxInstallation, TxRoom, TxTable},
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::query_tx_power_table;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain, Port};
@@ -396,14 +394,14 @@ pub(super) struct Claimed {
     laid: &'static mut Laid,
 }
 
-/// Claim the transmit half's places and the power table the PHY's profile
-/// gives (the one the MAC's cold start writes); every buffer's bytes copied.
+/// Claim the transmit half's places and a copy of the channel's
+/// powers (the ones that the MAC answers by); every buffer's bytes copied.
 pub(super) fn claim(
     (buffers, table): (
         oer_portable_memory_placement::Right<super::OfTx>,
         oer_portable_memory_placement::Right<super::OfTxTable>,
     ),
-    sources: &mut Sources,
+    powers: &TxPowerTable,
 ) -> Result<Claimed, Failure> {
     let (arena, fresh) = Arena::<SenderTx, PLACE>::claim(buffers);
     let into = INSTALLATION_PLACE
@@ -429,9 +427,7 @@ pub(super) fn claim(
     for (at, handle) in Index::every().zip(fresh) {
         book.give(at, TxRoom::of(arena.whole(handle)));
     }
-    let powers = POWERS
-        .try_init(query_tx_power_table(sources))
-        .ok_or((tx_phase::PLACE, 6))?;
+    let powers = POWERS.try_init(*powers).ok_or((tx_phase::PLACE, 6))?;
     let laid = LAID.try_take().ok_or((tx_phase::PLACE, 7))?;
     laid.take(book);
     Ok(Claimed {
@@ -1234,10 +1230,10 @@ pub(super) fn queue_power(access: &mut OpenMac) -> [service::Reading; 4] {
         .wifi_mac_hal()
         .ordinary_tx_queue_snapshot(QUEUE)
         .power_codes;
-    let reading = |index, code: MacTxPowerCode| service::Reading {
+    let reading = |index, code: TxPowerIndex| service::Reading {
         item: service::Item::MacTxQueuePower,
         index,
-        value: service::Value::Signed(i32::from(code.get().cast_signed())),
+        value: service::Value::Signed(i32::from(code.get())),
     };
     [
         reading(0, codes.data_primary),

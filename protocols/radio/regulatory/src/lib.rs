@@ -13,7 +13,7 @@
 //! ```compile_fail,E0451
 //! # use oer_protocols_radio_regulatory::{Permitted, Initiate};
 //! # fn make<C>(channel: C) -> Permitted<C> {
-//! Permitted { channel, ceiling_mbm: 2000, initiate: Initiate::Allowed, indoor_only: false }
+//! Permitted { channel, ceiling: Mbm(2000), initiate: Initiate::Allowed, indoor_only: false }
 //! # }
 //! ```
 
@@ -133,23 +133,23 @@ oer_portable_values_bounded::members! {
 pub struct Rule {
     span: FrequencySpan,
     max_bandwidth_khz: u32,
-    max_eirp_mbm: i32,
+    max_eirp: Mbm,
     flags: Set<RuleFlag>,
 }
 
 impl Rule {
-    /// A rule: the widest channel `max_bandwidth_khz`, the EIRP limit in mBm
-    /// (hundredths of a dBm).
+    /// A rule: the widest channel `max_bandwidth_khz`, the EIRP limit
+    /// `max_eirp`.
     pub const fn new(
         span: FrequencySpan,
         max_bandwidth_khz: u32,
-        max_eirp_mbm: i32,
+        max_eirp: Mbm,
         flags: Set<RuleFlag>,
     ) -> Self {
         Self {
             span,
             max_bandwidth_khz,
-            max_eirp_mbm,
+            max_eirp,
             flags,
         }
     }
@@ -220,7 +220,7 @@ impl RegulatoryDomain {
         let span = channel.span();
         let bandwidth_khz = channel.bandwidth_khz();
         let mut covered_to = span.low_khz;
-        let mut ceiling_mbm = i32::MAX;
+        let mut ceiling = Mbm::new(i32::MAX);
         let mut flags = Set::EMPTY;
         for rule in self.rules {
             if rule.span.high_khz <= covered_to {
@@ -232,7 +232,7 @@ impl RegulatoryDomain {
             if bandwidth_khz > rule.max_bandwidth_khz {
                 return Err(Refused::Bandwidth);
             }
-            ceiling_mbm = ceiling_mbm.min(rule.max_eirp_mbm);
+            ceiling = ceiling.at_most(rule.max_eirp);
             flags = flags.union(rule.flags);
             covered_to = rule.span.high_khz;
             if covered_to >= span.high_khz {
@@ -252,7 +252,7 @@ impl RegulatoryDomain {
         };
         Ok(Permitted {
             channel,
-            ceiling_mbm,
+            ceiling,
             initiate,
             indoor_only: flags.contains(RuleFlag::NoOutdoor),
         })
@@ -270,7 +270,7 @@ pub const TEST_DOMAIN: RegulatoryDomain = {
                 None => panic!("test span"),
             },
             40_000,
-            3000,
+            Mbm::new(3000),
             Set::EMPTY,
         ),
         Rule::new(
@@ -279,7 +279,7 @@ pub const TEST_DOMAIN: RegulatoryDomain = {
                 None => panic!("test span"),
             },
             160_000,
-            3000,
+            Mbm::new(3000),
             Set::EMPTY,
         ),
     ];
@@ -326,7 +326,7 @@ pub enum Refused {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Permitted<C> {
     channel: C,
-    ceiling_mbm: i32,
+    ceiling: Mbm,
     initiate: Initiate,
     indoor_only: bool,
 }
@@ -347,79 +347,121 @@ impl<C: Copy> Permitted<C> {
         self.indoor_only
     }
 
-    /// The rule's EIRP limit in mBm.
-    pub const fn eirp_limit_mbm(&self) -> i32 {
-        self.ceiling_mbm
+    /// The rule's EIRP limit.
+    pub const fn eirp_limit(&self) -> Mbm {
+        self.ceiling
     }
 
-    /// The transmit power ceiling on this channel under `limits`.
-    pub const fn tx_ceiling(&self, limits: PowerLimits) -> TxCeiling {
-        let mut ceiling = self.ceiling_mbm.saturating_sub(limits.antenna_gain_mbm);
-        if limits.chip_maximum_mbm < ceiling {
-            ceiling = limits.chip_maximum_mbm;
+    /// The conducted power that no transmission on this channel exceeds under `limits`.
+    pub const fn tx_ceiling(&self, limits: PowerLimits) -> Mbm {
+        let ceiling = self
+            .ceiling
+            .less(limits.antenna_gain)
+            .at_most(limits.chip_maximum);
+        match limits.owner_cap {
+            Some(cap) => ceiling.at_most(cap),
+            None => ceiling,
         }
-        if let Some(cap) = limits.owner_cap_mbm
-            && cap < ceiling
-        {
-            ceiling = cap;
-        }
-        TxCeiling(ceiling)
     }
 }
 
-/// What besides the domain bounds transmit power, in mBm.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PowerLimits {
-    /// The board's antenna gain, subtracted from the domain's EIRP.
-    pub antenna_gain_mbm: i32,
-    /// The most the chip conducts.
-    pub chip_maximum_mbm: i32,
-    /// A cap the owner sets, such as a laboratory limit.
-    pub owner_cap_mbm: Option<i32>,
-}
+/// A power in mBm, hundredths of a dBm: the unit of the domains' limits.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct Mbm(i32);
 
-/// The conducted transmit power no transmission exceeds, in mBm.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct TxCeiling(i32);
+impl Mbm {
+    /// `mbm` hundredths of a dBm.
+    pub const fn new(mbm: i32) -> Self {
+        Self(mbm)
+    }
 
-impl TxCeiling {
-    /// The ceiling in mBm.
-    pub const fn mbm(self) -> i32 {
+    /// The hundredths of a dBm.
+    pub const fn get(self) -> i32 {
         self.0
     }
 
-    /// The ceiling in quarter dBm, rounded down and saturated to `i8`.
-    pub const fn quarter_dbm(self) -> i8 {
-        // For negative x, !x is -1-x: complementing the quotient rounds
-        // down without a potentially overflowing negation or subtraction.
-        let quarter = if self.0 < 0 {
+    /// The lesser of the two.
+    #[must_use]
+    pub const fn at_most(self, limit: Self) -> Self {
+        if limit.0 < self.0 { limit } else { self }
+    }
+
+    /// The power that an antenna of `gain` radiates as this one, saturated.
+    #[must_use]
+    pub const fn less(self, gain: MilliBel) -> Self {
+        Self(self.0.saturating_sub(gain.0))
+    }
+
+    /// In quarters of a dBm, rounded down and saturated.
+    pub const fn quarter_dbm(self) -> QuarterDbm {
+        // Of a negative x, !x is -1-x: the quotient complemented rounds down, and nothing overflows.
+        QuarterDbm(octet(if self.0 < 0 {
             !(!self.0 / 25)
         } else {
             self.0 / 25
-        };
-        if quarter > i8::MAX as i32 {
-            i8::MAX
-        } else if quarter < i8::MIN as i32 {
-            i8::MIN
-        } else {
-            quarter as i8
-        }
+        }))
     }
 
-    /// The ceiling in whole dBm, rounded down and saturated to `i8`.
+    /// In whole dBm, rounded down and saturated: the octet of an element that states a power.
     pub const fn dbm(self) -> i8 {
-        // The same complement identity as quarter_dbm, with a fixed divisor.
-        let dbm = if self.0 < 0 {
+        octet(if self.0 < 0 {
             !(!self.0 / 100)
         } else {
             self.0 / 100
-        };
-        if dbm > i8::MAX as i32 {
-            i8::MAX
-        } else if dbm < i8::MIN as i32 {
-            i8::MIN
-        } else {
-            dbm as i8
-        }
+        })
     }
+}
+
+/// `units`, saturated to a signed octet.
+const fn octet(units: i32) -> i8 {
+    if units > i8::MAX as i32 {
+        i8::MAX
+    } else if units < i8::MIN as i32 {
+        i8::MIN
+    } else {
+        units as i8
+    }
+}
+
+/// A gain in mB, hundredths of a dB: what lies between two powers.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct MilliBel(i32);
+
+impl MilliBel {
+    /// `mb` hundredths of a dB.
+    pub const fn new(mb: i32) -> Self {
+        Self(mb)
+    }
+}
+
+/// A power in quarters of a dBm, as a signed octet holds it: the unit of a radio's targets.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct QuarterDbm(i8);
+
+impl QuarterDbm {
+    /// `quarters` of a dBm.
+    pub const fn new(quarters: i8) -> Self {
+        Self(quarters)
+    }
+
+    /// The quarters of a dBm.
+    pub const fn get(self) -> i8 {
+        self.0
+    }
+
+    /// In mBm.
+    pub const fn mbm(self) -> Mbm {
+        Mbm((self.0 as i32).wrapping_mul(25))
+    }
+}
+
+/// What besides the domain bounds transmit power.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PowerLimits {
+    /// The board's antenna gain, subtracted from the domain's EIRP.
+    pub antenna_gain: MilliBel,
+    /// The most the chip conducts.
+    pub chip_maximum: Mbm,
+    /// A cap the owner sets, such as a laboratory limit.
+    pub owner_cap: Option<Mbm>,
 }

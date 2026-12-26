@@ -43,7 +43,7 @@ pub use mac::{
     MacRxAgreementWindow, MacTxAbortOutcome, MacTxBlockAck, MacTxBlockAckCompletion,
     MacTxCompleted, MacTxCompletionObservation, MacTxCompletionStatus, MacTxControlFrame,
     MacTxDescriptorCount, MacTxDetachStuck, MacTxDetail, MacTxEnd, MacTxEnds, MacTxFlow, MacTxKey,
-    MacTxPowerCode, MacTxPowerCodes, MacTxProgram, MacTxProtection, MacTxPtiCount, MacTxPtiProgram,
+    MacTxPowerCodes, MacTxProgram, MacTxProtection, MacTxPtiCount, MacTxPtiProgram,
     MacTxQueueAborted, MacTxQueueIndex, MacTxQueueOwnership, MacTxQueuePending, MacTxQueueSettings,
     MacTxTimedOut, MacTxTimeout, PartialRu, PrimaryStatistics, PrimaryStatisticsDelta, Priorities,
     Pti, ReceivePolicy, ReceiveStatistics, StationAccessPointPlan, StationPolicyMode,

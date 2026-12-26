@@ -53,6 +53,7 @@ pub mod link;
 mod mac;
 mod port;
 pub mod power;
+pub mod powers;
 pub mod received;
 mod ring;
 pub mod run;
