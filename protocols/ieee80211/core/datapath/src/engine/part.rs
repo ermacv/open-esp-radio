@@ -288,10 +288,10 @@ impl<
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> HasClientLane<T, P::Block, P::Caps, CLIENTS>
+> HasClientLane<'r, T, P::Block, P::Caps, CLIENTS>
     for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 {
-    fn lane(&mut self) -> &mut AccessPointLane<T, P::Block, P::Caps, CLIENTS> {
+    fn lane(&mut self) -> &mut AccessPointLane<'r, T, P::Block, P::Caps, CLIENTS> {
         &mut self.2
     }
 }
@@ -309,7 +309,7 @@ impl<
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> HasClientLane<A, P::Block, P::Caps, CLIENTS>
+> HasClientLane<'r, A, P::Block, P::Caps, CLIENTS>
     for Both<
         'r,
         'id,
@@ -325,7 +325,7 @@ impl<
         A,
     >
 {
-    fn lane(&mut self) -> &mut AccessPointLane<A, P::Block, P::Caps, CLIENTS> {
+    fn lane(&mut self) -> &mut AccessPointLane<'r, A, P::Block, P::Caps, CLIENTS> {
         &mut self.4
     }
 }
@@ -370,8 +370,8 @@ pub(super) trait HasLane<T, B, K: 'static> {
 }
 
 /// The parts of a radio that have the places of an access point's commands.
-pub(super) trait HasClientLane<T: AccessPointTickets, B, K: 'static, const CLIENTS: usize> {
-    fn lane(&mut self) -> &mut AccessPointLane<T, B, K, CLIENTS>;
+pub(super) trait HasClientLane<'r, T: AccessPointTickets, B, K: 'static, const CLIENTS: usize> {
+    fn lane(&mut self) -> &mut AccessPointLane<'r, T, B, K, CLIENTS>;
 }
 
 /// The own addresses of a radio's station and access point, two different ones: a frame to
@@ -1140,7 +1140,7 @@ fn radio_is_of<
 >(
     access_point: &mut Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
     of_the_group: &mut GroupPeer<'id, P, GROUPS>,
-    lane: &mut AccessPointLane<T, P::Block, P::Caps, CLIENTS>,
+    lane: &mut AccessPointLane<'r, T, P::Block, P::Caps, CLIENTS>,
     (leaves, stay): (Option<&Leaves>, Stay),
     now: Instant,
 ) -> Option<Instant> {
@@ -1173,7 +1173,7 @@ fn beat_of<
 >(
     access_point: &mut Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
     of_the_group: &mut GroupPeer<'id, P, GROUPS>,
-    lane: &mut AccessPointLane<T, P::Block, P::Caps, CLIENTS>,
+    lane: &mut AccessPointLane<'r, T, P::Block, P::Caps, CLIENTS>,
     port: &mut P,
     queues: &TxQueues<PEERS>,
     frames: u16,
@@ -1241,7 +1241,10 @@ pub type AccessPointParts<
 > = (
     Occupied<'r, Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>,
     Occupied<'r, GroupPeer<'id, P, GROUPS>>,
-    Occupied<'r, AccessPointLane<T, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps, CLIENTS>>,
+    Occupied<
+        'r,
+        AccessPointLane<'r, T, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps, CLIENTS>,
+    >,
 );
 
 impl<
@@ -1615,7 +1618,10 @@ pub type Both<
     Occupied<'r, Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>,
     Occupied<'r, GroupPeer<'id, P, GROUPS>>,
     StationLane<T, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
-    Occupied<'r, AccessPointLane<A, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps, CLIENTS>>,
+    Occupied<
+        'r,
+        AccessPointLane<'r, A, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps, CLIENTS>,
+    >,
 );
 
 /// Both are asked, the station first; a received frame is for one of them at most, as each

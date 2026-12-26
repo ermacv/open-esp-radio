@@ -44,9 +44,16 @@ use oer_protocols_ieee80211_wire::{
 use crate::ends::Ends;
 use crate::memory::{Caps, MPDU, ProbePort};
 
-/// The clients that an access point has places for.
+/// The clients that an access point has places for: the most that a network of ours serves, so that the
+/// image's check of copies speaks of its tables. The scenario names the first few of them.
 #[cfg(any(feature = "access-point", feature = "both"))]
-const CLIENTS: usize = oer_hil_services_wifi_port::CLIENTS;
+const CLIENTS: usize = 15;
+#[cfg(any(feature = "access-point", feature = "both"))]
+const _: () = {
+    if CLIENTS < oer_hil_services_wifi_port::CLIENTS {
+        panic!("each client that the host may name has a place");
+    }
+};
 /// The buffers that are out at once.
 pub(crate) const LENT: usize = 4;
 /// The receive window of an agreement: it leaves staging places free.

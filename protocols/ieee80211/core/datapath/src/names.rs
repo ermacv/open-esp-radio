@@ -222,18 +222,28 @@ impl<const COUNT: usize> PeerSet<COUNT> {
         Self(self.0 & !other.0)
     }
 
-    /// The places, in their order.
+    /// The places, in their order. Each step takes out the very bit that it found, so the walk ends
+    /// whatever the word holds.
     pub(crate) fn each(self) -> impl Iterator<Item = Index<COUNT>> {
-        let mut left = self.0;
+        let mut left = self;
         core::iter::from_fn(move || {
-            if left == 0 {
-                return None;
-            }
-            let place = left.trailing_zeros();
-            left &= left.wrapping_sub(1);
-            // Below `COUNT`: no other bit is set.
-            Some(Index::residue(usize::try_from(place).unwrap_or(0)))
+            let first = left.first()?;
+            left = left.less(left.lowest());
+            Some(first)
         })
+    }
+
+    /// The set of its first alone. Without it a set has one less, whatever its word holds: so a walk
+    /// that takes it out ends.
+    pub(crate) const fn lowest(self) -> Self {
+        Self(self.0 & self.0.wrapping_neg())
+    }
+
+    /// The first of them.
+    pub(crate) fn first(self) -> Option<Index<COUNT>> {
+        // Below `COUNT`: no other bit is set.
+        let place = usize::try_from(self.0.trailing_zeros()).unwrap_or(0);
+        (!self.is_empty()).then(|| Index::residue(place))
     }
 }
 
@@ -325,6 +335,22 @@ pub(crate) mod tests {
         assert!(set.less(other).each().eq([0, 31].map(at)));
         assert_eq!(PeerSet::<32>::ALL.each().count(), 32);
         assert!(PeerSet::<3>::ALL.each().eq(Index::every()));
+    }
+
+    /// A walk over a full set, of a table of any size, has as many steps as the set has bits.
+    #[test]
+    fn a_walk_has_as_many_steps_as_its_set_has_bits() {
+        fn walk<const COUNT: usize>() {
+            // One step more would show a walk that goes on.
+            let steps = PeerSet::<COUNT>::ALL.each().take(COUNT + 1);
+            assert!(steps.eq(Index::every()), "{COUNT} places");
+            // Bits that no place has end it too.
+            let bits = PeerSet::<COUNT>(u32::MAX).each().take(33).count();
+            assert_eq!(bits, 32, "{COUNT} places");
+        }
+        walk::<1>();
+        walk::<5>();
+        walk::<17>();
     }
 
     #[test]

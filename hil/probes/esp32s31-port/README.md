@@ -4,7 +4,7 @@ The ESP32-S31's Wi-Fi port (`oer-soc-espressif-esp32s31-drivers-radio-ieee80211`
 engine over it, driven by the runtime's pump (`oer_protocols_ieee80211_runtime::data`). The scenario is
 [`wifi-port`](../../scenarios/wifi-port/README.md), the service `oer-hil-services-wifi-port`.
 
-Built with `access-point` the board is an access point with places for four clients, with `both` a
+Built with `access-point` the board is an access point with places for 15 clients, of which the host names four at the most, with `both` a
 station of one network and the access point of another on one radio, without either a
 station (`src/role.rs`): a station's frames go to the DS, and no station takes such a frame, so a frame
 each way needs both roles. What the host asks of an interface is written once (`src/role/commands.rs`)
