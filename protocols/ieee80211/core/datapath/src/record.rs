@@ -164,7 +164,7 @@ impl PacketNumberOf {
 /// The failed attempts of a frame, and whether it was sent in one.
 ///
 /// SOURCE: IEEE Std 802.11-2024, 10.23.2.12.1: the retry count takes every failed transmission of the
-/// frame, that of an RTS before it too; the Retry bit is of a frame whose own acknowledgement
+/// frame, that of an RTS before it too, and an internal collision; the Retry bit is of a frame whose own acknowledgement
 /// failed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Tries {
@@ -193,8 +193,9 @@ enum Seen {
 pub(crate) enum Tried {
     /// It was none: nothing was sent, or nobody knows.
     Not,
-    /// Its RTS found no answer: the frame itself was not sent.
-    AsRts,
+    /// It counts, and the frame itself was not on the air: its RTS found no answer, or another queue
+    /// of ours took its slot.
+    OffAir,
     /// It went, or may have gone.
     Sent,
 }
@@ -239,7 +240,7 @@ impl Tries {
     const fn after(self, tried: Tried, counted: Self) -> Self {
         match tried {
             Tried::Not => self,
-            Tried::AsRts => counted,
+            Tried::OffAir => counted,
             Tried::Sent => Self {
                 seen: Seen::Maybe,
                 ..counted
@@ -297,10 +298,10 @@ const fn aggregate_tried<B, D>(outcome: &AggregateOutcome<B, D>) -> Tried {
             | AggregateEnd::AirDenied { air: Some(_), .. },
         )
         | TxOutcome::Indeterminate(_) => Tried::Sent,
-        TxOutcome::Ended(AggregateEnd::CtsTimeout(None)) => Tried::AsRts,
-        TxOutcome::Ended(
-            AggregateEnd::ContentionLimit(None) | AggregateEnd::AirDenied { air: None, .. },
-        )
+        TxOutcome::Ended(AggregateEnd::CtsTimeout(None) | AggregateEnd::ContentionLimit(None)) => {
+            Tried::OffAir
+        }
+        TxOutcome::Ended(AggregateEnd::AirDenied { air: None, .. })
         | TxOutcome::Expired { .. }
         | TxOutcome::Withdrawn(_) => Tried::Not,
     }
@@ -317,10 +318,10 @@ pub(crate) const fn single_tried<A, D>(outcome: &SingleOutcome<A, D>) -> Tried {
             | SingleEnd::AirDenied { air: Some(_), .. },
         )
         | TxOutcome::Indeterminate(_) => Tried::Sent,
-        TxOutcome::Ended(SingleEnd::CtsTimeout(None)) => Tried::AsRts,
-        TxOutcome::Ended(
-            SingleEnd::ContentionLimit(None) | SingleEnd::AirDenied { air: None, .. },
-        )
+        TxOutcome::Ended(SingleEnd::CtsTimeout(None) | SingleEnd::ContentionLimit(None)) => {
+            Tried::OffAir
+        }
+        TxOutcome::Ended(SingleEnd::AirDenied { air: None, .. })
         | TxOutcome::Expired { .. }
         | TxOutcome::Withdrawn(_) => Tried::Not,
     }
@@ -937,7 +938,7 @@ where
         };
         let was = match tried {
             Tried::Sent => WasOnAir::Maybe,
-            Tried::Not | Tried::AsRts => WasOnAir::No,
+            Tried::Not | Tried::OffAir => WasOnAir::No,
         };
         let report_of = match &sent {
             Sent::Aggregate {

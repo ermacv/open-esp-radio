@@ -298,6 +298,8 @@ pub enum Air {
     /// Its protection exchange draws no CTS: its MPDU does not reach the
     /// air.
     NoCts,
+    /// Another queue took its slot: it does not reach the air.
+    Collides,
     /// It stays on the air until the air is set again.
     Hold,
 }
@@ -2113,6 +2115,7 @@ fn single_end(
         }),
         Air::NoAck => TxOutcome::Ended(SingleEnd::AckTimeout(on_air)),
         Air::NoCts => TxOutcome::Ended(SingleEnd::CtsTimeout(None)),
+        Air::Collides => TxOutcome::Ended(SingleEnd::ContentionLimit(None)),
         Air::Deny | Air::Hold => TxOutcome::Ended(SingleEnd::AirDenied {
             denial: (),
             air: None,
@@ -2174,6 +2177,7 @@ fn aggregate_end(on_air: OnAirAir, air: Air, report: BlockAckReport) -> Aggregat
         }),
         Air::NoAck => TxOutcome::Ended(AggregateEnd::AckTimeout(on_air)),
         Air::NoCts => TxOutcome::Ended(AggregateEnd::CtsTimeout(None)),
+        Air::Collides => TxOutcome::Ended(AggregateEnd::ContentionLimit(None)),
         Air::Deny | Air::Hold => TxOutcome::Ended(AggregateEnd::AirDenied {
             denial: (),
             air: None,
