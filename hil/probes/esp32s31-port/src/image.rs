@@ -252,7 +252,10 @@ struct Owner {
 }
 
 impl oer_hil_agent::serve::Run<Owner> for Command {
-    type Answer = Answer;
+    type Answer<'c>
+        = Answer
+    where
+        Owner: 'c;
     type Trap = Infallible;
     async fn run(self, owner: &mut Owner) -> oer_hil_agent::serve::Ran<Answer, Infallible> {
         let ends = match &self {

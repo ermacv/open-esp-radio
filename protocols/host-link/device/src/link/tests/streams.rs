@@ -16,7 +16,7 @@ crate::service! {
 }
 
 impl Run<()> for NoFlow {
-    type Answer = Infallible;
+    type Answer<'c> = Infallible;
     type Trap = Infallible;
     async fn run(self, (): &mut ()) -> Ran<Infallible, Infallible> {
         match self {}

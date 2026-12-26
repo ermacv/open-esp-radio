@@ -18,8 +18,9 @@ answers (`Program`), and two values split once at its composition: what observes
   into their place and those of an answer out of it, and nowhere between.
 - A **command** (`command`) is a variant of the generated commands enum, run on the commanding
   value: with `commander = …` by an `async` method of the generated trait, without it by the
-  program's own `serve::Run`. It owns its request, since another may come where that lay. It is
-  awaited beside the read of the stream; one is in work at a time, and a second is refused busy.
+  program's own `serve::Run`. It owns its request, since another may come where that lay; its
+  answer may borrow from the commanding value, and is written from where it lies. It is awaited
+  beside the read of the stream; one is in work at a time, and a second is refused busy.
 
 - A **stream** (`stream`) is opened by an observation, whose handler says too whether it is open
   now (`serve::Opened`). Its events go while the host has given credit for them. Two methods more

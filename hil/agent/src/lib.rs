@@ -25,7 +25,7 @@
 //! came in a row. Of an exception it has the trap's
 //! registers apart from what the exception hook read after the stop.
 
-pub use oer_protocols_hil_agent::line;
+pub use oer_protocols_hil_agent::{lent, line};
 pub use oer_protocols_host_link_device::lanes;
 pub use oer_protocols_host_link_device::link::Writer;
 pub use oer_protocols_host_link_device::serve::{self, After, Trap};

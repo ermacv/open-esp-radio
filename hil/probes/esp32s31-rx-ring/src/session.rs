@@ -19,9 +19,9 @@ use core::convert::Infallible;
 use core::future::Future;
 use core::mem::MaybeUninit;
 use core::task::Poll;
+use oer_hil_agent::lent;
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, Refusal};
 use oer_portable_memory_hand_over::QueueNotify;
-use oer_portable_memory_hand_over::exchange::Answering;
 use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::SettleCounter as _;
@@ -92,8 +92,8 @@ pub(crate) struct TakenDown {
 }
 
 /// The session's end of its owner's questions.
-pub(crate) type Inbox = Answering<'static, Ask, Told>;
-type Reply<'e> = oer_portable_memory_hand_over::exchange::Reply<'e, 'static, Ask, Told>;
+pub(crate) type Inbox = lent::Asks<'static, 'static, Ask, Told>;
+type Reply<'e> = lent::Owes<'e, 'static, 'static, Ask, Told>;
 
 /// The observer of the session's passes: the DAC the first temperature read
 /// found, when the first read of the turn in work ended (a pass that recalibrates
@@ -391,7 +391,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
         loop {
             // Nothing is registered.
             while let Came::Other(()) = either(link.mac.arrived(), inbox.arrived()).await {
-                let (ask, reply) = inbox.next().await;
+                let (ask, reply) = lent::next(inbox).await;
                 match ask {
                     Ask::Release => {
                         reply.answer(Told::Released);
@@ -471,7 +471,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
                         match either(either(link.mac.arrived(), inbox.arrived()), idle).await {
                             Came::First(Came::First(())) => break None,
                             Came::First(Came::Other(())) => {
-                                let (ask, reply) = inbox.next().await;
+                                let (ask, reply) = lent::next(inbox).await;
                                 match ask {
                                     Ask::TakeDown(kind) => break Some(Down::Asked(kind, reply)),
                                     Ask::Release => break Some(Down::Released(reply)),
@@ -657,7 +657,7 @@ async fn run<'t, N: QueueNotify>(
         };
         match came {
             Came::Other(()) => {
-                let (ask, reply) = inbox.next().await;
+                let (ask, reply) = lent::next(inbox).await;
                 kept.told(ask, reply, Refusal::AlreadyUp);
             }
             Came::First(Turned::Channel(Ok(_cap))) => {

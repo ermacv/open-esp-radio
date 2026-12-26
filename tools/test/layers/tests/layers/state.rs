@@ -675,6 +675,10 @@ pub(crate) const HIDDEN_BOOL_PARAMETERS: &[(&str, usize, &str)] = &[];
 /// `Option` wrapped in a newtype). The list only shrinks.
 pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
     (
+        "protocols/hil/agent/src/lent.rs::Line.end",
+        "correct: as the line's below, whose answers lie in a place",
+    ),
+    (
         "protocols/hil/agent/src/line.rs::Line.end",
         "correct: the asking end a poll gives away through `&mut self` and puts back in the same poll, as its site says; the console lends its commanding value by reference",
     ),

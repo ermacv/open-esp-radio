@@ -167,17 +167,6 @@ where
     Stopped { mac, parts, place }
 }
 
-/// The radio level's end while it owes one command's result: answering gives
-/// the end back.
-pub(crate) type Done<'e, Q, A, N> = oer_portable_memory_hand_over::exchange::Reply<
-    'e,
-    'static,
-    Q,
-    A,
-    N,
-    oer_portable_memory_hand_over::AtomicWaker,
->;
-
 /// The port's questions of the session, in their task's place, with the session's own word `S` to
 /// it: a port that keeps that itself has taken it out ([`Questions::apart`]).
 pub(crate) struct Questions<N: 'static> {

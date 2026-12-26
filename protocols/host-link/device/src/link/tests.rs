@@ -264,7 +264,7 @@ impl OtherCommander for Commanding<'_> {
 struct Silent;
 
 impl Run<Silent> for ForwardCommand {
-    type Answer = Infallible;
+    type Answer<'c> = Infallible;
     type Trap = Infallible;
     async fn run(self, _: &mut Silent) -> Ran<Infallible, Infallible> {
         let Self::Probe(Probe(_)) = self;
@@ -682,7 +682,7 @@ impl OtherObserver for Observing {}
 struct Mute;
 
 impl Run<Mute> for ForwardCommand {
-    type Answer = Refusing;
+    type Answer<'c> = Refusing;
     type Trap = Trap;
     async fn run(self, _: &mut Mute) -> Ran<Refusing, Trap> {
         Ok((Refusing, After::Trap(Trap)))
