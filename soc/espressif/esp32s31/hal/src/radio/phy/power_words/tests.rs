@@ -109,7 +109,7 @@ static GATES: [Gate; 10] = [
 
 /// `gate` closed in `syscon`'s `CLK_CONF1`, its other fields kept.
 fn close<P: oer_portable_machine_mmio::Placement>(
-    syscon: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    syscon: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     gate: Gate,
 ) {
     let off = ClockGate::Disabled;
@@ -156,7 +156,7 @@ fn observed(baseband: Baseband) -> (Result<(), BasebandClosed>, usize, usize) {
     let (answer, first) = with_hardware(&log, memories, |hardware| {
         let registers = &mut *hardware.registers;
         gate(registers, true, true, false);
-        let syscon = &mut registers.peripherals.modem_syscon_clock_reset;
+        let syscon = &mut registers.peripherals.modem_syscon_clocks;
         let on = ClockGate::Enabled;
         ops::set_modem_wifi_baseband_clocks(syscon, on);
         ops::set_modem_wifi_baseband_44m_clock(syscon, on);
@@ -165,7 +165,10 @@ fn observed(baseband: Baseband) -> (Result<(), BasebandClosed>, usize, usize) {
         for &gate in baseband.closed {
             close(syscon, gate);
         }
-        ops::set_wifi_baseband_reset(syscon, baseband.reset);
+        ops::set_wifi_baseband_reset(
+            &mut registers.peripherals.modem_syscon_resets,
+            baseband.reset,
+        );
         let first = log.accesses().len();
         let registers = &*registers;
         let (_, bus) = registers.observe_power();

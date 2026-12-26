@@ -16,7 +16,7 @@ use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::HpSysClkrstRadio,
     instances,
     modem_lpcon::ModemLpconPower,
-    modem_syscon::{ModemSysconClockReset, ModemSysconRadio},
+    modem_syscon::{ModemSysconClocks, ModemSysconRadio, ModemSysconResets},
     pmu::PmuRadio,
 };
 use std::{vec, vec::Vec};
@@ -56,7 +56,7 @@ macro_rules! golden {
 
 golden!(
     set_wifi_baseband_reset_released,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_wifi_baseband_reset(&mut b, Reset::Released);
@@ -66,7 +66,7 @@ golden!(
 
 golden!(
     set_wifi_baseband_reset_asserted,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_wifi_baseband_reset(&mut b, Reset::Asserted);
@@ -76,7 +76,7 @@ golden!(
 
 golden!(
     restore_phy_i2c_160mhz_source_default,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::restore_phy_i2c_160mhz_source(
@@ -89,7 +89,7 @@ golden!(
 
 golden!(
     restore_phy_i2c_160mhz_source_mst_160m,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::restore_phy_i2c_160mhz_source(
@@ -102,7 +102,7 @@ golden!(
 
 golden!(
     enable_wifi_mac_clocks,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::enable_wifi_mac_clocks(&mut b);
@@ -112,7 +112,7 @@ golden!(
 
 golden!(
     set_wifi_mac_reset_released,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_wifi_mac_reset(&mut b, Reset::Released);
@@ -122,7 +122,7 @@ golden!(
 
 golden!(
     set_wifi_mac_reset_asserted,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_wifi_mac_reset(&mut b, Reset::Asserted);
@@ -251,7 +251,7 @@ golden!(
 
 golden!(
     prepare_modem_syscon_clock_map,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::prepare_modem_syscon_clock_map(&mut b);
@@ -261,7 +261,7 @@ golden!(
 
 golden!(
     set_modem_wifi_mac_clock_disabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_wifi_mac_clock(&mut b, ClockGate::Disabled);
@@ -271,7 +271,7 @@ golden!(
 
 golden!(
     set_modem_wifi_mac_clock_enabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_wifi_mac_clock(&mut b, ClockGate::Enabled);
@@ -281,7 +281,7 @@ golden!(
 
 golden!(
     set_modem_wifi_baseband_clocks_disabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_wifi_baseband_clocks(&mut b, ClockGate::Disabled);
@@ -291,7 +291,7 @@ golden!(
 
 golden!(
     set_modem_wifi_baseband_clocks_enabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_wifi_baseband_clocks(&mut b, ClockGate::Enabled);
@@ -301,7 +301,7 @@ golden!(
 
 golden!(
     set_modem_wifi_apb_clock_disabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_wifi_apb_clock(&mut b, ClockGate::Disabled);
@@ -311,7 +311,7 @@ golden!(
 
 golden!(
     set_modem_wifi_apb_clock_enabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_wifi_apb_clock(&mut b, ClockGate::Enabled);
@@ -321,7 +321,7 @@ golden!(
 
 golden!(
     set_modem_wifi_baseband_44m_clock_disabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_wifi_baseband_44m_clock(&mut b, ClockGate::Disabled);
@@ -331,7 +331,7 @@ golden!(
 
 golden!(
     set_modem_wifi_baseband_44m_clock_enabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_wifi_baseband_44m_clock(&mut b, ClockGate::Enabled);
@@ -341,7 +341,7 @@ golden!(
 
 golden!(
     set_modem_ieee802154_apb_clock_disabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_ieee802154_apb_clock(&mut b, ClockGate::Disabled);
@@ -351,7 +351,7 @@ golden!(
 
 golden!(
     set_modem_ieee802154_apb_clock_enabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_ieee802154_apb_clock(&mut b, ClockGate::Enabled);
@@ -361,7 +361,7 @@ golden!(
 
 golden!(
     set_modem_ieee802154_mac_clock_disabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_ieee802154_mac_clock(&mut b, ClockGate::Disabled);
@@ -371,7 +371,7 @@ golden!(
 
 golden!(
     set_modem_ieee802154_mac_clock_enabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_ieee802154_mac_clock(&mut b, ClockGate::Enabled);
@@ -381,7 +381,7 @@ golden!(
 
 golden!(
     enable_modem_frontend_apb_clock,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_frontend_apb_clock(&mut b, ClockGate::Enabled);
@@ -391,7 +391,7 @@ golden!(
 
 golden!(
     enable_modem_frontend_80m_clock,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_frontend_80m_clock(&mut b, ClockGate::Enabled);
@@ -401,7 +401,7 @@ golden!(
 
 golden!(
     enable_modem_frontend_160m_clock,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_frontend_160m_clock(&mut b, ClockGate::Enabled);
@@ -411,7 +411,7 @@ golden!(
 
 golden!(
     enable_modem_frontend_dac_clock,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_frontend_dac_clock(&mut b, ClockGate::Enabled);
@@ -421,7 +421,7 @@ golden!(
 
 golden!(
     enable_modem_frontend_pwdet_clock,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_frontend_pwdet_clock(&mut b, ClockGate::Enabled);
@@ -431,7 +431,7 @@ golden!(
 
 golden!(
     enable_modem_frontend_adc_clock,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_frontend_adc_clock(&mut b, ClockGate::Enabled);
@@ -441,7 +441,7 @@ golden!(
 
 golden!(
     disable_modem_frontend_apb_clock,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_frontend_apb_clock(&mut b, ClockGate::Disabled);
@@ -451,7 +451,7 @@ golden!(
 
 golden!(
     disable_modem_frontend_80m_clock,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_frontend_80m_clock(&mut b, ClockGate::Disabled);
@@ -461,7 +461,7 @@ golden!(
 
 golden!(
     disable_modem_frontend_160m_clock,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_frontend_160m_clock(&mut b, ClockGate::Disabled);
@@ -471,7 +471,7 @@ golden!(
 
 golden!(
     disable_modem_frontend_dac_clock,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_frontend_dac_clock(&mut b, ClockGate::Disabled);
@@ -481,7 +481,7 @@ golden!(
 
 golden!(
     disable_modem_frontend_pwdet_clock,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_frontend_pwdet_clock(&mut b, ClockGate::Disabled);
@@ -491,7 +491,7 @@ golden!(
 
 golden!(
     disable_modem_frontend_adc_clock,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_modem_frontend_adc_clock(&mut b, ClockGate::Disabled);
@@ -501,7 +501,7 @@ golden!(
 
 golden!(
     set_bluetooth_wifi_baseband_80x1_clock_disabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_bluetooth_wifi_baseband_80x1_clock(&mut b, ClockGate::Disabled);
@@ -511,7 +511,7 @@ golden!(
 
 golden!(
     set_bluetooth_wifi_baseband_80x1_clock_enabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_bluetooth_wifi_baseband_80x1_clock(&mut b, ClockGate::Enabled);
@@ -521,7 +521,7 @@ golden!(
 
 golden!(
     set_bluetooth_etm_clock_disabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_bluetooth_etm_clock(&mut b, ClockGate::Disabled);
@@ -531,7 +531,7 @@ golden!(
 
 golden!(
     set_bluetooth_etm_clock_enabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_bluetooth_etm_clock(&mut b, ClockGate::Enabled);
@@ -541,7 +541,7 @@ golden!(
 
 golden!(
     set_bluetooth_mac_clock_disabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_bluetooth_mac_clock(&mut b, ClockGate::Disabled);
@@ -551,7 +551,7 @@ golden!(
 
 golden!(
     set_bluetooth_mac_clock_enabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_bluetooth_mac_clock(&mut b, ClockGate::Enabled);
@@ -561,7 +561,7 @@ golden!(
 
 golden!(
     set_bluetooth_peripheral_clocks_disabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_bluetooth_peripheral_clocks(&mut b, ClockGate::Disabled);
@@ -571,7 +571,7 @@ golden!(
 
 golden!(
     set_bluetooth_peripheral_clocks_enabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_bluetooth_peripheral_clocks(&mut b, ClockGate::Enabled);
@@ -581,7 +581,7 @@ golden!(
 
 golden!(
     set_bluetooth_apb_clock_disabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_bluetooth_apb_clock(&mut b, ClockGate::Disabled);
@@ -591,7 +591,7 @@ golden!(
 
 golden!(
     set_bluetooth_apb_clock_enabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_bluetooth_apb_clock(&mut b, ClockGate::Enabled);
@@ -601,7 +601,7 @@ golden!(
 
 golden!(
     set_bluetooth_modem_security_apb_clock_disabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_bluetooth_modem_security_apb_clock(&mut b, ClockGate::Disabled);
@@ -611,7 +611,7 @@ golden!(
 
 golden!(
     set_bluetooth_modem_security_apb_clock_enabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_bluetooth_modem_security_apb_clock(&mut b, ClockGate::Enabled);
@@ -621,7 +621,7 @@ golden!(
 
 golden!(
     set_bluetooth_baseband_clock_disabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_bluetooth_baseband_clock(&mut b, ClockGate::Disabled);
@@ -631,7 +631,7 @@ golden!(
 
 golden!(
     set_bluetooth_baseband_clock_enabled,
-    ModemSysconClockReset,
+    ModemSysconClocks,
     modem_syscon,
     |b| {
         ops::set_bluetooth_baseband_clock(&mut b, ClockGate::Enabled);
@@ -641,7 +641,7 @@ golden!(
 
 golden!(
     set_bluetooth_mac_reset_released,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_bluetooth_mac_reset(&mut b, Reset::Released);
@@ -651,7 +651,7 @@ golden!(
 
 golden!(
     set_bluetooth_mac_reset_asserted,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_bluetooth_mac_reset(&mut b, Reset::Asserted);
@@ -661,7 +661,7 @@ golden!(
 
 golden!(
     set_bluetooth_mac_apb_reset_released,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_bluetooth_mac_apb_reset(&mut b, Reset::Released);
@@ -671,7 +671,7 @@ golden!(
 
 golden!(
     set_bluetooth_mac_apb_reset_asserted,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_bluetooth_mac_apb_reset(&mut b, Reset::Asserted);
@@ -681,7 +681,7 @@ golden!(
 
 golden!(
     set_bluetooth_timer_reset_released,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_bluetooth_timer_reset(&mut b, Reset::Released);
@@ -691,7 +691,7 @@ golden!(
 
 golden!(
     set_bluetooth_timer_reset_asserted,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_bluetooth_timer_reset(&mut b, Reset::Asserted);
@@ -701,7 +701,7 @@ golden!(
 
 golden!(
     set_bluetooth_modem_ecb_reset_released,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_bluetooth_modem_ecb_reset(&mut b, Reset::Released);
@@ -711,7 +711,7 @@ golden!(
 
 golden!(
     set_bluetooth_modem_ecb_reset_asserted,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_bluetooth_modem_ecb_reset(&mut b, Reset::Asserted);
@@ -721,7 +721,7 @@ golden!(
 
 golden!(
     set_bluetooth_modem_ccm_reset_released,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_bluetooth_modem_ccm_reset(&mut b, Reset::Released);
@@ -731,7 +731,7 @@ golden!(
 
 golden!(
     set_bluetooth_modem_ccm_reset_asserted,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_bluetooth_modem_ccm_reset(&mut b, Reset::Asserted);
@@ -741,7 +741,7 @@ golden!(
 
 golden!(
     set_bluetooth_modem_bah_reset_released,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_bluetooth_modem_bah_reset(&mut b, Reset::Released);
@@ -751,7 +751,7 @@ golden!(
 
 golden!(
     set_bluetooth_modem_bah_reset_asserted,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_bluetooth_modem_bah_reset(&mut b, Reset::Asserted);
@@ -761,7 +761,7 @@ golden!(
 
 golden!(
     set_bluetooth_modem_security_reset_released,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_bluetooth_modem_security_reset(&mut b, Reset::Released);
@@ -771,7 +771,7 @@ golden!(
 
 golden!(
     set_bluetooth_modem_security_reset_asserted,
-    ModemSysconClockReset,
+    ModemSysconResets,
     modem_syscon,
     |b| {
         ops::set_bluetooth_modem_security_reset(&mut b, Reset::Asserted);
@@ -1013,7 +1013,7 @@ owner_golden!(
         r.prepare_modem_syscon_clock_map();
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x000c, 0x64646400)]),
+        (0, &[("modem_syscon_clocks", 0x000c, 0x64646400)]),
         (u32::MAX, &[])
     ]
 );
@@ -1024,7 +1024,7 @@ owner_golden!(
         r.enable_wifi_mac_clocks();
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x000007ff)]),
+        (0, &[("modem_syscon_clocks", 0x0014, 0x000007ff)]),
         (u32::MAX, &[])
     ]
 );
@@ -1058,10 +1058,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0010, 0x91fe7fff)]
-        )
+        (u32::MAX, &[("modem_syscon_resets", 0x0010, 0x91fe7fff)])
     ]
 );
 
@@ -1176,10 +1173,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0010, 0xfffffdff)]
-        )
+        (u32::MAX, &[("modem_syscon_resets", 0x0010, 0xfffffdff)])
     ]
 );
 
@@ -1189,7 +1183,7 @@ owner_golden!(
         r.set_wifi_mac_reset(oer_soc_espressif_esp32s31_pac::dictionaries::Reset::Asserted);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0010, 0x00000200)]),
+        (0, &[("modem_syscon_resets", 0x0010, 0x00000200)]),
         (u32::MAX, &[])
     ]
 );
@@ -1301,7 +1295,7 @@ owner_golden!(
         r.enable_bluetooth_clock(super::ModemSysconBluetoothClock::WifiBaseband80x1);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x00000080)]),
+        (0, &[("modem_syscon_clocks", 0x0014, 0x00000080)]),
         (u32::MAX, &[])
     ]
 );
@@ -1316,10 +1310,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0014, 0xffffff7f)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xffffff7f)])
     ]
 );
 
@@ -1332,7 +1323,7 @@ owner_golden!(
         );
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x00000080)]),
+        (0, &[("modem_syscon_clocks", 0x0014, 0x00000080)]),
         (u32::MAX, &[])
     ]
 );
@@ -1343,7 +1334,7 @@ owner_golden!(
         r.enable_bluetooth_clock(super::ModemSysconBluetoothClock::Etm);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0004, 0x00400000)]),
+        (0, &[("modem_syscon_clocks", 0x0004, 0x00400000)]),
         (u32::MAX, &[])
     ]
 );
@@ -1358,10 +1349,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0004, 0xffbfffff)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0004, 0xffbfffff)])
     ]
 );
 
@@ -1374,7 +1362,7 @@ owner_golden!(
         );
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0004, 0x00400000)]),
+        (0, &[("modem_syscon_clocks", 0x0004, 0x00400000)]),
         (u32::MAX, &[])
     ]
 );
@@ -1385,7 +1373,7 @@ owner_golden!(
         r.enable_bluetooth_clock(super::ModemSysconBluetoothClock::BluetoothMac);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x00040000)]),
+        (0, &[("modem_syscon_clocks", 0x0014, 0x00040000)]),
         (u32::MAX, &[])
     ]
 );
@@ -1400,10 +1388,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0014, 0xfffbffff)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xfffbffff)])
     ]
 );
 
@@ -1416,7 +1401,7 @@ owner_golden!(
         );
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x00040000)]),
+        (0, &[("modem_syscon_clocks", 0x0014, 0x00040000)]),
         (u32::MAX, &[])
     ]
 );
@@ -1427,7 +1412,7 @@ owner_golden!(
         r.enable_bluetooth_clock(super::ModemSysconBluetoothClock::BluetoothPeripheral);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0004, 0x6e000000)]),
+        (0, &[("modem_syscon_clocks", 0x0004, 0x6e000000)]),
         (u32::MAX, &[])
     ]
 );
@@ -1442,10 +1427,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0004, 0x91ffffff)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0004, 0x91ffffff)])
     ]
 );
 
@@ -1458,7 +1440,7 @@ owner_golden!(
         );
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0004, 0x6e000000)]),
+        (0, &[("modem_syscon_clocks", 0x0004, 0x6e000000)]),
         (u32::MAX, &[])
     ]
 );
@@ -1472,8 +1454,8 @@ owner_golden!(
         (
             0,
             &[
-                ("modem_syscon_clock_reset", 0x0004, 0x10000000),
-                ("modem_syscon_clock_reset", 0x0014, 0x00010000)
+                ("modem_syscon_clocks", 0x0004, 0x10000000),
+                ("modem_syscon_clocks", 0x0014, 0x00010000)
             ]
         ),
         (u32::MAX, &[])
@@ -1493,8 +1475,8 @@ owner_golden!(
         (
             u32::MAX,
             &[
-                ("modem_syscon_clock_reset", 0x0004, 0xefffffff),
-                ("modem_syscon_clock_reset", 0x0014, 0xfffeffff)
+                ("modem_syscon_clocks", 0x0004, 0xefffffff),
+                ("modem_syscon_clocks", 0x0014, 0xfffeffff)
             ]
         )
     ]
@@ -1512,8 +1494,8 @@ owner_golden!(
         (
             0,
             &[
-                ("modem_syscon_clock_reset", 0x0004, 0x10000000),
-                ("modem_syscon_clock_reset", 0x0014, 0x00010000)
+                ("modem_syscon_clocks", 0x0004, 0x10000000),
+                ("modem_syscon_clocks", 0x0014, 0x00010000)
             ]
         ),
         (u32::MAX, &[])
@@ -1526,7 +1508,7 @@ owner_golden!(
         r.enable_bluetooth_clock(super::ModemSysconBluetoothClock::BluetoothBaseband);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x00020000)]),
+        (0, &[("modem_syscon_clocks", 0x0014, 0x00020000)]),
         (u32::MAX, &[])
     ]
 );
@@ -1541,10 +1523,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0014, 0xfffdffff)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xfffdffff)])
     ]
 );
 
@@ -1557,7 +1536,7 @@ owner_golden!(
         );
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x00020000)]),
+        (0, &[("modem_syscon_clocks", 0x0014, 0x00020000)]),
         (u32::MAX, &[])
     ]
 );
@@ -1601,10 +1580,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0014, 0xffff5fff)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xffff5fff)])
     ]
 );
 
@@ -1614,7 +1590,7 @@ owner_golden!(
         r.enable_modem_clock_device(super::ModemClockDevice::ModemAdcCommonFe);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x0000a000)]),
+        (0, &[("modem_syscon_clocks", 0x0014, 0x0000a000)]),
         (u32::MAX, &[])
     ]
 );
@@ -1626,10 +1602,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0014, 0xffc7bfff)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xffc7bfff)])
     ]
 );
 
@@ -1639,7 +1612,7 @@ owner_golden!(
         r.enable_modem_clock_device(super::ModemClockDevice::ModemPrivateFe);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x00384000)]),
+        (0, &[("modem_syscon_clocks", 0x0014, 0x00384000)]),
         (u32::MAX, &[])
     ]
 );
@@ -1673,10 +1646,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0014, 0xfffffbff)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xfffffbff)])
     ]
 );
 
@@ -1686,7 +1656,7 @@ owner_golden!(
         r.enable_modem_clock_device(super::ModemClockDevice::WifiApb);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x00000400)]),
+        (0, &[("modem_syscon_clocks", 0x0014, 0x00000400)]),
         (u32::MAX, &[])
     ]
 );
@@ -1698,10 +1668,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0014, 0xfffffffb)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xfffffffb)])
     ]
 );
 
@@ -1711,7 +1678,7 @@ owner_golden!(
         r.enable_modem_clock_device(super::ModemClockDevice::WifiBaseband44m);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x00000004)]),
+        (0, &[("modem_syscon_clocks", 0x0014, 0x00000004)]),
         (u32::MAX, &[])
     ]
 );
@@ -1723,10 +1690,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0014, 0xfffffdff)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xfffffdff)])
     ]
 );
 
@@ -1736,7 +1700,7 @@ owner_golden!(
         r.enable_modem_clock_device(super::ModemClockDevice::WifiMac);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x00000200)]),
+        (0, &[("modem_syscon_clocks", 0x0014, 0x00000200)]),
         (u32::MAX, &[])
     ]
 );
@@ -1748,10 +1712,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0014, 0xfffffe84)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xfffffe84)])
     ]
 );
 
@@ -1761,11 +1722,8 @@ owner_golden!(
         r.enable_modem_clock_device(super::ModemClockDevice::WifiBaseband);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x0000017b)]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0010, 0xfffffeff)]
-        )
+        (0, &[("modem_syscon_clocks", 0x0014, 0x0000017b)]),
+        (u32::MAX, &[("modem_syscon_resets", 0x0010, 0xfffffeff)])
     ]
 );
 
@@ -1776,10 +1734,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0014, 0xffffff7f)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xffffff7f)])
     ]
 );
 
@@ -1789,7 +1744,7 @@ owner_golden!(
         r.enable_modem_clock_device(super::ModemClockDevice::WifiBaseband80x1);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x00000080)]),
+        (0, &[("modem_syscon_clocks", 0x0014, 0x00000080)]),
         (u32::MAX, &[])
     ]
 );
@@ -1801,10 +1756,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0004, 0xffbfffff)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0004, 0xffbfffff)])
     ]
 );
 
@@ -1814,7 +1766,7 @@ owner_golden!(
         r.enable_modem_clock_device(super::ModemClockDevice::Etm);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0004, 0x00400000)]),
+        (0, &[("modem_syscon_clocks", 0x0004, 0x00400000)]),
         (u32::MAX, &[])
     ]
 );
@@ -1826,10 +1778,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0014, 0xfffbffff)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xfffbffff)])
     ]
 );
 
@@ -1839,7 +1788,7 @@ owner_golden!(
         r.enable_modem_clock_device(super::ModemClockDevice::BluetoothMac);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x00040000)]),
+        (0, &[("modem_syscon_clocks", 0x0014, 0x00040000)]),
         (u32::MAX, &[])
     ]
 );
@@ -1851,10 +1800,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0004, 0x91ffffff)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0004, 0x91ffffff)])
     ]
 );
 
@@ -1864,7 +1810,7 @@ owner_golden!(
         r.enable_modem_clock_device(super::ModemClockDevice::BluetoothPeripheral);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0004, 0x6e000000)]),
+        (0, &[("modem_syscon_clocks", 0x0004, 0x6e000000)]),
         (u32::MAX, &[])
     ]
 );
@@ -1879,8 +1825,8 @@ owner_golden!(
         (
             u32::MAX,
             &[
-                ("modem_syscon_clock_reset", 0x0004, 0xefffffff),
-                ("modem_syscon_clock_reset", 0x0014, 0xfffeffff)
+                ("modem_syscon_clocks", 0x0004, 0xefffffff),
+                ("modem_syscon_clocks", 0x0014, 0xfffeffff)
             ]
         )
     ]
@@ -1895,8 +1841,8 @@ owner_golden!(
         (
             0,
             &[
-                ("modem_syscon_clock_reset", 0x0004, 0x10000000),
-                ("modem_syscon_clock_reset", 0x0014, 0x00010000)
+                ("modem_syscon_clocks", 0x0004, 0x10000000),
+                ("modem_syscon_clocks", 0x0014, 0x00010000)
             ]
         ),
         (u32::MAX, &[])
@@ -1910,10 +1856,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0014, 0xfffdffff)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xfffdffff)])
     ]
 );
 
@@ -1923,7 +1866,7 @@ owner_golden!(
         r.enable_modem_clock_device(super::ModemClockDevice::BluetoothIeee802154CommonBaseband);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x00020000)]),
+        (0, &[("modem_syscon_clocks", 0x0014, 0x00020000)]),
         (u32::MAX, &[])
     ]
 );
@@ -1935,10 +1878,7 @@ owner_golden!(
     },
     [
         (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0004, 0xfe7fffff)]
-        )
+        (u32::MAX, &[("modem_syscon_clocks", 0x0004, 0xfe7fffff)])
     ]
 );
 
@@ -1948,7 +1888,7 @@ owner_golden!(
         r.enable_modem_clock_device(super::ModemClockDevice::Ieee802154Mac);
     },
     [
-        (0, &[("modem_syscon_clock_reset", 0x0004, 0x01800000)]),
+        (0, &[("modem_syscon_clocks", 0x0004, 0x01800000)]),
         (u32::MAX, &[])
     ]
 );

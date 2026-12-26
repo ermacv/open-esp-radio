@@ -3,13 +3,13 @@
 
 use std::{cell::RefCell, vec, vec::Vec};
 
-use oer_portable_machine_mmio::{Block, Host, hook::Hooked};
+use oer_portable_machine_mmio::{Block, Host, ResetLine, hook::Hooked};
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region};
 use oer_portable_values_address_space::{Address, Offset};
 use oer_portable_values_bounded::Index;
 
 use super::{
-    Calculation, Done, Ecc, Memory, ModBase, Number, Polled, ResetLine, Right, SecurityMode,
+    Calculation, Done, Ecc, Memory, ModBase, Number, Polled, Right, SecurityMode,
     VerificationResult, WorkMode,
     registers::{
         Engine, SIZE, Status,
@@ -17,6 +17,7 @@ use super::{
         free::{self, Free},
         int_clr,
         int_ena::{self, CalcDoneIntEna},
+        resets,
     },
     split,
 };
@@ -37,7 +38,8 @@ type Log = JournalLog<AsWritten>;
 const OUTSIDE: usize = SIZE;
 const OPENED: u32 = 1;
 const CLOSED: u32 = 2;
-const PULSED: u32 = 3;
+const HELD: u32 = 3;
+const LET_GO: u32 = 4;
 
 /// What a test's line and reset did, after how many stores of the block.
 type Marks = RefCell<Vec<(usize, u32)>>;
@@ -78,9 +80,12 @@ impl<'a> Right for Outside<'a> {
     }
 }
 
-impl ResetLine for Outside<'_> {
-    fn pulse(&self) {
-        self.mark(PULSED);
+impl ResetLine<resets::Block> for Outside<'_> {
+    fn assert(&self) {
+        self.mark(HELD);
+    }
+    fn release(&self) {
+        self.mark(LET_GO);
     }
 }
 
@@ -177,7 +182,7 @@ fn erased() -> Vec<(Offset, u32)> {
 fn a_raising_calculation_opens_its_line_last_and_ends_in_the_reverse_order() {
     let steps = steps(0, |ecc, _done, outside| {
         let mut ecc = ecc.served(outside);
-        let raising = ecc.raise(PRODUCT, outside);
+        let raising = ecc.raise(PRODUCT, &outside);
         drop(raising);
     });
     let [configured, begun] = started(PRODUCT);
@@ -190,7 +195,8 @@ fn a_raising_calculation_opens_its_line_last_and_ends_in_the_reverse_order() {
         (at(OUTSIDE), CLOSED),
         (at(int_ena::OFFSET), 0),
         (at(int_clr::OFFSET), CLEARED),
-        (at(OUTSIDE), PULSED),
+        (at(OUTSIDE), HELD),
+        (at(OUTSIDE), LET_GO),
     ];
     expected.extend(erased());
     assert_eq!(steps, expected);
@@ -203,7 +209,7 @@ fn a_block_gives_back_the_right_it_took_and_polls_with_it_or_without() {
         assert!(!served.poll(CHECK).is_ended());
         let (mut ecc, right): (Ecc<_, Polled>, _) = served.unserved();
         assert!(!ecc.poll(CHECK).is_ended());
-        drop(ecc.served(right).raise(CHECK, outside));
+        drop(ecc.served(right).raise(CHECK, &outside));
     });
     let [configured, begun] = started(CHECK);
     let polled = [(at(int_clr::OFFSET), CLEARED), configured, begun];

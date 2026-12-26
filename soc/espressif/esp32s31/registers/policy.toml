@@ -916,10 +916,18 @@ registers = ["HP_ACTIVE_HP_SYS_CNTL", "HP_ACTIVE_HP_CK_POWER", "HP_ACTIVE_BIAS",
 description = "The active state, which holds awake and to which a wake returns. Its clock power: the PLLs' power fields, the bootstrap's, beside the radio front end's, the radio's; its system control, its bias and its system clock, the bootstrap's. The PMU's block gives each stage its own fields."
 
 [[partitions.parts]]
-name = "ModemSysconClockReset"
+name = "ModemSysconClocks"
 instance = "MODEM_SYSCON"
-registers = ["CLK_CONF", "CLK_CONF_POWER_ST", "MODEM_RST_CONF", "CLK_CONF1"]
-description = "Modem power, module clocks and client resets."
+registers = ["CLK_CONF", "CLK_CONF_POWER_ST", "CLK_CONF1"]
+description = "Modem power and module clocks."
+
+[[partitions.parts]]
+name = "ModemSysconResets"
+instance = "MODEM_SYSCON"
+registers = ["MODEM_RST_CONF"]
+lent = true
+description = "The resets of the modem's blocks. Its owner is the radio's, which lends each block its own line and writes the lines that are no instance's; it is not for an interrupt handler, another level or the other hart."
+sources = ["S31_MODEM_SYSCON_STRUCT", "ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK"]
 
 [[partitions.parts]]
 name = "ModemSysconRadio"

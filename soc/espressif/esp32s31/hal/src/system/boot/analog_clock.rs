@@ -35,7 +35,7 @@ use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{self as analog_bus, Master};
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::ClockGate, instances, modem_lpcon::ModemLpconChipClocks,
-    modem_syscon::ModemSysconClockReset, modem_syscon::clk_conf::ClkI2cMstSel160m,
+    modem_syscon::ModemSysconClocks, modem_syscon::clk_conf::ClkI2cMstSel160m,
 };
 
 #[cfg(test)]
@@ -48,15 +48,12 @@ pub struct AnalogMasterClock<
     Q: Placement = At<instances::ModemSyscon>,
 > {
     gate: ModemLpconChipClocks<P>,
-    select: ModemSysconClockReset<Q>,
+    select: ModemSysconClocks<Q>,
 }
 
 impl<P: Placement, Q: Placement> AnalogMasterClock<P, Q> {
     /// Own the gate's and the select's words.
-    pub(crate) const fn new(
-        gate: ModemLpconChipClocks<P>,
-        select: ModemSysconClockReset<Q>,
-    ) -> Self {
+    pub(crate) const fn new(gate: ModemLpconChipClocks<P>, select: ModemSysconClocks<Q>) -> Self {
         Self { gate, select }
     }
 

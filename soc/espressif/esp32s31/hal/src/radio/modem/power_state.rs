@@ -49,7 +49,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
                     .set_clk_lp_apb_st_map(none);
             });
         self.peripherals
-            .modem_syscon_clock_reset
+            .modem_syscon_clocks
             .modify_clk_conf_power_st(|w| {
                 w.set_clk_zb_st_map(none)
                     .set_clk_fe_st_map(none)

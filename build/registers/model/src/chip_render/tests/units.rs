@@ -214,8 +214,14 @@ fn texts(edits: &[(&str, &str)]) -> [String; 5] {
     texts
 }
 
-fn rendered_with(
+fn rendered_with(texts: &[String; 5]) -> Result<String, String> {
+    rendered_beside(texts, &[])
+}
+
+/// The same with `beside` applied to the chip's own files.
+fn rendered_beside(
     [block, unit, instances, partitions, layout]: &[String; 5],
+    beside: &[(&str, &str, &str)],
 ) -> Result<String, String> {
     let facts = |file: &str| format!("{DIRECTORY}/facts/{file}");
     let type_path = facts("type.toml");
@@ -232,22 +238,21 @@ fn rendered_with(
     };
     let (rx, enable) = (gate("RX"), gate("RAD_ENABLE"));
     let (named_rx, named_enable) = (named("RX"), named("RAD_ENABLE"));
-    try_render(&[
+    let units = format!("units = [\"{DIRECTORY}\"]\nlayouts = [");
+    let mut edits = vec![
         ("types/radio.toml", rx.as_str(), named_rx.as_str()),
         ("types/radio.toml", &enable, &named_enable),
         ("chip.toml", "count = 3", "count = 7"),
-        (
-            "chip.toml",
-            "layouts = [",
-            &format!("units = [\"{DIRECTORY}\"]\nlayouts = ["),
-        ),
+        ("chip.toml", "layouts = [", &units),
         ("chip.toml", "[[unbound-interrupts]]", instances),
         ("policy.toml", "[[partitions]]", partitions),
         (&type_path, "", block),
         (&unit_path, "", unit),
         (&sources_path, "", SOURCES),
         (&layout_path, "", layout),
-    ])
+    ];
+    edits.extend_from_slice(beside);
+    try_render(&edits)
 }
 
 fn refusal(edits: &[(&str, &str)]) -> String {
@@ -336,6 +341,104 @@ fn a_unit_s_type_is_its_crate_s_and_its_instances_are_the_chip_s() {
     );
     assert_eq!(rust.matches(&format!("{module}::CounterWords>")).count(), 1);
     assert!(!rust.contains("unit_3"), "three claims");
+}
+
+/// The unit with a reset, whose two instances' lines lie in one word; `values` are the
+/// second line's, and `flags` the part's that holds the word.
+fn with_resets(values: &str, flags: &str) -> Result<String, String> {
+    let row = |field: &str| {
+        format!(
+            "resets = [{{ role = \"block\", field = \"COUNTER.MODE.{field}\", sources = [\"SRC_HEADER\"] }}]\n"
+        )
+    };
+    let first = "clocks = [{ role = \"count\", field = \"RADIO0";
+    let second = "clocks = [{ role = \"count\", field = \"RADIO1";
+    let texts = texts(&[
+        (
+            "clocks = [\"count\"]\n",
+            "clocks = [\"count\"]\nresets = [\"block\"]\n",
+        ),
+        (first, &(row("PULSE0_RST") + first)),
+        (second, &(row("PULSE1_RST") + second)),
+    ]);
+    let step = "name = \"STEP\"\nbits = \"3:0\"\nclass = \"plain\"\n";
+    let line = |name: &str, bit: u8, values: &str| {
+        format!(
+            "\n[[registers.fields]]\nname = \"{name}\"\nbits = \"{bit}\"\nclass = \"plain\"\n{values}"
+        )
+    };
+    let mode = "name = \"Mode\"\ninstance = \"COUNTER\"\nregisters = [\"MODE\"]\n";
+    rendered_beside(
+        &texts,
+        &[
+            (
+                "types/counter.toml",
+                step,
+                &(step.to_owned() + &line("PULSE0_RST", 4, RESET) + &line("PULSE1_RST", 5, values)),
+            ),
+            ("policy.toml", mode, &(mode.to_owned() + flags)),
+        ],
+    )
+}
+
+const RESET: &str =
+    "values = [{ name = \"RELEASED\", value = 0 }, { name = \"ASSERTED\", value = 1 }]\n";
+const LENT: &str = "lent = true\ndescription = \"Lent.\"\nsources = [\"SRC_DRIVER\"]\n";
+
+#[test]
+fn a_lent_line_is_the_reset_of_its_own_instance_alone() {
+    let rust = with_resets(RESET, LENT).expect("the chip with the lent lines renders");
+    let role = "oer_ip_vendor_pulse_block::registers::resets::Block";
+    for (instance, view) in [("Pulse0", "ModePulse0"), ("Pulse1", "ModePulse1")] {
+        let bound = rust
+            .split_once(&format!(
+                "impl oer_portable_machine_mmio::Resets<{role}> for super::instances::{instance} {{"
+            ))
+            .unwrap_or_else(|| panic!("{instance} has no line in\n{rust}"))
+            .1
+            .split_once('}')
+            .expect("the end")
+            .0;
+        assert!(
+            bound.contains(&format!("type Line<'a> = {view}<'a,")),
+            "{bound}"
+        );
+        let line = rust
+            .split_once(&format!(
+                "oer_portable_machine_mmio::ResetLine<{role}> for {view}<'_, P> {{"
+            ))
+            .unwrap_or_else(|| panic!("{view} is no line in\n{rust}"))
+            .1;
+        let (assert, release) = line.split_once("fn release").expect("both operations");
+        assert!(assert.contains("::Asserted)") && !assert.contains("::Released)"));
+        assert!(
+            release
+                .split_once('}')
+                .expect("the end")
+                .0
+                .contains("::Released)")
+        );
+    }
+}
+
+#[test]
+fn a_reset_in_a_word_that_nobody_lends_is_no_line_of_its_instance() {
+    let rust = with_resets(RESET, "").expect("the chip with the owner's resets renders");
+    assert!(
+        rust.contains("fn set_pulse0_block_reset(&mut self"),
+        "{rust}"
+    );
+    assert!(!rust.contains("Resets<") && !rust.contains("ResetLine<"));
+}
+
+#[test]
+fn the_line_of_a_unit_s_reset_says_which_value_holds_it() {
+    let error = with_resets(
+        "values = [{ name = \"CLOSED\", value = 0 }, { name = \"OPEN\", value = 1 }]\n",
+        LENT,
+    )
+    .expect_err("a line without the two names is refused");
+    assert!(error.contains("ASSERTED and RELEASED"), "{error}");
 }
 
 #[test]

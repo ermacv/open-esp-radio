@@ -10,7 +10,7 @@ use oer_portable_machine_mmio::Placement;
 use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 use oer_soc_espressif_esp32s31_pac::dictionaries::Reset;
 use oer_soc_espressif_esp32s31_pac::modem_syscon::{
-    ModemSysconClockReset,
+    ModemSysconClocks,
     clk_conf::ClkI2cMstSel160m,
     wifi_bb_cfg::{Bit28Opaque, WifiEnable},
 };
@@ -20,7 +20,7 @@ use crate::radio::phy::RadioPhyRegisters;
 /// One fresh-read RMW of the five Bluetooth peripheral gates of
 /// `CLK_CONF`: modem security, ECB, CCM, BAH and the BLE timer.
 fn restore_bluetooth_peripheral_clocks<P: Placement>(
-    registers: &mut ModemSysconClockReset<P>,
+    registers: &mut ModemSysconClocks<P>,
     [security, ecb, ccm, bah, ble_timer]: [bool; 5],
 ) {
     registers.modify_clk_conf(|w| {
@@ -199,25 +199,25 @@ impl ModemSysconBluetoothClock {
 impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     #[doc(hidden)]
     pub fn prepare_modem_syscon_clock_map(&mut self) {
-        super::ops::prepare_modem_syscon_clock_map(&mut self.peripherals.modem_syscon_clock_reset);
+        super::ops::prepare_modem_syscon_clock_map(&mut self.peripherals.modem_syscon_clocks);
     }
 
     /// Write the analog-I2C master's source select.
     pub(crate) fn set_phy_i2c_master_source(&mut self, source: ClkI2cMstSel160m) {
         super::ops::restore_phy_i2c_160mhz_source(
-            &mut self.peripherals.modem_syscon_clock_reset,
+            &mut self.peripherals.modem_syscon_clocks,
             source,
         );
     }
 
     #[doc(hidden)]
     pub fn enable_wifi_mac_clocks(&mut self) {
-        super::ops::enable_wifi_mac_clocks(&mut self.peripherals.modem_syscon_clock_reset);
+        super::ops::enable_wifi_mac_clocks(&mut self.peripherals.modem_syscon_clocks);
     }
 
     #[doc(hidden)]
     pub(crate) fn set_wifi_mac_reset(&mut self, reset: Reset) {
-        super::ops::set_wifi_mac_reset(&mut self.peripherals.modem_syscon_clock_reset, reset);
+        super::ops::set_wifi_mac_reset(&mut self.peripherals.modem_syscon_resets, reset);
     }
 
     pub fn clear_cold_start_wifi_control(&mut self) {
@@ -247,10 +247,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
 
     #[doc(hidden)]
     pub fn ieee802154_reset_observation(&self) -> ModemSysconIeee802154ResetObservation {
-        let modem_rst_conf = self
-            .peripherals
-            .modem_syscon_clock_reset
-            .read_modem_rst_conf();
+        let modem_rst_conf = self.peripherals.modem_syscon_resets.read_modem_rst_conf();
         let (mac_reset, apb_reset) = (modem_rst_conf.rst_zbmac(), modem_rst_conf.rst_zbmac_apb());
         ModemSysconIeee802154ResetObservation {
             mac_reset_released: matches!(
@@ -267,7 +264,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     /// Sample every Bluetooth clock group in one readback.
     #[doc(hidden)]
     pub fn bluetooth_clock_baselines(&self) -> [BluetoothClockBaseline; BLUETOOTH_CLOCK_COUNT] {
-        let clk_conf = self.peripherals.modem_syscon_clock_reset.read_clk_conf();
+        let clk_conf = self.peripherals.modem_syscon_clocks.read_clk_conf();
         let (
             etm_enabled,
             modem_security_enabled,
@@ -285,7 +282,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
             clk_conf.clk_ble_timer_en(),
             clk_conf.clk_modem_sec_apb_en(),
         );
-        let clk_conf1 = self.peripherals.modem_syscon_clock_reset.read_clk_conf1();
+        let clk_conf1 = self.peripherals.modem_syscon_clocks.read_clk_conf1();
         let (
             wifi_baseband_80x1_enabled,
             bluetooth_mac_enabled,
@@ -391,7 +388,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     }
 
     fn set_bluetooth_clock_enabled(&mut self, device: ModemSysconBluetoothClock, state: ClockGate) {
-        let registers = &mut self.peripherals.modem_syscon_clock_reset;
+        let registers = &mut self.peripherals.modem_syscon_clocks;
         match device {
             ModemSysconBluetoothClock::WifiBaseband80x1 => {
                 super::ops::set_bluetooth_wifi_baseband_80x1_clock(registers, state);
@@ -425,7 +422,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
         match device {
             ModemSysconBluetoothClock::BluetoothPeripheral => {
                 restore_bluetooth_peripheral_clocks(
-                    &mut self.peripherals.modem_syscon_clock_reset,
+                    &mut self.peripherals.modem_syscon_clocks,
                     [
                         baseline.contains(BluetoothPhysicalClock::ModemSecurity),
                         baseline.contains(BluetoothPhysicalClock::ModemSecurityEcb),
@@ -437,13 +434,13 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
             }
             ModemSysconBluetoothClock::BluetoothApb => {
                 super::ops::set_bluetooth_apb_clock(
-                    &mut self.peripherals.modem_syscon_clock_reset,
+                    &mut self.peripherals.modem_syscon_clocks,
                     ClockGate::from_field(u32::from(
                         baseline.contains(BluetoothPhysicalClock::BluetoothApb),
                     )),
                 );
                 super::ops::set_bluetooth_modem_security_apb_clock(
-                    &mut self.peripherals.modem_syscon_clock_reset,
+                    &mut self.peripherals.modem_syscon_clocks,
                     ClockGate::from_field(u32::from(
                         baseline.contains(BluetoothPhysicalClock::ModemSecurityApb),
                     )),
@@ -472,7 +469,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
 
     #[doc(hidden)]
     pub fn reset_bluetooth_controller_domains(&mut self) {
-        let registers = &mut self.peripherals.modem_syscon_clock_reset;
+        let registers = &mut self.peripherals.modem_syscon_resets;
         super::ops::set_bluetooth_mac_reset(registers, Reset::Asserted);
         super::ops::set_bluetooth_mac_reset(registers, Reset::Released);
         super::ops::set_bluetooth_mac_apb_reset(registers, Reset::Asserted);
@@ -490,10 +487,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     }
 
     pub(crate) fn bluetooth_controller_resets_released(&self) -> bool {
-        let modem_rst_conf = self
-            .peripherals
-            .modem_syscon_clock_reset
-            .read_modem_rst_conf();
+        let modem_rst_conf = self.peripherals.modem_syscon_resets.read_modem_rst_conf();
         let (
             bluetooth_mac_reset,
             bluetooth_mac_apb_reset,

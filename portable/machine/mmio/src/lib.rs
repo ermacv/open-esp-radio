@@ -40,7 +40,8 @@
 //!   written through `&self` with [`Block::change_lent`], one
 //!   read-modify-write of named bits with no code of a caller between the
 //!   read and the write. It is not `Sync`, so whoever borrows it is on its
-//!   owner's context, and no other write falls between the two.
+//!   owner's context, and no other write falls between the two. A line so lent that
+//!   holds a block in its reset is that block's instance's alone ([`ResetBy`]).
 //! - **What orders an access.** A fence is asked of the block whose accesses
 //!   it orders ([`Block::order`], [`Fence`]): at an instance it is the
 //!   processor's instruction, over a test's hook an entry of its record.
@@ -507,6 +508,8 @@ pub trait LayoutWord {
 }
 
 /// Sharing policies of generated register-word lists.
+mod reset;
+pub use reset::{ResetBy, ResetLine, Resets};
 mod volatile;
 pub use volatile::{read_volatile, write_volatile};
 

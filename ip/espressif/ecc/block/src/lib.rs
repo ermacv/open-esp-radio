@@ -27,17 +27,19 @@
 //! has no operation that waits for its handler:
 //!
 //! ```compile_fail,E0599
-//! # use oer_ip_espressif_ecc_block::{Calculation, Ecc, Polled, ResetLine};
+//! # use oer_ip_espressif_ecc_block::{Calculation, Ecc, Polled, registers::resets};
+//! # use oer_portable_machine_mmio::ResetLine;
 //! # use oer_portable_machine_mmio::Host;
-//! fn raise(ecc: &mut Ecc<Host<'_>, Polled>, calculation: Calculation, reset: impl ResetLine) {
+//! fn raise(ecc: &mut Ecc<Host<'_>, Polled>, calculation: Calculation, reset: &impl ResetLine<resets::Block>) {
 //!     drop(ecc.raise(calculation, reset));
 //! }
 //! ```
 //!
 //! ```
-//! # use oer_ip_espressif_ecc_block::{Calculation, Ecc, ResetLine, Right};
+//! # use oer_ip_espressif_ecc_block::{Calculation, Ecc, Right, registers::resets};
+//! # use oer_portable_machine_mmio::ResetLine;
 //! # use oer_portable_machine_mmio::Host;
-//! fn raise<L: Right>(ecc: &mut Ecc<Host<'_>, L>, calculation: Calculation, reset: impl ResetLine) {
+//! fn raise<L: Right>(ecc: &mut Ecc<Host<'_>, L>, calculation: Calculation, reset: &impl ResetLine<resets::Block>) {
 //!     drop(ecc.raise(calculation, reset));
 //! }
 //! ```
@@ -50,9 +52,10 @@
 //! - both borrow the block, so neither begins while the other lives:
 //!
 //! ```compile_fail,E0499
-//! # use oer_ip_espressif_ecc_block::{Calculation, Ecc, ResetLine, Right};
+//! # use oer_ip_espressif_ecc_block::{Calculation, Ecc, Right, registers::resets};
+//! # use oer_portable_machine_mmio::ResetLine;
 //! # use oer_portable_machine_mmio::Host;
-//! fn both<L: Right>(ecc: &mut Ecc<Host<'_>, L>, calculation: Calculation, reset: impl ResetLine) {
+//! fn both<L: Right>(ecc: &mut Ecc<Host<'_>, L>, calculation: Calculation, reset: &impl ResetLine<resets::Block>) {
 //!     let raising = ecc.raise(calculation, reset);
 //!     let _polling = ecc.poll(calculation);
 //!     drop(raising);
@@ -75,7 +78,7 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_machine_mmio::{At, InterruptSource, Placement, SourceNumber};
+use oer_portable_machine_mmio::{At, InterruptSource, Placement, ResetBy, ResetLine, SourceNumber};
 use oer_portable_values_bounded::Index;
 
 pub use registers::conf::{ModBase, SecurityMode, VerificationResult, WorkMode};
@@ -84,6 +87,7 @@ use registers::{
     conf::{ClkEn, KeyLength, MemClockGateForceOn, Reset, Start, Whole},
     free::Free,
     int_ena::CalcDoneIntEna,
+    resets,
 };
 
 /// The registers and the divisions, rendered from the unit's facts.
@@ -160,15 +164,6 @@ pub trait Right {
     fn open(&mut self) -> Self::Open<'_>;
 }
 
-/// The reset of the block in the chip's clock word: it alone ends a calculation
-/// that runs.
-///
-/// SOURCE: `HW718_S31_ECC_20261222`.
-pub trait ResetLine {
-    /// Pulse the reset.
-    fn pulse(&self);
-}
-
 /// No right to a handler: the end of a calculation is polled.
 #[derive(Debug)]
 pub struct Polled;
@@ -234,13 +229,19 @@ impl<P: Placement, L: Right> Ecc<P, L> {
     }
 
     /// Run `calculation`, on P-256, over what the memories hold; its end
-    /// raises the interrupt, whose line opens last. `reset` is the end of a
-    /// calculation that still runs when the guard goes.
-    pub fn raise<R: ResetLine>(
-        &mut self,
+    /// raises the interrupt, whose line opens last. `reset` is the line that holds this
+    /// instance in its reset, the end of a calculation that still runs when the guard
+    /// goes: it alone ends one.
+    ///
+    /// SOURCE: `HW718_S31_ECC_20261222`.
+    pub fn raise<'a, R: ResetLine<resets::Block>>(
+        &'a mut self,
         calculation: Calculation,
-        reset: R,
-    ) -> Raising<'_, P, L, R> {
+        reset: &'a R,
+    ) -> Raising<'a, P, L, R>
+    where
+        P: ResetBy<resets::Block, R>,
+    {
         self.words.clear();
         self.words.set_enable(CalcDoneIntEna::Enabled);
         self.words.start(calculation);
@@ -259,29 +260,30 @@ impl<P: Placement, L: Right> Ecc<P, L> {
 /// the block reset, and zero written into every memory, since the reset leaves
 /// them.
 #[must_use = "the interrupt is enabled as long as this lives"]
-pub struct Raising<'a, P: Placement, L: Right + 'a, R: ResetLine> {
+pub struct Raising<'a, P: Placement, L: Right + 'a, R: ResetLine<resets::Block>> {
     // The line closes before the block is touched: fields end in their order.
     _open: L::Open<'a>,
     enabled: Enabled<'a, P, R>,
 }
 
 /// The block with its interrupt on.
-struct Enabled<'a, P: Placement, R: ResetLine> {
+struct Enabled<'a, P: Placement, R: ResetLine<resets::Block>> {
     words: &'a mut Words<P>,
-    reset: R,
+    reset: &'a R,
 }
 
-impl<P: Placement, R: ResetLine> Drop for Enabled<'_, P, R> {
+impl<P: Placement, R: ResetLine<resets::Block>> Drop for Enabled<'_, P, R> {
     fn drop(&mut self) {
         self.words.set_enable(CalcDoneIntEna::Disabled);
         self.words.clear();
-        self.reset.pulse();
+        self.reset.assert();
+        self.reset.release();
         self.words.erase();
     }
 }
 
 /// What its holder asks once the end was told. It begins no other calculation.
-impl<P: Placement, L: Right, R: ResetLine> Raising<'_, P, L, R> {
+impl<P: Placement, L: Right, R: ResetLine<resets::Block>> Raising<'_, P, L, R> {
     /// Whether the raw status stands: an end the handler did not clear.
     pub fn is_untold(&self) -> bool {
         self.enabled.words.is_raised()

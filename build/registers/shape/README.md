@@ -63,7 +63,8 @@ A unit (`unit`) is a block inside a SoC that names no chip. Its directory,
 - `type.toml`, its registers, a block type file as above, with its
   `[[interrupt-outputs]]`;
 - `unit.toml`:
-  - `[inputs]`, the roles of the `clocks` and `resets` it asks for;
+  - `[inputs]`, the roles of the `clocks` and `resets` it asks for; each reset is
+    rendered as a type of the module `resets`;
   - `[[divisions]]`, each one owner's words: `registers`, held whole, and
     `triggers`, its fields of a word of one-bit write triggers that divisions
     split; `interrupt` names the output its owner, a handler, serves;
