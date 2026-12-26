@@ -21,6 +21,7 @@ use core::task::Context;
 use oer_portable_memory_hand_over::{
     Latch, LatchRaise, LatchSet, LatchTake, QueueNotify, WakingSpscQueue,
 };
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
 use oer_protocols_ieee802_wire::Eui48;
@@ -40,12 +41,19 @@ pub enum Interface {
     AccessPoint,
 }
 
+/// Whom a link reaches, and how long it may sleep before it takes a frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Station {
+    pub(crate) address: Eui48,
+    pub(crate) sleeps: Duration,
+}
+
 /// What goes from the radio to the network.
 pub(crate) enum Down<B, const PEERS: usize, const MSDU: usize> {
-    /// The link of a peer from here on: its station, or none.
+    /// The link of a peer from here on, or none.
     Link {
         peer: Peer<PEERS>,
-        station: Option<Eui48>,
+        to: Option<Station>,
     },
     /// A buffer for a frame.
     Grant(Grant<B, PEERS, MSDU>),

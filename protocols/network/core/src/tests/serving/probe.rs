@@ -313,6 +313,7 @@ fn the_next_core_offers_nothing_unprobed() {
             Interface::serving(
                 Eui48::new(LOCAL),
                 ServingMtu::ETHERNET,
+                AGE,
                 retired.server.unwrap(),
             ),
             retired.pool,

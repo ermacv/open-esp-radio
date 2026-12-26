@@ -129,7 +129,7 @@ impl Sends<ModelRoom, 1, MSDU> for Net {
     /// A station's frames to a group go to its access point.
     const GROUP_FRAMES: u8 = 0;
 
-    fn linked(&mut self, _peer: At<1>, _station: Eui48) {
+    fn linked(&mut self, _peer: At<1>, _station: Eui48, _sleeps: Duration) {
         self.linked = true;
     }
     fn left(&mut self, _peer: At<1>) {

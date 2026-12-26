@@ -30,6 +30,7 @@ fn send(way: Way, datagrams: &[(u16, usize)]) -> (Vec<Option<Undelivered>>, Vec<
             Eui48::new(OURS),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let went = Rc::new(RefCell::new(Vec::new()));
         let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 2, 2, POOL, _, (), _, _> =

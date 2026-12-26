@@ -18,6 +18,12 @@ use oer_protocols_network_core::{
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::Dscp;
 
+/// Longer than any of these tests: what a work's age does has tests of its own.
+const AGE: oer_protocols_network_core::Age =
+    match oer_protocols_network_core::Age::new(Duration::from_secs(86400)) {
+        Some(age) => age,
+        None => panic!("it is some time"),
+    };
 /// What the host leases the device: its only address, so the same in each case.
 pub const ADDRESS: Ipv4Address = Ipv4Address::new([192, 0, 2, 100]);
 pub(crate) const OURS: Ipv4Address = Ipv4Address::new([192, 0, 2, 1]);
@@ -102,6 +108,10 @@ impl FramePort for Outbox {
         Priority::BEST_EFFORT
     }
 
+    fn sleeps(&self, _: Eui48) -> Duration {
+        Duration::ZERO
+    }
+
     fn raise(&mut self, _: Eui48, _: Priority) -> Way {
         self.raised = Raised::Something;
         Way::Raised(Asked::ANY)
@@ -173,7 +183,7 @@ pub fn with_host<D: Device, C: Case<D>>(
             tcp_terms(),
             Secret::new([0x0862, 0x0724]),
         );
-        let interface = Interface::serving(STATION, ServingMtu::ETHERNET, table.server());
+        let interface = Interface::serving(STATION, ServingMtu::ETHERNET, AGE, table.server());
         let (writes, written) = channel();
         let net = NetworkOwner::with_tcp(brand, interface, pool.plain(), Outbox::new(writes), tcp);
         let mut host = Host {

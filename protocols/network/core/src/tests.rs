@@ -24,6 +24,11 @@ use oer_protocols_network_contracts_ethernet::{
     Answer, Asked, Class, FramePort, Lent, More, Priority, Slot, Way,
 };
 
+/// Longer than any of these tests: what a work's age does has tests of its own.
+pub(crate) const AGE: crate::Age = match crate::Age::new(Duration::from_secs(86400)) {
+    Some(age) => age,
+    None => panic!("it is some time"),
+};
 const SIZE: usize = 1536;
 const BLOCKS: usize = 8;
 const LOCAL: [u8; 6] = [2, 0, 0, 0, 0, 1];
@@ -183,6 +188,10 @@ impl FramePort for Port {
         Priority::BEST_EFFORT
     }
 
+    fn sleeps(&self, _: Eui48) -> Duration {
+        Duration::ZERO
+    }
+
     fn raise(&mut self, _: Eui48, _: Priority) -> Way {
         self.raised = true;
         Way::Raised(Asked::ANY)
@@ -226,6 +235,7 @@ fn interface(address: [u8; 4], prefix: u8, gateway: Option<[u8; 4]>) -> Interfac
         )
         .unwrap(),
         Mtu::ETHERNET,
+        AGE,
     )
 }
 
@@ -1180,8 +1190,8 @@ fn a_request_refused_by_the_port_counts_for_nothing() {
         assert!(stack.poll_demand(at(0)).is_some());
         assert_eq!(
             stack.poll_deadline(),
-            None,
-            "no retry runs while one is owed"
+            Some(at(0).saturating_add(AGE.get())),
+            "no retry runs while one is owed: the datagram's age alone"
         );
     });
 }
@@ -1997,6 +2007,7 @@ fn a_new_datagram_after_a_rejected_request_asks_anew() {
     });
 }
 
+mod ages;
 mod blocks;
 mod counted;
 mod demands;

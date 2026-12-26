@@ -50,8 +50,8 @@ use oer_protocols_network_contracts_ethernet::{
     More, PortWakes as _, Priority, Slot, Taken, Way,
 };
 use oer_protocols_network_core::{
-    Arrival, BlockPlace, Interface as Address, Ipv4, Mtu, NetworkOwner, Outcome, Remote, claim,
-    with_local_network,
+    Age, Arrival, BlockPlace, Interface as Address, Ipv4, Mtu, NetworkOwner, Outcome, Remote,
+    claim, with_local_network,
 };
 use oer_protocols_network_runtime::{MemoryPolicy, Sent, Service, SocketLanes, StopLane};
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -291,6 +291,7 @@ fn link(qos: PeerQos) -> StationLink<ModelCaps> {
                 ht: None,
                 windows: [None; 8],
                 management: FrameProtection::Unprotected,
+                sleeps: Duration::ZERO,
             },
             first: SequenceNumber::ZERO,
         },
@@ -497,6 +498,7 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
                 Eui48::new(OWN),
                 Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
                 Mtu::ETHERNET,
+                Age::new(Duration::from_secs(60)).unwrap(),
             );
             let owner = NetworkOwner::new(brand, interface, pool, port);
             let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();

@@ -143,6 +143,8 @@ pub struct ClientFacts {
     pub preamble: DsssPreamble,
     pub format: ClientFormat,
     pub qos: PeerQos,
+    /// How long it may sleep before it listens to a beacon: its Listen Interval.
+    pub sleeps: Duration,
 }
 
 /// Why a client's association ended.

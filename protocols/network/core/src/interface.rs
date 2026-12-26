@@ -1,6 +1,7 @@
 //! The one interface of this core and its IPv4 addressing.
 
 use crate::dhcp::server::{NoServer, Server};
+use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 
@@ -17,6 +18,39 @@ pub struct Interface<S = NoServer> {
 pub(crate) struct Station {
     pub(crate) hardware: Eui48,
     pub(crate) mtu: Mtu,
+    pub(crate) age: Age,
+}
+
+/// How long a datagram or an echo reply may wait for a buffer of the port, since it was accepted: a
+/// policy of the composition's, one an interface.
+///
+/// One for a neighbor that sleeps waits as long as that besides ([`FramePort::sleeps`]), for its
+/// buffer can come once the neighbor has woken. Behind it
+/// it ends [`Outcome::Expired`], whatever it waited for: a link that is down, a priority that the
+/// port never lends for, a queue ahead of it. An access point's is longer than the time between two
+/// of its DTIM beacons, which a frame to a group waits for.
+///
+/// A connection's bytes have no age: their bound is the connection's own.
+///
+/// [`FramePort::sleeps`]: oer_protocols_network_contracts_ethernet::FramePort::sleeps
+/// [`Outcome::Expired`]: crate::Outcome::Expired
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Age(Duration);
+
+impl Age {
+    /// `longest`, or `None` if it is no time at all.
+    #[must_use]
+    pub const fn new(longest: Duration) -> Option<Self> {
+        if longest.as_micros() == 0 {
+            None
+        } else {
+            Some(Self(longest))
+        }
+    }
+
+    pub(crate) const fn get(self) -> Duration {
+        self.0
+    }
 }
 
 /// How an interface gets its address.
@@ -167,19 +201,19 @@ impl Ipv4 {
 
 impl<S> Interface<S> {
     /// An interface whose address its owner gives.
-    pub const fn new(hardware: Eui48, address: Ipv4, mtu: Mtu) -> Self {
+    pub const fn new(hardware: Eui48, address: Ipv4, mtu: Mtu, age: Age) -> Self {
         Self {
             addressing: Addressing::Static(address),
-            station: Station { hardware, mtu },
+            station: Station { hardware, mtu, age },
         }
     }
 
     /// An interface whose address the core's DHCP client leases, RFC 2131.
     /// `seed` is drawn by the image, from its entropy: it starts the client's
     /// transaction identifiers and retransmission jitter.
-    pub const fn dhcp(hardware: Eui48, mtu: Mtu, seed: u64) -> Self {
+    pub const fn dhcp(hardware: Eui48, mtu: Mtu, age: Age, seed: u64) -> Self {
         Self {
-            station: Station { hardware, mtu },
+            station: Station { hardware, mtu, age },
             addressing: Addressing::Dhcp { seed },
         }
     }
@@ -188,10 +222,10 @@ impl<S> Interface<S> {
 impl<'m> Interface<Server<'m>> {
     /// An interface with the address `server`'s terms give it, whose clients
     /// lease theirs from `server`, RFC 2131.
-    pub const fn serving(hardware: Eui48, mtu: ServingMtu, server: Server<'m>) -> Self {
+    pub const fn serving(hardware: Eui48, mtu: ServingMtu, age: Age, server: Server<'m>) -> Self {
         let ServingMtu(mtu) = mtu;
         Self {
-            station: Station { hardware, mtu },
+            station: Station { hardware, mtu, age },
             addressing: Addressing::Serving(server),
         }
     }

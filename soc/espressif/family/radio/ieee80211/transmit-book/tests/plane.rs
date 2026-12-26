@@ -675,6 +675,7 @@ fn link() -> (BssData<ModelCaps>, NewLink) {
             }),
             windows: [None; 8],
             management: FrameProtection::Unprotected,
+            sleeps: Duration::ZERO,
         },
         first: SequenceNumber::ZERO,
     };

@@ -6,7 +6,7 @@ use core::{mem::MaybeUninit, num::NonZeroU8, task::Context};
 use oer_hil_services_wifi_port::{self as service, Forwarded, Received, Settled};
 use oer_portable_memory_dma::arena::Loan;
 use oer_portable_records_contracts_events::EventSink;
-use oer_portable_time_values::Instant;
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -441,7 +441,7 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
     const BUFFERS: usize = LENT;
     const GROUP_FRAMES: u8 = 1;
 
-    fn linked(&mut self, peer: Peer<PEERS>, station: Eui48) {
+    fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, _sleeps: Duration) {
         if let Some(linked) = self.peers.get_mut(usize::from(peer.to_u8())) {
             *linked = Correspondent::Linked {
                 address: station.octets(),

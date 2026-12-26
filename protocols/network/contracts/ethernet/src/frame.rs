@@ -2,6 +2,7 @@
 //! came where they lie.
 
 use core::task::{Context, Poll};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
 
@@ -173,6 +174,12 @@ pub trait FramePort {
     /// The buffer is lent for the call alone, so its answer is made here and nowhere else.
     fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent;
 
+    /// How long `station` may sleep before it takes a frame: a client of an access point that
+    /// listens now and then (IEEE Std 802.11-2024, 11.2.3.10: a frame for it is not given up
+    /// sooner). [`Duration::ZERO`] for one that never sleeps, for a group, and for a station that no
+    /// link reaches.
+    fn sleeps(&self, station: Eui48) -> Duration;
+
     /// End a burst of frames: one that was written may wait for this before the port acts on it.
     fn flush(&mut self) {}
 }
@@ -220,6 +227,10 @@ impl<P: FramePort> FramePort for &mut P {
 
     fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
         P::lend(self, write)
+    }
+
+    fn sleeps(&self, station: Eui48) -> Duration {
+        P::sleeps(self, station)
     }
 
     fn flush(&mut self) {

@@ -28,6 +28,9 @@ One pair of ends is one interface, a station's or an access point's.
 Without a link a station's works wait for its access point, and a group's for the group. A work
 for a station that is no client has no way, and ends (`Way::Nowhere`).
 
+How long a client may sleep comes with its link, its Listen Interval, and is what the port answers
+`sleeps` with: the network gives up nothing for it sooner.
+
 **What a buffer is for does not change.** One that was lent for a link that ended meanwhile goes back
 unused, and what waited is raised for the link that is there.
 

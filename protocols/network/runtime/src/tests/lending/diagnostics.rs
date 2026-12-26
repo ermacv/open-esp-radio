@@ -123,6 +123,7 @@ fn a_late_loan_counts_though_its_socket_is_held() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();

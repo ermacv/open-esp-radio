@@ -1122,6 +1122,7 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
             ApManagementRequest::Association {
                 peer,
                 asked,
+                listens,
                 security,
                 legacy_rate,
                 ht_capabilities,
@@ -1135,6 +1136,7 @@ impl<T: AccessPointTypes, K: Ieee80211Capabilities, const CLIENTS: usize, const 
                         Some(ht) => ClientFormat::Ht(ht),
                     },
                     qos: asked.wmm.qos(),
+                    sleeps: door.network.beacon_interval.listened(listens),
                 });
                 door.receive_association(now, peer, asked, &security, facts, lent.random)
             }
@@ -1513,6 +1515,7 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                     },
                     windows: [None; 8],
                     management: make.management,
+                    sleeps: make.facts.sleeps,
                 };
                 make.went();
                 Owed::word(desk.courier.link(client, link))
@@ -1836,7 +1839,15 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
         let policy = self.config.policy.values();
         let place = client.slot(self.places);
         let start = admit(&self.admission, &place.client, address, security)
-            .and_then(|admitted| Ok((facts.ok_or(StatusCode::DENIED_RATES)?, admitted)))
+            .and_then(|admitted| {
+                let facts = facts.ok_or(StatusCode::DENIED_RATES)?;
+                if facts.sleeps > policy.sleep {
+                    // SOURCE: IEEE Std 802.11-2020, 9.4.1.6: the interval says for how long the
+                    // access point keeps the client's frames, and it cannot answer a shorter one.
+                    return Err(StatusCode::DENIED_LISTEN_INTERVAL_TOO_LARGE);
+                }
+                Ok((facts, admitted))
+            })
             .map_err(ApAssociationRefusal::Status)
             .and_then(
                 |(facts, admitted)| match place.passage(now, policy, random) {

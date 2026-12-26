@@ -1421,6 +1421,7 @@ fn link_data<M, K: Ieee80211Capabilities>(
             }),
             windows: [None; 8],
             management,
+            sleeps: Duration::ZERO,
         },
     }
 }

@@ -166,7 +166,7 @@ impl Sends<ModelRoom, 1, MSDU> for Net {
     const BUFFERS: usize = usize::MAX;
     const GROUP_FRAMES: u8 = 0;
 
-    fn linked(&mut self, _peer: Peer<1>, _station: Eui48) {}
+    fn linked(&mut self, _peer: Peer<1>, _station: Eui48, _sleeps: Duration) {}
     fn left(&mut self, _peer: Peer<1>) {}
     fn raised(&mut self) -> QueueSet<1> {
         self.asked += 1;
@@ -438,6 +438,7 @@ impl<'id> Radio<'_, 'id> {
                     ht: None,
                     windows: [None; 8],
                     management: FrameProtection::Unprotected,
+                    sleeps: Duration::ZERO,
                 },
                 first: SequenceNumber::ZERO,
             },

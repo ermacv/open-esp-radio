@@ -451,6 +451,7 @@ fn linked(to: &Addresses, request: &service::Stream) -> Result<Linked, service::
                     }),
                     windows: [None; 8],
                     management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+                    sleeps: Duration::ZERO,
                 },
             },
             tid,

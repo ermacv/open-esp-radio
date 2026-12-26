@@ -145,7 +145,7 @@ impl Sends<ModelRoom, PEERS, MSDU> for Nobody {
     const BUFFERS: usize = usize::MAX;
     const GROUP_FRAMES: u8 = 0;
 
-    fn linked(&mut self, _: Peer<PEERS>, _: Eui48) {}
+    fn linked(&mut self, _: Peer<PEERS>, _: Eui48, _sleeps: Duration) {}
     fn left(&mut self, _: Peer<PEERS>) {}
     fn raised(&mut self) -> QueueSet<PEERS> {
         QueueSet::EMPTY
@@ -473,6 +473,7 @@ fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
             ht: None,
             windows: [None; 8],
             management: FrameProtection::Unprotected,
+            sleeps: Duration::ZERO,
         };
         access_point.send_client(ClientCommand {
             client,
@@ -670,6 +671,7 @@ fn config() -> ApConfig<ModelCaps> {
             handshake_later: Duration::from_secs(1),
             handshake_repeats: Index::constant::<3>(),
             inactivity: Duration::from_secs(300),
+            sleep: Duration::from_secs(3),
             frame: Duration::from_millis(500),
             answer: Duration::from_millis(4),
             sae: SaePolicy {

@@ -23,6 +23,14 @@ does not hold ends its datagram `Outcome::Rejected`, and a producer's declined w
 `Outcome::Declined`; the buffer goes back unused either way. With each frame that is written the port
 is told whether more waits that the same buffer could have held.
 
+**What waits ends.** A datagram and an echo reply have an age, a policy value of the interface's
+(`Age`, given with it and without a default), from their acceptance on. One for a neighbor that
+sleeps waits as long as that besides, for it can go once the neighbor has woken: the port says how long
+(`FramePort::sleeps`), and is asked once an age is over. Behind it the work ends `Outcome::Expired`, or the reply is dropped
+(`IcmpDrop::Expired`), whatever it waited for: a link that is down, a priority that admission control
+never opens, a queue ahead. `poll_deadline` names the first of these times. A connection's bytes have
+no age, since their bound is the connection's own (`user_timeout`).
+
 **The port chooses who goes next, and the core what goes.** `raise` tells the port of every work that
 may go, by the station it goes to and the priority that the port gives its DSCP, and hears whether
 there is a way: a work for a station that no link reaches ends at once (`Outcome::Unreachable`), and

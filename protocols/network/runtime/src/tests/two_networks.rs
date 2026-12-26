@@ -82,9 +82,9 @@ fn a_station_leases_from_an_access_point_in_the_same_task() {
     with_local_network(|first| {
         with_local_network(|second| {
             let access =
-                Interface::serving(Eui48::new(LOCAL), ServingMtu::ETHERNET, table.server());
+                Interface::serving(Eui48::new(LOCAL), ServingMtu::ETHERNET, AGE, table.server());
             let (mut access, access_wire, stop_access) = network(first, access);
-            let station = Interface::dhcp(Eui48::new(STATION), Mtu::ETHERNET, 5);
+            let station = Interface::dhcp(Eui48::new(STATION), Mtu::ETHERNET, AGE, 5);
             let (mut station, station_wire, stop_station) = network(second, station);
             let watch = station.watch(Box::leak(Box::new(ConfigurationWatch::new())));
             let clock = VirtualClock::new();

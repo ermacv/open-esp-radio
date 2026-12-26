@@ -5,6 +5,7 @@
 
 extern crate std;
 
+use crate::tests::AGE;
 use crate::tests::Room;
 use oer_protocols_network_wire::ip::IpProtocol;
 use std::boxed::Box;
@@ -374,6 +375,10 @@ impl FramePort for LocalPort {
         Priority::BEST_EFFORT
     }
 
+    fn sleeps(&self, _: Eui48) -> Duration {
+        Duration::ZERO
+    }
+
     fn raise(&mut self, _: Eui48, _: Priority) -> Way {
         self.0.borrow_mut().switches.on(LineSwitch::Raised);
         Way::Raised(Asked::ANY)
@@ -504,6 +509,7 @@ fn bench<'n, B: Brand + 'n, const C: usize>(right: NetworkClaim<B>) -> Bench<'n,
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         ),
     )
 }
@@ -1625,7 +1631,10 @@ fn a_producer_held_without_an_address_offers_once_the_lease_comes_and_the_watch_
             script,
             clock,
             ..
-        } = bench_on::<_, 2>(right, Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, 7));
+        } = bench_on::<_, 2>(
+            right,
+            Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, AGE, 7),
+        );
         let first = service.watch(Box::leak(Box::new(ConfigurationWatch::new())));
         assert!(first.read().is_some());
         // Another watch ends the one before.

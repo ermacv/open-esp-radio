@@ -20,7 +20,7 @@ const DNS: [u8; 4] = [1, 1, 1, 1];
 const SEED: u64 = 0x5EED;
 
 fn dhcp_interface() -> Interface {
-    Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, SEED)
+    Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, AGE, SEED)
 }
 
 macro_rules! leasing {

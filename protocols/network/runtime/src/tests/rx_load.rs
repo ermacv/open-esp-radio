@@ -9,6 +9,7 @@
 
 extern crate std;
 
+use crate::tests::AGE;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 use std::boxed::Box;
@@ -67,6 +68,7 @@ fn a_receive_load_lends_every_frame_and_counts_its_turns() {
             Eui48::new(LOCAL),
             Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
             Mtu::ETHERNET,
+            AGE,
         );
         let wire = WirePort::default();
         {

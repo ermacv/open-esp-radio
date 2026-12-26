@@ -152,6 +152,7 @@ fn new_link(header: DataHeaderTemplate) -> NewLink {
             ht: None,
             windows: [None; 8],
             management: FrameProtection::Unprotected,
+            sleeps: Duration::ZERO,
         },
         first: SequenceNumber::ZERO,
     }
