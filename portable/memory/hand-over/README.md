@@ -57,7 +57,7 @@ for one task that waits. `Latest` is the last value one side said, for one that 
   what then is its program's to say.
 
 - `LossyQueue`: the queue of a sender that may not wait and has nowhere to keep a value. What
-  finds no room is lost and counted by the sender, and each value carries the count, so the
+  finds no room is not made, but lost and counted by the sender, and each value carries the count, so the
   receiver learns how many are missing and where. The other way goes one word, what the
   receiver wishes to be sent (`Wish`): the sender reads it before it makes a value, and nothing
   else is ordered by it.

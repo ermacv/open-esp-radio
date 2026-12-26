@@ -254,7 +254,7 @@ struct Host<'t> {
 /// through the owner.
 async fn serve(host: &mut Host<'_>) {
     let mut console = host.console.on(&host.hart, &host.timer).await;
-    oer_hil_agent::serve::<Request, _, _, _, _>(
+    oer_hil_agent::serve::<Request, _, _>(
         console.stream(),
         host.boot,
         &host.last,

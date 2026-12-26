@@ -236,7 +236,7 @@ async fn served(
             let mut observer = Observing;
             let mut lanes = oer_hil_agent::lanes::Lanes::none();
             pinned!(
-                serve = oer_hil_agent::serve::<Request, _, _, _, _>(
+                serve = oer_hil_agent::serve::<Request, _, _>(
                     console.stream(),
                     host.boot,
                     &host.last,

@@ -1,7 +1,7 @@
 //! The host link over the chip's USB console: the one mount of a program's services and of its
 //! log's lanes ([`oer_protocols_host_link_device`]).
 
-use oer_protocols_host_link_device::lanes::Lanes;
+use oer_protocols_host_link_device::lanes::LogLanes;
 use oer_protocols_host_link_device::link::{self, Identity, Writer};
 use oer_protocols_host_link_device::serve::{Run, Serve};
 use oer_protocols_host_link_wire::{Before, Table, base::ImageKeySet};
@@ -13,14 +13,14 @@ use crate::early;
 use crate::platform::Entropy;
 
 /// What the link of a program is made of, all the program's: the writer's place, what observes
-/// and what commands, split once at its composition, and its lanes: [`Lanes::none`] of a program
+/// and what commands, split once at its composition, and its lanes: [`Lanes::none`](oer_protocols_host_link_device::lanes::Lanes::none) of a program
 /// that logs nothing.
-pub struct Mount<'a, 'l, O, C, const LANES: usize, const LINES: usize> {
+pub struct Mount<'a, O, C, L> {
     pub writer: &'a mut Writer,
     pub observer: &'a mut O,
     pub commander: &'a mut C,
     /// The link's ends of its log's lanes.
-    pub lanes: &'a mut Lanes<'l, LANES, LINES>,
+    pub lanes: &'a mut L,
 }
 
 /// What the program announces in its Hello, the keys of its services, and who says that it is
@@ -84,11 +84,11 @@ impl link::Transport for Usb<'_, '_> {
 /// that heard them; its commands on the commanding value, one at a time; and the lines of its
 /// lanes, behind what the host asks. It ends for nothing but a command whose answer asks for a
 /// trap, once that is written whole.
-pub async fn serve<R, O, D, const LANES: usize, const LINES: usize>(
+pub async fn serve<R, O, D>(
     console: &mut Console<'_>,
     boot: u64,
     image: Image,
-    mount: Mount<'_, '_, O, D, LANES, LINES>,
+    mount: Mount<'_, O, D, impl LogLanes>,
 ) -> <R::Command as Run<D>>::Trap
 where
     R: Serve<O>,
@@ -107,7 +107,7 @@ where
         commander,
         lanes,
     } = mount;
-    link::run::<R, O, D, _, LANES, LINES>(
+    link::run::<R, O, D>(
         writer,
         observer,
         commander,

@@ -58,8 +58,8 @@ values and errors, and the program decides what is worth a line.
 log!(lane, Info, "ipv4 {}/{}", Ipv4(address), prefix);
 ```
 
-- **A writer waits for nothing**, host or no host. A line that finds no room is lost and counted, and
-  the host is told how many are missing and where.
+- **A writer waits for nothing**, host or no host. It asks for room first: a line that finds none is
+  not made, but lost and counted, and the host is told how many are missing and where.
 - **A line that its lane does not let through is not made**: it costs one read. How a lane begins says
   the program (`Logs::FromTheStart` down to a level, or `Logs::WhenAsked`), and the host changes it
   while the program runs. A program that is measured waits to be asked.

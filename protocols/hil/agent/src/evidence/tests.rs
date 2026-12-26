@@ -90,7 +90,7 @@ fn an_image_serves_the_evidence_beside_its_services() {
     };
     let mut writer = Writer::new();
     block_on(select(
-        run::<Beside<NoRequests>, _, _, _, 0, 1>(
+        run::<Beside<NoRequests>, _, _>(
             &mut writer,
             &mut observers,
             &mut (),
