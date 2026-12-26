@@ -884,6 +884,11 @@ pub(super) struct Around<'id, L: Queues, const P: usize = MODEL_PLACES> {
 type TurnOver<'t, 'id, P, G> = Turn<'t, P, Net<G>, Fixed<'id>, Seen, Controller, FixedDraws>;
 
 impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
+    /// The proof that the radio runs.
+    pub const fn live(&self) -> &LiveRunning<'id> {
+        self.live.as_ref().expect("the radio runs")
+    }
+
     pub fn new(
         mut port: ModelPort<'id, L, P, Frame, L::Queue>,
         live: LiveRunning<'id>,
@@ -1096,7 +1101,7 @@ pub(super) fn station_over<
     let DataPlace::Rested(data) = engine.data() else {
         panic!("a new engine's data is stopped");
     };
-    let mut flowing = data.flows();
+    let mut flowing = data.flows(around.live());
     let _ = open_gate!(flowing, around);
     let PeerPlace::Free(free) = flowing.access_point() else {
         panic!("the peer is free");
@@ -2104,7 +2109,7 @@ fn a_station_without_a_link_refuses_what_the_network_offers_at_once() {
         let DataPlace::Rested(data) = engine.data() else {
             panic!("stopped");
         };
-        let _ = data.flows();
+        let _ = data.flows(around.live());
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.net.home(), [1]);
@@ -2363,7 +2368,7 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
         };
         // The second run is as the first: the same places, the gate opened
         // again, a new link, and a frame that goes and comes home.
-        let mut flowing = data.flows();
+        let mut flowing = data.flows(around.live());
         let _ = open_gate!(flowing, around);
         let PeerPlace::Free(free) = flowing.access_point() else {
             panic!("the peer rests free");
@@ -2409,7 +2414,7 @@ fn flow_again<'id>(engine: &mut StationEngine<'_, 'id, 8>, around: &mut Around<'
     let DataPlace::Rested(data) = engine.data() else {
         panic!("the data is stopped");
     };
-    let mut flowing = data.flows();
+    let mut flowing = data.flows(around.live());
     let _ = open_gate!(flowing, around);
     let PeerPlace::Free(free) = flowing.access_point() else {
         panic!("the peer rests free");
@@ -2515,7 +2520,7 @@ where
     let DataPlace::Rested(data) = engine.access_point() else {
         panic!("a new engine's data is stopped");
     };
-    let mut flowing = data.flows();
+    let mut flowing = data.flows(around.live());
     let _ = open_gate!(flowing, around);
     for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
         let PeerPlace::Free(free) = flowing.client(Client::new(peer).unwrap()) else {
@@ -3070,7 +3075,7 @@ fn an_access_points_halt_reports_its_single_unknown_once_at_the_radio_s_stop() {
         let DataPlace::Rested(data) = engine.access_point() else {
             panic!("the data is stopped");
         };
-        let _ = data.flows();
+        let _ = data.flows(around.live());
         assert!(matches!(engine.access_point(), DataPlace::Flowing(_)));
     });
 }

@@ -1328,6 +1328,22 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         self.counts.calls = self.counts.calls.saturating_add(1);
     }
 
+    /// A call that writes a link or an interface: the data flows by the proof of a run, so none comes
+    /// before a start is confirmed. One behind the stop's request finds what the stop took with it.
+    ///
+    /// # Panics
+    ///
+    /// The radio is stopped, or still starts: what is written there is lost in a port of a chip.
+    #[track_caller]
+    fn writes(&mut self) {
+        self.call();
+        assert!(
+            !matches!(self.phase, Phase::Stopped | Phase::Starting),
+            "a link or an interface is written of a radio that does not run: {:?}",
+            self.phase,
+        );
+    }
+
     /// Whoever polls with `cx` is woken by what comes next.
     fn waits(&self, cx: &Context<'_>) {
         if !self.has(Fault::WakesNobody) {
@@ -2809,7 +2825,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         peer: IndividualAddress,
         key: &Ccmp128Key,
     ) {
-        self.call();
+        self.writes();
         let place = ChainKey::Pairwise(slot.at());
         self.key_written::<I>(place);
         let key = match self.has(Fault::KeyUnwritten) {
@@ -2825,7 +2841,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         _token: Sealed,
         key: &InstalledPairwise<'id, I>,
     ) {
-        self.call();
+        self.writes();
         let place = ChainKey::Pairwise(key.at());
         self.key_written::<I>(place);
         self.set_pairwise::<I>(key.at(), None);
@@ -2840,7 +2856,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         key_id: GroupKeyId,
         key: &Ccmp128Key,
     ) {
-        self.call();
+        self.writes();
         let place = ChainKey::Group(slot.at());
         self.key_written::<I>(place);
         let key = *key.as_bytes();
@@ -2853,7 +2869,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         _token: Sealed,
         installed: &InstalledGroup<'id, I>,
     ) {
-        self.call();
+        self.writes();
         let place = ChainKey::Group(installed.at());
         self.key_written::<I>(place);
         self.set_group::<I>(installed.at(), None);
@@ -2867,7 +2883,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         slot: &AgreementSlot<'id, I>,
         agreement: &SupportedBlockAck<Self::Caps>,
     ) {
-        self.call();
+        self.writes();
         let (peer, tid, start, window) = agreement.get();
         let tid = match self.has(Fault::TidUnwritten) {
             true => Tid::constant::<0>(),
@@ -2883,7 +2899,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
     }
 
     fn end_agreement<I: InterfaceRole>(&mut self, _token: Sealed, agreement: &Agreement<'id, I>) {
-        self.call();
+        self.writes();
         self.set_agreement::<I>(agreement.at(), None);
     }
 }
@@ -2899,7 +2915,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
         rule: &I::Receive<Self::Caps>,
         protection: InterfaceProtection,
     ) {
-        self.call();
+        self.writes();
         let protection = match self.has(Fault::SettingDropsProtection) {
             true => InterfaceProtection::Open,
             false => protection,
@@ -2915,7 +2931,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
         rule: &I::Receive<Self::Caps>,
         protection: InterfaceProtection,
     ) {
-        self.call();
+        self.writes();
         let Some(held) = self.of::<I>().receive else {
             return;
         };
@@ -2928,7 +2944,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
     }
 
     fn end_receive<I: InterfaceRole>(&mut self, _token: Sealed, _receiving: &Receiving<'id, I>) {
-        self.call();
+        self.writes();
         if !self.has(Fault::EndLeavesReceive) {
             self.set_receive::<I>(None);
             self.of::<I>().ends_protection();
@@ -2936,14 +2952,14 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
     }
 
     fn start_tsf(&mut self, _token: Sealed, _stopped: &TsfStopped<'id>) -> Instant {
-        self.call();
+        self.writes();
         self.program(Programmed::Tsf(TsfIs::Running(self.clock)));
         self.access_point.tsf = Some(self.clock);
         self.clock
     }
 
     fn stop_tsf(&mut self, _token: Sealed, _running: &TsfRunning<'id>) {
-        self.call();
+        self.writes();
         if self.access_point.tsf.is_none() {
             self.counts.tsf_stopped_twice = self.counts.tsf_stopped_twice.saturating_add(1);
         }
@@ -2954,7 +2970,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
     }
 
     fn set_values(&mut self, values: ValueCommand) {
-        self.call();
+        self.writes();
         let programmed = match values {
             ValueCommand::SetHe(he) => {
                 self.values.he = Some(he);

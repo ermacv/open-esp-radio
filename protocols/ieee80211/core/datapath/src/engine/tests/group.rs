@@ -540,7 +540,7 @@ fn the_groups_link_ends_with_the_data() {
         let DataPlace::Rested(data) = engine.access_point() else {
             panic!("its places rest");
         };
-        let mut flowing = data.flows();
+        let mut flowing = data.flows(around.live());
         let _ = open_gate!(flowing, around);
         link(engine, &mut around, LinkProtection::Ccmp);
         install(engine, &mut around, 1);

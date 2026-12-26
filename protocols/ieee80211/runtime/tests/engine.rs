@@ -339,16 +339,19 @@ impl<'id> Parties<'id, Port<'id>> for Radio<'_, 'id> {
     fn tell(&mut self, tell: Tell<'id>) {
         match tell {
             Tell::EndTokens(order) => self.order = Some(order),
-            Tell::DataFlows => {
-                let _ = data!(self, Rested).flows();
-                self.heard.push(Heard::Flows);
-            }
+            Tell::DataFlows => self.heard.push(Heard::Flows),
             Tell::EndBinding | Tell::StopNetwork => {}
         }
     }
     fn ended(&mut self, ended: Ended<'id>) {
         match ended {
             Ended::Request(end, permit) => {
+                // A start's end, not a move's: the data flows by the proof that comes with it.
+                if let Permit::Live(Live::Running(live)) = &permit
+                    && let DataPlace::Rested(data) = self.engine.data::<StationPart<'_, '_>>()
+                {
+                    let _ = data.flows(live);
+                }
                 self.permit = Some(permit);
                 self.heard.push(match end {
                     Ok(End::Started) => Heard::Started,

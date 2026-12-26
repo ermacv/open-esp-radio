@@ -66,7 +66,7 @@ or build dependency turns that on (`oer-tools-test-layers`,
 | `Starting`, `Retuning`, `Stopping` | `start`, `retune`, `stop` | the machine | their polls |
 | `RetuneFailed` | a failed retune (`RetuneFailure`, the retune poll's error) | the machine | `stop` |
 | `Running` | a confirmed start or retune | the machine | `retune`, `stop` |
-| `LiveRunning` | the same, beside `Running` | the radio's controller, with the request's end; the machine from a retune's request to its begin | `retune`; lent to `ShutGate::open` |
+| `LiveRunning` | the same, beside `Running` | the radio's controller, with the request's end; the machine from a retune's request to its begin | `retune`; lent to `ShutGate::open` and to what makes the data flow |
 | `StopRight` | the install | the machine, lent to a stop | `release` |
 | `Retired` | `retire`, with `Stopped` and `UnitsHome` | the machine | `release` |
 | `PairwiseSlot<'id, I>`, `GroupSlot<'id, I>`, `AgreementSlot<'id, I>`, `ReceiveOff<'id, I>` and their installed or set forms (an interface's) | the install (empty, off); the write that installs, adds, sets or removes them | their places (`KeyPlace`, `GroupPlace`, `AgreementPlace`, `RulePlace`) | the places' transitions |
@@ -165,7 +165,7 @@ the radio's `Stopped`.
 A run has two halves, which a confirmed start or retune makes and nothing
 else does (`tests/ui/second_live_running.rs`, `copied_live_running.rs`):
 `Running`, the machine's, all a stop needs, and `LiveRunning`, the
-controller's, which opens the gate. A retune takes both
+controller's, which opens the gate and lets the data flow. A retune takes both
 (`tests/ui/retune_with_one_half.rs`), and its request is made under the shut
 gate: so it begins with the gate shut, and nothing opens the gate before it
 ends. The controller's half of an interrupted run opens nothing: the data is

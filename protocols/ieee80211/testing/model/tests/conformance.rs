@@ -1,14 +1,16 @@
 //! The conformance suite over the model port.
 
+use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregatePpdu, ChainKey, Channel, ChannelWidth, Contention, Delivery, FrameSet,
-    FrontLength, GateNow, InterfaceRole, Joins, Laying, LayoutRights, PairwiseAt, PhyRate,
-    PortPools, PortRates, Ppdu, Protection, Publish, Published, RadioPort, ReceiveRule,
-    RegulatedChannel, Round, Running, RxMeta, Seal, Sent, Settlement, SingleEnd, SingleResponse,
-    StartPoll, Station, StationReceive, StopFrom, StopPoll, StopRight, SupportedChannel,
-    SupportedFilter, TxOutcome, TxPort, TxResponse, TxStage,
+    FrontLength, GateNow, InterfaceProtection, InterfaceRole, Joins, Laying, LayoutRights,
+    LiveRunning, PairwiseAt, PhyRate, PortPools, PortRates, Ppdu, Protection, Publish, Published,
+    RadioPort, ReceiveOff, ReceiveRule, RegulatedChannel, Round, RuleNow, RulePlace, Running,
+    RxMeta, Seal, Sent, Settlement, SingleEnd, SingleResponse, StartPoll, Station, StationReceive,
+    StopFrom, StopPoll, StopRight, Stopped, SupportedChannel, SupportedFilter, TxOutcome, TxPort,
+    TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
@@ -593,10 +595,67 @@ fn a_stop_ends_everything_on_the_air_fails_when_the_stop_leaves_them() {
     });
 }
 
+/// The model's run, which starts at once.
+fn started<'id, L: Served>(
+    model: &mut Model<'id, L>,
+    stopped: Stopped<'id>,
+) -> (Running<'id>, LiveRunning<'id>) {
+    let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+    let starting = model.port.start(stopped, channel(1), Instant::EPOCH);
+    let Ok(StartPoll::Running(running, live)) =
+        model.port.poll_start(starting, &mut cx, Instant::EPOCH)
+    else {
+        panic!("the model starts at once");
+    };
+    (running, live)
+}
+
+/// Our interface's rule set on the model's port, whatever its radio does.
+fn sets_a_rule<'id>(port: &mut Port<'id, StationModel>, off: ReceiveOff<'id, Station>) {
+    let mut place = RulePlace::new(off);
+    let RuleNow::Off(off) = place.now() else {
+        panic!("a new place holds no rule");
+    };
+    let own = oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1]));
+    let _ = off.set(
+        port,
+        own.unwrap(),
+        &StationReceive::OtherBssManagement,
+        InterfaceProtection::Open,
+    );
+}
+
+/// A write of a radio that was never started is lost in a port of a chip: here it ends the test.
+#[test]
+#[should_panic(expected = "does not run: Stopped")]
+fn a_write_before_a_start_ends_the_test() {
+    installed(|mut model, rights| {
+        sets_a_rule(
+            &mut model.port,
+            rights.data.expect("the rights are home").receive,
+        );
+    });
+}
+
+/// So does one of a radio whose start is not confirmed.
+#[test]
+#[should_panic(expected = "does not run: Starting")]
+fn a_write_while_a_start_goes_on_ends_the_test() {
+    installed(|mut model, rights| {
+        let stopped = rights.stopped.expect("the radio is stopped");
+        let _starting = model.port.start(stopped, channel(1), Instant::EPOCH);
+        sets_a_rule(
+            &mut model.port,
+            rights.data.expect("the rights are home").receive,
+        );
+    });
+}
+
 /// A round that got nothing of the ring does not service it again.
 #[test]
 fn an_empty_ring_is_serviced_once_a_round_too() {
-    installed_past_the_rules::<StationModel>(|mut model, _rights| {
+    installed_past_the_rules::<StationModel>(|mut model, rights| {
+        let _run = started(&mut model, rights.stopped.expect("the radio is stopped"));
         for landed in 0..3 {
             for _ in 0..landed {
                 let mut frame = [0; 40];
@@ -606,7 +665,7 @@ fn an_empty_ring_is_serviced_once_a_round_too() {
                     .land(&frame, RxMeta::unavailable(channel(1).channel()));
             }
             let before = model.port.counts().services;
-            let mut round = Round::open(&mut model.port, oer_portable_time_values::Instant::EPOCH);
+            let mut round = Round::open(&mut model.port, Instant::EPOCH);
             let given = (0..landed + 2)
                 .filter_map(|_| round.staged().map(|unit| round.release(unit)))
                 .count();

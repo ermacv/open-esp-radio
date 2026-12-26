@@ -300,7 +300,7 @@ macro_rules! flows {
         let DataPlace::Rested(rested) = $engine.access_point() else {
             panic!("the data rests");
         };
-        let ((), _) = rested.flows().gate(&mut turn!($port), |gate, port| {
+        let ((), _) = rested.flows($live).gate(&mut turn!($port), |gate, port| {
             let GateNow::Shut(shut) = gate else {
                 panic!("the gate is shut");
             };
