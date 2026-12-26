@@ -48,6 +48,11 @@ impl Ccmp128Key {
         self.key.as_bytes()
     }
 
+    /// Whether `other` is the same key, in a time that says nothing of where they differ.
+    pub fn is(&self, other: &Self) -> bool {
+        subtle::ConstantTimeEq::ct_eq(self.as_bytes().as_slice(), other.as_bytes()).into()
+    }
+
     /// Lend the key to an AES-128 engine, for a model of the port that runs
     /// CCMP itself, without a copy a frame.
     pub const fn aes_key(&self) -> &oer_portable_crypto_contracts_engine::Aes128Key {
@@ -58,5 +63,21 @@ impl Ccmp128Key {
 impl core::fmt::Debug for Ccmp128Key {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter.write_str("Ccmp128Key(..)")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_is_itself_and_differs_by_any_octet() {
+        let key = Ccmp128Key::new(&[7; 16]);
+        assert!(key.is(&Ccmp128Key::new(&[7; 16])));
+        for octet in 0..16 {
+            let mut other = [7; 16];
+            other[octet] = 6;
+            assert!(!key.is(&Ccmp128Key::new(&other)));
+        }
     }
 }

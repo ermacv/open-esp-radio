@@ -508,17 +508,7 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
         2,
         "760/2",
     ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs",
-        1,
-        "758/17",
-    ),
     ("protocols/network/runtime/src/service.rs", 1, "759/2"),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine/group_keys.rs",
-        1,
-        "758/17",
-    ),
     ("protocols/network/runtime/src/boundary.rs", 1, "759/2"),
 ];
 /// S5: values bound to a name that says they are unused (`let _name = …;`),

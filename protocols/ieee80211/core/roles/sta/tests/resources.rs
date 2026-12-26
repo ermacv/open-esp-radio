@@ -91,11 +91,11 @@ impl<'id> StaTypes for Types<'id> {
     type RxMeta = Measured;
 }
 fn construct<'p, 'id, const G: usize>(
-    room: &'p mut core::mem::MaybeUninit<StationRoom<'p, 'id, Types<'id>, Caps, Callbacks>>,
-    config: StaConfig<Caps, Callbacks>,
+    room: &'p mut core::mem::MaybeUninit<StationRoom<'p, 'id, Types<'id>, Caps>>,
+    config: StaConfig<Caps>,
     places: StationPlaces<'id>,
 ) -> (
-    oer_portable_memory_placement::Occupied<'p, Station<'p, 'id, Types<'id>, Caps, Callbacks>>,
+    oer_portable_memory_placement::Occupied<'p, Station<'p, 'id, Types<'id>, Caps>>,
     oer_protocols_ieee80211_core_roles_sta::machine::StaCommandCredits<'id>,
 ) {
     Station::build::<G>(
@@ -117,17 +117,6 @@ fn construct<'p, 'id, const G: usize>(
         },
         oer_protocols_ieee80211_core_roles_sta::machine::GroupCapacity::new(),
     )
-}
-
-struct Callbacks(oer_portable_crypto_software_aes::SoftwareAes128);
-impl oer_protocols_ieee80211_core_roles_sta::machine::StaCallbacks for Callbacks {
-    type AesEngine = oer_portable_crypto_software_aes::SoftwareAes128;
-    fn nonce(&mut self) -> [u8; 32] {
-        [0; 32]
-    }
-    fn aes_engine(&mut self) -> &mut Self::AesEngine {
-        &mut self.0
-    }
 }
 
 #[test]

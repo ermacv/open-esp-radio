@@ -2,8 +2,8 @@
 use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
 use oer_protocols_ieee80211_core_roles_sta::machine::{StaRequest, StaTypes, Station};
 
-pub fn submit<'id, T: StaTypes, K: Ieee80211Capabilities, C: oer_protocols_ieee80211_core_roles_sta::machine::StaCallbacks>(
-    station: &mut Station<'_, 'id, T, K, C>,
+pub fn submit<'id, T: StaTypes, K: Ieee80211Capabilities>(
+    station: &mut Station<'_, 'id, T, K>,
     now: oer_portable_time_values::Instant,
     request: StaRequest<'id, T::ConfigurationPath>,
 ) {

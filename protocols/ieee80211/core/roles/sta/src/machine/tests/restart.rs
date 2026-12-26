@@ -5,8 +5,8 @@ use oer_protocols_ieee80211_core_arbiter::ArbiterEnd;
 fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
     installed(|mint| {
         let (mut world, _) = wpa2_connected::<2>(mint);
-        let nonce_calls = world.station.config.callbacks.nonce_calls;
-        assert!(nonce_calls > 0);
+        let draws = world.random.draws;
+        assert!(draws > 0);
         let previous_epoch = world.station.epochs.current();
         // The service takes the link back before the station finishes.
         world.unlink();
@@ -37,9 +37,8 @@ fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
             notices,
             [StaNotice::Disconnected(StaDisconnectReason::Requested)]
         );
-        let deferred = world.station.rested().ok().unwrap().restart(permits);
-        assert_eq!(world.station.config.callbacks.nonce_calls, nonce_calls);
-        assert!(matches!(deferred, DeferredEapol::Empty));
+        world.station.rested().ok().unwrap().restart(permits);
+        assert_eq!(world.random.draws, draws);
         world.take();
         // The port's stop was the end of the last run's keys, its receive
         // rule and its HE association: the restarted station owes nothing
@@ -66,7 +65,7 @@ fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
         )
         .unwrap();
         world.receive(at(85), &eapol_frame(m1.as_bytes()));
-        assert_eq!(world.station.config.callbacks.nonce_calls, nonce_calls + 1);
+        assert_eq!(world.random.draws, draws + 1);
         let ptk = Pmk::from_bytes(PMK).derive_ptk(
             oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
             oer_protocols_ieee80211_core_security_rsn::PtkContext {

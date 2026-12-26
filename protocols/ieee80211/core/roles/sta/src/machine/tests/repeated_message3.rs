@@ -354,7 +354,7 @@ fn original_d4_deadline_with_a_deferred_m3_fails_once_even_if_the_old_m4_later_d
 }
 
 #[test]
-fn disabled_returns_both_deferred_frame_owners_at_finish() {
+fn a_disabled_link_takes_what_it_deferred_along() {
     for initial in [false, true] {
         installed(|mint| {
             let (mut world, ptk) = if initial {
@@ -375,22 +375,10 @@ fn disabled_returns_both_deferred_frame_owners_at_finish() {
                 State::Leave(ref leave) if leave.step == LeaveStep::Disabled
             ));
             assert_eq!(world.frames.len(), before);
-            world
-                .station
-                .finish(StaDisconnectReason::Requested, world.arbiter);
-            let DeferredEapol::Both { message3, group } = world.station.take_deferred() else {
-                panic!("disable must return both affine owners")
-            };
-            for (frame, counter) in [(message3.into_frame(), 4), (group.into_frame(), 5)] {
-                assert_eq!(frame.key_frame().unwrap().replay_counter().get(), counter);
-                assert!(
-                    frame
-                        .key_frame()
-                        .unwrap()
-                        .check_mic(&ptk, &mut SoftwareAes128)
-                        .is_ok()
-                );
-            }
+            let mut world = restarted(world);
+            world.take();
+            world.run(at(60));
+            assert_eq!(world.frames.len(), before, "nothing of it is answered");
         });
     }
 }

@@ -285,6 +285,48 @@ fn a_renewal_with_other_elements_ends_the_connection() {
     });
 }
 
+/// A Message 3 that comes again while Message 4 is out, and with another group key: the delivered
+/// Message 4 brought the first one alone, so the other is installed behind an answer of its own. An
+/// undelivered one goes again with the other.
+#[test]
+fn another_group_key_that_comes_while_message_4_is_out_is_installed() {
+    installed(|mint| {
+        let (mut world, before) = message4_out(mint);
+        world.receive_verified(at(52), &message3(5, 1, 0x88));
+        world.outcomes.push_back(FrameEnd::Delivered);
+        world.end_transmissions(at(53));
+        assert!(matches!(
+            key_work(&mut world)[..],
+            [Seen::InstallPairwise(_), Seen::InstallGroup(2)]
+        ));
+        world.run(at(53));
+        // The first handshake's key had this ID.
+        assert_eq!(
+            key_work(&mut world),
+            [Seen::RemoveKey, Seen::InstallGroup(1)]
+        );
+        assert_eq!(response_counters(&world, before), [4, 5]);
+        assert!(world.station.is_connected());
+        assert!(world.groups().contains(&(1, 0x88)));
+    });
+    installed(|mint| {
+        let (mut world, before) = message4_out(mint);
+        world.receive_verified(at(52), &message3(5, 1, 0x88));
+        end_message4(&mut world, at(53), FrameEnd::NotAcknowledged);
+        assert_eq!(key_work(&mut world), []);
+        end_message4(&mut world, at(54), FrameEnd::Delivered);
+        assert!(matches!(
+            key_work(&mut world)[..],
+            [
+                Seen::InstallPairwise(_),
+                Seen::RemoveKey,
+                Seen::InstallGroup(1)
+            ]
+        ));
+        assert_eq!(response_counters(&world, before), [4, 5]);
+    });
+}
+
 /// The end of Message 4 comes once the engine has the new keys in place: until then it is out, and
 /// nothing of the station's goes. A Message 3 that came again meanwhile is answered by it.
 #[test]

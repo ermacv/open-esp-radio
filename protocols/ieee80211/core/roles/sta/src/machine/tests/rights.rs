@@ -346,7 +346,7 @@ fn a_finished_station_has_its_places_on_both_sides_of_the_runs_end() {
                 let Ok(rested) = world.station.rested() else {
                     panic!("both are home");
                 };
-                let _last = rested.restart(given);
+                rested.restart(given);
                 assert!(matches!(world.station.state, State::Idle));
                 assert_eq!(world.station.rested().err(), Some(NotRested::Runs));
                 world.arbiter.begins(channel(1));

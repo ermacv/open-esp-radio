@@ -35,8 +35,7 @@ start): the station forgets its keys, an operation out included, which
 has no end, its configuration and its HE association. A frame out at the finish keeps its place until
 its end arrives, across a restart; an operation of the curve engine is not
 the port's, and its completion still comes too. `Station::poll_output` then gives the requests'
-ends and the one lifecycle notice, and `Station::take_deferred` the frames
-its RSN deferred.
+ends and the one lifecycle notice. The EAPOL frames that its RSN deferred ended with their link.
 
 The finish may lie before the arbiter's end of the run or behind it. A lease whose end is not told yet is
 the arbiter's until its notice, and the notice goes to the finished station as to every other
@@ -100,7 +99,7 @@ cell is the free one, so no record is copied.
 **No step of the station computes a point.** Its SAE exchange
 (`join::sae::StaSaeAuthentication`, a sum that changes in the join's place)
 asks a curve engine for one operation at a time: `StaAction::Compute` is
-started, and `StaInput::Computed` brings its completion. Our Commit takes 2
+started, and `Station::computed` brings its completion. Our Commit takes 2
 operations by hash to element and 42 by hunting and pecking, the keys 4. An
 engine that stops ends that attempt with `StaSaeFailure::EngineStopped`, which
 is no word about the password, and nothing is asked again.
@@ -194,9 +193,7 @@ The owner and its software secrets end with the association.
 
 An unprotected class-2/3 disconnect to the station alone, and none to everybody (IEEE Std
 802.11-2024, 11.13), starts the existing SA Query procedure,
-using fresh randomness from `StaConfig::callbacks`. The concrete `StaCallbacks`
-provider also supplies the composition's HE padding policy and retains its
-state through station retirement and restart. Requests and responses go
+with a transaction drawn from the source that the step is lent. Requests and responses go
 under the installed pairwise key; only a matching protected response ends
 the query. Retry and absolute timeout wake independently of receive traffic.
 One pending response is retained while control TX is busy; additional peer
@@ -381,8 +378,8 @@ The station has no network until `Station::set_profile` gives it a
 get (`AlreadyConnected` or `Transitioning`). The profile stays for every later
 Connect until the next replaces it; the previous profile's PMK and SAE
 password erase on drop, and the PMKSA cache forgets that SSID's
-associations. Every connection phase reads the profile its Connect was
-admitted with.
+associations. Every connection phase is lent the profile its Connect was
+admitted with: a station without one has no step to take.
 
 The station encodes every frame in one block, a buffer that the port lent it, and gives it to its
 engine with a ticket (`StaAction::Command`). The frame's end brings both back (`StaInput::Ended`),
@@ -449,7 +446,7 @@ Malformed A-MSDU subframes retain their error instead of disappearing from
 an iterator.
 
 M3 and protected GM1 authenticate before entering the exchange. Each kind has
-one affine deferred-frame owner (`PendingM3`, `PendingGroupM1`); a newer valid
+one place for the frame that is deferred; a newer valid
 counter replaces its predecessor. Invalid MICs and counters no greater than
 the processed or same-kind deferred frontier are counted protocol drops, not
 lifecycle refusals. M3 and GM1 share one replay frontier; deferred frames
@@ -457,6 +454,19 @@ run in ascending counter order at successive M4/GM2 TX terminals, whatever
 their delivery outcomes. A key message whose counter was used is dropped, however
 often it is played, and draws no answer. Every M4 mirrors the received
 M3's MAC protection; an open M3 produces an open M4 even with an installed PTK.
+
+An unprotected Deauthentication or Disassociation that comes before the first key of an association which
+protects its management frames is dropped, as the station may (IEEE Std 802.11-2024, 12.6.17): it may be
+anybody's. Where it was the access point's, the handshake's deadline ends the link.
+
+**A draw may be refused.** Without a nonce, or with one of zeros, a handshake, a renewal or an SA Query does
+not begin and is not tried with another: the link ends by `StaDisconnectReason::NoRandom`, and the access
+point is told.
+
+**A frame that is not made ends as one that nobody heard.** The block of the station's frames has room for
+the longest (`STA_FRAME_CAPACITY`). Where one has none all the same, a scan listens without its probe, an
+authentication fails by its attempts, an association and a handshake by their deadlines, and a connected
+station stays.
 
 **The access point may renew the pairwise key inside the connection** by a
 second four-way handshake (`Rekey::Renewal`). The order differs from the first
@@ -473,6 +483,8 @@ the station has already is not installed again.
   probably still has: its Message 3 comes again, under a larger counter, and is
   answered. Six seconds after the first
   (`RSN_STA_MESSAGE3_TIMEOUT`) the station leaves.
+- A Message 3 that comes again while Message 4 is out may bring another group key. Delivered, that
+  Message 4 brought the first one: the other is installed then, behind an answer of its own.
 - Message 4 ends once the keys are written, and until then the station sends nothing of its own.
 - A Message 3 with other elements than the access point's beacon ends the
   connection with a Deauthentication.
@@ -483,18 +495,13 @@ The station keeps the association's PMK for this (`ConnectedRsn::pmk`) and asks
 for no renewal itself.
 
 Every AES operation of the station runs in the step over the synchronous
-AES-128 engine the composition supplies through its callbacks
-(`StaCallbacks::AesEngine`, lent by `aes_engine`): the key-data unwrap
+AES-128 engine that the step is lent (`StaLent`, beside the source of its nonces): the key-data unwrap
 (RFC 3394, `oer-portable-crypto-modes`'s `rfc3394::unwrap`), Message 3's when the
 handshake takes it and a connected rekey's in the action turn that follows;
 the AES-CMAC EAPOL-Key MIC of PSK-SHA256 and SAE; and the BIP of
 received management frames to the group. Those to the station alone the port opened and the data
-engine counted. A refusal drops such a frame like one
-that does not verify and leaves its replay state unchanged. An engine held in
-the station's callbacks is debt by the rule of
-[`docs/architecture.md`, "Ownership"](../../../../../docs/architecture.md#ownership),
-removed when the roles are written (the plan's step "the radio's controller
-and the roles"). The machine stays sans-IO: it names
+engine engine counted. A refusal drops such a frame like one
+that does not verify and leaves its replay state unchanged. The machine stays sans-IO: it names
 no hardware type, and a composition may supply a software block or a chip's
 accelerator behind the same trait. An engine's refusal fails the unwrap like
 key data that fails its integrity check. No unwrap is in flight across
@@ -505,8 +512,7 @@ under the original D4 M1/M3 deadline. Only a delivered M4 opens application
 data. Replacing a deferred frame never extends that deadline. Connected has
 no group rekey or repeated-M3 timeout, the renewal's apart: the port guarantees a finite TX terminal,
 including watchdog Indeterminate. The AP ends an unsuccessful exchange by
-deauthentication. Disabled enters Leave; once the station finishes, it gives
-both deferred owners back (`Station::take_deferred`), and no cleanup
+deauthentication. Disabled enters Leave, and no cleanup
 operation is sent to a disabled port. The rustdoc of
 [`deferred_eapol`](src/machine/deferred_eapol.rs) links the pinned vendor replay,
 group-exchange and TX-callback paths and its empty auth-timeout cancellation.
@@ -636,9 +642,6 @@ Module tests exercise stale handshake and rule ends and what is said of a group 
   confirmation; the link holds its data until then, so protected data
   received meanwhile is refused (`RxRefusal::LinkHeld`), and `leave_handshake`
   sends a protected Deauthentication before confirmation.
-- **Unprotected Deauthentication/Disassociation before PTK install is
-  ignored** on a PMF link (`machine.rs::received_management`, the
-  `Handshake` arm). The station stays in a dead handshake.
 - **`Moved` is ignored in `Confirming`**
   (`machine.rs`, `StationNotice::Moved`): only `Connected` reacts.
 - **No modem sleep.** Only `power_save.rs` is in the machine: the station
@@ -662,8 +665,3 @@ Module tests exercise stale handshake and rule ends and what is said of a group 
   wire code); `pub` fields on
   `StaCommandTerminal`, `StaSaeTransmission`, `StaSaePmk`; `data.rs::DataRefusal::NoTokens` without a
   typed wake; one EAPOL error aborts the rest of an A-MSDU.
-
-**Security (A-MSDU and keys)**
-
-- **Non-constant-time comparison** of GTK/IGTK material in
-  `machine/group_keys.rs` `GroupKeys::next`.
