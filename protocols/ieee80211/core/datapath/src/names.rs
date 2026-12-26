@@ -224,16 +224,25 @@ impl<const COUNT: usize> PeerSet<COUNT> {
 
     /// The places, in their order.
     pub(crate) fn each(self) -> impl Iterator<Item = Index<COUNT>> {
-        let mut left = self.0;
+        let mut left = self;
         core::iter::from_fn(move || {
-            if left == 0 {
-                return None;
-            }
-            let place = left.trailing_zeros();
-            left &= left.wrapping_sub(1);
-            // Below `COUNT`: no other bit is set.
-            Some(Index::residue(usize::try_from(place).unwrap_or(0)))
+            let first = left.first()?;
+            left = left.less(left.lowest());
+            Some(first)
         })
+    }
+
+    /// The set of its first alone. Without it a set has one less, whatever its word holds: so a walk
+    /// that takes it out ends.
+    pub(crate) const fn lowest(self) -> Self {
+        Self(self.0 & self.0.wrapping_neg())
+    }
+
+    /// The first of them.
+    pub(crate) fn first(self) -> Option<Index<COUNT>> {
+        // Below `COUNT`: no other bit is set.
+        let place = usize::try_from(self.0.trailing_zeros()).unwrap_or(0);
+        (!self.is_empty()).then(|| Index::residue(place))
     }
 }
 

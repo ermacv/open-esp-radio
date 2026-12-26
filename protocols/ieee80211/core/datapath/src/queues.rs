@@ -221,28 +221,37 @@ impl<const PEERS: usize> QueueSet<PEERS> {
     pub(crate) fn each_of(
         &self,
         category: WmmAccessCategory,
-    ) -> impl Iterator<Item = QueueId<PEERS>> {
-        self.in_category(category)
-            .each()
-            .flat_map(move |peer| QueueId::of_category(Peer::of_index(peer), category))
-            .filter(|queue| self.has(*queue))
+    ) -> impl Iterator<Item = QueueId<PEERS>> + use<PEERS> {
+        let tids = tids(category);
+        let mut left = tids.map(|tid| self.of_tid(tid));
+        core::iter::from_fn(move || taken(&mut left, &tids))
     }
 
     /// Its queues, by peer and TID.
-    pub fn each(&self) -> impl Iterator<Item = QueueId<PEERS>> {
-        let peers = self.0.iter().copied().fold(PeerSet::EMPTY, PeerSet::or);
-        peers
-            .each()
-            .flat_map(|peer| {
-                WmmUserPriority::ALL.map(|tid| QueueId::new(Peer::of_index(peer), tid))
-            })
-            .filter(|queue| self.has(*queue))
+    pub fn each(&self) -> impl Iterator<Item = QueueId<PEERS>> + use<PEERS> {
+        let mut left = self.0;
+        core::iter::from_fn(move || taken(&mut left, &WmmUserPriority::ALL))
     }
 
     /// The first of them by peer and TID.
     pub fn first(&self) -> Option<QueueId<PEERS>> {
         self.each().next()
     }
+}
+
+/// The first queue by peer and TID of `left`, the peers of each of `tids`, taken out of it.
+fn taken<const PEERS: usize, const N: usize>(
+    left: &mut [PeerSet<PEERS>; N],
+    tids: &[WmmUserPriority; N],
+) -> Option<QueueId<PEERS>> {
+    let any = left.iter().copied().fold(PeerSet::EMPTY, PeerSet::or);
+    let (peer, alone) = (any.first()?, any.lowest());
+    let (peers, tid) = left
+        .iter_mut()
+        .zip(tids)
+        .find(|(peers, _)| !peers.and(alone).is_empty())?;
+    *peers = peers.less(alone);
+    Some(QueueId::new(Peer::of_index(peer), *tid))
 }
 
 /// The TIDs of `category`, the lower first.
