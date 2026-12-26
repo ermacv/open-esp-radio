@@ -6,7 +6,6 @@ use core::task::{Context, Poll};
 
 use oer_portable_memory_hand_over::{QueueNotify, WakingSpscReceiver, WakingSpscSender};
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_contracts_lower_mac::FrameRoom;
 use oer_protocols_ieee80211_core_datapath::engine::{CopyPermit, LendPermit, Peer, Room};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
@@ -218,7 +217,7 @@ impl<
 }
 
 impl<
-    B: FrameRoom,
+    B,
     L,
     const PEERS: usize,
     const MSDU: usize,
@@ -256,11 +255,23 @@ impl<
         raised
     }
 
+    /// **The buffer is for the link that the lane said last of its peer, or for none that a frame is
+    /// written over.** While a newer change waits here, another is unread in the lane, before the
+    /// buffer:
+    ///
+    /// - *It is the end of a link.* The network reads it first, knows no link of the peer, and
+    ///   gives the buffer back.
+    /// - *It is the beginning of a link A*, and the peer has another since. The network would write
+    ///   a frame for A in it, but no such buffer comes, for its bit has two sources. What was
+    ///   raised is held here until the change is read. An answer that more waits was written over
+    ///   a link that the network had read. If that was the link before A, the answer was there
+    ///   before its end was marked read, so the intake behind A's beginning took it, and A's end
+    ///   cleared its bit. If it was A, it was written behind the mark that A was read, which the
+    ///   intake sees, since it takes the marks behind the answers.
+    ///
+    /// The two promises that this stands on are the engine's ([`Sends`]).
     fn grant(&mut self, grant: Grant<B, PEERS, MSDU>) {
-        self.send(match grant.peer().index().read(&self.links) {
-            Told::All | Told::InLane => Down::Grant(grant),
-            Told::Behind(_) => Down::Early(grant),
-        });
+        self.send(Down::Grant(grant));
     }
 
     fn answer(&mut self) -> Option<Answer<B, PEERS, MSDU>> {

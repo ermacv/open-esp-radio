@@ -30,6 +30,13 @@
 //!   holds that category for every peer until it answers, and loses no frame.
 //! - *It has read every unit that it was lent before a grant before it answers that grant.* So an
 //!   answer that no more waits for a peer speaks of those units' frames too.
+//!
+//! **Two promises of the engine's about its order** ([`Sends`]). A network whose two ends lie on two
+//! tasks knows of a link later than the engine does, and stands on them: a buffer that it is lent
+//! is never for a link behind one that it has not read.
+//! - *An intake takes the answers, then what was raised, then grants.* No buffer is granted with an
+//!   answer taken since the last [`Sends::raised`].
+//! - *Behind [`Sends::linked`] an intake runs before the next change of that peer.*
 
 use core::marker::PhantomData;
 
@@ -110,6 +117,8 @@ pub trait Sends<B, const PEERS: usize, const MSDU: usize> {
     /// station's access point, to which everything goes whatever its destination; or an
     /// access point's group, whose `station` is the broadcast address and to which every
     /// frame to a group address goes. The network raises what waits for it.
+    ///
+    /// An intake runs behind it before this peer changes again.
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48);
 
     /// `peer`'s link ended. What waits for it is the network's to end, and a frame
@@ -118,6 +127,8 @@ pub trait Sends<B, const PEERS: usize, const MSDU: usize> {
 
     /// What was raised since the last call, taken whole: a bit a peer and the user
     /// priority the network asks for. One for a peer without a link is dropped.
+    ///
+    /// An intake asks it behind the answers that it took, and before it grants.
     fn raised(&mut self) -> QueueSet<PEERS>;
 
     /// A buffer for the oldest work of a peer and of any of the priorities.

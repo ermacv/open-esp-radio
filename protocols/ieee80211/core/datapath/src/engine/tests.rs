@@ -197,6 +197,17 @@ pub(super) struct Net<G> {
     pub held: VecDeque<G>,
     /// Its answers the engine did not read.
     answers: VecDeque<Answered>,
+    /// What the engine took last of the two that an intake takes.
+    took: Took,
+    /// The peers that were linked since the last intake.
+    fresh: Vec<u8>,
+}
+
+/// What an intake takes before it grants, in its order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Took {
+    Answer,
+    Raised,
 }
 
 /// The most frames to the group that wait in the model network.
@@ -242,6 +253,8 @@ impl<G> Net<G> {
             raised: Vec::new(),
             held: VecDeque::new(),
             answers: VecDeque::new(),
+            took: Took::Raised,
+            fresh: Vec::new(),
         }
     }
 
@@ -308,6 +321,14 @@ impl<G> Net<G> {
         )
     }
 
+    /// The link of `peer` changes.
+    fn changes(&self, peer: u8) {
+        assert!(
+            !self.fresh.contains(&peer),
+            "an intake runs behind a link before its peer changes again"
+        );
+    }
+
     fn priority_of(&self, id: u32) -> WmmUserPriority {
         let found = self.frames.iter().rev().find(|(of, _, _)| *of == id);
         found.expect("an offered MSDU").1
@@ -371,11 +392,14 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Net<Grant<ModelRoom, 
     const GROUP_FRAMES: u8 = GROUP_FRAMES;
 
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48) {
+        self.changes(peer.to_u8());
+        self.fresh.push(peer.to_u8());
         self.links.push((peer.to_u8(), station.octets()));
     }
 
     fn left(&mut self, peer: Peer<PEERS>) {
         let peer = peer.to_u8();
+        self.changes(peer);
         let links = self.links.len();
         self.links.retain(|(of, _)| *of != peer);
         assert_eq!(self.links.len() + 1, links, "a link ends once");
@@ -385,6 +409,8 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Net<Grant<ModelRoom, 
     }
 
     fn raised(&mut self) -> QueueSet<PEERS> {
+        self.took = Took::Raised;
+        self.fresh.clear();
         let mut raised = QueueSet::EMPTY;
         for (peer, priority) in self.raised.drain(..) {
             raised.insert(QueueId::new(Peer::new(peer).unwrap(), priority));
@@ -393,6 +419,11 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Net<Grant<ModelRoom, 
     }
 
     fn grant(&mut self, grant: Grant<ModelRoom, PEERS, MSDU>) {
+        assert_eq!(
+            self.took,
+            Took::Raised,
+            "an intake asks what was raised behind the answers it took, and then grants"
+        );
         self.held.push_back(grant);
         if self.pace == Pace::AtOnce {
             self.answer_oldest();
@@ -401,6 +432,7 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Net<Grant<ModelRoom, 
 
     fn answer(&mut self) -> Option<Answer<ModelRoom, PEERS, MSDU>> {
         let answer = self.answers.pop_front()?;
+        self.took = Took::Answer;
         let answer = answer.downcast().expect("an answer of this engine's");
         Some(*answer)
     }

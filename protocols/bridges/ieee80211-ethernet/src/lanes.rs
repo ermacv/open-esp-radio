@@ -47,10 +47,8 @@ pub(crate) enum Down<B, const PEERS: usize, const MSDU: usize> {
         peer: Peer<PEERS>,
         station: Option<Eui48>,
     },
-    /// A buffer for a frame, over the link that the lane said last.
+    /// A buffer for a frame.
     Grant(Grant<B, PEERS, MSDU>),
-    /// A buffer over a link that the lane has not said yet: nobody can write a frame for it.
-    Early(Grant<B, PEERS, MSDU>),
     /// A received unit: the next of its lane.
     Unit,
 }
@@ -193,7 +191,40 @@ pub struct Lanes<
 }
 
 /// The places of the two ends, the radio's and the network's, for as long as the lanes are lent.
-pub type Places<'p, R, P> = (&'p mut MaybeUninit<R>, &'p mut MaybeUninit<P>);
+pub type Places<
+    'p,
+    B,
+    L,
+    const PEERS: usize,
+    const MSDU: usize,
+    const BUFFERS: usize,
+    const UNITS: usize,
+    const LANE: usize,
+    N,
+    M,
+    const GROUP: u8,
+> = (
+    &'p mut MaybeUninit<Radio<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP>>,
+    &'p mut MaybeUninit<Port<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M>>,
+);
+
+/// The two ends, each in its place.
+pub type Ends<
+    'p,
+    B,
+    L,
+    const PEERS: usize,
+    const MSDU: usize,
+    const BUFFERS: usize,
+    const UNITS: usize,
+    const LANE: usize,
+    N,
+    M,
+    const GROUP: u8,
+> = (
+    &'p mut Radio<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP>,
+    &'p mut Port<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M>,
+);
 
 impl<
     B,
@@ -236,16 +267,9 @@ impl<
     pub fn split<'p, const GROUP: u8>(
         &'p mut self,
         marks: &'static mut Marks,
-        (radio, port): Places<
-            'p,
-            Radio<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP>,
-            Port<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M>,
-        >,
+        (radio, port): Places<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP>,
         interface: Interface,
-    ) -> (
-        &'p mut Radio<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP>,
-        &'p mut Port<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M>,
-    ) {
+    ) -> Ends<'p, B, L, PEERS, MSDU, BUFFERS, UNITS, LANE, N, M, GROUP> {
         let (send, receive) = self.down.split();
         let (answer, answers) = self.answers.split();
         let (give, units) = self.units.split();

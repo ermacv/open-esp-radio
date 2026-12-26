@@ -54,7 +54,7 @@ it as `Sends::BUFFERS`, and an engine that lends more does not build with it.
 The ends may lie on two harts. The marks are a word of peers for each priority, and one of the peers
 whose change of link was read. The network marks what waits behind the change that it read, the
 radio takes the marks the other way round, and a mark once taken is never dropped: it is held while
-a change of its peer's link is unread. `src/model.rs` runs this order over the schedules of two
+a change of its peer's link is unread. `src/tests.rs` runs this order over the schedules of two
 threads:
 
 ```console

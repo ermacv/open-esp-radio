@@ -191,7 +191,6 @@ impl<
                     let link = grant.peer().index().read(&self.links);
                     self.keep(Came { grant, link });
                 }
-                Some(Down::Early(grant)) => self.keep(Came { grant, link: None }),
                 Some(Down::Unit) => {
                     // It lay there before its word did.
                     let Some(data) = self.units.try_receive() else {

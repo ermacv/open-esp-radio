@@ -12,12 +12,13 @@
 extern crate std;
 
 mod lanes;
-#[cfg(all(test, feature = "loom"))]
-mod model;
 mod port;
 pub mod qos;
 mod radio;
 
-pub use lanes::{Interface, Lanes, Marks};
+pub use lanes::{Ends, Interface, Lanes, Marks, Places};
 pub use port::{Kept, Port};
 pub use radio::Radio;
+
+#[cfg(all(test, feature = "loom"))]
+mod tests;
