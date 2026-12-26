@@ -1,10 +1,10 @@
 use oer_protocols_host_link_line::{Description, Entry};
-use oer_protocols_host_link_wire::{Head, LaneNames, PLACE, Piece, Receiver, Table, write_sent};
+use oer_protocols_host_link_wire::{Head, LaneNames, PLACE, Stage, Table, Turn, write_sent};
 
 use oer_protocols_host_link_wire::Log;
 
 use super::*;
-use crate::test_support::HELLO;
+use crate::{Came, Console, Naming, test_support::HELLO};
 
 const NAME: Table = Table(0x5e01_a9c3);
 
@@ -26,23 +26,27 @@ fn entries() -> Vec<(Text, Entry<'static>)> {
 /// given, by a table of the name `name`.
 fn read(name: Table, sent: &[(u16, Sent<'_>)]) -> Vec<String> {
     let entries = entries();
-    let held = [Texts {
-        name,
-        entries: &entries,
-    }];
-    let mut reader = LogReader::default();
+    let held = Held {
+        texts: &[Texts {
+            name,
+            entries: &entries,
+        }],
+        looked: "a/texts.json",
+    };
+    let (mut console, mut naming) = (Console::default(), Naming::default());
     let mut lines = Vec::new();
     for (number, sent) in sent {
         let (start, number) = (1, *number);
         let mut place = [0; PLACE];
-        let mut octets = write_sent(&mut place, Head { start, number }, sent).unwrap();
-        let mut receiver = Receiver::<PLACE>::new();
-        let Some(Piece::Frame(frame)) = receiver.next(&mut octets) else {
-            panic!("one frame")
-        };
-        lines.extend(reader.read(&frame).iter().map(|heard| heard.show(&held)));
+        let octets = write_sent(&mut place, Head { start, number }, sent).unwrap();
+        console.take(octets, &mut |came| {
+            if let Came::Noted(noted) = came {
+                naming.take(noted, &mut lines);
+            }
+        });
     }
-    lines
+    naming.settle(&mut lines);
+    lines.iter().map(|heard| heard.show(&held)).collect()
 }
 
 fn hello() -> Sent<'static> {
@@ -86,19 +90,52 @@ fn a_line_is_shown_under_its_lane_with_what_was_lost_before_it() {
     );
 }
 
+/// A board that another computer wrote is not mute: whose line it is, its number, what it holds
+/// and where a table was looked for.
 #[test]
 fn a_line_whose_table_is_not_at_hand_is_its_numbers() {
     assert_eq!(
         read(Table(1), &[(0, hello()), (1, log(9))]),
         [
-            "program 000000a0, boot 0000000000000007; its lanes: text 1 info; its table of texts \
-             5e01a9c3 is not at hand",
-            "    1.052001 text 1         text 9 (table 5e01a9c3)  42",
+            "program 000000a0, boot 0000000000000007; its lanes: text 1 info; no table 5e01a9c3 of \
+             the program, looked in a/texts.json",
+            "    1.052001 text 1         text 9  42  (no table 5e01a9c3 of the program, looked in \
+             a/texts.json)",
         ]
     );
     assert_eq!(
         read(NAME, &[(4, log(9))]),
-        ["    1.052001 lane 1         text 9 (no table is known)  42"]
+        ["    1.052001 lane 1         text 9  42  (no table, the program did not name its own)"]
+    );
+    let early = Sent::Log(Log {
+        lane: Lane(0),
+        at: Stamp(5),
+        text: text(9),
+        values: &[],
+    });
+    let bootstrap = Sent::Stage(Stage::Bootstrap {
+        turn: Turn::First,
+        table: Table(2),
+    });
+    let unnamed = Sent::Stage(Stage::Program {
+        turn: Turn::First,
+        table: NAME,
+        bootstrap: None,
+    });
+    assert_eq!(
+        read(NAME, &[(0, bootstrap), (1, early)]),
+        [
+            "    0.000005 start          text 9  (no table 00000002 of the bootstrap, looked in \
+             a/texts.json)"
+        ]
+    );
+    assert_eq!(
+        read(NAME, &[(1, early), (2, unnamed)]),
+        ["    0.000005 start          text 9  (no table, the bootstrap did not name its own)"]
+    );
+    assert_eq!(
+        read(NAME, &[(1, early)]),
+        ["    0.000005 start          text 9  (no table, no image said its name)"]
     );
 }
 
@@ -108,5 +145,48 @@ fn a_line_that_its_own_table_does_not_read_is_shown_as_octets() {
     assert_eq!(
         lines[1],
         "    1.052001 work     error the line of text 1 does not read (Text(Text(1))): [01, 2a]"
+    );
+}
+
+/// How the start before ended is told in values, and what a panic said as octets, whose image may
+/// be another than the one that tells it.
+#[test]
+fn the_end_of_the_start_before_is_a_line_with_its_text_in_it() {
+    let line = Description {
+        level: Level::Error,
+        file: "src/panic.rs",
+        line: 1,
+        format: "the last start ended by a panic at {}:{}: {}",
+    };
+    let entries = [(text(9), Entry::Line(line))];
+    let held = Held {
+        texts: &[Texts {
+            name: NAME,
+            entries: &entries,
+        }],
+        looked: "a/texts.json",
+    };
+    // Octets, a `u16`, octets.
+    let values = [&[0x2d, 0x0d][..], b"\x04a.rs", &[42, 0], b"\x05boom\n"].concat();
+    let heard = Heard {
+        whose: Whose::Image(Image {
+            speaker: Speaker::Program,
+            table: NAME,
+        }),
+        what: What::Line {
+            lane: Named {
+                lane: Lane(0),
+                name: None,
+            },
+            at: Stamp(5),
+            text: text(9),
+            values,
+        },
+    };
+    let words = "the last start ended by a panic at a.rs:42: boom\\n";
+    assert_eq!(heard.words(&held), (Voice::Line, words.to_owned()));
+    assert_eq!(
+        heard.show(&held),
+        format!("    0.000005 start    error {words}")
     );
 }

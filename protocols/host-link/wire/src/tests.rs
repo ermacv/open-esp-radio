@@ -41,11 +41,11 @@ fn sent() -> Vec<(u16, Sent<'static>, &'static str)> {
     vec![
         (
             0,
-            Sent::Stage(Stage {
-                speaker: Speaker::Bootstrap,
+            Sent::Stage(Stage::Bootstrap {
+                turn: Turn::First,
                 table: BOOTSTRAP,
             }),
-            "00031107010a01c3a9015e1285307a00",
+            "00031107010b0101c3a9015ef355d73700",
         ),
         (
             0x102,
@@ -394,9 +394,15 @@ fn a_whole_frame_of_another_version_or_of_no_kind_is_named_and_not_read() {
 #[test]
 fn a_whole_frame_whose_body_is_none_of_its_kind_is_a_defect_that_is_said() {
     let sent: &[(Kind, &[u8])] = &[
-        (Kind::Stage, &[1, 0, 0, 0]),
+        (Kind::Stage, &[1, 1, 0, 0, 0]),
+        (Kind::Stage, &[1, 1, 0, 0, 0, 0, 0]),
+        // Of no image, and of no turn.
+        (Kind::Stage, &[3, 1, 0, 0, 0, 0]),
         (Kind::Stage, &[1, 0, 0, 0, 0, 0]),
-        (Kind::Stage, &[3, 0, 0, 0, 0]),
+        (Kind::Stage, &[1, 3, 0, 0, 0, 0]),
+        // The program names the bootstrap's table too, or says by a zero that it knows none.
+        (Kind::Stage, &[2, 1, 0, 0, 0, 0]),
+        (Kind::Stage, &[1, 1, 0, 0, 0, 0, 0, 0, 0, 0]),
         (Kind::Hello, &[0; 25]),
         // A lane without a level, one of an unknown level, one without a name, one too many.
         (Kind::Hello, &[&[0; 26][..], &[5]].concat()),
@@ -475,6 +481,14 @@ fn a_lost_a_repeated_and_another_start_s_frame_are_told_by_the_number() {
     assert_eq!(take(8, 0), Arrival::Started { missed: 0 });
     assert_eq!(take(8, 1), Arrival::Next);
     assert_eq!(take(9, 3), Arrival::Started { missed: 3 });
+    // A reset that was seen makes even the same head another start's.
+    order.reset();
+    let head = Head {
+        start: 9,
+        number: 3,
+    };
+    assert_eq!(order.take(head), Arrival::Started { missed: 3 });
+    assert_eq!(order.take(head), Arrival::Again);
 }
 
 /// What the numbers of `frames`, each of a start and a number, mean, frame by frame.
@@ -490,7 +504,7 @@ fn speakers(frames: &[(u8, u16, Sent<'_>)]) -> Vec<Option<Speaker>> {
             speaking.take(arrival, sent);
             match speaking {
                 Speaking::Unknown => None,
-                Speaking::Image(stage) => Some(stage.speaker),
+                Speaking::Image(image) => Some(image.speaker),
             }
         })
         .collect()
@@ -500,11 +514,15 @@ fn speakers(frames: &[(u8, u16, Sent<'_>)]) -> Vec<Option<Speaker>> {
 fn two_images_speak_in_one_start_and_a_line_is_never_given_to_the_wrong_one() {
     const B: Option<Speaker> = Some(Speaker::Bootstrap);
     const P: Option<Speaker> = Some(Speaker::Program);
-    let stage = |speaker, table| Sent::Stage(Stage { speaker, table });
-    let (bootstrap, program) = (
-        stage(Speaker::Bootstrap, BOOTSTRAP),
-        stage(Speaker::Program, PROGRAM),
-    );
+    let bootstrap = Sent::Stage(Stage::Bootstrap {
+        turn: Turn::First,
+        table: BOOTSTRAP,
+    });
+    let program = Sent::Stage(Stage::Program {
+        turn: Turn::First,
+        table: PROGRAM,
+        bootstrap: Some(BOOTSTRAP),
+    });
     let mut sent = sent();
     let log = sent.swap_remove(5).1;
     let hello = sent.swap_remove(1).1;
@@ -532,6 +550,57 @@ fn two_images_speak_in_one_start_and_a_line_is_never_given_to_the_wrong_one() {
     // Another start, whose first frame is lost, and a host that joins in the middle.
     assert_eq!(speakers(&[(7, 2, program), (8, 1, log)]), [P, None]);
     assert_eq!(speakers(&[(7, 9, log), (7, 10, hello)]), [None, P]);
+    // The number goes back within a start's number: the chip lost its supply and counts anew.
+    assert_eq!(speakers(&[(1, 9, program), (1, 2, log)]), [P, None]);
+}
+
+/// The program's `Stage` as another program made it from `README.md`, and one that knows no
+/// table of the bootstrap.
+#[test]
+fn a_program_names_the_table_of_its_bootstrap_too() {
+    let mut place = [0; PLACE];
+    let mut said = |turn, bootstrap| {
+        let stage = Sent::Stage(Stage::Program {
+            turn,
+            table: PROGRAM,
+            bootstrap,
+        });
+        let frame = write_sent(&mut place, head(9), &stage).expect("it fits");
+        let octets = hex(frame);
+        let mut frame = frame;
+        let mut receiver = Receiver::<PLACE>::new();
+        let read = match receiver.next(&mut frame) {
+            Some(Piece::Frame(frame)) => frame.sent(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(read, Ok(stage));
+        octets
+    };
+    assert_eq!(
+        said(Turn::First, Some(BOOTSTRAP)),
+        "00041107090f020144332211c3a9015ec859ec7300"
+    );
+    assert_eq!(
+        said(Turn::Again, Some(BOOTSTRAP)),
+        "00041107090f020244332211c3a9015ee155436a00"
+    );
+    said(Turn::First, None);
+}
+
+/// No line of text is held for a frame that may come of it: the ROM's follow a frame's end at
+/// once.
+#[test]
+fn a_text_s_beginning_is_no_frame_s() {
+    for text in [&b"\r\nESP-ROM"[..], b"rst:0x3", b"OK", b"\n\n"] {
+        assert!(!may_be_a_frame(text), "{text:?}");
+    }
+    let mut place = [0; PLACE];
+    for (number, sent, _) in sent() {
+        let frame = write_sent(&mut place, head(number), &sent).expect("it fits");
+        for length in 1..frame.len() {
+            assert!(may_be_a_frame(&frame[1..length]), "{sent:?}");
+        }
+    }
 }
 
 /// SOURCE: RFC 3720, B.4 (the CRC-32C of 32 octets of zeros and of ones).

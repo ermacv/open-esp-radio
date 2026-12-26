@@ -370,7 +370,7 @@ fn the_lines_a_case_reads_are_the_runner_s_too() {
     board.boots.set(101);
     assert!(dut.follow_restart(100, Duration::ZERO).is_ok());
     assert_eq!(said(dut.heard()), 1);
-    assert_eq!(said(&dut.take_notes().lines), 1);
+    assert_eq!(said(&dut.take_said().lines), 1);
 }
 
 /// A reset whose boot says no Hello on any ask, nor on a console opened

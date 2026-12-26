@@ -21,9 +21,9 @@ mod stuffing;
 mod text;
 
 pub use body::{
-    Answer, Asked, BodyError, Credit, Event, Hello, Kind, Lane, LaneNames, LaneSaid, Level, Log,
-    Lost, MAX_LANES, Refusal, RejectReason, Request, RequestNumber, Sent, Speaker, Stage, Stamp,
-    Subscription, TooManyLanes,
+    Answer, Asked, BodyError, Credit, Event, Hello, Image, Kind, Lane, LaneNames, LaneSaid, Level,
+    Log, Lost, MAX_LANES, Refusal, RejectReason, Request, RequestNumber, Sent, Speaker, Stage,
+    Stamp, Subscription, TooManyLanes, Turn,
 };
 pub use frame::{
     Full, Head, MAX_PAYLOAD, Octets, PLACE, VERSION, framed, write, write_answer, write_asked,
@@ -31,7 +31,7 @@ pub use frame::{
 };
 pub use message::{Endpoint, Key, Message, Service, Undecoded, Whole, read};
 pub use order::{Arrival, Order, Speaking};
-pub use receive::{Broken, Frame, Piece, Receiver};
+pub use receive::{Broken, Frame, Piece, Receiver, may_be_a_frame};
 pub use text::{Table, Text};
 
 #[cfg(test)]

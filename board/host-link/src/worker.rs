@@ -11,10 +11,9 @@ use std::{
     time::Instant,
 };
 
-use oer_protocols_host_link_wire::{Broken, PLACE, Piece, Receiver};
 use zeroize::Zeroizing;
 
-use crate::{LinkError, Shared, notes::Notes, transport::events::EventPoll};
+use crate::{Console, LinkError, Shared, transport::events::EventPoll};
 
 /// How long one frame may take to leave the host.
 const WRITE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -56,8 +55,7 @@ fn serve(
 ) -> Result<(), LinkError> {
     let transport = |error: std::io::Error| LinkError::Transport(error.to_string());
     poll.register(serial, false).map_err(transport)?;
-    let mut receiver = Receiver::<PLACE>::new();
-    let mut notes = Notes::new();
+    let mut console = Console::default();
     let mut buffer = [0_u8; 2048];
     // The frame being written: the worker takes the next one from the
     // bounded queue only when this one left, so the queue's bound holds.
@@ -132,27 +130,7 @@ fn serve(
         };
         let chunk = buffer.get(..length).unwrap_or_default();
         let mut state = shared.lock();
-        let boots = state.boots();
-        let mut octets = chunk;
-        while let Some(piece) = receiver.next(&mut octets) {
-            match piece {
-                Piece::Frame(frame) => state.receive(&frame),
-                // Another version is an image of another protocol.
-                Piece::Other(Broken::Version(version), _) => {
-                    state.fail(LinkError::Protocol(format!(
-                        "the device speaks version {version} of the link"
-                    )));
-                }
-                // The ROM's text and torn frames show in the counters.
-                Piece::Other(broken, octets) => state.counters.count(broken, octets),
-            }
-        }
-        if state.boots() != boots {
-            notes.restart();
-        }
-        let mut lines = Vec::new();
-        notes.feed(chunk, &mut lines);
-        state.note(lines);
+        console.take(chunk, &mut |came| state.take(came));
         shared.changed.notify_all();
         if let Some(error) = state.failure() {
             return Err(error.clone());

@@ -18,7 +18,7 @@
 
 use std::time::Duration;
 
-use oer_board_host_link::{Boot, DeviceNotes, Link, LinkError};
+use oer_board_host_link::{Boot, Held, Link, LinkError, Naming};
 
 use crate::finish::Board;
 use crate::run::Counts;
@@ -47,9 +47,10 @@ pub(crate) struct Reconnect {
 
 pub(crate) struct Dut<'a> {
     link: Option<Link>,
-    /// The diagnostic lines of the links let go that the runner has not
-    /// taken yet, in order, and how many of them were lost.
-    notes: DeviceNotes,
+    /// The lines that the runner has not taken yet, of the links let go too, in their order.
+    said: Said,
+    /// Gives each line its image, over the links as one console.
+    naming: Naming,
     /// What every link let go counted.
     counts: Counts,
     /// The last boot seen while no link shows one.
@@ -87,7 +88,8 @@ impl<'a> Dut<'a> {
     ) -> Self {
         Self {
             link,
-            notes: DeviceNotes::default(),
+            said: Said::default(),
+            naming: Naming::default(),
             counts: Counts::default(),
             seen: None,
             board,
@@ -134,21 +136,39 @@ impl<'a> Dut<'a> {
         Self { texts, ..self }
     }
 
-    /// The lines of the device's `log` as text.
-    pub(crate) fn shown(&self, log: &[oer_board_host_link::Heard]) -> Vec<String> {
+    /// Take over what `link` heard of the device since the last time.
+    fn listen(&mut self, link: &Link) {
+        let notes = link.take_notes();
+        self.said.lost = self.said.lost.saturating_add(notes.lost);
+        let mut lines = Vec::new();
+        for noted in notes.said {
+            self.naming.take(noted, &mut lines);
+        }
+        self.show(&lines);
+    }
+
+    /// Put `lines` behind those that were said, as text.
+    fn show(&mut self, lines: &[oer_board_host_link::Heard]) {
         let tables = match self.texts.map(|texts| texts.tables()) {
             Some(Ok(tables)) => tables,
             // Then the lines are their numbers.
             Some(Err(_)) | None => Vec::new(),
         };
-        let held: Vec<_> = tables
+        let texts: Vec<_> = tables
             .iter()
             .map(|(name, entries)| oer_protocols_host_link_line::Texts {
                 name: *name,
                 entries,
             })
             .collect();
-        log.iter().map(|heard| heard.show(&held)).collect()
+        let held = Held {
+            texts: &texts,
+            looked: "the texts.json of the image built for this run",
+        };
+        // Which program runs the runner tells by itself.
+        let lines = lines.iter().filter(|heard| !heard.is_a_hello());
+        let lines = lines.map(|heard| heard.show(&held));
+        self.said.lines.extend(lines);
     }
 
     /// What the device was found in after each boot that said no Hello
@@ -235,14 +255,23 @@ impl<'a> Dut<'a> {
         self.link
     }
 
-    /// The diagnostic lines not taken yet, in the order the device wrote
-    /// them: those of the links let go, then the running link's.
-    pub(crate) fn take_notes(&mut self) -> DeviceNotes {
-        let mut notes = std::mem::take(&mut self.notes);
-        if let Some(link) = &self.link {
-            append(&mut notes, link.take_notes());
+    /// What the device said and nobody took yet, in its order: over the links let go, then over
+    /// the running one.
+    pub(crate) fn take_said(&mut self) -> Said {
+        self.listen_now();
+        // Nobody waits any longer for the name of an image.
+        let mut lines = Vec::new();
+        self.naming.settle(&mut lines);
+        self.show(&lines);
+        std::mem::take(&mut self.said)
+    }
+
+    /// Take over what the running link heard, if there is one.
+    fn listen_now(&mut self) {
+        if let Some(link) = self.link.take() {
+            self.listen(&link);
+            self.link = Some(link);
         }
-        notes
     }
 
     /// What every link of the device counted: those let go and the running
@@ -258,7 +287,7 @@ impl<'a> Dut<'a> {
     /// Let `link` go, keeping its diagnostic lines and its counters for the
     /// runner. Every link the device lets go goes through here.
     fn let_go(&mut self, link: Link) {
-        append(&mut self.notes, link.take_notes());
+        self.listen(&link);
         self.counts.add(&link.health());
     }
 
@@ -270,11 +299,12 @@ impl<'a> Dut<'a> {
     }
 }
 
-/// `more` after `notes`.
-fn append(notes: &mut DeviceNotes, more: DeviceNotes) {
-    notes.lines.extend(more.lines);
-    notes.log.extend(more.log);
-    notes.lost = notes.lost.saturating_add(more.lost);
+/// What a device said beside its answers.
+#[derive(Debug, Default)]
+pub(crate) struct Said {
+    pub(crate) lines: Vec<String>,
+    /// Lines displaced before they were taken.
+    pub(crate) lost: u64,
 }
 
 /// What a case's context needs of the device under test.
@@ -354,10 +384,8 @@ impl Device for Dut<'_> {
     }
 
     fn heard(&mut self) -> &[String] {
-        if let Some(link) = &self.link {
-            append(&mut self.notes, link.take_notes());
-        }
-        &self.notes.lines
+        self.listen_now();
+        &self.said.lines
     }
 
     fn console_returned(&mut self, on: u64) -> Result<Boot, String> {

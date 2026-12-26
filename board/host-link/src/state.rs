@@ -8,16 +8,16 @@
 
 use std::collections::VecDeque;
 
-use oer_protocols_host_link_wire::{Arrival, Frame, Order, RejectReason, RequestNumber, Sent};
+use oer_protocols_host_link_wire::{Arrival, Broken, Frame, RejectReason, RequestNumber, Sent};
 use zeroize::Zeroizing;
 
-use crate::log::{Heard, Program};
+use crate::console::{Came, Noted};
 use crate::{Boot, BootStats, Counters, Health, LinkError};
 
 /// Requests that may wait for their answers at once.
 pub const MAX_PENDING: usize = 16;
 
-/// Diagnostic lines kept until taken; the oldest one makes room for a newer
+/// What a device says beside its answers, kept until taken; the oldest makes room for a newer
 /// and is counted as lost.
 pub const NOTES_CAPACITY: usize = 1024;
 
@@ -55,7 +55,6 @@ struct Running {
 
 #[derive(Default)]
 pub(crate) struct State {
-    order: Order,
     running: Option<Running>,
     past: VecDeque<BootStats>,
     pending: Vec<Slot>,
@@ -64,9 +63,7 @@ pub(crate) struct State {
     /// The Hellos heard, of any boot.
     hellos: u64,
     pub(crate) counters: Counters,
-    notes: VecDeque<String>,
-    program: Program,
-    log: VecDeque<Heard>,
+    notes: VecDeque<Noted>,
     notes_lost: u64,
     /// Lines lost since the last [`Self::take_notes`].
     notes_unreported: u64,
@@ -80,11 +77,6 @@ impl State {
 
     pub(crate) fn failure(&self) -> Option<&LinkError> {
         self.failure.as_ref()
-    }
-
-    /// How many boots were seen.
-    pub(crate) const fn boots(&self) -> u32 {
-        self.boots
     }
 
     /// How many Hellos were heard.
@@ -147,11 +139,27 @@ impl State {
         }
     }
 
-    /// Takes a whole frame into the boot accounting, then what it says into its request's slot;
-    /// what no slot waits for is counted and dropped.
-    pub(crate) fn receive(&mut self, frame: &Frame<'_>) {
+    /// Takes what the console's reader gives.
+    pub(crate) fn take(&mut self, came: Came<'_>) {
+        match came {
+            Came::Frame(arrival, frame) => self.receive(arrival, frame),
+            // Another version is an image of another protocol.
+            Came::Broken(Broken::Version(version), _) => {
+                self.fail(LinkError::Protocol(format!(
+                    "the device speaks version {version} of the link"
+                )));
+            }
+            // The ROM's text and torn frames show in the counters.
+            Came::Broken(broken, octets) => self.counters.count(broken, octets),
+            Came::Noted(noted) => self.note(noted),
+        }
+    }
+
+    /// Takes a whole frame, which stands to the one before it as `arrival` says, into the boot
+    /// accounting, then what it says into its request's slot; what no slot waits for is counted
+    /// and dropped.
+    fn receive(&mut self, arrival: Arrival, frame: &Frame<'_>) {
         self.counters.frames = self.counters.frames.saturating_add(1);
-        let arrival = self.order.take(frame.head);
         let sent = match frame.sent() {
             Ok(sent) => sent,
             Err(error) => {
@@ -184,7 +192,6 @@ impl State {
             }
             Arrival::Next => {}
         }
-        let heard = self.program.read(arrival, &sent);
         let (request, said) = match sent {
             Sent::Hello(hello) => {
                 if hello.boot == 0 {
@@ -209,14 +216,9 @@ impl State {
                 Said::Answer(Zeroizing::new(answer.payload.to_vec())),
             ),
             Sent::Refusal(refusal) => (refusal.request, Said::Refusal(refusal.reason)),
-            Sent::Log(_) | Sent::Lost(_) => {
-                if let Some(heard) = heard {
-                    let displaced = keep(&mut self.log, heard);
-                    self.displaced(displaced);
-                }
-                return;
-            }
-            Sent::Stage(_) | Sent::Event(_) => {
+            // They are shown and answer nothing.
+            Sent::Stage(_) | Sent::Log(_) | Sent::Lost(_) => return,
+            Sent::Event(_) => {
                 self.unawaited();
                 return;
             }
@@ -265,42 +267,23 @@ impl State {
         self.pending.retain(|slot| slot.request != request);
     }
 
-    /// Keep diagnostic `lines`, displacing the oldest beyond
-    /// [`NOTES_CAPACITY`].
-    pub(crate) fn note(&mut self, lines: Vec<String>) {
-        for line in lines {
-            let displaced = keep(&mut self.notes, line);
-            self.displaced(displaced);
+    /// Keep what is shown of the device; beyond [`NOTES_CAPACITY`] it displaces the oldest.
+    fn note(&mut self, noted: Noted) {
+        if self.notes.len() == NOTES_CAPACITY {
+            self.notes.pop_front();
+            self.notes_lost = self.notes_lost.saturating_add(1);
+            self.notes_unreported = self.notes_unreported.saturating_add(1);
         }
+        self.notes.push_back(noted);
     }
 
-    /// Count what [`keep`] displaced.
-    fn displaced(&mut self, lines: u64) {
-        self.notes_lost = self.notes_lost.saturating_add(lines);
-        self.notes_unreported = self.notes_unreported.saturating_add(lines);
-    }
-
-    /// The kept diagnostic lines and how many were lost since the last call.
+    /// What is kept to be shown, and how much was lost since the last call.
     pub(crate) fn take_notes(&mut self) -> crate::DeviceNotes {
         crate::DeviceNotes {
-            lines: self.notes.drain(..).collect(),
-            log: self.log.drain(..).collect(),
+            said: self.notes.drain(..).collect(),
             lost: std::mem::take(&mut self.notes_unreported),
         }
     }
-}
-
-/// Keep `line` in `lines`, which hold [`NOTES_CAPACITY`] at the most: how many of the oldest it
-/// displaced.
-fn keep<T>(lines: &mut VecDeque<T>, line: T) -> u64 {
-    let displaced = if lines.len() == NOTES_CAPACITY {
-        lines.pop_front();
-        1
-    } else {
-        0
-    };
-    lines.push_back(line);
-    displaced
 }
 
 #[cfg(test)]

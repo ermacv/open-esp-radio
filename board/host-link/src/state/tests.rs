@@ -3,12 +3,11 @@
 //! line, a thread or a clock.
 
 use oer_protocols_host_link_wire::{
-    Answer, Head, Hello, PLACE, Piece, Receiver, Refusal, RejectReason, RequestNumber, Sent,
-    write_sent,
+    Answer, Head, Hello, PLACE, Refusal, RejectReason, RequestNumber, Sent, write_sent,
 };
 
-use super::{Runs, Said, State};
-use crate::test_support::HELLO;
+use super::{Runs, Said};
+use crate::{Console, test_support::HELLO};
 
 const BOOT: u64 = 7;
 
@@ -23,15 +22,36 @@ fn answer(request: u16) -> Sent<'static> {
     })
 }
 
+/// The state behind the reader of its console.
+#[derive(Default)]
+struct State {
+    console: Console,
+    state: super::State,
+}
+
+impl std::ops::Deref for State {
+    type Target = super::State;
+    fn deref(&self) -> &super::State {
+        &self.state
+    }
+}
+
+impl std::ops::DerefMut for State {
+    fn deref_mut(&mut self) -> &mut super::State {
+        &mut self.state
+    }
+}
+
 /// The state is given what the device `sent` in the start `start` as its frame `number`.
 fn take(state: &mut State, start: u8, number: u16, sent: &Sent<'_>) {
     let mut place = [0; PLACE];
-    let mut octets = write_sent(&mut place, Head { start, number }, sent).unwrap();
-    let mut receiver = Receiver::<PLACE>::new();
-    let Some(Piece::Frame(frame)) = receiver.next(&mut octets) else {
-        panic!("one frame")
-    };
-    state.receive(&frame);
+    let octets = write_sent(&mut place, Head { start, number }, sent).unwrap();
+    hear(state, octets);
+}
+
+fn hear(state: &mut State, octets: &[u8]) {
+    let State { console, state } = state;
+    console.take(octets, &mut |came| state.take(came));
 }
 
 /// A state that saw boot [`BOOT`]'s Hello in the start 1.
@@ -90,7 +110,7 @@ fn an_unasked_message_is_unawaited_and_a_hello_is_the_boot_s() {
     let hellos = state.hellos();
     take(&mut state, 1, 2, &hello(BOOT));
     assert_eq!(state.hellos(), hellos + 1);
-    assert_eq!((state.boots(), unawaited(&state)), (1, 1));
+    assert_eq!((state.health().boots, unawaited(&state)), (1, 1));
     answered(&mut state, 2, 3);
 }
 
@@ -124,7 +144,7 @@ fn a_restart_shows_without_its_hello() {
     take(&mut state, 2, 4, &hello(BOOT + 1));
     let boot_id = Some(BOOT + 1);
     assert_eq!(state.runs(BOOT), Runs::Another { boot_id });
-    assert_eq!(state.boots(), 2);
+    assert_eq!(state.health().boots, 2);
 }
 
 /// A start whose number has the low octet of the last one's shows by its Hello.
@@ -146,4 +166,17 @@ fn a_frame_that_comes_again_is_not_taken_again() {
     take(&mut state, 1, 1, &answer(1));
     assert_eq!(unawaited(&state), 0);
     assert_eq!(state.health().counters.repeated, 1);
+}
+
+/// The chip counts its starts anew when it lost its supply, and may end up at the same head: the
+/// ROM's line says that it was reset.
+#[test]
+fn a_reset_that_the_rom_tells_is_another_boot_whatever_the_frame_s_number() {
+    let mut state = booted();
+    hear(&mut state, b"rst:0x1 (POWERON),boot:0x7f\r\n");
+    take(&mut state, 1, 0, &answer(0));
+    assert_eq!(state.runs(BOOT), Runs::Another { boot_id: None });
+    let health = state.health();
+    assert_eq!((health.boots, health.running.unwrap().missing), (2, 0));
+    assert_eq!(health.counters.repeated, 0);
 }

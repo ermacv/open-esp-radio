@@ -1409,6 +1409,7 @@ name = "oer-board-host-link"
 version = "0.1.0"
 dependencies = [
  "mio",
+ "oer-board-identity",
  "oer-os-clock",
  "oer-os-process",
  "oer-portable-records-diagnostics",
@@ -4538,7 +4539,6 @@ dependencies = [
  "clap",
  "jiff",
  "oer-board-host-link",
- "oer-board-identity",
  "oer-build-chip-profile",
  "oer-build-image-build",
  "oer-build-image-bundle",

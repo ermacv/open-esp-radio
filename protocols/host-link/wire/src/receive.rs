@@ -172,6 +172,19 @@ fn read(piece: &mut [u8]) -> Piece<'_> {
     }
 }
 
+/// Whether a frame of ours may begin with `piece`, which stands behind a zero. No text does whose
+/// second octet is a letter, a digit or the end of a line.
+pub fn may_be_a_frame(piece: &[u8]) -> bool {
+    // The first octet is the stuffing's, and behind it stands the head's first, which is no zero.
+    match piece {
+        [] | [_] => true,
+        [_, first, ..] => {
+            let head = HeadField::from_bytes([*first, 0, 0, 0]);
+            head.version() == VERSION && Kind::of(head.kind()).is_some()
+        }
+    }
+}
+
 /// The frame that `piece` is, its body unstuffed over the piece's own octets. A piece that is
 /// none stays as it is.
 fn frame(piece: &mut [u8]) -> Result<(Head, Kind, usize), Broken> {

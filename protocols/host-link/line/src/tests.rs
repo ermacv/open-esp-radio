@@ -4,7 +4,7 @@
 use std::string::{String, ToString};
 use std::vec::Vec;
 
-use oer_protocols_host_link_wire::{Arrival, Level, Sent, Speaker, Speaking, Stage, Table, Text};
+use oer_protocols_host_link_wire::{Image, Level, Speaker, Speaking, Table, Text};
 
 use super::*;
 
@@ -247,17 +247,15 @@ fn a_table_of_another_name_is_never_taken() {
         },
     ];
     let word = |speaking: &Speaking| texts_of(&held, speaking).map(|texts| texts.word(text(1)));
-    let mut speaking = Speaking::Unknown;
-    assert_eq!(word(&speaking), Err(NoTexts::Unsaid));
-    let mut say = |speaker, table| {
-        let stage = Stage { speaker, table };
-        speaking.take(Arrival::Next, &Sent::Stage(stage));
-        (word(&speaking), stage)
+    assert_eq!(word(&Speaking::Unknown), Err(NoTexts::Unsaid));
+    let say = |speaker, table| {
+        let image = Image { speaker, table };
+        (word(&Speaking::Image(image)), image)
     };
     assert_eq!(say(Speaker::Bootstrap, NAME).0, Ok(Ok("of the bootstrap")));
     assert_eq!(say(Speaker::Program, Table(2)).0, Ok(Ok("of the program")));
-    let (none, stage) = say(Speaker::Program, OTHER);
-    assert_eq!(none, Err(NoTexts::NotHeld(stage)));
+    let (none, image) = say(Speaker::Program, OTHER);
+    assert_eq!(none, Err(NoTexts::NotHeld(image)));
 }
 
 const fn octets_of(length: Option<usize>) -> usize {

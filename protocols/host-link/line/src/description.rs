@@ -5,7 +5,7 @@ use core::fmt::{self, Write};
 
 use oer_portable_values_bounded::bits::U8;
 use oer_portable_values_wire::Reader;
-use oer_protocols_host_link_wire::{Level, Speaking, Stage, Table, Text};
+use oer_protocols_host_link_wire::{Image, Level, Speaking, Table, Text};
 
 use crate::path::PathField;
 use crate::value::{HalfField, KindsField, ValueKind, WideField, WordField, kinds_octets};
@@ -44,7 +44,7 @@ pub enum NoTexts {
     /// Nobody said yet which image speaks.
     Unsaid,
     /// It is an image whose table is not among those held.
-    NotHeld(Stage),
+    NotHeld(Image),
 }
 
 /// The table of `held` that the image which is speaking has.
@@ -56,13 +56,13 @@ pub fn texts_of<'t, 'a>(
     held: &'t [Texts<'a>],
     speaking: &Speaking,
 ) -> Result<&'t Texts<'a>, NoTexts> {
-    let stage = match speaking {
+    let image = match speaking {
         Speaking::Unknown => return Err(NoTexts::Unsaid),
-        Speaking::Image(stage) => *stage,
+        Speaking::Image(image) => *image,
     };
     held.iter()
-        .find(|texts| texts.name == stage.table)
-        .ok_or(NoTexts::NotHeld(stage))
+        .find(|texts| texts.name == image.table)
+        .ok_or(NoTexts::NotHeld(image))
 }
 
 /// Why a line of the right table cannot be shown: a defect of ours.

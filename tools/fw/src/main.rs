@@ -13,10 +13,6 @@
     clippy::expect_used,
     reason = "the sites are the host line's debt"
 )]
-#![expect(
-    clippy::else_if_without_else,
-    reason = "the sites are the host line's debt"
-)]
 #![expect(let_underscore_drop, reason = "the sites are the host line's debt")]
 #![expect(
     clippy::let_underscore_must_use,
@@ -29,10 +25,11 @@ use std::{num::NonZeroU32, process::ExitCode, time::Duration};
 use clap::{CommandFactory as _, Parser, Subcommand};
 mod command;
 mod console;
-mod diagnostics;
 mod idf;
 mod image;
 mod monitor;
+mod replay;
+mod tables;
 
 use oer_build_image_build::probe;
 
@@ -81,8 +78,16 @@ impl From<Severity> for oer_protocols_host_link_wire::Level {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Render typed boot diagnostics from a captured console file; no board I/O.
-    DecodeConsole { console: std::path::PathBuf },
+    /// Show a kept console again, as `run` and `monitor` showed it; no board I/O.
+    DecodeConsole {
+        console: std::path::PathBuf,
+        /// The image that spoke, as `build` names it: its texts are its bundle's.
+        #[arg(long)]
+        image: Option<String>,
+        /// The `texts.json` of an image of another build.
+        #[arg(long)]
+        texts: Option<std::path::PathBuf>,
+    },
     /// Build an image, named by its directory in examples/, hil/images/ or
     /// hil/probes/, into target/fw/<image>/.
     Build {
@@ -263,7 +268,19 @@ fn tool(parent: oer_os_process::Parent) -> ExitCode {
     let result = (|| -> oer_build_image_build::Result<ExitCode> {
         let root = command::root()?;
         match cli.command {
-            Command::DecodeConsole { console } => diagnostics::decode_file(&console)?,
+            Command::DecodeConsole {
+                console,
+                image,
+                texts,
+            } => {
+                let tables = tables::Tables::of(&root, image.as_deref(), texts)?;
+                let shown = tables.shown()?;
+                let held = oer_board_host_link::Held {
+                    texts: &tables::by_name(&shown),
+                    looked: &tables.looked,
+                };
+                replay::file(&console, &held)?;
+            }
             Command::Build {
                 image,
                 bin,
