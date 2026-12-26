@@ -330,7 +330,10 @@ impl<O> Chip<O> {
         let stood = self.stood();
         let ((mut hardware, right, mut hart1, memory), adopted) = adoption::run::<Esp32s31, _>(
             self.entered,
-            self.root.into_runtime(early::speaks()),
+            self.root.into_runtime(
+                early::speaks(),
+                oer_soc_espressif_family_platform_runtime::layout::sections().dma,
+            ),
             |parts| crate::arm_watchdogs(parts, hang),
             table,
             |(hardware, ..)| say_the_last(early::Booting::of(hardware), self.causes, &stood),

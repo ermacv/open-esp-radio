@@ -22,8 +22,9 @@ fn of(layout: &Layout, image: SectionImage) -> impl Iterator<Item = &Section> {
 
 /// The runtime's declarations of its spans' bounds and load bounds, inside
 /// its existing extern block (`section_markers!()`), and `spans()`: every
-/// bounded span's address range by its id, and a copied span's load image's
-/// start (`<id>_load_start`), which the runtime's `layout.rs` reads.
+/// bounded span's address range by its id, a copied span's load image's
+/// start (`<id>_load_start`), and each requirement's one span by its name, which the runtime's
+/// `layout.rs` reads.
 pub fn runtime_symbols(layout: &Layout) -> String {
     let mut text = String::from(
         "// Generated from the family's `[[sections]]`; edit those, not this.\nmacro_rules! section_markers { () => {\n",
@@ -59,7 +60,23 @@ pub fn runtime_symbols(layout: &Layout) -> String {
             );
         }
     }
+    let whole = one_spans(layout, SectionImage::Runtime);
+    for (need, _) in &whole {
+        add_line!(
+            text,
+            "    /// Every output that `{}` places, and nothing else.\n    pub {}: Range<usize>,",
+            need.name,
+            need.name
+        );
+    }
     text.push_str("}\n\n/// The linked image's spans.\npub fn spans() -> Spans {\n    Spans {\n");
+    for (need, [start, end]) in &whole {
+        add_line!(
+            text,
+            "        {}: range(addr_of!({start}), addr_of!({end})),",
+            need.name
+        );
+    }
     for section in of(layout, SectionImage::Runtime) {
         if let Some([start, end]) = &section.bounds {
             add_line!(
@@ -78,6 +95,47 @@ pub fn runtime_symbols(layout: &Layout) -> String {
     }
     text.push_str("    }\n}\n");
     text
+}
+
+/// The requirements of `image`'s outputs that are one span, each with the span's name and its
+/// first output's start and its last one's end.
+pub fn one_spans(layout: &Layout, image: SectionImage) -> Vec<(OneSpan, [String; 2])> {
+    layout
+        .link
+        .requirements
+        .iter()
+        .filter_map(|need| {
+            let name = need.one_span.clone()?;
+            let mut bounds = layout
+                .link
+                .outputs
+                .iter()
+                .filter(|output| output.image == image && output.requires == need.name)
+                .filter_map(|output| {
+                    let id = output.span.as_deref()?;
+                    of(layout, image)
+                        .find(|section| section.id == id)?
+                        .bounds
+                        .clone()
+                });
+            let [start, end] = bounds.next()?;
+            let end = bounds.next_back().map_or(end, |[_, end]| end);
+            Some((
+                OneSpan {
+                    requirement: need.name.clone(),
+                    name,
+                },
+                [start, end],
+            ))
+        })
+        .collect()
+}
+
+/// A requirement whose outputs are one span, and the span's name.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OneSpan {
+    pub requirement: String,
+    pub name: String,
 }
 
 /// A word loop that copies `[load, load + (end - start))` to
@@ -325,6 +383,29 @@ mod tests {
         let labels: Vec<&str> = runtime.lines().filter(|line| line.ends_with(':')).collect();
         let distinct: BTreeSet<&&str> = labels.iter().collect();
         assert_eq!(labels.len(), distinct.len());
+    }
+
+    /// The DMA memory is one span: from its first output's start to its last one's end, by a name of
+    /// its own.
+    #[test]
+    fn the_dma_memory_is_one_span_of_all_its_outputs() {
+        let layout = family().unwrap();
+        let spans = one_spans(&layout, SectionImage::Runtime);
+        let [(span, [start, end])] = spans.as_slice() else {
+            panic!("one: {spans:?}");
+        };
+        assert_eq!(
+            (span.requirement.as_str(), span.name.as_str()),
+            ("dma", "dma")
+        );
+        assert_eq!(
+            (start.as_str(), end.as_str()),
+            ("__runtime_dma_data_start", "__runtime_dma_bss_end")
+        );
+        assert!(runtime_symbols(&layout).contains(
+            "dma: range(addr_of!(__runtime_dma_data_start), addr_of!(__runtime_dma_bss_end)),"
+        ));
+        assert_eq!(one_spans(&layout, SectionImage::Bootstrap), []);
     }
 
     #[test]

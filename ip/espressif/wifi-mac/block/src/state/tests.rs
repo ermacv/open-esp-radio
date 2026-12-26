@@ -7,7 +7,7 @@ use oer_portable_time_contracts_settle::{Settle, hold};
 
 use super::{AtReset, Open, Prepared, Unreset};
 use crate::receive::tests::region;
-use crate::receive::{ReceiveWalker, WalkerEdge};
+use crate::receive::{Limits, ReceiveWalker, WalkerEdge};
 use crate::registers::{RxDma, resets, rx_control::WalkerEnable};
 use crate::{MAC_STOP_HOLD, Mac, TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair, TxPowerTable};
 
@@ -73,7 +73,7 @@ fn a_reset_is_a_pulse_of_the_line_and_a_preparation_switches_the_walker_off() {
     same(
         |log, mac, walker| {
             let reset = Unreset::of(mac).first_reset(&Reset(log));
-            let _prepared = reset.prepared(&mut ReceiveWalker::new(walker));
+            let _prepared = reset.prepared(&mut ReceiveWalker::new(walker, Limits::round(0..0)));
         },
         |log, _, mut walker| {
             log.mark(Line::Held);
@@ -105,7 +105,8 @@ fn an_opening_writes_the_powers_before_the_gates() {
 fn a_halted_mac_is_reset_behind_the_edge_the_banks_and_the_request() {
     same(
         |log, mac, walker| {
-            let edge = WalkerEdge::of_modelled_ring(&mut ReceiveWalker::new(walker));
+            let edge =
+                WalkerEdge::of_modelled_ring(&mut ReceiveWalker::new(walker, Limits::round(0..0)));
             let halted = Open::of_modelled(mac).halt(edge, log);
             let _reset: AtReset<_> = halted.reset(&Reset(log));
         },

@@ -4,6 +4,7 @@
 use oer_portable_machine_mmio::{Placement, Reaches};
 use oer_portable_memory_dma::{DmaRef, DmaWindow};
 
+use super::words::Limits;
 use crate::registers::{RxDma, layouts::WifiRxDmaDescriptor};
 
 /// The doorbell's state: still pending, or accepted by the walker.
@@ -38,12 +39,13 @@ pub enum Reload {
 /// }
 /// ```
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct ReceiveWalker<P: Placement>(pub(super) RxDma<P>);
+pub struct ReceiveWalker<P: Placement>(pub(super) RxDma<P>, pub(super) Limits);
 
 impl<P: Placement> ReceiveWalker<P> {
-    /// Take the walker's registers. This performs no access.
-    pub const fn new(registers: RxDma<P>) -> Self {
-        Self(registers)
+    /// Take the walker's registers, the MAC to be held to `limits` at each publication of a ring.
+    /// This performs no access.
+    pub const fn new(registers: RxDma<P>, limits: Limits) -> Self {
+        Self(registers, limits)
     }
 
     /// Its registers, for a run over a journal that makes their accesses one by one.
@@ -110,7 +112,7 @@ pub(super) mod held {
         /// `RX_LAST_DESCRIPTOR` then `RX_NEXT_DESCRIPTOR`, each read after the
         /// one before, then a device fence: their low address bits.
         fn cursor(&mut self) -> (u32, u32);
-        /// The walker's buffer configuration, the descriptors' address window
+        /// The walker's buffer configuration, the descriptors' address window and the MAC's limits
         /// among it, before the first BASE.
         fn initialize_prefix(&mut self);
         /// Publish `RX_DESCRIPTOR_BASE`.

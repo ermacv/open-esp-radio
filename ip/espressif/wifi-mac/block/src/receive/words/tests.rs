@@ -5,7 +5,7 @@ use std::{vec, vec::Vec};
 
 use oer_portable_machine_mmio::Host;
 
-use super::ReceiveWalker;
+use super::{Limits, ReceiveWalker};
 use crate::receive::tests::Memory;
 use crate::registers::{self, RxDma};
 
@@ -18,7 +18,10 @@ impl Words {
     }
 
     fn walker(&mut self) -> ReceiveWalker<Host<'_>> {
-        ReceiveWalker::new(RxDma::host(&mut self.0).expect("the block's words"))
+        ReceiveWalker::new(
+            RxDma::host(&mut self.0).expect("the block's words"),
+            Limits::round(0x2f00_70d4..0x2f00_9194),
+        )
     }
 
     /// How many words are another than in `before`.
@@ -39,10 +42,10 @@ fn the_buffer_prefix_publishes_its_geometry_and_the_window_prefix_only() {
         let dma = &walker.0;
         assert_eq!(
             dma.read_rx_descriptor_upper_limit().offset().get(),
-            0x0007_ffff,
-            "the last offset of the 512 KiB of SRAM"
+            0x9193,
+            "the memory's last octet"
         );
-        assert_eq!(dma.read_rx_descriptor_lower_limit().offset().get(), 4);
+        assert_eq!(dma.read_rx_descriptor_lower_limit().offset().get(), 0x70d4);
         assert_eq!(dma.read_word_007c_opaque().rx_control_buffer_offset(), 0);
         assert_eq!(
             dma.read_word_007c_opaque().bit_28_opaque(),

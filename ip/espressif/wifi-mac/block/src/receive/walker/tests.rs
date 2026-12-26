@@ -5,7 +5,7 @@ use oer_portable_machine_mmio::{Block, Fence, hook::Hooked};
 use oer_portable_machine_model::{Entry, Read, compare_runs, offset};
 use oer_portable_memory_dma::DmaRef;
 
-use super::{ReceiveWalker, held::Operations};
+use super::{Limits, ReceiveWalker, held::Operations};
 use crate::receive::tests::{Log, Memory, region};
 use crate::registers::layouts::WifiRxDmaDescriptor;
 use crate::registers::{RxDma, rx_last_descriptor, rx_next_descriptor};
@@ -17,7 +17,10 @@ type Registers<'l> = ReceiveWalker<Hooked<'l, Log>>;
 fn over<R>(log: &mut Log, fill: u32, run: impl FnOnce(&mut Registers<'_>) -> R) -> R {
     let memory = log.block(region(), fill);
     let block = Block::hooked(&*log, memory).expect("the memory holds the block");
-    run(&mut ReceiveWalker::new(RxDma::new(block)))
+    run(&mut ReceiveWalker::new(
+        RxDma::new(block),
+        Limits::round(0x2f00_0100..0x2f00_0200),
+    ))
 }
 
 /// The operations of `walker`, as a ring over the tests' memory has them.
@@ -109,7 +112,8 @@ fn the_cursor_reads_its_two_words_in_order() {
         let memory = log.block(region(), 0);
         let log = &log;
         let block = Block::hooked(log, memory).expect("the memory holds the block");
-        let mut walker = ReceiveWalker::new(RxDma::new(block));
+        let mut walker =
+            ReceiveWalker::new(RxDma::new(block), Limits::round(0x2f00_0100..0x2f00_0200));
         let _ = walker.mac_rx_last_descriptor_low();
         let _ = walker.mac_rx_next_descriptor();
         let alone = log.entries();

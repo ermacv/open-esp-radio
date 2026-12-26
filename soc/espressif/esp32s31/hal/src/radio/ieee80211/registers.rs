@@ -7,7 +7,9 @@
 //! by default, or host memory in a test, which runs the same operations.
 
 use oer_ip_espressif_wifi_mac_block::{
-    Mac, Open, Unreset, receive::ReceiveWalker, registers::resets,
+    Mac, Open, Unreset,
+    receive::{Limits, ReceiveWalker},
+    registers::resets,
 };
 use oer_portable_machine_mmio::{At, Placement, Reaches, ResetBy};
 use oer_portable_time_values::CounterRate;
@@ -463,10 +465,13 @@ pub type WifiRxDmaRegisters<M = Chip> = ReceiveWalker<<M as MacPlacement>::Mac>;
 pub(crate) type UnresetRegisters<M = Chip> =
     WifiRadioRegisters<M, Unreset<<M as MacPlacement>::Mac>>;
 
-/// Take the walker's registers. This performs no MMIO.
-pub(crate) const fn receive_walker(partition: WifiRxDmaPeripherals) -> WifiRxDmaRegisters {
+/// Take the walker's registers, the MAC to be held to `limits`. This performs no MMIO.
+pub(crate) const fn receive_walker(
+    partition: WifiRxDmaPeripherals,
+    limits: Limits,
+) -> WifiRxDmaRegisters {
     let WifiRxDmaPeripherals { wifi_mac_rx_dma } = partition;
-    ReceiveWalker::new(wifi_mac_rx_dma)
+    ReceiveWalker::new(wifi_mac_rx_dma, limits)
 }
 
 /// The line that holds the MAC's block in its reset, as the owner of its word lends it.
