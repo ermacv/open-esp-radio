@@ -1751,6 +1751,9 @@ pub enum QueueRan {
 /// How one lane's frames ended.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct LaneEnds {
+    /// Of the collisions, RAW's collision bit up: at the queue's bit, at once behind its clear,
+    /// 20 us later, and behind the queue's stop.
+    pub cause: [u16; 4],
     /// The queue's completion bit rose.
     pub completed: u16,
     /// The queue's collision bit rose, and no completion.

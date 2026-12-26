@@ -324,6 +324,22 @@ impl Blocks {
     /// The MAC's completion interrupt: whether it rose since the last call,
     /// its sample acknowledged. The bank's enable is published at the
     /// bring-up, so its status holds the cause, which no line carries.
+    fn cause(&mut self) -> bool {
+        let raw = self.events.sample_mac_interrupt_raw();
+        raw.bits() & 1 << 8 != 0
+    }
+
+    /// In STATUS, by which the port's handler goes, and in RAW.
+    fn told(&mut self) -> bool {
+        self.events.sample_mac_interrupt().tx_queue_collision() && self.cause()
+    }
+
+    fn clear_cause(&mut self) {
+        let sample = self.events.sample_mac_interrupt();
+        self.events.acknowledge_mac_interrupt(sample);
+        self.events.order(Fence::All);
+    }
+
     fn interrupt(&mut self) -> Interrupt {
         let sample = self.events.sample_mac_interrupt();
         let risen = if sample.tx_complete() {
@@ -666,7 +682,20 @@ impl Frames {
                                 status,
                             })
                         }
-                        Risen::Collision => Some(Ended::Collided(blocks.stop(queue, timer))),
+                        Risen::Collision => {
+                            let mut up = [false; 4];
+                            up[0] = blocks.told();
+                            blocks.clear_cause();
+                            up[1] = blocks.cause();
+                            wait_micros(timer, 20).await;
+                            up[2] = blocks.cause();
+                            let stopped = blocks.stop(queue, timer);
+                            up[3] = blocks.cause();
+                            for (count, up) in running.ends.cause.iter_mut().zip(up) {
+                                *count = count.saturating_add(u16::from(up));
+                            }
+                            Some(Ended::Collided(stopped))
+                        }
                         Risen::Timeout => Some(Ended::TimedOut(blocks.stop(queue, timer))),
                         Risen::Nothing if now >= bound => {
                             Some(Ended::Silent(blocks.stop(queue, timer)))

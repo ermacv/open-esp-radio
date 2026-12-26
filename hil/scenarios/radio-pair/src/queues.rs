@@ -257,6 +257,16 @@ pub(crate) fn queues(cx: &mut Cx<'_>) -> Result<(), Failure> {
         failed.extend(control(&ran, first).err());
         runs.push(ran);
     }
+    for (loser, winner) in [(1, 0), (3, 0), (3, 2)] {
+        runs.push(run(
+            cx,
+            QueueRun {
+                lane: voice(loser),
+                against: Some(voice(winner)),
+                repeats: QUEUE_REPEATS,
+            },
+        )?);
+    }
     for queue in HIGH {
         for asked in [
             alone(queue),
