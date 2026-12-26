@@ -1426,6 +1426,9 @@ impl<
                 LinkState::Up => client.link_up(now, link.epoch, &mut self.serial),
                 LinkState::Down => client.link_down(),
             }
+            // The message that it owed is gone with the link, and its server's neighbor is
+            // asked for it no more.
+            self.forget_unneeded();
         }
         self.configured();
     }
@@ -2696,7 +2699,8 @@ impl<
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
     ) {
-        if self.address.client().is_some() {
+        let due = self.address.client().and_then(Client::deadline);
+        if due.is_some_and(|due| now >= due) {
             self.tick_dhcp(now, pool, events);
         }
         if let Some(server) = self.address.server_mut() {
@@ -2771,8 +2775,10 @@ impl<
         self.neighbor_changes = changes;
     }
 
-    /// The DHCP client's part of [`Self::tick`]: its timers, rarely due, kept
-    /// apart from the turn's own path.
+    /// The DHCP client's part of [`Self::tick`], once a time of its own has come: rare, and
+    /// apart from the turn's own path. Whatever else moves the client (a server's message, the
+    /// link, what became of its own) settles what follows where it is heard.
+    #[cold]
     #[inline(never)]
     fn tick_dhcp<const BLOCKS: usize>(
         &mut self,
