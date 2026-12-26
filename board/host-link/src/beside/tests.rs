@@ -109,3 +109,20 @@ fn a_reset_begins_the_numbers_and_an_opened_console_takes_them_as_they_come() {
     assert_eq!(flaws(&[record(0), again.clone(), record(7), record(8)]), 0);
     assert_eq!(flaws(&[record(0), again, record(7), record(9)]), 1);
 }
+
+/// A console that is opened in the middle of a frame begins with the rest of it, which the link's
+/// end of line follows. That is no text, whether the console was opened once or again.
+#[test]
+fn the_rest_of_a_frame_at_a_console_s_opening_is_not_shown() {
+    let rest = b"r\xf4\xa1\xde\x83\xb7:OJ;\xf9\r\nESP-ROM:abc\r\n";
+    assert_eq!(read(rest, 5), ["ESP-ROM:abc"]);
+    let again = [REOPENED, rest].concat();
+    let said = read(&again, 5);
+    assert_eq!(said[1..], ["ESP-ROM:abc"], "{said:?}");
+    // Text that begins there is shown, and an octet of it that came wrong later on too.
+    let text = "ведёт\n".as_bytes();
+    assert_eq!(
+        read(&[text, b"b\xffd\n"].concat(), 5),
+        ["ведёт", "b\u{fffd}d"]
+    );
+}

@@ -3,6 +3,8 @@
 //! `oer-soc-espressif-esp32s31-drivers-psram`), which maps its own failure into
 //! [`BootFailure`](crate::BootFailure).
 
+use oer_protocols_host_link_line::text;
+use oer_protocols_host_link_wire::Text;
 /// Why the PSRAM did not come up, as its density shows it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PsramFailure {
@@ -43,11 +45,11 @@ pub struct ReadPointTaken {
 
 impl PsramFailure {
     /// The `reason=` word of the failure line.
-    pub const fn reason(self) -> &'static str {
+    pub fn reason(self) -> Text {
         match self {
-            Self::UnsupportedDensity(_) => "psram-density-unknown",
-            Self::DensityMismatch { .. } => "psram-density-mismatch",
-            Self::ReadWindow { .. } => "psram-read-window",
+            Self::UnsupportedDensity(_) => text!("psram-density-unknown"),
+            Self::DensityMismatch { .. } => text!("psram-density-mismatch"),
+            Self::ReadWindow { .. } => text!("psram-read-window"),
         }
     }
 }
@@ -73,11 +75,11 @@ pub enum SupplyTaken {
 
 impl SupplyTaken {
     /// The word of the boot's line.
-    pub const fn name(self) -> &'static str {
+    pub fn name(self) -> Text {
         match self {
-            Self::Computed => "computed",
-            Self::Measured(_) => "measured",
-            Self::Refused(_) => "refused",
+            Self::Computed => text!("computed"),
+            Self::Measured(_) => text!("measured"),
+            Self::Refused(_) => text!("refused"),
         }
     }
 

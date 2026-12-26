@@ -142,16 +142,6 @@ pub enum CachesStart {
     AutoloadStopped,
 }
 
-impl CachesStart {
-    /// Its word in the boot's line.
-    pub const fn word(self) -> &'static str {
-        match self {
-            Self::Kept => "kept",
-            Self::AutoloadStopped => "autoload-stopped",
-        }
-    }
-}
-
 /// Take the caches: their clocks held open by `clock`, their word of the clocks'
 /// block; the arbitration by [`INSTRUCTION_ARBITRATION`] and [`ARBITRATION`]; and
 /// autoload off in all three. The clocks come first, as in the vendor's

@@ -62,65 +62,15 @@ fn parts(block: Bench) -> Parts<Place, Untouched> {
     }
 }
 
-fn early(block: Bench) -> Early<Place, Untouched, Thousand, Plain> {
-    Early::plain(parts(block))
+/// The writer of the start 7, before which nobody spoke.
+fn early(block: Bench) -> Early<Place, Untouched, Thousand> {
+    Early::new(parts(block), Speaks::alone(7))
 }
 
-/// The writer of the start 7.
-fn framed(block: Bench) -> Early<Place, Untouched, Thousand, Framed> {
-    Early::framed(parts(block), 7)
-}
-
+/// Every octet that the host has read so far.
 fn sent(block: Bench) -> Vec<u8> {
     block.host_reads();
     block.packets().concat()
-}
-
-#[test]
-fn the_early_writer_writes_and_hands_the_record_over() {
-    let block = Bench::new();
-    let mut early = early(block);
-    assert_eq!(early.text(b"OER_BOOT bootstrap=START\r\n"), Written::Whole);
-    assert!(block.is_in_flight(), "the record went to the host");
-    assert_eq!(sent(block), b"OER_BOOT bootstrap=START\r\n");
-}
-
-/// The host finds the board while the bootstrap prints: the reset of the bus takes what lay
-/// there and tells no room. The next record asks for it by an empty packet, so the line after
-/// the host's reading goes out.
-#[test]
-fn a_record_after_a_bus_reset_finds_room_once_the_host_reads() {
-    let block = Bench::new();
-    let mut early = early(block);
-    assert_eq!(early.text(b"before"), Written::Whole);
-    block.host_resets_the_bus();
-    assert_eq!(early.text(b"during"), Written::Cut);
-    block.host_releases_the_bus();
-    assert_eq!(early.text(b"unread"), Written::Cut);
-    block.host_reads();
-    assert_eq!(early.text(b"after"), Written::Whole);
-    block.host_reads();
-    assert_eq!(block.packets(), [Vec::new(), b"after".to_vec()]);
-}
-
-#[test]
-fn what_finds_no_room_is_dropped_after_the_wait() {
-    let block = Bench::new();
-    let mut early = early(block);
-    // The host never reads: after one packet the FIFO stays full.
-    let record = [b'x'; 100];
-    let before = cycles_now();
-    assert_eq!(
-        early.text(&record),
-        Written::Cut,
-        "a prefix acknowledges nothing"
-    );
-    let waited = cycles_now().wrapping_sub(before);
-    assert!(
-        (1_000..1_000 + 3).contains(&waited),
-        "the record waited the console's patience once: {waited} cycles"
-    );
-    assert_eq!(block.in_fifo().len(), 64, "the FIFO took what fit");
 }
 
 const STAGE: Stage = Stage::Program {
@@ -136,7 +86,9 @@ fn frames(mut octets: &[u8]) -> Vec<(u8, u16, std::string::String)> {
     while let Some(piece) = receiver.next(&mut octets) {
         let Piece::Frame(frame) = piece else { continue };
         let said = match frame.sent().unwrap() {
-            Sent::Stage(stage) => std::format!("stage {:x}", stage.image().table.0),
+            Sent::Stage(stage) => {
+                std::format!("stage {:x} {:?}", stage.image().table.0, stage.turn())
+            }
             Sent::Log(log) => std::format!("{} at {}: {:?}", log.lane.0, log.at.0, log.values),
             Sent::Lost(lost) => std::format!("{} lost {}", lost.lane.0, lost.lines),
             other => panic!("{other:?}"),
@@ -150,62 +102,135 @@ fn said(frame: (u8, u16, &str)) -> (u8, u16, std::string::String) {
     (frame.0, frame.1, frame.2.into())
 }
 
-/// The first line stands behind who says it, in one packet; each begins and ends with a zero, so
-/// what stood in the FIFO before is no part of it.
+/// The first line stands behind who says it, in one packet; each frame begins and ends with a
+/// zero, so what stood in the FIFO before is no part of it.
 #[test]
-fn a_program_s_first_line_is_told_with_its_stage() {
+fn the_first_line_is_told_with_its_stage() {
     let block = Bench::new();
-    let mut early = framed(block);
+    let mut early = early(block);
     let line = early_line!(Info, "up {}", 1_u8);
-    assert_eq!(early.first(STAGE, Stamp(5), &line), Written::Whole);
+    assert_eq!(early.line(STAGE, Stamp(5), &line), Written::Whole);
+    assert!(block.is_in_flight(), "the record went to the host");
+    assert_eq!(sent(block).first(), Some(&0));
+    // The next has no need of it.
+    assert_eq!(early.line(STAGE, Stamp(6), &line), Written::Whole);
     assert_eq!(
-        early.line(Stamp(6), &line),
-        Written::Cut,
-        "the host reads nothing"
-    );
-    let octets = sent(block);
-    assert_eq!((octets.first(), octets.last().is_some()), (Some(&0), true));
-    assert_eq!(
-        frames(&octets),
-        [said((7, 0, "stage 9")), said((7, 1, "0 at 5: [1, 1]"))]
+        frames(&sent(block)),
+        [
+            said((7, 0, "stage 9 First")),
+            said((7, 1, "0 at 5: [1, 1]")),
+            said((7, 2, "0 at 6: [1, 1]")),
+        ]
     );
 }
 
-/// A line that found no room is told of behind the next that does, and its number shows the gap.
-/// What of it went out is ended by the next frame's zero.
+/// A line that ends a start is told with who says it, whatever went out before.
 #[test]
-fn a_lost_line_leaves_a_gap_and_is_told_of() {
+fn the_last_line_names_its_image_again() {
     let block = Bench::new();
-    let mut early = framed(block);
-    let long = early_line!(
-        Info,
-        "{}",
-        oer_protocols_host_link_line::Octets::<100>::of(&[b'x'; 100])
-    );
+    let mut early = early(block);
     let line = early_line!(Info, "up {}", 1_u8);
-    assert_eq!(early.line(Stamp(1), &long), Written::Cut);
-    assert_eq!(early.line(Stamp(2), &line), Written::Cut);
-    let mut octets = sent(block);
-    assert!(!octets.is_empty(), "a part of the first went out");
-    assert_eq!(early.line(Stamp(3), &line), Written::Whole);
-    octets.extend(sent(block));
-    let heard = frames(&octets);
-    // The two lines, and the word of the first's loss before the second, have used theirs up.
+    assert_eq!(early.line(STAGE, Stamp(5), &line), Written::Whole);
+    drop(sent(block));
+    assert_eq!(early.last(STAGE, Stamp(6), &line), Written::Whole);
     assert_eq!(
-        heard,
-        [said((7, 3, "0 lost 2")), said((7, 4, "0 at 3: [1, 1]"))]
+        frames(&sent(block))[2..],
+        [
+            said((7, 2, "stage 9 Again")),
+            said((7, 3, "0 at 6: [1, 1]"))
+        ]
     );
-    let (_, _, before) = early.retire();
-    assert_eq!(before, Before { next: 5, lost: 0 });
 }
 
-/// The link is told of the lines that nobody said were lost.
+/// What was lost may be the frame that named the image. So behind a loss the next line that
+/// finds room goes with the name again, then with how many were lost; its numbers show the gap,
+/// and the first zero ends what of the lost ones went out.
 #[test]
-fn a_loss_at_the_end_is_left_to_the_link() {
+fn behind_a_loss_the_image_is_named_again_before_the_line() {
     let block = Bench::new();
-    let mut early = framed(block);
+    let mut early = early(block);
+    let long = oer_protocols_host_link_line::Octets::<100>::of(&[b'x'; 100]);
+    let long = early_line!(Info, "{}", long);
     let line = early_line!(Info, "up {}", 1_u8);
-    while early.line(Stamp(1), &line) == Written::Whole {}
+    assert_eq!(early.line(STAGE, Stamp(1), &long), Written::Cut);
+    assert_eq!(early.line(STAGE, Stamp(2), &line), Written::Cut);
+    let before = cycles_now();
+    drop(sent(block));
+    assert_eq!(early.line(STAGE, Stamp(3), &line), Written::Whole);
+    assert!(
+        cycles_now().wrapping_sub(before) < 1_000,
+        "one wait at the most"
+    );
+    // The first `Stage` went out before the line that was cut. The two lines and the frames
+    // before them have used their numbers up.
+    assert_eq!(
+        frames(&sent(block)),
+        [
+            said((7, 0, "stage 9 First")),
+            said((7, 5, "stage 9 Again")),
+            said((7, 6, "0 lost 2")),
+            said((7, 7, "0 at 3: [1, 1]")),
+        ]
+    );
     let (_, _, before) = early.retire();
+    assert_eq!(before, Before { next: 8, lost: 0 });
+}
+
+/// The program goes on in the bootstrap's sequence. Its first frame, which names it, finds no
+/// room: the next line names it again and tells what both lost.
+#[test]
+fn the_next_image_goes_on_and_is_named_though_its_first_frame_is_lost() {
+    let block = Bench::new();
+    let mut bootstrap = early(block);
+    let line = early_line!(Info, "up {}", 1_u8);
+    while bootstrap.line(STAGE, Stamp(1), &line) == Written::Whole {}
+    let before = bootstrap.before();
     assert_eq!(before.lost, 1);
+    let behind = Speaks::behind(7, before);
+    let mut program = Early::<_, _, Thousand>::new(parts(block), behind);
+    assert_eq!(program.line(STAGE, Stamp(8), &line), Written::Cut);
+    let heard = frames(&sent(block)).len();
+    assert_eq!(program.line(STAGE, Stamp(9), &line), Written::Whole);
+    // The line that was lost had a `Stage` and the bootstrap's loss before it.
+    let next = before.next + 3;
+    assert_eq!(
+        frames(&sent(block))[heard..],
+        [
+            said((7, next, "stage 9 Again")),
+            said((7, next + 1, "0 lost 2")),
+            said((7, next + 2, "0 at 9: [1, 1]")),
+        ]
+    );
+}
+
+/// The host finds the board while the bootstrap speaks: the reset of the bus takes what lay
+/// there and tells no room. The next record asks for it by an empty packet, so the line after
+/// the host's reading goes out.
+#[test]
+fn a_record_after_a_bus_reset_finds_room_once_the_host_reads() {
+    let block = Bench::new();
+    let mut early = early(block);
+    let line = early_line!(Info, "up {}", 1_u8);
+    assert_eq!(early.line(STAGE, Stamp(1), &line), Written::Whole);
+    block.host_resets_the_bus();
+    assert_eq!(early.line(STAGE, Stamp(2), &line), Written::Cut);
+    block.host_releases_the_bus();
+    assert_eq!(early.line(STAGE, Stamp(3), &line), Written::Cut);
+    block.host_reads();
+    assert_eq!(early.line(STAGE, Stamp(4), &line), Written::Whole);
+}
+
+#[test]
+fn a_line_that_finds_no_room_waits_the_console_s_patience_once() {
+    let mut early = early(Bench::new());
+    // The host never reads: after one packet the FIFO stays full.
+    let long = oer_protocols_host_link_line::Octets::<100>::of(&[b'x'; 100]);
+    let before = cycles_now();
+    assert_eq!(
+        early.line(STAGE, Stamp(1), &early_line!(Info, "{}", long)),
+        Written::Cut,
+        "a prefix acknowledges nothing"
+    );
+    let waited = cycles_now().wrapping_sub(before);
+    assert!((1_000..1_000 + 3).contains(&waited), "{waited} cycles");
 }

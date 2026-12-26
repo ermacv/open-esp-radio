@@ -3570,6 +3570,8 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-protocols-host-link-line",
+ "oer-protocols-host-link-wire",
  "oer-soc-espressif-esp32s31-drivers-automatic-voltage",
  "oer-soc-espressif-esp32s31-drivers-bias-reference",
  "oer-soc-espressif-esp32s31-drivers-brownout",
@@ -4297,6 +4299,8 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-protocols-host-link-line",
+ "oer-protocols-host-link-wire",
  "oer-soc-espressif-family-drivers-system-timer",
 ]
 
@@ -4306,6 +4310,7 @@ version = "0.1.0"
 dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-render",
+ "oer-portable-machine-mmio",
  "oer-portable-memory-placement",
  "oer-portable-values-checksum",
 ]
@@ -4320,6 +4325,7 @@ dependencies = [
  "oer-portable-memory-placement",
  "oer-portable-values-bounded",
  "oer-protocols-host-link-line",
+ "oer-protocols-host-link-wire",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-interrupt-table",
 ]
@@ -4396,6 +4402,8 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-portable-values-checksum",
  "oer-portable-values-counter",
+ "oer-protocols-host-link-line",
+ "oer-protocols-host-link-wire",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",

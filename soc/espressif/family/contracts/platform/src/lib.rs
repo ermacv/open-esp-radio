@@ -14,7 +14,8 @@
 //!
 //! The contracts:
 //!
-//! - [`EarlyText`] and [`EarlyLog`]: the early console writer, of the bootstrap and of a program;
+//! - [`EarlyLog`]: the early console writer, as who says a line is lent it, and [`EarlyFrames`],
+//!   as who has its clock and the name of its texts;
 //! - [`Platform`]: the fatal path's mask and proof, the stop of every other
 //!   hart and the chip's software reset;
 //! - [`ExecutorPlatform`]: what the executor has of the chip: each hart's own software
@@ -33,6 +34,7 @@
 #[cfg(chip_geometry)]
 use oer_portable_machine_mmio::SourceNumber;
 use oer_protocols_host_link_line::EarlyLine;
+use oer_protocols_host_link_wire::{Before, Stage, Stamp};
 
 #[cfg(chip_geometry)]
 use oer_portable_memory_placement::Single;
@@ -74,14 +76,20 @@ impl Written {
     }
 }
 
-/// The bootstrap's early writer, as who prints a start's lines is lent it. A record waits for
-/// room within the writer's budget, and what finds none is dropped.
-pub trait EarlyText {
-    /// Write `bytes` as they are.
-    fn text(&mut self, bytes: &[u8]) -> Written;
+/// The early writer itself, which knows neither the time nor the name of its image's texts: who
+/// lends it on as an [`EarlyLog`] says both.
+pub trait EarlyFrames {
+    /// Say `line`, which was said `at`, within one wait for room. Where it is the image's first,
+    /// or a line before it was lost, `stage` goes before it, and with it the word of the loss:
+    /// what was lost may be the frame that named the texts.
+    fn line(&mut self, stage: Stage, at: Stamp, line: &EarlyLine) -> Written;
+    /// As [`line`](Self::line), of the line that ends the start: `stage` goes before it always.
+    fn last(&mut self, stage: Stage, at: Stamp, line: &EarlyLine) -> Written;
+    /// What the next writer of this start goes on from.
+    fn before(&self) -> Before;
 }
 
-/// A program's early writer, as who says the lines of its start is lent it. The answer says what
+/// The early writer, as who says the lines of a start is lent it. The answer says what
 /// became of the line: a caller acknowledges what it reports, such as a retained record, only
 /// of a whole one.
 pub trait EarlyLog {

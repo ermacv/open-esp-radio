@@ -9,6 +9,8 @@ publish.workspace = true
 build = "build.rs"
 
 [dependencies]
+oer-protocols-host-link-line = { path = "../../../../protocols/host-link/line" }
+oer-protocols-host-link-wire = { path = "../../../../protocols/host-link/wire" }
 oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }

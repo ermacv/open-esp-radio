@@ -201,6 +201,20 @@ pub enum Stage {
 }
 
 impl Stage {
+    /// The same image, which says its name in this turn.
+    pub const fn in_turn(self, turn: Turn) -> Self {
+        match self {
+            Self::Bootstrap { table, .. } => Self::Bootstrap { turn, table },
+            Self::Program {
+                table, bootstrap, ..
+            } => Self::Program {
+                turn,
+                table,
+                bootstrap,
+            },
+        }
+    }
+
     pub const fn turn(self) -> Turn {
         match self {
             Self::Bootstrap { turn, .. } | Self::Program { turn, .. } => turn,

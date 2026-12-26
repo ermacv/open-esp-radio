@@ -304,6 +304,28 @@ fn the_lines_of_a_program_that_ends_are_its_own_where_its_first_stage_is_lost() 
     assert_eq!(said[3..], ["program 21", "program 22"]);
 }
 
+/// A program that fails at every start before its Hello: its first frames are lost, and the line
+/// that tells of the last failure stands behind its name again. It is shown as text, by the
+/// program's own table and not by the bootstrap's.
+#[test]
+fn a_line_behind_a_loss_is_text_though_no_hello_ever_comes() {
+    let lost = Sent::Lost(oer_protocols_host_link_wire::Lost {
+        lane: Lane(0),
+        lines: 1,
+    });
+    let said = numbered(&[
+        (0, FIRST),
+        (1, log(0, &[1, 10])),
+        // The program's first `Stage` and its first line are the frames 2 and 3.
+        (4, SECOND_AGAIN),
+        (5, lost),
+        (6, log(0, &[1, 20])),
+    ]);
+    assert_eq!(said[..2], ["bootstrap 10", "2 frames did not come"]);
+    assert!(said[2].ends_with("1 lines lost"), "{said:?}");
+    assert_eq!(said[3..], ["program 20"]);
+}
+
 #[test]
 fn a_start_that_ends_in_the_bootstrap_is_read_where_its_first_stage_is_lost() {
     let ended = [

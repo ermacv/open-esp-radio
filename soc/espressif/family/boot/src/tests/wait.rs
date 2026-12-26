@@ -1,5 +1,6 @@
 use crate::wait::Boot;
 use core::cell::Cell;
+use oer_protocols_host_link_line::text;
 
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::VirtualClock;
@@ -35,7 +36,7 @@ fn a_wait_without_a_bound_is_refused() {
     let failure = BootWait::new("zero", Duration::from_micros(0)).expect_err("zero bound");
     assert_eq!(failure, WaitFailure::ZeroBound("zero"));
     let failure = crate::BootFailure::from(failure);
-    assert_eq!(failure.reason(), "boot-wait-zero-bound");
+    assert_eq!(failure.reason(), text!("boot-wait-zero-bound"));
     assert_eq!(failure.wait(), Some("zero"));
 }
 
@@ -158,10 +159,10 @@ fn a_hold_past_the_deadline_fails_without_waiting() {
 #[test]
 fn a_failure_names_its_reason_and_wait() {
     let failure = crate::BootFailure::from(WaitFailure::TimedOut("cpll-calibration"));
-    assert_eq!(failure.reason(), "boot-wait-timeout");
+    assert_eq!(failure.reason(), text!("boot-wait-timeout"));
     assert_eq!(failure.wait(), Some("cpll-calibration"));
     let deadline = crate::BootFailure::from(WaitFailure::DeadlineExceeded("x"));
-    assert_eq!(deadline.reason(), "boot-deadline");
+    assert_eq!(deadline.reason(), text!("boot-deadline"));
 }
 
 #[test]

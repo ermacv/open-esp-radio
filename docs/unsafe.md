@@ -158,7 +158,7 @@ to it; `/` ends a folder of packages.
 | `portable/memory/hand-over` | the slots of the queue |
 | `portable/memory/waker` | one task's waker in its cell |
 | `portable/memory/dma` | words and buffers shared with the hardware, addresses in its window |
-| `soc/espressif/family/contracts/layout` | the proof of a secondary hart's entry, the statics the boot zeroes or a reset keeps |
+| `soc/espressif/family/contracts/layout` | the proof of a secondary hart's entry, the statics the boot zeroes or a reset keeps, the word of an image's texts |
 | `soc/espressif/family/interrupt-table` | an entry's part and its witness, an executor's context and the state it alone enters, the names of the vectors and tables |
 | `soc/espressif/family/platform/executor` | a future in its place, a level task's place, a waker's word, which executor's context runs |
 | `soc/espressif/family/platform/runtime` | entries, traps, stacks, the statics of the link |

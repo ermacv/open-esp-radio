@@ -3,6 +3,8 @@
 //! counts; this module holds what the count says and how it ends.
 
 use core::num::NonZeroU32;
+use oer_protocols_host_link_line::text;
+use oer_protocols_host_link_wire::Text;
 
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::Hertz;
@@ -83,11 +85,11 @@ pub enum SlowClockFailure {
 
 impl SlowClockFailure {
     /// The `reason=` word of the failure line.
-    pub const fn reason(self) -> &'static str {
+    pub fn reason(self) -> Text {
         match self {
-            Self::Timeout => "slow-clock-timeout",
-            Self::NoCount => "slow-clock-no-count",
-            Self::RateOutOfRange => "slow-clock-rate-out-of-range",
+            Self::Timeout => text!("slow-clock-timeout"),
+            Self::NoCount => text!("slow-clock-no-count"),
+            Self::RateOutOfRange => text!("slow-clock-rate-out-of-range"),
         }
     }
 }

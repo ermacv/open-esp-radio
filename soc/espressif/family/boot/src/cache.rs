@@ -1,6 +1,8 @@
 //! What the boot reports of a chip's caches: a refused range. A chip's
 //! cache driver runs the operations.
 
+use oer_protocols_host_link_line::text;
+use oer_protocols_host_link_wire::Text;
 /// Why a cache operation's range was refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CacheFailure {
@@ -14,11 +16,11 @@ pub enum CacheFailure {
 
 impl CacheFailure {
     /// The `reason=` word of the failure line.
-    pub const fn reason(self) -> &'static str {
+    pub fn reason(self) -> Text {
         match self {
-            Self::EmptyRange => "cache-range-empty",
-            Self::RangeOverflow => "cache-range-overflow",
-            Self::RangeTooLarge => "cache-range-size",
+            Self::EmptyRange => text!("cache-range-empty"),
+            Self::RangeOverflow => text!("cache-range-overflow"),
+            Self::RangeTooLarge => text!("cache-range-size"),
         }
     }
 }

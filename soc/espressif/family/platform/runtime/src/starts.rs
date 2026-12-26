@@ -72,7 +72,7 @@ fn held() -> starts::StartWords {
 }
 
 fn read(words: &RetainedCell<starts::StartWords>) -> starts::StartWords {
-    words.try_lock().map_or([0; 9], |words| {
+    words.try_lock().map_or([0; 12], |words| {
         oer_portable_machine_mmio::read_volatile(&*words)
     })
 }
@@ -80,6 +80,11 @@ fn read(words: &RetainedCell<starts::StartWords>) -> starts::StartWords {
 /// This start's number; none where the bootstrap left none.
 pub fn this() -> Option<Start> {
     Start::new(THIS.load(Ordering::SeqCst))
+}
+
+/// What the bootstrap of this start said on the console; none where it left nothing of it.
+pub fn spoken() -> Option<starts::Spoken> {
+    starts::spoken(held())
 }
 
 /// The slow clock's rate as the bootstrap of this start measured it; none where it left
@@ -305,11 +310,11 @@ mod tests {
     #[test]
     fn the_rate_is_what_the_bootstrap_measured_and_a_zero_or_a_torn_word_is_none() {
         oer_soc_espressif_family_contracts_layout::retained_static! {
-            static KEPT: [u32; 9];
+            static KEPT: [u32; 12];
         }
         let hold = |words| *KEPT.try_lock().unwrap() = words;
         assert_eq!(rate(&KEPT), None, "memory without a start");
-        let counted = starts::started([0; 9], None, [0; 2]);
+        let counted = starts::started([0; 12], None, [0; 2]);
         hold(counted);
         assert_eq!(rate(&KEPT), None, "a start that measured none");
         hold(starts::measured(counted, 152_286));

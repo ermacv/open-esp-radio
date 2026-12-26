@@ -93,16 +93,6 @@ pub enum ClockStart {
     SetUp,
 }
 
-impl ClockStart {
-    /// The word of the boot line.
-    pub const fn word(self) -> &'static str {
-        match self {
-            Self::Kept => "kept",
-            Self::SetUp => "set-up",
-        }
-    }
-}
-
 /// Why the CPU clock did not reach what was wanted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CpuClockFailure {

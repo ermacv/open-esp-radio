@@ -98,7 +98,7 @@ where
         boot,
         start: early::start(),
         image: layout::payload_crc32(),
-        table: Table(layout::texts_name()),
+        table: Table(oer_soc_espressif_family_contracts_layout::texts::name()),
         keys: image.keys,
     };
     let Mount {

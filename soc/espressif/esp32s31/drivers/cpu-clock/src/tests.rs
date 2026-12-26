@@ -352,9 +352,3 @@ fn an_update_that_never_lets_the_next_start_is_a_named_timeout_unstarted() {
             .any(|seen| matches!(seen, Seen::Update(..)))
     );
 }
-
-#[test]
-fn the_boot_line_names_how_the_clock_started() {
-    assert_eq!(ClockStart::Kept.word(), "kept");
-    assert_eq!(ClockStart::SetUp.word(), "set-up");
-}

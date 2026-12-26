@@ -2,14 +2,16 @@
 
 use oer_protocols_host_link_device::lanes::stamp;
 use oer_protocols_host_link_line::{EarlyLine, Line};
-use oer_protocols_host_link_wire::{Level, Stage, Stamp, Table, Turn};
+use oer_protocols_host_link_wire::{Before, Level, Stage, Stamp, Table, Turn};
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{system_timer::SystimerCounter, usb_serial_jtag::EarlyConsole},
     system::root::Hardware,
 };
-use oer_soc_espressif_family_contracts_platform::{EarlyLog, Written};
+use oer_soc_espressif_family_contracts_layout::texts;
+use oer_soc_espressif_family_contracts_platform::{EarlyFrames as _, EarlyLog, Written};
 use oer_soc_espressif_family_drivers_system_timer::{CounterLatch as _, count};
-use oer_soc_espressif_family_platform_runtime::{layout, starts};
+use oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks;
+use oer_soc_espressif_family_platform_runtime::starts;
 
 use crate::start::SystemClock;
 
@@ -17,6 +19,25 @@ use crate::start::SystemClock;
 /// of its own a start is told by its boot's identity alone.
 pub(crate) fn start() -> u8 {
     starts::this().map_or(0, |start| start.get().to_le_bytes()[0])
+}
+
+/// Where this program's writer goes on from: the bootstrap's hand-over, or the start's beginning
+/// where that left nothing.
+pub(crate) fn speaks() -> Speaks {
+    let before = starts::spoken().map_or(Before::NONE, |spoken| Before {
+        next: spoken.next,
+        lost: spoken.lost.into(),
+    });
+    Speaks::behind(start(), before)
+}
+
+/// Who speaks: this program, by the name of its texts and of its bootstrap's.
+fn program() -> Stage {
+    Stage::Program {
+        turn: Turn::First,
+        table: Table(texts::name()),
+        bootstrap: starts::spoken().map(|spoken| Table(spoken.table)),
+    }
 }
 
 /// The early writer while the ground is taken over: the lines have the time of the system timer's
@@ -43,24 +64,12 @@ impl<'h> Booting<'h> {
                 .as_micros(),
         )
     }
-
-    /// Say the program's first line, behind who speaks from here on.
-    pub(crate) fn first(&mut self, line: &EarlyLine) -> Written {
-        let stage = Stage::Program {
-            turn: Turn::First,
-            table: Table(layout::texts_name()),
-            // The bootstrap speaks in text.
-            bootstrap: None,
-        };
-        let at = self.now();
-        self.console.first(stage, at, line)
-    }
 }
 
 impl EarlyLog for Booting<'_> {
     fn line(&mut self, line: &EarlyLine) -> Written {
         let at = self.now();
-        self.console.line(at, line)
+        self.console.line(program(), at, line)
     }
 }
 
@@ -81,6 +90,6 @@ impl EarlyLane<'_> {
     /// Say the line that `make` makes.
     pub fn say(&mut self, _: Level, make: impl FnOnce() -> Line) -> Written {
         let at = stamp(self.clock);
-        self.console.line(at, &make().early())
+        self.console.line(program(), at, &make().early())
     }
 }
