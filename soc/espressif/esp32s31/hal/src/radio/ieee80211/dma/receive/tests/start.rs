@@ -202,6 +202,10 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     walker.order_device_accesses();
     registers.mac.release_stop_without_power_save();
     registers.select_wifi_no_power_save_regdma_link();
+    // The product's MAC is let go with its run here: its timers are stopped.
+    registers.stop_station_tbtt();
+    registers.stop_station_tsf();
+    registers.stop_softap_tsf();
 }
 
 brand!(over_zeros);

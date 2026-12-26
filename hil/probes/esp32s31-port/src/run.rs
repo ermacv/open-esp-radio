@@ -28,7 +28,7 @@ use oer_protocols_ieee80211_wire::phy::{
 };
 use oer_protocols_radio_contracts_installation::Mint;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    HalRing, KeeperOutcome, MacSeen, Masked,
+    HalRing, KeeperOutcome, MacSeen,
     life::Rights,
     link::StopNeeded,
     wifi::{Begun, TxSide},
@@ -250,7 +250,8 @@ async fn live<'r, 'e, 'id>(
     let (identity, cycles) = (*identity, *cycles);
     let timer = RadioTimer::new(waits, cycles);
     let mut line = wifi_line.closed(hart);
-    let mut power = Masked::take(power_irq);
+    // Nobody of this image opens the power bank.
+    power_irq.mask_all_power_interrupts();
     let mut commands = commands;
     // The cold start's inputs, and the powers of them, which hold for the program's life.
     let Ok(mut cold) = Cold::of(identity) else {
@@ -279,7 +280,7 @@ async fn live<'r, 'e, 'id>(
         };
         let (Rest { ring, place, at }, rest_place) = rest.vacate();
         let (mac, ring, walker) =
-            begin::<_, PLACE, RING, LONG_OCTETS, _>(prepared, |open| open, power, place, ring);
+            begin::<_, PLACE, RING, LONG_OCTETS, _>(prepared, |open| open, place, ring);
         radio.ends.rates.begins(ends());
         let (running, live) = radio.port.start(
             starting,
@@ -369,7 +370,6 @@ async fn live<'r, 'e, 'id>(
         stopped = radio.port.at_reset(stopping, &mac);
         // The parts are in their place before the next wait.
         line = halted.line;
-        power = halted.power;
         rest = Occupied::fill(
             rest_place,
             Rest {

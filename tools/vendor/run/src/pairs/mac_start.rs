@@ -262,11 +262,12 @@ fn run_ours<'c>(
             return Err("a MAC that is ready is not found so".to_owned());
         };
         let prepared = ready.configure(&mut parts.walker, &mut Platform, config);
-        prepared.open().open_interrupts();
-        Ok(())
+        let mut open = prepared.open();
+        open.open_interrupts();
+        // Before the MAC is let go, which stops its timers.
+        Ok(Made::accesses(log))
     })
-    .map_err(|error| format!("{error:?}"))??;
-    Ok(Made::accesses(log))
+    .map_err(|error| format!("{error:?}"))?
 }
 
 /// The words of the MAC's block the expectation names, by their offsets.

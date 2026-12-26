@@ -20,11 +20,7 @@ use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{
     Lent, NeedsMac, NoRadio, PortLink, Reset, StopNeeded, TuneFailed, Tuned,
 };
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    Masked,
-    run::PowerEvents,
-    start::{NotReady, prepare},
-};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::start::{NotReady, prepare};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyTxTargetPowerProfile,
     owner::{ChipPhy, PhyStateRight},
@@ -413,39 +409,28 @@ fn station_policy(access: &mut RadioAccess) {
         .configure_station_scan_policy(broadcast);
 }
 
-/// The MAC's run of either image: the port's, its power bank open while it
-/// lives. No line of either image routes the power source.
-pub(crate) type MacRun<'e, Q = TxQueues> =
-    oer_soc_espressif_esp32s31_drivers_radio_ieee80211::run::MacRun<
-        'e,
-        MacPowerInterruptRegisters,
-        Chip,
-        Q,
-    >;
-
-/// The power bank, masked.
-pub(crate) type PowerMasked<'e> = Masked<'e, MacPowerInterruptRegisters>;
+/// The MAC's run of either image: the port's.
+pub(crate) type MacRun<Q = TxQueues> =
+    oer_soc_espressif_esp32s31_drivers_radio_ieee80211::run::MacRun<Chip, Q>;
 
 /// A run begun: the MAC's run, the ring in its place and its walker's start.
-pub(crate) type Begun<'p, 'e, B, const BYTES: usize, const N: usize, Q> = (
-    MacRun<'e, Q>,
+pub(crate) type Begun<'p, B, const BYTES: usize, const N: usize, Q> = (
+    MacRun<Q>,
     Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     WalkerEnabled,
 );
 
 /// The receive ring's start over a prepared MAC (S7 to S10): the core
 /// opened, `sending` what the image makes of the open MAC's right to its queues,
-/// the cold publication, the open receive, the power bank with the station's
-/// TBTT, the walker, the MAC's interrupt banks and its receive. The ring is sized for units of
+/// the cold publication, the open receive, the walker, the MAC's interrupt banks and its receive. The ring is sized for units of
 /// `LONGEST` bytes. The line of the MAC's handler, where an image has one, is closed until its port
 /// opens it.
-pub(crate) fn begin<'p, 'e, B, const BYTES: usize, const N: usize, const LONGEST: usize, Q>(
+pub(crate) fn begin<'p, B, const BYTES: usize, const N: usize, const LONGEST: usize, Q>(
     prepared: PreparedMac,
     sending: impl FnOnce(OpenMac) -> OpenMac<Chip, Q>,
-    power: PowerMasked<'e>,
     place: &'p mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     parts: RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
-) -> Begun<'p, 'e, B, BYTES, N, Q>
+) -> Begun<'p, B, BYTES, N, Q>
 where
     B: Brand<Window = DmaWindow>,
 {
@@ -453,9 +438,8 @@ where
     let (mut ring, start) = RxRing::publish_cold::<LONGEST, _>(place, parts, &mut open);
     open.wifi_mac_hal().configure_open_promiscuous_receive();
     station_policy(open.access());
-    let power = power.publish(PowerEvents::StationTbtt);
     let enabled = ring.enable_walker(start);
-    let run = MacRun::start(open, power, &enabled);
+    let run = MacRun::start(open, &enabled);
     (run, ring, enabled)
 }
 

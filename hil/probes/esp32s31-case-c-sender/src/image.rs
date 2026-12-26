@@ -911,13 +911,10 @@ async fn serving<'e, 'id>(
         arena,
         ring,
     };
-    let (mut run, mut ring, enabled) = begin::<_, BYTES, RING, SERVED, _>(
-        prepared,
-        |open| open,
-        oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Masked::take(&mut power_irq),
-        place,
-        parts,
-    );
+    // Nobody of this image opens the power bank.
+    power_irq.mask_all_power_interrupts();
+    let (mut run, mut ring, enabled) =
+        begin::<_, BYTES, RING, SERVED, _>(prepared, |open| open, place, parts);
     let mut sender = transmit::begin(claimed, port, air);
     let mut inbox = answer(bring, || service::BroughtUp::Up {
         station,
@@ -1324,7 +1321,6 @@ async fn serving<'e, 'id>(
         mut mac,
         parts: _parts,
         place: _place,
-        power,
     } = stop_after_edge(
         questions,
         run,
@@ -1335,9 +1331,6 @@ async fn serving<'e, 'id>(
     )
     .await;
     sender.retire(&mut mac, timer);
-    // The power bank's guard ends while the MAC's block is clocked: Wi-Fi goes off
-    // once the MAC is home.
-    drop(power);
     questions.home.call(mac.into()).await;
     let micros = timer.now().saturating_duration_since(began).record_micros();
     match stopped {

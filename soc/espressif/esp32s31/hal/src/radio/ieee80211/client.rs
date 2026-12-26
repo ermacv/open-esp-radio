@@ -49,7 +49,6 @@ use crate::{
     radio::ieee80211::{
         dma::receive::{WalkerEdge, WalkerEnabled},
         mac::{MacBusy, WifiMacHal},
-        station_wake::StationWakeState,
         tx_queue::{MacTransmit, NoTransmit, TxQueues},
     },
     system::owner::RadioAccess,
@@ -87,18 +86,13 @@ impl WifiOff {
     /// (`RxRingParts`). This performs no MMIO.
     pub fn from_partition(partition: WifiPartition) -> (Self, WifiRxDmaRegisters) {
         let (mac, rx_dma) = partition.into_parts();
-        (
-            Self {
-                mac: WifiRadioRegisters::new(mac),
-            },
-            rx_dma,
-        )
+        (Self { mac }, rx_dma)
     }
 
     /// Return the partition, with the walker's registers. This performs no
     /// MMIO.
     pub fn into_partition(self, rx_dma: WifiRxDmaRegisters) -> WifiPartition {
-        WifiPartition::from_parts(self.mac.into_partition(), rx_dma)
+        WifiPartition::from_parts(self.mac, rx_dma)
     }
 }
 
@@ -155,7 +149,7 @@ impl<M: MacPlacement> WifiOff<M> {
         let Self { mac } = self;
         let level = Level::up(over);
         let mac = UnresetMac {
-            access: RadioAccess::from_clocked(mac, StationWakeState::default()),
+            access: RadioAccess::from_clocked(mac),
         };
         let (MacAtRest { access }, out) = body(&mut WifiOn { over: level.over }, mac).await;
         (
@@ -402,10 +396,7 @@ impl<M: MacPlacement> PreparedMac<M> {
     pub fn open(self) -> OpenMac<M> {
         let Self { mut access } = self;
         access.registers.mac.open_core();
-        OpenMac {
-            access,
-            queues: PhantomData,
-        }
+        OpenMac::of(access)
     }
 }
 
@@ -419,6 +410,15 @@ pub struct OpenMac<M: MacPlacement = Chip, Q = TxQueues> {
 }
 
 impl<M: MacPlacement> OpenMac<M> {
+    /// `access` as an open MAC, whose timers may run.
+    const fn of(mut access: RadioAccess<M>) -> Self {
+        access.registers.power.open_timers();
+        Self {
+            access,
+            queues: PhantomData,
+        }
+    }
+
     /// The four transmit queues.
     pub fn transmit(&mut self) -> MacTransmit<'_, M> {
         MacTransmit::of(&mut self.access.registers)
@@ -551,7 +551,8 @@ pub struct HaltedMac<M: MacPlacement = Chip> {
 }
 
 impl<M: MacPlacement> HaltedMac<M> {
-    /// Halt the MAC after the walker's `edge`: both its interrupt banks closed and what stands in
+    /// Halt the MAC after the walker's `edge`: its timers stopped, which the block's reset does
+    /// not reach (the station's TBTT and TSF, the access point's TSF); then both its interrupt banks closed and what stands in
     /// them cleared, what the walker raised last among it; then its stop asked and held on
     /// `counter` for [`MAC_STOP_HOLD`](crate::radio::ieee80211::mac::MAC_STOP_HOLD).
     /// Nothing is read: a MAC that never goes idle is halted as a healthy one.
@@ -565,6 +566,7 @@ impl<M: MacPlacement> HaltedMac<M> {
             mut access,
             queues: _,
         } = open;
+        access.registers.power.stop_timers();
         access.registers.mac.close_interrupts();
         access.wifi_mac_hal().request_stop(edge, counter);
         Self { access }
@@ -585,10 +587,7 @@ impl<M: MacPlacement> OpenMac<M> {
     /// `access` taken as an open MAC, for a run over a journal: nothing is
     /// written for it.
     pub const fn for_journal(access: RadioAccess<M>) -> Self {
-        Self {
-            access,
-            queues: PhantomData,
-        }
+        Self::of(access)
     }
 }
 

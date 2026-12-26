@@ -4,7 +4,76 @@ use oer_portable_machine_mmio::{Fence, Placement};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::modem_pwr::{WifiMacTsfLoad, sta_tsf_control::StaTsfMode};
 
-use super::{MacPlacement, WifiRadioRegisters};
+use super::{MacPlacement, PowerWords, WifiRadioRegisters};
+
+/// The MAC's three timers as their words' owner knows them: the station's TSF, its TBTT and the
+/// access point's TSF.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Timers {
+    /// None runs: the MAC's core is not open.
+    Stopped,
+    /// Each runs or not, as the open MAC's users started it.
+    MayRun,
+}
+
+impl<P: Placement> PowerWords<P> {
+    /// Its MAC's core opens: the timers may run from here.
+    pub(crate) const fn open_timers(&mut self) {
+        self.timers = Timers::MayRun;
+    }
+
+    /// Stop the three timers, whichever runs: the station's TBTT, its TSF, the access point's TSF.
+    ///
+    /// SOURCE: complete pinned `libpp.a[hal_tsf.o]`: `hal_disable_sta_tbtt`,
+    /// `hal_disable_sta_tsf`, `hal_disable_softap_tsf`.
+    pub(crate) fn stop_timers(&mut self) {
+        self.stop_station_tbtt();
+        self.stop_station_tsf();
+        self.stop_softap_tsf();
+        self.timers = Timers::Stopped;
+    }
+
+    /// Stop the station's TBTT: [`WifiRadioRegisters::stop_station_tbtt`].
+    fn stop_station_tbtt(&mut self) {
+        let control = &mut self.rtc_timer_update;
+        control.modify_sta_tsf_control(|w| {
+            w.set_sta_tbtt_enable(
+                oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::Run::Stopped,
+            );
+        });
+        control.order(Fence::All);
+    }
+
+    /// Stop the station's TSF: [`WifiRadioRegisters::stop_station_tsf`].
+    fn stop_station_tsf(&mut self) {
+        let control = &mut self.rtc_timer_update;
+        control.modify_sta_tsf_control(|w| {
+            w.clear_sta_tsf_enable_low().clear_sta_tsf_enable_high();
+        });
+        control.modify_sta_tsf_control(|w| {
+            w.set_sta_tsf_mode(StaTsfMode::Disabled);
+        });
+        control.order(Fence::All);
+    }
+
+    /// Stop the access point's TSF: [`WifiRadioRegisters::stop_softap_tsf`].
+    pub(super) fn stop_softap_tsf(&mut self) {
+        self.aux_tsf_control.modify_softap_control(|w| {
+            w.clear_tsf_enable().clear_bit_30_opaque();
+        });
+    }
+}
+
+/// The words of an open MAC let go take its timers down: the reset of the MAC's block does not reach
+/// them. Of a MAC that is not open, whose words may lie behind a closed clock, nothing is written.
+impl<P: Placement> Drop for PowerWords<P> {
+    fn drop(&mut self) {
+        match self.timers {
+            Timers::MayRun => self.stop_timers(),
+            Timers::Stopped => {}
+        }
+    }
+}
 
 /// One station TBTT schedule, as the vendor power manager programs it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -135,14 +204,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// fresh-read RMWs of [`Self::enable_station_tsf`] undone in its order:
     /// bits 31 and 27 at `0x2010_d858` cleared, then bits 22:19.
     pub fn stop_station_tsf(&mut self) {
-        let control = &mut self.power.rtc_timer_update;
-        control.modify_sta_tsf_control(|w| {
-            w.clear_sta_tsf_enable_low().clear_sta_tsf_enable_high();
-        });
-        control.modify_sta_tsf_control(|w| {
-            w.set_sta_tsf_mode(StaTsfMode::Disabled);
-        });
-        control.order(Fence::All);
+        self.power.stop_station_tsf();
     }
 
     /// Program the station TBTT schedule and enable its interrupt.
@@ -196,12 +258,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// SOURCE: complete pinned `libpp[hal_tsf.o]::hal_disable_sta_tbtt`
     /// clears bit 26 at `0x2010_d858`.
     pub fn stop_station_tbtt(&mut self) {
-        self.power.rtc_timer_update.modify_sta_tsf_control(|w| {
-            w.set_sta_tbtt_enable(
-                oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::Run::Stopped,
-            );
-        });
-        self.power.rtc_timer_update.order(Fence::All);
+        self.power.stop_station_tbtt();
     }
 
     /// Replace the station TBTT lead and the light-sleep wake lead beside it.

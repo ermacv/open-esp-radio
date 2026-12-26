@@ -78,7 +78,6 @@ use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor};
 use crate::radio::ieee80211::client::{OpenMac, ResetMac};
 use crate::radio::ieee80211::dma::descriptor::{RxDescriptor, rx_landed_word};
 use crate::radio::ieee80211::registers::{HostMemory, HostWords};
-use crate::radio::ieee80211::station_wake::StationWakeState;
 use crate::system::owner::RadioAccess;
 
 use crate::radio::ieee80211::registers::rx::walker::held::{Held, Key, Operations};
@@ -380,7 +379,7 @@ struct Bench<B: Brand<Window = DmaWindow> + 'static> {
 /// The registers of a MAC of the model walker's placement.
 fn mac() -> RadioAccess<HostMemory<'static>> {
     let words = Box::leak(Box::new(HostWords::filled(0)));
-    RadioAccess::from_clocked(words.owners().registers, StationWakeState::default())
+    RadioAccess::from_clocked(words.owners().registers)
 }
 
 fn bench<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfOneTest>>() -> Bench<B>

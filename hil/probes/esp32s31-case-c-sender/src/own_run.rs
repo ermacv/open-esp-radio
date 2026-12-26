@@ -16,7 +16,7 @@ use oer_soc_espressif_esp32s31_hal::{
     },
 };
 
-use crate::radio::{Cold, Failure, MacRun, PowerMasked, Questions, RadioTimer, StartWaits};
+use crate::radio::{Cold, Failure, MacRun, Questions, RadioTimer, StartWaits};
 
 /// The phase of a failure of the probes' own.
 pub(crate) mod phase {
@@ -49,8 +49,7 @@ impl<N: QueueNotify> Questions<N> {
 }
 
 /// What a stop gives back.
-pub(crate) struct Stopped<'p, 'e, B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize>
-{
+pub(crate) struct Stopped<'p, B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize> {
     /// The MAC at its reset: the transmit half's retirement borrows it, then
     /// the next cold preparation takes it, or it goes back at rest.
     pub(crate) mac: ResetMac,
@@ -58,8 +57,6 @@ pub(crate) struct Stopped<'p, 'e, B: Brand<Window = DmaWindow>, const BYTES: usi
     pub(crate) parts: RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
     /// The ring's place, empty.
     pub(crate) place: &'p mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
-    /// The power bank, masked.
-    pub(crate) power: PowerMasked<'e>,
 }
 
 /// The stop after the handler's line is closed and the walker's edge: the run's halt, the
@@ -67,7 +64,6 @@ pub(crate) struct Stopped<'p, 'e, B: Brand<Window = DmaWindow>, const BYTES: usi
 /// The MAC stays the port's, reset, until it is sent home.
 pub(crate) async fn stop_after_edge<
     'p,
-    'e,
     B,
     N: QueueNotify,
     const BYTES: usize,
@@ -77,24 +73,19 @@ pub(crate) async fn stop_after_edge<
     L: ClosedLine,
 >(
     questions: &mut Questions<N, S>,
-    run: MacRun<'e, Q>,
+    run: MacRun<Q>,
     line: &L,
     ring: Occupied<'p, RxRing<B, BYTES, R, WifiRxDmaRegisters>>,
     edge: WalkerEdge,
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
-) -> Stopped<'p, 'e, B, BYTES, R>
+) -> Stopped<'p, B, BYTES, R>
 where
     B: Brand<Window = DmaWindow>,
 {
-    let (halted, power) = run.halt(line, edge, &cycles);
+    let halted = run.halt(line, edge, &cycles);
     let mac = questions.reset.call(halted).await;
     let (parts, place) = RxRing::release(ring, &mac);
-    Stopped {
-        mac,
-        parts,
-        place,
-        power,
-    }
+    Stopped { mac, parts, place }
 }
 
 /// The radio level's end while it owes one command's result: answering gives

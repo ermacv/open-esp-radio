@@ -51,7 +51,6 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     JournalPlacement, RadioMemories,
 };
-use oer_soc_espressif_esp32s31_hal::system::owner::MacPowerInterruptRegisters;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
     Down, Ends, FrameBytes, Served as KeptServed, Stop,
 };
@@ -60,7 +59,6 @@ use oer_soc_espressif_family_radio_ieee80211_receive_list::Anomaly;
 use super::*;
 use crate::link::{Asks, SessionAsks};
 use crate::received::HEADER;
-use crate::run::PowerEvents;
 use crate::server::TaskServer;
 use crate::transmit::CONTENDER_QUEUES;
 use crate::transmit::tests::suite::{self as device, FRAMES, OverTheDevice, Queue, Seat};
@@ -92,7 +90,6 @@ impl<L: Layout> PortTypes for Types<L> {
     type Clock = &'static VirtualClock;
     type Mac = Mac;
     type Line = TestLine;
-    type Power = MacPowerInterruptRegisters<Mac>;
 }
 
 /// The stores of the handler's line, each with the count of the MAC's accesses before it.
@@ -388,7 +385,7 @@ impl<'id, H: Dma, L: Layout> RadioPort<'id> for TestPort<'_, 'id, H, L> {
             radio,
             access,
             walker,
-            power,
+            power: _,
         } = parts;
         if core::mem::take(&mut life.fails) {
             let mac = ResetMac::for_journal(access);
@@ -407,11 +404,9 @@ impl<'id, H: Dma, L: Layout> RadioPort<'id> for TestPort<'_, 'id, H, L> {
             landing: Rc::clone(&self.rx.landing),
             walker,
         };
-        let power = Masked::take(Box::leak(Box::new(power))).publish(PowerEvents::StationTbtt);
         let begun = Begun {
             mac: MacRun::start(
                 OpenMac::for_journal(access),
-                power,
                 &WalkerEnabled::of_modelled_ring(),
             ),
             ring: (ring, ()),
