@@ -261,9 +261,8 @@ pub type Places<
     const LANE: usize,
     N,
     M,
-    const GROUP: u8,
 > = (
-    &'p mut MaybeUninit<Radio<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, GROUP>>,
+    &'p mut MaybeUninit<Radio<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>>,
     &'p mut MaybeUninit<Port<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>>,
 );
 
@@ -281,9 +280,8 @@ pub type Ends<
     const LANE: usize,
     N,
     M,
-    const GROUP: u8,
 > = (
-    &'p mut Radio<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, GROUP>,
+    &'p mut Radio<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>,
     &'p mut Port<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>,
 );
 
@@ -336,15 +334,14 @@ impl<
         }
     }
 
-    /// The two ends, for `interface`, of whose group a window takes `GROUP` frames (none of a
-    /// station's). Each is made in its place, where it stays: what crosses to its task
-    /// is the reference.
-    pub fn split<'p, const GROUP: u8>(
+    /// The two ends, for `interface`. Each is made in its place, where it stays: what crosses to its
+    /// task is the reference.
+    pub fn split<'p>(
         &'p mut self,
         marks: &'static mut Marks,
-        (radio, port): Places<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, GROUP>,
+        (radio, port): Places<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>,
         interface: Interface,
-    ) -> Ends<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, GROUP> {
+    ) -> Ends<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M> {
         let (send, receive) = self.down.split();
         let (answer, answers) = self.answers.split();
         let (give, units) = self.units.split();

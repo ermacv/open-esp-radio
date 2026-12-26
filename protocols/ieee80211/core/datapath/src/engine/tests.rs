@@ -213,8 +213,8 @@ enum Took {
     Raised,
 }
 
-/// The most frames to the group that wait in the model network.
-pub(super) const GROUP_FRAMES: u8 = 3;
+/// The group's window of the tests' BSS.
+pub(super) const GROUP_WINDOW: u8 = 4;
 
 /// When the model network answers a grant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -392,7 +392,6 @@ impl<const PEERS: usize> Net<Grant<ModelRoom, PEERS, MSDU>> {
 impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Net<Grant<ModelRoom, PEERS, MSDU>> {
     /// Its queue grows.
     const BUFFERS: usize = usize::MAX;
-    const GROUP_FRAMES: u8 = GROUP_FRAMES;
 
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration) {
         // Only the address that one test gives to an access point and to a client is of either.

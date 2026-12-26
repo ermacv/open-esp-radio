@@ -439,9 +439,8 @@ pub trait Parts<
     /// again.
     fn data_went(&mut self, category: WmmAccessCategory);
 
-    /// Do what is due of the access point's beacons at `now`: `frames` of the group's go behind a
-    /// DTIM one at most.
-    fn beat(&mut self, _port: &mut P, _queues: &TxQueues<PEERS>, _frames: u16, _now: Instant) {}
+    /// Do what is due of the access point's beacons at `now`.
+    fn beat(&mut self, _port: &mut P, _queues: &TxQueues<PEERS>, _now: Instant) {}
 
     /// Take the access point's queues out of `going` while a beacon of it goes at `now`: they wait for
     /// its end.
@@ -1215,7 +1214,6 @@ fn beat_of<
     lane: &mut AccessPointLane<'r, T, P::Block, P::Caps, CLIENTS>,
     port: &mut P,
     queues: &TxQueues<PEERS>,
-    frames: u16,
     now: Instant,
 ) {
     // One that stops writes no beacon more, though its TSF runs until its keys are gone.
@@ -1244,7 +1242,7 @@ fn beat_of<
             announces.traffic(part.sleeper(), more_than(queues, port, group.peer(), 0))
         };
     match access_point.beats(port, bss, (waits, announced), now) {
-        Beat::Opens => of_the_group.open(group, port, frames, now),
+        Beat::Opens => of_the_group.open(group, port, bss.facts.window, now),
         Beat::Rests => of_the_group.rests(),
         Beat::Goes => {}
     }
@@ -1550,16 +1548,8 @@ where
         self.0.publish_own(port, gate, starting, (turn, None), more)
     }
 
-    fn beat(&mut self, port: &mut P, queues: &TxQueues<PEERS>, frames: u16, now: Instant) {
-        beat_of(
-            &mut *self.0,
-            &mut self.1,
-            &mut self.2,
-            port,
-            queues,
-            frames,
-            now,
-        );
+    fn beat(&mut self, port: &mut P, queues: &TxQueues<PEERS>, now: Instant) {
+        beat_of(&mut *self.0, &mut self.1, &mut self.2, port, queues, now);
     }
 
     fn rest_behind(&self, going: &mut QueueSet<PEERS>, now: Instant) {
@@ -1824,16 +1814,8 @@ where
         self.1.publish_own(port, gate, starting, (turn, None), more)
     }
 
-    fn beat(&mut self, port: &mut P, queues: &TxQueues<PEERS>, frames: u16, now: Instant) {
-        beat_of(
-            &mut *self.1,
-            &mut self.2,
-            &mut self.4,
-            port,
-            queues,
-            frames,
-            now,
-        );
+    fn beat(&mut self, port: &mut P, queues: &TxQueues<PEERS>, now: Instant) {
+        beat_of(&mut *self.1, &mut self.2, &mut self.4, port, queues, now);
     }
 
     fn rest_behind(&self, going: &mut QueueSet<PEERS>, now: Instant) {

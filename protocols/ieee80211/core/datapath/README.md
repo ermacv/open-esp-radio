@@ -403,9 +403,9 @@ installs its key.
   have the other's refused.
 - **The window ends** with the frame that says that no more follows it: whoever sleeps listens no
   longer (11.2.3.7, e)). It says so when nothing waits beside it, or when as many have gone as
-  waited at the beacon at most, the network's store (`Sends::GROUP_FRAMES`) and the frame ahead
-  (11.2.3.6, f)). What comes behind it waits for the next DTIM beacon. The depth of the store is a
-  share of the air too: the figures stand at that constant.
+  waited at the beacon at most, or as the BSS's `GroupWindow` lets go, the access point's policy
+  (11.2.3.6, f)). What comes behind it waits for the next DTIM beacon: the window is a share of the
+  air, and the figures stand at that type.
 - **A frame goes on the air once**, at the rate of the group's link. Nobody acknowledges it: the
   rate policy is not asked and learns nothing. One that the port ended before the air goes again,
   in the window yet, which nobody has heard the end of.
@@ -631,6 +631,11 @@ itself (`TxList`), the engine's `Frame` record beside each frame,
 which names no queue: its list does). The plane holds no frame
 and no book of frames: the port carries each record and gives it back
 where it asks of it, at a publication, a settlement and a withdrawal.
+
+`BYTES`, `FRAMES`, `LENT` and `MSDU` go through the engine as parameters. The first two are the port's: as
+constants of its trait they could be the bound of no `Length` in the contract, which the language allows a
+parameter alone. The last two are the composition's: its network and its engine are built for one value.
+
 The plane keeps two things apart:
 
 | | What it holds | Whose |

@@ -74,21 +74,28 @@ fn sleeps<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, client: [u8;
 
 /// A DTIM beacon that announced the group went.
 pub(super) fn beacon<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
-    let frames = <Net<Grant<ModelRoom, 3, MSDU>> as Sends<ModelRoom, 3, MSDU>>::GROUP_FRAMES;
-    beacon_before(engine, around, u16::from(frames));
+    beacon_before(engine, around, GROUP_WINDOW);
 }
 
-/// The same of a network whose store holds one frame to the group.
-pub(super) fn beacon_of_a_shallow_store<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
-    beacon_before(engine, around, 1);
+/// The same with a window of two.
+pub(super) fn beacon_of_a_short_window<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
+    beacon_before(engine, around, 2);
 }
 
-/// A DTIM beacon that announced the group went: `frames` that waited, and the one ahead, go.
-fn beacon_before<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, frames: u16) {
+/// A DTIM beacon that announced the group went: `frames` go behind it at most.
+fn beacon_before<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, frames: u8) {
     let now = Instant::from_micros(around.micros);
     let queue = QueueId::new(names::group(), GROUP_TID);
-    engine.parts.1.open(queue, &around.port, frames + 1, now);
+    engine
+        .parts
+        .1
+        .open(queue, &around.port, window(frames), now);
     let _ = engine.intake(&mut around.turn());
+}
+
+/// A window of `frames`.
+pub(super) fn window(frames: u8) -> GroupWindow {
+    GroupWindow::new(core::num::NonZeroU8::new(frames).unwrap())
 }
 
 pub(super) fn traffic<'id>(engine: &mut Two<'_, 'id>, around: &Beside<'id>) -> GroupTraffic {
@@ -245,7 +252,7 @@ fn a_last_frame_on_its_way_at_the_beacon_ends_the_window() {
 #[test]
 fn a_stream_to_the_group_does_not_keep_the_clients_waiting() {
     on_group(|engine, mut around| {
-        const WAITED: u32 = GROUP_FRAMES as u32 + 1;
+        const WAITED: u32 = GROUP_WINDOW as u32;
         sleeps(engine, &mut around, CLIENT_A);
         offer(engine, &mut around, (ALL, UP0), 21..21 + WAITED);
         beacon(engine, &mut around);

@@ -103,8 +103,6 @@ pub struct Counted {
 
 /// The radio's end of an interface's [`Lanes`](crate::Lanes): it stays with the task that has the
 /// engine. Nothing here waits, and nothing refuses.
-///
-/// `GROUP` is [`Sends::GROUP_FRAMES`].
 pub struct Radio<
     'p,
     B,
@@ -118,7 +116,6 @@ pub struct Radio<
     const LANE: usize,
     N,
     M,
-    const GROUP: u8,
 > {
     lane: WakingSpscSender<'p, Down<B, PEERS, MSDU>, LANE, M, Unheard>,
     answers: WakingSpscReceiver<'p, Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
@@ -154,8 +151,7 @@ impl<
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
-    const GROUP: u8,
-> Radio<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, GROUP>
+> Radio<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
 {
     /// The end, made in `place`, where it stays.
     pub(crate) fn place(
@@ -334,9 +330,7 @@ impl<
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
-    const GROUP: u8,
-> Receives<L, PEERS>
-    for Radio<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, GROUP>
+> Receives<L, PEERS> for Radio<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
 {
     /// The places to copy into are taken here alone: a round copies no more frames than there are at
     /// its beginning, whatever the network gives meanwhile on another hart.
@@ -412,12 +406,9 @@ impl<
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
-    const GROUP: u8,
-> Sends<B, PEERS, MSDU>
-    for Radio<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, GROUP>
+> Sends<B, PEERS, MSDU> for Radio<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
 {
     const BUFFERS: usize = BUFFERS;
-    const GROUP_FRAMES: u8 = GROUP;
 
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration) {
         self.change(

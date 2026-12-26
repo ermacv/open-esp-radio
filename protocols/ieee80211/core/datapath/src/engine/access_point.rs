@@ -100,6 +100,8 @@ pub struct BssFacts<K> {
     /// The rate of the frames to the group, a basic one, which every client receives (IEEE Std
     /// 802.11-2024, 10.6.5.3).
     pub group_rate: PhyRate,
+    /// The group's share of the air.
+    pub window: super::GroupWindow,
     /// What it says of itself.
     pub says: BssSays,
 }

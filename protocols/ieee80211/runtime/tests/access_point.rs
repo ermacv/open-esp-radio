@@ -144,7 +144,6 @@ impl Receives<ModelLent, PEERS> for Nobody {
 impl Sends<ModelRoom, PEERS, MSDU> for Nobody {
     /// It raises nothing, so it is granted none.
     const BUFFERS: usize = usize::MAX;
-    const GROUP_FRAMES: u8 = 0;
 
     fn linked(&mut self, _: Peer<PEERS>, _: Eui48, _sleeps: Duration) {}
     fn left(&mut self, _: Peer<PEERS>) {}
@@ -434,6 +433,9 @@ fn facts() -> Occupied<'static, BssFacts<ModelCaps>> {
             filter: SupportedFilter::new(ReceiveRule::OwnUnicast.set()).unwrap(),
         },
         group_rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
+        window: oer_protocols_ieee80211_core_datapath::engine::GroupWindow::new(
+            core::num::NonZeroU8::new(4).unwrap(),
+        ),
         says: BssSays {
             advertisement: ADVERTISEMENT,
             ssid: Ssid::new(b"ap").unwrap(),
@@ -678,6 +680,9 @@ fn config() -> ApConfig<ModelCaps> {
             sleep: Duration::from_secs(3),
             frame: Duration::from_millis(500),
             answer: Duration::from_millis(4),
+            group_window: oer_protocols_ieee80211_core_datapath::engine::GroupWindow::new(
+                core::num::NonZeroU8::new(4).unwrap(),
+            ),
             sae: SaePolicy {
                 open: 2,
                 kept: Duration::from_secs(15),

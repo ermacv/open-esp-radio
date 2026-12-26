@@ -63,7 +63,6 @@ type Radio = bridge::Radio<
     LANE,
     AtomicWaker,
     AtomicWaker,
-    3,
 >;
 type Port = bridge::Port<
     'static,

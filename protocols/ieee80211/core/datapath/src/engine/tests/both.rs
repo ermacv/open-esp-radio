@@ -1213,7 +1213,10 @@ pub(super) fn group_before_a_sleeper<'id>(
 pub(super) fn beacon_went<'id>(engine: &mut BothEngine<'_, 'id>, around: &mut Around<'id, Layout>) {
     let now = Instant::from_micros(around.micros);
     let queue = QueueId::new(names::group(), GROUP_TID);
-    engine.parts.2.open(queue, &around.port, 8, now);
+    engine
+        .parts
+        .2
+        .open(queue, &around.port, super::group::window(8), now);
     let _ = engine.intake(&mut around.turn());
 }
 

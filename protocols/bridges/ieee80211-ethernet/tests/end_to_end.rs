@@ -107,7 +107,6 @@ type Radio<'p, C> = bridge::Radio<
     LANE,
     AtomicWaker,
     AtomicWaker,
-    0,
 >;
 type Port<'p, C> = bridge::Port<
     'p,
@@ -459,7 +458,7 @@ macro_rules! on_radio {
                     AtomicWaker::new(),
                 );
                 let mut places = (MaybeUninit::uninit(), MaybeUninit::uninit());
-                let ($radio, $port) = lanes.split::<0>(
+                let ($radio, $port) = lanes.split(
                     Box::leak(Box::new(Marks::new())),
                     (&mut places.0, &mut places.1),
                     Interface::Station,

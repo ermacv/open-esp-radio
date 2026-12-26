@@ -1529,10 +1529,8 @@ where
     fn intake<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
         let mut budget = self.budget;
         let rest = loop {
-            let frames =
-                const { <X::Network as Sends<P::Room, PEERS, MSDU>>::GROUP_FRAMES as u16 + 1 };
             if self.data == Data::Flowing {
-                self.parts.beat(turn.port, &self.queues, frames, turn.now);
+                self.parts.beat(turn.port, &self.queues, turn.now);
             }
             let granted = loop {
                 self.answers(turn);
@@ -3849,7 +3847,9 @@ pub use access_point::{
 };
 pub use beacons::BssSays;
 pub use end::{AccessPointRoom, EitherEnd, GivesBack};
-pub use group::{EmptyGroupTxKey, GroupPeer, GroupTxKeyPlace, InstalledGroupTxKey, NewGroupLink};
+pub use group::{
+    EmptyGroupTxKey, GroupPeer, GroupTxKeyPlace, GroupWindow, InstalledGroupTxKey, NewGroupLink,
+};
 use group::{GROUP_ADDRESS, GROUP_TID, Sleeper};
 pub use keys::{EmptyKeyRoom, KeyRoom, NewKey};
 use keys::{KeyIs, Keyed};

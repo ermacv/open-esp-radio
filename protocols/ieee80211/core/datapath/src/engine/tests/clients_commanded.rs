@@ -201,6 +201,7 @@ pub(super) fn facts() -> BssRoom<ModelCaps> {
             filter: SupportedFilter::new(Receives::OwnUnicast.set()).unwrap(),
         },
         group_rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
+        window: super::group::window(GROUP_WINDOW),
         says: super::beacons::says(1),
     };
     Occupied::fill(leaked(), facts)

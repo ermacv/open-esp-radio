@@ -72,6 +72,11 @@ pub(super) fn says(dtim: u8) -> BssSays {
 
 /// Start the open BSS of `dtim`: the first beacon is written at once.
 pub(super) fn start<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, dtim: u8) {
+    start_with(engine, around, dtim, GROUP_WINDOW);
+}
+
+/// The same of a BSS whose group's window takes `frames`.
+fn start_with<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, dtim: u8, frames: u8) {
     let facts = BssFacts {
         bss: BssData {
             edca: lives(AP_LIFETIME),
@@ -82,6 +87,7 @@ pub(super) fn start<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, dt
                 .unwrap(),
         },
         group_rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
+        window: super::group::window(frames),
         says: says(dtim),
     };
     let place = std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit()));
@@ -232,6 +238,26 @@ fn a_beacon_says_for_whom_frames_wait() {
             pass_to(engine, &mut around, 2 * INTERVAL + 10);
             assert_eq!(beacons(&around)[2..], [[0, 2, 1, 0b100]]);
             assert_eq!(went(&around, 2), [0x80, 0x08], "the group's behind it");
+        });
+    }
+}
+
+/// The BSS says how many frames of the group's go behind a DTIM beacon: the rest wait for the next one.
+#[test]
+fn a_window_takes_as_many_as_its_bss_lets_go() {
+    for frames in [1, 2, 3] {
+        on(BeaconQueue::WithVoice, |engine, mut around| {
+            start_with(engine, &mut around, 1, frames);
+            settle(engine, &mut around);
+            let _ = powers(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+            for id in 1..6 {
+                around.net.offer(id, UP0, ALL);
+            }
+            let _ = engine.offered(&mut around.turn());
+            pass_to(engine, &mut around, INTERVAL + 10);
+            let went = went(&around, 1);
+            let group = went.iter().filter(|frame| **frame == 0x08);
+            assert_eq!(group.count(), usize::from(frames));
         });
     }
 }
