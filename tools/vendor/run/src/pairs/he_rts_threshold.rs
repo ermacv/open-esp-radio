@@ -15,14 +15,22 @@
 //! - One row stands for both HE-LTFs of 0.8 us of guard.
 //! - A half-word keeps the result: one past 65 535 loses its high bits, and a budget of less than one
 //!   symbol, whose result is below zero, gives 65 533. So he protects nothing there.
-//! - DCM halves the bits of MCS 0, 1, 3 and 4, in a table of its own; and an extended-range PPDU has its
-//!   preamble (`he_preamble_ersu`) and a table. No link of ours sends either, and no case reads them.
+//!
+//! **What the same function fills and no case reads**, since no link of ours sends such a PPDU: two
+//! more kinds of table, by the same steps.
+//! - **DCM**: MCS 0, 1, 3 and 4 with half the bits of a symbol, the half dropped where they are odd (58,
+//!   117, 234 and 351 for 117, 234, 468 and 702). Five places a guard interval, the third unused; the
+//!   reader's `a3` chooses it.
+//! - **An extended-range PPDU** (HE ER SU, `a0` zero): MCS 0 to 2 at the same bits, and MCS 0 and 1 with
+//!   DCM, with a preamble of its own, `he_preamble_ersu`: 28, 31.2, 32 and 40 us by the guard interval's
+//!   code, 8 us longer than an SU PPDU's.
 //!
 //! His division is widened, rounded down and narrowed by three functions of the compiler's and the C
 //! library's. Each is exact, so the run computes them itself.
 //!
 //! SOURCE(esp32s31): complete `libpp[if_hwctrl.o]::ic_set_he_rts_threshold_bytes_tab` and
 //! `libpp[pp_he.o]::get_estimated_batime`, with the tables `libpp[hal_mac_ctl.o]::he_preamble_su`,
+//! `libpp[hal_mac_ctl.o]::he_preamble_ersu`,
 //! `libpp[hal_mac_ctl.o]::he_time_per_sym` and `libpp[hal_mac_ctl.o]::he_data_bits_per_sym`; and the
 //! ROM's `ic_get_he_rts_threshold_bytes`.
 
