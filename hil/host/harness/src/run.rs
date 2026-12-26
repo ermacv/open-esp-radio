@@ -590,7 +590,7 @@ fn print_notes(dut: &mut Dut<'_>, roles: &[Role], role: &Role, out: &mut dyn Wri
     let said = dut.take_said();
     let name = device_name(roles, role);
     for line in said.lines {
-        let _ = writeln!(out, "{name}: {line}");
+        let _ = writeln!(out, "{name}: {}", line.shown);
     }
     if said.lost > 0 {
         let _ = writeln!(out, "{name}: {} diagnostic lines lost", said.lost);

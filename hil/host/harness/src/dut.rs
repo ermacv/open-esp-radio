@@ -18,7 +18,7 @@
 
 use std::time::Duration;
 
-use oer_board_host_link::{Boot, Held, Link, LinkError, Naming};
+use oer_board_host_link::{Boot, Held, LineShown, Link, LinkError, Naming};
 
 use crate::finish::Board;
 use crate::run::Counts;
@@ -167,7 +167,7 @@ impl<'a> Dut<'a> {
         };
         // Which program runs the runner tells by itself.
         let lines = lines.iter().filter(|heard| !heard.is_a_hello());
-        let lines = lines.map(|heard| heard.show(&held));
+        let lines = lines.map(|heard| heard.told(&held));
         self.said.lines.extend(lines);
     }
 
@@ -302,7 +302,7 @@ impl<'a> Dut<'a> {
 /// What a device said beside its answers.
 #[derive(Debug, Default)]
 pub(crate) struct Said {
-    pub(crate) lines: Vec<String>,
+    pub(crate) lines: Vec<LineShown>,
     /// Lines displaced before they were taken.
     pub(crate) lost: u64,
 }
@@ -323,7 +323,7 @@ pub(crate) trait Device {
     /// which runs on.
     fn console_returned(&mut self, on: u64) -> Result<Boot, String>;
     /// The device's lines of the case so far. The runner prints them after it.
-    fn heard(&mut self) -> &[String];
+    fn heard(&mut self) -> &[LineShown];
     /// What the image the device runs was built with.
     fn built(&self) -> &oer_build_image_bundle::BuildChoice;
     /// End the case's profile, for a case that judges it.
@@ -383,7 +383,7 @@ impl Device for Dut<'_> {
         self.take(link, answered, previous, what)
     }
 
-    fn heard(&mut self) -> &[String] {
+    fn heard(&mut self) -> &[LineShown] {
         self.listen_now();
         &self.said.lines
     }
@@ -407,9 +407,22 @@ impl Device for Dut<'_> {
         // The console may have stayed through the reset, and the link have heard the new
         // boot on it: what the restart is told by is the boot the case was on.
         self.seen = self.last_boot();
-        self.let_go_running();
-        std::thread::sleep(unread);
         let what = "the device's restart";
+        let link = self.link.take();
+        if let Some(link) = link {
+            // The console stayed, and the start behind the restart speaks on it: to open it
+            // again would lose what that start says meanwhile.
+            let speaks = unread.is_zero() && matches!(link.left(left, Duration::ZERO), Ok(Some(_)));
+            if speaks {
+                let answered = link.boot(self.reconnect.hello);
+                if !matches!(answered, Err(LinkError::Transport(_))) {
+                    return self.take(link, answered, Some(left), what);
+                }
+                self.seen = link.running_boot_id().or(self.seen);
+            }
+            self.let_go(link);
+        }
+        std::thread::sleep(unread);
         let (link, answered) = self.reopen(what)?;
         self.take(link, answered, Some(left), what)
     }

@@ -46,6 +46,14 @@ A fourth, `a-start-is-heard-before-its-console-is-on`, has two starts refuse one
 other. Neither comes to its executor, so none switched its console on, and the second tells of
 the first all the same, by the early writer.
 
+A fifth, `a-failure-at-the-first-line-is-told`, has a program panic at its first line, and another
+trap there, before either took anything over. Such a program has no right to the chip's reset
+yet: the watchdog that its bootstrap handed on ends it, by the reset of the whole chip, which takes
+the console off USB. The start behind it may find nobody at its console and keeps the record then.
+It hangs, which leaves no record and lets the console stay, and the next start is heard. The
+failure is told once in all, by its values: the place and the message of the one, the cause of the
+other.
+
 A hang has the narrow reset, which keeps where the program stood, but in a start whose last
 start hung, or failed by its record without having called itself well. A start that came of the
 whole chip's reset is clean, so its hang has the narrow one. A failure that is recorded has the

@@ -204,7 +204,7 @@ impl<P> Entered<P> {
         I,
         C: oer_soc_espressif_family_interrupt_table::Controller,
         T: oer_soc_espressif_family_interrupt_table::Table,
-        E: oer_soc_espressif_family_contracts_platform::EarlyText,
+        E: oer_soc_espressif_family_contracts_platform::EarlyLog,
     >(
         mut self,
         interrupt_table: T,

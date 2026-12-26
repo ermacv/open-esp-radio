@@ -30,6 +30,8 @@ pub mod console {
 /// The host link over that console ([`crate::host_link`] has what a program says and serves).
 #[cfg(feature = "host-link")]
 pub mod host_link {
+    /// The lane of a program's lines before its console's device exists.
+    pub use oer_soc_espressif_esp32s31_composition::early::{EarlyLane, early};
     pub use oer_soc_espressif_esp32s31_composition::host_link::{
         Image, Mount, SaysWell, boot_identity, serve,
     };

@@ -55,8 +55,10 @@ without linking the runtime. The HAL split performs no startup effects.
 
 The image's callback is lent the hardware after watchdog arming, before the
 interrupt context. It reports raw causes for every hart and the image's retained
-records by the early console writer, which lies in the hardware
-(`Binding::early`) and passes through to the program. HIL also keeps the reset-cause
+records by the early console writer (`EarlyLog`), which lies in the hardware with its clock
+(`Binding::early`) and passes through to the program. Each is a line of the host link whose text
+is in the program's ELF; what a panic said, and a reason's name, go as text, since the image that
+wrote them may be another ([`diagnostics`](src/diagnostics.rs)). HIL also keeps the reset-cause
 value snapshot for later boot evidence. The runner reports the runtime's named,
 boot and CPU-exception records, then
 installs the interrupt context. Only a successful arm/adopt path constructs
@@ -173,7 +175,7 @@ by the early writer it is lent, an exception with what its hook read beside it i
 one report: a line that is refused, of either, keeps both. The diagnostics renderers clear an
 ordinary panic only after whole output of its exact snapshot; named faults and
 image reporters likewise clear only after their complete output went out whole
-(`oer_portable_records_diagnostics::Written::Whole`: the FIFO took every byte and sending
+(`oer_soc_espressif_family_contracts_platform::Written::Whole`: the FIFO took every byte and sending
 started, the host's receipt is not observed). A dropped, refused or partly
 written report keeps the record for a later boot.
 The HIL console serves the panic and the exception the boot read before its

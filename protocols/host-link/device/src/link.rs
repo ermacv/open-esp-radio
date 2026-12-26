@@ -17,19 +17,18 @@
 //!
 //! The device says nothing unasked but its Hello and the lines that its lanes let through
 //! ([`Lanes`]): each behind what the host asks, and none in the middle of a frame. The link formats
-//! no text, and writes one note, of what its carrier's early writer lost. A run ends by a trap a command asked for, or never.
+//! no text. It goes on in the sequence of its carrier's early writer, and tells what that one
+//! lost. A run ends by a trap a command asked for, or never.
 
 use core::{convert::Infallible, future::Future};
 use embassy_futures::select::{Either, Either3, select, select3};
 use oer_portable_memory_placement::pinned;
-use oer_portable_records_diagnostics::{Console, MAX_NOTE_LINE, Note, Tally};
-use oer_portable_values_bounded::Length;
 use oer_protocols_host_link_wire::base::{
     GetHello, GetImageKeys, GetLinkHealth, ImageKeySet, LevelsSet, LinkHealth, SetLevels,
 };
 use oer_protocols_host_link_wire::{
-    Asked, Broken, Hello, Log, Lost, Message, PLACE, Piece, Receiver, RejectReason, Request,
-    RequestNumber, Sent, Table, Undecoded, read,
+    Asked, Before, Broken, Hello, Lane, Log, Lost, Message, PLACE, Piece, Receiver, RejectReason,
+    Request, RequestNumber, Sent, Table, Undecoded, read,
 };
 
 use crate::lanes::{Due, Lanes};
@@ -45,9 +44,9 @@ pub trait Transport {
     /// Send all of `bytes`.
     fn send(&mut self, bytes: &[u8]) -> impl Future<Output = ()>;
 
-    /// What was lost on the carrier before this stream, and the number of the next note.
-    /// Given once: the link tells it first.
-    fn take_before(&mut self) -> Tally;
+    /// What the start's earlier writer left: the number of the next frame, and the lines that it
+    /// lost. Given once: the link goes on from the one and tells the other.
+    fn take_before(&mut self) -> Before;
 }
 
 /// Who the program is that the link speaks for.
@@ -405,20 +404,23 @@ where
     R::Command: Run<C>,
 {
     let start = identity.start;
+    // The early writer's frames came before, by the same sequence.
+    let before = endpoint.take_before();
+    writer.frames.follow(before.next);
     let hello = writer.frames.hello(start, identity.hello(lanes));
     match send(&mut writer.counts, endpoint, hello).await {
         Delivery::Whole | Delivery::Unmade => {}
     }
-    // What the early writer dropped before it gave up the carrier: a loss is never silent.
-    let mut before = endpoint.take_before();
-    let lost = before.lost();
-    if lost != 0 {
-        let line = note_line(
-            &mut writer.frames.place,
-            &Note::diag_lost(lost),
-            before.number(),
-        );
-        endpoint.send(line).await;
+    // What it lost before it gave up the carrier: a loss is never silent.
+    if before.lost != 0 {
+        let lost = Sent::Lost(Lost {
+            lane: Lane(0),
+            lines: before.lost,
+        });
+        let lost = writer.frames.saying(start, &lost);
+        match send(&mut writer.counts, endpoint, lost).await {
+            Delivery::Whole | Delivery::Unmade => {}
+        }
     }
     let mut chunk = [0_u8; RX_CHUNK];
     // The bytes of the last read not yet fed.
@@ -480,32 +482,6 @@ where
             None => refuse(writer, endpoint, start, request, RejectReason::Internal).await,
         }
     }
-}
-
-const _: () = {
-    if PLACE < MAX_NOTE_LINE {
-        panic!("the place of a frame holds the longest line of a note");
-    }
-};
-
-/// `note` as the `OER-DIAG:01` line the host decodes, with the number that the early writer left
-/// for the next: the whole line with its framing, `\r\n` before and after, in the `place` of a
-/// frame. No frame is in work while a note is written. One emission has at most
-/// [`MAX_NOTE_LINE`] octets, which the place holds by the check above.
-fn note_line<'l>(place: &'l mut [u8; PLACE], note: &Note<'_>, number: u32) -> &'l [u8] {
-    let mut free = place.iter_mut();
-    let Ok(()) = Console::starting_at(
-        |bytes: &[u8]| {
-            for (from, to) in bytes.iter().zip(free.by_ref()) {
-                *to = *from;
-            }
-            Ok::<(), Infallible>(())
-        },
-        number,
-    )
-    .note(note);
-    let left = free.len();
-    Length::clamped(PLACE.wrapping_sub(left)).prefix(place)
 }
 
 #[cfg(test)]

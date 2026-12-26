@@ -319,7 +319,12 @@ impl Root {
     /// global installation, clock adoption or watchdog arming occurs here.
     /// The family adoption driver consumes these owners; staged images use
     /// it through the platform-runtime runner. Cold boot is never repeated.
-    pub fn into_runtime(self) -> oer_soc_espressif_family_boot::adoption::Owners<RuntimePort> {
+    ///
+    /// `start` is the low octet of the start's number, which each frame of the console has.
+    pub fn into_runtime(
+        self,
+        start: u8,
+    ) -> oer_soc_espressif_family_boot::adoption::Owners<RuntimePort> {
         // Every part the runtime does not take is named here, with who left it as it
         // is. To let one go writes nothing: what ran runs on, and no code reaches its
         // words until a reset.
@@ -456,7 +461,7 @@ impl Root {
             clic_enables1: enables1,
         };
         oer_soc_espressif_family_boot::adoption::Owners {
-            console: usb::parts(usb_serial_jtag),
+            console: usb::EarlyConsole::framed(usb::parts(usb_serial_jtag), start),
             core_control: adoption::CoreParts {
                 core: CoreControlRegisters::new(core_control),
                 uart0: Uart0ClockRegisters::new(uart0_clock),

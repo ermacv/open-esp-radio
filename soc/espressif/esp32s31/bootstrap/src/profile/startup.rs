@@ -43,7 +43,7 @@ oer_soc_espressif_family_contracts_layout::retained_static! {
 impl BootProfile for S31 {
     type Root = Root;
     type Console = usb_serial_jtag::ConsoleParts;
-    type Early = usb_serial_jtag::EarlyConsole;
+    type Early = usb_serial_jtag::BootConsole;
     type Timer = system_timer::BootstrapTimer;
     type Monotonic = BootClock<system_timer::SystimerCounter>;
     type Soc = boot::Soc;
@@ -152,7 +152,7 @@ impl BootProfile for S31 {
         }
     }
     fn early_writer(console: Self::Console) -> Self::Early {
-        usb_serial_jtag::EarlyConsole::new(console)
+        usb_serial_jtag::BootConsole::plain(console)
     }
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck> {
         BootClock::start_initial_latch_check(timer.open_clock())

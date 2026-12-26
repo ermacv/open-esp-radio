@@ -121,6 +121,27 @@ pub struct Lane(pub u8);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Stamp(pub u32);
 
+impl Stamp {
+    /// The device's clock at `micros` from its zero.
+    pub fn of_micros(micros: u64) -> Self {
+        Self(u32::try_from(micros & u64::from(u32::MAX)).unwrap_or(u32::MAX))
+    }
+}
+
+/// What one writer of a start leaves to the next, which goes on in the same sequence.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Before {
+    /// The number of the next frame.
+    pub next: u16,
+    /// The lines of the lane 0 that did not go out and that the host was not told of.
+    pub lost: u32,
+}
+
+impl Before {
+    /// Of a start in which nobody spoke.
+    pub const NONE: Self = Self { next: 0, lost: 0 };
+}
+
 /// The number that a host gives its request, by which it knows the answer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequestNumber(pub u16);

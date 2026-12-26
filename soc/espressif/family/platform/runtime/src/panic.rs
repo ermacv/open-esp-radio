@@ -4,7 +4,8 @@ mod fault;
 use crate::retained_fault::Claim;
 use crate::{retained_fault, starts::Start};
 pub use fault::FaultReason;
-use oer_soc_espressif_family_contracts_platform::EarlyText;
+use oer_protocols_host_link_line::{EarlyLine, Hex, Octets, early_line};
+use oer_soc_espressif_family_contracts_platform::{EarlyLog, Written};
 const INVALID_HART: u32 = 2;
 use crate::{
     adoption::Refused,
@@ -12,10 +13,7 @@ use crate::{
 };
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_portable_records_diagnostics::fault::{Class, Head};
-use oer_portable_records_diagnostics::{
-    Written,
-    fault::{Domain, Record, View},
-};
+use oer_portable_records_diagnostics::fault::{Domain, Record, View};
 /// Bytes of the location's file path kept: its end, which names the file.
 pub const FILE_BYTES: usize = 48;
 /// Bytes of a static panic message kept: its start.
@@ -212,7 +210,7 @@ pub fn clear_previous(record: &PanicRecord) {
 }
 
 #[cfg(target_arch = "riscv32")]
-pub(crate) fn report_previous_fault<E: EarlyText>(
+pub(crate) fn report_previous_fault<E: EarlyLog>(
     early: &mut E,
     beside: impl FnOnce(&mut E, &PreviousException, &[u8]) -> Result<(), Refused>,
 ) {
@@ -229,66 +227,70 @@ const fn whole(line: Written) -> Result<(), ()> {
 /// Print the record that lies in `slot` by `early`, with what an exception's hook read after
 /// it, which `beside` prints, and clear it once every line of both was taken: a line that is
 /// refused keeps both.
-fn report_fault_early<E: EarlyText>(
+fn report_fault_early<E: EarlyLog>(
     slot: &mut Record,
     early: &mut E,
     beside: impl FnOnce(&mut E, &PreviousException, &[u8]) -> Result<(), Refused>,
 ) {
-    let _reported = slot.report(|view| {
-        report_end(view, early, beside)?;
-        // Which start it ended: one that is not the last is of an older one, whose
-        // record was never printed whole.
-        whole(
-            early.note(&oer_portable_records_diagnostics::Note::fatal_start(
-                view.hart, view.start,
-            )),
-        )
-    });
+    let _reported = slot.report(|view| report_end(view, early, beside));
 }
 
-/// Print what a record holds, but its start. A panic is not printed here: its frame is
-/// the image's to number ([`diagnostics`](crate::diagnostics)).
-fn report_end<E: EarlyText>(
+/// Say what a record holds, with the start it ended: one that is not the last is of an older
+/// one, whose record was never said whole. A panic is not said here: it is read by who says it
+/// ([`diagnostics`](crate::diagnostics)).
+fn report_end<E: EarlyLog>(
     view: View<'_>,
     early: &mut E,
     beside: impl FnOnce(&mut E, &PreviousException, &[u8]) -> Result<(), Refused>,
 ) -> Result<(), ()> {
     let is = |domain: Domain| view.domain == domain as u32;
-    if is(Domain::InvalidHart) {
-        if view.reason != INVALID_HART || !view.payload.is_empty() {
-            return Err(());
-        }
-        return whole(
-            early.note(&oer_portable_records_diagnostics::Note::fatal_fail(
-                view.hart,
-                oer_portable_records_diagnostics::name!("InvalidHart"),
-            )),
-        );
-    }
     if is(Domain::CpuException) {
         if let (Some(exception), Some(read)) = (previous_exception(&view), view.supplement) {
             beside(early, &exception, read).map_err(|Refused| ())?;
         }
         return crate::trap::report_exception(view, early);
     }
-    let said: Option<&[u8]> = if is(Domain::Boot) {
-        Some(b"previous boot failure: ")
+    whole(early.line(&ended(&view).ok_or(())?))
+}
+
+/// The line of a record that is no exception's; none for one of another shape.
+fn ended(view: &View<'_>) -> Option<EarlyLine> {
+    let is = |domain: Domain| view.domain == domain as u32;
+    let reason = Octets::<{ crate::diagnostics::REASON }>::of(view.payload);
+    Some(if is(Domain::InvalidHart) {
+        if view.reason != INVALID_HART || !view.payload.is_empty() {
+            return None;
+        }
+        early_line!(
+            Error,
+            "start {} ended on hart {}, which the chip does not have",
+            view.start,
+            view.hart
+        )
+    } else if is(Domain::Boot) {
+        early_line!(Error, "start {} did not come up: {}", view.start, reason)
     } else if is(Domain::Program) {
-        Some(b"previous program fault: ")
+        early_line!(
+            Error,
+            "start {} ended by a fault of the program: {}",
+            view.start,
+            reason
+        )
     } else if is(Domain::Restart) {
-        Some(b"previous restart, asked by the program")
+        early_line!(Info, "start {} ended by the program's own word", view.start)
     } else {
-        None
-    };
-    if let Some(said) = said {
-        whole(early.text(said))?;
-        whole(early.text(view.payload))?;
-        return whole(early.text(b"\n"));
-    }
-    let observations = view.decode::<[u32; 4]>(Domain::Runtime).map_err(|_| ())?;
-    let reason = FaultReason::from_code(view.reason).ok_or(())?;
-    write_named_fault(reason.name(), observations, |bytes| {
-        whole(early.text(bytes))
+        let [a, b, c, d] = view.decode::<[u32; 4]>(Domain::Runtime).ok()?;
+        early_line!(
+            Error,
+            "start {} ended by the fault {} on hart {}: {} {} {} {}",
+            view.start,
+            FaultReason::from_code(view.reason)?.text(),
+            view.hart,
+            Hex(a),
+            Hex(b),
+            Hex(c),
+            Hex(d)
+        )
     })
 }
 
@@ -336,31 +338,6 @@ pub fn reset_fault<P: oer_soc_espressif_family_contracts_platform::Platform>(
         let head = named(reason, oer_portable_machine_riscv::hart_id() as u32);
         claim.record(&SLOT, head, &observations)
     })
-}
-
-fn write_named_fault<E>(
-    name: &str,
-    observations: [u32; 4],
-    mut emit: impl FnMut(&[u8]) -> Result<(), E>,
-) -> Result<(), E> {
-    emit(b"previous fault ")?;
-    emit(name.as_bytes())?;
-    emit(b":")?;
-    for mut word in observations {
-        let mut digits = [0; 8];
-        for digit in digits.iter_mut().rev() {
-            let nibble = (word & 0xf) as u8;
-            *digit = if nibble < 10 {
-                b'0'.wrapping_add(nibble)
-            } else {
-                b'a'.wrapping_add(nibble.wrapping_sub(10))
-            };
-            word >>= 4;
-        }
-        emit(b" ")?;
-        emit(&digits)?;
-    }
-    emit(b"\n")
 }
 
 /// The head of a panic's record.
@@ -522,27 +499,12 @@ pub(crate) mod tests {
     /// A console that takes each line as it is told.
     struct Lines<'a>(&'a dyn Fn() -> bool);
 
-    impl Lines<'_> {
-        fn line(&self) -> Written {
+    impl EarlyLog for Lines<'_> {
+        fn line(&mut self, _: &EarlyLine) -> Written {
             match (self.0)() {
                 true => Written::Whole,
-                false => Written::Partial { dropped: 1 },
+                false => Written::Cut,
             }
-        }
-    }
-
-    impl EarlyText for Lines<'_> {
-        fn text(&mut self, _: &[u8]) -> Written {
-            self.line()
-        }
-        fn note(&mut self, _: &oer_portable_records_diagnostics::Note<'_>) -> Written {
-            self.line()
-        }
-        fn previous_panic(
-            &mut self,
-            _: &oer_portable_records_diagnostics::PreviousPanic<'_>,
-        ) -> Result<Written, oer_portable_records_diagnostics::PanicTextError> {
-            Ok(self.line())
         }
     }
 
@@ -578,7 +540,7 @@ pub(crate) mod tests {
                 assert_eq!((exception.hart, exception.start), (1, Start::new(7)));
                 assert_eq!(read, READ);
                 (0..OF_HOOK)
-                    .all(|_| early.text(b"").is_whole())
+                    .all(|_| early.line(&early_line!(Info, "")).is_whole())
                     .then_some(())
                     .ok_or(Refused)
             });
@@ -596,7 +558,11 @@ pub(crate) mod tests {
             }
             refused += 1;
         }
-        assert!(refused > OF_HOOK + 1, "the hook's lines and the record's");
+        assert_eq!(
+            refused,
+            OF_HOOK + 2,
+            "the hook's lines and the record's one"
+        );
     }
 
     #[test]

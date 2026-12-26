@@ -70,8 +70,8 @@ log!(lane, Info, "ipv4 {}/{}", Ipv4(address), prefix);
 What a line costs is measured by the case `lines` of the scenario
 [`wifi-port`](../../../hil/scenarios/wifi-port/README.md): the radio's task says it under traffic.
 
-What the carrier's early writer lost before the stream is told once behind the Hello, as an
-`OER-DIAG` line.
+The link goes on in the sequence of the frames that the carrier's early writer said before the
+stream, and tells once, behind the Hello, how many lines that one lost.
 
 ```console
 cargo test -p oer-protocols-host-link-device

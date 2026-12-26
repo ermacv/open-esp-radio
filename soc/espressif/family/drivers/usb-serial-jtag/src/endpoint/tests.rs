@@ -20,7 +20,7 @@ use crate::{
 };
 use oer_ip_espressif_usb_serial_jtag_block::{Event, PACKET};
 use oer_ip_espressif_usb_serial_jtag_model::Raised;
-use oer_portable_records_diagnostics::Tally;
+use oer_protocols_host_link_wire::Before;
 
 /// The block, the endpoint over it and its interrupt.
 struct Console {
@@ -36,7 +36,7 @@ impl Console {
         let endpoint = Endpoint::new(
             Box::leak(Box::new(block.fifo())),
             interrupt.signal(),
-            Tally::new(),
+            Before::NONE,
         );
         Self {
             block,
@@ -64,7 +64,7 @@ fn the_console_s_interrupts_are_enabled_for_as_long_as_the_endpoint_lives() {
     let endpoint = Endpoint::new(
         Box::leak(Box::new(block.fifo())),
         interrupt.signal(),
-        Tally::new(),
+        Before::NONE,
     );
     assert_ne!(block.enabled(), 0);
     drop(endpoint);
@@ -327,7 +327,7 @@ fn an_endpoint_outside_its_executor_asks_again() {
     let mut endpoint = Endpoint::new(
         Box::leak(Box::new(block.fifo())),
         foreign_signal(),
-        Tally::new(),
+        Before::NONE,
     );
     {
         let mut send = pin!(endpoint.send(b"x"));

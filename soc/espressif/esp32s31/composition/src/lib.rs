@@ -57,7 +57,7 @@ oer_soc_espressif_family_platform_executor::bind!(
 #[cfg(target_arch = "riscv32")]
 impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
     type Platform = oer_soc_espressif_esp32s31_hal::system::platform::Port;
-    type Early = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::EarlyConsole;
+    type Early<'h> = early::Booting<'h>;
     type Driver = oer_soc_espressif_esp32s31_hal::system::root::RuntimePort;
     /// The devices, the right to the tokens of the program's table, what hart 1 is
     /// brought up with, and the memory the program runs from.
@@ -79,8 +79,8 @@ impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
         )
     }
 
-    fn early((hardware, ..): &mut Self::Hardware) -> &mut Self::Early {
-        &mut hardware.console
+    fn early((hardware, ..): &mut Self::Hardware) -> Self::Early<'_> {
+        early::Booting::of(hardware)
     }
 
     fn controller(
@@ -91,7 +91,7 @@ impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
     }
 
     fn report_beside(
-        early: &mut Self::Early,
+        early: &mut Self::Early<'_>,
         exception: &oer_soc_espressif_family_platform_runtime::trap::PreviousException,
         read: &[u8],
     ) -> Result<(), oer_soc_espressif_family_platform_runtime::adoption::Refused> {
@@ -153,6 +153,8 @@ pub mod platform;
 
 #[cfg(target_arch = "riscv32")]
 pub mod console;
+#[cfg(target_arch = "riscv32")]
+pub mod early;
 #[cfg(target_arch = "riscv32")]
 pub mod host_link;
 #[cfg(target_arch = "riscv32")]

@@ -34,6 +34,7 @@
 use std::{process::ExitCode, time::Duration};
 
 use oer_board_host_link::{Boot, CallError, Link, Posted};
+pub use oer_board_host_link::{LineShown, SaidLine, SaidValue};
 use oer_protocols_host_link_wire::{Endpoint, Key, Whole};
 use serde::Deserialize;
 
@@ -367,7 +368,7 @@ impl<'a> Cx<'a> {
     }
 
     /// [`DeviceCx::heard`] on the device.
-    pub fn heard(&mut self) -> Result<&[String], Failure> {
+    pub fn heard(&mut self) -> Result<&[LineShown], Failure> {
         Ok(self.only_mut()?.heard())
     }
 
@@ -589,7 +590,7 @@ impl<'a> DeviceCx<'a> {
     }
 
     /// The lines the device wrote in this case so far, for a case that judges one.
-    pub fn heard(&mut self) -> &[String] {
+    pub fn heard(&mut self) -> &[LineShown] {
         self.dut.heard()
     }
 

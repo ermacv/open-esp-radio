@@ -2,7 +2,7 @@
 
 What an application may name: the one package of this repository it depends on, with the
 capabilities it needs as features (`console`, `host-link`, `network`, `second-hart`). The crate is names, each
-listed, and holds no code of its own but `println!`. The image pipeline selects the
+listed, and holds no code of its own. The image pipeline selects the
 board's chip (`esp32s31`, exactly one) and links the image for it.
 
 A program begins at `fn main(chip: Chip) -> !`, which is given the chip whole, once. Its
@@ -78,7 +78,6 @@ A buffer handed over lies where its owner chose.
 | --- | --- | --- |
 | `time` | `Clock`, `Timer`, `Duration`, `Instant`: the time as a trait, so that a caller names no chip | an application's own code |
 | `network` (`network`) | the network core and its runtime (`core`, `runtime`), what a port of theirs is written in (`ethernet`), the frames' and addresses' types (`wire`) | an image with a network |
-| `print` and `println!` | one line by the early console, which its caller names | what is lent `chip.console` |
 | `esp32s31` | the start: `entry!`, `Chip`, `Hart0`, `StartFault`, `Time`, `Waits` and `Timer`, what a program observes at its own end (`Controller`, `Nothing`), how the last start ended (`Last`, `End`) and where each hart stood (`Stood`, `Lockup`, `Exception`), the program's own word of this one (`Well`, `program_fault`, `restart_chip`), the generator (`Entropy`), the first right to a place (`First`), the interrupt table and a root | `start.rs` |
 | `esp32s31::secondary` (`second-hart`) | hart 1: `second!`, the hart at rest, in a run and on itself (`Hart1`, `Hart1Running`, `OnHart1`), its executor's alarm and a place in the SRAM (`placed_static!`) | `start.rs` |
 | `host_link` (`host-link`) | what a program and its host say to each other: `log!` and its lanes, `service!`, `messages!`, the values of a line ([the link](../protocols/host-link/device/README.md)) | whoever logs or serves |
@@ -101,22 +100,17 @@ its task's own, and the link tells it to the host
 
 ## A line of the start
 
-`println!(console, "ipv4 {}/{}", Ipv4(address), prefix)` writes a typed line
-(`oer_portable_records_diagnostics::typed_line!`): the format's static pieces and the
-values, which the host prints; the target formats nothing. `cargo fw run` reads an
-application's verdict from such a line (`OER-RESULT: `). A hole is a bare
-`{}`; `Hex` and `Ipv4` choose a value's text, and an error that describes
-itself as a diagnostic path is the last value.
+Before its console's device exists a program says a line by the same macro on the early writer:
+`log!(early(&mut chip.console, &time.clock), Info, "up after {} us", took)`, where `early` is
+`esp32s31::host_link`'s. Such a line goes out at once, by the lane 0. It waits for room within a
+fixed bound and answers whether it went out whole (`Written`); one that did not is lost and
+counted, and the next line, or the link, tells the host how many. `cargo fw run` reads an
+application's verdict from a line that begins with `OER-RESULT: `, of any lane.
 
-| Limit | Value |
-| --- | --- |
-| A line | 8 segments (holes and non-empty pieces), 7 value words, 6 pieces of 96 bytes together, all checked when it compiles; an error's path, the last value, past the line's room is marked `line-truncated` |
-
-The console is `chip.console`, the early writer: a value with one owner, which waits for room
-within its budget per line and answers what became of the line (`Written`). A start lends it to
-what prints and gives it whole for the console's device (`esp32s31::console::device`); after
-that a line by it does not compile. No path that ends the program prints: `program_fault` and a
-start that refuses write their reason, and the next start says it once it has adopted the chip.
+`chip.console` is a value with one owner. A start lends it to what says a line and gives it whole
+for the console's device (`esp32s31::console::device`); after that a line by it does not compile.
+No path that ends the program says anything: `program_fault` and a start that refuses write their
+reason, and the next start says it once it has adopted the chip.
 
 ## Memory that two harts share
 

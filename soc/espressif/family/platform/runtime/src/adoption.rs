@@ -1,7 +1,7 @@
 //! Stage-two adoption, over the same driver API isolated verifiers use.
 use crate::{Adopted, BootError};
 use oer_soc_espressif_family_boot::adoption::{self as driver, Port};
-use oer_soc_espressif_family_contracts_platform::EarlyText;
+use oer_soc_espressif_family_contracts_platform::EarlyLog;
 use oer_soc_espressif_family_interrupt_table::Controller;
 
 /// Chip composition of the driver's hardware output and the boot hart's
@@ -9,8 +9,8 @@ use oer_soc_espressif_family_interrupt_table::Controller;
 /// runtime's controller.
 pub trait Binding {
     type Platform;
-    /// The early console writer, which lies in the hardware.
-    type Early: EarlyText;
+    /// The early console writer with its clock, both of which lie in the hardware.
+    type Early<'h>: EarlyLog;
     type Driver: Port;
     type Hardware;
     /// The boot hart's interrupt grant: its route bank and its own local
@@ -21,7 +21,7 @@ pub trait Binding {
     fn split(parts: <Self::Driver as Port>::Output) -> (Self::Hardware, Self::Interrupts);
 
     /// The writer that the adoption prints with, for as long as it runs.
-    fn early(hardware: &mut Self::Hardware) -> &mut Self::Early;
+    fn early(hardware: &mut Self::Hardware) -> Self::Early<'_>;
 
     /// Make the boot hart's controller from its grant, for the proof that the code
     /// runs on it.
@@ -37,7 +37,7 @@ pub trait Binding {
     ///
     /// A line was refused: the record stays, with what was read, for the next start.
     fn report_beside(
-        early: &mut Self::Early,
+        early: &mut Self::Early<'_>,
         exception: &crate::trap::PreviousException,
         read: &[u8],
     ) -> Result<(), Refused>;
@@ -105,7 +105,7 @@ pub fn run<B: Binding, T: oer_soc_espressif_family_interrupt_table::Table>(
                 table,
                 interrupts,
                 B::controller,
-                B::early(hardware),
+                &mut B::early(hardware),
                 B::report_beside,
             )
         },

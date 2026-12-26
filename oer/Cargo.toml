@@ -41,7 +41,6 @@ network = [
 ]
 
 [dependencies]
-oer-portable-records-diagnostics = { path = "../portable/records/diagnostics" }
 oer-portable-time-contracts-clock = { path = "../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../portable/time/values" }
 oer-protocols-host-link-device = { path = "../protocols/host-link/device", optional = true }

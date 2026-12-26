@@ -94,6 +94,11 @@ impl Frames {
         }
     }
 
+    /// Go on behind `frames` that the start has sent.
+    pub(crate) const fn follow(&mut self, frames: u16) {
+        self.number = self.number.wrapping_add(frames);
+    }
+
     /// The next frame, of the start `start`, that answers `request`.
     pub(crate) const fn answering(&mut self, start: u8, request: RequestNumber) -> Frame<'_> {
         Frame {

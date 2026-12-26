@@ -189,4 +189,16 @@ fn the_end_of_the_start_before_is_a_line_with_its_text_in_it() {
         heard.show(&held),
         format!("    0.000005 start    error {words}")
     );
+    // Who judges by it has the values, and reads no sentence.
+    assert_eq!(
+        heard.told(&held).said,
+        Some(Said {
+            format: line.format.to_owned(),
+            values: vec![
+                SaidValue::Octets(b"a.rs".to_vec()),
+                SaidValue::Number(42),
+                SaidValue::Octets(b"boom\n".to_vec()),
+            ],
+        })
+    );
 }

@@ -2,7 +2,7 @@
 //! of the image that said it. Without that table a line is the number of its text and its values,
 //! with whose it is and where a table was looked for, and never the text of another image.
 
-use oer_protocols_host_link_line::{Bare, NoTexts, Texts, Unreadable, texts_of};
+use oer_protocols_host_link_line::{Bare, NoTexts, Texts, Unreadable, Value, texts_of};
 use oer_protocols_host_link_wire::{
     Arrival, BodyError, Hello, Image, Lane, LaneSaid, Level, Lost, Sent, Speaker, Speaking, Stamp,
     Text,
@@ -122,6 +122,34 @@ pub enum Voice {
     Reader,
 }
 
+/// A line as it was shown, for who judges by it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LineShown {
+    pub shown: String,
+    /// What it says without its text's words; none of what is no line of an image, or has no
+    /// table at hand.
+    pub said: Option<Said>,
+}
+
+/// A line's description and its values.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Said {
+    /// The format as it stands in the source.
+    pub format: String,
+    pub values: Vec<SaidValue>,
+}
+
+/// A value of a line.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SaidValue {
+    /// A number that is not below zero, however it is shown.
+    Number(u64),
+    /// Text of a start before.
+    Octets(Vec<u8>),
+    /// Of another kind, which nobody judges by yet.
+    Other,
+}
+
 /// One thing that a device said, and which image said it: it is shown by the table of that image
 /// and by no other.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -207,6 +235,40 @@ impl Heard {
             What::Missed(missed) => format!("{missed} frames did not come"),
             What::Empty(error) => format!("a frame that says nothing: {error:?}"),
         }
+    }
+
+    /// The line as [`show`](Self::show) shows it, and its values.
+    pub fn told(&self, held: &Held<'_, '_>) -> LineShown {
+        LineShown {
+            shown: self.show(held),
+            said: self.said(held),
+        }
+    }
+
+    fn said(&self, held: &Held<'_, '_>) -> Option<Said> {
+        let What::Line { text, values, .. } = &self.what else {
+            return None;
+        };
+        let shown = self.texts(held).ok()?.show(*text, values).ok()?;
+        let mut values = Vec::new();
+        shown
+            .values(&mut |value| {
+                values.push(match value {
+                    Value::Unsigned(number) => SaidValue::Number(number),
+                    Value::Hex(word) => SaidValue::Number(word.into()),
+                    Value::Octets(octets) => SaidValue::Octets(octets.to_vec()),
+                    Value::Signed(_)
+                    | Value::Flag(_)
+                    | Value::Ipv4(_)
+                    | Value::Text(_)
+                    | Value::Path => SaidValue::Other,
+                });
+            })
+            .ok()?;
+        Some(Said {
+            format: shown.description.format.to_owned(),
+            values,
+        })
     }
 
     fn texts<'t, 'a>(&self, held: &Held<'t, 'a>) -> Result<&'t Texts<'a>, NoTexts> {

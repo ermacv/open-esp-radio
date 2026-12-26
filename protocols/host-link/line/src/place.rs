@@ -103,8 +103,38 @@ macro_rules! text {
 /// ```
 #[macro_export]
 macro_rules! line {
-    ($level:ident, $format:literal $(, $value:expr)* $(,)?) => {
-        $crate::Line::__of::<
+    ($level:ident, $($line:tt)*) => {
+        $crate::__said_line!(__of, $level, $($line)*)
+    };
+}
+
+/// One line of the early writer, as [`line!`](crate::line): it takes the text of a start before
+/// too ([`Octets`](crate::Octets)).
+///
+/// ```
+/// # use oer_protocols_host_link_line::{Bare, Octets, early_line};
+/// let line = early_line!(Error, "refused: {}", Octets::<8>::of(b"entropy"));
+/// assert_eq!(Bare::new(line.values()).unwrap().to_string(), "entropy");
+/// ```
+///
+/// A line of a lane takes no such text:
+///
+/// ```compile_fail,E0277
+/// # use oer_protocols_host_link_line::{Octets, line};
+/// let _ = line!(Error, "refused: {}", Octets::<8>::of(b"entropy"));
+/// ```
+#[macro_export]
+macro_rules! early_line {
+    ($level:ident, $($line:tt)*) => {
+        $crate::__said_line!(__early, $level, $($line)*)
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __said_line {
+    ($of:ident, $level:ident, $format:literal $(, $value:expr)* $(,)?) => {
+        $crate::Line::$of::<
             _,
             {
                 match $crate::__holes($format) {

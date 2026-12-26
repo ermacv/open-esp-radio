@@ -46,7 +46,6 @@ oer-soc-espressif-esp32s31-testing-models = { path = "../testing/models", option
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space", optional = true }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_atomics", "zeroable_maybe_uninit"] }
 oer-portable-bus-byte-registers = { path = "../../../../portable/bus/byte-registers" }
-oer-portable-records-diagnostics = { path = "../../../../portable/records/diagnostics" }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }

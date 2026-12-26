@@ -1,4 +1,5 @@
 use oer_build_registers_model::synthetic;
+use oer_hil_host_harness::SaidLine;
 
 use super::*;
 
@@ -112,29 +113,38 @@ fn a_word_read_by_its_fields_is_compared_field_by_field() {
     assert_eq!((compared.equal, compared.differ.len()), (0, other.len()));
 }
 
-/// The board's own line (HW_S31_FLASH_RESET_WORDS_20261221), and each word of it that would
-/// tell of another end.
+/// What the board said by itself (HW_S31_FLASH_RESET_WORDS_20261221), and each value of it that
+/// would tell of another end.
 #[test]
 fn only_a_load_s_access_fault_at_the_address_read_is_the_expected_end() {
-    const LINE: &str = "device: OPEN_RADIO_HIL runtime=EXCEPTION boot=previous hart=0 \
-         mcause=38000005 mepc=50016624 mtval=40008000 ra=50017fd4 mscratch=50021280";
-    let ended = |lines: &[&str]| {
-        let lines = lines
-            .iter()
-            .map(|&line| line.to_owned())
-            .collect::<Vec<_>>();
-        ended_by_the_load(&lines, 0x4000_8000)
+    let line = |format: &str, values: &[u64]| LineShown {
+        shown: String::new(),
+        said: Some(SaidLine {
+            format: format.to_owned(),
+            values: values.iter().copied().map(SaidValue::Number).collect(),
+        }),
     };
-    assert_eq!(ended(&["device: text: OER_BOOT", LINE]), Ok(()));
+    let format = format!("{EXCEPTION}ra={{}}");
+    let exception = |cause, at| line(&format, &[7, 0, cause, 0x5001_6624, at, 0x5001_7fd4]);
+    let ended = |lines: &[LineShown]| ended_by_the_load(lines, 0x4000_8000);
+    let fault = exception(0x3800_0005, 0x4000_8000);
+    let text = LineShown {
+        shown: "OER_BOOT".to_owned(),
+        said: None,
+    };
+    assert_eq!(ended(&[text, fault.clone()]), Ok(()));
     for other in [
-        LINE.replace("38000005", "38000007"),
-        LINE.replace("38000005", "b8000005"),
-        LINE.replace("40008000", "40000000"),
-        LINE.replace("EXCEPTION", "PANIC"),
-        LINE.replace("mcause=38000005 ", ""),
+        exception(0x3800_0007, 0x4000_8000),
+        exception(0xb800_0005, 0x4000_8000),
+        exception(0x3800_0005, 0x4000_0000),
+        line(
+            "start {} ended by a panic",
+            &[7, 0, 0x3800_0005, 0, 0x4000_8000],
+        ),
+        line(&format, &[7, 0, 0x3800_0005]),
     ] {
-        assert!(ended(&[&other]).is_err(), "{other}");
+        assert!(ended(std::slice::from_ref(&other)).is_err(), "{other:?}");
     }
     assert!(ended(&[]).is_err(), "an end without a word");
-    assert!(ended(&[LINE, LINE]).is_err(), "two ends");
+    assert!(ended(&[fault.clone(), fault]).is_err(), "two ends");
 }

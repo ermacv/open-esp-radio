@@ -688,11 +688,6 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
         1,
         "correct: what the statics' macros name in their caller",
     ),
-    (
-        "oer/src/print.rs",
-        1,
-        "correct: what `println!` names in its caller",
-    ),
 ];
 /// S8b: byte conversions and indexing of bytes by name in the protocol
 /// packages, the `wire` crates among them, by file with their count: an

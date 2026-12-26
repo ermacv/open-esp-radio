@@ -19,9 +19,9 @@
 //! of the record ([`report_beside`]), which clears both only when every line was taken.
 
 #[cfg(any(test, target_arch = "riscv32"))]
-use oer_portable_records_diagnostics::Note;
+use oer_protocols_host_link_line::{EarlyLine, Hex, early_line};
 #[cfg(target_arch = "riscv32")]
-use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::EarlyConsole;
+use oer_soc_espressif_family_contracts_platform::EarlyLog;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_interrupt_table::SourceNumber;
 #[cfg(any(test, target_arch = "riscv32"))]
@@ -164,7 +164,7 @@ pub fn peek_previous() -> Option<Observed> {
 /// A line was refused.
 #[cfg(target_arch = "riscv32")]
 pub(crate) fn report_beside(
-    early: &mut EarlyConsole,
+    early: &mut impl EarlyLog,
     trap: &trap::PreviousException,
     read: &[u8],
 ) -> Result<(), Refused> {
@@ -172,8 +172,8 @@ pub(crate) fn report_beside(
         return Ok(());
     };
     let start = trap.start.map_or(0, Start::get);
-    report(start, trap.mepc, &observed, |note| {
-        early.note(note).is_whole().then_some(()).ok_or(Refused)
+    report(start, trap.mepc, &observed, |line| {
+        early.line(line).is_whole().then_some(()).ok_or(Refused)
     })
 }
 
@@ -181,35 +181,47 @@ pub(crate) fn report_beside(
 /// the stack's bottom word. The HAL reserves watchpoint zero for stack
 /// monitoring and respects a debugger's ownership.
 #[cfg(target_arch = "riscv32")]
-pub fn report_stack_guard(early: &mut EarlyConsole) {
+pub(crate) fn report_stack_guard(early: &mut impl EarlyLog) {
     let (control, address) = oer_portable_machine_riscv::selected_trigger_data();
     let hart = oer_soc_espressif_family_platform_runtime::trap::TrapRegisters::read().hart;
-    let _written = early.note(&Note::stack_guard(
+    let _written = early.line(&early_line!(
+        Info,
+        "hart {} guards its stack: trigger control={} address={}",
         hart as u32,
-        control as u32,
-        address as u32,
+        Hex(control as u32),
+        Hex(address as u32)
     ));
 }
 
 /// Say `observed`, read after the trap at `mepc` that ended start `start`, through `emit`,
-/// note by note, until one is refused.
+/// line by line, until one is refused.
 #[cfg(any(test, target_arch = "riscv32"))]
 fn report(
     start: u32,
     mepc: u32,
     observed: &Observed,
-    mut emit: impl FnMut(&Note<'_>) -> Result<(), Refused>,
+    mut emit: impl FnMut(&EarlyLine) -> Result<(), Refused>,
 ) -> Result<(), Refused> {
-    // Names the trap, by its start and `mepc`, that the other notes follow.
-    emit(&Note::fatal_trap_vectors(
+    // Names the trap, by its start and `mepc`, that the other lines follow.
+    emit(&early_line!(
+        Error,
+        "start {} trapped at {} with mtvec={} mtvt={}",
         start,
-        mepc,
-        observed.mtvec,
-        observed.mtvt,
+        Hex(mepc),
+        Hex(observed.mtvec),
+        Hex(observed.mtvt)
     ))?;
-    let [p0, p1, p2, p3, p4, p5] = observed.pending;
-    emit(&Note::fatal_irq_pending(p0, p1, p2, p3, p4, p5))?;
-    Ok(())
+    let [p0, p1, p2, p3, p4, p5] = observed.pending.map(Hex);
+    emit(&early_line!(
+        Error,
+        "behind that trap the sources pended: {} {} {} {} {} {}",
+        p0,
+        p1,
+        p2,
+        p3,
+        p4,
+        p5
+    ))
 }
 
 #[cfg(test)]

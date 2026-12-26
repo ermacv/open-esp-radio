@@ -21,6 +21,7 @@ extern crate std;
 pub mod device;
 pub mod early;
 mod endpoint;
+mod fifo;
 mod interrupt;
 
 pub use endpoint::Endpoint;

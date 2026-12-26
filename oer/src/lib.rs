@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 //! What an application may name: the one package of this repository it depends on.
 //!
-//! It is names and holds no code of its own but [`println!`]. A program begins at a
+//! It is names and holds no code of its own. A program begins at a
 //! `main` that is given the chip, and its start is a module of its own, the one that
 //! names the chip (`oer::esp32s31`). Everything else of it takes what the start hands
 //! over by a trait or by a type of [`time`] and [`network`].
@@ -11,7 +11,6 @@
 pub mod host_link;
 #[cfg(feature = "network")]
 pub mod network;
-pub mod print;
 pub mod time;
 
 #[cfg(all(target_arch = "riscv32", not(feature = "esp32s31")))]

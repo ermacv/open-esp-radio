@@ -1,8 +1,8 @@
 //! The owned S31 console binding. Images select its interrupt entries.
 use crate::Esp32s31;
 use oer_portable_machine_riscv::OnHart;
-use oer_portable_records_diagnostics::Tally;
 use oer_portable_time_contracts_clock::Timer;
+use oer_protocols_host_link_wire::Before;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag as hw;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, Interrupt, device};
 use oer_soc_espressif_family_interrupt_table::{
@@ -27,8 +27,8 @@ pub struct Device<I: Entry> {
     block: hw::UsbConsole,
     line: Line<I>,
     signal: &'static Signal,
-    /// What the early writer left to say, which the first stream is given.
-    before: Tally,
+    /// What the link goes on from, which the first stream is given.
+    before: Before,
     _runs_from: ConsoleClock,
 }
 

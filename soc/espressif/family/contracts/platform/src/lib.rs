@@ -14,7 +14,7 @@
 //!
 //! The contracts:
 //!
-//! - [`EarlyText`]: the early console writer;
+//! - [`EarlyText`] and [`EarlyLog`]: the early console writer, of the bootstrap and of a program;
 //! - [`Platform`]: the fatal path's mask and proof, the stop of every other
 //!   hart and the chip's software reset;
 //! - [`ExecutorPlatform`]: what the executor has of the chip: each hart's own software
@@ -32,7 +32,7 @@
 
 #[cfg(chip_geometry)]
 use oer_portable_machine_mmio::SourceNumber;
-use oer_portable_records_diagnostics::{Note, PanicTextError, PreviousPanic, Written};
+use oer_protocols_host_link_line::EarlyLine;
 
 #[cfg(chip_geometry)]
 use oer_portable_memory_placement::Single;
@@ -53,20 +53,40 @@ pub use geometry::{
     BOOT_HART, DEBUG_TRIGGERS, EXCEPTION_FRAMES, HARTS, Hart, InvalidHart, SecondaryHart,
 };
 
-/// The early console writer, as who prints a start's lines is lent it. Each method answers
-/// what became of the record: a caller acknowledges what it reports, such as a retained
-/// record, only of a whole one. A record waits for room
-/// within the writer's budget, and what finds none is dropped and counted.
+/// What became of one record of an early writer. Only [`Written::Whole`]
+/// acknowledges the record: the FIFO took every octet and its sending was
+/// started (the host's receipt is not observed). Another keeps
+/// whatever the record reports, such as a retained diagnostic, for a later
+/// attempt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[must_use = "only a whole record acknowledges what it reports"]
+pub enum Written {
+    /// Every octet is in the FIFO and on its way.
+    Whole,
+    /// The FIFO took a part of it at the most; the rest was dropped.
+    Cut,
+}
+
+impl Written {
+    /// Whether the record went out whole.
+    pub const fn is_whole(self) -> bool {
+        matches!(self, Self::Whole)
+    }
+}
+
+/// The bootstrap's early writer, as who prints a start's lines is lent it. A record waits for
+/// room within the writer's budget, and what finds none is dropped.
 pub trait EarlyText {
     /// Write `bytes` as they are.
     fn text(&mut self, bytes: &[u8]) -> Written;
-    /// Write `note` as one line with the next number.
-    fn note(&mut self, note: &Note<'_>) -> Written;
-    /// Write the last boot's panic as one line with the next number.
-    ///
-    /// # Errors
-    /// `panic` has a text longer than a record's: nothing is written.
-    fn previous_panic(&mut self, panic: &PreviousPanic<'_>) -> Result<Written, PanicTextError>;
+}
+
+/// A program's early writer, as who says the lines of its start is lent it. The answer says what
+/// became of the line: a caller acknowledges what it reports, such as a retained record, only
+/// of a whole one.
+pub trait EarlyLog {
+    /// Say `line` now.
+    fn line(&mut self, line: &EarlyLine) -> Written;
 }
 
 /// One software interrupt line: one level bit that wakers raise from every

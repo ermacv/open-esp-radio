@@ -65,7 +65,7 @@ impl DiagPath {
     }
 
     /// Into the room that `line` has left, its first octet at the least.
-    pub(crate) fn put(&self, line: &mut Line) {
+    pub(crate) fn put<const ROOM: usize>(&self, line: &mut Line<ROOM>) {
         let mut room = line.room().saturating_sub(1);
         let mut fits = |octets: usize| match room.checked_sub(octets) {
             Some(left) => {
