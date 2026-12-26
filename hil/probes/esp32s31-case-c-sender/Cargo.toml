@@ -69,6 +69,9 @@ ccmp = []
 ht40 = []
 # Sixty-four transmit buffers in place of eight: an aggregate of 64 frames.
 buffers-64 = []
+# MEASURE: the facts without the disable, and its cost without it.
+measure-facts = ["oer-soc-espressif-esp32s31-drivers-radio-ieee80211/measure-reads"]
+measure-nothing = ["oer-soc-espressif-esp32s31-drivers-radio-ieee80211/measure-nothing"]
 
 [lints]
 workspace = true

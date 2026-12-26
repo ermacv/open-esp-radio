@@ -94,6 +94,87 @@ struct Seen<'s> {
     disturb: Disturb,
     /// The BlockAck the last chain's end carried, as the MAC captured it.
     block_ack: Option<BlockAckReport>,
+    settlement: &'s mut service::CycleSpans,
+    #[cfg(feature = "measure-facts")]
+    saved: &'s mut Saved,
+}
+
+/// MEASURE: what lay in the buffers and the descriptors under the pattern.
+#[cfg(feature = "measure-facts")]
+pub(super) struct Saved {
+    octets: [[u8; 1620]; BUFFERS],
+    words: [[u32; 3]; BUFFERS],
+}
+
+/// MEASURE: the pattern over every buffer and every descriptor, the queue watched for 2 ms, what
+/// changed counted, and all put back. No chain is out.
+#[cfg(feature = "measure-facts")]
+fn pattern<K: SettleCounter + Clock>(port: &mut ProbePort<'_, '_, '_, K>, seen: &mut Seen<'_>) {
+    use oer_ip_espressif_wifi_mac_block::MacTxQueueIndex;
+    use oer_portable_values_bounded::Index;
+    use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::TxMac;
+    const OCTET: u8 = 0xa5;
+    const WORDS: [u32; 3] = [0xa5a5_a5a5; 3];
+    const QUEUES: [MacTxQueueIndex; 4] = [
+        MacTxQueueIndex::Zero,
+        MacTxQueueIndex::One,
+        MacTxQueueIndex::Two,
+        MacTxQueueIndex::Three,
+    ];
+    let Saved { octets, words } = &mut *seen.saved;
+    let device = &mut *port.device;
+    for (at, (octets, words)) in Index::<BUFFERS>::every().zip(octets.iter_mut().zip(&mut *words)) {
+        if let Some(room) = port.book.memory_mut(at) {
+            for (cell, saved) in room.whole_mut().iter_mut().zip(octets) {
+                *saved = core::mem::replace(cell, OCTET);
+            }
+        }
+        *words = device.parts.installation.exchange(at, WORDS);
+    }
+    let mut risen = 0_u32;
+    if let TxMac::Runs(mac, _) = &mut device.mac {
+        let began = device.parts.counter.now();
+        while device.parts.counter.now().saturating_duration_since(began) < Duration::from_millis(2)
+        {
+            let mut ends = mac.tx_ends();
+            let rose = QUEUES.iter().any(|queue| ends.take(*queue).is_some());
+            let stands = QUEUES.iter().any(|queue| {
+                let (enable, valid) = mac.stands_tx(*queue);
+                enable || valid
+            });
+            risen = risen.saturating_add(u32::from(rose || stands));
+        }
+    }
+    let (mut changed, mut patterned) = (0_u32, 0_u32);
+    for (at, (octets, words)) in Index::<BUFFERS>::every().zip(octets.iter().zip(&*words)) {
+        if let Some(room) = port.book.memory_mut(at) {
+            for (cell, saved) in room.whole_mut().iter_mut().zip(octets) {
+                patterned = patterned.saturating_add(1);
+                changed = changed.saturating_add(u32::from(*cell != OCTET));
+                *cell = *saved;
+            }
+        }
+        for (found, laid) in device
+            .parts
+            .installation
+            .exchange(at, *words)
+            .into_iter()
+            .zip(WORDS)
+        {
+            patterned = patterned.saturating_add(4);
+            changed = changed.saturating_add(u32::from(found != laid));
+        }
+    }
+    let counts = device.parts.air.counts();
+    let tally = &mut *seen.tally;
+    tally.watched = tally.watched.saturating_add(1);
+    tally.patterned = tally.patterned.saturating_add(patterned);
+    tally.changed = tally.changed.saturating_add(changed);
+    tally.risen = tally.risen.saturating_add(risen);
+    // The device's counts are of its whole opening: the host takes the stream before away.
+    tally.ends = counts.ends;
+    tally.enable_stood = counts.enable_stood;
+    tally.valid_stood = counts.valid_stood;
 }
 
 /// What the plane is told of an end `sent`, and the end counted: the one
@@ -103,6 +184,7 @@ fn seen(seen: &mut Seen<'_>, sent: TxSent) -> TxSent {
         tally,
         disturb,
         block_ack,
+        ..
     } = seen;
     let add = |count: &mut u16| *count = count.saturating_add(1);
     *block_ack = None;
@@ -245,7 +327,16 @@ impl<'id, K: SettleCounter + Clock> TxPort<TxList<1>, Record, Caps, BYTES, BUFFE
         ended: impl FnOnce(TxList<1>, SentOf<Self>) -> T,
     ) -> Option<T> {
         let Self { port, seen: at, .. } = self;
-        port.settle(|queue, sent| ended(queue, seen(at, sent)))
+        let counter = port.device.parts.counter;
+        let began = counter.sample();
+        let settled = port.settle(|queue, sent| ended(queue, seen(at, sent)));
+        let span = counter.sample().since(began);
+        if settled.is_some() {
+            at.settlement.add(span);
+            #[cfg(feature = "measure-facts")]
+            pattern(port, at);
+        }
+        settled
     }
 
     fn queue(&self, queue: TxList<1>) -> QueueNow<BUFFERS> {
@@ -329,12 +420,19 @@ pub(super) struct Kept {
     pub(super) came: Streamed,
     /// Its one peer in the plane, new for each stream.
     peers: PlaneRoom<(), 1>,
+    #[cfg(feature = "measure-facts")]
+    saved: Saved,
 }
 
 impl Kept {
     pub(super) const NEW: Self = Self {
         came: Streamed::of(StreamEnded::Sent),
         peers: PlaneRoom::EMPTY,
+        #[cfg(feature = "measure-facts")]
+        saved: Saved {
+            octets: [[0; 1620]; BUFFERS],
+            words: [[0; 3]; BUFFERS],
+        },
     };
 }
 
@@ -662,6 +760,7 @@ impl<'id> Sender<'_, 'id> {
             tally,
             intake,
             publication,
+            settlement,
             block_acks,
             ..
         } = &mut kept.came;
@@ -669,6 +768,9 @@ impl<'id> Sender<'_, 'id> {
             tally,
             disturb: request.disturb,
             block_ack: None,
+            settlement,
+            #[cfg(feature = "measure-facts")]
+            saved: &mut kept.saved,
         };
         kept.peers = PlaneRoom::EMPTY;
         let mut laying = Source {
@@ -691,9 +793,21 @@ impl<'id> Sender<'_, 'id> {
         loop {
             let most = match disturb {
                 Disturb::WithdrawAndKeep => request.frames.min(FIRST_CHAIN),
-                Disturb::Nothing => request.frames,
+                Disturb::Nothing | Disturb::NoAnswer => request.frames,
             };
             self.lay(access, timer, &mut seen, &mut laying, most)?;
+            if request.disturb == Disturb::NoAnswer {
+                // The Ack Policy of what waits: No Ack (IEEE Std 802.11-2020, 9.2.4.5.4).
+                self.with_transmit(access, timer, &mut seen, |tx, _| {
+                    tx.rewrite(queue.id().list(), |_, waiting| {
+                        if let Waiting::Mpdu(mpdu) = waiting
+                            && let Some(control) = mpdu.get_mut(24)
+                        {
+                            *control |= 0x20;
+                        }
+                    });
+                });
+            }
             let waiting = self.with_transmit(access, timer, &mut seen, |tx, _| {
                 tx.queue(queue.id().list()).waiting().get()
             });
@@ -772,6 +886,9 @@ impl<'id> Sender<'_, 'id> {
             tally.before_start = tally
                 .before_start
                 .saturating_add(u16::from(told.before_start));
+            tally.transmitted = tally
+                .transmitted
+                .saturating_add(told.aggregate.as_ref().map_or(1, |it| it.members.into()));
             let Some(settled) = told.aggregate else {
                 // A single: the window widens for one kept, and for no other.
                 tally.kept = tally

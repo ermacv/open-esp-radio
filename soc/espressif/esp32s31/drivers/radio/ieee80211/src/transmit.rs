@@ -364,6 +364,10 @@ pub struct TxCounts {
     /// Ended by an RTS error whose detail has no name. The vendor's handler of it only logs. SOURCE:
     /// BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221.
     pub rts_unnamed: u32,
+    /// MEASURE: completions, and those at which ENABLE or VALID stood.
+    pub ends: u32,
+    pub enable_stood: u32,
+    pub valid_stood: u32,
 }
 
 impl<C: Copy> TxAir<C> {
@@ -1318,6 +1322,15 @@ where
                     view.held_until_reset(chain, aborted(ppdu), TxAnomaly::Completion(tx));
                     return None;
                 };
+                #[cfg(feature = "measure-reads")]
+                {
+                    let (enable, valid) = mac.stands_tx(queue);
+                    let counts = &mut view.parts.air.counts;
+                    counts.ends = counts.ends.wrapping_add(1);
+                    counts.enable_stood = counts.enable_stood.wrapping_add(u32::from(enable));
+                    counts.valid_stood = counts.valid_stood.wrapping_add(u32::from(valid));
+                }
+                #[cfg(not(any(feature = "measure-reads", feature = "measure-nothing")))]
                 if mac.detach_completed_tx(queue).is_err() {
                     view.held_until_reset(chain, sent, TxAnomaly::DetachStuck);
                     return None;

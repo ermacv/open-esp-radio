@@ -108,6 +108,11 @@ impl<B: Brand<Window = DmaWindow>, const PLACE: usize, const BYTES: usize> TxRoo
         Self(whole)
     }
 
+    /// MEASURE: all of the buffer above its floor.
+    pub fn whole_mut(&mut self) -> &mut [u8] {
+        self.0.bytes_mut()
+    }
+
     /// The entry, then the MPDU's room and the tail's.
     fn parts(&mut self) -> Option<(&mut [u8; TX_ENTRY_BYTES], &mut [u8])> {
         self.0.bytes_mut().split_first_chunk_mut()
@@ -320,6 +325,35 @@ impl<B: Brand<Window = DmaWindow>, const PLACE: usize, const N: usize, const BYT
         let next = at.entry(self.descriptors).next().read();
         Index::every().find(|to| {
             next == WifiTxDmaDescriptorNext::ZERO.with_address(Some(self.at.element(*to)))
+        })
+    }
+
+    /// MEASURE: the three words of the descriptor at `at`, exchanged for `words`.
+    #[expect(
+        unsafe_code,
+        reason = "a measurement: raw words over a descriptor that no chain holds"
+    )]
+    pub fn exchange(&mut self, at: Index<N>, words: [u32; 3]) -> [u32; 3] {
+        const {
+            if size_of::<WifiTxDmaDescriptor>() != 12 {
+                panic!("a descriptor has three words");
+            }
+        }
+        let first = core::ptr::from_ref(at.entry(self.descriptors))
+            .cast::<u32>()
+            .cast_mut();
+        let mut next = 0_usize;
+        words.map(|word| {
+            // SAFETY: `next` is below three, the descriptor's words; the descriptors are the
+            // installation's and are reached by volatile accesses alone.
+            let was = unsafe {
+                let place = first.add(next);
+                let was = place.read_volatile();
+                place.write_volatile(word);
+                was
+            };
+            next = next.wrapping_add(1);
+            was
         })
     }
 

@@ -1727,6 +1727,12 @@ impl<P: Placement> Mac<P> {
         self.tx_queue_control.order(Fence::All);
     }
 
+    /// MEASURE: ENABLE and VALID of `queue`, read once; nothing is written.
+    pub fn stands_mac_tx(&self, queue: MacTxQueueIndex) -> (bool, bool) {
+        let control = self.tx_queue_control.read_control_n(queue.bank());
+        (control.enable(), control.valid())
+    }
+
     /// Detach `queue` after its completion was taken: disable it, then read
     /// that ENABLE and VALID are clear.
     ///

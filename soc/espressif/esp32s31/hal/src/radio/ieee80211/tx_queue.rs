@@ -120,6 +120,11 @@ impl<'m, M: MacPlacement> MacTransmit<'m, M> {
         self.mac.take_mac_block_ack_completion(completed)
     }
 
+    /// MEASURE: ENABLE and VALID of `queue`, read once.
+    pub fn stands_tx(&self, queue: MacTxQueueIndex) -> (bool, bool) {
+        self.mac.stands_mac_tx(queue)
+    }
+
     /// Detach `queue` after its completion was taken.
     /// [`Mac::detach_completed_mac_tx`](oer_ip_espressif_wifi_mac_block::Mac::detach_completed_mac_tx).
     ///
