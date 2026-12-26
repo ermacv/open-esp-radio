@@ -17,7 +17,7 @@
 
 use oer_soc_espressif_esp32s31_hal::{
     radio::phy::{frequency, i2c, i2c::Host, prelude},
-    system::owner::PhyInitializationAccess,
+    system::owner::CalibrationAccess,
     types::{PhyBbpllCalibration, PhyFrequencyControl},
 };
 
@@ -64,7 +64,7 @@ struct ForceHeld<'r, 't, T, R> {
 impl<T, R> Level for ForceHeld<'_, '_, T, R>
 where
     T: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: PhyInitializationAccess,
+    R: CalibrationAccess,
 {
     type SetUpFault = core::convert::Infallible;
     type TakeDownFault = core::convert::Infallible;
@@ -89,7 +89,7 @@ struct BbpllCalibration<'r, R> {
     registers: &'r mut R,
 }
 
-impl<R: PhyInitializationAccess> Level for BbpllCalibration<'_, R> {
+impl<R: CalibrationAccess> Level for BbpllCalibration<'_, R> {
     type SetUpFault = core::convert::Infallible;
     type TakeDownFault = core::convert::Infallible;
 
@@ -108,7 +108,7 @@ struct CalibrationClock<'r, R> {
     registers: &'r mut R,
 }
 
-impl<R: PhyInitializationAccess> Level for CalibrationClock<'_, R> {
+impl<R: CalibrationAccess> Level for CalibrationClock<'_, R> {
     type SetUpFault = core::convert::Infallible;
     type TakeDownFault = core::convert::Infallible;
 
@@ -138,7 +138,7 @@ pub(super) fn before_calibration<T, R>(
 ) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: PhyInitializationAccess,
+    R: CalibrationAccess,
 {
     frequency::reset_module(registers);
     frequency::set_hardware_control(registers, PhyFrequencyControl::Software);
@@ -198,7 +198,7 @@ pub(super) async fn registration<T, R, O>(
 ) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
+    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + CalibrationAccess,
     O: PhyObserver,
 {
     let held = ForceHeld::<T, R> { timer, registers };

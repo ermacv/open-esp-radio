@@ -34,8 +34,11 @@ use crate::{
 
 use crate::target_port::baseband::{channel, receive, transmit};
 
-type Hardware<'a, 'b, A> =
-    SensedHardware<'a, JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>>;
+type Hardware<'a, 'b, A> = SensedHardware<
+    'a,
+    JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>,
+    oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+>;
 
 /// The models of a whole baseband: every wait over at its first read, the
 /// SAR's sample moving, the TX DC's comparators cycling, the estimator

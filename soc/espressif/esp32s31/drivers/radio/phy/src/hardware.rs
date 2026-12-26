@@ -5,10 +5,10 @@
 //! operations that realize each action. It does not own PAC capabilities,
 //! register identities, polling policy, or runtime/protocol state.
 
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
+use oer_soc_espressif_esp32s31_hal::system::owner::{CalibrationAccess, SharedPhyAccess};
 
 /// Complete rev0 ROM `phy_bb_agc_reg_update`, size `0xa6`.
-pub(crate) fn configure_phy_bb_agc_register_update(registers: &mut impl SharedPhyAccess) {
+pub(crate) fn configure_phy_bb_agc_register_update(registers: &mut impl CalibrationAccess) {
     oer_soc_espressif_esp32s31_hal::radio::phy::agc::update_baseband_registers(registers);
 }
 
@@ -20,7 +20,7 @@ pub(crate) fn enable_phy_agc(registers: &mut impl SharedPhyAccess) {
 /// Complete rev0 ROM `phy_reg_init` at `0x2f82_3ef8`, size `0x52`, with
 /// every direct and tail child reproduced by source-owned safe HAL leaves.
 pub(crate) fn configure_phy_registers(
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::PhyInitializationAccess,
+    registers: &mut impl CalibrationAccess,
     parameters: crate::calibration::baseband::PhyRegisterInitParameters,
 ) {
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband::enable_iq_correction(registers);
@@ -51,7 +51,7 @@ pub(crate) fn configure_phy_registers(
 /// then publishes exactly 79 gain entries and runs the already complete
 /// register-init, AGC-update and AGC-enable suffix.
 pub(crate) fn configure_phy_rx_table(
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::PhyInitializationAccess,
+    registers: &mut impl CalibrationAccess,
     parameters: crate::calibration::baseband::PhyRxTableInitParameters,
 ) {
     for index in crate::calibration::baseband::PhyRxTableEntry::every() {

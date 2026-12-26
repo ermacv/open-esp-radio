@@ -31,7 +31,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     StartFailed, StartFailure, StartPoll, Starting, StopFrom, StopPoll, StopRight, Stopped,
     Stopping, SupportedChannel, UnitsHome,
 };
-use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
+use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, PreparedMac, ResetMac};
 
 use super::{Port, PortTypes, ReceiveSide, TransmitSide};
@@ -77,7 +77,8 @@ pub(super) enum Radio<C: PortTypes, W: ReceiveSide> {
         mac: PreparedMac<C::Mac>,
     },
     Runs(Runs<C, W>),
-    Moving(Runs<C, W>),
+    /// To the channel that it was asked, the port's once it is confirmed.
+    Moving(Runs<C, W>, Channel),
     Unmoved(Runs<C, W>, RetuneCause),
     Leaving {
         line: C::Line,
@@ -157,7 +158,7 @@ impl<C: PortTypes, W: ReceiveSide> Radio<C, W> {
     /// The run, while the MAC is open and no stop was asked.
     pub(super) const fn runs(&mut self) -> Option<&mut Runs<C, W>> {
         match self {
-            Self::Runs(runs) | Self::Moving(runs) | Self::Unmoved(runs, _) => Some(runs),
+            Self::Runs(runs) | Self::Moving(runs, _) | Self::Unmoved(runs, _) => Some(runs),
             _ => None,
         }
     }
@@ -165,7 +166,7 @@ impl<C: PortTypes, W: ReceiveSide> Radio<C, W> {
     /// [`Self::runs`], to read.
     pub(super) const fn run(&self) -> Option<&Runs<C, W>> {
         match self {
-            Self::Runs(runs) | Self::Moving(runs) | Self::Unmoved(runs, _) => Some(runs),
+            Self::Runs(runs) | Self::Moving(runs, _) | Self::Unmoved(runs, _) => Some(runs),
             _ => None,
         }
     }
@@ -328,7 +329,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                 (
                     radio @ (Radio::Rests(_)
                     | Radio::Runs(_)
-                    | Radio::Moving(_)
+                    | Radio::Moving(..)
                     | Radio::Unmoved(..)
                     | Radio::Taken),
                     _,
@@ -417,16 +418,16 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
     }
 
     /// The MAC quiet and the channel asked.
-    fn moves(&mut self, mut runs: Runs<C, W>, channel: Option<Ghz2_4Channel>) -> Radio<C, W> {
+    fn moves(&mut self, mut runs: Runs<C, W>, to: Channel) -> Radio<C, W> {
         let quiet = match (runs.mac.now(), self.tx.nothing_out()) {
             (Run::Up(up), Poll::Ready(out)) => up.quiet(out, &self.counter).is_ok(),
             // Not a case: the gate is shut before a retune's request, behind the last chain's end.
             _ => false,
         };
-        match (quiet, channel) {
+        match (quiet, to.ghz2_4_channel()) {
             (true, Some(channel)) => {
                 self.asks.channel.ask(channel);
-                Radio::Moving(runs)
+                Radio::Moving(runs, to)
             }
             // Of a band that this radio does not have.
             (true, None) => Radio::Unmoved(runs, RetuneCause::Channel),
@@ -507,13 +508,8 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         channel: Self::Channel,
         _now: Instant,
     ) -> Retuning<'id> {
-        let channel = channel.channel();
         self.radio = match self.take() {
-            Radio::Runs(runs) => {
-                let next = self.moves(runs, channel.ghz2_4_channel());
-                self.channel = channel;
-                next
-            }
+            Radio::Runs(runs) => self.moves(runs, channel.channel()),
             // Not a case: a running radio runs.
             other => other,
         };
@@ -527,9 +523,10 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         _now: Instant,
     ) -> Result<RetunePoll<'id>, RetuneFailure<'id>> {
         let (radio, failed) = match self.take() {
-            Radio::Moving(mut runs) => match self.asks.channel.poll(cx) {
-                Poll::Pending => (Radio::Moving(runs), None),
+            Radio::Moving(mut runs, to) => match self.asks.channel.poll(cx) {
+                Poll::Pending => (Radio::Moving(runs, to), None),
                 Poll::Ready(Ok(())) => {
+                    self.channel = to;
                     if let Run::Quiet(quiet) = runs.mac.now() {
                         let RunUp { .. } = quiet.resume();
                     }
@@ -564,7 +561,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
             | Radio::Unmoved(Runs { line, mac, served }, _) => {
                 self.service_ends(line.close(), mac, served)
             }
-            Radio::Moving(Runs { line, mac, served }) => {
+            Radio::Moving(Runs { line, mac, served }, _) => {
                 let line = line.close();
                 Radio::Leaving { line, mac, served }
             }

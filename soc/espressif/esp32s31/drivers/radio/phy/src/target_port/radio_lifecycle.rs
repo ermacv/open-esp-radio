@@ -1,6 +1,6 @@
 //! Target execution for whole-PHY close and retained-wake transactions.
 
-use super::{Kind, PhyFault, PhyInitializationAccess, PhyState, SharedPhyAccess, delay};
+use super::{CalibrationAccess, Kind, PhyFault, PhyState, SharedPhyAccess, delay};
 use crate::scope::within_waiting;
 use crate::wake::{CalibrationMode, ForcedTxRx, SoftwareFrequency};
 
@@ -181,7 +181,7 @@ pub async fn execute_rf_wake_with_hal(
          + oer_portable_time_contracts_settle::SettleCounter
          + crate::wait::WaitTally
      ),
-    registers: &mut impl PhyInitializationAccess,
+    registers: &mut impl CalibrationAccess,
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
 ) -> Result<(), PhyFault> {
@@ -209,7 +209,7 @@ pub async fn execute_rf_wake_with_hal(
 /// The wake's steps 4 to 31, inside its three levels, in the vendor's
 /// order: the steps through the analog-I2C master and the synthesizer take
 /// the BBPLL calibration's proof, the others the registers.
-async fn wake_body<R: PhyInitializationAccess>(
+async fn wake_body<R: CalibrationAccess>(
     timer: &(
          impl oer_portable_time_contracts_clock::Timer
          + oer_portable_time_contracts_settle::SettleCounter

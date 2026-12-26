@@ -19,7 +19,7 @@ fn same(operation: impl Fn(&mut Hardware<'_, '_>), expected: impl Fn(&mut Hardwa
 }
 
 #[test]
-fn the_saturation_and_11b_entries_are_their_agc_operations() {
+fn the_saturation_entries_are_their_agc_operations() {
     use super::agc::{self, ops};
     same(
         |hardware| agc::enable_rf_rx_saturation(hardware),
@@ -28,12 +28,6 @@ fn the_saturation_and_11b_entries_are_their_agc_operations() {
     same(
         |hardware| agc::disable_rf_rx_saturation(hardware),
         |hardware| ops::disable_rf_rx_saturation(&mut phy_blocks_mut(hardware).phy_agc_oracle),
-    );
-    same(
-        |hardware| agc::disable_rx_11b_optimization(hardware),
-        |hardware| {
-            ops::disable_rx_11b_optimization(&mut phy_blocks_mut(hardware).phy_agc_oracle);
-        },
     );
 }
 

@@ -208,6 +208,7 @@ fn on<A: Answers, R>(
                 A,
                 oer_portable_machine_model::Unmarked,
             >,
+            oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
         >,
     ) -> R,
 ) -> R {

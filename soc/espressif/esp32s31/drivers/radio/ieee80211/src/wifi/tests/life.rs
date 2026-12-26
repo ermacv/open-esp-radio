@@ -191,6 +191,11 @@ impl<'s, 'q, 'p, 'id, H: Dma> Life<'s, 'q, 'p, 'id, H> {
                     panic!("the move fails at {at:?}");
                 };
                 assert_eq!(cause, at, "the level that failed is named");
+                assert_eq!(
+                    port.channel(),
+                    channel().channel(),
+                    "the channel it did not reach is not the port's"
+                );
                 self.stops(StopFrom::RetuneFailed(failed));
             }
             EndsBy::StopInMove => {
@@ -355,7 +360,7 @@ cases! {
         let (running, live) = life.runs();
         let log = life.stand.session.log();
         let control = |port: &TestPort<'_, '_, _, _>| match &port.radio {
-            Radio::Moving(_) => "moving",
+            Radio::Moving(..) => "moving",
             Radio::Runs(_) => "runs",
             _ => "other",
         };
@@ -369,6 +374,11 @@ cases! {
             panic!("the channel is waited for");
         };
         assert_eq!(control(&life.stand.port), "moving");
+        assert_eq!(
+            life.stand.port.channel(),
+            channel().channel(),
+            "not there yet"
+        );
         let quiet = log.accesses().len();
         life.answers();
         assert_eq!(log.accesses().len(), quiet, "nothing is written while the PHY tunes");
