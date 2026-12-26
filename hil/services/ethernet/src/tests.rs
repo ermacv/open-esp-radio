@@ -28,6 +28,14 @@ impl Wire for Queues {
         self.waiting.front()
     }
 
+    fn poll_going(&mut self, _: &mut Context<'_>) -> Poll<()> {
+        if self.waiting.is_empty() {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    }
+
     fn taken(&mut self) {
         self.waiting.pop_front();
     }
@@ -85,7 +93,7 @@ fn a_frame_of_the_device_s_is_taken_in_parts_and_in_order() {
     for length in LENGTHS {
         let mut whole = Vec::new();
         loop {
-            let Taken(Some(part)) = carrier.take(Take) else {
+            let Some(part) = carrier.next_part() else {
                 panic!("a part of {length}");
             };
             assert_eq!(usize::from(part.before), whole.len());
@@ -96,24 +104,49 @@ fn a_frame_of_the_device_s_is_taken_in_parts_and_in_order() {
         }
         assert_eq!(whole, octets(length));
     }
-    assert_eq!(carrier.take(Take), Taken(None));
+    assert_eq!(carrier.next_part(), None);
 }
 
-/// The last part is told from where the frame lies, so the frame goes only when the host asks for
-/// what is behind it.
+/// Who opens the stream anew was told nothing: a frame begins again, and one that was told whole
+/// is not told twice.
 #[test]
-fn a_frame_stays_in_its_place_until_the_host_asks_for_the_next() {
+fn a_stream_opened_anew_tells_a_frame_from_its_first_part() {
+    let mut carrier = carrier(0);
+    for length in [700, 60] {
+        let mut frame = Frame::EMPTY;
+        frame.of(length).unwrap().copy_from_slice(&octets(length));
+        carrier.wire.waiting.push_back(frame);
+    }
+    let mut next = |opens| {
+        if opens {
+            let serve::Opened::Stream(Opened) = carrier.frames(Frames) else {
+                panic!("it opens always");
+            };
+        }
+        let part = carrier.next_part().unwrap();
+        (part.before, part.octets.len())
+    };
+    assert_eq!(next(true), (0, 512));
+    assert_eq!(next(true), (0, 512));
+    assert_eq!(next(false), (512, 188));
+    assert_eq!(next(true), (0, 60));
+}
+
+/// The last part is told from where the frame lies, so the frame goes at the next look alone.
+#[test]
+fn a_frame_stays_in_its_place_until_the_next_look() {
     let mut carrier = carrier(0);
     let mut frame = Frame::EMPTY;
     frame.of(60).unwrap().copy_from_slice(&octets(60));
     carrier.wire.waiting.push_back(frame);
     let lies = carrier.wire.waiting[0].octets().as_ptr();
-    let Taken(Some(part)) = carrier.take(Take) else {
+    let Some(part) = carrier.next_part() else {
         panic!("the frame")
     };
     assert_eq!((part.octets.as_ptr(), part.rest), (lies, Rest::None));
     assert_eq!(carrier.wire.waiting.len(), 1);
-    assert_eq!(carrier.take(Take), Taken(None));
+    let mut cx = Context::from_waker(core::task::Waker::noop());
+    assert!(carrier.poll_part(&mut cx).is_pending());
     assert!(carrier.wire.waiting.is_empty());
 }
 
@@ -164,13 +197,13 @@ fn a_frame_past_the_longest_is_refused() {
     assert!(frame.of(MAX_FRAME + 1).is_none());
 }
 
-/// The largest part and its answers fit a message.
+/// The largest part fits a message.
 #[test]
 fn a_whole_part_fits_a_message() {
     let frame = octets(MAX_FRAME);
     let part = parts(&frame).nth(1).unwrap();
     assert_eq!(part.octets.len(), PART);
     let mut buffer = [0; 2 * oer_protocols_host_link_wire::MAX_PAYLOAD];
-    let taken = postcard::to_slice(&Taken(Some(part)), &mut buffer).unwrap();
+    let taken = postcard::to_slice(&part, &mut buffer).unwrap();
     assert!(taken.len() <= oer_protocols_host_link_wire::MAX_PAYLOAD);
 }

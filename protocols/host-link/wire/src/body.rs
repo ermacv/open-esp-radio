@@ -146,10 +146,6 @@ impl Before {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequestNumber(pub u16);
 
-/// The number of what a host subscribed to.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Subscription(pub u16);
-
 /// An image of a start, and the name of its table of texts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Image {
@@ -376,10 +372,10 @@ pub struct Refusal {
     pub reason: RejectReason,
 }
 
-/// What a subscription gave.
+/// What the stream gave that `request` opened.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Event<'a> {
-    pub subscription: Subscription,
+    pub request: RequestNumber,
     pub payload: &'a [u8],
 }
 
@@ -392,10 +388,10 @@ pub struct Request<'a> {
     pub payload: &'a [u8],
 }
 
-/// `events` more events of `subscription` may come.
+/// `events` more events may come of the stream that `request` opened.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Credit {
-    pub subscription: Subscription,
+    pub request: RequestNumber,
     pub events: u16,
 }
 
@@ -496,7 +492,7 @@ oer_portable_values_wire::bitfield! {
 oer_portable_values_wire::bitfield! {
     /// `README.md`, "Credit".
     struct CreditField[4] (little) {
-        subscription, with_subscription: {u16} = 0..16;
+        request, with_request: {u16} = 0..16;
         events, with_events: {u16} = 16..32;
     }
 }
@@ -541,7 +537,7 @@ impl<'a> Sent<'a> {
                     .with_lines(lost.lines)
                     .to_bytes(),
             ),
-            Self::Event(event) => numbered(to, event.subscription.0, event.payload),
+            Self::Event(event) => numbered(to, event.request.0, event.payload),
         }
     }
 
@@ -561,7 +557,7 @@ impl<'a> Sent<'a> {
             }),
             Kind::Event => read_numbered(&mut from).map(|(number, payload)| {
                 Self::Event(Event {
-                    subscription: Subscription(number),
+                    request: RequestNumber(number),
                     payload,
                 })
             }),
@@ -593,7 +589,7 @@ impl<'a> Asked<'a> {
             }
             Self::Credit(credit) => to.push(
                 &CreditField::from_bytes([0; 4])
-                    .with_subscription(credit.subscription.0)
+                    .with_request(credit.request.0)
                     .with_events(credit.events)
                     .to_bytes(),
             ),
@@ -606,7 +602,7 @@ impl<'a> Asked<'a> {
             Kind::Request => Request::read(&mut from).map(Self::Request),
             Kind::Credit => from.read().map(CreditField::from_bytes).map(|field| {
                 Self::Credit(Credit {
-                    subscription: Subscription(field.subscription()),
+                    request: RequestNumber(field.request()),
                     events: field.events(),
                 })
             }),

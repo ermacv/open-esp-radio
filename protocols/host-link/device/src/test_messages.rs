@@ -14,6 +14,10 @@ oer_protocols_host_link_wire::messages! {
     endpoint Put<'p> = "test/put" => Switched;
     endpoint Get = "test/get" => Octets<'a>;
     topic Octets<'p> = "test/octets";
+    stream Open = "test/open" => Opening, Counted;
+    stream OpenOther = "test/open/other" => Opening, Octets<'a>;
+    topic Opening = "test/opening";
+    topic Counted = "test/counted";
 }
 
 /// How a probe request should behave.
@@ -56,3 +60,20 @@ pub struct Get;
 /// An answer that borrows its octets from where they lie.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Octets<'p>(pub &'p [u8]);
+
+/// Opens a stream, or asks for what opens none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Open {
+    Stream,
+    Nothing,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct OpenOther;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Opening;
+
+/// The events of a stream since it was opened.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Counted(pub u8);

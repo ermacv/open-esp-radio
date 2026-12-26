@@ -18,8 +18,9 @@ use std::{
 use oer_portable_time_contracts_clock::Clock as _;
 use oer_portable_time_values::Instant;
 use oer_protocols_host_link_wire::{
-    Answer, Asked, Head, Hello, Key, LaneNames, Message, PLACE, Piece, Receiver, Refusal,
-    RejectReason, RequestNumber, Sent, Table, base::KeysSaid, read, write_answer, write_sent,
+    Answer, Asked, Credit, Head, Hello, Key, LaneNames, Message, PLACE, Piece, Receiver, Refusal,
+    RejectReason, RequestNumber, Sent, Table, base::KeysSaid, read, write_answer, write_event,
+    write_sent,
 };
 use serde::de::DeserializeOwned;
 
@@ -45,6 +46,7 @@ pub struct Device {
     /// The host's frames, across reads, and the requests read but not taken.
     receiver: Receiver<PLACE>,
     requests: VecDeque<Request>,
+    credits: VecDeque<Credit>,
     /// The time of the host's link to this device.
     time: Arc<VirtualTime>,
     /// The state of the host's link to this device, which its worker
@@ -88,6 +90,7 @@ impl Device {
             stream: device,
             receiver: Receiver::new(),
             requests: VecDeque::new(),
+            credits: VecDeque::new(),
             time,
             link: Arc::clone(&link.shared),
             written: 0,
@@ -127,6 +130,11 @@ impl Device {
     /// Write `body` as the answer to `request_id`.
     pub fn send<M: Message>(&mut self, request_id: u16, body: &M) {
         self.frame(|place, head| write_answer(place, head, RequestNumber(request_id), body));
+    }
+
+    /// Write `body` as an event of the stream that `request_id` opened.
+    pub fn event<M: Message>(&mut self, request_id: u16, body: &M) {
+        self.frame(|place, head| write_event(place, head, RequestNumber(request_id), body));
     }
 
     /// Refuse `request_id` for `reason`.
@@ -208,10 +216,24 @@ impl Device {
     /// The next request the host wrote; `None` once the host closed.
     /// Requests that arrive in one read are taken one a call, in order.
     pub fn request(&mut self) -> Option<Request> {
+        self.heard(|device| device.requests.pop_front())
+    }
+
+    /// The next credit the host gave, as the case expects it: which stream's, and for how many
+    /// events.
+    pub fn expect_credit(&mut self) -> (u16, u16) {
+        let credit = self
+            .heard(|device| device.credits.pop_front())
+            .expect("the host's credit did not come: the line closed without it");
+        (credit.request.0, credit.events)
+    }
+
+    /// What `take` finds among what the host wrote, read on until it does.
+    fn heard<T>(&mut self, take: impl Fn(&mut Self) -> Option<T>) -> Option<T> {
         let mut buffer = [0; 256];
         loop {
-            if let Some(request) = self.requests.pop_front() {
-                return Some(request);
+            if let Some(taken) = take(self) {
+                return Some(taken);
             }
             let length = self.stream.read(&mut buffer).ok()?;
             if length == 0 {
@@ -219,15 +241,16 @@ impl Device {
             }
             let mut octets = &buffer[..length];
             while let Some(piece) = self.receiver.next(&mut octets) {
-                if let Piece::Frame(frame) = piece
-                    && let Ok(Asked::Request(asked)) = frame.asked()
-                {
-                    self.requests.push_back(Request {
+                let Piece::Frame(frame) = piece else { continue };
+                match frame.asked() {
+                    Ok(Asked::Request(asked)) => self.requests.push_back(Request {
                         boot_id: asked.boot,
                         request_id: asked.request.0,
                         key: asked.key,
                         payload: asked.payload.to_vec(),
-                    });
+                    }),
+                    Ok(Asked::Credit(credit)) => self.credits.push_back(credit),
+                    Err(_) => {}
                 }
             }
         }

@@ -1,6 +1,8 @@
 //! The HIL services the image mounts, and the console's end of the network's
 //! wire.
 
+use core::task::{Context, Poll};
+
 use oer_hil_services_ethernet::{Commander, Frame, Wire, Work, Worked};
 use oer_portable_memory_hand_over::QueueNotify;
 
@@ -33,6 +35,10 @@ impl<W: QueueNotify, P: QueueNotify> Wire for Host<W, P> {
 
     fn going(&mut self) -> Option<&Frame> {
         self.0.came.oldest()
+    }
+
+    fn poll_going(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        self.0.came.poll_oldest(cx)
     }
 
     fn taken(&mut self) {

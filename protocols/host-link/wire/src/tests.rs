@@ -96,7 +96,7 @@ fn sent() -> Vec<(u16, Sent<'static>, &'static str)> {
         (
             u16::MAX,
             Sent::Event(Event {
-                subscription: Subscription(9),
+                request: RequestNumber(9),
                 payload: &[0, 0],
             }),
             "00061707ffff09010105728730d500",
@@ -120,7 +120,7 @@ fn asked() -> Vec<(u16, Asked<'static>, &'static str)> {
         (
             1,
             Asked::Credit(Credit {
-                subscription: Subscription(9),
+                request: RequestNumber(9),
                 events: 16,
             }),
             "000419070102090210058c2148e500",

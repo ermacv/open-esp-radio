@@ -31,11 +31,12 @@
 )]
 #![forbid(unsafe_code)]
 
-use std::{process::ExitCode, time::Duration};
+use std::{num::NonZeroU16, process::ExitCode, time::Duration};
 
+pub use oer_board_host_link::Stream;
 use oer_board_host_link::{Boot, CallError, Link, Posted};
 pub use oer_board_host_link::{LineShown, SaidLine, SaidValue};
-use oer_protocols_host_link_wire::{Endpoint, Key, Whole};
+use oer_protocols_host_link_wire::{Endpoint, Key, Opens, Whole};
 use serde::Deserialize;
 
 mod build;
@@ -342,6 +343,29 @@ impl<'a> Cx<'a> {
         self.only_mut()?.call_told(request, timeout, told)
     }
 
+    /// [`DeviceCx::open`] on the device.
+    pub fn open<E: Opens + Whole>(
+        &mut self,
+        request: E,
+        window: NonZeroU16,
+        timeout: Duration,
+    ) -> Result<(E::Response<'static>, Stream<E>), Failure> {
+        self.only_mut()?.open(request, window, timeout)
+    }
+
+    /// [`DeviceCx::next`] on the device.
+    pub fn next<E: Opens, T>(
+        &mut self,
+        stream: &mut Stream<E>,
+        within: Duration,
+        told: impl FnOnce(E::Event<'_>) -> T,
+    ) -> Result<Option<T>, Failure>
+    where
+        for<'p> E::Event<'p>: Deserialize<'p>,
+    {
+        self.only_mut()?.next(stream, within, told)
+    }
+
     /// [`DeviceCx::profile`] on the device.
     pub fn profile(&mut self) -> Result<Table, Failure> {
         self.only_mut()?.profile()
@@ -512,6 +536,43 @@ impl<'a> DeviceCx<'a> {
         payload.read().map(told).map_err(failure)
     }
 
+    /// Send `request`, whose answer opens a stream, with credit for `window` events
+    /// ([`Link::open`]), with [`DeviceCx::call`]'s failures. [`DeviceCx::next`] takes them.
+    pub fn open<E: Opens + Whole>(
+        &mut self,
+        request: E,
+        window: NonZeroU16,
+        timeout: Duration,
+    ) -> Result<(E::Response<'static>, Stream<E>), Failure> {
+        if let Some(request_id) = self.unconfirmed {
+            return Err(failure(CallError::Unconfirmed { request_id }));
+        }
+        let result = self.link()?.open(&self.boot, request, window, timeout);
+        if let Err(CallError::Unconfirmed { request_id }) = result {
+            self.unconfirmed = Some(request_id);
+        }
+        result.map_err(failure)
+    }
+
+    /// The next event of `stream`, which `told` is lent; none where none came `within`. A stream
+    /// that has ended leaves the case incomplete, but one whose device runs another boot refutes
+    /// it.
+    pub fn next<E: Opens, T>(
+        &mut self,
+        stream: &mut Stream<E>,
+        within: Duration,
+        told: impl FnOnce(E::Event<'_>) -> T,
+    ) -> Result<Option<T>, Failure>
+    where
+        for<'p> E::Event<'p>: Deserialize<'p>,
+    {
+        let event = self.link()?.next(&self.boot, stream, within);
+        match event.map_err(failure)? {
+            Some(event) => event.read().map(told).map(Some).map_err(failure),
+            None => Ok(None),
+        }
+    }
+
     /// Send `request` without waiting, for a case that works with another
     /// device meanwhile; [`DeviceCx::wait`] takes its response. Until then
     /// the device takes no other request: it is busy with this one, and a
@@ -637,9 +698,10 @@ fn failure(error: CallError) -> Failure {
         CallError::Rejected(_) | CallError::Payload { .. } | CallError::Rebooted { .. } => {
             Failure::Fail(error.to_string())
         }
-        CallError::Unconfirmed { .. } | CallError::NotSent(_) | CallError::Link(_) => {
-            Failure::Incomplete(error.to_string())
-        }
+        CallError::Unconfirmed { .. }
+        | CallError::Gap { .. }
+        | CallError::NotSent(_)
+        | CallError::Link(_) => Failure::Incomplete(error.to_string()),
     }
 }
 
