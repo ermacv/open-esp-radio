@@ -18,12 +18,12 @@ use oer_protocols_ieee80211_wire::management::ReasonCodeField;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
-    frame::{DecodedHeader, ManagementSubtype},
+    frame::ManagementSubtype,
     management::MANAGEMENT_HEADER_LEN,
     management_protection::SaQuery,
 };
 
-use super::StaDisconnectReason;
+use super::{Management, StaDisconnectReason};
 
 /// The station's SA Query: the vendor's 200 ms retry timer, its one-shot
 /// 1024 ms timeout, and the ten Requests after which a retry ends the
@@ -39,6 +39,9 @@ const SA_QUERY: SaQueryNumbers = SaQueryNumbers {
         None => panic!("ten is not zero"),
     },
 };
+
+/// The access point did not answer an SA Query.
+pub(super) struct SaQueryUnanswered;
 
 /// Whether the station asks its access point about the association.
 enum Query {
@@ -85,56 +88,50 @@ impl ManagementProtection {
         &mut self,
         engine: &mut E,
         integrity: Integrity,
-        frame: &[u8],
+        management: Management<'_>,
         local: OwnAddress,
         bssid: Bssid,
     ) -> Option<ManagementEvent> {
-        let header = DecodedHeader::decode(frame)?;
-        let control = header.control();
-        let fields = control.fields();
-        let disconnect = fields.is_management(ManagementSubtype::Disassociation)
-            || fields.is_management(ManagementSubtype::Deauthentication);
-        let action = fields.is_management(ManagementSubtype::Action);
-        if !(disconnect || action)
-            || control.ds() != 0
-            || control.more_fragments()
-            || header.sequence_control().fragment() != 0
-            || header.ht_control().is_some()
+        let (header, frame) = (management.header(), management.frame());
+        let disconnect = match management.subtype() {
+            ManagementSubtype::Disassociation | ManagementSubtype::Deauthentication => true,
+            ManagementSubtype::Action => false,
+            _ => return None,
+        };
+        if !management.is_of(bssid)
             || (header.receiver() != local.get() && header.receiver() != Eui48::BROADCAST)
-            || header.transmitter() != bssid.get()
-            || header.address3() != bssid.get()
         {
             return None;
         }
         let group = header.receiver() == Eui48::BROADCAST;
         let body = if group {
             // BIP has a clear Protected bit and leaves the body in plaintext.
-            if control.protected() {
+            if header.control().protected() {
                 return None;
             }
             self.group.as_mut()?.verify(engine, frame).ok()?;
             frame
                 .get(MANAGEMENT_HEADER_LEN..frame.len().checked_sub(MANAGEMENT_MIC_ELEMENT_LEN)?)?
         } else {
-            integrity.management_body(&header)?
+            integrity.management_body(header)?
         };
-        match (disconnect, action) {
-            (true, _) => {
-                let [lo, hi, ..] = *body else {
-                    return None;
-                };
-                Some(ManagementEvent::Disconnect(
-                    ReasonCodeField::from_bytes([lo, hi]).code(),
-                ))
-            }
-            (_, true) if !group => SaQuery::parse(body)
-                .map(ManagementEvent::Query)
-                .or_else(|| {
-                    oer_protocols_ieee80211_wire::block_ack::frame::parse_block_ack_action(body)
-                        .map(ManagementEvent::BlockAck)
-                }),
-            _ => None,
+        if disconnect {
+            let [lo, hi, ..] = *body else {
+                return None;
+            };
+            let reason = ReasonCodeField::from_bytes([lo, hi]).code();
+            return Some(ManagementEvent::Disconnect(reason));
         }
+        // The Actions that the station takes are of one station.
+        if group {
+            return None;
+        }
+        SaQuery::parse(body)
+            .map(ManagementEvent::Query)
+            .or_else(|| {
+                oer_protocols_ieee80211_wire::block_ack::frame::parse_block_ack_action(body)
+                    .map(ManagementEvent::BlockAck)
+            })
     }
 
     /// Ask the access point about the association, with a transaction of `random`.
@@ -178,23 +175,33 @@ impl ManagementProtection {
         }
     }
 
-    pub(super) fn timed_out(&self, now: Instant) -> bool {
-        match &self.query {
-            Query::Idle => false,
-            Query::Running(query) => now >= query.timeout(),
+    /// Advance the procedure to `now`: its next Request is owed, or it is over.
+    ///
+    /// # Errors
+    ///
+    /// The access point did not answer: the association is over.
+    pub(super) fn advance(&mut self, now: Instant) -> Result<(), SaQueryUnanswered> {
+        let Query::Running(query) = &mut self.query else {
+            return Ok(());
+        };
+        // A Request that did not go yet is the next one. The procedure's time runs all the same.
+        if self.request.is_some() {
+            return if now >= query.timeout() {
+                Err(SaQueryUnanswered)
+            } else {
+                Ok(())
+            };
         }
+        match query.step(now, &SA_QUERY) {
+            SaQueryStep::Wait => {}
+            SaQueryStep::Request(transaction) => self.request = Some(transaction),
+            SaQueryStep::Unanswered => return Err(SaQueryUnanswered),
+        }
+        Ok(())
     }
 
-    pub(super) fn pending(&mut self, now: Instant) -> Option<SaQuery> {
-        if self.request.is_none()
-            && let Query::Running(query) = &mut self.query
-        {
-            match query.step(now, &SA_QUERY) {
-                SaQueryStep::Wait => {}
-                SaQueryStep::Request(transaction) => self.request = Some(transaction),
-                SaQueryStep::Unanswered => self.query = Query::Idle,
-            }
-        }
+    /// The frame that is owed: an answer to the access point before a Request of the station's.
+    pub(super) fn pending(&self) -> Option<SaQuery> {
         self.response
             .map(|transaction| SaQuery::Response { transaction })
             .or_else(|| {

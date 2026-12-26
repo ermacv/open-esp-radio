@@ -99,7 +99,8 @@ cell is the free one, so no record is copied.
 **No step of the station computes a point.** Its SAE exchange
 (`join::sae::StaSaeAuthentication`, a sum that changes in the join's place)
 asks a curve engine for one operation at a time: `StaAction::Compute` is
-started, and `Station::computed` brings its completion. Our Commit takes 2
+started, and `Station::computed` brings its completion. The exchange holds a copy of
+the credential while its Commit is computed, so neither asks for the profile. Our Commit takes 2
 operations by hash to element and 42 by hunting and pecking, the keys 4. An
 engine that stops ends that attempt with `StaSaeFailure::EngineStopped`, which
 is no word about the password, and nothing is asked again.
@@ -351,7 +352,7 @@ be called from the runtime path; their checked values remain in closed types.
 `StaConfig::listen_interval` uses the checked nonzero `StationListenInterval`
 in beacon intervals. Association advertises that exact value; the composition
 chooses it together with its power-save policy, without a hidden station default.
-`StaConfig::access_point_margin_db`: owner policy 6 dB, supplied by the
+`StaConfig::access_point_margin`: owner policy 6 dB, supplied by the
 composition.
 
 The interface configuration carries `OwnAddress`; an Open Authentication
@@ -650,18 +651,3 @@ Module tests exercise stale handshake and rule ends and what is said of a group 
 - **Only `UpstreamFact::Connected` reaches the arbiter**; `SwitchAnnounced`,
   `Lost`, `Found`, `JoinFailed`, `NotFound` and `Purpose::Search` are never
   used, so the arbiter cannot follow a switch or a loss.
-
-**Types and ownership**
-
-- **`Commands::complete`** does nothing unless the cell is `Pending`; command
-  credits prevent a second request from overwriting that cell or its terminal.
-- **`machine.rs::Owed` variants carry no proof**; `Compute` re-reads the join's
-  exchange and the credential behind a `_ =>` arm.
-- **Low:** catch-all `_ =>` / `state => state` arms in `machine.rs`;
-  `machine/management.rs::receive`
-  masks raw frame-control bits and silently ignores a frame over 96 bytes;
-  `SaQueryStep::Unanswered` is discarded; raw `u16` reason codes (no reason 17
-  for an M3 RSN mismatch; `leave_handshake` derives a local reason from the
-  wire code); `pub` fields on
-  `StaCommandTerminal`, `StaSaeTransmission`, `StaSaePmk`; `data.rs::DataRefusal::NoTokens` without a
-  typed wake; one EAPOL error aborts the rest of an A-MSDU.

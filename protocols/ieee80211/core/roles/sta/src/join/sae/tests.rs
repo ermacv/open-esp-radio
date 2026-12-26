@@ -34,13 +34,11 @@ impl Station {
 
     /// Compute until nothing is owed, with one operation out at a time.
     fn compute(&mut self) -> StaSaeEvent {
-        while let Some(operation) = self.exchange.operation(&self.credential) {
+        while let Some(operation) = self.exchange.operation() {
             let completion = self.curve.run(operation);
             assert_eq!(self.exchange.computing(), Some(SaeComputing::Out));
-            assert!(self.exchange.operation(&self.credential).is_none());
-            let event = self
-                .exchange
-                .completed(completion, &self.credential, &mut Draws(0x20));
+            assert!(self.exchange.operation().is_none());
+            let event = self.exchange.completed(completion, &mut Draws(0x20));
             if !matches!(event, StaSaeEvent::Going) {
                 return event;
             }
@@ -139,7 +137,7 @@ fn over(station: &mut Station) {
     assert_eq!(station.exchange.computing(), None);
     assert!(!station.exchange.owes_frame());
     assert!(station.exchange.transmission(Instant::EPOCH).is_none());
-    assert!(station.exchange.operation(&station.credential).is_none());
+    assert!(station.exchange.operation().is_none());
     assert_eq!(station.exchange.next_deadline(), None);
     assert!(matches!(station.exchange.phase, Phase::Over));
     assert!(matches!(
@@ -354,7 +352,7 @@ fn an_exchange_that_ends_while_it_computes_leaves_its_operation() {
     let (mut station, sent) = start(SaePwe::HashToElement, Instant::EPOCH);
     let theirs = answer(&mut access_point(PASSWORD), &sent);
     let _going = station.hear(&theirs, Instant::EPOCH);
-    let operation = station.exchange.operation(&station.credential).unwrap();
+    let operation = station.exchange.operation().unwrap();
     let completion = station.curve.run(operation);
     assert!(matches!(
         station.hear(&disconnect, Instant::EPOCH),
@@ -362,11 +360,9 @@ fn an_exchange_that_ends_while_it_computes_leaves_its_operation() {
     ));
     assert!(matches!(station.exchange.phase, Phase::Abandoned));
     assert_eq!(station.exchange.computing(), Some(SaeComputing::Out));
-    assert!(station.exchange.operation(&station.credential).is_none());
+    assert!(station.exchange.operation().is_none());
     assert!(matches!(
-        station
-            .exchange
-            .completed(completion, &station.credential, &mut Draws(0)),
+        station.exchange.completed(completion, &mut Draws(0)),
         StaSaeEvent::Going
     ));
     over(&mut station);
@@ -418,7 +414,7 @@ fn confirming(
     let _going = station.hear(&theirs, Instant::EPOCH);
     for point in 0..POINTS {
         let completion = if point % 2 == 1 {
-            let operation = station.exchange.operation(&station.credential).unwrap();
+            let operation = station.exchange.operation().unwrap();
             Some(station.curve.run(operation))
         } else {
             None
@@ -432,9 +428,7 @@ fn confirming(
         // Nothing of it is read before ours went.
         assert!(matches!(station.exchange.read_early(), StaSaeEvent::Going));
         if let Some(completion) = completion {
-            let event = station
-                .exchange
-                .completed(completion, &station.credential, &mut Draws(0));
+            let event = station.exchange.completed(completion, &mut Draws(0));
             assert!(matches!(event, StaSaeEvent::Going));
         }
     }

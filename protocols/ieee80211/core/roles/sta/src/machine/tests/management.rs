@@ -16,14 +16,14 @@ fn sa_query_requests_fresh_entropy_only_for_a_new_procedure() {
         management.start_query(at(50), &mut random),
         Err(StaDisconnectReason::NoRandom)
     );
-    assert!(management.pending(at(50)).is_none());
+    assert!(management.pending().is_none());
     random.gives = Gives::Octets;
     for _ in 0..2 {
         management.start_query(at(50), &mut random).unwrap();
         assert_eq!(random.draws, 2);
     }
     let Some(oer_protocols_ieee80211_wire::management_protection::SaQuery::Request { transaction }) =
-        management.pending(at(50))
+        management.pending()
     else {
         panic!("a new procedure owes its first request");
     };
@@ -458,11 +458,14 @@ fn a_sealed_disconnect_is_the_link_s_only_by_every_address() {
         if let Some(at) = other {
             frame[at..at + 6].copy_from_slice(&OTHER);
         }
+        let Ok(Received::Management(heard)) = crate::receive::classify(&frame) else {
+            panic!("a management frame");
+        };
         ManagementProtection::new()
             .receive(
                 &mut SoftwareAes128,
                 Integrity::DecryptedAndVerified,
-                &frame,
+                heard,
                 OwnAddress::new(individual(LOCAL)),
                 Bssid::new(individual(BSSID)).unwrap(),
             )
@@ -593,4 +596,37 @@ fn a_group_rekey_received_away_is_answered_once_home() {
         );
         assert!(world.station.is_connected());
     });
+}
+
+/// The end of an SA Query is told, whether its last Request went or waits: the association is over. An
+/// answer in time ends it alone.
+#[test]
+fn an_sa_query_without_an_answer_says_so() {
+    use oer_protocols_ieee80211_wire::management_protection::SaQuery;
+    let started = || {
+        let mut management = ManagementProtection::new();
+        let mut random = Draws {
+            draws: 0,
+            gives: Gives::Octets,
+        };
+        management.start_query(at(0), &mut random).unwrap();
+        management
+    };
+    for goes in [false, true] {
+        let mut management = started();
+        for now in (0..1_024).step_by(100) {
+            assert!(management.advance(at(now)).is_ok());
+            if goes && let Some(request) = management.pending() {
+                management.submitted(request);
+            }
+        }
+        assert!(management.advance(at(1_023)).is_ok());
+        assert!(management.advance(at(1_024)).is_err());
+    }
+    let mut management = started();
+    let Some(SaQuery::Request { transaction }) = management.pending() else {
+        panic!("its first Request is owed");
+    };
+    management.received_query(SaQuery::Response { transaction });
+    assert!(management.advance(at(5_000)).is_ok());
 }
