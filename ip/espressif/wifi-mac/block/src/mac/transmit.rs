@@ -1551,7 +1551,8 @@ impl<P: Placement> Mac<P> {
     /// nothing is held off and nothing waited for before the disable. The bit cleared alone sends
     /// the chain with the window that it had, 520 of 520: the disable goes first.
     ///
-    /// SOURCE(esp32s31): `HW_WIFIMAC_TX_TIE_OF_TWO_QUEUES_20261225`; the pinned `libpp.a`,
+    /// SOURCE(esp32s31): `HW_WIFIMAC_TX_TIE_OF_TWO_QUEUES_20261225`,
+    /// `HW_WIFIMAC_TX_COLLISION_CAUSE_IS_AN_EVENT_20261226`; the pinned `libpp.a`,
     /// `lmacProcessCollisions_task`: `hal_mac_txq_disable` (+0x44), then `hal_mac_clr_txq_state`
     /// of the collisions (+0x74).
     pub fn take_collided_mac_tx<M: DmaWindow>(&mut self, collided: MacTxCollided)
