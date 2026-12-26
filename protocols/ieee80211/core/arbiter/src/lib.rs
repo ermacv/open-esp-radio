@@ -593,9 +593,10 @@ impl ArbiterPolicy {
         preparation: Duration::from_millis(10),
         guard: Duration::from_millis(2),
         absence: Duration::from_millis(30),
-        // The longest PPDU is 5.484 ms (IEEE Std 802.11-2024, Table 27-61, aPPDUMaxTime), and
-        // its answer follows.
-        quiet: Duration::from_micros(5_500),
+        // The longest exchange of an HT or HE PPDU, each control frame at 1 Mb/s: an RTS and its CTS,
+        // the PPDU of 5.484 ms (IEEE Std 802.11-2024, Table 27-61, aPPDUMaxTime) and its BlockAck, a
+        // SIFS between each two. That is 352 + 304 + 5 484 + 448 + 30 us.
+        quiet: Duration::from_micros(6_700),
         retune: Duration::from_millis(2),
         lead: Duration::from_millis(2),
         min_listen: Duration::from_millis(5),

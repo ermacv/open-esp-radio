@@ -10,8 +10,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::Width;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ArbiterPool, Channel, ChannelWidth, LowerMacCapabilities, RateSupport,
 };
+use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::channel::Band;
-use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
+use oer_protocols_ieee80211_wire::phy::{HE_SU_MAX_TXTIME, HeMcs, HtMcs, LegacyRate, PhyRate};
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 use std::boxed::Box;
@@ -1098,6 +1099,24 @@ fn what_does_not_fit_gives_the_place_back() {
             Answer::Refused(Refusal::IdentityExhausted, _)
         ));
     });
+}
+
+/// What is set aside for the air as the gate closes holds a whole exchange of an HT or HE PPDU, its
+/// control frames at the slowest rate (IEEE Std 802.11-2024, 9.3.1.2, 9.3.1.3, 9.3.1.8.2 for their
+/// 20, 14 and 32 octets).
+#[test]
+fn a_closing_gate_has_time_for_the_longest_exchange() {
+    let slowest = PhyRate::Legacy(LegacyRate::Dsss1M);
+    let control = [20, 14, 32]
+        .into_iter()
+        .filter_map(|octets| slowest.max_ppdu_duration(PsduOctets::new(octets)));
+    let sifs = Duration::from_micros(10).as_micros() * 3;
+    let exchange = control
+        .map(Duration::as_micros)
+        .sum::<u64>()
+        .saturating_add(HE_SU_MAX_TXTIME.as_micros() + sifs);
+    assert_eq!(exchange, 6_618);
+    assert!(ArbiterPolicy::DEFAULT.quiet.as_micros() >= exchange);
 }
 
 #[test]
