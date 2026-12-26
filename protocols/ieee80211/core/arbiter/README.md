@@ -84,8 +84,10 @@ announcement without silently increasing a zero count to one.
 The station chooses the search channels and requests their leases. The arbiter
 places those absences around the access point's beacons and spaces dense
 and sparse searches; the coordinator keeps follow and loss state without
-an independent poll loop or channel cursor. `UpstreamFact::JoinFailed`
-resumes the search from the original loss instant, including its loss
+an independent poll loop or channel cursor. The station says that it lost the upstream, and the rest follows
+from its leases: a visit is one of the search, a stay is a join of what it found, by the rules of any join
+(`joins_away` where our access point is on another channel, so its move is announced once), and a stay that
+ends without `UpstreamFact::Connected` resumes the search from the original loss instant, including its loss
 policy deadline. An access point that the policies stopped starts again once it said that it stopped, and once the port
 is where the upstream is: the way back of a failed scan, or a switch that the port follows, comes first.
 The coordinator cannot be copied into another owner.
@@ -119,6 +121,3 @@ channel and back, that no deadline is over, and that whatever came the ends brin
 
 - **No image orders its moves yet.** The controller that carries an order to the radio's lane and its end back is to
   come; the station's tests run over this arbiter and a radio that they play.
-- **The station does not say that it searches.** It tells of a loss and of a connect that found nothing. That
-  it searches (`Purpose::Search`), where it found the network again (`Found`) and that a join of it failed
-  (`JoinFailed`) nobody tells, so the spacing of a search has no use yet.

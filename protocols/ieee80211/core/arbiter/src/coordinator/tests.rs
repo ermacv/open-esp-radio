@@ -260,58 +260,6 @@ fn a_channel_that_needs_radar_detection_is_never_served_even_in_an_allowed_band(
 }
 
 #[test]
-fn a_lost_upstream_found_elsewhere_moves_the_access_point_first() {
-    let mut coordinator = running(ApFollowPolicy::DEFAULT, ghz2_4(6));
-    coordinator.upstream_lost(at(FIRST_TBTT));
-    assert_eq!(
-        actions(coordinator.upstream_found(at(FIRST_TBTT), ghz2_4(11))),
-        [CoordinatorAction::Switch {
-            target: ghz2_4(11),
-            mode: ChannelSwitchMode::Continue,
-            at: at(FIRST_TBTT + 5 * INTERVAL.as_micros()),
-        }]
-    );
-    assert!(
-        coordinator
-            .port_moved(ghz2_4(1))
-            .into_iter()
-            .next()
-            .is_none()
-    );
-    assert!(
-        coordinator
-            .port_moved(ghz2_4(11))
-            .into_iter()
-            .next()
-            .is_none()
-    );
-    assert!(
-        coordinator
-            .port_moved(ghz2_4(11))
-            .into_iter()
-            .next()
-            .is_none()
-    );
-    assert!(
-        coordinator
-            .station_connected(ghz2_4(11))
-            .into_iter()
-            .next()
-            .is_none()
-    );
-
-    // Found on the access point's own channel, the station just joins.
-    coordinator.upstream_lost(at(FIRST_TBTT));
-    assert!(
-        coordinator
-            .upstream_found(at(FIRST_TBTT), ghz2_4(11))
-            .into_iter()
-            .next()
-            .is_none()
-    );
-}
-
-#[test]
 fn the_loss_policy_is_due_its_after_past_the_loss_only_while_the_access_point_runs() {
     let policy = UpstreamLossPolicy::DEFAULT;
     let mut coordinator = running(ApFollowPolicy::DEFAULT, ghz2_4(6));
@@ -323,16 +271,10 @@ fn the_loss_policy_is_due_its_after_past_the_loss_only_while_the_access_point_ru
         coordinator.upstream_loss_due(policy),
         lost.checked_add(Duration::from_secs(30))
     );
-    // Found again before then: the policy no longer runs.
-    let found = actions(coordinator.upstream_found(at(FIRST_TBTT), ghz2_4(6)));
-    assert!(found.is_empty());
+    // Joined again: the policy no longer runs.
+    let joined = actions(coordinator.station_connected(ghz2_4(6)));
+    assert!(joined.is_empty());
     assert_eq!(coordinator.upstream_loss_due(policy), None);
-    // A refused join keeps the original loss instant.
-    coordinator.join_failed();
-    assert_eq!(
-        coordinator.upstream_loss_due(policy),
-        lost.checked_add(Duration::from_secs(30))
-    );
 }
 
 #[test]
@@ -402,26 +344,17 @@ fn a_rescan_that_joins_the_upstream_starts_the_access_point_on_its_new_channel()
 }
 
 #[test]
-fn every_nonzero_follow_count_reaches_both_move_paths_unchanged() {
+fn every_nonzero_follow_count_reaches_a_join_elsewhere_unchanged() {
     for beacons in 1..=u8::MAX {
         let count = NonZeroU8::new(beacons).unwrap();
         let policy = ApFollowPolicy {
             announce_count: count,
             ..ApFollowPolicy::DEFAULT
         };
-        let mut coordinator = running(policy, ghz2_4(6));
+        let coordinator = running(policy, ghz2_4(6));
         assert_eq!(
             coordinator.station_joining_away(ghz2_4(11), at(FIRST_TBTT)),
             JoinAway::Follow { count }
-        );
-        coordinator.upstream_lost(at(FIRST_TBTT));
-        assert_eq!(
-            actions(coordinator.upstream_found(at(FIRST_TBTT), ghz2_4(11))),
-            [CoordinatorAction::Switch {
-                target: ghz2_4(11),
-                mode: ChannelSwitchMode::Continue,
-                at: at(FIRST_TBTT + u64::from(beacons) * INTERVAL.as_micros()),
-            }]
         );
     }
 }

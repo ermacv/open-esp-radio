@@ -153,8 +153,8 @@ use crate::epoch::{LinkEpoch, LinkEpochs};
 use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure};
 use crate::link_monitor::{LinkDue, LinkWatch, ProbeGoes, ProbeTo, StaLinkPolicy};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Agreed, FrameClass, FrameEnd, FrameGoes, FrameOrder, GroupWord, LinkFacts, NewKey, SaysHow,
-    StationCommand, StationEnd, StationIs, Unsent,
+    Agreed, Done as DataDone, FrameClass, FrameEnd, FrameGoes, FrameOrder, GroupWord, LetGo,
+    LinkFacts, NewKey, SaysHow, StationCommand, StationEnd, StationIs, Unsent,
 };
 use oer_protocols_ieee80211_core_security_rsn::pmksa::{Pmksa, PmksaCache};
 
@@ -748,7 +748,8 @@ enum LinkCustody<K> {
     Ending,
 }
 
-/// Whether the engine was told that the link's data goes. An absence is between it and the access
+/// Whether the engine was told that the link's data goes, or that it goes as the access point shows
+/// that it has our Message 4. An absence is between it and the access
 /// point ([`StationIs`]) and changes nothing here.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DataGoes {
@@ -1341,6 +1342,21 @@ enum Standing {
 }
 
 impl<T: StaTypes, K> Connected<T, K> {
+    /// When the link's data goes, where the engine is to be told so. The delivery of the first Message 4
+    /// opens a protected link by itself; behind one that was not delivered the access point may show
+    /// yet that it has it.
+    fn lets_go(&self) -> Option<LetGo> {
+        match (&self.rsn, self.standing) {
+            (None, _) => Some(LetGo::Now),
+            (Some(rsn), Standing::Confirms(_))
+                if matches!(rsn.pairwise, PairwiseResponse::None) =>
+            {
+                Some(LetGo::AsShown)
+            }
+            (Some(_), _) => None,
+        }
+    }
+
     /// Whether the station is connected: nothing of its handshake is awaited.
     const fn stands(&self) -> bool {
         match self.standing {
@@ -2192,6 +2208,8 @@ enum Done {
     Tick,
     /// The receive rule is set.
     Configured,
+    /// The link's data goes.
+    Opened,
     /// The interface is empty.
     Stopped,
     /// The access point was told so far where the station is.
@@ -2491,9 +2509,10 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities> Station<'r, 'id, T, K> {
             }
             LinkCustody::Lent { data, bss, .. } => {
                 let connected = connected?;
-                // Message 4 lets the data of a protected link go as it is delivered.
-                if *data == DataGoes::NotYet && connected.rsn.is_none() {
-                    let command = self.courier.release()?;
+                if *data == DataGoes::NotYet
+                    && let Some(when) = connected.lets_go()
+                {
+                    let command = self.courier.release(when)?;
                     *data = DataGoes::Goes;
                     return Some(command);
                 }
@@ -3170,7 +3189,9 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                 }
                 Some(Ended::Is(is, end)) => Done::Is(is, end),
                 Some(Ended::Stopped) => Done::Stopped,
-                Some(Ended::Told) | None => return,
+                Some(Ended::Released(DataDone::Done)) => Done::Opened,
+                // The link was over before anything opened it: its end is told by another word.
+                Some(Ended::Released(DataDone::Stopped) | Ended::Told) | None => return,
             },
             StaInput::Tick => Done::Tick,
             StaInput::Arbiter(notice) => {
@@ -3516,17 +3537,12 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
             (State::Scan(_), TxPurpose::Probe) => {
                 leave_unkeyed(StaDisconnectReason::TransmitRefused(reason))
             }
-            (State::Connected(connected), purpose @ TxPurpose::Connected(_))
-                if connected.stands() =>
-            {
-                self.connected_step(
-                    connected,
-                    now,
-                    Done::Frame {
-                        purpose,
-                        end: FrameEnd::NotAcknowledged,
-                    },
-                )
+            (
+                State::Connected(connected),
+                purpose @ (TxPurpose::Connected(_) | TxPurpose::HandshakeLast),
+            ) if connected.stands() => {
+                let end = FrameEnd::NotAcknowledged;
+                self.confirming_step(connected, now, Done::Frame { purpose, end })
             }
             (State::Leave(leave), TxPurpose::Deauthentication(_)) => {
                 leave.step = match leave.step {
@@ -3548,6 +3564,18 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
         now: Instant,
         done: Done,
     ) -> Change<T, K> {
+        // The first handshake's last message is an answer of the link's, whatever opened the link
+        // meanwhile.
+        let (done, last) = match done {
+            Done::Frame {
+                purpose: TxPurpose::HandshakeLast,
+                end,
+            } => {
+                let purpose = TxPurpose::Connected(Sending::PairwiseResponse);
+                (Done::Frame { purpose, end }, Some(end))
+            }
+            done => (done, None),
+        };
         let Standing::Confirms(deadline) = connected.standing else {
             return self.connected_step(connected, now, done);
         };
@@ -3564,24 +3592,18 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities> TransitionContext<'s, '
                 StaDisconnectReason::Requested,
                 Some(ReasonCode::DEAUTH_LEAVING),
             ),
-            Done::Frame {
-                purpose: TxPurpose::HandshakeLast,
-                end,
-            } => {
-                let change = self.connected_step(
-                    connected,
-                    now,
-                    Done::Frame {
-                        purpose: TxPurpose::Connected(Sending::PairwiseResponse),
-                        end,
-                    },
-                );
-                if matches!(change, Change::Keep) && end == FrameEnd::Delivered {
+            // A frame of the access point's under the key says that it has Message 4.
+            Done::Opened => {
+                connected.standing = Standing::Tells;
+                Change::Keep
+            }
+            done => {
+                let change = self.connected_step(connected, now, done);
+                if matches!(change, Change::Keep) && last == Some(FrameEnd::Delivered) {
                     connected.standing = Standing::Tells;
                 }
                 change
             }
-            done => self.connected_step(connected, now, done),
         }
     }
 

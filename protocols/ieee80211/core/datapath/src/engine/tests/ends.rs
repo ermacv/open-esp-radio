@@ -203,7 +203,7 @@ fn the_ends_that_nobody_asked_for_come_with_the_engines() {
         given(engine, &mut around, order, |frame| frame);
         let tickets = commanded::tickets();
         for command in [
-            StationCommand::Release(tickets.release),
+            StationCommand::Release(tickets.release, LetGo::Now),
             StationCommand::Agreement(tickets.agreement, UP0, Agreed::Nothing),
             StationCommand::Unlink(tickets.unlink),
             StationCommand::Stop(tickets.stop),

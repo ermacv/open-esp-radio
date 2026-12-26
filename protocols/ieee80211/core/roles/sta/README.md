@@ -243,7 +243,7 @@ Module map:
   | Command | When |
   |---|---|
   | `Link`, with what the engine knows of the link | it associated, before any key; the link is held, and protected as its network is |
-  | `Release` | on an open network at once. On a protected one the delivery of the first Message 4 does it |
+  | `Release` | on an open network at once. On a protected one the delivery of the first Message 4 does it. Behind one that nobody acknowledged, `LetGo::AsShown`: its end says that the access point has the message all the same, and the station is connected |
   | `Is` | it goes to another channel, and is back: the engine writes the Nulls, and the link's data rests between them |
   | `Link`, with the network's rules of the air alone (`LinkFacts::Follows`) | the access point's beacons announce others |
   | `Unlink` | it left. A protected Deauthentication ends the link itself, however it ends |
@@ -644,12 +644,7 @@ Module tests exercise stale handshake and rule ends and what is said of a group 
 
 **Behaviour**
 
-- **A Message 4 whose repeats ended before the access point's first frame under the key** is as one that
-  was lost: the engine opens the link by that frame, and the station is not told, so the handshake's
-  deadline ends the link.
 - **No modem sleep.** Only `power_save.rs` is in the machine: the station
   tells its access point its power state, and never sleeps. No power save
   on hardware.
-- **The arbiter is not told of a switch that the access point announces, and not that a lost one was found**:
-  `SwitchAnnounced`, `Found`, `JoinFailed` and `Purpose::Search` are not used. A connect behind a loss
-  visits its channels as any other does, without the arbiter's spacing of a search.
+- **The arbiter is not told of a switch that the access point announces** (`UpstreamFact::SwitchAnnounced`).

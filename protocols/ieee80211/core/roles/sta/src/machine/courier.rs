@@ -5,9 +5,9 @@
 use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{InterfaceProtection, StationHe, StationReceive};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    EmptyGroupRoom, EmptyKeyRoom, EmptyLinkRoom, EmptyRooms, FrameEnd, FrameKeys, FrameOrder,
-    GivenFrame, GroupWord, Keys, LinkFacts, NewKey, Permit, SaysHow, StationCommand, StationEnd,
-    StationIs, StationTickets, Then, TicketOf, kind,
+    Done, EmptyGroupRoom, EmptyKeyRoom, EmptyLinkRoom, EmptyRooms, FrameEnd, FrameKeys, FrameOrder,
+    GivenFrame, GroupWord, Keys, LetGo, LinkFacts, NewKey, Permit, SaysHow, StationCommand,
+    StationEnd, StationIs, StationTickets, Then, TicketOf, kind,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
@@ -236,9 +236,9 @@ impl<T: StaTypes, K> Courier<T, K> {
     }
 
     /// Let the link's data go.
-    pub(super) fn release(&mut self) -> Option<Command<T, K>> {
+    pub(super) fn release(&mut self, when: LetGo) -> Option<Command<T, K>> {
         let ticket = self.permits_mut()?.release.take(())?;
-        Some(StationCommand::Release(ticket))
+        Some(StationCommand::Release(ticket, when))
     }
 
     /// Set the interface's receive rule for the connection `epoch`.
@@ -287,7 +287,9 @@ impl<T: StaTypes, K> Courier<T, K> {
                 has.link.back((ticket, room)).map(|()| Ended::Told)
             }
             StationEnd::Unlinked(ticket) => has.unlink.back(ticket).map(|()| Ended::Unlinked),
-            StationEnd::Released(ticket, _) => has.release.back(ticket).map(|()| Ended::Told),
+            StationEnd::Released(ticket, done) => {
+                has.release.back(ticket).map(|()| Ended::Released(done))
+            }
             StationEnd::Receives(ticket, _) => has.receive.back(ticket).map(Ended::Receives),
             StationEnd::He(ticket, _) => has.he.back(ticket).map(|()| Ended::Told),
             StationEnd::Is(ticket, end) => has.is.back(ticket).map(|is| Ended::Is(is, end)),
@@ -382,6 +384,8 @@ pub(super) enum Ended {
     Receives(LinkEpoch),
     /// The access point was told so far where the station is.
     Is(StationIs, FrameEnd),
+    /// The link's data goes, or the link is over.
+    Released(Done),
     /// The interface is empty.
     Stopped,
     /// Of a word nobody waits for: its ticket is here.

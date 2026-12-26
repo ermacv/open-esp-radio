@@ -18,7 +18,8 @@ use oer_protocols_ieee80211_core_arbiter::{
 };
 use oer_protocols_ieee80211_core_datapath::engine::GivenFrame;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, Done, EmptyRooms, FrameKeys, STATION_COMMANDS, StationTickets, Then,
+    Carrying, Done, EmptyRooms, FrameKeys, LetGo, STATION_COMMANDS, StationTickets, Then, TicketOf,
+    kind,
 };
 use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
@@ -526,6 +527,8 @@ struct World<'id, const G: usize = 2> {
     link: Option<TestLink>,
     /// The station's pairwise key, as the world's engine installed it.
     pairwise: Option<EngineKey>,
+    /// The release that ends as the link is open, or over.
+    awaits_opening: Option<TicketOf<kind::Release, ()>>,
     /// The SPP decision the station's last pairwise installation named.
     /// What the rule set last does with protected frames.
     protection: Option<InterfaceProtection>,
@@ -748,6 +751,7 @@ impl<'id> World<'id> {
             rssi: i8::MIN,
             link: None,
             pairwise: None,
+            awaits_opening: None,
             protection: None,
             rules: Vec::new(),
             link_actions: Vec::new(),
@@ -850,7 +854,7 @@ macro_rules! poll {
                 Some(StaAction::Command(
                     command @ (StationCommand::Link(..)
                     | StationCommand::Unlink(_)
-                    | StationCommand::Release(_)),
+                    | StationCommand::Release(..)),
                 )) => $world.commanded($now, command),
                 action => break action,
             }
@@ -986,6 +990,7 @@ impl<'id, const G: usize> World<'id, G> {
             StationCommand::Unlink(ticket) => {
                 let keyed = self.pairwise.is_some();
                 self.unlink();
+                self.opened(now, Done::Stopped);
                 let end = StationEnd::Unlinked(ticket);
                 if keyed && self.switches.has(Switch::HoldUnlinked) {
                     self.unlinked.push(StaInput::Ended(end));
@@ -993,9 +998,13 @@ impl<'id, const G: usize> World<'id, G> {
                 }
                 end
             }
-            StationCommand::Release(ticket) => {
+            StationCommand::Release(ticket, LetGo::Now) => {
                 self.releases();
                 StationEnd::Released(ticket, Done::Done)
+            }
+            StationCommand::Release(ticket, LetGo::AsShown) => {
+                self.awaits_opening = Some(ticket);
+                return;
             }
             StationCommand::He(ticket, he) => {
                 self.seen.push(Seen::He(he));
@@ -1076,6 +1085,20 @@ impl<'id, const G: usize> World<'id, G> {
                 self.link.as_mut().unwrap().data.bss = bss;
             }
         }
+    }
+
+    /// What opened the link, or ended it, ends the release that waited for it.
+    fn opened(&mut self, now: Instant, done: Done) {
+        if let Some(ticket) = self.awaits_opening.take() {
+            self.input(now, StaInput::Ended(StationEnd::Released(ticket, done)));
+        }
+    }
+
+    /// The access point's first frame under the key opens the link.
+    fn shows(&mut self, now: Instant) {
+        self.releases();
+        self.opened(now, Done::Done);
+        self.run(now);
     }
 
     /// The link's data goes, while there is a link.
@@ -1455,13 +1478,19 @@ impl<'id, const G: usize> World<'id, G> {
             Out::Frame(frame) => {
                 let (block, _, then) = frame.into_parts();
                 match (then, end) {
-                    (Then::Release, FrameEnd::Delivered) => self.releases(),
+                    (Then::Release, FrameEnd::Delivered) => {
+                        self.releases();
+                        self.opened(now, Done::Done);
+                    }
                     (Then::Keys(keys), FrameEnd::Delivered) => self.written(keys),
                     (Then::Keys(keys), _) => {
                         self.rooms.pairwise = keys.pairwise.map(|room| room.vacate().1);
                         self.rooms.group = keys.group.map(|room| room.vacate().1);
                     }
-                    (Then::Unlink, _) => self.unlink(),
+                    (Then::Unlink, _) => {
+                        self.unlink();
+                        self.opened(now, Done::Stopped);
+                    }
                     (Then::Release | Then::Nothing, _) => {}
                     (Then::Farewell, _) => panic!("an access point's"),
                 }

@@ -537,7 +537,7 @@ fn an_engine_of_both_takes_each_controllers_commands() {
     running::<Layout, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
         let (engine, mut around, ..) = both(run, &mut slot);
-        let release = StationCommand::Release(super::commanded::tickets().release);
+        let release = StationCommand::Release(super::commanded::tickets().release, LetGo::Now);
         let _ = engine.command(release, &mut around.turn());
         let unlink = ClientCommand {
             client: A,

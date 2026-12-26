@@ -8,7 +8,7 @@ use core::mem;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{Ieee80211Capabilities, SupportedChannel};
 use oer_protocols_ieee80211_core_arbiter::{
-    Absence, AbsencePlace, Arbiter, LeasePlace, NoRun, NotThere, Purpose, Refusal, Stay, Visit,
+    Absence, AbsencePlace, Arbiter, LeasePlace, NoRun, NotThere, Refusal, Stay, Visit,
 };
 use oer_protocols_radio_contracts_installation::PoolPath;
 
@@ -47,7 +47,7 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> LeaseRight<'id, K, Path> {
         (channel, dwell): (SupportedChannel<K>, Duration),
     ) -> Asked<Option<SupportedChannel<K>>, NoRun> {
         let (right, asked) = match mem::replace(self, Self::Returning) {
-            Self::Home(place) => match arbiter.visit(now, channel, Purpose::Scan, dwell, place) {
+            Self::Home(place) => match arbiter.visit(now, channel, dwell, place) {
                 Ok(visit) => {
                     let beside = visit.access_point();
                     (Self::Visits(visit), Asked::Granted(beside))

@@ -844,7 +844,7 @@ fn a_link_lives_by_its_commands() {
         let _ = engine.offered(&mut around.turn());
         assert!(sent(&around).is_empty(), "it rests");
         let _ = engine.command(
-            StationCommand::Release(tickets().release),
+            StationCommand::Release(tickets().release, LetGo::Now),
             &mut around.turn(),
         );
         assert_eq!(ends(engine, &mut around).0, [End::Released(Done::Done)]);
@@ -865,7 +865,7 @@ fn a_command_of_a_stopped_station_says_so() {
         let facts = LinkFacts::Follows(BssData::<ModelCaps>::unknown());
         for command in [
             StationCommand::Link(tickets().link, Occupied::fill(leaked(), facts)),
-            StationCommand::Release(tickets().release),
+            StationCommand::Release(tickets().release, LetGo::Now),
             StationCommand::Receive(
                 tickets().receive,
                 StationReceive::OtherBssManagement,
@@ -1134,6 +1134,73 @@ fn a_frame_under_the_key_says_that_message_4_came() {
         around.port.land(&ciphered(&qos_data(1, 1), 1), verified());
         let _ = engine.received(&mut around.turn());
         assert_eq!(tags(&around), []);
+    });
+}
+
+/// A release that waits ends as the link is open, whatever opened it: at once on one that is, by the
+/// access point's first frame behind a Message 4 that nobody acknowledged, by another Message 4. It
+/// ends unfulfilled with the link, and at once where there is none.
+#[test]
+fn a_release_that_waits_ends_with_what_opens_the_link() {
+    use super::receive::{ciphered, qos_data, verified};
+    for by in ["open", "a frame", "a message", "its end", "a stop"] {
+        running::<StationModel, _>(|run| {
+            let mut slot = MaybeUninit::<RoomOf<Station<'_, '_>>>::uninit();
+            let (engine, mut around) = protecting_over_qos(run, &mut slot);
+            let waits = || StationCommand::Release(tickets().release, LetGo::AsShown);
+            let message = |engine: &mut _, around: &mut _, brings: bool| {
+                given(engine, around, order(EAPOL, OPEN), |frame| {
+                    let keys = if brings { keys(1) } else { FrameKeys::NONE };
+                    frame.behind(keys).then(Then::Release)
+                });
+            };
+            if by != "open" {
+                linked(&mut *engine, |peer| {
+                    let _ = peer.hold(&mut around.turn());
+                });
+                message(engine, &mut around, true);
+                answers(engine, &mut around, VOICE, Air::NoAck);
+                answers(engine, &mut around, VOICE, Air::NoAck);
+                let (end, ..) = frame_end(engine, &mut around).unwrap();
+                assert_eq!(end, FrameEnd::NotAcknowledged);
+            }
+            let _ = engine.command(waits(), &mut around.turn());
+            let mut done = Done::Done;
+            if by != "open" {
+                assert_eq!(ends(engine, &mut around).0, [], "{by}");
+            }
+            match by {
+                "open" => {}
+                "a frame" => {
+                    around.port.land(&ciphered(&qos_data(1, 1), 1), verified());
+                    let _ = engine.received(&mut around.turn());
+                }
+                "a message" => {
+                    message(engine, &mut around, false);
+                    assert_eq!(ends(engine, &mut around).0, []);
+                    answers(engine, &mut around, VOICE, Air::Ack);
+                }
+                "its end" => {
+                    let unlink = StationCommand::Unlink(tickets().unlink);
+                    let _ = engine.command(unlink, &mut around.turn());
+                    done = Done::Stopped;
+                }
+                _ => {
+                    let stop = StationCommand::Stop(tickets().stop);
+                    let _ = engine.command(stop, &mut around.turn());
+                    done = Done::Stopped;
+                }
+            }
+            let (ended, _) = ends(engine, &mut around);
+            assert_eq!(ended.first(), Some(&End::Released(done)), "{by}: {ended:?}");
+        });
+    }
+    on_open(|engine, mut around| {
+        let _ = engine.command(StationCommand::Unlink(tickets().unlink), &mut around.turn());
+        assert_eq!(ends(engine, &mut around).0, [End::Unlinked]);
+        let waits = StationCommand::Release(tickets().release, LetGo::AsShown);
+        let _ = engine.command(waits, &mut around.turn());
+        assert_eq!(ends(engine, &mut around).0, [End::Released(Done::Stopped)]);
     });
 }
 
