@@ -3,7 +3,7 @@
 //! SOURCE: <https://docs.riscv.org/reference/isa/unpriv/zc.html>, "Zcmp".
 
 use crate::{Attempt, Bus, Machine, Stop, Watch, Width};
-use oer_analysis_riscv_decode::{Direction, Reg, StackAccess, list_registers};
+use oer_analysis_riscv_decode::{Direction, Reg, Register, StackAccess, list_registers};
 use oer_portable_values_address_space::Address;
 
 impl Machine {
@@ -35,7 +35,8 @@ impl Machine {
                 }
                 Direction::Pop => {
                     watch.touches(Attempt::Load, address, 4);
-                    let value = self.load(address, Width::Word, register, bus)?;
+                    let value =
+                        self.load(address, Width::Word, Register::Integer(register), bus)?;
                     self.registers.set(register, value);
                 }
             }

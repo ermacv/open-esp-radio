@@ -190,7 +190,9 @@ fn a_side_not_run_to_its_end_is_stopped_whatever_its_planes() {
     let clobbered = run::Ended::Clobbered {
         steps: 10,
         registers: vec![run::Clobbered {
-            register: oer_analysis_riscv_execute::Reg::constant::<8>(),
+            register: oer_analysis_riscv_execute::Register::Integer(
+                oer_analysis_riscv_execute::Reg::constant::<8>(),
+            ),
             given: 0x5eed_0008,
             returned: Some(0),
         }],

@@ -74,6 +74,7 @@ pub const PAIR: Pair<Case> = Pair {
     vendor: "phy_tsens_temp_read",
     ours: "oer_soc_espressif_esp32s31_drivers_radio_phy::observe_temperature_with_hal",
     start: Start::RomInLibrary,
+    first: None,
     arguments: |_| Vec::new(),
     structures: None,
     pointers: &[],

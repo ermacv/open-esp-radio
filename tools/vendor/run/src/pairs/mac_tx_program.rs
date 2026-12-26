@@ -136,6 +136,7 @@ pub const PAIR: Pair<Case> = Pair {
     vendor: "hal_mac_tx_set_ppdu",
     ours: "oer_ip_espressif_wifi_mac_block::Mac::program_ppdu",
     start: Start::MacInstalled,
+    first: None,
     arguments: |_| vec![(Reg::A0, QUEUE.get()), (Reg::A1, TXOPS.get())],
     structures: Some(Structures {
         given,

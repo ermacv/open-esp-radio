@@ -26,6 +26,7 @@ pub const PAIR: Pair<Off> = Pair {
     vendor: "phy_dis_hw_set_freq_new",
     ours: "oer_soc_espressif_esp32s31_drivers_radio_phy::disable_hardware_frequency",
     start: Start::InLibrary,
+    first: None,
     arguments,
     structures: None,
     pointers: &[],

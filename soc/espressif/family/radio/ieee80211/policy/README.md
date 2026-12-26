@@ -19,7 +19,6 @@ depend on it, and portable code never does.
 | `lmac` | The RTS threshold (2346 octets) and the lifetime of an aggregate's MSDU | `libpp.a[lmac.o]::{lmacInit, lmacMSDUAged}` |
 | `access_point` | The HT capabilities and the WMM set that an access point announces | the constants of the module, with their sources |
 | `block_ack` | How long a receive reorder window waits for a missing MPDU, 300 ms | `libnet80211.a[ieee80211_ht.o]::ieee80211_ampdu_reorder` |
-| `he_txop` | The HE TXOP duration RTS byte budget (`EspressifHeTxopRtsBudget`, a portable `HeTxopRtsBudget`) | `libpp.a[if_hwctrl.o]::ic_set_he_rts_threshold_bytes_tab` |
 
 The values were recovered from the ESP32-S31 libraries pinned in
 `soc/espressif/esp32s31/vendor/artifacts.toml`; each item's `SOURCE` comment names

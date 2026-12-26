@@ -1,7 +1,6 @@
 mod associated_peer {
     use oer_protocols_ieee802_wire::Eui48;
     use oer_protocols_ieee80211_core_upper_mac::protection::BasicRates;
-    use oer_protocols_ieee80211_wire::he::HePacketPadding;
 
     use oer_protocols_ieee80211_wire::{
         ht::{HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN},
@@ -118,9 +117,6 @@ mod associated_peer {
             )
             .unwrap()
         );
-        // The response's HE Capabilities name 16 µs (Nominal Packet
-        // Padding code 2, element byte 18 bits 7:6).
-        assert_eq!(peer.protection.he_packet_padding, HePacketPadding::Us16);
         // An HT association with the same access point has nothing of HE.
         let ht = StaAssociatedPeer::derive(
             &he_access_point(),
@@ -223,8 +219,7 @@ mod associated_peer {
     #[test]
     fn a_reserved_packet_padding_refuses_he_and_is_not_read_without_it() {
         assert!(reserved_padding_peer(he_mode()).is_err());
-        let ht = reserved_padding_peer(ht_mode()).unwrap();
-        assert_eq!(ht.protection.he_packet_padding, HePacketPadding::None);
+        assert!(reserved_padding_peer(ht_mode()).is_ok());
     }
 
     #[test]
@@ -298,7 +293,6 @@ mod associated_peer {
         );
         assert_eq!(protection.he_txop_rts_threshold, None);
         // No HE Capabilities element: no padding to read.
-        assert_eq!(protection.he_packet_padding, HePacketPadding::None);
     }
 }
 

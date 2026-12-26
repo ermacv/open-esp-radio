@@ -64,6 +64,7 @@ pub const PAIR: Pair<Cold> = Pair {
     vendor: "hal_init",
     ours: "oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ReadyMac::configure",
     start: Start::MacInstalled,
+    first: None,
     arguments: |_| Vec::new(),
     structures: Some(Structures {
         given: |_| operating_system(),
@@ -166,11 +167,13 @@ impl Member {
 /// The names the vendor's calls reach outside the MAC library, each at the
 /// pair's own code: the log's, which return, and the PHY's power of a rate, in
 /// place of the ROM's, which reads a PHY that no start here registered.
-pub const OUTSIDE: [(&str, Address<Space>); 4] = [
+pub const OUTSIDE: [(&str, Address<Space>); 5] = [
     ("pp_printf", Member::Returns.at()),
     ("wifi_log", Member::Returns.at()),
     ("sprintf", Member::Returns.at()),
     ("phy_get_max_pwr", Member::PhyGetMaxPwr.at()),
+    // The C library's, which a pair that reaches it answers: no segment holds this.
+    ("floor", Address::new(0xfffe_0100)),
 ];
 
 /// The members of the system's table that the start calls, by their offsets.

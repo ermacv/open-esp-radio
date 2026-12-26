@@ -3,7 +3,7 @@ use oer_portable_values_bounded::Set;
 use oer_protocols_ieee80211_contracts_lower_mac::TxResponse;
 use oer_protocols_ieee80211_wire::{
     ampdu::PsduOctets,
-    he::{HePacketPadding, HeTxopDurationRtsThreshold},
+    he::HeTxopDurationRtsThreshold,
     phy::{LegacyRate, PhyRate},
     protection::{ErpProtection, HtProtectionMode},
     rates::{RateSelection, SupportedRate, of_rate_elements},
@@ -73,8 +73,6 @@ pub struct BssProtection {
     pub ht: HtProtectionMode,
     /// HE Operation TXOP Duration RTS Threshold of the BSS.
     pub he_txop_rts_threshold: Option<HeTxopDurationRtsThreshold>,
-    /// Peer nominal packet padding, fixed at association.
-    pub he_packet_padding: HePacketPadding,
     /// Advertised BSS basic rate set.
     pub basic_rates: BasicRates,
     /// Capability Information Short Preamble.
@@ -87,7 +85,6 @@ impl BssProtection {
         erp: ErpProtection::NONE,
         ht: HtProtectionMode::None,
         he_txop_rts_threshold: None,
-        he_packet_padding: HePacketPadding::None,
         basic_rates: BasicRates::EMPTY,
         short_preamble: false,
     };
@@ -106,6 +103,11 @@ impl RtsLengthThreshold {
     /// Threshold in PSDU octets.
     pub const fn bytes(self) -> u16 {
         self.0
+    }
+
+    /// Whether `psdu` is longer.
+    pub(super) const fn exceeded_by(self, psdu: PsduOctets) -> bool {
+        psdu.get() > self.0 as u32
     }
 }
 

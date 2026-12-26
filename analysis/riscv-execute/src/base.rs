@@ -3,41 +3,81 @@
 
 use crate::memory::Fault;
 use crate::{Attempt, Bus, Called, Loaded, Machine, Repeat, Stop, Stored, Width, aligned};
-use oer_analysis_riscv_decode::Reg;
+use oer_analysis_riscv_decode::{FReg, Reg, Register};
 use oer_portable_values_address_space::{Address, Image};
 use oer_portable_values_bounded::bits::{U8, U16};
 
-/// The integer registers: `x0` is zero, every other is set by the entry or
-/// by the code before it is read.
+/// The registers of both files: `x0` is zero, every other is set by the entry or
+/// by the code before it is read. A float register holds its word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Registers([Option<u32>; 32]);
+pub struct Registers(Integers, [Option<u32>; 32]);
+
+/// The integer registers alone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Integers([Option<u32>; 32]);
+
+impl Integers {
+    pub(crate) fn read(&self, register: Reg) -> Result<u32, Stop> {
+        self.0
+            .get(register.get())
+            .copied()
+            .flatten()
+            .ok_or(Stop::UnsetRegister {
+                register: register.number(),
+            })
+    }
+}
 
 impl Registers {
     /// Every register unset but `x0`.
     pub const fn new() -> Self {
         let mut registers = [None; 32];
         registers[0] = Some(0);
-        Self(registers)
+        Self(Integers(registers), [None; 32])
     }
 
     /// `register`'s value; none if it was never set.
     pub fn get(&self, register: Reg) -> Option<u32> {
-        self.0.get(register.get()).copied().flatten()
+        self.0.0.get(register.get()).copied().flatten()
     }
 
     /// Set `register` to `value`; a write to `x0` has no effect.
     pub fn set(&mut self, register: Reg, value: u32) {
         if register != Reg::ZERO
-            && let Some(place) = self.0.get_mut(register.get())
+            && let Some(place) = self.0.0.get_mut(register.get())
         {
             *place = Some(value);
         }
     }
 
-    pub(crate) fn read(&self, register: Reg) -> Result<u32, Stop> {
-        self.get(register).ok_or(Stop::UnsetRegister {
+    /// The word of float `register`; none if it was never set.
+    pub fn get_float(&self, register: FReg) -> Option<u32> {
+        self.1
+            .get(usize::from(register.number()))
+            .copied()
+            .flatten()
+    }
+
+    /// Set float `register` to `word`.
+    pub fn set_float(&mut self, register: FReg, word: u32) {
+        if let Some(place) = self.1.get_mut(usize::from(register.number())) {
+            *place = Some(word);
+        }
+    }
+
+    pub(crate) fn read_float(&self, register: FReg) -> Result<u32, Stop> {
+        self.get_float(register).ok_or(Stop::UnsetFloat {
             register: register.number(),
         })
+    }
+
+    pub(crate) fn read(&self, register: Reg) -> Result<u32, Stop> {
+        self.0.read(register)
+    }
+
+    /// The integer registers as they stand.
+    pub(crate) const fn integers(&self) -> Integers {
+        self.0
     }
 }
 
@@ -52,7 +92,7 @@ impl Machine {
         &mut self,
         address: Address<Image>,
         width: Width,
-        dest: Reg,
+        dest: Register,
         bus: &mut impl Bus,
     ) -> Result<u32, Stop> {
         aligned(address, width, Attempt::Load)?;
@@ -112,11 +152,14 @@ impl Machine {
 
     /// Record the bus load's arrival at the program counter and say whether
     /// it repeats the previous one unchanged.
-    fn arrive(&mut self, address: Address<Image>, dest: Reg) -> Repeat {
+    fn arrive(&mut self, address: Address<Image>, dest: Register) -> Repeat {
         let mut registers = self.registers;
-        if let Some(place) = registers.0.get_mut(dest.get())
-            && dest != Reg::ZERO
-        {
+        let place = match dest {
+            Register::Integer(Reg::ZERO) => None,
+            Register::Integer(dest) => registers.0.0.get_mut(dest.get()),
+            Register::Float(dest) => registers.1.get_mut(usize::from(dest.number())),
+        };
+        if let Some(place) = place {
             *place = None;
         }
         let arrival = (address, registers);

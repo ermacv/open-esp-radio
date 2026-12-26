@@ -18,8 +18,6 @@
 //!   rates;
 //! - [`retry_ladder`]: the ordinary-MPDU retry ladder over the schedules;
 //! - [`lmac`]: the lifetime of an aggregate's MSDU and the RTS threshold;
-//! - [`he_txop`]: the HE TXOP duration byte budget, as a portable
-//!   `HeTxopRtsBudget`;
 //! - [`access_point`]: the HT capabilities and the WMM set that an access point
 //!   announces;
 //! - [`block_ack`]: how long a receive window waits for a missing MPDU.
@@ -29,12 +27,9 @@
 
 pub mod access_point;
 pub mod block_ack;
-pub mod he_txop;
 pub mod lmac;
 pub mod rate_code;
 pub mod rate_control;
 pub mod rate_record;
 pub mod rate_schedule;
 pub mod retry_ladder;
-
-pub use he_txop::EspressifHeTxopRtsBudget;

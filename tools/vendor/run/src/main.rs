@@ -387,6 +387,8 @@ fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), S
                 pairs::mac_tx_program::PAIR.vendor,
                 pairs::move_powers::PAIR.vendor,
                 pairs::MAC_INSTALLER,
+                pairs::he_rts_threshold::PAIR.vendor,
+                pairs::he_rts_threshold::FILLS,
             ][..],
             "target/vendor-run/mac",
             link::Missing::AtZero,

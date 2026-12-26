@@ -2108,7 +2108,13 @@ fn an_rts_goes_ahead_of_an_exchange_as_long_as_the_threshold() {
                 1 => (PSDU, TxResponse::Ack),
                 more => (aggregate_octets(more.into()), TxResponse::BlockAck),
             };
-            let lasts = transmission_air(he(), psdu, response).unwrap();
+            // An answer at 12 Mb/s, the network's fastest basic rate, not at 6 as the cost has it.
+            let answer = match response {
+                TxResponse::BlockAck => 20 + 4 * 6 + 6,
+                _ => 20 + 4 * 3 + 6,
+            };
+            let ppdu = he().max_ppdu_duration(psdu).unwrap();
+            let lasts = ppdu.saturating_add(Duration::from_micros(10 + answer));
             let reaches = lasts >= Duration::from_micros(u64::from(units) * 32);
             seen[usize::from(reaches)] += 1;
             let expected = if reaches { RTS } else { Protection::None };
@@ -2134,18 +2140,23 @@ fn without_a_threshold_of_time_nothing_goes_ahead() {
     }
 }
 
-/// The interface's dot11RTSThreshold is what its image gives: an MPDU alone that is longer goes
-/// behind an RTS, an aggregate does not, and the network's threshold of time stands in its place.
+/// The interface's dot11RTSThreshold is what its image gives: a PSDU to a peer that is longer goes
+/// behind an RTS, an MPDU alone and an aggregate by its whole length, and the network's threshold
+/// of time stands in its place.
 #[test]
-fn an_mpdu_longer_than_the_interfaces_threshold_goes_behind_an_rts() {
+fn a_psdu_longer_than_the_interfaces_threshold_goes_behind_an_rts() {
     let octets = u16::try_from(PSDU.get()).unwrap();
+    let three = u16::try_from(aggregate_octets(3).get()).unwrap();
     let at = |octets| RtsThreshold::At(RtsLengthThreshold::new(octets));
     let longest = Some(1022);
     for (threshold, rts, frames, expected) in [
         (None, at(octets), 1, Protection::None),
         (None, at(octets - 1), 1, RTS),
-        (None, at(octets - 1), 3, Protection::None),
+        (None, at(three), 3, Protection::None),
+        (None, at(three - 1), 3, RTS),
+        (None, at(three - 1), 2, Protection::None),
         (longest, at(octets - 1), 1, Protection::None),
+        (longest, at(octets - 1), 3, Protection::None),
     ] {
         let went = publication(he_link(threshold), he(), frames, rts);
         assert!(went.iter().all(|one| *one == expected), "{went:?}");

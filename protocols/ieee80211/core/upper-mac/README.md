@@ -10,7 +10,7 @@ decisions leave as values, and nothing waits.
 | Module | Decides | Inputs |
 | --- | --- | --- |
 | `rate_control` | The rates of a peer's data: the whole retry plan of an MPDU sent alone, the rate of an A-MPDU and the profile of the peer's sounding reports, one controller per peer (a station's access point, each station of an access point), learning from each exchange, starting from the `LinkMetric` (signal over the noise floor, required) of the frame that made the link | `RatePeer`, the width that may go now, `SingleOutcome`, `AggregateOutcome` |
-| `protection` | What goes ahead of each PPDU (`Ahead`): RTS/CTS or CTS-to-self and the control-frame rate, as the port's `Protection`, at once or by the TXOP's time, and how wide the PPDU behind it may be, with the BSS facts it reads (`BssProtection`, `BasicRates`) | `BssProtection`, dot11RTSThreshold, how the TXOP lasts against the network's threshold (`Txop`) |
+| `protection` | What goes ahead of each PPDU (`Ahead`): RTS/CTS or CTS-to-self and the control-frame rate, as the port's `Protection`, at once, by the TXOP's time or by an aggregate's length, and how wide the PPDU behind it may be, with the BSS facts it reads (`BssProtection`, `BasicRates`) | `BssProtection`, dot11RTSThreshold, the PSDU's length, how the TXOP lasts against the network's threshold (`Txop`) with an answer at the rate that the BSS's basic rates give |
 | `block_ack` | What a `BlockAckReport` tells of the frames sent (`Told`), nothing of those before its start, and its bits of numbers that did not go (`EarlyBits`); agreement negotiation, the receive agreements of an interface's peers and their reordering | `BlockAckReport`, received ADDBA, DELBA and BlockAckReq frames |
 | `management` | The attempt budget of a management frame: seven for unicast (dot11ShortRetryLimit), one for broadcast; and its rate (`management_rate`) | a legacy rate; the band and the BSS's `BasicRates` |
 | `phy_mode` | The PHY of one association, its format and width (`PhyMode`), and the decision a join takes before its request (`NegotiatedPhy`), whose elements it carries | `AssociationCapabilities` |
@@ -47,8 +47,7 @@ for every attempt. `BasicRates` reads the wire's Supported Rates codec
 ## Parameters and profiles
 
 What differs between implementations is a parameter, never a branch on a
-vendor: a peer's `RateControl`, and `HeTxopRtsBudget`, how many HE SU APEP octets fit
-below a TXOP duration threshold.
+vendor: a peer's `RateControl`.
 
 [`oer-soc-espressif-family-radio-ieee80211-policy`](../../../../soc/espressif/family/radio/ieee80211/policy/README.md)
 supplies the Espressif values recovered from the vendor stack.

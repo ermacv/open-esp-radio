@@ -36,6 +36,7 @@ pub const PAIR: Pair<Last> = Pair {
     vendor: "hal_crypto_clr_key_entry",
     ours: "oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::LinkWrites::remove_key",
     start: Start::Mac,
+    first: None,
     arguments: |_| vec![(Reg::A0, 4)],
     structures: None,
     pointers: &[],

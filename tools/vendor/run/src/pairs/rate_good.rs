@@ -54,6 +54,7 @@ pub const PAIR: Pair<Case> = Pair {
     vendor: "TRC_PER_IS_GOOD",
     ours: "oer_soc_espressif_family_radio_ieee80211_policy::rate_control::is_good",
     start: Start::MacInstalled,
+    first: None,
     arguments: |case| {
         vec![
             (Reg::A0, CONTROLLER.get()),

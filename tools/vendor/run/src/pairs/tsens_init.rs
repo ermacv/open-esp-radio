@@ -40,6 +40,7 @@ pub const PAIR: Pair<Cold> = Pair {
     vendor: "phy_tsens_read_init",
     ours: "oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureDevice::power_on_for_registration",
     start: Start::InLibrary,
+    first: None,
     arguments,
     structures: None,
     pointers: &[],

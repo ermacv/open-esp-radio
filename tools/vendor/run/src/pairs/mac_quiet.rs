@@ -5,6 +5,7 @@
 //! exactly and has no pair.
 
 use oer_analysis_journal_run::planes::Mark;
+use oer_analysis_journal_run::run::Answered;
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
@@ -27,6 +28,7 @@ pub const PAIR: Pair<Idle> = Pair {
     vendor: "hal_mac_deinit",
     ours: "oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac::quiet",
     start: Start::Mac,
+    first: None,
     arguments: |_| Vec::new(),
     structures: None,
     pointers: &[],
@@ -38,7 +40,7 @@ pub const PAIR: Pair<Idle> = Pair {
     models,
     run_ours,
     // No target wake time runs: ours has none.
-    answered: &[("pm_is_twt_start", 0)],
+    answered: &[("pm_is_twt_start", Answered::By(0))],
     differences: &[
         "the activity is not read before the request",
         "the poll of the activity has a bound",

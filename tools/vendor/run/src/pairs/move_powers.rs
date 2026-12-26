@@ -27,6 +27,7 @@ pub const PAIR: Pair<Quiet> = Pair {
     vendor: "hal_init_tx_pwr",
     ours: "oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac::set_powers",
     start: Start::MacInstalled,
+    first: None,
     arguments: |_| Vec::new(),
     structures: Some(Structures {
         given: |_| super::mac_start::operating_system(),

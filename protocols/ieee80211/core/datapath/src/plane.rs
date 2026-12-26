@@ -2010,7 +2010,9 @@ pub(crate) fn alone<K>(
         receiver: TxReceiver::of(response),
         psdu: TxPsdu::Mpdu(psdu),
     });
-    let protection = ahead.protection(|threshold| cost::txop(rate, psdu, response, threshold));
+    let protection = ahead.protection(psdu, |threshold, answered| {
+        cost::txop(rate, psdu, (response, answered), threshold)
+    });
     (ahead, protection)
 }
 
@@ -2066,13 +2068,10 @@ impl Joining {
 
     /// What goes ahead of the aggregate as long as it is now.
     fn protection(&self) -> Protection {
-        self.ahead.protection(|threshold| {
-            cost::txop(
-                self.rate,
-                self.length.octets(),
-                TxResponse::BlockAck,
-                threshold,
-            )
+        let psdu = self.length.octets();
+        self.ahead.protection(psdu, |threshold, answered| {
+            let answer = (TxResponse::BlockAck, answered);
+            cost::txop(self.rate, psdu, answer, threshold)
         })
     }
 

@@ -5,6 +5,7 @@
 //! vendor's own between the edges, from the same models.
 
 use oer_analysis_journal_run::planes::Mark;
+use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::Reg;
 use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog};
 use oer_portable_values_address_space::Offset;
@@ -37,6 +38,7 @@ pub const PAIR: Pair<Use> = Pair {
     vendor: "phy_txdc_cal_pwdet_init",
     ours: "oer_soc_espressif_esp32s31_drivers_radio_phy::{TxDcPwdetFields, within}",
     start: Start::InLibrary,
+    first: None,
     arguments,
     structures: None,
     pointers: &[],
@@ -62,22 +64,22 @@ pub const PAIR: Pair<Use> = Pair {
 /// subject. SOURCE: Blobray `function-records --function
 /// phy_txdc_cal_pwdet_init` over `pin:esp32s31/libphy` (its call
 /// relocations).
-const CALLEES: [(&str, u32); 15] = [
-    ("phy_set_txclk_en", 0),
-    ("phy_en_pwdet", 0),
-    ("phy_pbus_debugmode", 0),
-    ("phy_pbus_xpd_tx_off", 0),
-    ("phy_pbus_xpd_rx_off", 0),
-    ("phy_start_tx_tone_step_new", 0),
-    ("ets_delay_us", 0),
-    ("phy_pbus_xpd_tx_on", 0),
-    ("phy_pbus_rd", 0),
-    ("phy_pbus_force_test", 0),
-    ("phy_bt_index_to_bb", 0),
-    ("phy_txdc_cal_pwdet_new", 0),
-    ("phy_pbus_set_dco", 0),
-    ("phy_pbus_workmode", 0),
-    ("phy_index_to_txbbgain", 0),
+const CALLEES: [(&str, Answered); 15] = [
+    ("phy_set_txclk_en", Answered::By(0)),
+    ("phy_en_pwdet", Answered::By(0)),
+    ("phy_pbus_debugmode", Answered::By(0)),
+    ("phy_pbus_xpd_tx_off", Answered::By(0)),
+    ("phy_pbus_xpd_rx_off", Answered::By(0)),
+    ("phy_start_tx_tone_step_new", Answered::By(0)),
+    ("ets_delay_us", Answered::By(0)),
+    ("phy_pbus_xpd_tx_on", Answered::By(0)),
+    ("phy_pbus_rd", Answered::By(0)),
+    ("phy_pbus_force_test", Answered::By(0)),
+    ("phy_bt_index_to_bb", Answered::By(0)),
+    ("phy_txdc_cal_pwdet_new", Answered::By(0)),
+    ("phy_pbus_set_dco", Answered::By(0)),
+    ("phy_pbus_workmode", Answered::By(0)),
+    ("phy_index_to_txbbgain", Answered::By(0)),
 ];
 
 /// The vendor's arguments, as its callers pass them. SOURCE: Blobray

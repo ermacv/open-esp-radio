@@ -123,6 +123,7 @@ fn a_pair_stands_in_a_whole_run_where_its_expectation_needs_no_case() {
             pair,
             Paired::AmpduDelimiters
                 | Paired::HeAmpduLength
+                | Paired::HeRtsThreshold
                 | Paired::SystimerTarget
                 | Paired::RateEvaluated
                 | Paired::RateGood
@@ -178,10 +179,18 @@ fn a_case_holds_only_where_both_sides_ended_well() {
 #[test]
 fn a_name_the_pair_answers_and_the_image_lacks_refuses_the_pair() {
     let function = |name: &str| (name == "kept").then_some(Address::new(0x40));
-    assert_eq!(
-        answers(&[("kept", 7)], function),
-        Ok(vec![(Address::new(0x40), 7)])
-    );
-    let error = answers(&[("kept", 7), ("gone", 0)], function).unwrap_err();
+    let kept = answers(&[("kept", run::Answered::By(7))], function).unwrap();
+    let [(at, run::Answered::By(7))] = kept[..] else {
+        panic!("{kept:?}");
+    };
+    assert_eq!(at, Address::new(0x40));
+    let error = answers(
+        &[
+            ("kept", run::Answered::By(7)),
+            ("gone", run::Answered::By(0)),
+        ],
+        function,
+    )
+    .unwrap_err();
     assert!(error.contains("`gone`"), "{error}");
 }

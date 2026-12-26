@@ -11,6 +11,7 @@
 //! `rcClearCurSched`, `TRC_PER_IS_GOOD` and `rssi_margin` on `pin:esp32s31/libpp`.
 
 use oer_analysis_journal_run::planes::Mark;
+use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_portable_machine_model::JournalLog;
 use oer_portable_time_values::{Duration, Instant};
@@ -192,6 +193,7 @@ pub const PAIR: Pair<Case> = Pair {
     vendor: "rcUpdateRate",
     ours: "oer_soc_espressif_family_radio_ieee80211_policy::rate_control::RateControlState::evaluate",
     start: Start::MacInstalled,
+    first: None,
     arguments: |_| vec![(Reg::A0, CONTROLLER.get())],
     structures: Some(Structures { given, left }),
     pointers: super::mac_start::OPERATING_SYSTEM,
@@ -202,7 +204,10 @@ pub const PAIR: Pair<Case> = Pair {
     fill: NOW,
     models: super::mac_quiet::models,
     run_ours,
-    answered: &[("read_hw_noisefloor", 0), ("trc_set_bf_report_rate", 0)],
+    answered: &[
+        ("read_hw_noisefloor", Answered::By(0)),
+        ("trc_set_bf_report_rate", Answered::By(0)),
+    ],
     differences: &[
         "it is evaluated as an exchange ends, not as the next frame is picked",
         "an SNR below zero gives nothing of the share back",

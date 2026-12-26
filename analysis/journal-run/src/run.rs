@@ -23,7 +23,8 @@ use std::collections::BTreeSet;
 
 use oer_analysis_riscv_decode::Width;
 use oer_analysis_riscv_execute::{
-    Bus, C, Called, End, Loaded, M, Machine, Memory, Reg, Registers, Repeat, Runs, Stop, Stored,
+    Bus, C, Called, End, F, FRM, FReg, Loaded, M, Machine, Memory, Reg, Register, Registers,
+    Repeat, Runs, Stop, Stored,
 };
 use oer_portable_machine_model::{Answers, EntryIndex, JournalLog, RunDuration};
 
@@ -35,8 +36,8 @@ use oer_portable_values_address_space::{Address, Image as Space};
 #[cfg(test)]
 mod tests;
 
-/// The set a function is run with.
-const RUNS: Runs = Runs::base().with(M).with(C);
+/// The set a function is run with: of F the few operations that the machine models.
+const RUNS: Runs = Runs::base().with(M).with(C).with(F);
 
 /// The journal's width of a machine's access: a half is refused before.
 const fn journal_width(width: Width) -> oer_portable_machine_model::Width {
@@ -67,10 +68,23 @@ const fn saved_value(register: Reg) -> u32 {
     0x5eed_0000 | (register.number() as u32)
 }
 
+/// The float registers a callee saves, `fs0` to `fs11` (the psABI of `ilp32f`): given the same
+/// values, which are no function's own.
+fn saved_floats() -> impl Iterator<Item = FReg> {
+    FReg::every()
+        .into_iter()
+        .filter(|register| matches!(register.number(), 8 | 9 | 18..=27))
+}
+
+/// The value the entry gives callee-saved float register `f<n>`.
+const fn saved_float(register: FReg) -> u32 {
+    0x5eed_f000 | (register.number() as u32)
+}
+
 /// A callee-saved register the function did not restore.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Clobbered {
-    pub register: Reg,
+    pub register: Register,
     pub given: u32,
     pub returned: Option<u32>,
 }
@@ -96,13 +110,23 @@ pub enum Ended {
     Unmade,
 }
 
+/// How a call that a run takes is answered.
+#[derive(Clone, Copy, Debug)]
+pub enum Answered {
+    /// `a0` holds this.
+    By(u32),
+    /// The registers hold what this makes of them: a function of its arguments alone, which the
+    /// caller computes. `None` where it lacks one: its own code runs, and stops at the read.
+    Computed(fn(&Registers) -> Option<Registers>),
+}
+
 /// The calls a run takes instead of running them.
 #[derive(Clone, Copy, Debug)]
 pub struct Calls<'c> {
     /// The first address of the function whose calls are holds.
     pub hold: Option<Address<Space>>,
-    /// Each address whose call returns, with the value it gives in `a0`.
-    pub answered: &'c [(Address<Space>, u32)],
+    /// Each address whose call returns, with how it is answered.
+    pub answered: &'c [(Address<Space>, Answered)],
     /// The extents (each function's first address and the one past its
     /// end) of the functions whose own calls are marked ([`Mark::Called`]):
     /// a call whose return address lies in one of them.
@@ -205,6 +229,12 @@ impl<'l, A: Answers, F: FnMut(Mark, &A)> JournalBus<'l, A, F> {
 }
 
 impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
+    /// The rounding mode alone: to nearest, ties to even, as a program begins and as nothing in
+    /// a vendor's library changes it.
+    fn read_csr(&mut self, csr: u16, _: Address<Space>) -> Option<u32> {
+        (csr == FRM).then_some(0)
+    }
+
     fn load(
         &mut self,
         address: Address<Space>,
@@ -322,7 +352,15 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
             self.mark(Mark::Overridden(name));
         }
         if let Some(&(_, answer)) = self.calls.answered.iter().find(|&&(at, _)| at == target) {
-            registers.set(Reg::A0, answer);
+            match answer {
+                Answered::By(value) => registers.set(Reg::A0, value),
+                Answered::Computed(compute) => {
+                    let Some(computed) = compute(registers) else {
+                        return Called::NotTaken;
+                    };
+                    *registers = computed;
+                }
+            }
             return Called::Taken;
         }
         if Some(target) != self.calls.hold {
@@ -483,6 +521,11 @@ fn run_on<A: Answers, F: FnMut(Mark, &A)>(
         };
         machine.registers_mut().set(register, value);
     }
+    for register in saved_floats() {
+        machine
+            .registers_mut()
+            .set_float(register, saved_float(register));
+    }
     for &(register, value) in arguments {
         machine.registers_mut().set(register, value);
     }
@@ -495,6 +538,14 @@ fn run_on<A: Answers, F: FnMut(Mark, &A)>(
     };
     let ended = match end {
         End::Returned { registers, steps } => {
+            let floats = saved_floats().filter_map(|register| {
+                let (given, returned) = (saved_float(register), registers.get_float(register));
+                (returned != Some(given)).then_some(Clobbered {
+                    register: Register::Float(register),
+                    given,
+                    returned,
+                })
+            });
             let clobbered: Vec<Clobbered> = saved()
                 .filter_map(|register| {
                     let given = if register == Reg::SP {
@@ -504,11 +555,12 @@ fn run_on<A: Answers, F: FnMut(Mark, &A)>(
                     };
                     let returned = registers.get(register);
                     (returned != Some(given)).then_some(Clobbered {
-                        register,
+                        register: Register::Integer(register),
                         given,
                         returned,
                     })
                 })
+                .chain(floats)
                 .collect();
             if clobbered.is_empty() {
                 Ended::Returned { steps }
