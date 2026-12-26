@@ -20,13 +20,21 @@ load, a store, a transfer taken).
 A machine is given its set as a `Runs`, a const item at its caller:
 `const RUNS: Runs = Runs::base().with(M).with(C);`. The set holds the RV32I
 base and only the extensions this machine implements, each a marker type of
-the sealed trait `Implemented`. Asking for another, such as A or F, does not
-compile; a doctest holds it. The machine decodes with exactly this set.
+the sealed trait `Implemented`: M, A, C, Zba, Zbb, Zbs, Zcb, Zcmp, Zicsr and
+Zifencei. Asking for another, such as F, does not compile; a doctest holds it. The machine decodes with exactly this set.
 
-Each extension has one module: `base.rs` holds the integer registers and
-RV32I's control, accesses and values, and `m.rs` holds the M extension's
-multiplication and division. C has no module, since the decoder gives the
-operation each 16-bit form encodes.
+`base.rs` holds the integer registers and RV32I's control and accesses,
+`atomic.rs` the A extension on one hart, `stack.rs` Zcmp's lists. The others have
+no module: the decoder gives the operation that each form encodes and its value.
+
+**A control register is the bus's** (`Bus::read_csr`, `Bus::write_csr`): the
+machine makes the access's old and new value and knows no register by its
+number. A bus without registers has none, and the run stops as `NoCsr`.
+
+**Traps, interrupts and waits are their owner's.** A run stops at `wfi` and at a
+trap's return with the program counter on it, and `Machine::go_on_at` says where
+it goes on: so the owner of the privileged state enters a handler between two
+instructions, returns from it and ends a wait.
 
 ## Memory
 
@@ -39,6 +47,7 @@ space and apart; it refuses any other layout with a `Layout`. Each segment's
 | `Code` | yes | yes | stops: `ReadOnly` |
 | `ReadOnly` | stops: `NotCode` | yes | stops: `ReadOnly` |
 | `Data` | stops: `NotCode` | yes | yes |
+| `Image` | yes | yes | yes |
 | `Stack` | stops: `NotCode` | a byte written before | yes |
 
 A load or store at an address no segment holds goes to the bus with its
@@ -53,6 +62,12 @@ stores to segments.
 The bus answers with the value, with "not mine" (the run stops as
 `Unmapped`) or with a refusal of the width (`BusRefused`). An access that
 starts in a segment and runs past its end stops at the first address past it.
+
+## A watched run
+
+`Machine::run_watched` tells a `Watch` of each instruction before it runs, and of
+each access of memory, the bus's and the machine's own alike, with its address.
+Nothing of it changes the run.
 
 ## A run
 
@@ -75,7 +90,7 @@ Nothing is guessed. The run stops at:
   said what such a byte holds (`Memory::with_unwritten`);
 - a fetch, load or store nobody owns, or misaligned to its width;
 - a parcel outside the machine's set (`Undecoded`): an extension it was not
-  given or does not implement (A, F, Zicsr, Zb*, Zcmp), RV64's shift past 31
+  given or does not implement (F, Zcmt), RV64's shift past 31
   and `unimp`, and the first parcel of an instruction longer than 32 bits
   (its length from `riscv_decode::length`, the one rule of a parcel's
   length);
@@ -84,6 +99,9 @@ Nothing is guessed. The run stops at:
 - a trap return (`TrapReturn`), with no privileged state to return to;
 - `wfi` (`Wfi`), by name: a wait for an interrupt, which this machine has
   none of, so it does not go on as if one came;
+- an atomic access at an address of the bus (`AtomicOnBus`): what a device
+  answers one with is not known here;
+- a control register the bus has not (`NoCsr`);
 - the step budget.
 
 `fence` changes nothing: one hart's bus sees each access in program order.
@@ -106,8 +124,7 @@ other on this machine (`src/tests/description.rs`): its effects (`flow`,
 `memory`, `value`), which the machine runs, and the registers it names
 (`reads`, `writes`). For every 16-bit parcel and every 32-bit opcode,
 `funct3` and `funct7` with five sets of register fields that the machine
-runs: on three states of the registers, a step changes no register outside
+runs, under every extension it implements: on three states of the registers, a step changes no register outside
 `writes`; on the first, a register outside `reads`, changed before the step,
 changes neither a register of `writes`, nor the program counter, nor the
-bus's accesses. The families the machine does not run (A, F, Zicsr, Zba,
-Zbb, Zbs, Zcmp, Zifencei) are not checked.
+bus's accesses. F, which the machine does not run, is not checked.
