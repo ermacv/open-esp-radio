@@ -23,6 +23,13 @@ const TEST_ASSOCIATION_CAPABILITIES: AssociationCapabilities = AssociationCapabi
     wmm: [0; 9],
 };
 
+/// An access point that receives the one-stream HT MCS.
+fn ht_peer() -> oer_protocols_ieee80211_wire::ht::HtPeerCapabilities {
+    let mut element = [0; 28];
+    element[..6].copy_from_slice(&[45, 26, 0, 0, 0, 0xff]);
+    oer_protocols_ieee80211_wire::ht::ht_peer_capabilities(&element).unwrap()
+}
+
 /// An HT request carries the HT Capabilities element of its width: a
 /// 20 MHz one the first, a 40 MHz one the second.
 #[test]
@@ -36,7 +43,8 @@ fn an_ht_request_carries_the_element_of_its_width() {
     };
     assert_eq!(
         NegotiatedPhy::Ht {
-            width: Width::Mhz20
+            width: Width::Mhz20,
+            peer: ht_peer(),
         }
         .elements(&capabilities),
         AssociationPhyElements::Ht {
@@ -45,7 +53,8 @@ fn an_ht_request_carries_the_element_of_its_width() {
     );
     assert_eq!(
         NegotiatedPhy::Ht {
-            width: Width::Mhz40
+            width: Width::Mhz40,
+            peer: ht_peer(),
         }
         .elements(&capabilities),
         AssociationPhyElements::Ht {
@@ -161,6 +170,7 @@ fn association_encoder_uses_the_explicit_local_profile() {
         listen_interval: oer_protocols_ieee80211_wire::management::ListenInterval::new(1),
         phy: NegotiatedPhy::Ht {
             width: Width::Mhz20,
+            peer: ht_peer(),
         }
         .elements(&capabilities),
         security: &wpa2_rsn(),

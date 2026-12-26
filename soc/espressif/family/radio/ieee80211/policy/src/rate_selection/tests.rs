@@ -93,16 +93,13 @@ fn metric(db: i8) -> Measured {
 
 fn legacy_peer() -> RatePeer {
     RatePeer {
-        phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::NonHt.mode(),
+        format: oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat::NonHt,
         legacy_rates:
             oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                 &[2, 4, 11, 22, 12, 18, 24, 36],
                 &[48, 72, 96, 108],
             )
             .unwrap(),
-        ht_capabilities: None,
-        he_capabilities: None,
-        he_peer_state: None,
     }
 }
 
@@ -110,16 +107,13 @@ fn ht_peer_at_20_mhz() -> RatePeer {
     let mut element = [0_u8; 28];
     element[..6].copy_from_slice(&[45, 26, 0x20, 0, 0x17, 0xff]);
     RatePeer {
-        phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht { width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20 }.mode(),
+        format: oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat::Ht { width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20, ht: ht_peer_capabilities(&element).unwrap() },
         legacy_rates:
             oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                 &[2, 4, 11, 22, 12, 18, 24, 36],
                 &[48, 72, 96, 108],
             )
             .unwrap(),
-        ht_capabilities: ht_peer_capabilities(&element),
-        he_capabilities: None,
-        he_peer_state: None,
     }
 }
 
@@ -390,16 +384,13 @@ fn ht_peer_at_40_mhz() -> RatePeer {
     let mut element = [0_u8; 28];
     element[..6].copy_from_slice(&[45, 26, 0x02, 0, 0x17, 0xff]);
     RatePeer {
-        phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht { width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz40 }.mode(),
+        format: oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat::Ht { width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz40, ht: ht_peer_capabilities(&element).unwrap() },
         legacy_rates:
             oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                 &[2, 4, 11, 22, 12, 18, 24, 36],
                 &[48, 72, 96, 108],
             )
             .unwrap(),
-        ht_capabilities: ht_peer_capabilities(&element),
-        he_capabilities: None,
-        he_peer_state: None,
     }
 }
 
@@ -518,14 +509,10 @@ fn a_zero_retry_budget_never_creates_a_transmission() {
 fn every_data_and_control_rate_belongs_to_the_negotiated_legacy_set() {
     use oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates;
     let he = RatePeer {
-        phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::He { power_capability: oer_protocols_ieee80211_wire::station::StaPowerCapability::new(oer_protocols_ieee80211_wire::power::Dbm::new(0), oer_protocols_ieee80211_wire::power::Dbm::new(20)).unwrap(), he_ul_mu_power: oer_protocols_ieee80211_wire::station::HeUlMuPowerCapability::from_rate_power_indices([20; 10]).unwrap() }.mode(),
-        he_capabilities: Some(
-            oer_protocols_ieee80211_wire::he::parse_he_capabilities(&[
-                255, 22, 35, 0x03, 0x18, 0x9c, 0xca, 0x10, 0x80, 0x00, 0x10, 0x8a, 0x1b, 0x0d,
-                0xc0, 0x1f, 0x00, 0x02, 0x82, 0x01, 0xfd, 0xff, 0xfd, 0xff,
-            ])
-            .unwrap(),
-        ),
+        format: oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat::He {
+            ht: *ht_peer_at_20_mhz().format.ht().unwrap(),
+            he: he_peer(),
+        },
         ..ht_peer_at_20_mhz()
     };
     for (supported, extended) in [
@@ -554,10 +541,7 @@ fn every_data_and_control_rate_belongs_to_the_negotiated_legacy_set() {
                                     "{peer:?}, {class:?}: {rate:?}"
                                 );
                             } else {
-                                assert_ne!(
-                                    peer.phy,
-                                    oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::NonHt.mode()
-                                );
+                                assert!(peer.format.ht().is_some(), "{peer:?}");
                             }
                         }
                     }
@@ -613,3 +597,26 @@ fn a_delivered_outcome_feeds_its_ack_snr_to_the_rate_control() {
     );
     assert!(association.filtered_ack_snr().is_some());
 }
+
+/// An HE peer of MCS 0 to 11 with LDPC, on an association of AID 1.
+fn he_peer() -> oer_protocols_ieee80211_core_upper_mac::phy_mode::HePeer {
+    use oer_protocols_ieee80211_wire::he::{parse_he_capabilities, parse_he_peer_state};
+    let capability = [
+        255, 22, 35, 0x03, 0x18, 0x9c, 0xca, 0x10, 0x80, 0x00, 0x10, 0x8a, 0x1b, 0x0d, 0xc0, 0x1f,
+        0x00, 0x02, 0x82, 0x01, 0xfd, 0xff, 0xfd, 0xff,
+    ];
+    let state = parse_he_peer_state(&capability, &HE_OPERATION).unwrap();
+    oer_protocols_ieee80211_core_upper_mac::phy_mode::HePeer {
+        capabilities: parse_he_capabilities(&capability).unwrap(),
+        state,
+        association: oer_protocols_ieee80211_contracts_lower_mac::HeAssociation::new(
+            &state,
+            oer_protocols_ieee80211_wire::management::AidField::from_bytes([1, 0xc0]),
+            oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0x17]).spacing(),
+        )
+        .unwrap(),
+    }
+}
+
+/// An HE Operation element of BSS color 5.
+const HE_OPERATION: [u8; 9] = [255, 7, 36, 0, 0, 0, 5, 0xfd, 0xff];

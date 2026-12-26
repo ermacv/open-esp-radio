@@ -634,16 +634,13 @@ mod seam {
             0xff,
         ]);
         RatePeer {
-            phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht { width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20 }.mode(),
+            format: oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat::Ht { width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20, ht: ht_peer_capabilities(&element).unwrap() },
             legacy_rates:
                 oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                     &[2, 4, 11, 22, 12, 18, 24, 36],
                     &[48, 72, 96, 108],
                 )
                 .unwrap(),
-            ht_capabilities: ht_peer_capabilities(&element),
-            he_capabilities: None,
-            he_peer_state: None,
         }
     }
 
@@ -727,11 +724,10 @@ mod seam {
         };
         element[..6].copy_from_slice(&[45, 26, info, 0, 0x17, 0xff]);
         RatePeer {
-            phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht {
+            format: oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat::Ht {
                 width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz40,
-            }
-            .mode(),
-            ht_capabilities: ht_peer_capabilities(&element),
+                ht: ht_peer_capabilities(&element).unwrap(),
+            },
             ..ht_peer_at_20_mhz(oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short)
         }
     }
@@ -837,16 +833,13 @@ mod seam {
     #[test]
     fn an_unavailable_aggregate_controller_returns_the_refusal_without_mutation() {
         let peer = RatePeer {
-            phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::NonHt.mode(),
+            format: oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat::NonHt,
             legacy_rates:
                 oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                     &[2, 4, 11, 22, 12, 18, 24, 36],
                     &[48, 72, 96, 108],
                 )
                 .unwrap(),
-            ht_capabilities: None,
-            he_capabilities: None,
-            he_peer_state: None,
         };
         let mut control = EspressifRateControl::for_peer((), &peer, metric(60));
         let before = control.ampdu_rate();
