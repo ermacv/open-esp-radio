@@ -104,7 +104,7 @@ and its retune is a request of the machine above.
 - **The window is for the beginning.** The gate begins to close at `not_before` at the soonest and not past
   `not_after`. While somebody else has it shut the move waits, and is `Late` behind the window. An
   absence that is over before the gate is shut stays at home, and the gate opens again.
-- **`Input::Back` ends an absence** as its time does. On its way there it is turned round.
+- **An absence ends by its time**, `back`, and is not called home before.
 - **`Input::GiveUp` is for whoever stops the radio.** The permit comes back at once, or with the end of a
   retune that is under way. Before the gate was asked nothing had changed (`NotBegun`); behind that the
   radio serves nobody and its stop is to follow (`GivenUp`).
@@ -114,6 +114,33 @@ and its retune is a request of the machine above.
   gate, and at the instant of its rest.
 - **No image orders one yet.** The arbiter's own `CloseGate`, `Retune` and `OpenGate` stand until it does.
 
-Its test (`src/mover/tests.rs`) is a search of every order of time, the air's end, the retune's end, `Back`,
+Its test (`src/mover/tests.rs`) is a search of every order of time, the air's end, the retune's end,
 `GiveUp`, somebody else's hand on the gate and turns without a reason. The runtime's tests walk an absence
 and a BSS's move over the engine and the model port.
+
+## The radio's end of the controller's lane
+
+`keeper::Keeper` holds the permit of the run on the radio's level, so the controller, on the application's, has none:
+it asks, and each thing that it asks ends. The lane has two tickets (`RadioTickets`):
+
+| Ticket | Goes down with | Comes home with |
+|---|---|---|
+| `asks` | a run, a move, a halt, a release: one at a time | what that came to (`RadioAnswer`) |
+| `runs` | a run, beside the first | `RunOver`, once, whoever ended the run |
+
+- **The run's end goes up as the radio is stopped, in front of the end of what ended it**: a halt, a move that
+  failed, a start that was refused. A run that the port ended has it alone. The lane is one queue, so no end is of
+  a run before.
+- **A command is taken while the radio is at rest**, stopped or running. Behind one that is under way the next lies
+  in the lane.
+- **A command without a run ends**: a move did not begin (`NoRun`), a halt is `Halted`, a release goes. A run asked
+  before the last one's end was read is refused (`LastNotOver`).
+- **A run that ends in the middle of a move** finds the permit in the mover, which is given up
+  (`mover::Input::GiveUp`); the halt is asked by the permit of its end.
+- **A halt waits for one move at the most**, and so does a release: for the time until the move's window, an absence, and the
+  retunes that the port bounds.
+- **A release is asked with the controller's tokens of the installation ended**: the keeper answers the machine's
+  `EndTokens` for it.
+
+Its test (`src/keeper/tests.rs`) is a search of every order of six commands, of what the two machines answer
+and of a run that ends by itself.
