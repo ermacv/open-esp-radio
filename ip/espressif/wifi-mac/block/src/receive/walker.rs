@@ -4,8 +4,18 @@
 use oer_portable_machine_mmio::{Placement, Reaches};
 use oer_portable_memory_dma::{DmaRef, DmaWindow};
 
-use super::words::Limits;
+use super::words::{AddressLow, Limits};
 use crate::registers::{RxDma, layouts::WifiRxDmaDescriptor};
+
+/// The walker's two cursor registers, read one after the other: the low bits of an address each,
+/// zero none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CursorWords {
+    /// `RX_LAST_DESCRIPTOR`: the last descriptor it completed.
+    pub(super) last: AddressLow,
+    /// `RX_NEXT_DESCRIPTOR`: where it goes on.
+    pub(super) next: AddressLow,
+}
 
 /// The doorbell's state: still pending, or accepted by the walker.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -91,7 +101,7 @@ pub trait Walker<M: DmaWindow>: held::Held<M> {
 }
 
 pub(super) mod held {
-    use super::{DmaRef, DmaWindow, Reload, WifiRxDmaDescriptor};
+    use super::{CursorWords, DmaRef, DmaWindow, Reload, WifiRxDmaDescriptor};
 
     /// What the ring's module alone makes, so that the bound of a held walker opens
     /// none of its operations elsewhere.
@@ -110,8 +120,8 @@ pub(super) mod held {
     /// The walker's operations.
     pub trait Operations<M: DmaWindow> {
         /// `RX_LAST_DESCRIPTOR` then `RX_NEXT_DESCRIPTOR`, each read after the
-        /// one before, then a device fence: their low address bits.
-        fn cursor(&mut self) -> (u32, u32);
+        /// one before, then a device fence.
+        fn cursor(&mut self) -> CursorWords;
         /// The walker's buffer configuration, the descriptors' address window and the MAC's limits
         /// among it, before the first BASE.
         fn initialize_prefix(&mut self);
@@ -149,12 +159,12 @@ impl<M: DmaWindow, P: Reaches<M>> Held<M> for ReceiveWalker<P> {
 }
 
 impl<M: DmaWindow, P: Reaches<M>> Operations<M> for ReceiveWalker<P> {
-    fn cursor(&mut self) -> (u32, u32) {
+    fn cursor(&mut self) -> CursorWords {
         let last = self.mac_rx_last_descriptor_low();
         self.order_device_accesses();
-        let next = self.mac_rx_next_descriptor().address_low();
+        let next = self.mac_rx_next_descriptor_low();
         self.order_device_accesses();
-        (last, next)
+        CursorWords { last, next }
     }
 
     fn initialize_prefix(&mut self) {

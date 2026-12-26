@@ -31,7 +31,6 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             fcs_error: u16::MAX,
             abort: u16::MAX,
             abort_fcs_pass: u16::MAX,
-            power_drop_error: u16::MAX,
             signal_field: u16::MAX,
             end: u16::MAX,
             data_success: u16::MAX,
@@ -54,6 +53,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             nrx_service: u16::MAX,
             nrx_tx_over: u16::MAX,
             nrx_unsupported: u16::MAX,
+            nrx_power_drop: u16::MAX,
         },
         hang: HangCounters {
             rx: u8::MAX,

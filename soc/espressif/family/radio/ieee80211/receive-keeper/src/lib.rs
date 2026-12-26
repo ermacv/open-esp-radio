@@ -28,7 +28,9 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_ip_espressif_wifi_mac_receive_order::{CopyRefused, Offered, Port, RebindBlocked, Walk};
+use oer_ip_espressif_wifi_mac_receive_order::{
+    CopyRefused, FrameBytes, Offered, Port, RebindBlocked, UnitBytes, Walk,
+};
 use oer_portable_memory_dma::arena::{Brand, Handle, HandleSet};
 use oer_portable_memory_hand_over::{AffineSpscReceiver, AffineSpscSender};
 
@@ -63,39 +65,6 @@ impl<B: Brand> Spares for HandleSet<B> {
 
 /// A long place: `L` bytes a chain is joined into, lent by its owner.
 pub type Place<'p, const L: usize> = &'p mut [u8; L];
-
-/// The octets of a frame behind its header, as the hardware wrote them: a word more than the frame
-/// itself at most.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FrameBytes(usize);
-
-impl FrameBytes {
-    /// `octets` of them.
-    pub const fn new(octets: usize) -> Self {
-        Self(octets)
-    }
-
-    /// Their number.
-    pub const fn get(self) -> usize {
-        self.0
-    }
-}
-
-/// The octets of a unit from its first: its header, then its frame's.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct UnitBytes(usize);
-
-impl UnitBytes {
-    /// `octets` of them.
-    pub const fn new(octets: usize) -> Self {
-        Self(octets)
-    }
-
-    /// Their number.
-    pub const fn get(self) -> usize {
-        self.0
-    }
-}
 
 /// What goes down: a frame with its bytes.
 #[derive(Debug, Eq, PartialEq)]
@@ -243,7 +212,7 @@ impl<S: Spares, const L: usize, const LONGEST: usize, const DOWN: usize, const P
         };
         match unit {
             Offered::Single(single) => {
-                let len = FrameBytes::new(single.len());
+                let len = single.len();
                 let exchange = match single.exchange() {
                     Ok(exchange) => exchange,
                     Err((blocked, _left)) => return Entry::Stopped(Stop::Blocked(blocked)),
@@ -260,7 +229,7 @@ impl<S: Spares, const L: usize, const LONGEST: usize, const DOWN: usize, const P
                     let Ok(place) = self.places.try_receive() else {
                         return Entry::Stopped(Stop::NoPlace);
                     };
-                    let len = UnitBytes::new(fit.join(place));
+                    let len = fit.join(place);
                     permit.send(Down::Joined { place, len });
                     Entry::Joined
                 }

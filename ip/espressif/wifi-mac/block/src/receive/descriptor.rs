@@ -4,24 +4,24 @@
 use oer_portable_memory_dma::{DmaRef, DmaWindow, DmaWindowAddress};
 use oer_portable_values_bounded::{Index, bits::U16};
 
+use super::words::AddressLow;
 use crate::registers::layouts::{
     WifiRxDmaDescriptor, WifiRxDmaDescriptorBuffer, WifiRxDmaDescriptorControl,
     WifiRxDmaDescriptorNext,
 };
-use crate::registers::rx_last_descriptor;
 
 /// The ring index of the descriptor whose low address bits a walker cursor
 /// register (`RX_LAST_DESCRIPTOR`, `RX_NEXT_DESCRIPTOR`) read as `low`, in the
-/// ring of `N` descriptors at DMA address `ring_base`; `None` between
+/// ring of `N` descriptors at `ring_base`; `None` between
 /// descriptors or outside the ring.
 #[inline]
 pub(super) fn cursor_ring_index<M: DmaWindow, const N: usize>(
-    low: u32,
-    ring_base: u32,
+    low: AddressLow,
+    ring_base: DmaWindowAddress<M>,
 ) -> Option<Index<N>> {
-    const BITS: u32 = rx_last_descriptor::ADDRESS_LOW_MAX;
-    let offset = low.wrapping_sub(ring_base & BITS) & BITS;
-    let offset = usize::try_from(offset).ok()?;
+    // The difference in the register's bits: the base's own above them fall out.
+    let offset = AddressLow::field::<0>(low.get().wrapping_sub(ring_base.get()));
+    let offset = usize::try_from(offset.get()).ok()?;
     if !offset.is_multiple_of(WifiRxDmaDescriptor::<M>::SIZE) {
         return None;
     }
@@ -109,13 +109,13 @@ impl<'d, M: DmaWindow> RxDescriptor<'d, M> {
 
 /// A number of a descriptor's SIZE or LENGTH field: the receive and the
 /// transmit descriptor's fields are of one width.
-type DescriptorBytes = U16<{ WifiRxDmaDescriptorControl::SIZE_WIDTH }>;
+pub(super) type DescriptorBytes = U16<{ WifiRxDmaDescriptorControl::SIZE_WIDTH }>;
 
 /// The numbers either field holds.
 const NUMBERS: usize = 1 << WifiRxDmaDescriptorControl::SIZE_WIDTH;
 
 /// A number of bytes both fields hold, or `None`: made where it comes in.
-const fn field(bytes: usize) -> Option<DescriptorBytes> {
+pub(super) const fn descriptor_bytes(bytes: usize) -> Option<DescriptorBytes> {
     let Ok(bytes) = Index::<NUMBERS>::new(bytes) else {
         return None;
     };
@@ -125,11 +125,6 @@ const fn field(bytes: usize) -> Option<DescriptorBytes> {
     }
 }
 
-/// A capacity both size fields hold, or `None`.
-const fn capacity_field(capacity: usize) -> Option<DescriptorBytes> {
-    if capacity == 0 { None } else { field(capacity) }
-}
-
 /// Fresh/recycled RX word: `OWNER` set, `RX_DONE` and `SOSF`
 /// clear, length equals capacity.
 ///
@@ -137,12 +132,11 @@ const fn capacity_field(capacity: usize) -> Option<DescriptorBytes> {
 /// completion marker (SOURCE\[HIL_W1_OWNER_BIT_2026_10_18]). Software
 /// ownership must therefore be tested with `rx_done`, not by waiting for
 /// the owner bit to clear.
-pub(super) const fn rx_armed_word(capacity: usize) -> Option<WifiRxDmaDescriptorControl> {
-    let Some(capacity) = capacity_field(capacity) else {
-        return None;
-    };
-    let word0 = WifiRxDmaDescriptorControl::ZERO.with_size(capacity);
-    Some(word0.with_length(capacity).with_owner())
+pub(super) const fn rx_armed_word(capacity: DescriptorBytes) -> WifiRxDmaDescriptorControl {
+    WifiRxDmaDescriptorControl::ZERO
+        .with_size(capacity)
+        .with_length(capacity)
+        .with_owner()
 }
 
 /// The word the hardware leaves on a descriptor it filled with `length`
@@ -153,14 +147,13 @@ pub(super) const fn rx_armed_word(capacity: usize) -> Option<WifiRxDmaDescriptor
 #[cfg(test)]
 pub(super) const fn rx_completed_word(
     word0: WifiRxDmaDescriptorControl,
-    length: usize,
+    length: DescriptorBytes,
     terminal: bool,
-) -> Option<WifiRxDmaDescriptorControl> {
-    let Some(length) = field(length) else {
-        return None;
-    };
-    let word0 = word0.with_length(length).with_owner();
-    Some(word0.with_rx_done_assigned(terminal))
+) -> WifiRxDmaDescriptorControl {
+    word0
+        .with_length(length)
+        .with_owner()
+        .with_rx_done_assigned(terminal)
 }
 
 /// The word the hardware leaves on an armed descriptor of `capacity` bytes
@@ -172,12 +165,11 @@ pub(super) const fn rx_landed_word(
     length: usize,
     terminal: bool,
 ) -> WifiRxDmaDescriptorControl {
-    match rx_armed_word(capacity) {
-        Some(armed) => match rx_completed_word(armed, length, terminal) {
-            Some(word0) => word0,
-            None => panic!("a modelled length fits the length field"),
-        },
-        None => panic!("a modelled capacity fits the size field"),
+    match (descriptor_bytes(capacity), descriptor_bytes(length)) {
+        (Some(capacity), Some(length)) => {
+            rx_completed_word(rx_armed_word(capacity), length, terminal)
+        }
+        _ => panic!("a modelled buffer's sizes fit their fields"),
     }
 }
 

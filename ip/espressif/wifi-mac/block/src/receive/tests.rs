@@ -19,10 +19,10 @@ use oer_portable_memory_dma::{
 use oer_portable_memory_placement::{Occupied, OfOneTest};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_model::VirtualCounter;
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, Length};
 
 use oer_ip_espressif_wifi_mac_receive_order::{
-    Anomaly, Cursor, LastLost, Offered, Pointer, SingleUnit, Stray, Walk,
+    Anomaly, Cursor, FrameBytes, LastLost, Offered, Pointer, SingleUnit, Stray, UnitBytes, Walk,
 };
 
 use super::{
@@ -75,7 +75,11 @@ where
     }
 }
 use super::descriptor::{RxDescriptor, rx_landed_word};
-use super::walker::held::{Held, Key, Operations};
+use super::walker::{
+    CursorWords,
+    held::{Held, Key, Operations},
+};
+use super::words::AddressLow;
 use crate::registers::layouts::{WifiRxDmaDescriptor, WifiRxDmaDescriptorControl};
 use crate::{AtReset, Mac, Open};
 use oer_portable_machine_mmio::{Addresses, At, Instance, hook::Hooked};
@@ -119,6 +123,11 @@ pub(crate) struct ModelWalker {
     inert: usize,
 }
 
+/// What a cursor register holds of `address`.
+fn low(address: u32) -> AddressLow {
+    AddressLow::field::<0>(address)
+}
+
 impl Walker<Memory> for ModelWalker {
     type Placement = Placed;
 }
@@ -131,14 +140,15 @@ impl Held<Memory> for ModelWalker {
 }
 
 impl Operations<Memory> for ModelWalker {
-    fn cursor(&mut self) -> (u32, u32) {
-        if let Some(links) = &self.links {
-            return links.cursor();
-        }
+    fn cursor(&mut self) -> CursorWords {
         if let Some(cursor) = self.cursors.pop_front() {
             self.cursor = cursor;
         }
-        self.cursor
+        let (last, next) = self.links.as_ref().map_or(self.cursor, Links::cursor);
+        CursorWords {
+            last: low(last),
+            next: low(next),
+        }
     }
     fn initialize_prefix(&mut self) {
         self.prefix = true;
@@ -426,7 +436,7 @@ fn bench<B: Brand<Window = Memory, Place = ArenaPlace<B, BYTES>, Right: OfOneTes
 impl<B: Brand<Window = Memory> + 'static> Bench<B> {
     /// Descriptor `index`'s DMA address.
     fn descriptor_address(&self, index: usize) -> u32 {
-        self.ring.table.base() + 12 * index as u32
+        self.ring.table.base().get() + 12 * index as u32
     }
 
     /// The walker started, once.
@@ -466,7 +476,7 @@ impl<B: Brand<Window = Memory> + 'static> Bench<B> {
     fn follow_links(&mut self) {
         let links = Links {
             descriptors: core::ptr::NonNull::from(&*self.ring.table.descriptors),
-            base: self.ring.table.base(),
+            base: self.ring.table.base().get(),
             last: None,
             next: None,
             written: [false; RING],
@@ -565,7 +575,7 @@ fn a_single_unit_is_exchanged_for_a_spare_linked_behind_the_tail_and_rung_once()
     let clock = VirtualCounter::new(0, 0);
     let lent = serve(&mut bench.ring, &clock, |view| match view.next_unit() {
         Some(Offered::Single(unit)) => {
-            assert_eq!(unit.len() + 64, 114);
+            assert_eq!(unit.len(), FrameBytes::new(50));
             Some(lend(unit, spare))
         }
         _ => None,
@@ -716,7 +726,7 @@ fn a_chain_is_copied_from_its_unit_s_first_octet_and_re_armed_after() {
                 panic!("a chain fits the place");
             };
             assert_eq!(fit.join(&mut out), length);
-            Some(out[..length].to_vec())
+            Some(out[..length.get()].to_vec())
         }
         _ => None,
     })
@@ -770,8 +780,16 @@ fn a_chain_is_copied_as_far_as_the_place_reaches_and_counted() {
     let chains = [2, 3].into_iter().flat_map(|count| {
         let before = (count - 1) * SIZE;
         [
-            (count, LastBytes::Floor(24, span(0)), before + 24),
-            (count, LastBytes::Floor(floor, span(0)), before + floor),
+            (
+                count,
+                LastBytes::Floor(Length::constant::<24>(), span(0)),
+                before + 24,
+            ),
+            (
+                count,
+                LastBytes::Floor(Length::constant::<FLOOR>(), span(0)),
+                before + floor,
+            ),
             (count, LastBytes::Beyond(span(10)), before + floor + 10),
             (count, LastBytes::Beyond(Span::FULL), before + SIZE),
         ]
@@ -792,7 +810,11 @@ fn a_chain_is_copied_as_far_as_the_place_reaches_and_counted() {
         for room in (0..length).step_by(every).chain([length, length + 1]) {
             let fits = room.min(length);
             let mut out = vec![0xff; room];
-            assert_eq!(chain.copy_to(&mut out), fits, "{count} buffers, {room}");
+            assert_eq!(
+                chain.copy_to(&mut out).get(),
+                fits,
+                "{count} buffers, {room}"
+            );
             assert_eq!(out[..fits], expected[..fits], "{count} buffers, {room}");
             assert!(out[fits..].iter().all(|octet| *octet == 0xff));
         }
@@ -863,7 +885,7 @@ fn a_chain_s_continuation_length_field_is_not_read() {
         _ => None,
     });
     assert!(
-        matches!(served, Ok(Some(len)) if len == SIZE + 40),
+        matches!(served, Ok(Some(len)) if len == UnitBytes::new(SIZE + 40)),
         "the continuation's bytes are SIZE whatever its field holds"
     );
     assert_eq!(bench.ring.walker.rings, 1);
@@ -962,7 +984,7 @@ fn the_standing_names_the_cursor_and_the_tail_as_read() {
     let at = |index| Pointer::At(Index::<RING>::new(index).unwrap());
     let cursor = |last, next| Cursor { last, next };
     assert_eq!(seen.cursor, cursor(at(2), Pointer::Zero));
-    assert_eq!(seen.tail, RING - 2);
+    assert_eq!(seen.tail.get(), RING - 2);
     assert!(!seen.tail_done && seen.cursor == seen.again);
     bench.cursor(Some(2), Some(RING - 1));
     bench.cursor(Some(3), Some(RING - 1));
@@ -989,7 +1011,7 @@ fn the_standing_names_a_completed_tail_with_next_zero() {
         next: Pointer::Zero,
     };
     assert_eq!(seen.cursor, stands);
-    assert_eq!(seen.tail, RING - 2);
+    assert_eq!(seen.tail.get(), RING - 2);
     assert!(seen.tail_done, "the tail's word reads RX_DONE");
     assert_eq!(seen.cursor, seen.again);
 }
@@ -1011,7 +1033,7 @@ fn a_cursor_word_that_names_no_descriptor_is_the_ring_s_anomaly() {
     let between = bench.descriptor_address(1) + 4;
     let next = bench.descriptor_address(1);
     for foreign in [past, between] {
-        let stray = Stray::new(foreign);
+        let stray = Stray::new(low(foreign).get());
         for (cursor, anomaly) in [
             (
                 (foreign, next),

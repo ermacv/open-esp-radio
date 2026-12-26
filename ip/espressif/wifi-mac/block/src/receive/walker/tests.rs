@@ -5,7 +5,7 @@ use oer_portable_machine_mmio::{Block, Fence, hook::Hooked};
 use oer_portable_machine_model::{Entry, Read, compare_runs, offset};
 use oer_portable_memory_dma::DmaRef;
 
-use super::{Limits, ReceiveWalker, held::Operations};
+use super::{AddressLow, CursorWords, Limits, ReceiveWalker, held::Operations};
 use crate::receive::tests::{Log, Memory, region};
 use crate::registers::layouts::WifiRxDmaDescriptor;
 use crate::registers::{RxDma, rx_last_descriptor, rx_next_descriptor};
@@ -100,7 +100,10 @@ fn the_cursor_is_last_then_next() {
     });
     assert_eq!(
         over(&mut log, 0, |walker| of(walker).cursor()),
-        (0x1240, 0x1250)
+        CursorWords {
+            last: AddressLow::constant::<0x1240>(),
+            next: AddressLow::constant::<0x1250>(),
+        }
     );
 }
 
@@ -115,7 +118,7 @@ fn the_cursor_reads_its_two_words_in_order() {
         let mut walker =
             ReceiveWalker::new(RxDma::new(block), Limits::round(0x2f00_0100..0x2f00_0200));
         let _ = walker.mac_rx_last_descriptor_low();
-        let _ = walker.mac_rx_next_descriptor();
+        let _ = walker.mac_rx_next_descriptor_low();
         let alone = log.entries();
         let _ = of(&mut walker).cursor();
         (alone, log.entries())
