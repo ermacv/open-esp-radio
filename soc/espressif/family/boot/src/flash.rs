@@ -7,6 +7,8 @@
 //! its IP blocks. The bootstrap prints these values and stops by the
 //! failure ([`BootFailure::Flash`](crate::BootFailure::Flash)).
 
+use oer_protocols_host_link_line::text;
+use oer_protocols_host_link_wire::Text;
 /// Why a flash read or the flash timing was refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FlashFailure {
@@ -22,12 +24,12 @@ pub enum FlashFailure {
 
 impl FlashFailure {
     /// The `reason=` word of the failure line.
-    pub const fn reason(self) -> &'static str {
+    pub fn reason(self) -> Text {
         match self {
-            Self::Misaligned => "flash-misaligned",
-            Self::OutsideFlash => "flash-outside",
-            Self::NoStableWindow => "flash-no-stable-window",
-            Self::CacheMismatch => "flash-cache-mismatch",
+            Self::Misaligned => text!("flash-misaligned"),
+            Self::OutsideFlash => text!("flash-outside"),
+            Self::NoStableWindow => text!("flash-no-stable-window"),
+            Self::CacheMismatch => text!("flash-cache-mismatch"),
         }
     }
 }
@@ -44,10 +46,10 @@ pub enum Words {
 impl Words {
     /// The word of the boot line for what the take did with what it
     /// found: equal words kept, others set up.
-    pub const fn start(self) -> &'static str {
+    pub fn start(self) -> Text {
         match self {
-            Self::Equal => "kept",
-            Self::Differs => "set-up",
+            Self::Equal => text!("kept"),
+            Self::Differs => text!("set-up"),
         }
     }
 }

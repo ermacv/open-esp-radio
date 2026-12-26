@@ -20,6 +20,8 @@
 
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::{Deadlines, DomainDuration, DomainInstant, Duration};
+use oer_protocols_host_link_line::text;
+use oer_protocols_host_link_wire::Text;
 
 /// The time of the boot's clock: the system timer's from its own zero, before the
 /// image has a clock. Its instants lie 2^31 microseconds before the image's, so
@@ -111,11 +113,11 @@ pub enum WaitFailure {
 
 impl WaitFailure {
     /// The `reason=` word of the failure line.
-    pub const fn reason(self) -> &'static str {
+    pub fn reason(self) -> Text {
         match self {
-            Self::ZeroBound(_) => "boot-wait-zero-bound",
-            Self::TimedOut(_) => "boot-wait-timeout",
-            Self::DeadlineExceeded(_) => "boot-deadline",
+            Self::ZeroBound(_) => text!("boot-wait-zero-bound"),
+            Self::TimedOut(_) => text!("boot-wait-timeout"),
+            Self::DeadlineExceeded(_) => text!("boot-deadline"),
         }
     }
 

@@ -6,6 +6,8 @@
 //! `oer-soc-espressif-esp32s31-drivers-cpu-clock`), which maps its own failure into
 //! [`BootFailure`](crate::BootFailure).
 
+use oer_protocols_host_link_line::text;
+use oer_protocols_host_link_wire::Text;
 /// Why the CPU clock did not reach what it was given.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClockFailure {
@@ -15,9 +17,9 @@ pub enum ClockFailure {
 
 impl ClockFailure {
     /// The `reason=` word of the failure line.
-    pub const fn reason(self) -> &'static str {
+    pub fn reason(self) -> Text {
         match self {
-            Self::Readback => "clock-readback",
+            Self::Readback => text!("clock-readback"),
         }
     }
 }

@@ -8,6 +8,8 @@ publish = false
 description = "The Espressif family cold-start runner, staged entry, PSRAM relocation and handoff"
 
 [dependencies]
+oer-protocols-host-link-line = { path = "../../../../../protocols/host-link/line" }
+oer-protocols-host-link-wire = { path = "../../../../../protocols/host-link/wire" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../../../portable/values/counter" }

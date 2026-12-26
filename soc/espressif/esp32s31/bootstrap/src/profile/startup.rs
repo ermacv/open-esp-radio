@@ -1,5 +1,7 @@
 //! The S31 binding: owned parts, unchanged profiles and narrow HAL adapters.
 use oer_portable_memory_placement::{Program, Rights};
+use oer_protocols_host_link_line::text;
+use oer_protocols_host_link_wire::Text;
 use oer_soc_espressif_esp32s31_drivers_automatic_voltage as automatic_voltage;
 use oer_soc_espressif_esp32s31_drivers_bias_reference as bias_reference;
 use oer_soc_espressif_esp32s31_drivers_cache as cache;
@@ -19,7 +21,7 @@ use oer_soc_espressif_family_boot::boot_clock::BootClock;
 use oer_soc_espressif_family_boot::psram::SensorCode;
 use oer_soc_espressif_family_contracts_layout::starts::Stood;
 use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
-use oer_soc_espressif_family_drivers_usb_serial_jtag::device;
+use oer_soc_espressif_family_drivers_usb_serial_jtag::{device, early::Speaks};
 use oer_soc_espressif_family_platform_bootstrap::startup::{BootProfile, Owners, Tuning};
 
 type WatchdogParts = (
@@ -43,7 +45,7 @@ oer_soc_espressif_family_contracts_layout::retained_static! {
 impl BootProfile for S31 {
     type Root = Root;
     type Console = usb_serial_jtag::ConsoleParts;
-    type Early = usb_serial_jtag::BootConsole;
+    type Early = usb_serial_jtag::EarlyConsole;
     type Timer = system_timer::BootstrapTimer;
     type Monotonic = BootClock<system_timer::SystimerCounter>;
     type Soc = boot::Soc;
@@ -142,17 +144,17 @@ impl BootProfile for S31 {
     fn set_up_console(
         console: &mut Self::Console,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<&'static str, oer_soc_espressif_family_boot::BootFailure> {
+    ) -> Result<Text, oer_soc_espressif_family_boot::BootFailure> {
         match console.device.compare() {
-            device::Found::AsWanted => Ok("kept"),
+            device::Found::AsWanted => Ok(text!("kept")),
             device::Found::Differs => {
                 device::set_up(&mut console.device, || deadline.hold(super::CONSOLE_LEAVE))?;
-                Ok("set-up")
+                Ok(text!("set-up"))
             }
         }
     }
-    fn early_writer(console: Self::Console) -> Self::Early {
-        usb_serial_jtag::BootConsole::plain(console)
+    fn early_writer(console: Self::Console, start: u8) -> Self::Early {
+        usb_serial_jtag::EarlyConsole::new(console, Speaks::alone(start))
     }
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck> {
         BootClock::start_initial_latch_check(timer.open_clock())
@@ -197,8 +199,11 @@ impl BootProfile for S31 {
             .ok_or(oer_soc_espressif_family_boot::BootFailure::RtcWatchdogHold)?;
         Ok(watchdogs.arm(hold))
     }
-    fn take_caches(caches: &mut Self::Caches) -> &'static str {
-        cache::take(&mut caches.device, &mut caches.clock).word()
+    fn take_caches(caches: &mut Self::Caches) -> Text {
+        match cache::take(&mut caches.device, &mut caches.clock) {
+            cache::CachesStart::Kept => text!("kept"),
+            cache::CachesStart::AutoloadStopped => text!("autoload-stopped"),
+        }
     }
     fn take_flash(
         flash: &mut Self::Flash,
@@ -268,7 +273,7 @@ impl BootProfile for S31 {
         active: &mut Self::Active,
         voltage: &mut Self::CoreVoltage,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<&'static str, oer_soc_espressif_family_boot::BootFailure> {
+    ) -> Result<Text, oer_soc_espressif_family_boot::BootFailure> {
         let profile = boot::CpuProfile::DEFAULT.clock();
         let start = cpu_clock::bring_up(
             cpu_clock::CpuClockDevices {
@@ -286,7 +291,10 @@ impl BootProfile for S31 {
             deadline,
         )
         .map_err(super::cpu_clock_failure)?;
-        Ok(start.word())
+        Ok(match start {
+            cpu_clock::ClockStart::Kept => text!("kept"),
+            cpu_clock::ClockStart::SetUp => text!("set-up"),
+        })
     }
     fn hold_shared_pll(
         clock: Self::Clock,

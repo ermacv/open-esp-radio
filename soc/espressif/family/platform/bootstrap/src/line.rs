@@ -1,12 +1,21 @@
-//! The bootstrap's lines, each one record of the early writer.
+//! The bootstrap's lines, each one record of the early writer: a line of the host link by the
+//! lane 0, whose text is in the bootstrap's ELF.
 //!
 //! The writer waits for room in the console's FIFO once a record. Nobody may read it: on a
-//! charger, or with no program at the port, every record waits its whole time. So a line is
-//! put together here and handed over at once, and the chip's profile counts the lines of a
-//! start ([`Line::ALL`]) against the boot's budget where it compiles.
+//! charger, or with no program at the port, every record waits its whole time. So the chip's
+//! profile counts the lines of a start ([`Line::ALL`]) against the boot's budget where it compiles.
+//! The frames that name the bootstrap's texts go within the wait of the line behind them.
 
-#[cfg(target_arch = "riscv32")]
-use oer_soc_espressif_family_contracts_platform::EarlyText;
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_portable_time_contracts_clock::Clock;
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_protocols_host_link_line::EarlyLine;
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_protocols_host_link_wire::{Before, Stage, Stamp, Table, Turn};
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_soc_espressif_family_boot::wait::{Boot, BootInstant};
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_soc_espressif_family_contracts_platform::{EarlyFrames, EarlyLog, Written};
 
 /// The lines and their list, which is so whole by its making.
 macro_rules! lines {
@@ -61,52 +70,78 @@ impl Line {
     }
 }
 
+/// The bootstrap's console: the early writer with the boot's clock and the name of the
+/// bootstrap's texts.
 #[cfg(any(test, target_arch = "riscv32"))]
-/// The octets of the longest line, a PMA write's failure, and room beside it.
-const LONGEST: usize = 128;
-
-#[cfg(any(test, target_arch = "riscv32"))]
-/// A line put together. What no line has, an octet past the longest, is left out.
-pub(crate) struct Text {
-    octets: [u8; LONGEST],
-    length: usize,
+pub struct Console<'c, E, C> {
+    early: E,
+    /// None where the counter's latch did not settle: the start ends on that, and its lines have
+    /// the time zero.
+    clock: Option<&'c C>,
+    texts: Table,
 }
 
 #[cfg(any(test, target_arch = "riscv32"))]
-impl Text {
-    pub(crate) const fn new() -> Self {
+impl<'c, E: EarlyFrames, C: Clock<Boot>> Console<'c, E, C> {
+    pub const fn new(early: E, clock: Option<&'c C>, texts: Table) -> Self {
         Self {
-            octets: [0; LONGEST],
-            length: 0,
+            early,
+            clock,
+            texts,
         }
     }
 
-    pub(crate) fn push(&mut self, more: &[u8]) {
-        let place = self.octets.iter_mut().skip(self.length);
-        self.length = self.length.saturating_add(
-            place
-                .zip(more)
-                .map(|(place, octet)| *place = *octet)
-                .count(),
-        );
+    const fn who(&self) -> Stage {
+        Stage::Bootstrap {
+            turn: Turn::First,
+            table: self.texts,
+        }
     }
 
-    pub(crate) fn octets(&self) -> &[u8] {
-        self.octets.get(..self.length).unwrap_or(&[])
+    fn now(&self) -> Stamp {
+        let counted = self
+            .clock
+            .and_then(|clock| clock.now().checked_duration_since(BootInstant::EPOCH));
+        Stamp::of_micros(counted.map_or(0, |counted| counted.as_micros()))
     }
 }
 
-/// Print `line`, which `write` puts together.
-#[cfg(target_arch = "riscv32")]
-pub(crate) fn say(console: &mut impl EarlyText, _line: Line, write: impl FnOnce(&mut Text)) {
-    record(console, write);
+#[cfg(any(test, target_arch = "riscv32"))]
+impl<E: EarlyFrames, C: Clock<Boot>> EarlyLog for Console<'_, E, C> {
+    fn line(&mut self, line: &EarlyLine) -> Written {
+        let (who, at) = (self.who(), self.now());
+        self.early.line(who, at, line)
+    }
 }
 
-/// Print a line that ends the start, which `write` puts together.
-#[cfg(target_arch = "riscv32")]
-pub(crate) fn record(console: &mut impl EarlyText, write: impl FnOnce(&mut Text)) {
-    let mut text = Text::new();
-    write(&mut text);
-    // Best effort: the writer counts what found no room, and tells it.
-    let _counted = console.text(text.octets());
+/// The console as each step of the start is lent it.
+#[cfg(any(test, target_arch = "riscv32"))]
+pub trait BootLog: EarlyLog {
+    /// Say the line that ends the start, behind the name of the texts: it is what a person
+    /// reads of a board that stays dark, and the first of them may be lost.
+    fn last(&mut self, line: &EarlyLine) -> Written;
+    /// The name of the texts, and what the program goes on from.
+    fn left(&self) -> (Table, Before);
 }
+
+#[cfg(any(test, target_arch = "riscv32"))]
+impl<E: EarlyFrames, C: Clock<Boot>> BootLog for Console<'_, E, C> {
+    fn last(&mut self, line: &EarlyLine) -> Written {
+        let (who, at) = (self.who(), self.now());
+        self.early.last(who, at, line)
+    }
+
+    fn left(&self) -> (Table, Before) {
+        (self.texts, self.early.before())
+    }
+}
+
+/// Say `line`, which stands at `_place` of the start.
+#[cfg(any(test, target_arch = "riscv32"))]
+pub(crate) fn say(console: &mut impl BootLog, _place: Line, line: &EarlyLine) {
+    // Best effort: the writer counts what found no room, and the next line tells it.
+    let _counted = console.line(line);
+}
+
+#[cfg(test)]
+mod tests;

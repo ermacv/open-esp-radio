@@ -11,11 +11,10 @@ include!(concat!(env!("OUT_DIR"), "/vector-markers.rs"));
 #[expect(unsafe_code, reason = "the linker script symbols")]
 // The block is sound: the runtime linker script and generated vectors define these address
 // markers. Zero-size byte arrays and repr(C) VectorEntry markers read no code,
-// stack memory or memory at an absolute symbol's value. Of the two sized items,
+// stack memory or memory at an absolute symbol's value. The one sized item,
 // `__runtime_payload_crc32`, is the stage-two header's 4-byte-aligned CRC word
 // in the loaded image (`.runtime.header`), readable for the whole runtime;
-// every bit pattern is a valid `u32`. So is `__texts_name`, the word before the read-only data
-// (`.rodata`), which the image pipeline writes behind the link.
+// every bit pattern is a valid `u32`.
 unsafe extern "C" {
     section_markers!();
     stack_markers!();
@@ -23,7 +22,6 @@ unsafe extern "C" {
     pub(crate) safe static _runtime_mtvt: [u8; 0];
     pub(crate) safe static _start_trap: [u8; 0];
     safe static __runtime_payload_crc32: u32;
-    safe static __texts_name: u32;
 }
 
 /// The image's identity: the stage-two payload CRC-32 the image packer wrote
@@ -33,13 +31,6 @@ unsafe extern "C" {
 pub fn payload_crc32() -> u32 {
     // The packer writes the word after the link: never the linked zero.
     oer_portable_machine_mmio::read_volatile(&__runtime_payload_crc32)
-}
-
-/// The name of the image's table of texts, which the image pipeline wrote behind the link: the
-/// host shows a line by the table of this name alone.
-pub fn texts_name() -> u32 {
-    // The pipeline writes the word after the link: never the linked zero.
-    oer_portable_machine_mmio::read_volatile(&__texts_name)
 }
 
 /// The linked image's sections and stacks, as address ranges.

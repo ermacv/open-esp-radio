@@ -30,38 +30,38 @@ program of an image before may still write the retained memory. It then makes th
 initial bounded timer latch check, creates the common boot deadline and lets that
 core's last writes pass (`BootProfile::LP_CORE_SLEEP`), and only then reads the
 retained words and takes the console, which the chip compares with what is wanted and
-sets up where it differs (`OER_BOOT console=<kept|set-up>` says which).
+sets up where it differs (`console <kept|set-up>` says which).
 Before that it looks whether the program that ended asked for the widest reset
 (`stage_word::asked`), and makes it at once (`BootProfile::reset_all`).
 It then selects LP-fast, contains secondary harts and initializes APM/TRNG,
 takes over watchdogs with RTC still armed, sets the bias reference
 (`BootProfile::bias_reference`: the code that the chip's maker measured, or the
 reference's own calibration, made anew where it failed;
-`OER_BOOT bias-reference=<efuse|own>` says whose, with the code and the calibrations that
+its line says whose, with the code and the calibrations that
 the start made), applies brownout policy, takes
 the L1 caches (`BootProfile::take_caches`: the chip's driver holds the caches'
 clocks open and writes each cache's arbitration, on the S31 as the vendor's loader does,
 and compares their autoload with off, its known state, and turns it off where one is on;
-`OER_BOOT cache-autoload=<kept|autoload-stopped>` says which), takes
+`cache autoload <kept|autoload-stopped>` says which), takes
 the flash controllers (`BootProfile::take_flash`: the chip's flash driver
 compares the controllers' words with its set-up and the flash clock with the start's;
 under one suspended fetch, controllers that differ are reset and set up and
 a clock that differs is written, so the flash leaves any PLL before one is
-set up; `OER_BOOT flash-start=<kept|set-up> flash-clock=<kept|set-up>`
+set up; `flash controllers <kept|set-up>, flash clock <kept|set-up>`
 says which), brings up the CPU PLL with the regulators of the harts and of the LP system
 at their known code first, holds the PLL that the flash, the console and the radio run from
 (`BootProfile::hold_shared_pll`), gives those regulators to the voltage monitor's loop on a chip
 that carries its calibration (`BootProfile::automatic_voltage`;
-`OER_BOOT core-voltage=<fixed|automatic>` says which, with the codes and the count a
+`core voltage <fixed|automatic>` says which, with the codes and the count a
 millisecond behind the start, from which the loop moves on; the hand-off leaves the loop
 running for the runtime, `BootProfile::hand_off_voltage`), chooses the level the PSRAM is supplied at
 (`BootProfile::psram_supply`;
-`OER_BOOT psram-supply=<computed|measured|refused>` says which, with the codes read
+`psram supply <computed|measured|refused>` says which, with the codes read
 where the chip carries any), brings up the PSRAM and finds the point it is read at, with the
 temperature sensor read beside the search
-(`OER_BOOT psram-window first= last= chosen= tsens=`; the runtime gets the same in the start's words,
+(a line has all of it; the runtime gets the same in the start's words,
 `starts::psram_read`; a chip whose window is too narrow ends the start with
-`reason=psram-read-window`, the window and the sensor's code, and leaves them in those words for a
+`psram-read-window`, the window and the sensor's code, and leaves them in those words for a
 host that asks the dark board), puts the radio's power at its power-on value
 (`BootProfile::rest_radio_power`: a reset may keep it of the program before; it
 comes after the analog bus's last use, whose clock may end with it), stages and
@@ -111,13 +111,20 @@ hold from it. The driver's failure is the boot's
 has the whole hold, nine seconds on the S31, until it arms its own.
 
 Where each hart stood when it was reset the mask ROM may keep (`BootProfile::stood`): the
-runner prints it (`OER_BOOT stood`) and hands it on with the start's number. The place is a
+runner says it (`hart 0 stood at`) and hands it on with the start's number. The place is a
 fact of the ROM (`[rom] stood`), and a chip whose ROM keeps none has neither its region in the
 bootstrap's link nor the line. It names the image's harts alone.
 
-**Every line is one record** (`line`): put together in a place of its own and handed to the
-early writer at once, which `run` makes of the console it took and lends to every step that
-prints. The panic handler has none and is silent, and so is a hart that may not boot: the next
+**Every line is one record** (`line`), a line of the host link by the lane 0: its text lies in
+the bootstrap's ELF, and its values are numbers and words of closed sets. A wait's name alone goes
+as text, since it stands beside its bound. `run` makes the console (`line::Console`) of the early
+writer, the boot's clock and the name of the texts, and lends it to every step that says
+something. The first line names the texts (`Stage`), and so does the line that ends a start, in the
+bootstrap's one way out (`BootLog::last`), and any behind a loss: all within the wait of the line
+that they stand before. Behind its last line the bootstrap leaves the program the name of its texts
+and the number of the next frame (`stage_word::said`), so that a start is one sequence.
+
+The panic handler has no console and is silent, and so is a hart that may not boot: the next
 start tells the stage. The writer waits for a reader once a record. Nobody may be reading, on a
 charger or with no program at the port, and then each line waits its whole time. So the lines
 of a start are a closed list (`Line::ALL`), and the chip's profile checks where it compiles

@@ -26,6 +26,8 @@
 //! (flags, 1024 entries, the window bases).
 
 use core::num::NonZeroU32;
+use oer_protocols_host_link_line::text;
+use oer_protocols_host_link_wire::Text;
 
 use oer_portable_values_bounded::{Index, bits::U32};
 
@@ -131,14 +133,14 @@ pub enum MmuFailure {
 
 impl MmuFailure {
     /// The `reason=` word of the failure line.
-    pub const fn reason(self) -> &'static str {
+    pub fn reason(self) -> Text {
         match self {
-            Self::OutsideWindow => "mmu-outside-window",
-            Self::Unmapped => "mmu-unmapped",
-            Self::Misaligned => "mmu-misaligned",
-            Self::PhysicalRange => "mmu-physical-range",
-            Self::Occupied => "mmu-occupied",
-            Self::Readback => "mmu-readback",
+            Self::OutsideWindow => text!("mmu-outside-window"),
+            Self::Unmapped => text!("mmu-unmapped"),
+            Self::Misaligned => text!("mmu-misaligned"),
+            Self::PhysicalRange => text!("mmu-physical-range"),
+            Self::Occupied => text!("mmu-occupied"),
+            Self::Readback => text!("mmu-readback"),
         }
     }
 }

@@ -76,8 +76,7 @@ impl BootStage {
         TAG | self.code()
     }
 
-    /// The stage's name, as the boot's `OER_BOOT` lines and the host print
-    /// it.
+    /// The stage's name, as the host prints it.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Start => "START",

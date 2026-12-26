@@ -15,6 +15,8 @@
 //! clock's rate that it measured and where the PSRAM is read.
 
 use oer_portable_memory_placement::retained::RetainedCell;
+use oer_protocols_host_link_line::text;
+use oer_protocols_host_link_wire::{Before, Table, Text};
 use oer_soc_espressif_family_boot::slow_clock::SlowClockRate;
 use oer_soc_espressif_family_contracts_layout::{
     boot_stage::BootStage,
@@ -42,13 +44,29 @@ pub enum Previous {
 }
 
 impl Previous {
-    /// The name `OER_BOOT bootstrap=START previous=` prints.
-    pub const fn name(self) -> &'static str {
+    /// Its word, as the first line of a start says it.
+    pub fn text(self) -> Text {
         match self {
-            Self::Reached(stage) => stage.name(),
-            Self::NoRecord => "none",
-            Self::Unread => "unread",
+            Self::Reached(stage) => text(stage),
+            Self::NoRecord => text!("none"),
+            Self::Unread => text!("unread"),
         }
+    }
+}
+
+/// The word of `stage` in a line of the bootstrap's.
+pub fn text(stage: BootStage) -> Text {
+    match stage {
+        BootStage::Start => text!("START"),
+        BootStage::Brownout => text!("BROWNOUT"),
+        BootStage::Init => text!("INIT"),
+        BootStage::Psram => text!("PSRAM"),
+        BootStage::SourceCrc => text!("SOURCE_CRC"),
+        BootStage::DestinationCrc => text!("DESTINATION_CRC"),
+        BootStage::FlashTuned => text!("FLASH_TUNED"),
+        BootStage::Handoff => text!("HANDOFF"),
+        BootStage::RuntimeEntered => text!("RUNTIME"),
+        BootStage::WideResetAsked => text!("WIDE_RESET_ASKED"),
     }
 }
 
@@ -127,6 +145,23 @@ fn told(starts: &RetainedCell<starts::StartWords>, found: starts::PsramRead) {
     }
 }
 
+/// Leave the program what this bootstrap said: the name of its `texts`, and what the start's
+/// sequence of frames goes on from.
+pub fn said(texts: Table, before: Before) {
+    if let Some(mut held) = STARTS.try_lock() {
+        let words = starts::said(
+            oer_portable_machine_mmio::read_volatile(&*held),
+            starts::Spoken {
+                table: texts.0,
+                next: before.next,
+                lost: u16::try_from(before.lost).unwrap_or(u16::MAX),
+            },
+        );
+        // Volatile: the runtime reads the words, nothing here does.
+        oer_portable_machine_mmio::write_volatile(&mut *held, words);
+    }
+}
+
 /// Write `stage` into the word. A held cell, which the bootstrap's one hart
 /// never leaves, skips the write.
 pub fn reached(stage: BootStage) {
@@ -139,6 +174,8 @@ pub fn reached(stage: BootStage) {
 
 #[cfg(test)]
 mod tests {
+    use oer_protocols_host_link_line::text;
+
     use super::{Previous, asked, count, previous, reached};
     use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 
@@ -146,10 +183,10 @@ mod tests {
     fn the_word_keeps_the_last_stage_written_and_names_it() {
         reached(BootStage::Psram);
         assert_eq!(previous(), Previous::Reached(BootStage::Psram));
-        assert_eq!(previous().name(), "PSRAM");
+        assert_eq!(previous().text(), text!("PSRAM"));
         reached(BootStage::Handoff);
-        assert_eq!(previous().name(), "HANDOFF");
-        assert_eq!(Previous::NoRecord.name(), "none");
+        assert_eq!(previous().text(), text!("HANDOFF"));
+        assert_eq!(Previous::NoRecord.text(), text!("none"));
         // In one test, since the word is one: a request is taken once, and leaves the end
         // of the program that made it to be read.
         assert!(asked().is_none());
@@ -166,9 +203,9 @@ mod tests {
         use oer_soc_espressif_family_boot::slow_clock::SlowClockRate;
         use oer_soc_espressif_family_contracts_layout::starts;
         oer_soc_espressif_family_contracts_layout::retained_static! {
-            static KEPT: [u32; 9];
+            static KEPT: [u32; 12];
         }
-        *KEPT.try_lock().unwrap() = starts::started([0; 9], Some(BootStage::Psram), [3, 4]);
+        *KEPT.try_lock().unwrap() = starts::started([0; 12], Some(BootStage::Psram), [3, 4]);
         let rate = SlowClockRate::counted(
             Hertz::constant::<40_000_000>(),
             U32::<15>::constant::<1024>(),

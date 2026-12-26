@@ -319,7 +319,7 @@ impl<O> Chip<O> {
         let stood = self.stood();
         let ((mut hardware, right, mut hart1, memory), adopted) = adoption::run::<Esp32s31, _>(
             self.entered,
-            self.root.into_runtime(early::start()),
+            self.root.into_runtime(early::speaks()),
             |parts| crate::arm_watchdogs(parts, hang),
             table,
             |(hardware, ..)| {

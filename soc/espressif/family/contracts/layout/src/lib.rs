@@ -20,7 +20,7 @@
 //! bootstrap validates before handoff; [`zeroed`] the input sections the boot
 //! zeroes; [`section!`] the input section names the code writes, each one a
 //! row of the family's links places; [`statics`] the statics of the sections
-//! whose first content the boot decides. The links read the same layout from the
+//! whose first content the boot decides; `texts` the word that names an image's texts. The links read the same layout from the
 //! chip's facts (`oer-build-chip-render`'s `link`).
 
 pub mod boot;
@@ -30,6 +30,8 @@ pub mod memory;
 pub mod stage_two;
 pub mod starts;
 pub mod statics;
+#[cfg(target_arch = "riscv32")]
+pub mod texts;
 pub mod zeroed;
 
 pub use memory::{Layout, LayoutFault, LinkAlignments, Region};

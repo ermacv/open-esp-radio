@@ -1,9 +1,7 @@
 //! Slice-based stage-two validation, PSRAM probing and relocation.
 //! The chip bootstrap checks its physical mapping and flash source, reports
 //! progress, publishes the copied code and enters it through [`hand_off`].
-//! Every report goes through the early writer `C` the bootstrap names
-//! ([`EarlyText`](oer_soc_espressif_family_contracts_platform::EarlyText)), which also
-//! prints its panic ([`panic_handler!`]).
+//! Every report is a line of the bootstrap's console ([`line`](crate::line)).
 
 use core::mem::size_of;
 
@@ -11,7 +9,7 @@ use oer_portable_machine_mmio::{read_volatile, write_volatile};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_values_checksum::RecordCrc32;
 use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline};
-#[cfg(target_arch = "riscv32")]
+#[cfg(any(test, target_arch = "riscv32"))]
 use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_layout::starts::Stood;
@@ -19,11 +17,14 @@ use oer_soc_espressif_family_contracts_layout::{
     Layout,
     stage_two::{CRC_OFFSET, Header as RuntimeHeader},
 };
-#[cfg(target_arch = "riscv32")]
-use oer_soc_espressif_family_contracts_platform::EarlyText;
 
-#[cfg(target_arch = "riscv32")]
-use crate::line::{Line, record, say};
+use oer_protocols_host_link_line::text;
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_protocols_host_link_line::{EarlyLine, Hex, Octets, early_line};
+use oer_protocols_host_link_wire::Text;
+
+#[cfg(any(test, target_arch = "riscv32"))]
+use crate::line::{BootLog, Line, say};
 
 /// The bootstrap's panic handler: it halts, and the watchdog ends the start. It has no console,
 /// which is lent to whatever panicked; the next start tells the stage that this one reached.
@@ -73,167 +74,141 @@ pub struct Found {
     stood: Stood,
 }
 
-/// Print `OER_BOOT bootstrap=START previous=<stage> start=<number>`, the stage the previous
-/// boot reached last as [`start`] read it, and where the boot hart stood if that is known, once
-/// the console is installed.
+#[cfg(target_arch = "riscv32")]
+impl Found {
+    /// The low octet of this start's number, which each of its frames carries.
+    pub(crate) const fn octet(&self) -> u8 {
+        match self.start {
+            Some(start) => start.get().to_le_bytes()[0],
+            None => 0,
+        }
+    }
+}
+
+/// Say the stage the previous boot reached last as [`start`] read it, this start's number, and
+/// where the boot hart stood if that is known, once the console is installed.
 ///
 /// What the ROM kept of another hart may be of an older start: only the runtime, which knows
 /// the last start that released it, tells that.
 #[cfg(target_arch = "riscv32")]
-pub fn started(console: &mut impl EarlyText, found: Found) {
-    say(console, Line::Start, |text| {
-        text.push(b"OER_BOOT bootstrap=START previous=");
-        text.push(found.previous.name().as_bytes());
-        text.push(b" start=");
-        decimal(
-            found.start.map_or(0, |start| start.get() as usize),
-            &mut |digits| text.push(digits),
-        );
-        text.push(b"\r\n");
-    });
+pub fn started(console: &mut impl BootLog, found: Found) {
+    let number = found.start.map_or(0, |start| start.get());
+    say(
+        console,
+        Line::Start,
+        &early_line!(
+            Info,
+            "start {} is in the bootstrap, the last one reached {}",
+            number,
+            found.previous.text()
+        ),
+    );
     let [boot, _] = found.stood;
     if boot != 0 {
-        say(console, Line::Stood, |text| {
-            StoodRecord(boot).write(|octets| text.push(octets));
-        });
+        say(
+            console,
+            Line::Stood,
+            &early_line!(Info, "hart 0 stood at {}", Hex(boot)),
+        );
     }
 }
 
-/// `OER_BOOT stood hart0=0x<pc>`: where the boot hart stood when it was reset.
+/// Record `stage` in the boot's stage word, then say it.
 #[cfg(any(test, target_arch = "riscv32"))]
-struct StoodRecord(u32);
-
-#[cfg(any(test, target_arch = "riscv32"))]
-impl StoodRecord {
-    fn write(self, mut output: impl FnMut(&[u8])) {
-        output(b"OER_BOOT stood hart0=0x");
-        let [high1, high0, low1, low0] = self.0.to_be_bytes();
-        hex_u16(u16::from_be_bytes([high1, high0]), &mut output);
-        hex_u16(u16::from_be_bytes([low1, low0]), &mut output);
-        output(b"\r\n");
-    }
-}
-
-/// Record `stage` in the boot's stage word, then print its `OER_BOOT` line.
-#[cfg(target_arch = "riscv32")]
-pub fn reached(console: &mut impl EarlyText, stage: BootStage, line: Line) {
+pub fn reached(console: &mut impl BootLog, stage: BootStage, line: Line) {
     crate::stage_word::reached(stage);
-    named(console, line, "OER_BOOT bootstrap=", stage.name());
+    let reached = crate::stage_word::text(stage);
+    say(console, line, &early_line!(Info, "reached {}", reached));
 }
 
-/// Print `line`: what it says, and the word for it.
-#[cfg(target_arch = "riscv32")]
-fn named(console: &mut impl EarlyText, line: Line, says: &'static str, word: &'static str) {
-    say(console, line, |text| {
-        text.push(says.as_bytes());
-        text.push(word.as_bytes());
-        text.push(b"\r\n");
-    });
+/// Say `start`, the chip driver's word for whether its owner kept the clock it found or ran its
+/// set-up from the reset clock.
+#[cfg(any(test, target_arch = "riscv32"))]
+pub fn cpu_clock_started(console: &mut impl BootLog, start: Text) {
+    say(
+        console,
+        Line::CpuClock,
+        &early_line!(Info, "cpu clock {}", start),
+    );
 }
 
-/// Print the CPU clock's `OER_BOOT` line: `start`, the chip driver's word
-/// for whether its owner kept the clock it found or ran its set-up from
-/// the reset clock.
-#[cfg(target_arch = "riscv32")]
-pub fn cpu_clock_started(console: &mut impl EarlyText, start: &'static str) {
-    named(console, Line::CpuClock, "OER_BOOT cpu-clock=", start);
+/// Say `found`, the chip's word for whether its take kept the console's block or set it up.
+#[cfg(any(test, target_arch = "riscv32"))]
+pub fn console_taken(console: &mut impl BootLog, found: Text) {
+    say(
+        console,
+        Line::Console,
+        &early_line!(Info, "console {}", found),
+    );
 }
 
-/// Print the console's `OER_BOOT` line: `found`, the chip's word for whether its take kept the
-/// block or set it up.
-#[cfg(target_arch = "riscv32")]
-pub fn console_taken(console: &mut impl EarlyText, found: &'static str) {
-    named(console, Line::Console, "OER_BOOT console=", found);
+/// Say `start`, the chip driver's word for whether the caches it took loaded ahead by themselves.
+#[cfg(any(test, target_arch = "riscv32"))]
+pub fn caches_taken(console: &mut impl BootLog, start: Text) {
+    say(
+        console,
+        Line::Caches,
+        &early_line!(Info, "cache autoload {}", start),
+    );
 }
 
-/// Print the caches' `OER_BOOT` line: `start`, the chip driver's word for
-/// whether the caches it took loaded ahead by themselves.
-#[cfg(target_arch = "riscv32")]
-pub fn caches_taken(console: &mut impl EarlyText, start: &'static str) {
-    named(console, Line::Caches, "OER_BOOT cache-autoload=", start);
-}
-
-/// Print the flash driver's `OER_BOOT` line: whether its take kept the
-/// controllers' set-up and the flash clock it found, or set each up.
-#[cfg(target_arch = "riscv32")]
+/// Say whether the flash driver's take kept the controllers' set-up and the flash clock it
+/// found, or set each up.
+#[cfg(any(test, target_arch = "riscv32"))]
 pub fn flash_started(
-    console: &mut impl EarlyText,
+    console: &mut impl BootLog,
     start: oer_soc_espressif_family_boot::flash::FlashStart,
 ) {
-    say(console, Line::Flash, |text| {
-        text.push(b"OER_BOOT flash-start=");
-        text.push(start.controllers.start().as_bytes());
-        text.push(b" flash-clock=");
-        text.push(start.clock.start().as_bytes());
-        text.push(b"\r\n");
-    });
+    say(
+        console,
+        Line::Flash,
+        &early_line!(
+            Info,
+            "flash controllers {}, flash clock {}",
+            start.controllers.start(),
+            start.clock.start()
+        ),
+    );
 }
 
-/// Print the PSRAM supply's `OER_BOOT` line: which level was taken, and the codes read where
-/// the chip carries any.
-#[cfg(target_arch = "riscv32")]
+/// Say which level the PSRAM is supplied at, and the codes read where the chip carries any.
+#[cfg(any(test, target_arch = "riscv32"))]
 pub fn psram_supplied(
-    console: &mut impl EarlyText,
+    console: &mut impl BootLog,
     taken: oer_soc_espressif_family_boot::psram::SupplyTaken,
 ) {
-    say(console, Line::PsramSupply, |text| {
-        SupplyRecord(taken).write(|octets| text.push(octets));
-    });
+    let line = match taken.codes() {
+        Some(codes) => early_line!(
+            Info,
+            "psram supply {}: reference {} multiplier {}",
+            taken.name(),
+            codes.reference,
+            codes.multiplier
+        ),
+        None => early_line!(Info, "psram supply {}", taken.name()),
+    };
+    say(console, Line::PsramSupply, &line);
 }
 
+/// Say the window of the PSRAM's read point that this start found, the point it took, and the
+/// temperature sensor's code beside them.
 #[cfg(any(test, target_arch = "riscv32"))]
-struct SupplyRecord(oer_soc_espressif_family_boot::psram::SupplyTaken);
-
-#[cfg(any(test, target_arch = "riscv32"))]
-impl SupplyRecord {
-    fn write(self, mut output: impl FnMut(&[u8])) {
-        output(b"OER_BOOT psram-supply=");
-        output(self.0.name().as_bytes());
-        if let Some(codes) = self.0.codes() {
-            output(b" reference=");
-            decimal(usize::from(codes.reference), &mut output);
-            output(b" multiplier=");
-            decimal(usize::from(codes.multiplier), &mut output);
-        }
-        output(b"\r\n");
-    }
-}
-
-/// Print the PSRAM's read point's `OER_BOOT` line: the window that this start found, the point
-/// it took, and the temperature sensor's code beside them.
-#[cfg(target_arch = "riscv32")]
 pub fn psram_read_at(
-    console: &mut impl EarlyText,
+    console: &mut impl BootLog,
     taken: oer_soc_espressif_family_boot::psram::ReadPointTaken,
 ) {
-    say(console, Line::PsramWindow, |text| {
-        ReadPointRecord(taken).write(|octets| text.push(octets));
-    });
-}
-
-#[cfg(any(test, target_arch = "riscv32"))]
-struct ReadPointRecord(oer_soc_espressif_family_boot::psram::ReadPointTaken);
-
-#[cfg(any(test, target_arch = "riscv32"))]
-impl ReadPointRecord {
-    fn write(self, mut output: impl FnMut(&[u8])) {
-        let oer_soc_espressif_family_boot::psram::ReadPointTaken {
-            window,
-            chosen,
-            sensor,
-        } = self.0;
-        output(b"OER_BOOT psram-window");
-        for (name, value) in [
-            (&b" first="[..], window.first),
-            (b" last=", window.last),
-            (b" chosen=", chosen),
-            (b" tsens=", sensor.0),
-        ] {
-            output(name);
-            decimal(usize::from(value), &mut output);
-        }
-        output(b"\r\n");
-    }
+    say(
+        console,
+        Line::PsramWindow,
+        &early_line!(
+            Info,
+            "psram reads right from {} to {}, read at {}, temperature code {}",
+            taken.window.first,
+            taken.window.last,
+            taken.chosen,
+            taken.sensor.0
+        ),
+    );
 }
 
 /// What a start tells its record of the PSRAM's read point: as it goes on, and as it ends.
@@ -265,150 +240,89 @@ pub(crate) fn psram_told(
     }
 }
 
-/// Print the bias reference's `OER_BOOT` line: whose code it has, the code, and how many
-/// calibrations this start made.
-#[cfg(target_arch = "riscv32")]
+/// Say whose code the bias reference has, the code, and how many calibrations this start made.
+#[cfg(any(test, target_arch = "riscv32"))]
 pub fn bias_taken(
-    console: &mut impl EarlyText,
+    console: &mut impl BootLog,
     taken: oer_soc_espressif_family_boot::bias::BiasTaken,
 ) {
-    say(console, Line::BiasReference, |text| {
-        BiasRecord(taken).write(|octets| text.push(octets));
-    });
-}
-
-#[cfg(any(test, target_arch = "riscv32"))]
-struct BiasRecord(oer_soc_espressif_family_boot::bias::BiasTaken);
-
-#[cfg(any(test, target_arch = "riscv32"))]
-impl BiasRecord {
-    fn write(self, mut output: impl FnMut(&[u8])) {
-        use oer_soc_espressif_family_boot::bias::BiasTaken;
-        output(b"OER_BOOT bias-reference=");
-        match self.0 {
-            BiasTaken::Maker { code } => {
-                output(b"efuse code=");
-                decimal(usize::from(code), &mut output);
-            }
-            BiasTaken::Own { code, calibrations } => {
-                output(b"own code=");
-                decimal(usize::from(code), &mut output);
-                output(b" calibrations=");
-                decimal(usize::from(calibrations), &mut output);
-            }
+    use oer_soc_espressif_family_boot::bias::BiasTaken;
+    let line = match taken {
+        BiasTaken::Maker { code } => {
+            early_line!(Info, "bias reference by the efuse, code {}", code)
         }
-        output(b"\r\n");
-    }
+        BiasTaken::Own { code, calibrations } => early_line!(
+            Info,
+            "bias reference of its own, code {} by {} calibrations",
+            code,
+            calibrations
+        ),
+    };
+    say(console, Line::BiasReference, &line);
 }
 
-/// Print the harts' regulator's `OER_BOOT` line: whether the voltage monitor's loop drives
-/// it, and the codes and the count at the end of its start, from which the loop moves on.
-#[cfg(target_arch = "riscv32")]
+/// Say whether the voltage monitor's loop drives the harts' regulator, and the codes and the
+/// count at the end of its start, from which the loop moves on.
+#[cfg(any(test, target_arch = "riscv32"))]
 pub fn voltage_driven(
-    console: &mut impl EarlyText,
+    console: &mut impl BootLog,
     by: oer_soc_espressif_family_boot::voltage::CoreVoltage,
 ) {
-    say(console, Line::CoreVoltage, |text| {
-        VoltageRecord(by).write(|octets| text.push(octets));
-    });
+    use oer_soc_espressif_family_boot::voltage::{CoreVoltage, LoopStarted};
+    let line = match by {
+        CoreVoltage::Fixed => early_line!(Info, "core voltage fixed"),
+        CoreVoltage::Automatic(LoopStarted {
+            harts,
+            lp_system,
+            count,
+        }) => early_line!(
+            Info,
+            "core voltage automatic: harts {} lp-system {} count {}",
+            harts,
+            lp_system,
+            count
+        ),
+    };
+    say(console, Line::CoreVoltage, &line);
 }
 
+/// Say the slow clock's rate as measured, and the count it comes from.
 #[cfg(any(test, target_arch = "riscv32"))]
-struct VoltageRecord(oer_soc_espressif_family_boot::voltage::CoreVoltage);
-
-#[cfg(any(test, target_arch = "riscv32"))]
-impl VoltageRecord {
-    fn write(self, mut output: impl FnMut(&[u8])) {
-        use oer_soc_espressif_family_boot::voltage::{CoreVoltage, LoopStarted};
-        output(b"OER_BOOT core-voltage=");
-        match self.0 {
-            CoreVoltage::Fixed => output(b"fixed"),
-            CoreVoltage::Automatic(LoopStarted {
-                harts,
-                lp_system,
-                count,
-            }) => {
-                output(b"automatic harts=");
-                decimal(usize::from(harts), &mut output);
-                output(b" lp-system=");
-                decimal(usize::from(lp_system), &mut output);
-                output(b" count=");
-                decimal(usize::from(count), &mut output);
-            }
-        }
-        output(b"\r\n");
-    }
-}
-
-/// Print the measured slow clock's `OER_BOOT` line: its rate, and the
-/// count it comes from.
-#[cfg(target_arch = "riscv32")]
 pub fn slow_clock_measured(
-    console: &mut impl EarlyText,
+    console: &mut impl BootLog,
     rate: oer_soc_espressif_family_boot::slow_clock::SlowClockRate,
 ) {
-    say(console, Line::SlowClock, |text| {
-        SlowClockRecord(rate).write(|octets| text.push(octets));
-    });
+    say(
+        console,
+        Line::SlowClock,
+        &early_line!(
+            Info,
+            "rc-slow runs at {} Hz, {} crystal cycles in {} of its own",
+            rate.rate().get(),
+            rate.crystal_cycles(),
+            rate.slow_cycles()
+        ),
+    );
 }
 
-/// Print the flash tuning's `OER_BOOT` line: the applied candidate and the
-/// candidates that passed the direct and the cached reads.
-#[cfg(target_arch = "riscv32")]
+/// Say the flash timing that the sweep applied, and the candidates that passed the direct and
+/// the cached reads, a bit each.
+#[cfg(any(test, target_arch = "riscv32"))]
 pub fn flash_tuned(
-    console: &mut impl EarlyText,
+    console: &mut impl BootLog,
     timing: oer_soc_espressif_family_boot::flash::FlashTiming,
 ) {
-    say(console, Line::FlashTiming, |text| {
-        FlashTimingRecord(timing).write(|octets| text.push(octets));
-    });
-}
-
-#[cfg(any(test, target_arch = "riscv32"))]
-struct FlashTimingRecord(oer_soc_espressif_family_boot::flash::FlashTiming);
-
-#[cfg(any(test, target_arch = "riscv32"))]
-impl FlashTimingRecord {
-    fn write(self, mut output: impl FnMut(&[u8])) {
-        output(b"OER_BOOT flash-timing index=");
-        decimal(usize::from(self.0.index), &mut output);
-        output(b" direct=0x");
-        hex_u16(self.0.direct_mask, &mut output);
-        output(b" cache=0x");
-        hex_u16(self.0.cache_mask, &mut output);
-        output(b"\r\n");
-    }
-}
-
-/// Four hexadecimal digits of `value`, the most significant first.
-#[cfg(any(test, target_arch = "riscv32"))]
-fn hex_u16(value: u16, output: &mut impl FnMut(&[u8])) {
-    for shift in [12, 8, 4, 0] {
-        let nibble = ((value >> shift) & 0xf) as u8;
-        // A nibble is always an ASCII hexadecimal digit.
-        let digit = if nibble < 10 {
-            b'0' + nibble
-        } else {
-            b'a' + (nibble - 10)
-        };
-        output(core::slice::from_ref(&digit));
-    }
-}
-
-#[cfg(any(test, target_arch = "riscv32"))]
-struct SlowClockRecord(oer_soc_espressif_family_boot::slow_clock::SlowClockRate);
-
-#[cfg(any(test, target_arch = "riscv32"))]
-impl SlowClockRecord {
-    fn write(self, mut output: impl FnMut(&[u8])) {
-        output(b"OER_BOOT rc-slow hz=");
-        decimal(self.0.rate().get() as usize, &mut output);
-        output(b" crystal-cycles=");
-        decimal(self.0.crystal_cycles() as usize, &mut output);
-        output(b" slow-cycles=");
-        decimal(self.0.slow_cycles() as usize, &mut output);
-        output(b"\r\n");
-    }
+    say(
+        console,
+        Line::FlashTiming,
+        &early_line!(
+            Info,
+            "flash timing {}, direct reads {} cached reads {}",
+            timing.index,
+            Hex(timing.direct_mask.into()),
+            Hex(timing.cache_mask.into())
+        ),
+    );
 }
 
 /// The entry word of the packed runtime `payload`, for [`hand_off`]'s
@@ -470,15 +384,15 @@ pub enum StageError {
 }
 
 impl StageError {
-    pub const fn reason(self) -> &'static str {
+    pub fn reason(self) -> Text {
         match self {
-            Self::PsramRegion => "psram-init",
-            Self::PsramProbe => "psram-probe",
-            Self::ShortHeader => "short-header",
-            Self::Header => "header",
-            Self::PayloadLength => "payload-length",
-            Self::SourceCrc { .. } => "source-crc",
-            Self::DestinationCrc { .. } => "destination-crc",
+            Self::PsramRegion => text!("psram-init"),
+            Self::PsramProbe => text!("psram-probe"),
+            Self::ShortHeader => text!("short-header"),
+            Self::Header => text!("header"),
+            Self::PayloadLength => text!("payload-length"),
+            Self::SourceCrc { .. } => text!("source-crc"),
+            Self::DestinationCrc { .. } => text!("destination-crc"),
             Self::Deadline(failure) => failure.reason(),
         }
     }
@@ -648,7 +562,7 @@ fn stage_in_blocks<'a, const BLOCK: usize>(
     })
 }
 
-/// Report `PASS handoff=stage2`, run the final boot writes and enter the
+/// Say that the program is entered, leave it what it goes on from, run the final boot writes and enter the
 /// published stage two with interrupts disabled. Never returns.
 ///
 /// `finish_boot` feeds the RTC watchdog immediately before the jump and leaves it armed;
@@ -670,7 +584,7 @@ fn stage_in_blocks<'a, const BLOCK: usize>(
 /// contract gives the image.
 #[cfg(target_arch = "riscv32")]
 #[expect(unsafe_code, reason = "enters the stage-two image")]
-pub(crate) unsafe fn hand_off<C: EarlyText, const ENTRY: usize>(
+pub(crate) unsafe fn hand_off<C: BootLog, const ENTRY: usize>(
     console: &mut C,
     published: Published<'_>,
     finish_boot: impl FnOnce(),
@@ -680,15 +594,17 @@ pub(crate) unsafe fn hand_off<C: EarlyText, const ENTRY: usize>(
     if staged.entry != ENTRY
         || !payload_end.is_some_and(|end| (staged.load_address()..end).contains(&ENTRY))
     {
-        fail(console, "OER_BOOT bootstrap=FAIL reason=entry-mismatch\r\n");
+        fail(console, text!("entry-mismatch"));
     }
     crate::stage_word::reached(BootStage::Handoff);
-    named(
+    say(
         console,
         Line::Handoff,
-        "OER_BOOT bootstrap=PASS",
-        " handoff=stage2",
+        &early_line!(Info, "enters the program"),
     );
+    // Behind the bootstrap's last line: the program goes on in the same sequence.
+    let (texts, before) = console.left();
+    crate::stage_word::said(texts, before);
     finish_boot();
     // SAFETY: the entry equals the build's constant and lies in the checked
     // executable range of the published image, which this function's caller
@@ -803,126 +719,115 @@ fn payload_crc32<const BLOCK: usize>(
     Ok(crc.finish())
 }
 
-/// Report the typed cold-boot failure, retaining its observed density, and halt.
+/// The one way out of a start that failed: say `line`, and wait for the watchdog. Nothing comes
+/// behind it that could tell of its loss.
+#[cfg(target_arch = "riscv32")]
+fn end(console: &mut impl BootLog, line: &EarlyLine) -> ! {
+    use oer_soc_espressif_family_contracts_platform::Written;
+    match console.last(line) {
+        Written::Whole | Written::Cut => halt(),
+    }
+}
+
+/// Say the typed cold-boot failure, retaining its observed density, and halt.
 #[cfg(target_arch = "riscv32")]
 pub fn fail_boot(
-    console: &mut impl EarlyText,
+    console: &mut impl BootLog,
     error: oer_soc_espressif_family_boot::BootFailure,
 ) -> ! {
-    record(console, |text| {
-        BootFailureRecord(error).write(|octets| text.push(octets))
-    });
-    halt()
+    end(console, &refused(error))
 }
 
+/// The octets of a wait's name, which its bound has beside it and no text of the ELF.
 #[cfg(any(test, target_arch = "riscv32"))]
-struct BootFailureRecord(oer_soc_espressif_family_boot::BootFailure);
+const WAIT: usize = 32;
 
 #[cfg(any(test, target_arch = "riscv32"))]
-impl BootFailureRecord {
-    fn write(self, mut output: impl FnMut(&[u8])) {
-        use oer_soc_espressif_family_boot::{BootFailure, psram::PsramFailure};
+fn refused(error: oer_soc_espressif_family_boot::BootFailure) -> EarlyLine {
+    use oer_soc_espressif_family_boot::{BootFailure, psram::PsramFailure};
 
-        output(b"OER_BOOT bootstrap=FAIL reason=");
-        output(self.0.reason().as_bytes());
-        match self.0 {
-            BootFailure::Psram(PsramFailure::DensityMismatch { found }) => {
-                output(b" found=");
-                decimal(found as usize, &mut output);
-            }
-            BootFailure::Psram(PsramFailure::UnsupportedDensity(code)) => {
-                output(b" code=");
-                decimal(code as usize, &mut output);
-            }
-            BootFailure::Psram(PsramFailure::ReadWindow { found, sensor }) => {
-                match found {
-                    Some(window) => {
-                        output(b" first=");
-                        decimal(usize::from(window.first), &mut output);
-                        output(b" last=");
-                        decimal(usize::from(window.last), &mut output);
-                    }
-                    None => output(b" window=none"),
-                }
-                output(b" tsens=");
-                decimal(usize::from(sensor.0), &mut output);
-            }
-            BootFailure::Pma(failure) => {
-                for (name, value) in [
-                    (&b" index="[..], failure.index),
-                    (b" written=", failure.written),
-                    (b" read=", failure.read),
-                ] {
-                    output(name);
-                    decimal(value as usize, &mut output);
-                }
-            }
-            _ => {}
+    let reason = error.reason();
+    match error {
+        BootFailure::Wait(failure) => waited(reason, failure),
+        BootFailure::Psram(PsramFailure::DensityMismatch { found }) => {
+            early_line!(Error, "the bootstrap failed, {}: found {}", reason, found)
         }
-        if let Some(wait) = self.0.wait() {
-            output(b" wait=");
-            output(wait.as_bytes());
+        BootFailure::Psram(PsramFailure::UnsupportedDensity(code)) => {
+            early_line!(Error, "the bootstrap failed, {}: code {}", reason, code)
         }
-        output(b"\r\n");
+        BootFailure::Psram(PsramFailure::ReadWindow {
+            found: Some(window),
+            sensor,
+        }) => early_line!(
+            Error,
+            "the bootstrap failed, {}: reads right from {} to {}, temperature code {}",
+            reason,
+            window.first,
+            window.last,
+            sensor.0
+        ),
+        BootFailure::Psram(PsramFailure::ReadWindow {
+            found: None,
+            sensor,
+        }) => early_line!(
+            Error,
+            "the bootstrap failed, {}: reads right nowhere, temperature code {}",
+            reason,
+            sensor.0
+        ),
+        BootFailure::Pma(failure) => early_line!(
+            Error,
+            "the bootstrap failed, {}: index {} written {} read {}",
+            reason,
+            Hex(failure.index),
+            Hex(failure.written),
+            Hex(failure.read)
+        ),
+        _ => failed(reason),
     }
 }
 
 #[cfg(any(test, target_arch = "riscv32"))]
-fn decimal(mut value: usize, output: &mut impl FnMut(&[u8])) {
-    // At most one decimal digit per bit, on both the host and the chip.
-    let mut digits = [b'0'; usize::BITS as usize];
-    let mut first = digits.len();
-    for digit in digits.iter_mut().rev() {
-        first -= 1;
-        *digit = b'0' + (value % 10) as u8;
-        value /= 10;
-        if value == 0 {
-            break;
-        }
-    }
-    for digit in digits.iter().skip(first) {
-        output(core::slice::from_ref(digit));
-    }
+fn failed(reason: Text) -> EarlyLine {
+    early_line!(Error, "the bootstrap failed, {}", reason)
 }
 
-/// Report a typed staging failure and halt the bootstrap.
+#[cfg(any(test, target_arch = "riscv32"))]
+fn waited(reason: Text, failure: oer_soc_espressif_family_boot::wait::WaitFailure) -> EarlyLine {
+    early_line!(
+        Error,
+        "the bootstrap failed, {}: the wait {}",
+        reason,
+        Octets::<WAIT>::of(failure.wait().as_bytes())
+    )
+}
+
+/// Say a typed staging failure and halt the bootstrap.
 #[cfg(target_arch = "riscv32")]
-pub fn fail_stage(console: &mut impl EarlyText, error: StageError) -> ! {
-    record(console, |text| {
-        StageErrorRecord(error).write(|octets| text.push(octets))
-    });
-    halt()
+pub fn fail_stage(console: &mut impl BootLog, error: StageError) -> ! {
+    end(console, &stage_failure(error))
 }
 
 #[cfg(any(test, target_arch = "riscv32"))]
-struct StageErrorRecord(StageError);
-
-#[cfg(any(test, target_arch = "riscv32"))]
-impl StageErrorRecord {
-    fn write(self, mut output: impl FnMut(&[u8])) {
-        output(b"OER_BOOT bootstrap=FAIL reason=");
-        output(self.0.reason().as_bytes());
-        if let StageError::SourceCrc { expected, observed } = self.0 {
-            for (name, word) in [(&b" expected="[..], expected), (b" observed=", observed)] {
-                output(name);
-                let [high1, high0, low1, low0] = word.to_be_bytes();
-                hex_u16(u16::from_be_bytes([high1, high0]), &mut output);
-                hex_u16(u16::from_be_bytes([low1, low0]), &mut output);
-            }
-        }
-        if let StageError::Deadline(failure) = self.0 {
-            output(b" wait=");
-            output(failure.wait().as_bytes());
-        }
-        output(b"\r\n");
+fn stage_failure(error: StageError) -> EarlyLine {
+    let reason = error.reason();
+    match error {
+        StageError::SourceCrc { expected, observed } => early_line!(
+            Error,
+            "the bootstrap failed, {}: expected {} observed {}",
+            reason,
+            Hex(expected),
+            Hex(observed)
+        ),
+        StageError::Deadline(failure) => waited(reason, failure),
+        _ => failed(reason),
     }
 }
 
-/// Print `message` through the early writer `C` and halt.
+/// Say `reason` and halt.
 #[cfg(target_arch = "riscv32")]
-pub fn fail(console: &mut impl EarlyText, message: &'static str) -> ! {
-    record(console, |text| text.push(message.as_bytes()));
-    halt()
+pub fn fail(console: &mut impl BootLog, reason: Text) -> ! {
+    end(console, &failed(reason))
 }
 
 /// Wait for the watchdog.

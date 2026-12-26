@@ -1,7 +1,10 @@
 //! Family cold-start order. Chip bindings supply owners, profiles and leaf
 //! adapters; images supply only their payload and flash-tuning resources.
+#[cfg(target_arch = "riscv32")]
+use crate::line::BootLog;
 use oer_portable_memory_placement::{Program, Rights};
 use oer_portable_time_contracts_clock::Clock;
+use oer_protocols_host_link_wire::Text;
 use oer_soc_espressif_family_boot::{
     BootFailure,
     drivers::{access_control, cores, entropy},
@@ -10,7 +13,7 @@ use oer_soc_espressif_family_boot::{
     wait::{Boot, BootBudget, BootDeadline, BootWait},
 };
 use oer_soc_espressif_family_contracts_layout::{Layout, starts::Stood};
-use oer_soc_espressif_family_contracts_platform::EarlyText;
+use oer_soc_espressif_family_contracts_platform::EarlyFrames;
 use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
 
 /// The chip's binding to the family cold-start sequence. No method chooses
@@ -18,7 +21,7 @@ use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
 pub trait BootProfile: Sized {
     type Root;
     type Console;
-    type Early: EarlyText;
+    type Early: EarlyFrames;
     type Timer;
     type Monotonic: Clock<Boot>;
     type Soc: cores::Registers + access_control::Registers + entropy::Registers;
@@ -100,9 +103,10 @@ pub trait BootProfile: Sized {
     fn set_up_console(
         console: &mut Self::Console,
         deadline: &BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<&'static str, BootFailure>;
-    /// The one early writer, of the console that was taken.
-    fn early_writer(console: Self::Console) -> Self::Early;
+    ) -> Result<Text, BootFailure>;
+    /// The one early writer, of the console that was taken, in the start whose number has the
+    /// low octet `start`.
+    fn early_writer(console: Self::Console, start: u8) -> Self::Early;
     /// Open the owned timer clock, then call the family's named
     /// `Monotonic::start_initial_latch_check`, before a deadline exists.
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck>;
@@ -148,7 +152,7 @@ pub trait BootProfile: Sized {
     ) -> Result<Self::ArmedWatchdogs, oer_soc_espressif_family_boot::BootFailure>;
     /// Take the L1 caches with the chip's cache driver, into its known
     /// state: the driver's word for how it found them.
-    fn take_caches(caches: &mut Self::Caches) -> &'static str;
+    fn take_caches(caches: &mut Self::Caches) -> Text;
     /// Take the flash's controllers with the chip's flash driver, the fetch
     /// suspended through `caches` where the
     /// driver found a difference to set up: what it found and so did.
@@ -193,7 +197,7 @@ pub trait BootProfile: Sized {
         active: &mut Self::Active,
         voltage: &mut Self::CoreVoltage,
         deadline: &BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<&'static str, BootFailure>;
+    ) -> Result<Text, BootFailure>;
     /// Hold the PLL on that the flash, the console and the radio run from, over `clock` and
     /// `active`, whatever stage left it running and whatever this chip carries. Known values alone, no wait and no failure.
     /// It gives the tree as it is once somebody runs from it, and the loop's right to.
@@ -394,7 +398,12 @@ pub struct Resources<'a, Pages: 'static> {
 pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     resources: Resources<'_, B::TuningPages>,
 ) -> ! {
-    use crate::{fail, line::Line};
+    use crate::{
+        fail,
+        line::{Console, Line},
+    };
+    use oer_protocols_host_link_line::text;
+    use oer_protocols_host_link_wire::Table;
     use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
     // SAFETY: the reset entry calls this once, first of all, by this function's
     // contract, and no other code of the image begins a series.
@@ -440,7 +449,11 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         Ok((deadline, _)) => Some(B::set_up_console(&mut console, deadline)),
         Err(_) => None,
     };
-    let mut console = B::early_writer(console);
+    let mut console = Console::new(
+        B::early_writer(console, previous.octet()),
+        monotonic.as_ref().ok(),
+        Table(oer_soc_espressif_family_contracts_layout::texts::name()),
+    );
     let console = &mut console;
     crate::started(console, previous);
     if let Some(found) = found {
@@ -453,7 +466,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     checked(console, held.map_err(Into::into));
     checked(console, B::select_lp_fast(&mut lp_fast, deadline));
     oer_soc_espressif_family_boot::drivers::soc::initialize(&mut soc, &B::ENTROPY, deadline)
-        .unwrap_or_else(|_| fail(console, "OER_BOOT bootstrap=FAIL reason=soc-init\r\n"));
+        .unwrap_or_else(|_| fail(console, text!("soc-init")));
     let watchdogs = B::take_watchdogs(watchdogs);
     let slow_clock_rate = checked(console, B::slow_clock(&mut slow_clock, deadline));
     crate::slow_clock_measured(console, slow_clock_rate);
@@ -464,12 +477,8 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         B::bias_reference(&voltage, &mut B::analog_on(&mut analog), deadline),
     );
     crate::bias_taken(console, bias);
-    B::brownout(&mut brownout, &mut B::analog_on(&mut analog), deadline).unwrap_or_else(|_| {
-        fail(
-            console,
-            "OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n",
-        )
-    });
+    B::brownout(&mut brownout, &mut B::analog_on(&mut analog), deadline)
+        .unwrap_or_else(|_| fail(console, text!("brownout-policy")));
     crate::reached(console, BootStage::Brownout, Line::Brownout);
     crate::caches_taken(console, B::take_caches(&mut caches));
     // The flash leaves any PLL before the CPU clock's set-up calibrates one.
@@ -527,7 +536,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         ),
     );
     if memory.as_ptr() as usize != resources.layout.psram.origin() as usize {
-        fail(console, "OER_BOOT bootstrap=FAIL reason=psram-init\r\n");
+        fail(console, text!("psram-init"));
     }
     let image = crate::stage(
         resources.layout,
@@ -598,7 +607,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
 
 #[cfg(target_arch = "riscv32")]
 fn checked<T>(
-    console: &mut impl EarlyText,
+    console: &mut impl BootLog,
     result: Result<T, oer_soc_espressif_family_boot::BootFailure>,
 ) -> T {
     result.unwrap_or_else(|error| crate::fail_boot(console, error))

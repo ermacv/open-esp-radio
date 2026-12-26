@@ -1,5 +1,6 @@
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::Hertz;
+use oer_protocols_host_link_line::text;
 
 use crate::{BootFailure, SlowClockFailure, slow_clock::SlowClockRate};
 
@@ -55,11 +56,11 @@ fn an_empty_count_and_a_rate_outside_the_type_are_refused() {
 #[test]
 fn a_slow_clock_failure_is_a_boot_failure_with_its_reason() {
     for (failure, reason) in [
-        (SlowClockFailure::Timeout, "slow-clock-timeout"),
-        (SlowClockFailure::NoCount, "slow-clock-no-count"),
+        (SlowClockFailure::Timeout, text!("slow-clock-timeout")),
+        (SlowClockFailure::NoCount, text!("slow-clock-no-count")),
         (
             SlowClockFailure::RateOutOfRange,
-            "slow-clock-rate-out-of-range",
+            text!("slow-clock-rate-out-of-range"),
         ),
     ] {
         let boot = BootFailure::from(failure);

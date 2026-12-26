@@ -179,9 +179,10 @@ pub fn bootstrap_sram(memory: &Memory, rom: Option<&Rom>, stage: &SecondStage) -
 }
 
 /// The bytes the bootstrap counts the starts in, and hands on
-/// where each hart stood, the slow clock's rate and the PSRAM's read point: nine words
+/// where each hart stood, the slow clock's rate, the PSRAM's read point and what it said on the
+/// console: twelve words
 /// (`oer_soc_espressif_family_contracts_layout::starts::StartWords`).
-pub const START_BYTES: u32 = 9 * Widths::WORD_BYTES;
+pub const START_BYTES: u32 = 12 * Widths::WORD_BYTES;
 
 /// The address of the bootstrap's count of the starts: [`START_BYTES`] right
 /// below the boot's stage word.

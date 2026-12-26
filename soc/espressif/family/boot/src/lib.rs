@@ -28,6 +28,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use oer_protocols_host_link_line::text;
+use oer_protocols_host_link_wire::Text;
 #[cfg(test)]
 extern crate self as oer_soc_espressif_family_boot;
 #[cfg(test)]
@@ -104,9 +106,9 @@ impl From<PmaReadback> for BootFailure {
 
 impl BootFailure {
     /// The `reason=` word of the bootstrap's failure line.
-    pub const fn reason(self) -> &'static str {
+    pub fn reason(self) -> Text {
         match self {
-            Self::CounterLatch => "monotonic",
+            Self::CounterLatch => text!("monotonic"),
             Self::Wait(failure) => failure.reason(),
             Self::Clock(failure) => failure.reason(),
             Self::Cache(failure) => failure.reason(),
@@ -114,9 +116,9 @@ impl BootFailure {
             Self::Flash(failure) => failure.reason(),
             Self::Psram(failure) => failure.reason(),
             Self::SlowClock(failure) => failure.reason(),
-            Self::Pma(_) => "pma-readback",
-            Self::BiasReference => "bias-reference",
-            Self::RtcWatchdogHold => "rtc-watchdog-hold",
+            Self::Pma(_) => text!("pma-readback"),
+            Self::BiasReference => text!("bias-reference"),
+            Self::RtcWatchdogHold => text!("rtc-watchdog-hold"),
         }
     }
 

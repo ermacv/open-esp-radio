@@ -37,8 +37,7 @@ pub fn hang_reset(causes: ResetCauses, before: Before) -> HangReset {
 #[cfg(target_arch = "riscv32")]
 pub(crate) fn say(causes: ResetCauses, early: &mut crate::early::Booting<'_>) {
     use oer_soc_espressif_family_contracts_platform::EarlyLog as _;
-    let first = early.first(&line(causes, Hart::H0));
-    let _reported = [first, early.line(&line(causes, Hart::H1))];
+    let _reported = Hart::ALL.map(|hart| early.line(&line(causes, hart)));
 }
 
 /// The line of `hart`'s cause among `causes`.

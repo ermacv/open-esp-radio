@@ -4,7 +4,7 @@
 //!
 //! The root gives the block as [`ConsoleParts`]. The bootstrap compares it and
 //! sets it up where it differs, and makes the one early writer of it
-//! ([`BootConsole`]); a program's root makes its writer ([`EarlyConsole`]) of the block as the
+//! ([`EarlyConsole`]); a program's root makes the writer of the block as its
 //! bootstrap left it. The console's driver takes the writer whole
 //! ([`early::Early::retire`]), and no line is written by it any more. No path
 //! that ends the program has the console: it writes its record, and the next
@@ -28,9 +28,7 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 pub use oer_soc_espressif_family_drivers_usb_serial_jtag::device::Found;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::device::{self, ClocksAndReset};
-use oer_soc_espressif_family_drivers_usb_serial_jtag::early::{
-    self, Framed, Patience, Plain, Waits,
-};
+use oer_soc_espressif_family_drivers_usb_serial_jtag::early::{self, Patience, Waits};
 
 use crate::system::boot::{FASTEST_CPU, SLOWEST_CPU};
 use oer_portable_machine_mmio::{At, Placement};
@@ -111,11 +109,9 @@ impl Waits for EarlyWaits {
 /// The console's block as the root gives it.
 pub type ConsoleParts = early::Parts<UsbSerialJtagPlacement, UsbClocks>;
 
-/// The console before its driver: the one early writer of a program's start.
-pub type EarlyConsole = early::Early<UsbSerialJtagPlacement, UsbClocks, EarlyWaits, Framed>;
-
-/// The one early writer of the bootstrap.
-pub type BootConsole = early::Early<UsbSerialJtagPlacement, UsbClocks, EarlyWaits, Plain>;
+/// The console before its driver: the one early writer, in the bootstrap and in a program's
+/// start.
+pub type EarlyConsole = early::Early<UsbSerialJtagPlacement, UsbClocks, EarlyWaits>;
 
 // The writer goes from hand to hand: its parts are places fixed at build and
 // take no room.
