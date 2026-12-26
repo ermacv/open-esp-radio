@@ -5,13 +5,14 @@
 use core::{
     future::{pending, poll_fn},
     mem::MaybeUninit,
+    num::NonZeroU8,
     task::{Context, Poll, Waker},
 };
 
 use oer_hil_services_wifi_port::{
     self as service, BroughtUp, BssStarted, Command, Ending, GroupHeard, GroupSent, Join, Joined,
-    Leave, Left, Level, LinesTaken, Moved, Pace, Probed, RateSet, Received, Refusal, Reinstalled,
-    Relayed, Relays, Renew, Renewed, Sent, Settled, Stay, Stopped, Taken,
+    Leave, Left, Level, LinesTaken, Moved, Pace, Probed, Queues, RateSet, Received, Refusal,
+    Reinstalled, Relayed, Relays, Renew, Renewed, Sent, Settled, Stay, Stopped, Taken,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::exchange::Reply;
@@ -364,7 +365,7 @@ async fn live<'id, 'w>(
                         radio.ends.rates.at = asked.rate;
                         Answer::RateSet(RateSet::Set)
                     }
-                    Command::Relay(_) => Answer::Relays(match radio.relay() {
+                    Command::Relay(asked) => Answer::Relays(match radio.relay(asked.over) {
                         Ok(()) => Relays::Relays,
                         Err(refusal) => Relays::Refused(refusal),
                     }),
@@ -781,14 +782,18 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// Forward the frames of the first two peers to each other.
-    fn relay(&mut self) -> Result<(), Refusal> {
+    fn relay(&mut self, over: Queues) -> Result<(), Refusal> {
         for at in 0..2 {
             let peer = role::numbered(at)?;
             self.ends.net.address(peer).ok_or(Refusal::NotLinked)?;
         }
         self.ends.rates.settled = Settled::default();
         self.ends.losses.0 = 0;
-        self.ends.net.relay();
+        self.ends.rates.attempts = match over {
+            Queues::One => NonZeroU8::MIN,
+            Queues::Two => const { NonZeroU8::new(service::ATTEMPTS).unwrap() },
+        };
+        self.ends.net.relay(over);
         Ok(())
     }
 
@@ -802,10 +807,12 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         };
         loop {
             let idle = (0..2).filter_map(|at| role::numbered(at).ok()).all(|peer| {
-                let now = self.port.queue(QueueId::new(peer, PRIORITY).list());
+                let queue = QueueId::new(peer, self.ends.net.priority(peer));
+                let now = self.port.queue(queue.list());
                 now.laid.get() == 0 && now.lent.get() == 0
             });
             if idle && let Some(of) = self.ends.net.relayed() {
+                self.ends.rates.attempts = NonZeroU8::MIN;
                 return Relayed::Ended {
                     of,
                     settled: Settled {

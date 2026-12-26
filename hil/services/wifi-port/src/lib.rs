@@ -133,6 +133,17 @@ pub struct Join {
     pub peer: [u8; 6],
     /// How frames go between the two.
     pub protection: Protection,
+    /// Whether they name a priority.
+    pub traffic: Traffic,
+}
+
+/// Whether the data of a link has the QoS Control field.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Traffic {
+    /// It has none: every frame goes by the one queue of best effort.
+    Plain,
+    /// It has: a frame goes by the queue of its priority.
+    Qos,
 }
 
 /// What became of a [`Join`].
@@ -326,8 +337,10 @@ pub struct Settled {
     pub otherwise: u16,
     /// The peer acknowledged the frame.
     pub acknowledged: u16,
-    /// It did not, or the chain ended some other way: the frame goes once.
+    /// It did not, or the chain ended some other way.
     pub unanswered: u16,
+    /// Another queue of the board took its slot: it was not sent.
+    pub collided: u16,
     /// The frames that the engine told as lost, the unanswered among them.
     pub lost: u16,
 }
@@ -375,7 +388,24 @@ pub enum RateSet {
 /// buffer it came in, with a new Ethernet header: this board's access point as its source. Until
 /// [`EndRelay`] they are the counts' of [`Relayed`] alone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Relay {}
+pub struct Relay {
+    /// By which queues.
+    pub over: Queues,
+}
+
+/// The queues of a [`Relay`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Queues {
+    /// Best effort's for both peers, each frame sent once.
+    One,
+    /// Voice's to peer zero and video's to peer one, each frame sent up to [`ATTEMPTS`] times: two
+    /// chains that wait at once come to the air in one slot, since an access point's contention for
+    /// both is one and this board draws no backoff.
+    Two,
+}
+
+/// The attempts of a frame that goes by one of [`Queues::Two`].
+pub const ATTEMPTS: u8 = 7;
 
 /// What became of a [`Relay`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

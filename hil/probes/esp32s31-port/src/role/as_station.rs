@@ -74,13 +74,13 @@ fn rule(peer: IndividualAddress) -> Option<StationReceive<Caps>> {
 fn link<'r, 'e, 'p, 'id>(
     free: FreePeer<'_, Engine<'r, 'e, 'p, 'id>, Part<'r, 'e, 'p, 'id>>,
     (own, peer): (IndividualAddress, IndividualAddress),
-    protection: LinkProtection,
+    (protection, qos): (LinkProtection, PeerQos),
     turn: &mut Lent<'_, 'e, 'p, 'id>,
 ) -> Option<oer_protocols_ieee80211_core_datapath::engine::Rest> {
     let header = DataHeaderTemplate::to_access_point(
         OwnAddress::new(own),
         Bssid::new(peer)?,
-        PeerQos::NonQos,
+        qos,
         protection,
     );
     let link = StationLink {

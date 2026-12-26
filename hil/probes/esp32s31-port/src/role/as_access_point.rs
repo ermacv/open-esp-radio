@@ -72,10 +72,10 @@ fn rule(_peer: IndividualAddress) -> Option<AccessPointReceive<Caps>> {
 fn link<'r, 'e, 'p, 'id>(
     free: FreePeer<'_, Engine<'r, 'e, 'p, 'id>, Part<'r, 'e, 'p, 'id>>,
     (own, peer): (IndividualAddress, IndividualAddress),
-    protection: LinkProtection,
+    (protection, qos): (LinkProtection, PeerQos),
     turn: &mut Lent<'_, 'e, 'p, 'id>,
 ) -> Option<oer_protocols_ieee80211_core_datapath::engine::Rest> {
-    let header = DataHeaderTemplate::to_client(peer, own, PeerQos::NonQos, protection);
+    let header = DataHeaderTemplate::to_client(peer, own, qos, protection);
     Some(free.link(new_link(header), Carrying::Carrying, turn))
 }
 
